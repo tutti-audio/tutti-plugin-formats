@@ -318,7 +318,6 @@ struct Inner {
     flusher: Flusher,
     flush_refused: Counter<Losses>,
     /// The commands the queue refused.
-    host_events_lost: Counter<Losses>,
     // Dropped after `destroy`: the plugin may call the host until then, and the host's library must stay
     // loaded until the plugin is gone.
     host: HostHandle,
@@ -483,16 +482,19 @@ impl<S: Main> Plugin<S> {
 
     /// The next command a plugin asked of the app, oldest first; `None` when there is none.
     ///
-    /// The queue holds up to [`Host::command_capacity`] commands; a call past it is counted in
+    /// The queue holds up to [`Host::command_capacity`] commands; a call past it, or one refused by the thread
+    /// rule, is counted in
     /// [`host_events_lost`](Self::host_events_lost), never waited on.
     pub fn next_host_event(&mut self) -> Option<HostEvent> {
         self.inner.host.block().main.borrow_mut().pop()
     }
 
-    /// How many commands the queue refused because it was full: cumulative, never reset on read.
+    /// How many commands the plugin made that were lost: the queue was full, or the call was made on another
+    /// thread than the main one, inside `process`, or re-entrantly, where the binding cannot queue it.
+    /// Cumulative, never reset on read.
     #[must_use]
     pub fn host_events_lost(&self) -> Losses {
-        self.inner.host_events_lost.get()
+        self.inner.shared.commands_lost.get()
     }
 
     /// How many events the plugin pushed that a [`flush`](crate::ext::params::PluginParams::flush) on the
@@ -646,8 +648,7 @@ impl Plugin<Inactive> {
                 e,
             )
         })?;
-        let (lost_writer, host_events_lost) = tutti_rt_metrics::counter::<Losses>();
-        let main = MainState::new(host.command_capacity_value(), lost_writer, stored);
+        let main = MainState::new(host.command_capacity_value(), stored);
         let shared = Arc::new(Shared::new(InstanceId::next(), host.main.thread()));
         let block = HostHandle::new(host, Arc::clone(&shared), main);
         // SAFETY: CLAP makes `create_plugin` thread-safe; the host block outlives the plugin (it is dropped
@@ -690,7 +691,6 @@ impl Plugin<Inactive> {
             role: None,
             flusher,
             flush_refused,
-            host_events_lost,
             host: block,
             _entry: entry.clone(),
         })))

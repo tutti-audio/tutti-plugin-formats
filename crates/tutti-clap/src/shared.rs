@@ -3,7 +3,7 @@
 //! It holds no app-supplied closure or trait object, so dropping it on the audio thread runs no app code.
 
 use std::mem;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadId;
@@ -16,8 +16,10 @@ use crate::ext::audio_ports::AudioPortsRescan;
 use crate::ext::note_ports::NotePortsRescan;
 use crate::ext::params::ParamRescan;
 use crate::host::{Changed, Notices, Requests};
+use crate::notifier::Notifier;
 use crate::plugin::InstanceId;
 use crate::thread_id;
+use tutti_units::Losses;
 
 pub(crate) const RESTART: RequestFlag = RequestFlag::new(0).unwrap();
 pub(crate) const PROCESS: RequestFlag = RequestFlag::new(1).unwrap();
@@ -43,8 +45,7 @@ pub(crate) struct Shared {
     pub(crate) id: InstanceId,
     pub(crate) main: MainThreadId,
     requests: AtomicRequestFlags,
-    words: [AtomicU32; 4],
-    wake_pending: AtomicBool,
+    notifier: Notifier<4>,
     /// Who holds the audio-thread role: `thread << 1 | VIA_ENTER` for `Processor::enter`, `thread << 1` for
     /// the main side (`deactivate`); 0 for nobody.
     holder: AtomicUsize,
@@ -53,6 +54,9 @@ pub(crate) struct Shared {
     pub(crate) epoch: AtomicU64,
     guard: PanicCounter<u64>,
     panics: SharedCounter<u64>,
+    /// Main-thread commands lost: queue full, or refused for being on the wrong thread, inside `process` or
+    /// re-entrant.
+    pub(crate) commands_lost: SharedCounter<Losses>,
     /// Payloads caught on a realtime thread, which must not free them there.
     ring: [Mutex<Option<Payload>>; RING],
 }
@@ -64,10 +68,10 @@ impl Shared {
             id,
             main,
             requests: AtomicRequestFlags::new(),
-            words: std::array::from_fn(|_| AtomicU32::new(0)),
-            wake_pending: AtomicBool::new(false),
+            notifier: Notifier::new(),
             holder: AtomicUsize::new(0),
             epoch: AtomicU64::new(0),
+            commands_lost: SharedCounter::new(),
             guard: PanicCounter::new(panics.clone()),
             panics,
             ring: std::array::from_fn(|_| Mutex::new(None)),
@@ -118,7 +122,7 @@ impl Shared {
     /// Whether the app is to be woken for a notice raised now: a thread other than the main thread raised
     /// it and no wake is pending (one wake per take).
     fn wake_due(&self) -> bool {
-        !self.main.is_current() && !self.wake_pending.swap(true, Ordering::SeqCst)
+        self.notifier.wake_due(!self.main.is_current())
     }
 
     /// Records a request; the caller must wake the app if this returns true (once per take).
@@ -129,20 +133,24 @@ impl Shared {
 
     /// ORs `bits` into a notice word; the caller must wake the app if this returns true (once per take).
     pub(crate) fn raise_bits(&self, word: Word, bits: u32) -> bool {
-        self.words[word as usize].fetch_or(bits, Ordering::Release);
+        if bits == 0 {
+            // Nothing was raised: nothing to wake for.
+            return false;
+        }
+        self.notifier.or_bits(word as usize, bits);
         self.wake_due()
     }
 
     /// Everything raised since the last take, cleared.
     pub(crate) fn take_notices(&self) -> Notices {
-        self.wake_pending.store(false, Ordering::SeqCst);
+        self.notifier.begin_take();
         let taken: RequestFlags = self.requests.take();
         let mut requests = Requests::empty();
         requests.set(Requests::RESTART, taken.contains(RESTART));
         requests.set(Requests::PROCESS, taken.contains(PROCESS));
         requests.set(Requests::CALLBACK, taken.contains(CALLBACK));
         requests.set(Requests::PARAMS_FLUSH, taken.contains(PARAMS_FLUSH));
-        let word = |w: Word| self.words[w as usize].swap(0, Ordering::Acquire);
+        let word = |w: Word| self.notifier.take_word(w as usize);
         Notices {
             requests,
             changed: Changed::from_bits_retain(word(Word::Changed)),

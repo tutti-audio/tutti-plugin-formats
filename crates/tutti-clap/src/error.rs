@@ -41,6 +41,8 @@ pub enum Operation {
     SurroundChannelMap,
     /// `clap_plugin_params::flush`.
     ParamsFlush,
+    /// `clap_plugin_params::text_to_value`.
+    ParamsTextToValue,
     /// [`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info), and the track info
     /// [`create_plugin`](crate::factory::plugin_factory::PluginFactory::create_plugin) is given.
     TrackInfo,
@@ -65,6 +67,7 @@ impl fmt::Display for Operation {
             Self::ConfigurableAudioPortsApply => "apply audio ports configuration",
             Self::SurroundChannelMap => "get surround channel map",
             Self::ParamsFlush => "flush params",
+            Self::ParamsTextToValue => "read parameter text",
             Self::TrackInfo => "track info",
         })
     }

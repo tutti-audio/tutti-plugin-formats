@@ -65,15 +65,31 @@ jobs:
         with:
           command: check
 
+  # The notice words' wake protocol in tutti-clap's `notifier.rs`: its loom model checks every interleaving
+  # of a raise with a take.
+  loom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RUSTFLAGS: --cfg loom
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: loom
+      - run: cargo test -p tutti-clap --release --lib loom_ --locked
+
   # The one job a branch rule requires: it fails when any job above did not succeed.
   result:
     name: CI result
     if: always()
-    needs: [check, os, deny]
+    needs: [check, os, loom, deny]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - run: |
           test "${{ needs.check.result }}" = success
           test "${{ needs.os.result }}" = success
+          test "${{ needs.loom.result }}" = success
           test "${{ needs.deny.result }}" = success

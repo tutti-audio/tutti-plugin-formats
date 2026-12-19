@@ -28,7 +28,6 @@ use clap_sys::host::clap_host;
 use clap_sys::id::clap_id;
 use tracing::Level;
 use tutti_rt_log::Value;
-use tutti_rt_metrics::CounterWriter;
 use tutti_rt_request_flags::RequestFlag;
 use tutti_units::{Losses, ParamId};
 
@@ -51,31 +50,25 @@ struct Facts {
 pub(crate) struct MainState {
     queue: VecDeque<HostEvent>,
     capacity: usize,
-    lost: CounterWriter<Losses>,
     pub(crate) track_info: Option<StoredTrackInfo>,
 }
 
 impl MainState {
-    pub(crate) fn new(
-        capacity: usize,
-        lost: CounterWriter<Losses>,
-        track_info: Option<StoredTrackInfo>,
-    ) -> Self {
+    pub(crate) fn new(capacity: usize, track_info: Option<StoredTrackInfo>) -> Self {
         Self {
             queue: VecDeque::with_capacity(capacity),
             capacity,
-            lost,
             track_info,
         }
     }
 
-    /// Queues a command; a full queue counts it as lost and never waits.
-    fn push(&mut self, event: HostEvent) {
-        if self.queue.len() < self.capacity {
+    /// Queues a command; `false` when the queue is full (the caller counts the loss; nothing waits).
+    fn push(&mut self, event: HostEvent) -> bool {
+        let room = self.queue.len() < self.capacity;
+        if room {
             self.queue.push_back(event);
-        } else {
-            self.lost.add(Losses::lost(1));
         }
+        room
     }
 
     pub(crate) fn pop(&mut self) -> Option<HostEvent> {
@@ -268,7 +261,7 @@ unsafe extern "C" fn params_rescan(host: *const clap_host, flags: u32) {
         return;
     };
     // A wait-free level, accepted from any thread. The epoch moves first, so whoever reads the notice finds
-    // the cookies already invalid.
+    // the cookies already invalid. It moves even while the plugin is active: a null cookie is always safe.
     if flags & CLAP_PARAM_RESCAN_ALL != 0 {
         block.shared.epoch.fetch_add(1, Ordering::AcqRel);
     }
@@ -280,12 +273,17 @@ unsafe extern "C" fn params_clear(host: *const clap_host, param_id: clap_id, fla
     let Some(block) = (unsafe { block(host) }) else {
         return;
     };
-    main_state(block, (), |state| {
+    let queued = main_state(block, false, |state| {
         state.push(HostEvent::ParamsClear {
             param_id: ParamId::new(param_id),
             flags: ParamClear::from_bits_retain(flags),
-        });
+        })
     });
+    if !queued {
+        // A command the queue could not take, or one made where main-thread state is out of reach (another
+        // thread, inside `process`, re-entrant), is lost.
+        block.shared.commands_lost.add(Losses::lost(1));
+    }
 }
 
 unsafe extern "C" fn params_request_flush(host: *const clap_host) {
@@ -356,6 +354,8 @@ unsafe extern "C" fn ambisonic_changed(host: *const clap_host) {
     }
 }
 
+/// `track_info.get`: copies the stored track into the plugin's struct. Its `audio_port_type` points into the
+/// binding's stored track and is valid during this call only (the header gives it no longer lifetime).
 unsafe extern "C" fn track_info_get(host: *const clap_host, info: *mut clap_track_info) -> bool {
     // SAFETY: as above.
     let Some(block) = (unsafe { block(host) }) else {

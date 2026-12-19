@@ -176,16 +176,46 @@ fn a_command_past_the_queues_capacity_is_counted_as_lost_and_never_waited_on() {
 }
 
 #[test]
-fn a_main_thread_command_from_another_thread_is_refused_and_never_reaches_the_queue() {
+fn a_main_thread_command_from_another_thread_is_refused_and_counted_as_lost() {
     let lib = Lib::plain();
     let mut plugin = make_with(&lib, &everything(), INSTRUMENT, None);
     elsewhere(&lib, op::PARAMS_CLEAR, clear(7, ParamClear::ALL));
-    assert_eq!(plugin.next_host_event(), None);
-    assert_eq!(
-        plugin.host_events_lost(),
-        Losses::ZERO,
-        "a refusal is not a loss: the call never reached the queue"
+    assert_eq!(plugin.next_host_event(), None, "it never reached the queue");
+    assert_eq!(plugin.host_events_lost(), Losses::lost(1));
+}
+
+#[test]
+fn rescans_with_no_flag_raise_nothing_and_wake_nobody() {
+    let lib = Lib::plain();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let plugin = make_with(
+        &lib,
+        &woken(&wakes).offer(HostExtensions::PARAMS),
+        INSTRUMENT,
+        None,
     );
+    elsewhere(&lib, op::AUDIO_PORTS_RESCAN, 0);
+    elsewhere(&lib, op::NOTE_PORTS_RESCAN, 0);
+    elsewhere(&lib, op::PARAMS_RESCAN, 0);
+    assert_eq!(wakes.load(Ordering::SeqCst), 0);
+    assert_eq!(plugin.take_notices(), Notices::default());
+}
+
+#[test]
+fn a_rescan_flag_the_host_did_not_offer_is_forwarded_as_sent() {
+    let lib = Lib::plain();
+    let plugin = make_with(
+        &lib,
+        &host().audio_ports(AudioPortsRescan::NAMES),
+        INSTRUMENT,
+        None,
+    );
+    lib.host_call(
+        1,
+        op::AUDIO_PORTS_RESCAN,
+        i64::from(AudioPortsRescan::LIST.bits()),
+    );
+    assert_eq!(plugin.take_notices().audio_ports, AudioPortsRescan::LIST);
 }
 
 #[test]

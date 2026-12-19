@@ -385,6 +385,7 @@ dependencies = [
  "bitflags",
  "clap-sys",
  "libloading",
+ "loom",
  "thiserror",
  "tracing",
  "tutti-buffers",

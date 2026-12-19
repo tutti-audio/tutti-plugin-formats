@@ -204,6 +204,10 @@ pub mod fault {
     pub const BAD_AMBISONIC_ORDERING: u32 = 64;
     /// `can_activate_while_processing` answers true (it answers false otherwise).
     pub const CAN_ACTIVATE_WHILE_PROCESSING: u32 = 128;
+    /// `surround.get_channel_map` stores one channel fewer than the port has.
+    pub const SURROUND_SHORT: u32 = 256;
+    /// The compat id of `surround` answers a different vtable than the stable id (it supports no mask).
+    pub const COMPAT_DIFFERS: u32 = 512;
 }
 
 /// Event fields in [`kind::EVENT`] records, by type.
@@ -934,7 +938,13 @@ fn extension_for(id: &CStr) -> *const c_void {
         if present & bit == 0 {
             continue;
         }
-        if (id == stable && compat_only & bit == 0) || compat == Some(id) {
+        if id == stable && compat_only & bit == 0 {
+            return vtable;
+        }
+        if compat == Some(id) {
+            if bit == ext::SURROUND && faulty(fault::COMPAT_DIFFERS) {
+                return (&raw const SURROUND_ALT).cast();
+            }
             return vtable;
         }
     }
@@ -1200,6 +1210,16 @@ unsafe extern "C" fn is_channel_mask_supported(_: *const clap_plugin, mask: u64)
     mask == (1 << CLAP_SURROUND_FL) | (1 << CLAP_SURROUND_FR)
 }
 
+/// What the compat id answers under [`fault::COMPAT_DIFFERS`]: no mask is supported.
+static SURROUND_ALT: clap_plugin_surround = clap_plugin_surround {
+    is_channel_mask_supported: Some(no_mask_supported),
+    get_channel_map: Some(get_channel_map),
+};
+
+unsafe extern "C" fn no_mask_supported(_: *const clap_plugin, _: u64) -> bool {
+    false
+}
+
 /// Records the call and stores FL, FR (as many as fit); the plugin's one stereo port is port 0.
 unsafe extern "C" fn get_channel_map(
     plugin: *const clap_plugin,
@@ -1225,6 +1245,8 @@ unsafe extern "C" fn get_channel_map(
         }
         if faulty(fault::SURROUND_OVERCOUNT) {
             capacity + 1
+        } else if faulty(fault::SURROUND_SHORT) {
+            1
         } else {
             2
         }

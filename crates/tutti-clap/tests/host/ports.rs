@@ -482,3 +482,113 @@ fn an_ambisonic_config_is_read_and_checked() {
         "an ordering CLAP does not define is refused"
     );
 }
+
+#[test]
+fn a_port_type_name_clap_defines_is_the_same_type_however_it_is_spelled() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    let ports = plugin.configurable_audio_ports().unwrap();
+    let _ = lib.records();
+    let request = |name: &str, channel_count, details| {
+        [ConfigurationRequest {
+            direction: Direction::Output,
+            port_index: 0,
+            channel_count,
+            port_type: Some(PortType::Other(name.into())),
+            details,
+        }]
+    };
+    // Without details these would put a null `port_details` in front of a plugin that casts it.
+    for requests in [
+        request("surround", 2, PortDetails::None),
+        request("ambisonic", 4, PortDetails::None),
+        request("mono", 2, PortDetails::None),
+    ] {
+        assert!(!ports.can_apply_configuration(&requests));
+        assert_eq!(
+            ports.apply_configuration(&requests).unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
+    }
+    assert!(lib.of_kind(kind::CONFIG_REQUEST).is_empty());
+    // With its details it is the known type: sent as "surround".
+    assert!(ports.can_apply_configuration(&request("surround", 2, PortDetails::Surround(&[0, 1]))));
+    assert_eq!(lib.of_kind(kind::CONFIG_REQUEST)[0].i[3], pack(b"surround"));
+}
+
+#[test]
+fn a_request_that_breaks_the_headers_channel_rules_never_reaches_the_plugin() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    let ports = plugin.configurable_audio_ports().unwrap();
+    let _ = lib.records();
+    let request = |port_type, channel_count, details| {
+        [ConfigurationRequest {
+            direction: Direction::Output,
+            port_index: 0,
+            channel_count,
+            port_type: Some(port_type),
+            details,
+        }]
+    };
+    let bad = [
+        request(PortType::Mono, 2, PortDetails::None),
+        request(PortType::Stereo, 1, PortDetails::None),
+        request(PortType::Surround, 2, PortDetails::Surround(&[0, 0])),
+        request(PortType::Surround, 2, PortDetails::Surround(&[0, 20])),
+        request(PortType::Surround, 1, PortDetails::Surround(&[255])),
+    ];
+    for requests in &bad {
+        assert_eq!(
+            ports.apply_configuration(requests).unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
+    }
+    assert!(lib.of_kind(kind::CONFIG_REQUEST).is_empty());
+    assert!(ports.can_apply_configuration(&request(PortType::Mono, 1, PortDetails::None)));
+    assert!(ports.can_apply_configuration(&request(PortType::Stereo, 2, PortDetails::None)));
+    assert!(ports.can_apply_configuration(&request(
+        PortType::Surround,
+        2,
+        PortDetails::Surround(&[19, 0])
+    )));
+}
+
+#[test]
+fn a_channel_map_shorter_than_the_port_is_refused() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    let surround = plugin.surround().unwrap();
+    lib.set_fault(fault::SURROUND_SHORT);
+    let mut map = [0u8; 4];
+    assert_eq!(
+        surround
+            .channel_map(Direction::Output, 0, &mut map)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Refused,
+        "1 stored for a stereo port"
+    );
+}
+
+#[test]
+fn the_stable_id_is_used_when_the_plugin_answers_both_ids() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    lib.set_fault(fault::COMPAT_DIFFERS);
+    assert!(
+        plugin
+            .surround()
+            .unwrap()
+            .is_channel_mask_supported(ChannelMask::FL | ChannelMask::FR),
+        "the compat vtable would say no"
+    );
+    // Only the compat id: the other vtable is the one there is.
+    lib.set_exts(ext::ALL, ext::SURROUND);
+    assert!(
+        !plugin
+            .surround()
+            .unwrap()
+            .is_channel_mask_supported(ChannelMask::FL | ChannelMask::FR)
+    );
+}

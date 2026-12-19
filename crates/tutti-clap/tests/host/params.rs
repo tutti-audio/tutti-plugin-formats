@@ -102,13 +102,13 @@ fn value_text_is_written_in_the_callers_buffer_and_read_back() {
         None
     );
 
-    assert_eq!(params.text_to_value(gain(), "-3.5 dB"), Some(-3.5));
-    assert_eq!(params.text_to_value(gain(), "loud"), None);
-    assert_eq!(params.text_to_value(ParamId::new(9), "1"), None);
+    assert_eq!(params.text_to_value(gain(), "-3.5 dB").unwrap(), Some(-3.5));
+    assert_eq!(params.text_to_value(gain(), "loud").unwrap(), None);
+    assert_eq!(params.text_to_value(ParamId::new(9), "1").unwrap(), None);
     assert_eq!(
-        params.text_to_value(gain(), "1\x002"),
-        None,
-        "a NUL cannot be CLAP's text"
+        params.text_to_value(gain(), "1\x002").unwrap_err().kind(),
+        ErrorKind::InvalidInput,
+        "a NUL cannot be CLAP's text: refused, not no answer"
     );
 }
 
@@ -337,4 +337,38 @@ fn a_cookie_from_before_a_rescan_of_everything_arrives_as_null() {
     let fresh = plugin.params().unwrap().info(0).unwrap().cookie.unwrap();
     assert_ne!(fresh, issued);
     assert_eq!(send(&mut processor, fresh), PLUGIN_COOKIE as i64);
+}
+
+#[test]
+fn a_stale_cookie_into_an_inactive_flush_arrives_null() {
+    let lib = Lib::plain();
+    let mut plugin = make_with(
+        &lib,
+        &host().offer(HostExtensions::PARAMS),
+        INSTRUMENT,
+        None,
+    );
+    let issued = plugin.params().unwrap().info(0).unwrap().cookie.unwrap();
+    let mut out = OutEvents::with_capacity(16, 64);
+    let mut flush = |plugin: &mut tutti_clap::plugin::Plugin<tutti_clap::plugin::Inactive>| {
+        let items = [at(
+            0,
+            event(EventBody::ParamValue(ParamValue {
+                param_id: gain(),
+                cookie: Some(issued),
+                address: NoteAddress::default(),
+                value: 0.25,
+            })),
+        )];
+        let _ = lib.records();
+        plugin
+            .params()
+            .unwrap()
+            .flush(Events::new(&items, Samples::new(8)).unwrap(), &mut out)
+            .unwrap();
+        lib.of_kind(kind::EVENT)[0].i[slot::EXTRA]
+    };
+    assert_eq!(flush(&mut plugin), PLUGIN_COOKIE as i64, "as issued");
+    lib.host_call(1, op::PARAMS_RESCAN, 0b1000);
+    assert_eq!(flush(&mut plugin), 0, "stale after rescan(ALL)");
 }

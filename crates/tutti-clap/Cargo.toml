@@ -40,3 +40,10 @@ tutti-rt-request-flags.workspace = true
 [dev-dependencies]
 tutti-clap-test-plugin = { path = "../../testing/tutti-clap-test-plugin" }
 tutti-test-support.workspace = true
+
+# The notice protocol's atomics become loom's under the loom cfg flag, so the `loom_notices` test in
+# `src/notifier.rs` models the shipped code. Only CI sets the flag:
+#
+#     cargo test -p tutti-clap --release --lib loom_
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"

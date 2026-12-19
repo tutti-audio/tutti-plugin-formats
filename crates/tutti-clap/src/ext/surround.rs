@@ -17,7 +17,7 @@ use tutti_buffers::{Speaker, SpeakerArrangement};
 use crate::error::{Error, ErrorKind, Operation};
 use crate::ext::View;
 use crate::ext::audio_ports::{Direction, EMPTY_INFO};
-use crate::plugin::{Main, PluginPtr};
+use crate::plugin::{Inactive, Main, PluginPtr};
 
 /// A surround channel's identifier (`CLAP_SURROUND_*`), one byte in a channel map.
 ///
@@ -278,9 +278,11 @@ impl<C: Main> PluginSurround<'_, C> {
             unsafe { f(self.view.plugin(), mask.bits()) }
         })
     }
+}
 
+impl PluginSurround<'_, Inactive> {
     /// Stores the surround identifier of each channel of a port into `out` and returns how many it stored
-    /// (`[main-thread]`); the identifiers are [`SurroundChannel`] ids, and [`arrangement`] reads them.
+    /// (`[main-thread & !active]`, so only an [`Inactive`] plugin's view has it); the identifiers are [`SurroundChannel`] ids, and [`arrangement`] reads them.
     ///
     /// The port's channel count comes from the plugin's own `audio-ports` extension.
     ///
@@ -290,7 +292,19 @@ impl<C: Main> PluginSurround<'_, C> {
     /// the port's channel count (surround.h: "channel_map_capacity must be greater or equal to the channel
     /// count of the given port"); [`ErrorKind::Unsupported`] when the plugin has no `audio-ports` to say how
     /// many channels the port has; [`ErrorKind::Refused`] when the plugin has no such port, stores nothing,
-    /// or says it stored more than `out` holds.
+    /// says it stored more than `out` holds, or stores a map shorter than the port's channel count.
+    ///
+    /// # Examples
+    ///
+    /// An active plugin's view has no `channel_map`:
+    ///
+    /// ```compile_fail,E0599
+    /// # use tutti_clap::ext::audio_ports::Direction;
+    /// # use tutti_clap::plugin::{Active, Plugin};
+    /// fn map(plugin: &mut Plugin<Active>) {
+    ///     let _ = plugin.surround().unwrap().channel_map(Direction::Output, 0, &mut [0; 2]);
+    /// }
+    /// ```
     pub fn channel_map(
         &self,
         direction: Direction,
@@ -350,16 +364,16 @@ impl<C: Main> PluginSurround<'_, C> {
                 capacity,
             )
         } as usize;
-        if stored == 0 && channels > 0 {
-            return Err(error(
-                ErrorKind::Refused,
-                "the plugin stored no channel of the port",
-            ));
-        }
         if stored > out.len() {
             return Err(error(
                 ErrorKind::Refused,
                 "the plugin stored more channels than the buffer holds",
+            ));
+        }
+        if stored != channels {
+            return Err(error(
+                ErrorKind::Refused,
+                "the plugin stored a map that is not one id per channel of the port",
             ));
         }
         Ok(stored)

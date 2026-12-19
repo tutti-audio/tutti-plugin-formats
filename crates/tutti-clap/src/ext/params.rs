@@ -197,6 +197,9 @@ impl<C: Main> PluginParams<'_, C> {
     #[must_use]
     pub fn info(&self, index: u32) -> Option<ParamInfo> {
         let get = self.view.ext().get_info?;
+        // Read before the plugin is called: a rescan(ALL) that lands during the call leaves this cookie of the
+        // epoch it was asked in, which the new epoch refuses.
+        let epoch = self.shared.epoch.load(Ordering::Acquire);
         let mut raw = clap_param_info {
             id: 0,
             flags: 0,
@@ -219,13 +222,8 @@ impl<C: Main> PluginParams<'_, C> {
         Some(ParamInfo {
             id: ParamId::new(raw.id),
             flags: ParamInfoFlags::from_bits_retain(raw.flags),
-            cookie: (!raw.cookie.is_null()).then(|| {
-                Cookie::issue(
-                    raw.cookie as usize,
-                    self.shared.id,
-                    self.shared.epoch.load(Ordering::Acquire),
-                )
-            }),
+            cookie: (!raw.cookie.is_null())
+                .then(|| Cookie::issue(raw.cookie as usize, self.shared.id, epoch)),
             name: field(&raw.name)?,
             module: field(&raw.module)?,
             min_value: raw.min_value,
@@ -272,16 +270,29 @@ impl<C: Main> PluginParams<'_, C> {
         std::str::from_utf8(&written[..end]).ok()
     }
 
-    /// The plain value `text` stands for (`[main-thread]`); `None` when the plugin cannot read it, or `text`
-    /// holds a NUL (CLAP's text is a C string).
-    #[must_use]
-    pub fn text_to_value(&self, id: ParamId, text: &str) -> Option<f64> {
-        let convert = self.view.ext().text_to_value?;
-        let text = CString::new(text).ok()?;
+    /// The plain value `text` stands for (`[main-thread]`); `Ok(None)` when the plugin cannot read it.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`], without calling the plugin, when `text` holds a NUL (CLAP's text is a C
+    /// string).
+    pub fn text_to_value(&self, id: ParamId, text: &str) -> Result<Option<f64>, Error> {
+        let text = CString::new(text).map_err(|_| {
+            Error::new(
+                Operation::ParamsTextToValue,
+                ErrorKind::InvalidInput,
+                "the text holds a NUL",
+            )
+        })?;
+        let Some(convert) = self.view.ext().text_to_value else {
+            return Ok(None);
+        };
         let mut value = 0.0;
         // SAFETY: the plugin's own function; `text` is NUL-terminated and `value` is writable.
-        unsafe { convert(self.view.plugin(), id.get(), text.as_ptr(), &raw mut value) }
-            .then_some(value)
+        Ok(
+            unsafe { convert(self.view.plugin(), id.get(), text.as_ptr(), &raw mut value) }
+                .then_some(value),
+        )
     }
 }
 

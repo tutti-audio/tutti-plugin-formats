@@ -15,6 +15,7 @@
 mod callbacks;
 mod codec;
 mod error;
+mod notifier;
 mod shared;
 mod thread_id;
 

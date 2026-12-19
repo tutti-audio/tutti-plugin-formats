@@ -251,11 +251,15 @@ pub struct Notices {
     pub requests: Requests,
     /// What the plugin said changed, to be re-read.
     pub changed: Changed,
-    /// `audio_ports.rescan`: the flags of every call, ORed.
+    /// `audio_ports.rescan`: the flags of every call, ORed, exactly as the plugin sent them: a flag the host
+    /// did not say it supports can appear, since the binding does not repair a plugin's call. A call with no
+    /// flag raises nothing.
     pub audio_ports: AudioPortsRescan,
-    /// `note_ports.rescan`: the flags of every call, ORed.
+    /// `note_ports.rescan`: the flags of every call, ORed, exactly as the plugin sent them (see
+    /// [`audio_ports`](Self::audio_ports)). A call with no flag raises nothing.
     pub note_ports: NotePortsRescan,
     /// `params.rescan`: the flags of every call, ORed. A [`ParamRescan::ALL`] has also invalidated every
-    /// [`Cookie`](crate::events::Cookie) issued before it.
+    /// [`Cookie`](crate::events::Cookie) issued before it, even while the plugin is active (a cookie that
+    /// arrives null is always safe; the app re-reads the parameters).
     pub params: ParamRescan,
 }

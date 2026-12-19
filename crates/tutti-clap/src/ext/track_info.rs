@@ -51,6 +51,12 @@ bitflags! {
 /// };
 /// assert!(track.flags.contains(TrackFlags::BUS));
 /// ```
+///
+/// The plugin reads the track through `track_info.get`, which fills a `clap_track_info` whose
+/// `audio_port_type` points into storage the binding owns. The header gives that pointer no longer lifetime
+/// than the plugin's `get` call, so the pointer is valid during that call only: a plugin that keeps it
+/// reads freed or replaced storage ([`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info)
+/// replaces it).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct TrackInfo {
     /// The track's name (`HAS_TRACK_NAME`), under 256 bytes and without a NUL.

@@ -14,6 +14,7 @@ use crate::error::{Error, ErrorKind, Operation};
 use crate::ext::View;
 use crate::ext::ambisonic::AmbisonicConfig;
 use crate::ext::audio_ports::{Direction, PortType};
+use crate::ext::surround::SurroundChannel;
 use crate::plugin::{Inactive, Main, PluginPtr};
 
 /// What a request says about a port beyond its type (`port_details`).
@@ -21,7 +22,7 @@ use crate::plugin::{Inactive, Main, PluginPtr};
 pub enum PortDetails<'a> {
     /// No details: a mono, stereo or other port.
     None,
-    /// A surround port's channel map: one [`SurroundChannel`](crate::ext::surround::SurroundChannel) id per
+    /// A surround port's channel map: one [`SurroundChannel`] id per
     /// channel.
     Surround(&'a [u8]),
     /// An ambisonic port's format.
@@ -33,7 +34,10 @@ pub enum PortDetails<'a> {
 /// `details` must match `port_type`, as the header casts `port_details` by it: a
 /// [`Surround`](PortType::Surround) port has [`PortDetails::Surround`] with one id per channel, an
 /// [`Ambisonic`](PortType::Ambisonic) port has [`PortDetails::Ambisonic`], any other port has
-/// [`PortDetails::None`]. The calls refuse a request that does not.
+/// [`PortDetails::None`]. A [`PortType::Other`] holding a name CLAP defines (`"surround"`, ...) counts as
+/// that type. A mono port has one channel and a stereo port two; a surround map holds one distinct
+/// [`SurroundChannel`] id per channel. The calls refuse a request that does not hold, with
+/// [`ErrorKind::InvalidInput`], before the plugin is called.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigurationRequest<'a> {
     /// The port's direction.
@@ -59,37 +63,61 @@ fn build(requests: &[ConfigurationRequest<'_>], operation: Operation) -> Result<
     let invalid = |reason| Error::new(operation, ErrorKind::InvalidInput, reason);
     let mut port_types = Vec::with_capacity(requests.len());
     let mut ambisonic = Vec::with_capacity(requests.len());
+    let mut kinds = Vec::with_capacity(requests.len());
     for request in requests {
-        match (&request.port_type, request.details) {
+        // A name CLAP defines is the same type however it is spelled.
+        let port_type = match &request.port_type {
+            Some(PortType::Other(name)) => Some(PortType::from(name.as_str())),
+            other => other.clone(),
+        };
+        match (&port_type, request.details) {
             (Some(PortType::Surround), PortDetails::Surround(map)) => {
                 if map.len() != request.channel_count as usize {
                     return Err(invalid(
                         "a surround request needs one channel id per channel",
                     ));
                 }
+                let mut seen = 0u32;
+                for &id in map {
+                    if SurroundChannel::try_from(id).is_err() {
+                        return Err(invalid("a surround map holds an id CLAP does not define"));
+                    }
+                    if seen & (1 << id) != 0 {
+                        return Err(invalid("a surround map repeats a channel"));
+                    }
+                    seen |= 1 << id;
+                }
             }
             (Some(PortType::Ambisonic), PortDetails::Ambisonic(config)) => {
+                // The config's fields are enums: every value is in its CLAP range.
                 ambisonic.push(config.to_c());
             }
             (Some(PortType::Surround | PortType::Ambisonic), _) => {
                 return Err(invalid("the request's details do not match its port type"));
             }
-            (_, PortDetails::None) => {}
+            (_, PortDetails::None) => {
+                if (port_type == Some(PortType::Mono) && request.channel_count != 1)
+                    || (port_type == Some(PortType::Stereo) && request.channel_count != 2)
+                {
+                    return Err(invalid("the channel count does not match the port type"));
+                }
+            }
             _ => return Err(invalid("the request's details do not match its port type")),
         }
-        port_types.push(match &request.port_type {
+        port_types.push(match &port_type {
             Some(PortType::Other(name)) => {
                 Some(CString::new(name.as_str()).map_err(|_| invalid("a port type holds a NUL"))?)
             }
             _ => None,
         });
+        kinds.push(port_type);
     }
     // `ambisonic` and `port_types` are complete: no push after this moves what a request points at (a
     // `CString`'s text is on the heap, so moving the vector does not move it either).
     let mut next_ambisonic = 0usize;
     let mut built = Vec::with_capacity(requests.len());
-    for (request, owned) in requests.iter().zip(&port_types) {
-        let port_type = match (&request.port_type, owned) {
+    for ((request, owned), kind) in requests.iter().zip(&port_types).zip(&kinds) {
+        let port_type = match (kind, owned) {
             (_, Some(text)) => text.as_ptr(),
             (Some(known), None) => known.known().map_or(ptr::null(), |c| c.as_ptr()),
             (None, None) => ptr::null(),
