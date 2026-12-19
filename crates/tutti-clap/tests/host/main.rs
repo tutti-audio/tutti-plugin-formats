@@ -5,6 +5,7 @@
 //! set when they fail: nextest runs each test in a process of its own, as the repository's rules require, so
 //! nothing leaks to another test; `cargo test` would share it, and is not how this suite runs.
 
+mod activation_layout;
 mod alloc_count;
 mod audio_allocs;
 mod auto_traits;

@@ -35,7 +35,7 @@ pub mod ui;
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 
 use clap_sys::audio_buffer::clap_audio_buffer;
@@ -678,6 +678,35 @@ pub extern "C" fn tutti_test_set_unterminated_names(on: bool) {
     UNTERMINATED.store(on, Ordering::SeqCst);
 }
 
+/// The channel count of every audio port the plugin declares (2 by default).
+static PORT_CHANNELS: AtomicU32 = AtomicU32::new(2);
+/// The `in_place_pair` the effect's input port declares; `u64::MAX` is its output's id.
+static PORT_INPUT_PAIR: AtomicU64 = AtomicU64::new(u64::MAX);
+/// Bits of [`tutti_test_set_ports_fault`].
+static PORTS_FAULT: AtomicU32 = AtomicU32::new(0);
+
+/// What `audio_ports.get` refuses (bit 0) and whether the extension has no `get` (bit 1).
+pub mod ports_fault {
+    /// `audio_ports.get` returns false for every port it counted.
+    pub const GET_REFUSES: u32 = 1;
+    /// The audio-ports extension has a `count` and no `get`.
+    pub const NO_GET: u32 = 2;
+}
+
+/// Sets the channel count every audio port declares, and the `in_place_pair` the effect's input declares
+/// (`u64::MAX`: its output's id).
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_port_shape(channels: u32, input_pair: u64) {
+    PORT_CHANNELS.store(channels, Ordering::SeqCst);
+    PORT_INPUT_PAIR.store(input_pair, Ordering::SeqCst);
+}
+
+/// Sets the [`ports_fault`] bits.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_ports_fault(bits: u32) {
+    PORTS_FAULT.store(bits, Ordering::SeqCst);
+}
+
 fn faulty(bit: u32) -> bool {
     FAULTS.load(Ordering::SeqCst) & bit != 0
 }
@@ -1187,7 +1216,7 @@ fn port_info(id: u32, flags: u32, pair: u32, info: &mut clap_audio_port_info) {
         info.name.fill(b'a' as c_char);
     }
     info.flags = flags;
-    info.channel_count = 2;
+    info.channel_count = PORT_CHANNELS.load(Ordering::SeqCst);
     info.port_type = CLAP_PORT_STEREO.as_ptr();
     info.in_place_pair = pair;
 }
@@ -1195,6 +1224,11 @@ fn port_info(id: u32, flags: u32, pair: u32, info: &mut clap_audio_port_info) {
 static AUDIO_PORTS: clap_plugin_audio_ports = clap_plugin_audio_ports {
     count: Some(ports_count),
     get: Some(ports_get),
+};
+
+static AUDIO_PORTS_WITHOUT_GET: clap_plugin_audio_ports = clap_plugin_audio_ports {
+    count: Some(ports_count),
+    get: None,
 };
 
 unsafe extern "C" fn ports_count(plugin: *const clap_plugin, is_input: bool) -> u32 {
@@ -1209,13 +1243,22 @@ unsafe extern "C" fn ports_get(
     info: *mut clap_audio_port_info,
 ) -> bool {
     let me = unsafe { instance(plugin) };
-    if index != 0 || (is_input && !me.is_effect) {
+    if index != 0
+        || (is_input && !me.is_effect)
+        || PORTS_FAULT.load(Ordering::SeqCst) & ports_fault::GET_REFUSES != 0
+    {
         return false;
     }
     let info = unsafe { &mut *info };
     if me.is_effect {
         // The effect pairs its input 10 with its output 20 and takes 32-bit audio only.
         let (id, pair) = if is_input { (10, 20) } else { (20, 10) };
+        let input_pair = PORT_INPUT_PAIR.load(Ordering::SeqCst);
+        let pair = if is_input && input_pair != u64::MAX {
+            input_pair as u32
+        } else {
+            pair
+        };
         port_info(id, CLAP_AUDIO_PORT_IS_MAIN, pair, info);
     } else {
         port_info(
@@ -1238,7 +1281,11 @@ fn extension_for(id: &CStr) -> *const c_void {
             ext::AUDIO_PORTS,
             CLAP_EXT_AUDIO_PORTS,
             None,
-            (&raw const AUDIO_PORTS).cast(),
+            if PORTS_FAULT.load(Ordering::SeqCst) & ports_fault::NO_GET != 0 {
+                (&raw const AUDIO_PORTS_WITHOUT_GET).cast()
+            } else {
+                (&raw const AUDIO_PORTS).cast()
+            },
         ),
         (
             ext::AUDIO_PORTS_CONFIG,

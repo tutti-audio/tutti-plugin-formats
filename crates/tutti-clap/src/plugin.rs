@@ -340,6 +340,9 @@ fn read_layout(plugin: &clap_plugin) -> Result<PortLayout, &'static str> {
             if !unsafe { get(plugin_ptr, index, is_input, &raw mut info) } {
                 return Err("the plugin refused to describe a port it counted");
             }
+            if tutti_buffers::ChannelCount::try_from(info.channel_count).is_err() {
+                return Err("a port declares more channels than a buffer holds");
+            }
             decls.push(PortDecl {
                 id: info.id,
                 channels: info.channel_count,
@@ -1333,8 +1336,9 @@ impl Plugin<Inactive> {
     /// # Errors
     ///
     /// Gives the plugin back, still inactive, in an [`ActivateError`]: [`ErrorKind::InvalidInput`] for a
-    /// frame count outside the range, [`ErrorKind::Refused`] when the plugin's `activate` returns false or
-    /// its ports cannot be read.
+    /// frame count outside the range (or buffers that need more memory than there is),
+    /// [`ErrorKind::Refused`] when the plugin's `activate` returns false, [`ErrorKind::Malformed`] when its
+    /// ports cannot be read or one declares more channels than a buffer holds.
     pub fn activate(
         self,
         sample_rate: SampleRate,

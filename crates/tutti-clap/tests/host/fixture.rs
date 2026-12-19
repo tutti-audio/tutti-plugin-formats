@@ -250,6 +250,23 @@ impl Lib {
         }
     }
 
+    /// The channel count every audio port declares, and the `in_place_pair` the effect's input declares
+    /// (`u64::MAX`: its output's id).
+    pub(crate) fn set_port_shape(&self, channels: u32, input_pair: u64) {
+        // SAFETY: the symbol is the plugin's `tutti_test_set_port_shape`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(u32, u64)>(b"tutti_test_set_port_shape\0")
+                .expect("tutti_test_set_port_shape"))(channels, input_pair);
+        }
+    }
+
+    /// Which answers of the plugin's audio-ports extension break a rule (`ports_fault` bits).
+    pub(crate) fn set_ports_fault(&self, bits: u32) {
+        self.call_u32(b"tutti_test_set_ports_fault\0", bits);
+    }
+
     /// What the plugin logs: the severity `mode::LOG_IN_PROCESS` uses and the message kind (0 text, 1 null, 2
     /// not UTF-8).
     pub(crate) fn set_log(&self, severity: i32, kind: u32) {
@@ -324,7 +341,6 @@ impl Lib {
     }
 
     /// Calls the plugin's exported `name`, which takes one `u32`.
-    #[cfg(feature = "unstable-drafts")]
     pub(crate) fn call_u32(&self, name: &[u8], value: u32) {
         // SAFETY: the symbol is one of the plugin's `tutti_test_set_draft_*` functions of one `u32`.
         unsafe {
