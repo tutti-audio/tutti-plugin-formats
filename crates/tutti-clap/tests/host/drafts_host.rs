@@ -157,7 +157,7 @@ fn the_transport_queue_is_ordered_and_a_full_one_counts_what_it_refused() {
     let lib = lib();
     let host = host()
         .offer(HostExtensions::TRANSPORT_CONTROL)
-        .command_capacity(2);
+        .with_command_capacity(2);
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     for operation in [op::TRANSPORT_START, op::TRANSPORT_STOP, op::TRANSPORT_PAUSE] {
         lib.host_call(1, operation, 0);
@@ -319,7 +319,7 @@ fn mini_curve_changes_and_dynamic_are_notices() {
 #[test]
 fn a_directory_request_is_served_when_the_app_serves_that_access() {
     let lib = lib();
-    let host = host().resource_directories(DirectoryAccesses::SHARED);
+    let host = host().offer_resource_directories(DirectoryAccesses::SHARED);
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     assert_eq!(
         lib.host_call(1, op::RESOURCE_REQUEST, 1),
@@ -397,7 +397,7 @@ fn a_message_past_the_hosts_byte_cap_is_refused_and_counted_and_copies_nothing()
     let lib = lib();
     let host = host()
         .offer(HostExtensions::WEBVIEW | HostExtensions::UNDO)
-        .max_message_bytes(10);
+        .with_max_message_bytes(10);
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     plugin
         .gui()
@@ -440,13 +440,15 @@ fn an_undo_change_past_the_byte_cap_is_refused_whole() {
 }
 
 fn host_with_cap(bytes: usize) -> tutti_clap::host::Host {
-    host().offer(HostExtensions::UNDO).max_message_bytes(bytes)
+    host()
+        .offer(HostExtensions::UNDO)
+        .with_max_message_bytes(bytes)
 }
 
 #[test]
 fn the_default_byte_cap_is_64_kib() {
     assert_eq!(
-        host().max_message_bytes_value(),
+        host().max_message_bytes(),
         tutti_clap::host::DEFAULT_MAX_MESSAGE_BYTES
     );
     assert_eq!(tutti_clap::host::DEFAULT_MAX_MESSAGE_BYTES, 64 * 1024);
@@ -502,7 +504,7 @@ fn the_tuning_pool_is_answered_on_the_main_thread_and_the_audio_half_is_neutral_
             })
             .collect(),
     );
-    let host = host().tuning(Tuning, pool);
+    let host = host().offer_tuning(Tuning, pool);
     let _plugin = make_with(&lib, &host, INSTRUMENT, None);
     assert_eq!(lib.host_call(1, op::TUNING_COUNT, 0), 2);
     lib.records();
@@ -527,7 +529,7 @@ fn the_tuning_pool_is_answered_on_the_main_thread_and_the_audio_half_is_neutral_
 fn the_tuning_reaches_the_app_in_process_with_the_global_channel_and_is_neutral_out_of_range() {
     let lib = lib();
     let pool = Pool(Vec::new());
-    let host = host().tuning(Tuning, pool);
+    let host = host().offer_tuning(Tuning, pool);
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     lib.set_draft_mode(mode::TUNING_IN_PROCESS | mode::TUNING_EDGES);
     let (_plugin, mut processor) = activate(plugin);
@@ -550,7 +552,7 @@ fn the_tuning_reaches_the_app_in_process_with_the_global_channel_and_is_neutral_
 #[test]
 fn an_empty_set_of_resource_directory_accesses_offers_nothing() {
     let lib = lib();
-    let host = host().resource_directories(DirectoryAccesses::empty());
+    let host = host().offer_resource_directories(DirectoryAccesses::empty());
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     assert_eq!(lib.host_call(1, op::HAS_DRAFT_EXT, 7), 0, "not offered");
     assert_eq!(plugin.next_host_event(), None);

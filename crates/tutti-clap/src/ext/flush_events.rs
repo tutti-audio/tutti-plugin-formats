@@ -53,7 +53,7 @@ fn no_flush(kind: ErrorKind, reason: &'static str) -> Error {
 impl PluginFlushEvents<'_, Inactive> {
     /// Flushes `input` through an inactive plugin (`[main-thread]`); what the plugin pushes goes into
     /// `output`. The input's C events are built in the adapters of
-    /// [`Host::flush_capacity`](crate::host::Host::flush_capacity).
+    /// [`Host::with_flush_capacity`](crate::host::Host::with_flush_capacity).
     ///
     /// # Errors
     ///

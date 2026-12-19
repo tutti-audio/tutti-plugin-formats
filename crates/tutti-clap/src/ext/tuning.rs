@@ -90,7 +90,7 @@ impl TuningInfo {
 }
 
 /// The audio-thread half of the host's tuning (`clap_host_tuning::get_relative` and `should_play`), registered
-/// with [`Host::tuning`](crate::host::Host::tuning).
+/// with [`Host::offer_tuning`](crate::host::Host::offer_tuning).
 ///
 /// Called on the audio thread, so an implementation never allocates, locks or waits. The binding calls it
 /// only when the calling thread is inside the plugin's `process` or one of its thread-pool tasks
@@ -118,7 +118,7 @@ pub trait HostTuning: Send + Sync {
 }
 
 /// The main-thread half of the host's tuning (`clap_host_tuning::get_tuning_count` and `get_info`),
-/// registered with [`Host::tuning`](crate::host::Host::tuning).
+/// registered with [`Host::offer_tuning`](crate::host::Host::offer_tuning).
 pub trait HostTuningPool {
     /// The tunings of the pool, in index order: the binding answers CLAP's count and info from this slice
     /// each time a plugin asks, so the app may change it between calls.

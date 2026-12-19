@@ -182,7 +182,7 @@ impl HostThreadPool for Panicking {
 
 fn rig(pool: impl HostThreadPool + 'static) -> (Lib, Plugin<Active>, Processor) {
     let lib = Lib::plain();
-    let plugin = make_with(&lib, &host().thread_pool(pool), INSTRUMENT, None);
+    let plugin = make_with(&lib, &host().offer_thread_pool(pool), INSTRUMENT, None);
     let (plugin, processor) = activate(plugin);
     (lib, plugin, processor)
 }
@@ -368,7 +368,7 @@ fn a_request_from_a_thread_without_the_role_while_one_runs_is_refused() {
     let lib = Lib::plain();
     let answer = Arc::new(AtomicU32::new(9));
     let pool = Concurrent(lib.host_call_fn(), Arc::clone(&answer));
-    let plugin = make_with(&lib, &host().thread_pool(pool), INSTRUMENT, None);
+    let plugin = make_with(&lib, &host().offer_thread_pool(pool), INSTRUMENT, None);
     let (_plugin, mut processor) = activate(plugin);
     block_asking(&lib, &mut processor, 3, 0);
     assert_eq!(answer.load(Ordering::SeqCst), 0);

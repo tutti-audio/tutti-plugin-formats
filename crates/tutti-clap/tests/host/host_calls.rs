@@ -22,7 +22,7 @@ fn elsewhere(lib: &Lib, operation: u32, arg: i64) -> i64 {
 
 fn woken(count: &Arc<AtomicUsize>) -> Host {
     let count = Arc::clone(count);
-    everything().notify(move |_| {
+    everything().with_notify(move |_| {
         count.fetch_add(1, Ordering::SeqCst);
     })
 }
@@ -207,7 +207,12 @@ fn a_preset_location_the_binding_cannot_read_is_counted_lost() {
 #[test]
 fn preset_commands_past_the_queues_capacity_are_counted_lost() {
     let lib = Lib::plain();
-    let mut plugin = make_with(&lib, &everything().command_capacity(1), INSTRUMENT, None);
+    let mut plugin = make_with(
+        &lib,
+        &everything().with_command_capacity(1),
+        INSTRUMENT,
+        None,
+    );
     for _ in 0..3 {
         lib.host_call(1, op::PRESET_LOADED, 1);
     }

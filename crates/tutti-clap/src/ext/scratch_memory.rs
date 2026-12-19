@@ -2,7 +2,7 @@
 //! call, shared across plugins.
 //!
 //! CLAP's point is one buffer shared across instances, so the memory is a [`ScratchPool`] the app makes and
-//! gives to [`Host::scratch`](crate::host::Host::scratch); every plugin made with that host shares it.
+//! gives to [`Host::offer_scratch`](crate::host::Host::offer_scratch); every plugin made with that host shares it.
 //!
 //! - `reserve` (`[main-thread & being-activated]`, so inside `activate`, or a background activation's
 //!   [`ActivateJob::run`](crate::ext::background_activation::ActivateJob::run)) answers true for a request

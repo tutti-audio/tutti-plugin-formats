@@ -2,7 +2,7 @@
 //!
 //! The plugin's side, `exec`, is called by the binding inside the host's `request_exec`; the app implements the
 //! host's side, [`HostThreadPool`], and registers it with
-//! [`Host::thread_pool`](crate::host::Host::thread_pool).
+//! [`Host::offer_thread_pool`](crate::host::Host::offer_thread_pool).
 
 use clap_sys::ext::thread_pool::{CLAP_EXT_THREAD_POOL, clap_plugin_thread_pool};
 use clap_sys::plugin::clap_plugin;
@@ -12,7 +12,7 @@ use crate::plugin::{InstanceId, PluginPtr};
 
 /// The app's threads, running the tasks a plugin asks for from inside its `process` (`clap_host_thread_pool`).
 ///
-/// Offered to a plugin by [`Host::thread_pool`](crate::host::Host::thread_pool); it is called on the audio
+/// Offered to a plugin by [`Host::offer_thread_pool`](crate::host::Host::offer_thread_pool); it is called on the audio
 /// thread, so it must not allocate, lock or wait beyond what the hand-off to its threads takes (CLAP warns that
 /// a pool may break hard real-time rules).
 ///

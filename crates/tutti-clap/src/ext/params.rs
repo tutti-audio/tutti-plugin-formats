@@ -359,7 +359,7 @@ impl PluginParams<'_, Inactive> {
     ///
     /// The block is `input`'s: `output` takes events before its frames, in order. The input's C events are
     /// built in adapters reserved when the plugin was made, of the size
-    /// [`Host::flush_capacity`](crate::host::Host::flush_capacity) gave. What `output` refuses is counted in
+    /// [`Host::with_flush_capacity`](crate::host::Host::with_flush_capacity) gave. What `output` refuses is counted in
     /// [`Plugin::refused_events`](crate::plugin::Plugin::refused_events).
     ///
     /// # Errors

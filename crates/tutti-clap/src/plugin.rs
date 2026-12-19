@@ -699,7 +699,7 @@ impl<S: State> Plugin<S> {
 
     /// The next command a plugin asked of the app, oldest first; `None` when there is none.
     ///
-    /// The queue holds up to [`Host::command_capacity`] commands; a call past it, or one refused by the thread
+    /// The queue holds up to [`Host::with_command_capacity`] commands; a call past it, or one refused by the thread
     /// rule, is counted in
     /// [`host_events_lost`](Self::host_events_lost), never waited on.
     pub fn next_host_event(&mut self) -> Option<HostEvent> {
@@ -708,7 +708,7 @@ impl<S: State> Plugin<S> {
 
     /// How many commands the plugin made that were lost: the queue was full, or the call was made on another
     /// thread than the main one, inside `process`, or re-entrantly, where the binding cannot queue it, or it
-    /// copied more than [`Host::max_message_bytes`]; and the timer and descriptor changes refused while the
+    /// copied more than [`Host::with_max_message_bytes`]; and the timer and descriptor changes refused while the
     /// app held a [`Timers`] or [`Fds`] guard. Cumulative, never reset on read.
     #[must_use]
     pub fn host_events_lost(&self) -> Losses {
@@ -1252,7 +1252,7 @@ impl Plugin<Inactive> {
                 e,
             )
         })?;
-        let main = MainState::new(host.command_capacity_value(), stored);
+        let main = MainState::new(host.command_capacity(), stored);
         #[cfg_attr(not(feature = "unstable-drafts"), allow(unused_mut))]
         let mut shared = Shared::new(InstanceId::next(), host.main.thread());
         #[cfg(feature = "unstable-drafts")]

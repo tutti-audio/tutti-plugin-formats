@@ -167,7 +167,7 @@ fn the_event_registry_answers_from_its_fixed_table_and_is_always_offered() {
     let counter = Arc::clone(&woken);
     let plugin = make_with(
         &lib,
-        &host().notify(move |_| {
+        &host().with_notify(move |_| {
             counter.fetch_add(1, Ordering::SeqCst);
         }),
         INSTRUMENT,

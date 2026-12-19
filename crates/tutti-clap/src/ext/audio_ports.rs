@@ -198,7 +198,7 @@ bitflags! {
 
 bitflags! {
     /// What a plugin asks the host to rescan (`clap_host_audio_ports::rescan`): the host
-    /// [offers](crate::host::Host::audio_ports) the ones it performs.
+    /// [offers](crate::host::Host::offer_audio_ports) the ones it performs.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     pub struct AudioPortsRescan: u32 {
         /// The ports' names changed.

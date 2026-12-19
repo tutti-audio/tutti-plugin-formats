@@ -209,11 +209,11 @@ fn flush_sets_the_output_block_from_the_input_and_counts_what_falls_outside() {
 #[test]
 fn flush_refuses_input_beyond_the_hosts_flush_capacity_before_calling_the_plugin() {
     let lib = Lib::plain();
-    let host: Host = host().flush_capacity(EventCapacity {
+    let host: Host = host().with_flush_capacity(EventCapacity {
         count: 2,
         raw_bytes: 0,
     });
-    assert_eq!(host.flush_capacity_value().count, 2);
+    assert_eq!(host.flush_capacity().count, 2);
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     let _ = lib.records();
     let mut out = OutEvents::with_capacity(4, 0);
@@ -254,7 +254,7 @@ fn flush_refuses_input_beyond_the_hosts_flush_capacity_before_calling_the_plugin
 
 #[test]
 fn the_default_flush_capacity_is_64_events_and_no_raw_bytes() {
-    let capacity = host().flush_capacity_value();
+    let capacity = host().flush_capacity();
     assert_eq!((capacity.count, capacity.raw_bytes), (64, 0));
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);

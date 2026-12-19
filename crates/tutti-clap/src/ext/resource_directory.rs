@@ -44,9 +44,9 @@ impl DirectoryAccess {
 }
 
 bitflags::bitflags! {
-    /// A set of [`DirectoryAccess`]es: the ones the app serves ([`Host::resource_directories`]).
+    /// A set of [`DirectoryAccess`]es: the ones the app serves ([`Host::offer_resource_directories`]).
     ///
-    /// [`Host::resource_directories`]: crate::host::Host::resource_directories
+    /// [`Host::offer_resource_directories`]: crate::host::Host::resource_directories
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     pub struct DirectoryAccesses: u8 {
         /// [`DirectoryAccess::Shared`].

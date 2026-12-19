@@ -210,7 +210,7 @@ impl HostHandle {
             notify: host.notify.clone(),
             facts: Facts {
                 extensions: host.extensions,
-                max_message_bytes: host.max_message_bytes_value(),
+                max_message_bytes: host.max_message_bytes(),
                 audio_rescans: host.audio_rescans,
                 note_dialects: host.note_dialects,
                 thread_pool: host.thread_pool.clone(),
@@ -601,7 +601,7 @@ fn queue_command(block: &HostBlock, make: impl FnOnce() -> Option<HostEvent>) ->
 }
 
 /// [`queue_command`] for a command that copies `bytes` of plugin data: refused, and counted lost, when the
-/// copy is past the host's [`Host::max_message_bytes`](crate::host::Host::max_message_bytes), before `make`
+/// copy is past the host's [`Host::with_max_message_bytes`](crate::host::Host::with_max_message_bytes), before `make`
 /// copies anything.
 fn queue_command_sized(
     block: &HostBlock,

@@ -30,7 +30,7 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
     let entry = lib.entry();
     let woken = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&woken);
-    let host = host().offer(HostExtensions::TAIL).notify(move |_| {
+    let host = host().offer(HostExtensions::TAIL).with_notify(move |_| {
         counter.fetch_add(1, Ordering::SeqCst);
     });
     let plugin = entry
@@ -136,7 +136,7 @@ thread_local! {
 }
 
 fn panicking_host() -> tutti_clap::host::Host {
-    host().notify(|_| panic!("the app's wake panics"))
+    host().with_notify(|_| panic!("the app's wake panics"))
 }
 
 #[test]

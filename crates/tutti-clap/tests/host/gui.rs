@@ -68,7 +68,10 @@ fn app() -> (App, Arc<Mutex<Calls>>) {
 
 fn gui_plugin(lib: &Lib) -> (Plugin<Inactive>, Arc<Mutex<Calls>>) {
     let (app, calls) = app();
-    (make_with(lib, &host().gui(app), INSTRUMENT, None), calls)
+    (
+        make_with(lib, &host().offer_gui(app), INSTRUMENT, None),
+        calls,
+    )
 }
 
 /// The `gui` records the plugin made: its operation and the rest of the record.
@@ -732,7 +735,7 @@ fn a_request_made_while_the_trait_runs_answers_false_without_calling_it_again() 
     let (mut app, calls) = app();
     let answer = Arc::new(AtomicI64::new(-5));
     app.reenter = Some((lib.host_call_fn(), Arc::clone(&answer)));
-    let plugin = make_with(&lib, &host().gui(app), INSTRUMENT, None);
+    let plugin = make_with(&lib, &host().offer_gui(app), INSTRUMENT, None);
     assert_eq!(
         lib.host_call(1, op::GUI_REQUEST_RESIZE, (100 << 32) | 100),
         1,
@@ -754,7 +757,7 @@ fn a_panic_in_the_trait_answers_false_and_is_counted() {
     let lib = Lib::plain();
     let (mut app, _calls) = app();
     app.panics = true;
-    let plugin = make_with(&lib, &host().gui(app), INSTRUMENT, None);
+    let plugin = make_with(&lib, &host().offer_gui(app), INSTRUMENT, None);
     std::panic::set_hook(Box::new(|_| {}));
     assert_eq!(lib.host_call(1, op::GUI_REQUEST_RESIZE, (1 << 32) | 1), 0);
     let _ = std::panic::take_hook();
@@ -769,7 +772,7 @@ fn requests_off_the_main_thread_are_recorded_acknowledged_and_never_reach_the_tr
     let woken = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&woken);
     let (app, calls) = app();
-    let host = host().gui(app).notify(move |_| {
+    let host = host().offer_gui(app).with_notify(move |_| {
         counter.fetch_add(1, Ordering::SeqCst);
     });
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
@@ -888,7 +891,7 @@ fn resize_hints_changed_and_closed_are_levels_from_any_thread() {
     let woken = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&woken);
     let (app, _calls) = app();
-    let host: Host = host().gui(app).notify(move |_| {
+    let host: Host = host().offer_gui(app).with_notify(move |_| {
         counter.fetch_add(1, Ordering::SeqCst);
     });
     let plugin = make_with(&lib, &host, INSTRUMENT, None);

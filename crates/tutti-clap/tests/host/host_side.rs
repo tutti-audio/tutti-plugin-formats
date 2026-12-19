@@ -28,7 +28,7 @@ fn elsewhere(lib: &Lib, operation: u32, arg: i64) -> i64 {
 
 fn woken(count: &Arc<AtomicUsize>) -> Host {
     let count = Arc::clone(count);
-    host().notify(move |_| {
+    host().with_notify(move |_| {
         count.fetch_add(1, Ordering::SeqCst);
     })
 }
@@ -49,8 +49,8 @@ pub(crate) fn everything() -> Host {
                 | HostExtensions::REMOTE_CONTROLS
                 | HostExtensions::PRESET_LOAD,
         )
-        .audio_ports(AudioPortsRescan::NAMES | AudioPortsRescan::FLAGS)
-        .note_ports(NoteDialects::CLAP | NoteDialects::MIDI2)
+        .offer_audio_ports(AudioPortsRescan::NAMES | AudioPortsRescan::FLAGS)
+        .offer_note_ports(NoteDialects::CLAP | NoteDialects::MIDI2)
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn offering_twice_adds_and_each_fact_builder_offers_its_extension() {
     let host = host()
         .offer(HostExtensions::PARAMS)
         .offer(HostExtensions::AMBISONIC)
-        .note_ports(NoteDialects::CLAP);
+        .offer_note_ports(NoteDialects::CLAP);
     let _plugin = make_with(&lib, &host, INSTRUMENT, None);
     let offered: Vec<_> = (0..HOST_EXTS.len())
         .filter(|&i| has(&lib, i) == 1)
@@ -159,7 +159,7 @@ fn params_clear_is_a_command_queued_in_order() {
 #[test]
 fn a_command_past_the_queues_capacity_is_counted_as_lost_and_never_waited_on() {
     let lib = Lib::plain();
-    let host = everything().command_capacity(2);
+    let host = everything().with_command_capacity(2);
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     for id in 0..5 {
         lib.host_call(1, op::PARAMS_CLEAR, clear(id, ParamClear::ALL));
@@ -213,7 +213,7 @@ fn a_rescan_flag_the_host_did_not_offer_is_forwarded_as_sent() {
     let lib = Lib::plain();
     let plugin = make_with(
         &lib,
-        &host().audio_ports(AudioPortsRescan::NAMES),
+        &host().offer_audio_ports(AudioPortsRescan::NAMES),
         INSTRUMENT,
         None,
     );
@@ -494,4 +494,33 @@ fn track_info_from_another_thread_is_refused() {
     let _plugin = make_with(&lib, &everything(), INSTRUMENT, Some(track("Bass")));
     let _ = lib.records();
     assert_eq!(elsewhere(&lib, op::TRACK_INFO_GET, 0), 0);
+}
+
+#[test]
+fn a_host_info_with_a_nul_is_refused_and_the_builder_getters_read_back_what_was_set() {
+    use crate::fixture::marker;
+    use tutti_clap::host::HostInfo;
+
+    for info in [
+        HostInfo::new("a\0b", "1"),
+        HostInfo::new("a", "1\0"),
+        HostInfo::new("a", "1").with_vendor("v\0"),
+        HostInfo::new("a", "1").with_url("u\0"),
+    ] {
+        let error = Host::new(marker(), &info).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{info:?}");
+    }
+    let host = host()
+        .with_command_capacity(7)
+        .with_max_message_bytes(9)
+        .with_flush_capacity(tutti_clap::events::EventCapacity {
+            count: 3,
+            raw_bytes: 5,
+        });
+    assert_eq!(host.command_capacity(), 7);
+    assert_eq!(host.max_message_bytes(), 9);
+    assert_eq!(
+        (host.flush_capacity().count, host.flush_capacity().raw_bytes),
+        (3, 5)
+    );
 }

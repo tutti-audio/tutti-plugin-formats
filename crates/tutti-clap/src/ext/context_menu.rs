@@ -215,7 +215,7 @@ pub trait ContextMenuBuilder {
 
 /// The plugin's menu, answered by the host: its items for a target, its actions, and its own popup.
 ///
-/// Register it with [`Host::context_menu`](crate::host::Host::context_menu) before the plugin is made:
+/// Register it with [`Host::offer_context_menu`](crate::host::Host::offer_context_menu) before the plugin is made:
 /// registering it offers `clap.context-menu/1` to the plugins. It is called on the instance's main thread,
 /// inside the plugin's call, with the [`InstanceId`] of the plugin that made the call; a call made while the
 /// trait is running answers false without calling it, and so does a call off the main thread.

@@ -3,7 +3,7 @@
 //! The plugin side is [`PluginGui`]. The host side is split by what the answer needs: `resize_hints_changed`
 //! and `closed` are [`GuiNotices`] in [`Notices`](crate::host::Notices); `request_resize`, `request_show` and
 //! `request_hide` answer, so they call the app's [`HostGui`], registered with
-//! [`Host::gui`](crate::host::Host::gui).
+//! [`Host::offer_gui`](crate::host::Host::offer_gui).
 
 use std::ffi::{CStr, CString, c_char, c_ulong, c_void};
 use std::fmt;
@@ -231,7 +231,7 @@ pub struct GuiNotices {
 
 /// The app's answers to a plugin's gui requests, called on the instance's main thread inside the plugin's call.
 ///
-/// Register it with [`Host::gui`](crate::host::Host::gui) before the plugin is made: registering it offers
+/// Register it with [`Host::offer_gui`](crate::host::Host::offer_gui) before the plugin is made: registering it offers
 /// `clap.gui` to the plugins. Every call carries the [`InstanceId`] of the plugin that made it.
 ///
 /// A call made on another thread does not reach the trait (see [`GuiNotices`]), nor does a

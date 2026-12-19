@@ -339,7 +339,7 @@ fn menu_plugin(
         reenter: None,
     };
     (
-        make_with(lib, &host().context_menu(menu), INSTRUMENT, None),
+        make_with(lib, &host().offer_context_menu(menu), INSTRUMENT, None),
         seen,
     )
 }
@@ -447,7 +447,7 @@ fn a_call_made_while_the_menu_runs_answers_false_without_calling_it() {
         seen: Arc::clone(&seen),
         reenter: Some((lib.host_call_fn(), Arc::clone(&answer))),
     };
-    let _plugin = make_with(&lib, &host().context_menu(menu), INSTRUMENT, None);
+    let _plugin = make_with(&lib, &host().offer_context_menu(menu), INSTRUMENT, None);
     assert_eq!(lib.host_call(1, op::MENU_POPULATE, 1), 1);
     assert_eq!(
         answer.load(Ordering::SeqCst),

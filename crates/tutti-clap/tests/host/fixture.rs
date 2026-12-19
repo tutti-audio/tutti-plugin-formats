@@ -8,7 +8,7 @@ use tutti_buffers::MaxBlock;
 use tutti_clap::entry::Entry;
 use tutti_clap::events::EventCapacity;
 use tutti_clap::ext::track_info::TrackInfo;
-use tutti_clap::host::Host;
+use tutti_clap::host::{Host, HostInfo};
 use tutti_clap::plugin::{Active, Inactive, Plugin, Processor};
 use tutti_clap_test_plugin::Record;
 use tutti_rt_main_thread::MainThreadMarker;
@@ -405,7 +405,11 @@ pub(crate) fn marker() -> MainThreadMarker {
 }
 
 pub(crate) fn host() -> Host {
-    Host::new(marker(), "tests", Some("tutti"), None, "0.0.1").expect("a host")
+    Host::new(
+        marker(),
+        &HostInfo::new("tests", "0.0.1").with_vendor("tutti"),
+    )
+    .expect("a host")
 }
 
 pub(crate) fn make(entry: &Entry, id: &str) -> Plugin<Inactive> {

@@ -20,7 +20,7 @@ fn call_elsewhere(lib: &Lib, operation: u32, arg: i64) -> i64 {
 
 fn counted_host(count: &Arc<AtomicUsize>) -> Host {
     let count = Arc::clone(count);
-    host().notify(move |_| {
+    host().with_notify(move |_| {
         count.fetch_add(1, Ordering::SeqCst);
     })
 }
@@ -81,7 +81,7 @@ fn a_request_from_another_thread_wakes_the_app_once_per_take() {
 fn a_panic_in_the_apps_notify_closure_is_caught_and_counted() {
     let lib = Lib::plain();
     let entry = lib.entry();
-    let host = host().notify(|_| panic!("the app's closure panics"));
+    let host = host().with_notify(|_| panic!("the app's closure panics"));
     let plugin = entry
         .plugin_factory()
         .unwrap()
