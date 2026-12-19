@@ -78,6 +78,13 @@ pub(crate) struct StoredTrackInfo {
     _port_type: Option<CString>,
 }
 
+impl StoredTrackInfo {
+    /// The string the info's `audio_port_type` points at, which the caller keeps alive.
+    pub(crate) fn into_port_type(self) -> Option<CString> {
+        self._port_type
+    }
+}
+
 impl TrackInfo {
     /// The C form of the info.
     ///

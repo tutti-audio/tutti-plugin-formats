@@ -31,6 +31,7 @@ mod queries;
 mod ranges;
 mod registrations;
 mod robust;
+mod soundness;
 mod state;
 
 #[global_allocator]

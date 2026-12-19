@@ -21,6 +21,7 @@ use clap_sys::ext::event_registry::clap_host_event_registry;
 use clap_sys::ext::gui::{
     CLAP_WINDOW_API_X11, clap_gui_resize_hints, clap_host_gui, clap_plugin_gui, clap_window,
 };
+use clap_sys::ext::log::{CLAP_EXT_LOG, CLAP_LOG_WARNING, clap_host_log};
 use clap_sys::ext::posix_fd_support::clap_plugin_posix_fd_support;
 use clap_sys::ext::thread_pool::{clap_host_thread_pool, clap_plugin_thread_pool};
 use clap_sys::ext::timer_support::{clap_host_timer_support, clap_plugin_timer_support};
@@ -171,6 +172,25 @@ unsafe extern "C" fn gui_create(
 unsafe extern "C" fn gui_destroy(plugin: *const clap_plugin) {
     DESTROYS.fetch_add(1, Ordering::SeqCst);
     gui_record(plugin, gui_op::DESTROY, [0; 3], true);
+    let hook = DESTROY_HOOK.load(Ordering::SeqCst);
+    if !hook.is_null() {
+        // SAFETY: the pointer was stored by `tutti_test_set_destroy_hook` from an `extern "C" fn()`.
+        unsafe { std::mem::transmute::<*mut (), extern "C" fn()>(hook)() };
+    }
+}
+
+/// The function `gui.destroy` calls after recording, if the test set one.
+static DESTROY_HOOK: std::sync::atomic::AtomicPtr<()> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// Makes `gui.destroy` call `hook`, on the thread that destroys the gui (null: none): the test's window to
+/// act while the host is inside the plugin's destroy.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_destroy_hook(hook: Option<extern "C" fn()>) {
+    DESTROY_HOOK.store(
+        hook.map_or(std::ptr::null_mut(), |f| f as *mut ()),
+        Ordering::SeqCst,
+    );
 }
 
 /// Applies a scale up to 2.0 and ignores a larger one.
@@ -548,6 +568,12 @@ unsafe fn request_exec(host: *const clap_host, tasks: u32) -> i32 {
 /// A record would allocate, so this only counts.
 unsafe extern "C" fn pool_exec(plugin: *const clap_plugin, index: u32) {
     EXEC_RUNS[index as usize % RUNS].fetch_add(1, Ordering::SeqCst);
+    if super::MODE.load(Ordering::SeqCst) & mode::EXEC_LOGS != 0 {
+        let me = unsafe { instance(plugin) };
+        if let Some(log) = unsafe { host_ext::<clap_host_log>(me.host, CLAP_EXT_LOG) } {
+            unsafe { (log.log.unwrap())(me.host, CLAP_LOG_WARNING, super::LOG_TEXT.as_ptr()) };
+        }
+    }
     if super::MODE.load(Ordering::SeqCst) & mode::EXEC_NESTED != 0 {
         let me = unsafe { instance(plugin) };
         NESTED_ANSWER.store(unsafe { request_exec(me.host, 1) }, Ordering::SeqCst);

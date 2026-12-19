@@ -148,12 +148,12 @@ fn the_thread_holding_the_audio_role_is_the_audio_thread_and_stays_the_main_thre
 
 /// What a `tracing` event carried: its target, level and message.
 #[derive(Default, Clone)]
-struct Seen(Arc<Mutex<Vec<Logged>>>);
+pub(crate) struct Seen(pub(crate) Arc<Mutex<Vec<Logged>>>);
 
 /// A logged event: target, level, message and the other fields.
 type Logged = (String, Level, String, Vec<(String, String)>);
 
-struct Capture(Seen);
+pub(crate) struct Capture(pub(crate) Seen);
 
 struct Fields {
     message: String,

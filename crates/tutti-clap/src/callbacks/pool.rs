@@ -42,7 +42,7 @@ unsafe extern "C" fn request_exec(host: *const clap_host, tasks: u32) -> bool {
             .processing_here()
             .and_then(|p| NonNull::new(p.cast_mut()))
         else {
-            return false;
+            return shared.refuse_thread();
         };
         let Some(hook) = PluginThreadPool::new(PluginPtr(plugin)) else {
             return false;
@@ -56,6 +56,9 @@ unsafe extern "C" fn request_exec(host: *const clap_host, tasks: u32) -> bool {
         }
         let completed = AtomicU32::new(0);
         let task = |index: u32| {
+            // A plugin task is audio-thread work wherever the pool runs it: its logs and panics take the
+            // realtime paths (no allocation, no lock).
+            let _realtime = tutti_rt_scope::RealtimeScope::enter();
             // An index the pool invents is not one of the plugin's tasks; a task that panics did not complete.
             #[cfg(feature = "unstable-drafts")]
             let _scope = crate::call_scope::CallScope::enter(shared.id);

@@ -11,6 +11,10 @@
 //! A plugin library is native code. Loading one with [`entry::Entry::open`] and calling it trusts it to
 //! follow CLAP, as running any program does; the binding makes every call a plugin can mishandle checkable
 //! from safe Rust, but it cannot make a plugin's own code safe.
+//!
+//! The binding reads a plugin's `bool` fields and `bool` returns as Rust `bool`s, as `clap-sys` types them. A
+//! plugin's C code that stores a byte other than 0 or 1 there makes the read undefined behaviour before the
+//! binding can look at it, so that is part of what loading a plugin trusts it not to do.
 
 #[cfg(feature = "unstable-drafts")]
 mod call_scope;

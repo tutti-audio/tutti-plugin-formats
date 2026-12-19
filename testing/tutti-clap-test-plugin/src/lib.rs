@@ -370,6 +370,8 @@ pub mod mode {
     pub const EXEC_IN_PROCESS: u32 = 1024;
     /// A task asks `request_exec` again from inside `exec`.
     pub const EXEC_NESTED: u32 = 2048;
+    /// A task calls the host's `log` from inside `exec`.
+    pub const EXEC_LOGS: u32 = 4096;
 }
 
 /// Operations of [`tutti_test_host_call`].
@@ -460,6 +462,9 @@ pub mod op {
     /// `event_registry.query(name(arg), &mut id)`: the name is `"clap.core"` for 0, an unknown one for 1, null
     /// for 2. Returns the answer in bit 0 and the space id (0x1234 if the host left it) above it.
     pub const EVENT_REGISTRY_QUERY: u32 = 56;
+    /// Reads the `audio_port_type` string the first `track_info.get` returned a pointer to, now, without asking
+    /// the host again (a plugin may keep the pointer): its first 8 bytes packed, or -1 if it had none.
+    pub const TRACK_INFO_CACHED_PORT_TYPE: u32 = 57;
 }
 
 /// The host extension ids [`op::HAS_EXT`] indexes.
@@ -715,6 +720,13 @@ pub extern "C" fn tutti_test_host_call(serial: u32, operation: u32, arg: i64) ->
                 (ext.changed.unwrap())(host);
             }
             op::TRACK_INFO_GET => return read_track_info(host, serial),
+            op::TRACK_INFO_CACHED_PORT_TYPE => {
+                let cached = CACHED_PORT_TYPE.load(Ordering::SeqCst);
+                if cached.is_null() {
+                    return -1;
+                }
+                return pack(CStr::from_ptr(cached).to_bytes());
+            }
             other => return more::host_call(host, other, arg).unwrap_or(-1),
         }
     }
@@ -729,6 +741,10 @@ unsafe fn host_ext<'a, T>(host: *const clap_host, id: &CStr) -> Option<&'a T> {
         ext.as_ref()
     }
 }
+
+/// The `audio_port_type` pointer the first `track_info.get` gave, which a plugin may keep.
+static CACHED_PORT_TYPE: std::sync::atomic::AtomicPtr<c_char> =
+    std::sync::atomic::AtomicPtr::new(ptr::null_mut());
 
 /// Asks the host's `track_info.get` and records the answer (stable id, then compat); returns the result, or
 /// -1 when the host has no `track-info`.
@@ -764,6 +780,13 @@ unsafe fn read_track_info(host: *const clap_host, serial: u32) -> i64 {
             if !info.audio_port_type.is_null() {
                 r.i[5] = pack(CStr::from_ptr(info.audio_port_type).to_bytes());
             }
+            // The first pointer is kept, as a plugin that caches it keeps the first.
+            let _ = CACHED_PORT_TYPE.compare_exchange(
+                ptr::null_mut(),
+                info.audio_port_type.cast_mut(),
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
         }
         record(r);
         i64::from(ok)

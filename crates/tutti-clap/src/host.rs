@@ -25,6 +25,9 @@ use crate::plugin::InstanceId;
 /// The default capacity of a plugin's command queue, in commands: [`Host::command_capacity`].
 pub const DEFAULT_COMMAND_CAPACITY: usize = 256;
 
+/// The default most bytes of plugin data one queued command may copy: [`Host::max_message_bytes`], 64 KiB.
+pub const DEFAULT_MAX_MESSAGE_BYTES: usize = 64 * 1024;
+
 /// The default input-event capacity of a flush on an inactive plugin: 64 events and no raw payload bytes
 /// ([`Host::flush_capacity`]).
 pub const DEFAULT_FLUSH_CAPACITY: EventCapacity = EventCapacity {
@@ -59,6 +62,7 @@ pub struct Host {
     pub(crate) version: CString,
     pub(crate) notify: Option<Notify>,
     command_capacity: usize,
+    max_message_bytes: usize,
     pub(crate) flush_capacity: EventCapacity,
     pub(crate) extensions: HostExtensions,
     pub(crate) audio_rescans: Option<AudioPortsRescan>,
@@ -109,6 +113,7 @@ impl Host {
             version: c_string(version)?,
             notify: None,
             command_capacity: DEFAULT_COMMAND_CAPACITY,
+            max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
             flush_capacity: DEFAULT_FLUSH_CAPACITY,
             extensions: HostExtensions::empty(),
             audio_rescans: None,
@@ -143,6 +148,16 @@ impl Host {
     #[must_use]
     pub fn command_capacity(mut self, capacity: usize) -> Host {
         self.command_capacity = capacity;
+        self
+    }
+
+    /// Sets the most bytes of plugin data one queued command may copy (the default is
+    /// [`DEFAULT_MAX_MESSAGE_BYTES`]): a webview message, an undo change's name and delta, a preset
+    /// location's strings. A plugin call past it is refused (it answers false where CLAP lets it) and counted
+    /// in [`host_events_lost`](crate::plugin::Plugin::host_events_lost); nothing is copied for it.
+    #[must_use]
+    pub fn max_message_bytes(mut self, bytes: usize) -> Host {
+        self.max_message_bytes = bytes;
         self
     }
 
@@ -248,6 +263,12 @@ impl Host {
     ) -> Host {
         self.tuning = Some(crate::callbacks::TuningHost::new(audio, pool));
         self
+    }
+
+    /// The byte cap set with [`max_message_bytes`](Self::max_message_bytes).
+    #[must_use]
+    pub fn max_message_bytes_value(&self) -> usize {
+        self.max_message_bytes
     }
 
     /// The command-queue capacity set with [`command_capacity`](Self::command_capacity).

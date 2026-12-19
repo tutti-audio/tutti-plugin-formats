@@ -5,6 +5,7 @@
 //! side the app implements [`HostContextMenu`] and the binding hands it the plugin's own builder, wrapped as a
 //! `&mut dyn ContextMenuBuilder`.
 
+use std::cell::UnsafeCell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::fmt;
 use std::marker::PhantomData;
@@ -379,8 +380,11 @@ pub(crate) fn target_to_c(target: Option<ContextMenuTarget>) -> Option<clap_cont
 }
 
 /// The app's builder behind the plugin's C builder, with the shared state that guards the app's code.
+///
+/// The app's builder sits in an `UnsafeCell`, so the plugin's C context is only ever a shared reference: the
+/// thread check reads `shared` through it before any `&mut` to the app's builder exists.
 struct AppBuilder<'a> {
-    app: &'a mut dyn ContextMenuBuilder,
+    app: UnsafeCell<&'a mut dyn ContextMenuBuilder>,
     shared: &'a Shared,
 }
 
@@ -451,13 +455,13 @@ unsafe extern "C" fn builder_add_item(
     let Some(ctx) = (unsafe {
         builder
             .as_ref()
-            .and_then(|b| b.ctx.cast::<AppBuilder<'_>>().as_mut())
+            .and_then(|b| b.ctx.cast::<AppBuilder<'_>>().as_ref())
     }) else {
         return false;
     };
-    let AppBuilder { app, shared } = ctx;
-    // The builder is used on the thread it was provided on.
-    if !shared.is_main_context() {
+    let shared = ctx.shared;
+    // The builder is used on the thread it was provided on, checked before the app's builder is borrowed.
+    if !shared.require_main_context() {
         return false;
     }
     shared.guarded(false, || {
@@ -466,7 +470,9 @@ unsafe extern "C" fn builder_add_item(
         };
         // SAFETY: the plugin passes `kind`'s struct, with NUL-terminated strings, valid for the call.
         match unsafe { read_item(kind, item_data) } {
-            Some(item) => app.add_item(item),
+            // SAFETY: this is the main thread of `populate`, where the app's builder was lent for the call;
+            // `add_item` is not re-entered (the app's builder cannot call the plugin's).
+            Some(item) => unsafe { &mut **ctx.app.get() }.add_item(item),
             None => false,
         }
     })
@@ -484,11 +490,14 @@ unsafe extern "C" fn builder_supports(
     }) else {
         return false;
     };
-    if !ctx.shared.is_main_context() {
+    if !ctx.shared.require_main_context() {
         return false;
     }
     ctx.shared.guarded(false, || {
-        ContextMenuItemKind::try_from(item_kind).is_ok_and(|kind| ctx.app.supports(kind))
+        ContextMenuItemKind::try_from(item_kind).is_ok_and(|kind| {
+            // SAFETY: as in `builder_add_item`.
+            unsafe { &**ctx.app.get() }.supports(kind)
+        })
     })
 }
 
@@ -531,12 +540,12 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
                 "the plugin has no populate",
             ));
         };
-        let mut ctx = AppBuilder {
-            app: builder,
+        let ctx = AppBuilder {
+            app: UnsafeCell::new(builder),
             shared: self.shared,
         };
         let c_builder = clap_context_menu_builder {
-            ctx: ptr::from_mut(&mut ctx).cast(),
+            ctx: ptr::from_ref(&ctx).cast_mut().cast(),
             add_item: Some(builder_add_item),
             supports: Some(builder_supports),
         };

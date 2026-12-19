@@ -33,7 +33,10 @@ use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_units::Samples;
 
-use super::{HostBlock, app_trait, block, main_state, queue_command, raise, raise_bits, wake};
+use super::{
+    HostBlock, app_trait, block, bounded_text, main_state, queue_command, queue_command_sized,
+    raise, raise_bits, text_bytes, wake,
+};
 use crate::ext::mini_curve_display::CurveHints;
 use crate::ext::resource_directory::DirectoryAccess;
 use crate::ext::transport_control::TransportRequest;
@@ -99,7 +102,7 @@ unsafe extern "C" fn is_canceled(host: *const clap_host) -> bool {
     block.shared.guarded(false, || {
         // A background call is never on a realtime path: refused there, with no lock and no `Arc` clone.
         if block.shared.is_realtime() || block.shared.is_audio_thread() {
-            return false;
+            return block.shared.refuse_thread();
         }
         block
             .shared
@@ -116,19 +119,22 @@ unsafe extern "C" fn progress(host: *const clap_host, progress: f64, msg: *const
     };
     block.shared.guarded((), || {
         if block.shared.is_realtime() || block.shared.is_audio_thread() {
+            block.shared.refuse_thread();
             return;
         }
         let Some(job) = block.shared.jobs.current() else {
             return;
         };
+        let cap = block.facts.max_message_bytes;
         let message = if msg.is_null() {
             None
         } else {
-            // SAFETY: the plugin passes a NUL-terminated message.
-            unsafe { CStr::from_ptr(msg) }
-                .to_str()
-                .ok()
-                .map(str::to_owned)
+            // SAFETY: the plugin passes a NUL-terminated message; the scan is bounded by the cap.
+            let bytes = unsafe { bounded_text(msg, cap.saturating_add(1)) };
+            // A message past the cap is dropped, not copied.
+            (bytes.len() <= cap)
+                .then(|| std::str::from_utf8(bytes).ok().map(str::to_owned))
+                .flatten()
         };
         job.report(progress, message);
     });
@@ -279,27 +285,27 @@ static UNDO: clap_host_undo = clap_host_undo {
     set_wants_context_updates: Some(set_wants_context_updates),
 };
 
-fn undo(host: *const clap_host, make: impl FnOnce() -> Option<UndoEvent>) {
+fn undo(host: *const clap_host, bytes: usize, make: impl FnOnce() -> Option<UndoEvent>) {
     // SAFETY: the plugin passes the `clap_host` it was given.
     if let Some(block) = unsafe { block(host) } {
-        queue_command(block, || make().map(HostEvent::Undo));
+        queue_command_sized(block, bytes, || make().map(HostEvent::Undo));
     }
 }
 
 unsafe extern "C" fn begin_change(host: *const clap_host) {
-    undo(host, || Some(UndoEvent::BeginChange));
+    undo(host, 0, || Some(UndoEvent::BeginChange));
 }
 
 unsafe extern "C" fn cancel_change(host: *const clap_host) {
-    undo(host, || Some(UndoEvent::CancelChange));
+    undo(host, 0, || Some(UndoEvent::CancelChange));
 }
 
 unsafe extern "C" fn request_undo(host: *const clap_host) {
-    undo(host, || Some(UndoEvent::RequestUndo));
+    undo(host, 0, || Some(UndoEvent::RequestUndo));
 }
 
 unsafe extern "C" fn request_redo(host: *const clap_host) {
-    undo(host, || Some(UndoEvent::RequestRedo));
+    undo(host, 0, || Some(UndoEvent::RequestRedo));
 }
 
 unsafe extern "C" fn change_made(
@@ -309,7 +315,16 @@ unsafe extern "C" fn change_made(
     delta_size: usize,
     delta_can_undo: bool,
 ) {
-    undo(host, || {
+    // The name and the delta are copied: past the host's cap the call is refused and counted.
+    let bytes = if name.is_null() || host.is_null() {
+        0
+    } else {
+        // SAFETY: the plugin passes the `clap_host` it was given, and a NUL-terminated name.
+        let cap = unsafe { block(host) }.map_or(0, |block| block.facts.max_message_bytes);
+        // SAFETY: as above.
+        unsafe { text_bytes(&[name], cap) }.saturating_add(delta_size)
+    };
+    undo(host, bytes, || {
         if name.is_null() {
             return None;
         }
@@ -339,7 +354,7 @@ unsafe extern "C" fn set_wants_context_updates(host: *const clap_host, subscribe
             .undo_subscribed
             .store(subscribed, Ordering::Release);
     }
-    undo(host, || Some(UndoEvent::WantsContextUpdates(subscribed)));
+    undo(host, 0, || Some(UndoEvent::WantsContextUpdates(subscribed)));
 }
 
 // ---- triggers ----
@@ -490,7 +505,7 @@ unsafe extern "C" fn scratch_reserve(host: *const clap_host, bytes: u32, _hint: 
             return false;
         };
         if !shared.is_activating_here() {
-            return false;
+            return shared.refuse_thread();
         }
         let fits = bytes != 0 && bytes as usize <= pool.bytes();
         shared
@@ -538,7 +553,7 @@ unsafe extern "C" fn webview_send(
     if !block.shared.gui_webview.load(Ordering::Acquire) || (buffer.is_null() && size != 0) {
         return false;
     }
-    queue_command(block, || {
+    queue_command_sized(block, size as usize, || {
         let bytes = if size == 0 {
             Vec::new()
         } else {
@@ -588,6 +603,7 @@ unsafe extern "C" fn tuning_get_relative(
             return 0.0;
         };
         if !crate::call_scope::inside(block.shared.id) {
+            block.shared.refuse_thread();
             return 0.0;
         }
         tuning.relative(
@@ -618,6 +634,7 @@ unsafe extern "C" fn tuning_should_play(
             return true;
         };
         if !crate::call_scope::inside(block.shared.id) {
+            block.shared.refuse_thread();
             return true;
         }
         tuning.should_play(Id::new(tuning_id), channel, key)

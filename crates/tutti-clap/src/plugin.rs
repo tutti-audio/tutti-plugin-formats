@@ -5,6 +5,7 @@
 //! [`activate`](Plugin::activate) splits off, and [`AudioThread`] is the audio-thread role it hands out,
 //! one block at a time.
 
+use std::cell::Ref;
 use std::ffi::{CStr, c_char, c_void};
 use std::fmt;
 use std::marker::PhantomData;
@@ -45,7 +46,7 @@ use crate::ext::note_ports::PluginNotePorts;
 use crate::ext::param_indication::PluginParamIndication;
 use crate::ext::params::{Flush, PluginParams};
 #[cfg(unix)]
-use crate::ext::posix_fd_support::{PluginPosixFdSupport, PosixFdFlags};
+use crate::ext::posix_fd_support::{Fds, PluginPosixFdSupport};
 use crate::ext::preset_load::PluginPresetLoad;
 use crate::ext::remote_controls::PluginRemoteControls;
 use crate::ext::render::PluginRender;
@@ -53,7 +54,7 @@ use crate::ext::state::PluginState;
 use crate::ext::state_context::PluginStateContext;
 use crate::ext::surround::PluginSurround;
 use crate::ext::tail::PluginTail;
-use crate::ext::timer_support::{PluginTimerSupport, Timer};
+use crate::ext::timer_support::{PluginTimerSupport, Timers};
 use crate::ext::track_info::{PluginTrackInfo, TrackInfo};
 use crate::ext::voice_info::PluginVoiceInfo;
 use crate::host::{Host, HostEvent, Notices};
@@ -403,6 +404,12 @@ struct Inner {
 /// waits for a block another thread is processing; it panics, and leaks the instance instead of
 /// destroying it, if this thread itself holds the plugin's [`AudioThread`] (a bug as a second `RefCell`
 /// borrow is). [`close`](Self::close) is the call that never waits.
+///
+/// # Panics
+///
+/// The drop panics, as above, when this thread holds the plugin's [`AudioThread`]. It never returns while an
+/// [`AudioThread`] was forgotten with `mem::forget`: the role stays held, and the drop waits for it as it
+/// waits for a block in flight, so use [`close`](Self::close) where an [`AudioThread`] may have leaked.
 pub struct Plugin<S: State = Inactive> {
     inner: ManuallyDrop<Box<Inner>>,
     _state: PhantomData<(S, *const ())>,
@@ -431,9 +438,14 @@ impl Inner {
         }
     }
 
-    /// Deactivates the active plugin: takes the role (waiting for a block in flight when `wait`), ends the
+    /// Deactivates the active plugin: takes the role (`held` when the caller already has it; else waiting for a
+    /// block in flight when `wait`), ends the
     /// activation, stops processing if it is on, and calls `deactivate` with the role released.
-    fn deactivate(&mut self, wait: bool) -> Result<(), Error> {
+    fn deactivate(
+        &mut self,
+        wait: bool,
+        held: Option<MutexGuard<'_, RoleState>>,
+    ) -> Result<(), Error> {
         let Some(role) = self.role.clone() else {
             return Ok(());
         };
@@ -448,10 +460,10 @@ impl Inner {
             // This thread holds an `AudioThread`: waiting for it could never end.
             return Err(busy());
         }
-        let mut state = if wait {
-            role.state.lock()
-        } else {
-            role.state.try_lock().ok_or_else(busy)?
+        let mut state = match held {
+            Some(held) => held,
+            None if wait => role.state.lock(),
+            None => role.state.try_lock().ok_or_else(busy)?,
         };
         // `gone` first: no `enter` gets in from here on. The role is held only to stop processing, which is
         // `[audio-thread]`; the plugin's `deactivate` is `[main-thread & active]` and runs with none held.
@@ -557,12 +569,19 @@ impl Inner {
 
     /// Deactivates if active, then destroys, then drops the host and the entry, in that order.
     fn finish(mut self: Box<Self>, wait: bool) -> Result<(), Box<Inner>> {
-        if !wait
-            && let Some(role) = &self.role
-            && (self.shared.holds_via_enter() || role.state.try_lock().is_none())
-        {
-            // `close` fails before it destroys anything: a plugin given back keeps its gui.
-            return Err(self);
+        // Without waiting, the role's lock is taken here and kept until the plugin is deactivated, so no
+        // other thread can enter between this probe and the deactivation: everything that can refuse is
+        // probed before anything is destroyed.
+        let role = self.role.clone();
+        let mut held = None;
+        if !wait && let Some(role) = &role {
+            if self.shared.holds_via_enter() {
+                return Err(self);
+            }
+            match role.state.try_lock() {
+                Some(guard) => held = Some(guard),
+                None => return Err(self),
+            }
         }
         if wait && self.role.is_some() && self.shared.holds_via_enter() {
             // Before anything waits: a background deactivation's call waits for the role this thread holds,
@@ -582,8 +601,12 @@ impl Inner {
         }
         // CLAP's order: the gui first, then the activation, then the plugin.
         self.gui.destroy(self.plugin, &self.shared);
-        if self.role.is_some() && self.deactivate(wait).is_err() {
-            return Err(self);
+        if self.role.is_some() {
+            if self.deactivate(wait, held.take()).is_err() {
+                return Err(self);
+            }
+        } else {
+            drop(held);
         }
         self.destroy_plugin();
         self.shared.drain_panics();
@@ -653,8 +676,9 @@ impl<S: State> Plugin<S> {
     }
 
     /// How many commands the plugin made that were lost: the queue was full, or the call was made on another
-    /// thread than the main one, inside `process`, or re-entrantly, where the binding cannot queue it.
-    /// Cumulative, never reset on read.
+    /// thread than the main one, inside `process`, or re-entrantly, where the binding cannot queue it, or it
+    /// copied more than [`Host::max_message_bytes`]; and the timer and descriptor changes refused while the
+    /// app held a [`Timers`] or [`Fds`] guard. Cumulative, never reset on read.
     #[must_use]
     pub fn host_events_lost(&self) -> Losses {
         self.inner.shared.commands_lost.get()
@@ -665,6 +689,15 @@ impl<S: State> Plugin<S> {
     #[must_use]
     pub fn panicked(&self) -> u64 {
         self.inner.shared.panicked()
+    }
+
+    /// How many host callbacks of this plugin were refused for the thread they were made on: a
+    /// `[main-thread]` callback from another thread (or inside `process`), an `[audio-thread]` one from a
+    /// thread that does not hold the role. Cumulative, never reset on read, and apart from
+    /// [`host_events_lost`](Self::host_events_lost): a plugin that makes such a call has a bug.
+    #[must_use]
+    pub fn misthreaded(&self) -> u64 {
+        self.inner.shared.misthreaded()
     }
 
     /// Deactivates if needed and destroys the plugin without waiting.
@@ -699,7 +732,15 @@ impl<S: Main> Plugin<S> {
     /// channel count is above `i32::MAX`, or the port type holds a NUL.
     pub fn update_track_info(&mut self, info: Option<TrackInfo>) -> Result<(), Error> {
         let stored = info.as_ref().map(TrackInfo::to_c).transpose()?;
-        self.inner.host.block().main.borrow_mut().track_info = stored;
+        {
+            let mut main = self.inner.host.block().main.borrow_mut();
+            // The header gives a plugin's copy of `audio_port_type` no lifetime: the string of the info it
+            // replaces stays alive until the plugin is destroyed.
+            if let Some(old) = main.track_info.take().and_then(|old| old.into_port_type()) {
+                main.retired_port_types.push(old);
+            }
+            main.track_info = stored;
+        }
         if let Some(track) = PluginTrackInfo::<S>::new(self.inner.plugin) {
             track.changed();
         }
@@ -814,8 +855,8 @@ impl<S: Main> Plugin<S> {
     /// [`timer_support`](Self::timer_support)'s `on_timer` when one is due. Read it again after
     /// [`Changed::TIMERS`](crate::host::Changed::TIMERS).
     ///
-    /// The borrow ends before any call into the plugin (those take `&mut self`), which is when the plugin may
-    /// change the table:
+    /// The guard holds the table: while it is alive the plugin's `register_timer` and `unregister_timer`
+    /// are refused and counted ([`Timers`]), and a call into the plugin cannot overlap it:
     ///
     /// ```compile_fail,E0502
     /// # use tutti_clap::plugin::{Inactive, Plugin};
@@ -826,23 +867,21 @@ impl<S: Main> Plugin<S> {
     /// }
     /// ```
     #[must_use]
-    pub fn timers(&self) -> &[Timer] {
-        // SAFETY: the table changes only inside a host callback on this thread, which runs while a call into
-        // the plugin is in progress; those calls need `&mut self`, so no borrow made here is alive then.
-        unsafe { self.inner.host.block().main.try_borrow_unguarded() }
-            .map_or(&[], |state| state.timers.as_slice())
+    pub fn timers(&self) -> Timers<'_> {
+        Timers(Ref::map(self.inner.host.block().main.borrow(), |state| {
+            state.timers.as_slice()
+        }))
     }
 
     /// The descriptors the plugin registered and the events it wants, in registration order; the app watches
     /// them and calls [`posix_fd_support`](Self::posix_fd_support)'s `on_fd` when one is ready. Read it again
-    /// after [`Changed::FDS`](crate::host::Changed::FDS). The borrow ends before any call into the plugin, as
-    /// for [`timers`](Self::timers).
+    /// after [`Changed::FDS`](crate::host::Changed::FDS). The guard holds the table as [`Timers`] does.
     #[cfg(unix)]
-    pub fn fds(&self) -> impl Iterator<Item = (std::os::fd::RawFd, PosixFdFlags)> + '_ {
-        // SAFETY: as in `timers`.
-        unsafe { self.inner.host.block().main.try_borrow_unguarded() }
-            .into_iter()
-            .flat_map(|state| state.fds.iter().copied())
+    #[must_use]
+    pub fn fds(&self) -> Fds<'_> {
+        Fds(Ref::map(self.inner.host.block().main.borrow(), |state| {
+            state.fds.as_slice()
+        }))
     }
 
     /// The plugin's extensible audio ports (`clap.extensible-audio-ports/1`), if it has them.
@@ -1362,7 +1401,7 @@ impl Plugin<Active> {
     /// this plugin, because the wait could never end.
     pub fn deactivate(self) -> Result<Plugin<Inactive>, DeactivateError> {
         let mut inner = self.into_inner();
-        match inner.deactivate(true) {
+        match inner.deactivate(true, None) {
             Ok(()) => Ok(Plugin::wrap(inner)),
             Err(error) => Err(DeactivateError {
                 plugin: Plugin::wrap(inner),
@@ -1835,6 +1874,11 @@ impl Processor {
 /// The audio-thread role, held: CLAP's `[audio-thread]` calls.
 ///
 /// It is made by [`Processor::enter`] and releases the role when dropped.
+///
+/// Forgetting it (`mem::forget`, a leaked `Rc` cycle) leaves the role held for good, as forgetting a
+/// `std::sync::MutexGuard` leaves its lock held: every later [`Processor::enter`] answers
+/// [`ErrorKind::Busy`] and the drop of the [`Plugin`] waits forever. That is a deadlock, not undefined
+/// behaviour; [`Plugin::close`] never waits and gives the plugin back instead.
 pub struct AudioThread<'a> {
     role: &'a Role,
     guard: MutexGuard<'a, RoleState>,
@@ -1957,6 +2001,13 @@ impl AudioThread<'_> {
     #[must_use]
     pub fn panicked(&self) -> u64 {
         self.role.shared.panicked()
+    }
+
+    /// How many host callbacks of this plugin were refused for the thread they were made on, as
+    /// [`Plugin::misthreaded`].
+    #[must_use]
+    pub fn misthreaded(&self) -> u64 {
+        self.role.shared.misthreaded()
     }
 
     /// What `get_extension` gives for `id`; see [`Plugin::raw_extension`].

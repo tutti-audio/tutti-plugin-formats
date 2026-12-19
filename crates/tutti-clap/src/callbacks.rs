@@ -72,6 +72,7 @@ use crate::shared::{CALLBACK, PARAMS_FLUSH, PROCESS, RESTART, Shared, Word};
 /// What the app fixed before the plugin was made: read from any thread, never written.
 struct Facts {
     extensions: HostExtensions,
+    max_message_bytes: usize,
     audio_rescans: Option<AudioPortsRescan>,
     note_dialects: Option<NoteDialects>,
     thread_pool: Option<Arc<dyn HostThreadPool>>,
@@ -108,6 +109,9 @@ pub(crate) struct MainState {
     queue: VecDeque<HostEvent>,
     capacity: usize,
     pub(crate) track_info: Option<StoredTrackInfo>,
+    /// The `audio_port_type` strings of the track infos that were replaced: a plugin may have kept a pointer
+    /// into one, so they live as long as the host block.
+    pub(crate) retired_port_types: Vec<CString>,
     /// The timers the plugin registered, in registration order.
     pub(crate) timers: Vec<Timer>,
     /// The id the next timer gets.
@@ -129,6 +133,7 @@ impl MainState {
             queue: VecDeque::with_capacity(capacity),
             capacity,
             track_info,
+            retired_port_types: Vec::new(),
             timers: Vec::new(),
             next_timer: 0,
             #[cfg(feature = "unstable-drafts")]
@@ -205,6 +210,7 @@ impl HostHandle {
             notify: host.notify.clone(),
             facts: Facts {
                 extensions: host.extensions,
+                max_message_bytes: host.max_message_bytes_value(),
                 audio_rescans: host.audio_rescans,
                 note_dialects: host.note_dialects,
                 thread_pool: host.thread_pool.clone(),
@@ -283,18 +289,23 @@ fn raise_bits(block: &HostBlock, word: Word, bits: u32) {
         .guarded((), || wake(block, block.shared.raise_bits(word, bits)));
 }
 
-/// Runs `body` on the main-thread state, or answers `refusal` when the call is not on the instance's main
-/// thread (or holds the audio-thread role through `enter`): the one guard of that state.
+/// Runs `body` on the main-thread state; `None` when the call is not on the instance's main thread (or holds
+/// the audio-thread role through `enter`), which is counted in `misthreaded`, or when the state is borrowed
+/// (a re-entrant call, or the app holds a `Timers` or `Fds` guard), which the caller counts: the one guard of
+/// that state.
+fn try_main_state<R>(block: &HostBlock, body: impl FnOnce(&mut MainState) -> R) -> Option<R> {
+    if !block.shared.require_main_context() {
+        return None;
+    }
+    let mut state = block.main.try_borrow_mut().ok()?;
+    Some(body(&mut state))
+}
+
+/// [`try_main_state`] under the panic guard, answering `refusal` for a call it refused.
 fn main_state<R: Copy>(block: &HostBlock, refusal: R, body: impl FnOnce(&mut MainState) -> R) -> R {
-    block.shared.guarded(refusal, || {
-        if !block.shared.is_main_context() {
-            return refusal;
-        }
-        match block.main.try_borrow_mut() {
-            Ok(mut state) => body(&mut state),
-            Err(_) => refusal,
-        }
-    })
+    block
+        .shared
+        .guarded(refusal, || try_main_state(block, body).unwrap_or(refusal))
 }
 
 /// Runs `body` on an app trait object of the main thread, or answers `refusal` when the call is not on the
@@ -306,7 +317,7 @@ fn app_trait<T: ?Sized, R: Copy>(
     refusal: R,
     body: impl FnOnce(&mut T) -> R,
 ) -> R {
-    if !block.shared.is_main_context() {
+    if !block.shared.require_main_context() {
         return refusal;
     }
     let Some(object) = slot else {
@@ -471,7 +482,8 @@ unsafe extern "C" fn ambisonic_changed(host: *const clap_host) {
 }
 
 /// `track_info.get`: copies the stored track into the plugin's struct. Its `audio_port_type` points into the
-/// binding's stored track and is valid during this call only (the header gives it no longer lifetime).
+/// binding's stored track, which (replaced or not) stays alive until the plugin is destroyed, since the header
+/// gives the pointer no lifetime.
 unsafe extern "C" fn track_info_get(host: *const clap_host, info: *mut clap_track_info) -> bool {
     // SAFETY: as above.
     let Some(block) = (unsafe { block(host) }) else {
@@ -583,10 +595,23 @@ unsafe extern "C" fn remote_controls_suggest_page(host: *const clap_host, page_i
 /// Queues a command a callback built, or counts it lost: a call made where main-thread state is out of
 /// reach, one the binding cannot read (a location kind CLAP does not define, a string that is not UTF-8), or
 /// one the full queue refuses.
+#[cfg(feature = "unstable-drafts")]
 fn queue_command(block: &HostBlock, make: impl FnOnce() -> Option<HostEvent>) -> bool {
-    let queued = main_state(block, false, |state| {
-        make().is_some_and(|event| state.push(event))
-    });
+    queue_command_sized(block, 0, make)
+}
+
+/// [`queue_command`] for a command that copies `bytes` of plugin data: refused, and counted lost, when the
+/// copy is past the host's [`Host::max_message_bytes`](crate::host::Host::max_message_bytes), before `make`
+/// copies anything.
+fn queue_command_sized(
+    block: &HostBlock,
+    bytes: usize,
+    make: impl FnOnce() -> Option<HostEvent>,
+) -> bool {
+    let queued = bytes <= block.facts.max_message_bytes
+        && main_state(block, false, |state| {
+            make().is_some_and(|event| state.push(event))
+        });
     if !queued {
         block.shared.commands_lost.add(Losses::lost(1));
     }
@@ -605,7 +630,9 @@ unsafe extern "C" fn preset_load_on_error(
     let Some(block) = (unsafe { block(host) }) else {
         return;
     };
-    queue_command(block, || {
+    // SAFETY: the plugin passes null or NUL-terminated strings.
+    let bytes = unsafe { text_bytes(&[location, load_key, msg], block.facts.max_message_bytes) };
+    queue_command_sized(block, bytes, || {
         // SAFETY: the plugin passes null or NUL-terminated strings.
         unsafe {
             Some(HostEvent::PresetError {
@@ -628,7 +655,9 @@ unsafe extern "C" fn preset_load_loaded(
     let Some(block) = (unsafe { block(host) }) else {
         return;
     };
-    queue_command(block, || {
+    // SAFETY: the plugin passes null or NUL-terminated strings.
+    let bytes = unsafe { text_bytes(&[location, load_key], block.facts.max_message_bytes) };
+    queue_command_sized(block, bytes, || {
         // SAFETY: the plugin passes null or NUL-terminated strings.
         unsafe {
             Some(HostEvent::PresetLoaded {
@@ -810,6 +839,39 @@ unsafe extern "C" fn is_audio_thread(host: *const clap_host) -> bool {
 
 const TARGET: &str = "tutti_clap::plugin";
 
+/// The most bytes of a message the realtime log path reads: the scan for the NUL and for UTF-8 is bounded.
+const REALTIME_LOG_BYTES: usize = 1024;
+
+/// The total length of the C strings `texts` (null counts 0), each scanned up to `cap + 1` bytes: more than
+/// `cap` in all means the command is past the cap.
+///
+/// # Safety
+///
+/// Each text is null or NUL-terminated.
+pub(super) unsafe fn text_bytes(texts: &[*const c_char], cap: usize) -> usize {
+    texts
+        .iter()
+        .filter(|text| !text.is_null())
+        // SAFETY: by the caller's contract.
+        .map(|&text| unsafe { bounded_text(text, cap.saturating_add(1)) }.len())
+        .fold(0, usize::saturating_add)
+}
+
+/// The bytes of the C string at `text`, up to its NUL or `cap` of them.
+///
+/// # Safety
+///
+/// `text` points at a NUL-terminated string, so a read that stops at the NUL stays inside it.
+pub(super) unsafe fn bounded_text<'a>(text: *const c_char, cap: usize) -> &'a [u8] {
+    let mut len = 0;
+    // SAFETY: each read is at an offset below the NUL, which the caller guarantees exists.
+    while len < cap && unsafe { text.add(len).read() } != 0 {
+        len += 1;
+    }
+    // SAFETY: the `len` bytes before it were just read.
+    unsafe { std::slice::from_raw_parts(text.cast::<u8>(), len) }
+}
+
 fn level_of(severity: clap_log_severity) -> Level {
     match severity {
         CLAP_LOG_DEBUG => Level::DEBUG,
@@ -829,11 +891,11 @@ unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, ms
         if msg.is_null() {
             return;
         }
-        // SAFETY: the plugin passes a NUL-terminated message.
-        let bytes = unsafe { CStr::from_ptr(msg) }.to_bytes();
         let level = level_of(severity);
         let instance = block.shared.id.get();
         if block.shared.is_realtime() {
+            // SAFETY: the plugin passes a NUL-terminated message; the scan stops at the NUL or the cap.
+            let bytes = unsafe { bounded_text(msg, REALTIME_LOG_BYTES) };
             // No allocation and no repair: a message that is not UTF-8 is cut where it stops being.
             let text = match std::str::from_utf8(bytes) {
                 Ok(text) => text,
@@ -853,7 +915,8 @@ unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, ms
                 );
             }
         } else {
-            let text = String::from_utf8_lossy(bytes);
+            // SAFETY: the plugin passes a NUL-terminated message.
+            let text = String::from_utf8_lossy(unsafe { CStr::from_ptr(msg) }.to_bytes());
             macro_rules! emit {
                 ($level:expr) => {
                     tracing::event!(target: "tutti_clap::plugin", $level, instance, severity, "{text}")
@@ -867,4 +930,37 @@ unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, ms
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `bounded_text` over a NUL-terminated buffer.
+    fn scan(text: &CStr, cap: usize) -> &[u8] {
+        // SAFETY: a `CStr` is NUL-terminated.
+        unsafe { bounded_text(text.as_ptr(), cap) }
+    }
+
+    #[test]
+    fn a_bounded_scan_stops_at_the_nul_or_the_cap_and_never_reads_past_either() {
+        let text = c"hello";
+        assert_eq!(scan(text, 1024), b"hello");
+        assert_eq!(scan(text, 3), b"hel");
+        assert_eq!(scan(text, 0), b"");
+        let long = CString::new(vec![b'a'; 5000]).unwrap();
+        assert_eq!(scan(&long, REALTIME_LOG_BYTES).len(), REALTIME_LOG_BYTES);
+    }
+
+    #[test]
+    fn the_byte_total_of_texts_counts_one_past_the_cap_and_skips_null() {
+        let (a, b) = (c"abcd", c"efghij");
+        let texts = [a.as_ptr(), ptr::null(), b.as_ptr()];
+        let total = |cap| {
+            // SAFETY: each text is null or a NUL-terminated literal.
+            unsafe { text_bytes(&texts, cap) }
+        };
+        assert_eq!(total(100), 10);
+        assert_eq!(total(4), 4 + 5, "each scan stops one past the cap");
+    }
 }

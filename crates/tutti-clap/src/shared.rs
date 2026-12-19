@@ -135,6 +135,8 @@ pub(crate) struct Shared {
     /// Main-thread commands lost: queue full, or refused for being on the wrong thread, inside `process` or
     /// re-entrant.
     pub(crate) commands_lost: SharedCounter<Losses>,
+    /// Host callbacks refused for the thread they were made on.
+    misthreaded: SharedCounter<u64>,
     /// Payloads caught on a realtime thread, which must not free them there.
     ring: [Mutex<Option<Payload>>; RING],
 }
@@ -171,9 +173,10 @@ impl Shared {
             processing: AtomicPtr::new(std::ptr::null_mut()),
             exec_busy: AtomicBool::new(false),
             commands_lost: SharedCounter::new(),
+            misthreaded: SharedCounter::new(),
             guard: PanicCounter::new(panics.clone()),
             panics,
-            ring: std::array::from_fn(|_| Mutex::new(None)),
+            ring: std::array::from_fn(|_| Mutex::new_initialized(None)),
         }
     }
 
@@ -265,6 +268,17 @@ impl Shared {
 
     pub(crate) fn panicked(&self) -> u64 {
         self.panics.get()
+    }
+
+    /// How many callbacks were refused for the thread they came from.
+    pub(crate) fn misthreaded(&self) -> u64 {
+        self.misthreaded.get()
+    }
+
+    /// Counts one callback refused for its thread; answers `false` so a check reads `ok || refuse`.
+    pub(crate) fn refuse_thread(&self) -> bool {
+        self.misthreaded.add(1);
+        false
     }
 
     /// Whether the app is to be woken for a notice raised now: a thread other than the main thread raised
@@ -415,7 +429,12 @@ impl Shared {
 
     /// Records that the calling thread holds the audio-thread role.
     pub(crate) fn hold(&self, via_enter: bool) {
-        let token = (thread_id::current() << 1) | (usize::from(via_enter) * VIA_ENTER);
+        let thread = thread_id::current();
+        debug_assert!(
+            thread < usize::MAX / 2,
+            "a thread id with its top bit set cannot be a holder token"
+        );
+        let token = (thread << 1) | (usize::from(via_enter) * VIA_ENTER);
         self.holder.store(token, Ordering::SeqCst);
     }
 
@@ -448,6 +467,12 @@ impl Shared {
     /// `enter` (the offline path runs `process` on the main thread, where such a call is refused).
     pub(crate) fn is_main_context(&self) -> bool {
         self.main.is_current() && !self.holds_via_enter()
+    }
+
+    /// [`is_main_context`](Self::is_main_context), counting a refusal in [`misthreaded`](Self::misthreaded):
+    /// the check of a callback that is `[main-thread]` and has no other answer on another thread.
+    pub(crate) fn require_main_context(&self) -> bool {
+        self.is_main_context() || self.refuse_thread()
     }
 }
 

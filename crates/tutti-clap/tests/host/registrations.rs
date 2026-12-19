@@ -114,11 +114,11 @@ mod fds {
     fn descriptors_are_kept_with_their_flags_and_each_change_raises_the_bit() {
         let lib = Lib::plain();
         let mut plugin = make_with(&lib, &timers_host(), INSTRUMENT, None);
-        assert_eq!(plugin.fds().count(), 0);
+        assert_eq!(plugin.fds().len(), 0);
         assert_eq!(lib.host_call(1, op::FD_REGISTER, fd(5, READ | WRITE)), 1);
         assert_eq!(lib.host_call(1, op::FD_REGISTER, fd(9, READ)), 1);
         assert_eq!(
-            plugin.fds().collect::<Vec<_>>(),
+            plugin.fds().to_vec(),
             [
                 (5, PosixFdFlags::READ | PosixFdFlags::WRITE),
                 (9, PosixFdFlags::READ)
@@ -134,12 +134,12 @@ mod fds {
         assert_eq!(plugin.take_notices().changed, Changed::empty());
 
         assert_eq!(lib.host_call(1, op::FD_MODIFY, fd(5, READ)), 1);
-        assert_eq!(plugin.fds().next(), Some((5, PosixFdFlags::READ)));
+        assert_eq!(plugin.fds().first().copied(), Some((5, PosixFdFlags::READ)));
         assert_eq!(lib.host_call(1, op::FD_MODIFY, fd(7, READ)), 0, "unknown");
         assert_eq!(plugin.take_notices().changed, Changed::FDS);
         assert_eq!(lib.host_call(1, op::FD_UNREGISTER, fd(5, 0)), 1);
         assert_eq!(lib.host_call(1, op::FD_UNREGISTER, fd(5, 0)), 0, "unknown");
-        assert_eq!(plugin.fds().collect::<Vec<_>>(), [(9, PosixFdFlags::READ)]);
+        assert_eq!(plugin.fds().to_vec(), [(9, PosixFdFlags::READ)]);
         assert_eq!(plugin.take_notices().changed, Changed::FDS);
 
         let _ = lib.records();
@@ -156,7 +156,7 @@ mod fds {
         let lib = Lib::plain();
         let plugin = make_with(&lib, &timers_host(), INSTRUMENT, None);
         assert_eq!(lib.host_call_elsewhere(op::FD_REGISTER, fd(5, READ)), 0);
-        assert_eq!(plugin.fds().count(), 0);
+        assert_eq!(plugin.fds().len(), 0);
     }
 }
 

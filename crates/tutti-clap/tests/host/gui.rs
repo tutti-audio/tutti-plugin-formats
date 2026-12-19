@@ -132,7 +132,7 @@ fn observed(lib: &Lib, log: &DropLog, name: &'static str, raw: RawWindowHandle) 
     }
 }
 
-fn embedded(plugin: &mut Plugin<Inactive>) {
+pub(crate) fn embedded(plugin: &mut Plugin<Inactive>) {
     plugin
         .gui()
         .unwrap()

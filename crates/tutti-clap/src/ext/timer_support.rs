@@ -4,7 +4,10 @@
 //! [`Changed::TIMERS`](crate::host::Changed::TIMERS) when they change; it never runs a timer. The app
 //! schedules them and calls [`PluginTimerSupport::on_timer`] when one is due.
 
+use std::cell::Ref;
+use std::fmt;
 use std::marker::PhantomData;
+use std::ops::Deref;
 use std::time::Duration;
 
 use clap_sys::ext::timer_support::{CLAP_EXT_TIMER_SUPPORT, clap_plugin_timer_support};
@@ -32,6 +35,31 @@ pub struct Timer {
     /// The period the plugin asked for. CLAP lets a host adjust a short period; the binding keeps what was
     /// asked, and the app that schedules it may adjust it (30 Hz should be allowed).
     pub period: Duration,
+}
+
+/// The timers a plugin registered, read through [`Plugin::timers`](crate::plugin::Plugin::timers): a guard
+/// that dereferences to the slice, in registration order.
+///
+/// While the guard is alive the plugin's `register_timer` and `unregister_timer` are refused (they answer
+/// false and are counted in [`Plugin::host_events_lost`](crate::plugin::Plugin::host_events_lost)), because
+/// a plugin may call them from its own event handling, with no call of the app's in progress. Drop the guard
+/// before the app's event loop runs, and read again after [`Changed::TIMERS`](crate::host::Changed::TIMERS).
+///
+/// It is not `Send`: a plugin's main-thread tables stay on the main thread.
+pub struct Timers<'a>(pub(crate) Ref<'a, [Timer]>);
+
+impl Deref for Timers<'_> {
+    type Target = [Timer];
+
+    fn deref(&self) -> &[Timer] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Timers<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
 }
 
 /// The plugin's timer hook (`clap_plugin_timer_support`).

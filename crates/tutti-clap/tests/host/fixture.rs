@@ -300,6 +300,17 @@ impl Lib {
         }
     }
 
+    /// Makes the plugin's `gui.destroy` call `hook` (or nothing) on the thread that destroys the gui.
+    pub(crate) fn set_destroy_hook(&self, hook: Option<extern "C" fn()>) {
+        // SAFETY: the symbol is the plugin's `tutti_test_set_destroy_hook`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(Option<extern "C" fn()>)>(b"tutti_test_set_destroy_hook ")
+                .expect("tutti_test_set_destroy_hook"))(hook)
+        }
+    }
+
     /// Makes instance `serial` call the host on the calling thread.
     pub(crate) fn host_call(&self, serial: u32, operation: u32, arg: i64) -> i64 {
         // SAFETY: the symbol is the plugin's `tutti_test_host_call`.

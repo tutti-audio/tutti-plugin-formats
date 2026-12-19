@@ -392,6 +392,66 @@ fn a_webview_message_is_queued_whole_and_a_zero_length_one_is_a_message() {
     );
 }
 
+#[test]
+fn a_message_past_the_hosts_byte_cap_is_refused_and_counted_and_copies_nothing() {
+    let lib = lib();
+    let host = host()
+        .offer(HostExtensions::WEBVIEW | HostExtensions::UNDO)
+        .max_message_bytes(10);
+    let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
+    plugin
+        .gui()
+        .unwrap()
+        .create(
+            Some(tutti_clap::ext::gui::WindowApi::Webview),
+            tutti_clap::ext::gui::Embedding::Embedded,
+        )
+        .unwrap();
+    assert_eq!(lib.host_call(1, op::WEBVIEW_SEND, 10), 1, "at the cap");
+    assert_eq!(lib.host_call(1, op::WEBVIEW_SEND, 11), 0, "one past it");
+    assert_eq!(plugin.host_events_lost(), Losses::lost(1));
+    // "Edit" and a 6-byte delta are 10 bytes; "Snapshot" is 8 and has none; a name past the cap is one too.
+    assert_eq!(lib.host_call(1, op::UNDO_CHANGE_MADE, 0), 0);
+    assert_eq!(lib.host_call(1, op::UNDO_CHANGE_MADE, 1), 0);
+    assert_eq!(plugin.host_events_lost(), Losses::lost(1), "both fit");
+    let mut events = Vec::new();
+    while let Some(event) = plugin.next_host_event() {
+        events.push(event);
+    }
+    assert_eq!(events.len(), 3, "{events:?}");
+}
+
+#[test]
+fn an_undo_change_past_the_byte_cap_is_refused_whole() {
+    let lib = lib();
+    let mut plugin = make_with(&lib, &host_with_cap(7), INSTRUMENT, None);
+    assert_eq!(
+        lib.host_call(1, op::UNDO_CHANGE_MADE, 0),
+        0,
+        "name and delta"
+    );
+    assert_eq!(
+        lib.host_call(1, op::UNDO_CHANGE_MADE, 1),
+        0,
+        "the name alone"
+    );
+    assert_eq!(plugin.host_events_lost(), Losses::lost(2));
+    assert!(plugin.next_host_event().is_none());
+}
+
+fn host_with_cap(bytes: usize) -> tutti_clap::host::Host {
+    host().offer(HostExtensions::UNDO).max_message_bytes(bytes)
+}
+
+#[test]
+fn the_default_byte_cap_is_64_kib() {
+    assert_eq!(
+        host().max_message_bytes_value(),
+        tutti_clap::host::DEFAULT_MAX_MESSAGE_BYTES
+    );
+    assert_eq!(tutti_clap::host::DEFAULT_MAX_MESSAGE_BYTES, 64 * 1024);
+}
+
 struct Tuning;
 
 impl HostTuning for Tuning {

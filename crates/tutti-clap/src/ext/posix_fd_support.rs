@@ -4,7 +4,10 @@
 //! [`Changed::FDS`](crate::host::Changed::FDS) when they change; it never polls. The app watches the
 //! descriptors in its own loop and calls [`PluginPosixFdSupport::on_fd`] when one is ready.
 
+use std::cell::Ref;
+use std::fmt;
 use std::marker::PhantomData;
+use std::ops::Deref;
 use std::os::fd::RawFd;
 
 use bitflags::bitflags;
@@ -29,6 +32,31 @@ bitflags! {
         const WRITE = CLAP_POSIX_FD_WRITE;
         /// The descriptor has an error.
         const ERROR = CLAP_POSIX_FD_ERROR;
+    }
+}
+
+/// The descriptors a plugin registered with the events it wants, read through
+/// [`Plugin::fds`](crate::plugin::Plugin::fds): a guard that dereferences to the slice, in registration order.
+///
+/// While the guard is alive the plugin's `register_fd`, `modify_fd` and `unregister_fd` are refused (they
+/// answer false and are counted in [`Plugin::host_events_lost`](crate::plugin::Plugin::host_events_lost)),
+/// because a plugin may call them from its own event handling. Drop the guard before the app's event loop
+/// runs, and read again after [`Changed::FDS`](crate::host::Changed::FDS).
+///
+/// It is not `Send`: a plugin's main-thread tables stay on the main thread.
+pub struct Fds<'a>(pub(crate) Ref<'a, [(RawFd, PosixFdFlags)]>);
+
+impl Deref for Fds<'_> {
+    type Target = [(RawFd, PosixFdFlags)];
+
+    fn deref(&self) -> &[(RawFd, PosixFdFlags)] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Fds<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
     }
 }
 

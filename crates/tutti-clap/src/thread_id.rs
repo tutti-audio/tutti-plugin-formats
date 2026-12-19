@@ -33,3 +33,15 @@ pub(crate) fn current() -> usize {
     }
     MARK.with(|m| std::ptr::from_ref(m) as usize)
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_id_is_nonzero_and_leaves_room_for_the_holder_bit() {
+        let id = super::current();
+        assert_ne!(id, 0);
+        assert!(id < usize::MAX / 2, "{id:#x} needs its top bit");
+        let other = std::thread::spawn(super::current).join().unwrap();
+        assert!(other != 0 && other < usize::MAX / 2 && other != id);
+    }
+}

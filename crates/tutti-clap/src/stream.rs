@@ -93,6 +93,9 @@ impl<'a> Core<'a> {
             self.owner != crate::thread_id::current()
         };
         if off {
+            if let Some(shared) = self.shared {
+                shared.refuse_thread();
+            }
             self.foreign.store(true, Ordering::Release);
         }
         off

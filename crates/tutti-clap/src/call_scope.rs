@@ -32,7 +32,7 @@ thread_local! {
 #[derive(Debug)]
 pub(crate) struct CallScope {
     outer_instance: u64,
-    outer_claim: Option<(usize, usize)>,
+    outer_claim: Option<(*const ScratchPool, usize)>,
     _not_send: std::marker::PhantomData<*const ()>,
 }
 
@@ -46,7 +46,7 @@ impl CallScope {
         });
         CallScope {
             outer_instance: outer.instance,
-            outer_claim: outer.claim.map(|(pool, slot)| (pool as usize, slot)),
+            outer_claim: outer.claim,
             _not_send: std::marker::PhantomData,
         }
     }
@@ -56,9 +56,7 @@ impl Drop for CallScope {
     fn drop(&mut self) {
         let outer = Scope {
             instance: self.outer_instance,
-            claim: self
-                .outer_claim
-                .map(|(pool, slot)| (pool as *const ScratchPool, slot)),
+            claim: self.outer_claim,
         };
         let mine = SCOPE.with(|cell| cell.replace(outer));
         if let Some((pool, slot)) = mine.claim {
