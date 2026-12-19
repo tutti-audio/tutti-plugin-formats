@@ -27,6 +27,7 @@
 )]
 
 pub mod more;
+pub mod ui;
 
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_void};
@@ -189,6 +190,24 @@ pub mod kind {
     /// `param_indication.set_automation`: `i[0]` the param, `i[1]` the state, `i[2]` the colour as `argb`
     /// (-1 for null).
     pub const PARAM_AUTOMATION: u32 = 33;
+    /// A gui call: `i[0]` the operation (`ui::gui_op`), `i[1..4)` its arguments (an api's first eight bytes, a
+    /// size, a window handle), `i[4]` the result, `f[0]` a scale; for `create`, `i[5]` what the host's
+    /// `request_resize` answered from inside it (-1: not asked).
+    pub const GUI: u32 = 34;
+    /// `context_menu.populate` finished: `i[0]` the target's kind (-1 for null), `i[1]` its id, `i[2]` which of
+    /// the seven `add_item` calls the builder accepted (bit n), `i[3]` which of the six kinds it supports.
+    pub const MENU_POPULATED: u32 = 35;
+    /// `context_menu.perform`: `i[0]` the target's kind (-1 for null), `i[1]` its id, `i[2]` the action,
+    /// `i[3]` the answer.
+    pub const MENU_PERFORMED: u32 = 36;
+    /// An item the host added to the plugin's builder: `i[0]` the kind, `i[1]` the label's first eight bytes,
+    /// `i[2]` is-enabled, `i[3]` is-checked, `i[4]` the action, `i[5]` for a kind with no data, 1 if the data
+    /// pointer was non-null.
+    pub const MENU_ITEM: u32 = 37;
+    /// `timer_support.on_timer`: `i[0]` the id.
+    pub const TIMER: u32 = 38;
+    /// `posix_fd_support.on_fd`: `i[0]` the descriptor, `i[1]` the flags.
+    pub const FD: u32 = 39;
 }
 
 /// Bits of [`tutti_test_set_exts`]: the plugin's extensions.
@@ -213,7 +232,12 @@ pub mod ext {
     pub const REMOTE_CONTROLS: u32 = 1 << 17;
     pub const PRESET_LOAD: u32 = 1 << 18;
     pub const PARAM_INDICATION: u32 = 1 << 19;
-    pub const ALL: u32 = (1 << 20) - 1;
+    pub const GUI: u32 = 1 << 20;
+    pub const CONTEXT_MENU: u32 = 1 << 21;
+    pub const THREAD_POOL: u32 = 1 << 22;
+    pub const TIMER_SUPPORT: u32 = 1 << 23;
+    pub const POSIX_FD_SUPPORT: u32 = 1 << 24;
+    pub const ALL: u32 = (1 << 25) - 1;
 }
 
 /// Bits of [`tutti_test_set_fault`]: answers that break a rule.
@@ -264,6 +288,12 @@ pub mod fault {
     pub const PARAM_INDICATION_EMPTY: u32 = 1 << 21;
     /// `activate` calls the host's `latency.changed`.
     pub const LATENCY_IN_ACTIVATE: u32 = 1 << 22;
+    /// `gui.create` asks the host's `request_resize` from inside the call.
+    pub const GUI_RESIZE_IN_CREATE: u32 = 1 << 23;
+    /// `gui.show` and `gui.hide` return false.
+    pub const GUI_REFUSES: u32 = 1 << 24;
+    /// The context-menu entry's label is not UTF-8.
+    pub const MENU_BAD_LABEL: u32 = 1 << 25;
 }
 
 /// Event fields in [`kind::EVENT`] records, by type.
@@ -302,6 +332,11 @@ pub mod mode {
     pub const CLEAR_IN_PROCESS: u32 = 256;
     /// The plugin calls the host's `tail.changed` in `process`.
     pub const TAIL_CHANGED_IN_PROCESS: u32 = 512;
+    /// The plugin asks the host's `thread_pool.request_exec` in `process` (for the tasks of
+    /// `tutti_test_set_exec_tasks`).
+    pub const EXEC_IN_PROCESS: u32 = 1024;
+    /// A task asks `request_exec` again from inside `exec`.
+    pub const EXEC_NESTED: u32 = 2048;
 }
 
 /// Operations of [`tutti_test_host_call`].
@@ -358,6 +393,40 @@ pub mod op {
     pub const PRESET_ON_ERROR: u32 = 39;
     /// `preset_load.loaded(..)`; `arg` picks the scenario.
     pub const PRESET_LOADED: u32 = 40;
+    /// `gui.resize_hints_changed()`.
+    pub const GUI_RESIZE_HINTS_CHANGED: u32 = 41;
+    /// `gui.request_resize(arg >> 32, arg & 0xffff_ffff)`; returns the answer.
+    pub const GUI_REQUEST_RESIZE: u32 = 42;
+    /// `gui.request_show()`; returns the answer.
+    pub const GUI_REQUEST_SHOW: u32 = 43;
+    /// `gui.request_hide()`; returns the answer.
+    pub const GUI_REQUEST_HIDE: u32 = 44;
+    /// `gui.closed(arg != 0)`.
+    pub const GUI_CLOSED: u32 = 45;
+    /// `context_menu.populate(target(arg), builder)` with a builder that records the items as
+    /// `kind::MENU_ITEM`; returns the answer. The target is `arg`'s low byte: 0 null, 1 global, 2 param 7.
+    pub const MENU_POPULATE: u32 = 46;
+    /// `context_menu.perform(target(arg & 0xff), arg >> 8)`; returns the answer.
+    pub const MENU_PERFORM: u32 = 47;
+    /// `context_menu.can_popup()`; returns the answer.
+    pub const MENU_CAN_POPUP: u32 = 48;
+    /// `context_menu.popup(target(arg), 2, 30, 40)`; returns the answer.
+    pub const MENU_POPUP: u32 = 49;
+    /// `thread_pool.request_exec(arg)`; returns the answer.
+    pub const REQUEST_EXEC: u32 = 50;
+    /// `timer_support.register_timer(arg)`; returns the id, or -2 if refused.
+    pub const TIMER_REGISTER: u32 = 51;
+    /// `timer_support.unregister_timer(arg)`; returns the answer.
+    pub const TIMER_UNREGISTER: u32 = 52;
+    /// `posix_fd_support.register_fd(arg >> 8, arg & 0xff)`; returns the answer.
+    pub const FD_REGISTER: u32 = 53;
+    /// `posix_fd_support.modify_fd(arg >> 8, arg & 0xff)`; returns the answer.
+    pub const FD_MODIFY: u32 = 54;
+    /// `posix_fd_support.unregister_fd(arg >> 8)`; returns the answer.
+    pub const FD_UNREGISTER: u32 = 55;
+    /// `event_registry.query(name(arg), &mut id)`: the name is `"clap.core"` for 0, an unknown one for 1, null
+    /// for 2. Returns the answer in bit 0 and the space id (0x1234 if the host left it) above it.
+    pub const EVENT_REGISTRY_QUERY: u32 = 56;
 }
 
 /// The host extension ids [`op::HAS_EXT`] indexes.
@@ -960,7 +1029,7 @@ unsafe extern "C" fn ports_get(
 fn extension_for(id: &CStr) -> *const c_void {
     let present = EXTS.load(Ordering::SeqCst);
     let compat_only = COMPAT_ONLY.load(Ordering::SeqCst);
-    let table: [(u32, &CStr, Option<&CStr>, *const c_void); 20] = [
+    let table: [(u32, &CStr, Option<&CStr>, *const c_void); 25] = [
         (
             ext::AUDIO_PORTS,
             CLAP_EXT_AUDIO_PORTS,
@@ -1080,6 +1149,36 @@ fn extension_for(id: &CStr) -> *const c_void {
             clap_sys::ext::param_indication::CLAP_EXT_PARAM_INDICATION,
             Some(clap_sys::ext::param_indication::CLAP_EXT_PARAM_INDICATION_COMPAT),
             (&raw const more::PARAM_INDICATION_EXT).cast(),
+        ),
+        (
+            ext::GUI,
+            clap_sys::ext::gui::CLAP_EXT_GUI,
+            None,
+            (&raw const ui::GUI_EXT).cast(),
+        ),
+        (
+            ext::CONTEXT_MENU,
+            clap_sys::ext::context_menu::CLAP_EXT_CONTEXT_MENU,
+            Some(clap_sys::ext::context_menu::CLAP_EXT_CONTEXT_MENU_COMPAT),
+            (&raw const ui::CONTEXT_MENU_EXT).cast(),
+        ),
+        (
+            ext::THREAD_POOL,
+            clap_sys::ext::thread_pool::CLAP_EXT_THREAD_POOL,
+            None,
+            (&raw const ui::THREAD_POOL_EXT).cast(),
+        ),
+        (
+            ext::TIMER_SUPPORT,
+            clap_sys::ext::timer_support::CLAP_EXT_TIMER_SUPPORT,
+            None,
+            (&raw const ui::TIMER_SUPPORT_EXT).cast(),
+        ),
+        (
+            ext::POSIX_FD_SUPPORT,
+            clap_sys::ext::posix_fd_support::CLAP_EXT_POSIX_FD_SUPPORT,
+            None,
+            (&raw const ui::POSIX_FD_SUPPORT_EXT).cast(),
         ),
     ];
     for (bit, stable, compat, vtable) in table {
@@ -1971,6 +2070,9 @@ unsafe extern "C" fn plugin_process(
             && let Some(ext) = host_ext::<clap_host_params>(me.host, CLAP_EXT_PARAMS)
         {
             (ext.clear.unwrap())(me.host, 7, CLAP_PARAM_CLEAR_ALL);
+        }
+        if mode & mode::EXEC_IN_PROCESS != 0 {
+            ui::exec_in_process(me.host);
         }
         if mode & mode::LOG_IN_PROCESS != 0 {
             let ext = (host.get_extension.unwrap())(me.host, CLAP_EXT_LOG.as_ptr())

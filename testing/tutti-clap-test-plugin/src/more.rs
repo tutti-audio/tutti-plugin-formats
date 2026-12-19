@@ -550,7 +550,7 @@ pub(super) unsafe fn host_call(host: *const clap_host, operation: u32, arg: i64)
                     (e.loaded.unwrap())(host, kind, location, key);
                 }
             }
-            _ => return None,
+            _ => return super::ui::host_call(host, operation, arg),
         }
         Some(0)
     }
