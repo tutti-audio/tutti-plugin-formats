@@ -11,11 +11,15 @@ use std::sync::Arc;
 
 use clap_sys::entry::clap_plugin_entry;
 use clap_sys::factory::plugin_factory::CLAP_PLUGIN_FACTORY_ID;
+use clap_sys::factory::preset_discovery::{
+    CLAP_PRESET_DISCOVERY_FACTORY_ID, CLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT,
+};
 use libloading::Library;
 use tutti_rt_lock::Mutex;
 
 use crate::error::{Error, ErrorKind, Operation};
 use crate::factory::plugin_factory::PluginFactory;
+use crate::factory::preset_discovery::PresetDiscoveryFactory;
 use crate::version::Version;
 
 /// The slot of each library path ever opened. The table's lock is held only to find or make a slot; a
@@ -210,6 +214,18 @@ impl Entry {
     pub fn plugin_factory(&self) -> Option<PluginFactory<'_>> {
         let raw = self.raw_factory(CLAP_PLUGIN_FACTORY_ID)?;
         Some(PluginFactory::new(self, raw.cast()))
+    }
+
+    /// The library's preset discovery factory, `None` when it has none. `get_factory` is `[thread-safe]`.
+    ///
+    /// Asks for `CLAP_PRESET_DISCOVERY_FACTORY_ID`, then for its `_COMPAT` id (the draft id the header says
+    /// is "100% compatible").
+    #[must_use]
+    pub fn preset_discovery_factory(&self) -> Option<PresetDiscoveryFactory<'_>> {
+        let raw = self
+            .raw_factory(CLAP_PRESET_DISCOVERY_FACTORY_ID)
+            .or_else(|| self.raw_factory(CLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT))?;
+        Some(PresetDiscoveryFactory::new(self, raw.cast()))
     }
 
     /// What `get_factory` gives for `id`, for a factory this crate does not know. Using the pointer is the

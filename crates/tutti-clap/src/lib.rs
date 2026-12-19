@@ -4,7 +4,7 @@
 //!
 //! The modules are CLAP's header tree: [`entry`], [`factory::plugin_factory`], [`plugin`], [`host`],
 //! [`process`], [`audio_buffer`], [`events`], [`fixedpoint`], [`id`], [`version`], [`string_sizes`],
-//! [`color`], [`ext`] (one module per extension header) and [`plugin_features`]. Every item has one path, its header's module; the crate root holds only the errors.
+//! [`timestamp`], [`universal_plugin_id`], [`color`], [`ext`] (one module per extension header) and [`plugin_features`]. Every item has one path, its header's module; the crate root holds only the errors.
 //!
 //! # Trust
 //!
@@ -33,6 +33,8 @@ pub mod plugin;
 pub mod plugin_features;
 pub mod process;
 pub mod string_sizes;
+pub mod timestamp;
+pub mod universal_plugin_id;
 pub mod version;
 
 pub use raw_window_handle;

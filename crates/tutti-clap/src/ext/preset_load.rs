@@ -62,18 +62,24 @@ impl PresetLocationOwned {
                 }
                 // SAFETY: by the caller's contract, a non-null `location` is NUL-terminated.
                 let bytes = unsafe { CStr::from_ptr(location) }.to_bytes();
-                #[cfg(unix)]
-                let path = {
-                    use std::os::unix::ffi::OsStrExt;
-                    PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
-                };
-                #[cfg(not(unix))]
-                let path = PathBuf::from(std::str::from_utf8(bytes).ok()?);
-                Some(Self::File(path))
+                path_from_bytes(bytes).map(Self::File)
             }
             CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN => location.is_null().then_some(Self::Plugin),
             _ => None,
         }
+    }
+}
+
+/// The path a C string holds: any bytes on unix, UTF-8 elsewhere (`None` when it is not).
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Some(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+    }
+    #[cfg(not(unix))]
+    {
+        std::str::from_utf8(bytes).ok().map(PathBuf::from)
     }
 }
 
@@ -101,7 +107,9 @@ fn invalid(reason: &'static str) -> Error {
     )
 }
 
-fn path_to_c(path: &Path) -> Result<CString, Error> {
+/// A path as a C string; `InvalidInput` of `operation` when it holds a NUL (or, off unix, is not UTF-8).
+pub(crate) fn path_to_c(path: &Path, operation: Operation) -> Result<CString, Error> {
+    let invalid = |reason| Error::new(operation, ErrorKind::InvalidInput, reason);
     #[cfg(unix)]
     let bytes = {
         use std::os::unix::ffi::OsStrExt;
@@ -150,9 +158,10 @@ impl<C: Main> PluginPresetLoad<'_, C> {
         load_key: Option<&str>,
     ) -> Result<(), Error> {
         let (kind, path) = match location {
-            PresetLocation::File(path) => {
-                (CLAP_PRESET_DISCOVERY_LOCATION_FILE, Some(path_to_c(path)?))
-            }
+            PresetLocation::File(path) => (
+                CLAP_PRESET_DISCOVERY_LOCATION_FILE,
+                Some(path_to_c(path, Operation::PresetLoadFromLocation)?),
+            ),
             PresetLocation::Plugin => (CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, None),
         };
         let key = load_key

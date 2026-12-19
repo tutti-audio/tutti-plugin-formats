@@ -23,7 +23,7 @@ use crate::shared::Shared;
 
 /// What a panic in the app's `Write` or `Read` said.
 #[derive(Debug)]
-struct PanicMessage(String);
+pub(crate) struct PanicMessage(pub(crate) String);
 
 impl fmt::Display for PanicMessage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

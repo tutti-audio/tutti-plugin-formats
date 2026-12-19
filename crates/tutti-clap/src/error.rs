@@ -58,6 +58,12 @@ pub enum Operation {
     RenderSet,
     /// `clap_plugin_preset_load::from_location`.
     PresetLoadFromLocation,
+    /// `clap_preset_discovery_factory::create`.
+    PresetDiscoveryCreate,
+    /// `clap_preset_discovery_provider::init`.
+    PresetDiscoveryInit,
+    /// `clap_preset_discovery_provider::get_metadata`.
+    PresetDiscoveryMetadata,
     /// `clap_plugin_param_indication::set_mapping`.
     ParamIndicationSetMapping,
     /// `clap_plugin_param_indication::set_automation`.
@@ -115,6 +121,9 @@ impl fmt::Display for Operation {
             Self::StateContextLoad => "load state for a context",
             Self::RenderSet => "set render mode",
             Self::PresetLoadFromLocation => "load preset",
+            Self::PresetDiscoveryCreate => "create preset provider",
+            Self::PresetDiscoveryInit => "initialize preset provider",
+            Self::PresetDiscoveryMetadata => "read preset metadata",
             Self::ParamIndicationSetMapping => "set parameter mapping",
             Self::ParamIndicationSetAutomation => "set parameter automation",
             Self::GuiCreate => "create gui",

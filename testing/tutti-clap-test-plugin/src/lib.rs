@@ -9,7 +9,8 @@
 //! - [`tutti_test_set_mode`], [`tutti_test_set_status`] and [`tutti_test_set_fail_activate`] script the plugin;
 //! - [`tutti_test_set_exts`] and [`tutti_test_set_fault`] choose which extensions it exposes (and under which
 //!   id) and which of its answers are malformed;
-//! - [`tutti_test_host_call`] makes an instance call the host from the calling thread.
+//! - [`tutti_test_host_call`] makes an instance call the host from the calling thread;
+//! - [`discovery::tutti_test_set_discovery`] chooses which preset discovery factory ids it answers.
 //!
 //! Its extensions answer fixed data (see each `*_ext` function) and record what the host sent.
 //!
@@ -26,6 +27,7 @@
     reason = "the plugin stands in for a third party's: every function is the C ABI of CLAP, which is its contract"
 )]
 
+pub mod discovery;
 pub mod more;
 pub mod ui;
 
@@ -88,6 +90,9 @@ use clap_sys::ext::track_info::{
     clap_track_info,
 };
 use clap_sys::factory::plugin_factory::{CLAP_PLUGIN_FACTORY_ID, clap_plugin_factory};
+use clap_sys::factory::preset_discovery::{
+    CLAP_PRESET_DISCOVERY_FACTORY_ID, CLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT,
+};
 use clap_sys::host::clap_host;
 use clap_sys::id::CLAP_INVALID_ID;
 use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
@@ -209,6 +214,25 @@ pub mod kind {
     pub const TIMER: u32 = 38;
     /// `posix_fd_support.on_fd`: `i[0]` the descriptor, `i[1]` the flags.
     pub const FD: u32 = 39;
+    /// The preset discovery factory's `create`: `i[0]` the provider index (-1: no such id), `i[1..4)` the
+    /// indexer's `clap_version`, `i[4]` its name's first eight bytes, `i[5]`, `i[6]` and `i[7]` whether it
+    /// has a vendor, a url and a version.
+    pub const DISCOVERY_CREATE: u32 = 40;
+    /// A provider's `init` began: `i[0]` the provider, `i[1]` the indexer's `get_extension` answered null,
+    /// `i[2]` the indexer's `clap_version.major`.
+    pub const DISCOVERY_INIT: u32 = 41;
+    /// What a `declare_*` answered: `i[0]` the provider, `i[1]` 0 filetype, 1 location or 2 soundpack,
+    /// `i[2]` the answer, `i[3]` 1 when it was made outside `init`.
+    pub const DISCOVERY_DECLARE: u32 = 42;
+    /// A provider's `destroy`: `i[0]` the provider.
+    pub const DISCOVERY_DESTROY: u32 = 43;
+    /// A provider's `get_extension`: `i[0]` the provider, `i[1]` the id's first eight bytes, `i[2]` the
+    /// answer is non-null.
+    pub const DISCOVERY_EXTENSION: u32 = 44;
+    /// A provider's `get_metadata` returned: `i[0]` the provider, `i[1]` the location kind, `i[2]` the
+    /// location is non-null, `i[3]` its first eight bytes, `i[4]` which `begin_preset` calls answered
+    /// true (bit n), `i[5]` the `begin_preset` calls, `i[6]` what it returned.
+    pub const DISCOVERY_METADATA: u32 = 45;
 }
 
 /// Bits of [`tutti_test_set_exts`]: the plugin's extensions.
@@ -835,9 +859,24 @@ unsafe extern "C" fn entry_deinit() {
 }
 
 unsafe extern "C" fn entry_get_factory(id: *const c_char) -> *const c_void {
-    record(rec(kind::GET_FACTORY, 0));
-    if unsafe { CStr::from_ptr(id) } == CLAP_PLUGIN_FACTORY_ID {
+    let id = unsafe { CStr::from_ptr(id) };
+    // `i[0]`: which factory was asked for, 1 plugin, 2 preset discovery, 3 its compat id, 0 another.
+    let mut r = rec(kind::GET_FACTORY, 0);
+    r.i[0] = match id {
+        _ if id == CLAP_PLUGIN_FACTORY_ID => 1,
+        _ if id == CLAP_PRESET_DISCOVERY_FACTORY_ID => 2,
+        _ if id == CLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT => 3,
+        _ => 0,
+    };
+    record(r);
+    if id == CLAP_PLUGIN_FACTORY_ID {
         (&raw const FACTORY).cast()
+    } else if (id == CLAP_PRESET_DISCOVERY_FACTORY_ID
+        && discovery::answers(discovery::FACTORY_STABLE))
+        || (id == CLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT
+            && discovery::answers(discovery::FACTORY_COMPAT))
+    {
+        (&raw const discovery::FACTORY).cast()
     } else {
         ptr::null()
     }

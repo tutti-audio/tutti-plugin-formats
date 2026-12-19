@@ -174,6 +174,18 @@ impl Lib {
         }
     }
 
+    /// Chooses the preset discovery factory ids the plugin answers (`discovery::FACTORY_*` bits) and which
+    /// rules its providers break (`discovery::fault` bits).
+    pub(crate) fn set_discovery(&self, ids: u32, faults: u32) {
+        // SAFETY: the symbol is the plugin's `tutti_test_set_discovery`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(u32, u32)>(b"tutti_test_set_discovery\0")
+                .expect("tutti_test_set_discovery"))(ids, faults);
+        }
+    }
+
     /// Chooses which of the plugin's answers break a rule (`fault` bits).
     pub(crate) fn set_fault(&self, bits: u32) {
         // SAFETY: the symbol is the plugin's `tutti_test_set_fault`.

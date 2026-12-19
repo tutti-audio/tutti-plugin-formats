@@ -15,6 +15,7 @@ mod notices;
 mod params;
 mod pool;
 mod ports;
+mod preset_discovery;
 mod process;
 mod queries;
 mod ranges;
