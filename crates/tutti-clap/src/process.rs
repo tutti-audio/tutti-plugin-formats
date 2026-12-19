@@ -206,6 +206,87 @@ pub struct OutEvents {
     frames: u32,
 }
 
+/// The events of an [`OutEvents`]: see [`OutEvents::iter`].
+///
+/// It is `ExactSizeIterator + FusedIterator` and clones.
+///
+/// ```
+/// use tutti_clap::process::OutEvents;
+///
+/// let out = OutEvents::with_capacity(4, 64);
+/// let mut events = out.iter();
+/// assert_eq!(events.len(), 0);
+/// assert_eq!((&out).into_iter().count(), 0);
+/// assert!(events.next().is_none());
+/// ```
+#[derive(Clone)]
+pub struct OutEventsIter<'a> {
+    arena: &'a [u8],
+    items: std::slice::Iter<'a, Stored>,
+}
+
+impl fmt::Debug for OutEventsIter<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OutEventsIter")
+            .field("remaining", &self.items.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> OutEventsIter<'a> {
+    fn event(&self, stored: &Stored) -> Timed<Event<'a>> {
+        let arena = self.arena;
+        let bytes = |start: usize, len: usize| arena.get(start..start + len).unwrap_or(&[]);
+        let body = match &stored.body {
+            Body::Plain(body) => *body,
+            Body::Sysex {
+                port_index,
+                start,
+                len,
+            } => EventBody::MidiSysex(codec::sysex(*port_index, bytes(*start, *len))),
+            Body::Raw {
+                space_id,
+                type_id,
+                start,
+                len,
+            } => EventBody::Raw(codec::raw(*space_id, *type_id, bytes(*start, *len))),
+        };
+        Timed::new(
+            Samples::new(stored.time as usize),
+            Event {
+                flags: stored.flags,
+                body,
+            },
+        )
+    }
+}
+
+impl<'a> Iterator for OutEventsIter<'a> {
+    type Item = Timed<Event<'a>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let stored = self.items.next()?;
+        Some(self.event(stored))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.items.size_hint()
+    }
+}
+
+impl ExactSizeIterator for OutEventsIter<'_> {}
+
+impl std::iter::FusedIterator for OutEventsIter<'_> {}
+
+impl<'a> IntoIterator for &'a OutEvents {
+    type Item = Timed<Event<'a>>;
+    type IntoIter = OutEventsIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 impl fmt::Debug for OutEvents {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OutEvents")
@@ -243,32 +324,12 @@ impl OutEvents {
     }
 
     /// The events, each with its offset in the block; the payloads borrow the list's arena.
-    pub fn iter(&self) -> impl Iterator<Item = Timed<Event<'_>>> {
-        self.items.iter().map(|stored| {
-            let bytes =
-                |start: usize, len: usize| self.arena.get(start..start + len).unwrap_or(&[]);
-            let body = match &stored.body {
-                Body::Plain(body) => *body,
-                Body::Sysex {
-                    port_index,
-                    start,
-                    len,
-                } => EventBody::MidiSysex(codec::sysex(*port_index, bytes(*start, *len))),
-                Body::Raw {
-                    space_id,
-                    type_id,
-                    start,
-                    len,
-                } => EventBody::Raw(codec::raw(*space_id, *type_id, bytes(*start, *len))),
-            };
-            Timed::new(
-                Samples::new(stored.time as usize),
-                Event {
-                    flags: stored.flags,
-                    body,
-                },
-            )
-        })
+    #[must_use]
+    pub fn iter(&self) -> OutEventsIter<'_> {
+        OutEventsIter {
+            arena: &self.arena,
+            items: self.items.iter(),
+        }
     }
 
     /// Empties the list, keeping its capacity.

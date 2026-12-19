@@ -1,6 +1,7 @@
 //! `note-ports.h`: the note ports a plugin describes, and the dialects a host sends.
 
 use std::fmt;
+use std::iter::FusedIterator;
 use std::marker::PhantomData;
 
 use bitflags::bitflags;
@@ -10,8 +11,9 @@ use clap_sys::ext::note_ports::{
     CLAP_NOTE_PORTS_RESCAN_NAMES, clap_note_port_info, clap_plugin_note_ports,
 };
 
+use crate::error::{Error, Operation};
 use crate::ext::audio_ports::Direction;
-use crate::ext::{View, field};
+use crate::ext::{View, Walk, field};
 use crate::id::Id;
 use crate::plugin::{Main, PluginPtr};
 
@@ -140,22 +142,37 @@ impl<C: Main> PluginNotePorts<'_, C> {
     }
 }
 
-impl<C: Main> PluginNotePorts<'_, C> {
-    /// The number of ports in one direction (`[main-thread]`); 0 when the plugin has no `count`.
+impl<'a, C: Main> PluginNotePorts<'a, C> {
+    /// The ports of one direction in index order (`[main-thread]`), as owned copies.
+    ///
+    /// The iterator knows its length (CLAP's `count`, read once; 0 when the plugin has no `count`), is
+    /// fused and clones. [`get`](Self::get) reads one port by its index, the index `process` names it by.
+    ///
+    /// # Errors
+    ///
+    /// An item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin has no
+    /// `get` or answers false for an index below its count, a port's id is `CLAP_INVALID_ID`, its preferred
+    /// dialect is not one dialect, or a string is not UTF-8.
     #[must_use]
-    pub fn count(&self, direction: Direction) -> u32 {
-        self.view.ext().count.map_or(0, |count| {
+    pub fn ports(&self, direction: Direction) -> NotePortInfos<'_, 'a, C> {
+        let len = self.view.ext().count.map_or(0, |count| {
             // SAFETY: the plugin's own function, with its pointer, on the main thread.
             unsafe { count(self.view.plugin(), direction.is_input()) }
-        })
+        });
+        NotePortInfos(Walk::new(self, len), direction)
     }
 
-    /// The port `index` in one direction (`[main-thread]`); `None` when there is none or the answer breaks a
-    /// rule: an id of `CLAP_INVALID_ID`, a preferred dialect that is not one dialect, or a string that is not
-    /// UTF-8.
-    #[must_use]
-    pub fn get(&self, index: u32, direction: Direction) -> Option<NotePortInfo> {
-        let get = self.view.ext().get?;
+    /// The port `index` in one direction (`[main-thread]`); `Ok(None)` when the plugin has no such port.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when the port's id is `CLAP_INVALID_ID`, its
+    /// preferred dialect is not one dialect, or a string is not UTF-8.
+    pub fn get(&self, index: u32, direction: Direction) -> Result<Option<NotePortInfo>, Error> {
+        let Some(get) = self.view.ext().get else {
+            return Ok(None);
+        };
+        let malformed = |reason| Error::malformed(Operation::NotePortsGet, reason);
         let mut raw = clap_note_port_info {
             id: 0,
             supported_dialects: 0,
@@ -171,13 +188,56 @@ impl<C: Main> PluginNotePorts<'_, C> {
                 &raw mut raw,
             )
         } {
-            return None;
+            return Ok(None);
         }
-        Some(NotePortInfo {
-            id: Id::new(raw.id)?,
+        Ok(Some(NotePortInfo {
+            id: Id::new(raw.id).ok_or_else(|| malformed("a port id is CLAP_INVALID_ID"))?,
             supported_dialects: NoteDialects::from_bits_retain(raw.supported_dialects),
-            preferred_dialect: NoteDialect::try_from(raw.preferred_dialect).ok()?,
-            name: field(&raw.name)?,
-        })
+            preferred_dialect: NoteDialect::try_from(raw.preferred_dialect)
+                .map_err(|_| malformed("a preferred dialect is not one dialect"))?,
+            name: field(&raw.name).ok_or_else(|| malformed("a port name is not UTF-8"))?,
+        }))
     }
 }
+
+/// The ports of a [`PluginNotePorts`] view in one direction: see [`PluginNotePorts::ports`].
+pub struct NotePortInfos<'v, 'a, C>(Walk<'v, PluginNotePorts<'a, C>>, Direction);
+
+impl<C> Clone for NotePortInfos<'_, '_, C> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone(), self.1)
+    }
+}
+
+impl<C> fmt::Debug for NotePortInfos<'_, '_, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("NotePortInfos")
+            .field(&self.0)
+            .field(&self.1)
+            .finish()
+    }
+}
+
+impl<C: Main> Iterator for NotePortInfos<'_, '_, C> {
+    type Item = Result<NotePortInfo, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (view, index) = self.0.step()?;
+        Some(view.get(index, self.1).and_then(|port| {
+            port.ok_or_else(|| {
+                Error::malformed(
+                    Operation::NotePortsGet,
+                    "the plugin has no port for an index below its count",
+                )
+            })
+        }))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.hint()
+    }
+}
+
+impl<C: Main> ExactSizeIterator for NotePortInfos<'_, '_, C> {}
+
+impl<C: Main> FusedIterator for NotePortInfos<'_, '_, C> {}

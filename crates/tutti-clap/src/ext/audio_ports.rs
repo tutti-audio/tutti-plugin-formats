@@ -2,6 +2,7 @@
 
 use std::ffi::{CStr, c_char};
 use std::fmt;
+use std::iter::FusedIterator;
 use std::marker::PhantomData;
 use std::ptr;
 use std::str::Utf8Error;
@@ -19,7 +20,8 @@ use clap_sys::ext::audio_ports::{
 use clap_sys::ext::surround::CLAP_PORT_SURROUND;
 use clap_sys::id::CLAP_INVALID_ID;
 
-use crate::ext::{View, field};
+use crate::error::{Error, Operation};
+use crate::ext::{View, Walk, field};
 use crate::id::Id;
 use crate::plugin::Main;
 
@@ -241,13 +243,19 @@ pub(crate) const EMPTY_INFO: clap_audio_port_info = clap_audio_port_info {
 };
 
 impl AudioPortInfo {
-    /// Reads what the plugin wrote; `None` when the id is `CLAP_INVALID_ID` or a string is not UTF-8.
-    pub(crate) fn read(raw: &clap_audio_port_info) -> Option<AudioPortInfo> {
+    /// Reads what the plugin wrote; [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when the id is
+    /// `CLAP_INVALID_ID` or a string is not UTF-8.
+    pub(crate) fn read(
+        raw: &clap_audio_port_info,
+        operation: Operation,
+    ) -> Result<AudioPortInfo, Error> {
+        let malformed = |reason| Error::malformed(operation, reason);
         // SAFETY: a plugin's `port_type` is null or a NUL-terminated string it keeps for the call.
-        let port_type = unsafe { PortType::read(raw.port_type) }.ok()?;
-        Some(AudioPortInfo {
-            id: Id::new(raw.id)?,
-            name: field(&raw.name)?,
+        let port_type = unsafe { PortType::read(raw.port_type) }
+            .map_err(|_| malformed("a port type is not UTF-8"))?;
+        Ok(AudioPortInfo {
+            id: Id::new(raw.id).ok_or_else(|| malformed("a port id is CLAP_INVALID_ID"))?,
+            name: field(&raw.name).ok_or_else(|| malformed("a port name is not UTF-8"))?,
             flags: AudioPortFlags::from_bits_retain(raw.flags),
             channel_count: raw.channel_count,
             port_type,
@@ -270,7 +278,7 @@ impl AudioPortInfo {
 /// use tutti_clap::ext::audio_ports::Direction;
 ///
 /// fn outputs(plugin: &mut Plugin<Inactive>) -> u32 {
-///     plugin.audio_ports().map_or(0, |ports| ports.count(Direction::Output))
+///     plugin.audio_ports().map_or(0, |ports| ports.ports(Direction::Output).len() as u32)
 /// }
 /// # let _ = outputs;
 /// ```
@@ -289,21 +297,36 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
     }
 }
 
-impl<C: Main> PluginAudioPorts<'_, C> {
-    /// The number of ports in one direction (`[main-thread]`); 0 when the plugin has no `count`.
+impl<'a, C: Main> PluginAudioPorts<'a, C> {
+    /// The ports of one direction in index order (`[main-thread]`), as owned copies.
+    ///
+    /// The iterator knows its length (CLAP's `count`, read once; 0 when the plugin has no `count`), is
+    /// fused and clones. [`get`](Self::get) reads one port by its index, the index `process` names it by.
+    ///
+    /// # Errors
+    ///
+    /// An item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin has no
+    /// `get` or answers false for an index below its count, a port's id is `CLAP_INVALID_ID`, or a string
+    /// is not UTF-8.
     #[must_use]
-    pub fn count(&self, direction: Direction) -> u32 {
-        self.view.ext().count.map_or(0, |count| {
+    pub fn ports(&self, direction: Direction) -> AudioPortInfos<'_, 'a, C> {
+        let len = self.view.ext().count.map_or(0, |count| {
             // SAFETY: the plugin's own function, with its pointer, on the main thread.
             unsafe { count(self.view.plugin(), direction.is_input()) }
-        })
+        });
+        AudioPortInfos(Walk::new(self, len), direction)
     }
 
-    /// The port `index` in one direction (`[main-thread]`); `None` when the plugin has no such port or its
-    /// answer breaks a rule: an id of `CLAP_INVALID_ID`, or a string that is not UTF-8.
-    #[must_use]
-    pub fn get(&self, index: u32, direction: Direction) -> Option<AudioPortInfo> {
-        let get = self.view.ext().get?;
+    /// The port `index` in one direction (`[main-thread]`); `Ok(None)` when the plugin has no such port.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when the port's id is `CLAP_INVALID_ID` or a
+    /// string is not UTF-8.
+    pub fn get(&self, index: u32, direction: Direction) -> Result<Option<AudioPortInfo>, Error> {
+        let Some(get) = self.view.ext().get else {
+            return Ok(None);
+        };
         let mut info = EMPTY_INFO;
         // SAFETY: the plugin's own function; `info` is a writable `clap_audio_port_info`.
         let found = unsafe {
@@ -314,6 +337,50 @@ impl<C: Main> PluginAudioPorts<'_, C> {
                 &raw mut info,
             )
         };
-        found.then(|| AudioPortInfo::read(&info)).flatten()
+        found
+            .then(|| AudioPortInfo::read(&info, Operation::AudioPortsGet))
+            .transpose()
     }
 }
+
+/// The ports of a [`PluginAudioPorts`] view in one direction: see [`PluginAudioPorts::ports`].
+pub struct AudioPortInfos<'v, 'a, C>(Walk<'v, PluginAudioPorts<'a, C>>, Direction);
+
+impl<C> Clone for AudioPortInfos<'_, '_, C> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone(), self.1)
+    }
+}
+
+impl<C> fmt::Debug for AudioPortInfos<'_, '_, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("AudioPortInfos")
+            .field(&self.0)
+            .field(&self.1)
+            .finish()
+    }
+}
+
+impl<C: Main> Iterator for AudioPortInfos<'_, '_, C> {
+    type Item = Result<AudioPortInfo, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (view, index) = self.0.step()?;
+        Some(view.get(index, self.1).and_then(|port| {
+            port.ok_or_else(|| {
+                Error::malformed(
+                    Operation::AudioPortsGet,
+                    "the plugin has no port for an index below its count",
+                )
+            })
+        }))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.hint()
+    }
+}
+
+impl<C: Main> ExactSizeIterator for AudioPortInfos<'_, '_, C> {}
+
+impl<C: Main> FusedIterator for AudioPortInfos<'_, '_, C> {}

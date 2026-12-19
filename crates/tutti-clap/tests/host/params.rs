@@ -37,8 +37,9 @@ fn the_plugins_parameters_are_described_as_it_declared_them() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     let params = plugin.params().expect("the plugin has parameters");
-    assert_eq!(params.count(), 3);
-    let first = params.info(0).unwrap();
+    assert_eq!(params.iter().len(), 3);
+    let mut infos = params.iter();
+    let first = infos.next().unwrap().unwrap();
     assert_eq!(
         ParamInfo {
             cookie: None,
@@ -56,13 +57,15 @@ fn the_plugins_parameters_are_described_as_it_declared_them() {
         }
     );
     assert!(first.cookie.is_some(), "the plugin gave a cookie");
-    let mode = params.info(1).unwrap();
+    let mode = infos.next().unwrap().unwrap();
     assert_eq!(
         mode.flags,
         ParamInfoFlags::IS_STEPPED | ParamInfoFlags::IS_ENUM
     );
     assert_eq!(mode.cookie, None, "a null cookie is none");
-    assert_eq!(params.info(3), None, "no such index");
+    assert!(infos.next().unwrap().is_ok());
+    assert!(infos.next().is_none(), "no parameter past the count");
+    assert!(infos.next().is_none(), "fused");
 }
 
 #[test]
@@ -122,10 +125,21 @@ fn info_that_breaks_a_range_the_header_states_is_refused() {
         let lib = Lib::plain();
         let mut plugin = make(&lib.entry(), INSTRUMENT);
         let params = plugin.params().unwrap();
-        assert!(params.info(index).is_some(), "sane before the fault");
+        assert!(
+            params.iter().all(|info| info.is_ok()),
+            "sane before the fault"
+        );
         lib.set_fault(bits);
-        assert_eq!(params.info(index), None, "fault {bits}");
-        assert!(params.info(0).is_some(), "the other parameters are fine");
+        let infos: Vec<_> = params.iter().collect();
+        assert_eq!(infos.len(), 3, "the walk goes on past a bad parameter");
+        for (i, info) in infos.iter().enumerate() {
+            if i == index {
+                let error = info.as_ref().unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::Malformed, "fault {bits}");
+            } else {
+                assert!(info.is_ok(), "the other parameters are fine");
+            }
+        }
     }
 }
 
@@ -303,7 +317,15 @@ fn a_cookie_from_before_a_rescan_of_everything_arrives_as_null() {
     let lib = Lib::plain();
     let host = host().offer(HostExtensions::PARAMS);
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
-    let issued = plugin.params().unwrap().info(0).unwrap().cookie.unwrap();
+    let issued = plugin
+        .params()
+        .unwrap()
+        .iter()
+        .next()
+        .unwrap()
+        .unwrap()
+        .cookie
+        .unwrap();
     let (mut plugin, mut processor) = activate(plugin);
     let echo = |cookie| {
         event(EventBody::ParamValue(ParamValue {
@@ -334,7 +356,15 @@ fn a_cookie_from_before_a_rescan_of_everything_arrives_as_null() {
         "invalidated by rescan(ALL)"
     );
     // A cookie issued after it is good again.
-    let fresh = plugin.params().unwrap().info(0).unwrap().cookie.unwrap();
+    let fresh = plugin
+        .params()
+        .unwrap()
+        .iter()
+        .next()
+        .unwrap()
+        .unwrap()
+        .cookie
+        .unwrap();
     assert_ne!(fresh, issued);
     assert_eq!(send(&mut processor, fresh), PLUGIN_COOKIE as i64);
 }
@@ -348,7 +378,15 @@ fn a_stale_cookie_into_an_inactive_flush_arrives_null() {
         INSTRUMENT,
         None,
     );
-    let issued = plugin.params().unwrap().info(0).unwrap().cookie.unwrap();
+    let issued = plugin
+        .params()
+        .unwrap()
+        .iter()
+        .next()
+        .unwrap()
+        .unwrap()
+        .cookie
+        .unwrap();
     let mut out = OutEvents::with_capacity(16, 64);
     let mut flush = |plugin: &mut tutti_clap::plugin::Plugin<tutti_clap::plugin::Inactive>| {
         let items = [at(

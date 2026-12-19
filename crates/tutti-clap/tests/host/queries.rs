@@ -108,26 +108,30 @@ fn render_mode_is_set_and_its_refusal_is_an_error() {
 fn note_names_use_none_for_every_and_refuse_a_value_out_of_range() {
     let (lib, mut plugin) = plain();
     let names = plugin.note_name().unwrap();
-    assert_eq!(names.count(), 3);
-    let kick = names.get(0).unwrap();
+    assert_eq!(names.note_names().len(), 3);
+    let mut walk = names.note_names();
+    let kick = walk.next().unwrap().unwrap();
     assert_eq!(kick.name, "Kick");
     assert_eq!((kick.port, kick.channel), (None, None));
     assert_eq!(kick.key, NoteNumber::new(36));
-    let snare = names.get(1).unwrap();
+    let snare = walk.next().unwrap().unwrap();
     assert_eq!(snare.port, PortIndex::new(0));
     assert_eq!(snare.key, NoteNumber::new(38));
     assert_eq!(snare.channel, MidiChannel::new(9));
-    let all = names.get(2).unwrap();
+    let all = walk.next().unwrap().unwrap();
     assert_eq!((all.port, all.key, all.channel), (None, None, None));
-    assert_eq!(names.get(3), None);
+    assert!(walk.next().is_none());
 
     lib.set_fault(fault::NOTE_NAME_BAD_KEY);
+    let names = plugin.note_name().unwrap();
+    let walk: Vec<_> = names.note_names().collect();
+    assert_eq!(walk.len(), 3, "the walk goes on past a bad name");
     assert_eq!(
-        plugin.note_name().unwrap().get(1),
-        None,
+        walk[1].as_ref().unwrap_err().kind(),
+        ErrorKind::Malformed,
         "key 200 is no note number"
     );
-    assert!(plugin.note_name().unwrap().get(0).is_some());
+    assert!(walk[0].is_ok());
 }
 
 #[test]
@@ -151,8 +155,9 @@ fn voice_info_breaking_its_range_is_refused() {
 fn a_remote_controls_page_maps_unused_controls_to_none() {
     let (lib, mut plugin) = plain();
     let pages = plugin.remote_controls().unwrap();
-    assert_eq!(pages.count(), 2);
-    let page = pages.get(0).unwrap();
+    assert_eq!(pages.pages().len(), 2);
+    let mut walk = pages.pages();
+    let page = walk.next().unwrap().unwrap();
     assert_eq!(page.section_name, "Main");
     assert_eq!(page.page_name, "Perf");
     assert_eq!(page.page_id, Id::new(1).unwrap());
@@ -170,17 +175,21 @@ fn a_remote_controls_page_maps_unused_controls_to_none() {
         ]
     );
     assert!(!page.is_for_preset);
-    let preset = pages.get(1).unwrap();
+    let preset = walk.next().unwrap().unwrap();
     assert!(preset.is_for_preset);
     assert_eq!(preset.param_ids.iter().flatten().count(), 1);
-    assert_eq!(pages.get(2), None);
+    assert!(walk.next().is_none());
 
     lib.set_fault(fault::REMOTE_BAD_PAGE_ID);
+    let pages = plugin.remote_controls().unwrap();
+    let walk: Vec<_> = pages.pages().collect();
+    assert_eq!(walk.len(), 2);
     assert_eq!(
-        plugin.remote_controls().unwrap().get(1),
-        None,
+        walk[1].as_ref().unwrap_err().kind(),
+        ErrorKind::Malformed,
         "a page's id is never CLAP_INVALID_ID"
     );
+    assert!(walk[0].is_ok());
 }
 
 #[test]
@@ -190,9 +199,16 @@ fn remote_controls_preset_load_and_param_indication_work_through_their_compat_id
         ext::ALL,
         ext::REMOTE_CONTROLS | ext::PRESET_LOAD | ext::PARAM_INDICATION,
     );
-    assert_eq!(plugin.remote_controls().unwrap().count(), 2);
+    assert_eq!(plugin.remote_controls().unwrap().pages().len(), 2);
     assert_eq!(
-        plugin.remote_controls().unwrap().get(0).unwrap().page_name,
+        plugin
+            .remote_controls()
+            .unwrap()
+            .pages()
+            .next()
+            .unwrap()
+            .unwrap()
+            .page_name,
         "Perf"
     );
     plugin

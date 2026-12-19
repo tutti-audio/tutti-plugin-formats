@@ -49,6 +49,20 @@ pub enum Operation {
     ParamsFlush,
     /// `clap_plugin_params::text_to_value`.
     ParamsTextToValue,
+    /// `clap_plugin_params::get_info`.
+    ParamsInfo,
+    /// `clap_plugin_note_name::get`.
+    NoteNameGet,
+    /// `clap_plugin_remote_controls::get`.
+    RemoteControlsGet,
+    /// `clap_plugin_audio_ports::get`.
+    AudioPortsGet,
+    /// `clap_plugin_note_ports::get`.
+    NotePortsGet,
+    /// `clap_plugin_audio_ports_config::get`.
+    AudioPortsConfigGet,
+    /// `clap_plugin_audio_ports_config_info::get`.
+    AudioPortsConfigInfoGet,
     /// [`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info), and the track info
     /// [`create_plugin`](crate::factory::plugin_factory::PluginFactory::create_plugin) is given.
     TrackInfo,
@@ -189,6 +203,13 @@ impl fmt::Display for Operation {
             Self::AmbisonicConfigSupported => "ask whether an ambisonic config is supported",
             Self::ParamsFlush => "flush parameters",
             Self::ParamsTextToValue => "convert parameter text",
+            Self::ParamsInfo => "read a parameter's info",
+            Self::NoteNameGet => "read a note name",
+            Self::RemoteControlsGet => "read a remote controls page",
+            Self::AudioPortsGet => "read an audio port",
+            Self::NotePortsGet => "read a note port",
+            Self::AudioPortsConfigGet => "read an audio ports configuration",
+            Self::AudioPortsConfigInfoGet => "read an audio port of a configuration",
             Self::TrackInfo => "update track info",
             Self::StateSave => "save the state",
             Self::StateContextSave => "save the state for a context",
@@ -421,6 +442,11 @@ impl Error {
             reason: reason.into(),
             source: Some(Box::new(source)),
         }
+    }
+
+    /// A plugin that broke a rule of CLAP's ABI or of a header.
+    pub(crate) fn malformed(operation: Operation, reason: &'static str) -> Self {
+        Self::new(operation, ErrorKind::Malformed, reason)
     }
 
     /// The error of a plugin or library whose `clap_version` is not compatible.

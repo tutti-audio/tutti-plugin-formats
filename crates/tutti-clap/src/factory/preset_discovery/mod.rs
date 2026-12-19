@@ -114,13 +114,13 @@ pub struct ProviderDescriptor {
 
 /// The provider descriptors of a [`PresetDiscoveryFactory`]: see [`PresetDiscoveryFactory::descriptors`].
 #[derive(Debug, Clone)]
-pub struct Descriptors<'f, 'a> {
+pub struct ProviderDescriptors<'f, 'a> {
     factory: &'f PresetDiscoveryFactory<'a>,
     next: u32,
     len: u32,
 }
 
-impl Iterator for Descriptors<'_, '_> {
+impl Iterator for ProviderDescriptors<'_, '_> {
     type Item = Result<ProviderDescriptor, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -152,9 +152,9 @@ impl Iterator for Descriptors<'_, '_> {
     }
 }
 
-impl ExactSizeIterator for Descriptors<'_, '_> {}
+impl ExactSizeIterator for ProviderDescriptors<'_, '_> {}
 
-impl FusedIterator for Descriptors<'_, '_> {}
+impl FusedIterator for ProviderDescriptors<'_, '_> {}
 
 /// A library's preset discovery factory, borrowed from its [`Entry`].
 ///
@@ -192,13 +192,13 @@ impl<'a> PresetDiscoveryFactory<'a> {
     /// the count, a string of the descriptor is not UTF-8, or it has no id or name; invalid text is never
     /// repaired.
     #[must_use]
-    pub fn descriptors(&self) -> Descriptors<'_, 'a> {
+    pub fn descriptors(&self) -> ProviderDescriptors<'_, 'a> {
         // SAFETY: the factory's own function with its own pointer; CLAP makes it thread-safe.
         let len = self
             .vtable()
             .count
             .map_or(0, |count| unsafe { count(self.raw.as_ptr()) });
-        Descriptors {
+        ProviderDescriptors {
             factory: self,
             next: 0,
             len,

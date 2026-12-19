@@ -55,7 +55,8 @@ fn a_descriptor_prints_name_id_and_version() {
     let descriptor = entry
         .plugin_factory()
         .unwrap()
-        .plugin_descriptor(0)
+        .descriptors()
+        .next()
         .unwrap()
         .unwrap();
     let text = descriptor.to_string();

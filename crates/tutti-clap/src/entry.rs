@@ -69,7 +69,7 @@ unsafe impl Sync for EntryData {}
 ///
 /// let entry = Entry::open("/usr/lib/clap/example.clap")?;
 /// let factory = entry.plugin_factory().expect("a plugin library has a plugin factory");
-/// println!("{} plugins", factory.plugin_count());
+/// println!("{} plugins", factory.descriptors().len());
 /// # Ok::<(), tutti_clap::Error>(())
 /// ```
 #[derive(Debug)]

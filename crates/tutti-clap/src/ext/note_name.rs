@@ -1,13 +1,16 @@
 //! `note-name.h`: the names a plugin gives to notes, such as a drum map.
 
+use std::fmt;
+use std::iter::FusedIterator;
 use std::marker::PhantomData;
 
 use clap_sys::ext::note_name::{CLAP_EXT_NOTE_NAME, clap_note_name, clap_plugin_note_name};
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
 
+use crate::error::{Error, Operation};
 use crate::events::PortIndex;
-use crate::ext::{View, field};
+use crate::ext::{View, Walk, field};
 use crate::plugin::{Main, PluginPtr};
 use crate::string_sizes::NAME_SIZE;
 
@@ -49,7 +52,7 @@ fn wildcard<T>(raw: i16, make: impl FnOnce(i16) -> Option<T>) -> Option<Option<T
     }
 }
 
-impl<C: Main> PluginNoteName<'_, C> {
+impl<'a, C: Main> PluginNoteName<'a, C> {
     pub(crate) fn new(plugin: PluginPtr) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_NOTE_NAME])?,
@@ -57,20 +60,32 @@ impl<C: Main> PluginNoteName<'_, C> {
         })
     }
 
-    /// The number of note names (`[main-thread]`); 0 when the plugin has no `count`.
+    /// The note names in index order (`[main-thread]`), as owned copies.
+    ///
+    /// The iterator knows its length (CLAP's `count`, read once; 0 when the plugin has no `count`), is
+    /// fused and clones.
+    ///
+    /// # Errors
+    ///
+    /// An item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin has no `get` or answers false for an
+    /// index below its count, a port, key or channel is neither `-1` nor in range, or the name is not
+    /// UTF-8.
     #[must_use]
-    pub fn count(&self) -> u32 {
-        self.view.ext().count.map_or(0, |count| {
+    pub fn note_names(&self) -> NoteNames<'_, 'a, C> {
+        let len = self.view.ext().count.map_or(0, |count| {
             // SAFETY: the plugin's own function, on the main thread.
             unsafe { count(self.view.plugin()) }
-        })
+        });
+        NoteNames(Walk::new(self, len))
     }
 
-    /// The note name at `index` (`[main-thread]`); `None` when there is none, or the answer breaks a rule: a
-    /// port, key or channel that is neither `-1` nor in range, or a name that is not UTF-8.
-    #[must_use]
-    pub fn get(&self, index: u32) -> Option<NoteName> {
-        let get = self.view.ext().get?;
+    fn read(&self, index: u32) -> Result<NoteName, Error> {
+        let malformed = |reason| Error::malformed(Operation::NoteNameGet, reason);
+        let get = self
+            .view
+            .ext()
+            .get
+            .ok_or_else(|| malformed("the plugin has no get for an index below its count"))?;
         let mut raw = clap_note_name {
             name: [0; NAME_SIZE],
             port: -1,
@@ -79,13 +94,50 @@ impl<C: Main> PluginNoteName<'_, C> {
         };
         // SAFETY: the plugin's own function; `raw` is a writable `clap_note_name`.
         if !unsafe { get(self.view.plugin(), index, &raw mut raw) } {
-            return None;
+            return Err(malformed(
+                "the plugin has no note name for an index below its count",
+            ));
         }
-        Some(NoteName {
-            name: field(&raw.name)?,
-            port: wildcard(raw.port, PortIndex::new)?,
-            key: wildcard(raw.key, |k| NoteNumber::new(u8::try_from(k).ok()?))?,
-            channel: wildcard(raw.channel, |c| MidiChannel::new(u8::try_from(c).ok()?))?,
+        Ok(NoteName {
+            name: field(&raw.name).ok_or_else(|| malformed("a note name is not UTF-8"))?,
+            port: wildcard(raw.port, PortIndex::new)
+                .ok_or_else(|| malformed("a note name's port is out of range"))?,
+            key: wildcard(raw.key, |k| NoteNumber::new(u8::try_from(k).ok()?))
+                .ok_or_else(|| malformed("a note name's key is out of range"))?,
+            channel: wildcard(raw.channel, |c| MidiChannel::new(u8::try_from(c).ok()?))
+                .ok_or_else(|| malformed("a note name's channel is out of range"))?,
         })
     }
 }
+
+/// The note names of a [`PluginNoteName`] view: see [`PluginNoteName::note_names`].
+pub struct NoteNames<'v, 'a, C>(Walk<'v, PluginNoteName<'a, C>>);
+
+impl<C> Clone for NoteNames<'_, '_, C> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<C> fmt::Debug for NoteNames<'_, '_, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("NoteNames").field(&self.0).finish()
+    }
+}
+
+impl<C: Main> Iterator for NoteNames<'_, '_, C> {
+    type Item = Result<NoteName, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (view, index) = self.0.step()?;
+        Some(view.read(index))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.hint()
+    }
+}
+
+impl<C: Main> ExactSizeIterator for NoteNames<'_, '_, C> {}
+
+impl<C: Main> FusedIterator for NoteNames<'_, '_, C> {}

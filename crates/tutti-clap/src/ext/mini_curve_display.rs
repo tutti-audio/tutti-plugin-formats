@@ -129,9 +129,10 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
         })
     }
 
-    /// How many curves the plugin wants painted; 0 without `get_curve_count`.
+    /// How many curves the plugin wants painted; 0 without `get_curve_count`. [`axis_names`](Self::axis_names)
+    /// reports it as its length.
     #[must_use]
-    pub fn curve_count(&mut self) -> u32 {
+    fn curve_count(&mut self) -> u32 {
         self.view.ext().get_curve_count.map_or(0, |count| {
             // SAFETY: the plugin's own function, on the main thread.
             unsafe { count(self.view.plugin()) }

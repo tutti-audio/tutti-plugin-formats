@@ -437,7 +437,14 @@ fn a_trigger_event_carries_its_cookie_until_a_rescan_all_ends_the_trigger_epoch(
         "the cookie of an ended epoch is null"
     );
     // A parameter cookie is no trigger cookie.
-    let param = plugin.params().unwrap().info(0).unwrap().cookie;
+    let param = plugin
+        .params()
+        .unwrap()
+        .iter()
+        .next()
+        .unwrap()
+        .unwrap()
+        .cookie;
     assert_eq!(
         send(
             &mut plugin,
@@ -648,7 +655,7 @@ fn the_webview_gives_its_uri_whole_streams_a_resource_and_receives_messages() {
 fn the_mini_curve_is_rendered_only_while_observed_and_axis_names_are_one_iterator() {
     let (lib, mut plugin) = rig();
     let mut curve = plugin.mini_curve_display().unwrap();
-    assert_eq!(curve.curve_count(), 2);
+    assert_eq!(curve.axis_names().len(), 2);
     let (mut a, mut b, mut c) = ([0u16; 4], [0u16; 3], [0u16; 2]);
     let mut curves = [
         CurveData {

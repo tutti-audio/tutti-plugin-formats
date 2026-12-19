@@ -67,11 +67,11 @@ fn audio_and_note_port_reads_are_available_on_an_active_plugin_for_a_names_resca
     let lib = Lib::plain();
     let (mut plugin, _processor) = activate(make(&lib.entry(), INSTRUMENT));
     let ports = plugin.audio_ports().unwrap();
-    assert_eq!(ports.count(Direction::Output), 1);
-    assert_eq!(ports.get(0, Direction::Output).unwrap().name, "p");
+    assert_eq!(ports.ports(Direction::Output).len(), 1);
+    assert_eq!(ports.get(0, Direction::Output).unwrap().unwrap().name, "p");
     let notes = plugin.note_ports().unwrap();
-    assert!(notes.count(Direction::Input) >= 1);
-    assert!(notes.get(0, Direction::Input).is_some());
+    assert!(notes.ports(Direction::Input).len() >= 1);
+    assert!(notes.get(0, Direction::Input).unwrap().is_some());
 }
 
 #[test]
@@ -120,11 +120,12 @@ fn a_descriptor_with_a_blank_id_or_name_or_an_old_version_is_refused() {
         lib.set_fault(bit);
         let entry = lib.entry();
         let factory = entry.plugin_factory().unwrap();
-        let error = factory.plugin_descriptor(0).expect_err(what);
+        let mut descriptors = factory.descriptors();
+        let error = descriptors.next().unwrap().expect_err(what);
         assert_eq!(error.kind(), expected, "{what}");
         assert_eq!(
-            factory
-                .plugin_descriptor(1)
+            descriptors
+                .next()
                 .unwrap()
                 .expect("the other descriptors are read")
                 .id,

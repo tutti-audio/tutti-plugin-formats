@@ -10,8 +10,9 @@ fn the_factory_lists_the_plugins_with_their_descriptors() {
     let lib = Lib::plain();
     let entry = lib.entry();
     let factory = entry.plugin_factory().unwrap();
-    assert_eq!(factory.plugin_count(), 3);
-    let instrument = factory.plugin_descriptor(0).unwrap().unwrap();
+    let mut descriptors = factory.descriptors();
+    assert_eq!(descriptors.len(), 3);
+    let instrument = descriptors.next().unwrap().unwrap();
     assert_eq!(instrument.id, INSTRUMENT);
     assert_eq!(instrument.vendor.as_deref(), Some("tutti"));
     assert_eq!(instrument.version.as_deref(), Some("1.0"));
@@ -27,7 +28,8 @@ fn the_factory_lists_the_plugins_with_their_descriptors() {
             .iter()
             .any(|f| f == plugin_features::STEREO)
     );
-    let effect = factory.plugin_descriptor(1).unwrap().unwrap();
+    let effect = descriptors.next().unwrap().unwrap();
+    assert_eq!(descriptors.len(), 1);
     assert_eq!(effect.id, EFFECT);
     assert!(effect.url.is_some(), "the effect gives a url");
     assert!(
@@ -39,29 +41,26 @@ fn the_factory_lists_the_plugins_with_their_descriptors() {
 }
 
 #[test]
-fn a_descriptor_past_the_count_is_none() {
+fn the_descriptors_end_at_the_count_and_stay_ended() {
     let lib = Lib::plain();
     let entry = lib.entry();
-    assert_eq!(
-        entry
-            .plugin_factory()
-            .unwrap()
-            .plugin_descriptor(99)
-            .unwrap(),
-        None
-    );
+    let factory = entry.plugin_factory().unwrap();
+    let mut descriptors = factory.descriptors();
+    assert_eq!(descriptors.by_ref().count(), 3);
+    assert!(descriptors.next().is_none());
+    assert!(descriptors.next().is_none(), "fused");
+    assert_eq!(factory.descriptors().clone().len(), 3);
 }
 
 #[test]
 fn a_descriptor_that_is_not_utf8_is_an_error_never_repaired() {
     let lib = Lib::plain();
     let entry = lib.entry();
-    let error = entry
-        .plugin_factory()
-        .unwrap()
-        .plugin_descriptor(2)
-        .unwrap_err();
+    let factory = entry.plugin_factory().unwrap();
+    let mut descriptors = factory.descriptors().skip(2);
+    let error = descriptors.next().unwrap().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
+    assert!(descriptors.next().is_none());
 }
 
 #[test]

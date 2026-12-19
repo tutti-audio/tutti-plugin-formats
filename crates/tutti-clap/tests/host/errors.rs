@@ -93,7 +93,9 @@ fn an_incompatible_descriptor_carries_the_plugins_clap_version() {
     let error = entry
         .plugin_factory()
         .unwrap()
-        .plugin_descriptor(0)
+        .descriptors()
+        .next()
+        .unwrap()
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Incompatible);
     let old = Version {

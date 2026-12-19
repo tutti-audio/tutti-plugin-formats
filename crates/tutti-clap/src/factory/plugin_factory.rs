@@ -1,14 +1,57 @@
 //! `clap_plugin_factory` (factory/plugin-factory.h): the plugins a library offers.
 
+use std::iter::FusedIterator;
 use std::ptr::NonNull;
 
 use clap_sys::factory::plugin_factory::clap_plugin_factory;
 
 use crate::entry::Entry;
-use crate::error::Error;
+use crate::error::{Error, Operation};
 use crate::ext::track_info::TrackInfo;
 use crate::host::Host;
 use crate::plugin::{Descriptor, Inactive, Plugin, read_descriptor};
+
+/// The plugin descriptors of a [`PluginFactory`]: see [`PluginFactory::descriptors`].
+#[derive(Debug, Clone)]
+pub struct PluginDescriptors<'f, 'a> {
+    factory: &'f PluginFactory<'a>,
+    next: u32,
+    len: u32,
+}
+
+impl Iterator for PluginDescriptors<'_, '_> {
+    type Item = Result<Descriptor, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.next >= self.len {
+            return None;
+        }
+        let index = self.next;
+        self.next += 1;
+        let missing = || {
+            Error::malformed(
+                Operation::Descriptor,
+                "the factory has no descriptor for an index below its count",
+            )
+        };
+        let Some(get) = self.factory.vtable().get_plugin_descriptor else {
+            return Some(Err(missing()));
+        };
+        // SAFETY: the factory's own function; CLAP makes it thread-safe, and the descriptor and its strings
+        // stay valid while the library is loaded.
+        let read = unsafe { read_descriptor(get(self.factory.raw.as_ptr(), index)) };
+        Some(read.and_then(|descriptor| descriptor.ok_or_else(missing)))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = (self.len - self.next) as usize;
+        (left, Some(left))
+    }
+}
+
+impl ExactSizeIterator for PluginDescriptors<'_, '_> {}
+
+impl FusedIterator for PluginDescriptors<'_, '_> {}
 
 /// A library's plugin factory, borrowed from its [`Entry`].
 ///
@@ -19,10 +62,8 @@ use crate::plugin::{Descriptor, Inactive, Plugin, read_descriptor};
 ///
 /// let entry = Entry::open("/usr/lib/clap/example.clap")?;
 /// let factory = entry.plugin_factory().expect("a plugin factory");
-/// for index in 0..factory.plugin_count() {
-///     if let Some(descriptor) = factory.plugin_descriptor(index)? {
-///         println!("{}", descriptor.id);
-///     }
+/// for descriptor in factory.descriptors() {
+///     println!("{}", descriptor?.id);
 /// }
 /// # Ok::<(), tutti_clap::Error>(())
 /// ```
@@ -52,30 +93,31 @@ impl<'a> PluginFactory<'a> {
         unsafe { self.raw.as_ref() }
     }
 
-    /// How many plugins the library offers (`[thread-safe]`).
-    #[must_use]
-    pub fn plugin_count(&self) -> u32 {
-        // SAFETY: the factory's own function with its own pointer; CLAP makes it thread-safe.
-        self.vtable()
-            .get_plugin_count
-            .map_or(0, |count| unsafe { count(self.raw.as_ptr()) })
-    }
-
-    /// The descriptor of plugin `index`, an owned copy (`[thread-safe]`); `None` when there is no such index.
+    /// The descriptors of the library's plugins, in index order, as owned copies (`[thread-safe]`).
+    ///
+    /// The iterator knows its length (CLAP's `get_plugin_count`, read once; 0 when the factory has none), is
+    /// fused and clones. Every method of the factory is `[thread-safe]`, so it borrows the factory shared.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when a string of the descriptor is not UTF-8
-    /// (invalid text is never repaired) or the `id` or the `name`, which plugin.h makes mandatory, is null
-    /// or blank; [`ErrorKind::Incompatible`](crate::ErrorKind::Incompatible) when the descriptor's
-    /// `clap_version` is not one a host may use ([`Error::plugin_version`](crate::Error::plugin_version) has it).
-    pub fn plugin_descriptor(&self, index: u32) -> Result<Option<Descriptor>, Error> {
-        let Some(get) = self.vtable().get_plugin_descriptor else {
-            return Ok(None);
-        };
-        // SAFETY: the factory's own function; CLAP makes it thread-safe, and the descriptor and its strings
-        // stay valid while the library is loaded.
-        unsafe { read_descriptor(get(self.raw.as_ptr(), index)) }
+    /// An item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the factory has no
+    /// `get_plugin_descriptor` or returns null for an index below the count, a string of the descriptor is
+    /// not UTF-8 (invalid text is never repaired), or the `id` or the `name`, which plugin.h makes
+    /// mandatory, is null or blank; [`ErrorKind::Incompatible`](crate::ErrorKind::Incompatible) when the
+    /// descriptor's `clap_version` is not one a host may use
+    /// ([`Error::plugin_version`](crate::Error::plugin_version) has it).
+    #[must_use]
+    pub fn descriptors(&self) -> PluginDescriptors<'_, 'a> {
+        // SAFETY: the factory's own function with its own pointer; CLAP makes it thread-safe.
+        let len = self
+            .vtable()
+            .get_plugin_count
+            .map_or(0, |count| unsafe { count(self.raw.as_ptr()) });
+        PluginDescriptors {
+            factory: self,
+            next: 0,
+            len,
+        }
     }
 
     /// Creates the plugin `plugin_id` and initializes it (`create_plugin` is `[thread-safe]`, `init` is

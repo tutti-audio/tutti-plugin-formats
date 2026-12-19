@@ -45,7 +45,7 @@ pub struct StateConverterDescriptor {
 /// A library's state converter factory, borrowed from its [`Entry`].
 ///
 /// It is `Send + Sync`: plugin-state-converter.h makes its methods `[thread-safe]`. The [`StateConverter`]
-/// it makes is `!Send`, and so is the [`Descriptors`] iterator.
+/// it makes is `!Send`, and so is the [`ConverterDescriptors`] iterator.
 #[derive(Debug)]
 pub struct PluginStateConverterFactory<'a> {
     raw: NonNull<clap_plugin_state_converter_factory>,
@@ -99,12 +99,12 @@ impl<'a> PluginStateConverterFactory<'a> {
     /// asks the factory for one index. An index the factory counted and then refuses, or a descriptor that
     /// breaks a rule (no id or name, a text that is not UTF-8), is an `Err`, as a refused entry of
     /// `fs::read_dir` is.
-    pub fn descriptors(&self) -> Descriptors<'_> {
+    pub fn descriptors(&self) -> ConverterDescriptors<'_> {
         let end = self.vtable().count.map_or(0, |count| {
             // SAFETY: the factory's own function with its own pointer; CLAP makes it thread-safe.
             unsafe { count(self.raw.as_ptr()) }
         });
-        Descriptors {
+        ConverterDescriptors {
             raw: self.raw,
             get: self.vtable().get_descriptor,
             next: 0,
@@ -144,7 +144,8 @@ impl<'a> PluginStateConverterFactory<'a> {
 }
 
 /// The descriptors of a factory: [`PluginStateConverterFactory::descriptors`].
-pub struct Descriptors<'a> {
+#[derive(Clone)]
+pub struct ConverterDescriptors<'a> {
     raw: NonNull<clap_plugin_state_converter_factory>,
     get: Option<
         unsafe extern "C" fn(
@@ -157,15 +158,15 @@ pub struct Descriptors<'a> {
     _borrow: PhantomData<&'a ()>,
 }
 
-impl fmt::Debug for Descriptors<'_> {
+impl fmt::Debug for ConverterDescriptors<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Descriptors")
+        f.debug_struct("ConverterDescriptors")
             .field("remaining", &(self.end - self.next))
             .finish_non_exhaustive()
     }
 }
 
-impl Iterator for Descriptors<'_> {
+impl Iterator for ConverterDescriptors<'_> {
     type Item = Result<StateConverterDescriptor, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -217,8 +218,8 @@ impl Iterator for Descriptors<'_> {
     }
 }
 
-impl ExactSizeIterator for Descriptors<'_> {}
-impl FusedIterator for Descriptors<'_> {}
+impl ExactSizeIterator for ConverterDescriptors<'_> {}
+impl FusedIterator for ConverterDescriptors<'_> {}
 
 /// A state converter (`clap_plugin_state_converter`): destroyed when dropped. It holds the library loaded.
 ///

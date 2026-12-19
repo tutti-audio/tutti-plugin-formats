@@ -1,5 +1,7 @@
 //! `audio-ports-config.h`: the port configurations a plugin offers, and the host's rescan.
 
+use std::fmt;
+use std::iter::FusedIterator;
 use std::marker::PhantomData;
 use std::ptr;
 
@@ -11,7 +13,7 @@ use clap_sys::ext::audio_ports_config::{
 
 use crate::error::{Error, ErrorKind, Operation};
 use crate::ext::audio_ports::{AudioPortInfo, Direction, EMPTY_INFO, PortType};
-use crate::ext::{View, field};
+use crate::ext::{View, Walk, field};
 use crate::id::Id;
 use crate::plugin::{Inactive, Main, PluginPtr};
 
@@ -60,33 +62,53 @@ impl<C: Main> PluginAudioPortsConfig<'_, C> {
     }
 }
 
-fn main_port(has: bool, channels: u32, raw: *const std::ffi::c_char) -> Option<Option<MainPort>> {
+fn main_port(
+    has: bool,
+    channels: u32,
+    raw: *const std::ffi::c_char,
+) -> Result<Option<MainPort>, Error> {
     if !has {
-        return Some(None);
+        return Ok(None);
     }
     // SAFETY: the plugin's `port_type` is null or a NUL-terminated string it keeps for the call.
-    let port_type = unsafe { PortType::read(raw) }.ok()?;
-    Some(Some(MainPort {
+    let port_type = unsafe { PortType::read(raw) }.map_err(|_| {
+        Error::malformed(
+            Operation::AudioPortsConfigGet,
+            "a main port's type is not UTF-8",
+        )
+    })?;
+    Ok(Some(MainPort {
         channel_count: channels,
         port_type,
     }))
 }
 
-impl PluginAudioPortsConfig<'_, Inactive> {
-    /// The number of configurations (`[main-thread]`); 0 when the plugin has no `count`.
+impl<'a> PluginAudioPortsConfig<'a, Inactive> {
+    /// The configurations in index order (`[main-thread]`), as owned copies.
+    ///
+    /// The iterator knows its length (CLAP's `count`, read once; 0 when the plugin has no `count`), is
+    /// fused and clones.
+    ///
+    /// # Errors
+    ///
+    /// An item is an [`ErrorKind::Malformed`] error when the plugin has no `get` or answers false for an
+    /// index below its count, an id is `CLAP_INVALID_ID`, or a string is not UTF-8.
     #[must_use]
-    pub fn count(&self) -> u32 {
-        self.view.ext().count.map_or(0, |count| {
+    pub fn configs(&self) -> Configs<'_, 'a> {
+        let len = self.view.ext().count.map_or(0, |count| {
             // SAFETY: the plugin's own function, with its pointer, on the main thread.
             unsafe { count(self.view.plugin()) }
-        })
+        });
+        Configs(Walk::new(self, len))
     }
 
-    /// The configuration `index`; `None` when there is none or the answer breaks a rule (an id of
-    /// `CLAP_INVALID_ID`, a string that is not UTF-8).
-    #[must_use]
-    pub fn get(&self, index: u32) -> Option<AudioPortsConfig> {
-        let get = self.view.ext().get?;
+    fn read(&self, index: u32) -> Result<AudioPortsConfig, Error> {
+        let malformed = |reason| Error::malformed(Operation::AudioPortsConfigGet, reason);
+        let get = self
+            .view
+            .ext()
+            .get
+            .ok_or_else(|| malformed("the plugin has no get for an index below its count"))?;
         let mut raw = clap_audio_ports_config {
             id: 0,
             name: [0; 256],
@@ -101,11 +123,14 @@ impl PluginAudioPortsConfig<'_, Inactive> {
         };
         // SAFETY: the plugin's own function; `raw` is a writable `clap_audio_ports_config`.
         if !unsafe { get(self.view.plugin(), index, &raw mut raw) } {
-            return None;
+            return Err(malformed(
+                "the plugin has no configuration for an index below its count",
+            ));
         }
-        Some(AudioPortsConfig {
-            id: Id::new(raw.id)?,
-            name: field(&raw.name)?,
+        Ok(AudioPortsConfig {
+            id: Id::new(raw.id)
+                .ok_or_else(|| malformed("a configuration id is CLAP_INVALID_ID"))?,
+            name: field(&raw.name).ok_or_else(|| malformed("a configuration name is not UTF-8"))?,
             input_port_count: raw.input_port_count,
             output_port_count: raw.output_port_count,
             main_input: main_port(
@@ -146,6 +171,38 @@ impl PluginAudioPortsConfig<'_, Inactive> {
     }
 }
 
+/// The configurations of a [`PluginAudioPortsConfig`] view: see [`PluginAudioPortsConfig::configs`].
+pub struct Configs<'v, 'a>(Walk<'v, PluginAudioPortsConfig<'a, Inactive>>);
+
+impl Clone for Configs<'_, '_> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl fmt::Debug for Configs<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Configs").field(&self.0).finish()
+    }
+}
+
+impl Iterator for Configs<'_, '_> {
+    type Item = Result<AudioPortsConfig, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (view, index) = self.0.step()?;
+        Some(view.read(index))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.hint()
+    }
+}
+
+impl ExactSizeIterator for Configs<'_, '_> {}
+
+impl FusedIterator for Configs<'_, '_> {}
+
 /// The exact port layout of each configuration (`clap_plugin_audio_ports_config_info`).
 ///
 /// The same ABI answers to the stable id and to its `_COMPAT` id.
@@ -179,16 +236,22 @@ impl<C: Main> PluginAudioPortsConfigInfo<'_, C> {
     }
 
     /// The port `port_index` of configuration `config_id` (`[main-thread]`), as
-    /// [`PluginAudioPorts::get`](crate::ext::audio_ports::PluginAudioPorts::get) answers; `None` when there
-    /// is none or the answer breaks a rule.
-    #[must_use]
+    /// [`PluginAudioPorts::get`](crate::ext::audio_ports::PluginAudioPorts::get) answers; `Ok(None)` when
+    /// there is none.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when the port's id is `CLAP_INVALID_ID` or a
+    /// string is not UTF-8.
     pub fn get(
         &self,
         config_id: Id,
         port_index: u32,
         direction: Direction,
-    ) -> Option<AudioPortInfo> {
-        let get = self.view.ext().get?;
+    ) -> Result<Option<AudioPortInfo>, Error> {
+        let Some(get) = self.view.ext().get else {
+            return Ok(None);
+        };
         let mut info = EMPTY_INFO;
         // SAFETY: the plugin's own function; `info` is a writable `clap_audio_port_info`.
         let found = unsafe {
@@ -200,6 +263,8 @@ impl<C: Main> PluginAudioPortsConfigInfo<'_, C> {
                 &raw mut info,
             )
         };
-        found.then(|| AudioPortInfo::read(&info)).flatten()
+        found
+            .then(|| AudioPortInfo::read(&info, Operation::AudioPortsConfigInfoGet))
+            .transpose()
     }
 }

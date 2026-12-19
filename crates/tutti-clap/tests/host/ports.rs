@@ -25,22 +25,32 @@ fn audio_ports_are_described_as_the_plugin_declared_them() {
     let entry = lib.entry();
     let mut synth = make(&entry, INSTRUMENT);
     let ports = synth.audio_ports().expect("the plugin has audio ports");
-    assert_eq!(ports.count(Direction::Output), 1);
-    assert_eq!(ports.count(Direction::Input), 0);
+    assert_eq!(ports.ports(Direction::Output).len(), 1);
+    assert_eq!(ports.ports(Direction::Input).len(), 0);
+    let expected = AudioPortInfo {
+        id: id(20),
+        name: "p".into(),
+        flags: AudioPortFlags::IS_MAIN | AudioPortFlags::SUPPORTS_64BITS,
+        channel_count: 2,
+        port_type: Some(PortType::Stereo),
+        in_place_pair: None,
+    };
     assert_eq!(
-        ports.get(0, Direction::Output),
-        Some(AudioPortInfo {
-            id: id(20),
-            name: "p".into(),
-            flags: AudioPortFlags::IS_MAIN | AudioPortFlags::SUPPORTS_64BITS,
-            channel_count: 2,
-            port_type: Some(PortType::Stereo),
-            in_place_pair: None,
-        })
+        ports.get(0, Direction::Output).unwrap(),
+        Some(expected.clone())
     );
-    assert_eq!(ports.get(1, Direction::Output), None, "no such index");
     assert_eq!(
-        ports.get(0, Direction::Input),
+        ports.ports(Direction::Output).next().unwrap().unwrap(),
+        expected
+    );
+    assert_eq!(ports.ports(Direction::Output).clone().count(), 1);
+    assert_eq!(
+        ports.get(1, Direction::Output).unwrap(),
+        None,
+        "no such index"
+    );
+    assert_eq!(
+        ports.get(0, Direction::Input).unwrap(),
         None,
         "an instrument has no input"
     );
@@ -50,6 +60,7 @@ fn audio_ports_are_described_as_the_plugin_declared_them() {
         .audio_ports()
         .unwrap()
         .get(0, Direction::Input)
+        .unwrap()
         .unwrap();
     assert_eq!((input.id, input.in_place_pair), (id(10), Some(id(20))));
 }
@@ -59,9 +70,19 @@ fn a_port_name_that_is_not_utf8_is_refused_never_repaired() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     lib.set_fault(fault::BAD_PORT_NAME);
+    let ports = plugin.audio_ports().unwrap();
     assert_eq!(
-        plugin.audio_ports().unwrap().get(0, Direction::Output),
-        None
+        ports.get(0, Direction::Output).unwrap_err().kind(),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        ports
+            .ports(Direction::Output)
+            .next()
+            .unwrap()
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Malformed
     );
 }
 
@@ -107,10 +128,11 @@ fn port_configurations_are_listed_selected_and_read_back() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     let configs = plugin.audio_ports_config().unwrap();
-    assert_eq!(configs.count(), 2);
+    assert_eq!(configs.configs().len(), 2);
+    let mut walk = configs.configs();
     assert_eq!(
-        configs.get(0),
-        Some(AudioPortsConfig {
+        walk.next().unwrap().unwrap(),
+        AudioPortsConfig {
             id: id(100),
             name: "Stereo".into(),
             input_port_count: 1,
@@ -123,9 +145,9 @@ fn port_configurations_are_listed_selected_and_read_back() {
                 channel_count: 2,
                 port_type: Some(PortType::Stereo)
             }),
-        })
+        }
     );
-    let mono = configs.get(1).unwrap();
+    let mono = walk.next().unwrap().unwrap();
     assert_eq!(mono.name, "Mono out");
     assert_eq!(mono.main_input, None, "has_main_input is false");
     assert_eq!(
@@ -135,7 +157,7 @@ fn port_configurations_are_listed_selected_and_read_back() {
             port_type: Some(PortType::Mono)
         })
     );
-    assert_eq!(configs.get(2), None);
+    assert!(walk.next().is_none());
 
     let _ = lib.records();
     configs.select(id(200)).unwrap();
@@ -147,10 +169,10 @@ fn port_configurations_are_listed_selected_and_read_back() {
 
     let info = plugin.audio_ports_config_info().unwrap();
     assert_eq!(info.current_config(), Some(id(200)));
-    let port = info.get(id(200), 0, Direction::Output).unwrap();
+    let port = info.get(id(200), 0, Direction::Output).unwrap().unwrap();
     assert_eq!((port.id, port.channel_count), (id(2), 1));
     assert_eq!(port.port_type, Some(PortType::Mono));
-    assert_eq!(info.get(id(200), 0, Direction::Input), None);
+    assert_eq!(info.get(id(200), 0, Direction::Input).unwrap(), None);
 }
 
 #[test]
@@ -336,18 +358,23 @@ fn note_ports_are_described_as_the_plugin_declared_them() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     let ports = plugin.note_ports().unwrap();
-    assert_eq!(ports.count(Direction::Input), 1);
+    assert_eq!(ports.ports(Direction::Input).len(), 1);
+    let expected = NotePortInfo {
+        id: id(5),
+        supported_dialects: NoteDialects::CLAP | NoteDialects::MIDI,
+        preferred_dialect: NoteDialect::Clap,
+        name: "notes in".into(),
+    };
     assert_eq!(
-        ports.get(0, Direction::Input),
-        Some(NotePortInfo {
-            id: id(5),
-            supported_dialects: NoteDialects::CLAP | NoteDialects::MIDI,
-            preferred_dialect: NoteDialect::Clap,
-            name: "notes in".into(),
-        })
+        ports.get(0, Direction::Input).unwrap(),
+        Some(expected.clone())
     );
-    assert_eq!(ports.get(0, Direction::Output).unwrap().id, id(6));
-    assert_eq!(ports.get(1, Direction::Input), None);
+    assert_eq!(
+        ports.ports(Direction::Input).next().unwrap().unwrap(),
+        expected
+    );
+    assert_eq!(ports.get(0, Direction::Output).unwrap().unwrap().id, id(6));
+    assert_eq!(ports.get(1, Direction::Input).unwrap(), None);
 }
 
 #[test]
@@ -355,7 +382,20 @@ fn a_preferred_dialect_that_is_two_dialects_is_refused() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     lib.set_fault(fault::BAD_PREFERRED_DIALECT);
-    assert_eq!(plugin.note_ports().unwrap().get(0, Direction::Input), None);
+    let ports = plugin.note_ports().unwrap();
+    assert_eq!(
+        ports.get(0, Direction::Input).unwrap_err().kind(),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        ports
+            .ports(Direction::Input)
+            .next()
+            .unwrap()
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Malformed
+    );
 }
 
 #[test]

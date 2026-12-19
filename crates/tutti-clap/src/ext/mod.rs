@@ -27,8 +27,8 @@
 //! ```
 //! # use tutti_clap::plugin::{Inactive, Plugin};
 //! # use tutti_clap::ext::audio_ports::Direction;
-//! fn count(plugin: &mut Plugin<Inactive>) -> Option<u32> {
-//!     plugin.audio_ports().map(|ports| ports.count(Direction::Input))
+//! fn count(plugin: &mut Plugin<Inactive>) -> Option<usize> {
+//!     plugin.audio_ports().map(|ports| ports.ports(Direction::Input).len())
 //! }
 //! # let _ = count;
 //! ```
@@ -102,6 +102,54 @@ pub mod undo;
 pub mod voice_info;
 #[cfg(feature = "unstable-drafts")]
 pub mod webview;
+
+/// The position of an index-ordered walk over `len` items of a view `V`: the shared core of the named
+/// iterators (`PluginParams::iter` and its siblings).
+pub(crate) struct Walk<'v, V> {
+    view: &'v V,
+    next: u32,
+    len: u32,
+}
+
+impl<V> Clone for Walk<'_, V> {
+    fn clone(&self) -> Self {
+        Self {
+            view: self.view,
+            next: self.next,
+            len: self.len,
+        }
+    }
+}
+
+impl<V> fmt::Debug for Walk<'_, V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Walk")
+            .field("next", &self.next)
+            .field("len", &self.len)
+            .finish()
+    }
+}
+
+impl<'v, V> Walk<'v, V> {
+    pub(crate) fn new(view: &'v V, len: u32) -> Self {
+        Self { view, next: 0, len }
+    }
+
+    /// The view and the next index, or `None` when the walk is done.
+    pub(crate) fn step(&mut self) -> Option<(&'v V, u32)> {
+        if self.next >= self.len {
+            return None;
+        }
+        let index = self.next;
+        self.next += 1;
+        Some((self.view, index))
+    }
+
+    pub(crate) fn hint(&self) -> (usize, Option<usize>) {
+        let left = (self.len - self.next) as usize;
+        (left, Some(left))
+    }
+}
 
 /// A plugin's extension vtable, borrowed from the plugin handle that asked for it.
 ///

@@ -2,6 +2,7 @@
 
 use std::ffi::CString;
 use std::fmt;
+use std::iter::FusedIterator;
 use std::marker::PhantomData;
 use std::ptr;
 use std::sync::atomic::Ordering;
@@ -24,7 +25,7 @@ use tutti_units::ParamId;
 
 use crate::error::{Error, ErrorKind, Operation};
 use crate::events::{Cookie, Event, EventCapacity};
-use crate::ext::{View, field};
+use crate::ext::{View, Walk, field};
 use crate::plugin::{Audio, Inactive, Main, PluginPtr, RoleState};
 use crate::process::{Flusher, OutEvents, flush_audio, flush_inactive};
 use crate::shared::Shared;
@@ -158,7 +159,7 @@ pub(crate) enum Flush<'a> {
 /// # use tutti_clap::plugin::{Inactive, Plugin};
 /// fn names(plugin: &mut Plugin<Inactive>) -> Vec<String> {
 ///     let Some(params) = plugin.params() else { return Vec::new() };
-///     (0..params.count()).filter_map(|i| params.info(i)).map(|p| p.name).collect()
+///     params.iter().filter_map(Result::ok).map(|p| p.name).collect()
 /// }
 /// # let _ = names;
 /// ```
@@ -175,6 +176,38 @@ impl<C> fmt::Debug for PluginParams<'_, C> {
     }
 }
 
+/// The parameters of a [`PluginParams`] view: see [`PluginParams::iter`].
+pub struct ParamInfos<'v, 'a, C>(Walk<'v, PluginParams<'a, C>>);
+
+impl<C> Clone for ParamInfos<'_, '_, C> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<C> fmt::Debug for ParamInfos<'_, '_, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("ParamInfos").field(&self.0).finish()
+    }
+}
+
+impl<C: Main> Iterator for ParamInfos<'_, '_, C> {
+    type Item = Result<ParamInfo, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (view, index) = self.0.step()?;
+        Some(view.read(index))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.hint()
+    }
+}
+
+impl<C: Main> ExactSizeIterator for ParamInfos<'_, '_, C> {}
+
+impl<C: Main> FusedIterator for ParamInfos<'_, '_, C> {}
+
 impl<'a, C> PluginParams<'a, C> {
     pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared, flush: Flush<'a>) -> Option<Self> {
         Some(Self {
@@ -186,22 +219,32 @@ impl<'a, C> PluginParams<'a, C> {
     }
 }
 
-impl<C: Main> PluginParams<'_, C> {
-    /// The number of parameters (`[main-thread]`); 0 when the plugin has no `count`.
+impl<'a, C: Main> PluginParams<'a, C> {
+    /// The parameters in index order (`[main-thread]`), as owned copies.
+    ///
+    /// The iterator knows its length (CLAP's `count`, read once; 0 when the plugin has no `count`), is
+    /// fused and clones. A parameter that breaks a rule does not end the walk: the next one is read.
+    ///
+    /// # Errors
+    ///
+    /// An item is an [`ErrorKind::Malformed`] error when the plugin has no `get_info` or answers false for
+    /// an index below its count, a `min_value`, `max_value` or `default_value` is not finite, the default
+    /// is outside `[min_value, max_value]`, or the name or module is not UTF-8.
     #[must_use]
-    pub fn count(&self) -> u32 {
-        self.view.ext().count.map_or(0, |count| {
+    pub fn iter(&self) -> ParamInfos<'_, 'a, C> {
+        let len = self.view.ext().count.map_or(0, |count| {
             // SAFETY: the plugin's own function, with its pointer, on the main thread.
             unsafe { count(self.view.plugin()) }
-        })
+        });
+        ParamInfos(Walk::new(self, len))
     }
 
-    /// The parameter at `index` (`[main-thread]`); `None` when there is none, or the answer breaks a rule:
-    /// a `min_value`, `max_value` or `default_value` that is not finite, a default outside
-    /// `[min_value, max_value]`, or a name or module that is not UTF-8.
-    #[must_use]
-    pub fn info(&self, index: u32) -> Option<ParamInfo> {
-        let get = self.view.ext().get_info?;
+    fn read(&self, index: u32) -> Result<ParamInfo, Error> {
+        let malformed = |reason| Error::malformed(Operation::ParamsInfo, reason);
+        let get =
+            self.view.ext().get_info.ok_or_else(|| {
+                malformed("the plugin has no get_info for an index below its count")
+            })?;
         // Read before the plugin is called: a rescan(ALL) that lands during the call leaves this cookie of the
         // epoch it was asked in, which the new epoch refuses.
         let epoch = self.shared.epoch.load(Ordering::Acquire);
@@ -217,20 +260,25 @@ impl<C: Main> PluginParams<'_, C> {
         };
         // SAFETY: the plugin's own function; `raw` is a writable `clap_param_info`.
         if !unsafe { get(self.view.plugin(), index, &raw mut raw) } {
-            return None;
+            return Err(malformed(
+                "the plugin has no parameter for an index below its count",
+            ));
         }
         let range = raw.min_value..=raw.max_value;
         let finite = raw.min_value.is_finite() && raw.max_value.is_finite();
         if !finite || !range.contains(&raw.default_value) {
-            return None;
+            return Err(malformed(
+                "a parameter's range is not finite or its default is outside it",
+            ));
         }
-        Some(ParamInfo {
+        Ok(ParamInfo {
             id: ParamId::new(raw.id),
             flags: ParamInfoFlags::from_bits_retain(raw.flags),
             cookie: (!raw.cookie.is_null())
                 .then(|| Cookie::issue(raw.cookie as usize, self.shared.id, epoch)),
-            name: field(&raw.name)?,
-            module: field(&raw.module)?,
+            name: field(&raw.name).ok_or_else(|| malformed("a parameter's name is not UTF-8"))?,
+            module: field(&raw.module)
+                .ok_or_else(|| malformed("a parameter's module is not UTF-8"))?,
             min_value: raw.min_value,
             max_value: raw.max_value,
             default_value: raw.default_value,
