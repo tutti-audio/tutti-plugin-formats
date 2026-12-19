@@ -1,0 +1,340 @@
+//! Parameters: the plugin's answers and the ranges they are held to, `flush` in both contexts, and cookies
+//! across a rescan.
+
+use tutti_clap::ErrorKind;
+use tutti_clap::events::{
+    Event, EventBody, EventCapacity, EventFlags, Midi, NoteAddress, ParamValue, RawEvent,
+};
+use tutti_clap::ext::params::{ParamInfo, ParamInfoFlags};
+use tutti_clap::host::{Host, HostExtensions};
+use tutti_clap::process::OutEvents;
+use tutti_clap_test_plugin::{PLUGIN_COOKIE, fault, kind, mode, op, slot};
+use tutti_events::{Events, Timed};
+use tutti_units::{Losses, ParamId, Samples};
+
+use crate::events::{at, block, event};
+use crate::fixture::{FRAMES, INSTRUMENT, Lib, activate, host, make, make_with};
+use crate::process::start;
+
+const PARAM_VALUE: i64 = 5;
+const MIDI: i64 = 10;
+
+fn gain() -> ParamId {
+    ParamId::new(7)
+}
+
+fn value_event(value: f64) -> Event<'static> {
+    event(EventBody::ParamValue(ParamValue {
+        param_id: gain(),
+        cookie: None,
+        address: NoteAddress::default(),
+        value,
+    }))
+}
+
+#[test]
+fn the_plugins_parameters_are_described_as_it_declared_them() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    let params = plugin.params().expect("the plugin has parameters");
+    assert_eq!(params.count(), 3);
+    let first = params.info(0).unwrap();
+    assert_eq!(
+        ParamInfo {
+            cookie: None,
+            ..first.clone()
+        },
+        ParamInfo {
+            id: gain(),
+            flags: ParamInfoFlags::IS_AUTOMATABLE | ParamInfoFlags::IS_MODULATABLE,
+            cookie: None,
+            name: "Gain".into(),
+            module: "Mix/Main".into(),
+            min_value: 0.0,
+            max_value: 1.0,
+            default_value: 0.5,
+        }
+    );
+    assert!(first.cookie.is_some(), "the plugin gave a cookie");
+    let mode = params.info(1).unwrap();
+    assert_eq!(
+        mode.flags,
+        ParamInfoFlags::IS_STEPPED | ParamInfoFlags::IS_ENUM
+    );
+    assert_eq!(mode.cookie, None, "a null cookie is none");
+    assert_eq!(params.info(3), None, "no such index");
+}
+
+#[test]
+fn a_parameters_value_is_read_by_id() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    let params = plugin.params().unwrap();
+    assert_eq!(params.value(gain()), Some(0.25));
+    assert_eq!(params.value(ParamId::new(9)), Some(2.0));
+    assert_eq!(params.value(ParamId::new(99)), None);
+}
+
+#[test]
+fn value_text_is_written_in_the_callers_buffer_and_read_back() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    let params = plugin.params().unwrap();
+    let mut buffer = [0u8; 32];
+    assert_eq!(
+        params.value_to_text(gain(), 1.5, &mut buffer),
+        Some("1.50 dB")
+    );
+    let mut short = [0u8; 7];
+    assert_eq!(
+        params.value_to_text(gain(), 1.5, &mut short),
+        None,
+        "7 bytes hold the text but not its NUL: the plugin refuses"
+    );
+    let mut exact = [0u8; 8];
+    assert_eq!(
+        params.value_to_text(gain(), 1.5, &mut exact),
+        Some("1.50 dB")
+    );
+    assert_eq!(params.value_to_text(gain(), 1.5, &mut []), None);
+    assert_eq!(
+        params.value_to_text(ParamId::new(9), 1.0, &mut buffer),
+        None
+    );
+
+    assert_eq!(params.text_to_value(gain(), "-3.5 dB"), Some(-3.5));
+    assert_eq!(params.text_to_value(gain(), "loud"), None);
+    assert_eq!(params.text_to_value(ParamId::new(9), "1"), None);
+    assert_eq!(
+        params.text_to_value(gain(), "1\02"),
+        None,
+        "a NUL cannot be CLAP's text"
+    );
+}
+
+#[test]
+fn info_that_breaks_a_range_the_header_states_is_refused() {
+    for (bits, index) in [
+        (fault::PARAM_BAD_DEFAULT, 1),
+        (fault::PARAM_INFINITE_MAX, 2),
+        (fault::PARAM_BAD_NAME, 2),
+    ] {
+        let lib = Lib::plain();
+        let mut plugin = make(&lib.entry(), INSTRUMENT);
+        let params = plugin.params().unwrap();
+        assert!(params.info(index).is_some(), "sane before the fault");
+        lib.set_fault(bits);
+        assert_eq!(params.info(index), None, "fault {bits}");
+        assert!(params.info(0).is_some(), "the other parameters are fine");
+    }
+}
+
+fn param_items() -> Vec<Timed<Event<'static>>> {
+    vec![at(0, value_event(0.75)), at(3, value_event(0.5))]
+}
+
+#[test]
+fn flush_on_an_inactive_plugin_delivers_exactly_its_events_and_collects_its_output() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    lib.set_mode(mode::PUSH_OUT);
+    let _ = lib.records();
+    let items = param_items();
+    let mut out = OutEvents::with_capacity(16, 64);
+    plugin
+        .params()
+        .unwrap()
+        .flush(Events::new(&items, Samples::new(8)).unwrap(), &mut out)
+        .unwrap();
+    let records = lib.records();
+    let flushes: Vec<_> = records.iter().filter(|r| r.kind == kind::FLUSH).collect();
+    assert_eq!(flushes.len(), 1);
+    assert_eq!((flushes[0].i[0], flushes[0].i[1]), (2, 1));
+    let seen: Vec<_> = records.iter().filter(|r| r.kind == kind::EVENT).collect();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(
+        (
+            seen[0].i[0],
+            seen[0].i[1],
+            seen[0].i[slot::ID],
+            seen[0].f[0]
+        ),
+        (PARAM_VALUE, 0, 7, 0.75)
+    );
+    assert_eq!((seen[1].i[1], seen[1].f[0]), (3, 0.5));
+    // The plugin's five events, each inside the 8-frame block, in order.
+    let times: Vec<_> = out.iter().map(|e| e.offset.get()).collect();
+    assert_eq!(times, [1, 2, 3, 4, 5]);
+    assert!(matches!(
+        out.iter().next().unwrap().value.body,
+        EventBody::ParamValue(_)
+    ));
+    assert_eq!(plugin.refused_events(), Losses::ZERO);
+}
+
+#[test]
+fn flush_sets_the_output_block_from_the_input_and_counts_what_falls_outside() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    lib.set_mode(mode::PUSH_OUT);
+    let mut out = OutEvents::with_capacity(16, 64);
+    plugin
+        .params()
+        .unwrap()
+        .flush(Events::new(&[], Samples::new(4)).unwrap(), &mut out)
+        .unwrap();
+    let times: Vec<_> = out.iter().map(|e| e.offset.get()).collect();
+    assert_eq!(
+        times,
+        [1, 2, 3],
+        "the events at 4 and 5 are at or past the block"
+    );
+    assert_eq!(plugin.refused_events(), Losses::refused(2));
+}
+
+#[test]
+fn flush_refuses_input_beyond_the_hosts_flush_capacity_before_calling_the_plugin() {
+    let lib = Lib::plain();
+    let host: Host = host().flush_capacity(EventCapacity {
+        count: 2,
+        raw_bytes: 0,
+    });
+    assert_eq!(host.flush_capacity_value().count, 2);
+    let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
+    let _ = lib.records();
+    let mut out = OutEvents::with_capacity(4, 0);
+    let items = [
+        at(0, value_event(0.1)),
+        at(1, value_event(0.2)),
+        at(2, value_event(0.3)),
+    ];
+    let too_many = plugin
+        .params()
+        .unwrap()
+        .flush(Events::new(&items, Samples::new(8)).unwrap(), &mut out)
+        .unwrap_err();
+    assert_eq!(too_many.kind(), ErrorKind::InvalidInput);
+    // Two fit.
+    plugin
+        .params()
+        .unwrap()
+        .flush(Events::new(&items[..2], Samples::new(8)).unwrap(), &mut out)
+        .unwrap();
+    // A raw payload needs raw bytes, which this host reserved none of.
+    let raw = [at(
+        0,
+        event(EventBody::Raw(RawEvent::new(1, 99, &[1, 2, 3, 4]).unwrap())),
+    )];
+    let no_bytes = plugin
+        .params()
+        .unwrap()
+        .flush(Events::new(&raw, Samples::new(8)).unwrap(), &mut out)
+        .unwrap_err();
+    assert_eq!(no_bytes.kind(), ErrorKind::InvalidInput);
+    assert_eq!(
+        lib.of_kind(kind::FLUSH).len(),
+        1,
+        "only the two-event flush reached the plugin"
+    );
+}
+
+#[test]
+fn the_default_flush_capacity_is_64_events_and_no_raw_bytes() {
+    let capacity = host().flush_capacity_value();
+    assert_eq!((capacity.count, capacity.raw_bytes), (64, 0));
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    let items: Vec<_> = (0..64).map(|k| at(k, value_event(0.0))).collect();
+    let mut out = OutEvents::with_capacity(4, 0);
+    plugin
+        .params()
+        .unwrap()
+        .flush(Events::new(&items, Samples::new(64)).unwrap(), &mut out)
+        .unwrap();
+    let midi = |k| {
+        at(
+            k,
+            event(EventBody::Midi(Midi {
+                port_index: 0,
+                data: [0x90, 60, 100],
+            })),
+        )
+    };
+    let items: Vec<_> = (0..65).map(midi).collect();
+    let error = plugin
+        .params()
+        .unwrap()
+        .flush(Events::new(&items, Samples::new(65)).unwrap(), &mut out)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+}
+
+#[test]
+fn flush_on_the_audio_thread_uses_the_activations_scratch_and_the_processors_count() {
+    let lib = Lib::plain();
+    let (plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
+    lib.set_mode(mode::PUSH_OUT);
+    let _ = lib.records();
+    let items = [at(
+        0,
+        event(EventBody::Midi(Midi {
+            port_index: 0,
+            data: [0x90, 61, 90],
+        })),
+    )];
+    let mut out = OutEvents::with_capacity(16, 64);
+    {
+        let mut audio = processor.enter().unwrap();
+        audio
+            .params()
+            .unwrap()
+            .flush(Events::new(&items, Samples::new(4)).unwrap(), &mut out)
+            .unwrap();
+    }
+    let seen = lib.of_kind(kind::EVENT);
+    assert_eq!((seen[0].i[0], seen[0].i[1]), (MIDI, 0));
+    assert_eq!(out.len(), 3);
+    assert_eq!(processor.refused_events(), Losses::refused(2));
+    drop(plugin);
+}
+
+#[test]
+fn a_cookie_from_before_a_rescan_of_everything_arrives_as_null() {
+    let lib = Lib::plain();
+    let host = host().offer(HostExtensions::PARAMS);
+    let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
+    let issued = plugin.params().unwrap().info(0).unwrap().cookie.unwrap();
+    let (mut plugin, mut processor) = activate(plugin);
+    let echo = |cookie| {
+        event(EventBody::ParamValue(ParamValue {
+            param_id: gain(),
+            cookie: Some(cookie),
+            address: NoteAddress::default(),
+            value: 0.25,
+        }))
+    };
+    let send = |processor: &mut tutti_clap::plugin::Processor, cookie| {
+        let mut audio = start(processor, &lib);
+        block(&mut audio, FRAMES, &[at(0, echo(cookie))], None).unwrap();
+        lib.of_kind(kind::EVENT)[0].i[slot::EXTRA]
+    };
+    assert_eq!(
+        send(&mut processor, issued),
+        PLUGIN_COOKIE as i64,
+        "as issued"
+    );
+    // VALUES, TEXT and INFO leave cookies valid.
+    lib.host_call(1, op::PARAMS_RESCAN, 0b111);
+    assert_eq!(send(&mut processor, issued), PLUGIN_COOKIE as i64);
+    // ALL ends the epoch the cookie was issued in.
+    lib.host_call(1, op::PARAMS_RESCAN, 0b1000);
+    assert_eq!(
+        send(&mut processor, issued),
+        0,
+        "invalidated by rescan(ALL)"
+    );
+    // A cookie issued after it is good again.
+    let fresh = plugin.params().unwrap().info(0).unwrap().cookie.unwrap();
+    assert_ne!(fresh, issued);
+    assert_eq!(send(&mut processor, fresh), PLUGIN_COOKIE as i64);
+}

@@ -7,6 +7,7 @@ use libloading::Library;
 use tutti_buffers::MaxBlock;
 use tutti_clap::entry::Entry;
 use tutti_clap::events::EventCapacity;
+use tutti_clap::ext::track_info::TrackInfo;
 use tutti_clap::host::Host;
 use tutti_clap::plugin::{Active, Inactive, Plugin, Processor};
 use tutti_clap_test_plugin::Record;
@@ -163,6 +164,28 @@ impl Lib {
         }
     }
 
+    /// Chooses the extensions the plugin exposes (`ext` bits) and which of them only under their compat id.
+    pub(crate) fn set_exts(&self, present: u32, compat_only: u32) {
+        // SAFETY: the symbol is the plugin's `tutti_test_set_exts`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(u32, u32)>(b"tutti_test_set_exts\0")
+                .expect("tutti_test_set_exts"))(present, compat_only);
+        }
+    }
+
+    /// Chooses which of the plugin's answers break a rule (`fault` bits).
+    pub(crate) fn set_fault(&self, bits: u32) {
+        // SAFETY: the symbol is the plugin's `tutti_test_set_fault`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(u32)>(b"tutti_test_set_fault\0")
+                .expect("tutti_test_set_fault"))(bits);
+        }
+    }
+
     /// The gate of `mode::BLOCK`: 0 closes it, 1 waits for `process` to enter, 2 releases it.
     pub(crate) fn gate(&self, operation: u32) {
         // SAFETY: the symbol is the plugin's `tutti_test_gate`.
@@ -210,6 +233,20 @@ pub(crate) fn make(entry: &Entry, id: &str) -> Plugin<Inactive> {
         .plugin_factory()
         .expect("a plugin factory")
         .create_plugin(&host(), id, None)
+        .expect("create the plugin")
+}
+
+/// A plugin made with `host`, optionally with track info.
+pub(crate) fn make_with(
+    lib: &Lib,
+    host: &Host,
+    id: &str,
+    track_info: Option<TrackInfo>,
+) -> Plugin<Inactive> {
+    lib.entry()
+        .plugin_factory()
+        .expect("a plugin factory")
+        .create_plugin(host, id, track_info)
         .expect("create the plugin")
 }
 

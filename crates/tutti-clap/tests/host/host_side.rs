@@ -1,0 +1,465 @@
+//! What a plugin asks of the host through the extensions: what is offered, the notices and commands it
+//! raises, the thread rule, and the track the app tells it about.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use tutti_clap::ErrorKind;
+use tutti_clap::color::Color;
+use tutti_clap::ext::audio_ports::{AudioPortsRescan, PortType};
+use tutti_clap::ext::note_ports::{NoteDialects, NotePortsRescan};
+use tutti_clap::ext::params::{ParamClear, ParamRescan};
+use tutti_clap::ext::track_info::{TrackFlags, TrackInfo};
+use tutti_clap::host::{Changed, Host, HostEvent, HostExtensions, Notices, Requests};
+use tutti_clap::plugin::{Inactive, Plugin};
+use tutti_clap_test_plugin::{HOST_EXTS, ext, kind, mode, op};
+use tutti_units::{Losses, ParamId};
+
+use crate::fixture::{INSTRUMENT, Lib, activate, host, make_with};
+use crate::process::start;
+
+fn has(lib: &Lib, index: usize) -> i64 {
+    lib.host_call(1, op::HAS_EXT, index as i64)
+}
+
+fn elsewhere(lib: &Lib, operation: u32, arg: i64) -> i64 {
+    std::thread::scope(|s| s.spawn(|| lib.host_call(1, operation, arg)).join().unwrap())
+}
+
+fn woken(count: &Arc<AtomicUsize>) -> Host {
+    let count = Arc::clone(count);
+    host().notify(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+    })
+}
+
+fn everything() -> Host {
+    host()
+        .offer(
+            HostExtensions::PARAMS
+                | HostExtensions::AUDIO_PORTS_CONFIG
+                | HostExtensions::SURROUND
+                | HostExtensions::AMBISONIC
+                | HostExtensions::TRACK_INFO,
+        )
+        .audio_ports(AudioPortsRescan::NAMES | AudioPortsRescan::FLAGS)
+        .note_ports(NoteDialects::CLAP | NoteDialects::MIDI2)
+}
+
+#[test]
+fn a_host_offers_only_the_extensions_the_app_declared() {
+    let lib = Lib::plain();
+    let _bare = make_with(&lib, &host(), INSTRUMENT, None);
+    for index in 0..HOST_EXTS.len() {
+        assert_eq!(has(&lib, index), 0, "{:?} is not offered", HOST_EXTS[index]);
+    }
+    let lib = Lib::plain();
+    let _all = make_with(&lib, &everything(), INSTRUMENT, None);
+    for index in 0..HOST_EXTS.len() {
+        assert_eq!(has(&lib, index), 1, "{:?} is offered", HOST_EXTS[index]);
+    }
+    // One duty offers its extension under both its ids, and nothing else.
+    let lib = Lib::plain();
+    let _surround = make_with(
+        &lib,
+        &host().offer(HostExtensions::SURROUND),
+        INSTRUMENT,
+        None,
+    );
+    let offered: Vec<_> = (0..HOST_EXTS.len())
+        .filter(|&i| has(&lib, i) == 1)
+        .collect();
+    assert_eq!(offered, [4, 5]);
+}
+
+#[test]
+fn offering_twice_adds_and_each_fact_builder_offers_its_extension() {
+    let lib = Lib::plain();
+    let host = host()
+        .offer(HostExtensions::PARAMS)
+        .offer(HostExtensions::AMBISONIC)
+        .note_ports(NoteDialects::CLAP);
+    let _plugin = make_with(&lib, &host, INSTRUMENT, None);
+    let offered: Vec<_> = (0..HOST_EXTS.len())
+        .filter(|&i| has(&lib, i) == 1)
+        .collect();
+    assert_eq!(offered, [0, 3, 6, 7]);
+}
+
+#[test]
+fn a_params_rescan_is_a_notice_of_every_flag_asked_and_a_take_clears_it() {
+    let lib = Lib::plain();
+    let plugin = make_with(&lib, &everything(), INSTRUMENT, None);
+    assert_eq!(plugin.take_notices(), Notices::default());
+    lib.host_call(1, op::PARAMS_RESCAN, i64::from(ParamRescan::VALUES.bits()));
+    lib.host_call(1, op::PARAMS_RESCAN, i64::from(ParamRescan::TEXT.bits()));
+    let notices = plugin.take_notices();
+    assert_eq!(notices.params, ParamRescan::VALUES | ParamRescan::TEXT);
+    assert_eq!(notices.requests, Requests::empty());
+    assert_eq!(plugin.take_notices().params, ParamRescan::empty());
+}
+
+#[test]
+fn a_flush_request_from_any_thread_is_a_request_and_wakes_the_app_once() {
+    let lib = Lib::plain();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let plugin = make_with(
+        &lib,
+        &woken(&wakes).offer(HostExtensions::PARAMS),
+        INSTRUMENT,
+        None,
+    );
+    elsewhere(&lib, op::PARAMS_REQUEST_FLUSH, 0);
+    elsewhere(&lib, op::PARAMS_RESCAN, i64::from(ParamRescan::INFO.bits()));
+    assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    let notices = plugin.take_notices();
+    assert_eq!(notices.requests, Requests::PARAMS_FLUSH);
+    assert_eq!(notices.params, ParamRescan::INFO);
+}
+
+fn clear(id: u32, flags: ParamClear) -> i64 {
+    (i64::from(id) << 32) | i64::from(flags.bits())
+}
+
+#[test]
+fn params_clear_is_a_command_queued_in_order() {
+    let lib = Lib::plain();
+    let mut plugin = make_with(&lib, &everything(), INSTRUMENT, None);
+    lib.host_call(1, op::PARAMS_CLEAR, clear(7, ParamClear::ALL));
+    lib.host_call(
+        1,
+        op::PARAMS_CLEAR,
+        clear(9, ParamClear::AUTOMATIONS | ParamClear::MODULATIONS),
+    );
+    assert_eq!(
+        plugin.next_host_event(),
+        Some(HostEvent::ParamsClear {
+            param_id: ParamId::new(7),
+            flags: ParamClear::ALL
+        })
+    );
+    assert_eq!(
+        plugin.next_host_event(),
+        Some(HostEvent::ParamsClear {
+            param_id: ParamId::new(9),
+            flags: ParamClear::AUTOMATIONS | ParamClear::MODULATIONS
+        })
+    );
+    assert_eq!(plugin.next_host_event(), None);
+    assert_eq!(plugin.host_events_lost(), Losses::ZERO);
+}
+
+#[test]
+fn a_command_past_the_queues_capacity_is_counted_as_lost_and_never_waited_on() {
+    let lib = Lib::plain();
+    let host = everything().command_capacity(2);
+    let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
+    for id in 0..5 {
+        lib.host_call(1, op::PARAMS_CLEAR, clear(id, ParamClear::ALL));
+    }
+    assert_eq!(plugin.host_events_lost(), Losses::lost(3));
+    assert_eq!(
+        plugin.host_events_lost(),
+        Losses::lost(3),
+        "a read does not reset it"
+    );
+    let kept: Vec<_> = std::iter::from_fn(|| plugin.next_host_event()).collect();
+    assert_eq!(kept.len(), 2);
+    assert!(
+        matches!(&kept[0], HostEvent::ParamsClear { param_id, .. } if *param_id == ParamId::new(0)),
+        "the oldest are kept"
+    );
+    // Room again once the app has read.
+    lib.host_call(1, op::PARAMS_CLEAR, clear(8, ParamClear::ALL));
+    assert!(plugin.next_host_event().is_some());
+    assert_eq!(plugin.host_events_lost(), Losses::lost(3));
+}
+
+#[test]
+fn a_main_thread_command_from_another_thread_is_refused_and_never_reaches_the_queue() {
+    let lib = Lib::plain();
+    let mut plugin = make_with(&lib, &everything(), INSTRUMENT, None);
+    elsewhere(&lib, op::PARAMS_CLEAR, clear(7, ParamClear::ALL));
+    assert_eq!(plugin.next_host_event(), None);
+    assert_eq!(
+        plugin.host_events_lost(),
+        Losses::ZERO,
+        "a refusal is not a loss: the call never reached the queue"
+    );
+}
+
+#[test]
+fn a_main_thread_call_made_from_inside_process_is_refused() {
+    let lib = Lib::plain();
+    let (mut plugin, mut processor) = activate(make_with(&lib, &everything(), INSTRUMENT, None));
+    plugin
+        .update_track_info(Some(TrackInfo::default()))
+        .unwrap();
+    let mut audio = start(&mut processor, &lib);
+    lib.set_mode(mode::TRACK_INFO_IN_PROCESS | mode::CLEAR_IN_PROCESS);
+    crate::process::run_silent_block(&mut audio);
+    drop(audio);
+    let answers = lib.of_kind(kind::HOST_ANSWER);
+    assert_eq!(answers.len(), 1);
+    assert_eq!(
+        answers[0].i[1], 0,
+        "track_info.get from inside process, on the thread that holds the role, answers false"
+    );
+    assert_eq!(
+        plugin.next_host_event(),
+        None,
+        "and params.clear queued nothing"
+    );
+    // The same calls on the main thread, outside process, are answered.
+    lib.set_mode(0);
+    assert_eq!(lib.host_call(1, op::TRACK_INFO_GET, 0), 1);
+    lib.host_call(1, op::PARAMS_CLEAR, clear(7, ParamClear::ALL));
+    assert!(plugin.next_host_event().is_some());
+}
+
+#[test]
+fn audio_port_rescans_are_supported_exactly_as_far_as_the_app_offered() {
+    let lib = Lib::plain();
+    let plugin = make_with(&lib, &everything(), INSTRUMENT, None);
+    let ask = |flag: AudioPortsRescan| {
+        lib.host_call(
+            1,
+            op::AUDIO_PORTS_IS_RESCAN_FLAG_SUPPORTED,
+            i64::from(flag.bits()),
+        )
+    };
+    assert_eq!(ask(AudioPortsRescan::NAMES), 1);
+    assert_eq!(ask(AudioPortsRescan::FLAGS), 1);
+    assert_eq!(ask(AudioPortsRescan::LIST), 0);
+    assert_eq!(
+        ask(AudioPortsRescan::NAMES | AudioPortsRescan::LIST),
+        0,
+        "every bit must be supported"
+    );
+    assert_eq!(ask(AudioPortsRescan::empty()), 0);
+
+    lib.host_call(
+        1,
+        op::AUDIO_PORTS_RESCAN,
+        i64::from(AudioPortsRescan::NAMES.bits()),
+    );
+    lib.host_call(
+        1,
+        op::AUDIO_PORTS_RESCAN,
+        i64::from(AudioPortsRescan::LIST.bits()),
+    );
+    assert_eq!(
+        plugin.take_notices().audio_ports,
+        AudioPortsRescan::NAMES | AudioPortsRescan::LIST,
+        "the host records what was asked, supported or not"
+    );
+}
+
+#[test]
+fn note_port_dialects_are_the_apps_fact_and_rescans_are_notices() {
+    let lib = Lib::plain();
+    let plugin = make_with(&lib, &everything(), INSTRUMENT, None);
+    assert_eq!(
+        lib.host_call(1, op::NOTE_PORTS_SUPPORTED_DIALECTS, 0),
+        i64::from((NoteDialects::CLAP | NoteDialects::MIDI2).bits())
+    );
+    lib.host_call(
+        1,
+        op::NOTE_PORTS_RESCAN,
+        i64::from(NotePortsRescan::NAMES.bits()),
+    );
+    elsewhere(
+        &lib,
+        op::NOTE_PORTS_RESCAN,
+        i64::from(NotePortsRescan::ALL.bits()),
+    );
+    assert_eq!(
+        plugin.take_notices().note_ports,
+        NotePortsRescan::ALL | NotePortsRescan::NAMES
+    );
+    assert_eq!(
+        elsewhere(&lib, op::NOTE_PORTS_SUPPORTED_DIALECTS, 0),
+        i64::from((NoteDialects::CLAP | NoteDialects::MIDI2).bits()),
+        "a fact the app fixed is answered from any thread"
+    );
+}
+
+#[test]
+fn config_surround_and_ambisonic_changes_are_levels_that_or_together() {
+    let lib = Lib::plain();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let plugin = make_with(
+        &lib,
+        &woken(&wakes).offer(
+            HostExtensions::AUDIO_PORTS_CONFIG
+                | HostExtensions::SURROUND
+                | HostExtensions::AMBISONIC,
+        ),
+        INSTRUMENT,
+        None,
+    );
+    lib.host_call(1, op::SURROUND_CHANGED, 0);
+    lib.host_call(1, op::SURROUND_CHANGED, 0);
+    elsewhere(&lib, op::AMBISONIC_CHANGED, 0);
+    elsewhere(&lib, op::AUDIO_PORTS_CONFIG_RESCAN, 0);
+    assert_eq!(wakes.load(Ordering::SeqCst), 1, "one wake until the take");
+    assert_eq!(
+        plugin.take_notices().changed,
+        Changed::SURROUND | Changed::AMBISONIC | Changed::AUDIO_PORTS_CONFIG
+    );
+    assert_eq!(plugin.take_notices().changed, Changed::empty());
+}
+
+fn track(name: &str) -> TrackInfo {
+    TrackInfo {
+        name: Some(name.into()),
+        color: Some(Color {
+            alpha: 255,
+            red: 1,
+            green: 2,
+            blue: 3,
+        }),
+        audio: Some((2, Some(PortType::Stereo))),
+        flags: TrackFlags::BUS | TrackFlags::RETURN,
+    }
+}
+
+const HAS_NAME: i64 = 1;
+const HAS_COLOR: i64 = 2;
+const HAS_AUDIO: i64 = 4;
+const FOR_RETURN: i64 = 8;
+const FOR_BUS: i64 = 16;
+const FOR_MASTER: i64 = 32;
+
+fn pack(bytes: &[u8]) -> i64 {
+    let mut word = [0u8; 8];
+    for (w, b) in word.iter_mut().zip(bytes) {
+        *w = *b;
+    }
+    i64::from_le_bytes(word)
+}
+
+#[test]
+fn the_track_given_at_creation_is_what_the_plugin_reads_in_init() {
+    let lib = Lib::plain();
+    let _plugin = make_with(&lib, &everything(), INSTRUMENT, Some(track("Bass")));
+    let got = lib.of_kind(kind::TRACK_INFO_GOT);
+    assert_eq!(got.len(), 1, "read once, in init");
+    let r = &got[0];
+    assert_eq!(r.i[0], 1);
+    assert_eq!(
+        r.i[1],
+        HAS_NAME | HAS_COLOR | HAS_AUDIO | FOR_RETURN | FOR_BUS
+    );
+    assert_eq!(r.i[2], 2);
+    assert_eq!(r.i[3], 0xFF01_0203);
+    assert_eq!(r.i[4], pack(b"Bass"));
+    assert_eq!(r.i[5], pack(b"stereo"));
+
+    let lib = Lib::plain();
+    let _none = make_with(&lib, &everything(), INSTRUMENT, None);
+    assert_eq!(
+        lib.of_kind(kind::TRACK_INFO_GOT)[0].i[0],
+        0,
+        "no track: get answers false"
+    );
+}
+
+#[test]
+fn the_flags_are_independent_bits_and_each_field_is_present_only_when_given() {
+    let lib = Lib::plain();
+    let bare = TrackInfo {
+        flags: TrackFlags::MASTER,
+        ..TrackInfo::default()
+    };
+    let _plugin = make_with(&lib, &everything(), INSTRUMENT, Some(bare));
+    let r = &lib.of_kind(kind::TRACK_INFO_GOT)[0];
+    assert_eq!(r.i[1], FOR_MASTER, "no HAS_* flag for what is None");
+}
+
+#[test]
+fn update_track_info_stores_the_new_track_then_calls_the_plugins_changed() {
+    let lib = Lib::plain();
+    let mut plugin = make_with(&lib, &everything(), INSTRUMENT, Some(track("Bass")));
+    let _ = lib.records();
+    plugin.update_track_info(Some(track("Lead"))).unwrap();
+    let records = lib.records();
+    let kinds: Vec<_> = records.iter().map(|r| r.kind).collect();
+    assert_eq!(kinds, [kind::TRACK_INFO_CHANGED, kind::TRACK_INFO_GOT]);
+    assert_eq!(
+        records[1].i[4],
+        pack(b"Lead"),
+        "what changed() read from the host is the new track: stored before the call"
+    );
+    plugin.update_track_info(None).unwrap();
+    let got = lib.of_kind(kind::TRACK_INFO_GOT);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].i[0], 0, "None answers false from the call on");
+}
+
+#[test]
+fn a_plugin_without_track_info_is_not_called_but_the_track_is_stored() {
+    let lib = Lib::plain();
+    let mut plugin = make_with(&lib, &everything(), INSTRUMENT, None);
+    lib.set_exts(ext::ALL & !ext::TRACK_INFO, 0);
+    let _ = lib.records();
+    plugin.update_track_info(Some(track("Pad"))).unwrap();
+    assert!(lib.of_kind(kind::TRACK_INFO_CHANGED).is_empty());
+    assert_eq!(lib.host_call(1, op::TRACK_INFO_GET, 0), 1);
+    assert_eq!(lib.of_kind(kind::TRACK_INFO_GOT)[0].i[4], pack(b"Pad"));
+}
+
+#[test]
+fn a_track_that_cannot_be_given_to_a_plugin_is_refused_and_changes_nothing() {
+    let lib = Lib::plain();
+    let mut plugin: Plugin<Inactive> =
+        make_with(&lib, &everything(), INSTRUMENT, Some(track("Bass")));
+    let _ = lib.records();
+    let bad = [
+        track("a\0b"),
+        track(&"x".repeat(256)),
+        TrackInfo {
+            audio: Some((u32::MAX, None)),
+            ..TrackInfo::default()
+        },
+        TrackInfo {
+            audio: Some((2, Some(PortType::Other("a\0".into())))),
+            ..TrackInfo::default()
+        },
+    ];
+    for info in bad {
+        let error = plugin.update_track_info(Some(info)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    }
+    assert!(
+        lib.of_kind(kind::TRACK_INFO_CHANGED).is_empty(),
+        "the plugin was not told"
+    );
+    lib.host_call(1, op::TRACK_INFO_GET, 0);
+    assert_eq!(
+        lib.of_kind(kind::TRACK_INFO_GOT)[0].i[4],
+        pack(b"Bass"),
+        "the old track stands"
+    );
+    // The longest name that fits is 255 bytes.
+    plugin
+        .update_track_info(Some(track(&"x".repeat(255))))
+        .unwrap();
+
+    let lib = Lib::plain();
+    let factory_error = lib
+        .entry()
+        .plugin_factory()
+        .unwrap()
+        .create_plugin(&everything(), INSTRUMENT, Some(track("a\0b")))
+        .unwrap_err();
+    assert_eq!(factory_error.kind(), ErrorKind::InvalidInput);
+}
+
+#[test]
+fn track_info_from_another_thread_is_refused() {
+    let lib = Lib::plain();
+    let _plugin = make_with(&lib, &everything(), INSTRUMENT, Some(track("Bass")));
+    let _ = lib.records();
+    assert_eq!(elsewhere(&lib, op::TRACK_INFO_GET, 0), 0);
+}

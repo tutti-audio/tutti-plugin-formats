@@ -138,6 +138,17 @@ pub(crate) enum Flush<'a> {
 ///
 /// # Examples
 ///
+/// An active plugin's `flush` is the audio thread's, so the main-thread view has none:
+///
+/// ```compile_fail
+/// # use tutti_clap::plugin::{Active, Plugin};
+/// # use tutti_clap::process::OutEvents;
+/// # use tutti_events::Events;
+/// fn flush(plugin: &mut Plugin<Active>, out: &mut OutEvents) {
+///     let _ = plugin.params().unwrap().flush(Events::default(), out);
+/// }
+/// ```
+///
 /// ```no_run
 /// # use tutti_clap::plugin::{Inactive, Plugin};
 /// fn names(plugin: &mut Plugin<Inactive>) -> Vec<String> {
