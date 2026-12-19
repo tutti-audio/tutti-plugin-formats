@@ -48,23 +48,29 @@ pub trait HostThreadPool: Send + Sync {
 }
 
 /// The plugin's thread-pool hook (`clap_plugin_thread_pool`), handed to the host's `request_exec`.
+///
+/// It is `Send + Sync`: the host's pool runs `exec` on its own threads, which CLAP allows (`[thread-safe]`).
 pub(crate) struct PluginThreadPool {
-    view: View<'static, clap_plugin_thread_pool>,
+    plugin: PluginPtr,
+    ext: &'static clap_plugin_thread_pool,
 }
 
 impl PluginThreadPool {
     pub(crate) fn new(plugin: PluginPtr) -> Option<Self> {
+        let view =
+            View::<'static, clap_plugin_thread_pool>::lookup(plugin, &[CLAP_EXT_THREAD_POOL])?;
         Some(Self {
-            view: View::lookup(plugin, &[CLAP_EXT_THREAD_POOL])?,
+            plugin: view.plugin_ptr(),
+            ext: view.ext(),
         })
     }
 
     /// Runs task `index` (`exec`), on the thread that calls it.
     pub(crate) fn exec(&self, index: u32) -> bool {
-        let Some(exec) = self.view.ext().exec else {
+        let Some(exec) = self.ext.exec else {
             return false;
         };
-        let plugin: *const clap_plugin = self.view.plugin();
+        let plugin: *const clap_plugin = self.plugin.0.as_ptr();
         // SAFETY: the plugin's own function, called by the host's pool inside the host's `request_exec`,
         // which only a `process` of this plugin makes while its caller holds the role.
         unsafe { exec(plugin, index) };

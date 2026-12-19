@@ -56,6 +56,8 @@ unsafe impl Sync for EntryData {}
 
 /// A loaded CLAP library. Cloning shares it; it stays loaded while a clone or a plugin made from it lives.
 ///
+/// It is `Send + Sync`: `get_factory` is `[thread-safe]`, and `init` and `deinit` run under a lock.
+///
 /// CLAP asks a host to call `init` and `deinit` once each, in matched pairs: the binding keeps one entry per
 /// library file (by canonical path, process-wide), calls `init` when the first `Entry` is opened and `deinit`
 /// when the last `Entry` and the last plugin made from it are gone.

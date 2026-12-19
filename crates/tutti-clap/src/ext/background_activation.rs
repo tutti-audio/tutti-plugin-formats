@@ -62,7 +62,7 @@ impl fmt::Debug for ActivateJob {
 }
 
 /// What a job came to, to carry back to the main thread for
-/// [`Plugin::finish`](crate::plugin::Plugin::finish). Never made except by running a job.
+/// [`Plugin::finish`](crate::plugin::Plugin::finish). Never made except by running a job. `Send + Sync`.
 pub struct Activated {
     pub(crate) job: Arc<Job>,
 }
@@ -134,7 +134,7 @@ impl ActivateJob {
 }
 
 /// The deactivation to run on a background thread: made by
-/// [`Plugin::deactivate_in_background`](crate::plugin::Plugin::deactivate_in_background).
+/// [`Plugin::deactivate_in_background`](crate::plugin::Plugin::deactivate_in_background). `Send`, not `Sync`.
 pub struct DeactivateJob {
     pub(crate) plugin: PluginPtr,
     pub(crate) shared: Arc<Shared>,
@@ -150,7 +150,7 @@ impl fmt::Debug for DeactivateJob {
     }
 }
 
-/// What a deactivation job came to, for [`Plugin::finish`](crate::plugin::Plugin::finish).
+/// What a deactivation job came to, for [`Plugin::finish`](crate::plugin::Plugin::finish). `Send + Sync`.
 pub struct Deactivated {
     pub(crate) job: Arc<Job>,
 }

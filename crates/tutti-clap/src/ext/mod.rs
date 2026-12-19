@@ -16,6 +16,9 @@
 //! }
 //! ```
 //!
+//! Every view is `!Send` and `!Sync`, whatever its context: it carries CLAP's thread annotations, which hold only
+//! on the thread of the handle it was taken from (the crate docs' "Threads" section has the pinned cases).
+//!
 //! The same call on an inactive plugin compiles:
 //!
 //! ```
@@ -100,10 +103,14 @@ pub mod webview;
 /// A plugin's extension vtable, borrowed from the plugin handle that asked for it.
 ///
 /// `'a` is the `&mut` borrow of the plugin: the view is the only way to call the plugin meanwhile.
+///
+/// A view is `!Send` and `!Sync`: its methods carry CLAP's thread annotations (`[main-thread]` or
+/// `[audio-thread]`), which hold only while the view stays on the thread of the handle it came from.
 pub(crate) struct View<'a, E> {
     plugin: PluginPtr,
     ext: &'a E,
     _borrow: PhantomData<&'a mut ()>,
+    _thread: PhantomData<*const ()>,
 }
 
 impl<E> fmt::Debug for View<'_, E> {
@@ -129,6 +136,7 @@ impl<'a, E> View<'a, E> {
                 plugin,
                 ext,
                 _borrow: PhantomData,
+                _thread: PhantomData,
             })
         })
     }

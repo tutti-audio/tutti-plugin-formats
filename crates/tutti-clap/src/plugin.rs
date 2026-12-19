@@ -1829,7 +1829,7 @@ impl Plugin<Deactivating> {
     }
 }
 
-/// The audio-thread half of an activated plugin: `Send`, so it moves to the audio callback.
+/// The audio-thread half of an activated plugin: `Send + Sync`, so it moves to the audio callback.
 ///
 /// It holds the activation's role and the scratch reserved at [`activate`](Plugin::activate), and nothing of
 /// the app's: dropping it on the audio thread, at a stream's teardown, runs no app code. Dropping it inside a
@@ -1893,6 +1893,8 @@ impl Processor {
 /// `std::sync::MutexGuard` leaves its lock held: every later [`Processor::enter`] answers
 /// [`ErrorKind::Busy`] and the drop of the [`Plugin`] waits forever. That is a deadlock, not undefined
 /// behaviour; [`Plugin::close`] never waits and gives the plugin back instead.
+///
+/// It is `!Send` and `!Sync` (it holds the role's lock guard), and so is every extension view taken from it.
 pub struct AudioThread<'a> {
     role: &'a Role,
     guard: MutexGuard<'a, RoleState>,

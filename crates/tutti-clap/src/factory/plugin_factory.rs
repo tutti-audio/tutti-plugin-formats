@@ -26,11 +26,21 @@ use crate::plugin::{Descriptor, Inactive, Plugin, read_descriptor};
 /// }
 /// # Ok::<(), tutti_clap::Error>(())
 /// ```
+///
+/// It is `Send + Sync`: plugin-factory.h makes every method of the factory `[thread-safe]` (`create_plugin`
+/// included; the plugin it makes stays on the thread of the [`Host`] it is made for), and the shared
+/// borrow of the [`Entry`] is `Send + Sync`.
 #[derive(Debug, Clone, Copy)]
 pub struct PluginFactory<'a> {
     entry: &'a Entry,
     raw: NonNull<clap_plugin_factory>,
 }
+
+// SAFETY: the factory is a static of the library, which the borrowed `Entry` keeps loaded, and CLAP makes
+// every method of it `[thread-safe]`; `Entry` is `Send + Sync`, so the shared borrow of it is too.
+unsafe impl Send for PluginFactory<'_> {}
+// SAFETY: as above.
+unsafe impl Sync for PluginFactory<'_> {}
 
 impl<'a> PluginFactory<'a> {
     pub(crate) fn new(entry: &'a Entry, raw: NonNull<clap_plugin_factory>) -> Self {

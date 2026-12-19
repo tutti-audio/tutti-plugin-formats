@@ -42,11 +42,20 @@ pub struct InvalidationSource {
 }
 
 /// A library's plugin invalidation factory, borrowed from its [`Entry`].
+///
+/// It is `Send + Sync`: plugin-invalidation.h makes its methods `[thread-safe]`. The [`Sources`] iterator it
+/// hands out is `!Send`: one walk stays on one thread.
 #[derive(Debug)]
 pub struct PluginInvalidationFactory<'a> {
     raw: NonNull<clap_plugin_invalidation_factory>,
     _entry: PhantomData<&'a Entry>,
 }
+
+// SAFETY: the factory is a static of the library, which the borrowed `Entry` keeps loaded, and CLAP makes
+// its methods `[thread-safe]`.
+unsafe impl Send for PluginInvalidationFactory<'_> {}
+// SAFETY: as above.
+unsafe impl Sync for PluginInvalidationFactory<'_> {}
 
 impl Entry {
     /// The library's plugin invalidation factory (`clap.plugin-invalidation-factory/1`), `None` when it has

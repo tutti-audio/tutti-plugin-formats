@@ -40,7 +40,7 @@ pub(crate) type Notify = Arc<dyn Fn(InstanceId) + Send + Sync>;
 /// A host: the facts every plugin made with it is told, and the wake it gives the app.
 ///
 /// A `Host` is made on the main thread and never leaves it (`!Send`), so every plugin of one `Host` shares
-/// one main thread.
+/// one main thread. It is also `!Sync`.
 ///
 /// # Examples
 ///

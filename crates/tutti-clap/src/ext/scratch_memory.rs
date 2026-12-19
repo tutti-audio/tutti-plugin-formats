@@ -62,6 +62,8 @@ unsafe impl Send for PoolInner {}
 /// assert!(ScratchPool::new(0, 4).is_err());
 /// # Ok::<(), tutti_clap::Error>(())
 /// ```
+///
+/// It is `Send + Sync`: clones share one pool that any thread may take a slot from.
 #[derive(Clone)]
 pub struct ScratchPool {
     inner: Arc<PoolInner>,

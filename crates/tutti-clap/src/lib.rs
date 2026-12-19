@@ -6,6 +6,57 @@
 //! [`process`], [`audio_buffer`], [`events`], [`fixedpoint`], [`id`], [`version`], [`string_sizes`],
 //! [`timestamp`], [`universal_plugin_id`], [`color`], [`ext`] (one module per extension header) and [`plugin_features`]. Every item has one path, its header's module; the crate root holds only the errors.
 //!
+//! # Threads
+//!
+//! CLAP's thread annotations are checked by the types. A handle that runs `[main-thread]` calls stays on
+//! its thread: [`Host`](host::Host), [`Plugin`](plugin::Plugin), every extension view
+//! (`ext::*::Plugin*<'_, C>`, whichever context `C` it was taken in) and the errors that hand a plugin back are
+//! `!Send` and `!Sync`; [`AudioThread`](plugin::AudioThread) and the views taken from it are too. What CLAP
+//! makes `[thread-safe]` or hands to the audio callback is `Send` (and `Sync` where its rustdoc says so):
+//! [`Entry`](entry::Entry), [`Processor`](plugin::Processor), the factories, [`Error`] and the plain data
+//! records. Each type's rustdoc states its own answer; `tests/host/auto_traits.rs` asserts the positive ones
+//! and the doctests below pin the negative ones.
+//!
+//! ```compile_fail,E0277
+//! fn is_send<T: Send>() {}
+//! is_send::<tutti_clap::plugin::Plugin<tutti_clap::plugin::Inactive>>();
+//! ```
+//!
+//! ```compile_fail,E0277
+//! fn is_send<T: Send>() {}
+//! is_send::<tutti_clap::host::Host>();
+//! ```
+//!
+//! ```compile_fail,E0277
+//! fn is_send<T: Send>() {}
+//! is_send::<tutti_clap::ext::state::PluginState<'static, tutti_clap::plugin::Inactive>>();
+//! ```
+//!
+//! ```compile_fail,E0277
+//! fn is_sync<T: Sync>() {}
+//! is_sync::<tutti_clap::ext::state::PluginState<'static, tutti_clap::plugin::Inactive>>();
+//! ```
+//!
+//! ```compile_fail,E0277
+//! fn is_send<T: Send>() {}
+//! is_send::<tutti_clap::ext::params::PluginParams<'static, tutti_clap::plugin::Audio>>();
+//! ```
+//!
+//! ```compile_fail,E0277
+//! fn is_send<T: Send>() {}
+//! is_send::<tutti_clap::plugin::AudioThread<'static>>();
+//! ```
+//!
+//! ```compile_fail,E0277
+//! fn is_sync<T: Sync>() {}
+//! is_sync::<tutti_clap::plugin::AudioThread<'static>>();
+//! ```
+//!
+//! ```compile_fail,E0277
+//! fn is_send<T: Send>() {}
+//! is_send::<tutti_clap::ActivateError>();
+//! ```
+//!
 //! # Trust
 //!
 //! A plugin library is native code. Loading one with [`entry::Entry::open`] and calling it trusts it to

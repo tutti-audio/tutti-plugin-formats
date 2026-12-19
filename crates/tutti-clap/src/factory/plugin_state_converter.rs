@@ -54,11 +54,20 @@ pub enum ConvertError {
 }
 
 /// A library's state converter factory, borrowed from its [`Entry`].
+///
+/// It is `Send + Sync`: plugin-state-converter.h makes its methods `[thread-safe]`. The [`StateConverter`]
+/// it makes is `!Send`, and so is the [`Descriptors`] iterator.
 #[derive(Debug)]
 pub struct PluginStateConverterFactory<'a> {
     raw: NonNull<clap_plugin_state_converter_factory>,
     entry: &'a Entry,
 }
+
+// SAFETY: the factory is a static of the library, which the borrowed `Entry` keeps loaded, and CLAP makes
+// its methods `[thread-safe]`; `Entry` is `Send + Sync`, so the shared borrow of it is too.
+unsafe impl Send for PluginStateConverterFactory<'_> {}
+// SAFETY: as above.
+unsafe impl Sync for PluginStateConverterFactory<'_> {}
 
 impl Entry {
     /// The library's state converter factory (`clap.plugin-state-converter-factory/1`), `None` when it has
@@ -220,6 +229,11 @@ impl FusedIterator for Descriptors<'_> {}
 ///
 /// Its conversions are `[thread-safe]`, so they take `&self`. It is `!Send`: plugin-state-converter.h does not
 /// say `destroy` may run on any thread, so the converter is dropped on the thread that made it.
+///
+/// ```compile_fail,E0277
+/// fn is_send<T: Send>() {}
+/// is_send::<tutti_clap::factory::plugin_state_converter::StateConverter>();
+/// ```
 pub struct StateConverter {
     raw: NonNull<clap_plugin_state_converter>,
     _entry: Entry,

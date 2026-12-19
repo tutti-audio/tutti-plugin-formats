@@ -55,7 +55,7 @@ fn gone(operation: Operation) -> Error {
     )
 }
 
-/// A state save to run on a background thread, writing to a `W`.
+/// A state save to run on a background thread, writing to a `W`. `Send + Sync` when `W` is.
 pub struct SaveJob<W> {
     pub(crate) writer: W,
     pub(crate) context: StateContext,
@@ -106,7 +106,7 @@ impl<W: Write + Send> SaveJob<W> {
     }
 }
 
-/// A state load to run on a background thread, reading from an `R`.
+/// A state load to run on a background thread, reading from an `R`. `Send + Sync` when `R` is.
 pub struct LoadJob<R> {
     pub(crate) reader: R,
     pub(crate) context: StateContext,

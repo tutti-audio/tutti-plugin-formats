@@ -158,7 +158,7 @@ impl FusedIterator for Descriptors<'_, '_> {}
 
 /// A library's preset discovery factory, borrowed from its [`Entry`].
 ///
-/// Every method is `[thread-safe]`.
+/// Every method is `[thread-safe]`, so it is `Send + Sync`.
 #[derive(Debug, Clone, Copy)]
 pub struct PresetDiscoveryFactory<'a> {
     entry: &'a Entry,
