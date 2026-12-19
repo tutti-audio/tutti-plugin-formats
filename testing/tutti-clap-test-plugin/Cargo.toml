@@ -1,0 +1,18 @@
+[package]
+name = "tutti-clap-test-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "An independent CLAP plugin that records what its host did, for tutti-clap's tests"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+clap-sys.workspace = true

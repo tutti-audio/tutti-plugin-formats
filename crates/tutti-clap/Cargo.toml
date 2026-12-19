@@ -19,3 +19,24 @@ workspace = true
 unstable-drafts = []
 
 [dependencies]
+clap-sys.workspace = true
+libloading.workspace = true
+bitflags.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tutti-units.workspace = true
+tutti-buffers.workspace = true
+tutti-events.workspace = true
+tutti-midi1.workspace = true
+tutti-ump.workspace = true
+tutti-rt-main-thread.workspace = true
+tutti-rt-panic.workspace = true
+tutti-rt-lock.workspace = true
+tutti-rt-scope.workspace = true
+tutti-rt-metrics.workspace = true
+tutti-rt-log.workspace = true
+tutti-rt-request-flags.workspace = true
+
+[dev-dependencies]
+tutti-clap-test-plugin = { path = "../../testing/tutti-clap-test-plugin" }
+tutti-test-support.workspace = true

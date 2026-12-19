@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/tutti-clap",
+    "testing/tutti-clap-test-plugin",
 ]
 
 [workspace.package]
