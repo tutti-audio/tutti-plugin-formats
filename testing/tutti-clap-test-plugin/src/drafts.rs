@@ -121,6 +121,10 @@ pub mod mode {
     /// `process` asks the host's tuning with the global channel `-1`, a channel past 15 and a key past 127,
     /// recording each answer.
     pub const TUNING_EDGES: u32 = 1024;
+    /// `process` fills its whole scratch slot (the draft argument 0's bytes) with its serial as a byte, runs
+    /// the `BLOCK_AFTER_ACCESS` gate, then records the slot's address and how many bytes no longer hold the
+    /// fill.
+    pub const FILL_SCRATCH: u32 = 2048;
 }
 
 /// Bits of [`tutti_test_set_draft_fault`].
@@ -306,6 +310,9 @@ pub mod kind {
     pub const D_ANSWER: u32 = 136;
     /// Recorded by `destroy`: `i[0]` is 1 when a background activation call was still inside the plugin.
     pub const D_DESTROY_IN_CALL: u32 = 137;
+    /// A `FILL_SCRATCH` call: `i[0]` the slot's address (0 for null), `i[1]` the bytes that lost the fill,
+    /// `i[2]` the bytes filled.
+    pub const D_SCRATCH_FILL: u32 = 138;
 }
 
 static IN_CALL: AtomicBool = AtomicBool::new(false);
@@ -1148,6 +1155,29 @@ pub(super) unsafe fn in_process(
             if mode & mode::BLOCK_AFTER_ACCESS != 0 && i64::from(serial) == arg(1) {
                 super::block_on_gate();
             }
+        }
+        if mode & mode::FILL_SCRATCH != 0
+            && let Some(e) = host_ext::<clap_host_scratch_memory>(host, CLAP_EXT_SCRATCH_MEMORY)
+        {
+            let slot = (e.access.unwrap())(host).cast::<u8>();
+            let bytes = usize::try_from(arg(0)).unwrap_or(0);
+            let fill = serial as u8;
+            let mut lost = 0;
+            if !slot.is_null() {
+                std::ptr::write_bytes(slot, fill, bytes);
+                if mode & mode::BLOCK_AFTER_ACCESS != 0 && i64::from(serial) == arg(1) {
+                    super::block_on_gate();
+                }
+                lost = std::slice::from_raw_parts(slot, bytes)
+                    .iter()
+                    .filter(|b| **b != fill)
+                    .count() as i64;
+            }
+            record(with_i(
+                kind::D_SCRATCH_FILL,
+                serial,
+                &[slot as usize as i64, lost, bytes as i64],
+            ));
         }
         if mode & mode::TUNING_IN_PROCESS != 0
             && let Some(e) = host_ext::<clap_host_tuning>(host, CLAP_EXT_TUNING)

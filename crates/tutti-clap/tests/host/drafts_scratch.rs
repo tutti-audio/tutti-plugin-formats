@@ -101,6 +101,61 @@ fn a_call_past_the_last_slot_gets_null_while_the_other_holds_it() {
     lib.gate(0);
 }
 
+/// Two instances hold the two slots of one pool at once, each filling the whole slot with its own byte.
+fn two_holders_fill(pool_bytes: usize) -> Vec<[i64; 3]> {
+    let lib = lib();
+    let host = host().offer_scratch(ScratchPool::new(pool_bytes, 2).unwrap());
+    let first = make_with(&lib, &host, INSTRUMENT, None);
+    let second = make_with(&lib, &host, INSTRUMENT, None);
+    lib.set_draft_arg(0, pool_bytes as i64);
+    lib.set_draft_mode(mode::RESERVE_ON_ACTIVATE);
+    let (_first, mut first_processor) = activate(first);
+    let (_second, mut second_processor) = activate(second);
+    lib.set_draft_mode(mode::FILL_SCRATCH | mode::BLOCK_AFTER_ACCESS);
+    lib.set_draft_arg(1, 1);
+    lib.gate(0);
+    let mut audio = start(&mut second_processor, &lib);
+    std::thread::scope(|s| {
+        let holder = s.spawn(|| {
+            let mut audio = first_processor.enter().unwrap();
+            audio.start_processing().unwrap();
+            block(&mut audio, FRAMES, &[], None).unwrap();
+        });
+        // The first instance holds its slot, filled, and waits on the gate while the second fills its own.
+        lib.gate(1);
+        block(&mut audio, FRAMES, &[], None).unwrap();
+        lib.gate(2);
+        holder.join().unwrap();
+    });
+    let mut fills: Vec<(u32, [i64; 3])> = lib
+        .of_kind(kind::D_SCRATCH_FILL)
+        .iter()
+        .map(|r| (r.instance, [r.i[0], r.i[1], r.i[2]]))
+        .collect();
+    fills.sort_by_key(|f| f.0);
+    fills.into_iter().map(|f| f.1).collect()
+}
+
+#[test]
+fn two_holders_get_slots_that_are_aligned_apart_by_the_size_and_keep_their_whole_fill() {
+    // 1000 and 17 are not multiples of the 16-byte slot alignment; 4096 is.
+    for bytes in [1000, 17, POOL, 1] {
+        let fills = two_holders_fill(bytes);
+        assert_eq!(fills.len(), 2, "{bytes} bytes: {fills:?}");
+        for [address, lost, filled] in &fills {
+            assert_ne!(*address, 0, "{bytes} bytes: a slot");
+            assert_eq!(address % 16, 0, "{bytes} bytes: aligned");
+            assert_eq!(*filled, bytes as i64);
+            assert_eq!(
+                *lost, 0,
+                "{bytes} bytes: the other holder wrote into this slot"
+            );
+        }
+        let apart = fills[0][0].abs_diff(fills[1][0]);
+        assert!(apart >= bytes as u64, "{bytes} bytes: slots {apart} apart");
+    }
+}
+
 #[test]
 fn without_a_reservation_access_is_null_even_inside_process() {
     let lib = lib();
