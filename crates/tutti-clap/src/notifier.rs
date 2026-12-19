@@ -109,4 +109,30 @@ mod tests {
             );
         });
     }
+
+    /// The wide word is a latest value: a store racing a take is in the take or in the next one, and a store
+    /// that is not due a wake is seen by the take.
+    #[test]
+    fn loom_wide_word() {
+        loom::model(|| {
+            let notifier = Arc::new(Notifier::<1>::new());
+            assert!(notifier.wake_due(true));
+            let raiser = {
+                let notifier = Arc::clone(&notifier);
+                thread::spawn(move || {
+                    notifier.store_wide(7);
+                    notifier.wake_due(true)
+                })
+            };
+            notifier.begin_take();
+            let taken = notifier.take_wide();
+            let woken = raiser.join().unwrap();
+            let rest = notifier.take_wide();
+            assert_eq!(taken | rest, 7, "the value is never lost");
+            assert!(
+                woken || taken == 7,
+                "a store that gets no wake is in the take"
+            );
+        });
+    }
 }

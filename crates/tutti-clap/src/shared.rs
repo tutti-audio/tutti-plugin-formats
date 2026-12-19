@@ -110,17 +110,27 @@ impl Shared {
 
     /// Runs a callback body under the panic guard; a panic answers `refusal`.
     pub(crate) fn guarded<R>(&self, refusal: R, body: impl FnOnce() -> R) -> R {
+        self.run_guarded(refusal, false, body)
+    }
+
+    /// As [`guarded`](Self::guarded), for a body that runs on a thread the binding does not own (a pool
+    /// thread): a caught payload is parked for the main thread, never dropped there.
+    pub(crate) fn guarded_parked<R>(&self, refusal: R, body: impl FnOnce() -> R) -> R {
+        self.run_guarded(refusal, true, body)
+    }
+
+    fn run_guarded<R>(&self, refusal: R, park: bool, body: impl FnOnce() -> R) -> R {
         match self.guard.run(body) {
             Ok(r) => r,
             Err(payload) => {
-                self.dispose(payload);
+                self.dispose(payload, park);
                 refusal
             }
         }
     }
 
-    fn dispose(&self, payload: Payload) {
-        if !self.is_realtime() {
+    fn dispose(&self, payload: Payload, park: bool) {
+        if !park && !self.is_realtime() {
             drop(payload);
             return;
         }
@@ -340,6 +350,30 @@ mod tests {
         f();
         COUNTING.with(|c| c.set(false));
         FREES.with(Cell::get)
+    }
+
+    #[test]
+    fn a_parked_panic_on_another_thread_is_freed_only_by_the_drain() {
+        std::panic::set_hook(Box::new(|_| {}));
+        // SAFETY: the test is the main thread of its own `Shared`.
+        let main = unsafe { MainThreadMarker::new_unchecked() }.thread();
+        let shared = Shared::new(InstanceId::next(), main);
+        let during = std::thread::scope(|s| {
+            s.spawn(|| frees_during(|| shared.guarded_parked((), || panic!("a pool task panics"))))
+                .join()
+                .unwrap()
+        });
+        assert_eq!(shared.panicked(), 1);
+        // The unwinder's own record is one free; a dropped payload would add to it.
+        assert!(
+            during <= 1,
+            "the payload was freed on the pool thread: {during}"
+        );
+        assert_eq!(
+            frees_during(|| shared.drain_panics()),
+            1,
+            "freed by the drain"
+        );
     }
 
     #[test]

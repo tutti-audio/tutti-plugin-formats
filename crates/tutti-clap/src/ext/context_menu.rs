@@ -456,6 +456,10 @@ unsafe extern "C" fn builder_add_item(
         return false;
     };
     let AppBuilder { app, shared } = ctx;
+    // The builder is used on the thread it was provided on.
+    if !shared.is_main_context() {
+        return false;
+    }
     shared.guarded(false, || {
         let Ok(kind) = ContextMenuItemKind::try_from(item_kind) else {
             return false;
@@ -480,6 +484,9 @@ unsafe extern "C" fn builder_supports(
     }) else {
         return false;
     };
+    if !ctx.shared.is_main_context() {
+        return false;
+    }
     ctx.shared.guarded(false, || {
         ContextMenuItemKind::try_from(item_kind).is_ok_and(|kind| ctx.app.supports(kind))
     })

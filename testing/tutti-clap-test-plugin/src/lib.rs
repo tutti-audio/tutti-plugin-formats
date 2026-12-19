@@ -195,7 +195,8 @@ pub mod kind {
     /// `request_resize` answered from inside it (-1: not asked).
     pub const GUI: u32 = 34;
     /// `context_menu.populate` finished: `i[0]` the target's kind (-1 for null), `i[1]` its id, `i[2]` which of
-    /// the seven `add_item` calls the builder accepted (bit n), `i[3]` which of the six kinds it supports.
+    /// the seven `add_item` calls the builder accepted (bit n), `i[3]` which of the six kinds it supports, `i[4]` what an `add_item` from another thread answered (-1: not
+    /// made).
     pub const MENU_POPULATED: u32 = 35;
     /// `context_menu.perform`: `i[0]` the target's kind (-1 for null), `i[1]` its id, `i[2]` the action,
     /// `i[3]` the answer.
@@ -294,6 +295,9 @@ pub mod fault {
     pub const GUI_REFUSES: u32 = 1 << 24;
     /// The context-menu entry's label is not UTF-8.
     pub const MENU_BAD_LABEL: u32 = 1 << 25;
+    /// `context_menu.populate` also calls `add_item` from a thread of its own (the answer is `i[4]` of the
+    /// populated record).
+    pub const MENU_ADD_FROM_THREAD: u32 = 1 << 26;
 }
 
 /// Event fields in [`kind::EVENT`] records, by type.

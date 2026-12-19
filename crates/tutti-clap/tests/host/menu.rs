@@ -108,6 +108,29 @@ fn the_plugin_adds_every_item_kind_to_the_apps_builder_and_sees_its_answers() {
 }
 
 #[test]
+fn an_item_added_from_another_thread_is_refused_and_never_reaches_the_builder() {
+    let lib = Lib::plain();
+    lib.set_fault(fault::MENU_ADD_FROM_THREAD);
+    let mut plugin = make_with(&lib, &host(), INSTRUMENT, None);
+    let mut builder = Collect::default();
+    plugin
+        .context_menu()
+        .unwrap()
+        .populate(None, &mut builder)
+        .unwrap();
+    assert_eq!(
+        populated(&lib).i[4],
+        0,
+        "the thread's add_item answered false"
+    );
+    assert_eq!(
+        builder.items,
+        expected_items(),
+        "the app's builder saw only the call on its thread"
+    );
+}
+
+#[test]
 fn the_target_reaches_the_plugin_as_global_param_or_null() {
     let lib = Lib::plain();
     let mut plugin = make_with(&lib, &host(), INSTRUMENT, None);

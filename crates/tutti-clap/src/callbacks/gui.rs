@@ -19,7 +19,10 @@ pub(super) static GUI: clap_host_gui = clap_host_gui {
 
 unsafe extern "C" fn resize_hints_changed(host: *const clap_host) {
     // SAFETY: the plugin passes the `clap_host` it was given.
-    if let Some(block) = unsafe { block(host) } {
+    if let Some(block) = unsafe { block(host) }
+        // `[thread-safe & !floating]`: a floating gui has no hints to read.
+        && block.shared.gui_embedding() != GUI_FLOATING
+    {
         raise_bits(block, Word::Changed, Changed::GUI_RESIZE_HINTS.bits());
     }
 }

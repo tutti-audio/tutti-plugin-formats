@@ -37,11 +37,13 @@ use crate::plugin::{InstanceId, PluginPtr};
 /// }
 /// ```
 pub trait HostThreadPool: Send + Sync {
-    /// Runs `task(0..tasks)`, each index once and on any of the app's threads, and returns when all are
-    /// done: true, or `false` if the pool rejected the request.
+    /// Runs `task(0..tasks)`, each index exactly once and on any of the app's threads, and returns when all
+    /// are done: true, or `false` if the pool rejected the request.
     ///
     /// `task` is the plugin's `exec`, run under the panic guard. The binding counts the tasks that
-    /// completed and answers the plugin false if fewer than `tasks` did, whatever this returns.
+    /// completed and answers the plugin false if fewer than `tasks` did, whatever this returns, and it ignores
+    /// an index outside `0..tasks`. It does not detect an index run twice: that is a bug against this
+    /// contract, which the count can hide.
     fn request_exec(&self, plugin: InstanceId, tasks: u32, task: &(dyn Fn(u32) + Sync)) -> bool;
 }
 

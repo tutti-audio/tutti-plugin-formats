@@ -206,6 +206,8 @@ pub trait HostGui {
 #[derive(Default)]
 pub(crate) struct GuiSlot {
     embedding: Option<Embedding>,
+    /// The api the gui was created for; `None` for a floating gui created with none.
+    api: Option<WindowApi>,
     window: Option<Box<dyn HasWindowHandle>>,
 }
 
@@ -229,6 +231,7 @@ impl GuiSlot {
         if self.embedding.take().is_none() {
             return;
         }
+        self.api = None;
         if let Some(view) = View::<clap_plugin_gui>::lookup(plugin, &[CLAP_EXT_GUI])
             && let Some(destroy) = view.ext().destroy
         {
@@ -297,6 +300,9 @@ fn clap_window_of(
             CLAP_WINDOW_API_UIKIT
         }
         RawWindowHandle::Xlib(handle) => {
+            if handle.window == 0 {
+                return Err(invalid(operation, "an Xlib window id of 0 is no window"));
+            }
             specific.x11 = handle.window;
             CLAP_WINDOW_API_X11
         }
@@ -427,6 +433,7 @@ impl<C: Main> PluginGui<'_, C> {
             return Err(refused(op, "the plugin refused to create its gui"));
         }
         self.slot.embedding = Some(embedding);
+        self.slot.api = api;
         Ok(())
     }
 
@@ -438,10 +445,15 @@ impl<C: Main> PluginGui<'_, C> {
 
     /// Sets the absolute scale, `2.0` being 200% (`set_scale`). `false`: the plugin ignored it or could not
     /// apply it, which CLAP allows (a plugin may work the factor out itself), or `scale` is not a positive
-    /// finite number, or no gui exists. Cocoa and UIKit use logical sizes: do not call it there (gui.h).
+    /// finite number, or no gui exists, or the gui was created for Cocoa or UIKit, which use logical sizes (gui.h:
+    /// "don't call `set_scale()`"): the plugin is not called then.
     #[must_use]
     pub fn set_scale(&mut self, scale: f64) -> bool {
         if !(scale.is_finite() && scale > 0.0) || !self.slot.is_created() {
+            return false;
+        }
+        // gui.h: Cocoa and UIKit use logical sizes, and the host does not call `set_scale()` there.
+        if matches!(self.slot.api, Some(WindowApi::Cocoa | WindowApi::UiKit)) {
             return false;
         }
         self.view.ext().set_scale.is_some_and(|call| {
@@ -598,6 +610,14 @@ impl<C: Main> PluginGui<'_, C> {
             })?
             .as_raw();
         let (api, specific) = clap_window_of(op, raw)?;
+        if let Some(created) = &self.slot.api
+            && created.as_str().as_bytes() != api.to_bytes()
+        {
+            return Err(invalid(
+                op,
+                "the window's api is not the one the gui was created for",
+            ));
+        }
         let ext = self.view.ext();
         let call = if needed == Embedding::Embedded {
             ext.set_parent

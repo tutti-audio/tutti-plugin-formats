@@ -380,28 +380,33 @@ fn a_window_handle_becomes_the_clap_window_of_its_api() {
     let lib = Lib::plain();
     let mut plugin = make_with(&lib, &host(), INSTRUMENT, None);
     embedded(&mut plugin);
-    let mut gui = plugin.gui().unwrap();
     let nonnull = NonNull::new(0x1000 as *mut std::ffi::c_void).unwrap();
     let handles = [
-        (xlib(0x42), b"x11".as_slice(), 0x42),
+        (WindowApi::X11, xlib(0x42), b"x11".as_slice(), 0x42),
         (
+            WindowApi::X11,
             RawWindowHandle::Xcb(XcbWindowHandle::new(NonZeroU32::new(7).unwrap())),
             b"x11".as_slice(),
             7,
         ),
         (
+            WindowApi::Win32,
             RawWindowHandle::Win32(Win32WindowHandle::new(NonZeroIsize::new(0x2000).unwrap())),
             b"win32".as_slice(),
             0x2000,
         ),
         (
+            WindowApi::Cocoa,
             RawWindowHandle::AppKit(AppKitWindowHandle::new(nonnull)),
             b"cocoa".as_slice(),
             0x1000,
         ),
     ];
-    let _ = gui_records(&lib);
-    for (raw, api, handle) in handles {
+    for (created, raw, api, handle) in handles {
+        let mut gui = plugin.gui().unwrap();
+        gui.destroy();
+        gui.create(Some(created), Embedding::Embedded).unwrap();
+        let _ = gui_records(&lib);
         gui.set_parent(window(raw)).unwrap();
         let records = gui_records(&lib);
         assert_eq!(records.len(), 1);
@@ -409,6 +414,102 @@ fn a_window_handle_becomes_the_clap_window_of_its_api() {
         assert_eq!(records[0].i[1], pack(api));
         assert_eq!(records[0].i[2], handle);
     }
+}
+
+#[test]
+fn a_window_of_another_api_than_the_guis_is_refused_before_the_plugin() {
+    let lib = Lib::plain();
+    let mut plugin = make_with(&lib, &host(), INSTRUMENT, None);
+    embedded(&mut plugin);
+    let _ = gui_records(&lib);
+    let win32 = RawWindowHandle::Win32(Win32WindowHandle::new(NonZeroIsize::new(0x2000).unwrap()));
+    assert_eq!(
+        plugin
+            .gui()
+            .unwrap()
+            .set_parent(window(win32))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
+    assert!(gui_records(&lib).is_empty());
+    // A floating gui created with no api takes any.
+    let other = Lib::plain();
+    let mut floating_plugin = make_with(&other, &host(), INSTRUMENT, None);
+    floating(&mut floating_plugin);
+    floating_plugin
+        .gui()
+        .unwrap()
+        .set_transient(window(win32))
+        .unwrap();
+    // One created for an api takes only that one.
+    let third = Lib::plain();
+    let mut named = make_with(&third, &host(), INSTRUMENT, None);
+    named
+        .gui()
+        .unwrap()
+        .create(Some(WindowApi::X11), Embedding::Floating)
+        .unwrap();
+    assert_eq!(
+        named
+            .gui()
+            .unwrap()
+            .set_transient(window(win32))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
+}
+
+#[test]
+fn an_xlib_window_of_zero_is_refused() {
+    let lib = Lib::plain();
+    let mut plugin = make_with(&lib, &host(), INSTRUMENT, None);
+    embedded(&mut plugin);
+    let _ = gui_records(&lib);
+    assert_eq!(
+        plugin
+            .gui()
+            .unwrap()
+            .set_parent(window(xlib(0)))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
+    assert!(gui_records(&lib).is_empty());
+}
+
+#[test]
+fn set_scale_is_not_called_on_a_cocoa_or_uikit_gui() {
+    for api in [WindowApi::Cocoa, WindowApi::UiKit, WindowApi::X11] {
+        let lib = Lib::plain();
+        let mut plugin = make_with(&lib, &host(), INSTRUMENT, None);
+        let mut gui = plugin.gui().unwrap();
+        gui.create(Some(api.clone()), Embedding::Embedded).unwrap();
+        let _ = gui_records(&lib);
+        let applied = gui.set_scale(1.5);
+        let called = gui_records(&lib)
+            .iter()
+            .any(|r| r.i[0] == gui_op::SET_SCALE);
+        assert_eq!(
+            (applied, called),
+            (api == WindowApi::X11, api == WindowApi::X11),
+            "{api:?}"
+        );
+    }
+}
+
+#[test]
+fn resize_hints_changed_on_a_floating_gui_is_ignored() {
+    let lib = Lib::plain();
+    let (mut plugin, _calls) = gui_plugin(&lib);
+    floating(&mut plugin);
+    lib.host_call(1, op::GUI_RESIZE_HINTS_CHANGED, 0);
+    assert_eq!(plugin.take_notices().changed, Changed::empty());
+    plugin.gui().unwrap().destroy();
+    embedded(&mut plugin);
+    lib.host_call(1, op::GUI_RESIZE_HINTS_CHANGED, 0);
+    assert_eq!(plugin.take_notices().changed, Changed::GUI_RESIZE_HINTS);
 }
 
 #[test]

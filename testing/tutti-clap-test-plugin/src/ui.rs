@@ -380,6 +380,23 @@ unsafe extern "C" fn menu_populate(
     });
     let (target_kind, target_id) = target_code(target);
     let mut r = rec(kind::MENU_POPULATED, serial);
+    r.i[4] = -1;
+    if faulty(fault::MENU_ADD_FROM_THREAD) {
+        let (builder_address, title_address) = (builder as usize, ptr::from_ref(&title) as usize);
+        r.i[4] = std::thread::spawn(move || {
+            let builder = builder_address as *const clap_context_menu_builder;
+            unsafe {
+                ((*builder).add_item.unwrap())(
+                    builder,
+                    CLAP_CONTEXT_MENU_ITEM_TITLE,
+                    title_address as *const c_void,
+                )
+            }
+        })
+        .join()
+        .unwrap()
+        .into();
+    }
     r.i[0] = target_kind;
     r.i[1] = target_id;
     r.i[2] = accepted;

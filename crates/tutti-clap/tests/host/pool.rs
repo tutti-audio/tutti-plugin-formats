@@ -112,6 +112,21 @@ impl HostThreadPool for Inventing {
     }
 }
 
+/// Asks the plugin's `request_exec` from a thread that holds no role, while its own request is running.
+struct Concurrent(extern "C" fn(u32, u32, i64) -> i64, Arc<AtomicU32>);
+
+impl HostThreadPool for Concurrent {
+    fn request_exec(&self, _: InstanceId, tasks: u32, task: &(dyn Fn(u32) + Sync)) -> bool {
+        let call = self.0;
+        let answer = std::thread::spawn(move || call(1, op::REQUEST_EXEC, 2))
+            .join()
+            .unwrap();
+        self.1.store(answer as u32, Ordering::SeqCst);
+        (0..tasks).for_each(task);
+        true
+    }
+}
+
 struct Panicking;
 
 impl HostThreadPool for Panicking {
@@ -301,4 +316,30 @@ fn a_request_from_process_allocates_and_frees_nothing() {
     assert_eq!(lib.exec_answer(0), 1);
     assert_eq!(runs(&lib, 4), [2; 4], "both blocks ran every task once");
     assert_eq!(asked.calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_request_from_a_thread_without_the_role_while_one_runs_is_refused() {
+    let lib = Lib::plain();
+    let answer = Arc::new(AtomicU32::new(9));
+    let pool = Concurrent(lib.host_call_fn(), Arc::clone(&answer));
+    let plugin = make_with(&lib, &host().thread_pool(pool), INSTRUMENT, None);
+    let (_plugin, mut processor) = activate(plugin);
+    block_asking(&lib, &mut processor, 3, 0);
+    assert_eq!(answer.load(Ordering::SeqCst), 0);
+    assert_eq!(lib.exec_answer(0), 1, "the running request completed");
+    assert_eq!(runs(&lib, 3), [1; 3]);
+}
+
+#[test]
+fn a_plugin_without_the_thread_pool_extension_is_refused() {
+    let asked = asked();
+    let (lib, _plugin, mut processor) = rig(Inline(Arc::clone(&asked)));
+    lib.set_exts(
+        tutti_clap_test_plugin::ext::ALL & !tutti_clap_test_plugin::ext::THREAD_POOL,
+        0,
+    );
+    block_asking(&lib, &mut processor, 4, 0);
+    assert_eq!(lib.exec_answer(0), 0);
+    assert_eq!(asked.calls.load(Ordering::SeqCst), 0);
 }
