@@ -15,26 +15,52 @@ fn the_factory_lists_the_plugins_with_their_descriptors() {
     assert_eq!(instrument.id, INSTRUMENT);
     assert_eq!(instrument.vendor.as_deref(), Some("tutti"));
     assert_eq!(instrument.version.as_deref(), Some("1.0"));
-    assert!(instrument.features.iter().any(|f| f == plugin_features::INSTRUMENT));
-    assert!(instrument.features.iter().any(|f| f == plugin_features::STEREO));
+    assert!(
+        instrument
+            .features
+            .iter()
+            .any(|f| f == plugin_features::INSTRUMENT)
+    );
+    assert!(
+        instrument
+            .features
+            .iter()
+            .any(|f| f == plugin_features::STEREO)
+    );
     let effect = factory.plugin_descriptor(1).unwrap().unwrap();
     assert_eq!(effect.id, EFFECT);
     assert!(effect.url.is_some(), "the effect gives a url");
-    assert!(effect.features.iter().any(|f| f == plugin_features::AUDIO_EFFECT));
+    assert!(
+        effect
+            .features
+            .iter()
+            .any(|f| f == plugin_features::AUDIO_EFFECT)
+    );
 }
 
 #[test]
 fn a_descriptor_past_the_count_is_none() {
     let lib = Lib::plain();
     let entry = lib.entry();
-    assert_eq!(entry.plugin_factory().unwrap().plugin_descriptor(99).unwrap(), None);
+    assert_eq!(
+        entry
+            .plugin_factory()
+            .unwrap()
+            .plugin_descriptor(99)
+            .unwrap(),
+        None
+    );
 }
 
 #[test]
 fn a_descriptor_that_is_not_utf8_is_an_error_never_repaired() {
     let lib = Lib::plain();
     let entry = lib.entry();
-    let error = entry.plugin_factory().unwrap().plugin_descriptor(2).unwrap_err();
+    let error = entry
+        .plugin_factory()
+        .unwrap()
+        .plugin_descriptor(2)
+        .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Io);
 }
 
@@ -62,7 +88,9 @@ fn an_id_with_a_nul_is_refused_before_the_factory_is_called() {
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     assert!(
-        lib.records().iter().all(|r| r.kind != tutti_clap_test_plugin::kind::CREATE),
+        lib.records()
+            .iter()
+            .all(|r| r.kind != tutti_clap_test_plugin::kind::CREATE),
         "the plugin was not asked to create anything"
     );
 }

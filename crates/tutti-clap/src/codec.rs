@@ -8,12 +8,12 @@ use clap_sys::events::{
     CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_MIDI_SYSEX, CLAP_EVENT_MIDI2,
     CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_END, CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_NOTE_OFF,
     CLAP_EVENT_NOTE_ON, CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_GESTURE_END,
-    CLAP_EVENT_PARAM_MOD, CLAP_EVENT_PARAM_VALUE, CLAP_EVENT_TRANSPORT, CLAP_NOTE_EXPRESSION_BRIGHTNESS,
-    CLAP_NOTE_EXPRESSION_EXPRESSION, CLAP_NOTE_EXPRESSION_PAN, CLAP_NOTE_EXPRESSION_PRESSURE,
-    CLAP_NOTE_EXPRESSION_TUNING, CLAP_NOTE_EXPRESSION_VIBRATO, CLAP_NOTE_EXPRESSION_VOLUME,
-    clap_event_header, clap_event_midi, clap_event_midi_sysex, clap_event_midi2, clap_event_note,
-    clap_event_note_expression, clap_event_param_gesture, clap_event_param_mod,
-    clap_event_param_value, clap_event_transport,
+    CLAP_EVENT_PARAM_MOD, CLAP_EVENT_PARAM_VALUE, CLAP_EVENT_TRANSPORT,
+    CLAP_NOTE_EXPRESSION_BRIGHTNESS, CLAP_NOTE_EXPRESSION_EXPRESSION, CLAP_NOTE_EXPRESSION_PAN,
+    CLAP_NOTE_EXPRESSION_PRESSURE, CLAP_NOTE_EXPRESSION_TUNING, CLAP_NOTE_EXPRESSION_VIBRATO,
+    CLAP_NOTE_EXPRESSION_VOLUME, clap_event_header, clap_event_midi, clap_event_midi_sysex,
+    clap_event_midi2, clap_event_note, clap_event_note_expression, clap_event_param_gesture,
+    clap_event_param_mod, clap_event_param_value, clap_event_transport,
 };
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
@@ -115,7 +115,13 @@ fn expression(e: &Expression) -> Result<(i32, f64), Fault> {
     })
 }
 
-fn note(time: u32, flags: EventFlags, type_: u16, a: &NoteAddress, velocity: f64) -> clap_event_note {
+fn note(
+    time: u32,
+    flags: EventFlags,
+    type_: u16,
+    a: &NoteAddress,
+    velocity: f64,
+) -> clap_event_note {
     let (note_id, port_index, channel, key) = address(a);
     clap_event_note {
         header: header(size_of::<clap_event_note>(), time, type_, flags),
@@ -136,8 +142,26 @@ fn encode(
 ) -> Result<Option<*const clap_event_header>, Fault> {
     let flags = event.flags;
     Ok(Some(match &event.body {
-        EventBody::NoteOn(n) => put(slot, note(time, flags, CLAP_EVENT_NOTE_ON, &n.address, n.velocity.get())),
-        EventBody::NoteOff(n) => put(slot, note(time, flags, CLAP_EVENT_NOTE_OFF, &n.address, n.velocity.get())),
+        EventBody::NoteOn(n) => put(
+            slot,
+            note(
+                time,
+                flags,
+                CLAP_EVENT_NOTE_ON,
+                &n.address,
+                n.velocity.get(),
+            ),
+        ),
+        EventBody::NoteOff(n) => put(
+            slot,
+            note(
+                time,
+                flags,
+                CLAP_EVENT_NOTE_OFF,
+                &n.address,
+                n.velocity.get(),
+            ),
+        ),
         EventBody::NoteChoke(a) => put(slot, note(time, flags, CLAP_EVENT_NOTE_CHOKE, a, 0.0)),
         EventBody::NoteEnd(a) => put(slot, note(time, flags, CLAP_EVENT_NOTE_END, a, 0.0)),
         EventBody::NoteExpression(e) => {
@@ -146,7 +170,12 @@ fn encode(
             put(
                 slot,
                 clap_event_note_expression {
-                    header: header(size_of::<clap_event_note_expression>(), time, CLAP_EVENT_NOTE_EXPRESSION, flags),
+                    header: header(
+                        size_of::<clap_event_note_expression>(),
+                        time,
+                        CLAP_EVENT_NOTE_EXPRESSION,
+                        flags,
+                    ),
                     expression_id,
                     note_id,
                     port_index,
@@ -161,7 +190,12 @@ fn encode(
             put(
                 slot,
                 clap_event_param_value {
-                    header: header(size_of::<clap_event_param_value>(), time, CLAP_EVENT_PARAM_VALUE, flags),
+                    header: header(
+                        size_of::<clap_event_param_value>(),
+                        time,
+                        CLAP_EVENT_PARAM_VALUE,
+                        flags,
+                    ),
                     param_id: p.param_id.get(),
                     cookie: cookie_ptr(p.cookie, key),
                     note_id,
@@ -177,7 +211,12 @@ fn encode(
             put(
                 slot,
                 clap_event_param_mod {
-                    header: header(size_of::<clap_event_param_mod>(), time, CLAP_EVENT_PARAM_MOD, flags),
+                    header: header(
+                        size_of::<clap_event_param_mod>(),
+                        time,
+                        CLAP_EVENT_PARAM_MOD,
+                        flags,
+                    ),
                     param_id: p.param_id.get(),
                     cookie: cookie_ptr(p.cookie, key),
                     note_id,
@@ -191,14 +230,24 @@ fn encode(
         EventBody::ParamGestureBegin(id) => put(
             slot,
             clap_event_param_gesture {
-                header: header(size_of::<clap_event_param_gesture>(), time, CLAP_EVENT_PARAM_GESTURE_BEGIN, flags),
+                header: header(
+                    size_of::<clap_event_param_gesture>(),
+                    time,
+                    CLAP_EVENT_PARAM_GESTURE_BEGIN,
+                    flags,
+                ),
                 param_id: id.get(),
             },
         ),
         EventBody::ParamGestureEnd(id) => put(
             slot,
             clap_event_param_gesture {
-                header: header(size_of::<clap_event_param_gesture>(), time, CLAP_EVENT_PARAM_GESTURE_END, flags),
+                header: header(
+                    size_of::<clap_event_param_gesture>(),
+                    time,
+                    CLAP_EVENT_PARAM_GESTURE_END,
+                    flags,
+                ),
                 param_id: id.get(),
             },
         ),
@@ -214,7 +263,12 @@ fn encode(
         EventBody::MidiSysex(s) => put(
             slot,
             clap_event_midi_sysex {
-                header: header(size_of::<clap_event_midi_sysex>(), time, CLAP_EVENT_MIDI_SYSEX, flags),
+                header: header(
+                    size_of::<clap_event_midi_sysex>(),
+                    time,
+                    CLAP_EVENT_MIDI_SYSEX,
+                    flags,
+                ),
                 port_index: s.port_index,
                 buffer: s.buffer.as_ptr(),
                 size: u32::try_from(s.buffer.len()).map_err(|_| Fault::OutOfRange)?,
@@ -235,7 +289,12 @@ fn encode(
 /// `clap_event_transport` for `t`.
 pub(crate) fn transport_to_c(time: u32, flags: EventFlags, t: &Transport) -> clap_event_transport {
     clap_event_transport {
-        header: header(size_of::<clap_event_transport>(), time, CLAP_EVENT_TRANSPORT, flags),
+        header: header(
+            size_of::<clap_event_transport>(),
+            time,
+            CLAP_EVENT_TRANSPORT,
+            flags,
+        ),
         flags: t.flags.bits(),
         song_pos_beats: t.song_pos_beats.raw(),
         song_pos_seconds: t.song_pos_seconds.raw(),
@@ -302,7 +361,8 @@ impl InScratch {
                     return Err(Fault::TooManyEvents);
                 }
                 let start = ptr::from_mut(&mut self.raw[cursor]).cast::<u8>();
-                let size = u32::try_from(HEADER_BYTES + payload.len()).map_err(|_| Fault::OutOfRange)?;
+                let size =
+                    u32::try_from(HEADER_BYTES + payload.len()).map_err(|_| Fault::OutOfRange)?;
                 let head = clap_event_header {
                     size,
                     time,
@@ -315,9 +375,14 @@ impl InScratch {
                 // do not overlap the source slice.
                 unsafe {
                     start.cast::<clap_event_header>().write(head);
-                    ptr::copy_nonoverlapping(payload.as_ptr(), start.add(HEADER_BYTES), payload.len());
+                    ptr::copy_nonoverlapping(
+                        payload.as_ptr(),
+                        start.add(HEADER_BYTES),
+                        payload.len(),
+                    );
                 }
-                self.pointers.push(start.cast::<clap_event_header>().cast_const());
+                self.pointers
+                    .push(start.cast::<clap_event_header>().cast_const());
                 cursor += words;
             } else if let Some(p) = encode(time, event, slot, key)? {
                 self.pointers.push(p);
@@ -334,19 +399,32 @@ impl InScratch {
 /// An output event as the plugin sent it, its bytes still the plugin's.
 pub(crate) enum Decoded<'p> {
     Plain(EventBody<'static>),
-    Sysex { port_index: u16, bytes: &'p [u8] },
-    Raw { space_id: u16, type_id: u16, payload: &'p [u8] },
+    Sysex {
+        port_index: u16,
+        bytes: &'p [u8],
+    },
+    Raw {
+        space_id: u16,
+        type_id: u16,
+        payload: &'p [u8],
+    },
 }
 
 fn opt<T>(raw: i64, make: impl FnOnce(i64) -> Option<T>) -> Option<Option<T>> {
-    if raw == -1 { Some(None) } else { make(raw).map(Some) }
+    if raw == -1 {
+        Some(None)
+    } else {
+        make(raw).map(Some)
+    }
 }
 
 fn read_address(note_id: i32, port: i16, channel: i16, key: i16) -> Option<NoteAddress> {
     Some(NoteAddress {
         note_id: opt(i64::from(note_id), |r| NoteId::new(i32::try_from(r).ok()?))?,
         port_index: opt(i64::from(port), |r| PortIndex::new(i16::try_from(r).ok()?))?,
-        channel: opt(i64::from(channel), |r| MidiChannel::new(u8::try_from(r).ok()?))?,
+        channel: opt(i64::from(channel), |r| {
+            MidiChannel::new(u8::try_from(r).ok()?)
+        })?,
         key: opt(i64::from(key), |r| NoteNumber::new(u8::try_from(r).ok()?))?,
     })
 }
@@ -361,7 +439,9 @@ fn read_cookie(raw: *mut c_void, key: CookieKey) -> Option<Cookie> {
 
 fn read_expression(id: i32, value: f64) -> Option<Expression> {
     Some(match id {
-        CLAP_NOTE_EXPRESSION_VOLUME if value > 0.0 && value <= 4.0 => Expression::Volume(Amplitude::new(value)?),
+        CLAP_NOTE_EXPRESSION_VOLUME if value > 0.0 && value <= 4.0 => {
+            Expression::Volume(Amplitude::new(value)?)
+        }
         CLAP_NOTE_EXPRESSION_PAN => Expression::Pan(Pan::new(value)?),
         CLAP_NOTE_EXPRESSION_TUNING if (-120.0..=120.0).contains(&value) => {
             Expression::Tuning(Semitones::new(value))
@@ -494,7 +574,14 @@ pub(crate) unsafe fn decode<'p>(
                     // SAFETY: the caller's contract: the buffer holds `size` bytes for `'p`.
                     unsafe { std::slice::from_raw_parts(e.buffer, e.size as usize) }
                 };
-                return Some((head.time, flags, Decoded::Sysex { port_index: e.port_index, bytes }));
+                return Some((
+                    head.time,
+                    flags,
+                    Decoded::Sysex {
+                        port_index: e.port_index,
+                        bytes,
+                    },
+                ));
             }
             CLAP_EVENT_MIDI2 => {
                 let e = read!(clap_event_midi2);
@@ -508,7 +595,9 @@ pub(crate) unsafe fn decode<'p>(
     }
     // Another space, or a core type this crate does not decode: the bytes after the header.
     // SAFETY: the event holds `size` bytes, of which `HEADER_BYTES` are the header.
-    let payload = unsafe { std::slice::from_raw_parts(h.cast::<u8>().add(HEADER_BYTES), size - HEADER_BYTES) };
+    let payload = unsafe {
+        std::slice::from_raw_parts(h.cast::<u8>().add(HEADER_BYTES), size - HEADER_BYTES)
+    };
     Some((
         head.time,
         flags,

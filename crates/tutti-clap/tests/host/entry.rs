@@ -46,7 +46,11 @@ fn an_init_that_returns_false_is_refused_and_nothing_else_is_called() {
     assert_eq!(error.kind(), ErrorKind::Refused);
     let kinds: Vec<u32> = lib.records().iter().map(|r| r.kind).collect();
     assert_eq!(kinds, [kind::ENTRY_INIT], "only init ran");
-    assert_eq!(lib.counts().1, 0, "deinit is not called after a refused init");
+    assert_eq!(
+        lib.counts().1,
+        0,
+        "deinit is not called after a refused init"
+    );
 }
 
 #[test]
@@ -61,7 +65,10 @@ fn an_incompatible_clap_version_is_refused_before_init() {
                 patched += 1;
             }
         }
-        assert!(patched > 0, "the version bytes were not found in the library");
+        assert!(
+            patched > 0,
+            "the version bytes were not found in the library"
+        );
     });
     let error = Entry::open(&path).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Incompatible);

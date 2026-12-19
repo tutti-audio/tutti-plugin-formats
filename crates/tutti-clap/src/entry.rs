@@ -72,7 +72,11 @@ impl std::fmt::Debug for EntryData {
     }
 }
 
-fn io_error(kind: ErrorKind, reason: &'static str, source: impl std::error::Error + Send + Sync + 'static) -> Error {
+fn io_error(
+    kind: ErrorKind,
+    reason: &'static str,
+    source: impl std::error::Error + Send + Sync + 'static,
+) -> Error {
     Error::with_source(Operation::Open, kind, reason, source)
 }
 
@@ -102,9 +106,8 @@ impl Entry {
     /// not compatible, [`ErrorKind::Refused`] when `init` returns false, [`ErrorKind::InvalidInput`] when the
     /// path is not UTF-8 or holds a NUL.
     pub fn open(path: impl AsRef<Path>) -> Result<Entry, Error> {
-        let path = std::fs::canonicalize(path.as_ref()).map_err(|e| {
-            io_error(ErrorKind::Io, "the library path cannot be resolved", e)
-        })?;
+        let path = std::fs::canonicalize(path.as_ref())
+            .map_err(|e| io_error(ErrorKind::Io, "the library path cannot be resolved", e))?;
         let mut table = TABLE.lock();
         if let Some(slot) = table.get_mut(&path) {
             slot.holders += 1;
@@ -114,9 +117,17 @@ impl Entry {
         }
         let c_path = path
             .to_str()
-            .ok_or_else(|| Error::new(Operation::Open, ErrorKind::InvalidInput, "the library path is not UTF-8"))
+            .ok_or_else(|| {
+                Error::new(
+                    Operation::Open,
+                    ErrorKind::InvalidInput,
+                    "the library path is not UTF-8",
+                )
+            })
             .and_then(|s| {
-                CString::new(s).map_err(|e| io_error(ErrorKind::InvalidInput, "the library path holds a NUL", e))
+                CString::new(s).map_err(|e| {
+                    io_error(ErrorKind::InvalidInput, "the library path holds a NUL", e)
+                })
             })?;
         let file = library_file(&path);
         // SAFETY: loading a library runs its initializers, which a plugin library is trusted to make

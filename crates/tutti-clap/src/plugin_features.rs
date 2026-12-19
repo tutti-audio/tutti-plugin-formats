@@ -125,4 +125,3 @@ pub const SURROUND: &str = "surround";
 
 /// The `ambisonic` feature.
 pub const AMBISONIC: &str = "ambisonic";
-

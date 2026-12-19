@@ -81,7 +81,6 @@ impl<'a, F: Float> AudioBufferMut<'a, F> {
     /// let mut data = [1.0f32; 6];
     /// let silent = AudioBufferMut::silent(PlanesMut::new(&mut data, ChannelCount::STEREO)?);
     /// assert_eq!(silent.constant_mask, 0b11);
-    /// drop(silent);
     /// assert_eq!(data, [0.0; 6]);
     /// # Ok::<(), tutti_buffers::BufferError>(())
     /// ```

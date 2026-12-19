@@ -54,7 +54,7 @@ pub struct PortIndex(i16);
 /// use tutti_units::RoundFrom;
 ///
 /// assert_eq!(Pan::round_from(tutti_units::Pan::LEFT), Pan::new(0.0).unwrap());
-/// assert_eq!(tutti_units::Pan::round_from(Pan::new(0.5).unwrap()), tutti_units::Pan::CENTRE);
+/// assert_eq!(tutti_units::Pan::round_from(Pan::new(0.5).unwrap()), tutti_units::Pan::default());
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Unit)]
 #[unit(range(min = 0.0, max = 1.0, neutral = 0.5))]

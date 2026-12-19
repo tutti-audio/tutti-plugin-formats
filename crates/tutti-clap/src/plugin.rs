@@ -13,15 +13,18 @@ use std::ptr::{self, NonNull};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use clap_sys::ext::audio_ports::{CLAP_AUDIO_PORT_SUPPORTS_64BITS, CLAP_EXT_AUDIO_PORTS, clap_audio_port_info, clap_plugin_audio_ports};
+use clap_sys::ext::audio_ports::{
+    CLAP_AUDIO_PORT_SUPPORTS_64BITS, CLAP_EXT_AUDIO_PORTS, clap_audio_port_info,
+    clap_plugin_audio_ports,
+};
 use clap_sys::factory::plugin_factory::clap_plugin_factory;
 use clap_sys::id::CLAP_INVALID_ID;
 use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
-use tutti_buffers::MaxBlock;
 use std::sync::MutexGuard;
+use tutti_buffers::MaxBlock;
 use tutti_rt_lock::Mutex;
-use tutti_units::tutti_rt_metrics::{Counter, CounterWriter};
 use tutti_rt_scope::ControlDrop;
+use tutti_units::tutti_rt_metrics::{Counter, CounterWriter};
 use tutti_units::{Losses, SampleRate};
 use tutti_units_buffers::Samples;
 
@@ -104,18 +107,28 @@ unsafe fn optional(s: *const c_char) -> Result<Option<String>, Error> {
     }
     // SAFETY: the caller's contract.
     let text = unsafe { CStr::from_ptr(s) };
-    text.to_str().map(|t| Some(t.to_owned())).map_err(utf8_error)
+    text.to_str()
+        .map(|t| Some(t.to_owned()))
+        .map_err(utf8_error)
 }
 
 /// # Safety
 ///
 /// `d` is null or a descriptor whose strings are valid for the call.
-pub(crate) unsafe fn read_descriptor(d: *const clap_plugin_descriptor) -> Result<Option<Descriptor>, Error> {
+pub(crate) unsafe fn read_descriptor(
+    d: *const clap_plugin_descriptor,
+) -> Result<Option<Descriptor>, Error> {
     // SAFETY: the caller's contract.
     let Some(d) = (unsafe { d.as_ref() }) else {
         return Ok(None);
     };
-    let missing = || Error::new(Operation::Descriptor, ErrorKind::InvalidInput, "a descriptor has no id or name");
+    let missing = || {
+        Error::new(
+            Operation::Descriptor,
+            ErrorKind::InvalidInput,
+            "a descriptor has no id or name",
+        )
+    };
     // SAFETY: the caller's contract covers every string of the descriptor.
     unsafe {
         let mut features = Vec::new();
@@ -333,7 +346,13 @@ impl Inner {
         let Some(role) = self.role.clone() else {
             return Ok(());
         };
-        let busy = || Error::new(Operation::Deactivate, ErrorKind::Busy, "the audio-thread role is held");
+        let busy = || {
+            Error::new(
+                Operation::Deactivate,
+                ErrorKind::Busy,
+                "the audio-thread role is held",
+            )
+        };
         if self.shared.holds_via_enter() {
             // This thread holds an `AudioThread`: waiting for it could never end.
             return Err(busy());
@@ -496,7 +515,10 @@ impl Plugin<Inactive> {
             )
         })?;
         if !host.main.thread().is_current() {
-            return Err(fail(ErrorKind::InvalidInput, "not on the host's main thread"));
+            return Err(fail(
+                ErrorKind::InvalidInput,
+                "not on the host's main thread",
+            ));
         }
         // SAFETY: the factory lives as long as the entry, which the caller borrows.
         let Some(create) = (unsafe { factory.as_ref() }).create_plugin else {
@@ -699,10 +721,18 @@ impl Processor {
     pub fn enter(&mut self) -> Result<AudioThread<'_>, Error> {
         let role = &*self.role;
         let Some(guard) = role.state.try_lock() else {
-            return Err(Error::new(Operation::Enter, ErrorKind::Busy, "the audio-thread role is held"));
+            return Err(Error::new(
+                Operation::Enter,
+                ErrorKind::Busy,
+                "the audio-thread role is held",
+            ));
         };
         if guard.gone {
-            return Err(Error::new(Operation::Enter, ErrorKind::Gone, "the plugin was deactivated"));
+            return Err(Error::new(
+                Operation::Enter,
+                ErrorKind::Gone,
+                "the plugin was deactivated",
+            ));
         }
         role.shared.hold(true);
         Ok(AudioThread { role, guard })
@@ -752,15 +782,27 @@ impl AudioThread<'_> {
     pub fn start_processing(&mut self) -> Result<(), Error> {
         let op = Operation::StartProcessing;
         if self.guard.processing {
-            return Err(Self::error(op, ErrorKind::AlreadyProcessing, "the plugin is already processing"));
+            return Err(Self::error(
+                op,
+                ErrorKind::AlreadyProcessing,
+                "the plugin is already processing",
+            ));
         }
         let plugin = self.role.plugin;
         let Some(start) = plugin.get().start_processing else {
-            return Err(Self::error(op, ErrorKind::Refused, "the plugin has no start_processing"));
+            return Err(Self::error(
+                op,
+                ErrorKind::Refused,
+                "the plugin has no start_processing",
+            ));
         };
         // SAFETY: the plugin's own call; this thread holds the audio-thread role.
         if !unsafe { start(plugin.0.as_ptr()) } {
-            return Err(Self::error(op, ErrorKind::Refused, "the plugin refused to start processing"));
+            return Err(Self::error(
+                op,
+                ErrorKind::Refused,
+                "the plugin refused to start processing",
+            ));
         }
         self.guard.processing = true;
         Ok(())

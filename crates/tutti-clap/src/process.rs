@@ -12,9 +12,9 @@ use clap_sys::process::{
     CLAP_PROCESS_CONTINUE, CLAP_PROCESS_CONTINUE_IF_NOT_QUIET, CLAP_PROCESS_ERROR,
     CLAP_PROCESS_SLEEP, CLAP_PROCESS_TAIL, clap_process,
 };
+use std::sync::MutexGuard;
 use tutti_buffers::{Float, FloatWidth};
 use tutti_events::{Events, Timed};
-use std::sync::MutexGuard;
 use tutti_units::tutti_rt_metrics::CounterWriter;
 use tutti_units::{Frame, Losses};
 use tutti_units_buffers::Samples;
@@ -139,8 +139,17 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
 
 enum Body {
     Plain(EventBody<'static>),
-    Sysex { port_index: u16, start: usize, len: usize },
-    Raw { space_id: u16, type_id: u16, start: usize, len: usize },
+    Sysex {
+        port_index: u16,
+        start: usize,
+        len: usize,
+    },
+    Raw {
+        space_id: u16,
+        type_id: u16,
+        start: usize,
+        len: usize,
+    },
 }
 
 struct Stored {
@@ -217,15 +226,21 @@ impl OutEvents {
     /// The events, each with its offset in the block; the payloads borrow the list's arena.
     pub fn iter(&self) -> impl Iterator<Item = Timed<Event<'_>>> {
         self.items.iter().map(|stored| {
-            let bytes = |start: usize, len: usize| self.arena.get(start..start + len).unwrap_or(&[]);
+            let bytes =
+                |start: usize, len: usize| self.arena.get(start..start + len).unwrap_or(&[]);
             let body = match &stored.body {
                 Body::Plain(body) => *body,
-                Body::Sysex { port_index, start, len } => {
-                    EventBody::MidiSysex(codec::sysex(*port_index, bytes(*start, *len)))
-                }
-                Body::Raw { space_id, type_id, start, len } => {
-                    EventBody::Raw(codec::raw(*space_id, *type_id, bytes(*start, *len)))
-                }
+                Body::Sysex {
+                    port_index,
+                    start,
+                    len,
+                } => EventBody::MidiSysex(codec::sysex(*port_index, bytes(*start, *len))),
+                Body::Raw {
+                    space_id,
+                    type_id,
+                    start,
+                    len,
+                } => EventBody::Raw(codec::raw(*space_id, *type_id, bytes(*start, *len))),
             };
             Timed::new(
                 Samples::new(stored.time as usize),
@@ -267,11 +282,24 @@ impl OutEvents {
         let body = match decoded {
             Decoded::Plain(body) => Body::Plain(body),
             Decoded::Sysex { port_index, bytes } => match store(bytes) {
-                Some(start) => Body::Sysex { port_index, start, len: bytes.len() },
+                Some(start) => Body::Sysex {
+                    port_index,
+                    start,
+                    len: bytes.len(),
+                },
                 None => return false,
             },
-            Decoded::Raw { space_id, type_id, payload } => match store(payload) {
-                Some(start) => Body::Raw { space_id, type_id, start, len: payload.len() },
+            Decoded::Raw {
+                space_id,
+                type_id,
+                payload,
+            } => match store(payload) {
+                Some(start) => Body::Raw {
+                    space_id,
+                    type_id,
+                    start,
+                    len: payload.len(),
+                },
                 None => return false,
             },
         };
@@ -332,7 +360,10 @@ unsafe extern "C" fn in_size(list: *const clap_input_events) -> u32 {
     unsafe { &*ctx.shared }.guarded(0, || ctx.len)
 }
 
-unsafe extern "C" fn in_get(list: *const clap_input_events, index: u32) -> *const clap_event_header {
+unsafe extern "C" fn in_get(
+    list: *const clap_input_events,
+    index: u32,
+) -> *const clap_event_header {
     // SAFETY: as in `in_size`.
     let ctx = unsafe { &*(*list).ctx.cast::<InList>() };
     // SAFETY: as in `in_size`.
@@ -416,7 +447,10 @@ pub(crate) fn run_process<F: Float>(
 ) -> Result<ProcessStatus, Error> {
     let state: &mut RoleState = guard;
     if !state.processing {
-        return Err(refuse(ErrorKind::NotProcessing, "the plugin is not processing"));
+        return Err(refuse(
+            ErrorKind::NotProcessing,
+            "the plugin is not processing",
+        ));
     }
     let Process {
         frames,
@@ -434,10 +468,16 @@ pub(crate) fn run_process<F: Float>(
     let layout = &role.layout;
     let outputs: &mut [AudioBufferMut<'_, F>] = outputs.unwrap_or_default();
     if inputs.len() != layout.inputs.len() || outputs.len() != layout.outputs.len() {
-        return Err(invalid("the audio port count differs from the declared ports"));
+        return Err(invalid(
+            "the audio port count differs from the declared ports",
+        ));
     }
     if F::WIDTH == FloatWidth::F64
-        && !layout.inputs.iter().chain(&layout.outputs).all(|p| p.supports_64)
+        && !layout
+            .inputs
+            .iter()
+            .chain(&layout.outputs)
+            .all(|p| p.supports_64)
     {
         return Err(invalid("a port does not support 64-bit audio"));
     }
@@ -474,7 +514,9 @@ pub(crate) fn run_process<F: Float>(
     scratch.paired.iter_mut().for_each(|p| *p = false);
     for (j, (buffer, decl)) in outputs.iter_mut().zip(&layout.outputs).enumerate() {
         if buffer.planes.channels().count() != decl.channels as usize {
-            return Err(invalid("an output's channel count differs from the declared one"));
+            return Err(invalid(
+                "an output's channel count differs from the declared one",
+            ));
         }
         if buffer.planes.frames() != frames {
             return Err(invalid("an output buffer does not hold the block's frames"));
@@ -495,7 +537,9 @@ pub(crate) fn run_process<F: Float>(
         match input {
             AudioInput::Buffer(buffer) => {
                 if buffer.planes.channels().count() != decl.channels as usize {
-                    return Err(invalid("an input's channel count differs from the declared one"));
+                    return Err(invalid(
+                        "an input's channel count differs from the declared one",
+                    ));
                 }
                 if buffer.planes.frames() != frames {
                     return Err(invalid("an input buffer does not hold the block's frames"));
@@ -531,7 +575,13 @@ pub(crate) fn run_process<F: Float>(
                 }
                 scratch.paired[j] = true;
                 let table = scratch.pointers[out.offset..].as_mut_ptr();
-                write_buffer::<F>(&mut scratch.inputs[i], table, decl.channels, Samples::ZERO, 0)?;
+                write_buffer::<F>(
+                    &mut scratch.inputs[i],
+                    table,
+                    decl.channels,
+                    Samples::ZERO,
+                    0,
+                )?;
             }
         }
     }
@@ -592,7 +642,10 @@ pub(crate) fn run_process<F: Float>(
         buffer.constant_mask = c.constant_mask;
     }
     match status {
-        CLAP_PROCESS_ERROR => Err(refuse(ErrorKind::Refused, "the plugin returned CLAP_PROCESS_ERROR")),
+        CLAP_PROCESS_ERROR => Err(refuse(
+            ErrorKind::Refused,
+            "the plugin returned CLAP_PROCESS_ERROR",
+        )),
         CLAP_PROCESS_CONTINUE => Ok(ProcessStatus::Continue),
         CLAP_PROCESS_CONTINUE_IF_NOT_QUIET => Ok(ProcessStatus::ContinueIfNotQuiet),
         CLAP_PROCESS_TAIL => Ok(ProcessStatus::Tail),

@@ -5,8 +5,7 @@ use std::ptr;
 use std::sync::Arc;
 
 use clap_sys::ext::log::{
-    CLAP_EXT_LOG, CLAP_LOG_DEBUG, CLAP_LOG_INFO, CLAP_LOG_WARNING, clap_host_log,
-    clap_log_severity,
+    CLAP_EXT_LOG, CLAP_LOG_DEBUG, CLAP_LOG_INFO, CLAP_LOG_WARNING, clap_host_log, clap_log_severity,
 };
 use clap_sys::ext::thread_check::{CLAP_EXT_THREAD_CHECK, clap_host_thread_check};
 use clap_sys::host::clap_host;
@@ -142,7 +141,9 @@ unsafe extern "C" fn is_main_thread(host: *const clap_host) -> bool {
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    block.shared.guarded(false, || block.shared.main.is_current())
+    block
+        .shared
+        .guarded(false, || block.shared.main.is_current())
 }
 
 unsafe extern "C" fn is_audio_thread(host: *const clap_host) -> bool {
@@ -150,7 +151,9 @@ unsafe extern "C" fn is_audio_thread(host: *const clap_host) -> bool {
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    block.shared.guarded(false, || block.shared.is_audio_thread())
+    block
+        .shared
+        .guarded(false, || block.shared.is_audio_thread())
 }
 
 const TARGET: &str = "tutti_clap::plugin";
@@ -213,4 +216,3 @@ unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, ms
         }
     });
 }
-

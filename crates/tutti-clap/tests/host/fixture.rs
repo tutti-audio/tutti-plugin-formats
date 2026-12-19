@@ -63,7 +63,9 @@ impl Lib {
         let lib = Lib::named(name);
         let mut bytes = std::fs::read(&lib.path).expect("read the copy");
         patch(&mut bytes);
-        let path = lib.dir.join(format!("patched{}", std::env::consts::DLL_SUFFIX));
+        let path = lib
+            .dir
+            .join(format!("patched{}", std::env::consts::DLL_SUFFIX));
         std::fs::write(&path, bytes).expect("write the patched copy");
         let dir = lib.dir.clone();
         std::mem::forget(lib);
@@ -100,7 +102,10 @@ impl Lib {
 
     /// The records of one kind.
     pub(crate) fn of_kind(&self, kind: u32) -> Vec<Record> {
-        self.records().into_iter().filter(|r| r.kind == kind).collect()
+        self.records()
+            .into_iter()
+            .filter(|r| r.kind == kind)
+            .collect()
     }
 
     /// How often the entry's `init` and `deinit` ran.

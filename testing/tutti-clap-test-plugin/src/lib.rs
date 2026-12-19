@@ -239,7 +239,8 @@ pub extern "C" fn tutti_test_host_call(serial: u32, operation: u32, arg: i64) ->
                 return thread_check().map_or(-1, |t| i64::from((t.is_main_thread.unwrap())(host)));
             }
             op::IS_AUDIO_THREAD => {
-                return thread_check().map_or(-1, |t| i64::from((t.is_audio_thread.unwrap())(host)));
+                return thread_check()
+                    .map_or(-1, |t| i64::from((t.is_audio_thread.unwrap())(host)));
             }
             op::LOG => {
                 let ext =
@@ -486,7 +487,10 @@ unsafe extern "C" fn plugin_reset(plugin: *const clap_plugin) {
 }
 
 unsafe extern "C" fn plugin_on_main_thread(plugin: *const clap_plugin) {
-    record(rec(kind::ON_MAIN_THREAD, unsafe { instance(plugin) }.serial));
+    record(rec(
+        kind::ON_MAIN_THREAD,
+        unsafe { instance(plugin) }.serial,
+    ));
 }
 
 fn port_info(id: u32, flags: u32, pair: u32, info: &mut clap_audio_port_info) {
@@ -544,11 +548,7 @@ unsafe extern "C" fn plugin_extension(_: *const clap_plugin, id: *const c_char) 
 }
 
 /// A channel's address, width, first and last sample.
-unsafe fn ends(
-    buffer: &clap_audio_buffer,
-    channel: usize,
-    frames: usize,
-) -> (i64, bool, f64, f64) {
+unsafe fn ends(buffer: &clap_audio_buffer, channel: usize, frames: usize) -> (i64, bool, f64, f64) {
     unsafe {
         if frames == 0 {
             return (0, false, 0.0, 0.0);
@@ -558,7 +558,12 @@ unsafe fn ends(
             (p as i64, true, *p, *p.add(frames - 1))
         } else {
             let p = *buffer.data32.add(channel);
-            (p as i64, false, f64::from(*p), f64::from(*p.add(frames - 1)))
+            (
+                p as i64,
+                false,
+                f64::from(*p),
+                f64::from(*p.add(frames - 1)),
+            )
         }
     }
 }

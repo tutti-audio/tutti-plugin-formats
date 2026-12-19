@@ -38,9 +38,21 @@ fn a_request_from_the_main_thread_is_a_notice_and_no_wake() {
     assert_eq!(plugin.take_notices().requests, Requests::empty());
     lib.host_call(1, RESTART, 0);
     lib.host_call(1, RESTART, 0);
-    assert_eq!(plugin.take_notices().requests, Requests::RESTART, "two raises are one notice");
-    assert_eq!(plugin.take_notices().requests, Requests::empty(), "a take clears it");
-    assert_eq!(woken.load(Ordering::SeqCst), 0, "the main thread is not woken by itself");
+    assert_eq!(
+        plugin.take_notices().requests,
+        Requests::RESTART,
+        "two raises are one notice"
+    );
+    assert_eq!(
+        plugin.take_notices().requests,
+        Requests::empty(),
+        "a take clears it"
+    );
+    assert_eq!(
+        woken.load(Ordering::SeqCst),
+        0,
+        "the main thread is not woken by itself"
+    );
 }
 
 #[test]
@@ -76,9 +88,17 @@ fn a_panic_in_the_apps_notify_closure_is_caught_and_counted() {
         .create_plugin(&host, INSTRUMENT)
         .unwrap();
     assert_eq!(plugin.panicked(), 0);
-    assert_eq!(call_elsewhere(&lib, RESTART, 0), 0, "the plugin's call returned");
+    assert_eq!(
+        call_elsewhere(&lib, RESTART, 0),
+        0,
+        "the plugin's call returned"
+    );
     assert_eq!(plugin.panicked(), 1);
-    assert_eq!(plugin.take_notices().requests, Requests::RESTART, "the request is still recorded");
+    assert_eq!(
+        plugin.take_notices().requests,
+        Requests::RESTART,
+        "the request is still recorded"
+    );
 }
 
 #[test]
@@ -87,7 +107,11 @@ fn thread_check_answers_by_thread_and_is_always_offered() {
     let entry = lib.entry();
     let plugin = make(&entry, INSTRUMENT);
     assert_eq!(lib.host_call(1, op::HAS_THREAD_CHECK_EXT, 0), 1);
-    assert_eq!(lib.host_call(1, op::HAS_PARAMS_EXT, 0), 0, "no other extension is offered");
+    assert_eq!(
+        lib.host_call(1, op::HAS_PARAMS_EXT, 0),
+        0,
+        "no other extension is offered"
+    );
     assert_eq!(lib.host_call(1, op::IS_MAIN_THREAD, 0), 1);
     assert_eq!(lib.host_call(1, op::IS_AUDIO_THREAD, 0), 0);
     assert_eq!(call_elsewhere(&lib, op::IS_MAIN_THREAD, 0), 0);
@@ -103,16 +127,31 @@ fn the_thread_holding_the_audio_role_is_the_audio_thread_and_stays_the_main_thre
     let audio = processor.enter().unwrap();
     // Offline, this is the main thread running `process`; while it holds the role it answers audio.
     assert_eq!(lib.host_call(1, op::IS_AUDIO_THREAD, 0), 1);
-    assert_eq!(lib.host_call(1, op::IS_MAIN_THREAD, 0), 1, "thread-check.h: an offline host's main thread is both");
-    assert_eq!(call_elsewhere(&lib, op::IS_AUDIO_THREAD, 0), 0, "another thread is not it");
+    assert_eq!(
+        lib.host_call(1, op::IS_MAIN_THREAD, 0),
+        1,
+        "thread-check.h: an offline host's main thread is both"
+    );
+    assert_eq!(
+        call_elsewhere(&lib, op::IS_AUDIO_THREAD, 0),
+        0,
+        "another thread is not it"
+    );
     drop(audio);
-    assert_eq!(lib.host_call(1, op::IS_AUDIO_THREAD, 0), 0, "letting go gives the role up");
+    assert_eq!(
+        lib.host_call(1, op::IS_AUDIO_THREAD, 0),
+        0,
+        "letting go gives the role up"
+    );
     assert_eq!(lib.host_call(1, op::IS_MAIN_THREAD, 0), 1);
 }
 
 /// What a `tracing` event carried: its target, level and message.
 #[derive(Default, Clone)]
-struct Seen(Arc<Mutex<Vec<(String, Level, String, Vec<(String, String)>)>>>);
+struct Seen(Arc<Mutex<Vec<Logged>>>);
+
+/// A logged event: target, level, message and the other fields.
+type Logged = (String, Level, String, Vec<(String, String)>);
 
 struct Capture(Seen);
 
@@ -126,7 +165,8 @@ impl Visit for Fields {
         if field.name() == "message" {
             self.message = format!("{value:?}");
         } else {
-            self.rest.push((field.name().to_owned(), format!("{value:?}")));
+            self.rest
+                .push((field.name().to_owned(), format!("{value:?}")));
         }
     }
 }
@@ -191,10 +231,15 @@ fn a_plugin_log_during_process_goes_through_the_realtime_log_not_tracing() {
             crate::process::run_silent_block(&mut audio);
         });
     }
-    assert!(seen.0.lock().unwrap().is_empty(), "nothing went to tracing on the realtime path");
+    assert!(
+        seen.0.lock().unwrap().is_empty(),
+        "nothing went to tracing on the realtime path"
+    );
     let (mut tx, mut rx) = channel(8);
     tx.flush(1, 0);
-    let record = rx.try_recv().expect("the realtime log holds the plugin's message");
+    let record = rx
+        .try_recv()
+        .expect("the realtime log holds the plugin's message");
     assert_eq!(record.text(), Some(LOG_TEXT.to_str().unwrap()));
     assert_eq!(record.level(), tracing::Level::WARN);
     tutti_rt_log::set_max_level(LevelFilter::OFF);

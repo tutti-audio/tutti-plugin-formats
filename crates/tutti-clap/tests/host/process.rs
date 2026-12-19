@@ -4,7 +4,7 @@ use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_clap::ErrorKind;
 use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
 use tutti_clap::events::{Transport, TransportFlags};
-use tutti_clap::fixedpoint::{BeatTime, BEATTIME_FACTOR};
+use tutti_clap::fixedpoint::{BEATTIME_FACTOR, BeatTime};
 use tutti_clap::plugin::{Active, AudioThread, Plugin, Processor};
 use tutti_clap::process::{Process, ProcessStatus};
 use tutti_clap_test_plugin::kind;
@@ -31,10 +31,12 @@ pub(crate) fn rig(id: &str) -> Rig {
     }
 }
 
-/// Takes the role and starts processing; the records so far are dropped.
+/// Takes the role and starts processing if the plugin is not already; the records so far are dropped.
 pub(crate) fn start<'a>(processor: &'a mut Processor, lib: &Lib) -> AudioThread<'a> {
     let mut audio = processor.enter().unwrap();
-    audio.start_processing().unwrap();
+    if !audio.is_processing() {
+        audio.start_processing().unwrap();
+    }
     let _ = lib.records();
     audio
 }
@@ -50,7 +52,9 @@ fn stereo() -> ChannelCount {
 /// Runs one block of the instrument into a scratch buffer.
 pub(crate) fn run_silent_block(audio: &mut AudioThread<'_>) {
     let mut data = [0f32; 2 * FRAMES];
-    let mut out = [AudioBufferMut::from(PlanesMut::new(&mut data, stereo()).unwrap())];
+    let mut out = [AudioBufferMut::from(
+        PlanesMut::new(&mut data, stereo()).unwrap(),
+    )];
     audio
         .process(Process::<f32>::new(frames()).audio_outputs(&mut out))
         .unwrap();
@@ -69,7 +73,9 @@ fn the_instrument_sees_the_block_it_was_given_and_its_pointers() {
     let mut audio = start(&mut rig.processor, &rig.lib);
     let mut data = [0f32; 2 * FRAMES];
     let base = data.as_ptr() as i64;
-    let mut out = [AudioBufferMut::from(PlanesMut::new(&mut data, stereo()).unwrap())];
+    let mut out = [AudioBufferMut::from(
+        PlanesMut::new(&mut data, stereo()).unwrap(),
+    )];
     let status = audio
         .process(
             Process::<f32>::new(frames())
@@ -78,15 +84,25 @@ fn the_instrument_sees_the_block_it_was_given_and_its_pointers() {
         )
         .unwrap();
     assert_eq!(status, ProcessStatus::Continue);
-    assert_eq!(out[0].constant_mask, 0b11, "the plugin's constant mask comes back");
-    drop(out);
+    assert_eq!(
+        out[0].constant_mask, 0b11,
+        "the plugin's constant mask comes back"
+    );
     let records = rig.lib.records();
     let process = records.iter().find(|r| r.kind == kind::PROCESS).unwrap();
     assert_eq!(process.i[0], FRAMES as i64);
     assert_eq!(process.i[1], 1000);
-    assert_eq!((process.i[2], process.i[3]), (0, 1), "no inputs, one output");
+    assert_eq!(
+        (process.i[2], process.i[3]),
+        (0, 1),
+        "no inputs, one output"
+    );
     assert_eq!(process.i[4], 0, "no transport is null");
-    assert_eq!((process.i[5], process.i[6]), (1, 1), "offline, the main thread holds the audio role: both answer yes");
+    assert_eq!(
+        (process.i[5], process.i[6]),
+        (1, 1),
+        "offline, the main thread holds the audio role: both answer yes"
+    );
     assert_eq!(process.i[8], 1, "the out-events list is never null");
     let buffer = records.iter().find(|r| r.kind == kind::BUFFER).unwrap();
     assert_eq!(buffer.i[2], 2, "two channels");
@@ -103,7 +119,11 @@ fn the_instrument_sees_the_block_it_was_given_and_its_pointers() {
     }
     drop(audio);
     for c in 0..2 {
-        assert!(data[c * FRAMES..(c + 1) * FRAMES].iter().all(|v| *v == 0.25 * (c + 1) as f32));
+        assert!(
+            data[c * FRAMES..(c + 1) * FRAMES]
+                .iter()
+                .all(|v| *v == 0.25 * (c + 1) as f32)
+        );
     }
 }
 
@@ -112,11 +132,12 @@ fn f64_blocks_fill_data64_only() {
     let mut rig = rig(INSTRUMENT);
     let mut audio = start(&mut rig.processor, &rig.lib);
     let mut data = [0f64; 2 * FRAMES];
-    let mut out = [AudioBufferMut::from(PlanesMut::new(&mut data, stereo()).unwrap())];
+    let mut out = [AudioBufferMut::from(
+        PlanesMut::new(&mut data, stereo()).unwrap(),
+    )];
     audio
         .process(Process::<f64>::new(frames()).audio_outputs(&mut out))
         .unwrap();
-    drop(out);
     let buffer = rig.lib.of_kind(kind::BUFFER);
     assert_eq!(buffer[0].i[5], 0);
     assert_ne!(buffer[0].i[6], 0);
@@ -133,22 +154,35 @@ fn the_effect_reads_a_separate_input_and_writes_a_separate_output() {
     buffer.constant_mask = 0b01;
     let inputs = [AudioInput::Buffer(buffer)];
     let mut output_data = [0f32; 2 * FRAMES];
-    let mut out = [AudioBufferMut::from(PlanesMut::new(&mut output_data, stereo()).unwrap())];
+    let mut out = [AudioBufferMut::from(
+        PlanesMut::new(&mut output_data, stereo()).unwrap(),
+    )];
     audio
-        .process(Process::<f32>::new(frames()).audio_inputs(&inputs).audio_outputs(&mut out))
+        .process(
+            Process::<f32>::new(frames())
+                .audio_inputs(&inputs)
+                .audio_outputs(&mut out),
+        )
         .unwrap();
-    drop(out);
     let records = rig.lib.records();
     let input = records
         .iter()
         .find(|r| r.kind == kind::BUFFER && r.i[0] == 1)
         .unwrap();
-    assert_eq!((input.i[3], input.i[4]), (7, 0b01), "latency and constant mask reach the plugin");
+    assert_eq!(
+        (input.i[3], input.i[4]),
+        (7, 0b01),
+        "latency and constant mask reach the plugin"
+    );
     let first = records
         .iter()
         .find(|r| r.kind == kind::CHANNEL && r.i[0] == 1 && r.i[2] == 1)
         .unwrap();
-    assert_eq!(first.f, [FRAMES as f64, (2 * FRAMES - 1) as f64], "the input's channel 1 was seen as given");
+    assert_eq!(
+        first.f,
+        [FRAMES as f64, (2 * FRAMES - 1) as f64],
+        "the input's channel 1 was seen as given"
+    );
     for (i, v) in output_data.iter().enumerate() {
         assert_eq!(*v, 2.0 * i as f32, "frame {i}");
     }
@@ -159,7 +193,9 @@ fn an_in_place_input_shares_the_outputs_pointers() {
     let mut rig = rig(EFFECT);
     let mut audio = start(&mut rig.processor, &rig.lib);
     let mut data: Vec<f32> = (0..2 * FRAMES).map(|i| i as f32).collect();
-    let mut out = [AudioBufferMut::from(PlanesMut::new(&mut data, stereo()).unwrap())];
+    let mut out = [AudioBufferMut::from(
+        PlanesMut::new(&mut data, stereo()).unwrap(),
+    )];
     audio
         .process(
             Process::<f32>::new(frames())
@@ -167,15 +203,24 @@ fn an_in_place_input_shares_the_outputs_pointers() {
                 .audio_outputs(&mut out),
         )
         .unwrap();
-    drop(out);
     let channels = rig.lib.of_kind(kind::CHANNEL);
     for c in 0..2 {
-        let input = channels.iter().find(|r| r.i[0] == 1 && r.i[2] == c).unwrap();
-        let output = channels.iter().find(|r| r.i[0] == 0 && r.i[2] == c).unwrap();
+        let input = channels
+            .iter()
+            .find(|r| r.i[0] == 1 && r.i[2] == c)
+            .unwrap();
+        let output = channels
+            .iter()
+            .find(|r| r.i[0] == 0 && r.i[2] == c)
+            .unwrap();
         assert_eq!(input.i[3], output.i[3], "channel {c}: one address");
     }
     for (i, v) in data.iter().enumerate() {
-        assert_eq!(*v, 2.0 * i as f32, "frame {i}: the plugin doubled it in place");
+        assert_eq!(
+            *v,
+            2.0 * i as f32,
+            "frame {i}: the plugin doubled it in place"
+        );
     }
 }
 
@@ -184,43 +229,89 @@ fn every_refusal_comes_before_the_plugin_is_called() {
     let mut rig = rig(EFFECT);
     let mut audio = start(&mut rig.processor, &rig.lib);
     let input_data = [1f32; 2 * FRAMES];
-    let inputs = [AudioInput::Buffer(AudioBuffer::from(Planes::new(&input_data, stereo()).unwrap()))];
+    let inputs = [AudioInput::Buffer(AudioBuffer::from(
+        Planes::new(&input_data, stereo()).unwrap(),
+    ))];
     let mut data = [0f32; 2 * FRAMES];
     let mut short = [0f32; 2 * (FRAMES - 1)];
     let mut mono = [0f32; FRAMES];
-    let mut run = |audio: &mut AudioThread<'_>, process: Process<'_, '_, '_, f32>| {
+    let run = |audio: &mut AudioThread<'_>, process: Process<'_, '_, '_, f32>| {
         audio.process(process).unwrap_err().kind()
     };
 
     // The frame count is outside the activation's range.
     for n in [0, FRAMES + 1] {
-        let mut out = [AudioBufferMut::from(PlanesMut::new(&mut data, stereo()).unwrap())];
-        let process = Process::<f32>::new(Samples::new(n)).audio_inputs(&inputs).audio_outputs(&mut out);
-        assert_eq!(run(&mut audio, process), ErrorKind::InvalidInput, "frames {n}");
+        let mut out = [AudioBufferMut::from(
+            PlanesMut::new(&mut data, stereo()).unwrap(),
+        )];
+        let process = Process::<f32>::new(Samples::new(n))
+            .audio_inputs(&inputs)
+            .audio_outputs(&mut out);
+        assert_eq!(
+            run(&mut audio, process),
+            ErrorKind::InvalidInput,
+            "frames {n}"
+        );
     }
     // The port counts differ from the declared ones.
     let process = Process::<f32>::new(frames()).audio_inputs(&inputs);
-    assert_eq!(run(&mut audio, process), ErrorKind::InvalidInput, "no output given");
-    let mut out = [AudioBufferMut::from(PlanesMut::new(&mut data, stereo()).unwrap())];
+    assert_eq!(
+        run(&mut audio, process),
+        ErrorKind::InvalidInput,
+        "no output given"
+    );
+    let mut out = [AudioBufferMut::from(
+        PlanesMut::new(&mut data, stereo()).unwrap(),
+    )];
     let process = Process::<f32>::new(frames()).audio_outputs(&mut out);
-    assert_eq!(run(&mut audio, process), ErrorKind::InvalidInput, "no input given");
+    assert_eq!(
+        run(&mut audio, process),
+        ErrorKind::InvalidInput,
+        "no input given"
+    );
     // A channel count or a frame count differs from the declaration.
-    let mut out = [AudioBufferMut::from(PlanesMut::new(&mut mono, ChannelCount::MONO).unwrap())];
-    let process = Process::<f32>::new(frames()).audio_inputs(&inputs).audio_outputs(&mut out);
-    assert_eq!(run(&mut audio, process), ErrorKind::InvalidInput, "a mono output for a stereo port");
-    let mut out = [AudioBufferMut::from(PlanesMut::new(&mut short, stereo()).unwrap())];
-    let process = Process::<f32>::new(frames()).audio_inputs(&inputs).audio_outputs(&mut out);
-    assert_eq!(run(&mut audio, process), ErrorKind::InvalidInput, "an output of fewer frames");
+    let mut out = [AudioBufferMut::from(
+        PlanesMut::new(&mut mono, ChannelCount::MONO).unwrap(),
+    )];
+    let process = Process::<f32>::new(frames())
+        .audio_inputs(&inputs)
+        .audio_outputs(&mut out);
+    assert_eq!(
+        run(&mut audio, process),
+        ErrorKind::InvalidInput,
+        "a mono output for a stereo port"
+    );
+    let mut out = [AudioBufferMut::from(
+        PlanesMut::new(&mut short, stereo()).unwrap(),
+    )];
+    let process = Process::<f32>::new(frames())
+        .audio_inputs(&inputs)
+        .audio_outputs(&mut out);
+    assert_eq!(
+        run(&mut audio, process),
+        ErrorKind::InvalidInput,
+        "an output of fewer frames"
+    );
     // The effect has no 64-bit port.
     let inputs64 = [AudioInput::Buffer(AudioBuffer::from(
         Planes::new(&[1f64; 2 * FRAMES], stereo()).unwrap(),
     ))];
     let mut data64 = [0f64; 2 * FRAMES];
-    let mut out64 = [AudioBufferMut::from(PlanesMut::new(&mut data64, stereo()).unwrap())];
+    let mut out64 = [AudioBufferMut::from(
+        PlanesMut::new(&mut data64, stereo()).unwrap(),
+    )];
     let error = audio
-        .process(Process::<f64>::new(frames()).audio_inputs(&inputs64).audio_outputs(&mut out64))
+        .process(
+            Process::<f64>::new(frames())
+                .audio_inputs(&inputs64)
+                .audio_outputs(&mut out64),
+        )
         .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::InvalidInput, "f64 for a port without SUPPORTS_64BITS");
+    assert_eq!(
+        error.kind(),
+        ErrorKind::InvalidInput,
+        "f64 for a port without SUPPORTS_64BITS"
+    );
     drop(audio);
     no_process_call(&rig.lib);
 }
@@ -230,7 +321,9 @@ fn an_in_place_input_with_no_pair_is_refused_before_the_plugin_is_called() {
     let mut rig = rig(INSTRUMENT);
     let mut audio = start(&mut rig.processor, &rig.lib);
     let mut data = [0f32; 2 * FRAMES];
-    let mut out = [AudioBufferMut::from(PlanesMut::new(&mut data, stereo()).unwrap())];
+    let mut out = [AudioBufferMut::from(
+        PlanesMut::new(&mut data, stereo()).unwrap(),
+    )];
     // The instrument declares no input port at all, so a slot for one is a count mismatch.
     let error = audio
         .process(
@@ -249,7 +342,9 @@ fn processing_before_start_is_not_processing_and_the_plugin_is_not_called() {
     let mut rig = rig(INSTRUMENT);
     let mut audio = rig.processor.enter().unwrap();
     let mut data = [0f32; 2 * FRAMES];
-    let mut out = [AudioBufferMut::from(PlanesMut::new(&mut data, stereo()).unwrap())];
+    let mut out = [AudioBufferMut::from(
+        PlanesMut::new(&mut data, stereo()).unwrap(),
+    )];
     let error = audio
         .process(Process::<f32>::new(frames()).audio_outputs(&mut out))
         .unwrap_err();
@@ -260,7 +355,9 @@ fn processing_before_start_is_not_processing_and_the_plugin_is_not_called() {
 
 fn steady(audio: &mut AudioThread<'_>, time: Option<u64>) -> Result<(), ErrorKind> {
     let mut data = [0f32; 2 * FRAMES];
-    let mut out = [AudioBufferMut::from(PlanesMut::new(&mut data, stereo()).unwrap())];
+    let mut out = [AudioBufferMut::from(
+        PlanesMut::new(&mut data, stereo()).unwrap(),
+    )];
     let process = Process::<f32>::new(frames()).audio_outputs(&mut out);
     let process = match time {
         Some(t) => process.steady_time(Frame::new(t)),
@@ -280,17 +377,37 @@ fn steady_time_never_goes_backward_except_after_reset_or_at_a_new_activation() {
     let mut audio = start(&mut processor, &lib);
     steady(&mut audio, Some(0)).unwrap();
     steady(&mut audio, Some(frames)).unwrap();
-    assert_eq!(steady(&mut audio, Some(frames + 1)), Err(ErrorKind::InvalidInput), "inside the last block");
-    assert_eq!(steady(&mut audio, Some(0)), Err(ErrorKind::InvalidInput), "back to the start");
-    assert_eq!(lib.of_kind(kind::PROCESS).len(), 2, "the refused blocks never reached the plugin");
+    assert_eq!(
+        steady(&mut audio, Some(frames + 1)),
+        Err(ErrorKind::InvalidInput),
+        "inside the last block"
+    );
+    assert_eq!(
+        steady(&mut audio, Some(0)),
+        Err(ErrorKind::InvalidInput),
+        "back to the start"
+    );
+    assert_eq!(
+        lib.of_kind(kind::PROCESS).len(),
+        2,
+        "the refused blocks never reached the plugin"
+    );
     // A time that is not set is always accepted, and leaves the last set time as it was.
     steady(&mut audio, None).unwrap();
     assert_eq!(lib.of_kind(kind::PROCESS).last().map(|r| r.i[1]), Some(-1));
-    assert_eq!(steady(&mut audio, Some(0)), Err(ErrorKind::InvalidInput), "unset left the last time");
+    assert_eq!(
+        steady(&mut audio, Some(0)),
+        Err(ErrorKind::InvalidInput),
+        "unset left the last time"
+    );
     // Stopping and starting again is not a reset.
     audio.stop_processing().unwrap();
     audio.start_processing().unwrap();
-    assert_eq!(steady(&mut audio, Some(0)), Err(ErrorKind::InvalidInput), "start_processing does not allow it");
+    assert_eq!(
+        steady(&mut audio, Some(0)),
+        Err(ErrorKind::InvalidInput),
+        "start_processing does not allow it"
+    );
     // A reset does.
     audio.reset();
     steady(&mut audio, Some(0)).unwrap();
@@ -318,11 +435,16 @@ fn the_transport_reaches_the_plugin_field_for_field() {
         ..Transport::default()
     };
     let mut data = [0f32; 2 * FRAMES];
-    let mut out = [AudioBufferMut::from(PlanesMut::new(&mut data, stereo()).unwrap())];
+    let mut out = [AudioBufferMut::from(
+        PlanesMut::new(&mut data, stereo()).unwrap(),
+    )];
     audio
-        .process(Process::<f32>::new(frames()).transport(&transport).audio_outputs(&mut out))
+        .process(
+            Process::<f32>::new(frames())
+                .transport(&transport)
+                .audio_outputs(&mut out),
+        )
         .unwrap();
-    drop(out);
     let records = rig.lib.records();
     let process = records.iter().find(|r| r.kind == kind::PROCESS).unwrap();
     assert_eq!(process.i[4], 1, "the transport is not null");
@@ -350,7 +472,9 @@ fn the_process_status_maps_and_an_error_status_is_an_error() {
     for (raw, expected) in cases {
         rig.lib.set_status(raw);
         let mut data = [0f32; 2 * FRAMES];
-        let mut out = [AudioBufferMut::from(PlanesMut::new(&mut data, stereo()).unwrap())];
+        let mut out = [AudioBufferMut::from(
+            PlanesMut::new(&mut data, stereo()).unwrap(),
+        )];
         let result = audio.process(Process::<f32>::new(frames()).audio_outputs(&mut out));
         match expected {
             Some(status) => assert_eq!(result.unwrap(), status, "status {raw}"),
@@ -359,11 +483,17 @@ fn the_process_status_maps_and_an_error_status_is_an_error() {
     }
     rig.lib.set_status(99);
     let mut data = [0f32; 2 * FRAMES];
-    let mut out = [AudioBufferMut::from(PlanesMut::new(&mut data, stereo()).unwrap())];
+    let mut out = [AudioBufferMut::from(
+        PlanesMut::new(&mut data, stereo()).unwrap(),
+    )];
     let error = audio
         .process(Process::<f32>::new(frames()).audio_outputs(&mut out))
         .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Incompatible, "a status CLAP does not define");
+    assert_eq!(
+        error.kind(),
+        ErrorKind::Incompatible,
+        "a status CLAP does not define"
+    );
 }
 
 #[test]
@@ -371,7 +501,6 @@ fn a_silent_buffer_is_zero_and_constant_on_every_channel() {
     let mut data = [1f32; 2 * FRAMES];
     let silent = AudioBufferMut::silent(PlanesMut::new(&mut data, stereo()).unwrap());
     assert_eq!(silent.constant_mask, 0b11);
-    drop(silent);
     assert!(data.iter().all(|v| *v == 0.0));
 }
 
