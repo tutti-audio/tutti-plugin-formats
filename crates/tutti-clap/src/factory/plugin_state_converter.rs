@@ -101,7 +101,7 @@ impl<'a> PluginStateConverterFactory<'a> {
     /// asks the factory for one index. An index the factory counted and then refuses, or a descriptor that
     /// breaks a rule (no id or name, a text that is not UTF-8), is an `Err`, as a refused entry of
     /// `fs::read_dir` is.
-    pub fn descriptors(&mut self) -> Descriptors<'_> {
+    pub fn descriptors(&self) -> Descriptors<'_> {
         let end = self.vtable().count.map_or(0, |count| {
             // SAFETY: the factory's own function with its own pointer; CLAP makes it thread-safe.
             unsafe { count(self.raw.as_ptr()) }
@@ -121,7 +121,7 @@ impl<'a> PluginStateConverterFactory<'a> {
     ///
     /// [`ErrorKind::InvalidInput`] when the id holds a NUL; [`ErrorKind::Refused`] when the factory has no
     /// converter of that id.
-    pub fn create(&mut self, converter_id: &str) -> Result<StateConverter, Error> {
+    pub fn create(&self, converter_id: &str) -> Result<StateConverter, Error> {
         let operation = Operation::StateConverterCreate;
         let id = CString::new(converter_id).map_err(|e| {
             Error::with_source(operation, ErrorKind::InvalidInput, "the id holds a NUL", e)
@@ -152,7 +152,7 @@ pub struct Descriptors<'a> {
     >,
     next: u32,
     end: u32,
-    _borrow: PhantomData<&'a mut ()>,
+    _borrow: PhantomData<&'a ()>,
 }
 
 impl fmt::Debug for Descriptors<'_> {
@@ -172,12 +172,12 @@ impl Iterator for Descriptors<'_> {
         }
         let index = self.next;
         self.next += 1;
-        let operation = Operation::StateConverterCreate;
+        let operation = Operation::StateConverterDescriptor;
         let refused = |reason| Error::new(operation, ErrorKind::Refused, reason);
         let Some(get) = self.get else {
             return Some(Err(refused("the factory has no get_descriptor")));
         };
-        // SAFETY: the factory's own function; the `&mut` borrow the iterator holds makes this the only call.
+        // SAFETY: the factory's own function; `get_descriptor` is `[thread-safe]`.
         let d = unsafe { get(self.raw.as_ptr(), index) };
         // SAFETY: a non-null descriptor and its strings are valid while the library is loaded.
         let Some(d) = (unsafe { d.as_ref() }) else {
@@ -217,14 +217,13 @@ impl ExactSizeIterator for Descriptors<'_> {}
 impl FusedIterator for Descriptors<'_> {}
 
 /// A state converter (`clap_plugin_state_converter`): destroyed when dropped. It holds the library loaded.
+///
+/// Its conversions are `[thread-safe]`, so they take `&self`. It is `!Send`: plugin-state-converter.h does not
+/// say `destroy` may run on any thread, so the converter is dropped on the thread that made it.
 pub struct StateConverter {
     raw: NonNull<clap_plugin_state_converter>,
     _entry: Entry,
 }
-
-// SAFETY: every call of the factory and of its converters is `[thread-safe]` in the header, and `&mut self`
-// keeps the calls on one converter from overlapping.
-unsafe impl Send for StateConverter {}
 
 impl fmt::Debug for StateConverter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -245,7 +244,7 @@ impl StateConverter {
     /// [`ConvertError::Refused`] with the converter's error text; [`ConvertError::Stream`] when `src` or
     /// `dst` failed or panicked (the first failure; the converter's answer does not matter then).
     pub fn convert_state(
-        &mut self,
+        &self,
         src: &mut dyn Read,
         dst: &mut dyn Write,
     ) -> Result<(), ConvertError> {
@@ -291,7 +290,7 @@ impl StateConverter {
     /// The parameter and normalized value in the destination plugin for a source parameter's normalized
     /// value (`[thread-safe]`); `None` when the converter has no answer.
     pub fn convert_normalized_value(
-        &mut self,
+        &self,
         src_param_id: ParamId,
         value: f64,
     ) -> Option<(ParamId, f64)> {
@@ -300,17 +299,13 @@ impl StateConverter {
     }
 
     /// As [`convert_normalized_value`](Self::convert_normalized_value), for a plain value.
-    pub fn convert_plain_value(
-        &mut self,
-        src_param_id: ParamId,
-        value: f64,
-    ) -> Option<(ParamId, f64)> {
+    pub fn convert_plain_value(&self, src_param_id: ParamId, value: f64) -> Option<(ParamId, f64)> {
         let call = self.vtable().convert_plain_value?;
         self.convert_value(call, src_param_id, value)
     }
 
     fn convert_value(
-        &mut self,
+        &self,
         call: unsafe extern "C" fn(
             *mut clap_plugin_state_converter,
             u32,
@@ -332,7 +327,8 @@ impl StateConverter {
                 &raw mut dst_value,
             )
         };
-        found.then(|| (ParamId::new(dst_id), dst_value))
+        // A converter that answers with a value that is not a number has no answer.
+        (found && dst_value.is_finite()).then(|| (ParamId::new(dst_id), dst_value))
     }
 }
 

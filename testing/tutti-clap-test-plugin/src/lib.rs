@@ -976,6 +976,7 @@ unsafe extern "C" fn plugin_init(plugin: *const clap_plugin) -> bool {
 
 unsafe extern "C" fn plugin_destroy(plugin: *const clap_plugin) {
     let serial = unsafe { instance(plugin) }.serial;
+    drafts::in_destroy(serial);
     record(rec(kind::DESTROY, serial));
     HOSTS.lock().unwrap().retain(|(s, _)| *s != serial);
     drop(unsafe { Box::from_raw(plugin.cast_mut().cast::<Instance>()) });

@@ -477,29 +477,69 @@ impl Inner {
         Ok(())
     }
 
-    /// Ends the lease of the background job the plugin is in the transition of: cancels it, waits for a call
-    /// it is in (`wait`) or answers `false` while one is, and undoes what it did: an activation nobody
+    /// Ends the lease of the background jobs the plugin has: cancels them, waits for a call they are in
+    /// (`wait`) or answers `false` while one is, and undoes what the transition did: an activation nobody
     /// finished is deactivated; a deactivation that ran is taken as done.
+    ///
+    /// All or nothing: without `wait`, every job's call lock is taken before anything is canceled or closed,
+    /// so a `false` leaves every job as it was.
     #[cfg(feature = "unstable-drafts")]
     fn settle_transition(&mut self, wait: bool) -> bool {
         use crate::ext::background_activation::Outcome;
-        // A background save or load is canceled and waited for too.
         let state_job = self.shared.jobs.state.lock().clone();
-        if let Some(job) = &state_job {
-            if !job.close(wait) {
-                return false;
+        let transition = self.transition.clone();
+        if wait {
+            // Canceled first, so a call in progress can end and release its lease.
+            for job in state_job.iter().chain(transition.iter()) {
+                job.cancel();
             }
+        }
+        fn acquire(
+            job: &crate::ext::background_progress::Job,
+            wait: bool,
+        ) -> Option<impl std::ops::DerefMut<Target = crate::ext::background_progress::CallState> + '_>
+        {
+            if wait {
+                Some(job.call.lock())
+            } else {
+                job.call.try_lock()
+            }
+        }
+        let mut state_guard = match &state_job {
+            Some(job) => match acquire(job, wait) {
+                Some(guard) => Some(guard),
+                None => return false,
+            },
+            None => None,
+        };
+        let mut transition_guard = match &transition {
+            Some(job) => match acquire(job, wait) {
+                Some(guard) => Some(guard),
+                None => return false,
+            },
+            None => None,
+        };
+        // Every lease is held: from here nothing fails.
+        for (job, guard) in [
+            (&state_job, &mut state_guard),
+            (&transition, &mut transition_guard),
+        ] {
+            if let (Some(job), Some(guard)) = (job, guard) {
+                job.cancel();
+                guard.closed = true;
+            }
+        }
+        if state_job.is_some() {
             *self.shared.jobs.state.lock() = None;
         }
-        let Some(job) = self.transition.clone() else {
+        drop(state_guard);
+        let Some(guard) = transition_guard.as_mut() else {
             return true;
         };
-        if !job.close(wait) {
-            return false;
-        }
+        let outcome = guard.outcome.take();
+        drop(transition_guard);
         self.transition = None;
         *self.shared.jobs.activation.lock() = None;
-        let outcome = job.call.lock().outcome.take();
         match outcome {
             Some(Outcome::Activated(Ok(_))) => {
                 self.shared.release_scratch();
@@ -508,6 +548,7 @@ impl Inner {
                     unsafe { deactivate(self.plugin.0.as_ptr()) };
                 }
             }
+            Some(Outcome::Activated(Err(_))) => self.shared.release_scratch(),
             Some(Outcome::Deactivated(Ok(()))) => self.role = None,
             _ => {}
         }
@@ -523,6 +564,17 @@ impl Inner {
             // `close` fails before it destroys anything: a plugin given back keeps its gui.
             return Err(self);
         }
+        if wait && self.role.is_some() && self.shared.holds_via_enter() {
+            // Before anything waits: a background deactivation's call waits for the role this thread holds,
+            // so settling it first would never end. Leak: destroying the instance under a live
+            // `AudioThread` would be a use after free.
+            std::mem::forget(self);
+            assert!(
+                std::thread::panicking(),
+                "a Plugin was dropped on the thread that holds its AudioThread"
+            );
+            return Ok(());
+        }
         // A background job ends first: it is canceled, and what it left of an activation is undone.
         #[cfg(feature = "unstable-drafts")]
         if !self.settle_transition(wait) {
@@ -530,19 +582,8 @@ impl Inner {
         }
         // CLAP's order: the gui first, then the activation, then the plugin.
         self.gui.destroy(self.plugin, &self.shared);
-        if self.role.is_some() {
-            if wait && self.shared.holds_via_enter() {
-                // Leak: destroying the instance under a live `AudioThread` would be a use after free.
-                std::mem::forget(self);
-                assert!(
-                    std::thread::panicking(),
-                    "a Plugin was dropped on the thread that holds its AudioThread"
-                );
-                return Ok(());
-            }
-            if self.deactivate(wait).is_err() {
-                return Err(self);
-            }
+        if self.role.is_some() && self.deactivate(wait).is_err() {
+            return Err(self);
         }
         self.destroy_plugin();
         self.shared.drain_panics();
@@ -867,7 +908,10 @@ impl<S: Main> Plugin<S> {
     pub fn mini_curve_display(
         &mut self,
     ) -> Option<crate::ext::mini_curve_display::PluginMiniCurveDisplay<'_, S>> {
-        crate::ext::mini_curve_display::PluginMiniCurveDisplay::new(self.inner.plugin)
+        crate::ext::mini_curve_display::PluginMiniCurveDisplay::new(
+            self.inner.plugin,
+            &self.inner.shared,
+        )
     }
 
     /// The plugin's undo deltas (`clap.undo_delta/4`), if it has them.
@@ -895,7 +939,7 @@ impl<S: Main> Plugin<S> {
         hints: Option<crate::ext::mini_curve_display::CurveHints>,
     ) -> Result<(), Error> {
         if let Some(h) = &hints
-            && !crate::ext::mini_curve_display::hints_valid(h)
+            && !crate::ext::mini_curve_display::hints_valid(kind, h)
         {
             return Err(Error::new(
                 Operation::MiniCurveDisplayHints,
@@ -1439,65 +1483,173 @@ impl Inner {
 
 #[cfg(feature = "unstable-drafts")]
 impl Plugin<Activating> {
-    /// The plugin's latency (`clap.latency`), if it has it: `[main-thread & (being-activated | active)]`, so
-    /// it is readable once the job has run.
+    /// The plugin's latency (`clap.latency`), if it has it and the activation has run and succeeded:
+    /// `[main-thread & (being-activated | active)]` holds only then. `None` while the job runs or before it
+    /// ran, and after a refused activation (never an error: the plugin is not asked).
     pub fn latency(&mut self) -> Option<PluginLatency<'_, Activating>> {
+        use crate::ext::background_activation::Outcome;
+        let job = self.inner.transition.as_ref()?;
+        // `try_lock`: a running call holds the lock for its whole length.
+        let done = matches!(
+            job.call.try_lock()?.outcome,
+            Some(Outcome::Activated(Ok(_)))
+        );
+        if !done {
+            return None;
+        }
         PluginLatency::new(self.inner.plugin)
     }
 
     /// Takes what the job came to: the activated plugin and its [`Processor`].
     ///
-    /// A [`Activated`](crate::ext::background_activation::Activated) of another plugin's job abandons the
-    /// activation: this plugin's job is canceled and closed, the plugin is deactivated if the job had
-    /// activated it, and it comes back inactive with [`ErrorKind::InvalidInput`].
+    /// The token must be this plugin's own job. Another job's token gives the plugin back unchanged, still
+    /// activating, with its own job untouched ([`FinishActivationError::WrongJob`]).
     ///
     /// # Errors
     ///
-    /// Gives the plugin back inactive: the error the job came to ([`ErrorKind::Refused`] when the plugin
-    /// refused, [`ErrorKind::Busy`] when it ran on a thread holding the plugin's audio-thread role,
-    /// [`ErrorKind::Gone`] when it never ran), or the foreign job above.
+    /// [`FinishActivationError::Failed`] gives the plugin back inactive: the error the job came to
+    /// ([`ErrorKind::Refused`] when the plugin refused, [`ErrorKind::Busy`] when it ran on a thread holding
+    /// the plugin's audio-thread role, [`ErrorKind::Gone`] when it never ran); a refusal also ends the
+    /// scratch reservation the plugin made.
     pub fn finish(
         self,
         done: crate::ext::background_activation::Activated,
-    ) -> Result<(Plugin<Active>, Processor), ActivateError> {
+    ) -> Result<(Plugin<Active>, Processor), FinishActivationError> {
         use crate::ext::background_activation::Outcome;
         let mut inner = self.into_inner();
-        let own = inner.transition.clone();
-        let result = match own {
-            Some(job) if Arc::ptr_eq(&job, &done.job) => {
-                inner.transition = None;
-                *inner.shared.jobs.activation.lock() = None;
-                let outcome = job.call.lock().outcome.take();
-                match outcome {
-                    Some(Outcome::Activated(Ok(ready))) => Ok(inner.install(ready)),
-                    Some(Outcome::Activated(Err(error))) => Err(error),
-                    _ => Err(Error::new(
-                        Operation::Activate,
-                        ErrorKind::Gone,
-                        "the job did not run",
-                    )),
-                }
-            }
+        let own = match &inner.transition {
+            Some(job) if Arc::ptr_eq(job, &done.job) => Arc::clone(job),
             _ => {
-                // Settles the plugin's own job (which closes and undoes it); the plugin is inactive after.
-                let settled = inner.settle_transition(true);
-                debug_assert!(settled, "a waiting settle always succeeds");
-                Err(Error::new(
-                    Operation::Activate,
-                    ErrorKind::InvalidInput,
-                    "the job is not this plugin's activation",
-                ))
+                return Err(FinishActivationError::WrongJob(WrongJob {
+                    plugin: Plugin::wrap(inner),
+                    error: Error::new(
+                        Operation::Activate,
+                        ErrorKind::InvalidInput,
+                        "the job is not this plugin's activation",
+                    ),
+                }));
             }
         };
-        match result {
-            Ok(processor) => Ok((Plugin::wrap(inner), processor)),
-            Err(error) => Err(ActivateError {
+        inner.transition = None;
+        *inner.shared.jobs.activation.lock() = None;
+        let outcome = own.call.lock().outcome.take();
+        let failed = |inner: Box<Inner>, error| {
+            FinishActivationError::Failed(ActivateError {
                 plugin: Plugin::wrap(inner),
                 error,
-            }),
+            })
+        };
+        match outcome {
+            Some(Outcome::Activated(Ok(ready))) => {
+                let processor = inner.install(ready);
+                Ok((Plugin::wrap(inner), processor))
+            }
+            Some(Outcome::Activated(Err(error))) => {
+                inner.shared.release_scratch();
+                Err(failed(inner, error))
+            }
+            _ => Err(failed(
+                inner,
+                Error::new(Operation::Activate, ErrorKind::Gone, "the job did not run"),
+            )),
         }
     }
 }
+
+/// A plugin given back because the token was another plugin's job: the plugin is unchanged.
+#[cfg(feature = "unstable-drafts")]
+pub struct WrongJob<S: State> {
+    plugin: Plugin<S>,
+    error: Error,
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl<S: State> WrongJob<S> {
+    /// The plugin, in the state it was in.
+    #[must_use]
+    pub fn into_inner(self) -> Plugin<S> {
+        self.plugin
+    }
+
+    /// Why: [`ErrorKind::InvalidInput`].
+    #[must_use]
+    pub fn error(&self) -> &Error {
+        &self.error
+    }
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl<S: State> fmt::Debug for WrongJob<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WrongJob")
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why [`Plugin::<Activating>::finish`](Plugin::finish) gave the plugin back.
+#[cfg(feature = "unstable-drafts")]
+#[derive(Debug)]
+pub enum FinishActivationError {
+    /// The job came to an error; the plugin is inactive again.
+    Failed(ActivateError),
+    /// The token is another job's; the plugin is unchanged, still activating.
+    WrongJob(WrongJob<Activating>),
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl FinishActivationError {
+    /// Why the activation did not finish.
+    #[must_use]
+    pub fn error(&self) -> &Error {
+        match self {
+            Self::Failed(failed) => failed.error(),
+            Self::WrongJob(wrong) => wrong.error(),
+        }
+    }
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl fmt::Display for FinishActivationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.error().fmt(f)
+    }
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl std::error::Error for FinishActivationError {}
+
+/// Why [`Plugin::<Deactivating>::finish`](Plugin::finish) gave the plugin back.
+#[cfg(feature = "unstable-drafts")]
+#[derive(Debug)]
+pub enum FinishDeactivationError {
+    /// The job came to an error; the plugin is active again.
+    Failed(DeactivateError),
+    /// The token is another job's; the plugin is unchanged, still deactivating.
+    WrongJob(WrongJob<Deactivating>),
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl FinishDeactivationError {
+    /// Why the deactivation did not finish.
+    #[must_use]
+    pub fn error(&self) -> &Error {
+        match self {
+            Self::Failed(failed) => failed.error(),
+            Self::WrongJob(wrong) => wrong.error(),
+        }
+    }
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl fmt::Display for FinishDeactivationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.error().fmt(f)
+    }
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl std::error::Error for FinishDeactivationError {}
 
 #[cfg(feature = "unstable-drafts")]
 impl Plugin<Active> {
@@ -1568,43 +1720,58 @@ impl Plugin<Active> {
 impl Plugin<Deactivating> {
     /// Takes what the job came to: the inactive plugin.
     ///
-    /// The plugin's own job decides, not the token given: a job that deactivated the plugin finishes it; one
-    /// that never ran is canceled and closed, and the plugin comes back active.
+    /// The token must be this plugin's own job. Another job's token gives the plugin back unchanged, still
+    /// deactivating, with its own job untouched ([`FinishDeactivationError::WrongJob`]). A job that never
+    /// ran is canceled and closed, and the plugin comes back active.
     ///
     /// # Errors
     ///
-    /// Gives the plugin back active: [`ErrorKind::Busy`] when the job ran on a thread holding the plugin's
-    /// audio-thread role, [`ErrorKind::Gone`] when it never ran.
+    /// [`FinishDeactivationError::Failed`] gives the plugin back active: [`ErrorKind::Busy`] when the job
+    /// ran on a thread holding the plugin's audio-thread role, [`ErrorKind::Gone`] when it never ran.
     pub fn finish(
         self,
-        _done: crate::ext::background_activation::Deactivated,
-    ) -> Result<Plugin<Inactive>, DeactivateError> {
+        done: crate::ext::background_activation::Deactivated,
+    ) -> Result<Plugin<Inactive>, FinishDeactivationError> {
         use crate::ext::background_activation::Outcome;
         let mut inner = self.into_inner();
-        let Some(job) = inner.transition.take() else {
-            return Ok(Plugin::wrap(inner));
+        let own = match &inner.transition {
+            Some(job) if Arc::ptr_eq(job, &done.job) => Arc::clone(job),
+            _ => {
+                return Err(FinishDeactivationError::WrongJob(WrongJob {
+                    plugin: Plugin::wrap(inner),
+                    error: Error::new(
+                        Operation::Deactivate,
+                        ErrorKind::InvalidInput,
+                        "the job is not this plugin's deactivation",
+                    ),
+                }));
+            }
         };
+        inner.transition = None;
         *inner.shared.jobs.activation.lock() = None;
         // A job that never ran is closed here, so it never will.
-        job.close(true);
-        let outcome = job.call.lock().outcome.take();
+        own.close(true);
+        let outcome = own.call.lock().outcome.take();
+        let failed = |inner: Box<Inner>, error| {
+            FinishDeactivationError::Failed(DeactivateError {
+                plugin: Plugin::wrap(inner),
+                error,
+            })
+        };
         match outcome {
             Some(Outcome::Deactivated(Ok(()))) => {
                 inner.role = None;
                 Ok(Plugin::wrap(inner))
             }
-            Some(Outcome::Deactivated(Err(error))) => Err(DeactivateError {
-                plugin: Plugin::wrap(inner),
-                error,
-            }),
-            _ => Err(DeactivateError {
-                plugin: Plugin::wrap(inner),
-                error: Error::new(
+            Some(Outcome::Deactivated(Err(error))) => Err(failed(inner, error)),
+            _ => Err(failed(
+                inner,
+                Error::new(
                     Operation::Deactivate,
                     ErrorKind::Gone,
                     "the job did not run",
                 ),
-            }),
+            )),
         }
     }
 }

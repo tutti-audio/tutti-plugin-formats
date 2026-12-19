@@ -7,7 +7,7 @@
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
-use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 
 use clap_sys::events::{clap_event_header, clap_input_events, clap_output_events};
 use clap_sys::ext::draft::background_activation::{
@@ -116,6 +116,11 @@ pub mod mode {
     pub const BG_UNTIL_CANCELED: u32 = 128;
     /// A background activation refuses.
     pub const BG_REFUSE: u32 = 256;
+    /// After it saw the cancelation, a background call signals the gate and blocks until it is released.
+    pub const BG_TAIL_GATE: u32 = 512;
+    /// `process` asks the host's tuning with the global channel `-1`, a channel past 15 and a key past 127,
+    /// recording each answer.
+    pub const TUNING_EDGES: u32 = 1024;
 }
 
 /// Bits of [`tutti_test_set_draft_fault`].
@@ -134,6 +139,16 @@ pub mod fault {
     pub const URI_LENGTH_CHANGES: u32 = 32;
     /// `plugin_invalidation.get` answers null for index 1, which `count` counted.
     pub const SOURCE_NULL_SECOND: u32 = 64;
+    /// `resource_directory.get_file_path` answers `a/../../x` for index 1.
+    pub const FILE_TRAVERSAL: u32 = 128;
+    /// It answers the absolute `/etc/passwd` for index 1.
+    pub const FILE_ABSOLUTE: u32 = 256;
+    /// It answers a path of 600 bytes for index 1, longer than the host's first buffer.
+    pub const FILE_LONG: u32 = 512;
+    /// It answers bytes that are not UTF-8 for index 1.
+    pub const FILE_NOT_UTF8: u32 = 1024;
+    /// `mini_curve_display.get_axis_name` answers false for curve 1, which `get_curve_count` counted.
+    pub const AXIS_REFUSES_SECOND: u32 = 2048;
 }
 
 /// Operations of [`tutti_test_host_call`](super::tutti_test_host_call) for the draft host extensions.
@@ -287,8 +302,11 @@ pub mod kind {
     pub const D_TUNING_INFO: u32 = 135;
     /// A draft host call's answer: `i[0]` the operation, `i[1]` the answer.
     pub const D_ANSWER: u32 = 136;
+    /// Recorded by `destroy`: `i[0]` is 1 when a background activation call was still inside the plugin.
+    pub const D_DESTROY_IN_CALL: u32 = 137;
 }
 
+static IN_CALL: AtomicBool = AtomicBool::new(false);
 static EXTS: AtomicU32 = AtomicU32::new(0);
 static MODE: AtomicU32 = AtomicU32::new(0);
 static FAULTS: AtomicU32 = AtomicU32::new(0);
@@ -605,24 +623,30 @@ unsafe extern "C" fn files_count(_: *const clap_plugin) -> u32 {
     2
 }
 
-/// File 0 is "a/one.wav", file 1 is "b.wav"; a longer index is -1; a capacity too small is its own answer
-/// (the length), as the header allows the host to see.
+/// File 0 is "a/one.wav", file 1 is "b.wav" (or what a fault says); a longer index is -1. A capacity too
+/// small gets the length it needs, as the header allows.
 unsafe extern "C" fn file_path(
     _: *const clap_plugin,
     index: u32,
     out: *mut c_char,
     size: u32,
 ) -> i32 {
-    let name = match index {
-        0 => "a/one.wav",
-        1 => "b.wav",
+    let long = "x".repeat(600);
+    let name: &[u8] = match index {
+        0 => b"a/one.wav",
+        1 if faulty(fault::FILE_TRAVERSAL) => b"a/../../x",
+        1 if faulty(fault::FILE_ABSOLUTE) => b"/etc/passwd",
+        1 if faulty(fault::FILE_LONG) => long.as_bytes(),
+        1 if faulty(fault::FILE_NOT_UTF8) => b"\xFF\xFE",
+        1 => b"b.wav",
         _ => return -1,
     };
     if name.len() + 1 > size as usize {
         return name.len() as i32 + 1;
     }
-    let buffer = unsafe { std::slice::from_raw_parts_mut(out, size as usize) };
-    fill(buffer, name);
+    let buffer = unsafe { std::slice::from_raw_parts_mut(out.cast::<u8>(), size as usize) };
+    buffer.fill(0);
+    buffer[..name.len()].copy_from_slice(name);
     name.len() as i32
 }
 
@@ -895,7 +919,7 @@ unsafe extern "C" fn axis_name(
     ));
     let (xn, yn) = match curve {
         0 => ("Hz", "dB"),
-        1 => ("s", "amp"),
+        1 if !faulty(fault::AXIS_REFUSES_SECOND) => ("s", "amp"),
         _ => return false,
     };
     if xn.len().max(yn.len()) + 1 > capacity as usize {
@@ -944,11 +968,15 @@ unsafe fn background_behaviour(host: *const clap_host) {
                 std::thread::yield_now();
             }
         }
+        if mode & mode::BG_TAIL_GATE != 0 {
+            super::block_on_gate();
+        }
     }
 }
 
 unsafe extern "C" fn bg_activate(plugin: *mut clap_plugin, rate: f64, min: u32, max: u32) -> bool {
     let me = unsafe { instance(plugin) };
+    IN_CALL.store(true, Ordering::SeqCst);
     let mut r = with_i(
         kind::D_BG_ACTIVATE,
         me.serial,
@@ -967,7 +995,20 @@ unsafe extern "C" fn bg_activate(plugin: *mut clap_plugin, rate: f64, min: u32, 
     unsafe { background_behaviour(me.host) };
     r.i[5] = unsafe { canceled(me.host) };
     record(r);
+    IN_CALL.store(false, Ordering::SeqCst);
     mode() & mode::BG_REFUSE == 0
+}
+
+/// `destroy`: records whether a background activation call was still inside the plugin.
+pub(super) fn in_destroy(serial: u32) {
+    if exts() == 0 {
+        return;
+    }
+    record(with_i(
+        kind::D_DESTROY_IN_CALL,
+        serial,
+        &[i64::from(IN_CALL.load(Ordering::SeqCst))],
+    ));
 }
 
 unsafe extern "C" fn bg_deactivate(plugin: *const clap_plugin) {
@@ -1108,6 +1149,17 @@ pub(super) unsafe fn in_process(
             let mut r = with_i(kind::D_TUNING_PROCESS, serial, &[i64::from(play)]);
             r.f[0] = relative;
             record(r);
+        }
+        if mode & mode::TUNING_EDGES != 0
+            && let Some(e) = host_ext::<clap_host_tuning>(host, CLAP_EXT_TUNING)
+        {
+            for (channel, key) in [(-1, 60), (16, 60), (2, 128)] {
+                let play = (e.should_play.unwrap())(host, 3, channel, key);
+                let relative = (e.get_relative.unwrap())(host, 3, channel, key, 0);
+                let mut r = with_i(kind::D_TUNING_PROCESS, serial, &[i64::from(play)]);
+                r.f[0] = relative;
+                record(r);
+            }
         }
         if mode & mode::PUSH_DRAFT_OUT != 0
             && let Some(out) = out.as_ref()

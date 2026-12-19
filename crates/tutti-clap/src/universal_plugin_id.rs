@@ -44,7 +44,11 @@ impl UniversalPluginId {
     ) -> Result<Self, Error> {
         let text = |s: *const c_char| -> Result<String, Error> {
             if s.is_null() {
-                return Ok(String::new());
+                return Err(Error::new(
+                    operation,
+                    ErrorKind::InvalidInput,
+                    "a universal plugin id has no abi or id",
+                ));
             }
             // SAFETY: by the caller's contract.
             unsafe { std::ffi::CStr::from_ptr(s) }

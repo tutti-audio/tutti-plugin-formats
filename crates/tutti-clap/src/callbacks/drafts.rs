@@ -3,7 +3,6 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
 use std::sync::atomic::Ordering;
-use tutti_units::Losses;
 
 use clap_sys::ext::draft::background_progress::{
     CLAP_EXT_BACKGROUND_PROGRESS, clap_host_background_progress,
@@ -39,7 +38,7 @@ use crate::ext::mini_curve_display::CurveHints;
 use crate::ext::resource_directory::DirectoryAccess;
 use crate::ext::transport_control::TransportRequest;
 use crate::ext::triggers::TriggerClear;
-use crate::ext::undo::UndoEvent;
+use crate::ext::undo::{Delta, UndoEvent};
 use crate::ext::write_field;
 use crate::fixedpoint::BeatTime;
 use crate::host::{Changed, HostEvent, HostExtensions};
@@ -65,7 +64,7 @@ pub(super) fn extension(block: &HostBlock, id: &CStr) -> *const c_void {
         ptr::from_ref(&TRIGGERS).cast()
     } else if id == CLAP_EXT_MINI_CURVE_DISPLAY && offered(HostExtensions::MINI_CURVE_DISPLAY) {
         ptr::from_ref(&MINI_CURVE_DISPLAY).cast()
-    } else if id == CLAP_EXT_RESOURCE_DIRECTORY && block.facts.resource_directories.is_some() {
+    } else if id == CLAP_EXT_RESOURCE_DIRECTORY && !block.facts.resource_directories.is_empty() {
         ptr::from_ref(&RESOURCE_DIRECTORY).cast()
     } else if id == CLAP_EXT_SCRATCH_MEMORY && block.shared.scratch.is_some() {
         ptr::from_ref(&SCRATCH_MEMORY).cast()
@@ -98,6 +97,10 @@ unsafe extern "C" fn is_canceled(host: *const clap_host) -> bool {
         return false;
     };
     block.shared.guarded(false, || {
+        // A background call is never on a realtime path: refused there, with no lock and no `Arc` clone.
+        if block.shared.is_realtime() || block.shared.is_audio_thread() {
+            return false;
+        }
         block
             .shared
             .jobs
@@ -112,6 +115,9 @@ unsafe extern "C" fn progress(host: *const clap_host, progress: f64, msg: *const
         return;
     };
     block.shared.guarded((), || {
+        if block.shared.is_realtime() || block.shared.is_audio_thread() {
+            return;
+        }
         let Some(job) = block.shared.jobs.current() else {
             return;
         };
@@ -312,14 +318,14 @@ unsafe extern "C" fn change_made(
         let delta = if delta.is_null() || delta_size == 0 {
             None
         } else {
-            // SAFETY: the plugin passes `delta_size` readable bytes at `delta`.
-            Some(unsafe { std::slice::from_raw_parts(delta.cast::<u8>(), delta_size) }.to_vec())
+            Some(Delta {
+                // SAFETY: the plugin passes `delta_size` readable bytes at `delta`.
+                bytes: unsafe { std::slice::from_raw_parts(delta.cast::<u8>(), delta_size) }
+                    .to_vec(),
+                can_undo: delta_can_undo,
+            })
         };
-        Some(UndoEvent::ChangeMade {
-            name,
-            delta_can_undo: delta.is_some() && delta_can_undo,
-            delta,
-        })
+        Some(UndoEvent::ChangeMade { name, delta })
     });
 }
 
@@ -439,24 +445,18 @@ static RESOURCE_DIRECTORY: clap_host_resource_directory = clap_host_resource_dir
 };
 
 fn served(block: &HostBlock, access: DirectoryAccess) -> bool {
-    block
-        .facts
-        .resource_directories
-        .is_some_and(|served| served[usize::from(access == DirectoryAccess::Exclusive)])
+    block.facts.resource_directories.contains(access.flag())
 }
 
-/// True when the request was queued: the app serves that access and the queue took it.
+/// True when the request was queued: the app serves that access and the queue took it. An access the app
+/// does not serve is answered false and is no loss: it was never offered.
 unsafe extern "C" fn request_directory(host: *const clap_host, is_shared: bool) -> bool {
     // SAFETY: as above.
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
     let access = DirectoryAccess::from_shared(is_shared);
-    if !served(block, access) {
-        block.shared.commands_lost.add(Losses::lost(1));
-        return false;
-    }
-    queue_command(block, || Some(HostEvent::RequestDirectory { access }))
+    served(block, access) && queue_command(block, || Some(HostEvent::RequestDirectory { access }))
 }
 
 unsafe extern "C" fn release_directory(host: *const clap_host, is_shared: bool) {
@@ -467,8 +467,6 @@ unsafe extern "C" fn release_directory(host: *const clap_host, is_shared: bool) 
     let access = DirectoryAccess::from_shared(is_shared);
     if served(block, access) {
         queue_command(block, || Some(HostEvent::ReleaseDirectory { access }));
-    } else {
-        block.shared.commands_lost.add(Losses::lost(1));
     }
 }
 
@@ -560,12 +558,14 @@ static TUNING: clap_host_tuning = clap_host_tuning {
     get_info: Some(tuning_info),
 };
 
-/// The call's arguments in MIDI's range, or `None` for the neutral answer.
-fn tuning_key(channel: i32, key: i32) -> Option<(MidiChannel, NoteNumber)> {
-    Some((
-        MidiChannel::new(u8::try_from(channel).ok()?)?,
-        NoteNumber::new(u8::try_from(key).ok()?)?,
-    ))
+/// The call's arguments in MIDI's range (the channel `-1` is global, `None`), or `None` for the neutral
+/// answer.
+fn tuning_key(channel: i32, key: i32) -> Option<(Option<MidiChannel>, NoteNumber)> {
+    let channel = match channel {
+        -1 => None,
+        c => Some(MidiChannel::new(u8::try_from(c).ok()?)?),
+    };
+    Some((channel, NoteNumber::new(u8::try_from(key).ok()?)?))
 }
 
 /// `[audio-thread & in-process]`: the app's answer only inside `process` or a pool task; `0.0` otherwise.
@@ -630,7 +630,9 @@ unsafe extern "C" fn tuning_count(host: *const clap_host) -> u32 {
         return 0;
     };
     block.shared.guarded(0, || {
-        app_trait(block, &block.tuning_pool, 0, |pool| pool.count())
+        app_trait(block, &block.tuning_pool, 0, |pool| {
+            u32::try_from(pool.tunings().len()).unwrap_or(u32::MAX)
+        })
     })
 }
 
@@ -645,7 +647,7 @@ unsafe extern "C" fn tuning_info(
     };
     block.shared.guarded(false, || {
         app_trait(block, &block.tuning_pool, false, |pool| {
-            let Some(found) = pool.info(index) else {
+            let Some(found) = pool.tunings().get(index as usize) else {
                 return false;
             };
             // SAFETY: the plugin passes a writable struct; null is refused.
@@ -653,13 +655,14 @@ unsafe extern "C" fn tuning_info(
                 return false;
             };
             let mut name = [0; clap_sys::string_sizes::CLAP_NAME_SIZE];
-            if !write_field(&mut name, &found.name) {
+            // `TuningInfo::new` checked the name: it fits with its NUL.
+            if !write_field(&mut name, found.name()) {
                 return false;
             }
             *out = clap_tuning_info {
-                tuning_id: found.tuning_id.get(),
+                tuning_id: found.tuning_id().get(),
                 name,
-                is_dynamic: found.is_dynamic,
+                is_dynamic: found.is_dynamic(),
             };
             true
         })

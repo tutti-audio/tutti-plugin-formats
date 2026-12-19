@@ -16,7 +16,7 @@ use crate::fixture::Lib;
 fn the_invalidation_sources_are_one_iterator_that_knows_its_length() {
     let lib = Lib::plain();
     let entry = lib.entry();
-    let mut factory = entry.plugin_invalidation_factory().unwrap();
+    let factory = entry.plugin_invalidation_factory().unwrap();
     let sources = factory.sources();
     assert_eq!(sources.len(), 2);
     let all: Vec<_> = sources.collect::<Result<_, _>>().unwrap();
@@ -37,7 +37,7 @@ fn a_source_the_factory_counted_but_did_not_give_is_an_error_not_the_end() {
     let lib = Lib::plain();
     lib.set_draft_fault(fault::SOURCE_NULL_SECOND);
     let entry = lib.entry();
-    let mut factory = entry.plugin_invalidation_factory().unwrap();
+    let factory = entry.plugin_invalidation_factory().unwrap();
     let mut sources = factory.sources();
     assert!(sources.next().unwrap().is_ok());
     assert_eq!(sources.len(), 1);
@@ -53,7 +53,7 @@ fn a_source_the_factory_counted_but_did_not_give_is_an_error_not_the_end() {
 fn a_refresh_answers_what_the_factory_answered() {
     let lib = Lib::plain();
     let entry = lib.entry();
-    let mut factory = entry.plugin_invalidation_factory().unwrap();
+    let factory = entry.plugin_invalidation_factory().unwrap();
     lib.set_draft_arg(0, 1);
     assert!(factory.refresh());
     lib.set_draft_arg(0, 0);
@@ -64,7 +64,7 @@ fn a_refresh_answers_what_the_factory_answered() {
 fn the_converters_descriptor_is_read_whole() {
     let lib = Lib::plain();
     let entry = lib.entry();
-    let mut factory = entry.plugin_state_converter_factory().unwrap();
+    let factory = entry.plugin_state_converter_factory().unwrap();
     let descriptors: Vec<_> = factory.descriptors().collect::<Result<_, _>>().unwrap();
     assert_eq!(descriptors.len(), 1);
     let d = &descriptors[0];
@@ -105,9 +105,9 @@ fn the_converters_descriptor_is_read_whole() {
 fn a_converter_reverses_the_state_and_a_refusal_carries_the_converters_text() {
     let lib = Lib::plain();
     let entry = lib.entry();
-    let mut factory = entry.plugin_state_converter_factory().unwrap();
+    let factory = entry.plugin_state_converter_factory().unwrap();
     assert!(factory.create("nope").is_err());
-    let mut converter = factory.create("conv").unwrap();
+    let converter = factory.create("conv").unwrap();
     let mut out = Vec::new();
     converter.convert_state(&mut &b"abc"[..], &mut out).unwrap();
     assert_eq!(out, b"cba");
@@ -162,8 +162,8 @@ impl Write for Full {
 fn a_failing_stream_comes_before_the_converters_answer_and_is_the_errors_cause() {
     let lib = Lib::plain();
     let entry = lib.entry();
-    let mut factory = entry.plugin_state_converter_factory().unwrap();
-    let mut converter = factory.create("conv").unwrap();
+    let factory = entry.plugin_state_converter_factory().unwrap();
+    let converter = factory.create("conv").unwrap();
     let read = converter
         .convert_state(&mut Failing, &mut Vec::new())
         .unwrap_err();

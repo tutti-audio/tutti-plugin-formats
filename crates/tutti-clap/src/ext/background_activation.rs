@@ -118,6 +118,8 @@ impl ActivateJob {
             if accepted {
                 Ok(ready)
             } else {
+                // A refused activation ends the reservation the plugin made on the way.
+                shared.release_scratch();
                 Err(Error::new(
                     Operation::Activate,
                     ErrorKind::Refused,
@@ -150,7 +152,7 @@ impl fmt::Debug for DeactivateJob {
 
 /// What a deactivation job came to, for [`Plugin::finish`](crate::plugin::Plugin::finish).
 pub struct Deactivated {
-    _private: (),
+    pub(crate) job: Arc<Job>,
 }
 
 impl fmt::Debug for Deactivated {
@@ -213,6 +215,6 @@ impl DeactivateJob {
         };
         state.outcome = Some(Outcome::Deactivated(outcome));
         drop(state);
-        Deactivated { _private: () }
+        Deactivated { job }
     }
 }

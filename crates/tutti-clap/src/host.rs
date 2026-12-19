@@ -69,7 +69,7 @@ pub struct Host {
     pub(crate) thread_pool: Option<Arc<dyn HostThreadPool>>,
     /// The directory accesses the app serves: `[shared, exclusive]`.
     #[cfg(feature = "unstable-drafts")]
-    pub(crate) resource_directories: Option<[bool; 2]>,
+    pub(crate) resource_directories: crate::ext::resource_directory::DirectoryAccesses,
     #[cfg(feature = "unstable-drafts")]
     pub(crate) scratch: Option<crate::ext::scratch_memory::ScratchPool>,
     #[cfg(feature = "unstable-drafts")]
@@ -117,7 +117,7 @@ impl Host {
             context_menu: None,
             thread_pool: None,
             #[cfg(feature = "unstable-drafts")]
-            resource_directories: None,
+            resource_directories: crate::ext::resource_directory::DirectoryAccesses::empty(),
             #[cfg(feature = "unstable-drafts")]
             scratch: None,
             #[cfg(feature = "unstable-drafts")]
@@ -213,22 +213,17 @@ impl Host {
         self
     }
 
-    /// Offers `clap.resource-directory/1` for the directory accesses the app serves. A plugin's request for
-    /// another access is not queued (it is counted in
-    /// [`host_events_lost`](crate::plugin::Plugin::host_events_lost)); the ones served arrive as
-    /// [`HostEvent::RequestDirectory`] and [`HostEvent::ReleaseDirectory`].
+    /// Offers `clap.resource-directory/1` for the directory accesses in `accesses`; an empty set offers
+    /// nothing. A plugin's request for another access is answered false and is not queued (it is not a loss: the
+    /// app never offered it); the ones served arrive as [`HostEvent::RequestDirectory`] and
+    /// [`HostEvent::ReleaseDirectory`].
     #[cfg(feature = "unstable-drafts")]
     #[must_use]
     pub fn resource_directories(
         mut self,
-        accesses: &[crate::ext::resource_directory::DirectoryAccess],
+        accesses: crate::ext::resource_directory::DirectoryAccesses,
     ) -> Host {
-        use crate::ext::resource_directory::DirectoryAccess;
-        let mut served = self.resource_directories.unwrap_or([false; 2]);
-        for access in accesses {
-            served[usize::from(*access == DirectoryAccess::Exclusive)] = true;
-        }
-        self.resource_directories = Some(served);
+        self.resource_directories = accesses;
         self
     }
 
@@ -353,7 +348,7 @@ bitflags! {
         /// `clap.flush-events/1` (draft): schedule a flush after [`Requests::FLUSH_EVENTS`].
         #[cfg(feature = "unstable-drafts")]
         const FLUSH_EVENTS = 1 << 20;
-        /// `clap.webview/3` (draft): take [`HostEvent::WebviewMessage`].
+        /// `clap.webview/3` (draft): take [`HostEvent::WebviewMessage`], the plugin's messages to its page.
         #[cfg(feature = "unstable-drafts")]
         const WEBVIEW = 1 << 21;
     }
@@ -459,7 +454,7 @@ pub enum HostEvent {
         /// Which directory.
         access: crate::ext::resource_directory::DirectoryAccess,
     },
-    /// `webview.send` (draft): the plugin's page sent a message.
+    /// `webview.send` (draft): the plugin sent a message to its page; the app posts it to the page.
     #[cfg(feature = "unstable-drafts")]
     WebviewMessage(Vec<u8>),
 }

@@ -384,6 +384,9 @@ impl Midi2 {
     }
 }
 
+/// The event spaces [`RawEvent::new`] refuses: the draft extensions' typed events own them.
+const RESERVED_SPACES: [u16; 2] = [1, 2];
+
 /// An event of another space, or of a type this crate does not decode: its header's ids and its payload,
 /// the bytes after the header.
 ///
@@ -399,8 +402,8 @@ pub struct RawEvent<'a> {
 }
 
 impl<'a> RawEvent<'a> {
-    /// A raw event of `space_id` and `type_id`, or `None` for the core space (`space_id == 0`) and, with the
-    /// `unstable-drafts` feature, for the draft spaces, whose events are built from their own types.
+    /// A raw event of `space_id` and `type_id`, or `None` for the core space (`space_id == 0`) and for spaces
+    /// 1 and 2, which the draft extensions own (with or without the `unstable-drafts` feature).
     ///
     /// # Examples
     ///
@@ -412,8 +415,9 @@ impl<'a> RawEvent<'a> {
     /// ```
     #[must_use]
     pub fn new(space_id: u16, type_id: u16, payload: &'a [u8]) -> Option<Self> {
-        #[cfg(feature = "unstable-drafts")]
-        if space::is_typed(space_id) {
+        // The spaces 1 and 2 are the draft extensions' typed events (triggers, tuning): reserved with or
+        // without the `unstable-drafts` feature, so cargo's feature unification never changes the answer.
+        if RESERVED_SPACES.contains(&space_id) {
             return None;
         }
         (space_id != clap_sys::events::CLAP_CORE_EVENT_SPACE_ID).then_some(Self {

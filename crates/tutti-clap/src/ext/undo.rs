@@ -19,6 +19,15 @@ use crate::id::Id;
 use crate::plugin::{Main, PluginPtr};
 use crate::shared::Shared;
 
+/// A change's delta (`change_made`'s `delta` and `delta_can_undo`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Delta {
+    /// The delta's bytes, in the format [`UndoDeltaProperties`] announces.
+    pub bytes: Vec<u8>,
+    /// Whether the delta can undo, not only redo.
+    pub can_undo: bool,
+}
+
 /// What a plugin asked of the host's undo history, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -33,9 +42,7 @@ pub enum UndoEvent {
         /// What the change is, shown to the user.
         name: String,
         /// The plugin's delta; `None` means the host snapshots the plugin's state.
-        delta: Option<Vec<u8>>,
-        /// Whether the delta can undo, not only redo.
-        delta_can_undo: bool,
+        delta: Option<Delta>,
     },
     /// `request_undo`: perform the next undo step, as the host's own undo button does.
     RequestUndo,

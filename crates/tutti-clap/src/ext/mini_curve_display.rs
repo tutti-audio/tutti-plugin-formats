@@ -1,7 +1,10 @@
 //! `mini-curve-display.h` (draft, `clap.mini-curve-display/3`): a small curve the host draws for a plugin,
 //! such as an equalizer's response in a mixer strip.
 
+use std::fmt;
+use std::iter::FusedIterator;
 use std::marker::PhantomData;
+use std::sync::atomic::Ordering;
 
 use bitflags::bitflags;
 use clap_sys::ext::draft::mini_curve_display::{
@@ -18,6 +21,7 @@ use clap_sys::ext::draft::mini_curve_display::{
 use crate::error::{Error, ErrorKind, Operation};
 use crate::ext::View;
 use crate::plugin::{Main, PluginPtr};
+use crate::shared::Shared;
 
 /// What a curve shows (`clap_mini_curve_display_curve_kind`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -103,16 +107,24 @@ pub struct CurveData<'c> {
 }
 
 /// The plugin's mini curve (`clap_plugin_mini_curve_display`). Every call is `[main-thread]`.
-#[derive(Debug)]
 pub struct PluginMiniCurveDisplay<'a, C> {
     view: View<'a, clap_plugin_mini_curve_display>,
+    shared: &'a Shared,
     _context: PhantomData<C>,
 }
 
-impl<C: Main> PluginMiniCurveDisplay<'_, C> {
-    pub(crate) fn new(plugin: PluginPtr) -> Option<Self> {
+impl<C> fmt::Debug for PluginMiniCurveDisplay<'_, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PluginMiniCurveDisplay")
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
+    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_MINI_CURVE_DISPLAY])?,
+            shared,
             _context: PhantomData,
         })
     }
@@ -130,12 +142,24 @@ impl<C: Main> PluginMiniCurveDisplay<'_, C> {
     /// before. Returns how many curves were rendered, at most `out.len()`.
     ///
     /// A curve whose kind the plugin sets to a value CLAP does not define ends the count before it.
-    pub fn render(&mut self, out: &mut [CurveData<'_>]) -> u32 {
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`], without calling the plugin, while the curve is not observed
+    /// ([`set_observed`](Self::set_observed)): mini-curve-display.h says `render` can't be called then.
+    pub fn render(&mut self, out: &mut [CurveData<'_>]) -> Result<u32, Error> {
+        if !self.shared.mini_curve_observed.load(Ordering::Acquire) {
+            return Err(Error::new(
+                Operation::MiniCurveDisplayRender,
+                ErrorKind::InvalidInput,
+                "the curve is not observed",
+            ));
+        }
         let Some(render) = self.view.ext().render else {
-            return 0;
+            return Ok(0);
         };
         let Ok(size) = u32::try_from(out.len()) else {
-            return 0;
+            return Ok(0);
         };
         let mut raw: Vec<clap_mini_curve_display_curve_data> = out
             .iter_mut()
@@ -157,78 +181,149 @@ impl<C: Main> PluginMiniCurveDisplay<'_, C> {
             curve.kind = kind;
             count += 1;
         }
-        count
+        Ok(count)
     }
 
     /// Tells the plugin whether the curve is observed (`set_observed`). While it is not, `render` is not to
     /// be called; becoming observed invalidates the curve and its axis names.
     pub fn set_observed(&mut self, observed: bool) {
+        self.shared
+            .mini_curve_observed
+            .store(observed, Ordering::Release);
         if let Some(set) = self.view.ext().set_observed {
             // SAFETY: the plugin's own function, on the main thread.
             unsafe { set(self.view.plugin(), observed) };
         }
     }
 
-    /// The names of curve `curve_index`'s axes (`get_axis_name`), written into `x` and `y`, which are the one
-    /// `name_capacity` of the call and so must have the same length. The names borrow the buffers.
+    /// The names of the axes of each curve, curve 0 first (`get_axis_name`): the count is read now, and each
+    /// item asks the plugin for one curve with the binding's own buffers, grown once for a longer name.
     ///
-    /// `Ok(None)` when the plugin answers false (a capacity too small, or no names), or a name is not UTF-8.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::InvalidInput`], without calling the plugin, when the buffers differ in length or are
-    /// empty or longer than `u32::MAX`.
-    pub fn axis_name<'o>(
-        &mut self,
-        curve_index: u32,
-        x: &'o mut [u8],
-        y: &'o mut [u8],
-    ) -> Result<Option<(&'o str, &'o str)>, Error> {
-        let invalid = |reason| {
-            Error::new(
-                Operation::MiniCurveDisplayAxisName,
-                ErrorKind::InvalidInput,
-                reason,
-            )
-        };
-        if x.len() != y.len() || x.is_empty() {
-            return Err(invalid(
-                "the two name buffers must have one non-zero capacity",
-            ));
+    /// An item is an `Err` when the plugin answers false for a curve it counted
+    /// ([`ErrorKind::Refused`]) or a name is not UTF-8 ([`ErrorKind::Io`]).
+    pub fn axis_names(&mut self) -> AxisNames<'_> {
+        let end = self.curve_count();
+        AxisNames {
+            plugin: self.view.plugin(),
+            get: self.view.ext().get_axis_name,
+            next: 0,
+            end,
+            _borrow: PhantomData,
         }
-        let capacity =
-            u32::try_from(x.len()).map_err(|_| invalid("the name buffers are too long"))?;
-        let Some(get) = self.view.ext().get_axis_name else {
-            return Ok(None);
-        };
-        x[0] = 0;
-        y[0] = 0;
-        // SAFETY: the plugin's own function; both buffers are writable for `capacity` bytes.
-        let done = unsafe {
-            get(
-                self.view.plugin(),
-                curve_index,
-                x.as_mut_ptr().cast(),
-                y.as_mut_ptr().cast(),
-                capacity,
-            )
-        };
-        if !done {
-            return Ok(None);
-        }
-        let read = |buffer: &'o [u8]| {
-            let end = buffer.iter().position(|&b| b == 0)?;
-            std::str::from_utf8(&buffer[..end]).ok()
-        };
-        let (x, y): (&'o [u8], &'o [u8]) = (x, y);
-        Ok(read(x).zip(read(y)))
     }
 }
 
-pub(crate) fn hints_valid(h: &CurveHints) -> bool {
+/// The axis names of one curve.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AxisName {
+    /// The x axis.
+    pub x: String,
+    /// The y axis.
+    pub y: String,
+}
+
+type GetAxisName = Option<
+    unsafe extern "C" fn(
+        *const clap_sys::plugin::clap_plugin,
+        u32,
+        *mut std::ffi::c_char,
+        *mut std::ffi::c_char,
+        u32,
+    ) -> bool,
+>;
+
+/// The axis names of a plugin's curves: [`PluginMiniCurveDisplay::axis_names`].
+pub struct AxisNames<'a> {
+    plugin: *const clap_sys::plugin::clap_plugin,
+    get: GetAxisName,
+    next: u32,
+    end: u32,
+    _borrow: PhantomData<&'a mut ()>,
+}
+
+impl fmt::Debug for AxisNames<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AxisNames")
+            .field("remaining", &(self.end - self.next))
+            .finish_non_exhaustive()
+    }
+}
+
+impl AxisNames<'_> {
+    fn read(&self, index: u32) -> Result<AxisName, Error> {
+        let operation = Operation::MiniCurveDisplayAxisName;
+        let refused = |reason| Error::new(operation, ErrorKind::Refused, reason);
+        let get = self
+            .get
+            .ok_or_else(|| refused("the plugin has no get_axis_name"))?;
+        // The name capacity is one number for both buffers: a first try, then a larger one.
+        for capacity in [crate::string_sizes::NAME_SIZE, 4096] {
+            let mut x = vec![0u8; capacity];
+            let mut y = vec![0u8; capacity];
+            // SAFETY: the plugin's own function, on the main thread; both buffers are writable for
+            // `capacity` bytes.
+            let done = unsafe {
+                get(
+                    self.plugin,
+                    index,
+                    x.as_mut_ptr().cast(),
+                    y.as_mut_ptr().cast(),
+                    capacity as u32,
+                )
+            };
+            if !done {
+                continue;
+            }
+            let text = |buffer: &[u8]| {
+                let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+                String::from_utf8(buffer[..end].to_vec()).map_err(|e| {
+                    Error::with_source(operation, ErrorKind::Io, "an axis name is not UTF-8", e)
+                })
+            };
+            return Ok(AxisName {
+                x: text(&x)?,
+                y: text(&y)?,
+            });
+        }
+        Err(refused("the plugin has no names for this curve"))
+    }
+}
+
+impl Iterator for AxisNames<'_> {
+    type Item = Result<AxisName, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.next >= self.end {
+            return None;
+        }
+        let index = self.next;
+        self.next += 1;
+        Some(self.read(index))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = (self.end - self.next) as usize;
+        (left, Some(left))
+    }
+}
+
+impl ExactSizeIterator for AxisNames<'_> {}
+
+impl FusedIterator for AxisNames<'_> {}
+
+/// The rules of mini-curve-display.h for the hints of a curve of `kind`: every value finite, each minimum
+/// at most its maximum, a response curve's x (in Hz, logarithmic) above 0, and a time axis starting at 0
+/// ("x_min is always 0") and lasting more than 0.
+pub(crate) fn hints_valid(kind: CurveKind, h: &CurveHints) -> bool {
+    let x_ok = match kind {
+        CurveKind::GainResponse | CurveKind::PhaseResponse => h.x_min > 0.0,
+        CurveKind::GainReduction | CurveKind::TimeSeries => h.x_min == 0.0 && h.x_max > 0.0,
+        _ => true,
+    };
     [h.x_min, h.x_max, h.y_min, h.y_max]
         .iter()
         .all(|v| v.is_finite())
         && h.x_min <= h.x_max
         && h.y_min <= h.y_max
+        && x_ok
 }

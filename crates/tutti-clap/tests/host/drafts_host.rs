@@ -1,25 +1,25 @@
 //! The draft extensions' host side: what a plugin's call becomes (a notice, a command, a count) and what the
 //! host answers.
 
-use std::sync::{Arc, Mutex};
-
 use tutti_clap::ErrorKind;
 use tutti_clap::ext::mini_curve_display::{CurveHints, CurveKind, MiniCurveChanged};
-use tutti_clap::ext::resource_directory::DirectoryAccess;
+use tutti_clap::ext::resource_directory::{DirectoryAccess, DirectoryAccesses};
 use tutti_clap::ext::transport_control::TransportRequest;
 use tutti_clap::ext::triggers::{TriggerClear, TriggerRescan};
 use tutti_clap::ext::tuning::{HostTuning, HostTuningPool, TuningInfo};
-use tutti_clap::ext::undo::UndoEvent;
+use tutti_clap::ext::undo::{Delta, UndoEvent};
 use tutti_clap::fixedpoint::BeatTime;
 use tutti_clap::host::{Changed, HostEvent, HostExtensions, Requests};
 use tutti_clap::id::Id;
-use tutti_clap_test_plugin::drafts::{DRAFT_HOST_EXTS, ext, kind, op};
+use tutti_clap_test_plugin::drafts::{DRAFT_HOST_EXTS, ext, kind, mode, op};
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_units::{Losses, ParamId, Samples};
 
-use crate::fixture::{INSTRUMENT, Lib, host, make_with};
+use crate::events::block;
+use crate::fixture::{FRAMES, INSTRUMENT, Lib, activate, host, make_with};
 use crate::host_side::pack;
+use crate::process::start;
 
 fn lib() -> Lib {
     let lib = Lib::plain();
@@ -194,8 +194,10 @@ fn undo_calls_become_ordered_events_and_a_bad_name_is_lost() {
     let change = |name: &str, delta: Option<&[u8]>, can_undo| {
         HostEvent::Undo(UndoEvent::ChangeMade {
             name: name.into(),
-            delta: delta.map(<[u8]>::to_vec),
-            delta_can_undo: can_undo,
+            delta: delta.map(|bytes| Delta {
+                bytes: bytes.to_vec(),
+                can_undo,
+            }),
         })
     };
     assert_eq!(
@@ -317,7 +319,7 @@ fn mini_curve_changes_and_dynamic_are_notices() {
 #[test]
 fn a_directory_request_is_served_when_the_app_serves_that_access() {
     let lib = lib();
-    let host = host().resource_directories(&[DirectoryAccess::Shared]);
+    let host = host().resource_directories(DirectoryAccesses::SHARED);
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     assert_eq!(
         lib.host_call(1, op::RESOURCE_REQUEST, 1),
@@ -345,8 +347,8 @@ fn a_directory_request_is_served_when_the_app_serves_that_access() {
     assert_eq!(plugin.next_host_event(), None);
     assert_eq!(
         plugin.host_events_lost(),
-        Losses::lost(1),
-        "the exclusive request"
+        Losses::ZERO,
+        "the exclusive request was answered false, not lost"
     );
     lib.records();
 }
@@ -396,50 +398,53 @@ impl HostTuning for Tuning {
     fn relative(
         &self,
         id: Option<Id>,
-        channel: MidiChannel,
+        channel: Option<MidiChannel>,
         key: NoteNumber,
         offset: Samples,
     ) -> f64 {
         f64::from(id.map_or(0, Id::get))
-            + f64::from(channel.get()) * 10.0
+            + channel.map_or(-1.0, |c| f64::from(c.get())) * 10.0
             + f64::from(key.get()) / 100.0
             + offset.get() as f64 / 1000.0
     }
 
-    fn should_play(&self, id: Option<Id>, channel: MidiChannel, key: NoteNumber) -> bool {
-        id == Some(Id::new(3).unwrap()) && channel.get() == 2 && key.get() == 60
+    fn should_play(&self, id: Option<Id>, channel: Option<MidiChannel>, key: NoteNumber) -> bool {
+        id == Some(Id::new(3).unwrap())
+            && channel.map(MidiChannel::get) == Some(2)
+            && key.get() == 60
     }
 }
 
-struct Pool(Arc<Mutex<u32>>);
+struct Pool(Vec<TuningInfo>);
 
 impl HostTuningPool for Pool {
-    fn count(&self) -> u32 {
-        *self.0.lock().unwrap()
+    fn tunings(&self) -> &[TuningInfo] {
+        &self.0
     }
+}
 
-    fn info(&self, index: u32) -> Option<TuningInfo> {
-        (index < 2).then(|| TuningInfo {
-            tuning_id: Id::new(index + 3).unwrap(),
-            name: format!("Tuning {index}"),
-            is_dynamic: index == 1,
-        })
-    }
+#[test]
+fn a_tuning_name_is_checked_when_it_is_built() {
+    let id = Id::new(1).unwrap();
+    assert!(TuningInfo::new(id, "ok", false).is_ok());
+    assert!(TuningInfo::new(id, "a\0b", false).is_err());
+    assert!(TuningInfo::new(id, "x".repeat(256), false).is_err());
+    assert!(TuningInfo::new(id, "x".repeat(255), false).is_ok());
 }
 
 #[test]
 fn the_tuning_pool_is_answered_on_the_main_thread_and_the_audio_half_is_neutral_outside_process() {
     let lib = lib();
-    let count = Arc::new(Mutex::new(2));
-    let host = host().tuning(Tuning, Pool(Arc::clone(&count)));
+    let pool = Pool(
+        (0..2)
+            .map(|i| {
+                TuningInfo::new(Id::new(i + 3).unwrap(), format!("Tuning {i}"), i == 1).unwrap()
+            })
+            .collect(),
+    );
+    let host = host().tuning(Tuning, pool);
     let _plugin = make_with(&lib, &host, INSTRUMENT, None);
     assert_eq!(lib.host_call(1, op::TUNING_COUNT, 0), 2);
-    *count.lock().unwrap() = 5;
-    assert_eq!(
-        lib.host_call(1, op::TUNING_COUNT, 0),
-        5,
-        "the app's count, read each time"
-    );
     lib.records();
     lib.host_call(1, op::TUNING_INFO, 1);
     let r = &lib.of_kind(kind::D_TUNING_INFO)[0];
@@ -456,4 +461,38 @@ fn the_tuning_pool_is_answered_on_the_main_thread_and_the_audio_half_is_neutral_
     // Called from the main thread, outside process: neutral, whatever the app would say.
     assert_eq!(lib.host_call(1, op::TUNING_RELATIVE, 2 << 8 | 60), 0);
     assert_eq!(lib.host_call(1, op::TUNING_SHOULD_PLAY, 2 << 8 | 60), 1);
+}
+
+#[test]
+fn the_tuning_reaches_the_app_in_process_with_the_global_channel_and_is_neutral_out_of_range() {
+    let lib = lib();
+    let pool = Pool(Vec::new());
+    let host = host().tuning(Tuning, pool);
+    let plugin = make_with(&lib, &host, INSTRUMENT, None);
+    lib.set_draft_mode(mode::TUNING_IN_PROCESS | mode::TUNING_EDGES);
+    let (_plugin, mut processor) = activate(plugin);
+    let mut audio = start(&mut processor, &lib);
+    block(&mut audio, FRAMES, &[], None).unwrap();
+    let seen: Vec<_> = lib
+        .of_kind(kind::D_TUNING_PROCESS)
+        .iter()
+        .map(|r| (r.i[0], r.f[0]))
+        .collect();
+    // The in-process call reaches the app: id 3, channel 2, key 60, 7 frames.
+    assert_eq!(seen[0], (1, 3.0 + 20.0 + 0.6 + 0.007));
+    // The global channel is the app's `None`: its answer here is `3 - 10 + 0.6`, and it does not play.
+    assert_eq!(seen[1], (0, 3.0 - 10.0 + 0.6));
+    // A channel past 15 and a key past 127 are the neutral answer: plays, no offset.
+    assert_eq!(seen[2], (1, 0.0));
+    assert_eq!(seen[3], (1, 0.0));
+}
+
+#[test]
+fn an_empty_set_of_resource_directory_accesses_offers_nothing() {
+    let lib = lib();
+    let host = host().resource_directories(DirectoryAccesses::empty());
+    let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
+    assert_eq!(lib.host_call(1, op::HAS_DRAFT_EXT, 7), 0, "not offered");
+    assert_eq!(plugin.next_host_event(), None);
+    assert_eq!(plugin.host_events_lost(), Losses::ZERO);
 }

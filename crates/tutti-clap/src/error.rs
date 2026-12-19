@@ -119,7 +119,7 @@ pub enum Operation {
     /// `clap_plugin_undo_context` (draft).
     #[cfg(feature = "unstable-drafts")]
     UndoContext,
-    /// `clap_plugin_webview::receive` (draft).
+    /// `clap_plugin_webview::receive` (draft): the page's message to the plugin.
     #[cfg(feature = "unstable-drafts")]
     WebviewReceive,
     /// Reading a resource of the webview (draft).
@@ -140,6 +140,21 @@ pub enum Operation {
     /// `clap_plugin_state_converter::convert_state` (draft).
     #[cfg(feature = "unstable-drafts")]
     StateConverterConvert,
+    /// Reading a descriptor of the plugin-state-converter factory (draft).
+    #[cfg(feature = "unstable-drafts")]
+    StateConverterDescriptor,
+    /// Reading a source of the plugin-invalidation factory (draft).
+    #[cfg(feature = "unstable-drafts")]
+    PluginInvalidationSource,
+    /// Making a [`TuningInfo`](crate::ext::tuning::TuningInfo) (draft).
+    #[cfg(feature = "unstable-drafts")]
+    TuningInfo,
+    /// `clap_plugin_resource_directory::get_file_path` (draft).
+    #[cfg(feature = "unstable-drafts")]
+    ResourceDirectoryFiles,
+    /// `clap_plugin_mini_curve_display::render` (draft).
+    #[cfg(feature = "unstable-drafts")]
+    MiniCurveDisplayRender,
 }
 
 impl fmt::Display for Operation {
@@ -205,7 +220,7 @@ impl fmt::Display for Operation {
             #[cfg(feature = "unstable-drafts")]
             Self::UndoContext => "set undo context",
             #[cfg(feature = "unstable-drafts")]
-            Self::WebviewReceive => "send to webview",
+            Self::WebviewReceive => "forward a message to the plugin's webview",
             #[cfg(feature = "unstable-drafts")]
             Self::WebviewResource => "read webview resource",
             #[cfg(feature = "unstable-drafts")]
@@ -218,6 +233,16 @@ impl fmt::Display for Operation {
             Self::StateConverterCreate => "create state converter",
             #[cfg(feature = "unstable-drafts")]
             Self::StateConverterConvert => "convert state",
+            #[cfg(feature = "unstable-drafts")]
+            Self::StateConverterDescriptor => "read a state converter descriptor",
+            #[cfg(feature = "unstable-drafts")]
+            Self::PluginInvalidationSource => "read an invalidation source",
+            #[cfg(feature = "unstable-drafts")]
+            Self::TuningInfo => "make tuning info",
+            #[cfg(feature = "unstable-drafts")]
+            Self::ResourceDirectoryFiles => "read a resource file path",
+            #[cfg(feature = "unstable-drafts")]
+            Self::MiniCurveDisplayRender => "render the mini curve",
         })
     }
 }

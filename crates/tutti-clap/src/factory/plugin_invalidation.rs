@@ -73,7 +73,7 @@ impl<'a> PluginInvalidationFactory<'a> {
     /// factory for one index. An index the factory counted and then refuses, or a source that breaks a rule
     /// (a text that is not UTF-8, a null directory or glob), is an `Err`, as a refused entry of
     /// `fs::read_dir` is.
-    pub fn sources(&mut self) -> Sources<'_> {
+    pub fn sources(&self) -> Sources<'_> {
         let end = self.vtable().count.map_or(0, |count| {
             // SAFETY: the factory's own function with its own pointer; CLAP makes it thread-safe.
             unsafe { count(self.raw.as_ptr()) }
@@ -91,7 +91,7 @@ impl<'a> PluginInvalidationFactory<'a> {
     ///
     /// Returns `false` when the plugin needs to be reloaded (the header's own answer; also when the factory
     /// has no `refresh`).
-    pub fn refresh(&mut self) -> bool {
+    pub fn refresh(&self) -> bool {
         self.vtable().refresh.is_some_and(|refresh| {
             // SAFETY: the factory's own function with its own pointer.
             unsafe { refresh(self.raw.as_ptr()) }
@@ -110,7 +110,7 @@ pub struct Sources<'a> {
     >,
     next: u32,
     end: u32,
-    _borrow: PhantomData<&'a mut ()>,
+    _borrow: PhantomData<&'a ()>,
 }
 
 impl fmt::Debug for Sources<'_> {
@@ -147,12 +147,12 @@ impl Iterator for Sources<'_> {
         }
         let index = self.next;
         self.next += 1;
-        let operation = Operation::PluginInvalidationRefresh;
+        let operation = Operation::PluginInvalidationSource;
         let refused = |reason| Error::new(operation, ErrorKind::Refused, reason);
         let Some(get) = self.get else {
             return Some(Err(refused("the factory has no get")));
         };
-        // SAFETY: the factory's own function; the `&mut` borrow the iterator holds makes this the only call.
+        // SAFETY: the factory's own function; `get` is `[thread-safe]`.
         let source = unsafe { get(self.raw.as_ptr(), index) };
         // SAFETY: a non-null source is valid for the call and its strings while the library is loaded.
         let Some(source) = (unsafe { source.as_ref() }) else {

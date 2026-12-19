@@ -18,9 +18,17 @@
 
 use std::cell::UnsafeCell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+
+use sync::{AtomicBool, Ordering};
 
 use crate::error::{Error, ErrorKind, Operation};
+
+mod sync {
+    #[cfg(loom)]
+    pub(super) use loom::sync::atomic::{AtomicBool, Ordering};
+    #[cfg(not(loom))]
+    pub(super) use std::sync::atomic::{AtomicBool, Ordering};
+}
 
 /// The alignment of a slot: a `u128`'s.
 #[repr(align(16))]
@@ -150,5 +158,80 @@ impl ScratchPool {
 
     pub(crate) fn same(&self, other: &ScratchPool) -> bool {
         Arc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+
+#[cfg(all(test, loom))]
+mod tests {
+    use loom::cell::UnsafeCell;
+    use loom::sync::Arc;
+    use loom::sync::atomic::AtomicUsize;
+    use loom::thread;
+
+    use super::*;
+
+    /// One byte of slot memory per slot, in loom's cell.
+    struct Memory(Vec<UnsafeCell<u8>>);
+
+    // SAFETY: each byte is touched only by the holder of its slot's claim, which is what the model checks:
+    // loom's cell reports an unordered access.
+    unsafe impl Sync for Memory {}
+
+    /// `callers` threads claim, use and release a pool of `slots` slots: no slot has two holders at once, a
+    /// claim finds a slot when one is free, and what the last holder wrote under its claim is visible to the
+    /// next claim of that slot (the release/acquire pair), which loom's cell reports as a data race if it
+    /// is not.
+    fn model(slots: usize, callers: usize) {
+        loom::model(move || {
+            let pool = ScratchPool::new(16, slots).unwrap();
+            let memory = Arc::new(Memory((0..slots).map(|_| UnsafeCell::new(0)).collect()));
+            let holders: Arc<Vec<AtomicUsize>> =
+                Arc::new((0..slots).map(|_| AtomicUsize::new(0)).collect());
+            let call = move |pool: ScratchPool,
+                             memory: Arc<Memory>,
+                             holders: Arc<Vec<AtomicUsize>>| {
+                move || {
+                    let Some(slot) = pool.claim() else {
+                        return false;
+                    };
+                    assert_eq!(
+                        holders[slot].fetch_add(1, Ordering::SeqCst),
+                        0,
+                        "two holders of one slot"
+                    );
+                    memory.0[slot].with_mut(|byte| {
+                        // SAFETY: the claim is exclusive; loom reports any unordered access.
+                        unsafe { *byte += 1 };
+                    });
+                    holders[slot].fetch_sub(1, Ordering::SeqCst);
+                    pool.release(slot);
+                    true
+                }
+            };
+            let others: Vec<_> = (1..callers)
+                .map(|_| {
+                    thread::spawn(call(
+                        pool.clone(),
+                        Arc::clone(&memory),
+                        Arc::clone(&holders),
+                    ))
+                })
+                .collect();
+            let mut served = usize::from(call(pool, memory, holders)());
+            for other in others {
+                served += usize::from(other.join().unwrap());
+            }
+            assert!(served >= 1, "a free slot is claimed by one of the callers");
+        });
+    }
+
+    #[test]
+    fn loom_slot_claim() {
+        model(1, 2);
+    }
+
+    #[test]
+    fn loom_slot_claim_three_callers_two_slots() {
+        model(2, 3);
     }
 }

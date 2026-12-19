@@ -14,8 +14,12 @@ use crate::stream::OutStream;
 
 /// The plugin's webview (`clap_plugin_webview`). Every call is `[main-thread]`.
 ///
-/// A plugin's page sends messages with [`HostEvent::WebviewMessage`](crate::host::HostEvent::WebviewMessage);
-/// the host answers with [`receive`](Self::receive). A webview gui is created with
+/// The plugin sends a message to its page with `clap_host_webview::send`, which arrives as
+/// [`HostEvent::WebviewMessage`](crate::host::HostEvent::WebviewMessage) for the app to post to the page;
+/// the app forwards a message the page sent to the plugin with [`receive`](Self::receive).
+///
+/// The app's rule (webview.h): ask [`uri`](Self::uri) before any message, and forward messages only while the
+/// webview is open and ready to receive replies; the plugin's `send` fails while it is not. A webview gui is created with
 /// [`WindowApi::Webview`](crate::ext::gui::WindowApi::Webview) and given its parent with
 /// [`set_parent_webview`](crate::ext::gui::PluginGui::set_parent_webview).
 pub struct PluginWebview<'a, C> {
@@ -101,7 +105,8 @@ impl<'a, C: Main> PluginWebview<'a, C> {
         std::str::from_utf8(&written[..end]).ok()
     }
 
-    /// Delivers one message from the page to the plugin (`receive`).
+    /// Forwards one message the page sent to the plugin (`receive`); the webview must be open and ready to
+    /// receive replies.
     ///
     /// # Errors
     ///

@@ -1,9 +1,9 @@
 //! Private: the plugin call a thread is inside (`process`, or one thread-pool task), and the scratch slot the
 //! call has claimed.
 //!
-//! The scope is thread-local and const-initialised, so entering and leaving it allocate nothing. Nested
-//! scopes of the one instance on one thread (a pool task run on the thread that is in `process`) share the
-//! outer scope's slot.
+//! The scope is thread-local and const-initialised, so entering and leaving it allocate nothing. Scopes nest
+//! as a stack: a pool task run on the thread that is in `process` is a call of its own, claims its own slot
+//! (null if none is free) and leaves the outer call's slot alone.
 
 use std::cell::Cell;
 
@@ -14,32 +14,39 @@ use crate::plugin::InstanceId;
 struct Scope {
     /// The instance whose call this is; 0 outside any.
     instance: u64,
-    depth: u32,
     /// The slot the call claimed, with the pool it came from.
     claim: Option<(*const ScratchPool, usize)>,
 }
 
+const OUTSIDE: Scope = Scope {
+    instance: 0,
+    claim: None,
+};
+
 thread_local! {
-    static SCOPE: Cell<Scope> = const { Cell::new(Scope { instance: 0, depth: 0, claim: None }) };
+    static SCOPE: Cell<Scope> = const { Cell::new(OUTSIDE) };
 }
 
-/// A plugin call in progress on this thread; the slot, if one was claimed, is released when it ends.
+/// A plugin call in progress on this thread; the slot, if one was claimed, is released when it ends, and the
+/// call it interrupted (a task run inline in `process`) is current again.
 #[derive(Debug)]
 pub(crate) struct CallScope {
+    outer_instance: u64,
+    outer_claim: Option<(usize, usize)>,
     _not_send: std::marker::PhantomData<*const ()>,
 }
 
 impl CallScope {
     pub(crate) fn enter(instance: InstanceId) -> CallScope {
-        SCOPE.with(|cell| {
-            let mut scope = cell.get();
-            if scope.depth == 0 {
-                scope.instance = instance.get();
-            }
-            scope.depth += 1;
-            cell.set(scope);
+        let outer = SCOPE.with(|cell| {
+            cell.replace(Scope {
+                instance: instance.get(),
+                claim: None,
+            })
         });
         CallScope {
+            outer_instance: outer.instance,
+            outer_claim: outer.claim.map(|(pool, slot)| (pool as usize, slot)),
             _not_send: std::marker::PhantomData,
         }
     }
@@ -47,19 +54,18 @@ impl CallScope {
 
 impl Drop for CallScope {
     fn drop(&mut self) {
-        SCOPE.with(|cell| {
-            let mut scope = cell.get();
-            scope.depth -= 1;
-            if scope.depth == 0 {
-                if let Some((pool, slot)) = scope.claim.take() {
-                    // SAFETY: the pool outlives the call: the claim was made from the pool of the
-                    // instance's `Shared`, which the plugin's `Role` holds for as long as it can call.
-                    unsafe { &*pool }.release(slot);
-                }
-                scope.instance = 0;
-            }
-            cell.set(scope);
-        });
+        let outer = Scope {
+            instance: self.outer_instance,
+            claim: self
+                .outer_claim
+                .map(|(pool, slot)| (pool as *const ScratchPool, slot)),
+        };
+        let mine = SCOPE.with(|cell| cell.replace(outer));
+        if let Some((pool, slot)) = mine.claim {
+            // SAFETY: the pool outlives the call: the claim was made from the pool of the instance's
+            // `Shared`, which the plugin's `Role` holds for as long as it can call.
+            unsafe { &*pool }.release(slot);
+        }
     }
 }
 
@@ -67,7 +73,7 @@ impl Drop for CallScope {
 pub(crate) fn inside(instance: InstanceId) -> bool {
     SCOPE.with(|cell| {
         let scope = cell.get();
-        scope.depth > 0 && scope.instance == instance.get()
+        scope.instance == instance.get()
     })
 }
 
@@ -76,7 +82,7 @@ pub(crate) fn inside(instance: InstanceId) -> bool {
 pub(crate) fn slot(instance: InstanceId, pool: &ScratchPool) -> *mut u8 {
     SCOPE.with(|cell| {
         let mut scope = cell.get();
-        if scope.depth == 0 || scope.instance != instance.get() {
+        if scope.instance != instance.get() {
             return std::ptr::null_mut();
         }
         let slot = match scope.claim {

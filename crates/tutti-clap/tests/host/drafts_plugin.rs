@@ -238,23 +238,40 @@ fn the_resource_directory_takes_an_absolute_path_and_lists_the_plugins_files() {
     assert!(lib.of_kind(kind::D_RESOURCE_SET).is_empty());
     dir.collect(true);
     assert_eq!(only(&lib, kind::D_RESOURCE_COLLECT).i[0], 1);
-    assert_eq!(dir.files_count(), 2);
-    let mut buffer = [0u8; 32];
+    let files = dir.files();
+    assert_eq!(files.len(), 2);
+    let paths: Vec<_> = files.collect::<Result<_, _>>().unwrap();
     assert_eq!(
-        dir.file_path(0, &mut buffer),
-        Some(std::path::Path::new("a/one.wav"))
+        paths,
+        [std::path::PathBuf::from("a/one.wav"), "b.wav".into()]
     );
-    assert_eq!(
-        dir.file_path(1, &mut buffer),
-        Some(std::path::Path::new("b.wav"))
-    );
-    assert_eq!(dir.file_path(2, &mut buffer), None, "-1");
-    let mut small = [0u8; 4];
-    assert_eq!(
-        dir.file_path(0, &mut small),
-        None,
-        "a path that does not fit"
-    );
+}
+
+#[test]
+fn a_resource_path_that_leaves_the_directory_or_is_not_text_is_an_error_and_a_long_one_is_read() {
+    let (lib, mut plugin) = rig();
+    let mut dir = plugin.resource_directory().unwrap();
+    for (fault, kind) in [
+        (fault::FILE_TRAVERSAL, ErrorKind::InvalidInput),
+        (fault::FILE_ABSOLUTE, ErrorKind::InvalidInput),
+        (fault::FILE_NOT_UTF8, ErrorKind::Io),
+    ] {
+        lib.set_draft_fault(fault);
+        let mut files = dir.files();
+        assert!(files.next().unwrap().is_ok(), "the first file is fine");
+        assert_eq!(files.next().unwrap().unwrap_err().kind(), kind);
+        assert!(files.next().is_none());
+        assert!(files.next().is_none(), "fused");
+    }
+    // The plugin has no third file: its -1 is a refusal, distinct from the two above.
+    lib.set_draft_fault(0);
+    let mut files = dir.files();
+    files.next();
+    files.next();
+    assert!(files.next().is_none());
+    lib.set_draft_fault(fault::FILE_LONG);
+    let long = dir.files().nth(1).unwrap().unwrap();
+    assert_eq!(long.to_str().unwrap(), "x".repeat(600));
 }
 
 #[test]
@@ -556,7 +573,7 @@ fn the_webview_gives_its_uri_whole_streams_a_resource_and_receives_messages() {
 }
 
 #[test]
-fn the_mini_curve_is_rendered_into_the_hosts_buffers_and_axis_names_need_one_capacity() {
+fn the_mini_curve_is_rendered_only_while_observed_and_axis_names_are_one_iterator() {
     let (lib, mut plugin) = rig();
     let mut curve = plugin.mini_curve_display().unwrap();
     assert_eq!(curve.curve_count(), 2);
@@ -575,7 +592,19 @@ fn the_mini_curve_is_rendered_into_the_hosts_buffers_and_axis_names_need_one_cap
             values: &mut c,
         },
     ];
-    assert_eq!(curve.render(&mut curves), 2, "the plugin has two curves");
+    let refused = curve.render(&mut curves).unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::InvalidInput);
+    assert!(
+        lib.of_kind(kind::D_MINI_RENDER).is_empty(),
+        "not observed, not called"
+    );
+    curve.set_observed(true);
+    assert_eq!(only(&lib, kind::D_MINI_OBSERVED).i[0], 1);
+    assert_eq!(
+        curve.render(&mut curves).unwrap(),
+        2,
+        "the plugin has two curves"
+    );
     assert_eq!(
         (curves[0].kind, curves[1].kind),
         (CurveKind::GainResponse, CurveKind::TimeSeries)
@@ -583,26 +612,26 @@ fn the_mini_curve_is_rendered_into_the_hosts_buffers_and_axis_names_need_one_cap
     assert_eq!(a, [1, 2, 3, 4]);
     assert_eq!(b, [101, 102, 103]);
     assert_eq!(c, [0, 0], "the third was not rendered");
-    curve.set_observed(true);
-    assert_eq!(only(&lib, kind::D_MINI_OBSERVED).i[0], 1);
-    let (mut x, mut y) = ([0u8; 8], [0u8; 8]);
+    let names = curve.axis_names();
+    assert_eq!(names.len(), 2);
+    let names: Vec<_> = names.collect::<Result<_, _>>().unwrap();
+    assert_eq!((names[0].x.as_str(), names[0].y.as_str()), ("Hz", "dB"));
+    assert_eq!((names[1].x.as_str(), names[1].y.as_str()), ("s", "amp"));
+    lib.set_draft_fault(fault::AXIS_REFUSES_SECOND);
+    let mut names = curve.axis_names();
+    assert!(names.next().unwrap().is_ok());
     assert_eq!(
-        curve.axis_name(0, &mut x, &mut y).unwrap(),
-        Some(("Hz", "dB"))
+        names.next().unwrap().unwrap_err().kind(),
+        ErrorKind::Refused
     );
-    assert_eq!(curve.axis_name(5, &mut x, &mut y).unwrap(), None);
-    let mut z = [0u8; 4];
-    assert_eq!(
-        curve.axis_name(1, &mut x, &mut z).unwrap_err().kind(),
-        ErrorKind::InvalidInput
-    );
-    lib.records();
-    let (mut s, mut t) = ([0u8; 2], [0u8; 2]);
-    assert_eq!(
-        curve.axis_name(0, &mut s, &mut t).unwrap(),
-        None,
-        "a capacity too small"
-    );
+    assert!(names.next().is_none());
+    curve.set_observed(false);
+    let mut one = [0u16; 1];
+    let mut curves = [CurveData {
+        kind: CurveKind::Unspecified,
+        values: &mut one,
+    }];
+    assert!(curve.render(&mut curves).is_err(), "unobserved again");
 }
 
 #[test]
@@ -625,6 +654,27 @@ fn a_webview_gui_is_given_its_null_parent_and_other_guis_are_refused_it() {
         (pack(b"webview"), 0),
         "the api, and a null pointer"
     );
+    assert_eq!(
+        gui.set_parent_webview().unwrap_err().kind(),
+        ErrorKind::InvalidInput,
+        "a second parent"
+    );
+    gui.destroy();
+    assert_eq!(
+        gui.create(Some(WindowApi::Webview), Embedding::Floating)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput,
+        "a webview is embedded"
+    );
+    // `Other("webview")` is the webview, with the same rules.
+    gui.create(
+        Some(WindowApi::Other("webview".into())),
+        Embedding::Embedded,
+    )
+    .unwrap();
+    assert!(!gui.set_scale(2.0));
+    gui.set_parent_webview().unwrap();
     gui.destroy();
     gui.create(Some(WindowApi::X11), Embedding::Embedded)
         .unwrap();

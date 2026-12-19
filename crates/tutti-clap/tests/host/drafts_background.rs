@@ -7,7 +7,9 @@ use tutti_clap::ErrorKind;
 use tutti_clap::ext::background_progress::Progress;
 use tutti_clap::ext::scratch_memory::ScratchPool;
 use tutti_clap::ext::state_context::StateContext;
-use tutti_clap::plugin::{Active, Inactive, Plugin, Processor};
+use tutti_clap::plugin::{
+    Active, FinishActivationError, FinishDeactivationError, Inactive, Plugin, Processor,
+};
 use tutti_clap_test_plugin::drafts::{ext, kind, mode, op};
 use tutti_clap_test_plugin::kind as base_kind;
 use tutti_units::{Normalized, SampleRate, Samples};
@@ -79,25 +81,183 @@ fn a_plugin_that_refuses_comes_back_inactive_with_the_refusal() {
     let error = plugin.finish(done).unwrap_err();
     assert_eq!(error.error().kind(), ErrorKind::Refused);
     // The plugin is inactive again and can be activated the ordinary way.
-    let (_plugin, _processor) = activate(error.into_inner());
+    let FinishActivationError::Failed(failed) = error else {
+        panic!("the plugin's own job failed")
+    };
+    let (_plugin, _processor) = activate(failed.into_inner());
 }
 
 #[test]
-fn a_job_of_another_plugin_abandons_the_activation_and_its_own_job_then_calls_nothing() {
+fn a_job_of_another_plugin_is_refused_and_the_plugin_keeps_its_own_job() {
     let lib = lib();
     let host = host();
     let (first, first_job) = activating(make_with(&lib, &host, INSTRUMENT, None));
     let (_second, second_job) = activating(make_with(&lib, &host, EFFECT, None));
-    let done = second_job.run();
-    let error = first.finish(done).unwrap_err();
+    let foreign = second_job.run();
+    let error = first.finish(foreign).unwrap_err();
     assert_eq!(error.error().kind(), ErrorKind::InvalidInput);
-    let _own = error.into_inner();
+    let FinishActivationError::WrongJob(wrong) = error else {
+        panic!("the token was another plugin's")
+    };
+    // Unchanged, still activating: its own job is valid and finishes it.
+    let first = wrong.into_inner();
     let _ = lib.records();
-    drop(first_job.run());
-    assert!(
-        lib.of_kind(kind::D_BG_ACTIVATE).is_empty(),
-        "the abandoned job's call is closed"
+    let done = first_job.run();
+    assert_eq!(
+        lib.of_kind(kind::D_BG_ACTIVATE).len(),
+        1,
+        "the plugin's job still calls the plugin"
     );
+    let (_first, _processor) = first.finish(done).unwrap();
+}
+
+#[test]
+fn a_deactivation_token_of_another_plugin_is_refused_and_the_plugin_keeps_its_own_job() {
+    let lib = lib();
+    let host = host();
+    let (first, _first_processor) = activate(make_with(&lib, &host, INSTRUMENT, None));
+    let (second, _second_processor) = activate(make_with(&lib, &host, EFFECT, None));
+    let (first, first_job) = first.deactivate_in_background().unwrap();
+    let (_second, second_job) = second.deactivate_in_background().unwrap();
+    let foreign = second_job.run();
+    let error = first.finish(foreign).unwrap_err();
+    assert_eq!(error.error().kind(), ErrorKind::InvalidInput);
+    let FinishDeactivationError::WrongJob(wrong) = error else {
+        panic!("the token was another plugin's")
+    };
+    let first = wrong.into_inner();
+    let _ = lib.records();
+    let done = first_job.run();
+    assert_eq!(lib.of_kind(kind::D_BG_DEACTIVATE).len(), 1);
+    let _inactive = first.finish(done).unwrap();
+}
+
+#[test]
+fn latency_is_read_only_after_the_job_ran_and_succeeded() {
+    let lib = lib();
+    let (mut plugin, job) = activating(make_with(&lib, &host(), INSTRUMENT, None));
+    assert!(plugin.latency().is_none(), "the job has not run");
+    lib.set_draft_mode(mode::BG_BLOCK);
+    lib.gate(0);
+    let mut plugin = std::thread::scope(|s| {
+        let runner = s.spawn(move || job.run());
+        lib.gate(1);
+        assert!(plugin.latency().is_none(), "the job is inside the plugin");
+        lib.gate(2);
+        let done = runner.join().unwrap();
+        assert!(plugin.latency().is_some(), "the job ran and succeeded");
+        let (active, _processor) = plugin.finish(done).unwrap();
+        active
+    });
+    lib.gate(0);
+    assert!(plugin.latency().is_some());
+    // A refused activation never has a latency.
+    let (mut refused, job) = activating(make_with(&lib, &host(), INSTRUMENT, None));
+    lib.set_draft_mode(mode::BG_REFUSE);
+    let done = job.run();
+    assert!(refused.latency().is_none());
+    drop(refused.finish(done));
+}
+
+#[test]
+fn a_refused_activation_ends_the_scratch_reservation_it_made() {
+    let lib = lib();
+    let pool = ScratchPool::new(4096, 1).unwrap();
+    let host = host().scratch(pool);
+    let (plugin, job) = activating(make_with(&lib, &host, INSTRUMENT, None));
+    lib.set_draft_mode(mode::RESERVE_ON_ACTIVATE | mode::BG_REFUSE);
+    lib.set_draft_arg(0, 1000);
+    let done = job.run();
+    assert_eq!(
+        lib.of_kind(kind::D_BG_ACTIVATE)[0].i[4],
+        1,
+        "the reservation was accepted"
+    );
+    let FinishActivationError::Failed(failed) = plugin.finish(done).unwrap_err() else {
+        panic!("the plugin refused")
+    };
+    // The next activation makes no reservation: access in `process` is null.
+    lib.set_draft_mode(mode::ACCESS_IN_PROCESS);
+    let (_plugin, mut processor) = activate(failed.into_inner());
+    let mut audio = start(&mut processor, &lib);
+    block(&mut audio, FRAMES, &[], None).unwrap();
+    assert_eq!(lib.of_kind(kind::D_SCRATCH)[0].i[0], 0);
+}
+
+#[test]
+fn a_close_that_cannot_finish_cancels_and_closes_nothing() {
+    let lib = lib();
+    let (mut plugin, _processor) = activate(make_with(&lib, &host(), INSTRUMENT, None));
+    // A background save is inside the plugin and holds its lease for its whole call; the deactivation, which
+    // `close` would cancel first, has not run.
+    let save = plugin
+        .save_in_background(Vec::new(), StateContext::ForProject)
+        .unwrap();
+    let (plugin, job) = plugin.deactivate_in_background().unwrap();
+    lib.set_draft_mode(mode::BG_BLOCK);
+    lib.gate(0);
+    std::thread::scope(|s| {
+        let runner = s.spawn(move || save.run());
+        lib.gate(1);
+        let plugin = plugin.close().unwrap_err();
+        // Nothing was canceled or closed: the deactivation still runs and calls the plugin.
+        lib.gate(2);
+        let (_writer, result) = runner.join().unwrap();
+        result.unwrap();
+        let _ = lib.records();
+        let done = job.run();
+        assert_eq!(
+            lib.of_kind(kind::D_BG_DEACTIVATE).len(),
+            1,
+            "its job was not closed"
+        );
+        let _inactive = plugin.finish(done).unwrap();
+    });
+    lib.gate(0);
+}
+
+#[test]
+fn a_deactivating_plugin_is_given_back_by_close_on_the_thread_that_holds_its_role() {
+    let lib = lib();
+    let (plugin, mut processor) = activate(make_with(&lib, &host(), INSTRUMENT, None));
+    let (plugin, job) = plugin.deactivate_in_background().unwrap();
+    // This thread holds the role; the job (not run) would wait for it, so a drop could never end.
+    let audio = processor.enter().unwrap();
+    let plugin = plugin.close().unwrap_err();
+    drop(audio);
+    let done = job.run();
+    let _ = plugin.finish(done).unwrap();
+}
+
+#[test]
+fn a_cancelation_is_not_seen_on_the_audio_thread() {
+    let lib = lib();
+    let (mut plugin, mut processor) = activate(make_with(&lib, &host(), INSTRUMENT, None));
+    let job = plugin
+        .save_in_background(Vec::new(), StateContext::ForProject)
+        .unwrap();
+    lib.set_draft_mode(mode::BG_REPORT | mode::BG_BLOCK);
+    lib.gate(0);
+    std::thread::scope(|s| {
+        let runner = s.spawn(move || job.run());
+        lib.gate(1);
+        plugin.cancel_state();
+        assert_eq!(
+            lib.host_call(1, op::BG_IS_CANCELED, 0),
+            1,
+            "the main thread sees it"
+        );
+        let audio = processor.enter().unwrap();
+        assert_eq!(
+            lib.host_call(1, op::BG_IS_CANCELED, 0),
+            0,
+            "the audio thread is refused: no lookup, no lock"
+        );
+        drop(audio);
+        lib.gate(2);
+        runner.join().unwrap().1.unwrap();
+    });
+    lib.gate(0);
 }
 
 #[test]
@@ -161,23 +321,42 @@ fn close_gives_the_plugin_back_while_a_job_runs() {
     lib.gate(0);
 }
 
-/// The plugin's call reports, then spins until the host says it is canceled, so it can only return after
-/// the drop has canceled the job: the test reads `progress` to know the call is inside the plugin, drops
-/// the plugin, and finds the plugin's call finished (canceled) before the plugin was destroyed. The limit:
-/// nothing public shows the drop is already waiting, so a drop that canceled and did not wait is caught
-/// by the record order, which a destroy racing the call's return could in principle still satisfy.
+/// The plugin's call spins until the host says it is canceled, then blocks on a gate. The test drops the
+/// plugin; a helper thread waits until the call is at the gate (so the drop has canceled the job), lets the
+/// drop run for a bounded number of `yield_now`s (a drop that did not wait would destroy the plugin now), and
+/// then releases the call. The plugin's `destroy` records whether the call was still inside it: it must
+/// find the call finished.
 #[test]
 fn a_drop_cancels_a_running_job_and_waits_for_its_call_before_destroying_the_plugin() {
     let lib = lib();
     let (plugin, job) = activating(make_with(&lib, &host(), INSTRUMENT, None));
-    lib.set_draft_mode(mode::BG_REPORT | mode::BG_UNTIL_CANCELED);
+    lib.set_draft_mode(mode::BG_REPORT | mode::BG_UNTIL_CANCELED | mode::BG_TAIL_GATE);
+    lib.gate(0);
     let runner = std::thread::spawn(move || job.run());
     while plugin.progress().fraction.is_none() {
         std::thread::yield_now();
     }
-    drop(plugin);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            // The call passed the cancelation loop: the drop has canceled the job.
+            lib.gate(1);
+            for _ in 0..10_000 {
+                std::thread::yield_now();
+            }
+            lib.gate(2);
+        });
+        drop(plugin);
+    });
     drop(runner.join().unwrap());
     let records = lib.records();
+    let in_call = records
+        .iter()
+        .find(|r| r.kind == kind::D_DESTROY_IN_CALL)
+        .expect("the plugin was destroyed");
+    assert_eq!(
+        in_call.i[0], 0,
+        "destroy ran while the job's call was still inside the plugin"
+    );
     let order: Vec<u32> = records
         .iter()
         .map(|r| r.kind)
@@ -189,6 +368,7 @@ fn a_drop_cancels_a_running_job_and_waits_for_its_call_before_destroying_the_plu
         .find(|r| r.kind == kind::D_BG_ACTIVATE)
         .unwrap();
     assert_eq!(call.i[5], 1, "the drop canceled the job");
+    lib.gate(0);
 }
 
 #[test]

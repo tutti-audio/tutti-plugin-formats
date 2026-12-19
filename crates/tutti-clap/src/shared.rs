@@ -105,6 +105,9 @@ pub(crate) struct Shared {
     /// Whether the created gui is a webview (`WindowApi::Webview`).
     #[cfg(feature = "unstable-drafts")]
     pub(crate) gui_webview: AtomicBool,
+    /// Whether the app said the mini curve is observed (`set_observed`); `render` is refused while not.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) mini_curve_observed: AtomicBool,
     /// The OS thread running the plugin's `activate` right now (0 for none): the one thread a
     /// `[main-thread & being-activated]` call is accepted from.
     #[cfg(feature = "unstable-drafts")]
@@ -152,6 +155,8 @@ impl Shared {
             undo_subscribed: AtomicBool::new(false),
             #[cfg(feature = "unstable-drafts")]
             gui_webview: AtomicBool::new(false),
+            #[cfg(feature = "unstable-drafts")]
+            mini_curve_observed: AtomicBool::new(false),
             #[cfg(feature = "unstable-drafts")]
             activating: AtomicUsize::new(0),
             #[cfg(feature = "unstable-drafts")]

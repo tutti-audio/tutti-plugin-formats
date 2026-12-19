@@ -76,7 +76,7 @@ struct Facts {
     note_dialects: Option<NoteDialects>,
     thread_pool: Option<Arc<dyn HostThreadPool>>,
     #[cfg(feature = "unstable-drafts")]
-    resource_directories: Option<[bool; 2]>,
+    resource_directories: crate::ext::resource_directory::DirectoryAccesses,
     #[cfg(feature = "unstable-drafts")]
     tuning: Option<Arc<dyn crate::ext::tuning::HostTuning>>,
 }

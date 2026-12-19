@@ -219,6 +219,9 @@ pub(crate) struct GuiSlot {
     /// The api the gui was created for; `None` for a floating gui created with none.
     api: Option<WindowApi>,
     window: Option<Box<dyn HasWindowHandle>>,
+    /// Whether the webview gui was given its parent.
+    #[cfg(feature = "unstable-drafts")]
+    webview_parented: bool,
 }
 
 impl fmt::Debug for GuiSlot {
@@ -242,6 +245,10 @@ impl GuiSlot {
             return;
         }
         self.api = None;
+        #[cfg(feature = "unstable-drafts")]
+        {
+            self.webview_parented = false;
+        }
         if let Some(view) = View::<clap_plugin_gui>::lookup(plugin, &[CLAP_EXT_GUI])
             && let Some(destroy) = view.ext().destroy
         {
@@ -409,12 +416,22 @@ impl<C: Main> PluginGui<'_, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when a gui exists already, `api` holds a NUL, or an embedded window has no
-    /// `api`; [`ErrorKind::Refused`] when the plugin returns false.
+    /// [`ErrorKind::InvalidInput`] when a gui exists already, `api` holds a NUL, an embedded window has no
+    /// `api`, or a webview gui is floating; [`ErrorKind::Refused`] when the plugin returns false.
     pub fn create(&mut self, api: Option<WindowApi>, embedding: Embedding) -> Result<(), Error> {
         let op = Operation::GuiCreate;
         if self.slot.is_created() {
             return Err(invalid(op, "a gui exists already"));
+        }
+        // A webview named as an `Other` is the webview: the binding's rules for it apply either way.
+        #[cfg(feature = "unstable-drafts")]
+        let api = match api {
+            Some(WindowApi::Other(name)) if name == "webview" => Some(WindowApi::Webview),
+            other => other,
+        };
+        #[cfg(feature = "unstable-drafts")]
+        if matches!(api, Some(WindowApi::Webview)) && embedding == Embedding::Floating {
+            return Err(invalid(op, "a webview gui is embedded"));
         }
         let name = match (&api, embedding) {
             (None, Embedding::Embedded) => {
@@ -429,7 +446,13 @@ impl<C: Main> PluginGui<'_, C> {
         let Some(call) = self.view.ext().create else {
             return Err(refused(op, "the plugin has no create"));
         };
-        // The plugin may call the host's gui requests from `create`: they see the embedding.
+        // The plugin may call the host's gui requests (and `webview.send`) from `create`: they see the
+        // embedding and the webview.
+        #[cfg(feature = "unstable-drafts")]
+        self.shared.gui_webview.store(
+            matches!(api, Some(WindowApi::Webview)),
+            std::sync::atomic::Ordering::Release,
+        );
         self.shared.set_gui_embedding(match embedding {
             Embedding::Embedded => GUI_EMBEDDED,
             Embedding::Floating => GUI_FLOATING,
@@ -444,13 +467,12 @@ impl<C: Main> PluginGui<'_, C> {
         };
         if !made {
             self.shared.set_gui_embedding(GUI_NONE);
+            #[cfg(feature = "unstable-drafts")]
+            self.shared
+                .gui_webview
+                .store(false, std::sync::atomic::Ordering::Release);
             return Err(refused(op, "the plugin refused to create its gui"));
         }
-        #[cfg(feature = "unstable-drafts")]
-        self.shared.gui_webview.store(
-            matches!(api, Some(WindowApi::Webview)),
-            std::sync::atomic::Ordering::Release,
-        );
         self.slot.embedding = Some(embedding);
         self.slot.api = api;
         Ok(())
@@ -616,13 +638,17 @@ impl<C: Main> PluginGui<'_, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] on a floating gui, before [`create`](Self::create), or when the gui was
-    /// not created with [`WindowApi::Webview`]; [`ErrorKind::Refused`] when the plugin returns false.
+    /// not created with [`WindowApi::Webview`] or already given its parent; [`ErrorKind::Refused`] when the
+    /// plugin returns false.
     #[cfg(feature = "unstable-drafts")]
     pub fn set_parent_webview(&mut self) -> Result<(), Error> {
         let op = Operation::GuiSetParent;
         self.require(op, Embedding::Embedded)?;
         if self.slot.api != Some(WindowApi::Webview) {
             return Err(invalid(op, "the gui was not created for a webview"));
+        }
+        if self.slot.webview_parented {
+            return Err(invalid(op, "the webview already has its parent"));
         }
         let Some(call) = self.view.ext().set_parent else {
             return Err(refused(op, "the plugin has no set_parent"));
@@ -635,6 +661,7 @@ impl<C: Main> PluginGui<'_, C> {
         };
         // SAFETY: the plugin's own function, on the main thread; the api name is static and the pointer null.
         if unsafe { call(self.view.plugin(), &raw const c_window) } {
+            self.slot.webview_parented = true;
             Ok(())
         } else {
             Err(refused(op, "the plugin refused the webview parent"))
