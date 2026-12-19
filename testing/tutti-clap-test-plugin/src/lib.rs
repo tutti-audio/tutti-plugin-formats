@@ -893,7 +893,7 @@ unsafe extern "C" fn entry_get_factory(id: *const c_char) -> *const c_void {
     {
         (&raw const discovery::FACTORY).cast()
     } else {
-        drafts::factory(unsafe { CStr::from_ptr(id) })
+        drafts::factory(id)
     }
 }
 

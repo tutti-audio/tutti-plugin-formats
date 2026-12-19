@@ -2,7 +2,6 @@
 //! the plugin's progress and cancelation, and what the lease holds while a job runs.
 
 use std::io::Cursor;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_clap::ErrorKind;
 use tutti_clap::ext::background_progress::Progress;
@@ -144,39 +143,52 @@ fn progress_and_cancelation_reach_the_plugin_while_the_job_runs() {
 }
 
 #[test]
-fn close_gives_the_plugin_back_while_a_job_runs_and_a_drop_waits_for_it() {
+fn close_gives_the_plugin_back_while_a_job_runs() {
     let lib = lib();
     let (plugin, job) = activating(make_with(&lib, &host(), INSTRUMENT, None));
     lib.set_draft_mode(mode::BG_BLOCK);
     lib.gate(0);
-    let dropping = AtomicBool::new(false);
     std::thread::scope(|s| {
         let runner = s.spawn(move || job.run());
         lib.gate(1);
         // The job is inside the plugin: close does not wait, it gives the plugin back.
         let plugin = plugin.close().unwrap_err();
         assert!(lib.of_kind(base_kind::DESTROY).is_empty());
-        // Another thread frees the job once this one is dropping the plugin.
-        let releaser = s.spawn(|| {
-            while !dropping.load(Ordering::SeqCst) {
-                std::thread::yield_now();
-            }
-            lib.gate(2);
-        });
-        dropping.store(true, Ordering::SeqCst);
-        // The drop waits for the job's call: the plugin is destroyed only after the call returned.
-        drop(plugin);
-        releaser.join().unwrap();
+        lib.gate(2);
         drop(runner.join().unwrap());
+        drop(plugin);
     });
     lib.gate(0);
-    let order: Vec<u32> = lib
-        .records()
+}
+
+/// The plugin's call reports, then spins until the host says it is canceled, so it can only return after
+/// the drop has canceled the job: the test reads `progress` to know the call is inside the plugin, drops
+/// the plugin, and finds the plugin's call finished (canceled) before the plugin was destroyed. The limit:
+/// nothing public shows the drop is already waiting, so a drop that canceled and did not wait is caught
+/// by the record order, which a destroy racing the call's return could in principle still satisfy.
+#[test]
+fn a_drop_cancels_a_running_job_and_waits_for_its_call_before_destroying_the_plugin() {
+    let lib = lib();
+    let (plugin, job) = activating(make_with(&lib, &host(), INSTRUMENT, None));
+    lib.set_draft_mode(mode::BG_REPORT | mode::BG_UNTIL_CANCELED);
+    let runner = std::thread::spawn(move || job.run());
+    while plugin.progress().fraction.is_none() {
+        std::thread::yield_now();
+    }
+    drop(plugin);
+    drop(runner.join().unwrap());
+    let records = lib.records();
+    let order: Vec<u32> = records
         .iter()
         .map(|r| r.kind)
         .filter(|k| *k == kind::D_BG_ACTIVATE || *k == base_kind::DESTROY)
         .collect();
     assert_eq!(order, [kind::D_BG_ACTIVATE, base_kind::DESTROY]);
+    let call = records
+        .iter()
+        .find(|r| r.kind == kind::D_BG_ACTIVATE)
+        .unwrap();
+    assert_eq!(call.i[5], 1, "the drop canceled the job");
 }
 
 #[test]
