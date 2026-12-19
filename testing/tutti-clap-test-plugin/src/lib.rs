@@ -7,7 +7,11 @@
 //! - [`tutti_test_take_record`] pops the oldest [`Record`] of what the host did;
 //! - [`tutti_test_counts`] reads how often the entry's `init` and `deinit` ran;
 //! - [`tutti_test_set_mode`], [`tutti_test_set_status`] and [`tutti_test_set_fail_activate`] script the plugin;
+//! - [`tutti_test_set_exts`] and [`tutti_test_set_fault`] choose which extensions it exposes (and under which
+//!   id) and which of its answers are malformed;
 //! - [`tutti_test_host_call`] makes an instance call the host from the calling thread.
+//!
+//! Its extensions answer fixed data (see each `*_ext` function) and record what the host sent.
 //!
 //! Each test copies the library to a path of its own and loads the copy, so every test has an image, and so
 //! the globals below, to itself.
@@ -36,14 +40,50 @@ use clap_sys::events::{
     CLAP_EVENT_PARAM_GESTURE_END, CLAP_EVENT_PARAM_MOD, CLAP_EVENT_PARAM_VALUE,
     CLAP_EVENT_TRANSPORT, clap_event_header, clap_event_midi, clap_event_midi_sysex,
     clap_event_midi2, clap_event_note, clap_event_note_expression, clap_event_param_gesture,
-    clap_event_param_mod, clap_event_param_value, clap_event_transport, clap_output_events,
+    clap_event_param_mod, clap_event_param_value, clap_event_transport, clap_input_events,
+    clap_output_events,
 };
+use clap_sys::ext::ambisonic::{
+    CLAP_EXT_AMBISONIC, CLAP_EXT_AMBISONIC_COMPAT, CLAP_PORT_AMBISONIC, clap_ambisonic_config,
+    clap_host_ambisonic, clap_plugin_ambisonic,
+};
+use clap_sys::ext::audio_ports::clap_host_audio_ports;
 use clap_sys::ext::audio_ports::{
     CLAP_AUDIO_PORT_IS_MAIN, CLAP_AUDIO_PORT_SUPPORTS_64BITS, CLAP_EXT_AUDIO_PORTS,
     CLAP_PORT_STEREO, clap_audio_port_info, clap_plugin_audio_ports,
 };
+use clap_sys::ext::audio_ports_activation::{
+    CLAP_EXT_AUDIO_PORTS_ACTIVATION, CLAP_EXT_AUDIO_PORTS_ACTIVATION_COMPAT,
+    clap_plugin_audio_ports_activation,
+};
+use clap_sys::ext::audio_ports_config::{
+    CLAP_EXT_AUDIO_PORTS_CONFIG, CLAP_EXT_AUDIO_PORTS_CONFIG_INFO,
+    CLAP_EXT_AUDIO_PORTS_CONFIG_INFO_COMPAT, clap_audio_ports_config, clap_host_audio_ports_config,
+    clap_plugin_audio_ports_config, clap_plugin_audio_ports_config_info,
+};
+use clap_sys::ext::configurable_audio_ports::{
+    CLAP_EXT_CONFIGURABLE_AUDIO_PORTS, CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT,
+    clap_audio_port_configuration_request, clap_plugin_configurable_audio_ports,
+};
 use clap_sys::ext::log::{CLAP_EXT_LOG, CLAP_LOG_WARNING, clap_host_log};
+use clap_sys::ext::note_ports::{
+    CLAP_EXT_NOTE_PORTS, CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_MIDI, clap_host_note_ports,
+    clap_note_port_info, clap_plugin_note_ports,
+};
+use clap_sys::ext::params::{
+    CLAP_EXT_PARAMS, CLAP_PARAM_CLEAR_ALL, CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_ENUM,
+    CLAP_PARAM_IS_HIDDEN, CLAP_PARAM_IS_MODULATABLE, CLAP_PARAM_IS_STEPPED, clap_host_params,
+    clap_param_info, clap_plugin_params,
+};
+use clap_sys::ext::surround::{
+    CLAP_EXT_SURROUND, CLAP_EXT_SURROUND_COMPAT, CLAP_PORT_SURROUND, CLAP_SURROUND_FL,
+    CLAP_SURROUND_FR, clap_host_surround, clap_plugin_surround,
+};
 use clap_sys::ext::thread_check::{CLAP_EXT_THREAD_CHECK, clap_host_thread_check};
+use clap_sys::ext::track_info::{
+    CLAP_EXT_TRACK_INFO, CLAP_EXT_TRACK_INFO_COMPAT, clap_host_track_info, clap_plugin_track_info,
+    clap_track_info,
+};
 use clap_sys::factory::plugin_factory::{CLAP_PLUGIN_FACTORY_ID, clap_plugin_factory};
 use clap_sys::host::clap_host;
 use clap_sys::id::CLAP_INVALID_ID;
@@ -110,6 +150,60 @@ pub mod kind {
     pub const PUSH_RESULT: u32 = 18;
     /// `process` returned (after any blocking): the last record of a block.
     pub const PROCESS_DONE: u32 = 19;
+    /// `params.flush`: `i[0]` the input event count, `i[1]` the output list non-null.
+    pub const FLUSH: u32 = 20;
+    /// `audio_ports_activation.set_active`: `i[0]` is-input, `i[1]` port, `i[2]` is-active, `i[3]` sample size.
+    pub const SET_ACTIVE: u32 = 21;
+    /// `audio_ports_config.select`: `i[0]` the config id.
+    pub const SELECT_CONFIG: u32 = 22;
+    /// One configurable-audio-ports request: `i[0]` is-input, `i[1]` port, `i[2]` channels, `i[3]` the port
+    /// type's first eight bytes, `i[4]` the details' (a surround map's first eight bytes, or an ambisonic
+    /// config as `ordering << 32 | normalization`), `i[5]` 0 for `can_apply`, 1 for `apply`.
+    pub const CONFIG_REQUEST: u32 = 23;
+    /// `surround.get_channel_map` was called: `i[0]` is-input, `i[1]` port, `i[2]` the capacity.
+    pub const SURROUND_MAP: u32 = 24;
+    /// `track_info.changed`.
+    pub const TRACK_INFO_CHANGED: u32 = 25;
+    /// What `track_info.get` answered the plugin: `i[0]` the result, `i[1]` flags, `i[2]` channel count, `i[3]`
+    /// colour as `argb`, `i[4]` the name's first eight bytes, `i[5]` the port type's first eight bytes.
+    pub const TRACK_INFO_GOT: u32 = 26;
+    /// What a host call the plugin made from `process` answered: `i[0]` the operation, `i[1]` the answer.
+    pub const HOST_ANSWER: u32 = 27;
+}
+
+/// Bits of [`tutti_test_set_exts`]: the plugin's extensions.
+pub mod ext {
+    pub const AUDIO_PORTS: u32 = 1;
+    pub const AUDIO_PORTS_CONFIG: u32 = 2;
+    pub const AUDIO_PORTS_CONFIG_INFO: u32 = 4;
+    pub const AUDIO_PORTS_ACTIVATION: u32 = 8;
+    pub const CONFIGURABLE_AUDIO_PORTS: u32 = 16;
+    pub const NOTE_PORTS: u32 = 32;
+    pub const SURROUND: u32 = 64;
+    pub const AMBISONIC: u32 = 128;
+    pub const PARAMS: u32 = 256;
+    pub const TRACK_INFO: u32 = 512;
+    pub const ALL: u32 = 1023;
+}
+
+/// Bits of [`tutti_test_set_fault`]: answers that break a rule.
+pub mod fault {
+    /// Audio port 0's name is not UTF-8.
+    pub const BAD_PORT_NAME: u32 = 1;
+    /// Param index 1's default is above its maximum.
+    pub const PARAM_BAD_DEFAULT: u32 = 2;
+    /// Param index 2's maximum is infinite.
+    pub const PARAM_INFINITE_MAX: u32 = 4;
+    /// Param index 2's name is not UTF-8.
+    pub const PARAM_BAD_NAME: u32 = 8;
+    /// `get_channel_map` says it stored one more channel than the capacity.
+    pub const SURROUND_OVERCOUNT: u32 = 16;
+    /// Note port 0's preferred dialect is two dialects.
+    pub const BAD_PREFERRED_DIALECT: u32 = 32;
+    /// The ambisonic config's ordering is not one CLAP defines.
+    pub const BAD_AMBISONIC_ORDERING: u32 = 64;
+    /// `can_activate_while_processing` answers true (it answers false otherwise).
+    pub const CAN_ACTIVATE_WHILE_PROCESSING: u32 = 128;
 }
 
 /// Event fields in [`kind::EVENT`] records, by type.
@@ -142,6 +236,10 @@ pub mod mode {
     pub const CALLBACK_IN_PROCESS: u32 = 32;
     /// `process` signals the gate and blocks until it is released (see [`super::tutti_test_gate`]).
     pub const BLOCK: u32 = 64;
+    /// The plugin asks the host's `track_info.get` in `process` and records the answer.
+    pub const TRACK_INFO_IN_PROCESS: u32 = 128;
+    /// The plugin calls the host's `params.clear` in `process`.
+    pub const CLEAR_IN_PROCESS: u32 = 256;
 }
 
 /// Operations of [`tutti_test_host_call`].
@@ -156,7 +254,45 @@ pub mod op {
     pub const HAS_PARAMS_EXT: u32 = 7;
     /// `get_extension("clap.thread-check")` is non-null.
     pub const HAS_THREAD_CHECK_EXT: u32 = 8;
+    /// `get_extension(HOST_EXTS[arg])` is non-null.
+    pub const HAS_EXT: u32 = 20;
+    /// `params.rescan(arg)`.
+    pub const PARAMS_RESCAN: u32 = 21;
+    /// `params.clear(arg >> 32, arg & 0xffff_ffff)`.
+    pub const PARAMS_CLEAR: u32 = 22;
+    /// `params.request_flush()`.
+    pub const PARAMS_REQUEST_FLUSH: u32 = 23;
+    /// `audio_ports.is_rescan_flag_supported(arg)`.
+    pub const AUDIO_PORTS_IS_RESCAN_FLAG_SUPPORTED: u32 = 24;
+    /// `audio_ports.rescan(arg)`.
+    pub const AUDIO_PORTS_RESCAN: u32 = 25;
+    /// `note_ports.supported_dialects()`; returns the bits.
+    pub const NOTE_PORTS_SUPPORTED_DIALECTS: u32 = 26;
+    /// `note_ports.rescan(arg)`.
+    pub const NOTE_PORTS_RESCAN: u32 = 27;
+    /// `audio_ports_config.rescan()`.
+    pub const AUDIO_PORTS_CONFIG_RESCAN: u32 = 28;
+    /// `surround.changed()`.
+    pub const SURROUND_CHANGED: u32 = 29;
+    /// `ambisonic.changed()`.
+    pub const AMBISONIC_CHANGED: u32 = 30;
+    /// `track_info.get()`: records [`kind::TRACK_INFO_GOT`] and returns the result.
+    pub const TRACK_INFO_GET: u32 = 31;
 }
+
+/// The host extension ids [`op::HAS_EXT`] indexes.
+pub const HOST_EXTS: [&CStr; 10] = [
+    c"clap.params",
+    c"clap.audio-ports",
+    c"clap.audio-ports-config",
+    c"clap.note-ports",
+    c"clap.surround/4",
+    c"clap.surround.draft/4",
+    c"clap.ambisonic/3",
+    c"clap.ambisonic.draft/3",
+    c"clap.track-info/1",
+    c"clap.track-info.draft/1",
+];
 
 /// The cookie the plugin puts on the param events it pushes.
 pub const PLUGIN_COOKIE: usize = 0xC00C_1E00;
@@ -176,6 +312,12 @@ static MASK_USED: AtomicBool = AtomicBool::new(false);
 /// Whether `process` has entered, and whether it may go on.
 static GATE: Mutex<(bool, bool)> = Mutex::new((false, false));
 static GATE_CHANGED: Condvar = Condvar::new();
+/// Which extensions `get_extension` gives, and which of those only under their compat id.
+static EXTS: AtomicU32 = AtomicU32::new(ext::ALL);
+static COMPAT_ONLY: AtomicU32 = AtomicU32::new(0);
+static FAULTS: AtomicU32 = AtomicU32::new(0);
+/// The id of the selected ports configuration.
+static CURRENT_CONFIG: AtomicU32 = AtomicU32::new(100);
 
 fn record(r: Record) {
     if MODE.load(Ordering::SeqCst) & mode::QUIET != 0 {
@@ -250,6 +392,24 @@ pub extern "C" fn tutti_test_gate(operation: u32) {
     }
 }
 
+/// Chooses the extensions `get_extension` gives (`present`, [`ext`] bits) and which of them it gives only
+/// under their `_COMPAT` id (`compat_only`).
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_exts(present: u32, compat_only: u32) {
+    EXTS.store(present, Ordering::SeqCst);
+    COMPAT_ONLY.store(compat_only, Ordering::SeqCst);
+}
+
+/// Sets the [`fault`] bits: which of the plugin's answers break a rule.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_fault(bits: u32) {
+    FAULTS.store(bits, Ordering::SeqCst);
+}
+
+fn faulty(bit: u32) -> bool {
+    FAULTS.load(Ordering::SeqCst) & bit != 0
+}
+
 /// Makes `activate` return false (or true again).
 #[unsafe(no_mangle)]
 pub extern "C" fn tutti_test_set_fail_activate(fail: bool) {
@@ -297,10 +457,116 @@ pub extern "C" fn tutti_test_host_call(serial: u32, operation: u32, arg: i64) ->
                 );
             }
             op::HAS_THREAD_CHECK_EXT => return i64::from(thread_check().is_some()),
+            op::HAS_EXT => {
+                let Some(id) = HOST_EXTS.get(arg as usize) else {
+                    return -1;
+                };
+                return i64::from(!(h.get_extension.unwrap())(host, id.as_ptr()).is_null());
+            }
+            op::PARAMS_RESCAN | op::PARAMS_CLEAR | op::PARAMS_REQUEST_FLUSH => {
+                let Some(ext) = host_ext::<clap_host_params>(host, CLAP_EXT_PARAMS) else {
+                    return -1;
+                };
+                match operation {
+                    op::PARAMS_RESCAN => (ext.rescan.unwrap())(host, arg as u32),
+                    op::PARAMS_CLEAR => (ext.clear.unwrap())(host, (arg >> 32) as u32, arg as u32),
+                    _ => (ext.request_flush.unwrap())(host),
+                }
+            }
+            op::AUDIO_PORTS_IS_RESCAN_FLAG_SUPPORTED | op::AUDIO_PORTS_RESCAN => {
+                let Some(ext) = host_ext::<clap_host_audio_ports>(host, c"clap.audio-ports") else {
+                    return -1;
+                };
+                if operation == op::AUDIO_PORTS_RESCAN {
+                    (ext.rescan.unwrap())(host, arg as u32);
+                } else {
+                    return i64::from((ext.is_rescan_flag_supported.unwrap())(host, arg as u32));
+                }
+            }
+            op::NOTE_PORTS_SUPPORTED_DIALECTS | op::NOTE_PORTS_RESCAN => {
+                let Some(ext) = host_ext::<clap_host_note_ports>(host, CLAP_EXT_NOTE_PORTS) else {
+                    return -1;
+                };
+                if operation == op::NOTE_PORTS_RESCAN {
+                    (ext.rescan.unwrap())(host, arg as u32);
+                } else {
+                    return i64::from((ext.supported_dialects.unwrap())(host));
+                }
+            }
+            op::AUDIO_PORTS_CONFIG_RESCAN => {
+                let Some(ext) =
+                    host_ext::<clap_host_audio_ports_config>(host, CLAP_EXT_AUDIO_PORTS_CONFIG)
+                else {
+                    return -1;
+                };
+                (ext.rescan.unwrap())(host);
+            }
+            op::SURROUND_CHANGED => {
+                let Some(ext) = host_ext::<clap_host_surround>(host, CLAP_EXT_SURROUND) else {
+                    return -1;
+                };
+                (ext.changed.unwrap())(host);
+            }
+            op::AMBISONIC_CHANGED => {
+                let Some(ext) = host_ext::<clap_host_ambisonic>(host, CLAP_EXT_AMBISONIC) else {
+                    return -1;
+                };
+                (ext.changed.unwrap())(host);
+            }
+            op::TRACK_INFO_GET => return read_track_info(host, serial),
             _ => return -1,
         }
     }
     0
+}
+
+/// The host's extension `id`, or `None` when it has none (the stable id, then its compat id are the
+/// caller's to try).
+unsafe fn host_ext<'a, T>(host: *const clap_host, id: &CStr) -> Option<&'a T> {
+    unsafe {
+        let ext = ((*host).get_extension.unwrap())(host, id.as_ptr()).cast::<T>();
+        ext.as_ref()
+    }
+}
+
+/// Asks the host's `track_info.get` and records the answer (stable id, then compat); returns the result, or
+/// -1 when the host has no `track-info`.
+unsafe fn read_track_info(host: *const clap_host, serial: u32) -> i64 {
+    unsafe {
+        let ext = host_ext::<clap_host_track_info>(host, CLAP_EXT_TRACK_INFO)
+            .or_else(|| host_ext::<clap_host_track_info>(host, CLAP_EXT_TRACK_INFO_COMPAT));
+        let Some(ext) = ext else { return -1 };
+        let mut info = clap_track_info {
+            flags: 0,
+            name: [0; 256],
+            color: clap_sys::color::CLAP_COLOR_TRANSPARENT,
+            audio_channel_count: 0,
+            audio_port_type: ptr::null(),
+        };
+        let ok = (ext.get.unwrap())(host, &raw mut info);
+        let mut r = rec(kind::TRACK_INFO_GOT, serial);
+        r.i[0] = i64::from(ok);
+        if ok {
+            r.i[1] = info.flags as i64;
+            r.i[2] = i64::from(info.audio_channel_count);
+            r.i[3] = i64::from(info.color.alpha) << 24
+                | i64::from(info.color.red) << 16
+                | i64::from(info.color.green) << 8
+                | i64::from(info.color.blue);
+            let name: Vec<u8> = info
+                .name
+                .iter()
+                .map(|&c| c as u8)
+                .take_while(|&b| b != 0)
+                .collect();
+            r.i[4] = pack(&name);
+            if !info.audio_port_type.is_null() {
+                r.i[5] = pack(CStr::from_ptr(info.audio_port_type).to_bytes());
+            }
+        }
+        record(r);
+        i64::from(ok)
+    }
 }
 
 #[repr(C)]
@@ -487,6 +753,8 @@ unsafe extern "C" fn plugin_init(plugin: *const clap_plugin) -> bool {
             i64::from(!(host.get_extension.unwrap())(me.host, CLAP_EXT_LOG.as_ptr()).is_null());
     }
     record(r);
+    // A plugin reads the track "when the plugin is created".
+    unsafe { read_track_info(me.host, me.serial) };
     true
 }
 
@@ -548,7 +816,11 @@ unsafe extern "C" fn plugin_on_main_thread(plugin: *const clap_plugin) {
 fn port_info(id: u32, flags: u32, pair: u32, info: &mut clap_audio_port_info) {
     info.id = id;
     info.name = [0; 256];
-    info.name[0] = b'p' as c_char;
+    info.name[0] = if faulty(fault::BAD_PORT_NAME) {
+        0xFFu8 as c_char
+    } else {
+        b'p' as c_char
+    };
     info.flags = flags;
     info.channel_count = 2;
     info.port_type = CLAP_PORT_STEREO.as_ptr();
@@ -591,11 +863,572 @@ unsafe extern "C" fn ports_get(
     true
 }
 
+/// The extension `id` names, if the plugin exposes it as `EXTS` and `COMPAT_ONLY` say: an extension in
+/// `COMPAT_ONLY` answers its compat id alone.
+fn extension_for(id: &CStr) -> *const c_void {
+    let present = EXTS.load(Ordering::SeqCst);
+    let compat_only = COMPAT_ONLY.load(Ordering::SeqCst);
+    let table: [(u32, &CStr, Option<&CStr>, *const c_void); 10] = [
+        (
+            ext::AUDIO_PORTS,
+            CLAP_EXT_AUDIO_PORTS,
+            None,
+            (&raw const AUDIO_PORTS).cast(),
+        ),
+        (
+            ext::AUDIO_PORTS_CONFIG,
+            CLAP_EXT_AUDIO_PORTS_CONFIG,
+            None,
+            (&raw const AUDIO_PORTS_CONFIG).cast(),
+        ),
+        (
+            ext::AUDIO_PORTS_CONFIG_INFO,
+            CLAP_EXT_AUDIO_PORTS_CONFIG_INFO,
+            Some(CLAP_EXT_AUDIO_PORTS_CONFIG_INFO_COMPAT),
+            (&raw const AUDIO_PORTS_CONFIG_INFO).cast(),
+        ),
+        (
+            ext::AUDIO_PORTS_ACTIVATION,
+            CLAP_EXT_AUDIO_PORTS_ACTIVATION,
+            Some(CLAP_EXT_AUDIO_PORTS_ACTIVATION_COMPAT),
+            (&raw const AUDIO_PORTS_ACTIVATION).cast(),
+        ),
+        (
+            ext::CONFIGURABLE_AUDIO_PORTS,
+            CLAP_EXT_CONFIGURABLE_AUDIO_PORTS,
+            Some(CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT),
+            (&raw const CONFIGURABLE).cast(),
+        ),
+        (
+            ext::NOTE_PORTS,
+            CLAP_EXT_NOTE_PORTS,
+            None,
+            (&raw const NOTE_PORTS).cast(),
+        ),
+        (
+            ext::SURROUND,
+            CLAP_EXT_SURROUND,
+            Some(CLAP_EXT_SURROUND_COMPAT),
+            (&raw const SURROUND).cast(),
+        ),
+        (
+            ext::AMBISONIC,
+            CLAP_EXT_AMBISONIC,
+            Some(CLAP_EXT_AMBISONIC_COMPAT),
+            (&raw const AMBISONIC).cast(),
+        ),
+        (
+            ext::PARAMS,
+            CLAP_EXT_PARAMS,
+            None,
+            (&raw const PARAMS).cast(),
+        ),
+        (
+            ext::TRACK_INFO,
+            CLAP_EXT_TRACK_INFO,
+            Some(CLAP_EXT_TRACK_INFO_COMPAT),
+            (&raw const TRACK_INFO).cast(),
+        ),
+    ];
+    for (bit, stable, compat, vtable) in table {
+        if present & bit == 0 {
+            continue;
+        }
+        if (id == stable && compat_only & bit == 0) || compat == Some(id) {
+            return vtable;
+        }
+    }
+    ptr::null()
+}
+
 unsafe extern "C" fn plugin_extension(_: *const clap_plugin, id: *const c_char) -> *const c_void {
-    if unsafe { CStr::from_ptr(id) } == CLAP_EXT_AUDIO_PORTS {
-        (&raw const AUDIO_PORTS).cast()
+    extension_for(unsafe { CStr::from_ptr(id) })
+}
+
+// ---- audio-ports-config -------------------------------------------------------------------------
+
+static AUDIO_PORTS_CONFIG: clap_plugin_audio_ports_config = clap_plugin_audio_ports_config {
+    count: Some(config_count),
+    get: Some(config_get),
+    select: Some(config_select),
+};
+
+static AUDIO_PORTS_CONFIG_INFO: clap_plugin_audio_ports_config_info =
+    clap_plugin_audio_ports_config_info {
+        current_config: Some(config_current),
+        get: Some(config_info_get),
+    };
+
+/// The two configurations: 100 "Stereo" (one stereo input and output, both main) and 200 "Mono out" (no
+/// input, one mono output that is main).
+unsafe extern "C" fn config_count(_: *const clap_plugin) -> u32 {
+    2
+}
+
+unsafe extern "C" fn config_get(
+    _: *const clap_plugin,
+    index: u32,
+    config: *mut clap_audio_ports_config,
+) -> bool {
+    let c = unsafe { &mut *config };
+    c.name = [0; 256];
+    match index {
+        0 => {
+            c.id = 100;
+            c.name[..6].copy_from_slice(&[
+                b'S' as c_char,
+                b't' as _,
+                b'e' as _,
+                b'r' as _,
+                b'e' as _,
+                b'o' as _,
+            ]);
+            c.input_port_count = 1;
+            c.output_port_count = 1;
+            c.has_main_input = true;
+            c.main_input_channel_count = 2;
+            c.main_input_port_type = CLAP_PORT_STEREO.as_ptr();
+            c.has_main_output = true;
+            c.main_output_channel_count = 2;
+            c.main_output_port_type = CLAP_PORT_STEREO.as_ptr();
+        }
+        1 => {
+            c.id = 200;
+            c.name[..8].copy_from_slice(&[
+                b'M' as c_char,
+                b'o' as _,
+                b'n' as _,
+                b'o' as _,
+                b' ' as _,
+                b'o' as _,
+                b'u' as _,
+                b't' as _,
+            ]);
+            c.input_port_count = 0;
+            c.output_port_count = 1;
+            c.has_main_input = false;
+            c.main_input_channel_count = 0;
+            c.main_input_port_type = ptr::null();
+            c.has_main_output = true;
+            c.main_output_channel_count = 1;
+            c.main_output_port_type = clap_sys::ext::audio_ports::CLAP_PORT_MONO.as_ptr();
+        }
+        _ => return false,
+    }
+    true
+}
+
+unsafe extern "C" fn config_select(plugin: *const clap_plugin, id: u32) -> bool {
+    let mut r = rec(kind::SELECT_CONFIG, unsafe { instance(plugin) }.serial);
+    r.i[0] = i64::from(id);
+    record(r);
+    if id == 100 || id == 200 {
+        CURRENT_CONFIG.store(id, Ordering::SeqCst);
+        true
     } else {
-        ptr::null()
+        false
+    }
+}
+
+unsafe extern "C" fn config_current(_: *const clap_plugin) -> u32 {
+    CURRENT_CONFIG.load(Ordering::SeqCst)
+}
+
+unsafe extern "C" fn config_info_get(
+    _: *const clap_plugin,
+    config_id: u32,
+    port_index: u32,
+    is_input: bool,
+    info: *mut clap_audio_port_info,
+) -> bool {
+    let info = unsafe { &mut *info };
+    match (config_id, is_input, port_index) {
+        (100, _, 0) => port_info(1, CLAP_AUDIO_PORT_IS_MAIN, CLAP_INVALID_ID, info),
+        (200, false, 0) => {
+            port_info(2, CLAP_AUDIO_PORT_IS_MAIN, CLAP_INVALID_ID, info);
+            info.channel_count = 1;
+            info.port_type = clap_sys::ext::audio_ports::CLAP_PORT_MONO.as_ptr();
+        }
+        _ => return false,
+    }
+    true
+}
+
+// ---- audio-ports-activation ---------------------------------------------------------------------
+
+static AUDIO_PORTS_ACTIVATION: clap_plugin_audio_ports_activation =
+    clap_plugin_audio_ports_activation {
+        can_activate_while_processing: Some(can_activate_while_processing),
+        set_active: Some(set_active),
+    };
+
+unsafe extern "C" fn can_activate_while_processing(_: *const clap_plugin) -> bool {
+    faulty(fault::CAN_ACTIVATE_WHILE_PROCESSING)
+}
+
+/// Records the call; only port 0 exists.
+unsafe extern "C" fn set_active(
+    plugin: *const clap_plugin,
+    is_input: bool,
+    port_index: u32,
+    is_active: bool,
+    sample_size: u32,
+) -> bool {
+    let mut r = rec(kind::SET_ACTIVE, unsafe { instance(plugin) }.serial);
+    r.i[0] = i64::from(is_input);
+    r.i[1] = i64::from(port_index);
+    r.i[2] = i64::from(is_active);
+    r.i[3] = i64::from(sample_size);
+    record(r);
+    port_index == 0
+}
+
+// ---- configurable-audio-ports -------------------------------------------------------------------
+
+static CONFIGURABLE: clap_plugin_configurable_audio_ports = clap_plugin_configurable_audio_ports {
+    can_apply_configuration: Some(can_apply_configuration),
+    apply_configuration: Some(apply_configuration),
+};
+
+/// The plugin takes requests of at most two channels, and records each one it was given.
+unsafe fn configuration(
+    plugin: *const clap_plugin,
+    requests: *const clap_audio_port_configuration_request,
+    count: u32,
+    applying: bool,
+) -> bool {
+    unsafe {
+        let serial = instance(plugin).serial;
+        let mut all_fit = true;
+        for k in 0..count as usize {
+            let q = &*requests.add(k);
+            let mut r = rec(kind::CONFIG_REQUEST, serial);
+            r.i[0] = i64::from(q.is_input);
+            r.i[1] = i64::from(q.port_index);
+            r.i[2] = i64::from(q.channel_count);
+            let port_type = if q.port_type.is_null() {
+                None
+            } else {
+                Some(CStr::from_ptr(q.port_type))
+            };
+            r.i[3] = port_type.map_or(0, |t| pack(t.to_bytes()));
+            r.i[4] = match port_type {
+                Some(t) if t == CLAP_PORT_SURROUND => {
+                    let map = std::slice::from_raw_parts(
+                        q.port_details.cast::<u8>(),
+                        q.channel_count as usize,
+                    );
+                    pack(map)
+                }
+                Some(t) if t == CLAP_PORT_AMBISONIC => {
+                    let c = &*q.port_details.cast::<clap_ambisonic_config>();
+                    i64::from(c.ordering) << 32 | i64::from(c.normalization)
+                }
+                _ => 0,
+            };
+            r.i[5] = i64::from(applying);
+            record(r);
+            all_fit &= q.channel_count <= 2 || port_type == Some(CLAP_PORT_AMBISONIC);
+        }
+        all_fit
+    }
+}
+
+unsafe extern "C" fn can_apply_configuration(
+    plugin: *const clap_plugin,
+    requests: *const clap_audio_port_configuration_request,
+    count: u32,
+) -> bool {
+    unsafe { configuration(plugin, requests, count, false) }
+}
+
+unsafe extern "C" fn apply_configuration(
+    plugin: *const clap_plugin,
+    requests: *const clap_audio_port_configuration_request,
+    count: u32,
+) -> bool {
+    unsafe { configuration(plugin, requests, count, true) }
+}
+
+// ---- note-ports ---------------------------------------------------------------------------------
+
+static NOTE_PORTS: clap_plugin_note_ports = clap_plugin_note_ports {
+    count: Some(note_ports_count),
+    get: Some(note_ports_get),
+};
+
+/// One note input (id 5, "notes in") and one note output (id 6, "notes out"), each speaking CLAP and MIDI and
+/// preferring CLAP.
+unsafe extern "C" fn note_ports_count(_: *const clap_plugin, _: bool) -> u32 {
+    1
+}
+
+unsafe extern "C" fn note_ports_get(
+    _: *const clap_plugin,
+    index: u32,
+    is_input: bool,
+    info: *mut clap_note_port_info,
+) -> bool {
+    if index != 0 {
+        return false;
+    }
+    let info = unsafe { &mut *info };
+    info.id = if is_input { 5 } else { 6 };
+    info.supported_dialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
+    info.preferred_dialect = if faulty(fault::BAD_PREFERRED_DIALECT) {
+        CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI
+    } else {
+        CLAP_NOTE_DIALECT_CLAP
+    };
+    info.name = [0; 256];
+    let name: &[u8] = if is_input { b"notes in" } else { b"notes out" };
+    for (slot, b) in info.name.iter_mut().zip(name) {
+        *slot = *b as c_char;
+    }
+    true
+}
+
+// ---- surround -----------------------------------------------------------------------------------
+
+static SURROUND: clap_plugin_surround = clap_plugin_surround {
+    is_channel_mask_supported: Some(is_channel_mask_supported),
+    get_channel_map: Some(get_channel_map),
+};
+
+/// Only front left and front right.
+unsafe extern "C" fn is_channel_mask_supported(_: *const clap_plugin, mask: u64) -> bool {
+    mask == (1 << CLAP_SURROUND_FL) | (1 << CLAP_SURROUND_FR)
+}
+
+/// Records the call and stores FL, FR (as many as fit); the plugin's one stereo port is port 0.
+unsafe extern "C" fn get_channel_map(
+    plugin: *const clap_plugin,
+    is_input: bool,
+    port_index: u32,
+    map: *mut u8,
+    capacity: u32,
+) -> u32 {
+    unsafe {
+        let me = instance(plugin);
+        let mut r = rec(kind::SURROUND_MAP, me.serial);
+        r.i[0] = i64::from(is_input);
+        r.i[1] = i64::from(port_index);
+        r.i[2] = i64::from(capacity);
+        record(r);
+        if port_index != 0 || (is_input && !me.is_effect) {
+            return 0;
+        }
+        for (k, id) in [CLAP_SURROUND_FL, CLAP_SURROUND_FR].into_iter().enumerate() {
+            if (k as u32) < capacity {
+                map.add(k).write(id as u8);
+            }
+        }
+        if faulty(fault::SURROUND_OVERCOUNT) {
+            capacity + 1
+        } else {
+            2
+        }
+    }
+}
+
+// ---- ambisonic ----------------------------------------------------------------------------------
+
+static AMBISONIC: clap_plugin_ambisonic = clap_plugin_ambisonic {
+    is_config_supported: Some(is_config_supported),
+    get_config: Some(get_config),
+};
+
+/// ACN ordering with SN3D scaling (ordering 1, normalization 1) is the only supported config.
+unsafe extern "C" fn is_config_supported(
+    _: *const clap_plugin,
+    config: *const clap_ambisonic_config,
+) -> bool {
+    let c = unsafe { &*config };
+    c.ordering == 1 && c.normalization == 1
+}
+
+unsafe extern "C" fn get_config(
+    _: *const clap_plugin,
+    _: bool,
+    port_index: u32,
+    config: *mut clap_ambisonic_config,
+) -> bool {
+    if port_index != 0 {
+        return false;
+    }
+    let c = unsafe { &mut *config };
+    c.ordering = if faulty(fault::BAD_AMBISONIC_ORDERING) {
+        9
+    } else {
+        1
+    };
+    c.normalization = 1;
+    true
+}
+
+// ---- params -------------------------------------------------------------------------------------
+
+static PARAMS: clap_plugin_params = clap_plugin_params {
+    count: Some(params_count),
+    get_info: Some(params_get_info),
+    get_value: Some(params_get_value),
+    value_to_text: Some(params_value_to_text),
+    text_to_value: Some(params_text_to_value),
+    flush: Some(params_flush),
+};
+
+unsafe extern "C" fn params_count(_: *const clap_plugin) -> u32 {
+    3
+}
+
+fn set_text(out: &mut [c_char], text: &[u8]) {
+    for (slot, b) in out.iter_mut().zip(text.iter().chain(&[0])) {
+        *slot = *b as c_char;
+    }
+}
+
+/// Three parameters: 7 "Gain" in "Mix/Main" (0 to 1, default 0.5, automatable and modulatable, with
+/// [`PLUGIN_COOKIE`]), 9 "Mode" in "Mix" (a stepped enum, 0 to 3, default 1) and 11 "Hidden" (hidden, -12
+/// to 12, default 0, a cookie one word on).
+unsafe extern "C" fn params_get_info(
+    _: *const clap_plugin,
+    index: u32,
+    info: *mut clap_param_info,
+) -> bool {
+    let info = unsafe { &mut *info };
+    info.name = [0; 256];
+    info.module = [0; 1024];
+    match index {
+        0 => {
+            info.id = 7;
+            info.flags = CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_MODULATABLE;
+            info.cookie = PLUGIN_COOKIE as *mut c_void;
+            set_text(&mut info.name, b"Gain");
+            set_text(&mut info.module, b"Mix/Main");
+            (info.min_value, info.max_value, info.default_value) = (0.0, 1.0, 0.5);
+        }
+        1 => {
+            info.id = 9;
+            info.flags = CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM;
+            info.cookie = ptr::null_mut();
+            set_text(&mut info.name, b"Mode");
+            set_text(&mut info.module, b"Mix");
+            let default = if faulty(fault::PARAM_BAD_DEFAULT) {
+                5.0
+            } else {
+                1.0
+            };
+            (info.min_value, info.max_value, info.default_value) = (0.0, 3.0, default);
+        }
+        2 => {
+            info.id = 11;
+            info.flags = CLAP_PARAM_IS_HIDDEN;
+            info.cookie = (PLUGIN_COOKIE + 8) as *mut c_void;
+            if faulty(fault::PARAM_BAD_NAME) {
+                set_text(&mut info.name, b"bad\xFFname");
+            } else {
+                set_text(&mut info.name, b"Hidden");
+            }
+            set_text(&mut info.module, b"");
+            let max = if faulty(fault::PARAM_INFINITE_MAX) {
+                f64::INFINITY
+            } else {
+                12.0
+            };
+            (info.min_value, info.max_value, info.default_value) = (-12.0, max, 0.0);
+        }
+        _ => return false,
+    }
+    true
+}
+
+unsafe extern "C" fn params_get_value(_: *const clap_plugin, id: u32, out: *mut f64) -> bool {
+    let value = match id {
+        7 => 0.25,
+        9 => 2.0,
+        11 => -3.0,
+        _ => return false,
+    };
+    unsafe { out.write(value) };
+    true
+}
+
+/// Gain's text is the value with two decimals and " dB"; the text must fit the buffer with its NUL.
+unsafe extern "C" fn params_value_to_text(
+    _: *const clap_plugin,
+    id: u32,
+    value: f64,
+    out: *mut c_char,
+    capacity: u32,
+) -> bool {
+    if id != 7 {
+        return false;
+    }
+    let text = format!("{value:.2} dB");
+    if text.len() + 1 > capacity as usize {
+        return false;
+    }
+    let out = unsafe { std::slice::from_raw_parts_mut(out, capacity as usize) };
+    set_text(out, text.as_bytes());
+    true
+}
+
+unsafe extern "C" fn params_text_to_value(
+    _: *const clap_plugin,
+    id: u32,
+    text: *const c_char,
+    out: *mut f64,
+) -> bool {
+    if id != 7 {
+        return false;
+    }
+    let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
+    match text.trim_end_matches(" dB").parse::<f64>() {
+        Ok(v) => {
+            unsafe { out.write(v) };
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Records the flush and every input event, and pushes its valid events when [`mode::PUSH_OUT`] is on.
+unsafe extern "C" fn params_flush(
+    plugin: *const clap_plugin,
+    input: *const clap_input_events,
+    out: *const clap_output_events,
+) {
+    unsafe {
+        let me = instance(plugin);
+        let input = &*input;
+        let count = (input.size.unwrap())(input);
+        let mut r = rec(kind::FLUSH, me.serial);
+        r.i[0] = i64::from(count);
+        r.i[1] = i64::from(!out.is_null());
+        record(r);
+        for index in 0..count {
+            record_event((input.get.unwrap())(input, index), me.serial);
+        }
+        if MODE.load(Ordering::SeqCst) & mode::PUSH_OUT != 0
+            && let Some(out) = out.as_ref()
+        {
+            push_events(out, false, me.serial);
+        }
+    }
+}
+
+// ---- track-info ---------------------------------------------------------------------------------
+
+static TRACK_INFO: clap_plugin_track_info = clap_plugin_track_info {
+    changed: Some(track_info_changed),
+};
+
+/// Records the call, then reads the new info from the host: what it reads is what `update_track_info` stored.
+unsafe extern "C" fn track_info_changed(plugin: *const clap_plugin) {
+    unsafe {
+        let me = instance(plugin);
+        record(rec(kind::TRACK_INFO_CHANGED, me.serial));
+        read_track_info(me.host, me.serial);
     }
 }
 
@@ -935,6 +1768,25 @@ unsafe extern "C" fn plugin_process(
         }
         if mode & mode::CALLBACK_IN_PROCESS != 0 {
             (host.request_callback.unwrap())(me.host);
+        }
+        if mode & mode::TRACK_INFO_IN_PROCESS != 0 {
+            let ext = host_ext::<clap_host_track_info>(me.host, CLAP_EXT_TRACK_INFO);
+            let mut info = clap_track_info {
+                flags: 0,
+                name: [0; 256],
+                color: clap_sys::color::CLAP_COLOR_TRANSPARENT,
+                audio_channel_count: 0,
+                audio_port_type: ptr::null(),
+            };
+            let mut r = rec(kind::HOST_ANSWER, me.serial);
+            r.i[0] = i64::from(op::TRACK_INFO_GET);
+            r.i[1] = ext.map_or(-1, |e| i64::from((e.get.unwrap())(me.host, &raw mut info)));
+            record(r);
+        }
+        if mode & mode::CLEAR_IN_PROCESS != 0
+            && let Some(ext) = host_ext::<clap_host_params>(me.host, CLAP_EXT_PARAMS)
+        {
+            (ext.clear.unwrap())(me.host, 7, CLAP_PARAM_CLEAR_ALL);
         }
         if mode & mode::LOG_IN_PROCESS != 0 {
             let ext = (host.get_extension.unwrap())(me.host, CLAP_EXT_LOG.as_ptr())
