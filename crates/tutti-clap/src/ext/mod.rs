@@ -229,3 +229,63 @@ pub(crate) fn write_field(out: &mut [c_char], text: &str) -> bool {
     out[bytes.len()] = 0;
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chars(bytes: &[u8]) -> Box<[c_char]> {
+        bytes.iter().map(|&b| b as c_char).collect()
+    }
+
+    #[test]
+    fn a_field_with_no_nul_is_read_whole_and_no_further() {
+        // An exact-size block: a read past it is a read past the allocation.
+        let raw = chars(&[b'a'; 256]);
+        assert_eq!(field(&raw).as_deref(), Some("a".repeat(256).as_str()));
+    }
+
+    #[test]
+    fn a_field_stops_at_its_first_nul_and_is_empty_when_it_starts_with_one() {
+        assert_eq!(field(&chars(b"ab\0cd")).as_deref(), Some("ab"));
+        assert_eq!(field(&chars(b"\0abc")).as_deref(), Some(""));
+        assert_eq!(field(&[]).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_field_that_is_not_utf_8_is_refused_never_repaired() {
+        assert_eq!(field(&chars(b"ab\xFFcd\0")), None);
+        // Bytes after the NUL are not read, so they are not judged.
+        assert_eq!(field(&chars(b"ab\0\xFF")).as_deref(), Some("ab"));
+        // A multi-byte character cut by the end of the field is invalid.
+        assert_eq!(field(&chars(&[b'a', 0xC3])), None);
+    }
+
+    #[test]
+    fn a_text_is_written_when_it_and_its_nul_fit_and_never_past_the_field() {
+        for (len, fits) in [(3, false), (4, false), (5, true), (6, true)] {
+            let mut out = vec![0x55 as c_char; len];
+            assert_eq!(write_field(&mut out, "abcd"), fits, "{len} bytes");
+            if fits {
+                assert_eq!(field(&out).as_deref(), Some("abcd"));
+                assert!(out[5..].iter().all(|&c| c == 0x55), "nothing past the NUL");
+            } else {
+                assert!(
+                    out.iter().all(|&c| c == 0x55),
+                    "a refused write leaves the field"
+                );
+            }
+        }
+        let mut out = [0x55 as c_char; 1];
+        assert!(write_field(&mut out, ""), "the empty text takes the NUL");
+        assert_eq!(out, [0]);
+        assert!(!write_field(&mut [], ""), "no room even for the NUL");
+    }
+
+    #[test]
+    fn a_text_with_a_nul_is_not_written() {
+        let mut out = [0x55 as c_char; 8];
+        assert!(!write_field(&mut out, "a\0b"));
+        assert_eq!(out, [0x55 as c_char; 8]);
+    }
+}

@@ -173,7 +173,7 @@ pub enum DecodeError {
 }
 
 bitflags! {
-    /// `clap_event_flags`.
+    /// `clap_event_flags`. Bits events.h does not define are kept as the plugin sent them.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct EventFlags: u32 {

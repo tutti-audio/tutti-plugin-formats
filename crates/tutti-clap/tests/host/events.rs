@@ -462,6 +462,49 @@ fn an_event_out_of_order_or_out_of_range_is_refused_and_the_rest_is_kept() {
 }
 
 #[test]
+fn events_that_break_events_h_are_refused_and_counted_and_the_valid_ones_after_them_arrive() {
+    let mut rig = rig(INSTRUMENT);
+    rig.lib.set_mode(mode::PUSH_MALFORMED);
+    let mut out = OutEvents::with_capacity(16, 256);
+    pushed(&mut rig, FRAMES, &mut out);
+    // The plugin's events, in order: a header whose size is below 16, a core note with only a header, one a
+    // byte short, a SysEx with a null buffer and a size (all four refused); a valid note, an event of an
+    // unknown space, a core event of an unknown type, a valid note with flag bits events.h does not define,
+    // and a SysEx of size 0 (all taken).
+    let results: Vec<i64> = rig
+        .lib
+        .of_kind(kind::PUSH_RESULT)
+        .iter()
+        .map(|r| r.i[0])
+        .collect();
+    assert_eq!(results, [0, 0, 0, 0, 1, 1, 1, 1, 1]);
+    assert_eq!(rig.processor.refused_events(), Losses::refused(4));
+    let events: Vec<_> = out.iter().collect();
+    assert_eq!(events.len(), 5);
+    assert!(matches!(events[0].value.body, EventBody::NoteOn(_)));
+    let EventBody::Raw(unknown) = events[1].value.body else {
+        panic!("an unknown space is a raw event")
+    };
+    assert_eq!(
+        (unknown.space_id(), unknown.type_id(), unknown.payload()),
+        (0x7777, 5, &[1u8, 2, 3, 4][..])
+    );
+    let EventBody::Raw(unknown) = events[2].value.body else {
+        panic!("an unknown core type is a raw event")
+    };
+    assert_eq!(
+        (unknown.space_id(), unknown.type_id(), unknown.payload()),
+        (0, 999, &[][..])
+    );
+    // Bits events.h does not define are kept as the plugin sent them, not refused.
+    assert_eq!(events[3].value.flags.bits(), 0x8000_0003);
+    let EventBody::MidiSysex(sysex) = events[4].value.body else {
+        panic!("an empty SysEx")
+    };
+    assert!(sysex.buffer.is_empty());
+}
+
+#[test]
 fn a_cookie_returns_only_to_the_instance_that_issued_it() {
     let mut first = rig(INSTRUMENT);
     first.lib.set_mode(mode::PUSH_OUT);

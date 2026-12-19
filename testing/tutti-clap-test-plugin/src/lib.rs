@@ -386,6 +386,9 @@ pub mod mode {
     /// note end at 2 (before the last event), one at 1000 (past the block), a note on at 7 and a note on
     /// with a wildcard channel at 8.
     pub const PUSH_NOTE_ENDS: u32 = 8192;
+    /// The plugin pushes events that break events.h's layout rules, each in a heap block of exactly its
+    /// `size`: see `push_malformed`.
+    pub const PUSH_MALFORMED: u32 = 16384;
 }
 
 /// Operations of [`tutti_test_host_call`].
@@ -1997,6 +2000,92 @@ unsafe fn push(
     record(r);
 }
 
+/// The events `PUSH_MALFORMED` pushes, by their ordinal in `PUSH_RESULT`: the header's `size` below 16 (0),
+/// a core note-on with only a header (1), one a byte short of its struct (2), a SysEx with a null buffer and
+/// a size (3), then a valid note at time 1 (4), an event of an unknown space (5), a core event of an unknown
+/// type (6), a valid note at time 3 carrying flag bits events.h does not define (7) and a SysEx of size 0
+/// with a null buffer (8).
+unsafe fn push_malformed(out: &clap_output_events, serial: u32) {
+    // An event in a heap block of exactly `size` bytes, so a host that reads past `size` reads past the
+    // allocation.
+    unsafe fn exact(head: clap_event_header, size: usize, body: &[u8]) -> Box<[u8]> {
+        let mut bytes = vec![0u8; size].into_boxed_slice();
+        let head_bytes = unsafe {
+            std::slice::from_raw_parts(
+                (&raw const head).cast::<u8>(),
+                size_of::<clap_event_header>(),
+            )
+        };
+        let n = size.min(head_bytes.len());
+        bytes[..n].copy_from_slice(&head_bytes[..n]);
+        let room = size.saturating_sub(head_bytes.len()).min(body.len());
+        bytes[head_bytes.len()..head_bytes.len() + room].copy_from_slice(&body[..room]);
+        bytes
+    }
+    unsafe {
+        let head = size_of::<clap_event_header>();
+        let note = size_of::<clap_event_note>();
+        let note_head = |size: usize, time, flags| {
+            let mut h = header(size, time, CLAP_EVENT_NOTE_ON, 0);
+            h.flags = flags;
+            h
+        };
+        let valid_note = clap_event_note {
+            header: header(note, 1, CLAP_EVENT_NOTE_ON, 0),
+            note_id: 1,
+            port_index: 0,
+            channel: 0,
+            key: 60,
+            velocity: 0.5,
+        };
+        let body =
+            std::slice::from_raw_parts((&raw const valid_note).cast::<u8>().add(head), note - head);
+        let events = [
+            // The header's own size field is below the header: the 16 bytes exist, the size says 8.
+            exact(note_head(8, 1, 0), head, &[]),
+            exact(note_head(head, 1, 0), head, &[]),
+            exact(note_head(note - 1, 1, 0), note - 1, body),
+        ];
+        for (ordinal, event) in events.iter().enumerate() {
+            push(out, event.as_ptr().cast(), ordinal as i64, serial);
+        }
+        let e = clap_event_midi_sysex {
+            header: header(
+                size_of::<clap_event_midi_sysex>(),
+                1,
+                CLAP_EVENT_MIDI_SYSEX,
+                0,
+            ),
+            port_index: 0,
+            buffer: ptr::null(),
+            size: 4,
+        };
+        push(out, &e.header, 3, serial);
+        push(out, &valid_note.header, 4, serial);
+        // Unknown space, then an unknown type of the core space: each a header and four payload bytes.
+        let unknown = exact(header(head + 4, 2, 5, 0x7777), head + 4, &[1, 2, 3, 4]);
+        push(out, unknown.as_ptr().cast(), 5, serial);
+        let unknown = exact(header(head, 2, 999, 0), head, &[]);
+        push(out, unknown.as_ptr().cast(), 6, serial);
+        let mut flagged = valid_note;
+        flagged.header.time = 3;
+        flagged.header.flags = 0x8000_0003;
+        push(out, &flagged.header, 7, serial);
+        let e = clap_event_midi_sysex {
+            header: header(
+                size_of::<clap_event_midi_sysex>(),
+                3,
+                CLAP_EVENT_MIDI_SYSEX,
+                0,
+            ),
+            port_index: 0,
+            buffer: ptr::null(),
+            size: 0,
+        };
+        push(out, &e.header, 8, serial);
+    }
+}
+
 unsafe fn push_note_ends(out: &clap_output_events, serial: u32) {
     unsafe {
         let note = |time, type_| clap_event_note {
@@ -2289,6 +2378,9 @@ unsafe extern "C" fn plugin_process(
             }
             if mode & mode::PUSH_NOTE_ENDS != 0 {
                 push_note_ends(out, me.serial);
+            }
+            if mode & mode::PUSH_MALFORMED != 0 {
+                push_malformed(out, me.serial);
             }
         }
         drafts::in_process(me.host, me.serial, p.out_events);

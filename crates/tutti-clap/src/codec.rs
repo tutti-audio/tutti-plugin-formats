@@ -790,3 +790,139 @@ pub(crate) fn sysex(port_index: PortIndex, bytes: &[u8]) -> MidiSysex<'_> {
         buffer: bytes,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap_sys::events::{clap_event_midi_sysex, clap_event_note};
+
+    fn key() -> CookieKey {
+        CookieKey {
+            instance: InstanceId::next(),
+            epoch: 0,
+            #[cfg(feature = "unstable-drafts")]
+            trigger_epoch: 0,
+        }
+    }
+
+    fn header(size: usize, type_: u16, space_id: u16) -> clap_event_header {
+        clap_event_header {
+            size: size as u32,
+            time: 0,
+            space_id,
+            type_,
+            flags: 0,
+        }
+    }
+
+    /// `head` followed by `body`, in a heap block of exactly `len` bytes (zero-padded), so a read past `len`
+    /// is a read past the allocation.
+    fn exact(head: clap_event_header, len: usize, body: &[u8]) -> Box<[u8]> {
+        let mut bytes = vec![0u8; len].into_boxed_slice();
+        // SAFETY: `head` is a plain C struct; its bytes are readable.
+        let head_bytes = unsafe {
+            std::slice::from_raw_parts(
+                (&raw const head).cast::<u8>(),
+                size_of::<clap_event_header>(),
+            )
+        };
+        let n = len.min(head_bytes.len());
+        bytes[..n].copy_from_slice(&head_bytes[..n]);
+        let room = len.saturating_sub(head_bytes.len()).min(body.len());
+        bytes[head_bytes.len()..head_bytes.len() + room].copy_from_slice(&body[..room]);
+        bytes
+    }
+
+    fn decode_bytes(bytes: &[u8]) -> Option<(u32, EventFlags, Decoded<'_>)> {
+        // SAFETY: `bytes` holds the event whole, as the event's own `size` says, or less than it says only
+        // in the cases that test the refusal before any read past the header.
+        unsafe { decode(bytes.as_ptr().cast(), key()) }
+    }
+
+    #[test]
+    fn a_header_that_says_it_is_smaller_than_a_header_is_refused() {
+        for size in [0, 1, HEADER_BYTES - 1] {
+            let bytes = exact(header(size, CLAP_EVENT_NOTE_ON, 0), HEADER_BYTES, &[]);
+            assert!(decode_bytes(&bytes).is_none(), "size {size}");
+        }
+    }
+
+    #[test]
+    fn a_core_event_smaller_than_its_struct_is_refused_without_reading_past_its_size() {
+        let types = [
+            CLAP_EVENT_NOTE_ON,
+            CLAP_EVENT_NOTE_OFF,
+            CLAP_EVENT_NOTE_CHOKE,
+            CLAP_EVENT_NOTE_END,
+            CLAP_EVENT_NOTE_EXPRESSION,
+            CLAP_EVENT_PARAM_VALUE,
+            CLAP_EVENT_PARAM_MOD,
+            CLAP_EVENT_PARAM_GESTURE_BEGIN,
+            CLAP_EVENT_PARAM_GESTURE_END,
+            CLAP_EVENT_TRANSPORT,
+            CLAP_EVENT_MIDI,
+            CLAP_EVENT_MIDI_SYSEX,
+            CLAP_EVENT_MIDI2,
+        ];
+        for type_ in types {
+            // Header only, and the struct less one byte: the largest size that is still too small.
+            let whole = match type_ {
+                CLAP_EVENT_NOTE_ON
+                | CLAP_EVENT_NOTE_OFF
+                | CLAP_EVENT_NOTE_CHOKE
+                | CLAP_EVENT_NOTE_END => size_of::<clap_event_note>(),
+                CLAP_EVENT_MIDI_SYSEX => size_of::<clap_event_midi_sysex>(),
+                CLAP_EVENT_TRANSPORT => size_of::<clap_event_transport>(),
+                CLAP_EVENT_MIDI => size_of::<clap_event_midi>(),
+                CLAP_EVENT_MIDI2 => size_of::<clap_event_midi2>(),
+                CLAP_EVENT_NOTE_EXPRESSION => size_of::<clap_event_note_expression>(),
+                CLAP_EVENT_PARAM_VALUE => size_of::<clap_event_param_value>(),
+                CLAP_EVENT_PARAM_MOD => size_of::<clap_event_param_mod>(),
+                _ => size_of::<clap_event_param_gesture>(),
+            };
+            for size in [HEADER_BYTES, whole - 1] {
+                let bytes = exact(header(size, type_, 0), size, &[]);
+                assert!(decode_bytes(&bytes).is_none(), "type {type_}, size {size}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_sysex_with_a_size_and_no_buffer_is_refused_and_one_with_no_size_is_empty() {
+        let sysex = |buffer: *const u8, size: u32| clap_event_midi_sysex {
+            header: header(size_of::<clap_event_midi_sysex>(), CLAP_EVENT_MIDI_SYSEX, 0),
+            port_index: 0,
+            buffer,
+            size,
+        };
+        let e = sysex(std::ptr::null(), 4);
+        // SAFETY: `e` is a whole event; the null buffer is refused before it is read.
+        assert!(unsafe { decode((&raw const e).cast(), key()) }.is_none());
+        let e = sysex(std::ptr::null(), 0);
+        // SAFETY: as above; a size of 0 reads no buffer.
+        let (_, _, decoded) = unsafe { decode((&raw const e).cast(), key()) }.unwrap();
+        assert!(matches!(decoded, Decoded::Sysex { bytes: [], .. }));
+    }
+
+    #[test]
+    fn an_unknown_space_or_type_is_raw_with_the_bytes_after_the_header() {
+        let bytes = exact(
+            header(HEADER_BYTES + 3, 9, 0x7777),
+            HEADER_BYTES + 3,
+            &[1, 2, 3],
+        );
+        let (_, _, decoded) = decode_bytes(&bytes).unwrap();
+        let Decoded::Raw {
+            space_id,
+            type_id,
+            payload,
+        } = decoded
+        else {
+            panic!("a raw event")
+        };
+        assert_eq!((space_id, type_id, payload), (0x7777, 9, &[1u8, 2, 3][..]));
+        let bytes = exact(header(HEADER_BYTES, 999, 0), HEADER_BYTES, &[]);
+        let (_, _, decoded) = decode_bytes(&bytes).unwrap();
+        assert!(matches!(decoded, Decoded::Raw { payload: [], .. }));
+    }
+}
