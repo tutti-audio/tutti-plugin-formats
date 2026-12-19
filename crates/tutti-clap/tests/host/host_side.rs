@@ -50,13 +50,13 @@ fn everything() -> Host {
 fn a_host_offers_only_the_extensions_the_app_declared() {
     let lib = Lib::plain();
     let _bare = make_with(&lib, &host(), INSTRUMENT, None);
-    for index in 0..HOST_EXTS.len() {
-        assert_eq!(has(&lib, index), 0, "{:?} is not offered", HOST_EXTS[index]);
+    for (index, id) in HOST_EXTS.iter().enumerate() {
+        assert_eq!(has(&lib, index), 0, "{id:?} is not offered");
     }
     let lib = Lib::plain();
     let _all = make_with(&lib, &everything(), INSTRUMENT, None);
-    for index in 0..HOST_EXTS.len() {
-        assert_eq!(has(&lib, index), 1, "{:?} is offered", HOST_EXTS[index]);
+    for (index, id) in HOST_EXTS.iter().enumerate() {
+        assert_eq!(has(&lib, index), 1, "{id:?} is offered");
     }
     // One duty offers its extension under both its ids, and nothing else.
     let lib = Lib::plain();

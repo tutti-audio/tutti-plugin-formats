@@ -276,7 +276,7 @@ pub mod op {
     pub const SURROUND_CHANGED: u32 = 29;
     /// `ambisonic.changed()`.
     pub const AMBISONIC_CHANGED: u32 = 30;
-    /// `track_info.get()`: records [`kind::TRACK_INFO_GOT`] and returns the result.
+    /// `track_info.get()`: records `kind::TRACK_INFO_GOT` and returns the result.
     pub const TRACK_INFO_GET: u32 = 31;
 }
 

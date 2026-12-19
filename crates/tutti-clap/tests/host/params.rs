@@ -3,7 +3,7 @@
 
 use tutti_clap::ErrorKind;
 use tutti_clap::events::{
-    Event, EventBody, EventCapacity, EventFlags, Midi, NoteAddress, ParamValue, RawEvent,
+    Event, EventBody, EventCapacity, Midi, NoteAddress, ParamValue, RawEvent,
 };
 use tutti_clap::ext::params::{ParamInfo, ParamInfoFlags};
 use tutti_clap::host::{Host, HostExtensions};
@@ -106,7 +106,7 @@ fn value_text_is_written_in_the_callers_buffer_and_read_back() {
     assert_eq!(params.text_to_value(gain(), "loud"), None);
     assert_eq!(params.text_to_value(ParamId::new(9), "1"), None);
     assert_eq!(
-        params.text_to_value(gain(), "1\02"),
+        params.text_to_value(gain(), "1\x002"),
         None,
         "a NUL cannot be CLAP's text"
     );

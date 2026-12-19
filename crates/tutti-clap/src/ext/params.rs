@@ -140,7 +140,7 @@ pub(crate) enum Flush<'a> {
 ///
 /// An active plugin's `flush` is the audio thread's, so the main-thread view has none:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0599
 /// # use tutti_clap::plugin::{Active, Plugin};
 /// # use tutti_clap::process::OutEvents;
 /// # use tutti_events::Events;

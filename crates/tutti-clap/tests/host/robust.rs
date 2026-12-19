@@ -13,7 +13,7 @@ use tutti_clap::events::{Event, EventBody, Midi, MidiSysex, RawEvent};
 use tutti_clap::host::Requests;
 use tutti_clap::process::{OutEvents, Process};
 use tutti_clap_test_plugin::{LOG_TEXT, kind, mode, op};
-use tutti_events::Timed;
+use tutti_events::{Events, Timed};
 use tutti_rt_log::{LevelFilter, channel};
 use tutti_rt_scope::RealtimeScope;
 use tutti_units::Samples;
@@ -73,7 +73,24 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
                 lib.set_mode(quiet | mode::LOG_IN_PROCESS | mode::CALLBACK_IN_PROCESS);
                 let (result, counts) = count(|| {
                     let _scope = RealtimeScope::enter();
-                    block(&mut audio, FRAMES, &items, Some(&mut out))
+                    let result = block(&mut audio, FRAMES, &items, Some(&mut out));
+                    // A flush between blocks takes the same adapters, from the activation's scratch.
+                    let flush_items = [at(
+                        0,
+                        event(EventBody::Midi(Midi {
+                            port_index: 0,
+                            data: [0x90, 61, 90],
+                        })),
+                    )];
+                    audio
+                        .params()
+                        .unwrap()
+                        .flush(
+                            Events::new(&flush_items, Samples::new(8)).unwrap(),
+                            &mut out,
+                        )
+                        .unwrap();
+                    result
                 });
                 result.unwrap();
                 let (mut tx, mut rx) = channel(8);
