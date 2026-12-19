@@ -568,6 +568,10 @@ unsafe fn request_exec(host: *const clap_host, tasks: u32) -> i32 {
 /// A record would allocate, so this only counts.
 unsafe extern "C" fn pool_exec(plugin: *const clap_plugin, index: u32) {
     EXEC_RUNS[index as usize % RUNS].fetch_add(1, Ordering::SeqCst);
+    {
+        let me = unsafe { instance(plugin) };
+        unsafe { super::drafts::access_for_task(me.host, me.serial, i64::from(index)) };
+    }
     if super::MODE.load(Ordering::SeqCst) & mode::EXEC_LOGS != 0 {
         let me = unsafe { instance(plugin) };
         if let Some(log) = unsafe { host_ext::<clap_host_log>(me.host, CLAP_EXT_LOG) } {
@@ -581,11 +585,13 @@ unsafe extern "C" fn pool_exec(plugin: *const clap_plugin, index: u32) {
 }
 
 /// The part of `process` under [`mode::EXEC_IN_PROCESS`].
-pub(super) unsafe fn exec_in_process(host: *const clap_host) {
+pub(super) unsafe fn exec_in_process(host: *const clap_host, serial: u32) {
+    unsafe { super::drafts::access_for_task(host, serial, -1) };
     EXEC_ANSWER.store(
         unsafe { request_exec(host, EXEC_TASKS.load(Ordering::SeqCst)) },
         Ordering::SeqCst,
     );
+    unsafe { super::drafts::access_for_task(host, serial, -2) };
 }
 
 // ---- timers and descriptors -------------------------------------------------------------------------

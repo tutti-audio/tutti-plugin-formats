@@ -125,6 +125,11 @@ pub mod mode {
     /// the `BLOCK_AFTER_ACCESS` gate, then records the slot's address and how many bytes no longer hold the
     /// fill.
     pub const FILL_SCRATCH: u32 = 2048;
+    /// `activate` reserves the draft argument 0's bytes and then, as a second call, the draft argument 2's.
+    pub const RESERVE_TWICE_ON_ACTIVATE: u32 = 4096;
+    /// A thread-pool task, and the `process` that asked for it (before and after the request), record the
+    /// scratch slot they are given in a `D_SCRATCH_TASK`.
+    pub const ACCESS_IN_TASK: u32 = 8192;
 }
 
 /// Bits of [`tutti_test_set_draft_fault`].
@@ -313,13 +318,17 @@ pub mod kind {
     /// A `FILL_SCRATCH` call: `i[0]` the slot's address (0 for null), `i[1]` the bytes that lost the fill,
     /// `i[2]` the bytes filled.
     pub const D_SCRATCH_FILL: u32 = 138;
+    /// A scratch access under `ACCESS_IN_TASK`: `i[0]` the slot's address (0 for null), `i[1]` who asked
+    /// (-1 `process` before it requested the tasks, -2 `process` after, else the task's index), `i[2]` a
+    /// number that names the calling thread.
+    pub const D_SCRATCH_TASK: u32 = 139;
 }
 
 static IN_CALL: AtomicBool = AtomicBool::new(false);
 static EXTS: AtomicU32 = AtomicU32::new(0);
 static MODE: AtomicU32 = AtomicU32::new(0);
 static FAULTS: AtomicU32 = AtomicU32::new(0);
-static ARGS: [AtomicI64; 2] = [AtomicI64::new(0), AtomicI64::new(0)];
+static ARGS: [AtomicI64; 3] = [AtomicI64::new(0), AtomicI64::new(0), AtomicI64::new(0)];
 
 /// Chooses the draft extensions the plugin exposes (bits of [`ext`]).
 #[unsafe(no_mangle)]
@@ -339,7 +348,7 @@ pub extern "C" fn tutti_test_set_draft_fault(bits: u32) {
     FAULTS.store(bits, Ordering::SeqCst);
 }
 
-/// Sets draft argument `which` (0 or 1).
+/// Sets draft argument `which` (0, 1 or 2).
 #[unsafe(no_mangle)]
 pub extern "C" fn tutti_test_set_draft_arg(which: u32, value: i64) {
     if let Some(slot) = ARGS.get(which as usize) {
@@ -1113,6 +1122,32 @@ pub(super) unsafe fn in_activate(host: *const clap_host, serial: u32) {
             serial,
             &[i64::from(op::SCRATCH_RESERVE), answer],
         ));
+        if mode() & mode::RESERVE_TWICE_ON_ACTIVATE != 0 {
+            let answer = unsafe { reserve(host, arg(2)) };
+            record(with_i(
+                kind::D_ANSWER,
+                serial,
+                &[i64::from(op::SCRATCH_RESERVE), answer],
+            ));
+        }
+    }
+}
+
+/// A thread-pool task or the `process` that asked for it: records the slot its scratch access gives, under
+/// `ACCESS_IN_TASK`. `who` is -1 and -2 for `process` (before and after the request), else the task's index.
+pub(super) unsafe fn access_for_task(host: *const clap_host, serial: u32, who: i64) {
+    if mode() & mode::ACCESS_IN_TASK == 0 {
+        return;
+    }
+    unsafe {
+        if let Some(e) = host_ext::<clap_host_scratch_memory>(host, CLAP_EXT_SCRATCH_MEMORY) {
+            let slot = (e.access.unwrap())(host);
+            record(with_i(
+                kind::D_SCRATCH_TASK,
+                serial,
+                &[slot as usize as i64, who, thread_hash()],
+            ));
+        }
     }
 }
 

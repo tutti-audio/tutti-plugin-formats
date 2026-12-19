@@ -2489,7 +2489,7 @@ unsafe fn process_body(
             (ext.clear.unwrap())(me.host, 7, CLAP_PARAM_CLEAR_ALL);
         }
         if mode & mode::EXEC_IN_PROCESS != 0 {
-            ui::exec_in_process(me.host);
+            ui::exec_in_process(me.host, me.serial);
         }
         if mode & mode::LOG_IN_PROCESS != 0 {
             let ext = (host.get_extension.unwrap())(me.host, CLAP_EXT_LOG.as_ptr())
