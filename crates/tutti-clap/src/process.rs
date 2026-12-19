@@ -822,6 +822,10 @@ pub(crate) fn flush_inactive(
 }
 
 /// `params.flush` on the audio thread, in the activation's scratch.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the plugin's call, the activation's two audio-thread facts and the call's own operands, each distinct"
+)]
 pub(crate) fn flush_audio(
     plugin: PluginPtr,
     flush: FlushFn,

@@ -1,5 +1,5 @@
 //! CLAP's draft extensions and factories, on the test plugin: each plugin-side vtable records what the host
-//! sent, and [`host_call`] makes the plugin call each draft host extension.
+//! sent, and `host_call` makes the plugin call each draft host extension.
 //!
 //! The draft extensions are chosen with [`tutti_test_set_draft_exts`] (bits of [`ext`]), the plugin's
 //! behaviour with [`tutti_test_set_draft_mode`] (bits of [`mode`], with an argument), and the answers that

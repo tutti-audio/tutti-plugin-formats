@@ -188,7 +188,7 @@ mod sealed {
 pub trait Context: sealed::Sealed {}
 
 /// A state a [`Plugin`] is in: [`Inactive`] or [`Active`], and with the `unstable-drafts` feature
-/// [`Activating`] and [`Deactivating`].
+/// `Activating` and `Deactivating`.
 pub trait State: sealed::Sealed {}
 
 /// A state a [`Plugin`] has on the main thread with its calls available: [`Inactive`] or [`Active`].

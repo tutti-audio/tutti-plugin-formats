@@ -31,12 +31,11 @@ fn lib() -> Lib {
 fn a_draft_extension_is_offered_only_when_the_app_offered_it() {
     let lib = lib();
     let _plain = make_with(&lib, &host(), INSTRUMENT, None);
-    for index in 0..DRAFT_HOST_EXTS.len() {
+    for (index, name) in DRAFT_HOST_EXTS.iter().enumerate() {
         assert_eq!(
             lib.host_call(1, op::HAS_DRAFT_EXT, index as i64),
             0,
-            "{:?}",
-            DRAFT_HOST_EXTS[index]
+            "{name:?}"
         );
     }
     let all = HostExtensions::PARAM_HOVERED

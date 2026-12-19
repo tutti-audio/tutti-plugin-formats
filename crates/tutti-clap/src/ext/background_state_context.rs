@@ -6,7 +6,7 @@
 //! the stream and the plugin's state slot; the app runs it where it likes (`run(self)`). Background save and
 //! load must not run concurrently with a main-thread one (CLAP), so while a job is out (made and not yet run
 //! to its end, or dropped) `state().save`, `state().load` and the contextual ones answer
-//! [`ErrorKind::Busy`](crate::ErrorKind::Busy). The job holds a lease on the instance as the activation jobs
+//! [`ErrorKind::Busy`]. The job holds a lease on the instance as the activation jobs
 //! do (see [`background_activation`](crate::ext::background_activation)).
 
 use std::fmt;
@@ -77,7 +77,6 @@ impl<W: Write + Send> SaveJob<W> {
     ///
     /// The stream is valid on this thread only. After the plugin was closed or dropped the call returns
     /// [`ErrorKind::Gone`] without calling the plugin.
-    #[must_use]
     pub fn run(self) -> (W, Result<(), Error>) {
         let SaveJob {
             mut writer,
@@ -126,7 +125,6 @@ impl<R> fmt::Debug for LoadJob<R> {
 impl<R: Read + Send> LoadJob<R> {
     /// Runs the plugin's `load_from_background_thread` (`[background-thread]`) on the calling thread, and
     /// frees the state slot. Returns the reader with the result; see [`SaveJob::run`].
-    #[must_use]
     pub fn run(self) -> (R, Result<(), Error>) {
         let LoadJob {
             mut reader,

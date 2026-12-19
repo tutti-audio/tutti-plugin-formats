@@ -10,6 +10,14 @@ plugin formats.
 Part of [tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats): one binding crate per plugin
 format.
 
+## Draft extensions
+
+CLAP's draft extensions and draft factories (CLAP 1.2.10's `ext/draft` and `factory/draft`) are behind the
+`unstable-drafts` cargo feature, off by default: a draft's header can change before it is final, and so can the
+binding's items for it. With the feature on, the plugin side of each draft extension, the host side the app serves,
+the two draft factories and background activation and state jobs (which the app runs on a thread of its own; the
+binding starts none) are available.
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](../../LICENSE-APACHE) or [MIT license](../../LICENSE-MIT) at

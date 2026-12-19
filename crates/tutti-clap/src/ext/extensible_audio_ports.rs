@@ -43,7 +43,7 @@ impl PluginExtensibleAudioPorts<'_, Inactive> {
     /// Asks the plugin to add a port at the end of its list (`[main-thread & !active]`).
     ///
     /// `port_type` and `details` follow
-    /// [`ConfigurationRequest`](crate::ext::configurable_audio_ports::ConfigurationRequest): a surround port
+    /// [`ConfigurationRequest`]: a surround port
     /// has a map of one id per channel, an ambisonic port a config, any other port no details.
     ///
     /// # Errors

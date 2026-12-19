@@ -43,3 +43,36 @@ pub use raw_window_handle;
 pub use rgb;
 
 pub use error::{ActivateError, DeactivateError, Error, ErrorKind, Operation};
+
+/// Without the `unstable-drafts` feature none of the draft items exist: each block names one and fails to
+/// compile for that reason (E0432 an unresolved import, E0599 a missing variant, constant or method).
+///
+/// ```compile_fail,E0432
+/// use tutti_clap::events::space;
+/// ```
+///
+/// ```compile_fail,E0432
+/// use tutti_clap::ext::scratch_memory::ScratchPool;
+/// ```
+///
+/// ```compile_fail,E0599
+/// let _ = tutti_clap::host::HostExtensions::UNDO;
+/// ```
+///
+/// ```compile_fail,E0599
+/// let _ = tutti_clap::ext::gui::WindowApi::Webview;
+/// ```
+///
+/// ```compile_fail,E0599
+/// fn triggers(entry: &tutti_clap::entry::Entry) {
+///     let _ = entry.plugin_invalidation_factory();
+/// }
+/// ```
+///
+/// ```compile_fail,E0599
+/// fn background(plugin: tutti_clap::plugin::Plugin<tutti_clap::plugin::Inactive>) {
+///     let _ = plugin.save_in_background(Vec::<u8>::new(), todo!());
+/// }
+/// ```
+#[cfg(not(feature = "unstable-drafts"))]
+const _DRAFTS_ARE_ABSENT: () = ();

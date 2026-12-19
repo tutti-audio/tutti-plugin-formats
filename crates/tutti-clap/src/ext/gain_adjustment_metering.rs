@@ -18,7 +18,7 @@ use crate::plugin::{Audio, PluginPtr};
 /// # use tutti_units::Db;
 /// fn reduction(audio: &mut AudioThread<'_>) -> Option<Db> {
 ///     let db = audio.gain_adjustment_metering()?.get();
-///     Db::try_from(db).ok()
+///     db.is_finite().then(|| Db::new(db))
 /// }
 /// # let _ = reduction;
 /// ```
@@ -40,8 +40,8 @@ impl<C> PluginGainAdjustmentMetering<'_, C> {
 impl PluginGainAdjustmentMetering<'_, Audio> {
     /// The gain adjustment of the last sample of the last processed block, in dB (`[audio-thread]`): zero is
     /// none (or the plugin is not processing), negative is a reduction, positive an expansion. The raw
-    /// answer, so a plugin's NaN is the caller's to see; [`Db`](tutti_units::Db) converts it with
-    /// `TryFrom<f64>`. `0.0` when the plugin has no `get`.
+    /// answer, so a plugin's NaN is the caller's to see ([`Db::new`](tutti_units::Db::new) takes any
+    /// float). `0.0` when the plugin has no `get`.
     #[must_use]
     pub fn get(&mut self) -> f64 {
         self.view.ext().get.map_or(0.0, |get| {

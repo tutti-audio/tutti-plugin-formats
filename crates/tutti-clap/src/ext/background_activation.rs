@@ -27,6 +27,10 @@ use crate::plugin::{PluginPtr, Ready, Role};
 use crate::shared::Shared;
 
 /// What a transition job's call came to.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one value per job, taken once by `finish`; boxing it would allocate for nothing"
+)]
 pub(crate) enum Outcome {
     /// `activate_from_background_thread`: the activation to install, or why there is none.
     Activated(Result<Ready, Error>),
