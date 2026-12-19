@@ -30,9 +30,15 @@ use crate::shared::{GUI_EMBEDDED, GUI_FLOATING, GUI_NONE, Shared};
 /// use tutti_clap::ext::gui::WindowApi;
 ///
 /// assert_eq!(WindowApi::X11.as_str(), "x11");
-/// assert_eq!(WindowApi::from_name("x11"), WindowApi::X11);
-/// assert_eq!(WindowApi::from_name("Bob"), WindowApi::Other("Bob".to_owned()));
+/// assert_eq!(WindowApi::X11.to_string(), "x11");
+/// assert_eq!(WindowApi::from("x11"), WindowApi::X11);
+/// assert_eq!(WindowApi::from("Bob").as_str(), "Bob");
+/// assert!(matches!(WindowApi::from("Bob"), WindowApi::Other(_)));
 /// ```
+///
+/// One name is one value: [`From<&str>`] is the only way to make an [`Other`](Self::Other), so it never
+/// holds a name CLAP defines, and `Eq` and `Hash` agree with the name, with or without the
+/// `unstable-drafts` feature. `Display` and `AsRef<str>` give the name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum WindowApi {
@@ -46,30 +52,68 @@ pub enum WindowApi {
     X11,
     /// `wayland`: only floating windows (gui.h: embedding is not supported).
     Wayland,
-    /// `webview` (draft): the plugin's gui is a web page the host shows; the parent is given with
-    /// [`PluginGui::set_parent_webview`]. Sizes are logical: the host does not call `set_scale`.
-    #[cfg(feature = "unstable-drafts")]
+    /// `webview` (draft `clap.webview/3`): the plugin's gui is a web page the host shows. The variant is
+    /// always there, so one name is one value in every build; the gui calls that need the webview extension
+    /// (`PluginGui::set_parent_webview`) exist with the `unstable-drafts` feature, and without it
+    /// [`PluginGui::create`] refuses this api. Sizes are logical: the host does not call `set_scale`.
     Webview,
-    /// Any other name a plugin gives.
-    Other(String),
+    /// Any other name a plugin gives, a name CLAP does not define.
+    Other(UnknownWindowApi),
 }
 
-impl WindowApi {
-    /// The API CLAP names `name`, or [`Other`](Self::Other).
+/// A window api name CLAP does not define: made only by [`WindowApi::from`], so it never holds a name the
+/// other variants spell.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct UnknownWindowApi(String);
+
+impl UnknownWindowApi {
+    /// The name.
     #[must_use]
-    pub fn from_name(name: &str) -> WindowApi {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for UnknownWindowApi {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl AsRef<str> for UnknownWindowApi {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for WindowApi {
+    /// The API CLAP names `name`, or [`Other`](Self::Other).
+    fn from(name: &str) -> Self {
         match name {
             "win32" => Self::Win32,
             "cocoa" => Self::Cocoa,
             "uikit" => Self::UiKit,
             "x11" => Self::X11,
             "wayland" => Self::Wayland,
-            #[cfg(feature = "unstable-drafts")]
             "webview" => Self::Webview,
-            other => Self::Other(other.to_owned()),
+            other => Self::Other(UnknownWindowApi(other.to_owned())),
         }
     }
+}
 
+impl fmt::Display for WindowApi {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl AsRef<str> for WindowApi {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl WindowApi {
     /// CLAP's name of the API.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -79,9 +123,8 @@ impl WindowApi {
             Self::UiKit => "uikit",
             Self::X11 => "x11",
             Self::Wayland => "wayland",
-            #[cfg(feature = "unstable-drafts")]
             Self::Webview => "webview",
-            Self::Other(name) => name,
+            Self::Other(name) => name.as_str(),
         }
     }
 
@@ -92,7 +135,6 @@ impl WindowApi {
             Self::UiKit => CLAP_WINDOW_API_UIKIT,
             Self::X11 => CLAP_WINDOW_API_X11,
             Self::Wayland => CLAP_WINDOW_API_WAYLAND,
-            #[cfg(feature = "unstable-drafts")]
             Self::Webview => clap_sys::ext::draft::webview::CLAP_WINDOW_API_WEBVIEW,
             Self::Other(name) => return CString::new(name.as_str()).ok(),
         };
@@ -409,10 +451,7 @@ impl<C: Main> PluginGui<'_, C> {
         }
         // SAFETY: the plugin sets `api` to one of its NUL-terminated `CLAP_WINDOW_API_*` constants.
         let name = unsafe { CStr::from_ptr(api) }.to_str().ok()?;
-        Some((
-            WindowApi::from_name(name),
-            Embedding::from_floating(floating),
-        ))
+        Some((WindowApi::from(name), Embedding::from_floating(floating)))
     }
 
     /// Creates the gui's resources (`create`); it is not visible until [`show`](Self::show). `api` may be
@@ -427,12 +466,13 @@ impl<C: Main> PluginGui<'_, C> {
         if self.slot.is_created() {
             return Err(invalid(op, "a gui exists already"));
         }
-        // A webview named as an `Other` is the webview: the binding's rules for it apply either way.
-        #[cfg(feature = "unstable-drafts")]
-        let api = match api {
-            Some(WindowApi::Other(name)) if name == "webview" => Some(WindowApi::Webview),
-            other => other,
-        };
+        #[cfg(not(feature = "unstable-drafts"))]
+        if matches!(api, Some(WindowApi::Webview)) {
+            return Err(invalid(
+                op,
+                "the webview api is a draft: it needs unstable-drafts",
+            ));
+        }
         #[cfg(feature = "unstable-drafts")]
         if matches!(api, Some(WindowApi::Webview)) && embedding == Embedding::Floating {
             return Err(invalid(op, "a webview gui is embedded"));
@@ -509,7 +549,6 @@ impl<C: Main> PluginGui<'_, C> {
         if matches!(self.slot.api, Some(WindowApi::Cocoa | WindowApi::UiKit)) {
             return Ok(false);
         }
-        #[cfg(feature = "unstable-drafts")]
         if matches!(self.slot.api, Some(WindowApi::Webview)) {
             return Ok(false);
         }

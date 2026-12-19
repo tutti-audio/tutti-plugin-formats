@@ -117,10 +117,6 @@ pub use error::{
 /// ```
 ///
 /// ```compile_fail,E0599
-/// let _ = tutti_clap::ext::gui::WindowApi::Webview;
-/// ```
-///
-/// ```compile_fail,E0599
 /// fn triggers(entry: &tutti_clap::entry::Entry) {
 ///     let _ = entry.plugin_invalidation_factory();
 /// }

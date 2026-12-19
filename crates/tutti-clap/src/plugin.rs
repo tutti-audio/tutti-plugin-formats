@@ -75,6 +75,12 @@ use crate::version::Version;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct InstanceId(u64);
 
+impl fmt::Display for InstanceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
 impl InstanceId {
     /// A new id, unique in this process.
     pub(crate) fn next() -> Self {
@@ -112,6 +118,17 @@ pub struct Descriptor {
     pub description: Option<String>,
     /// The feature strings; the [`plugin_features`](crate::plugin_features) consts compare against them.
     pub features: Vec<String>,
+}
+
+impl fmt::Display for Descriptor {
+    /// `name (id) version`, or `name (id)` when the plugin gave no version: what a host prints first.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.name, self.id)?;
+        match &self.version {
+            Some(version) => write!(f, " {version}"),
+            None => Ok(()),
+        }
+    }
 }
 
 fn utf8_error(source: std::str::Utf8Error) -> Error {
@@ -700,6 +717,10 @@ impl<S: State> Plugin<S> {
 
     /// How many host callbacks of this plugin panicked and were stopped, and how many panics in the app's
     /// `Write` or `Read` a state stream caught.
+    ///
+    /// This and [`misthreaded`](Self::misthreaded) count calls, so they are plain `u64`s; the counts of
+    /// lost events ([`host_events_lost`](Self::host_events_lost), [`refused_events`](Self::refused_events))
+    /// are [`Losses`].
     #[must_use]
     pub fn panicked(&self) -> u64 {
         self.inner.shared.panicked()

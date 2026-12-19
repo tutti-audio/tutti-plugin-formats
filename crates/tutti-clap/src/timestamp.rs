@@ -1,5 +1,6 @@
 //! `clap_timestamp` (timestamp.h): seconds since the Unix epoch, where 0 is "unknown".
 
+use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A point in time as CLAP gives it: the number of seconds since the Unix epoch, `0` when unknown.
@@ -22,6 +23,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Timestamp(u64);
+
+impl fmt::Display for Timestamp {
+    /// The seconds since the Unix epoch, or `unknown`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.is_known() {
+            fmt::Display::fmt(&self.0, f)
+        } else {
+            f.write_str("unknown")
+        }
+    }
+}
 
 impl Timestamp {
     /// `CLAP_TIMESTAMP_UNKNOWN`.

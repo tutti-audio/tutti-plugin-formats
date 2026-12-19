@@ -279,7 +279,7 @@ fn a_request_the_plugin_cannot_take_is_refused_by_it() {
         direction: Direction::Output,
         port_index: 0,
         channel_count: 3,
-        port_type: Some(PortType::Other("vendor.wide".into())),
+        port_type: Some(PortType::from("vendor.wide")),
         details: PortDetails::None,
     }];
     assert!(!ports.can_apply_configuration(&wide));
@@ -319,7 +319,7 @@ fn details_that_do_not_match_the_port_type_never_reach_the_plugin() {
         // Details on a stereo port.
         request(Some(PortType::Stereo), 2, PortDetails::Surround(&[0, 1])),
         // A port type that holds a NUL.
-        request(Some(PortType::Other("a\0b".into())), 2, PortDetails::None),
+        request(Some(PortType::from("a\0b")), 2, PortDetails::None),
     ];
     for requests in &bad {
         assert!(!ports.can_apply_configuration(requests));
@@ -502,7 +502,7 @@ fn a_port_type_name_clap_defines_is_the_same_type_however_it_is_spelled() {
             direction: Direction::Output,
             port_index: 0,
             channel_count,
-            port_type: Some(PortType::Other(name.into())),
+            port_type: Some(PortType::from(name)),
             details,
         }]
     };

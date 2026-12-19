@@ -206,6 +206,12 @@ impl Entry {
         Ok(Entry { data, slot })
     }
 
+    /// The path the library was opened from, resolved to its canonical form.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.data.path
+    }
+
     /// The CLAP version the library implements.
     #[must_use]
     pub fn clap_version(&self) -> Version {

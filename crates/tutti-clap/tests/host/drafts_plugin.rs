@@ -739,12 +739,10 @@ fn a_webview_gui_is_given_its_null_parent_and_other_guis_are_refused_it() {
         ErrorKind::InvalidInput,
         "a webview is embedded"
     );
-    // `Other("webview")` is the webview, with the same rules.
-    gui.create(
-        Some(WindowApi::Other("webview".into())),
-        Embedding::Embedded,
-    )
-    .unwrap();
+    // The name "webview" is the webview, with the same rules.
+    assert_eq!(WindowApi::from("webview"), WindowApi::Webview);
+    gui.create(Some(WindowApi::from("webview")), Embedding::Embedded)
+        .unwrap();
     assert!(!gui.set_scale(2.0).unwrap());
     gui.set_parent_webview().unwrap();
     gui.destroy();

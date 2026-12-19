@@ -34,8 +34,7 @@ pub enum PortDetails<'a> {
 /// `details` must match `port_type`, as the header casts `port_details` by it: a
 /// [`Surround`](PortType::Surround) port has [`PortDetails::Surround`] with one id per channel, an
 /// [`Ambisonic`](PortType::Ambisonic) port has [`PortDetails::Ambisonic`], any other port has
-/// [`PortDetails::None`]. A [`PortType::Other`] holding a name CLAP defines (`"surround"`, ...) counts as
-/// that type. A mono port has one channel and a stereo port two; a surround map holds one distinct
+/// [`PortDetails::None`]. A [`PortType`] made from a name CLAP defines (`"surround"`, ...) is that type. A mono port has one channel and a stereo port two; a surround map holds one distinct
 /// [`SurroundChannel`] id per channel. The calls refuse a request that does not hold, with
 /// [`ErrorKind::InvalidInput`], before the plugin is called.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,11 +67,7 @@ pub(crate) fn build(
     let mut ambisonic = Vec::with_capacity(requests.len());
     let mut kinds = Vec::with_capacity(requests.len());
     for request in requests {
-        // A name CLAP defines is the same type however it is spelled.
-        let port_type = match &request.port_type {
-            Some(PortType::Other(name)) => Some(PortType::from(name.as_str())),
-            other => other.clone(),
-        };
+        let port_type = request.port_type.clone();
         match (&port_type, request.details) {
             (Some(PortType::Surround), PortDetails::Surround(map)) => {
                 if map.len() != request.channel_count as usize {

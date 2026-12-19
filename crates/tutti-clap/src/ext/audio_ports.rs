@@ -1,6 +1,7 @@
 //! `audio-ports.h`: the audio ports a plugin describes, and the rescans it may ask the host for.
 
 use std::ffi::{CStr, c_char};
+use std::fmt;
 use std::marker::PhantomData;
 use std::ptr;
 use std::str::Utf8Error;
@@ -40,6 +41,15 @@ pub enum Direction {
     Output,
 }
 
+impl fmt::Display for Direction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Direction::Input => "input",
+            Direction::Output => "output",
+        })
+    }
+}
+
 impl Direction {
     /// CLAP's `is_input`.
     #[must_use]
@@ -56,9 +66,15 @@ impl Direction {
 /// use tutti_clap::ext::audio_ports::PortType;
 ///
 /// assert_eq!(PortType::Stereo.as_str(), "stereo");
-/// assert_eq!(PortType::from("vendor.quad"), PortType::Other("vendor.quad".into()));
+/// assert_eq!(PortType::Stereo.to_string(), "stereo");
 /// assert_eq!(PortType::from("surround"), PortType::Surround);
+/// assert_eq!(PortType::from("vendor.quad").as_str(), "vendor.quad");
+/// assert!(matches!(PortType::from("vendor.quad"), PortType::Other(_)));
 /// ```
+///
+/// One name is one value: [`From<&str>`] is the only way to make an [`Other`](Self::Other), so it never
+/// holds a name CLAP defines, and `Eq` and `Hash` agree with the name. `Display` and `AsRef<str>` give the
+/// name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PortType {
@@ -70,8 +86,33 @@ pub enum PortType {
     Surround,
     /// `CLAP_PORT_AMBISONIC` (the [`ambisonic`](crate::ext::ambisonic) extension reads its format).
     Ambisonic,
-    /// Another extension's port type.
-    Other(String),
+    /// Another extension's port type, a name CLAP does not define.
+    Other(UnknownPortType),
+}
+
+/// A port type name CLAP does not define: made only by [`PortType::from`], so it never holds a name the
+/// other variants spell.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct UnknownPortType(String);
+
+impl UnknownPortType {
+    /// The name.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for UnknownPortType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl AsRef<str> for UnknownPortType {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
 }
 
 impl PortType {
@@ -83,7 +124,7 @@ impl PortType {
             PortType::Stereo => "stereo",
             PortType::Surround => "surround",
             PortType::Ambisonic => "ambisonic",
-            PortType::Other(name) => name,
+            PortType::Other(name) => name.as_str(),
         }
     }
 
@@ -120,8 +161,20 @@ impl From<&str> for PortType {
             "stereo" => PortType::Stereo,
             "surround" => PortType::Surround,
             "ambisonic" => PortType::Ambisonic,
-            other => PortType::Other(other.to_owned()),
+            other => PortType::Other(UnknownPortType(other.to_owned())),
         }
+    }
+}
+
+impl fmt::Display for PortType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl AsRef<str> for PortType {
+    fn as_ref(&self) -> &str {
+        self.as_str()
     }
 }
 

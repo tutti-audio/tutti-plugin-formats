@@ -16,6 +16,9 @@
 //! }
 //! ```
 //!
+//! The named iterators these views hand out are `ExactSizeIterator + FusedIterator` and not
+//! `DoubleEndedIterator`: a walk is a round trip to the plugin per item, in index order.
+//!
 //! Every view is `!Send` and `!Sync`, whatever its context: it carries CLAP's thread annotations, which hold only
 //! on the thread of the handle it was taken from (the crate docs' "Threads" section has the pinned cases).
 //!

@@ -67,9 +67,7 @@ fn beat_time_is_clap_fixed_point_with_a_2_pow_31_factor() {
 #[test]
 fn a_beat_count_outside_the_fixed_point_range_is_refused() {
     let too_far = Beat::new(2.0 * (i64::MAX as f64 / BEATTIME_FACTOR as f64));
-    assert_eq!(
-        BeatTime::try_round_from(too_far),
-        Err(OutOfFixedRange(too_far.get()))
-    );
+    let error: OutOfFixedRange = BeatTime::try_round_from(too_far).unwrap_err();
+    assert_eq!(error.value(), too_far.get());
     assert!(BeatTime::try_round_from(Beat::new(f64::NAN)).is_err());
 }

@@ -1,5 +1,6 @@
 //! `note-ports.h`: the note ports a plugin describes, and the dialects a host sends.
 
+use std::fmt;
 use std::marker::PhantomData;
 
 use bitflags::bitflags;
@@ -51,6 +52,17 @@ pub enum NoteDialect {
     MidiMpe,
     /// MIDI 2.0.
     Midi2,
+}
+
+impl fmt::Display for NoteDialect {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Clap => "clap",
+            Self::Midi => "midi",
+            Self::MidiMpe => "midi mpe",
+            Self::Midi2 => "midi2",
+        })
+    }
 }
 
 impl From<NoteDialect> for u32 {

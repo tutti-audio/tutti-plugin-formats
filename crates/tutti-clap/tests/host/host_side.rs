@@ -455,7 +455,7 @@ fn a_track_that_cannot_be_given_to_a_plugin_is_refused_and_changes_nothing() {
             ..TrackInfo::default()
         },
         TrackInfo {
-            audio: Some((2, Some(PortType::Other("a\0".into())))),
+            audio: Some((2, Some(PortType::from("a\0")))),
             ..TrackInfo::default()
         },
     ];

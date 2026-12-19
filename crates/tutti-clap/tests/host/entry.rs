@@ -113,3 +113,14 @@ fn the_plugin_factory_is_offered_and_an_unknown_factory_is_not() {
     assert!(entry.raw_factory(c"clap.no-such-factory/1").is_none());
     assert!(entry.raw_factory(c"clap.plugin-factory").is_some());
 }
+
+#[test]
+fn the_entry_knows_the_canonical_path_it_was_opened_from() {
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    assert_eq!(entry.path(), std::fs::canonicalize(&lib.path).unwrap());
+    assert_eq!(
+        tutti_clap::version::Version::new(1, 2, 10),
+        tutti_clap::version::Version::CURRENT
+    );
+}

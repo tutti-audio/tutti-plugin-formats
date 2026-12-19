@@ -1,5 +1,6 @@
 //! `render.h`: whether a plugin has realtime pressure.
 
+use std::fmt;
 use std::marker::PhantomData;
 
 use clap_sys::ext::render::{
@@ -28,6 +29,15 @@ pub enum RenderMode {
     Realtime,
     /// Processing without realtime pressure: the plugin may use costlier algorithms.
     Offline,
+}
+
+impl fmt::Display for RenderMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Realtime => "realtime",
+            Self::Offline => "offline",
+        })
+    }
 }
 
 impl From<RenderMode> for i32 {

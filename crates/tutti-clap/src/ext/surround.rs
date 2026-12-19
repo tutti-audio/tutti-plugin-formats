@@ -1,5 +1,6 @@
 //! `surround.h`: the channel map of a surround port.
 
+use std::fmt;
 use std::marker::PhantomData;
 
 use bitflags::bitflags;
@@ -74,6 +75,13 @@ pub enum SurroundChannel {
     TSL,
     /// Top side right.
     TSR,
+}
+
+impl fmt::Display for SurroundChannel {
+    /// The channel's CLAP name without the `CLAP_SURROUND_` prefix: `FL`, `LFE`, `TSR`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self, f)
+    }
 }
 
 const CHANNELS: [(SurroundChannel, u32, Speaker); 20] = [

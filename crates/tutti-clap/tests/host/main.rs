@@ -4,6 +4,7 @@
 mod alloc_count;
 mod auto_traits;
 mod conformance;
+mod display;
 #[cfg(feature = "unstable-drafts")]
 mod drafts_background;
 #[cfg(feature = "unstable-drafts")]

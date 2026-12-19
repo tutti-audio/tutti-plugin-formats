@@ -11,7 +11,15 @@ pub const SECTIME_FACTOR: i64 = clap_sys::fixedpoint::CLAP_SECTIME_FACTOR;
 /// A fixed-point value could not be made: the float is not finite or does not fit.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 #[error("{0} does not fit CLAP's 31-bit fixed point")]
-pub struct OutOfFixedRange(pub f64);
+pub struct OutOfFixedRange(f64);
+
+impl OutOfFixedRange {
+    /// The float that did not fit.
+    #[must_use]
+    pub fn value(self) -> f64 {
+        self.0
+    }
+}
 
 macro_rules! fixed {
     ($(#[$doc:meta])* $name:ident, $factor:ident, $float:ident) => {

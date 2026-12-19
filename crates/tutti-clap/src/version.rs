@@ -26,6 +26,16 @@ pub struct Version {
 }
 
 impl Version {
+    /// The version `major.minor.revision`.
+    #[must_use]
+    pub const fn new(major: u32, minor: u32, revision: u32) -> Self {
+        Self {
+            major,
+            minor,
+            revision,
+        }
+    }
+
     /// The CLAP version this crate implements (1.2.10).
     pub const CURRENT: Version = Version::from_raw(clap_sys::version::CLAP_VERSION);
 

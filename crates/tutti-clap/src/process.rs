@@ -42,6 +42,17 @@ pub enum ProcessStatus {
     Sleep,
 }
 
+impl fmt::Display for ProcessStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Continue => "continue",
+            Self::ContinueIfNotQuiet => "continue if not quiet",
+            Self::Tail => "tail",
+            Self::Sleep => "sleep",
+        })
+    }
+}
+
 /// One block's arguments: build it with [`new`](Self::new) and the methods below.
 ///
 /// `F` is the sample type: `f32` fills `data32`, `f64` fills `data64`. Port slots are positional: input

@@ -156,7 +156,7 @@ fn an_embedded_gui_forwards_each_call_with_its_arguments() {
     assert!(gui.is_api_supported(WindowApi::X11, Embedding::Embedded));
     assert!(!gui.is_api_supported(WindowApi::Wayland, Embedding::Embedded));
     assert!(gui.is_api_supported(WindowApi::Wayland, Embedding::Floating));
-    assert!(!gui.is_api_supported(WindowApi::Other("a\0b".into()), Embedding::Floating));
+    assert!(!gui.is_api_supported(WindowApi::from("a\0b"), Embedding::Floating));
     assert_eq!(
         gui.preferred_api(),
         Some((WindowApi::X11, Embedding::Embedded))
@@ -347,13 +347,13 @@ fn a_call_before_create_is_refused_and_create_checks_its_arguments() {
         "an embedded window needs an api"
     );
     assert_eq!(
-        gui.create(Some(WindowApi::Other("x\0".into())), Embedding::Floating)
+        gui.create(Some(WindowApi::from("x\0")), Embedding::Floating)
             .unwrap_err()
             .kind(),
         ErrorKind::InvalidInput
     );
     assert_eq!(
-        gui.create(Some(WindowApi::Other("nope".into())), Embedding::Floating)
+        gui.create(Some(WindowApi::from("nope")), Embedding::Floating)
             .unwrap_err()
             .kind(),
         ErrorKind::Refused,
@@ -919,4 +919,18 @@ fn resize_hints_changed_and_closed_are_levels_from_any_thread() {
         "a destroyed gui wins over a later close"
     );
     assert_eq!(plugin.take_notices().gui.closed, None);
+}
+
+#[cfg(not(feature = "unstable-drafts"))]
+#[test]
+fn the_webview_api_is_a_name_and_a_gui_for_it_needs_the_drafts() {
+    let lib = Lib::plain();
+    let mut plugin = make_with(&lib, &host(), INSTRUMENT, None);
+    let mut gui = plugin.gui().unwrap();
+    assert_eq!(WindowApi::from("webview"), WindowApi::Webview);
+    let error = gui
+        .create(Some(WindowApi::Webview), Embedding::Embedded)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(error.operation(), Operation::GuiCreate);
 }

@@ -28,6 +28,12 @@ use crate::plugin::InstanceId;
 #[unit(range(min = 0, max = 2147483647))]
 pub struct NoteId(i32);
 
+impl std::fmt::Display for NoteId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
 /// The port index of a CLAP note event: `0..=i16::MAX`. CLAP's `-1` wildcard is `None` in a
 /// [`NoteAddress`].
 ///
@@ -42,6 +48,12 @@ pub struct NoteId(i32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
 #[unit(range(min = 0, max = 32767))]
 pub struct PortIndex(i16);
+
+impl std::fmt::Display for PortIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
 
 /// The pan note expression: `0` left, `0.5` centre, `1` right.
 ///
