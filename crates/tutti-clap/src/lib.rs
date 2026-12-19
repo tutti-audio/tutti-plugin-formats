@@ -97,7 +97,9 @@ pub mod version;
 pub use raw_window_handle;
 pub use rgb;
 
-pub use error::{ActivateError, DeactivateError, Error, ErrorKind, Operation};
+pub use error::{
+    ActivateError, CloseError, DeactivateError, Error, ErrorKind, IncompatibleVersion, Operation,
+};
 
 /// Without the `unstable-drafts` feature none of the draft items exist: each block names one and fails to
 /// compile for that reason (E0432 an unresolved import, E0599 a missing variant, constant or method).

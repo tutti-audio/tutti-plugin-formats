@@ -150,8 +150,8 @@ impl<C: Main> PluginPresetLoad<'_, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, when the path or the key holds a NUL (or the
-    /// path is not UTF-8 off unix); [`ErrorKind::Refused`] when the plugin returns false or has no
-    /// `from_location`.
+    /// path is not UTF-8 off unix); [`ErrorKind::Refused`] when the plugin returns false;
+    /// [`ErrorKind::Malformed`] when it has no `from_location`.
     pub fn from_location(
         &self,
         location: PresetLocation<'_>,
@@ -170,7 +170,7 @@ impl<C: Main> PluginPresetLoad<'_, C> {
         let Some(from_location) = self.view.ext().from_location else {
             return Err(Error::new(
                 Operation::PresetLoadFromLocation,
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the plugin has no from_location",
             ));
         };

@@ -61,7 +61,7 @@ fn a_descriptor_that_is_not_utf8_is_an_error_never_repaired() {
         .unwrap()
         .plugin_descriptor(2)
         .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Io);
+    assert_eq!(error.kind(), ErrorKind::Malformed);
 }
 
 #[test]

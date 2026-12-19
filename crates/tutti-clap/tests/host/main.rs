@@ -15,6 +15,7 @@ mod drafts_plugin;
 #[cfg(feature = "unstable-drafts")]
 mod drafts_scratch;
 mod entry;
+mod errors;
 mod events;
 mod factory;
 mod fixture;

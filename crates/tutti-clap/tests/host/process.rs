@@ -1,13 +1,13 @@
 //! `process`: what the plugin saw is exactly what the host passed, and every refusal comes before the call.
 
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
-use tutti_clap::ErrorKind;
 use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
 use tutti_clap::events::{Transport, TransportFlags};
 use tutti_clap::fixedpoint::{BEATTIME_FACTOR, BeatTime};
 use tutti_clap::plugin::{Active, AudioThread, Plugin, Processor};
 use tutti_clap::process::{Process, ProcessStatus};
-use tutti_clap_test_plugin::kind;
+use tutti_clap::{ErrorKind, Operation};
+use tutti_clap_test_plugin::{fault, kind};
 use tutti_units::Frame;
 use tutti_units::Samples;
 
@@ -491,7 +491,7 @@ fn the_process_status_maps_and_an_error_status_is_an_error() {
         .unwrap_err();
     assert_eq!(
         error.kind(),
-        ErrorKind::Incompatible,
+        ErrorKind::Malformed,
         "a status CLAP does not define"
     );
 }
@@ -512,4 +512,35 @@ fn process_inside_a_realtime_scope_never_blocks_or_allocates_state() {
     // A debug build of the lock panics on a wait inside a scope: this passes only if `enter` and
     // `process` never wait.
     run_silent_block(&mut audio);
+}
+
+#[test]
+fn a_plugin_without_start_processing_is_malformed_not_refused() {
+    let lib = Lib::plain();
+    lib.set_fault(fault::NO_START_PROCESSING);
+    let entry = lib.entry();
+    let (_plugin, mut processor) = activate(make(&entry, INSTRUMENT));
+    let mut audio = processor.enter().unwrap();
+    let error = audio.start_processing().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Malformed);
+    assert_eq!(error.operation(), Operation::StartProcessing);
+    assert!(!audio.is_processing());
+}
+
+#[test]
+fn a_plugin_without_process_is_malformed_not_refused() {
+    let lib = Lib::plain();
+    lib.set_fault(fault::NO_PROCESS);
+    let entry = lib.entry();
+    let (_plugin, mut processor) = activate(make(&entry, INSTRUMENT));
+    let mut audio = start(&mut processor, &lib);
+    let mut data = [0f32; 2 * FRAMES];
+    let mut out = [AudioBufferMut::from(
+        PlanesMut::new(&mut data, stereo()).unwrap(),
+    )];
+    let error = audio
+        .process(Process::<f32>::new(frames()).audio_outputs(&mut out))
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Malformed);
+    assert_eq!(error.operation(), Operation::Process);
 }

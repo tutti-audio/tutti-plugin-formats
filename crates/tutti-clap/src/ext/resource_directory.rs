@@ -94,7 +94,7 @@ impl<C: Main> PluginResourceDirectory<'_, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, when the path is not absolute ("path must be
-    /// absolute", resource-directory.h) or holds a NUL; [`ErrorKind::Refused`] when the plugin has no
+    /// absolute", resource-directory.h) or holds a NUL; [`ErrorKind::Malformed`] when the plugin has no
     /// `set_directory`.
     pub fn set_directory(
         &mut self,
@@ -124,7 +124,7 @@ impl<C: Main> PluginResourceDirectory<'_, C> {
         let set = self.view.ext().set_directory.ok_or_else(|| {
             Error::new(
                 operation,
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the plugin has no set_directory",
             )
         })?;
@@ -152,9 +152,9 @@ impl<C: Main> PluginResourceDirectory<'_, C> {
     /// count is read now, and each item asks the plugin for one index, growing the binding's own buffer for
     /// a path longer than it.
     ///
-    /// An item is an `Err` when the plugin answers -1 ([`ErrorKind::Refused`]), a path that is not UTF-8
-    /// ([`ErrorKind::Io`]), or a path that is absolute or has a `..` component ([`ErrorKind::InvalidInput`]:
-    /// the host may delete files by these paths, so a path leaving the directory is refused).
+    /// An item is an [`ErrorKind::Malformed`] `Err` when the plugin answers -1 for an index below the count,
+    /// a path that is not UTF-8, or a path that is absolute or has a `..` component (the host may delete files
+    /// by these paths, so a path leaving the directory is refused).
     pub fn files(&mut self) -> Files<'_> {
         let end = self.view.ext().get_files_count.map_or(0, |count| {
             // SAFETY: the plugin's own function, on the main thread.
@@ -204,10 +204,10 @@ impl fmt::Debug for Files<'_> {
 impl Files<'_> {
     fn read(&mut self, index: u32) -> Result<PathBuf, Error> {
         let operation = Operation::ResourceDirectoryFiles;
-        let refused = |reason| Error::new(operation, ErrorKind::Refused, reason);
+        let malformed = |reason| Error::new(operation, ErrorKind::Malformed, reason);
         let get = self
             .get
-            .ok_or_else(|| refused("the plugin has no get_file_path"))?;
+            .ok_or_else(|| malformed("the plugin has no get_file_path"))?;
         for _ in 0..2 {
             let capacity = u32::try_from(self.buffer.len()).unwrap_or(u32::MAX);
             // SAFETY: the plugin's own function, on the main thread; the buffer is writable for `capacity`
@@ -221,14 +221,16 @@ impl Files<'_> {
                 )
             };
             let Ok(n) = usize::try_from(n) else {
-                return Err(refused("the plugin has no path for this index"));
+                return Err(malformed(
+                    "the plugin has no path for an index below the count",
+                ));
             };
             if n >= self.buffer.len() {
                 // The path (and its NUL) does not fit: grow once, to what the plugin said it needs.
                 if n >= MAX_PATH {
                     return Err(Error::new(
                         operation,
-                        ErrorKind::InvalidInput,
+                        ErrorKind::Malformed,
                         "the plugin's path is longer than the binding reads",
                     ));
                 }
@@ -238,7 +240,12 @@ impl Files<'_> {
             let bytes = &self.buffer[..n];
             let end = bytes.iter().position(|&b| b == 0).unwrap_or(n);
             let text = std::str::from_utf8(&bytes[..end]).map_err(|e| {
-                Error::with_source(operation, ErrorKind::Io, "a resource path is not UTF-8", e)
+                Error::with_source(
+                    operation,
+                    ErrorKind::Malformed,
+                    "a resource path is not UTF-8",
+                    e,
+                )
             })?;
             let path = Path::new(text);
             if path.is_absolute()
@@ -252,13 +259,13 @@ impl Files<'_> {
             {
                 return Err(Error::new(
                     operation,
-                    ErrorKind::InvalidInput,
+                    ErrorKind::Malformed,
                     "a resource path must be relative and stay inside the directory",
                 ));
             }
             return Ok(path.to_path_buf());
         }
-        Err(refused("the plugin's path grew while it was read"))
+        Err(malformed("the plugin's path grew while it was read"))
     }
 }
 

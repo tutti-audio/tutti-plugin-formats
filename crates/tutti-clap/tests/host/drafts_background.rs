@@ -199,7 +199,7 @@ fn a_close_that_cannot_finish_cancels_and_closes_nothing() {
     std::thread::scope(|s| {
         let runner = s.spawn(move || save.run());
         lib.gate(1);
-        let plugin = plugin.close().unwrap_err();
+        let plugin = plugin.close().unwrap_err().into_inner();
         // Nothing was canceled or closed: the deactivation still runs and calls the plugin.
         lib.gate(2);
         let (_writer, result) = runner.join().unwrap();
@@ -223,7 +223,7 @@ fn a_deactivating_plugin_is_given_back_by_close_on_the_thread_that_holds_its_rol
     let (plugin, job) = plugin.deactivate_in_background().unwrap();
     // This thread holds the role; the job (not run) would wait for it, so a drop could never end.
     let audio = processor.enter().unwrap();
-    let plugin = plugin.close().unwrap_err();
+    let plugin = plugin.close().unwrap_err().into_inner();
     drop(audio);
     let done = job.run();
     let _ = plugin.finish(done).unwrap();
@@ -312,7 +312,7 @@ fn close_gives_the_plugin_back_while_a_job_runs() {
         let runner = s.spawn(move || job.run());
         lib.gate(1);
         // The job is inside the plugin: close does not wait, it gives the plugin back.
-        let plugin = plugin.close().unwrap_err();
+        let plugin = plugin.close().unwrap_err().into_inner();
         assert!(lib.of_kind(base_kind::DESTROY).is_empty());
         lib.gate(2);
         drop(runner.join().unwrap());

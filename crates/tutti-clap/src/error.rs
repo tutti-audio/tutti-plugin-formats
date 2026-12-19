@@ -1,9 +1,11 @@
 //! The crate's error: which operation was refused, and why.
 
+use std::borrow::Cow;
 use std::error::Error as StdError;
 use std::fmt;
 
-use crate::plugin::{Active, Inactive, Plugin};
+use crate::plugin::{Active, Inactive, Plugin, State};
+use crate::version::Version;
 
 /// The CLAP operation an [`Error`] refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -29,8 +31,8 @@ pub enum Operation {
     StopProcessing,
     /// `clap_plugin::process`.
     Process,
-    /// Building an event.
-    Event,
+    /// Closing a plugin: [`Plugin::close`].
+    Close,
     /// `clap_plugin_audio_ports_activation::set_active`.
     AudioPortsActivationSetActive,
     /// `clap_plugin_audio_ports_config::select`.
@@ -39,6 +41,10 @@ pub enum Operation {
     ConfigurableAudioPortsApply,
     /// `clap_plugin_surround::get_channel_map`.
     SurroundChannelMap,
+    /// `clap_plugin_surround::is_channel_mask_supported`.
+    SurroundMaskSupported,
+    /// `clap_plugin_ambisonic::is_config_supported`.
+    AmbisonicConfigSupported,
     /// `clap_plugin_params::flush`.
     ParamsFlush,
     /// `clap_plugin_params::text_to_value`.
@@ -86,6 +92,8 @@ pub enum Operation {
     GuiSetTransient,
     /// `clap_plugin_gui::suggest_title`.
     GuiSuggestTitle,
+    /// `clap_plugin_gui::set_scale`.
+    GuiSetScale,
     /// `clap_plugin_gui::show`.
     GuiShow,
     /// `clap_plugin_gui::hide`.
@@ -118,6 +126,9 @@ pub enum Operation {
     /// `clap_plugin_undo_delta::undo` and `redo` (draft).
     #[cfg(feature = "unstable-drafts")]
     UndoDelta,
+    /// `clap_plugin_undo_delta::can_use_delta_format_version` (draft).
+    #[cfg(feature = "unstable-drafts")]
+    UndoDeltaFormat,
     /// `clap_plugin_undo_context` (draft).
     #[cfg(feature = "unstable-drafts")]
     UndoContext,
@@ -133,9 +144,6 @@ pub enum Operation {
     /// Reading a trigger's info (draft).
     #[cfg(feature = "unstable-drafts")]
     TriggersInfo,
-    /// `clap_plugin_invalidation_factory::refresh` (draft).
-    #[cfg(feature = "unstable-drafts")]
-    PluginInvalidationRefresh,
     /// `clap_plugin_state_converter_factory::create` (draft).
     #[cfg(feature = "unstable-drafts")]
     StateConverterCreate,
@@ -162,48 +170,51 @@ pub enum Operation {
 impl fmt::Display for Operation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Open => "open",
-            Self::CreateHost => "create host",
-            Self::Descriptor => "read descriptor",
-            Self::CreatePlugin => "create plugin",
+            Self::Open => "open the library",
+            Self::CreateHost => "create the host",
+            Self::Descriptor => "read a descriptor",
+            Self::CreatePlugin => "create the plugin",
             Self::Activate => "activate",
             Self::Deactivate => "deactivate",
-            Self::Enter => "enter",
+            Self::Enter => "take the audio-thread role",
             Self::StartProcessing => "start processing",
             Self::StopProcessing => "stop processing",
-            Self::Process => "process",
-            Self::Event => "event",
-            Self::AudioPortsActivationSetActive => "set audio port active",
-            Self::AudioPortsConfigSelect => "select audio ports config",
-            Self::ConfigurableAudioPortsApply => "apply audio ports configuration",
-            Self::SurroundChannelMap => "get surround channel map",
-            Self::ParamsFlush => "flush params",
-            Self::ParamsTextToValue => "read parameter text",
-            Self::TrackInfo => "track info",
-            Self::StateSave => "save state",
-            Self::StateContextSave => "save state for a context",
-            Self::StateLoad => "load state",
-            Self::StateContextLoad => "load state for a context",
-            Self::RenderSet => "set render mode",
-            Self::PresetLoadFromLocation => "load preset",
-            Self::PresetDiscoveryCreate => "create preset provider",
-            Self::PresetDiscoveryInit => "initialize preset provider",
+            Self::Process => "process a block",
+            Self::Close => "close the plugin",
+            Self::AudioPortsActivationSetActive => "set an audio port active",
+            Self::AudioPortsConfigSelect => "select an audio ports configuration",
+            Self::ConfigurableAudioPortsApply => "apply an audio ports configuration",
+            Self::SurroundChannelMap => "read the surround channel map",
+            Self::SurroundMaskSupported => "ask whether a surround channel mask is supported",
+            Self::AmbisonicConfigSupported => "ask whether an ambisonic config is supported",
+            Self::ParamsFlush => "flush parameters",
+            Self::ParamsTextToValue => "convert parameter text",
+            Self::TrackInfo => "update track info",
+            Self::StateSave => "save the state",
+            Self::StateContextSave => "save the state for a context",
+            Self::StateLoad => "load the state",
+            Self::StateContextLoad => "load the state for a context",
+            Self::RenderSet => "set the render mode",
+            Self::PresetLoadFromLocation => "load a preset",
+            Self::PresetDiscoveryCreate => "create a preset provider",
+            Self::PresetDiscoveryInit => "initialize a preset provider",
             Self::PresetDiscoveryMetadata => "read preset metadata",
-            Self::ParamsOriginGet => "get parameter origin",
-            Self::ParamIndicationSetMapping => "set parameter mapping",
-            Self::ParamIndicationSetAutomation => "set parameter automation",
-            Self::GuiCreate => "create gui",
+            Self::ParamsOriginGet => "read a parameter origin",
+            Self::ParamIndicationSetMapping => "set a parameter mapping",
+            Self::ParamIndicationSetAutomation => "set a parameter automation",
+            Self::GuiCreate => "create the gui",
             Self::GuiCanResize => "ask whether the gui resizes",
-            Self::GuiResizeHints => "get gui resize hints",
-            Self::GuiAdjustSize => "adjust gui size",
-            Self::GuiSetSize => "set gui size",
-            Self::GuiSetParent => "set gui parent",
-            Self::GuiSetTransient => "set gui transient",
-            Self::GuiSuggestTitle => "suggest gui title",
-            Self::GuiShow => "show gui",
-            Self::GuiHide => "hide gui",
-            Self::ContextMenuPopulate => "populate context menu",
-            Self::ContextMenuPerform => "perform context menu action",
+            Self::GuiResizeHints => "read the gui resize hints",
+            Self::GuiAdjustSize => "adjust the gui size",
+            Self::GuiSetSize => "set the gui size",
+            Self::GuiSetParent => "set the gui parent",
+            Self::GuiSetTransient => "set the gui transient",
+            Self::GuiSuggestTitle => "suggest the gui title",
+            Self::GuiSetScale => "set the gui scale",
+            Self::GuiShow => "show the gui",
+            Self::GuiHide => "hide the gui",
+            Self::ContextMenuPopulate => "populate the context menu",
+            Self::ContextMenuPerform => "perform a context menu action",
             #[cfg(feature = "unstable-drafts")]
             Self::ExtensibleAudioPortsAddPort => "add an audio port",
             #[cfg(feature = "unstable-drafts")]
@@ -211,37 +222,37 @@ impl fmt::Display for Operation {
             #[cfg(feature = "unstable-drafts")]
             Self::FlushEventsFlush => "flush events",
             #[cfg(feature = "unstable-drafts")]
-            Self::MiniCurveDisplayAxisName => "get curve axis names",
+            Self::MiniCurveDisplayAxisName => "read a curve axis name",
             #[cfg(feature = "unstable-drafts")]
-            Self::MiniCurveDisplayHints => "set curve hints",
+            Self::MiniCurveDisplayHints => "set the curve hints",
             #[cfg(feature = "unstable-drafts")]
-            Self::ProjectLocationSet => "set project location",
+            Self::ProjectLocationSet => "set the project location",
             #[cfg(feature = "unstable-drafts")]
-            Self::ResourceDirectorySet => "set resource directory",
+            Self::ResourceDirectorySet => "set the resource directory",
             #[cfg(feature = "unstable-drafts")]
-            Self::UndoDelta => "apply undo delta",
+            Self::UndoDelta => "apply an undo delta",
             #[cfg(feature = "unstable-drafts")]
-            Self::UndoContext => "set undo context",
+            Self::UndoDeltaFormat => "ask whether an undo delta format is supported",
+            #[cfg(feature = "unstable-drafts")]
+            Self::UndoContext => "set the undo context",
             #[cfg(feature = "unstable-drafts")]
             Self::WebviewReceive => "forward a message to the plugin's webview",
             #[cfg(feature = "unstable-drafts")]
-            Self::WebviewResource => "read webview resource",
+            Self::WebviewResource => "read a webview resource",
             #[cfg(feature = "unstable-drafts")]
-            Self::TriggersInfo => "get trigger info",
+            Self::TriggersInfo => "read a trigger",
             #[cfg(feature = "unstable-drafts")]
-            Self::ScratchPool => "create scratch pool",
+            Self::ScratchPool => "create a scratch pool",
             #[cfg(feature = "unstable-drafts")]
-            Self::PluginInvalidationRefresh => "refresh plugin invalidation",
+            Self::StateConverterCreate => "create a state converter",
             #[cfg(feature = "unstable-drafts")]
-            Self::StateConverterCreate => "create state converter",
-            #[cfg(feature = "unstable-drafts")]
-            Self::StateConverterConvert => "convert state",
+            Self::StateConverterConvert => "convert a state",
             #[cfg(feature = "unstable-drafts")]
             Self::StateConverterDescriptor => "read a state converter descriptor",
             #[cfg(feature = "unstable-drafts")]
             Self::PluginInvalidationSource => "read an invalidation source",
             #[cfg(feature = "unstable-drafts")]
-            Self::TuningInfo => "make tuning info",
+            Self::TuningInfo => "make a tuning info",
             #[cfg(feature = "unstable-drafts")]
             Self::ResourceDirectoryFiles => "read a resource file path",
             #[cfg(feature = "unstable-drafts")]
@@ -252,11 +263,13 @@ impl fmt::Display for Operation {
 
 /// What kind of failure an [`Error`] is, in the style of [`std::io::ErrorKind`].
 ///
-/// [`Error`]'s message says which argument or rule it was.
+/// The kinds split by whose fault the failure is, so a host can apply a policy: retry what was
+/// [`Refused`](Self::Refused), fix what was [`InvalidInput`](Self::InvalidInput), and quarantine a plugin
+/// that is [`Malformed`](Self::Malformed). [`Error`]'s message says which argument or rule it was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorKind {
-    /// CLAP's `false` or null: the plugin or the library declined.
+    /// CLAP's `false` or null from a request that was well formed: the plugin or the library declined.
     Refused,
     /// The activation this handle belongs to has ended.
     Gone,
@@ -269,22 +282,98 @@ pub enum ErrorKind {
     /// An argument breaks a rule CLAP or this crate states: out of range, a NUL, a buffer that does not
     /// match the declared ports, an event outside CLAP's range, a call off the main thread.
     InvalidInput,
-    /// The library or the plugin is not one this crate can use: an entry whose `clap_version` is not
-    /// compatible, or a status code CLAP does not define.
+    /// The library is not one this crate can use because of its CLAP version: the entry's or a
+    /// descriptor's `clap_version` is not [compatible](crate::version::Version::is_compatible). The error's
+    /// [`plugin_version`](Error::plugin_version) is that version.
     Incompatible,
-    /// The library has no `clap_entry`, or a name or id names nothing.
+    /// The library has no `clap_entry` symbol.
     NotFound,
-    /// The plugin does not have the extension the call needs.
+    /// The plugin does not have what the call needs and CLAP makes it optional: an extension the call builds
+    /// on (the accessors answer `None` for an extension itself).
     Unsupported,
+    /// The plugin or library broke CLAP's ABI or a rule of a header: a null function the extension needs, a
+    /// string that is not UTF-8, a null field the header makes mandatory, an answer that cannot be (a
+    /// count that is not met, a value out of its range, an unknown status code). It is the plugin's fault,
+    /// not a refusal: a host may quarantine such a plugin. The cause is the [error's source](StdError::source)
+    /// when there is one (a `Utf8Error`).
+    Malformed,
     /// A panic was caught: the plugin's, or the `Write` or `Read` a state stream runs (its message is the
     /// error's source).
     Panicked,
-    /// An I/O error: the library could not be opened, a path does not exist, text is not UTF-8, or a state
-    /// stream's `Write` or `Read` failed (the `io::Error` is the error's source).
+    /// A real I/O failure: the library path could not be resolved or the library could not be loaded, or a
+    /// state stream's `Write` or `Read` failed (the `io::Error` is the error's source).
     Io,
 }
 
+impl fmt::Display for ErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Refused => "refused",
+            Self::Gone => "gone",
+            Self::Busy => "busy",
+            Self::NotProcessing => "not processing",
+            Self::AlreadyProcessing => "already processing",
+            Self::InvalidInput => "invalid input",
+            Self::Incompatible => "incompatible",
+            Self::NotFound => "not found",
+            Self::Unsupported => "unsupported",
+            Self::Malformed => "malformed",
+            Self::Panicked => "panicked",
+            Self::Io => "i/o error",
+        })
+    }
+}
+
+/// The CLAP version of a library or plugin this crate cannot use: the source of an
+/// [`ErrorKind::Incompatible`] error, found with [`Error::plugin_version`].
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::IncompatibleVersion;
+/// use tutti_clap::version::Version;
+///
+/// let draft = Version { major: 0, minor: 9, revision: 0 };
+/// let found = IncompatibleVersion::new(draft);
+/// assert_eq!(found.found(), draft);
+/// assert_eq!(found.to_string(), "CLAP 0.9.0 is not compatible with CLAP 1.2.10");
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct IncompatibleVersion {
+    found: Version,
+}
+
+impl IncompatibleVersion {
+    /// The incompatible version `found`; the binding's own is [`Version::CURRENT`].
+    #[must_use]
+    pub const fn new(found: Version) -> Self {
+        Self { found }
+    }
+
+    /// The version the plugin or library reports.
+    #[must_use]
+    pub const fn found(self) -> Version {
+        self.found
+    }
+}
+
+impl fmt::Display for IncompatibleVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "CLAP {} is not compatible with CLAP {}",
+            self.found,
+            Version::CURRENT
+        )
+    }
+}
+
+impl StdError for IncompatibleVersion {}
+
 /// A refused CLAP operation: which one, what kind, and the cause underneath when there is one.
+///
+/// `Display` is "operation: reason". It is `Send + Sync`, so it goes into an `anyhow::Error` or a
+/// `Box<dyn Error + Send + Sync>`.
 ///
 /// # Examples
 ///
@@ -295,22 +384,27 @@ pub enum ErrorKind {
 /// let error = Entry::open("/no/such/library.clap").unwrap_err();
 /// assert_eq!(error.operation(), Operation::Open);
 /// assert_eq!(error.kind(), ErrorKind::Io);
+/// assert!(error.reason().is_some());
 /// ```
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Error {
     operation: Operation,
     kind: ErrorKind,
-    reason: &'static str,
+    reason: Cow<'static, str>,
     source: Option<Box<dyn StdError + Send + Sync>>,
 }
 
 impl Error {
-    pub(crate) fn new(operation: Operation, kind: ErrorKind, reason: &'static str) -> Self {
+    pub(crate) fn new(
+        operation: Operation,
+        kind: ErrorKind,
+        reason: impl Into<Cow<'static, str>>,
+    ) -> Self {
         Self {
             operation,
             kind,
-            reason,
+            reason: reason.into(),
             source: None,
         }
     }
@@ -318,15 +412,25 @@ impl Error {
     pub(crate) fn with_source(
         operation: Operation,
         kind: ErrorKind,
-        reason: &'static str,
+        reason: impl Into<Cow<'static, str>>,
         source: impl StdError + Send + Sync + 'static,
     ) -> Self {
         Self {
             operation,
             kind,
-            reason,
+            reason: reason.into(),
             source: Some(Box::new(source)),
         }
+    }
+
+    /// The error of a plugin or library whose `clap_version` is not compatible.
+    pub(crate) fn incompatible(operation: Operation, reason: &'static str, found: Version) -> Self {
+        Self::with_source(
+            operation,
+            ErrorKind::Incompatible,
+            reason,
+            IncompatibleVersion::new(found),
+        )
     }
 
     /// The operation that was refused.
@@ -339,6 +443,34 @@ impl Error {
     #[must_use]
     pub fn kind(&self) -> ErrorKind {
         self.kind
+    }
+
+    /// The rule that was broken or the call that was declined, as the error's text says it (the part of
+    /// `Display` after the operation); `None` when the text is empty. The text is for people: match on
+    /// [`kind`](Self::kind) to decide what to do.
+    #[must_use]
+    pub fn reason(&self) -> Option<&str> {
+        Some(&*self.reason).filter(|text| !text.is_empty())
+    }
+
+    /// The CLAP version of the plugin or library, for an [`ErrorKind::Incompatible`] error.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_clap::entry::Entry;
+    /// # use tutti_clap::ErrorKind;
+    /// let error = Entry::open("/usr/lib/clap/old.clap").unwrap_err();
+    /// if error.kind() == ErrorKind::Incompatible {
+    ///     println!("the library speaks CLAP {}", error.plugin_version().unwrap());
+    /// }
+    /// ```
+    #[must_use]
+    pub fn plugin_version(&self) -> Option<Version> {
+        self.source
+            .as_deref()?
+            .downcast_ref::<IncompatibleVersion>()
+            .map(|found| found.found())
     }
 }
 
@@ -359,6 +491,10 @@ impl StdError for Error {
 /// An activation that did not happen: the inactive plugin, and why.
 ///
 /// [`Plugin::activate`] consumes the plugin, so a refusal gives it back here.
+///
+/// `Display` says what did not happen and the cause is the [source](StdError::source), so a chain printer
+/// shows each once. It holds a [`Plugin`], so it is `!Send`: [`into_error`](Self::into_error) drops the
+/// plugin and keeps the cause, an [`Error`], which is `Send + Sync`.
 #[derive(Debug)]
 pub struct ActivateError {
     pub(crate) plugin: Plugin<Inactive>,
@@ -372,7 +508,20 @@ impl ActivateError {
         self.plugin
     }
 
-    /// Why the activation was refused.
+    /// The plugin and the cause.
+    #[must_use]
+    pub fn into_parts(self) -> (Plugin<Inactive>, Error) {
+        (self.plugin, self.error)
+    }
+
+    /// The cause, dropping the plugin: an [`Error`] is `Send + Sync`, so this is the form to give `?` in a
+    /// function that returns `anyhow::Error` or `Box<dyn Error + Send + Sync>`.
+    #[must_use]
+    pub fn into_error(self) -> Error {
+        self.error
+    }
+
+    /// The cause.
     #[must_use]
     pub fn error(&self) -> &Error {
         &self.error
@@ -381,7 +530,7 @@ impl ActivateError {
 
 impl fmt::Display for ActivateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.error.fmt(f)
+        f.write_str("the plugin was not activated")
     }
 }
 
@@ -394,6 +543,10 @@ impl StdError for ActivateError {
 /// A deactivation that did not happen: the active plugin, and why.
 ///
 /// [`Plugin::deactivate`] consumes the plugin, so a refusal gives it back here.
+///
+/// `Display` says what did not happen and the cause is the [source](StdError::source), so a chain printer
+/// shows each once. It holds a [`Plugin`], so it is `!Send`: [`into_error`](Self::into_error) drops the
+/// plugin and keeps the cause, an [`Error`], which is `Send + Sync`.
 #[derive(Debug)]
 pub struct DeactivateError {
     pub(crate) plugin: Plugin<Active>,
@@ -407,7 +560,20 @@ impl DeactivateError {
         self.plugin
     }
 
-    /// Why the deactivation was refused.
+    /// The plugin and the cause.
+    #[must_use]
+    pub fn into_parts(self) -> (Plugin<Active>, Error) {
+        (self.plugin, self.error)
+    }
+
+    /// The cause, dropping the plugin: an [`Error`] is `Send + Sync`, so this is the form to give `?` in a
+    /// function that returns `anyhow::Error` or `Box<dyn Error + Send + Sync>`.
+    #[must_use]
+    pub fn into_error(self) -> Error {
+        self.error
+    }
+
+    /// The cause.
     #[must_use]
     pub fn error(&self) -> &Error {
         &self.error
@@ -416,11 +582,72 @@ impl DeactivateError {
 
 impl fmt::Display for DeactivateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.error.fmt(f)
+        f.write_str("the plugin was not deactivated")
     }
 }
 
 impl StdError for DeactivateError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        Some(&self.error)
+    }
+}
+
+/// A close that did not happen: the plugin, and why.
+///
+/// [`Plugin::close`] consumes the plugin and never waits, so while another thread holds its
+/// [`AudioThread`](crate::plugin::AudioThread) (or this one does) or a background job is in flight, it gives
+/// the plugin back here: retry later. The cause is an [`ErrorKind::Busy`] error.
+///
+/// `Display` says what did not happen and the cause is the [source](StdError::source). It holds a
+/// [`Plugin`], so it is `!Send`: [`into_error`](Self::into_error) drops the plugin and keeps the
+/// cause, an [`Error`], which is `Send + Sync`.
+pub struct CloseError<S: State> {
+    pub(crate) plugin: Plugin<S>,
+    pub(crate) error: Error,
+}
+
+impl<S: State> fmt::Debug for CloseError<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CloseError")
+            .field("plugin", &self.plugin)
+            .field("error", &self.error)
+            .finish()
+    }
+}
+
+impl<S: State> CloseError<S> {
+    /// The plugin, still open.
+    #[must_use]
+    pub fn into_inner(self) -> Plugin<S> {
+        self.plugin
+    }
+
+    /// The plugin and the cause.
+    #[must_use]
+    pub fn into_parts(self) -> (Plugin<S>, Error) {
+        (self.plugin, self.error)
+    }
+
+    /// The cause, dropping the plugin.
+    #[must_use]
+    pub fn into_error(self) -> Error {
+        self.error
+    }
+
+    /// The cause.
+    #[must_use]
+    pub fn error(&self) -> &Error {
+        &self.error
+    }
+}
+
+impl<S: State> fmt::Display for CloseError<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the plugin was not closed")
+    }
+}
+
+impl<S: State> StdError for CloseError<S> {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         Some(&self.error)
     }

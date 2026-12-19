@@ -363,8 +363,12 @@ fn a_surround_channel_map_is_stored_in_the_callers_buffer() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     let surround = plugin.surround().unwrap();
-    assert!(surround.is_channel_mask_supported(ChannelMask::FL | ChannelMask::FR));
-    assert!(!surround.is_channel_mask_supported(ChannelMask::FL));
+    assert!(
+        surround
+            .is_channel_mask_supported(ChannelMask::FL | ChannelMask::FR)
+            .unwrap()
+    );
+    assert!(!surround.is_channel_mask_supported(ChannelMask::FL).unwrap());
     let _ = lib.records();
     let mut map = [0xAAu8; 8];
     let stored = surround
@@ -434,7 +438,7 @@ fn a_channel_map_for_a_port_the_plugin_lacks_or_a_count_it_overstates_is_refused
         .unwrap_err();
     assert_eq!(
         error.kind(),
-        ErrorKind::Refused,
+        ErrorKind::Malformed,
         "5 stored in a buffer of 4"
     );
 }
@@ -468,11 +472,15 @@ fn an_ambisonic_config_is_read_and_checked() {
         ordering: AmbisonicOrdering::Acn,
         normalization: AmbisonicNormalization::Sn3d,
     };
-    assert!(ambisonic.is_config_supported(&ambix));
-    assert!(!ambisonic.is_config_supported(&AmbisonicConfig {
-        ordering: AmbisonicOrdering::FuMa,
-        normalization: AmbisonicNormalization::MaxN,
-    }));
+    assert!(ambisonic.is_config_supported(&ambix).unwrap());
+    assert!(
+        !ambisonic
+            .is_config_supported(&AmbisonicConfig {
+                ordering: AmbisonicOrdering::FuMa,
+                normalization: AmbisonicNormalization::MaxN,
+            })
+            .unwrap()
+    );
     assert_eq!(ambisonic.config(Direction::Output, 0), Some(ambix));
     assert_eq!(ambisonic.config(Direction::Output, 1), None);
     lib.set_fault(fault::BAD_AMBISONIC_ORDERING);
@@ -566,7 +574,7 @@ fn a_channel_map_shorter_than_the_port_is_refused() {
             .channel_map(Direction::Output, 0, &mut map)
             .unwrap_err()
             .kind(),
-        ErrorKind::Refused,
+        ErrorKind::Malformed,
         "1 stored for a stereo port"
     );
 }
@@ -580,7 +588,8 @@ fn the_stable_id_is_used_when_the_plugin_answers_both_ids() {
         plugin
             .surround()
             .unwrap()
-            .is_channel_mask_supported(ChannelMask::FL | ChannelMask::FR),
+            .is_channel_mask_supported(ChannelMask::FL | ChannelMask::FR)
+            .unwrap(),
         "the compat vtable would say no"
     );
     // Only the compat id: the other vtable is the one there is.
@@ -590,5 +599,6 @@ fn the_stable_id_is_used_when_the_plugin_answers_both_ids() {
             .surround()
             .unwrap()
             .is_channel_mask_supported(ChannelMask::FL | ChannelMask::FR)
+            .unwrap()
     );
 }

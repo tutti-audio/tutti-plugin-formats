@@ -37,8 +37,9 @@ impl Version {
         }
     }
 
-    /// Whether a host may use a library of this version: `clap_version_is_compatible`, which accepts
-    /// every major version from 1 (versions before 1.0.0 were drafts).
+    /// Whether a host may use a library of this version: version.h's `clap_version_is_compatible`, which
+    /// returns `major >= 1` (versions before 1.0.0 were drafts) and so accepts every later major version.
+    /// An [`ErrorKind::Incompatible`](crate::ErrorKind::Incompatible) error carries the version that failed it.
     #[must_use]
     pub const fn is_compatible(self) -> bool {
         self.major >= 1

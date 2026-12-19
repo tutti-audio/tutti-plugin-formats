@@ -4,7 +4,6 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 
 use tutti_clap::ErrorKind;
-use tutti_clap::factory::plugin_state_converter::ConvertError;
 use tutti_clap::universal_plugin_id::UniversalPluginId;
 use tutti_clap::version::Version;
 use tutti_clap_test_plugin::drafts::fault;
@@ -43,7 +42,7 @@ fn a_source_the_factory_counted_but_did_not_give_is_an_error_not_the_end() {
     assert_eq!(sources.len(), 1);
     assert_eq!(
         sources.next().unwrap().unwrap_err().kind(),
-        ErrorKind::Refused
+        ErrorKind::Malformed
     );
     assert!(sources.next().is_none());
     assert!(sources.next().is_none(), "fused");
@@ -59,7 +58,7 @@ fn a_source_whose_directory_is_not_absolute_is_refused() {
     assert!(sources.next().unwrap().is_ok());
     assert_eq!(
         sources.next().unwrap().unwrap_err().kind(),
-        ErrorKind::Refused,
+        ErrorKind::Malformed,
         "plugin-invalidation.h: the directory must be absolute"
     );
 }
@@ -134,9 +133,10 @@ fn a_converter_reverses_the_state_and_a_refusal_carries_the_converters_text() {
     let refused = converter
         .convert_state(&mut &b""[..], &mut Vec::new())
         .unwrap_err();
-    assert!(
-        matches!(&refused, ConvertError::Refused(text) if text == "empty"),
-        "{refused:?}"
+    assert_eq!(refused.kind(), ErrorKind::Refused);
+    assert_eq!(
+        refused.reason(),
+        Some("the converter refused the state: empty")
     );
     assert_eq!(
         converter.convert_normalized_value(ParamId::new(1), 0.8),
@@ -182,12 +182,10 @@ fn a_failing_stream_comes_before_the_converters_answer_and_is_the_errors_cause()
     let read = converter
         .convert_state(&mut Failing, &mut Vec::new())
         .unwrap_err();
-    let ConvertError::Stream(error) = read else {
-        panic!("a stream error, got {read:?}")
-    };
-    assert!(std::error::Error::source(&error).is_some_and(|s| s.to_string() == "source down"));
+    assert_eq!(read.kind(), ErrorKind::Io);
+    assert!(std::error::Error::source(&read).is_some_and(|s| s.to_string() == "source down"));
     let write = converter
         .convert_state(&mut &b"abc"[..], &mut Full)
         .unwrap_err();
-    assert!(matches!(write, ConvertError::Stream(_)), "{write:?}");
+    assert_eq!(write.kind(), ErrorKind::Io, "{write:?}");
 }

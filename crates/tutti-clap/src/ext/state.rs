@@ -64,7 +64,8 @@ impl<'a, C: Main> PluginState<'a, C> {
     ///
     /// [`ErrorKind::Io`], with the `io::Error` as its source, when `out` failed (the first failure; the
     /// plugin's answer does not matter then, its state is incomplete); [`ErrorKind::Panicked`] when `out`
-    /// panicked; [`ErrorKind::Refused`] when the plugin has no `save` or returns false.
+    /// panicked; [`ErrorKind::Refused`] when the plugin returns false; [`ErrorKind::Malformed`] when it has no
+    /// `save`, or used the stream wrongly (a null buffer, another thread).
     pub fn save(&self, out: &mut dyn Write) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
         if self
@@ -81,7 +82,7 @@ impl<'a, C: Main> PluginState<'a, C> {
         let Some(save) = self.view.ext().save else {
             return Err(Error::new(
                 Operation::StateSave,
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the plugin has no save",
             ));
         };
@@ -114,7 +115,7 @@ impl<'a, C: Main> PluginState<'a, C> {
         let Some(load) = self.view.ext().load else {
             return Err(Error::new(
                 Operation::StateLoad,
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the plugin has no load",
             ));
         };

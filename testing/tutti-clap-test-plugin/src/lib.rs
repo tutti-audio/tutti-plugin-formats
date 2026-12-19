@@ -333,6 +333,10 @@ pub mod fault {
     pub const DESCRIPTOR_BLANK_ID: u32 = 1 << 28;
     /// The factory's descriptor 0 has the `clap_version` 0.9.0.
     pub const DESCRIPTOR_OLD_VERSION: u32 = 1 << 29;
+    /// A plugin made while this is set has no `start_processing` function.
+    pub const NO_START_PROCESSING: u32 = 1 << 30;
+    /// A plugin made while this is set has no `process` function.
+    pub const NO_PROCESS: u32 = 1 << 31;
 }
 
 /// Event fields in [`kind::EVENT`] records, by type.
@@ -1010,10 +1014,10 @@ unsafe extern "C" fn factory_create(
             destroy: Some(plugin_destroy),
             activate: Some(plugin_activate),
             deactivate: Some(plugin_deactivate),
-            start_processing: Some(plugin_start),
+            start_processing: (!faulty(fault::NO_START_PROCESSING)).then_some(plugin_start as _),
             stop_processing: Some(plugin_stop),
             reset: Some(plugin_reset),
-            process: Some(plugin_process),
+            process: (!faulty(fault::NO_PROCESS)).then_some(plugin_process as _),
             get_extension: Some(plugin_extension),
             on_main_thread: Some(plugin_on_main_thread),
         },

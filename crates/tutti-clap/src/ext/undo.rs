@@ -105,22 +105,31 @@ impl<C: Main> PluginUndoDelta<'_, C> {
     }
 
     /// Whether the plugin can apply a delta of `format_version`.
-    #[must_use]
-    pub fn can_use_delta_format_version(&mut self, format_version: Id) -> bool {
-        self.view
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Malformed`] when the plugin has no `can_use_delta_format_version`.
+    pub fn can_use_delta_format_version(&mut self, format_version: Id) -> Result<bool, Error> {
+        let can = self
+            .view
             .ext()
             .can_use_delta_format_version
-            .is_some_and(|can| {
-                // SAFETY: the plugin's own function, on the main thread.
-                unsafe { can(self.view.plugin(), format_version.get()) }
-            })
+            .ok_or_else(|| {
+                Error::new(
+                    Operation::UndoDeltaFormat,
+                    ErrorKind::Malformed,
+                    "the plugin has no can_use_delta_format_version",
+                )
+            })?;
+        // SAFETY: the plugin's own function, on the main thread.
+        Ok(unsafe { can(self.view.plugin(), format_version.get()) })
     }
 
     /// Undoes with `delta`.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin refuses.
+    /// [`ErrorKind::Refused`] when the plugin refuses; [`ErrorKind::Malformed`] when it has no `undo`.
     pub fn undo(&mut self, format_version: Id, delta: &[u8]) -> Result<(), Error> {
         self.apply(self.view.ext().undo, format_version, delta)
     }
@@ -129,7 +138,7 @@ impl<C: Main> PluginUndoDelta<'_, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin refuses.
+    /// [`ErrorKind::Refused`] when the plugin refuses; [`ErrorKind::Malformed`] when it has no `redo`.
     pub fn redo(&mut self, format_version: Id, delta: &[u8]) -> Result<(), Error> {
         self.apply(self.view.ext().redo, format_version, delta)
     }
@@ -154,7 +163,13 @@ impl<C: Main> PluginUndoDelta<'_, C> {
                 "the plugin refused the delta",
             )
         };
-        let call = call.ok_or_else(refused)?;
+        let call = call.ok_or_else(|| {
+            Error::new(
+                Operation::UndoDelta,
+                ErrorKind::Malformed,
+                "the plugin has no undo or redo",
+            )
+        })?;
         // SAFETY: the plugin's own function; `delta` is readable for its length.
         let done = unsafe {
             call(
@@ -210,7 +225,8 @@ impl<'a, C: Main> PluginUndoContext<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] while the plugin is not subscribed, or has no such call.
+    /// [`ErrorKind::Refused`] while the plugin is not subscribed; [`ErrorKind::Malformed`] when it has no
+    /// such call.
     pub fn set_can_undo(&mut self, can_undo: bool) -> Result<(), Error> {
         self.subscribed()?;
         self.flag(self.view.ext().set_can_undo, can_undo)
@@ -254,7 +270,7 @@ impl<'a, C: Main> PluginUndoContext<'a, C> {
         let call = call.ok_or_else(|| {
             Error::new(
                 Operation::UndoContext,
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the plugin has no such call",
             )
         })?;
@@ -273,7 +289,7 @@ impl<'a, C: Main> PluginUndoContext<'a, C> {
         let call = call.ok_or_else(|| {
             Error::new(
                 Operation::UndoContext,
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the plugin has no such call",
             )
         })?;

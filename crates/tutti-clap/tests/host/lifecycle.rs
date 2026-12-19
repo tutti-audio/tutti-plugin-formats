@@ -4,7 +4,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc;
 
 use tutti_buffers::MaxBlock;
-use tutti_clap::ErrorKind;
+use tutti_clap::{ErrorKind, Operation};
 use tutti_clap_test_plugin::kind;
 use tutti_units::SampleRate;
 use tutti_units::Samples;
@@ -150,6 +150,9 @@ fn close_gives_the_plugin_back_while_another_thread_holds_the_role() {
     let plugin = plugin
         .close()
         .expect_err("the role is held on another thread");
+    assert_eq!(plugin.error().kind(), ErrorKind::Busy);
+    assert_eq!(plugin.error().operation(), Operation::Close);
+    let plugin = plugin.into_inner();
     assert!(
         lib.of_kind(kind::DESTROY).is_empty(),
         "nothing was destroyed"

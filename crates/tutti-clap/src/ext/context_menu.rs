@@ -526,7 +526,7 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin has no `populate` or returns false.
+    /// [`ErrorKind::Refused`] when the plugin returns false; [`ErrorKind::Malformed`] when it has no `populate`.
     pub fn populate(
         &mut self,
         target: Option<ContextMenuTarget>,
@@ -536,7 +536,7 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
         let Some(call) = self.view.ext().populate else {
             return Err(Error::new(
                 op,
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the plugin has no populate",
             ));
         };
@@ -568,7 +568,7 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin has no `perform` or returns false.
+    /// [`ErrorKind::Refused`] when the plugin returns false; [`ErrorKind::Malformed`] when it has no `perform`.
     pub fn perform(
         &mut self,
         target: Option<ContextMenuTarget>,
@@ -576,16 +576,19 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
     ) -> Result<(), Error> {
         let op = Operation::ContextMenuPerform;
         let c_target = target_to_c(target);
-        let done = self.view.ext().perform.is_some_and(|call| {
-            // SAFETY: the plugin's own function, on the main thread; the target is null or `c_target`.
-            unsafe {
-                call(
-                    self.view.plugin(),
-                    c_target.as_ref().map_or(ptr::null(), ptr::from_ref),
-                    action_id.get(),
-                )
-            }
-        });
+        let call = self
+            .view
+            .ext()
+            .perform
+            .ok_or_else(|| Error::new(op, ErrorKind::Malformed, "the plugin has no perform"))?;
+        // SAFETY: the plugin's own function, on the main thread; the target is null or `c_target`.
+        let done = unsafe {
+            call(
+                self.view.plugin(),
+                c_target.as_ref().map_or(ptr::null(), ptr::from_ref),
+                action_id.get(),
+            )
+        };
         done.then_some(())
             .ok_or_else(|| Error::new(op, ErrorKind::Refused, "the plugin refused to perform"))
     }

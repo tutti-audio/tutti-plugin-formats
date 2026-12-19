@@ -92,18 +92,13 @@ impl<C: Context> PluginAudioPortsActivation<'_, C> {
         is_active: bool,
         sample_size: SampleSize,
     ) -> Result<(), Error> {
-        let refused = |reason| {
+        let set = self.view.ext().set_active.ok_or_else(|| {
             Error::new(
                 Operation::AudioPortsActivationSetActive,
-                ErrorKind::Refused,
-                reason,
+                ErrorKind::Malformed,
+                "the plugin has no set_active",
             )
-        };
-        let set = self
-            .view
-            .ext()
-            .set_active
-            .ok_or_else(|| refused("the plugin has no set_active"))?;
+        })?;
         // SAFETY: the plugin's own function: the caller is the main thread of a deactivated plugin, or
         // the audio thread of an active one that allows it (checked by the callers).
         let done = unsafe {
@@ -118,7 +113,11 @@ impl<C: Context> PluginAudioPortsActivation<'_, C> {
         if done {
             Ok(())
         } else {
-            Err(refused("the plugin refused to change the port"))
+            Err(Error::new(
+                Operation::AudioPortsActivationSetActive,
+                ErrorKind::Refused,
+                "the plugin refused to change the port",
+            ))
         }
     }
 }

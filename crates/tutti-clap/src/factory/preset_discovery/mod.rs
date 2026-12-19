@@ -132,7 +132,7 @@ impl Iterator for Descriptors<'_, '_> {
         let refused = || {
             Error::new(
                 Operation::Descriptor,
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the factory has no descriptor for an index below its count",
             )
         };
@@ -188,9 +188,9 @@ impl<'a> PresetDiscoveryFactory<'a> {
     ///
     /// # Errors
     ///
-    /// An item is an [`ErrorKind::Refused`] error when `get_descriptor` returns null for an index below the
-    /// count, [`ErrorKind::Io`] when a string of the descriptor is not UTF-8, and
-    /// [`ErrorKind::InvalidInput`] when it has no id or name; invalid text is never repaired.
+    /// An item is an [`ErrorKind::Malformed`] error when `get_descriptor` returns null for an index below
+    /// the count, a string of the descriptor is not UTF-8, or it has no id or name; invalid text is never
+    /// repaired.
     #[must_use]
     pub fn descriptors(&self) -> Descriptors<'_, 'a> {
         // SAFETY: the factory's own function with its own pointer; CLAP makes it thread-safe.
@@ -213,8 +213,8 @@ impl<'a> PresetDiscoveryFactory<'a> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] when `provider_id` or a string of `indexer` holds a NUL;
-    /// [`ErrorKind::Refused`] when the factory returns null, or the provider lacks `init`, `destroy` or
-    /// `get_metadata`. Such a provider is destroyed at once when it has a `destroy`; when it has none the
+    /// [`ErrorKind::Refused`] when the factory returns null, [`ErrorKind::Malformed`] when it has no `create`
+    /// or the provider lacks `init`, `destroy` or `get_metadata`. Such a provider is destroyed at once when it has a `destroy`; when it has none the
     /// binding cannot free it, so it (and the indexer it holds) is leaked.
     ///
     /// # Examples
@@ -235,8 +235,7 @@ impl<'a> PresetDiscoveryFactory<'a> {
         indexer: &IndexerInfo,
         provider_id: &str,
     ) -> Result<Provider<Created>, Error> {
-        let refused =
-            |reason| Error::new(Operation::PresetDiscoveryCreate, ErrorKind::Refused, reason);
+        let error = |kind, reason| Error::new(Operation::PresetDiscoveryCreate, kind, reason);
         let id = CString::new(provider_id).map_err(|e| {
             Error::with_source(
                 Operation::PresetDiscoveryCreate,
@@ -249,12 +248,12 @@ impl<'a> PresetDiscoveryFactory<'a> {
         let create = self
             .vtable()
             .create
-            .ok_or_else(|| refused("the factory has no create"))?;
+            .ok_or_else(|| error(ErrorKind::Malformed, "the factory has no create"))?;
         // SAFETY: the factory's own function with its pointer, the C indexer (alive until `core` drops, which
         // is after the provider is destroyed) and a NUL-terminated id.
         let raw = unsafe { create(self.raw.as_ptr(), core.indexer(), id.as_ptr()) };
         let raw = NonNull::new(raw.cast_mut())
-            .ok_or_else(|| refused("the factory returned no provider"))?;
+            .ok_or_else(|| error(ErrorKind::Refused, "the factory returned no provider"))?;
         // SAFETY: the provider the factory just made is live until it is destroyed.
         let vtable = unsafe { raw.as_ref() };
         if vtable.init.is_none() || vtable.get_metadata.is_none() || vtable.destroy.is_none() {
@@ -265,7 +264,10 @@ impl<'a> PresetDiscoveryFactory<'a> {
                 // Nothing can free the provider, and it keeps the address of the indexer: both stay.
                 std::mem::forget(core);
             }
-            return Err(refused("the provider lacks init, destroy or get_metadata"));
+            return Err(error(
+                ErrorKind::Malformed,
+                "the provider lacks init, destroy or get_metadata",
+            ));
         }
         let inner = Inner {
             raw,
@@ -293,7 +295,7 @@ unsafe fn read_descriptor(
     let utf8 = |source| {
         Error::with_source(
             Operation::Descriptor,
-            ErrorKind::Io,
+            ErrorKind::Malformed,
             "a provider descriptor string is not UTF-8",
             source,
         )
@@ -301,7 +303,7 @@ unsafe fn read_descriptor(
     let missing = || {
         Error::new(
             Operation::Descriptor,
-            ErrorKind::InvalidInput,
+            ErrorKind::Malformed,
             "a provider descriptor has no id or name",
         )
     };
@@ -400,7 +402,7 @@ impl Provider<Created> {
         let init = self.inner.vtable().init.ok_or_else(|| {
             Error::new(
                 Operation::PresetDiscoveryInit,
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the provider has no init",
             )
         })?;
@@ -435,7 +437,8 @@ impl Provider<Ready> {
     ///
     /// [`ErrorKind::InvalidInput`] when a file path holds a NUL (or, off unix, is not UTF-8), without calling
     /// the provider; [`ErrorKind::Panicked`] when the receiver panicked (it gets no more calls);
-    /// [`ErrorKind::Io`] when the provider sent a string that is not UTF-8; [`ErrorKind::Refused`] when the
+    /// [`ErrorKind::Malformed`] when the provider sent a string that is not UTF-8 or the provider has no
+    /// `get_metadata`; [`ErrorKind::Refused`] when the
     /// provider returns false and the receiver did not stop it. What the receiver got before an error stays
     /// delivered.
     ///
@@ -481,7 +484,7 @@ impl Provider<Ready> {
         let Some(get_metadata) = self.inner.vtable().get_metadata else {
             return Err(Error::new(
                 Operation::PresetDiscoveryMetadata,
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the provider has no get_metadata",
             ));
         };
@@ -510,7 +513,7 @@ impl Provider<Ready> {
         if let Some(source) = outcome.bad_text {
             return Err(Error::with_source(
                 Operation::PresetDiscoveryMetadata,
-                ErrorKind::Io,
+                ErrorKind::Malformed,
                 "the provider sent a string that is not UTF-8",
                 source,
             ));

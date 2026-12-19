@@ -223,12 +223,12 @@ fn a_param_indication_with_no_functions_is_refused_not_ignored() {
     let error = indication
         .set_mapping(ParamId::new(7), true, None, None, None)
         .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Refused);
+    assert_eq!(error.kind(), ErrorKind::Malformed);
     assert_eq!(error.operation(), Operation::ParamIndicationSetMapping);
     let error = indication
         .set_automation(ParamId::new(7), AutomationState::None, None)
         .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Refused);
+    assert_eq!(error.kind(), ErrorKind::Malformed);
     assert_eq!(error.operation(), Operation::ParamIndicationSetAutomation);
 }
 

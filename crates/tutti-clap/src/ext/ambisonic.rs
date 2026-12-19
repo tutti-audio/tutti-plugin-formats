@@ -10,6 +10,7 @@ use clap_sys::ext::ambisonic::{
 };
 use tutti_buffers::{AmbisonicFormat, AmbisonicOrder};
 
+use crate::error::{Error, ErrorKind, Operation};
 use crate::ext::View;
 use crate::ext::audio_ports::Direction;
 use crate::plugin::{Main, PluginPtr};
@@ -167,16 +168,21 @@ impl<C: Main> PluginAmbisonic<'_, C> {
     }
 
     /// Whether the plugin supports `config` (`[main-thread]`).
-    #[must_use]
-    pub fn is_config_supported(&self, config: &AmbisonicConfig) -> bool {
-        self.view
-            .ext()
-            .is_config_supported
-            .is_some_and(|supported| {
-                let raw = config.to_c();
-                // SAFETY: the plugin's own function; `raw` is a valid `clap_ambisonic_config` for the call.
-                unsafe { supported(self.view.plugin(), &raw const raw) }
-            })
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Malformed`] when the plugin has no `is_config_supported`.
+    pub fn is_config_supported(&self, config: &AmbisonicConfig) -> Result<bool, Error> {
+        let supported = self.view.ext().is_config_supported.ok_or_else(|| {
+            Error::new(
+                Operation::AmbisonicConfigSupported,
+                ErrorKind::Malformed,
+                "the plugin has no is_config_supported",
+            )
+        })?;
+        let raw = config.to_c();
+        // SAFETY: the plugin's own function; `raw` is a valid `clap_ambisonic_config` for the call.
+        Ok(unsafe { supported(self.view.plugin(), &raw const raw) })
     }
 
     /// The format of a port (`[main-thread]`); `None` when the plugin has none for it, or its answer holds

@@ -300,6 +300,10 @@ fn refused(operation: Operation, reason: &'static str) -> Error {
     Error::new(operation, ErrorKind::Refused, reason)
 }
 
+fn malformed(operation: Operation, reason: &'static str) -> Error {
+    Error::new(operation, ErrorKind::Malformed, reason)
+}
+
 /// The `clap_window` of a raw handle: its api name and the handle's value.
 fn clap_window_of(
     operation: Operation,
@@ -444,7 +448,7 @@ impl<C: Main> PluginGui<'_, C> {
             ),
         };
         let Some(call) = self.view.ext().create else {
-            return Err(refused(op, "the plugin has no create"));
+            return Err(malformed(op, "the plugin has no create"));
         };
         // The plugin may call the host's gui requests (and `webview.send`) from `create`: they see the
         // embedding and the webview.
@@ -484,27 +488,38 @@ impl<C: Main> PluginGui<'_, C> {
         self.slot.destroy(self.view.plugin_ptr(), self.shared);
     }
 
-    /// Sets the absolute scale, `2.0` being 200% (`set_scale`). `false`: the plugin ignored it or could not
-    /// apply it, which CLAP allows (a plugin may work the factor out itself), or `scale` is not a positive
-    /// finite number, or no gui exists, or the gui was created for Cocoa or UIKit, which use logical sizes (gui.h:
-    /// "don't call `set_scale()`"): the plugin is not called then.
-    #[must_use]
-    pub fn set_scale(&mut self, scale: f64) -> bool {
-        if !(scale.is_finite() && scale > 0.0) || !self.slot.is_created() {
-            return false;
+    /// Sets the absolute scale, `2.0` being 200% (`set_scale`): `Ok(true)` when the plugin applied it,
+    /// `Ok(false)` when it ignored it or could not, which CLAP allows (a plugin may work the factor out
+    /// itself), or when the gui was created for Cocoa or UIKit (logical sizes; gui.h: "don't call
+    /// `set_scale()`") or a webview, where the plugin is not called.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] when `scale` is not a positive finite number or no gui exists;
+    /// [`ErrorKind::Malformed`] when the plugin has no `set_scale`.
+    pub fn set_scale(&mut self, scale: f64) -> Result<bool, Error> {
+        let op = Operation::GuiSetScale;
+        if !(scale.is_finite() && scale > 0.0) {
+            return Err(invalid(op, "the scale is not a positive finite number"));
+        }
+        if !self.slot.is_created() {
+            return Err(invalid(op, "no gui was created"));
         }
         // gui.h: Cocoa and UIKit use logical sizes, and the host does not call `set_scale()` there.
         if matches!(self.slot.api, Some(WindowApi::Cocoa | WindowApi::UiKit)) {
-            return false;
+            return Ok(false);
         }
         #[cfg(feature = "unstable-drafts")]
         if matches!(self.slot.api, Some(WindowApi::Webview)) {
-            return false;
+            return Ok(false);
         }
-        self.view.ext().set_scale.is_some_and(|call| {
-            // SAFETY: the plugin's own function, on the main thread, with a gui created.
-            unsafe { call(self.view.plugin(), scale) }
-        })
+        let call = self
+            .view
+            .ext()
+            .set_scale
+            .ok_or_else(|| malformed(op, "the plugin has no set_scale"))?;
+        // SAFETY: the plugin's own function, on the main thread, with a gui created.
+        Ok(unsafe { call(self.view.plugin(), scale) })
     }
 
     /// The gui's current size (`get_size`); `None` when no gui exists or the plugin could not say.
@@ -651,7 +666,7 @@ impl<C: Main> PluginGui<'_, C> {
             return Err(invalid(op, "the webview already has its parent"));
         }
         let Some(call) = self.view.ext().set_parent else {
-            return Err(refused(op, "the plugin has no set_parent"));
+            return Err(malformed(op, "the plugin has no set_parent"));
         };
         let c_window = clap_window {
             api: clap_sys::ext::draft::webview::CLAP_WINDOW_API_WEBVIEW.as_ptr(),
@@ -707,7 +722,7 @@ impl<C: Main> PluginGui<'_, C> {
             ext.set_transient
         };
         let Some(call) = call else {
-            return Err(refused(op, "the plugin has no such call"));
+            return Err(malformed(op, "the plugin has no such call"));
         };
         let c_window = clap_window {
             api: api.as_ptr(),

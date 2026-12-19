@@ -301,8 +301,8 @@ impl<C: Main> PluginParams<'_, C> {
     }
 }
 
-fn no_flush(reason: &'static str) -> Error {
-    Error::new(Operation::ParamsFlush, ErrorKind::Refused, reason)
+fn no_flush(kind: ErrorKind, reason: &'static str) -> Error {
+    Error::new(Operation::ParamsFlush, kind, reason)
 }
 
 impl PluginParams<'_, Inactive> {
@@ -318,17 +318,20 @@ impl PluginParams<'_, Inactive> {
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, when the input holds more events than the
     /// flush capacity, raw payloads over its bytes, a raw event of the core space, or a value outside CLAP's
-    /// range; [`ErrorKind::Refused`] when the plugin has no `flush`.
+    /// range; [`ErrorKind::Malformed`] when the plugin has no `flush`.
     pub fn flush(
         &mut self,
         input: Events<'_, Event<'_>>,
         output: &mut OutEvents,
     ) -> Result<(), Error> {
         let Some(flush) = self.view.ext().flush else {
-            return Err(no_flush("the plugin has no flush"));
+            return Err(no_flush(ErrorKind::Malformed, "the plugin has no flush"));
         };
         let Flush::Inactive(flusher) = &mut self.flush else {
-            return Err(no_flush("this view has no flush adapters"));
+            return Err(no_flush(
+                ErrorKind::InvalidInput,
+                "this view has no flush adapters",
+            ));
         };
         flush_inactive(
             self.view.plugin_ptr(),
@@ -359,10 +362,13 @@ impl PluginParams<'_, Audio> {
         output: &mut OutEvents,
     ) -> Result<(), Error> {
         let Some(flush) = self.view.ext().flush else {
-            return Err(no_flush("the plugin has no flush"));
+            return Err(no_flush(ErrorKind::Malformed, "the plugin has no flush"));
         };
         let Flush::Audio { capacity, state } = &mut self.flush else {
-            return Err(no_flush("this view has no flush adapters"));
+            return Err(no_flush(
+                ErrorKind::InvalidInput,
+                "this view has no flush adapters",
+            ));
         };
         flush_audio(
             self.view.plugin_ptr(),

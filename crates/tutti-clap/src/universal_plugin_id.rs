@@ -46,7 +46,7 @@ impl UniversalPluginId {
             if s.is_null() {
                 return Err(Error::new(
                     operation,
-                    ErrorKind::InvalidInput,
+                    ErrorKind::Malformed,
                     "a universal plugin id has no abi or id",
                 ));
             }
@@ -57,7 +57,7 @@ impl UniversalPluginId {
                 .map_err(|e| {
                     Error::with_source(
                         operation,
-                        ErrorKind::Io,
+                        ErrorKind::Malformed,
                         "a universal plugin id is not UTF-8",
                         e,
                     )

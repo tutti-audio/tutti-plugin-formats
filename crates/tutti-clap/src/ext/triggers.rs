@@ -180,9 +180,12 @@ impl Iterator for Triggers<'_> {
         }
         let index = self.next;
         self.next += 1;
-        let refused = |reason| Error::new(Operation::TriggersInfo, ErrorKind::Refused, reason);
+        let refused = |kind, reason| Error::new(Operation::TriggersInfo, kind, reason);
         let Some(get) = self.ext.get_info else {
-            return Some(Err(refused("the plugin has no get_info")));
+            return Some(Err(refused(
+                ErrorKind::Malformed,
+                "the plugin has no get_info",
+            )));
         };
         // Read before the plugin is called, as for parameters.
         let epoch = self.shared.trigger_epoch.load(Ordering::Acquire);
@@ -196,9 +199,12 @@ impl Iterator for Triggers<'_> {
         // SAFETY: the plugin's own function; `raw` is a writable `clap_trigger_info`; the `&mut` borrow of
         // the plugin the iterator holds makes this the only call in progress.
         if !unsafe { get(self.plugin, index, &raw mut raw) } {
-            return Some(Err(refused("the plugin refused a trigger it counted")));
+            return Some(Err(refused(
+                ErrorKind::Malformed,
+                "the plugin refused a trigger it counted",
+            )));
         }
-        let invalid = |reason| Error::new(Operation::TriggersInfo, ErrorKind::InvalidInput, reason);
+        let invalid = |reason| Error::new(Operation::TriggersInfo, ErrorKind::Malformed, reason);
         let info = (|| {
             Some(TriggerInfo {
                 id: Id::new(raw.id)?,

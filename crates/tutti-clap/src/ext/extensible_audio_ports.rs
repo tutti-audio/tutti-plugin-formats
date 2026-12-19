@@ -74,7 +74,13 @@ impl PluginExtensibleAudioPorts<'_, Inactive> {
                 "the plugin refused to add the port",
             )
         };
-        let add = self.view.ext().add_port.ok_or_else(refused)?;
+        let add = self.view.ext().add_port.ok_or_else(|| {
+            Error::new(
+                operation,
+                ErrorKind::Malformed,
+                "the plugin has no add_port",
+            )
+        })?;
         let c = built.requests.first().ok_or_else(refused)?;
         // SAFETY: the plugin's own function; the type and details pointers live in `built` until it returns.
         let done = unsafe {
@@ -93,7 +99,7 @@ impl PluginExtensibleAudioPorts<'_, Inactive> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin refuses (or has no `remove_port`).
+    /// [`ErrorKind::Refused`] when the plugin refuses; [`ErrorKind::Malformed`] when it has no `remove_port`.
     pub fn remove_port(&mut self, direction: Direction, index: u32) -> Result<(), Error> {
         let refused = || {
             Error::new(
@@ -102,7 +108,13 @@ impl PluginExtensibleAudioPorts<'_, Inactive> {
                 "the plugin refused to remove the port",
             )
         };
-        let remove = self.view.ext().remove_port.ok_or_else(refused)?;
+        let remove = self.view.ext().remove_port.ok_or_else(|| {
+            Error::new(
+                Operation::ExtensibleAudioPortsRemovePort,
+                ErrorKind::Malformed,
+                "the plugin has no remove_port",
+            )
+        })?;
         // SAFETY: the plugin's own function, on the main thread of an inactive plugin.
         if unsafe { remove(self.view.plugin(), direction.is_input(), index) } {
             Ok(())

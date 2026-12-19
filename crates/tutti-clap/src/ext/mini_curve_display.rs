@@ -200,7 +200,8 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
     /// item asks the plugin for one curve with the binding's own buffers, grown once for a longer name.
     ///
     /// An item is an `Err` when the plugin answers false for a curve it counted
-    /// ([`ErrorKind::Refused`]) or a name is not UTF-8 ([`ErrorKind::Io`]).
+    /// ([`ErrorKind::Refused`]), a name is not UTF-8 or the plugin has no `get_axis_name`
+    /// ([`ErrorKind::Malformed`]).
     pub fn axis_names(&mut self) -> AxisNames<'_> {
         let end = self.curve_count();
         AxisNames {
@@ -252,10 +253,10 @@ impl fmt::Debug for AxisNames<'_> {
 impl AxisNames<'_> {
     fn read(&self, index: u32) -> Result<AxisName, Error> {
         let operation = Operation::MiniCurveDisplayAxisName;
-        let refused = |reason| Error::new(operation, ErrorKind::Refused, reason);
+        let refused = |kind, reason| Error::new(operation, kind, reason);
         let get = self
             .get
-            .ok_or_else(|| refused("the plugin has no get_axis_name"))?;
+            .ok_or_else(|| refused(ErrorKind::Malformed, "the plugin has no get_axis_name"))?;
         // The name capacity is one number for both buffers: a first try, then a larger one.
         for capacity in [crate::string_sizes::NAME_SIZE, 4096] {
             let mut x = vec![0u8; capacity];
@@ -277,7 +278,12 @@ impl AxisNames<'_> {
             let text = |buffer: &[u8]| {
                 let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
                 String::from_utf8(buffer[..end].to_vec()).map_err(|e| {
-                    Error::with_source(operation, ErrorKind::Io, "an axis name is not UTF-8", e)
+                    Error::with_source(
+                        operation,
+                        ErrorKind::Malformed,
+                        "an axis name is not UTF-8",
+                        e,
+                    )
                 })
             };
             return Ok(AxisName {
@@ -285,7 +291,10 @@ impl AxisNames<'_> {
                 y: text(&y)?,
             });
         }
-        Err(refused("the plugin has no names for this curve"))
+        Err(refused(
+            ErrorKind::Refused,
+            "the plugin has no names for this curve",
+        ))
     }
 }
 

@@ -46,8 +46,8 @@ impl<'a, C> PluginFlushEvents<'a, C> {
     }
 }
 
-fn no_flush(reason: &'static str) -> Error {
-    Error::new(Operation::FlushEventsFlush, ErrorKind::Refused, reason)
+fn no_flush(kind: ErrorKind, reason: &'static str) -> Error {
+    Error::new(Operation::FlushEventsFlush, kind, reason)
 }
 
 impl PluginFlushEvents<'_, Inactive> {
@@ -64,10 +64,13 @@ impl PluginFlushEvents<'_, Inactive> {
         output: &mut OutEvents,
     ) -> Result<(), Error> {
         let Some(flush) = self.view.ext().flush else {
-            return Err(no_flush("the plugin has no flush"));
+            return Err(no_flush(ErrorKind::Malformed, "the plugin has no flush"));
         };
         let Flush::Inactive(flusher) = &mut self.flush else {
-            return Err(no_flush("this view has no flush adapters"));
+            return Err(no_flush(
+                ErrorKind::InvalidInput,
+                "this view has no flush adapters",
+            ));
         };
         flush_inactive(
             self.view.plugin_ptr(),
@@ -94,10 +97,13 @@ impl PluginFlushEvents<'_, Audio> {
         output: &mut OutEvents,
     ) -> Result<(), Error> {
         let Some(flush) = self.view.ext().flush else {
-            return Err(no_flush("the plugin has no flush"));
+            return Err(no_flush(ErrorKind::Malformed, "the plugin has no flush"));
         };
         let Flush::Audio { capacity, state } = &mut self.flush else {
-            return Err(no_flush("this view has no flush adapters"));
+            return Err(no_flush(
+                ErrorKind::InvalidInput,
+                "this view has no flush adapters",
+            ));
         };
         flush_audio(
             self.view.plugin_ptr(),

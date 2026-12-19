@@ -65,10 +65,10 @@ impl<'a> PluginFactory<'a> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Io`](crate::ErrorKind::Io) when a string of the descriptor is not UTF-8; invalid text is
-    /// never repaired. [`ErrorKind::Refused`](crate::ErrorKind::Refused) when the `id` or the `name`, which
-    /// plugin.h makes mandatory, is null or blank; [`ErrorKind::Incompatible`](crate::ErrorKind::Incompatible)
-    /// when the descriptor's `clap_version` is not one a host may use.
+    /// [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when a string of the descriptor is not UTF-8
+    /// (invalid text is never repaired) or the `id` or the `name`, which plugin.h makes mandatory, is null
+    /// or blank; [`ErrorKind::Incompatible`](crate::ErrorKind::Incompatible) when the descriptor's
+    /// `clap_version` is not one a host may use ([`Error::plugin_version`](crate::Error::plugin_version) has it).
     pub fn plugin_descriptor(&self, index: u32) -> Result<Option<Descriptor>, Error> {
         let Some(get) = self.vtable().get_plugin_descriptor else {
             return Ok(None);

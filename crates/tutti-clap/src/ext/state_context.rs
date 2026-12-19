@@ -106,7 +106,7 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
         let Some(save) = self.view.ext().save else {
             return Err(Error::new(
                 Operation::StateContextSave,
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the plugin has no save",
             ));
         };
@@ -140,7 +140,7 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
         let Some(load) = self.view.ext().load else {
             return Err(Error::new(
                 Operation::StateContextLoad,
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the plugin has no load",
             ));
         };

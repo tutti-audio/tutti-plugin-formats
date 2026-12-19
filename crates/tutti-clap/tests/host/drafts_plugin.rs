@@ -316,9 +316,9 @@ fn a_resource_path_that_leaves_the_directory_or_is_not_text_is_an_error_and_a_lo
     let (lib, mut plugin) = rig();
     let mut dir = plugin.resource_directory().unwrap();
     for (fault, kind) in [
-        (fault::FILE_TRAVERSAL, ErrorKind::InvalidInput),
-        (fault::FILE_ABSOLUTE, ErrorKind::InvalidInput),
-        (fault::FILE_NOT_UTF8, ErrorKind::Io),
+        (fault::FILE_TRAVERSAL, ErrorKind::Malformed),
+        (fault::FILE_ABSOLUTE, ErrorKind::Malformed),
+        (fault::FILE_NOT_UTF8, ErrorKind::Malformed),
     ] {
         lib.set_draft_fault(fault);
         let mut files = dir.files();
@@ -362,14 +362,14 @@ fn the_triggers_are_one_iterator_that_knows_its_length_and_names_a_refused_index
     assert_eq!(results.len(), 1);
     assert_eq!(
         results.next().unwrap().unwrap_err().kind(),
-        ErrorKind::Refused
+        ErrorKind::Malformed
     );
     assert!(results.next().is_none());
     assert!(results.next().is_none(), "fused");
     lib.set_draft_fault(fault::TRIGGER_INVALID_ID);
     assert_eq!(
         triggers.iter().next().unwrap().unwrap_err().kind(),
-        ErrorKind::InvalidInput
+        ErrorKind::Malformed
     );
 }
 
@@ -546,8 +546,16 @@ fn undo_deltas_are_read_and_applied_and_the_context_needs_a_subscription() {
             format_version: Some(Id::new(7).unwrap()),
         }
     );
-    assert!(delta.can_use_delta_format_version(Id::new(7).unwrap()));
-    assert!(!delta.can_use_delta_format_version(Id::new(8).unwrap()));
+    assert!(
+        delta
+            .can_use_delta_format_version(Id::new(7).unwrap())
+            .unwrap()
+    );
+    assert!(
+        !delta
+            .can_use_delta_format_version(Id::new(8).unwrap())
+            .unwrap()
+    );
     delta.undo(Id::new(7).unwrap(), b"abcdefghij").unwrap();
     delta.redo(Id::new(7).unwrap(), b"").unwrap();
     let records = lib.of_kind(kind::D_UNDO_DELTA);
@@ -705,7 +713,7 @@ fn a_webview_gui_is_given_its_null_parent_and_other_guis_are_refused_it() {
     gui.create(Some(WindowApi::Webview), Embedding::Embedded)
         .unwrap();
     assert_eq!(WindowApi::Webview.as_str(), "webview");
-    assert!(!gui.set_scale(2.0), "a webview has logical sizes");
+    assert!(!gui.set_scale(2.0).unwrap(), "a webview has logical sizes");
     gui.set_parent_webview().unwrap();
     let parents: Vec<_> = lib
         .of_kind(base_kind::GUI)
@@ -737,7 +745,7 @@ fn a_webview_gui_is_given_its_null_parent_and_other_guis_are_refused_it() {
         Embedding::Embedded,
     )
     .unwrap();
-    assert!(!gui.set_scale(2.0));
+    assert!(!gui.set_scale(2.0).unwrap());
     gui.set_parent_webview().unwrap();
     gui.destroy();
     gui.create(Some(WindowApi::X11), Embedding::Embedded)

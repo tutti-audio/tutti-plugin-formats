@@ -247,16 +247,20 @@ fn descriptors_are_an_exact_size_fused_iterator_of_owned_copies() {
     assert_eq!(all.next().unwrap().unwrap().vendor, None);
     assert!(all.next().unwrap().is_ok());
     let error = all.next().unwrap().unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Io, "never repaired: {error}");
+    assert_eq!(
+        error.kind(),
+        ErrorKind::Malformed,
+        "never repaired: {error}"
+    );
     assert_eq!(error.operation(), Operation::Descriptor);
     for what in ["no id", "no name"] {
         let error = all.next().unwrap().unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{what}: {error}");
+        assert_eq!(error.kind(), ErrorKind::Malformed, "{what}: {error}");
     }
     let error = all.next().unwrap().unwrap_err();
     assert_eq!(
         error.kind(),
-        ErrorKind::Refused,
+        ErrorKind::Malformed,
         "a null descriptor below the count"
     );
     assert_eq!(all.len(), 0);
@@ -677,7 +681,7 @@ fn a_string_that_is_not_utf8_is_dropped_never_repaired_and_the_call_ends_in_an_e
     let error = provider
         .metadata(PresetLocation::File(&file("bank.tbank")), &mut log)
         .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Io);
+    assert_eq!(error.kind(), ErrorKind::Malformed);
     assert_eq!(error.operation(), Operation::PresetDiscoveryMetadata);
     let creators: Vec<&Told> = log
         .told
@@ -699,7 +703,7 @@ fn a_string_that_is_not_utf8_is_dropped_never_repaired_and_the_call_ends_in_an_e
     let error = provider
         .metadata(PresetLocation::File(&file("x.badname")), &mut log)
         .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Io);
+    assert_eq!(error.kind(), ErrorKind::Malformed);
     assert!(log.told.is_empty());
     assert_eq!(log.begins, 0);
 }
@@ -844,7 +848,7 @@ fn a_provider_without_init_or_get_metadata_is_destroyed_and_refused_at_create() 
             .unwrap()
             .create(&indexer(), id(PROVIDER))
             .unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::Refused);
+        assert_eq!(error.kind(), ErrorKind::Malformed);
         assert_eq!(error.operation(), Operation::PresetDiscoveryCreate);
         assert_eq!(
             lib.of_kind(kind::DISCOVERY_DESTROY).len(),
@@ -864,7 +868,7 @@ fn a_provider_without_destroy_is_refused_at_create_and_left_alone() {
         .unwrap()
         .create(&indexer(), id(PROVIDER))
         .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Refused);
+    assert_eq!(error.kind(), ErrorKind::Malformed);
     assert!(
         lib.of_kind(kind::DISCOVERY_DESTROY).is_empty(),
         "there was nothing to call"

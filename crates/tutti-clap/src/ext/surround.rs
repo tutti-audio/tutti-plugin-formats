@@ -271,12 +271,20 @@ impl<C: Main> PluginSurround<'_, C> {
     }
 
     /// Whether the plugin supports a channel mask (`[main-thread]`).
-    #[must_use]
-    pub fn is_channel_mask_supported(&self, mask: ChannelMask) -> bool {
-        self.view.ext().is_channel_mask_supported.is_some_and(|f| {
-            // SAFETY: the plugin's own function, with its pointer, on the main thread.
-            unsafe { f(self.view.plugin(), mask.bits()) }
-        })
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Malformed`] when the plugin has no `is_channel_mask_supported`.
+    pub fn is_channel_mask_supported(&self, mask: ChannelMask) -> Result<bool, Error> {
+        let f = self.view.ext().is_channel_mask_supported.ok_or_else(|| {
+            Error::new(
+                Operation::SurroundMaskSupported,
+                ErrorKind::Malformed,
+                "the plugin has no is_channel_mask_supported",
+            )
+        })?;
+        // SAFETY: the plugin's own function, with its pointer, on the main thread.
+        Ok(unsafe { f(self.view.plugin(), mask.bits()) })
     }
 
     /// Stores the surround identifier of each channel of a port into `out` and returns how many it stored
@@ -290,8 +298,9 @@ impl<C: Main> PluginSurround<'_, C> {
     /// [`ErrorKind::InvalidInput`], without calling the plugin's `get_channel_map`, when `out` is smaller than
     /// the port's channel count (surround.h: "channel_map_capacity must be greater or equal to the channel
     /// count of the given port"); [`ErrorKind::Unsupported`] when the plugin has no `audio-ports` to say how
-    /// many channels the port has; [`ErrorKind::Refused`] when the plugin has no such port, stores nothing,
-    /// says it stored more than `out` holds, or stores a map shorter than the port's channel count.
+    /// many channels the port has; [`ErrorKind::Refused`] when the plugin has no such port or stores nothing;
+    /// [`ErrorKind::Malformed`] when it has no `get_channel_map`, says it stored more than `out` holds, or
+    /// stores a map that is not one id per channel of the port.
     pub fn channel_map(
         &self,
         direction: Direction,
@@ -339,7 +348,7 @@ impl<C: Main> PluginSurround<'_, C> {
             .view
             .ext()
             .get_channel_map
-            .ok_or_else(|| error(ErrorKind::Refused, "the plugin has no get_channel_map"))?;
+            .ok_or_else(|| error(ErrorKind::Malformed, "the plugin has no get_channel_map"))?;
         // SAFETY: the plugin's own function; `out` is writable for `capacity` bytes, which is at most its
         // length.
         let stored = unsafe {
@@ -353,13 +362,13 @@ impl<C: Main> PluginSurround<'_, C> {
         } as usize;
         if stored > out.len() {
             return Err(error(
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the plugin stored more channels than the buffer holds",
             ));
         }
         if stored != channels {
             return Err(error(
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the plugin stored a map that is not one id per channel of the port",
             ));
         }

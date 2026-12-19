@@ -83,13 +83,18 @@ impl<C: Main> PluginRender<'_, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the mode could not be applied or the plugin has no `set`.
+    /// [`ErrorKind::Refused`] when the mode could not be applied; [`ErrorKind::Malformed`] when the plugin has
+    /// no `set`.
     pub fn set(&self, mode: RenderMode) -> Result<(), Error> {
-        let applied = self.view.ext().set.is_some_and(|set| {
-            // SAFETY: the plugin's own function, on the main thread.
-            unsafe { set(self.view.plugin(), mode.into()) }
-        });
-        if applied {
+        let set = self.view.ext().set.ok_or_else(|| {
+            Error::new(
+                Operation::RenderSet,
+                ErrorKind::Malformed,
+                "the plugin has no set",
+            )
+        })?;
+        // SAFETY: the plugin's own function, on the main thread.
+        if unsafe { set(self.view.plugin(), mode.into()) } {
             Ok(())
         } else {
             Err(Error::new(

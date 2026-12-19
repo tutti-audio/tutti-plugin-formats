@@ -6,7 +6,6 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tutti_clap::ErrorKind;
 use tutti_clap::ext::gui::{Closed, Embedding, GuiSize, HostGui, ResizeHints, WindowApi};
 use tutti_clap::host::{Changed, Host};
 use tutti_clap::plugin::{Inactive, InstanceId, Plugin};
@@ -14,6 +13,7 @@ use tutti_clap::raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WaylandWindowHandle,
     Win32WindowHandle, WindowHandle, XcbWindowHandle, XlibWindowHandle,
 };
+use tutti_clap::{ErrorKind, Operation};
 use tutti_clap_test_plugin::ui::gui_op;
 use tutti_clap_test_plugin::{Record, fault, kind, op};
 
@@ -170,13 +170,16 @@ fn an_embedded_gui_forwards_each_call_with_its_arguments() {
             height: 480
         })
     );
-    assert!(gui.set_scale(1.5));
+    assert!(gui.set_scale(1.5).unwrap());
     assert!(
-        !gui.set_scale(3.0),
+        !gui.set_scale(3.0).unwrap(),
         "the plugin ignored it, which CLAP allows"
     );
-    assert!(!gui.set_scale(f64::NAN), "not a scale");
-    assert!(!gui.set_scale(0.0), "not a scale");
+    for scale in [f64::NAN, 0.0, -1.0, f64::INFINITY] {
+        let error = gui.set_scale(scale).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{scale}");
+        assert_eq!(error.operation(), Operation::GuiSetScale);
+    }
     assert!(gui.can_resize().unwrap());
     assert_eq!(
         gui.resize_hints().unwrap(),
@@ -326,7 +329,11 @@ fn a_call_before_create_is_refused_and_create_checks_its_arguments() {
     let mut plugin = make_with(&lib, &host(), INSTRUMENT, None);
     let mut gui = plugin.gui().unwrap();
     assert_eq!(gui.size(), None);
-    assert!(!gui.set_scale(1.0));
+    assert_eq!(
+        gui.set_scale(1.0).unwrap_err().kind(),
+        ErrorKind::InvalidInput,
+        "no gui exists"
+    );
     assert_eq!(gui.show().unwrap_err().kind(), ErrorKind::InvalidInput);
     assert_eq!(gui.hide().unwrap_err().kind(), ErrorKind::InvalidInput);
     assert_eq!(
@@ -487,7 +494,7 @@ fn set_scale_is_not_called_on_a_cocoa_or_uikit_gui() {
         let mut gui = plugin.gui().unwrap();
         gui.create(Some(api.clone()), Embedding::Embedded).unwrap();
         let _ = gui_records(&lib);
-        let applied = gui.set_scale(1.5);
+        let applied = gui.set_scale(1.5).unwrap();
         let called = gui_records(&lib)
             .iter()
             .any(|r| r.i[0] == gui_op::SET_SCALE);
@@ -647,7 +654,7 @@ fn a_close_that_fails_keeps_the_gui() {
         .unwrap();
     let (plugin, mut processor) = crate::fixture::activate(plugin);
     let audio = processor.enter().unwrap();
-    let plugin = plugin.close().expect_err("the role is held");
+    let plugin = plugin.close().expect_err("the role is held").into_inner();
     assert_eq!(lib.gui_count_fn()(0), 0, "the plugin was not touched");
     assert!(log.lock().unwrap().is_empty());
     drop(audio);

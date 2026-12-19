@@ -114,7 +114,7 @@ impl<C: Main> PluginParamIndication<'_, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, when `label` or `description` holds a NUL;
-    /// [`ErrorKind::Refused`] when the plugin has no `set_mapping`.
+    /// [`ErrorKind::Malformed`] when the plugin has no `set_mapping`.
     pub fn set_mapping(
         &self,
         id: ParamId,
@@ -128,7 +128,7 @@ impl<C: Main> PluginParamIndication<'_, C> {
         let Some(set) = self.view.ext().set_mapping else {
             return Err(Error::new(
                 Operation::ParamIndicationSetMapping,
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the plugin has no set_mapping",
             ));
         };
@@ -152,7 +152,7 @@ impl<C: Main> PluginParamIndication<'_, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin has no `set_automation`.
+    /// [`ErrorKind::Malformed`] when the plugin has no `set_automation`.
     pub fn set_automation(
         &self,
         id: ParamId,
@@ -162,7 +162,7 @@ impl<C: Main> PluginParamIndication<'_, C> {
         let Some(set) = self.view.ext().set_automation else {
             return Err(Error::new(
                 Operation::ParamIndicationSetAutomation,
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the plugin has no set_automation",
             ));
         };

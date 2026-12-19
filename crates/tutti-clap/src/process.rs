@@ -691,7 +691,7 @@ pub(crate) fn run_process<F: Float>(
     }
     let plugin = role.plugin;
     let Some(call) = plugin.get().process else {
-        return Err(refuse(ErrorKind::Refused, "the plugin has no process"));
+        return Err(refuse(ErrorKind::Malformed, "the plugin has no process"));
     };
     role.shared.enter_process(plugin.0.as_ptr());
     #[cfg(feature = "unstable-drafts")]
@@ -717,7 +717,7 @@ pub(crate) fn run_process<F: Float>(
         CLAP_PROCESS_TAIL => Ok(ProcessStatus::Tail),
         CLAP_PROCESS_SLEEP => Ok(ProcessStatus::Sleep),
         _ => Err(refuse(
-            ErrorKind::Incompatible,
+            ErrorKind::Malformed,
             "the plugin returned an unknown process status",
         )),
     }

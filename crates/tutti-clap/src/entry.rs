@@ -117,9 +117,10 @@ impl Entry {
     /// # Errors
     ///
     /// [`ErrorKind::Io`] when the path does not exist or the library cannot be loaded,
-    /// [`ErrorKind::NotFound`] when it has no `clap_entry`, [`ErrorKind::Incompatible`] when its version is
-    /// not compatible, [`ErrorKind::Refused`] when `init` returns false, [`ErrorKind::InvalidInput`] when the
-    /// path is not UTF-8 or holds a NUL.
+    /// [`ErrorKind::NotFound`] when it has no `clap_entry` symbol, [`ErrorKind::Malformed`] when `clap_entry`
+    /// is null or lacks `init`, `deinit` or `get_factory`, [`ErrorKind::Incompatible`] when its version is not
+    /// compatible ([`Error::plugin_version`] has it), [`ErrorKind::Refused`] when `init` returns false,
+    /// [`ErrorKind::InvalidInput`] when the path is not UTF-8 or holds a NUL.
     pub fn open(path: impl AsRef<Path>) -> Result<Entry, Error> {
         let path = std::fs::canonicalize(path.as_ref())
             .map_err(|e| io_error(ErrorKind::Io, "the library path cannot be resolved", e))?;
@@ -165,23 +166,23 @@ impl Entry {
             .map_err(|e| io_error(ErrorKind::NotFound, "the library has no clap_entry", e))
             .and_then(|symbol| {
                 NonNull::new((*symbol).cast_mut()).ok_or_else(|| {
-                    Error::new(Operation::Open, ErrorKind::NotFound, "clap_entry is null")
+                    Error::new(Operation::Open, ErrorKind::Malformed, "clap_entry is null")
                 })
             })?;
         // SAFETY: the entry is a live static of the loaded library.
         let raw = unsafe { *entry.as_ref() };
         let version = Version::from_raw(raw.clap_version);
         if !version.is_compatible() {
-            return Err(Error::new(
+            return Err(Error::incompatible(
                 Operation::Open,
-                ErrorKind::Incompatible,
                 "the entry's clap_version is not compatible",
+                version,
             ));
         }
         let (Some(init), Some(_), Some(_)) = (raw.init, raw.deinit, raw.get_factory) else {
             return Err(Error::new(
                 Operation::Open,
-                ErrorKind::NotFound,
+                ErrorKind::Malformed,
                 "clap_entry lacks init, deinit or get_factory",
             ));
         };

@@ -406,7 +406,7 @@ fn a_stream_misused_by_the_plugin_is_an_error_even_if_the_plugin_ignores_it_and_
         lib.set_fault(bit);
         let error = plugin.state().unwrap().save(&mut Vec::new()).unwrap_err();
         assert!(
-            matches!(error.kind(), ErrorKind::Io | ErrorKind::InvalidInput),
+            error.kind() == ErrorKind::Malformed,
             "save, {name}: {error:?}"
         );
         let error = plugin
@@ -415,22 +415,21 @@ fn a_stream_misused_by_the_plugin_is_an_error_even_if_the_plugin_ignores_it_and_
             .load(&mut default_state().as_slice())
             .unwrap_err();
         assert!(
-            matches!(error.kind(), ErrorKind::Io | ErrorKind::InvalidInput),
+            error.kind() == ErrorKind::Malformed,
             "load, {name}: {error:?}"
         );
     }
 }
 
 #[test]
-fn a_null_buffer_is_an_io_error_with_a_source_and_another_thread_is_invalid_input() {
+fn a_null_buffer_and_another_thread_are_the_plugins_malformed_use_of_the_stream() {
     let (lib, mut plugin) = plain();
     lib.set_fault(fault::STATE_NULL_BUFFER);
     let error = plugin.state().unwrap().save(&mut Vec::new()).unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Io);
-    assert_eq!(source_io_kind(&error), Some(io::ErrorKind::InvalidInput));
+    assert_eq!(error.kind(), ErrorKind::Malformed);
     lib.set_fault(fault::STATE_FROM_THREAD);
     let error = plugin.state().unwrap().save(&mut Vec::new()).unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(error.kind(), ErrorKind::Malformed);
 }
 
 #[test]

@@ -106,10 +106,10 @@ fn a_descriptor_with_a_blank_id_or_name_or_an_old_version_is_refused() {
     for (bit, expected, what) in [
         (
             fault::DESCRIPTOR_BLANK_NAME,
-            ErrorKind::Refused,
+            ErrorKind::Malformed,
             "blank name",
         ),
-        (fault::DESCRIPTOR_BLANK_ID, ErrorKind::Refused, "blank id"),
+        (fault::DESCRIPTOR_BLANK_ID, ErrorKind::Malformed, "blank id"),
         (
             fault::DESCRIPTOR_OLD_VERSION,
             ErrorKind::Incompatible,

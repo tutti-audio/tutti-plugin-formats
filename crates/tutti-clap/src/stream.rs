@@ -36,6 +36,9 @@ impl StdError for PanicMessage {}
 enum Failure {
     Io(io::Error),
     Panicked(PanicMessage),
+    /// The plugin broke the stream's rules: a null buffer, or a call from inside the app's own `Write` or
+    /// `Read`.
+    Misused(&'static str),
 }
 
 /// What the two streams share: the first failure, the fuse the app's code runs in, and the plugin's panic
@@ -101,9 +104,9 @@ impl<'a> Core<'a> {
         off
     }
 
-    /// Records an `InvalidInput` failure (the first stays) and answers CLAP's `-1`.
+    /// Records the plugin's misuse of the stream (the first failure stays) and answers CLAP's `-1`.
     fn invalid(&self, what: &'static str) -> i64 {
-        self.fail(Failure::Io(io::Error::new(IoKind::InvalidInput, what)));
+        self.fail(Failure::Misused(what));
         -1
     }
 
@@ -155,7 +158,7 @@ impl<'a> Core<'a> {
         if self.foreign.load(Ordering::Acquire) {
             return Err(Error::new(
                 operation,
-                ErrorKind::InvalidInput,
+                ErrorKind::Malformed,
                 "the plugin used the stream from another thread",
             ));
         }
@@ -166,6 +169,7 @@ impl<'a> Core<'a> {
                 io_reason,
                 error,
             )),
+            Some(Failure::Misused(what)) => Err(Error::new(operation, ErrorKind::Malformed, what)),
             Some(Failure::Panicked(message)) => Err(Error::with_source(
                 operation,
                 ErrorKind::Panicked,

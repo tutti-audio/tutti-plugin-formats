@@ -134,7 +134,7 @@ fn text(operation: Operation, s: *const c_char) -> Result<String, Error> {
     if s.is_null() {
         return Err(Error::new(
             operation,
-            ErrorKind::InvalidInput,
+            ErrorKind::Malformed,
             "a source has no directory or glob",
         ));
     }
@@ -143,7 +143,12 @@ fn text(operation: Operation, s: *const c_char) -> Result<String, Error> {
         .to_str()
         .map(str::to_owned)
         .map_err(|e| {
-            Error::with_source(operation, ErrorKind::Io, "a source's text is not UTF-8", e)
+            Error::with_source(
+                operation,
+                ErrorKind::Malformed,
+                "a source's text is not UTF-8",
+                e,
+            )
         })
 }
 
@@ -157,15 +162,15 @@ impl Iterator for Sources<'_> {
         let index = self.next;
         self.next += 1;
         let operation = Operation::PluginInvalidationSource;
-        let refused = |reason| Error::new(operation, ErrorKind::Refused, reason);
+        let malformed = |reason| Error::new(operation, ErrorKind::Malformed, reason);
         let Some(get) = self.get else {
-            return Some(Err(refused("the factory has no get")));
+            return Some(Err(malformed("the factory has no get")));
         };
         // SAFETY: the factory's own function; `get` is `[thread-safe]`.
         let source = unsafe { get(self.raw.as_ptr(), index) };
         // SAFETY: a non-null source is valid for the call and its strings while the library is loaded.
         let Some(source) = (unsafe { source.as_ref() }) else {
-            return Some(Err(refused("the factory refused a source it counted")));
+            return Some(Err(malformed("the factory refused a source it counted")));
         };
         Some((|| {
             let directory = PathBuf::from(text(operation, source.directory)?);
@@ -173,7 +178,7 @@ impl Iterator for Sources<'_> {
                 // plugin-invalidation.h: "the directory must be absolute".
                 return Err(Error::new(
                     operation,
-                    ErrorKind::Refused,
+                    ErrorKind::Malformed,
                     "a source's directory is not absolute",
                 ));
             }

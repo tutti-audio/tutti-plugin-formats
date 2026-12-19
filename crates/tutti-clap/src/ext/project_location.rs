@@ -205,7 +205,7 @@ impl<C: Main> PluginProjectLocation<'_, C> {
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, when a string holds a NUL or does not fit
     /// its field, a track has no track kind or another kind has one, or the path has more than `u32::MAX`
-    /// elements; [`ErrorKind::Refused`] when the plugin has no `set`.
+    /// elements; [`ErrorKind::Malformed`] when the plugin has no `set`.
     pub fn set(&mut self, path: &[ProjectLocationElement]) -> Result<(), Error> {
         let operation = Operation::ProjectLocationSet;
         let elements = path
@@ -216,7 +216,7 @@ impl<C: Main> PluginProjectLocation<'_, C> {
             .map_err(|_| Error::new(operation, ErrorKind::InvalidInput, "too many elements"))?;
         let set =
             self.view.ext().set.ok_or_else(|| {
-                Error::new(operation, ErrorKind::Refused, "the plugin has no set")
+                Error::new(operation, ErrorKind::Malformed, "the plugin has no set")
             })?;
         // SAFETY: the plugin's own function; `elements` is readable for `count` and lives until it returns.
         unsafe { set(self.view.plugin(), elements.as_ptr(), count) };

@@ -1,0 +1,123 @@
+//! The error types' shapes: what `Display` says, what `source` returns, what a wrapper hands back, and the
+//! CLAP version an incompatible error carries.
+
+use std::error::Error as StdError;
+
+use tutti_buffers::MaxBlock;
+use tutti_clap::version::Version;
+use tutti_clap::{Error, ErrorKind, IncompatibleVersion, Operation};
+use tutti_units::{SampleRate, Samples};
+
+use crate::fixture::{INSTRUMENT, Lib, activate, capacity, make};
+use tutti_clap_test_plugin::fault;
+
+fn refused_activation() -> tutti_clap::ActivateError {
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    let plugin = make(&entry, INSTRUMENT);
+    lib.set_fail_activate(true);
+    plugin
+        .activate(
+            SampleRate::new(48_000.0).unwrap(),
+            Samples::new(1),
+            MaxBlock::new(Samples::new(64)).unwrap(),
+            capacity(),
+        )
+        .unwrap_err()
+}
+
+#[test]
+fn a_wrapper_says_what_failed_and_its_source_is_the_cause_never_both_in_one() {
+    let failed = refused_activation();
+    assert_eq!(failed.to_string(), "the plugin was not activated");
+    let cause = failed.source().expect("the cause");
+    assert_eq!(cause.to_string(), failed.error().to_string());
+    assert_ne!(failed.to_string(), cause.to_string());
+    assert!(
+        cause.source().is_none(),
+        "the refusal has no cause of its own"
+    );
+}
+
+#[test]
+fn into_error_drops_the_plugin_and_gives_a_send_sync_error() {
+    fn is_send_sync<T: Send + Sync + 'static>(_: &T) {}
+    let failed = refused_activation();
+    let error = failed.into_error();
+    is_send_sync(&error);
+    assert_eq!(error.kind(), ErrorKind::Refused);
+    assert_eq!(error.operation(), Operation::Activate);
+    let boxed: Box<dyn StdError + Send + Sync> = error.into();
+    assert!(boxed.to_string().starts_with("activate: "));
+}
+
+#[test]
+fn into_parts_gives_the_plugin_back_with_the_cause() {
+    let (plugin, error) = refused_activation().into_parts();
+    assert_eq!(error.kind(), ErrorKind::Refused);
+    assert_eq!(
+        plugin.descriptor().id,
+        tutti_clap_test_plugin::INSTRUMENT_ID.to_str().unwrap()
+    );
+}
+
+#[test]
+fn a_refused_close_names_busy_and_hands_the_plugin_back() {
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    let (plugin, mut processor) = activate(make(&entry, INSTRUMENT));
+    let audio = processor.enter().unwrap();
+    let closed = plugin.close().unwrap_err();
+    assert_eq!(closed.to_string(), "the plugin was not closed");
+    let cause = closed.source().expect("the cause");
+    assert!(cause.to_string().starts_with("close the plugin: "));
+    assert_eq!(closed.error().kind(), ErrorKind::Busy);
+    drop(audio);
+    let (plugin, error) = closed.into_parts();
+    assert_eq!(error.operation(), Operation::Close);
+    plugin.close().unwrap();
+}
+
+#[test]
+fn the_reason_is_the_text_after_the_operation() {
+    let error = refused_activation().into_error();
+    let reason = error.reason().expect("a reason");
+    assert_eq!(error.to_string(), format!("activate: {reason}"));
+}
+
+#[test]
+fn an_incompatible_descriptor_carries_the_plugins_clap_version() {
+    let lib = Lib::plain();
+    lib.set_fault(fault::DESCRIPTOR_OLD_VERSION);
+    let entry = lib.entry();
+    let error = entry
+        .plugin_factory()
+        .unwrap()
+        .plugin_descriptor(0)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Incompatible);
+    let old = Version {
+        major: 0,
+        minor: 9,
+        revision: 0,
+    };
+    assert_eq!(error.plugin_version(), Some(old));
+    let source = error.source().expect("the version is the source");
+    assert_eq!(
+        source.downcast_ref::<IncompatibleVersion>(),
+        Some(&IncompatibleVersion::new(old))
+    );
+}
+
+#[test]
+fn an_error_of_another_kind_has_no_plugin_version() {
+    let error = refused_activation().into_error();
+    assert_eq!(error.plugin_version(), None);
+}
+
+#[test]
+fn error_kinds_read_as_words() {
+    assert_eq!(ErrorKind::Malformed.to_string(), "malformed");
+    assert_eq!(ErrorKind::Refused.to_string(), "refused");
+    let _: fn(&Error) -> Option<&str> = Error::reason;
+}
