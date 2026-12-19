@@ -629,6 +629,15 @@ pub extern "C" fn tutti_test_set_fault(bits: u32) {
     FAULTS.store(bits, Ordering::SeqCst);
 }
 
+static UNTERMINATED: AtomicBool = AtomicBool::new(false);
+
+/// While set, every fixed-size text the plugin writes (`set_text`: a port, param, note or remote-controls
+/// name, a module path) fills its whole array with `a` and has no NUL.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_unterminated_names(on: bool) {
+    UNTERMINATED.store(on, Ordering::SeqCst);
+}
+
 fn faulty(bit: u32) -> bool {
     FAULTS.load(Ordering::SeqCst) & bit != 0
 }
@@ -1125,6 +1134,9 @@ fn port_info(id: u32, flags: u32, pair: u32, info: &mut clap_audio_port_info) {
     } else {
         b'p' as c_char
     };
+    if UNTERMINATED.load(Ordering::SeqCst) {
+        info.name.fill(b'a' as c_char);
+    }
     info.flags = flags;
     info.channel_count = 2;
     info.port_type = CLAP_PORT_STEREO.as_ptr();
@@ -1700,6 +1712,10 @@ unsafe extern "C" fn params_count(_: *const clap_plugin) -> u32 {
 }
 
 fn set_text(out: &mut [c_char], text: &[u8]) {
+    if UNTERMINATED.load(Ordering::SeqCst) {
+        out.fill(b'a' as c_char);
+        return;
+    }
     for (slot, b) in out.iter_mut().zip(text.iter().chain(&[0])) {
         *slot = *b as c_char;
     }

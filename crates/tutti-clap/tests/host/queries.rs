@@ -378,3 +378,38 @@ fn an_automation_indication_carries_its_state_and_colour() {
         assert_eq!(records[1].i[..3], [11, raw, -1]);
     }
 }
+
+#[test]
+fn a_fixed_size_name_with_no_nul_is_read_to_the_end_of_its_field_and_no_further() {
+    let (lib, mut plugin) = plain();
+    lib.set_unterminated_names(true);
+    // CLAP_NAME_SIZE (256) bytes of `a`; the module path is CLAP_PATH_SIZE (1024).
+    let name = "a".repeat(256);
+    let port = plugin
+        .audio_ports()
+        .unwrap()
+        .get(0, tutti_clap::ext::audio_ports::Direction::Output)
+        .unwrap()
+        .unwrap();
+    assert_eq!(port.name, name);
+    let infos: Vec<_> = plugin.params().unwrap().iter().collect();
+    let first = infos[0].as_ref().unwrap();
+    assert_eq!(first.name, name);
+    assert_eq!(first.module, "a".repeat(1024));
+    let note = plugin
+        .note_name()
+        .unwrap()
+        .note_names()
+        .next()
+        .unwrap()
+        .unwrap();
+    assert_eq!(note.name, name);
+    let page = plugin
+        .remote_controls()
+        .unwrap()
+        .pages()
+        .next()
+        .unwrap()
+        .unwrap();
+    assert_eq!((page.section_name, page.page_name), (name.clone(), name));
+}
