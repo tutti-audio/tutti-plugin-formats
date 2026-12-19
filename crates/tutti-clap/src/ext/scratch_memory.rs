@@ -187,27 +187,26 @@ mod tests {
             let memory = Arc::new(Memory((0..slots).map(|_| UnsafeCell::new(0)).collect()));
             let holders: Arc<Vec<AtomicUsize>> =
                 Arc::new((0..slots).map(|_| AtomicUsize::new(0)).collect());
-            let call = move |pool: ScratchPool,
-                             memory: Arc<Memory>,
-                             holders: Arc<Vec<AtomicUsize>>| {
-                move || {
-                    let Some(slot) = pool.claim() else {
-                        return false;
-                    };
-                    assert_eq!(
-                        holders[slot].fetch_add(1, Ordering::SeqCst),
-                        0,
-                        "two holders of one slot"
-                    );
-                    memory.0[slot].with_mut(|byte| {
-                        // SAFETY: the claim is exclusive; loom reports any unordered access.
-                        unsafe { *byte += 1 };
-                    });
-                    holders[slot].fetch_sub(1, Ordering::SeqCst);
-                    pool.release(slot);
-                    true
-                }
-            };
+            let call =
+                move |pool: ScratchPool, memory: Arc<Memory>, holders: Arc<Vec<AtomicUsize>>| {
+                    move || {
+                        let Some(slot) = pool.claim() else {
+                            return false;
+                        };
+                        assert_eq!(
+                            holders[slot].fetch_add(1, Ordering::SeqCst),
+                            0,
+                            "two holders of one slot"
+                        );
+                        memory.0[slot].with_mut(|byte| {
+                            // SAFETY: the claim is exclusive; loom reports any unordered access.
+                            unsafe { *byte += 1 };
+                        });
+                        holders[slot].fetch_sub(1, Ordering::SeqCst);
+                        pool.release(slot);
+                        true
+                    }
+                };
             let others: Vec<_> = (1..callers)
                 .map(|_| {
                     thread::spawn(call(
