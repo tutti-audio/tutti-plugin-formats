@@ -57,6 +57,32 @@
 //! is_send::<tutti_clap::ActivateError>();
 //! ```
 //!
+//! # Dependencies in the public API
+//!
+//! Every dependency crate whose types the API names is re-exported at the root, so an app writes
+//! `tutti_clap::tutti_units::Samples` and gets the revision this crate was built against, never "expected
+//! `Samples`, found `Samples`": [`tutti_units`] (quantities and ids), [`tutti_buffers`] (audio views and
+//! `Float`), [`tutti_events`] (`Events`, `Timed`), [`tutti_midi1`] and [`tutti_ump`] (MIDI messages),
+//! [`tutti_rt_main_thread`] (`MainThreadMarker`), [`rgb`] and [`raw_window_handle`]. `bitflags` is not
+//! re-exported: the flag types it generates are used through their own inherent methods and the standard
+//! traits, and no signature names a `bitflags` item.
+//!
+//! These crates are **pre-1.0**: `rgb` 0.8, `raw-window-handle` 0.6 and the `tutti_*` crates (which this
+//! crate pins by git revision) may break in a minor release, and so may this crate's API where it exposes
+//! them. A semver-breaking change of one of them is a breaking release of `tutti-clap`.
+//!
+//! # Conventions
+//!
+//! - **Typed values.** A quantity that has a `tutti_units` unit uses it (`Samples`, `Beat`, `Seconds`,
+//!   `ParamId`, ...). A field with no unit stays a bare number: a [`Transport`](events::Transport)'s `tempo`,
+//!   `tempo_inc` and `tsig_num`, a channel count.
+//! - **Ids.** Only a parameter's id has its own type (`tutti_units::ParamId`); every other CLAP id (ports,
+//!   configurations, pages, triggers) is an [`Id`](id::Id), a `u32` that is never `CLAP_INVALID_ID`.
+//! - **`new` and `from_raw`.** `new` checks a range and returns `Option` (or `Result`); `from_raw` takes the
+//!   value CLAP's ABI carries and cannot fail, as [`BeatTime`](fixedpoint::BeatTime) does.
+//! - **Names.** A setter is `with_x` on a builder (consuming) and the getter of the same value is `x()`.
+//!   Draft items are offered or named like the stable ones.
+//!
 //! # Trust
 //!
 //! A plugin library is native code. Loading one with [`entry::Entry::open`] and calling it trusts it to
@@ -96,6 +122,12 @@ pub mod version;
 
 pub use raw_window_handle;
 pub use rgb;
+pub use tutti_buffers;
+pub use tutti_events;
+pub use tutti_midi1;
+pub use tutti_rt_main_thread;
+pub use tutti_ump;
+pub use tutti_units;
 
 pub use error::{
     ActivateError, CloseError, DeactivateError, Error, ErrorKind, IncompatibleVersion, Operation,
