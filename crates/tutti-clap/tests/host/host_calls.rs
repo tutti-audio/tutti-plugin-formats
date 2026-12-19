@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tutti_clap::ext::preset_load::PresetLocationOwned;
 use tutti_clap::host::{Changed, Host, HostEvent, HostExtensions, Notices, Requests};
 use tutti_clap::id::Id;
-use tutti_clap_test_plugin::{HOST_EXTS, mode, op};
+use tutti_clap_test_plugin::{HOST_EXTS, fault, mode, op};
 use tutti_units::Losses;
 
 use crate::alloc_count::count;
@@ -156,7 +156,7 @@ fn preset_errors_and_loads_are_commands_with_owned_data_in_order() {
                 location: file("/presets/a.fxp"),
                 load_key: Some("bank/3".into()),
                 os_error: 2,
-                message: "no such file".into(),
+                message: Some("no such file".into()),
             },
             HostEvent::PresetLoaded {
                 location: file("/presets/a.fxp"),
@@ -170,7 +170,7 @@ fn preset_errors_and_loads_are_commands_with_owned_data_in_order() {
                 location: PresetLocationOwned::Plugin,
                 load_key: None,
                 os_error: 2,
-                message: "no such file".into(),
+                message: Some("no such file".into()),
             },
         ]
     );
@@ -245,4 +245,45 @@ fn tail_changed_from_inside_process_raises_the_notice_wakes_once_and_allocates_n
     let notices = plugin.take_notices();
     assert_eq!(notices.changed, Changed::TAIL);
     assert_eq!(notices.requests, Requests::empty());
+}
+
+#[test]
+fn preset_text_that_is_not_utf8_is_none_and_the_event_is_kept() {
+    let lib = Lib::plain();
+    let mut plugin = make_with(&lib, &everything(), INSTRUMENT, None);
+    lib.host_call(1, op::PRESET_ON_ERROR, 4);
+    lib.host_call(1, op::PRESET_LOADED, 4);
+    assert_eq!(
+        plugin.next_host_event(),
+        Some(HostEvent::PresetError {
+            location: file("/presets/b.fxp"),
+            load_key: None,
+            os_error: 2,
+            message: None,
+        })
+    );
+    assert_eq!(
+        plugin.next_host_event(),
+        Some(HostEvent::PresetLoaded {
+            location: file("/presets/b.fxp"),
+            load_key: None,
+        })
+    );
+    assert_eq!(plugin.host_events_lost(), Losses::ZERO);
+}
+
+#[test]
+fn latency_changed_during_activate_and_from_another_thread_reaches_the_notice() {
+    let lib = Lib::plain();
+    lib.set_fault(fault::LATENCY_IN_ACTIVATE);
+    let plugin = make_with(&lib, &everything(), INSTRUMENT, None);
+    assert_eq!(plugin.take_notices().changed, Changed::empty());
+    let (plugin, _processor) = activate(plugin);
+    assert_eq!(
+        plugin.take_notices().changed,
+        Changed::LATENCY,
+        "raised by the plugin's own activate"
+    );
+    elsewhere(&lib, op::LATENCY_CHANGED, 0);
+    assert_eq!(plugin.take_notices().changed, Changed::LATENCY);
 }

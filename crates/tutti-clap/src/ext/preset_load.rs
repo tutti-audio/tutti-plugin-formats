@@ -77,28 +77,20 @@ impl PresetLocationOwned {
     }
 }
 
-/// A host callback's optional string: `Some(None)` for null, `Some(Some(text))` for UTF-8, `None` otherwise.
+/// A host callback's optional string: `None` for null or text that is not UTF-8, never repaired.
 ///
 /// # Safety
 ///
 /// `text` is null or a NUL-terminated string.
-pub(crate) unsafe fn optional_c_text(text: *const c_char) -> Option<Option<String>> {
-    if text.is_null() {
-        return Some(None);
-    }
-    // SAFETY: by the caller's contract.
-    unsafe { c_text(text) }.map(|t| Some(t.to_owned()))
-}
-
-/// # Safety
-///
-/// `text` is null or a NUL-terminated string.
-unsafe fn c_text<'a>(text: *const c_char) -> Option<&'a str> {
+pub(crate) unsafe fn optional_c_text(text: *const c_char) -> Option<String> {
     if text.is_null() {
         return None;
     }
     // SAFETY: by the caller's contract, `text` is NUL-terminated.
-    unsafe { CStr::from_ptr(text) }.to_str().ok()
+    unsafe { CStr::from_ptr(text) }
+        .to_str()
+        .ok()
+        .map(str::to_owned)
 }
 
 fn invalid(reason: &'static str) -> Error {

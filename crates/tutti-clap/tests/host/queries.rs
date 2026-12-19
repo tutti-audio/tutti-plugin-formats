@@ -3,13 +3,13 @@
 
 use std::path::Path;
 
-use tutti_clap::color::Color;
 use tutti_clap::events::PortIndex;
 use tutti_clap::ext::param_indication::AutomationState;
 use tutti_clap::ext::preset_load::PresetLocation;
 use tutti_clap::ext::render::RenderMode;
 use tutti_clap::ext::voice_info::VoiceInfoFlags;
 use tutti_clap::id::Id;
+use tutti_clap::rgb::RGBA8;
 use tutti_clap::{ErrorKind, Operation};
 use tutti_clap_test_plugin::{ext, fault, kind};
 use tutti_midi1::MidiChannel;
@@ -184,15 +184,52 @@ fn a_remote_controls_page_maps_unused_controls_to_none() {
 }
 
 #[test]
-fn remote_controls_preset_load_and_param_indication_answer_to_their_compat_ids() {
+fn remote_controls_preset_load_and_param_indication_work_through_their_compat_ids() {
     let (lib, mut plugin) = plain();
     lib.set_exts(
         ext::ALL,
         ext::REMOTE_CONTROLS | ext::PRESET_LOAD | ext::PARAM_INDICATION,
     );
     assert_eq!(plugin.remote_controls().unwrap().count(), 2);
-    assert!(plugin.preset_load().is_some());
-    assert!(plugin.param_indication().is_some());
+    assert_eq!(
+        plugin.remote_controls().unwrap().get(0).unwrap().page_name,
+        "Perf"
+    );
+    plugin
+        .preset_load()
+        .unwrap()
+        .from_location(PresetLocation::File(Path::new("/a/b.fxp")), None)
+        .unwrap();
+    assert_eq!(lib.of_kind(kind::PRESET_LOAD)[0].i[2], pack(b"/a/b.fxp"));
+    let indication = plugin.param_indication().unwrap();
+    indication
+        .set_automation(ParamId::new(9), AutomationState::Playing, None)
+        .unwrap();
+    indication
+        .set_mapping(ParamId::new(9), true, None, None, None)
+        .unwrap();
+    let records = lib.records();
+    assert_eq!(records[0].kind, kind::PARAM_AUTOMATION);
+    assert_eq!(records[0].i[..2], [9, 2]);
+    assert_eq!(records[1].kind, kind::PARAM_MAPPING);
+    assert_eq!(records[1].i[..2], [9, 1]);
+}
+
+#[test]
+fn a_param_indication_with_no_functions_is_refused_not_ignored() {
+    let (lib, mut plugin) = plain();
+    lib.set_fault(fault::PARAM_INDICATION_EMPTY);
+    let indication = plugin.param_indication().unwrap();
+    let error = indication
+        .set_mapping(ParamId::new(7), true, None, None, None)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Refused);
+    assert_eq!(error.operation(), Operation::ParamIndicationSetMapping);
+    let error = indication
+        .set_automation(ParamId::new(7), AutomationState::None, None)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Refused);
+    assert_eq!(error.operation(), Operation::ParamIndicationSetAutomation);
 }
 
 #[test]
@@ -264,12 +301,7 @@ fn a_path_that_is_not_utf8_reaches_the_plugin_byte_for_byte_on_unix() {
 #[test]
 fn a_mapping_indication_carries_its_colour_label_and_description() {
     let (lib, mut plugin) = plain();
-    let color = Color {
-        alpha: 255,
-        red: 1,
-        green: 2,
-        blue: 3,
-    };
+    let color = RGBA8::new(1, 2, 3, 255);
     let indication = plugin.param_indication().unwrap();
     indication
         .set_mapping(
@@ -311,12 +343,7 @@ fn a_mapping_indication_carries_its_colour_label_and_description() {
 fn an_automation_indication_carries_its_state_and_colour() {
     let (lib, mut plugin) = plain();
     let indication = plugin.param_indication().unwrap();
-    let color = Color {
-        alpha: 128,
-        red: 255,
-        green: 0,
-        blue: 7,
-    };
+    let color = RGBA8::new(255, 0, 7, 128);
     for (state, raw) in [
         (AutomationState::None, 0),
         (AutomationState::Present, 1),
@@ -324,8 +351,12 @@ fn an_automation_indication_carries_its_state_and_colour() {
         (AutomationState::Recording, 3),
         (AutomationState::Overriding, 4),
     ] {
-        indication.set_automation(ParamId::new(11), state, Some(color));
-        indication.set_automation(ParamId::new(11), state, None);
+        indication
+            .set_automation(ParamId::new(11), state, Some(color))
+            .unwrap();
+        indication
+            .set_automation(ParamId::new(11), state, None)
+            .unwrap();
         let records = lib.of_kind(kind::PARAM_AUTOMATION);
         assert_eq!(records[0].i[..3], [11, raw, 0x80FF_0007]);
         assert_eq!(records[1].i[..3], [11, raw, -1]);

@@ -60,6 +60,8 @@ pub enum Operation {
     PresetLoadFromLocation,
     /// `clap_plugin_param_indication::set_mapping`.
     ParamIndicationSetMapping,
+    /// `clap_plugin_param_indication::set_automation`.
+    ParamIndicationSetAutomation,
 }
 
 impl fmt::Display for Operation {
@@ -90,6 +92,7 @@ impl fmt::Display for Operation {
             Self::RenderSet => "set render mode",
             Self::PresetLoadFromLocation => "load preset",
             Self::ParamIndicationSetMapping => "set parameter mapping",
+            Self::ParamIndicationSetAutomation => "set parameter automation",
         })
     }
 }

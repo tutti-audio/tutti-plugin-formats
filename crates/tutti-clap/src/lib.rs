@@ -35,4 +35,6 @@ pub mod process;
 pub mod string_sizes;
 pub mod version;
 
+pub use rgb;
+
 pub use error::{ActivateError, DeactivateError, Error, ErrorKind, Operation};

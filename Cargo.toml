@@ -51,5 +51,6 @@ tutti-rt-request-flags = { git = "https://github.com/tutti-audio/tutti-rt", rev 
 clap-sys = "0.6"
 libloading = "0.8"
 bitflags = "2"
+rgb = { version = "0.8", default-features = false }
 thiserror = "2"
 tracing = { version = "0.1", default-features = false, features = ["std"] }

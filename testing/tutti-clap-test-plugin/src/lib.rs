@@ -256,6 +256,14 @@ pub mod fault {
     pub const REMOTE_BAD_PAGE_ID: u32 = 1 << 17;
     /// `preset_load.from_location` returns false.
     pub const PRESET_REFUSES: u32 = 1 << 18;
+    /// A state stream is first used with a null buffer (and the answer ignored).
+    pub const STATE_NULL_BUFFER: u32 = 1 << 19;
+    /// A state stream is first used from another thread, inside `save` or `load` (and the answer ignored).
+    pub const STATE_FROM_THREAD: u32 = 1 << 20;
+    /// The param-indication extension has neither function.
+    pub const PARAM_INDICATION_EMPTY: u32 = 1 << 21;
+    /// `activate` calls the host's `latency.changed`.
+    pub const LATENCY_IN_ACTIVATE: u32 = 1 << 22;
 }
 
 /// Event fields in [`kind::EVENT`] records, by type.
@@ -858,6 +866,9 @@ unsafe extern "C" fn plugin_activate(
     r.i[0] = i64::from(min);
     r.i[1] = i64::from(max);
     record(r);
+    if faulty(fault::LATENCY_IN_ACTIVATE) {
+        unsafe { more::host_call(me.host, op::LATENCY_CHANGED, 0) };
+    }
     !FAIL_ACTIVATE.load(Ordering::SeqCst)
 }
 
@@ -1076,9 +1087,15 @@ fn extension_for(id: &CStr) -> *const c_void {
             continue;
         }
         if id == stable && compat_only & bit == 0 {
+            if bit == ext::PARAM_INDICATION && faulty(fault::PARAM_INDICATION_EMPTY) {
+                return (&raw const more::PARAM_INDICATION_EMPTY).cast();
+            }
             return vtable;
         }
         if compat == Some(id) {
+            if bit == ext::PARAM_INDICATION && faulty(fault::PARAM_INDICATION_EMPTY) {
+                return (&raw const more::PARAM_INDICATION_EMPTY).cast();
+            }
             if bit == ext::SURROUND && faulty(fault::COMPAT_DIFFERS) {
                 return (&raw const SURROUND_ALT).cast();
             }

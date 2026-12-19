@@ -4,7 +4,6 @@ use std::ffi::CString;
 use std::marker::PhantomData;
 use std::ptr;
 
-use clap_sys::color::clap_color;
 use clap_sys::ext::param_indication::{
     CLAP_EXT_PARAM_INDICATION, CLAP_EXT_PARAM_INDICATION_COMPAT,
     CLAP_PARAM_INDICATION_AUTOMATION_NONE, CLAP_PARAM_INDICATION_AUTOMATION_OVERRIDING,
@@ -13,7 +12,9 @@ use clap_sys::ext::param_indication::{
 };
 use tutti_units::ParamId;
 
-use crate::color::Color;
+use rgb::RGBA8;
+
+use crate::color;
 use crate::error::{Error, ErrorKind, Operation};
 use crate::ext::View;
 use crate::plugin::{Main, PluginPtr};
@@ -112,21 +113,26 @@ impl<C: Main> PluginParamIndication<'_, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`], without calling the plugin, when `label` or `description` holds a NUL.
+    /// [`ErrorKind::InvalidInput`], without calling the plugin, when `label` or `description` holds a NUL;
+    /// [`ErrorKind::Refused`] when the plugin has no `set_mapping`.
     pub fn set_mapping(
         &self,
         id: ParamId,
         has_mapping: bool,
-        color: Option<Color>,
+        color: Option<RGBA8>,
         label: Option<&str>,
         description: Option<&str>,
     ) -> Result<(), Error> {
         let label = optional_text(label, "the label holds a NUL")?;
         let description = optional_text(description, "the description holds a NUL")?;
         let Some(set) = self.view.ext().set_mapping else {
-            return Ok(());
+            return Err(Error::new(
+                Operation::ParamIndicationSetMapping,
+                ErrorKind::Refused,
+                "the plugin has no set_mapping",
+            ));
         };
-        let color = color.map(clap_color::from);
+        let color = color.map(color::to_c);
         // SAFETY: the plugin's own function, on the main thread; the colour and the strings, when given,
         // outlive the call.
         unsafe {
@@ -143,11 +149,24 @@ impl<C: Main> PluginParamIndication<'_, C> {
     }
 
     /// Sets or clears an automation indication (`[main-thread]`): `color` is the colour to show it in.
-    pub fn set_automation(&self, id: ParamId, state: AutomationState, color: Option<Color>) {
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Refused`] when the plugin has no `set_automation`.
+    pub fn set_automation(
+        &self,
+        id: ParamId,
+        state: AutomationState,
+        color: Option<RGBA8>,
+    ) -> Result<(), Error> {
         let Some(set) = self.view.ext().set_automation else {
-            return;
+            return Err(Error::new(
+                Operation::ParamIndicationSetAutomation,
+                ErrorKind::Refused,
+                "the plugin has no set_automation",
+            ));
         };
-        let color = color.map(clap_color::from);
+        let color = color.map(color::to_c);
         // SAFETY: the plugin's own function, on the main thread; the colour, when given, outlives the call.
         unsafe {
             set(
@@ -157,5 +176,6 @@ impl<C: Main> PluginParamIndication<'_, C> {
                 color.as_ref().map_or(ptr::null(), ptr::from_ref),
             );
         }
+        Ok(())
     }
 }

@@ -4,7 +4,7 @@
 //! Every answer is fixed data (see each function) except what the test sets through the `tutti_test_set_*`
 //! functions of this module and the [`fault`] bits.
 
-use std::ffi::{CStr, c_char};
+use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -100,6 +100,23 @@ unsafe fn write_all(
         let stream = &*stream;
         let chunk = SAVE_CHUNK.load(Ordering::SeqCst).max(1);
         let ignore = faulty(fault::STATE_IGNORE_ERRORS);
+        if faulty(fault::STATE_NULL_BUFFER) {
+            // A write from a null buffer: the answer is ignored.
+            (stream.write.unwrap())(stream, ptr::null(), 5);
+        }
+        if faulty(fault::STATE_FROM_THREAD) && !data.is_empty() {
+            // A write from another thread, inside `save`: the answer is ignored.
+            let (stream_at, data_at) = (
+                stream as *const clap_ostream as usize,
+                data.as_ptr() as usize,
+            );
+            std::thread::spawn(move || {
+                let stream = &*(stream_at as *const clap_ostream);
+                (stream.write.unwrap())(stream, data_at as *const c_void, 1);
+            })
+            .join()
+            .unwrap();
+        }
         let (mut at, mut calls, mut ok) = (0, 0, true);
         while at < data.len() {
             let want = chunk.min(data.len() - at);
@@ -157,14 +174,33 @@ unsafe fn read_all(
         let me = instance(plugin);
         let stream = &*stream;
         let chunk = LOAD_CHUNK.load(Ordering::SeqCst).max(1);
-        let mut buffer = vec![0u8; chunk];
+        // Not zero: the host must not hand its `Read` what the plugin left in the buffer.
+        let mut buffer = vec![0xAAu8; chunk];
         let mut got = Vec::new();
+        if faulty(fault::STATE_NULL_BUFFER) {
+            (stream.read.unwrap())(stream, ptr::null_mut(), 5);
+        }
+        if faulty(fault::STATE_FROM_THREAD) {
+            let (stream_at, buffer_at) = (
+                stream as *const clap_istream as usize,
+                buffer.as_mut_ptr() as usize,
+            );
+            std::thread::spawn(move || {
+                let stream = &*(stream_at as *const clap_istream);
+                (stream.read.unwrap())(stream, buffer_at as *mut c_void, 1);
+            })
+            .join()
+            .unwrap();
+        }
+        let ignore = faulty(fault::STATE_IGNORE_ERRORS);
         let (mut calls, mut ok) = (0, true);
         loop {
+            buffer.fill(0xAA);
             let n = (stream.read.unwrap())(stream, buffer.as_mut_ptr().cast(), chunk as u64);
             calls += 1;
             if n < 0 {
-                ok = false;
+                // A plugin that ignores the failure takes what it has as the state and says it loaded.
+                ok = ignore;
                 break;
             }
             if n == 0 {
@@ -376,6 +412,13 @@ unsafe extern "C" fn preset_from_location(
 
 // ---- param-indication ---------------------------------------------------------------------------
 
+/// A param-indication vtable with neither function.
+pub(super) static PARAM_INDICATION_EMPTY: clap_plugin_param_indication =
+    clap_plugin_param_indication {
+        set_mapping: None,
+        set_automation: None,
+    };
+
 pub(super) static PARAM_INDICATION_EXT: clap_plugin_param_indication =
     clap_plugin_param_indication {
         set_mapping: Some(indication_set_mapping),
@@ -488,15 +531,21 @@ pub(super) unsafe fn host_call(host: *const clap_host, operation: u32, arg: i64)
                     return missing;
                 };
                 // The scenario `arg` picks: 0 a file preset with a key, 1 a plugin preset, 2 a kind CLAP does
-                // not define, 3 a file preset with no location.
+                // not define, 3 a file preset with no location, 4 a key and a message that are not UTF-8.
                 let (kind, location, key): (u32, *const c_char, *const c_char) = match arg {
                     0 => (0, c"/presets/a.fxp".as_ptr(), c"bank/3".as_ptr()),
                     1 => (1, ptr::null(), ptr::null()),
                     2 => (7, c"x".as_ptr(), ptr::null()),
+                    4 => (0, c"/presets/b.fxp".as_ptr(), c"k\xFF".as_ptr()),
                     _ => (0, ptr::null(), ptr::null()),
                 };
                 if operation == op::PRESET_ON_ERROR {
-                    (e.on_error.unwrap())(host, kind, location, key, 2, c"no such file".as_ptr());
+                    let message = if arg == 4 {
+                        c"bad\xFF"
+                    } else {
+                        c"no such file"
+                    };
+                    (e.on_error.unwrap())(host, kind, location, key, 2, message.as_ptr());
                 } else {
                     (e.loaded.unwrap())(host, kind, location, key);
                 }

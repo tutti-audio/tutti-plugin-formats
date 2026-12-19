@@ -275,19 +275,21 @@ pub enum HostEvent {
     PresetError {
         /// The preset's location.
         location: PresetLocationOwned,
-        /// The key within a container file, if the preset was in one.
+        /// The key within a container file, if the preset was in one; `None` too when the plugin's text was
+        /// not UTF-8 (the binding never repairs it).
         load_key: Option<String>,
         /// The operating system's error, or 0 when there is none to give.
         os_error: i32,
-        /// What went wrong.
-        message: String,
+        /// What went wrong; `None` when the plugin gave none or it was not UTF-8.
+        message: Option<String>,
     },
     /// `preset_load.loaded`: the plugin loaded a preset by itself, which keeps the host's preset browser in
     /// step with the plugin's.
     PresetLoaded {
         /// The preset's location.
         location: PresetLocationOwned,
-        /// The key within a container file, set when the preset was in one.
+        /// The key within a container file, set when the preset was in one; `None` too when the plugin's text
+        /// was not UTF-8.
         load_key: Option<String>,
     },
 }

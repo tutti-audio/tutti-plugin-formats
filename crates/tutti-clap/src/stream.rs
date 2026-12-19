@@ -11,7 +11,9 @@ use std::error::Error as StdError;
 use std::ffi::c_void;
 use std::fmt;
 use std::io::{self, ErrorKind as IoKind, Read, Write};
+use std::ptr;
 use std::slice;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use clap_sys::stream::{clap_istream, clap_ostream};
 use tutti_rt_panic::{Fuse, Fused};
@@ -41,6 +43,8 @@ enum Failure {
 struct Core<'a> {
     fuse: Fuse,
     failure: RefCell<Option<Failure>>,
+    /// Set when the plugin called the stream from a thread other than the main thread.
+    foreign: AtomicBool,
     shared: &'a Shared,
 }
 
@@ -49,8 +53,25 @@ impl<'a> Core<'a> {
         Self {
             fuse: Fuse::new(),
             failure: RefCell::new(None),
+            foreign: AtomicBool::new(false),
             shared,
         }
+    }
+
+    /// Whether the calling thread is not the instance's main thread, which is then remembered; it touches
+    /// nothing else of the stream.
+    fn off_thread(&self) -> bool {
+        let off = !self.shared.main.is_current();
+        if off {
+            self.foreign.store(true, Ordering::Release);
+        }
+        off
+    }
+
+    /// Records an `InvalidInput` failure (the first stays) and answers CLAP's `-1`.
+    fn invalid(&self, what: &'static str) -> i64 {
+        self.fail(Failure::Io(io::Error::new(IoKind::InvalidInput, what)));
+        -1
     }
 
     fn failed(&self) -> bool {
@@ -96,6 +117,13 @@ impl<'a> Core<'a> {
         reasons: (&'static str, &'static str, &'static str),
     ) -> Result<(), Error> {
         let (io_reason, panic_reason, refused_reason) = reasons;
+        if self.foreign.load(Ordering::Acquire) {
+            return Err(Error::new(
+                operation,
+                ErrorKind::InvalidInput,
+                "the plugin used the stream from another thread",
+            ));
+        }
         match self.failure.into_inner() {
             Some(Failure::Io(error)) => Err(Error::with_source(
                 operation,
@@ -151,6 +179,9 @@ impl<'a> OutStream<'a> {
     }
 
     fn write(&self, buffer: *const c_void, size: u64) -> i64 {
+        if self.core.off_thread() {
+            return -1;
+        }
         if self.core.failed() {
             return -1;
         }
@@ -158,7 +189,7 @@ impl<'a> OutStream<'a> {
             return 0;
         }
         if buffer.is_null() {
-            return -1;
+            return self.core.invalid("the plugin wrote from a null buffer");
         }
         let len = clamp(size);
         // SAFETY: the plugin passes a readable buffer of `size` bytes (clap/stream.h); a length past
@@ -166,7 +197,9 @@ impl<'a> OutStream<'a> {
         let bytes = unsafe { slice::from_raw_parts(buffer.cast::<u8>(), len) };
         let Ok(mut writer) = self.writer.try_borrow_mut() else {
             // The plugin called back into the stream from inside the writer.
-            return -1;
+            return self
+                .core
+                .invalid("the plugin used the stream from inside the writer");
         };
         let written = self.core.run(|| {
             let n = loop {
@@ -226,6 +259,9 @@ impl<'a> InStream<'a> {
     }
 
     fn read(&self, buffer: *mut c_void, size: u64) -> i64 {
+        if self.core.off_thread() {
+            return -1;
+        }
         if self.core.failed() {
             return -1;
         }
@@ -233,14 +269,19 @@ impl<'a> InStream<'a> {
             return 0;
         }
         if buffer.is_null() {
-            return -1;
+            return self.core.invalid("the plugin read into a null buffer");
         }
-        let len = clamp(size);
-        // SAFETY: the plugin passes a writable buffer of `size` bytes (clap/stream.h); a length past
-        // `isize::MAX` is cut to it.
+        // A short read is legal, so the request is cut to what is zeroed here: the app's `Read` is never
+        // handed memory the plugin left uninitialised.
+        let len = clamp(size).min(READ_CAP);
+        // SAFETY: the plugin passes a writable buffer of `size >= len` bytes (clap/stream.h).
+        unsafe { ptr::write_bytes(buffer.cast::<u8>(), 0, len) };
+        // SAFETY: the `len` bytes are initialised and writable, and nothing else reaches them during the call.
         let bytes = unsafe { slice::from_raw_parts_mut(buffer.cast::<u8>(), len) };
         let Ok(mut reader) = self.reader.try_borrow_mut() else {
-            return -1;
+            return self
+                .core
+                .invalid("the plugin used the stream from inside the reader");
         };
         let read = self.core.run(|| {
             let n = loop {
@@ -259,6 +300,9 @@ impl<'a> InStream<'a> {
         read.map_or(-1, |n| n as i64)
     }
 }
+
+/// The most one `read` of the app's `Read` is asked for: the part of the plugin's buffer that is zeroed first.
+const READ_CAP: usize = 64 * 1024;
 
 /// A byte count CLAP gives as `u64`, as the largest slice Rust allows.
 fn clamp(size: u64) -> usize {

@@ -506,9 +506,9 @@ unsafe extern "C" fn preset_load_on_error(
         unsafe {
             Some(HostEvent::PresetError {
                 location: PresetLocationOwned::from_c(location_kind, location)?,
-                load_key: optional_c_text(load_key)?,
+                load_key: optional_c_text(load_key),
                 os_error,
-                message: optional_c_text(msg)?.unwrap_or_default(),
+                message: optional_c_text(msg),
             })
         }
     });
@@ -529,7 +529,7 @@ unsafe extern "C" fn preset_load_loaded(
         unsafe {
             Some(HostEvent::PresetLoaded {
                 location: PresetLocationOwned::from_c(location_kind, location)?,
-                load_key: optional_c_text(load_key)?,
+                load_key: optional_c_text(load_key),
             })
         }
     });

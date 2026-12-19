@@ -618,7 +618,8 @@ impl<S: Main> Plugin<S> {
         PluginParamIndication::new(self.inner.plugin)
     }
 
-    /// How many host callbacks of this plugin panicked and were stopped.
+    /// How many host callbacks of this plugin panicked and were stopped, and how many panics in the app's
+    /// `Write` or `Read` a state stream caught.
     #[must_use]
     pub fn panicked(&self) -> u64 {
         self.inner.shared.panicked()

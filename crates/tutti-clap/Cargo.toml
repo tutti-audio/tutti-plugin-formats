@@ -22,6 +22,7 @@ unstable-drafts = []
 clap-sys.workspace = true
 libloading.workspace = true
 bitflags.workspace = true
+rgb.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tutti-units.workspace = true

@@ -5,13 +5,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tutti_clap::ErrorKind;
-use tutti_clap::color::Color;
 use tutti_clap::ext::audio_ports::{AudioPortsRescan, PortType};
 use tutti_clap::ext::note_ports::{NoteDialects, NotePortsRescan};
 use tutti_clap::ext::params::{ParamClear, ParamRescan};
 use tutti_clap::ext::track_info::{TrackFlags, TrackInfo};
 use tutti_clap::host::{Changed, Host, HostEvent, HostExtensions, Notices, Requests};
 use tutti_clap::plugin::{Inactive, Plugin};
+use tutti_clap::rgb::RGBA8;
 use tutti_clap_test_plugin::{HOST_EXTS, ext, kind, mode, op};
 use tutti_units::{Losses, ParamId};
 
@@ -350,12 +350,7 @@ fn config_surround_and_ambisonic_changes_are_levels_that_or_together() {
 fn track(name: &str) -> TrackInfo {
     TrackInfo {
         name: Some(name.into()),
-        color: Some(Color {
-            alpha: 255,
-            red: 1,
-            green: 2,
-            blue: 3,
-        }),
+        color: Some(RGBA8::new(1, 2, 3, 255)),
         audio: Some((2, Some(PortType::Stereo))),
         flags: TrackFlags::BUS | TrackFlags::RETURN,
     }

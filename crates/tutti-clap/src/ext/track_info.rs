@@ -16,7 +16,9 @@ use clap_sys::ext::track_info::{
     clap_track_info,
 };
 
-use crate::color::Color;
+use rgb::RGBA8;
+
+use crate::color;
 use crate::error::{Error, ErrorKind, Operation};
 use crate::ext::audio_ports::PortType;
 use crate::ext::{View, write_field};
@@ -62,7 +64,7 @@ pub struct TrackInfo {
     /// The track's name (`HAS_TRACK_NAME`), under 256 bytes and without a NUL.
     pub name: Option<String>,
     /// The track's colour (`HAS_TRACK_COLOR`).
-    pub color: Option<Color>,
+    pub color: Option<RGBA8>,
     /// The track's audio channel count, up to `i32::MAX`, and port type (`HAS_AUDIO_CHANNEL`; see
     /// [`AudioPortInfo`](crate::ext::audio_ports::AudioPortInfo)).
     pub audio: Option<(u32, Option<PortType>)>,
@@ -88,7 +90,7 @@ impl TrackInfo {
         let mut info = clap_track_info {
             flags: 0,
             name: [0; 256],
-            color: Color::TRANSPARENT.into(),
+            color: color::to_c(color::TRANSPARENT),
             audio_channel_count: 0,
             audio_port_type: ptr::null(),
         };
@@ -118,7 +120,7 @@ impl TrackInfo {
             flags |= CLAP_TRACK_INFO_HAS_TRACK_NAME;
         }
         if let Some(color) = self.color {
-            info.color = color.into();
+            info.color = color::to_c(color);
             flags |= CLAP_TRACK_INFO_HAS_TRACK_COLOR;
         }
         let mut owned = None;

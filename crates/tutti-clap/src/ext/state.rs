@@ -5,6 +5,12 @@
 //! loops. A Rust I/O error becomes CLAP's `-1` and is kept as the [`Error`]'s
 //! [source](std::error::Error::source); after one, the stream answers `-1` without reaching the value again.
 //! A panic in the `Write` or `Read` is caught, answers `-1` and ends the stream.
+//!
+//! Every `-1` is a failure of the operation, even if the plugin then returns true. The stream is valid only
+//! during the plugin's `save` or `load` call (stream.h gives it no longer lifetime) and only on the main
+//! thread: a plugin that keeps it, or uses it from another thread, is at fault, and the call is an
+//! [`ErrorKind::InvalidInput`] error. The `Read` is given zeroed buffers of at most 64 KiB, never the
+//! plugin's uninitialised memory.
 
 use std::fmt;
 use std::io::{Read, Write};

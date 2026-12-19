@@ -274,6 +274,7 @@ impl Read for PanicsReading {
 
 #[test]
 fn a_panic_in_the_writer_or_reader_is_caught_counted_and_reported() {
+    let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let (_lib, mut plugin) = plain();
     let error = plugin
@@ -306,6 +307,7 @@ fn a_panic_in_the_writer_or_reader_is_caught_counted_and_reported() {
             .contains("the reader is broken")
     );
     assert_eq!(plugin.panicked(), 2);
+    std::panic::set_hook(previous);
 }
 
 #[test]
@@ -391,4 +393,90 @@ fn an_empty_state_saves_no_write_and_loads_as_the_end_at_once() {
         1,
         "one read, which is the end"
     );
+}
+
+#[test]
+fn a_stream_misused_by_the_plugin_is_an_error_even_if_the_plugin_ignores_it_and_says_it_succeeded()
+{
+    for (name, bit) in [
+        ("a null buffer", fault::STATE_NULL_BUFFER),
+        ("another thread", fault::STATE_FROM_THREAD),
+    ] {
+        let (lib, mut plugin) = plain();
+        lib.set_fault(bit);
+        let error = plugin.state().unwrap().save(&mut Vec::new()).unwrap_err();
+        assert!(
+            matches!(error.kind(), ErrorKind::Io | ErrorKind::InvalidInput),
+            "save, {name}: {error:?}"
+        );
+        let error = plugin
+            .state()
+            .unwrap()
+            .load(&mut default_state().as_slice())
+            .unwrap_err();
+        assert!(
+            matches!(error.kind(), ErrorKind::Io | ErrorKind::InvalidInput),
+            "load, {name}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_null_buffer_is_an_io_error_with_a_source_and_another_thread_is_invalid_input() {
+    let (lib, mut plugin) = plain();
+    lib.set_fault(fault::STATE_NULL_BUFFER);
+    let error = plugin.state().unwrap().save(&mut Vec::new()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Io);
+    assert_eq!(source_io_kind(&error), Some(io::ErrorKind::InvalidInput));
+    lib.set_fault(fault::STATE_FROM_THREAD);
+    let error = plugin.state().unwrap().save(&mut Vec::new()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+}
+
+#[test]
+fn a_reader_that_fails_is_an_error_even_if_the_plugin_ignores_it_and_returns_true() {
+    let (lib, mut plugin) = plain();
+    lib.set_fault(fault::STATE_IGNORE_ERRORS);
+    let error = plugin
+        .state()
+        .unwrap()
+        .load(&mut BadReader { calls: 0 })
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Io);
+    assert_eq!(source_io_kind(&error), Some(io::ErrorKind::UnexpectedEof));
+}
+
+/// A reader that checks the buffer it is given is zeroed and no longer than 64 KiB.
+struct Checks<'a> {
+    data: &'a [u8],
+    longest: usize,
+}
+
+impl Read for Checks<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        assert!(
+            buf.iter().all(|&b| b == 0),
+            "the plugin's uninitialised bytes reached the reader"
+        );
+        self.longest = self.longest.max(buf.len());
+        let n = buf.len().min(self.data.len());
+        buf[..n].copy_from_slice(&self.data[..n]);
+        self.data = &self.data[n..];
+        Ok(n)
+    }
+}
+
+#[test]
+fn the_reader_gets_zeroed_buffers_of_at_most_64_kib_and_the_plugin_still_reads_everything() {
+    let (lib, mut plugin) = plain();
+    let data: Vec<u8> = (0..150_000u32).map(|i| (i % 251) as u8).collect();
+    // The plugin asks for 200 000 bytes at a time, into a buffer it filled with 0xAA.
+    lib.set_state_chunks(200_000, 200_000);
+    let mut reader = Checks {
+        data: &data,
+        longest: 0,
+    };
+    plugin.state().unwrap().load(&mut reader).unwrap();
+    assert_eq!(lib.loaded_state(), data);
+    assert_eq!(reader.longest, 64 * 1024);
 }
