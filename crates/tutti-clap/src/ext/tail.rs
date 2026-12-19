@@ -38,7 +38,7 @@ pub fn from_raw(frames: u32) -> Tail {
 ///
 /// `get` is `[main-thread, audio-thread]`: it exists on the view of every context. A plugin without the
 /// extension (no view) has no tail answer: the binding says nothing for it. A host that must pick reads
-/// that as no tail, as the reference wrapper does (it reports VST3's "no tail").
+/// that as no tail.
 ///
 /// # Examples
 ///

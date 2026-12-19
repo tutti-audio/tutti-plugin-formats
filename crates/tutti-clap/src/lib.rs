@@ -2,9 +2,15 @@
 //!
 //! # Modules
 //!
-//! The modules are CLAP's header tree: [`entry`], [`factory::plugin_factory`], [`plugin`], [`host`],
-//! [`process`], [`audio_buffer`], [`events`], [`fixedpoint`], [`id`], [`version`], [`string_sizes`],
-//! [`timestamp`], [`universal_plugin_id`], [`color`], [`ext`] (one module per extension header) and [`plugin_features`]. Every item has one path, its header's module; the crate root holds only the errors.
+//! The modules are CLAP's header tree: [`entry`], [`factory`] ([`factory::plugin_factory`],
+//! [`factory::preset_discovery`], and with the `unstable-drafts` feature `factory::plugin_invalidation` and
+//! `factory::plugin_state_converter`), [`plugin`], [`host`], [`process`], [`audio_buffer`], [`events`],
+//! [`fixedpoint`], [`id`], [`version`], [`string_sizes`], [`timestamp`], [`universal_plugin_id`], [`color`],
+//! [`ext`] (one module per extension header) and [`plugin_features`]. Every item has one path, its header's
+//! module. The crate root holds the errors ([`Error`], [`ErrorKind`], [`Operation`] and the errors that hand
+//! a plugin back) and re-exports the crates whose types the API names: [`raw_window_handle`], [`rgb`],
+//! [`tutti_buffers`], [`tutti_events`], [`tutti_midi1`], [`tutti_rt_main_thread`], [`tutti_ump`] and
+//! [`tutti_units`].
 //!
 //! # Threads
 //!

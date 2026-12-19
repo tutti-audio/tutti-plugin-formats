@@ -436,14 +436,17 @@ struct Inner {
 /// the plugin run code takes `&mut self` (or `self`), because the plugin may call back into the host's
 /// main-thread tables during any call into it.
 ///
-/// Dropping it runs CLAP's order: deactivate if it is active, then `destroy`. The drop of an active plugin
-/// waits for a block another thread is processing; it panics, and leaks the instance instead of
-/// destroying it, if this thread itself holds the plugin's [`AudioThread`] (a bug as a second `RefCell`
-/// borrow is). [`close`](Self::close) is the call that never waits.
+/// Dropping it runs CLAP's order: a background job (with the `unstable-drafts` feature) is canceled and
+/// settled, the gui is destroyed, the plugin is deactivated if it is active, then `destroy`. The drop of an
+/// active plugin waits for a block another thread is processing; if this thread itself holds the plugin's
+/// [`AudioThread`] it leaks the instance instead of destroying it, and panics (a bug as a second `RefCell`
+/// borrow is) unless the thread is already panicking, where it only leaks. [`close`](Self::close) is the call
+/// that never waits.
 ///
 /// # Panics
 ///
-/// The drop panics, as above, when this thread holds the plugin's [`AudioThread`]. It never returns while an
+/// The drop panics, as above, when this thread holds the plugin's [`AudioThread`] and is not already
+/// panicking. It never returns while an
 /// [`AudioThread`] was forgotten with `mem::forget`: the role stays held, and the drop waits for it as it
 /// waits for a block in flight, so use [`close`](Self::close) where an [`AudioThread`] may have leaked.
 pub struct Plugin<S: State = Inactive> {
@@ -713,7 +716,8 @@ impl<S: State> Plugin<S> {
 
     /// How many commands the plugin made that were lost: the queue was full, or the call was made on another
     /// thread than the main one, inside `process`, or re-entrantly, where the binding cannot queue it, or it
-    /// copied more than [`Host::with_max_message_bytes`]; and the timer and descriptor changes refused while the
+    /// copied more than [`Host::with_max_message_bytes`], or the binding could not read it (a location kind
+    /// CLAP does not define, a string that is not UTF-8); and the timer and descriptor changes refused while the
     /// app held a [`Timers`] or [`Fds`] guard. Cumulative, never reset on read.
     #[must_use]
     pub fn host_events_lost(&self) -> Losses {
@@ -2163,11 +2167,13 @@ impl AudioThread<'_> {
     ///
     /// Nothing is allocated. Before the plugin is called, the arguments are checked against what the plugin
     /// declared at activation, and the call is refused with [`ErrorKind::InvalidInput`] when: the frame
-    /// count is outside the activation's `[min, max]`; the port or channel counts differ; a buffer does not
-    /// hold exactly `frames`; `F` is `f64` and a port lacks `SUPPORTS_64BITS`; an `InPlace` input is not a
-    /// declared pair of an output of this call; the input events are for another block length, number more
-    /// than the activation's capacity, or hold a value outside CLAP's range; or the steady time goes
-    /// backward (it may only after [`reset`](Self::reset) and at a new activation).
+    /// count is outside the activation's `[min, max]`; the port or channel counts differ (a plugin that
+    /// declares audio ports refuses a block with none); a buffer does not hold exactly `frames`, or its
+    /// latency does not fit a `u32`; `F` is `f64` and a port lacks `SUPPORTS_64BITS`; an `InPlace` input is
+    /// not a declared pair of an output of this call; the input events are for another block length, number
+    /// more than the activation's capacity, hold a value outside CLAP's range, or are a raw event of CLAP's
+    /// core space (with the drafts, one of a draft's space); or the steady time does not fit an `i64` or goes backward (it may only after
+    /// [`reset`](Self::reset) and at a new activation).
     ///
     /// # Errors
     ///

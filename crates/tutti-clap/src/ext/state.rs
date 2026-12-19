@@ -8,8 +8,9 @@
 //!
 //! Every `-1` is a failure of the operation, even if the plugin then returns true. The stream is valid only
 //! during the plugin's `save` or `load` call (stream.h gives it no longer lifetime) and only on the main
-//! thread: a plugin that keeps it, or uses it from another thread, is at fault, and the call is an
-//! [`ErrorKind::InvalidInput`] error. The `Read` is given zeroed buffers of at most 64 KiB, never the
+//! thread: a plugin that uses it from another thread, passes it a null buffer or re-enters it from inside
+//! the writer is at fault, and the call is an [`ErrorKind::Malformed`] error (one that kept it past the call
+//! finds it dead). The `Read` is given zeroed buffers of at most 64 KiB, never the
 //! plugin's uninitialised memory.
 
 use std::fmt;
@@ -67,7 +68,9 @@ impl<'a, C: Main> PluginState<'a, C> {
     /// [`ErrorKind::Io`], with the `io::Error` as its source, when `out` failed (the first failure; the
     /// plugin's answer does not matter then, its state is incomplete); [`ErrorKind::Panicked`] when `out`
     /// panicked; [`ErrorKind::Refused`] when the plugin returns false; [`ErrorKind::Malformed`] when it has no
-    /// `save`, or used the stream wrongly (a null buffer, another thread).
+    /// `save`, or used the stream wrongly (a null buffer, re-entry, another thread); with the
+    /// `unstable-drafts` feature, [`ErrorKind::Busy`] while a background save or load holds the plugin's
+    /// state.
     pub fn save(&self, out: &mut dyn Write) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
         if self

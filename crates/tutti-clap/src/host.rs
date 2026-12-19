@@ -249,7 +249,14 @@ impl Host {
     }
 
     /// Declares the host duties the app takes on: each flag offers one host extension to the plugins made
-    /// with this host, and `get_extension` answers null for the rest, as a host without them does.
+    /// with this host, and `get_extension` answers null for the extensions that need an offer and were not.
+    ///
+    /// The binding always offers `clap.log` and `clap.thread-check`, which carry no duty, and
+    /// `clap.event-registry` (and, with the `unstable-drafts` feature, `clap.background-progress`): they are
+    /// not flags. A plugin's log messages go to `tracing` with the target `tutti_clap::plugin` and the fields
+    /// `instance` and `severity` (CLAP's value), at `DEBUG`, `INFO` or `WARN` for the severities of those
+    /// names and `ERROR` for every other; a message logged from a thread inside `process` goes instead to
+    /// the realtime log of `tutti_rt_log`, which the app drains, with the same target and fields.
     ///
     /// Offering an extension promises the plugin that the app acts on it (it re-reads the parameters after
     /// [`Notices::params`], say). Each call adds to what was offered before.
@@ -487,8 +494,13 @@ bitflags! {
     }
 }
 
-/// What a plugin asked of the app, in order: the calls that carry data an app must not lose or reorder, read
-/// with [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event).
+/// What a plugin asked of the app, in order: the calls that carry data an app must not reorder, read with
+/// [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event).
+///
+/// The queue is bounded ([`Host::with_command_capacity`], each plugin reserves that many slots when it is
+/// made): a command made while it is full is lost, and counted in
+/// [`Plugin::host_events_lost`](crate::plugin::Plugin::host_events_lost). A capacity of 0 loses every
+/// command.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum HostEvent {

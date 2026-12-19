@@ -324,7 +324,8 @@ pub enum ErrorKind {
     /// error's source).
     Panicked,
     /// A real I/O failure: the library path could not be resolved or the library could not be loaded, or a
-    /// state stream's `Write` or `Read` failed (the `io::Error` is the error's source).
+    /// state stream's `Write` or `Read` failed. The error's source is the cause: an `io::Error` for a path or
+    /// a stream, the loader's own error for a library that would not load.
     Io,
 }
 
