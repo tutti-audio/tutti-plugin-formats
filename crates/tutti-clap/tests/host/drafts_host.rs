@@ -555,3 +555,73 @@ fn an_empty_set_of_resource_directory_accesses_offers_nothing() {
     assert_eq!(plugin.next_host_event(), None);
     assert_eq!(plugin.host_events_lost(), Losses::ZERO);
 }
+
+struct PanickingTuning;
+
+impl HostTuning for PanickingTuning {
+    fn relative(&self, _: Option<Id>, _: Option<MidiChannel>, _: NoteNumber, _: Samples) -> f64 {
+        panic!("the app's tuning panics")
+    }
+
+    fn should_play(&self, _: Option<Id>, _: Option<MidiChannel>, _: NoteNumber) -> bool {
+        panic!("the app's tuning panics")
+    }
+}
+
+struct PanickingPool;
+
+impl HostTuningPool for PanickingPool {
+    fn tunings(&self) -> &[TuningInfo] {
+        panic!("the app's pool panics")
+    }
+}
+
+#[test]
+fn a_panic_in_the_audio_tuning_is_counted_answers_neutral_and_is_not_freed_on_the_audio_thread() {
+    std::panic::set_hook(Box::new(|_| {}));
+    let lib = lib();
+    let host = host().offer_tuning(PanickingTuning, Pool(Vec::new()));
+    let plugin = make_with(&lib, &host, INSTRUMENT, None);
+    lib.set_draft_mode(mode::TUNING_IN_PROCESS);
+    let (plugin, mut processor) = activate(plugin);
+    let counts = std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let mut audio = start(&mut processor, &lib);
+                let (result, counts) = crate::alloc_count::count(|| {
+                    let _scope = tutti_rt_scope::RealtimeScope::enter();
+                    block(&mut audio, FRAMES, &[], None)
+                });
+                result.expect("a panic in the tuning does not fail the block");
+                counts
+            })
+            .join()
+            .unwrap()
+    });
+    // The plugin saw the neutral answers: it plays, with no offset.
+    let seen: Vec<_> = lib
+        .of_kind(kind::D_TUNING_PROCESS)
+        .iter()
+        .map(|r| (r.i[0], r.f[0]))
+        .collect();
+    assert_eq!(seen, [(1, 0.0)]);
+    assert_eq!(plugin.panicked(), 2, "should_play and get_relative");
+    // Only the unwinder's own record of each caught panic is freed there; the payloads are freed by the
+    // drain below, which could not free them if the audio thread had.
+    assert!(counts.frees <= 2, "{counts:?}");
+    let (_, main) = crate::alloc_count::count(|| plugin.take_notices());
+    assert!(main.frees >= 1, "take_notices frees the payloads: {main:?}");
+}
+
+#[test]
+fn a_panic_in_the_tuning_pool_is_counted_and_answers_no_tunings() {
+    std::panic::set_hook(Box::new(|_| {}));
+    let lib = lib();
+    let host = host().offer_tuning(Tuning, PanickingPool);
+    let plugin = make_with(&lib, &host, INSTRUMENT, None);
+    assert_eq!(lib.host_call(1, op::TUNING_COUNT, 0), 0);
+    lib.records();
+    lib.host_call(1, op::TUNING_INFO, 0);
+    assert_eq!(lib.of_kind(kind::D_TUNING_INFO)[0].i[0], 0, "no info");
+    assert_eq!(plugin.panicked(), 2);
+}

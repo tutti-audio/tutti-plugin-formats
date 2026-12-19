@@ -455,3 +455,58 @@ fn a_call_made_while_the_menu_runs_answers_false_without_calling_it() {
         "`can_popup` from inside `populate` is refused, though the trait would say true"
     );
 }
+
+struct PanickingMenu;
+
+impl HostContextMenu for PanickingMenu {
+    fn populate(
+        &mut self,
+        _: InstanceId,
+        _: Option<ContextMenuTarget>,
+        _: &mut dyn ContextMenuBuilder,
+    ) -> bool {
+        true
+    }
+
+    fn perform(&mut self, _: InstanceId, _: Option<ContextMenuTarget>, _: Id) -> bool {
+        panic!("the app's perform panics")
+    }
+
+    fn can_popup(&self, _: InstanceId) -> bool {
+        panic!("the app's can_popup panics")
+    }
+
+    fn popup(
+        &mut self,
+        _: InstanceId,
+        _: Option<ContextMenuTarget>,
+        _: i32,
+        _: i32,
+        _: i32,
+    ) -> bool {
+        panic!("the app's popup panics")
+    }
+}
+
+#[test]
+fn a_panic_in_perform_can_popup_or_popup_is_counted_and_refused_to_the_plugin() {
+    std::panic::set_hook(Box::new(|_| {}));
+    let lib = Lib::plain();
+    let plugin = make_with(
+        &lib,
+        &host().offer_context_menu(PanickingMenu),
+        INSTRUMENT,
+        None,
+    );
+    assert_eq!(lib.host_call(1, op::MENU_PERFORM, 1), 0, "perform refused");
+    assert_eq!(
+        lib.host_call(1, op::MENU_CAN_POPUP, 0),
+        0,
+        "can_popup false"
+    );
+    assert_eq!(lib.host_call(1, op::MENU_POPUP, 0), 0, "popup refused");
+    assert_eq!(plugin.panicked(), 3);
+    // A later call still reaches the trait: a panic does not leave the menu marked as running.
+    assert_eq!(lib.host_call(1, op::MENU_PERFORM, 1), 0);
+    assert_eq!(plugin.panicked(), 4);
+}
