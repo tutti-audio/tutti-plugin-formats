@@ -363,7 +363,7 @@ const FOR_RETURN: i64 = 8;
 const FOR_BUS: i64 = 16;
 const FOR_MASTER: i64 = 32;
 
-fn pack(bytes: &[u8]) -> i64 {
+pub(crate) fn pack(bytes: &[u8]) -> i64 {
     let mut word = [0u8; 8];
     for (w, b) in word.iter_mut().zip(bytes) {
         *w = *b;

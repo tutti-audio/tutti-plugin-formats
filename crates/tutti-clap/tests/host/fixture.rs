@@ -257,6 +257,72 @@ impl Lib {
         }
     }
 
+    /// Makes instance 1 call the host from a thread of its own, and returns the answer.
+    pub(crate) fn host_call_elsewhere(&self, operation: u32, arg: i64) -> i64 {
+        std::thread::scope(|s| {
+            s.spawn(|| self.host_call(1, operation, arg))
+                .join()
+                .unwrap()
+        })
+    }
+
+    /// The plugin's `tutti_test_host_call`, for a host trait that must call the plugin while it runs. It is
+    /// valid while this `Lib` lives.
+    pub(crate) fn host_call_fn(&self) -> extern "C" fn(u32, u32, i64) -> i64 {
+        // SAFETY: the symbol is the plugin's `tutti_test_host_call`.
+        unsafe {
+            *self
+                .library
+                .get::<extern "C" fn(u32, u32, i64) -> i64>(b"tutti_test_host_call\0")
+                .expect("tutti_test_host_call")
+        }
+    }
+
+    /// How often a gui call ran in the plugin: 0 `destroy`, 1 `set_parent`, 2 `set_transient`; valid while
+    /// this `Lib` lives.
+    pub(crate) fn gui_count_fn(&self) -> extern "C" fn(u32) -> u32 {
+        // SAFETY: the symbol is the plugin's `tutti_test_gui_count`.
+        unsafe {
+            *self
+                .library
+                .get::<extern "C" fn(u32) -> u32>(b"tutti_test_gui_count\0")
+                .expect("tutti_test_gui_count")
+        }
+    }
+
+    /// How many times task `index` ran in the plugin.
+    pub(crate) fn exec_runs(&self, index: u32) -> u32 {
+        // SAFETY: the symbol is the plugin's `tutti_test_exec_runs`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(u32) -> u32>(b"tutti_test_exec_runs\0")
+                .expect("tutti_test_exec_runs"))(index)
+        }
+    }
+
+    /// What `request_exec` answered the plugin: 0 from `process`, 1 from inside a task.
+    pub(crate) fn exec_answer(&self, which: u32) -> i32 {
+        // SAFETY: the symbol is the plugin's `tutti_test_exec_answer`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(u32) -> i32>(b"tutti_test_exec_answer\0")
+                .expect("tutti_test_exec_answer"))(which)
+        }
+    }
+
+    /// Sets how many tasks the plugin asks for, and forgets what ran.
+    pub(crate) fn set_exec_tasks(&self, tasks: u32) {
+        // SAFETY: the symbol is the plugin's `tutti_test_set_exec_tasks`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(u32)>(b"tutti_test_set_exec_tasks\0")
+                .expect("tutti_test_set_exec_tasks"))(tasks);
+        }
+    }
+
     pub(crate) fn entry(&self) -> Entry {
         Entry::open(&self.path).expect("open the test plugin")
     }
