@@ -43,12 +43,15 @@ impl<const N: usize> Notifier<N> {
 
     /// Replaces word `index` with `value`: a latest value, read by the same take as the ORed bits.
     pub(crate) fn store_word(&self, index: usize, value: u32) {
-        self.words[index].store(value, Ordering::Release);
+        // A swap, not a store: every write to the word is then a read-modify-write, so all of them, the
+        // take's included, sit in one modification order that a model checker orders as the hardware does.
+        self.words[index].swap(value, Ordering::Release);
     }
 
     /// Replaces the wide word with `value`: a latest value, read by the same take as the words.
     pub(crate) fn store_wide(&self, value: u64) {
-        self.wide.store(value, Ordering::Release);
+        // A swap, not a store, as in `store_word`.
+        self.wide.swap(value, Ordering::Release);
     }
 
     /// Takes the wide word, cleared.
