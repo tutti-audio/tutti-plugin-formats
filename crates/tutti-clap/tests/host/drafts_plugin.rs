@@ -221,13 +221,16 @@ fn the_project_location_is_the_path_the_app_gave_and_a_track_needs_its_kind() {
 fn the_resource_directory_takes_an_absolute_path_and_lists_the_plugins_files() {
     let (lib, mut plugin) = rig();
     let mut dir = plugin.resource_directory().unwrap();
-    dir.set_directory(
-        Some(std::path::Path::new("/res/shared")),
-        DirectoryAccess::Shared,
-    )
-    .unwrap();
+    // Absolute on the target OS: a drive-less "/res" is relative on Windows.
+    let shared = if cfg!(windows) {
+        r"C:\res\shared"
+    } else {
+        "/res/shared"
+    };
+    dir.set_directory(Some(std::path::Path::new(shared)), DirectoryAccess::Shared)
+        .unwrap();
     let r = only(&lib, kind::D_RESOURCE_SET);
-    assert_eq!((r.i[0], r.i[1]), (pack(b"/res/sha"), 1));
+    assert_eq!((r.i[0], r.i[1]), (pack(shared.as_bytes()), 1));
     dir.set_directory(None, DirectoryAccess::Exclusive).unwrap();
     let r = only(&lib, kind::D_RESOURCE_SET);
     assert_eq!((r.i[0], r.i[1]), (-1, 0));
