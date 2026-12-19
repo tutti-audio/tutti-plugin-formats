@@ -62,6 +62,30 @@ pub enum Operation {
     ParamIndicationSetMapping,
     /// `clap_plugin_param_indication::set_automation`.
     ParamIndicationSetAutomation,
+    /// `clap_plugin_gui::create`.
+    GuiCreate,
+    /// `clap_plugin_gui::can_resize`.
+    GuiCanResize,
+    /// `clap_plugin_gui::get_resize_hints`.
+    GuiResizeHints,
+    /// `clap_plugin_gui::adjust_size`.
+    GuiAdjustSize,
+    /// `clap_plugin_gui::set_size`.
+    GuiSetSize,
+    /// `clap_plugin_gui::set_parent`.
+    GuiSetParent,
+    /// `clap_plugin_gui::set_transient`.
+    GuiSetTransient,
+    /// `clap_plugin_gui::suggest_title`.
+    GuiSuggestTitle,
+    /// `clap_plugin_gui::show`.
+    GuiShow,
+    /// `clap_plugin_gui::hide`.
+    GuiHide,
+    /// `clap_plugin_context_menu::populate`.
+    ContextMenuPopulate,
+    /// `clap_plugin_context_menu::perform`.
+    ContextMenuPerform,
 }
 
 impl fmt::Display for Operation {
@@ -93,6 +117,18 @@ impl fmt::Display for Operation {
             Self::PresetLoadFromLocation => "load preset",
             Self::ParamIndicationSetMapping => "set parameter mapping",
             Self::ParamIndicationSetAutomation => "set parameter automation",
+            Self::GuiCreate => "create gui",
+            Self::GuiCanResize => "ask whether the gui resizes",
+            Self::GuiResizeHints => "get gui resize hints",
+            Self::GuiAdjustSize => "adjust gui size",
+            Self::GuiSetSize => "set gui size",
+            Self::GuiSetParent => "set gui parent",
+            Self::GuiSetTransient => "set gui transient",
+            Self::GuiSuggestTitle => "suggest gui title",
+            Self::GuiShow => "show gui",
+            Self::GuiHide => "hide gui",
+            Self::ContextMenuPopulate => "populate context menu",
+            Self::ContextMenuPerform => "perform context menu action",
         })
     }
 }

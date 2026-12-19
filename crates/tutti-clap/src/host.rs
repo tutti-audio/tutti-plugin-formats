@@ -1,7 +1,9 @@
 //! `clap_host` (host.h): what a host tells a plugin about itself, and what the plugin asks of it.
 
+use std::cell::RefCell;
 use std::ffi::CString;
 use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use bitflags::bitflags;
@@ -11,9 +13,12 @@ use tutti_units::ParamId;
 use crate::error::{Error, ErrorKind, Operation};
 use crate::events::EventCapacity;
 use crate::ext::audio_ports::AudioPortsRescan;
+use crate::ext::context_menu::HostContextMenu;
+use crate::ext::gui::{GuiNotices, HostGui};
 use crate::ext::note_ports::{NoteDialects, NotePortsRescan};
 use crate::ext::params::{ParamClear, ParamRescan};
 use crate::ext::preset_load::PresetLocationOwned;
+use crate::ext::thread_pool::HostThreadPool;
 use crate::id::Id;
 use crate::plugin::InstanceId;
 
@@ -58,6 +63,10 @@ pub struct Host {
     pub(crate) extensions: HostExtensions,
     pub(crate) audio_rescans: Option<AudioPortsRescan>,
     pub(crate) note_dialects: Option<NoteDialects>,
+    // Shared by every plugin made with this host, which is main-thread: the traits run on that thread only.
+    pub(crate) gui: Option<Rc<RefCell<dyn HostGui>>>,
+    pub(crate) context_menu: Option<Rc<RefCell<dyn HostContextMenu>>>,
+    pub(crate) thread_pool: Option<Arc<dyn HostThreadPool>>,
 }
 
 fn c_string(text: &str) -> Result<CString, Error> {
@@ -97,6 +106,9 @@ impl Host {
             extensions: HostExtensions::empty(),
             audio_rescans: None,
             note_dialects: None,
+            gui: None,
+            context_menu: None,
+            thread_pool: None,
         })
     }
 
@@ -161,6 +173,30 @@ impl Host {
     #[must_use]
     pub fn note_ports(mut self, dialects: NoteDialects) -> Host {
         self.note_dialects = Some(dialects);
+        self
+    }
+
+    /// Offers `clap.gui` and registers the app's answers to a plugin's gui requests: [`HostGui`]. One object
+    /// serves every plugin made with this host; each call names its plugin. `resize_hints_changed` and
+    /// `closed` arrive in [`Notices::gui`] and [`Changed::GUI_RESIZE_HINTS`].
+    #[must_use]
+    pub fn gui(mut self, gui: impl HostGui + 'static) -> Host {
+        self.gui = Some(Rc::new(RefCell::new(gui)));
+        self
+    }
+
+    /// Offers `clap.context-menu/1` and registers the app's side of it: [`HostContextMenu`].
+    #[must_use]
+    pub fn context_menu(mut self, menu: impl HostContextMenu + 'static) -> Host {
+        self.context_menu = Some(Rc::new(RefCell::new(menu)));
+        self
+    }
+
+    /// Offers `clap.thread-pool` and registers the app's threads: [`HostThreadPool`]. It is called on the
+    /// audio thread.
+    #[must_use]
+    pub fn thread_pool(mut self, pool: impl HostThreadPool + 'static) -> Host {
+        self.thread_pool = Some(Arc::new(pool));
         self
     }
 
@@ -229,6 +265,13 @@ bitflags! {
         const REMOTE_CONTROLS = 1024;
         /// `clap.preset-load/2`: take [`HostEvent::PresetError`] and [`HostEvent::PresetLoaded`].
         const PRESET_LOAD = 2048;
+        /// `clap.timer-support`: schedule the timers in [`Plugin::timers`](crate::plugin::Plugin::timers)
+        /// after [`Changed::TIMERS`], and call
+        /// [`on_timer`](crate::ext::timer_support::PluginTimerSupport::on_timer) when one is due.
+        const TIMER_SUPPORT = 4096;
+        /// `clap.posix-fd-support` (unix only; a no-op elsewhere): watch the descriptors in
+        /// `Plugin::fds` after [`Changed::FDS`], and call `on_fd` when one is ready.
+        const POSIX_FD_SUPPORT = 8192;
     }
 }
 
@@ -255,6 +298,15 @@ bitflags! {
         const NOTE_NAME = 128;
         /// `remote_controls.changed`: read the pages again.
         const REMOTE_CONTROLS = 256;
+        /// `timer_support.register_timer` or `unregister_timer`: read [`Plugin::timers`](crate::plugin::Plugin::timers)
+        /// again.
+        const TIMERS = 512;
+        /// `posix_fd_support.register_fd`, `modify_fd` or `unregister_fd`: read `Plugin::fds` again
+        /// (unix).
+        const FDS = 1024;
+        /// `gui.resize_hints_changed`: read the plugin's
+        /// [`resize_hints`](crate::ext::gui::PluginGui::resize_hints) again.
+        const GUI_RESIZE_HINTS = 2048;
     }
 }
 
@@ -318,4 +370,6 @@ pub struct Notices {
     /// `remote_controls.suggest_page`: the id of the page the plugin suggested last, because it is what the
     /// user is editing in the plugin's GUI. A call with `CLAP_INVALID_ID` is not a page and is ignored.
     pub suggest_page: Option<Id>,
+    /// What the plugin asked of its gui off the main thread, and `closed`.
+    pub gui: GuiNotices,
 }

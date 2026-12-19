@@ -1,0 +1,678 @@
+//! `gui.h`: a plugin's window, embedded in the host's or floating, and what the plugin asks of the host's.
+//!
+//! The plugin side is [`PluginGui`]. The host side is split by what the answer needs: `resize_hints_changed`
+//! and `closed` are [`GuiNotices`] in [`Notices`](crate::host::Notices); `request_resize`, `request_show` and
+//! `request_hide` answer, so they call the app's [`HostGui`], registered with
+//! [`Host::gui`](crate::host::Host::gui).
+
+use std::ffi::{CStr, CString, c_char, c_ulong, c_void};
+use std::fmt;
+use std::marker::PhantomData;
+use std::ptr;
+
+use clap_sys::ext::gui::{
+    CLAP_EXT_GUI, CLAP_WINDOW_API_COCOA, CLAP_WINDOW_API_UIKIT, CLAP_WINDOW_API_WAYLAND,
+    CLAP_WINDOW_API_WIN32, CLAP_WINDOW_API_X11, clap_gui_resize_hints, clap_plugin_gui,
+    clap_window, clap_window_handle,
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+use crate::error::{Error, ErrorKind, Operation};
+use crate::ext::View;
+use crate::plugin::{InstanceId, Main, PluginPtr};
+use crate::shared::{GUI_EMBEDDED, GUI_FLOATING, GUI_NONE, Shared};
+
+/// The windowing API a gui is made for (`CLAP_WINDOW_API_*`).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::ext::gui::WindowApi;
+///
+/// assert_eq!(WindowApi::X11.as_str(), "x11");
+/// assert_eq!(WindowApi::from_name("x11"), WindowApi::X11);
+/// assert_eq!(WindowApi::from_name("haiku"), WindowApi::Other("haiku".to_owned()));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum WindowApi {
+    /// `win32`: the parent is an `HWND`.
+    Win32,
+    /// `cocoa`: the parent is an `NSView`. Cocoa sizes are logical: the host does not call `set_scale`.
+    Cocoa,
+    /// `uikit`: the parent is a `UIView`. UIKit sizes are logical: the host does not call `set_scale`.
+    UiKit,
+    /// `x11`: the parent is an X window id.
+    X11,
+    /// `wayland`: only floating windows (gui.h: embedding is not supported).
+    Wayland,
+    /// Any other name a plugin gives.
+    Other(String),
+}
+
+impl WindowApi {
+    /// The API CLAP names `name`, or [`Other`](Self::Other).
+    #[must_use]
+    pub fn from_name(name: &str) -> WindowApi {
+        match name {
+            "win32" => Self::Win32,
+            "cocoa" => Self::Cocoa,
+            "uikit" => Self::UiKit,
+            "x11" => Self::X11,
+            "wayland" => Self::Wayland,
+            other => Self::Other(other.to_owned()),
+        }
+    }
+
+    /// CLAP's name of the API.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Win32 => "win32",
+            Self::Cocoa => "cocoa",
+            Self::UiKit => "uikit",
+            Self::X11 => "x11",
+            Self::Wayland => "wayland",
+            Self::Other(name) => name,
+        }
+    }
+
+    fn to_c(&self) -> Option<CString> {
+        let known: &CStr = match self {
+            Self::Win32 => CLAP_WINDOW_API_WIN32,
+            Self::Cocoa => CLAP_WINDOW_API_COCOA,
+            Self::UiKit => CLAP_WINDOW_API_UIKIT,
+            Self::X11 => CLAP_WINDOW_API_X11,
+            Self::Wayland => CLAP_WINDOW_API_WAYLAND,
+            Self::Other(name) => return CString::new(name.as_str()).ok(),
+        };
+        Some(known.to_owned())
+    }
+}
+
+/// Whether the plugin's window is inside the host's or the plugin's own (`is_floating`).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::ext::gui::Embedding;
+///
+/// assert!(Embedding::Floating.is_floating());
+/// assert!(!Embedding::Embedded.is_floating());
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Embedding {
+    /// The plugin embeds its window in the parent the host gives ([`PluginGui::set_parent`]).
+    Embedded,
+    /// The plugin's window is not managed by the host ([`PluginGui::set_transient`] keeps it above one).
+    Floating,
+}
+
+impl Embedding {
+    /// CLAP's `is_floating`.
+    #[must_use]
+    pub fn is_floating(self) -> bool {
+        self == Self::Floating
+    }
+
+    fn from_floating(is_floating: bool) -> Self {
+        if is_floating {
+            Self::Floating
+        } else {
+            Self::Embedded
+        }
+    }
+}
+
+/// A window size in pixels; the windowing API says whether they are physical or logical.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct GuiSize {
+    /// The width.
+    pub width: u32,
+    /// The height.
+    pub height: u32,
+}
+
+/// What a plugin says about resizing its embedded window (`clap_gui_resize_hints`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ResizeHints {
+    /// The window can be resized horizontally.
+    pub can_resize_horizontally: bool,
+    /// The window can be resized vertically.
+    pub can_resize_vertically: bool,
+    /// The window keeps its aspect ratio.
+    pub preserve_aspect_ratio: bool,
+    /// The ratio's width, when it is kept.
+    pub aspect_ratio_width: u32,
+    /// The ratio's height, when it is kept.
+    pub aspect_ratio_height: u32,
+}
+
+/// `closed`: the plugin's floating window was closed, or the connection to the gui was lost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Closed {
+    /// The gui was destroyed: the app must call [`PluginGui::destroy`] to acknowledge it.
+    pub was_destroyed: bool,
+}
+
+/// What a plugin asked about its gui from a thread other than the main one, or told the app, since the last
+/// [`take_notices`](crate::plugin::Plugin::take_notices).
+///
+/// Each field is a level: the last request wins (`closed` keeps `was_destroyed` once it was true). The three
+/// requests ([`resize`](Self::resize), [`visible`](Self::visible)) are recorded only when they are made off
+/// the main thread, where a call to the app's [`HostGui`] would run app code on the plugin's thread; on the
+/// main thread they reach the [`HostGui`] and are not recorded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GuiNotices {
+    /// `request_resize`, off the main thread: the last size asked for. The call answered true, as gui.h says
+    /// of a call off the main thread: the host acknowledged it and will process it asynchronously (calling
+    /// [`PluginGui::set_size`] to revert it if it cannot be satisfied). A request with a side above
+    /// `i32::MAX` is not recorded and answers false.
+    pub resize: Option<GuiSize>,
+    /// `request_show` (`Some(true)`) or `request_hide` (`Some(false)`), off the main thread: the last one. They
+    /// answered true: the binding's own choice, since gui.h states no rule for them.
+    pub visible: Option<bool>,
+    /// `closed`.
+    pub closed: Option<Closed>,
+}
+
+/// The app's answers to a plugin's gui requests, called on the instance's main thread inside the plugin's call.
+///
+/// Register it with [`Host::gui`](crate::host::Host::gui) before the plugin is made: registering it offers
+/// `clap.gui` to the plugins. Every call carries the [`InstanceId`] of the plugin that made it.
+///
+/// A call made on another thread does not reach the trait (see [`GuiNotices`]), nor does a
+/// [`request_resize`](Self::request_resize) of a floating gui (gui.h makes it `[thread-safe & !floating]`: the
+/// binding answers false). A call made while the trait is running (it called the plugin, which called the host
+/// again) answers false without calling it. The trait must not call the plugin that is calling it.
+pub trait HostGui {
+    /// The plugin asks the host to resize the client area of its embedded window. True if the new size is
+    /// accepted; the host does not have to call [`PluginGui::set_size`].
+    fn request_resize(&mut self, plugin: InstanceId, size: GuiSize) -> bool;
+
+    /// The plugin asks the host to show its gui. True on success.
+    fn request_show(&mut self, plugin: InstanceId) -> bool;
+
+    /// The plugin asks the host to hide its gui. True on success.
+    fn request_hide(&mut self, plugin: InstanceId) -> bool;
+}
+
+/// The gui a plugin has: whether one was created, and the window object the plugin was given.
+///
+/// The plugin keeps the handle of a window until `destroy` or the next `set_parent` or `set_transient`,
+/// longer than any borrow of the call, so the binding keeps the window object here and drops it only after
+/// the call that ends the plugin's use of it returned.
+#[derive(Default)]
+pub(crate) struct GuiSlot {
+    embedding: Option<Embedding>,
+    window: Option<Box<dyn HasWindowHandle>>,
+}
+
+impl fmt::Debug for GuiSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GuiSlot")
+            .field("embedding", &self.embedding)
+            .field("window", &self.window.is_some())
+            .finish()
+    }
+}
+
+impl GuiSlot {
+    /// Whether a gui was created and not destroyed.
+    pub(crate) fn is_created(&self) -> bool {
+        self.embedding.is_some()
+    }
+
+    /// Calls the plugin's `destroy` if a gui exists, then drops the window.
+    pub(crate) fn destroy(&mut self, plugin: PluginPtr, shared: &Shared) {
+        if self.embedding.take().is_none() {
+            return;
+        }
+        if let Some(view) = View::<clap_plugin_gui>::lookup(plugin, &[CLAP_EXT_GUI])
+            && let Some(destroy) = view.ext().destroy
+        {
+            // SAFETY: the plugin's own function, on the main thread, with a gui created.
+            unsafe { destroy(view.plugin()) };
+        }
+        shared.set_gui_embedding(GUI_NONE);
+        // After `destroy` returned: the plugin no longer holds the handle.
+        self.window = None;
+    }
+}
+
+/// The plugin's gui (`clap_plugin_gui`).
+///
+/// Every call is `[main-thread]`. The ones CLAP marks `& !floating` (`can_resize`, `resize_hints`,
+/// `adjust_size`, `set_size`, `set_parent`) are refused with [`ErrorKind::InvalidInput`] on a floating gui, and
+/// the ones marked `& floating` (`set_transient`, `suggest_title`) on an embedded one. A call that needs a
+/// created gui is refused (or answers `None` or `false`) before [`create`](Self::create).
+///
+/// # Examples
+///
+/// ```no_run
+/// # use tutti_clap::ext::gui::{Embedding, WindowApi};
+/// # use tutti_clap::plugin::{Inactive, Plugin};
+/// # fn open(plugin: &mut Plugin<Inactive>, window: impl raw_window_handle::HasWindowHandle + 'static)
+/// #     -> Result<(), tutti_clap::Error> {
+/// let mut gui = plugin.gui().expect("a gui");
+/// gui.create(Some(WindowApi::X11), Embedding::Embedded)?;
+/// gui.set_parent(window)?;
+/// gui.show()?;
+/// # Ok(()) }
+/// ```
+pub struct PluginGui<'a, C> {
+    view: View<'a, clap_plugin_gui>,
+    slot: &'a mut GuiSlot,
+    shared: &'a Shared,
+    _context: PhantomData<C>,
+}
+
+fn invalid(operation: Operation, reason: &'static str) -> Error {
+    Error::new(operation, ErrorKind::InvalidInput, reason)
+}
+
+fn refused(operation: Operation, reason: &'static str) -> Error {
+    Error::new(operation, ErrorKind::Refused, reason)
+}
+
+/// The `clap_window` of a raw handle: its api name and the handle's value.
+fn clap_window_of(
+    operation: Operation,
+    raw: RawWindowHandle,
+) -> Result<(&'static CStr, clap_window_handle), Error> {
+    let none = ptr::null_mut::<c_void>();
+    let mut specific = clap_window_handle { ptr: none };
+    let api = match raw {
+        RawWindowHandle::Win32(handle) => {
+            specific.win32 = handle.hwnd.get() as *mut c_void;
+            CLAP_WINDOW_API_WIN32
+        }
+        RawWindowHandle::AppKit(handle) => {
+            specific.cocoa = handle.ns_view.as_ptr();
+            CLAP_WINDOW_API_COCOA
+        }
+        RawWindowHandle::UiKit(handle) => {
+            specific.uikit = handle.ui_view.as_ptr();
+            CLAP_WINDOW_API_UIKIT
+        }
+        RawWindowHandle::Xlib(handle) => {
+            specific.x11 = handle.window;
+            CLAP_WINDOW_API_X11
+        }
+        RawWindowHandle::Xcb(handle) => {
+            specific.x11 = c_ulong::from(handle.window.get());
+            CLAP_WINDOW_API_X11
+        }
+        RawWindowHandle::Wayland(_) => {
+            return Err(invalid(
+                operation,
+                "gui.h does not support a Wayland window: embedding is not supported there",
+            ));
+        }
+        _ => {
+            return Err(invalid(
+                operation,
+                "the window's handle is of a kind no CLAP window api carries",
+            ));
+        }
+    };
+    Ok((api, specific))
+}
+
+impl<'a, C> PluginGui<'a, C> {
+    pub(crate) fn new(
+        plugin: PluginPtr,
+        shared: &'a Shared,
+        slot: &'a mut GuiSlot,
+    ) -> Option<Self> {
+        Some(Self {
+            view: View::lookup(plugin, &[CLAP_EXT_GUI])?,
+            slot,
+            shared,
+            _context: PhantomData,
+        })
+    }
+
+    /// The created gui's embedding, or the refusal of `operation`.
+    fn created(&self, operation: Operation) -> Result<Embedding, Error> {
+        self.slot
+            .embedding
+            .ok_or_else(|| invalid(operation, "no gui was created"))
+    }
+
+    /// Refuses `operation` unless the gui was created with `needed`.
+    fn require(&self, operation: Operation, needed: Embedding) -> Result<(), Error> {
+        let have = self.created(operation)?;
+        if have == needed {
+            Ok(())
+        } else if needed == Embedding::Embedded {
+            Err(invalid(operation, "the gui is floating"))
+        } else {
+            Err(invalid(operation, "the gui is embedded"))
+        }
+    }
+}
+
+impl<C: Main> PluginGui<'_, C> {
+    /// Whether the plugin supports `api`, in a floating or an embedded window (`is_api_supported`).
+    #[must_use]
+    pub fn is_api_supported(&self, api: WindowApi, embedding: Embedding) -> bool {
+        let (Some(call), Some(name)) = (self.view.ext().is_api_supported, api.to_c()) else {
+            return false;
+        };
+        // SAFETY: the plugin's own function, on the main thread, with a NUL-terminated name.
+        unsafe { call(self.view.plugin(), name.as_ptr(), embedding.is_floating()) }
+    }
+
+    /// The api and embedding the plugin prefers (`get_preferred_api`): a hint, which the host does not have
+    /// to honor. `None` when the plugin has none, or names an api that is not UTF-8.
+    #[must_use]
+    pub fn preferred_api(&self) -> Option<(WindowApi, Embedding)> {
+        let call = self.view.ext().get_preferred_api?;
+        let mut api: *const c_char = ptr::null();
+        let mut floating = false;
+        // SAFETY: the plugin's own function, on the main thread; both out-parameters are writable.
+        if !unsafe { call(self.view.plugin(), &raw mut api, &raw mut floating) } || api.is_null() {
+            return None;
+        }
+        // SAFETY: the plugin sets `api` to one of its NUL-terminated `CLAP_WINDOW_API_*` constants.
+        let name = unsafe { CStr::from_ptr(api) }.to_str().ok()?;
+        Some((
+            WindowApi::from_name(name),
+            Embedding::from_floating(floating),
+        ))
+    }
+
+    /// Creates the gui's resources (`create`); it is not visible until [`show`](Self::show). `api` may be
+    /// `None` for a floating window only.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] when a gui exists already, `api` holds a NUL, or an embedded window has no
+    /// `api`; [`ErrorKind::Refused`] when the plugin returns false.
+    pub fn create(&mut self, api: Option<WindowApi>, embedding: Embedding) -> Result<(), Error> {
+        let op = Operation::GuiCreate;
+        if self.slot.is_created() {
+            return Err(invalid(op, "a gui exists already"));
+        }
+        let name = match (&api, embedding) {
+            (None, Embedding::Embedded) => {
+                return Err(invalid(op, "an embedded window needs an api"));
+            }
+            (None, Embedding::Floating) => None,
+            (Some(api), _) => Some(
+                api.to_c()
+                    .ok_or_else(|| invalid(op, "the api's name holds a NUL"))?,
+            ),
+        };
+        let Some(call) = self.view.ext().create else {
+            return Err(refused(op, "the plugin has no create"));
+        };
+        // The plugin may call the host's gui requests from `create`: they see the embedding.
+        self.shared.set_gui_embedding(match embedding {
+            Embedding::Embedded => GUI_EMBEDDED,
+            Embedding::Floating => GUI_FLOATING,
+        });
+        // SAFETY: the plugin's own function, on the main thread; the name is null or NUL-terminated.
+        let made = unsafe {
+            call(
+                self.view.plugin(),
+                name.as_ref().map_or(ptr::null(), |n| n.as_ptr()),
+                embedding.is_floating(),
+            )
+        };
+        if !made {
+            self.shared.set_gui_embedding(GUI_NONE);
+            return Err(refused(op, "the plugin refused to create its gui"));
+        }
+        self.slot.embedding = Some(embedding);
+        Ok(())
+    }
+
+    /// Frees the gui's resources (`destroy`), then drops the window the plugin was given. Nothing happens
+    /// when no gui exists.
+    pub fn destroy(&mut self) {
+        self.slot.destroy(self.view.plugin_ptr(), self.shared);
+    }
+
+    /// Sets the absolute scale, `2.0` being 200% (`set_scale`). `false`: the plugin ignored it or could not
+    /// apply it, which CLAP allows (a plugin may work the factor out itself), or `scale` is not a positive
+    /// finite number, or no gui exists. Cocoa and UIKit use logical sizes: do not call it there (gui.h).
+    #[must_use]
+    pub fn set_scale(&mut self, scale: f64) -> bool {
+        if !(scale.is_finite() && scale > 0.0) || !self.slot.is_created() {
+            return false;
+        }
+        self.view.ext().set_scale.is_some_and(|call| {
+            // SAFETY: the plugin's own function, on the main thread, with a gui created.
+            unsafe { call(self.view.plugin(), scale) }
+        })
+    }
+
+    /// The gui's current size (`get_size`); `None` when no gui exists or the plugin could not say.
+    #[must_use]
+    pub fn size(&self) -> Option<GuiSize> {
+        if !self.slot.is_created() {
+            return None;
+        }
+        let call = self.view.ext().get_size?;
+        let mut size = GuiSize::default();
+        // SAFETY: the plugin's own function, on the main thread, with a gui created; both are writable.
+        unsafe {
+            call(
+                self.view.plugin(),
+                &raw mut size.width,
+                &raw mut size.height,
+            )
+        }
+        .then_some(size)
+    }
+
+    /// Whether the embedded window can be resized by dragging (`can_resize`, `[main-thread & !floating]`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] on a floating gui or before [`create`](Self::create).
+    pub fn can_resize(&self) -> Result<bool, Error> {
+        let op = Operation::GuiCanResize;
+        self.require(op, Embedding::Embedded)?;
+        // SAFETY: the plugin's own function, on the main thread, with an embedded gui created.
+        Ok(self
+            .view
+            .ext()
+            .can_resize
+            .is_some_and(|call| unsafe { call(self.view.plugin()) }))
+    }
+
+    /// The plugin's hints on how to resize the embedded window (`get_resize_hints`,
+    /// `[main-thread & !floating]`); `None` when it has none. The app reads them again after
+    /// [`Changed::GUI_RESIZE_HINTS`](crate::host::Changed::GUI_RESIZE_HINTS).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] on a floating gui or before [`create`](Self::create).
+    pub fn resize_hints(&self) -> Result<Option<ResizeHints>, Error> {
+        self.require(Operation::GuiResizeHints, Embedding::Embedded)?;
+        let Some(call) = self.view.ext().get_resize_hints else {
+            return Ok(None);
+        };
+        let mut hints = clap_gui_resize_hints {
+            can_resize_horizontally: false,
+            can_resize_vertically: false,
+            preserve_aspect_ratio: false,
+            aspect_ratio_width: 0,
+            aspect_ratio_height: 0,
+        };
+        // SAFETY: the plugin's own function, on the main thread; `hints` is writable.
+        let given = unsafe { call(self.view.plugin(), &raw mut hints) };
+        Ok(given.then_some(ResizeHints {
+            can_resize_horizontally: hints.can_resize_horizontally,
+            can_resize_vertically: hints.can_resize_vertically,
+            preserve_aspect_ratio: hints.preserve_aspect_ratio,
+            aspect_ratio_width: hints.aspect_ratio_width,
+            aspect_ratio_height: hints.aspect_ratio_height,
+        }))
+    }
+
+    /// The closest usable size that fits in `size` (`adjust_size`, `[main-thread & !floating]`); it does not
+    /// change the size. `None` when the plugin could not adjust it.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] on a floating gui or before [`create`](Self::create).
+    pub fn adjust_size(&self, size: GuiSize) -> Result<Option<GuiSize>, Error> {
+        self.require(Operation::GuiAdjustSize, Embedding::Embedded)?;
+        let Some(call) = self.view.ext().adjust_size else {
+            return Ok(None);
+        };
+        let mut adjusted = size;
+        // SAFETY: the plugin's own function, on the main thread; both are writable.
+        let done = unsafe {
+            call(
+                self.view.plugin(),
+                &raw mut adjusted.width,
+                &raw mut adjusted.height,
+            )
+        };
+        Ok(done.then_some(adjusted))
+    }
+
+    /// Sets the embedded window's size (`set_size`, `[main-thread & !floating]`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] on a floating gui or before [`create`](Self::create);
+    /// [`ErrorKind::Refused`] when the plugin could not resize.
+    pub fn set_size(&mut self, size: GuiSize) -> Result<(), Error> {
+        let op = Operation::GuiSetSize;
+        self.require(op, Embedding::Embedded)?;
+        let done = self.view.ext().set_size.is_some_and(|call| {
+            // SAFETY: the plugin's own function, on the main thread, with an embedded gui created.
+            unsafe { call(self.view.plugin(), size.width, size.height) }
+        });
+        done.then_some(())
+            .ok_or_else(|| refused(op, "the plugin could not resize its window"))
+    }
+
+    /// Embeds the plugin's window in `window` (`set_parent`, `[main-thread & !floating]`).
+    ///
+    /// The plugin keeps the window's handle until [`destroy`](Self::destroy) or the next `set_parent`, longer
+    /// than any borrow of this call, so the binding keeps the window object, dropping it only after the call
+    /// that ends the plugin's use of it returned. An app that has only a raw handle (a foreign toolkit's view)
+    /// wraps it in a type of its own that implements [`HasWindowHandle`]; making that handle is the `unsafe`
+    /// (`WindowHandle::borrow_raw`), so the claim sits with the code that can make it.
+    ///
+    /// A call the plugin refuses keeps the window the plugin has already; `window` is dropped.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] on a floating gui, before [`create`](Self::create), when the window gives
+    /// no handle, or when its handle is a Wayland one (gui.h: "embed is currently not supported") or of a
+    /// kind no `clap_window` carries; [`ErrorKind::Refused`] when the plugin returns false.
+    pub fn set_parent(&mut self, window: impl HasWindowHandle + 'static) -> Result<(), Error> {
+        self.attach(Operation::GuiSetParent, Embedding::Embedded, window)
+    }
+
+    /// Keeps the plugin's floating window above `window` (`set_transient`, `[main-thread & floating]`); the
+    /// window is kept as [`set_parent`](Self::set_parent) keeps its window.
+    ///
+    /// # Errors
+    ///
+    /// As [`set_parent`](Self::set_parent), with the refusal of an embedded gui.
+    pub fn set_transient(&mut self, window: impl HasWindowHandle + 'static) -> Result<(), Error> {
+        self.attach(Operation::GuiSetTransient, Embedding::Floating, window)
+    }
+
+    fn attach(
+        &mut self,
+        op: Operation,
+        needed: Embedding,
+        window: impl HasWindowHandle + 'static,
+    ) -> Result<(), Error> {
+        self.require(op, needed)?;
+        let raw = window
+            .window_handle()
+            .map_err(|e| {
+                Error::with_source(op, ErrorKind::InvalidInput, "the window gives no handle", e)
+            })?
+            .as_raw();
+        let (api, specific) = clap_window_of(op, raw)?;
+        let ext = self.view.ext();
+        let call = if needed == Embedding::Embedded {
+            ext.set_parent
+        } else {
+            ext.set_transient
+        };
+        let Some(call) = call else {
+            return Err(refused(op, "the plugin has no such call"));
+        };
+        let c_window = clap_window {
+            api: api.as_ptr(),
+            specific,
+        };
+        // SAFETY: the plugin's own function, on the main thread; `c_window` and its api name live until the
+        // call returns, and the window it names is kept in the slot below, which outlives the plugin's use.
+        let taken = unsafe { call(self.view.plugin(), &raw const c_window) };
+        if !taken {
+            return Err(refused(op, "the plugin refused the window"));
+        }
+        // The plugin now holds the new handle: the previous window drops here, after the call returned.
+        self.slot.window = Some(Box::new(window));
+        Ok(())
+    }
+
+    /// Suggests a title for a floating window (`suggest_title`, `[main-thread & floating]`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] on an embedded gui, before [`create`](Self::create), or when the title
+    /// holds a NUL.
+    pub fn suggest_title(&mut self, title: &str) -> Result<(), Error> {
+        let op = Operation::GuiSuggestTitle;
+        self.require(op, Embedding::Floating)?;
+        let title = CString::new(title).map_err(|_| invalid(op, "the title holds a NUL byte"))?;
+        if let Some(call) = self.view.ext().suggest_title {
+            // SAFETY: the plugin's own function, on the main thread, with a NUL-terminated title.
+            unsafe { call(self.view.plugin(), title.as_ptr()) };
+        }
+        Ok(())
+    }
+
+    /// Shows the window (`show`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] before [`create`](Self::create); [`ErrorKind::Refused`] when the plugin
+    /// returns false.
+    pub fn show(&mut self) -> Result<(), Error> {
+        self.visibility(Operation::GuiShow, self.view.ext().show)
+    }
+
+    /// Hides the window (`hide`): its resources stay.
+    ///
+    /// # Errors
+    ///
+    /// As [`show`](Self::show).
+    pub fn hide(&mut self) -> Result<(), Error> {
+        self.visibility(Operation::GuiHide, self.view.ext().hide)
+    }
+
+    fn visibility(
+        &self,
+        op: Operation,
+        call: Option<unsafe extern "C" fn(*const clap_sys::plugin::clap_plugin) -> bool>,
+    ) -> Result<(), Error> {
+        self.created(op)?;
+        // SAFETY: the plugin's own function, on the main thread, with a gui created.
+        let done = call.is_some_and(|call| unsafe { call(self.view.plugin()) });
+        done.then_some(())
+            .ok_or_else(|| refused(op, "the plugin refused"))
+    }
+}
+
+impl<C> fmt::Debug for PluginGui<'_, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PluginGui").finish_non_exhaustive()
+    }
+}

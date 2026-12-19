@@ -37,11 +37,15 @@ use crate::ext::audio_ports::PluginAudioPorts;
 use crate::ext::audio_ports_activation::PluginAudioPortsActivation;
 use crate::ext::audio_ports_config::{PluginAudioPortsConfig, PluginAudioPortsConfigInfo};
 use crate::ext::configurable_audio_ports::PluginConfigurableAudioPorts;
+use crate::ext::context_menu::PluginContextMenu;
+use crate::ext::gui::{GuiSlot, PluginGui};
 use crate::ext::latency::PluginLatency;
 use crate::ext::note_name::PluginNoteName;
 use crate::ext::note_ports::PluginNotePorts;
 use crate::ext::param_indication::PluginParamIndication;
 use crate::ext::params::{Flush, PluginParams};
+#[cfg(unix)]
+use crate::ext::posix_fd_support::{PluginPosixFdSupport, PosixFdFlags};
 use crate::ext::preset_load::PluginPresetLoad;
 use crate::ext::remote_controls::PluginRemoteControls;
 use crate::ext::render::PluginRender;
@@ -49,6 +53,7 @@ use crate::ext::state::PluginState;
 use crate::ext::state_context::PluginStateContext;
 use crate::ext::surround::PluginSurround;
 use crate::ext::tail::PluginTail;
+use crate::ext::timer_support::{PluginTimerSupport, Timer};
 use crate::ext::track_info::{PluginTrackInfo, TrackInfo};
 use crate::ext::voice_info::PluginVoiceInfo;
 use crate::host::{Host, HostEvent, Notices};
@@ -327,6 +332,8 @@ struct Inner {
     /// The adapters of a `flush` on the inactive plugin, and what it refused.
     flusher: Flusher,
     flush_refused: Counter<Losses>,
+    /// The gui, if one was created, and the window the plugin was given.
+    gui: GuiSlot,
     /// The commands the queue refused.
     // Dropped after `destroy`: the plugin may call the host until then, and the host's library must stay
     // loaded until the plugin is gone.
@@ -418,6 +425,15 @@ impl Inner {
 
     /// Deactivates if active, then destroys, then drops the host and the entry, in that order.
     fn finish(mut self: Box<Self>, wait: bool) -> Result<(), Box<Inner>> {
+        if !wait
+            && let Some(role) = &self.role
+            && (self.shared.holds_via_enter() || role.state.try_lock().is_none())
+        {
+            // `close` fails before it destroys anything: a plugin given back keeps its gui.
+            return Err(self);
+        }
+        // CLAP's order: the gui first, then the activation, then the plugin.
+        self.gui.destroy(self.plugin, &self.shared);
         if self.role.is_some() {
             if wait && self.shared.holds_via_enter() {
                 // Leak: destroying the instance under a live `AudioThread` would be a use after free.
@@ -613,6 +629,63 @@ impl<S: Main> Plugin<S> {
         PluginPresetLoad::new(self.inner.plugin)
     }
 
+    /// The plugin's gui (`clap.gui`), if it has one.
+    pub fn gui(&mut self) -> Option<PluginGui<'_, S>> {
+        let inner = &mut *self.inner;
+        PluginGui::new(inner.plugin, &inner.shared, &mut inner.gui)
+    }
+
+    /// The plugin's context menu (`clap.context-menu/1`, or its compat id), if it has one.
+    pub fn context_menu(&mut self) -> Option<PluginContextMenu<'_, S>> {
+        PluginContextMenu::new(self.inner.plugin, &self.inner.shared)
+    }
+
+    /// The plugin's timer hook (`clap.timer-support`), if it has it.
+    pub fn timer_support(&mut self) -> Option<PluginTimerSupport<'_, S>> {
+        PluginTimerSupport::new(self.inner.plugin)
+    }
+
+    /// The plugin's descriptor hook (`clap.posix-fd-support`), if it has it.
+    #[cfg(unix)]
+    pub fn posix_fd_support(&mut self) -> Option<PluginPosixFdSupport<'_, S>> {
+        PluginPosixFdSupport::new(self.inner.plugin)
+    }
+
+    /// The timers the plugin registered, in registration order; the app schedules them and calls
+    /// [`timer_support`](Self::timer_support)'s `on_timer` when one is due. Read it again after
+    /// [`Changed::TIMERS`](crate::host::Changed::TIMERS).
+    ///
+    /// The borrow ends before any call into the plugin (those take `&mut self`), which is when the plugin may
+    /// change the table:
+    ///
+    /// ```compile_fail,E0502
+    /// # use tutti_clap::plugin::{Inactive, Plugin};
+    /// fn overlap(plugin: &mut Plugin<Inactive>) {
+    ///     let timers = plugin.timers();
+    ///     plugin.on_main_thread();
+    ///     let _ = timers;
+    /// }
+    /// ```
+    #[must_use]
+    pub fn timers(&self) -> &[Timer] {
+        // SAFETY: the table changes only inside a host callback on this thread, which runs while a call into
+        // the plugin is in progress; those calls need `&mut self`, so no borrow made here is alive then.
+        unsafe { self.inner.host.block().main.try_borrow_unguarded() }
+            .map_or(&[], |state| state.timers.as_slice())
+    }
+
+    /// The descriptors the plugin registered and the events it wants, in registration order; the app watches
+    /// them and calls [`posix_fd_support`](Self::posix_fd_support)'s `on_fd` when one is ready. Read it again
+    /// after [`Changed::FDS`](crate::host::Changed::FDS). The borrow ends before any call into the plugin, as
+    /// for [`timers`](Self::timers).
+    #[cfg(unix)]
+    pub fn fds(&self) -> impl Iterator<Item = (std::os::fd::RawFd, PosixFdFlags)> + '_ {
+        // SAFETY: as in `timers`.
+        unsafe { self.inner.host.block().main.try_borrow_unguarded() }
+            .into_iter()
+            .flat_map(|state| state.fds.iter().copied())
+    }
+
     /// The plugin's parameter indications (`clap.param-indication/4`, or its compat id), if it has them.
     pub fn param_indication(&mut self) -> Option<PluginParamIndication<'_, S>> {
         PluginParamIndication::new(self.inner.plugin)
@@ -742,6 +815,7 @@ impl Plugin<Inactive> {
             role: None,
             flusher,
             flush_refused,
+            gui: GuiSlot::default(),
             host: block,
             _entry: entry.clone(),
         })))

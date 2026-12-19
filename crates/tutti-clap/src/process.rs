@@ -678,11 +678,13 @@ pub(crate) fn run_process<F: Float>(
     let Some(call) = plugin.get().process else {
         return Err(refuse(ErrorKind::Refused, "the plugin has no process"));
     };
+    role.shared.enter_process(plugin.0.as_ptr());
     // SAFETY: the plugin's own `process`, `[audio-thread & active & processing]`: this thread holds the
     // role and the plugin is processing. Every pointer in `c_process` names data that lives until the call
     // returns: the scratch tables point into the caller's buffers, which `process` borrows, and the event
     // lists point at `in_list`, `out_list` and the scratch.
     let status = unsafe { call(plugin.0.as_ptr(), &raw const c_process) };
+    role.shared.leave_process();
     for (buffer, c) in outputs.iter_mut().zip(&scratch.outputs) {
         buffer.constant_mask = c.constant_mask;
     }

@@ -1,12 +1,19 @@
 //! Private: the `clap_host` a plugin calls, and the host extensions the binding always offers.
 
+mod gui;
+mod menu;
+mod pool;
+mod registrations;
+
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::{self, NonNull};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use clap_sys::events::CLAP_CORE_EVENT_SPACE_ID;
 use clap_sys::ext::ambisonic::{
     CLAP_EXT_AMBISONIC, CLAP_EXT_AMBISONIC_COMPAT, clap_host_ambisonic,
 };
@@ -14,6 +21,9 @@ use clap_sys::ext::audio_ports::{CLAP_EXT_AUDIO_PORTS, clap_host_audio_ports};
 use clap_sys::ext::audio_ports_config::{
     CLAP_EXT_AUDIO_PORTS_CONFIG, clap_host_audio_ports_config,
 };
+use clap_sys::ext::context_menu::{CLAP_EXT_CONTEXT_MENU, CLAP_EXT_CONTEXT_MENU_COMPAT};
+use clap_sys::ext::event_registry::{CLAP_EXT_EVENT_REGISTRY, clap_host_event_registry};
+use clap_sys::ext::gui::CLAP_EXT_GUI;
 use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_host_latency};
 use clap_sys::ext::log::{
     CLAP_EXT_LOG, CLAP_LOG_DEBUG, CLAP_LOG_INFO, CLAP_LOG_WARNING, clap_host_log, clap_log_severity,
@@ -31,6 +41,8 @@ use clap_sys::ext::state::{CLAP_EXT_STATE, clap_host_state};
 use clap_sys::ext::surround::{CLAP_EXT_SURROUND, CLAP_EXT_SURROUND_COMPAT, clap_host_surround};
 use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_host_tail};
 use clap_sys::ext::thread_check::{CLAP_EXT_THREAD_CHECK, clap_host_thread_check};
+use clap_sys::ext::thread_pool::CLAP_EXT_THREAD_POOL;
+use clap_sys::ext::timer_support::CLAP_EXT_TIMER_SUPPORT;
 use clap_sys::ext::track_info::{
     CLAP_EXT_TRACK_INFO, CLAP_EXT_TRACK_INFO_COMPAT, clap_host_track_info, clap_track_info,
 };
@@ -43,9 +55,13 @@ use tutti_rt_request_flags::RequestFlag;
 use tutti_units::{Losses, ParamId};
 
 use crate::ext::audio_ports::AudioPortsRescan;
+use crate::ext::context_menu::HostContextMenu;
+use crate::ext::gui::HostGui;
 use crate::ext::note_ports::NoteDialects;
 use crate::ext::params::ParamClear;
 use crate::ext::preset_load::{PresetLocationOwned, optional_c_text};
+use crate::ext::thread_pool::HostThreadPool;
+use crate::ext::timer_support::Timer;
 use crate::ext::track_info::StoredTrackInfo;
 use crate::host::{Changed, Host, HostEvent, HostExtensions, Notify};
 use crate::id::Id;
@@ -56,6 +72,7 @@ struct Facts {
     extensions: HostExtensions,
     audio_rescans: Option<AudioPortsRescan>,
     note_dialects: Option<NoteDialects>,
+    thread_pool: Option<Arc<dyn HostThreadPool>>,
 }
 
 /// The state only the main thread touches: the callbacks reach it behind the thread check, so it takes no
@@ -64,6 +81,16 @@ pub(crate) struct MainState {
     queue: VecDeque<HostEvent>,
     capacity: usize,
     pub(crate) track_info: Option<StoredTrackInfo>,
+    /// The timers the plugin registered, in registration order.
+    pub(crate) timers: Vec<Timer>,
+    /// The id the next timer gets.
+    next_timer: u32,
+    /// The descriptors the plugin registered, in registration order.
+    #[cfg(unix)]
+    pub(crate) fds: Vec<(
+        std::os::fd::RawFd,
+        crate::ext::posix_fd_support::PosixFdFlags,
+    )>,
 }
 
 impl MainState {
@@ -72,6 +99,10 @@ impl MainState {
             queue: VecDeque::with_capacity(capacity),
             capacity,
             track_info,
+            timers: Vec::new(),
+            next_timer: 0,
+            #[cfg(unix)]
+            fds: Vec::new(),
         }
     }
 
@@ -101,6 +132,10 @@ pub(crate) struct HostBlock {
     /// Main-thread state: touched only by a callback that passed [`Shared::is_main_context`], and by the
     /// `Plugin` through `&mut self`.
     pub(crate) main: RefCell<MainState>,
+    /// The app's main-thread traits, shared by every plugin of the host: each is touched only on the main
+    /// thread, behind [`Shared::is_main_context`], and a re-entrant call finds it borrowed.
+    gui: Option<Rc<RefCell<dyn HostGui>>>,
+    context_menu: Option<Rc<RefCell<dyn HostContextMenu>>>,
     _name: CString,
     _vendor: Option<CString>,
     _url: Option<CString>,
@@ -136,8 +171,11 @@ impl HostHandle {
                 extensions: host.extensions,
                 audio_rescans: host.audio_rescans,
                 note_dialects: host.note_dialects,
+                thread_pool: host.thread_pool.clone(),
             },
             main: RefCell::new(main),
+            gui: host.gui.clone(),
+            context_menu: host.context_menu.clone(),
             _name: name,
             _vendor: vendor,
             _url: url,
@@ -213,6 +251,27 @@ fn main_state<R: Copy>(block: &HostBlock, refusal: R, body: impl FnOnce(&mut Mai
             Err(_) => refusal,
         }
     })
+}
+
+/// Runs `body` on an app trait object of the main thread, or answers `refusal` when the call is not on the
+/// instance's main thread, or the trait is running already (a re-entrant call): the one guard of those
+/// objects.
+fn app_trait<T: ?Sized, R: Copy>(
+    block: &HostBlock,
+    slot: &Option<Rc<RefCell<T>>>,
+    refusal: R,
+    body: impl FnOnce(&mut T) -> R,
+) -> R {
+    if !block.shared.is_main_context() {
+        return refusal;
+    }
+    let Some(object) = slot else {
+        return refusal;
+    };
+    match object.try_borrow_mut() {
+        Ok(mut object) => body(&mut object),
+        Err(_) => refusal,
+    }
 }
 
 unsafe extern "C" fn request_restart(host: *const clap_host) {
@@ -596,8 +655,79 @@ unsafe extern "C" fn get_extension(host: *const clap_host, id: *const c_char) ->
             && offered(HostExtensions::PRESET_LOAD)
         {
             ptr::from_ref(&PRESET_LOAD).cast()
+        } else if id == CLAP_EXT_EVENT_REGISTRY {
+            ptr::from_ref(&EVENT_REGISTRY).cast()
+        } else if id == CLAP_EXT_GUI && block.gui.is_some() {
+            ptr::from_ref(&gui::GUI).cast()
+        } else if (id == CLAP_EXT_CONTEXT_MENU || id == CLAP_EXT_CONTEXT_MENU_COMPAT)
+            && block.context_menu.is_some()
+        {
+            ptr::from_ref(&menu::CONTEXT_MENU).cast()
+        } else if id == CLAP_EXT_THREAD_POOL && block.facts.thread_pool.is_some() {
+            ptr::from_ref(&pool::THREAD_POOL).cast()
+        } else if id == CLAP_EXT_TIMER_SUPPORT && offered(HostExtensions::TIMER_SUPPORT) {
+            ptr::from_ref(&registrations::TIMER_SUPPORT).cast()
         } else {
-            ptr::null()
+            fd_support(block, id)
+        }
+    })
+}
+
+#[cfg(unix)]
+fn fd_support(block: &HostBlock, id: &CStr) -> *const c_void {
+    if id == clap_sys::ext::posix_fd_support::CLAP_EXT_POSIX_FD_SUPPORT
+        && block
+            .facts
+            .extensions
+            .contains(HostExtensions::POSIX_FD_SUPPORT)
+    {
+        ptr::from_ref(&registrations::POSIX_FD_SUPPORT).cast()
+    } else {
+        ptr::null()
+    }
+}
+
+#[cfg(not(unix))]
+fn fd_support(_: &HostBlock, _: &CStr) -> *const c_void {
+    ptr::null()
+}
+
+/// The event spaces the binding knows by name: `"clap.core"` is its own name for space 0, since CLAP names no
+/// string for `CLAP_CORE_EVENT_SPACE_ID` (events.h).
+const EVENT_SPACES: [(&CStr, u16); 1] = [(c"clap.core", CLAP_CORE_EVENT_SPACE_ID)];
+
+static EVENT_REGISTRY: clap_host_event_registry = clap_host_event_registry {
+    query: Some(event_registry_query),
+};
+
+/// `event_registry.query`: answers from the fixed table of [`EVENT_SPACES`]; any other name is false and
+/// `*space_id` is `UINT16_MAX` (event-registry.h). It needs no thread check: the table is immutable.
+unsafe extern "C" fn event_registry_query(
+    host: *const clap_host,
+    space_name: *const c_char,
+    space_id: *mut u16,
+) -> bool {
+    // SAFETY: the plugin passes the `clap_host` it was given.
+    let Some(block) = (unsafe { block(host) }) else {
+        return false;
+    };
+    block.shared.guarded(false, || {
+        // SAFETY: the plugin passes a writable `uint16_t`, or null, which is refused.
+        let Some(out) = (unsafe { space_id.as_mut() }) else {
+            return false;
+        };
+        *out = u16::MAX;
+        if space_name.is_null() {
+            return false;
+        }
+        // SAFETY: the plugin passes a NUL-terminated name.
+        let name = unsafe { CStr::from_ptr(space_name) };
+        match EVENT_SPACES.iter().find(|(known, _)| *known == name) {
+            Some((_, id)) => {
+                *out = *id;
+                true
+            }
+            None => false,
         }
     })
 }

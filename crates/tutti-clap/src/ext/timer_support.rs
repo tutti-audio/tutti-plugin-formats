@@ -1,0 +1,59 @@
+//! `timer-support.h`: periodic timers a plugin registers with the host.
+//!
+//! The binding keeps the registrations ([`Plugin::timers`](crate::plugin::Plugin::timers)) and raises
+//! [`Changed::TIMERS`](crate::host::Changed::TIMERS) when they change; it never runs a timer. The app
+//! schedules them and calls [`PluginTimerSupport::on_timer`] when one is due.
+
+use std::marker::PhantomData;
+use std::time::Duration;
+
+use clap_sys::ext::timer_support::{CLAP_EXT_TIMER_SUPPORT, clap_plugin_timer_support};
+
+use crate::ext::View;
+use crate::id::Id;
+use crate::plugin::{Main, PluginPtr};
+
+/// A periodic timer a plugin registered.
+///
+/// # Examples
+///
+/// ```
+/// use std::time::Duration;
+/// use tutti_clap::ext::timer_support::Timer;
+/// use tutti_clap::id::Id;
+///
+/// let timer = Timer { id: Id::new(1).unwrap(), period: Duration::from_millis(33) };
+/// assert_eq!(timer.period.as_millis(), 33);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Timer {
+    /// The id the binding gave the plugin, which [`PluginTimerSupport::on_timer`] takes.
+    pub id: Id,
+    /// The period the plugin asked for. CLAP lets a host adjust a short period; the binding keeps what was
+    /// asked, and the app that schedules it may adjust it (30 Hz should be allowed).
+    pub period: Duration,
+}
+
+/// The plugin's timer hook (`clap_plugin_timer_support`).
+#[derive(Debug)]
+pub struct PluginTimerSupport<'a, C> {
+    view: View<'a, clap_plugin_timer_support>,
+    _context: PhantomData<C>,
+}
+
+impl<C: Main> PluginTimerSupport<'_, C> {
+    pub(crate) fn new(plugin: PluginPtr) -> Option<Self> {
+        Some(Self {
+            view: View::lookup(plugin, &[CLAP_EXT_TIMER_SUPPORT])?,
+            _context: PhantomData,
+        })
+    }
+
+    /// Tells the plugin timer `id` is due (`on_timer`, `[main-thread]`).
+    pub fn on_timer(&mut self, id: Id) {
+        if let Some(call) = self.view.ext().on_timer {
+            // SAFETY: the plugin's own function, on the main thread.
+            unsafe { call(self.view.plugin(), id.get()) };
+        }
+    }
+}

@@ -3,8 +3,9 @@
 //! It holds no app-supplied closure or trait object, so dropping it on the audio thread runs no app code.
 
 use std::mem;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
+use clap_sys::plugin::clap_plugin;
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadId;
 use tutti_rt_metrics::SharedCounter;
@@ -13,6 +14,7 @@ use tutti_rt_request_flags::{AtomicRequestFlags, RequestFlag, RequestFlags};
 use tutti_rt_scope::RealtimeScope;
 
 use crate::ext::audio_ports::AudioPortsRescan;
+use crate::ext::gui::{Closed, GuiNotices, GuiSize};
 use crate::ext::note_ports::NotePortsRescan;
 use crate::ext::params::ParamRescan;
 use crate::host::{Changed, Notices, Requests};
@@ -36,7 +38,23 @@ pub(crate) enum Word {
     Params = 3,
     /// The page `remote_controls.suggest_page` named last, plus one; 0 for none. A latest value, not a set.
     SuggestPage = 4,
+    /// The last `request_show` (2) or `request_hide` (1); 0 for none. A latest value.
+    GuiVisible = 5,
+    /// `gui.closed`: bit 0 for a call, bit 1 for a call that said the gui was destroyed.
+    GuiClosed = 6,
 }
+
+/// What the gui's embedding is, in [`Shared::gui_embedding`]: no gui created.
+pub(crate) const GUI_NONE: u8 = 0;
+/// An embedded gui was created.
+pub(crate) const GUI_EMBEDDED: u8 = 1;
+/// A floating gui was created.
+pub(crate) const GUI_FLOATING: u8 = 2;
+
+/// A size is packed with this bit set so that a size of 0 by 0 is not "none".
+const SIZE_PRESENT: u64 = 1 << 62;
+/// The largest side a packed size holds.
+pub(crate) const SIZE_SIDE_MAX: u32 = i32::MAX as u32;
 
 /// How many caught panic payloads wait for the main thread to free them.
 const RING: usize = 4;
@@ -48,13 +66,19 @@ pub(crate) struct Shared {
     pub(crate) id: InstanceId,
     pub(crate) main: MainThreadId,
     requests: AtomicRequestFlags,
-    notifier: Notifier<5>,
+    notifier: Notifier<7>,
     /// Who holds the audio-thread role: `thread << 1 | VIA_ENTER` for `Processor::enter`, `thread << 1` for
     /// the main side (`deactivate`); 0 for nobody.
     holder: AtomicUsize,
     /// The parameter cookie epoch: bumped by `params.rescan(ALL)`, so a cookie issued before it reaches the
     /// plugin as null.
     pub(crate) epoch: AtomicU64,
+    /// The embedding of the created gui (`GUI_*`): the one fact the gui callbacks read from any thread.
+    gui_embedding: AtomicU8,
+    /// The plugin whose `process` the role's holder is inside; null outside `process`.
+    processing: AtomicPtr<clap_plugin>,
+    /// Whether a `thread_pool.request_exec` is running: CLAP forbids a second, concurrent or from a task.
+    exec_busy: AtomicBool,
     guard: PanicCounter<u64>,
     panics: SharedCounter<u64>,
     /// Main-thread commands lost: queue full, or refused for being on the wrong thread, inside `process` or
@@ -74,6 +98,9 @@ impl Shared {
             notifier: Notifier::new(),
             holder: AtomicUsize::new(0),
             epoch: AtomicU64::new(0),
+            gui_embedding: AtomicU8::new(GUI_NONE),
+            processing: AtomicPtr::new(std::ptr::null_mut()),
+            exec_busy: AtomicBool::new(false),
             commands_lost: SharedCounter::new(),
             guard: PanicCounter::new(panics.clone()),
             panics,
@@ -151,6 +178,17 @@ impl Shared {
         self.wake_due()
     }
 
+    /// Replaces the latest requested gui size; `false` (nothing stored) when a side is above `i32::MAX`. The
+    /// caller must wake the app if the second value is true (once per take).
+    pub(crate) fn store_size(&self, size: GuiSize) -> Option<bool> {
+        if size.width > SIZE_SIDE_MAX || size.height > SIZE_SIDE_MAX {
+            return None;
+        }
+        let packed = SIZE_PRESENT | (u64::from(size.width) << 31) | u64::from(size.height);
+        self.notifier.store_wide(packed);
+        Some(self.wake_due())
+    }
+
     /// Counts a panic the binding caught outside a host callback (a state stream's `Write` or `Read`).
     pub(crate) fn count_panic(&self) {
         self.panics.add(1);
@@ -166,7 +204,20 @@ impl Shared {
         requests.set(Requests::CALLBACK, taken.contains(CALLBACK));
         requests.set(Requests::PARAMS_FLUSH, taken.contains(PARAMS_FLUSH));
         let word = |w: Word| self.notifier.take_word(w as usize);
+        let packed = self.notifier.take_wide();
+        let closed = word(Word::GuiClosed);
+        let gui = GuiNotices {
+            resize: (packed & SIZE_PRESENT != 0).then(|| GuiSize {
+                width: ((packed >> 31) & u64::from(SIZE_SIDE_MAX)) as u32,
+                height: (packed & u64::from(SIZE_SIDE_MAX)) as u32,
+            }),
+            visible: word(Word::GuiVisible).checked_sub(1).map(|v| v == 1),
+            closed: (closed & 1 != 0).then_some(Closed {
+                was_destroyed: closed & 2 != 0,
+            }),
+        };
         Notices {
+            gui,
             requests,
             changed: Changed::from_bits_retain(word(Word::Changed)),
             audio_ports: AudioPortsRescan::from_bits_retain(word(Word::AudioPorts)),
@@ -174,6 +225,41 @@ impl Shared {
             params: ParamRescan::from_bits_retain(word(Word::Params)),
             suggest_page: word(Word::SuggestPage).checked_sub(1).and_then(Id::new),
         }
+    }
+
+    /// The embedding of the created gui, one of the `GUI_*` consts.
+    pub(crate) fn gui_embedding(&self) -> u8 {
+        self.gui_embedding.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_gui_embedding(&self, embedding: u8) {
+        self.gui_embedding.store(embedding, Ordering::Release);
+    }
+
+    /// Marks the holder of the role as inside `plugin`'s `process`.
+    pub(crate) fn enter_process(&self, plugin: *const clap_plugin) {
+        self.processing.store(plugin.cast_mut(), Ordering::SeqCst);
+    }
+
+    pub(crate) fn leave_process(&self) {
+        self.processing
+            .store(std::ptr::null_mut(), Ordering::SeqCst);
+    }
+
+    /// The plugin whose `process` the calling thread is inside, if it is: it holds the role and is in the
+    /// call.
+    pub(crate) fn processing_here(&self) -> Option<*const clap_plugin> {
+        let plugin = self.processing.load(Ordering::SeqCst);
+        (!plugin.is_null() && self.is_audio_thread()).then_some(plugin.cast_const())
+    }
+
+    /// Claims the one `request_exec` there may be at a time; `false` when one is running.
+    pub(crate) fn begin_exec(&self) -> bool {
+        !self.exec_busy.swap(true, Ordering::AcqRel)
+    }
+
+    pub(crate) fn end_exec(&self) {
+        self.exec_busy.store(false, Ordering::Release);
     }
 
     /// Records that the calling thread holds the audio-thread role.

@@ -49,6 +49,7 @@ tutti-rt-log = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761
 tutti-rt-request-flags = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
 # CLAP's C ABI.
 clap-sys = "0.6"
+raw-window-handle = { version = "0.6", features = ["std"] }
 libloading = "0.8"
 bitflags = "2"
 rgb = { version = "0.8", default-features = false }

@@ -1,0 +1,582 @@
+//! `context-menu.h`: the plugin's context menu items, and the host's.
+//!
+//! Both directions build a menu through the same [`ContextMenuBuilder`] trait. On the plugin side the app
+//! implements the builder and the plugin adds its items to it ([`PluginContextMenu::populate`]); on the host
+//! side the app implements [`HostContextMenu`] and the binding hands it the plugin's own builder, wrapped as a
+//! `&mut dyn ContextMenuBuilder`.
+
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::fmt;
+use std::marker::PhantomData;
+use std::ptr;
+
+use clap_sys::ext::context_menu::{
+    CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU, CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY,
+    CLAP_CONTEXT_MENU_ITEM_END_SUBMENU, CLAP_CONTEXT_MENU_ITEM_ENTRY,
+    CLAP_CONTEXT_MENU_ITEM_SEPARATOR, CLAP_CONTEXT_MENU_ITEM_TITLE,
+    CLAP_CONTEXT_MENU_TARGET_KIND_GLOBAL, CLAP_CONTEXT_MENU_TARGET_KIND_PARAM,
+    CLAP_EXT_CONTEXT_MENU, CLAP_EXT_CONTEXT_MENU_COMPAT, clap_context_menu_builder,
+    clap_context_menu_check_entry, clap_context_menu_entry, clap_context_menu_item_kind,
+    clap_context_menu_item_title, clap_context_menu_submenu, clap_context_menu_target,
+    clap_plugin_context_menu,
+};
+use tutti_units::ParamId;
+
+use crate::error::{Error, ErrorKind, Operation};
+use crate::ext::View;
+use crate::id::Id;
+use crate::plugin::{InstanceId, Main, PluginPtr};
+use crate::shared::Shared;
+
+/// What a context menu is for: the plugin as a whole, or one parameter. A `None` target is CLAP's null
+/// target, "assume global context".
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::ext::context_menu::ContextMenuTarget;
+/// use tutti_units::ParamId;
+///
+/// let target = ContextMenuTarget::Param(ParamId::new(3));
+/// assert_ne!(target, ContextMenuTarget::Global);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ContextMenuTarget {
+    /// `CLAP_CONTEXT_MENU_TARGET_KIND_GLOBAL`.
+    Global,
+    /// `CLAP_CONTEXT_MENU_TARGET_KIND_PARAM`: the parameter's menu.
+    Param(ParamId),
+}
+
+impl ContextMenuTarget {
+    /// The target a C struct names; `None` for a kind CLAP does not define.
+    fn from_c(target: &clap_context_menu_target) -> Option<Self> {
+        match target.kind {
+            CLAP_CONTEXT_MENU_TARGET_KIND_GLOBAL => Some(Self::Global),
+            CLAP_CONTEXT_MENU_TARGET_KIND_PARAM => Some(Self::Param(ParamId::new(target.id))),
+            _ => None,
+        }
+    }
+
+    fn to_c(self) -> clap_context_menu_target {
+        match self {
+            Self::Global => clap_context_menu_target {
+                kind: CLAP_CONTEXT_MENU_TARGET_KIND_GLOBAL,
+                id: 0,
+            },
+            Self::Param(id) => clap_context_menu_target {
+                kind: CLAP_CONTEXT_MENU_TARGET_KIND_PARAM,
+                id: id.get(),
+            },
+        }
+    }
+}
+
+/// The kinds of item a menu holds (`clap_context_menu_item_kind`).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::ext::context_menu::ContextMenuItemKind;
+///
+/// assert_eq!(u32::from(ContextMenuItemKind::Title), 5);
+/// assert_eq!(ContextMenuItemKind::try_from(2), Ok(ContextMenuItemKind::Separator));
+/// assert_eq!(ContextMenuItemKind::try_from(6), Err(6));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ContextMenuItemKind {
+    /// An entry the user can choose.
+    Entry,
+    /// An entry with a check mark.
+    CheckEntry,
+    /// A separator line.
+    Separator,
+    /// The start of a submenu.
+    BeginSubmenu,
+    /// The end of a submenu.
+    EndSubmenu,
+    /// A title.
+    Title,
+}
+
+impl From<ContextMenuItemKind> for u32 {
+    fn from(kind: ContextMenuItemKind) -> u32 {
+        match kind {
+            ContextMenuItemKind::Entry => CLAP_CONTEXT_MENU_ITEM_ENTRY,
+            ContextMenuItemKind::CheckEntry => CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY,
+            ContextMenuItemKind::Separator => CLAP_CONTEXT_MENU_ITEM_SEPARATOR,
+            ContextMenuItemKind::BeginSubmenu => CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU,
+            ContextMenuItemKind::EndSubmenu => CLAP_CONTEXT_MENU_ITEM_END_SUBMENU,
+            ContextMenuItemKind::Title => CLAP_CONTEXT_MENU_ITEM_TITLE,
+        }
+    }
+}
+
+impl TryFrom<u32> for ContextMenuItemKind {
+    type Error = u32;
+
+    fn try_from(raw: u32) -> Result<Self, u32> {
+        match raw {
+            CLAP_CONTEXT_MENU_ITEM_ENTRY => Ok(Self::Entry),
+            CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY => Ok(Self::CheckEntry),
+            CLAP_CONTEXT_MENU_ITEM_SEPARATOR => Ok(Self::Separator),
+            CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU => Ok(Self::BeginSubmenu),
+            CLAP_CONTEXT_MENU_ITEM_END_SUBMENU => Ok(Self::EndSubmenu),
+            CLAP_CONTEXT_MENU_ITEM_TITLE => Ok(Self::Title),
+            other => Err(other),
+        }
+    }
+}
+
+/// One item of a context menu.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::ext::context_menu::{ContextMenuItem, ContextMenuItemKind};
+/// use tutti_clap::id::Id;
+///
+/// let item = ContextMenuItem::Entry { label: "Reset", is_enabled: true, action_id: Id::new(1).unwrap() };
+/// assert_eq!(item.kind(), ContextMenuItemKind::Entry);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ContextMenuItem<'a> {
+    /// An entry; choosing it makes the owner of the menu `perform` its action.
+    Entry {
+        /// The entry's text.
+        label: &'a str,
+        /// Whether the user can choose it.
+        is_enabled: bool,
+        /// The action `perform` takes.
+        action_id: Id,
+    },
+    /// An entry with a check mark.
+    CheckEntry {
+        /// The entry's text.
+        label: &'a str,
+        /// Whether the user can choose it.
+        is_enabled: bool,
+        /// Whether it is checked.
+        is_checked: bool,
+        /// The action `perform` takes.
+        action_id: Id,
+    },
+    /// A separator line.
+    Separator,
+    /// The start of a submenu, to the matching [`EndSubmenu`](Self::EndSubmenu).
+    BeginSubmenu {
+        /// The submenu's text.
+        label: &'a str,
+        /// Whether the user can open it.
+        is_enabled: bool,
+    },
+    /// The end of the submenu begun last.
+    EndSubmenu,
+    /// A title.
+    Title {
+        /// The title's text.
+        title: &'a str,
+        /// Whether it is enabled.
+        is_enabled: bool,
+    },
+}
+
+impl ContextMenuItem<'_> {
+    /// The item's kind.
+    #[must_use]
+    pub fn kind(&self) -> ContextMenuItemKind {
+        match self {
+            Self::Entry { .. } => ContextMenuItemKind::Entry,
+            Self::CheckEntry { .. } => ContextMenuItemKind::CheckEntry,
+            Self::Separator => ContextMenuItemKind::Separator,
+            Self::BeginSubmenu { .. } => ContextMenuItemKind::BeginSubmenu,
+            Self::EndSubmenu => ContextMenuItemKind::EndSubmenu,
+            Self::Title { .. } => ContextMenuItemKind::Title,
+        }
+    }
+}
+
+/// Where the items of a context menu go (`clap_context_menu_builder`), as [`std::fmt::Write`] is
+/// where text goes.
+///
+/// The app implements it to receive a plugin's items ([`PluginContextMenu::populate`]); the binding
+/// implements it over the plugin's own builder to hand the app's items to a plugin
+/// ([`HostContextMenu::populate`]). It is used on the thread it was given on and only during the call.
+pub trait ContextMenuBuilder {
+    /// Adds `item`; false when the builder could not (the plugin sees the refusal).
+    fn add_item(&mut self, item: ContextMenuItem<'_>) -> bool;
+
+    /// Whether the builder takes items of `kind`.
+    fn supports(&self, kind: ContextMenuItemKind) -> bool;
+}
+
+/// The plugin's menu, answered by the host: its items for a target, its actions, and its own popup.
+///
+/// Register it with [`Host::context_menu`](crate::host::Host::context_menu) before the plugin is made:
+/// registering it offers `clap.context-menu/1` to the plugins. It is called on the instance's main thread,
+/// inside the plugin's call, with the [`InstanceId`] of the plugin that made the call; a call made while the
+/// trait is running answers false without calling it, and so does a call off the main thread.
+pub trait HostContextMenu {
+    /// Adds the host's items for `target` to the plugin's menu `builder`. True on success.
+    fn populate(
+        &mut self,
+        plugin: InstanceId,
+        target: Option<ContextMenuTarget>,
+        builder: &mut dyn ContextMenuBuilder,
+    ) -> bool;
+
+    /// Performs the host's action `action_id`, which an earlier [`populate`](Self::populate) gave the
+    /// plugin. True on success.
+    fn perform(
+        &mut self,
+        plugin: InstanceId,
+        target: Option<ContextMenuTarget>,
+        action_id: Id,
+    ) -> bool;
+
+    /// Whether the host can show a popup menu for the plugin.
+    fn can_popup(&self, plugin: InstanceId) -> bool;
+
+    /// Shows the host's popup menu for `target` at (`x`, `y`) on screen `screen` (`popup`). True on success.
+    fn popup(
+        &mut self,
+        plugin: InstanceId,
+        target: Option<ContextMenuTarget>,
+        screen: i32,
+        x: i32,
+        y: i32,
+    ) -> bool;
+}
+
+/// The strings and struct of one item, built for a C builder and alive for its call.
+#[allow(
+    dead_code,
+    reason = "each CString is kept alive for the pointer in its struct, and never read"
+)]
+enum Built {
+    Entry(CString, clap_context_menu_entry),
+    Check(CString, clap_context_menu_check_entry),
+    Submenu(CString, clap_context_menu_submenu),
+    Title(CString, clap_context_menu_item_title),
+    Bare,
+}
+
+impl Built {
+    fn new(item: ContextMenuItem<'_>) -> Option<Built> {
+        let text = |s: &str| CString::new(s).ok();
+        Some(match item {
+            ContextMenuItem::Entry {
+                label,
+                is_enabled,
+                action_id,
+            } => {
+                let label = text(label)?;
+                let data = clap_context_menu_entry {
+                    label: label.as_ptr(),
+                    is_enabled,
+                    action_id: action_id.get(),
+                };
+                Built::Entry(label, data)
+            }
+            ContextMenuItem::CheckEntry {
+                label,
+                is_enabled,
+                is_checked,
+                action_id,
+            } => {
+                let label = text(label)?;
+                let data = clap_context_menu_check_entry {
+                    label: label.as_ptr(),
+                    is_enabled,
+                    is_checked,
+                    action_id: action_id.get(),
+                };
+                Built::Check(label, data)
+            }
+            ContextMenuItem::BeginSubmenu { label, is_enabled } => {
+                let label = text(label)?;
+                let data = clap_context_menu_submenu {
+                    label: label.as_ptr(),
+                    is_enabled,
+                };
+                Built::Submenu(label, data)
+            }
+            ContextMenuItem::Title { title, is_enabled } => {
+                let title = text(title)?;
+                let data = clap_context_menu_item_title {
+                    title: title.as_ptr(),
+                    is_enabled,
+                };
+                Built::Title(title, data)
+            }
+            ContextMenuItem::Separator | ContextMenuItem::EndSubmenu => Built::Bare,
+        })
+    }
+
+    fn data(&self) -> *const c_void {
+        match self {
+            Built::Entry(_, data) => ptr::from_ref(data).cast(),
+            Built::Check(_, data) => ptr::from_ref(data).cast(),
+            Built::Submenu(_, data) => ptr::from_ref(data).cast(),
+            Built::Title(_, data) => ptr::from_ref(data).cast(),
+            Built::Bare => ptr::null(),
+        }
+    }
+}
+
+/// A plugin's C builder, as the trait the app's host code takes: [`HostContextMenu::populate`]'s argument.
+pub(crate) struct PluginBuilder<'a> {
+    builder: &'a clap_context_menu_builder,
+}
+
+impl<'a> PluginBuilder<'a> {
+    /// # Safety
+    ///
+    /// `builder` is a builder the plugin gave for the duration of the call this wrapper lives in.
+    pub(crate) unsafe fn new(builder: &'a clap_context_menu_builder) -> Self {
+        Self { builder }
+    }
+}
+
+impl ContextMenuBuilder for PluginBuilder<'_> {
+    fn add_item(&mut self, item: ContextMenuItem<'_>) -> bool {
+        let (Some(add), Some(built)) = (self.builder.add_item, Built::new(item)) else {
+            return false;
+        };
+        // SAFETY: the plugin's own function with its builder, an item kind and that kind's struct (or null
+        // for a kind with no data), which `built` keeps alive until the call returns.
+        unsafe { add(self.builder, u32::from(item.kind()), built.data()) }
+    }
+
+    fn supports(&self, kind: ContextMenuItemKind) -> bool {
+        self.builder.supports.is_some_and(|supports| {
+            // SAFETY: the plugin's own function with its builder.
+            unsafe { supports(self.builder, u32::from(kind)) }
+        })
+    }
+}
+
+/// The target of a call: `Ok(None)` for the null target, `Err(())` for a kind CLAP does not define.
+///
+/// # Safety
+///
+/// `target` is null or a target valid for the call.
+pub(crate) unsafe fn target_of(
+    target: *const clap_context_menu_target,
+) -> Result<Option<ContextMenuTarget>, ()> {
+    // SAFETY: the caller's contract.
+    match unsafe { target.as_ref() } {
+        None => Ok(None),
+        Some(target) => ContextMenuTarget::from_c(target).map(Some).ok_or(()),
+    }
+}
+
+/// A C target for an optional one; null for `None`.
+pub(crate) fn target_to_c(target: Option<ContextMenuTarget>) -> Option<clap_context_menu_target> {
+    target.map(ContextMenuTarget::to_c)
+}
+
+/// The app's builder behind the plugin's C builder, with the shared state that guards the app's code.
+struct AppBuilder<'a> {
+    app: &'a mut dyn ContextMenuBuilder,
+    shared: &'a Shared,
+}
+
+/// Reads an item of `kind` out of its C struct: `None` when the data is missing, a string is not UTF-8, or
+/// the id is `CLAP_INVALID_ID`.
+///
+/// # Safety
+///
+/// `data` is null or the struct `kind` names, with NUL-terminated strings, valid for the call.
+unsafe fn read_item<'a>(
+    kind: ContextMenuItemKind,
+    data: *const c_void,
+) -> Option<ContextMenuItem<'a>> {
+    let text = |s: *const c_char| -> Option<&'a str> {
+        if s.is_null() {
+            return None;
+        }
+        // SAFETY: the caller's contract: a NUL-terminated string.
+        unsafe { CStr::from_ptr(s) }.to_str().ok()
+    };
+    // SAFETY: the caller's contract: `data` is the struct of `kind`, null only for a kind with no data.
+    unsafe {
+        match kind {
+            ContextMenuItemKind::Separator => Some(ContextMenuItem::Separator),
+            ContextMenuItemKind::EndSubmenu => Some(ContextMenuItem::EndSubmenu),
+            ContextMenuItemKind::Entry => {
+                let d = data.cast::<clap_context_menu_entry>().as_ref()?;
+                Some(ContextMenuItem::Entry {
+                    label: text(d.label)?,
+                    is_enabled: d.is_enabled,
+                    action_id: Id::new(d.action_id)?,
+                })
+            }
+            ContextMenuItemKind::CheckEntry => {
+                let d = data.cast::<clap_context_menu_check_entry>().as_ref()?;
+                Some(ContextMenuItem::CheckEntry {
+                    label: text(d.label)?,
+                    is_enabled: d.is_enabled,
+                    is_checked: d.is_checked,
+                    action_id: Id::new(d.action_id)?,
+                })
+            }
+            ContextMenuItemKind::BeginSubmenu => {
+                let d = data.cast::<clap_context_menu_submenu>().as_ref()?;
+                Some(ContextMenuItem::BeginSubmenu {
+                    label: text(d.label)?,
+                    is_enabled: d.is_enabled,
+                })
+            }
+            ContextMenuItemKind::Title => {
+                let d = data.cast::<clap_context_menu_item_title>().as_ref()?;
+                Some(ContextMenuItem::Title {
+                    title: text(d.title)?,
+                    is_enabled: d.is_enabled,
+                })
+            }
+        }
+    }
+}
+
+unsafe extern "C" fn builder_add_item(
+    builder: *const clap_context_menu_builder,
+    item_kind: clap_context_menu_item_kind,
+    item_data: *const c_void,
+) -> bool {
+    // SAFETY: `ctx` is the `AppBuilder` of the `populate` call this builder was made for, which the plugin
+    // may call only during that call.
+    let Some(ctx) = (unsafe {
+        builder
+            .as_ref()
+            .and_then(|b| b.ctx.cast::<AppBuilder<'_>>().as_mut())
+    }) else {
+        return false;
+    };
+    let AppBuilder { app, shared } = ctx;
+    shared.guarded(false, || {
+        let Ok(kind) = ContextMenuItemKind::try_from(item_kind) else {
+            return false;
+        };
+        // SAFETY: the plugin passes `kind`'s struct, with NUL-terminated strings, valid for the call.
+        match unsafe { read_item(kind, item_data) } {
+            Some(item) => app.add_item(item),
+            None => false,
+        }
+    })
+}
+
+unsafe extern "C" fn builder_supports(
+    builder: *const clap_context_menu_builder,
+    item_kind: clap_context_menu_item_kind,
+) -> bool {
+    // SAFETY: as in `builder_add_item`.
+    let Some(ctx) = (unsafe {
+        builder
+            .as_ref()
+            .and_then(|b| b.ctx.cast::<AppBuilder<'_>>().as_ref())
+    }) else {
+        return false;
+    };
+    ctx.shared.guarded(false, || {
+        ContextMenuItemKind::try_from(item_kind).is_ok_and(|kind| ctx.app.supports(kind))
+    })
+}
+
+/// The plugin's context menu (`clap_plugin_context_menu`), under `clap.context-menu/1` or its compat id.
+pub struct PluginContextMenu<'a, C> {
+    view: View<'a, clap_plugin_context_menu>,
+    shared: &'a Shared,
+    _context: PhantomData<C>,
+}
+
+impl<'a, C: Main> PluginContextMenu<'a, C> {
+    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
+        Some(Self {
+            view: View::lookup(
+                plugin,
+                &[CLAP_EXT_CONTEXT_MENU, CLAP_EXT_CONTEXT_MENU_COMPAT],
+            )?,
+            shared,
+            _context: PhantomData,
+        })
+    }
+
+    /// Asks the plugin to add its items for `target` to `builder` (`populate`, `[main-thread]`).
+    ///
+    /// A panic in `builder` is caught and counted: the item it was adding is refused to the plugin.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Refused`] when the plugin has no `populate` or returns false.
+    pub fn populate(
+        &mut self,
+        target: Option<ContextMenuTarget>,
+        builder: &mut dyn ContextMenuBuilder,
+    ) -> Result<(), Error> {
+        let op = Operation::ContextMenuPopulate;
+        let Some(call) = self.view.ext().populate else {
+            return Err(Error::new(
+                op,
+                ErrorKind::Refused,
+                "the plugin has no populate",
+            ));
+        };
+        let mut ctx = AppBuilder {
+            app: builder,
+            shared: self.shared,
+        };
+        let c_builder = clap_context_menu_builder {
+            ctx: ptr::from_mut(&mut ctx).cast(),
+            add_item: Some(builder_add_item),
+            supports: Some(builder_supports),
+        };
+        let c_target = target_to_c(target);
+        // SAFETY: the plugin's own function, on the main thread; the target is null or `c_target`, and the
+        // builder's context lives until the call returns.
+        let done = unsafe {
+            call(
+                self.view.plugin(),
+                c_target.as_ref().map_or(ptr::null(), ptr::from_ref),
+                &raw const c_builder,
+            )
+        };
+        done.then_some(())
+            .ok_or_else(|| Error::new(op, ErrorKind::Refused, "the plugin refused to populate"))
+    }
+
+    /// Performs the plugin's action `action_id`, which an earlier [`populate`](Self::populate) gave the app
+    /// (`perform`, `[main-thread]`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Refused`] when the plugin has no `perform` or returns false.
+    pub fn perform(
+        &mut self,
+        target: Option<ContextMenuTarget>,
+        action_id: Id,
+    ) -> Result<(), Error> {
+        let op = Operation::ContextMenuPerform;
+        let c_target = target_to_c(target);
+        let done = self.view.ext().perform.is_some_and(|call| {
+            // SAFETY: the plugin's own function, on the main thread; the target is null or `c_target`.
+            unsafe {
+                call(
+                    self.view.plugin(),
+                    c_target.as_ref().map_or(ptr::null(), ptr::from_ref),
+                    action_id.get(),
+                )
+            }
+        });
+        done.then_some(())
+            .ok_or_else(|| Error::new(op, ErrorKind::Refused, "the plugin refused to perform"))
+    }
+}
+
+impl<C> fmt::Debug for PluginContextMenu<'_, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PluginContextMenu").finish_non_exhaustive()
+    }
+}

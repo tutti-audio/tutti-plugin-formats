@@ -10,18 +10,20 @@
 //! after), or the taker's reads find the bits: a bit is never lost with no wake coming for it. The `loom_`
 //! test checks every interleaving of the shipped code.
 
-use sync::{AtomicBool, AtomicU32, Ordering, fence};
+use sync::{AtomicBool, AtomicU32, AtomicU64, Ordering, fence};
 
 mod sync {
     #[cfg(loom)]
-    pub(super) use loom::sync::atomic::{AtomicBool, AtomicU32, Ordering, fence};
+    pub(super) use loom::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering, fence};
     #[cfg(not(loom))]
-    pub(super) use std::sync::atomic::{AtomicBool, AtomicU32, Ordering, fence};
+    pub(super) use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering, fence};
 }
 
-/// `N` notice words and the pending-wake flag.
+/// `N` notice words, one wide latest-value word, and the pending-wake flag.
 pub(crate) struct Notifier<const N: usize> {
     words: [AtomicU32; N],
+    /// A latest value of two fields packed in one word, so a take never reads one field of two requests.
+    wide: AtomicU64,
     wake_pending: AtomicBool,
 }
 
@@ -29,6 +31,7 @@ impl<const N: usize> Notifier<N> {
     pub(crate) fn new() -> Self {
         Self {
             words: std::array::from_fn(|_| AtomicU32::new(0)),
+            wide: AtomicU64::new(0),
             wake_pending: AtomicBool::new(false),
         }
     }
@@ -41,6 +44,16 @@ impl<const N: usize> Notifier<N> {
     /// Replaces word `index` with `value`: a latest value, read by the same take as the ORed bits.
     pub(crate) fn store_word(&self, index: usize, value: u32) {
         self.words[index].store(value, Ordering::Release);
+    }
+
+    /// Replaces the wide word with `value`: a latest value, read by the same take as the words.
+    pub(crate) fn store_wide(&self, value: u64) {
+        self.wide.store(value, Ordering::Release);
+    }
+
+    /// Takes the wide word, cleared.
+    pub(crate) fn take_wide(&self) -> u64 {
+        self.wide.swap(0, Ordering::Acquire)
     }
 
     /// Whether the app is to be woken for a notice raised just before: `off_main` (a thread other than the
