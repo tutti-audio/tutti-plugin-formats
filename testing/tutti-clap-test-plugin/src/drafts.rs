@@ -130,6 +130,8 @@ pub mod mode {
     /// A thread-pool task, and the `process` that asked for it (before and after the request), record the
     /// scratch slot they are given in a `D_SCRATCH_TASK`.
     pub const ACCESS_IN_TASK: u32 = 8192;
+    /// A background call reports the progress whose bits are the draft argument 2 (`f64::to_bits`), "arg".
+    pub const BG_REPORT_ARG: u32 = 16384;
 }
 
 /// Bits of [`tutti_test_set_draft_fault`].
@@ -983,6 +985,11 @@ unsafe fn background_behaviour(host: *const clap_host) {
             && let Some(e) = progress_ext(host)
         {
             (e.progress.unwrap())(host, 0.5, c"half".as_ptr());
+        }
+        if mode & mode::BG_REPORT_ARG != 0
+            && let Some(e) = progress_ext(host)
+        {
+            (e.progress.unwrap())(host, f64::from_bits(arg(2) as u64), c"arg".as_ptr());
         }
         if mode & mode::BG_BLOCK != 0 {
             super::block_on_gate();

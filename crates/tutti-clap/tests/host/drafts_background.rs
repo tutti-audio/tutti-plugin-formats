@@ -271,6 +271,48 @@ fn a_job_that_runs_after_its_plugin_was_closed_never_calls_the_plugin() {
 }
 
 #[test]
+fn a_progress_outside_zero_to_one_or_not_a_number_is_dropped_and_never_clamped() {
+    let cases = [
+        (f64::NAN, None),
+        (f64::INFINITY, None),
+        (f64::NEG_INFINITY, None),
+        (1.5, None),
+        (-0.1, None),
+        (1.0 + f64::EPSILON, None),
+        (-0.0, Some(0.0)),
+        (0.0, Some(0.0)),
+        (0.25, Some(0.25)),
+        (1.0, Some(1.0)),
+    ];
+    for (reported, expected) in cases {
+        let lib = lib();
+        let (plugin, job) = activating(make_with(&lib, &host(), INSTRUMENT, None));
+        lib.set_draft_arg(2, reported.to_bits() as i64);
+        lib.set_draft_mode(mode::BG_REPORT_ARG | mode::BG_BLOCK);
+        lib.gate(0);
+        let done = std::thread::scope(|s| {
+            let runner = s.spawn(move || job.run());
+            lib.gate(1);
+            let progress = plugin.progress();
+            assert_eq!(
+                progress.fraction.map(Normalized::get),
+                expected,
+                "reported {reported}"
+            );
+            assert_eq!(
+                progress.message.as_deref(),
+                Some("arg"),
+                "the message is kept whatever the fraction"
+            );
+            lib.gate(2);
+            runner.join().unwrap()
+        });
+        lib.gate(0);
+        let (_plugin, _processor) = plugin.finish(done).unwrap();
+    }
+}
+
+#[test]
 fn progress_and_cancelation_reach_the_plugin_while_the_job_runs() {
     let lib = lib();
     let (plugin, job) = activating(make_with(&lib, &host(), INSTRUMENT, None));
