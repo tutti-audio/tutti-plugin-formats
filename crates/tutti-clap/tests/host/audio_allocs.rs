@@ -3,12 +3,12 @@
 use clap_sys::ext::params::CLAP_EXT_PARAMS;
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
-use tutti_clap::ext::audio_ports::Direction;
-use tutti_clap::ext::audio_ports_activation::SampleSize;
 use tutti_clap::events::{
     Event, EventBody, Expression, NoteAddress, NoteExpression, ParamMod, ParamValue, Transport,
     TransportFlags,
 };
+use tutti_clap::ext::audio_ports::Direction;
+use tutti_clap::ext::audio_ports_activation::SampleSize;
 use tutti_clap::plugin::AudioThread;
 use tutti_clap::process::{OutEvents, Process};
 use tutti_clap_test_plugin::fault;
@@ -91,7 +91,10 @@ fn instrument_with_transport(audio: &mut AudioThread<'_>, _events: &mut OutEvent
         .unwrap();
 }
 
-fn instrument_with_parameter_and_expression_events(audio: &mut AudioThread<'_>, events: &mut OutEvents) {
+fn instrument_with_parameter_and_expression_events(
+    audio: &mut AudioThread<'_>,
+    events: &mut OutEvents,
+) {
     let id = ParamId::new(7);
     let items: [Timed<Event<'_>>; 5] = [
         at(0, event(EventBody::ParamValue(ParamValue::new(id, 0.5)))),
@@ -217,10 +220,7 @@ fn audio_thread_paths_allocate_nothing() {
         ("params flush", params_flush),
     ];
     #[cfg(feature = "unstable-drafts")]
-    instrument_paths.push((
-        "flush_events and gain metering",
-        drafts_flush_and_metering,
-    ));
+    instrument_paths.push(("flush_events and gain metering", drafts_flush_and_metering));
     for (name, path) in instrument_paths {
         assert_allocates_nothing(name, &mut audio, path);
     }

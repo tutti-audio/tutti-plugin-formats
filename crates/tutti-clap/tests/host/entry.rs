@@ -124,3 +124,49 @@ fn the_entry_knows_the_canonical_path_it_was_opened_from() {
         tutti_clap::version::Version::CURRENT
     );
 }
+
+#[test]
+fn an_open_racing_the_drop_of_the_last_holder_shares_the_entry_or_reopens_it_never_deinitializes_it_under_the_opener()
+ {
+    // Each round: one thread holds the only entry and drops it while another opens the path.
+    const ROUNDS: usize = 200;
+    let lib = Lib::plain();
+    for round in 0..ROUNDS {
+        let (inits, deinits) = lib.counts();
+        assert_eq!(
+            inits, deinits,
+            "round {round}: nothing is held between rounds"
+        );
+        let holder = lib.entry();
+        let barrier = std::sync::Barrier::new(2);
+        let held_by_opener = std::thread::scope(|scope| {
+            let dropper = scope.spawn(|| {
+                barrier.wait();
+                drop(holder);
+            });
+            let opener = scope.spawn(|| {
+                barrier.wait();
+                let entry = Entry::open(&lib.path).unwrap();
+                // While the opener holds an entry, the library is initialized and not deinitialized.
+                let (i, d) = lib.counts();
+                assert_eq!(i - d, 1, "round {round}: init without a matching deinit");
+                assert!(entry.plugin_factory().is_some(), "the factory is usable");
+                entry
+            });
+            dropper.join().unwrap();
+            opener.join().unwrap()
+        });
+        let (inits, deinits) = lib.counts();
+        assert_eq!(
+            inits - deinits,
+            1,
+            "round {round}: the opener's entry stays initialized after the other's drop"
+        );
+        drop(held_by_opener);
+        let (inits, deinits) = lib.counts();
+        assert_eq!(
+            inits, deinits,
+            "round {round}: deinit exactly once per init"
+        );
+    }
+}
