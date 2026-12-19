@@ -401,6 +401,7 @@ dependencies = [
  "tutti-test-support",
  "tutti-ump",
  "tutti-units 0.1.0 (git+https://github.com/tutti-audio/tutti-units?rev=208328fefb4f011abb8c8bb1110b9264bef4bc91)",
+ "tutti-units 0.1.0 (git+https://github.com/tutti-audio/tutti-units?rev=a07dfef20428fea44435f269ef4effab71a414f5)",
 ]
 
 [[package]]

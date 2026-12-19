@@ -1,0 +1,433 @@
+//! The events of events.h: what a host sends a plugin in `process`, and what the plugin sends back.
+//!
+//! An event's header time is the [`Timed`](tutti_events::Timed) offset it travels with, so an
+//! [`Event`] holds the flags and the body.
+
+use bitflags::bitflags;
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_midi1::{Message, MidiChannel};
+use tutti_ump::Ump;
+use tutti_ump::ump::WordsError;
+use tutti_units::{Amplitude, Normalized, ParamId, RoundFrom, Semitones, Unit, Velocity};
+
+use crate::fixedpoint::{BeatTime, SecTime};
+use crate::plugin::InstanceId;
+
+/// The note id of a CLAP note event: `0..=i32::MAX`. CLAP's `-1` wildcard is `None` in a
+/// [`NoteAddress`].
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::events::NoteId;
+///
+/// assert_eq!(NoteId::new(5).map(NoteId::get), Some(5));
+/// assert_eq!(NoteId::new(-1), None);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
+#[unit(range(min = 0, max = 2147483647))]
+pub struct NoteId(i32);
+
+/// The port index of a CLAP note event: `0..=i16::MAX`. CLAP's `-1` wildcard is `None` in a
+/// [`NoteAddress`].
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::events::PortIndex;
+///
+/// assert_eq!(PortIndex::new(2).map(PortIndex::get), Some(2));
+/// assert_eq!(PortIndex::new(-1), None);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
+#[unit(range(min = 0, max = 32767))]
+pub struct PortIndex(i16);
+
+/// The pan note expression: `0` left, `0.5` centre, `1` right.
+///
+/// It converts to and from [`tutti_units::Pan`] (`-1..=1`) with [`RoundFrom`].
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::events::Pan;
+/// use tutti_units::RoundFrom;
+///
+/// assert_eq!(Pan::round_from(tutti_units::Pan::LEFT), Pan::new(0.0).unwrap());
+/// assert_eq!(tutti_units::Pan::round_from(Pan::new(0.5).unwrap()), tutti_units::Pan::CENTRE);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Unit)]
+#[unit(range(min = 0.0, max = 1.0, neutral = 0.5))]
+pub struct Pan(f64);
+
+impl RoundFrom<tutti_units::Pan> for Pan {
+    fn round_from(value: tutti_units::Pan) -> Self {
+        Pan::clamped((value.get() + 1.0) / 2.0)
+    }
+}
+
+impl RoundFrom<Pan> for tutti_units::Pan {
+    fn round_from(value: Pan) -> Self {
+        tutti_units::Pan::clamped(value.get() * 2.0 - 1.0)
+    }
+}
+
+/// A parameter pointer the plugin issued (`clap_param_info::cookie`), which a host gives back.
+///
+/// CLAP: "the host will either provide the cookie as issued or nullptr". A `Cookie` remembers the plugin
+/// instance and the cookie epoch it was issued in, and the binding passes it only to that instance in that
+/// epoch: any other cookie reaches the plugin as null, which CLAP requires a plugin to handle. The binding
+/// never dereferences it, and safe code cannot make one.
+///
+/// The epoch is a constant for now: nothing in this crate invalidates cookies until parameter rescans
+/// exist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Cookie {
+    pub(crate) ptr: usize,
+    pub(crate) instance: InstanceId,
+    pub(crate) epoch: u64,
+}
+
+bitflags! {
+    /// `clap_event_flags`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    pub struct EventFlags: u32 {
+        /// The event is live input (a played note), not a replayed one.
+        const IS_LIVE = 1;
+        /// The event should not be recorded.
+        const DONT_RECORD = 2;
+    }
+}
+
+bitflags! {
+    /// `clap_transport_flags`: which fields of a [`Transport`] are valid, and the transport's state.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    pub struct TransportFlags: u32 {
+        /// `tempo` and `tempo_inc` are valid.
+        const HAS_TEMPO = 1 << 0;
+        /// The beats fields are valid.
+        const HAS_BEATS_TIMELINE = 1 << 1;
+        /// The seconds fields are valid.
+        const HAS_SECONDS_TIMELINE = 1 << 2;
+        /// `tsig_num` and `tsig_denom` are valid.
+        const HAS_TIME_SIGNATURE = 1 << 3;
+        /// The transport is playing.
+        const IS_PLAYING = 1 << 4;
+        /// The transport is recording.
+        const IS_RECORDING = 1 << 5;
+        /// The loop is active.
+        const IS_LOOP_ACTIVE = 1 << 6;
+        /// The transport is within its pre-roll.
+        const IS_WITHIN_PRE_ROLL = 1 << 7;
+    }
+}
+
+/// The PCKN tuple (port, channel, key, note id) of a note event; `None` is CLAP's `-1` wildcard
+/// (events.h:124-140).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct NoteAddress {
+    /// The note id, as the host numbered the note.
+    pub note_id: Option<NoteId>,
+    /// The note port.
+    pub port_index: Option<PortIndex>,
+    /// The MIDI channel.
+    pub channel: Option<MidiChannel>,
+    /// The key.
+    pub key: Option<NoteNumber>,
+}
+
+/// A note-on or note-off: where, and how hard.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Note {
+    /// The note it names.
+    pub address: NoteAddress,
+    /// The velocity.
+    pub velocity: Velocity,
+}
+
+/// A note expression's kind and value (events.h:170-203).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Expression {
+    /// Linear volume, `0 < x <= 4`.
+    Volume(Amplitude),
+    /// Pan.
+    Pan(Pan),
+    /// Tuning in semitones, `-120..=120`.
+    Tuning(Semitones),
+    /// Vibrato amount.
+    Vibrato(Normalized),
+    /// Expression amount.
+    Expression(Normalized),
+    /// Brightness.
+    Brightness(Normalized),
+    /// Pressure.
+    Pressure(Normalized),
+}
+
+/// A note expression on a note.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoteExpression {
+    /// The note it names.
+    pub address: NoteAddress,
+    /// The expression.
+    pub expression: Expression,
+}
+
+/// A parameter value (`clap_event_param_value`): the plain value, in the parameter's own range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParamValue {
+    /// The parameter.
+    pub param_id: ParamId,
+    /// The parameter's cookie, if the host has one it got from this plugin.
+    pub cookie: Option<Cookie>,
+    /// The notes it applies to.
+    pub address: NoteAddress,
+    /// The value.
+    pub value: f64,
+}
+
+/// A parameter modulation (`clap_event_param_mod`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParamMod {
+    /// The parameter.
+    pub param_id: ParamId,
+    /// The parameter's cookie, if the host has one it got from this plugin.
+    pub cookie: Option<Cookie>,
+    /// The notes it applies to.
+    pub address: NoteAddress,
+    /// The amount to add.
+    pub amount: f64,
+}
+
+/// A transport event (`clap_event_transport`): the fields are CLAP's, and `flags` says which are valid.
+///
+/// Beats fields hold under `HAS_BEATS_TIMELINE`, seconds fields under `HAS_SECONDS_TIMELINE`; the loop
+/// ranges also need `IS_LOOP_ACTIVE`, and `bar_start` and `bar_number` need `HAS_BEATS_TIMELINE`. A host
+/// that does not know the bar number may send 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Transport {
+    /// Which fields are valid, and the transport's state.
+    pub flags: TransportFlags,
+    /// The song position in beats.
+    pub song_pos_beats: BeatTime,
+    /// The song position in seconds.
+    pub song_pos_seconds: SecTime,
+    /// The tempo in beats per minute (`HAS_TEMPO`).
+    pub tempo: f64,
+    /// The tempo change per sample (`HAS_TEMPO`).
+    pub tempo_inc: f64,
+    /// The loop start in beats.
+    pub loop_start_beats: BeatTime,
+    /// The loop end in beats.
+    pub loop_end_beats: BeatTime,
+    /// The loop start in seconds.
+    pub loop_start_seconds: SecTime,
+    /// The loop end in seconds.
+    pub loop_end_seconds: SecTime,
+    /// The start of the current bar in beats.
+    pub bar_start: BeatTime,
+    /// The bar number, counted from 0.
+    pub bar_number: i32,
+    /// The time signature's numerator (`HAS_TIME_SIGNATURE`).
+    pub tsig_num: u16,
+    /// The time signature's denominator (`HAS_TIME_SIGNATURE`).
+    pub tsig_denom: u16,
+}
+
+/// A MIDI 1.0 event (`clap_event_midi`): one whole message, `data[0]` a status byte, the bytes past the
+/// message's length 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Midi {
+    /// The note port.
+    pub port_index: u16,
+    /// The message bytes.
+    pub data: [u8; 3],
+}
+
+impl Midi {
+    /// The event for a MIDI 1.0 message, padded with zeros, or `None` for a SysEx byte (a whole SysEx is a
+    /// [`MidiSysex`]).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_clap::events::Midi;
+    /// use tutti_midi1::data_format::parse_exact;
+    ///
+    /// let message = parse_exact(&[0xC3, 7]).unwrap();
+    /// let event = Midi::from_message(1, message).unwrap();
+    /// assert_eq!(event.data, [0xC3, 7, 0]);
+    /// assert_eq!(event.message(), Some(message));
+    /// ```
+    #[must_use]
+    pub fn from_message(port_index: u16, message: Message) -> Option<Self> {
+        let data = match message {
+            Message::ChannelVoice(channel, voice) => voice.to_bytes(channel).padded(),
+            Message::System(system) => system.to_bytes().padded(),
+            Message::SysEx(_) => return None,
+        };
+        Some(Self { port_index, data })
+    }
+
+    /// The message, read by its status byte's length; the bytes past it are ignored. `None` when `data[0]`
+    /// is not a status byte that starts a message.
+    #[must_use]
+    pub fn message(&self) -> Option<Message> {
+        tutti_midi1::data_format::parse_exact(&self.data)
+    }
+}
+
+/// A SysEx event (`clap_event_midi_sysex`): the whole message, `0xF0` first and `0xF7` last, and the bytes
+/// borrowed from the caller or from an [`OutEvents`](crate::process::OutEvents).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MidiSysex<'a> {
+    /// The note port.
+    pub port_index: u16,
+    /// The message, `F0 .. F7`.
+    pub buffer: &'a [u8],
+}
+
+/// A MIDI 2.0 event (`clap_event_midi2`): one UMP, four words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Midi2 {
+    /// The note port.
+    pub port_index: u16,
+    /// The packet's words, zero past the message type's size.
+    pub data: [u32; 4],
+}
+
+impl Midi2 {
+    /// The event for a UMP.
+    #[must_use]
+    pub fn from_ump(port_index: u16, ump: Ump) -> Self {
+        Self {
+            port_index,
+            data: ump.into(),
+        }
+    }
+
+    /// The UMP.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`WordsError`] when a word past the message type's size is not zero.
+    pub fn ump(&self) -> Result<Ump, WordsError> {
+        Ump::try_from(self.data)
+    }
+}
+
+/// An event of another space, or of a type this crate does not decode: its header's ids and its payload,
+/// the bytes after the header.
+///
+/// Core-space (`space_id == 0`) events a host sends are the typed [`EventBody`] variants, never a raw one:
+/// [`new`](Self::new) refuses that space, so a raw event cannot carry a pointer the binding does not own
+/// (a parameter cookie). Events a plugin sends in the core space that this crate does not decode come back
+/// as `RawEvent`s, and cannot be sent again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RawEvent<'a> {
+    space_id: u16,
+    type_id: u16,
+    payload: &'a [u8],
+}
+
+impl<'a> RawEvent<'a> {
+    /// A raw event of `space_id` and `type_id`, or `None` for the core space (`space_id == 0`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_clap::events::RawEvent;
+    ///
+    /// assert!(RawEvent::new(1, 99, &[1, 2, 3]).is_some());
+    /// assert!(RawEvent::new(0, 5, &[]).is_none());
+    /// ```
+    #[must_use]
+    pub fn new(space_id: u16, type_id: u16, payload: &'a [u8]) -> Option<Self> {
+        (space_id != clap_sys::events::CLAP_CORE_EVENT_SPACE_ID).then_some(Self {
+            space_id,
+            type_id,
+            payload,
+        })
+    }
+
+    /// A raw event as a plugin sent it, whatever its space.
+    pub(crate) fn from_plugin(space_id: u16, type_id: u16, payload: &'a [u8]) -> Self {
+        Self {
+            space_id,
+            type_id,
+            payload,
+        }
+    }
+
+    /// The event space.
+    #[must_use]
+    pub fn space_id(&self) -> u16 {
+        self.space_id
+    }
+
+    /// The type within the space.
+    #[must_use]
+    pub fn type_id(&self) -> u16 {
+        self.type_id
+    }
+
+    /// The bytes after the event header.
+    #[must_use]
+    pub fn payload(&self) -> &'a [u8] {
+        self.payload
+    }
+}
+
+/// What an event is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum EventBody<'a> {
+    /// A note starts.
+    NoteOn(Note),
+    /// A note is released.
+    NoteOff(Note),
+    /// A note stops at once. It carries no velocity (events.h:157-159).
+    NoteChoke(NoteAddress),
+    /// A voice ended: the plugin sends it to say the note's voice is free. It carries no velocity.
+    NoteEnd(NoteAddress),
+    /// A note expression.
+    NoteExpression(NoteExpression),
+    /// A parameter value.
+    ParamValue(ParamValue),
+    /// A parameter modulation.
+    ParamMod(ParamMod),
+    /// The user began changing a parameter.
+    ParamGestureBegin(ParamId),
+    /// The user stopped changing a parameter.
+    ParamGestureEnd(ParamId),
+    /// The transport.
+    Transport(Transport),
+    /// A MIDI 1.0 message.
+    Midi(Midi),
+    /// A SysEx message.
+    MidiSysex(MidiSysex<'a>),
+    /// A MIDI 2.0 UMP.
+    Midi2(Midi2),
+    /// Another event space, or a type this crate does not decode.
+    Raw(RawEvent<'a>),
+}
+
+/// An event: its flags and what it is. The header's time is the offset the event travels with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Event<'a> {
+    /// The event's flags.
+    pub flags: EventFlags,
+    /// What it is.
+    pub body: EventBody<'a>,
+}
+
+/// How many events, and how many bytes of raw events, one `process` takes: reserved at
+/// [`activate`](crate::plugin::Plugin::activate), so the audio thread allocates nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct EventCapacity {
+    /// The most input events one `process` takes.
+    pub count: usize,
+    /// The most payload bytes the raw events of one `process` hold in all.
+    pub raw_bytes: usize,
+}

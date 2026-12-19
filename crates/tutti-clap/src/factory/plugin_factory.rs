@@ -1,0 +1,82 @@
+//! `clap_plugin_factory` (factory/plugin-factory.h): the plugins a library offers.
+
+use std::ptr::NonNull;
+
+use clap_sys::factory::plugin_factory::clap_plugin_factory;
+
+use crate::entry::Entry;
+use crate::error::Error;
+use crate::host::Host;
+use crate::plugin::{Descriptor, Inactive, Plugin, read_descriptor};
+
+/// A library's plugin factory, borrowed from its [`Entry`].
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_clap::entry::Entry;
+///
+/// let entry = Entry::open("/usr/lib/clap/example.clap")?;
+/// let factory = entry.plugin_factory().expect("a plugin factory");
+/// for index in 0..factory.plugin_count() {
+///     if let Some(descriptor) = factory.plugin_descriptor(index)? {
+///         println!("{}", descriptor.id);
+///     }
+/// }
+/// # Ok::<(), tutti_clap::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct PluginFactory<'a> {
+    entry: &'a Entry,
+    raw: NonNull<clap_plugin_factory>,
+}
+
+impl<'a> PluginFactory<'a> {
+    pub(crate) fn new(entry: &'a Entry, raw: NonNull<clap_plugin_factory>) -> Self {
+        Self { entry, raw }
+    }
+
+    fn vtable(&self) -> &clap_plugin_factory {
+        // SAFETY: the factory is a static of the library, which the borrowed `Entry` keeps loaded.
+        unsafe { self.raw.as_ref() }
+    }
+
+    /// How many plugins the library offers (`[thread-safe]`).
+    #[must_use]
+    pub fn plugin_count(&self) -> u32 {
+        // SAFETY: the factory's own function with its own pointer; CLAP makes it thread-safe.
+        self.vtable()
+            .get_plugin_count
+            .map_or(0, |count| unsafe { count(self.raw.as_ptr()) })
+    }
+
+    /// The descriptor of plugin `index`, an owned copy (`[thread-safe]`); `None` when there is no such index.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Io`](crate::ErrorKind::Io) when a string of the descriptor is not UTF-8; invalid text is
+    /// never repaired.
+    pub fn plugin_descriptor(&self, index: u32) -> Result<Option<Descriptor>, Error> {
+        let Some(get) = self.vtable().get_plugin_descriptor else {
+            return Ok(None);
+        };
+        // SAFETY: the factory's own function; CLAP makes it thread-safe, and the descriptor and its strings
+        // stay valid while the library is loaded.
+        unsafe { read_descriptor(get(self.raw.as_ptr(), index)) }
+    }
+
+    /// Creates the plugin `plugin_id` and initializes it (`create_plugin` is `[thread-safe]`, `init` is
+    /// `[main-thread]`: the binding calls both, on the thread of `host`).
+    ///
+    /// The plugin is made inactive and holds a clone of the [`Entry`], so the library stays loaded until
+    /// the plugin is dropped. (CLAP's `track_info` argument is not part of this piece.)
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) when `plugin_id` holds a NUL or the call
+    /// is off the host's thread; [`ErrorKind::Refused`](crate::ErrorKind::Refused) when the factory or the
+    /// plugin's `init` declines.
+    pub fn create_plugin(&self, host: &Host, plugin_id: &str) -> Result<Plugin<Inactive>, Error> {
+        Plugin::create(self.entry, self.raw, host, plugin_id)
+    }
+}

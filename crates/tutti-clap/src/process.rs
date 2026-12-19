@@ -1,0 +1,605 @@
+//! `clap_process` (process.h): one block of audio and events.
+
+use std::ffi::c_void;
+use std::fmt;
+use std::ptr;
+
+use clap_sys::audio_buffer::clap_audio_buffer;
+use clap_sys::events::{
+    clap_event_header, clap_event_transport, clap_input_events, clap_output_events,
+};
+use clap_sys::process::{
+    CLAP_PROCESS_CONTINUE, CLAP_PROCESS_CONTINUE_IF_NOT_QUIET, CLAP_PROCESS_ERROR,
+    CLAP_PROCESS_SLEEP, CLAP_PROCESS_TAIL, clap_process,
+};
+use tutti_buffers::{Float, FloatWidth};
+use tutti_events::{Events, Timed};
+use std::sync::MutexGuard;
+use tutti_units::tutti_rt_metrics::CounterWriter;
+use tutti_units::{Frame, Losses};
+use tutti_units_buffers::Samples;
+
+use crate::audio_buffer::{AudioBufferMut, AudioInput};
+use crate::codec::{self, CookieKey, Decoded, Fault, InScratch};
+use crate::error::{Error, ErrorKind, Operation};
+use crate::events::{Event, EventBody, EventCapacity, EventFlags, Transport};
+use crate::plugin::{PortLayout, Role, RoleState};
+use crate::shared::Shared;
+
+/// What `process` returned (`CLAP_PROCESS_*`); `CLAP_PROCESS_ERROR` is an `Err`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ProcessStatus {
+    /// The plugin has more to do.
+    Continue,
+    /// The plugin has more to do unless its input is quiet.
+    ContinueIfNotQuiet,
+    /// The plugin is producing its tail.
+    Tail,
+    /// The plugin has nothing to do until it gets input.
+    Sleep,
+}
+
+/// One block's arguments: build it with [`new`](Self::new) and the methods below.
+///
+/// `F` is the sample type: `f32` fills `data32`, `f64` fills `data64`. Port slots are positional: input
+/// slot `i` is input port `i` of the plugin, output slot `j` is output port `j`.
+///
+/// `'a` is the borrow of shared data, `'b` the borrow of the mutable slices, and `'c` the lifetime of the
+/// buffers inside them.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::process::Process;
+/// use tutti_units::Frame;
+/// use tutti_units_buffers::Samples;
+///
+/// let process = Process::<f32>::new(Samples::new(64)).steady_time(Frame::new(0));
+/// # let _ = process;
+/// ```
+pub struct Process<'a, 'b, 'c, F: Float> {
+    pub(crate) frames: Samples,
+    pub(crate) steady_time: Option<Frame>,
+    pub(crate) transport: Option<&'a Transport>,
+    pub(crate) inputs: &'a [AudioInput<'c, F>],
+    pub(crate) outputs: Option<&'b mut [AudioBufferMut<'c, F>]>,
+    pub(crate) in_events: Option<Events<'a, Event<'a>>>,
+    pub(crate) out_events: Option<&'b mut OutEvents>,
+}
+
+impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Process")
+            .field("frames", &self.frames)
+            .field("steady_time", &self.steady_time)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
+    /// A block of `frames` frames (`frames_count`) with no audio ports, no events and no transport.
+    #[must_use]
+    pub fn new(frames: Samples) -> Self {
+        Self {
+            frames,
+            steady_time: None,
+            transport: None,
+            inputs: &[],
+            outputs: None,
+            in_events: None,
+            out_events: None,
+        }
+    }
+
+    /// The steady sample counter at the block's start (unset: -1). A set time must be at least the last
+    /// set time plus that block's frames, except after [`reset`](crate::plugin::AudioThread::reset) and at
+    /// a new activation; an unset time is always accepted and leaves the last one as it was.
+    #[must_use]
+    pub fn steady_time(mut self, time: Frame) -> Self {
+        self.steady_time = Some(time);
+        self
+    }
+
+    /// The transport (unset: null, a free-running host).
+    #[must_use]
+    pub fn transport(mut self, transport: &'a Transport) -> Self {
+        self.transport = Some(transport);
+        self
+    }
+
+    /// The input ports, positional.
+    #[must_use]
+    pub fn audio_inputs(mut self, inputs: &'a [AudioInput<'c, F>]) -> Self {
+        self.inputs = inputs;
+        self
+    }
+
+    /// The output ports, positional.
+    #[must_use]
+    pub fn audio_outputs(mut self, outputs: &'b mut [AudioBufferMut<'c, F>]) -> Self {
+        self.outputs = Some(outputs);
+        self
+    }
+
+    /// The input events: sorted, each inside the block, and the view made for this block's length.
+    #[must_use]
+    pub fn in_events(mut self, events: Events<'a, Event<'a>>) -> Self {
+        self.in_events = Some(events);
+        self
+    }
+
+    /// Where the plugin's events go (unset: they are refused and counted).
+    #[must_use]
+    pub fn out_events(mut self, events: &'b mut OutEvents) -> Self {
+        self.out_events = Some(events);
+        self
+    }
+}
+
+enum Body {
+    Plain(EventBody<'static>),
+    Sysex { port_index: u16, start: usize, len: usize },
+    Raw { space_id: u16, type_id: u16, start: usize, len: usize },
+}
+
+struct Stored {
+    time: u32,
+    flags: EventFlags,
+    body: Body,
+}
+
+/// The events a plugin pushes in one block: an owned list and the arena their payloads live in, sized by the
+/// caller so `process` never allocates.
+///
+/// The plugin's `try_push` copies each event in. It answers `false`, and the binding counts the event in
+/// [`Processor::refused_events`](crate::plugin::Processor::refused_events), when the list or the arena is
+/// full, the event is before the last one, its time is at or past the block's frames, or a field is outside
+/// the ranges events.h states (velocity, pan, volume, tuning, vibrato, expression, brightness, pressure,
+/// key, channel, port index, note id). `false` is CLAP's own "the host did not take it".
+///
+/// Read the events with [`iter`](Self::iter) and empty it with [`clear`](Self::clear) before the next block.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::process::OutEvents;
+///
+/// let mut out = OutEvents::with_capacity(8, 256);
+/// assert!(out.is_empty());
+/// assert_eq!(out.iter().count(), 0);
+/// out.clear();
+/// ```
+pub struct OutEvents {
+    items: Vec<Stored>,
+    arena: Vec<u8>,
+    max_events: usize,
+    max_bytes: usize,
+    frames: u32,
+}
+
+impl fmt::Debug for OutEvents {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OutEvents")
+            .field("len", &self.items.len())
+            .field("max_events", &self.max_events)
+            .field("max_bytes", &self.max_bytes)
+            .finish()
+    }
+}
+
+impl OutEvents {
+    /// A list of up to `events` events whose SysEx and raw payloads total up to `bytes` bytes. Allocates
+    /// here, never in `process`.
+    #[must_use]
+    pub fn with_capacity(events: usize, bytes: usize) -> Self {
+        Self {
+            items: Vec::with_capacity(events),
+            arena: Vec::with_capacity(bytes),
+            max_events: events,
+            max_bytes: bytes,
+            frames: 0,
+        }
+    }
+
+    /// How many events the plugin pushed and the list holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Whether the list holds no event.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// The events, each with its offset in the block; the payloads borrow the list's arena.
+    pub fn iter(&self) -> impl Iterator<Item = Timed<Event<'_>>> {
+        self.items.iter().map(|stored| {
+            let bytes = |start: usize, len: usize| self.arena.get(start..start + len).unwrap_or(&[]);
+            let body = match &stored.body {
+                Body::Plain(body) => *body,
+                Body::Sysex { port_index, start, len } => {
+                    EventBody::MidiSysex(codec::sysex(*port_index, bytes(*start, *len)))
+                }
+                Body::Raw { space_id, type_id, start, len } => {
+                    EventBody::Raw(codec::raw(*space_id, *type_id, bytes(*start, *len)))
+                }
+            };
+            Timed::new(
+                Samples::new(stored.time as usize),
+                Event {
+                    flags: stored.flags,
+                    body,
+                },
+            )
+        })
+    }
+
+    /// Empties the list, keeping its capacity.
+    pub fn clear(&mut self) {
+        self.items.clear();
+        self.arena.clear();
+    }
+
+    /// Sets the block the next events belong to.
+    fn begin(&mut self, frames: u32) {
+        self.frames = frames;
+    }
+
+    /// Takes one event; `false` when it is refused.
+    fn push(&mut self, time: u32, flags: EventFlags, decoded: Decoded<'_>) -> bool {
+        if self.items.len() >= self.max_events || time >= self.frames {
+            return false;
+        }
+        if self.items.last().is_some_and(|last| time < last.time) {
+            return false;
+        }
+        let mut store = |bytes: &[u8]| -> Option<usize> {
+            let start = self.arena.len();
+            if start + bytes.len() > self.max_bytes {
+                return None;
+            }
+            self.arena.extend_from_slice(bytes);
+            Some(start)
+        };
+        let body = match decoded {
+            Decoded::Plain(body) => Body::Plain(body),
+            Decoded::Sysex { port_index, bytes } => match store(bytes) {
+                Some(start) => Body::Sysex { port_index, start, len: bytes.len() },
+                None => return false,
+            },
+            Decoded::Raw { space_id, type_id, payload } => match store(payload) {
+                Some(start) => Body::Raw { space_id, type_id, start, len: payload.len() },
+                None => return false,
+            },
+        };
+        self.items.push(Stored { time, flags, body });
+        true
+    }
+}
+
+/// The scratch an activation reserves: the `float**` tables, the C buffers and the input events.
+pub(crate) struct Scratch {
+    pointers: Vec<*mut c_void>,
+    inputs: Vec<clap_audio_buffer>,
+    outputs: Vec<clap_audio_buffer>,
+    paired: Vec<bool>,
+    events: InScratch,
+}
+
+// SAFETY: the pointers are rebuilt in every `process` and read only during that call, under the
+// audio-thread role; none is kept between calls or shared.
+unsafe impl Send for Scratch {}
+
+const EMPTY_BUFFER: clap_audio_buffer = clap_audio_buffer {
+    data32: ptr::null_mut(),
+    data64: ptr::null_mut(),
+    channel_count: 0,
+    latency: 0,
+    constant_mask: 0,
+};
+
+impl Scratch {
+    pub(crate) fn new(layout: &PortLayout, capacity: EventCapacity) -> Self {
+        let channels: usize = layout
+            .inputs
+            .iter()
+            .chain(&layout.outputs)
+            .map(|p| p.channels as usize)
+            .sum();
+        Self {
+            pointers: vec![ptr::null_mut(); channels],
+            inputs: vec![EMPTY_BUFFER; layout.inputs.len()],
+            outputs: vec![EMPTY_BUFFER; layout.outputs.len()],
+            paired: vec![false; layout.outputs.len()],
+            events: InScratch::new(capacity),
+        }
+    }
+}
+
+struct InList {
+    shared: *const Shared,
+    pointers: *const *const clap_event_header,
+    len: u32,
+}
+
+unsafe extern "C" fn in_size(list: *const clap_input_events) -> u32 {
+    // SAFETY: `ctx` is the `InList` that `run_process` keeps alive for the call.
+    let ctx = unsafe { &*(*list).ctx.cast::<InList>() };
+    // SAFETY: the shared state outlives the call.
+    unsafe { &*ctx.shared }.guarded(0, || ctx.len)
+}
+
+unsafe extern "C" fn in_get(list: *const clap_input_events, index: u32) -> *const clap_event_header {
+    // SAFETY: as in `in_size`.
+    let ctx = unsafe { &*(*list).ctx.cast::<InList>() };
+    // SAFETY: as in `in_size`.
+    unsafe { &*ctx.shared }.guarded(ptr::null(), || {
+        if index < ctx.len {
+            // SAFETY: `pointers` holds `len` entries, and `index < len`.
+            unsafe { *ctx.pointers.add(index as usize) }
+        } else {
+            ptr::null()
+        }
+    })
+}
+
+struct OutList {
+    shared: *const Shared,
+    events: *mut OutEvents,
+    refused: *mut CounterWriter<Losses>,
+    key: CookieKey,
+}
+
+unsafe extern "C" fn out_try_push(
+    list: *const clap_output_events,
+    event: *const clap_event_header,
+) -> bool {
+    // SAFETY: `ctx` is the `OutList` that `run_process` keeps alive for the call.
+    let ctx = unsafe { &*(*list).ctx.cast::<OutList>() };
+    // SAFETY: the shared state outlives the call.
+    unsafe { &*ctx.shared }.guarded(false, || {
+        // SAFETY: the plugin passes a live event for the call; the list and the counter are the ones
+        // `run_process` borrows exclusively for it, and `try_push` is `[audio-thread]`, so no other
+        // thread touches them.
+        let accepted = unsafe {
+            !event.is_null()
+                && codec::decode(event, ctx.key)
+                    .is_some_and(|(time, flags, decoded)| (*ctx.events).push(time, flags, decoded))
+        };
+        if !accepted {
+            // SAFETY: as above.
+            unsafe { (*ctx.refused).add(Losses::refused(1)) };
+        }
+        accepted
+    })
+}
+
+fn refuse(kind: ErrorKind, reason: &'static str) -> Error {
+    Error::new(Operation::Process, kind, reason)
+}
+
+fn invalid(reason: &'static str) -> Error {
+    refuse(ErrorKind::InvalidInput, reason)
+}
+
+fn write_buffer<F: Float>(
+    buffer: &mut clap_audio_buffer,
+    table: *mut *mut c_void,
+    channels: u32,
+    latency: Samples,
+    mask: u64,
+) -> Result<(), Error> {
+    let latency =
+        u32::try_from(latency.get()).map_err(|_| invalid("a buffer's latency does not fit u32"))?;
+    let (data32, data64) = match F::WIDTH {
+        FloatWidth::F32 => (table.cast(), ptr::null_mut()),
+        FloatWidth::F64 => (ptr::null_mut(), table.cast()),
+    };
+    *buffer = clap_audio_buffer {
+        data32,
+        data64,
+        channel_count: channels,
+        latency,
+        constant_mask: mask,
+    };
+    Ok(())
+}
+
+/// One `process` call, as `AudioThread::process` documents it.
+pub(crate) fn run_process<F: Float>(
+    role: &Role,
+    guard: &mut MutexGuard<'_, RoleState>,
+    process: Process<'_, '_, '_, F>,
+) -> Result<ProcessStatus, Error> {
+    let state: &mut RoleState = guard;
+    if !state.processing {
+        return Err(refuse(ErrorKind::NotProcessing, "the plugin is not processing"));
+    }
+    let Process {
+        frames,
+        steady_time,
+        transport,
+        inputs,
+        outputs,
+        in_events,
+        out_events,
+    } = process;
+    let n = frames.get();
+    if n < role.min_frames as usize || n > role.max_frames as usize {
+        return Err(invalid("frames is outside the activated range"));
+    }
+    let layout = &role.layout;
+    let outputs: &mut [AudioBufferMut<'_, F>] = outputs.unwrap_or_default();
+    if inputs.len() != layout.inputs.len() || outputs.len() != layout.outputs.len() {
+        return Err(invalid("the audio port count differs from the declared ports"));
+    }
+    if F::WIDTH == FloatWidth::F64
+        && !layout.inputs.iter().chain(&layout.outputs).all(|p| p.supports_64)
+    {
+        return Err(invalid("a port does not support 64-bit audio"));
+    }
+    let steady = match steady_time {
+        Some(time) => {
+            let raw = i64::try_from(time.get())
+                .map_err(|_| invalid("the steady time does not fit i64"))?;
+            if state.next_steady.is_some_and(|least| time.get() < least) {
+                return Err(invalid("steady time goes backward"));
+            }
+            Some((raw, time.get()))
+        }
+        None => None,
+    };
+    let events = in_events.unwrap_or_default();
+    if in_events.is_some() && events.frames() != frames {
+        return Err(invalid("the input events are for another block length"));
+    }
+    let key = CookieKey {
+        instance: role.shared.id,
+        epoch: role.shared.epoch.load(std::sync::atomic::Ordering::Relaxed),
+    };
+    let scratch = &mut state.scratch;
+    scratch
+        .events
+        .fill(&events, role.capacity, key)
+        .map_err(|fault| match fault {
+            Fault::TooManyEvents => invalid("more input events than the activation's capacity"),
+            Fault::OutOfRange => invalid("an input event is outside CLAP's range"),
+            Fault::RawCore => invalid("a raw event may not be of the core space"),
+        })?;
+
+    // The output tables first: an in-place input shares its output's.
+    scratch.paired.iter_mut().for_each(|p| *p = false);
+    for (j, (buffer, decl)) in outputs.iter_mut().zip(&layout.outputs).enumerate() {
+        if buffer.planes.channels().count() != decl.channels as usize {
+            return Err(invalid("an output's channel count differs from the declared one"));
+        }
+        if buffer.planes.frames() != frames {
+            return Err(invalid("an output buffer does not hold the block's frames"));
+        }
+        for c in 0..decl.channels as usize {
+            scratch.pointers[decl.offset + c] = buffer.planes.plane_mut(c).as_mut_ptr().cast();
+        }
+        let table = scratch.pointers[decl.offset..].as_mut_ptr();
+        write_buffer::<F>(
+            &mut scratch.outputs[j],
+            table,
+            decl.channels,
+            buffer.latency,
+            buffer.constant_mask,
+        )?;
+    }
+    for (i, (input, decl)) in inputs.iter().zip(&layout.inputs).enumerate() {
+        match input {
+            AudioInput::Buffer(buffer) => {
+                if buffer.planes.channels().count() != decl.channels as usize {
+                    return Err(invalid("an input's channel count differs from the declared one"));
+                }
+                if buffer.planes.frames() != frames {
+                    return Err(invalid("an input buffer does not hold the block's frames"));
+                }
+                for c in 0..decl.channels as usize {
+                    // The plugin must not write an input that is not in place; the pointer type is CLAP's.
+                    scratch.pointers[decl.offset + c] =
+                        buffer.planes.plane(c).as_ptr().cast_mut().cast();
+                }
+                let table = scratch.pointers[decl.offset..].as_mut_ptr();
+                write_buffer::<F>(
+                    &mut scratch.inputs[i],
+                    table,
+                    decl.channels,
+                    buffer.latency,
+                    buffer.constant_mask,
+                )?;
+            }
+            AudioInput::InPlace => {
+                let not_pair = || invalid("an in-place input is not a declared pair of an output");
+                let j = layout
+                    .outputs
+                    .iter()
+                    .position(|o| {
+                        decl.pair != clap_sys::id::CLAP_INVALID_ID
+                            && o.id == decl.pair
+                            && o.pair == decl.id
+                    })
+                    .ok_or_else(not_pair)?;
+                let out = &layout.outputs[j];
+                if out.channels != decl.channels || scratch.paired[j] {
+                    return Err(not_pair());
+                }
+                scratch.paired[j] = true;
+                let table = scratch.pointers[out.offset..].as_mut_ptr();
+                write_buffer::<F>(&mut scratch.inputs[i], table, decl.channels, Samples::ZERO, 0)?;
+            }
+        }
+    }
+
+    let in_list = InList {
+        shared: ptr::from_ref(&*role.shared),
+        pointers: scratch.events.pointers().as_ptr(),
+        // At most `capacity.count`, which `activate` took as a `usize` that `fill` bounded by the slots.
+        len: scratch.events.pointers().len() as u32,
+    };
+    let in_c = clap_input_events {
+        ctx: ptr::from_ref(&in_list).cast_mut().cast(),
+        size: Some(in_size),
+        get: Some(in_get),
+    };
+    let mut fallback = OutEvents::with_capacity(0, 0);
+    let out = match out_events {
+        Some(out) => out,
+        None => &mut fallback,
+    };
+    out.begin(n as u32);
+    let out_list = OutList {
+        shared: ptr::from_ref(&*role.shared),
+        events: ptr::from_mut(out),
+        refused: ptr::from_mut(&mut state.refused),
+        key,
+    };
+    let out_c = clap_output_events {
+        ctx: ptr::from_ref(&out_list).cast_mut().cast(),
+        try_push: Some(out_try_push),
+    };
+    let transport_c: Option<clap_event_transport> =
+        transport.map(|t| codec::transport_to_c(0, EventFlags::empty(), t));
+    let c_process = clap_process {
+        steady_time: steady.map_or(-1, |(raw, _)| raw),
+        frames_count: n as u32,
+        transport: transport_c.as_ref().map_or(ptr::null(), ptr::from_ref),
+        audio_inputs: scratch.inputs.as_ptr(),
+        audio_outputs: scratch.outputs.as_mut_ptr(),
+        audio_inputs_count: scratch.inputs.len() as u32,
+        audio_outputs_count: scratch.outputs.len() as u32,
+        in_events: &raw const in_c,
+        out_events: &raw const out_c,
+    };
+    if let Some((_, time)) = steady {
+        state.next_steady = Some(time + n as u64);
+    }
+    let plugin = role.plugin;
+    let Some(call) = plugin.get().process else {
+        return Err(refuse(ErrorKind::Refused, "the plugin has no process"));
+    };
+    // SAFETY: the plugin's own `process`, `[audio-thread & active & processing]`: this thread holds the
+    // role and the plugin is processing. Every pointer in `c_process` names data that lives until the call
+    // returns: the scratch tables point into the caller's buffers, which `process` borrows, and the event
+    // lists point at `in_list`, `out_list` and the scratch.
+    let status = unsafe { call(plugin.0.as_ptr(), &raw const c_process) };
+    for (buffer, c) in outputs.iter_mut().zip(&scratch.outputs) {
+        buffer.constant_mask = c.constant_mask;
+    }
+    match status {
+        CLAP_PROCESS_ERROR => Err(refuse(ErrorKind::Refused, "the plugin returned CLAP_PROCESS_ERROR")),
+        CLAP_PROCESS_CONTINUE => Ok(ProcessStatus::Continue),
+        CLAP_PROCESS_CONTINUE_IF_NOT_QUIET => Ok(ProcessStatus::ContinueIfNotQuiet),
+        CLAP_PROCESS_TAIL => Ok(ProcessStatus::Tail),
+        CLAP_PROCESS_SLEEP => Ok(ProcessStatus::Sleep),
+        _ => Err(refuse(
+            ErrorKind::Incompatible,
+            "the plugin returned an unknown process status",
+        )),
+    }
+}

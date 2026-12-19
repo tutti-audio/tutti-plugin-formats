@@ -1,0 +1,222 @@
+//! The crate's error: which operation was refused, and why.
+
+use std::error::Error as StdError;
+use std::fmt;
+
+use crate::plugin::{Active, Inactive, Plugin};
+
+/// The CLAP operation an [`Error`] refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Operation {
+    /// [`Entry::open`](crate::entry::Entry::open): loading a library and `clap_plugin_entry::init`.
+    Open,
+    /// Making a [`Host`](crate::host::Host).
+    CreateHost,
+    /// Reading a plugin's descriptor.
+    Descriptor,
+    /// Creating a plugin: the factory's `create_plugin` and the plugin's `init`.
+    CreatePlugin,
+    /// `clap_plugin::activate`.
+    Activate,
+    /// `clap_plugin::deactivate`.
+    Deactivate,
+    /// Taking the audio-thread role: [`Processor::enter`](crate::plugin::Processor::enter).
+    Enter,
+    /// `clap_plugin::start_processing`.
+    StartProcessing,
+    /// `clap_plugin::stop_processing`.
+    StopProcessing,
+    /// `clap_plugin::process`.
+    Process,
+    /// Building an event.
+    Event,
+}
+
+impl fmt::Display for Operation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Open => "open",
+            Self::CreateHost => "create host",
+            Self::Descriptor => "read descriptor",
+            Self::CreatePlugin => "create plugin",
+            Self::Activate => "activate",
+            Self::Deactivate => "deactivate",
+            Self::Enter => "enter",
+            Self::StartProcessing => "start processing",
+            Self::StopProcessing => "stop processing",
+            Self::Process => "process",
+            Self::Event => "event",
+        })
+    }
+}
+
+/// What kind of failure an [`Error`] is, in the style of [`std::io::ErrorKind`].
+///
+/// [`Error`]'s message says which argument or rule it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ErrorKind {
+    /// CLAP's `false` or null: the plugin or the library declined.
+    Refused,
+    /// The activation this handle belongs to has ended.
+    Gone,
+    /// The audio-thread role is held, by another thread or by this one.
+    Busy,
+    /// The plugin is not processing.
+    NotProcessing,
+    /// The plugin is already processing.
+    AlreadyProcessing,
+    /// An argument breaks a rule CLAP or this crate states: out of range, a NUL, a buffer that does not
+    /// match the declared ports, an event outside CLAP's range, a call off the main thread.
+    InvalidInput,
+    /// The library or the plugin is not one this crate can use: an entry whose `clap_version` is not
+    /// compatible, or a status code CLAP does not define.
+    Incompatible,
+    /// The library has no `clap_entry`, or a name or id names nothing.
+    NotFound,
+    /// A plugin panic was caught.
+    Panicked,
+    /// An I/O error: the library could not be opened, a path does not exist, text is not UTF-8.
+    Io,
+}
+
+/// A refused CLAP operation: which one, what kind, and the cause underneath when there is one.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::entry::Entry;
+/// use tutti_clap::{ErrorKind, Operation};
+///
+/// let error = Entry::open("/no/such/library.clap").unwrap_err();
+/// assert_eq!(error.operation(), Operation::Open);
+/// assert_eq!(error.kind(), ErrorKind::Io);
+/// ```
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Error {
+    operation: Operation,
+    kind: ErrorKind,
+    reason: &'static str,
+    source: Option<Box<dyn StdError + Send + Sync>>,
+}
+
+impl Error {
+    pub(crate) fn new(operation: Operation, kind: ErrorKind, reason: &'static str) -> Self {
+        Self {
+            operation,
+            kind,
+            reason,
+            source: None,
+        }
+    }
+
+    pub(crate) fn with_source(
+        operation: Operation,
+        kind: ErrorKind,
+        reason: &'static str,
+        source: impl StdError + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            operation,
+            kind,
+            reason,
+            source: Some(Box::new(source)),
+        }
+    }
+
+    /// The operation that was refused.
+    #[must_use]
+    pub fn operation(&self) -> Operation {
+        self.operation
+    }
+
+    /// What kind of failure it was.
+    #[must_use]
+    pub fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.operation, self.reason)
+    }
+}
+
+impl StdError for Error {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        self.source.as_deref().map(|e| e as &(dyn StdError + 'static))
+    }
+}
+
+/// An activation that did not happen: the inactive plugin, and why.
+///
+/// [`Plugin::activate`] consumes the plugin, so a refusal gives it back here.
+#[derive(Debug)]
+pub struct ActivateError {
+    pub(crate) plugin: Plugin<Inactive>,
+    pub(crate) error: Error,
+}
+
+impl ActivateError {
+    /// The plugin, still inactive.
+    #[must_use]
+    pub fn into_inner(self) -> Plugin<Inactive> {
+        self.plugin
+    }
+
+    /// Why the activation was refused.
+    #[must_use]
+    pub fn error(&self) -> &Error {
+        &self.error
+    }
+}
+
+impl fmt::Display for ActivateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl StdError for ActivateError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        Some(&self.error)
+    }
+}
+
+/// A deactivation that did not happen: the active plugin, and why.
+///
+/// [`Plugin::deactivate`] consumes the plugin, so a refusal gives it back here.
+#[derive(Debug)]
+pub struct DeactivateError {
+    pub(crate) plugin: Plugin<Active>,
+    pub(crate) error: Error,
+}
+
+impl DeactivateError {
+    /// The plugin, still active.
+    #[must_use]
+    pub fn into_inner(self) -> Plugin<Active> {
+        self.plugin
+    }
+
+    /// Why the deactivation was refused.
+    #[must_use]
+    pub fn error(&self) -> &Error {
+        &self.error
+    }
+}
+
+impl fmt::Display for DeactivateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl StdError for DeactivateError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        Some(&self.error)
+    }
+}

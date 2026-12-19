@@ -1,0 +1,534 @@
+//! Private: events between Rust's types and CLAP's C structs.
+
+use std::ffi::c_void;
+use std::mem::{align_of, size_of};
+use std::ptr;
+
+use clap_sys::events::{
+    CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_MIDI_SYSEX, CLAP_EVENT_MIDI2,
+    CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_END, CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_NOTE_OFF,
+    CLAP_EVENT_NOTE_ON, CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_GESTURE_END,
+    CLAP_EVENT_PARAM_MOD, CLAP_EVENT_PARAM_VALUE, CLAP_EVENT_TRANSPORT, CLAP_NOTE_EXPRESSION_BRIGHTNESS,
+    CLAP_NOTE_EXPRESSION_EXPRESSION, CLAP_NOTE_EXPRESSION_PAN, CLAP_NOTE_EXPRESSION_PRESSURE,
+    CLAP_NOTE_EXPRESSION_TUNING, CLAP_NOTE_EXPRESSION_VIBRATO, CLAP_NOTE_EXPRESSION_VOLUME,
+    clap_event_header, clap_event_midi, clap_event_midi_sysex, clap_event_midi2, clap_event_note,
+    clap_event_note_expression, clap_event_param_gesture, clap_event_param_mod,
+    clap_event_param_value, clap_event_transport,
+};
+use tutti_midi1::MidiChannel;
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_units::{Amplitude, Normalized, ParamId, Semitones, Velocity};
+
+use crate::events::{
+    Cookie, Event, EventBody, EventCapacity, EventFlags, Expression, Midi, Midi2, MidiSysex, Note,
+    NoteAddress, NoteExpression, NoteId, Pan, ParamMod, ParamValue, PortIndex, RawEvent, Transport,
+    TransportFlags,
+};
+use crate::fixedpoint::{BeatTime, SecTime};
+use crate::plugin::InstanceId;
+use tutti_events::Events;
+
+/// The bytes one core event takes in scratch: the largest C event (the transport, 104 bytes) fits.
+pub(crate) const SLOT_BYTES: usize = 128;
+
+/// Room for one core C event, aligned as the C structs are.
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+pub(crate) struct Slot([u8; SLOT_BYTES]);
+
+impl Slot {
+    pub(crate) const ZERO: Slot = Slot([0; SLOT_BYTES]);
+}
+
+const HEADER_BYTES: usize = size_of::<clap_event_header>();
+
+/// Which instance and cookie epoch the binding currently issues cookies for.
+#[derive(Clone, Copy)]
+pub(crate) struct CookieKey {
+    pub(crate) instance: InstanceId,
+    pub(crate) epoch: u64,
+}
+
+/// Why an input event was not built.
+pub(crate) enum Fault {
+    OutOfRange,
+    TooManyEvents,
+    RawCore,
+}
+
+fn put<T>(slot: &mut Slot, value: T) -> *const clap_event_header {
+    const { assert!(size_of::<T>() <= SLOT_BYTES && align_of::<T>() <= align_of::<Slot>()) };
+    let at = ptr::from_mut(slot).cast::<T>();
+    // SAFETY: the slot is `SLOT_BYTES` long and 8-aligned, which the const assertion above checks `T`
+    // fits; every C event struct starts with its header, so the pointer is the header's.
+    unsafe { at.write(value) };
+    at.cast::<clap_event_header>().cast_const()
+}
+
+fn header(size: usize, time: u32, type_: u16, flags: EventFlags) -> clap_event_header {
+    clap_event_header {
+        // A C event is far smaller than `u32::MAX` bytes.
+        size: size as u32,
+        time,
+        space_id: CLAP_CORE_EVENT_SPACE_ID,
+        type_,
+        flags: flags.bits(),
+    }
+}
+
+fn wildcard(raw: Option<i32>) -> i32 {
+    raw.unwrap_or(-1)
+}
+
+/// The note address as CLAP's `(note_id, port_index, channel, key)`, with `-1` for a wildcard.
+fn address(a: &NoteAddress) -> (i32, i16, i16, i16) {
+    (
+        wildcard(a.note_id.map(NoteId::get)),
+        // A range-checked `i16` or a 7- or 4-bit value, which widen to `i16` exactly.
+        a.port_index.map_or(-1, PortIndex::get),
+        a.channel.map_or(-1, |c| i16::from(c.get())),
+        a.key.map_or(-1, |k| i16::from(k.get())),
+    )
+}
+
+fn cookie_ptr(cookie: Option<Cookie>, key: CookieKey) -> *mut c_void {
+    match cookie {
+        Some(c) if c.instance == key.instance && c.epoch == key.epoch => c.ptr as *mut c_void,
+        _ => ptr::null_mut(),
+    }
+}
+
+fn expression(e: &Expression) -> Result<(i32, f64), Fault> {
+    Ok(match *e {
+        Expression::Volume(v) if v.get() > 0.0 && v.get() <= 4.0 => {
+            (CLAP_NOTE_EXPRESSION_VOLUME, v.get())
+        }
+        Expression::Tuning(t) if (-120.0..=120.0).contains(&t.get()) => {
+            (CLAP_NOTE_EXPRESSION_TUNING, t.get())
+        }
+        Expression::Volume(_) | Expression::Tuning(_) => return Err(Fault::OutOfRange),
+        Expression::Pan(p) => (CLAP_NOTE_EXPRESSION_PAN, p.get()),
+        Expression::Vibrato(n) => (CLAP_NOTE_EXPRESSION_VIBRATO, n.get()),
+        Expression::Expression(n) => (CLAP_NOTE_EXPRESSION_EXPRESSION, n.get()),
+        Expression::Brightness(n) => (CLAP_NOTE_EXPRESSION_BRIGHTNESS, n.get()),
+        Expression::Pressure(n) => (CLAP_NOTE_EXPRESSION_PRESSURE, n.get()),
+    })
+}
+
+fn note(time: u32, flags: EventFlags, type_: u16, a: &NoteAddress, velocity: f64) -> clap_event_note {
+    let (note_id, port_index, channel, key) = address(a);
+    clap_event_note {
+        header: header(size_of::<clap_event_note>(), time, type_, flags),
+        note_id,
+        port_index,
+        channel,
+        key,
+        velocity,
+    }
+}
+
+/// Builds a core event into `slot`; `None` for an event that does not fit one (a raw event).
+fn encode(
+    time: u32,
+    event: &Event<'_>,
+    slot: &mut Slot,
+    key: CookieKey,
+) -> Result<Option<*const clap_event_header>, Fault> {
+    let flags = event.flags;
+    Ok(Some(match &event.body {
+        EventBody::NoteOn(n) => put(slot, note(time, flags, CLAP_EVENT_NOTE_ON, &n.address, n.velocity.get())),
+        EventBody::NoteOff(n) => put(slot, note(time, flags, CLAP_EVENT_NOTE_OFF, &n.address, n.velocity.get())),
+        EventBody::NoteChoke(a) => put(slot, note(time, flags, CLAP_EVENT_NOTE_CHOKE, a, 0.0)),
+        EventBody::NoteEnd(a) => put(slot, note(time, flags, CLAP_EVENT_NOTE_END, a, 0.0)),
+        EventBody::NoteExpression(e) => {
+            let (expression_id, value) = expression(&e.expression)?;
+            let (note_id, port_index, channel, key) = address(&e.address);
+            put(
+                slot,
+                clap_event_note_expression {
+                    header: header(size_of::<clap_event_note_expression>(), time, CLAP_EVENT_NOTE_EXPRESSION, flags),
+                    expression_id,
+                    note_id,
+                    port_index,
+                    channel,
+                    key,
+                    value,
+                },
+            )
+        }
+        EventBody::ParamValue(p) => {
+            let (note_id, port_index, channel, k) = address(&p.address);
+            put(
+                slot,
+                clap_event_param_value {
+                    header: header(size_of::<clap_event_param_value>(), time, CLAP_EVENT_PARAM_VALUE, flags),
+                    param_id: p.param_id.get(),
+                    cookie: cookie_ptr(p.cookie, key),
+                    note_id,
+                    port_index,
+                    channel,
+                    key: k,
+                    value: p.value,
+                },
+            )
+        }
+        EventBody::ParamMod(p) => {
+            let (note_id, port_index, channel, k) = address(&p.address);
+            put(
+                slot,
+                clap_event_param_mod {
+                    header: header(size_of::<clap_event_param_mod>(), time, CLAP_EVENT_PARAM_MOD, flags),
+                    param_id: p.param_id.get(),
+                    cookie: cookie_ptr(p.cookie, key),
+                    note_id,
+                    port_index,
+                    channel,
+                    key: k,
+                    amount: p.amount,
+                },
+            )
+        }
+        EventBody::ParamGestureBegin(id) => put(
+            slot,
+            clap_event_param_gesture {
+                header: header(size_of::<clap_event_param_gesture>(), time, CLAP_EVENT_PARAM_GESTURE_BEGIN, flags),
+                param_id: id.get(),
+            },
+        ),
+        EventBody::ParamGestureEnd(id) => put(
+            slot,
+            clap_event_param_gesture {
+                header: header(size_of::<clap_event_param_gesture>(), time, CLAP_EVENT_PARAM_GESTURE_END, flags),
+                param_id: id.get(),
+            },
+        ),
+        EventBody::Transport(t) => put(slot, transport_to_c(time, flags, t)),
+        EventBody::Midi(m) => put(
+            slot,
+            clap_event_midi {
+                header: header(size_of::<clap_event_midi>(), time, CLAP_EVENT_MIDI, flags),
+                port_index: m.port_index,
+                data: m.data,
+            },
+        ),
+        EventBody::MidiSysex(s) => put(
+            slot,
+            clap_event_midi_sysex {
+                header: header(size_of::<clap_event_midi_sysex>(), time, CLAP_EVENT_MIDI_SYSEX, flags),
+                port_index: s.port_index,
+                buffer: s.buffer.as_ptr(),
+                size: u32::try_from(s.buffer.len()).map_err(|_| Fault::OutOfRange)?,
+            },
+        ),
+        EventBody::Midi2(m) => put(
+            slot,
+            clap_event_midi2 {
+                header: header(size_of::<clap_event_midi2>(), time, CLAP_EVENT_MIDI2, flags),
+                port_index: m.port_index,
+                data: m.data,
+            },
+        ),
+        EventBody::Raw(_) => return Ok(None),
+    }))
+}
+
+/// `clap_event_transport` for `t`.
+pub(crate) fn transport_to_c(time: u32, flags: EventFlags, t: &Transport) -> clap_event_transport {
+    clap_event_transport {
+        header: header(size_of::<clap_event_transport>(), time, CLAP_EVENT_TRANSPORT, flags),
+        flags: t.flags.bits(),
+        song_pos_beats: t.song_pos_beats.raw(),
+        song_pos_seconds: t.song_pos_seconds.raw(),
+        tempo: t.tempo,
+        tempo_inc: t.tempo_inc,
+        loop_start_beats: t.loop_start_beats.raw(),
+        loop_end_beats: t.loop_end_beats.raw(),
+        loop_start_seconds: t.loop_start_seconds.raw(),
+        loop_end_seconds: t.loop_end_seconds.raw(),
+        bar_start: t.bar_start.raw(),
+        bar_number: t.bar_number,
+        tsig_num: t.tsig_num,
+        tsig_denom: t.tsig_denom,
+    }
+}
+
+/// The scratch an activation reserves for one block's input events.
+pub(crate) struct InScratch {
+    slots: Vec<Slot>,
+    pointers: Vec<*const clap_event_header>,
+    /// Raw events, header and payload contiguous, in 8-byte words so the header is aligned.
+    raw: Vec<u64>,
+}
+
+// SAFETY: the pointers are rebuilt in every `fill` and only read during the `process` call that follows,
+// under the audio-thread role; no pointer outlives the call or is shared between threads.
+unsafe impl Send for InScratch {}
+
+impl InScratch {
+    pub(crate) fn new(capacity: EventCapacity) -> Self {
+        // A raw event takes a 16-byte header and its payload rounded up to 8 bytes.
+        let words = capacity.count * 3 + capacity.raw_bytes / 8 + 1;
+        Self {
+            slots: vec![Slot::ZERO; capacity.count],
+            pointers: Vec::with_capacity(capacity.count),
+            raw: vec![0; words],
+        }
+    }
+
+    /// Builds `events` into the scratch; the C pointers stay valid until the next `fill`.
+    pub(crate) fn fill(
+        &mut self,
+        events: &Events<'_, Event<'_>>,
+        capacity: EventCapacity,
+        key: CookieKey,
+    ) -> Result<(), Fault> {
+        if events.len() > capacity.count {
+            return Err(Fault::TooManyEvents);
+        }
+        self.pointers.clear();
+        let mut cursor = 0usize;
+        let mut raw_total = 0usize;
+        for (timed, slot) in events.iter().zip(self.slots.iter_mut()) {
+            let time = u32::try_from(timed.offset.get()).map_err(|_| Fault::OutOfRange)?;
+            let event = timed.value;
+            if let EventBody::Raw(raw) = &event.body {
+                if raw.space_id() == CLAP_CORE_EVENT_SPACE_ID {
+                    return Err(Fault::RawCore);
+                }
+                let payload = raw.payload();
+                raw_total = raw_total.saturating_add(payload.len());
+                let words = 2 + payload.len().div_ceil(8);
+                if raw_total > capacity.raw_bytes || cursor + words > self.raw.len() {
+                    return Err(Fault::TooManyEvents);
+                }
+                let start = ptr::from_mut(&mut self.raw[cursor]).cast::<u8>();
+                let size = u32::try_from(HEADER_BYTES + payload.len()).map_err(|_| Fault::OutOfRange)?;
+                let head = clap_event_header {
+                    size,
+                    time,
+                    space_id: raw.space_id(),
+                    type_: raw.type_id(),
+                    flags: event.flags.bits(),
+                };
+                // SAFETY: `raw[cursor..cursor + words]` is 8-aligned (a `u64` slice) and holds
+                // `words * 8 >= HEADER_BYTES + payload.len()` bytes; the header and the payload copy
+                // do not overlap the source slice.
+                unsafe {
+                    start.cast::<clap_event_header>().write(head);
+                    ptr::copy_nonoverlapping(payload.as_ptr(), start.add(HEADER_BYTES), payload.len());
+                }
+                self.pointers.push(start.cast::<clap_event_header>().cast_const());
+                cursor += words;
+            } else if let Some(p) = encode(time, event, slot, key)? {
+                self.pointers.push(p);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn pointers(&self) -> &[*const clap_event_header] {
+        &self.pointers
+    }
+}
+
+/// An output event as the plugin sent it, its bytes still the plugin's.
+pub(crate) enum Decoded<'p> {
+    Plain(EventBody<'static>),
+    Sysex { port_index: u16, bytes: &'p [u8] },
+    Raw { space_id: u16, type_id: u16, payload: &'p [u8] },
+}
+
+fn opt<T>(raw: i64, make: impl FnOnce(i64) -> Option<T>) -> Option<Option<T>> {
+    if raw == -1 { Some(None) } else { make(raw).map(Some) }
+}
+
+fn read_address(note_id: i32, port: i16, channel: i16, key: i16) -> Option<NoteAddress> {
+    Some(NoteAddress {
+        note_id: opt(i64::from(note_id), |r| NoteId::new(i32::try_from(r).ok()?))?,
+        port_index: opt(i64::from(port), |r| PortIndex::new(i16::try_from(r).ok()?))?,
+        channel: opt(i64::from(channel), |r| MidiChannel::new(u8::try_from(r).ok()?))?,
+        key: opt(i64::from(key), |r| NoteNumber::new(u8::try_from(r).ok()?))?,
+    })
+}
+
+fn read_cookie(raw: *mut c_void, key: CookieKey) -> Option<Cookie> {
+    (!raw.is_null()).then_some(Cookie {
+        ptr: raw as usize,
+        instance: key.instance,
+        epoch: key.epoch,
+    })
+}
+
+fn read_expression(id: i32, value: f64) -> Option<Expression> {
+    Some(match id {
+        CLAP_NOTE_EXPRESSION_VOLUME if value > 0.0 && value <= 4.0 => Expression::Volume(Amplitude::new(value)?),
+        CLAP_NOTE_EXPRESSION_PAN => Expression::Pan(Pan::new(value)?),
+        CLAP_NOTE_EXPRESSION_TUNING if (-120.0..=120.0).contains(&value) => {
+            Expression::Tuning(Semitones::new(value))
+        }
+        CLAP_NOTE_EXPRESSION_VIBRATO => Expression::Vibrato(Normalized::new(value)?),
+        CLAP_NOTE_EXPRESSION_EXPRESSION => Expression::Expression(Normalized::new(value)?),
+        CLAP_NOTE_EXPRESSION_BRIGHTNESS => Expression::Brightness(Normalized::new(value)?),
+        CLAP_NOTE_EXPRESSION_PRESSURE => Expression::Pressure(Normalized::new(value)?),
+        _ => return None,
+    })
+}
+
+/// Reads one event the plugin pushed: its time, flags and what it is; `None` when a field is outside the
+/// ranges events.h states.
+///
+/// # Safety
+///
+/// `h` points to a readable event of `(*h).size` bytes, and a SysEx event's buffer to `size` bytes, valid
+/// for `'p`.
+pub(crate) unsafe fn decode<'p>(
+    h: *const clap_event_header,
+    key: CookieKey,
+) -> Option<(u32, EventFlags, Decoded<'p>)> {
+    // SAFETY: the caller's contract makes the header readable; a plugin's pointer may be unaligned.
+    let head = unsafe { h.read_unaligned() };
+    let size = head.size as usize;
+    if size < HEADER_BYTES {
+        return None;
+    }
+    let flags = EventFlags::from_bits_retain(head.flags);
+    let body_at = |needed: usize| (size >= needed).then_some(());
+    macro_rules! read {
+        ($t:ty) => {{
+            body_at(size_of::<$t>())?;
+            // SAFETY: `size >= size_of::<$t>()`, so the plugin's event holds the whole struct.
+            unsafe { h.cast::<$t>().read_unaligned() }
+        }};
+    }
+    let plain = |body| Some((head.time, flags, Decoded::Plain(body)));
+    if head.space_id == CLAP_CORE_EVENT_SPACE_ID {
+        match head.type_ {
+            CLAP_EVENT_NOTE_ON | CLAP_EVENT_NOTE_OFF => {
+                let e = read!(clap_event_note);
+                let note = Note {
+                    address: read_address(e.note_id, e.port_index, e.channel, e.key)?,
+                    velocity: Velocity::new(e.velocity)?,
+                };
+                return plain(if head.type_ == CLAP_EVENT_NOTE_ON {
+                    EventBody::NoteOn(note)
+                } else {
+                    EventBody::NoteOff(note)
+                });
+            }
+            CLAP_EVENT_NOTE_CHOKE | CLAP_EVENT_NOTE_END => {
+                // The velocity is ignored (events.h:157-159): never read, never refused.
+                let e = read!(clap_event_note);
+                let a = read_address(e.note_id, e.port_index, e.channel, e.key)?;
+                return plain(if head.type_ == CLAP_EVENT_NOTE_CHOKE {
+                    EventBody::NoteChoke(a)
+                } else {
+                    EventBody::NoteEnd(a)
+                });
+            }
+            CLAP_EVENT_NOTE_EXPRESSION => {
+                let e = read!(clap_event_note_expression);
+                return plain(EventBody::NoteExpression(NoteExpression {
+                    address: read_address(e.note_id, e.port_index, e.channel, e.key)?,
+                    expression: read_expression(e.expression_id, e.value)?,
+                }));
+            }
+            CLAP_EVENT_PARAM_VALUE => {
+                let e = read!(clap_event_param_value);
+                return plain(EventBody::ParamValue(ParamValue {
+                    param_id: ParamId::new(e.param_id),
+                    cookie: read_cookie(e.cookie, key),
+                    address: read_address(e.note_id, e.port_index, e.channel, e.key)?,
+                    value: e.value,
+                }));
+            }
+            CLAP_EVENT_PARAM_MOD => {
+                let e = read!(clap_event_param_mod);
+                return plain(EventBody::ParamMod(ParamMod {
+                    param_id: ParamId::new(e.param_id),
+                    cookie: read_cookie(e.cookie, key),
+                    address: read_address(e.note_id, e.port_index, e.channel, e.key)?,
+                    amount: e.amount,
+                }));
+            }
+            CLAP_EVENT_PARAM_GESTURE_BEGIN | CLAP_EVENT_PARAM_GESTURE_END => {
+                let e = read!(clap_event_param_gesture);
+                let id = ParamId::new(e.param_id);
+                return plain(if head.type_ == CLAP_EVENT_PARAM_GESTURE_BEGIN {
+                    EventBody::ParamGestureBegin(id)
+                } else {
+                    EventBody::ParamGestureEnd(id)
+                });
+            }
+            CLAP_EVENT_TRANSPORT => {
+                let e = read!(clap_event_transport);
+                return plain(EventBody::Transport(Transport {
+                    flags: TransportFlags::from_bits_retain(e.flags),
+                    song_pos_beats: BeatTime::from_raw(e.song_pos_beats),
+                    song_pos_seconds: SecTime::from_raw(e.song_pos_seconds),
+                    tempo: e.tempo,
+                    tempo_inc: e.tempo_inc,
+                    loop_start_beats: BeatTime::from_raw(e.loop_start_beats),
+                    loop_end_beats: BeatTime::from_raw(e.loop_end_beats),
+                    loop_start_seconds: SecTime::from_raw(e.loop_start_seconds),
+                    loop_end_seconds: SecTime::from_raw(e.loop_end_seconds),
+                    bar_start: BeatTime::from_raw(e.bar_start),
+                    bar_number: e.bar_number,
+                    tsig_num: e.tsig_num,
+                    tsig_denom: e.tsig_denom,
+                }));
+            }
+            CLAP_EVENT_MIDI => {
+                let e = read!(clap_event_midi);
+                return plain(EventBody::Midi(Midi {
+                    port_index: e.port_index,
+                    data: e.data,
+                }));
+            }
+            CLAP_EVENT_MIDI_SYSEX => {
+                let e = read!(clap_event_midi_sysex);
+                let bytes: &[u8] = if e.size == 0 {
+                    &[]
+                } else if e.buffer.is_null() {
+                    return None;
+                } else {
+                    // SAFETY: the caller's contract: the buffer holds `size` bytes for `'p`.
+                    unsafe { std::slice::from_raw_parts(e.buffer, e.size as usize) }
+                };
+                return Some((head.time, flags, Decoded::Sysex { port_index: e.port_index, bytes }));
+            }
+            CLAP_EVENT_MIDI2 => {
+                let e = read!(clap_event_midi2);
+                return plain(EventBody::Midi2(Midi2 {
+                    port_index: e.port_index,
+                    data: e.data,
+                }));
+            }
+            _ => {}
+        }
+    }
+    // Another space, or a core type this crate does not decode: the bytes after the header.
+    // SAFETY: the event holds `size` bytes, of which `HEADER_BYTES` are the header.
+    let payload = unsafe { std::slice::from_raw_parts(h.cast::<u8>().add(HEADER_BYTES), size - HEADER_BYTES) };
+    Some((
+        head.time,
+        flags,
+        Decoded::Raw {
+            space_id: head.space_id,
+            type_id: head.type_,
+            payload,
+        },
+    ))
+}
+
+/// A `RawEvent` as a plugin sent it.
+pub(crate) fn raw<'a>(space_id: u16, type_id: u16, payload: &'a [u8]) -> RawEvent<'a> {
+    RawEvent::from_plugin(space_id, type_id, payload)
+}
+
+/// A `MidiSysex` over `bytes`.
+pub(crate) fn sysex(port_index: u16, bytes: &[u8]) -> MidiSysex<'_> {
+    MidiSysex {
+        port_index,
+        buffer: bytes,
+    }
+}

@@ -25,6 +25,7 @@ bitflags.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tutti-units.workspace = true
+tutti-units-buffers.workspace = true
 tutti-buffers.workspace = true
 tutti-events.workspace = true
 tutti-midi1.workspace = true

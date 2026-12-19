@@ -1,0 +1,839 @@
+//! `clap_plugin` (plugin.h): a plugin instance, its descriptor, and its lifecycle as types.
+//!
+//! CLAP's thread annotations are where a method exists: [`Plugin<S>`] is the main-thread handle, in the
+//! state [`Inactive`] or [`Active`]; [`Processor`] is the `Send` half that
+//! [`activate`](Plugin::activate) splits off, and [`AudioThread`] is the audio-thread role it hands out,
+//! one block at a time.
+
+use std::ffi::{CStr, c_char, c_void};
+use std::fmt;
+use std::marker::PhantomData;
+use std::mem::ManuallyDrop;
+use std::ptr::{self, NonNull};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use clap_sys::ext::audio_ports::{CLAP_AUDIO_PORT_SUPPORTS_64BITS, CLAP_EXT_AUDIO_PORTS, clap_audio_port_info, clap_plugin_audio_ports};
+use clap_sys::factory::plugin_factory::clap_plugin_factory;
+use clap_sys::id::CLAP_INVALID_ID;
+use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
+use tutti_buffers::MaxBlock;
+use std::sync::MutexGuard;
+use tutti_rt_lock::Mutex;
+use tutti_units::tutti_rt_metrics::{Counter, CounterWriter};
+use tutti_rt_scope::ControlDrop;
+use tutti_units::{Losses, SampleRate};
+use tutti_units_buffers::Samples;
+
+use crate::callbacks::HostBlock;
+use crate::entry::Entry;
+use crate::error::{ActivateError, DeactivateError, Error, ErrorKind, Operation};
+use crate::events::EventCapacity;
+use crate::host::{Host, Notices};
+use crate::process::{Scratch, run_process};
+use crate::shared::Shared;
+use crate::version::Version;
+
+/// Names one plugin instance in what the plugin told the host and in the host traits' calls.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::plugin::InstanceId;
+///
+/// fn wants(id: InstanceId) -> u64 { id.get() }
+/// # let _ = wants;
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct InstanceId(u64);
+
+impl InstanceId {
+    /// A new id, unique in this process.
+    pub(crate) fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// The id as a number.
+    #[must_use]
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// A plugin's description (`clap_plugin_descriptor`), an owned copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Descriptor {
+    /// The CLAP version the plugin was built against.
+    pub clap_version: Version,
+    /// The plugin's unique id, a reverse domain name.
+    pub id: String,
+    /// The plugin's name.
+    pub name: String,
+    /// The vendor, if the plugin gives one.
+    pub vendor: Option<String>,
+    /// The plugin's web page.
+    pub url: Option<String>,
+    /// The manual's URL.
+    pub manual_url: Option<String>,
+    /// The support page's URL.
+    pub support_url: Option<String>,
+    /// The plugin's version text.
+    pub version: Option<String>,
+    /// A short description.
+    pub description: Option<String>,
+    /// The feature strings; the [`plugin_features`](crate::plugin_features) consts compare against them.
+    pub features: Vec<String>,
+}
+
+fn utf8_error(source: std::str::Utf8Error) -> Error {
+    Error::with_source(
+        Operation::Descriptor,
+        ErrorKind::Io,
+        "a descriptor string is not UTF-8",
+        source,
+    )
+}
+
+/// # Safety
+///
+/// `s` is null or a NUL-terminated string valid for the call.
+unsafe fn optional(s: *const c_char) -> Result<Option<String>, Error> {
+    if s.is_null() {
+        return Ok(None);
+    }
+    // SAFETY: the caller's contract.
+    let text = unsafe { CStr::from_ptr(s) };
+    text.to_str().map(|t| Some(t.to_owned())).map_err(utf8_error)
+}
+
+/// # Safety
+///
+/// `d` is null or a descriptor whose strings are valid for the call.
+pub(crate) unsafe fn read_descriptor(d: *const clap_plugin_descriptor) -> Result<Option<Descriptor>, Error> {
+    // SAFETY: the caller's contract.
+    let Some(d) = (unsafe { d.as_ref() }) else {
+        return Ok(None);
+    };
+    let missing = || Error::new(Operation::Descriptor, ErrorKind::InvalidInput, "a descriptor has no id or name");
+    // SAFETY: the caller's contract covers every string of the descriptor.
+    unsafe {
+        let mut features = Vec::new();
+        if !d.features.is_null() {
+            let mut at = d.features;
+            while !(*at).is_null() {
+                features.push(optional(*at)?.unwrap_or_default());
+                at = at.add(1);
+            }
+        }
+        Ok(Some(Descriptor {
+            clap_version: Version::from_raw(d.clap_version),
+            id: optional(d.id)?.ok_or_else(missing)?,
+            name: optional(d.name)?.ok_or_else(missing)?,
+            vendor: optional(d.vendor)?,
+            url: optional(d.url)?,
+            manual_url: optional(d.manual_url)?,
+            support_url: optional(d.support_url)?,
+            version: optional(d.version)?,
+            description: optional(d.description)?,
+            features,
+        }))
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// A state a [`Plugin`] has on the main thread: [`Inactive`] or [`Active`].
+pub trait Main: sealed::Sealed {}
+
+/// The state of a plugin that is not activated: CLAP's `[main-thread & !active]` calls exist here.
+#[derive(Debug)]
+pub struct Inactive;
+/// The state of an activated plugin: CLAP's `[main-thread & active]` calls exist here.
+#[derive(Debug)]
+pub struct Active;
+/// The audio-thread context of an extension view.
+#[derive(Debug)]
+pub struct Audio;
+
+impl sealed::Sealed for Inactive {}
+impl sealed::Sealed for Active {}
+impl Main for Inactive {}
+impl Main for Active {}
+
+/// A `clap_plugin` the typestate lets one thread at a time call.
+#[derive(Clone, Copy)]
+pub(crate) struct PluginPtr(pub(crate) NonNull<clap_plugin>);
+
+// SAFETY: the pointer is only called through the rules of CLAP's thread annotations, which the `Plugin`
+// (main thread) and the audio-thread role (one holder at a time) enforce; the plugin is trusted to follow
+// CLAP.
+unsafe impl Send for PluginPtr {}
+// SAFETY: as above; `get_extension` is the one call CLAP allows from any thread.
+unsafe impl Sync for PluginPtr {}
+
+impl PluginPtr {
+    pub(crate) fn get(&self) -> &clap_plugin {
+        // SAFETY: the plugin is live until `destroy`, which runs after every holder of a `PluginPtr`
+        // has stopped calling (the role is `gone`).
+        unsafe { self.0.as_ref() }
+    }
+}
+
+/// One declared audio port.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PortDecl {
+    pub(crate) id: u32,
+    pub(crate) channels: u32,
+    pub(crate) supports_64: bool,
+    pub(crate) pair: u32,
+    /// Where the port's channel pointers start in the scratch table.
+    pub(crate) offset: usize,
+}
+
+/// The audio ports a plugin declared when it was activated.
+#[derive(Debug, Default)]
+pub(crate) struct PortLayout {
+    pub(crate) inputs: Vec<PortDecl>,
+    pub(crate) outputs: Vec<PortDecl>,
+}
+
+const MAX_PORTS: u32 = 4096;
+
+fn read_layout(plugin: &clap_plugin) -> Result<PortLayout, &'static str> {
+    let Some(get_extension) = plugin.get_extension else {
+        return Ok(PortLayout::default());
+    };
+    let plugin_ptr: *const clap_plugin = plugin;
+    // SAFETY: `get_extension` is the plugin's, called with its own pointer and a NUL-terminated id.
+    let ext = unsafe { get_extension(plugin_ptr, CLAP_EXT_AUDIO_PORTS.as_ptr()) }
+        .cast::<clap_plugin_audio_ports>();
+    // SAFETY: a non-null extension pointer is a `clap_plugin_audio_ports` the plugin keeps.
+    let Some(ports) = (unsafe { ext.as_ref() }) else {
+        return Ok(PortLayout::default());
+    };
+    let (Some(count), Some(get)) = (ports.count, ports.get) else {
+        return Err("the plugin's audio-ports extension is incomplete");
+    };
+    let mut offset = 0usize;
+    let mut read = |is_input: bool| -> Result<Vec<PortDecl>, &'static str> {
+        // SAFETY: the plugin's own function, called as CLAP's audio-ports.h says.
+        let n = unsafe { count(plugin_ptr, is_input) };
+        if n > MAX_PORTS {
+            return Err("the plugin declares too many audio ports");
+        }
+        let mut decls = Vec::with_capacity(n as usize);
+        for index in 0..n {
+            let mut info = clap_audio_port_info {
+                id: 0,
+                name: [0; 256],
+                flags: 0,
+                channel_count: 0,
+                port_type: ptr::null(),
+                in_place_pair: CLAP_INVALID_ID,
+            };
+            // SAFETY: as above; `info` is a writable `clap_audio_port_info`.
+            if !unsafe { get(plugin_ptr, index, is_input, &raw mut info) } {
+                return Err("the plugin refused to describe a port it counted");
+            }
+            decls.push(PortDecl {
+                id: info.id,
+                channels: info.channel_count,
+                supports_64: info.flags & CLAP_AUDIO_PORT_SUPPORTS_64BITS != 0,
+                pair: info.in_place_pair,
+                offset,
+            });
+            offset = offset
+                .checked_add(info.channel_count as usize)
+                .ok_or("the ports declare too many channels")?;
+        }
+        Ok(decls)
+    };
+    // Outputs first: their tables come first in the scratch.
+    let outputs = read(false)?;
+    let inputs = read(true)?;
+    Ok(PortLayout { inputs, outputs })
+}
+
+/// The audio-thread role's state, behind the role's lock.
+pub(crate) struct RoleState {
+    pub(crate) gone: bool,
+    pub(crate) processing: bool,
+    /// The least steady time the next block may set.
+    pub(crate) next_steady: Option<u64>,
+    pub(crate) scratch: Scratch,
+    pub(crate) refused: CounterWriter<Losses>,
+}
+
+/// One activation's audio-thread role.
+pub(crate) struct Role {
+    pub(crate) plugin: PluginPtr,
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) layout: PortLayout,
+    pub(crate) min_frames: u32,
+    pub(crate) max_frames: u32,
+    pub(crate) capacity: EventCapacity,
+    pub(crate) state: Mutex<RoleState>,
+}
+
+struct Inner {
+    plugin: PluginPtr,
+    descriptor: Descriptor,
+    shared: Arc<Shared>,
+    role: Option<Arc<Role>>,
+    // Dropped after `destroy`: the plugin may call the host until then, and the host's library must stay
+    // loaded until the plugin is gone.
+    _host: Box<HostBlock>,
+    _entry: Entry,
+}
+
+/// A plugin instance on the main thread, in the state `S`.
+///
+/// It is `!Send`: a plugin's main-thread calls stay on the thread of its [`Host`]. Every method that can make
+/// the plugin run code takes `&mut self` (or `self`), because the plugin may call back into the host's
+/// main-thread tables during any call into it.
+///
+/// Dropping it runs CLAP's order: deactivate if it is active, then `destroy`. The drop of an active plugin
+/// waits for a block another thread is processing; it panics, and leaks the instance instead of
+/// destroying it, if this thread itself holds the plugin's [`AudioThread`] (a bug as a second `RefCell`
+/// borrow is). [`close`](Self::close) is the call that never waits.
+pub struct Plugin<S: Main = Inactive> {
+    inner: ManuallyDrop<Box<Inner>>,
+    _state: PhantomData<(S, *const ())>,
+}
+
+impl<S: Main> fmt::Debug for Plugin<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Plugin")
+            .field("id", &self.inner.shared.id)
+            .field("plugin", &self.inner.descriptor.id)
+            .field("active", &self.inner.role.is_some())
+            .finish()
+    }
+}
+
+fn calling(what: &'static str) -> Error {
+    Error::new(Operation::CreatePlugin, ErrorKind::Refused, what)
+}
+
+impl Inner {
+    /// Calls the plugin's `destroy`: the last call into it.
+    fn destroy_plugin(&self) {
+        if let Some(destroy) = self.plugin.get().destroy {
+            // SAFETY: the plugin's own `destroy`, once, on the main thread, with no call outstanding.
+            unsafe { destroy(self.plugin.0.as_ptr()) };
+        }
+    }
+
+    /// Deactivates the active plugin: takes the role (waiting for a block in flight when `wait`), stops
+    /// processing if it is on, calls `deactivate` and ends the activation.
+    fn deactivate(&mut self, wait: bool) -> Result<(), Error> {
+        let Some(role) = self.role.clone() else {
+            return Ok(());
+        };
+        let busy = || Error::new(Operation::Deactivate, ErrorKind::Busy, "the audio-thread role is held");
+        if self.shared.holds_via_enter() {
+            // This thread holds an `AudioThread`: waiting for it could never end.
+            return Err(busy());
+        }
+        let mut state = if wait {
+            role.state.lock()
+        } else {
+            role.state.try_lock().ok_or_else(busy)?
+        };
+        self.shared.hold(false);
+        let plugin = self.plugin.0.as_ptr();
+        if state.processing {
+            if let Some(stop) = self.plugin.get().stop_processing {
+                // SAFETY: the plugin's own call; this thread holds the role, so it is the audio thread.
+                unsafe { stop(plugin) };
+            }
+            state.processing = false;
+        }
+        if let Some(deactivate) = self.plugin.get().deactivate {
+            // SAFETY: as above, `[main-thread & active]`.
+            unsafe { deactivate(plugin) };
+        }
+        state.gone = true;
+        self.shared.release();
+        drop(state);
+        self.role = None;
+        Ok(())
+    }
+
+    /// Deactivates if active, then destroys, then drops the host and the entry, in that order.
+    fn finish(mut self: Box<Self>, wait: bool) -> Result<(), Box<Inner>> {
+        if self.role.is_some() {
+            if self.shared.holds_via_enter() && !wait {
+                return Err(self);
+            }
+            if self.shared.holds_via_enter() && !wait {
+                return Err(self);
+            }
+            if self.shared.holds_via_enter() {
+                // Leak: destroying the instance under a live `AudioThread` would be a use after free.
+                std::mem::forget(self);
+                assert!(
+                    std::thread::panicking(),
+                    "a Plugin was dropped on the thread that holds its AudioThread"
+                );
+                return Ok(());
+            }
+            if self.deactivate(wait).is_err() {
+                return Err(self);
+            }
+        }
+        self.destroy_plugin();
+        self.shared.drain_panics();
+        Ok(())
+    }
+}
+
+impl<S: Main> Drop for Plugin<S> {
+    fn drop(&mut self) {
+        // SAFETY: `inner` is taken once: here, or by `into_inner`, which never runs this drop.
+        let inner = unsafe { ManuallyDrop::take(&mut self.inner) };
+        // `wait` is true, so `finish` only fails if it is not waiting.
+        let _ = inner.finish(true);
+    }
+}
+
+impl<S: Main> Plugin<S> {
+    fn wrap(inner: Box<Inner>) -> Self {
+        Self {
+            inner: ManuallyDrop::new(inner),
+            _state: PhantomData,
+        }
+    }
+
+    fn into_inner(self) -> Box<Inner> {
+        let mut this = ManuallyDrop::new(self);
+        // SAFETY: `this` is never dropped, so `inner` is taken once.
+        unsafe { ManuallyDrop::take(&mut this.inner) }
+    }
+
+    /// Calls `on_main_thread` (`[main-thread]`): the host's answer to a
+    /// [`CALLBACK`](crate::host::Requests::CALLBACK) request.
+    pub fn on_main_thread(&mut self) {
+        if let Some(call) = self.inner.plugin.get().on_main_thread {
+            // SAFETY: the plugin's own call, on the main thread (`Plugin` is `!Send`).
+            unsafe { call(self.inner.plugin.0.as_ptr()) };
+        }
+    }
+
+    /// The plugin's descriptor, as `clap_plugin::desc` gave it when the plugin was made.
+    #[must_use]
+    pub fn descriptor(&self) -> &Descriptor {
+        &self.inner.descriptor
+    }
+
+    /// The id naming this plugin in what it told the host.
+    #[must_use]
+    pub fn id(&self) -> InstanceId {
+        self.inner.shared.id
+    }
+
+    /// What the plugin told the host since the last take, and clears it. Wait-free apart from freeing the
+    /// panic payloads caught on realtime threads, which it does here, on the thread that may free.
+    #[must_use]
+    pub fn take_notices(&self) -> Notices {
+        self.inner.shared.drain_panics();
+        Notices {
+            requests: self.inner.shared.take_requests(),
+        }
+    }
+
+    /// How many host callbacks of this plugin panicked and were stopped.
+    #[must_use]
+    pub fn panicked(&self) -> u64 {
+        self.inner.shared.panicked()
+    }
+
+    /// What `get_extension` gives for `id`, for an extension this crate does not know. Using the pointer is
+    /// the caller's `unsafe`. `get_extension` is `[thread-safe]`, but it runs plugin code, so it takes
+    /// `&mut self`.
+    pub fn raw_extension(&mut self, id: &CStr) -> Option<NonNull<c_void>> {
+        raw_extension(self.inner.plugin, id)
+    }
+
+    /// Deactivates if needed and destroys the plugin without waiting.
+    ///
+    /// # Errors
+    ///
+    /// Gives the plugin back while another thread holds its [`AudioThread`], or this one does: retry later.
+    pub fn close(self) -> Result<(), Self> {
+        let inner = self.into_inner();
+        match inner.finish(false) {
+            Ok(()) => Ok(()),
+            Err(inner) => Err(Self::wrap(inner)),
+        }
+    }
+}
+
+fn raw_extension(plugin: PluginPtr, id: &CStr) -> Option<NonNull<c_void>> {
+    let get = plugin.get().get_extension?;
+    // SAFETY: the plugin's own function with its pointer and a NUL-terminated id.
+    NonNull::new(unsafe { get(plugin.0.as_ptr(), id.as_ptr()) }.cast_mut())
+}
+
+impl Plugin<Inactive> {
+    /// Makes a plugin: the factory's `create_plugin` and the plugin's `init`.
+    pub(crate) fn create(
+        entry: &Entry,
+        factory: NonNull<clap_plugin_factory>,
+        host: &Host,
+        plugin_id: &str,
+    ) -> Result<Self, Error> {
+        let fail = |kind, reason| Error::new(Operation::CreatePlugin, kind, reason);
+        let id = std::ffi::CString::new(plugin_id).map_err(|e| {
+            Error::with_source(
+                Operation::CreatePlugin,
+                ErrorKind::InvalidInput,
+                "the plugin id holds a NUL byte",
+                e,
+            )
+        })?;
+        if !host.main.thread().is_current() {
+            return Err(fail(ErrorKind::InvalidInput, "not on the host's main thread"));
+        }
+        // SAFETY: the factory lives as long as the entry, which the caller borrows.
+        let Some(create) = (unsafe { factory.as_ref() }).create_plugin else {
+            return Err(calling("the factory has no create_plugin"));
+        };
+        let shared = Arc::new(Shared::new(InstanceId::next(), host.main.thread()));
+        let block = HostBlock::new(host, Arc::clone(&shared));
+        // SAFETY: CLAP makes `create_plugin` thread-safe; the host block outlives the plugin (it is dropped
+        // after `destroy`) and `id` is NUL-terminated.
+        let raw = unsafe { create(factory.as_ptr(), block.clap_host(), id.as_ptr()) };
+        let Some(plugin) = NonNull::new(raw.cast_mut()).map(PluginPtr) else {
+            return Err(calling("the factory refused to create the plugin"));
+        };
+        let destroy = || {
+            if let Some(destroy) = plugin.get().destroy {
+                // SAFETY: the plugin's own `destroy`, once, with no call outstanding.
+                unsafe { destroy(plugin.0.as_ptr()) };
+            }
+        };
+        let initialized = match plugin.get().init {
+            // SAFETY: the plugin's own `init`, on the main thread, right after creation.
+            Some(init) => unsafe { init(plugin.0.as_ptr()) },
+            None => false,
+        };
+        if !initialized {
+            destroy();
+            return Err(calling("the plugin's init returned false"));
+        }
+        // SAFETY: `desc` is the plugin's descriptor, valid while the plugin lives.
+        let descriptor = match unsafe { read_descriptor(plugin.get().desc) } {
+            Ok(Some(descriptor)) => descriptor,
+            Ok(None) => {
+                destroy();
+                return Err(calling("the plugin has no descriptor"));
+            }
+            Err(error) => {
+                destroy();
+                return Err(error);
+            }
+        };
+        Ok(Self::wrap(Box::new(Inner {
+            plugin,
+            descriptor,
+            shared,
+            role: None,
+            _host: block,
+            _entry: entry.clone(),
+        })))
+    }
+
+    /// Activates the plugin (`[main-thread & !active]`), and splits it into the main-thread
+    /// [`Plugin<Active>`] and the [`Processor`] that takes the audio-thread role.
+    ///
+    /// `min_frames` and `max_frames` are the smallest and largest block `process` will be given, both in
+    /// `1..=i32::MAX` (plugin.h:61-67), `min_frames <= max_frames`. `events` is the most input events, and
+    /// raw-event bytes, one `process` takes: the C event structs the plugin reads are built into scratch
+    /// reserved here, so the audio thread allocates nothing.
+    ///
+    /// The plugin's audio ports are read here, and every `process` is checked against them.
+    ///
+    /// # Errors
+    ///
+    /// Gives the plugin back, still inactive, in an [`ActivateError`]: [`ErrorKind::InvalidInput`] for a
+    /// frame count outside the range, [`ErrorKind::Refused`] when the plugin's `activate` returns false or
+    /// its ports cannot be read.
+    pub fn activate(
+        self,
+        sample_rate: SampleRate,
+        min_frames: Samples,
+        max_frames: MaxBlock,
+        events: EventCapacity,
+    ) -> Result<(Plugin<Active>, Processor), ActivateError> {
+        let limit = i32::MAX as usize;
+        let invalid = |reason| Error::new(Operation::Activate, ErrorKind::InvalidInput, reason);
+        let (min, max) = (min_frames.get(), max_frames.get());
+        let bad = if min == 0 || min > limit {
+            Some("min_frames is outside 1..=i32::MAX")
+        } else if max > limit {
+            Some("max_frames is above i32::MAX")
+        } else if min > max {
+            Some("min_frames is above max_frames")
+        } else {
+            None
+        };
+        if let Some(reason) = bad {
+            return Err(ActivateError {
+                plugin: self,
+                error: invalid(reason),
+            });
+        }
+        let mut inner = self.into_inner();
+        match inner.activate_inner(sample_rate, min, max, events) {
+            Ok(processor) => Ok((Plugin::wrap(inner), processor)),
+            Err(error) => Err(ActivateError {
+                plugin: Plugin::wrap(inner),
+                error,
+            }),
+        }
+    }
+}
+
+impl Inner {
+    fn activate_inner(
+        &mut self,
+        sample_rate: SampleRate,
+        min: usize,
+        max: usize,
+        capacity: EventCapacity,
+    ) -> Result<Processor, Error> {
+        let refused = |reason| Error::new(Operation::Activate, ErrorKind::Refused, reason);
+        let layout = read_layout(self.plugin.get()).map_err(refused)?;
+        let Some(activate) = self.plugin.get().activate else {
+            return Err(refused("the plugin has no activate"));
+        };
+        // SAFETY: the plugin's own call, `[main-thread & !active]`; the frame counts fit `u32` (checked).
+        let accepted = unsafe {
+            activate(
+                self.plugin.0.as_ptr(),
+                sample_rate.get(),
+                min as u32,
+                max as u32,
+            )
+        };
+        if !accepted {
+            return Err(refused("the plugin refused to activate"));
+        }
+        let (writer, losses) = tutti_units::tutti_rt_metrics::counter::<Losses>();
+        let role = Arc::new(Role {
+            plugin: self.plugin,
+            shared: Arc::clone(&self.shared),
+            min_frames: min as u32,
+            max_frames: max as u32,
+            capacity,
+            state: Mutex::new(RoleState {
+                gone: false,
+                processing: false,
+                next_steady: None,
+                scratch: Scratch::new(&layout, capacity),
+                refused: writer,
+            }),
+            layout,
+        });
+        self.role = Some(Arc::clone(&role));
+        Ok(Processor {
+            role,
+            refused: losses,
+            _control: ControlDrop::new(),
+        })
+    }
+}
+
+impl Plugin<Active> {
+    /// Deactivates the plugin (`[main-thread & active]`): takes the audio-thread role (waiting for a block
+    /// another thread is processing; offline it is this thread's), stops processing if it is on, and
+    /// deactivates. This activation's [`Processor`] then answers [`ErrorKind::Gone`].
+    ///
+    /// # Errors
+    ///
+    /// Gives the plugin back with [`ErrorKind::Busy`] when this thread itself holds an [`AudioThread`] of
+    /// this plugin, because the wait could never end.
+    pub fn deactivate(self) -> Result<Plugin<Inactive>, DeactivateError> {
+        let mut inner = self.into_inner();
+        match inner.deactivate(true) {
+            Ok(()) => Ok(Plugin::wrap(inner)),
+            Err(error) => Err(DeactivateError {
+                plugin: Plugin::wrap(inner),
+                error,
+            }),
+        }
+    }
+}
+
+/// The audio-thread half of an activated plugin: `Send`, so it moves to the audio callback.
+///
+/// It holds the activation's role and the scratch reserved at [`activate`](Plugin::activate), and nothing of
+/// the app's: dropping it on the audio thread, at a stream's teardown, runs no app code. Dropping it inside a
+/// realtime scope is a debug-build panic.
+pub struct Processor {
+    role: Arc<Role>,
+    refused: Counter<Losses>,
+    _control: ControlDrop<Processor>,
+}
+
+impl fmt::Debug for Processor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Processor").finish_non_exhaustive()
+    }
+}
+
+impl Processor {
+    /// Takes the audio-thread role for one block, without waiting.
+    ///
+    /// Hold the [`AudioThread`] for one block: a caller that keeps it across blocks makes
+    /// [`deactivate`](Plugin::deactivate) and the drop of the plugin wait that long.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Gone`] when the activation has ended, [`ErrorKind::Busy`] when the role is held (the main
+    /// thread is deactivating).
+    pub fn enter(&mut self) -> Result<AudioThread<'_>, Error> {
+        let role = &*self.role;
+        let Some(guard) = role.state.try_lock() else {
+            return Err(Error::new(Operation::Enter, ErrorKind::Busy, "the audio-thread role is held"));
+        };
+        if guard.gone {
+            return Err(Error::new(Operation::Enter, ErrorKind::Gone, "the plugin was deactivated"));
+        }
+        role.shared.hold(true);
+        Ok(AudioThread { role, guard })
+    }
+
+    /// How many events the plugin pushed that [`OutEvents`](crate::process::OutEvents) refused, over this
+    /// activation: cumulative, never reset on read. A full list or an event out of order, at or past the
+    /// block, or outside CLAP's ranges is refused.
+    #[must_use]
+    pub fn refused_events(&self) -> Losses {
+        self.refused.get()
+    }
+}
+
+/// The audio-thread role, held: CLAP's `[audio-thread]` calls.
+///
+/// It is made by [`Processor::enter`] and releases the role when dropped.
+pub struct AudioThread<'a> {
+    role: &'a Role,
+    guard: MutexGuard<'a, RoleState>,
+}
+
+impl fmt::Debug for AudioThread<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AudioThread")
+            .field("processing", &self.guard.processing)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for AudioThread<'_> {
+    fn drop(&mut self) {
+        self.role.shared.release();
+    }
+}
+
+impl AudioThread<'_> {
+    fn error(operation: Operation, kind: ErrorKind, reason: &'static str) -> Error {
+        Error::new(operation, kind, reason)
+    }
+
+    /// `start_processing` (`[audio-thread & active & !processing]`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::AlreadyProcessing`], or [`ErrorKind::Refused`] when the plugin returns false.
+    pub fn start_processing(&mut self) -> Result<(), Error> {
+        let op = Operation::StartProcessing;
+        if self.guard.processing {
+            return Err(Self::error(op, ErrorKind::AlreadyProcessing, "the plugin is already processing"));
+        }
+        let plugin = self.role.plugin;
+        let Some(start) = plugin.get().start_processing else {
+            return Err(Self::error(op, ErrorKind::Refused, "the plugin has no start_processing"));
+        };
+        // SAFETY: the plugin's own call; this thread holds the audio-thread role.
+        if !unsafe { start(plugin.0.as_ptr()) } {
+            return Err(Self::error(op, ErrorKind::Refused, "the plugin refused to start processing"));
+        }
+        self.guard.processing = true;
+        Ok(())
+    }
+
+    /// `stop_processing` (`[audio-thread & active & processing]`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::NotProcessing`].
+    pub fn stop_processing(&mut self) -> Result<(), Error> {
+        if !self.guard.processing {
+            return Err(Self::error(
+                Operation::StopProcessing,
+                ErrorKind::NotProcessing,
+                "the plugin is not processing",
+            ));
+        }
+        let plugin = self.role.plugin;
+        if let Some(stop) = plugin.get().stop_processing {
+            // SAFETY: the plugin's own call; this thread holds the audio-thread role.
+            unsafe { stop(plugin.0.as_ptr()) };
+        }
+        self.guard.processing = false;
+        Ok(())
+    }
+
+    /// `reset` (`[audio-thread & active]`): clears the plugin's state, and lets the next block's steady time
+    /// go backward (plugin.h:87).
+    pub fn reset(&mut self) {
+        let plugin = self.role.plugin;
+        if let Some(reset) = plugin.get().reset {
+            // SAFETY: the plugin's own call; this thread holds the audio-thread role.
+            unsafe { reset(plugin.0.as_ptr()) };
+        }
+        self.guard.next_steady = None;
+    }
+
+    /// Processes one block (`[audio-thread & active & processing]`).
+    ///
+    /// Nothing is allocated. Before the plugin is called, the arguments are checked against what the plugin
+    /// declared at activation, and the call is refused with [`ErrorKind::InvalidInput`] when: the frame
+    /// count is outside the activation's `[min, max]`; the port or channel counts differ; a buffer does not
+    /// hold exactly `frames`; `F` is `f64` and a port lacks `SUPPORTS_64BITS`; an `InPlace` input is not a
+    /// declared pair of an output of this call; the input events are for another block length, number more
+    /// than the activation's capacity, or hold a value outside CLAP's range; or the steady time goes
+    /// backward (it may only after [`reset`](Self::reset) and at a new activation).
+    ///
+    /// # Errors
+    ///
+    /// The refusals above, [`ErrorKind::NotProcessing`] when the plugin is not processing, and
+    /// [`ErrorKind::Refused`] when the plugin returns `CLAP_PROCESS_ERROR`.
+    pub fn process<F: tutti_buffers::Float>(
+        &mut self,
+        process: crate::process::Process<'_, '_, '_, F>,
+    ) -> Result<crate::process::ProcessStatus, Error> {
+        run_process(self.role, &mut self.guard, process)
+    }
+
+    /// Whether the plugin is processing.
+    #[must_use]
+    pub fn is_processing(&self) -> bool {
+        self.guard.processing
+    }
+
+    /// How many host callbacks of this plugin panicked and were stopped.
+    #[must_use]
+    pub fn panicked(&self) -> u64 {
+        self.role.shared.panicked()
+    }
+
+    /// What `get_extension` gives for `id`; see [`Plugin::raw_extension`].
+    pub fn raw_extension(&mut self, id: &CStr) -> Option<NonNull<c_void>> {
+        raw_extension(self.role.plugin, id)
+    }
+}
