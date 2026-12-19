@@ -298,6 +298,12 @@ fn progress_and_cancelation_reach_the_plugin_while_the_job_runs() {
     let (_plugin, _processor) = plugin.finish(done).unwrap();
 }
 
+/// A bound on waiting for the job to report, far past what a started thread needs: it guards a hang only.
+const YIELD_LIMIT: u32 = 100_000_000;
+/// How long the helper lets the drop run before the call is released: the drop that did not wait would
+/// have destroyed the plugin by then, which `destroy` records.
+const DROP_WINDOW_YIELDS: u32 = 10_000;
+
 #[test]
 fn close_gives_the_plugin_back_while_a_job_runs() {
     let lib = lib();
@@ -329,14 +335,19 @@ fn a_drop_cancels_a_running_job_and_waits_for_its_call_before_destroying_the_plu
     lib.set_draft_mode(mode::BG_REPORT | mode::BG_UNTIL_CANCELED | mode::BG_TAIL_GATE);
     lib.gate(0);
     let runner = std::thread::spawn(move || job.run());
-    while plugin.progress().fraction.is_none() {
+    // The job reports once it is inside the plugin; a generous count of yields guards a job that never does.
+    for attempt in 0.. {
+        if plugin.progress().fraction.is_some() {
+            break;
+        }
+        assert!(attempt < YIELD_LIMIT, "the job never reported progress");
         std::thread::yield_now();
     }
     std::thread::scope(|s| {
         s.spawn(|| {
             // The call passed the cancelation loop: the drop has canceled the job.
             lib.gate(1);
-            for _ in 0..10_000 {
+            for _ in 0..DROP_WINDOW_YIELDS {
                 std::thread::yield_now();
             }
             lib.gate(2);

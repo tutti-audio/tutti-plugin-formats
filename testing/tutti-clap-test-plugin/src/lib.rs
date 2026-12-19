@@ -529,6 +529,24 @@ static MASK_USED: AtomicBool = AtomicBool::new(false);
 /// Whether `process` has entered, and whether it may go on.
 static GATE: Mutex<(bool, bool)> = Mutex::new((false, false));
 static GATE_CHANGED: Condvar = Condvar::new();
+
+/// Waits on the gate until `done` holds. A gate no one opens fails after a minute, naming the wait and the
+/// gate's state `(entered, released)`, so a deadlocked test is a named failure and not a hung job.
+fn wait_gate<'a>(
+    gate: std::sync::MutexGuard<'a, (bool, bool)>,
+    what: &str,
+    done: fn(&(bool, bool)) -> bool,
+) -> std::sync::MutexGuard<'a, (bool, bool)> {
+    let (gate, timeout) = GATE_CHANGED
+        .wait_timeout_while(gate, std::time::Duration::from_secs(60), |g| !done(g))
+        .unwrap();
+    assert!(
+        !timeout.timed_out(),
+        "the gate was not opened within 60 s while waiting for {what}: (entered, released) = {:?}",
+        *gate
+    );
+    gate
+}
 /// Which extensions `get_extension` gives, and which of those only under their compat id.
 static EXTS: AtomicU32 = AtomicU32::new(ext::ALL);
 static COMPAT_ONLY: AtomicU32 = AtomicU32::new(0);
@@ -598,9 +616,7 @@ pub extern "C" fn tutti_test_gate(operation: u32) {
     match operation {
         0 => *gate = (false, false),
         1 => {
-            while !gate.0 {
-                gate = GATE_CHANGED.wait(gate).unwrap();
-            }
+            drop(wait_gate(gate, "a call to enter", |g| g.0));
         }
         _ => {
             gate.1 = true;
@@ -614,9 +630,7 @@ fn block_on_gate() {
     let mut gate = GATE.lock().unwrap();
     gate.0 = true;
     GATE_CHANGED.notify_all();
-    while !gate.1 {
-        gate = GATE_CHANGED.wait(gate).unwrap();
-    }
+    let _gate = wait_gate(gate, "the test to release the gate", |g| g.1);
 }
 
 /// Chooses the extensions `get_extension` gives (`present`, [`ext`] bits) and which of them it gives only
@@ -2299,9 +2313,7 @@ unsafe fn process_body(
             let mut gate = GATE.lock().unwrap();
             gate.0 = true;
             GATE_CHANGED.notify_all();
-            while !gate.1 {
-                gate = GATE_CHANGED.wait(gate).unwrap();
-            }
+            let _gate = wait_gate(gate, "the test to release the gate", |g| g.1);
         }
         if let Some(t) = p.transport.as_ref() {
             let mut r = rec(kind::TRANSPORT, me.serial);
