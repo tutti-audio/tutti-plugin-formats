@@ -389,6 +389,10 @@ pub mod mode {
     /// The plugin pushes events that break events.h's layout rules, each in a heap block of exactly its
     /// `size`: see `push_malformed`.
     pub const PUSH_MALFORMED: u32 = 16384;
+    /// `stop_processing` signals the gate and blocks until it is released.
+    pub const BLOCK_STOP: u32 = 32768;
+    /// `deactivate` signals the gate and blocks until it is released.
+    pub const BLOCK_DEACTIVATE: u32 = 65536;
 }
 
 /// Operations of [`tutti_test_host_call`].
@@ -1103,7 +1107,11 @@ unsafe extern "C" fn plugin_deactivate(plugin: *const clap_plugin) {
     r.i[0] = unsafe { tc.as_ref() }.map_or(-1, |t| {
         i64::from(unsafe { (t.is_audio_thread.unwrap())(me.host) })
     });
+    r.i[1] = i64::from(IN_PROCESS.load(Ordering::SeqCst));
     record(r);
+    if MODE.load(Ordering::SeqCst) & mode::BLOCK_DEACTIVATE != 0 {
+        block_on_gate();
+    }
 }
 
 unsafe extern "C" fn plugin_start(plugin: *const clap_plugin) -> bool {
@@ -1112,7 +1120,12 @@ unsafe extern "C" fn plugin_start(plugin: *const clap_plugin) -> bool {
 }
 
 unsafe extern "C" fn plugin_stop(plugin: *const clap_plugin) {
-    record(rec(kind::STOP, unsafe { instance(plugin) }.serial));
+    let mut r = rec(kind::STOP, unsafe { instance(plugin) }.serial);
+    r.i[1] = i64::from(IN_PROCESS.load(Ordering::SeqCst));
+    record(r);
+    if MODE.load(Ordering::SeqCst) & mode::BLOCK_STOP != 0 {
+        block_on_gate();
+    }
 }
 
 unsafe extern "C" fn plugin_reset(plugin: *const clap_plugin) {
@@ -2233,7 +2246,26 @@ unsafe fn push_events(out: &clap_output_events, bad: bool, serial: u32) {
     }
 }
 
+static IN_PROCESS: AtomicU32 = AtomicU32::new(0);
+
+/// How many `process` calls are inside the plugin: `stop_processing` and `deactivate` record it in `i[1]`,
+/// and a host that waits for the block in flight makes it 0.
 unsafe extern "C" fn plugin_process(
+    plugin: *const clap_plugin,
+    process: *const clap_process,
+) -> clap_process_status {
+    struct InFlight;
+    impl Drop for InFlight {
+        fn drop(&mut self) {
+            IN_PROCESS.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    IN_PROCESS.fetch_add(1, Ordering::SeqCst);
+    let _in_flight = InFlight;
+    unsafe { process_body(plugin, process) }
+}
+
+unsafe fn process_body(
     plugin: *const clap_plugin,
     process: *const clap_process,
 ) -> clap_process_status {

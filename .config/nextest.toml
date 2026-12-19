@@ -1,0 +1,4 @@
+# A slow-timeout only guards a hang (a gate or barrier no one releases): every test finishes in
+# milliseconds, so a limit this generous never judges speed.
+[profile.default]
+slow-timeout = { period = "30s", terminate-after = 4 }

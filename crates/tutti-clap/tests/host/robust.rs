@@ -11,6 +11,7 @@ use tutti_clap::audio_buffer::{AudioBufferMut, ConstantMask};
 use tutti_clap::entry::Entry;
 use tutti_clap::events::{Event, EventBody, Midi, MidiSysex, PortIndex, RawEvent};
 use tutti_clap::host::{Changed, HostExtensions, Requests};
+use tutti_clap::plugin::{Active, Plugin, Processor};
 use tutti_clap::process::{OutEvents, Process};
 use tutti_clap_test_plugin::{LOG_TEXT, kind, mode, op};
 use tutti_events::{Events, Timed};
@@ -258,66 +259,10 @@ fn the_output_constant_mask_is_the_plugins_answer_and_never_last_blocks() {
     );
 }
 
-fn tail_kinds(lib: &Lib) -> Vec<u32> {
-    lib.records()
-        .iter()
-        .map(|r| r.kind)
-        .filter(|k| {
-            [
-                kind::START,
-                kind::PROCESS_DONE,
-                kind::STOP,
-                kind::DEACTIVATE,
-                kind::DESTROY,
-            ]
-            .contains(k)
-        })
-        .collect()
-}
-
-#[test]
-fn deactivate_waits_for_the_block_in_flight_then_stops_and_deactivates() {
-    let Rig {
-        lib,
-        plugin,
-        mut processor,
-    } = rig(INSTRUMENT);
-    lib.set_mode(mode::BLOCK);
-    lib.gate(0);
-    let (about_tx, about_rx) = mpsc::channel::<()>();
-    let inactive = std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let mut audio = start(&mut processor, &lib);
-            block(&mut audio, FRAMES, &[], None).unwrap();
-        });
-        lib.gate(1);
-        let lib_ref = &lib;
-        scope.spawn(move || {
-            about_rx.recv().unwrap();
-            lib_ref.gate(2);
-        });
-        about_tx.send(()).unwrap();
-        plugin.deactivate().unwrap()
-    });
-    let records = lib.records();
-    let kinds: Vec<u32> = records.iter().map(|r| r.kind).collect();
-    let done = kinds.iter().position(|k| *k == kind::PROCESS_DONE).unwrap();
-    let stop = kinds.iter().position(|k| *k == kind::STOP).unwrap();
-    let deactivate = kinds.iter().position(|k| *k == kind::DEACTIVATE).unwrap();
-    assert!(
-        done < stop && stop < deactivate,
-        "process returns, then stop, then deactivate: {kinds:?}"
-    );
-    assert_eq!(
-        records[deactivate].i[0], 0,
-        "deactivate runs with no audio-thread role held"
-    );
-    assert_eq!(processor.enter().unwrap_err().kind(), ErrorKind::Gone);
-    drop(inactive);
-}
-
-#[test]
-fn dropping_the_plugin_waits_for_the_block_in_flight_then_stops_deactivates_and_destroys() {
+/// Runs `teardown` on this thread while another thread is inside a block the plugin holds on its gate. The
+/// gate is released from a third thread only after a counted run of yields, so a teardown that does not wait
+/// reaches the plugin's `stop_processing` while the block is still inside it, which the plugin records.
+fn teardown_with_a_block_in_flight(teardown: impl FnOnce(Plugin<Active>)) -> (Lib, Processor) {
     let Rig {
         lib,
         plugin,
@@ -335,23 +280,124 @@ fn dropping_the_plugin_waits_for_the_block_in_flight_then_stops_deactivates_and_
         let lib_ref = &lib;
         scope.spawn(move || {
             about_rx.recv().unwrap();
+            for _ in 0..YIELDS_BEFORE_RELEASE {
+                std::thread::yield_now();
+            }
             lib_ref.gate(2);
         });
         about_tx.send(()).unwrap();
-        drop(plugin);
+        teardown(plugin);
     });
-    let kinds = tail_kinds(&lib);
-    assert_eq!(
-        kinds,
-        [
-            kind::PROCESS_DONE,
-            kind::STOP,
-            kind::DEACTIVATE,
-            kind::DESTROY
-        ],
-        "the block ends before anything of the teardown"
-    );
-    assert_eq!(processor.enter().unwrap_err().kind(), ErrorKind::Gone);
+    (lib, processor)
+}
+
+/// How often the releasing thread yields before it lets the block go: it only gives the teardown the time to
+/// be waiting, so the plugin's in-flight count is what fails a teardown that does not wait.
+const YIELDS_BEFORE_RELEASE: usize = 2_000;
+const REPEATS: usize = 200;
+
+#[test]
+fn deactivate_waits_for_the_block_in_flight_then_stops_and_deactivates() {
+    for _ in 0..REPEATS {
+        let mut inactive = None;
+        let (lib, mut processor) = teardown_with_a_block_in_flight(|plugin| {
+            inactive = Some(plugin.deactivate().unwrap());
+        });
+        let records = lib.records();
+        let kinds: Vec<u32> = records.iter().map(|r| r.kind).collect();
+        let done = kinds.iter().position(|k| *k == kind::PROCESS_DONE).unwrap();
+        let stop = kinds.iter().position(|k| *k == kind::STOP).unwrap();
+        let deactivate = kinds.iter().position(|k| *k == kind::DEACTIVATE).unwrap();
+        assert!(
+            done < stop && stop < deactivate,
+            "process returns, then stop, then deactivate: {kinds:?}"
+        );
+        assert_eq!(
+            (records[stop].i[1], records[deactivate].i[1]),
+            (0, 0),
+            "no block is inside the plugin at stop or deactivate"
+        );
+        assert_eq!(
+            records[deactivate].i[0], 0,
+            "deactivate runs with no audio-thread role held"
+        );
+        assert_eq!(processor.enter().unwrap_err().kind(), ErrorKind::Gone);
+        drop(inactive);
+    }
+}
+
+#[test]
+fn dropping_the_plugin_waits_for_the_block_in_flight_then_stops_deactivates_and_destroys() {
+    for _ in 0..REPEATS {
+        let (lib, mut processor) = teardown_with_a_block_in_flight(drop);
+        let records = lib.records();
+        let teardown: Vec<_> = records
+            .iter()
+            .filter(|r| {
+                [
+                    kind::PROCESS_DONE,
+                    kind::STOP,
+                    kind::DEACTIVATE,
+                    kind::DESTROY,
+                ]
+                .contains(&r.kind)
+            })
+            .collect();
+        assert_eq!(
+            teardown.iter().map(|r| r.kind).collect::<Vec<_>>(),
+            [
+                kind::PROCESS_DONE,
+                kind::STOP,
+                kind::DEACTIVATE,
+                kind::DESTROY
+            ],
+            "the block ends before anything of the teardown"
+        );
+        assert_eq!(
+            (teardown[1].i[1], teardown[2].i[1]),
+            (0, 0),
+            "no block is inside the plugin at stop or deactivate"
+        );
+        assert_eq!(processor.enter().unwrap_err().kind(), ErrorKind::Gone);
+    }
+}
+
+#[test]
+fn the_role_is_busy_while_deactivate_stops_the_plugin_and_gone_from_then_on() {
+    for blocked_call in [mode::BLOCK_STOP, mode::BLOCK_DEACTIVATE] {
+        let Rig {
+            lib,
+            plugin,
+            mut processor,
+        } = rig(INSTRUMENT);
+        drop(start(&mut processor, &lib));
+        lib.set_mode(blocked_call);
+        lib.gate(0);
+        let during = std::thread::scope(|scope| {
+            let lib_ref = &lib;
+            let processor = &mut processor;
+            let probe = scope.spawn(move || {
+                // The plugin is inside the call: stop holds the role, deactivate has released it.
+                lib_ref.gate(1);
+                let answer = processor.enter().err().map(|e| e.kind());
+                lib_ref.gate(2);
+                answer
+            });
+            drop(plugin.deactivate().unwrap());
+            probe.join().unwrap()
+        });
+        let expected = if blocked_call == mode::BLOCK_STOP {
+            ErrorKind::Busy
+        } else {
+            ErrorKind::Gone
+        };
+        assert_eq!(
+            during,
+            Some(expected),
+            "while the plugin is in {blocked_call}"
+        );
+        assert_eq!(processor.enter().unwrap_err().kind(), ErrorKind::Gone);
+    }
 }
 
 #[test]
