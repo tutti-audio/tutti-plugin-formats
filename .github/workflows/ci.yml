@@ -23,6 +23,9 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features --locked
       - run: cargo clippy --workspace --all-targets --locked
+      # The tests open the test plugin's library, which cargo does not build for a dev-dependency (it builds the
+      # rlib only): build it first. A missing library fails the tests, never skips them.
+      - run: cargo build -p tutti-clap-test-plugin --locked
       - run: cargo nextest run --workspace --all-features --locked --no-tests=pass
       - run: cargo test --workspace --all-features --doc --locked
       - run: cargo doc --workspace --no-deps --all-features --locked
@@ -46,6 +49,9 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@0.9.145
+      # The tests open the test plugin's library, which cargo does not build for a dev-dependency (it builds the
+      # rlib only): build it first. A missing library fails the tests, never skips them.
+      - run: cargo build -p tutti-clap-test-plugin --locked
       - run: cargo nextest run --workspace --all-features --locked --no-tests=pass
       - run: cargo test --workspace --all-features --doc --locked
 

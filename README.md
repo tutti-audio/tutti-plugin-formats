@@ -9,6 +9,18 @@ design; none shares a type with another, and none holds hosting policy.
 
 Part of [tutti-audio](https://github.com/tutti-audio).
 
+## Testing
+
+The tests load a test plugin the workspace builds (`testing/`). Cargo builds only a dev-dependency's rlib, so build
+the plugin's library first:
+
+```bash
+cargo build -p tutti-clap-test-plugin
+cargo nextest run --workspace --all-features
+```
+
+A missing plugin library fails the tests; it never skips them.
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
