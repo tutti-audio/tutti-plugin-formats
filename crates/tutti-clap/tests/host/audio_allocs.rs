@@ -206,6 +206,7 @@ fn audio_thread_paths_allocate_nothing() {
 
     let (_instrument, mut processor) = activate(make(&entry, INSTRUMENT));
     let mut audio = start(&mut processor, &lib);
+    #[cfg_attr(not(feature = "unstable-drafts"), expect(unused_mut))]
     let mut instrument_paths: Vec<(&str, Path)> = vec![
         ("an f64 block", instrument_f64),
         ("a block with a transport", instrument_with_transport),

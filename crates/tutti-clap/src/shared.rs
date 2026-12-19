@@ -3,7 +3,9 @@
 //! It holds no app-supplied closure or trait object, so dropping it on the audio thread runs no app code.
 
 use std::mem;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+#[cfg(feature = "unstable-drafts")]
+use std::sync::atomic::{AtomicBool, AtomicUsize};
+use std::sync::atomic::{AtomicPtr, AtomicU8, AtomicU64, Ordering};
 
 use clap_sys::plugin::clap_plugin;
 use tutti_rt_lock::Mutex;
