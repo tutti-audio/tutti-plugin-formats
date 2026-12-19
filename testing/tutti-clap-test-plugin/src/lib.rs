@@ -516,6 +516,28 @@ pub const PLUGIN_COOKIE: usize = 0xC00C_1E00;
 /// The text of the plugin's own log call.
 pub const LOG_TEXT: &CStr = c"hello from the plugin";
 
+static LOG_SEVERITY: AtomicU32 = AtomicU32::new(CLAP_LOG_WARNING as u32);
+static LOG_KIND: AtomicU32 = AtomicU32::new(0);
+
+/// Sets what `mode::LOG_IN_PROCESS` logs: the severity (any `i32`) and the message, `kind` 0 the text
+/// [`LOG_TEXT`], 1 a null message, 2 a message that is not UTF-8 (`ab\xFFcd`). `op::LOG` takes its severity
+/// from its argument and its message from `kind`.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_log(severity: i32, kind: u32) {
+    LOG_SEVERITY.store(severity as u32, Ordering::SeqCst);
+    LOG_KIND.store(kind, Ordering::SeqCst);
+}
+
+/// Calls the host's `log` with the message `tutti_test_set_log` chose.
+unsafe fn log_to_host(log: &clap_host_log, host: *const clap_host, severity: i32) {
+    let message = match LOG_KIND.load(Ordering::SeqCst) {
+        0 => LOG_TEXT.as_ptr(),
+        1 => ptr::null(),
+        _ => c"ab\xFFcd".as_ptr(),
+    };
+    unsafe { (log.log.unwrap())(host, severity, message) };
+}
+
 static LOG: Mutex<VecDeque<Record>> = Mutex::new(VecDeque::new());
 static HOSTS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
 static INITS: AtomicU32 = AtomicU32::new(0);
@@ -699,7 +721,7 @@ pub extern "C" fn tutti_test_host_call(serial: u32, operation: u32, arg: i64) ->
                 let ext =
                     (h.get_extension.unwrap())(host, CLAP_EXT_LOG.as_ptr()) as *const clap_host_log;
                 let Some(ext) = ext.as_ref() else { return -1 };
-                (ext.log.unwrap())(host, arg as i32, LOG_TEXT.as_ptr());
+                log_to_host(ext, host, arg as i32);
             }
             op::HAS_PARAMS_EXT => {
                 return i64::from(
@@ -2426,7 +2448,7 @@ unsafe fn process_body(
             let ext = (host.get_extension.unwrap())(me.host, CLAP_EXT_LOG.as_ptr())
                 as *const clap_host_log;
             if let Some(log) = ext.as_ref() {
-                (log.log.unwrap())(me.host, CLAP_LOG_WARNING, LOG_TEXT.as_ptr());
+                log_to_host(log, me.host, LOG_SEVERITY.load(Ordering::SeqCst) as i32);
             }
         }
         if let Some(out) = p.out_events.as_ref() {

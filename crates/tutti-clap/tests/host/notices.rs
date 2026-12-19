@@ -244,3 +244,97 @@ fn a_plugin_log_during_process_goes_through_the_realtime_log_not_tracing() {
     assert_eq!(record.level(), tracing::Level::WARN);
     tutti_rt_log::set_max_level(LevelFilter::OFF);
 }
+
+/// CLAP's severities: DEBUG 0, INFO 1, WARNING 2, ERROR 3, FATAL 4, HOST_MISBEHAVING 5, PLUGIN_MISBEHAVING 6;
+/// a value past them is no severity CLAP defines and logs as an error.
+const SEVERITIES: [(i32, Level); 10] = [
+    (0, Level::DEBUG),
+    (1, Level::INFO),
+    (2, Level::WARN),
+    (3, Level::ERROR),
+    (4, Level::ERROR),
+    (5, Level::ERROR),
+    (6, Level::ERROR),
+    (7, Level::ERROR),
+    (-1, Level::ERROR),
+    (i32::MAX, Level::ERROR),
+];
+
+#[test]
+fn every_severity_off_the_audio_thread_logs_at_its_level_and_keeps_its_value() {
+    let lib = Lib::plain();
+    let _plugin = make(&lib.entry(), INSTRUMENT);
+    let seen = Seen::default();
+    tracing::subscriber::with_default(Capture(seen.clone()), || {
+        for (severity, _) in SEVERITIES {
+            assert_eq!(lib.host_call(1, op::LOG, i64::from(severity)), 0);
+        }
+    });
+    let events = seen.0.lock().unwrap();
+    let levels: Vec<Level> = events.iter().map(|e| e.1).collect();
+    assert_eq!(levels, SEVERITIES.map(|(_, level)| level));
+    assert!(events.iter().all(|e| e.2 == LOG_TEXT.to_str().unwrap()));
+}
+
+#[test]
+fn a_log_message_that_is_null_or_not_utf8_is_dropped_off_the_audio_thread() {
+    let lib = Lib::plain();
+    let _plugin = make(&lib.entry(), INSTRUMENT);
+    for kind in [1, 2] {
+        lib.set_log(2, kind);
+        let seen = Seen::default();
+        tracing::subscriber::with_default(Capture(seen.clone()), || {
+            assert_eq!(lib.host_call(1, op::LOG, 2), 0);
+        });
+        assert!(seen.0.lock().unwrap().is_empty(), "message kind {kind}");
+    }
+}
+
+#[test]
+fn every_severity_on_the_audio_thread_reaches_the_realtime_log_at_its_level() {
+    let lib = Lib::plain();
+    let (_plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
+    lib.set_mode(mode::LOG_IN_PROCESS);
+    tutti_rt_log::set_max_level(LevelFilter::DEBUG);
+    let mut audio = processor.enter().unwrap();
+    audio.start_processing().unwrap();
+    let (mut tx, mut rx) = channel(32);
+    let mut seen = Vec::new();
+    for (severity, _) in SEVERITIES {
+        lib.set_log(severity, 0);
+        crate::process::run_silent_block(&mut audio);
+        // The realtime log's ring is small: drain it after each block.
+        tx.flush(1, 0);
+        while let Ok(record) = rx.try_recv() {
+            seen.push((record.level(), record.text().map(str::to_owned)));
+        }
+    }
+    let expected: Vec<_> = SEVERITIES
+        .iter()
+        .map(|(_, level)| (*level, Some(LOG_TEXT.to_str().unwrap().to_owned())))
+        .collect();
+    assert_eq!(seen, expected);
+    tutti_rt_log::set_max_level(LevelFilter::OFF);
+}
+
+#[test]
+fn a_log_message_that_is_null_or_not_utf8_is_dropped_on_the_audio_thread_and_the_next_one_arrives()
+{
+    let lib = Lib::plain();
+    let (_plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
+    lib.set_mode(mode::LOG_IN_PROCESS);
+    tutti_rt_log::set_max_level(LevelFilter::DEBUG);
+    let mut audio = processor.enter().unwrap();
+    audio.start_processing().unwrap();
+    for kind in [1, 2, 0] {
+        lib.set_log(2, kind);
+        crate::process::run_silent_block(&mut audio);
+    }
+    let (mut tx, mut rx) = channel(8);
+    tx.flush(1, 0);
+    let texts: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+        .map(|r| r.text().map(str::to_owned))
+        .collect();
+    assert_eq!(texts, [Some(LOG_TEXT.to_str().unwrap().to_owned())]);
+    tutti_rt_log::set_max_level(LevelFilter::OFF);
+}

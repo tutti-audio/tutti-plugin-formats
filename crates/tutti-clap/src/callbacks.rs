@@ -882,6 +882,19 @@ fn level_of(severity: clap_log_severity) -> Level {
     }
 }
 
+/// A plugin's log message as text: strings from a plugin are never repaired, so a message that is not UTF-8
+/// is dropped whole, on the realtime path and off it. A message the realtime scan cut at its cap (`cut`) may
+/// end inside a character, which the cap did and not the plugin: it keeps its valid prefix.
+fn log_text(bytes: &[u8], cut: bool) -> Option<&str> {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => Some(text),
+        Err(e) if cut && e.error_len().is_none() => {
+            std::str::from_utf8(&bytes[..e.valid_up_to()]).ok()
+        }
+        Err(_) => None,
+    }
+}
+
 unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, msg: *const c_char) {
     // SAFETY: as above.
     let Some(block) = (unsafe { block(host) }) else {
@@ -896,13 +909,8 @@ unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, ms
         if block.shared.is_realtime() {
             // SAFETY: the plugin passes a NUL-terminated message; the scan stops at the NUL or the cap.
             let bytes = unsafe { bounded_text(msg, REALTIME_LOG_BYTES) };
-            // No allocation and no repair: a message that is not UTF-8 is cut where it stops being.
-            let text = match std::str::from_utf8(bytes) {
-                Ok(text) => text,
-                Err(e) => bytes
-                    .get(..e.valid_up_to())
-                    .and_then(|valid| std::str::from_utf8(valid).ok())
-                    .unwrap_or(""),
+            let Some(text) = log_text(bytes, bytes.len() == REALTIME_LOG_BYTES) else {
+                return;
             };
             if tutti_rt_log::enabled(level) {
                 tutti_rt_log::log(
@@ -916,7 +924,9 @@ unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, ms
             }
         } else {
             // SAFETY: the plugin passes a NUL-terminated message.
-            let text = String::from_utf8_lossy(unsafe { CStr::from_ptr(msg) }.to_bytes());
+            let Some(text) = log_text(unsafe { CStr::from_ptr(msg) }.to_bytes(), false) else {
+                return;
+            };
             macro_rules! emit {
                 ($level:expr) => {
                     tracing::event!(target: "tutti_clap::plugin", $level, instance, severity, "{text}")
