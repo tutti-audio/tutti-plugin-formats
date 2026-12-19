@@ -38,6 +38,11 @@ impl<const N: usize> Notifier<N> {
         self.words[index].fetch_or(bits, Ordering::Release);
     }
 
+    /// Replaces word `index` with `value`: a latest value, read by the same take as the ORed bits.
+    pub(crate) fn store_word(&self, index: usize, value: u32) {
+        self.words[index].store(value, Ordering::Release);
+    }
+
     /// Whether the app is to be woken for a notice raised just before: `off_main` (a thread other than the
     /// main thread raised it) and no wake is pending (one wake per take).
     pub(crate) fn wake_due(&self, off_main: bool) -> bool {

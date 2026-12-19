@@ -13,6 +13,8 @@ use crate::events::EventCapacity;
 use crate::ext::audio_ports::AudioPortsRescan;
 use crate::ext::note_ports::{NoteDialects, NotePortsRescan};
 use crate::ext::params::{ParamClear, ParamRescan};
+use crate::ext::preset_load::PresetLocationOwned;
+use crate::id::Id;
 use crate::plugin::InstanceId;
 
 /// The default capacity of a plugin's command queue, in commands: [`Host::command_capacity`].
@@ -211,6 +213,22 @@ bitflags! {
         /// `clap.track-info/1`: the plugin reads the track the app gave
         /// ([`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info)).
         const TRACK_INFO = 16;
+        /// `clap.latency`: re-read the latency after [`Changed::LATENCY`]; if the plugin is active,
+        /// restart it (latency.h).
+        const LATENCY = 32;
+        /// `clap.tail`: re-read the tail after [`Changed::TAIL`].
+        const TAIL = 64;
+        /// `clap.state`: save the plugin's state again after [`Changed::STATE_DIRTY`].
+        const STATE = 128;
+        /// `clap.note-name`: re-read the note names after [`Changed::NOTE_NAME`].
+        const NOTE_NAME = 256;
+        /// `clap.voice-info`: re-read the voice info after [`Changed::VOICE_INFO`].
+        const VOICE_INFO = 512;
+        /// `clap.remote-controls/2`: re-read the pages after [`Changed::REMOTE_CONTROLS`], and show the page
+        /// [`Notices::suggest_page`] names.
+        const REMOTE_CONTROLS = 1024;
+        /// `clap.preset-load/2`: take [`HostEvent::PresetError`] and [`HostEvent::PresetLoaded`].
+        const PRESET_LOAD = 2048;
     }
 }
 
@@ -224,6 +242,19 @@ bitflags! {
         const AMBISONIC = 2;
         /// `audio_ports_config.rescan`: rescan the list of configurations.
         const AUDIO_PORTS_CONFIG = 4;
+        /// `latency.changed`: read the latency again. The plugin says it from `activate`; if it is active,
+        /// it also asks for a restart.
+        const LATENCY = 8;
+        /// `tail.changed`: read the tail again. The plugin may say it from `process`.
+        const TAIL = 16;
+        /// `state.mark_dirty`: the state changed and should be saved again.
+        const STATE_DIRTY = 32;
+        /// `voice_info.changed`: read the voice info again.
+        const VOICE_INFO = 64;
+        /// `note_name.changed`: read the note names again.
+        const NOTE_NAME = 128;
+        /// `remote_controls.changed`: read the pages again.
+        const REMOTE_CONTROLS = 256;
     }
 }
 
@@ -238,6 +269,26 @@ pub enum HostEvent {
         param_id: ParamId,
         /// What to clear.
         flags: ParamClear,
+    },
+    /// `preset_load.on_error`: the plugin could not load a preset
+    /// ([`from_location`](crate::ext::preset_load::PluginPresetLoad::from_location) failed).
+    PresetError {
+        /// The preset's location.
+        location: PresetLocationOwned,
+        /// The key within a container file, if the preset was in one.
+        load_key: Option<String>,
+        /// The operating system's error, or 0 when there is none to give.
+        os_error: i32,
+        /// What went wrong.
+        message: String,
+    },
+    /// `preset_load.loaded`: the plugin loaded a preset by itself, which keeps the host's preset browser in
+    /// step with the plugin's.
+    PresetLoaded {
+        /// The preset's location.
+        location: PresetLocationOwned,
+        /// The key within a container file, set when the preset was in one.
+        load_key: Option<String>,
     },
 }
 
@@ -262,4 +313,7 @@ pub struct Notices {
     /// [`Cookie`](crate::events::Cookie) issued before it, even while the plugin is active (a cookie that
     /// arrives null is always safe; the app re-reads the parameters).
     pub params: ParamRescan,
+    /// `remote_controls.suggest_page`: the id of the page the plugin suggested last, because it is what the
+    /// user is editing in the plugin's GUI. A call with `CLAP_INVALID_ID` is not a page and is ignored.
+    pub suggest_page: Option<Id>,
 }

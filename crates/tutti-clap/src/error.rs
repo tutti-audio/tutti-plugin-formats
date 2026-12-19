@@ -46,6 +46,20 @@ pub enum Operation {
     /// [`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info), and the track info
     /// [`create_plugin`](crate::factory::plugin_factory::PluginFactory::create_plugin) is given.
     TrackInfo,
+    /// `clap_plugin_state::save`.
+    StateSave,
+    /// `clap_plugin_state::load`.
+    StateLoad,
+    /// `clap_plugin_state_context::save`.
+    StateContextSave,
+    /// `clap_plugin_state_context::load`.
+    StateContextLoad,
+    /// `clap_plugin_render::set`.
+    RenderSet,
+    /// `clap_plugin_preset_load::from_location`.
+    PresetLoadFromLocation,
+    /// `clap_plugin_param_indication::set_mapping`.
+    ParamIndicationSetMapping,
 }
 
 impl fmt::Display for Operation {
@@ -69,6 +83,13 @@ impl fmt::Display for Operation {
             Self::ParamsFlush => "flush params",
             Self::ParamsTextToValue => "read parameter text",
             Self::TrackInfo => "track info",
+            Self::StateSave => "save state",
+            Self::StateContextSave => "save state for a context",
+            Self::StateLoad => "load state",
+            Self::StateContextLoad => "load state for a context",
+            Self::RenderSet => "set render mode",
+            Self::PresetLoadFromLocation => "load preset",
+            Self::ParamIndicationSetMapping => "set parameter mapping",
         })
     }
 }
@@ -99,9 +120,11 @@ pub enum ErrorKind {
     NotFound,
     /// The plugin does not have the extension the call needs.
     Unsupported,
-    /// A plugin panic was caught.
+    /// A panic was caught: the plugin's, or the `Write` or `Read` a state stream runs (its message is the
+    /// error's source).
     Panicked,
-    /// An I/O error: the library could not be opened, a path does not exist, text is not UTF-8.
+    /// An I/O error: the library could not be opened, a path does not exist, text is not UTF-8, or a state
+    /// stream's `Write` or `Read` failed (the `io::Error` is the error's source).
     Io,
 }
 

@@ -17,6 +17,7 @@ mod codec;
 mod error;
 mod notifier;
 mod shared;
+mod stream;
 mod thread_id;
 
 pub mod audio_buffer;

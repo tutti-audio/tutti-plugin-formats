@@ -37,10 +37,20 @@ use crate::ext::audio_ports::PluginAudioPorts;
 use crate::ext::audio_ports_activation::PluginAudioPortsActivation;
 use crate::ext::audio_ports_config::{PluginAudioPortsConfig, PluginAudioPortsConfigInfo};
 use crate::ext::configurable_audio_ports::PluginConfigurableAudioPorts;
+use crate::ext::latency::PluginLatency;
+use crate::ext::note_name::PluginNoteName;
 use crate::ext::note_ports::PluginNotePorts;
+use crate::ext::param_indication::PluginParamIndication;
 use crate::ext::params::{Flush, PluginParams};
+use crate::ext::preset_load::PluginPresetLoad;
+use crate::ext::remote_controls::PluginRemoteControls;
+use crate::ext::render::PluginRender;
+use crate::ext::state::PluginState;
+use crate::ext::state_context::PluginStateContext;
 use crate::ext::surround::PluginSurround;
+use crate::ext::tail::PluginTail;
 use crate::ext::track_info::{PluginTrackInfo, TrackInfo};
+use crate::ext::voice_info::PluginVoiceInfo;
 use crate::host::{Host, HostEvent, Notices};
 use crate::process::{Flusher, Scratch, run_process};
 use crate::shared::Shared;
@@ -568,6 +578,46 @@ impl<S: Main> Plugin<S> {
         PluginTrackInfo::new(self.inner.plugin)
     }
 
+    /// The plugin's state (`clap.state`), if it has it.
+    pub fn state(&mut self) -> Option<PluginState<'_, S>> {
+        PluginState::new(self.inner.plugin, &self.inner.shared)
+    }
+
+    /// The plugin's contextual state (`clap.state-context/2`), if it has it.
+    pub fn state_context(&mut self) -> Option<PluginStateContext<'_, S>> {
+        PluginStateContext::new(self.inner.plugin, &self.inner.shared)
+    }
+
+    /// The plugin's tail (`clap.tail`), if it has it: `None` is a plugin that says nothing about one.
+    pub fn tail(&mut self) -> Option<PluginTail<'_, S>> {
+        PluginTail::new(self.inner.plugin)
+    }
+
+    /// The plugin's render hook (`clap.render`), if it has it.
+    pub fn render(&mut self) -> Option<PluginRender<'_, S>> {
+        PluginRender::new(self.inner.plugin)
+    }
+
+    /// The plugin's note names (`clap.note-name`), if it has them.
+    pub fn note_name(&mut self) -> Option<PluginNoteName<'_, S>> {
+        PluginNoteName::new(self.inner.plugin)
+    }
+
+    /// The plugin's remote controls (`clap.remote-controls/2`, or its compat id), if it has them.
+    pub fn remote_controls(&mut self) -> Option<PluginRemoteControls<'_, S>> {
+        PluginRemoteControls::new(self.inner.plugin)
+    }
+
+    /// The plugin's preset loading (`clap.preset-load/2`, or its compat id), if it has it.
+    pub fn preset_load(&mut self) -> Option<PluginPresetLoad<'_, S>> {
+        PluginPresetLoad::new(self.inner.plugin)
+    }
+
+    /// The plugin's parameter indications (`clap.param-indication/4`, or its compat id), if it has them.
+    pub fn param_indication(&mut self) -> Option<PluginParamIndication<'_, S>> {
+        PluginParamIndication::new(self.inner.plugin)
+    }
+
     /// How many host callbacks of this plugin panicked and were stopped.
     #[must_use]
     pub fn panicked(&self) -> u64 {
@@ -812,6 +862,16 @@ impl Plugin<Active> {
         PluginParams::new(self.inner.plugin, &self.inner.shared, Flush::None)
     }
 
+    /// The plugin's latency (`clap.latency`), if it has it: `[main-thread & (being-activated | active)]`.
+    pub fn latency(&mut self) -> Option<PluginLatency<'_, Active>> {
+        PluginLatency::new(self.inner.plugin)
+    }
+
+    /// The plugin's voice info (`clap.voice-info`), if it has it: `[main-thread & active]`.
+    pub fn voice_info(&mut self) -> Option<PluginVoiceInfo<'_, Active>> {
+        PluginVoiceInfo::new(self.inner.plugin)
+    }
+
     /// Deactivates the plugin (`[main-thread & active]`): takes the audio-thread role (waiting for a block
     /// another thread is processing; offline it is this thread's), stops processing if it is on, and
     /// deactivates. This activation's [`Processor`] then answers [`ErrorKind::Gone`].
@@ -1033,6 +1093,11 @@ impl AudioThread<'_> {
                 state,
             },
         )
+    }
+
+    /// The plugin's tail in the audio context (`clap.tail`), if it has it: `get` is `[audio-thread]` here.
+    pub fn tail(&mut self) -> Option<PluginTail<'_, Audio>> {
+        PluginTail::new(self.role.plugin)
     }
 
     /// The plugin's port activation in the audio context, if it has it: `set_active` is `[audio-thread]`

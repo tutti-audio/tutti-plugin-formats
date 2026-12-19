@@ -40,10 +40,20 @@ pub mod audio_ports;
 pub mod audio_ports_activation;
 pub mod audio_ports_config;
 pub mod configurable_audio_ports;
+pub mod latency;
+pub mod note_name;
 pub mod note_ports;
+pub mod param_indication;
 pub mod params;
+pub mod preset_load;
+pub mod remote_controls;
+pub mod render;
+pub mod state;
+pub mod state_context;
 pub mod surround;
+pub mod tail;
 pub mod track_info;
+pub mod voice_info;
 
 /// A plugin's extension vtable, borrowed from the plugin handle that asked for it.
 ///

@@ -1,0 +1,195 @@
+//! `preset-load.h`: loading a preset the preset discovery found.
+
+use std::ffi::{CStr, CString, c_char};
+use std::marker::PhantomData;
+use std::path::{Path, PathBuf};
+use std::ptr;
+
+use clap_sys::ext::preset_load::{
+    CLAP_EXT_PRESET_LOAD, CLAP_EXT_PRESET_LOAD_COMPAT, clap_plugin_preset_load,
+};
+use clap_sys::factory::preset_discovery::{
+    CLAP_PRESET_DISCOVERY_LOCATION_FILE, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN,
+};
+
+use crate::error::{Error, ErrorKind, Operation};
+use crate::ext::View;
+use crate::plugin::{Main, PluginPtr};
+
+/// Where a preset is (`clap_preset_discovery_location_kind` and its location string), borrowed.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+/// use tutti_clap::ext::preset_load::PresetLocation;
+///
+/// let file = PresetLocation::File(Path::new("/presets/pad.fxp"));
+/// assert_ne!(file, PresetLocation::Plugin);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PresetLocation<'a> {
+    /// A file or directory path, which works with the OS's file functions.
+    File(&'a Path),
+    /// A preset inside the plugin itself: the plugin knows where, and the location is null.
+    Plugin,
+}
+
+/// A [`PresetLocation`] a plugin told the host, owned.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PresetLocationOwned {
+    /// A file or directory path.
+    File(PathBuf),
+    /// A preset inside the plugin.
+    Plugin,
+}
+
+impl PresetLocationOwned {
+    /// The location a plugin passed to the host: `None` for a kind CLAP does not define, a file location
+    /// that is null (or, off unix, not UTF-8), or a plugin location that is not null (preset-discovery.h: "the location
+    /// must then be null").
+    ///
+    /// # Safety
+    ///
+    /// `location` is null or a NUL-terminated string.
+    pub(crate) unsafe fn from_c(kind: u32, location: *const c_char) -> Option<Self> {
+        match kind {
+            CLAP_PRESET_DISCOVERY_LOCATION_FILE => {
+                if location.is_null() {
+                    return None;
+                }
+                // SAFETY: by the caller's contract, a non-null `location` is NUL-terminated.
+                let bytes = unsafe { CStr::from_ptr(location) }.to_bytes();
+                #[cfg(unix)]
+                let path = {
+                    use std::os::unix::ffi::OsStrExt;
+                    PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+                };
+                #[cfg(not(unix))]
+                let path = PathBuf::from(std::str::from_utf8(bytes).ok()?);
+                Some(Self::File(path))
+            }
+            CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN => location.is_null().then_some(Self::Plugin),
+            _ => None,
+        }
+    }
+}
+
+/// A host callback's optional string: `Some(None)` for null, `Some(Some(text))` for UTF-8, `None` otherwise.
+///
+/// # Safety
+///
+/// `text` is null or a NUL-terminated string.
+pub(crate) unsafe fn optional_c_text(text: *const c_char) -> Option<Option<String>> {
+    if text.is_null() {
+        return Some(None);
+    }
+    // SAFETY: by the caller's contract.
+    unsafe { c_text(text) }.map(|t| Some(t.to_owned()))
+}
+
+/// # Safety
+///
+/// `text` is null or a NUL-terminated string.
+unsafe fn c_text<'a>(text: *const c_char) -> Option<&'a str> {
+    if text.is_null() {
+        return None;
+    }
+    // SAFETY: by the caller's contract, `text` is NUL-terminated.
+    unsafe { CStr::from_ptr(text) }.to_str().ok()
+}
+
+fn invalid(reason: &'static str) -> Error {
+    Error::new(
+        Operation::PresetLoadFromLocation,
+        ErrorKind::InvalidInput,
+        reason,
+    )
+}
+
+fn path_to_c(path: &Path) -> Result<CString, Error> {
+    #[cfg(unix)]
+    let bytes = {
+        use std::os::unix::ffi::OsStrExt;
+        path.as_os_str().as_bytes().to_vec()
+    };
+    #[cfg(not(unix))]
+    let bytes = path
+        .to_str()
+        .ok_or_else(|| invalid("the path is not UTF-8"))?
+        .as_bytes()
+        .to_vec();
+    CString::new(bytes).map_err(|_| invalid("the path holds a NUL"))
+}
+
+/// The plugin's preset-load hook (`clap_plugin_preset_load`).
+///
+/// The same ABI answers to the stable id and to its `_COMPAT` id.
+#[derive(Debug)]
+pub struct PluginPresetLoad<'a, C> {
+    view: View<'a, clap_plugin_preset_load>,
+    _context: PhantomData<C>,
+}
+
+impl<C: Main> PluginPresetLoad<'_, C> {
+    pub(crate) fn new(plugin: PluginPtr) -> Option<Self> {
+        Some(Self {
+            view: View::lookup(plugin, &[CLAP_EXT_PRESET_LOAD, CLAP_EXT_PRESET_LOAD_COMPAT])?,
+            _context: PhantomData,
+        })
+    }
+
+    /// Loads a preset in the plugin's native format from `location` (`[main-thread]`): the preset discovery
+    /// gives the location and the `load_key` (set when the location is a container file, else `None`).
+    ///
+    /// A plugin that fails calls the host's `on_error`, which arrives as
+    /// [`HostEvent::PresetError`](crate::host::HostEvent::PresetError).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`], without calling the plugin, when the path or the key holds a NUL (or the
+    /// path is not UTF-8 off unix); [`ErrorKind::Refused`] when the plugin returns false or has no
+    /// `from_location`.
+    pub fn from_location(
+        &self,
+        location: PresetLocation<'_>,
+        load_key: Option<&str>,
+    ) -> Result<(), Error> {
+        let (kind, path) = match location {
+            PresetLocation::File(path) => {
+                (CLAP_PRESET_DISCOVERY_LOCATION_FILE, Some(path_to_c(path)?))
+            }
+            PresetLocation::Plugin => (CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, None),
+        };
+        let key = load_key
+            .map(|k| CString::new(k).map_err(|_| invalid("the load key holds a NUL")))
+            .transpose()?;
+        let Some(from_location) = self.view.ext().from_location else {
+            return Err(Error::new(
+                Operation::PresetLoadFromLocation,
+                ErrorKind::Refused,
+                "the plugin has no from_location",
+            ));
+        };
+        // SAFETY: the plugin's own function, on the main thread; the strings, when given, outlive the call.
+        let loaded = unsafe {
+            from_location(
+                self.view.plugin(),
+                kind,
+                path.as_ref().map_or(ptr::null(), |p| p.as_ptr()),
+                key.as_ref().map_or(ptr::null(), |k| k.as_ptr()),
+            )
+        };
+        if loaded {
+            Ok(())
+        } else {
+            Err(Error::new(
+                Operation::PresetLoadFromLocation,
+                ErrorKind::Refused,
+                "the plugin could not load the preset",
+            ))
+        }
+    }
+}

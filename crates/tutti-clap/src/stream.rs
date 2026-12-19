@@ -1,0 +1,305 @@
+//! Private: `clap_ostream` and `clap_istream` over Rust's [`Write`] and [`Read`].
+//!
+//! The plugin calls the streams from inside `save` or `load`, on the main thread, one call at a time. A
+//! Rust I/O error becomes CLAP's `-1` and is kept, with the first failure of the stream, as the source of
+//! the operation's `Error`; a panic in the `Write` or `Read` is caught, answers `-1`, and ends the stream
+//! (it is a [`Fuse`]). After a failure every later call answers `-1` without reaching the app's value, so a
+//! plugin that goes on writing after a `-1` cannot make the app's writer see more.
+
+use std::cell::RefCell;
+use std::error::Error as StdError;
+use std::ffi::c_void;
+use std::fmt;
+use std::io::{self, ErrorKind as IoKind, Read, Write};
+use std::slice;
+
+use clap_sys::stream::{clap_istream, clap_ostream};
+use tutti_rt_panic::{Fuse, Fused};
+
+use crate::error::{Error, ErrorKind, Operation};
+use crate::shared::Shared;
+
+/// What a panic in the app's `Write` or `Read` said.
+#[derive(Debug)]
+struct PanicMessage(String);
+
+impl fmt::Display for PanicMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "panicked: {}", self.0)
+    }
+}
+
+impl StdError for PanicMessage {}
+
+enum Failure {
+    Io(io::Error),
+    Panicked(PanicMessage),
+}
+
+/// What the two streams share: the first failure, the fuse the app's code runs in, and the plugin's panic
+/// count.
+struct Core<'a> {
+    fuse: Fuse,
+    failure: RefCell<Option<Failure>>,
+    shared: &'a Shared,
+}
+
+impl<'a> Core<'a> {
+    fn new(shared: &'a Shared) -> Self {
+        Self {
+            fuse: Fuse::new(),
+            failure: RefCell::new(None),
+            shared,
+        }
+    }
+
+    fn failed(&self) -> bool {
+        self.failure.borrow().is_some()
+    }
+
+    /// Keeps `failure` if it is the first.
+    fn fail(&self, failure: Failure) {
+        let mut slot = self.failure.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(failure);
+        }
+    }
+
+    /// Runs the app's code on one stream call: its `io::Result`, with a panic or a failure turned into the
+    /// stream's failure and `None`.
+    fn run<T>(&self, body: impl FnOnce() -> io::Result<T>) -> Option<T> {
+        if self.failed() {
+            return None;
+        }
+        match self.fuse.run(body) {
+            Fused::Ran(Ok(value)) => Some(value),
+            Fused::Ran(Err(error)) => {
+                self.fail(Failure::Io(error));
+                None
+            }
+            Fused::Panicked(payload) | Fused::AlsoPanicked(payload) => {
+                self.shared.count_panic();
+                self.fail(Failure::Panicked(PanicMessage(
+                    payload.message().to_owned(),
+                )));
+                None
+            }
+            Fused::Skipped => None,
+        }
+    }
+
+    /// The end of the operation: the first failure is its error, else `accepted` decides.
+    fn finish(
+        self,
+        operation: Operation,
+        accepted: bool,
+        reasons: (&'static str, &'static str, &'static str),
+    ) -> Result<(), Error> {
+        let (io_reason, panic_reason, refused_reason) = reasons;
+        match self.failure.into_inner() {
+            Some(Failure::Io(error)) => Err(Error::with_source(
+                operation,
+                ErrorKind::Io,
+                io_reason,
+                error,
+            )),
+            Some(Failure::Panicked(message)) => Err(Error::with_source(
+                operation,
+                ErrorKind::Panicked,
+                panic_reason,
+                message,
+            )),
+            None if accepted => Ok(()),
+            None => Err(Error::new(operation, ErrorKind::Refused, refused_reason)),
+        }
+    }
+}
+
+/// A `clap_ostream` over a [`Write`].
+pub(crate) struct OutStream<'a> {
+    writer: RefCell<&'a mut dyn Write>,
+    core: Core<'a>,
+}
+
+impl<'a> OutStream<'a> {
+    pub(crate) fn new(writer: &'a mut dyn Write, shared: &'a Shared) -> Self {
+        Self {
+            writer: RefCell::new(writer),
+            core: Core::new(shared),
+        }
+    }
+
+    /// The C stream: valid while `self` is alive and not moved.
+    pub(crate) fn c_stream(&self) -> clap_ostream {
+        clap_ostream {
+            ctx: ptr_to(self),
+            write: Some(write),
+        }
+    }
+
+    /// Ends the operation the plugin answered `accepted` to.
+    pub(crate) fn finish(self, operation: Operation, accepted: bool) -> Result<(), Error> {
+        self.core.finish(
+            operation,
+            accepted,
+            (
+                "the writer failed",
+                "the writer panicked",
+                "the plugin refused to save",
+            ),
+        )
+    }
+
+    fn write(&self, buffer: *const c_void, size: u64) -> i64 {
+        if self.core.failed() {
+            return -1;
+        }
+        if size == 0 {
+            return 0;
+        }
+        if buffer.is_null() {
+            return -1;
+        }
+        let len = clamp(size);
+        // SAFETY: the plugin passes a readable buffer of `size` bytes (clap/stream.h); a length past
+        // `isize::MAX` is cut to it.
+        let bytes = unsafe { slice::from_raw_parts(buffer.cast::<u8>(), len) };
+        let Ok(mut writer) = self.writer.try_borrow_mut() else {
+            // The plugin called back into the stream from inside the writer.
+            return -1;
+        };
+        let written = self.core.run(|| {
+            let n = loop {
+                match writer.write(bytes) {
+                    Err(e) if e.kind() == IoKind::Interrupted => {}
+                    other => break other?,
+                }
+            };
+            match n {
+                0 => Err(io::Error::new(
+                    IoKind::WriteZero,
+                    "the writer accepted no bytes",
+                )),
+                n if n > len => Err(io::Error::other(
+                    "the writer took more bytes than it was given",
+                )),
+                n => Ok(n),
+            }
+        });
+        written.map_or(-1, |n| n as i64)
+    }
+}
+
+/// A `clap_istream` over a [`Read`].
+pub(crate) struct InStream<'a> {
+    reader: RefCell<&'a mut dyn Read>,
+    core: Core<'a>,
+}
+
+impl<'a> InStream<'a> {
+    pub(crate) fn new(reader: &'a mut dyn Read, shared: &'a Shared) -> Self {
+        Self {
+            reader: RefCell::new(reader),
+            core: Core::new(shared),
+        }
+    }
+
+    /// The C stream: valid while `self` is alive and not moved.
+    pub(crate) fn c_stream(&self) -> clap_istream {
+        clap_istream {
+            ctx: ptr_to(self),
+            read: Some(read),
+        }
+    }
+
+    /// Ends the operation the plugin answered `accepted` to.
+    pub(crate) fn finish(self, operation: Operation, accepted: bool) -> Result<(), Error> {
+        self.core.finish(
+            operation,
+            accepted,
+            (
+                "the reader failed",
+                "the reader panicked",
+                "the plugin refused to load",
+            ),
+        )
+    }
+
+    fn read(&self, buffer: *mut c_void, size: u64) -> i64 {
+        if self.core.failed() {
+            return -1;
+        }
+        if size == 0 {
+            return 0;
+        }
+        if buffer.is_null() {
+            return -1;
+        }
+        let len = clamp(size);
+        // SAFETY: the plugin passes a writable buffer of `size` bytes (clap/stream.h); a length past
+        // `isize::MAX` is cut to it.
+        let bytes = unsafe { slice::from_raw_parts_mut(buffer.cast::<u8>(), len) };
+        let Ok(mut reader) = self.reader.try_borrow_mut() else {
+            return -1;
+        };
+        let read = self.core.run(|| {
+            let n = loop {
+                match reader.read(bytes) {
+                    Err(e) if e.kind() == IoKind::Interrupted => {}
+                    other => break other?,
+                }
+            };
+            if n > len {
+                return Err(io::Error::other(
+                    "the reader gave more bytes than there was room for",
+                ));
+            }
+            Ok(n)
+        });
+        read.map_or(-1, |n| n as i64)
+    }
+}
+
+/// A byte count CLAP gives as `u64`, as the largest slice Rust allows.
+fn clamp(size: u64) -> usize {
+    usize::try_from(size).map_or(isize::MAX as usize, |n| n.min(isize::MAX as usize))
+}
+
+fn ptr_to<T>(stream: &T) -> *mut c_void {
+    std::ptr::from_ref(stream).cast_mut().cast()
+}
+
+/// The stream behind a `ctx` this module made.
+///
+/// # Safety
+///
+/// `ctx` is the `ctx` of a stream from `c_stream`, whose `T` is alive.
+unsafe fn from_ctx<'x, T>(ctx: *mut c_void) -> Option<&'x T> {
+    // SAFETY: by the caller's contract; only shared references are made, the mutable parts are `RefCell`s.
+    unsafe { ctx.cast::<T>().as_ref() }
+}
+
+unsafe extern "C" fn write(stream: *const clap_ostream, buffer: *const c_void, size: u64) -> i64 {
+    // SAFETY: the plugin passes the stream it was given.
+    let Some(stream) = (unsafe { stream.as_ref() }) else {
+        return -1;
+    };
+    // SAFETY: its `ctx` is the `OutStream` of the `save` call that is running; its lifetime parameter is
+    // only that of the borrowed writer, which outlives the call.
+    match unsafe { from_ctx::<OutStream<'static>>(stream.ctx) } {
+        Some(out) => out.write(buffer, size),
+        None => -1,
+    }
+}
+
+unsafe extern "C" fn read(stream: *const clap_istream, buffer: *mut c_void, size: u64) -> i64 {
+    // SAFETY: the plugin passes the stream it was given.
+    let Some(stream) = (unsafe { stream.as_ref() }) else {
+        return -1;
+    };
+    // SAFETY: its `ctx` is the `InStream` of the `load` call that is running (see `write`).
+    match unsafe { from_ctx::<InStream<'static>>(stream.ctx) } {
+        Some(input) => input.read(buffer, size),
+        None => -1,
+    }
+}

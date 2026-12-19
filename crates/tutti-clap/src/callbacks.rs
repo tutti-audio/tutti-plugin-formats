@@ -14,16 +14,27 @@ use clap_sys::ext::audio_ports::{CLAP_EXT_AUDIO_PORTS, clap_host_audio_ports};
 use clap_sys::ext::audio_ports_config::{
     CLAP_EXT_AUDIO_PORTS_CONFIG, clap_host_audio_ports_config,
 };
+use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_host_latency};
 use clap_sys::ext::log::{
     CLAP_EXT_LOG, CLAP_LOG_DEBUG, CLAP_LOG_INFO, CLAP_LOG_WARNING, clap_host_log, clap_log_severity,
 };
+use clap_sys::ext::note_name::{CLAP_EXT_NOTE_NAME, clap_host_note_name};
 use clap_sys::ext::note_ports::{CLAP_EXT_NOTE_PORTS, clap_host_note_ports};
 use clap_sys::ext::params::{CLAP_EXT_PARAMS, CLAP_PARAM_RESCAN_ALL, clap_host_params};
+use clap_sys::ext::preset_load::{
+    CLAP_EXT_PRESET_LOAD, CLAP_EXT_PRESET_LOAD_COMPAT, clap_host_preset_load,
+};
+use clap_sys::ext::remote_controls::{
+    CLAP_EXT_REMOTE_CONTROLS, CLAP_EXT_REMOTE_CONTROLS_COMPAT, clap_host_remote_controls,
+};
+use clap_sys::ext::state::{CLAP_EXT_STATE, clap_host_state};
 use clap_sys::ext::surround::{CLAP_EXT_SURROUND, CLAP_EXT_SURROUND_COMPAT, clap_host_surround};
+use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_host_tail};
 use clap_sys::ext::thread_check::{CLAP_EXT_THREAD_CHECK, clap_host_thread_check};
 use clap_sys::ext::track_info::{
     CLAP_EXT_TRACK_INFO, CLAP_EXT_TRACK_INFO_COMPAT, clap_host_track_info, clap_track_info,
 };
+use clap_sys::ext::voice_info::{CLAP_EXT_VOICE_INFO, clap_host_voice_info};
 use clap_sys::host::clap_host;
 use clap_sys::id::clap_id;
 use tracing::Level;
@@ -34,8 +45,10 @@ use tutti_units::{Losses, ParamId};
 use crate::ext::audio_ports::AudioPortsRescan;
 use crate::ext::note_ports::NoteDialects;
 use crate::ext::params::ParamClear;
+use crate::ext::preset_load::{PresetLocationOwned, optional_c_text};
 use crate::ext::track_info::StoredTrackInfo;
 use crate::host::{Changed, Host, HostEvent, HostExtensions, Notify};
+use crate::id::Id;
 use crate::shared::{CALLBACK, PARAMS_FLUSH, PROCESS, RESTART, Shared, Word};
 
 /// What the app fixed before the plugin was made: read from any thread, never written.
@@ -376,6 +389,152 @@ unsafe extern "C" fn track_info_get(host: *const clap_host, info: *mut clap_trac
     })
 }
 
+static LATENCY: clap_host_latency = clap_host_latency {
+    changed: Some(latency_changed),
+};
+
+static TAIL: clap_host_tail = clap_host_tail {
+    changed: Some(tail_changed),
+};
+
+static STATE: clap_host_state = clap_host_state {
+    mark_dirty: Some(state_mark_dirty),
+};
+
+static NOTE_NAME: clap_host_note_name = clap_host_note_name {
+    changed: Some(note_name_changed),
+};
+
+static VOICE_INFO: clap_host_voice_info = clap_host_voice_info {
+    changed: Some(voice_info_changed),
+};
+
+static REMOTE_CONTROLS: clap_host_remote_controls = clap_host_remote_controls {
+    changed: Some(remote_controls_changed),
+    suggest_page: Some(remote_controls_suggest_page),
+};
+
+static PRESET_LOAD: clap_host_preset_load = clap_host_preset_load {
+    on_error: Some(preset_load_on_error),
+    loaded: Some(preset_load_loaded),
+};
+
+unsafe extern "C" fn latency_changed(host: *const clap_host) {
+    // SAFETY: the plugin passes the `clap_host` it was given.
+    if let Some(block) = unsafe { block(host) } {
+        raise_bits(block, Word::Changed, Changed::LATENCY.bits());
+    }
+}
+
+/// `[audio-thread]`: a level, wait-free, with no allocation.
+unsafe extern "C" fn tail_changed(host: *const clap_host) {
+    // SAFETY: as above.
+    if let Some(block) = unsafe { block(host) } {
+        raise_bits(block, Word::Changed, Changed::TAIL.bits());
+    }
+}
+
+unsafe extern "C" fn state_mark_dirty(host: *const clap_host) {
+    // SAFETY: as above.
+    if let Some(block) = unsafe { block(host) } {
+        raise_bits(block, Word::Changed, Changed::STATE_DIRTY.bits());
+    }
+}
+
+unsafe extern "C" fn note_name_changed(host: *const clap_host) {
+    // SAFETY: as above.
+    if let Some(block) = unsafe { block(host) } {
+        raise_bits(block, Word::Changed, Changed::NOTE_NAME.bits());
+    }
+}
+
+unsafe extern "C" fn voice_info_changed(host: *const clap_host) {
+    // SAFETY: as above.
+    if let Some(block) = unsafe { block(host) } {
+        raise_bits(block, Word::Changed, Changed::VOICE_INFO.bits());
+    }
+}
+
+unsafe extern "C" fn remote_controls_changed(host: *const clap_host) {
+    // SAFETY: as above.
+    if let Some(block) = unsafe { block(host) } {
+        raise_bits(block, Word::Changed, Changed::REMOTE_CONTROLS.bits());
+    }
+}
+
+/// A latest value, not a set: the page named last wins. A `CLAP_INVALID_ID` is no page and raises nothing.
+unsafe extern "C" fn remote_controls_suggest_page(host: *const clap_host, page_id: clap_id) {
+    // SAFETY: as above.
+    let Some(block) = (unsafe { block(host) }) else {
+        return;
+    };
+    if let Some(page) = Id::new(page_id) {
+        // The id is at most `u32::MAX - 1`, so one more fits (and 0 stays "none").
+        let packed = page.get() + 1;
+        block.shared.guarded((), || {
+            wake(block, block.shared.store_latest(Word::SuggestPage, packed));
+        });
+    }
+}
+
+/// Queues a command a preset callback built, or counts it lost: a call made where main-thread state is out of
+/// reach, one the binding cannot read (a location kind CLAP does not define, a string that is not UTF-8), or
+/// one the full queue refuses.
+fn queue_preset(block: &HostBlock, make: impl FnOnce() -> Option<HostEvent>) {
+    let queued = main_state(block, false, |state| {
+        make().is_some_and(|event| state.push(event))
+    });
+    if !queued {
+        block.shared.commands_lost.add(Losses::lost(1));
+    }
+}
+
+unsafe extern "C" fn preset_load_on_error(
+    host: *const clap_host,
+    location_kind: u32,
+    location: *const c_char,
+    load_key: *const c_char,
+    os_error: i32,
+    msg: *const c_char,
+) {
+    // SAFETY: as above.
+    let Some(block) = (unsafe { block(host) }) else {
+        return;
+    };
+    queue_preset(block, || {
+        // SAFETY: the plugin passes null or NUL-terminated strings.
+        unsafe {
+            Some(HostEvent::PresetError {
+                location: PresetLocationOwned::from_c(location_kind, location)?,
+                load_key: optional_c_text(load_key)?,
+                os_error,
+                message: optional_c_text(msg)?.unwrap_or_default(),
+            })
+        }
+    });
+}
+
+unsafe extern "C" fn preset_load_loaded(
+    host: *const clap_host,
+    location_kind: u32,
+    location: *const c_char,
+    load_key: *const c_char,
+) {
+    // SAFETY: as above.
+    let Some(block) = (unsafe { block(host) }) else {
+        return;
+    };
+    queue_preset(block, || {
+        // SAFETY: the plugin passes null or NUL-terminated strings.
+        unsafe {
+            Some(HostEvent::PresetLoaded {
+                location: PresetLocationOwned::from_c(location_kind, location)?,
+                load_key: optional_c_text(load_key)?,
+            })
+        }
+    });
+}
+
 static THREAD_CHECK: clap_host_thread_check = clap_host_thread_check {
     is_main_thread: Some(is_main_thread),
     is_audio_thread: Some(is_audio_thread),
@@ -419,6 +578,24 @@ unsafe extern "C" fn get_extension(host: *const clap_host, id: *const c_char) ->
             && offered(HostExtensions::TRACK_INFO)
         {
             ptr::from_ref(&TRACK_INFO).cast()
+        } else if id == CLAP_EXT_LATENCY && offered(HostExtensions::LATENCY) {
+            ptr::from_ref(&LATENCY).cast()
+        } else if id == CLAP_EXT_TAIL && offered(HostExtensions::TAIL) {
+            ptr::from_ref(&TAIL).cast()
+        } else if id == CLAP_EXT_STATE && offered(HostExtensions::STATE) {
+            ptr::from_ref(&STATE).cast()
+        } else if id == CLAP_EXT_NOTE_NAME && offered(HostExtensions::NOTE_NAME) {
+            ptr::from_ref(&NOTE_NAME).cast()
+        } else if id == CLAP_EXT_VOICE_INFO && offered(HostExtensions::VOICE_INFO) {
+            ptr::from_ref(&VOICE_INFO).cast()
+        } else if (id == CLAP_EXT_REMOTE_CONTROLS || id == CLAP_EXT_REMOTE_CONTROLS_COMPAT)
+            && offered(HostExtensions::REMOTE_CONTROLS)
+        {
+            ptr::from_ref(&REMOTE_CONTROLS).cast()
+        } else if (id == CLAP_EXT_PRESET_LOAD || id == CLAP_EXT_PRESET_LOAD_COMPAT)
+            && offered(HostExtensions::PRESET_LOAD)
+        {
+            ptr::from_ref(&PRESET_LOAD).cast()
         } else {
             ptr::null()
         }

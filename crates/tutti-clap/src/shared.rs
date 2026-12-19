@@ -16,6 +16,7 @@ use crate::ext::audio_ports::AudioPortsRescan;
 use crate::ext::note_ports::NotePortsRescan;
 use crate::ext::params::ParamRescan;
 use crate::host::{Changed, Notices, Requests};
+use crate::id::Id;
 use crate::notifier::Notifier;
 use crate::plugin::InstanceId;
 use crate::thread_id;
@@ -33,6 +34,8 @@ pub(crate) enum Word {
     AudioPorts = 1,
     NotePorts = 2,
     Params = 3,
+    /// The page `remote_controls.suggest_page` named last, plus one; 0 for none. A latest value, not a set.
+    SuggestPage = 4,
 }
 
 /// How many caught panic payloads wait for the main thread to free them.
@@ -45,7 +48,7 @@ pub(crate) struct Shared {
     pub(crate) id: InstanceId,
     pub(crate) main: MainThreadId,
     requests: AtomicRequestFlags,
-    notifier: Notifier<4>,
+    notifier: Notifier<5>,
     /// Who holds the audio-thread role: `thread << 1 | VIA_ENTER` for `Processor::enter`, `thread << 1` for
     /// the main side (`deactivate`); 0 for nobody.
     holder: AtomicUsize,
@@ -141,6 +144,18 @@ impl Shared {
         self.wake_due()
     }
 
+    /// Replaces the latest value of notice word `word` with `value`; the caller must wake the app if this
+    /// returns true (once per take).
+    pub(crate) fn store_latest(&self, word: Word, value: u32) -> bool {
+        self.notifier.store_word(word as usize, value);
+        self.wake_due()
+    }
+
+    /// Counts a panic the binding caught outside a host callback (a state stream's `Write` or `Read`).
+    pub(crate) fn count_panic(&self) {
+        self.panics.add(1);
+    }
+
     /// Everything raised since the last take, cleared.
     pub(crate) fn take_notices(&self) -> Notices {
         self.notifier.begin_take();
@@ -157,6 +172,7 @@ impl Shared {
             audio_ports: AudioPortsRescan::from_bits_retain(word(Word::AudioPorts)),
             note_ports: NotePortsRescan::from_bits_retain(word(Word::NotePorts)),
             params: ParamRescan::from_bits_retain(word(Word::Params)),
+            suggest_page: word(Word::SuggestPage).checked_sub(1).and_then(Id::new),
         }
     }
 

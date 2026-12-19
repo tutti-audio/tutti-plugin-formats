@@ -1,0 +1,97 @@
+//! `state.h`: a plugin's state, saved into any [`Write`] and loaded from any [`Read`].
+//!
+//! The plugin writes and reads through CLAP's streams, which the binding backs with the caller's value: a
+//! stream call may transfer fewer bytes than asked (CLAP's streams are partial, stream.h) and the plugin
+//! loops. A Rust I/O error becomes CLAP's `-1` and is kept as the [`Error`]'s
+//! [source](std::error::Error::source); after one, the stream answers `-1` without reaching the value again.
+//! A panic in the `Write` or `Read` is caught, answers `-1` and ends the stream.
+
+use std::fmt;
+use std::io::{Read, Write};
+use std::marker::PhantomData;
+
+use clap_sys::ext::state::{CLAP_EXT_STATE, clap_plugin_state};
+
+use crate::error::{Error, ErrorKind, Operation};
+use crate::ext::View;
+use crate::plugin::{Main, PluginPtr};
+use crate::shared::Shared;
+use crate::stream::{InStream, OutStream};
+
+/// The plugin's state hook (`clap_plugin_state`).
+///
+/// # Examples
+///
+/// ```no_run
+/// # use tutti_clap::plugin::{Inactive, Plugin};
+/// fn snapshot(plugin: &mut Plugin<Inactive>) -> Option<Vec<u8>> {
+///     let mut bytes = Vec::new();
+///     plugin.state()?.save(&mut bytes).ok()?;
+///     Some(bytes)
+/// }
+/// # let _ = snapshot;
+/// ```
+pub struct PluginState<'a, C> {
+    view: View<'a, clap_plugin_state>,
+    shared: &'a Shared,
+    _context: PhantomData<C>,
+}
+
+impl<C> fmt::Debug for PluginState<'_, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PluginState").finish_non_exhaustive()
+    }
+}
+
+impl<'a, C: Main> PluginState<'a, C> {
+    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
+        Some(Self {
+            view: View::lookup(plugin, &[CLAP_EXT_STATE])?,
+            shared,
+            _context: PhantomData,
+        })
+    }
+
+    /// Saves the plugin state into `out` (`[main-thread]`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Io`], with the `io::Error` as its source, when `out` failed (the first failure; the
+    /// plugin's answer does not matter then, its state is incomplete); [`ErrorKind::Panicked`] when `out`
+    /// panicked; [`ErrorKind::Refused`] when the plugin has no `save` or returns false.
+    pub fn save(&self, out: &mut dyn Write) -> Result<(), Error> {
+        let Some(save) = self.view.ext().save else {
+            return Err(Error::new(
+                Operation::StateSave,
+                ErrorKind::Refused,
+                "the plugin has no save",
+            ));
+        };
+        let stream = OutStream::new(out, self.shared);
+        let raw = stream.c_stream();
+        // SAFETY: the plugin's own function, on the main thread; `raw` and the `stream` it points at outlive
+        // the call.
+        let accepted = unsafe { save(self.view.plugin(), &raw const raw) };
+        stream.finish(Operation::StateSave, accepted)
+    }
+
+    /// Loads the plugin state from `input` (`[main-thread]`).
+    ///
+    /// # Errors
+    ///
+    /// As [`save`](Self::save), for `input` and `load`.
+    pub fn load(&self, input: &mut dyn Read) -> Result<(), Error> {
+        let Some(load) = self.view.ext().load else {
+            return Err(Error::new(
+                Operation::StateLoad,
+                ErrorKind::Refused,
+                "the plugin has no load",
+            ));
+        };
+        let stream = InStream::new(input, self.shared);
+        let raw = stream.c_stream();
+        // SAFETY: as `save`.
+        let accepted = unsafe { load(self.view.plugin(), &raw const raw) };
+        stream.finish(Operation::StateLoad, accepted)
+    }
+}
