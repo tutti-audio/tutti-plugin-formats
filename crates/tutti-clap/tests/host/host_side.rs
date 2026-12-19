@@ -33,14 +33,21 @@ fn woken(count: &Arc<AtomicUsize>) -> Host {
     })
 }
 
-fn everything() -> Host {
+pub(crate) fn everything() -> Host {
     host()
         .offer(
             HostExtensions::PARAMS
                 | HostExtensions::AUDIO_PORTS_CONFIG
                 | HostExtensions::SURROUND
                 | HostExtensions::AMBISONIC
-                | HostExtensions::TRACK_INFO,
+                | HostExtensions::TRACK_INFO
+                | HostExtensions::LATENCY
+                | HostExtensions::TAIL
+                | HostExtensions::STATE
+                | HostExtensions::NOTE_NAME
+                | HostExtensions::VOICE_INFO
+                | HostExtensions::REMOTE_CONTROLS
+                | HostExtensions::PRESET_LOAD,
         )
         .audio_ports(AudioPortsRescan::NAMES | AudioPortsRescan::FLAGS)
         .note_ports(NoteDialects::CLAP | NoteDialects::MIDI2)

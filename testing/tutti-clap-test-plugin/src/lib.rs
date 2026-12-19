@@ -26,6 +26,8 @@
     reason = "the plugin stands in for a third party's: every function is the C ABI of CLAP, which is its contract"
 )]
 
+pub mod more;
+
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
@@ -169,6 +171,24 @@ pub mod kind {
     pub const TRACK_INFO_GOT: u32 = 26;
     /// What a host call the plugin made from `process` answered: `i[0]` the operation, `i[1]` the answer.
     pub const HOST_ANSWER: u32 = 27;
+    /// `state.save` or `state_context.save` finished: `i[0]` the `write` calls, `i[1]` the context (0 for
+    /// `state`), `i[2]` 1 for `state_context`.
+    pub const STATE_SAVED: u32 = 28;
+    /// `state.load` or `state_context.load` finished: `i[0]` the `read` calls, `i[1]` the bytes read, `i[2]`
+    /// the context (0 for `state`), `i[3]` what a `read` after the end answered (-2: not asked), `i[4]` 1 for
+    /// `state_context`.
+    pub const STATE_LOADED: u32 = 29;
+    /// `render.set`: `i[0]` the mode.
+    pub const RENDER_SET: u32 = 30;
+    /// `preset_load.from_location`: `i[0]` the kind, `i[1]` the location is non-null, `i[2]` its first eight
+    /// bytes, `i[3]` the key is non-null, `i[4]` its first eight bytes.
+    pub const PRESET_LOAD: u32 = 31;
+    /// `param_indication.set_mapping`: `i[0]` the param, `i[1]` has-mapping, `i[2]` the colour as `argb` (-1
+    /// for null), `i[3]` the label's first eight bytes (-1 for null), `i[4]` the description's.
+    pub const PARAM_MAPPING: u32 = 32;
+    /// `param_indication.set_automation`: `i[0]` the param, `i[1]` the state, `i[2]` the colour as `argb`
+    /// (-1 for null).
+    pub const PARAM_AUTOMATION: u32 = 33;
 }
 
 /// Bits of [`tutti_test_set_exts`]: the plugin's extensions.
@@ -183,7 +203,17 @@ pub mod ext {
     pub const AMBISONIC: u32 = 128;
     pub const PARAMS: u32 = 256;
     pub const TRACK_INFO: u32 = 512;
-    pub const ALL: u32 = 1023;
+    pub const LATENCY: u32 = 1 << 10;
+    pub const TAIL: u32 = 1 << 11;
+    pub const RENDER: u32 = 1 << 12;
+    pub const STATE: u32 = 1 << 13;
+    pub const STATE_CONTEXT: u32 = 1 << 14;
+    pub const NOTE_NAME: u32 = 1 << 15;
+    pub const VOICE_INFO: u32 = 1 << 16;
+    pub const REMOTE_CONTROLS: u32 = 1 << 17;
+    pub const PRESET_LOAD: u32 = 1 << 18;
+    pub const PARAM_INDICATION: u32 = 1 << 19;
+    pub const ALL: u32 = (1 << 20) - 1;
 }
 
 /// Bits of [`tutti_test_set_fault`]: answers that break a rule.
@@ -208,6 +238,24 @@ pub mod fault {
     pub const SURROUND_SHORT: u32 = 256;
     /// The compat id of `surround` answers a different vtable than the stable id (it supports no mask).
     pub const COMPAT_DIFFERS: u32 = 512;
+    /// A `-1` from a state stream is ignored: the plugin goes on writing and says it saved.
+    pub const STATE_IGNORE_ERRORS: u32 = 1 << 10;
+    /// `state.save` and `state_context.save` return false after writing.
+    pub const STATE_REFUSES: u32 = 1 << 11;
+    /// `render.has_hard_realtime_requirement` answers true.
+    pub const RENDER_HARD_REALTIME: u32 = 1 << 12;
+    /// `render.set` returns false.
+    pub const RENDER_REFUSES: u32 = 1 << 13;
+    /// Note name 1's key is 200.
+    pub const NOTE_NAME_BAD_KEY: u32 = 1 << 14;
+    /// `voice_info.get` answers a `voice_count` of 0.
+    pub const VOICE_COUNT_ZERO: u32 = 1 << 15;
+    /// `voice_info.get` answers a `voice_count` above its capacity.
+    pub const VOICE_COUNT_ABOVE_CAPACITY: u32 = 1 << 16;
+    /// Remote-controls page 1's id is `CLAP_INVALID_ID`.
+    pub const REMOTE_BAD_PAGE_ID: u32 = 1 << 17;
+    /// `preset_load.from_location` returns false.
+    pub const PRESET_REFUSES: u32 = 1 << 18;
 }
 
 /// Event fields in [`kind::EVENT`] records, by type.
@@ -244,6 +292,8 @@ pub mod mode {
     pub const TRACK_INFO_IN_PROCESS: u32 = 128;
     /// The plugin calls the host's `params.clear` in `process`.
     pub const CLEAR_IN_PROCESS: u32 = 256;
+    /// The plugin calls the host's `tail.changed` in `process`.
+    pub const TAIL_CHANGED_IN_PROCESS: u32 = 512;
 }
 
 /// Operations of [`tutti_test_host_call`].
@@ -282,10 +332,28 @@ pub mod op {
     pub const AMBISONIC_CHANGED: u32 = 30;
     /// `track_info.get()`: records `kind::TRACK_INFO_GOT` and returns the result.
     pub const TRACK_INFO_GET: u32 = 31;
+    /// `latency.changed()`.
+    pub const LATENCY_CHANGED: u32 = 32;
+    /// `tail.changed()`.
+    pub const TAIL_CHANGED: u32 = 33;
+    /// `state.mark_dirty()`.
+    pub const STATE_MARK_DIRTY: u32 = 34;
+    /// `note_name.changed()`.
+    pub const NOTE_NAME_CHANGED: u32 = 35;
+    /// `voice_info.changed()`.
+    pub const VOICE_INFO_CHANGED: u32 = 36;
+    /// `remote_controls.changed()`.
+    pub const REMOTE_CONTROLS_CHANGED: u32 = 37;
+    /// `remote_controls.suggest_page(arg)`.
+    pub const SUGGEST_PAGE: u32 = 38;
+    /// `preset_load.on_error(..)`; `arg` picks the scenario (see `more::host_call`).
+    pub const PRESET_ON_ERROR: u32 = 39;
+    /// `preset_load.loaded(..)`; `arg` picks the scenario.
+    pub const PRESET_LOADED: u32 = 40;
 }
 
 /// The host extension ids [`op::HAS_EXT`] indexes.
-pub const HOST_EXTS: [&CStr; 10] = [
+pub const HOST_EXTS: [&CStr; 19] = [
     c"clap.params",
     c"clap.audio-ports",
     c"clap.audio-ports-config",
@@ -296,6 +364,15 @@ pub const HOST_EXTS: [&CStr; 10] = [
     c"clap.ambisonic.draft/3",
     c"clap.track-info/1",
     c"clap.track-info.draft/1",
+    c"clap.latency",
+    c"clap.tail",
+    c"clap.state",
+    c"clap.note-name",
+    c"clap.voice-info",
+    c"clap.remote-controls/2",
+    c"clap.remote-controls.draft/2",
+    c"clap.preset-load/2",
+    c"clap.preset-load.draft/2",
 ];
 
 /// The cookie the plugin puts on the param events it pushes.
@@ -518,7 +595,7 @@ pub extern "C" fn tutti_test_host_call(serial: u32, operation: u32, arg: i64) ->
                 (ext.changed.unwrap())(host);
             }
             op::TRACK_INFO_GET => return read_track_info(host, serial),
-            _ => return -1,
+            other => return more::host_call(host, other, arg).unwrap_or(-1),
         }
     }
     0
@@ -872,7 +949,7 @@ unsafe extern "C" fn ports_get(
 fn extension_for(id: &CStr) -> *const c_void {
     let present = EXTS.load(Ordering::SeqCst);
     let compat_only = COMPAT_ONLY.load(Ordering::SeqCst);
-    let table: [(u32, &CStr, Option<&CStr>, *const c_void); 10] = [
+    let table: [(u32, &CStr, Option<&CStr>, *const c_void); 20] = [
         (
             ext::AUDIO_PORTS,
             CLAP_EXT_AUDIO_PORTS,
@@ -932,6 +1009,66 @@ fn extension_for(id: &CStr) -> *const c_void {
             CLAP_EXT_TRACK_INFO,
             Some(CLAP_EXT_TRACK_INFO_COMPAT),
             (&raw const TRACK_INFO).cast(),
+        ),
+        (
+            ext::LATENCY,
+            clap_sys::ext::latency::CLAP_EXT_LATENCY,
+            None,
+            (&raw const more::LATENCY_EXT).cast(),
+        ),
+        (
+            ext::TAIL,
+            clap_sys::ext::tail::CLAP_EXT_TAIL,
+            None,
+            (&raw const more::TAIL_EXT).cast(),
+        ),
+        (
+            ext::RENDER,
+            clap_sys::ext::render::CLAP_EXT_RENDER,
+            None,
+            (&raw const more::RENDER_EXT).cast(),
+        ),
+        (
+            ext::STATE,
+            clap_sys::ext::state::CLAP_EXT_STATE,
+            None,
+            (&raw const more::STATE_EXT).cast(),
+        ),
+        (
+            ext::STATE_CONTEXT,
+            clap_sys::ext::state_context::CLAP_EXT_STATE_CONTEXT,
+            None,
+            (&raw const more::STATE_CONTEXT_EXT).cast(),
+        ),
+        (
+            ext::NOTE_NAME,
+            clap_sys::ext::note_name::CLAP_EXT_NOTE_NAME,
+            None,
+            (&raw const more::NOTE_NAME_EXT).cast(),
+        ),
+        (
+            ext::VOICE_INFO,
+            clap_sys::ext::voice_info::CLAP_EXT_VOICE_INFO,
+            None,
+            (&raw const more::VOICE_INFO_EXT).cast(),
+        ),
+        (
+            ext::REMOTE_CONTROLS,
+            clap_sys::ext::remote_controls::CLAP_EXT_REMOTE_CONTROLS,
+            Some(clap_sys::ext::remote_controls::CLAP_EXT_REMOTE_CONTROLS_COMPAT),
+            (&raw const more::REMOTE_CONTROLS_EXT).cast(),
+        ),
+        (
+            ext::PRESET_LOAD,
+            clap_sys::ext::preset_load::CLAP_EXT_PRESET_LOAD,
+            Some(clap_sys::ext::preset_load::CLAP_EXT_PRESET_LOAD_COMPAT),
+            (&raw const more::PRESET_LOAD_EXT).cast(),
+        ),
+        (
+            ext::PARAM_INDICATION,
+            clap_sys::ext::param_indication::CLAP_EXT_PARAM_INDICATION,
+            Some(clap_sys::ext::param_indication::CLAP_EXT_PARAM_INDICATION_COMPAT),
+            (&raw const more::PARAM_INDICATION_EXT).cast(),
         ),
     ];
     for (bit, stable, compat, vtable) in table {
@@ -1804,6 +1941,14 @@ unsafe extern "C" fn plugin_process(
             r.i[0] = i64::from(op::TRACK_INFO_GET);
             r.i[1] = ext.map_or(-1, |e| i64::from((e.get.unwrap())(me.host, &raw mut info)));
             record(r);
+        }
+        if mode & mode::TAIL_CHANGED_IN_PROCESS != 0
+            && let Some(ext) = host_ext::<clap_sys::ext::tail::clap_host_tail>(
+                me.host,
+                clap_sys::ext::tail::CLAP_EXT_TAIL,
+            )
+        {
+            (ext.changed.unwrap())(me.host);
         }
         if mode & mode::CLEAR_IN_PROCESS != 0
             && let Some(ext) = host_ext::<clap_host_params>(me.host, CLAP_EXT_PARAMS)

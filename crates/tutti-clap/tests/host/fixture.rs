@@ -196,6 +196,56 @@ impl Lib {
         }
     }
 
+    /// Sets the bytes the plugin's `save` writes.
+    pub(crate) fn set_state(&self, bytes: &[u8]) {
+        // SAFETY: the symbol is the plugin's `tutti_test_set_state`; the slice is readable for its length.
+        unsafe {
+            (*self
+                .library
+                .get::<unsafe extern "C" fn(*const u8, usize)>(b"tutti_test_set_state\0")
+                .expect("tutti_test_set_state"))(bytes.as_ptr(), bytes.len());
+        }
+    }
+
+    /// What the plugin's last `load` read.
+    pub(crate) fn loaded_state(&self) -> Vec<u8> {
+        // SAFETY: the symbol is the plugin's `tutti_test_loaded_state`; it writes at most `capacity` bytes.
+        let read = unsafe {
+            *self
+                .library
+                .get::<unsafe extern "C" fn(*mut u8, usize) -> usize>(b"tutti_test_loaded_state\0")
+                .expect("tutti_test_loaded_state")
+        };
+        // SAFETY: a null buffer of capacity 0 is never written; it asks for the length.
+        let len = unsafe { read(std::ptr::NonNull::dangling().as_ptr(), 0) };
+        let mut bytes = vec![0; len];
+        // SAFETY: `bytes` is writable for `len` bytes.
+        unsafe { read(bytes.as_mut_ptr(), len) };
+        bytes
+    }
+
+    /// Sets how many bytes the plugin offers per `write` and asks per `read`.
+    pub(crate) fn set_state_chunks(&self, save: usize, load: usize) {
+        // SAFETY: the symbol is the plugin's `tutti_test_set_state_chunks`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(usize, usize)>(b"tutti_test_set_state_chunks\0")
+                .expect("tutti_test_set_state_chunks"))(save, load);
+        }
+    }
+
+    /// Sets what the plugin's `latency.get` and `tail.get` answer.
+    pub(crate) fn set_latency_tail(&self, latency: u32, tail: u32) {
+        // SAFETY: the symbol is the plugin's `tutti_test_set_latency_tail`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(u32, u32)>(b"tutti_test_set_latency_tail\0")
+                .expect("tutti_test_set_latency_tail"))(latency, tail);
+        }
+    }
+
     /// Makes instance `serial` call the host on the calling thread.
     pub(crate) fn host_call(&self, serial: u32, operation: u32, arg: i64) -> i64 {
         // SAFETY: the symbol is the plugin's `tutti_test_host_call`.
