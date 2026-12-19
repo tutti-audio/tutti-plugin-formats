@@ -2,7 +2,7 @@
 //! param-indication extensions, and the host calls that go with them.
 //!
 //! Every answer is fixed data (see each function) except what the test sets through the `tutti_test_set_*`
-//! functions of this module and the [`fault`](super::fault) bits.
+//! functions of this module and the [`fault`] bits.
 
 use std::ffi::{CStr, c_char};
 use std::ptr;

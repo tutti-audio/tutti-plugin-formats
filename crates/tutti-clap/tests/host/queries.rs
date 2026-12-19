@@ -120,7 +120,6 @@ fn note_names_use_none_for_every_and_refuse_a_value_out_of_range() {
     let all = names.get(2).unwrap();
     assert_eq!((all.port, all.key, all.channel), (None, None, None));
     assert_eq!(names.get(3), None);
-    drop(names);
 
     lib.set_fault(fault::NOTE_NAME_BAD_KEY);
     assert_eq!(
@@ -175,7 +174,6 @@ fn a_remote_controls_page_maps_unused_controls_to_none() {
     assert!(preset.is_for_preset);
     assert_eq!(preset.param_ids.iter().flatten().count(), 1);
     assert_eq!(pages.get(2), None);
-    drop(pages);
 
     lib.set_fault(fault::REMOTE_BAD_PAGE_ID);
     assert_eq!(
