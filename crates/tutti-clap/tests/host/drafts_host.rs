@@ -1,1 +1,460 @@
-//! placeholder
+//! The draft extensions' host side: what a plugin's call becomes (a notice, a command, a count) and what the
+//! host answers.
+
+use std::sync::{Arc, Mutex};
+
+use tutti_clap::ErrorKind;
+use tutti_clap::ext::mini_curve_display::{CurveHints, CurveKind, MiniCurveChanged};
+use tutti_clap::ext::resource_directory::DirectoryAccess;
+use tutti_clap::ext::transport_control::TransportRequest;
+use tutti_clap::ext::triggers::{TriggerClear, TriggerRescan};
+use tutti_clap::ext::tuning::{HostTuning, HostTuningPool, TuningInfo};
+use tutti_clap::ext::undo::UndoEvent;
+use tutti_clap::fixedpoint::BeatTime;
+use tutti_clap::host::{Changed, HostEvent, HostExtensions, Requests};
+use tutti_clap::id::Id;
+use tutti_clap_test_plugin::drafts::{DRAFT_HOST_EXTS, ext, kind, op};
+use tutti_midi1::MidiChannel;
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_units::{Losses, ParamId, Samples};
+
+use crate::fixture::{INSTRUMENT, Lib, host, make_with};
+use crate::host_side::pack;
+
+fn lib() -> Lib {
+    let lib = Lib::plain();
+    lib.set_draft_exts(ext::ALL);
+    lib
+}
+
+#[test]
+fn a_draft_extension_is_offered_only_when_the_app_offered_it() {
+    let lib = lib();
+    let _plain = make_with(&lib, &host(), INSTRUMENT, None);
+    for index in 0..DRAFT_HOST_EXTS.len() {
+        assert_eq!(
+            lib.host_call(1, op::HAS_DRAFT_EXT, index as i64),
+            0,
+            "{:?}",
+            DRAFT_HOST_EXTS[index]
+        );
+    }
+    let all = HostExtensions::PARAM_HOVERED
+        | HostExtensions::PARAMS_ORIGIN
+        | HostExtensions::FLUSH_EVENTS
+        | HostExtensions::TRANSPORT_CONTROL
+        | HostExtensions::UNDO
+        | HostExtensions::TRIGGERS
+        | HostExtensions::MINI_CURVE_DISPLAY
+        | HostExtensions::WEBVIEW;
+    let lib = self::lib();
+    let _plugin = make_with(&lib, &host().offer(all), INSTRUMENT, None);
+    let offered: Vec<i64> = (0..DRAFT_HOST_EXTS.len())
+        .map(|i| lib.host_call(1, op::HAS_DRAFT_EXT, i as i64))
+        .collect();
+    // hovered, origin, flush, transport, undo, triggers, mini curve, then the three with their own builder.
+    assert_eq!(offered, [1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0]);
+}
+
+#[test]
+fn a_hover_is_the_last_one_and_an_invalid_id_is_no_hover() {
+    let lib = lib();
+    let plugin = make_with(
+        &lib,
+        &host().offer(HostExtensions::PARAM_HOVERED),
+        INSTRUMENT,
+        None,
+    );
+    assert_eq!(plugin.take_notices().hovered, None);
+    lib.host_call(1, op::PARAM_HOVERED, 7);
+    lib.host_call(1, op::PARAM_HOVERED, 9);
+    assert_eq!(plugin.take_notices().hovered, Some(Some(ParamId::new(9))));
+    lib.host_call(1, op::PARAM_HOVERED, i64::from(u32::MAX));
+    assert_eq!(plugin.take_notices().hovered, Some(None));
+    assert_eq!(plugin.take_notices().hovered, None, "taken");
+}
+
+#[test]
+fn params_origin_changed_and_a_flush_request_are_notices() {
+    let lib = lib();
+    let host = host().offer(HostExtensions::PARAMS_ORIGIN | HostExtensions::FLUSH_EVENTS);
+    let plugin = make_with(&lib, &host, INSTRUMENT, None);
+    lib.host_call(1, op::PARAMS_ORIGIN_CHANGED, 0);
+    lib.host_call(1, op::FLUSH_REQUEST, 0);
+    let notices = plugin.take_notices();
+    assert!(notices.changed.contains(Changed::PARAMS_ORIGIN));
+    assert!(notices.requests.contains(Requests::FLUSH_EVENTS));
+    assert_eq!(plugin.take_notices().changed, Changed::empty());
+}
+
+fn transport(
+    lib: &Lib,
+    plugin: &mut tutti_clap::plugin::Plugin,
+    operation: u32,
+    arg: i64,
+) -> TransportRequest {
+    lib.host_call(1, operation, arg);
+    match plugin.next_host_event() {
+        Some(HostEvent::Transport(request)) => request,
+        other => panic!("a transport request, got {other:?}"),
+    }
+}
+
+#[test]
+fn every_transport_request_queues_what_the_plugin_asked() {
+    let lib = lib();
+    let mut plugin = make_with(
+        &lib,
+        &host().offer(HostExtensions::TRANSPORT_CONTROL),
+        INSTRUMENT,
+        None,
+    );
+    let cases = [
+        (op::TRANSPORT_START, 0, TransportRequest::Start),
+        (op::TRANSPORT_STOP, 0, TransportRequest::Stop),
+        (op::TRANSPORT_CONTINUE, 0, TransportRequest::Continue),
+        (op::TRANSPORT_PAUSE, 0, TransportRequest::Pause),
+        (op::TRANSPORT_TOGGLE_PLAY, 0, TransportRequest::TogglePlay),
+        (
+            op::TRANSPORT_JUMP,
+            3 << 30,
+            TransportRequest::Jump(BeatTime::from_raw(3 << 30)),
+        ),
+        (
+            op::TRANSPORT_LOOP_REGION,
+            1 << 31,
+            TransportRequest::LoopRegion {
+                start: BeatTime::from_raw(1 << 31),
+                duration: BeatTime::from_raw(2 << 31),
+            },
+        ),
+        (op::TRANSPORT_TOGGLE_LOOP, 0, TransportRequest::ToggleLoop),
+        (
+            op::TRANSPORT_ENABLE_LOOP,
+            1,
+            TransportRequest::EnableLoop(true),
+        ),
+        (op::TRANSPORT_RECORD, 0, TransportRequest::Record(false)),
+        (
+            op::TRANSPORT_TOGGLE_RECORD,
+            0,
+            TransportRequest::ToggleRecord,
+        ),
+        (op::TRANSPORT_TEMPO, 12_345, TransportRequest::Tempo(123.45)),
+        (
+            op::TRANSPORT_TIME_SIGNATURE,
+            7 << 16 | 8,
+            TransportRequest::TimeSignature(7, 8),
+        ),
+    ];
+    for (operation, arg, expected) in cases {
+        assert_eq!(transport(&lib, &mut plugin, operation, arg), expected);
+    }
+    assert_eq!(plugin.next_host_event(), None);
+}
+
+#[test]
+fn the_transport_queue_is_ordered_and_a_full_one_counts_what_it_refused() {
+    let lib = lib();
+    let host = host()
+        .offer(HostExtensions::TRANSPORT_CONTROL)
+        .command_capacity(2);
+    let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
+    for operation in [op::TRANSPORT_START, op::TRANSPORT_STOP, op::TRANSPORT_PAUSE] {
+        lib.host_call(1, operation, 0);
+    }
+    assert_eq!(plugin.host_events_lost(), Losses::lost(1));
+    assert_eq!(
+        plugin.next_host_event(),
+        Some(HostEvent::Transport(TransportRequest::Start))
+    );
+    assert_eq!(
+        plugin.next_host_event(),
+        Some(HostEvent::Transport(TransportRequest::Stop))
+    );
+    assert_eq!(plugin.next_host_event(), None);
+}
+
+#[test]
+fn undo_calls_become_ordered_events_and_a_bad_name_is_lost() {
+    let lib = lib();
+    let mut plugin = make_with(&lib, &host().offer(HostExtensions::UNDO), INSTRUMENT, None);
+    lib.host_call(1, op::UNDO_BEGIN, 0);
+    lib.host_call(1, op::UNDO_CHANGE_MADE, 0);
+    lib.host_call(1, op::UNDO_CHANGE_MADE, 1);
+    lib.host_call(1, op::UNDO_CHANGE_MADE, 2);
+    lib.host_call(1, op::UNDO_CHANGE_MADE, 3);
+    lib.host_call(1, op::UNDO_CANCEL, 0);
+    lib.host_call(1, op::UNDO_REQUEST_UNDO, 0);
+    lib.host_call(1, op::UNDO_REQUEST_REDO, 0);
+    lib.host_call(1, op::UNDO_WANTS_CONTEXT, 1);
+    let mut events = Vec::new();
+    while let Some(event) = plugin.next_host_event() {
+        events.push(event);
+    }
+    let change = |name: &str, delta: Option<&[u8]>, can_undo| {
+        HostEvent::Undo(UndoEvent::ChangeMade {
+            name: name.into(),
+            delta: delta.map(<[u8]>::to_vec),
+            delta_can_undo: can_undo,
+        })
+    };
+    assert_eq!(
+        events,
+        [
+            HostEvent::Undo(UndoEvent::BeginChange),
+            change("Edit", Some(b"delta!"), true),
+            change("Snapshot", None, false),
+            change("Redo only", Some(b"delta!"), false),
+            HostEvent::Undo(UndoEvent::CancelChange),
+            HostEvent::Undo(UndoEvent::RequestUndo),
+            HostEvent::Undo(UndoEvent::RequestRedo),
+            HostEvent::Undo(UndoEvent::WantsContextUpdates(true)),
+        ],
+        "the change with a name that is not UTF-8 is not among them"
+    );
+    assert_eq!(plugin.host_events_lost(), Losses::lost(1));
+}
+
+#[test]
+fn a_trigger_rescan_is_a_notice_and_a_clear_is_a_command() {
+    let lib = lib();
+    let mut plugin = make_with(
+        &lib,
+        &host().offer(HostExtensions::TRIGGERS),
+        INSTRUMENT,
+        None,
+    );
+    lib.host_call(1, op::TRIGGERS_RESCAN, 1);
+    lib.host_call(1, op::TRIGGERS_RESCAN, 2);
+    assert_eq!(
+        plugin.take_notices().triggers,
+        TriggerRescan::INFO | TriggerRescan::ALL
+    );
+    lib.host_call(1, op::TRIGGERS_CLEAR, 10 << 32 | 2);
+    assert_eq!(
+        plugin.next_host_event(),
+        Some(HostEvent::TriggersClear {
+            trigger_id: Id::new(10).unwrap(),
+            flags: TriggerClear::AUTOMATIONS
+        })
+    );
+}
+
+#[test]
+fn mini_curve_hints_are_per_kind_and_a_hint_not_set_is_refused() {
+    let lib = lib();
+    let mut plugin = make_with(
+        &lib,
+        &host().offer(HostExtensions::MINI_CURVE_DISPLAY),
+        INSTRUMENT,
+        None,
+    );
+    let hints = CurveHints {
+        x_min: 20.0,
+        x_max: 20_000.0,
+        y_min: -24.0,
+        y_max: 24.0,
+    };
+    plugin
+        .set_curve_hints(CurveKind::GainResponse, Some(hints))
+        .unwrap();
+    let kind_code = 1; // CLAP_MINI_CURVE_DISPLAY_CURVE_KIND_GAIN_RESPONSE
+    lib.host_call(1, op::MINI_GET_HINTS, kind_code);
+    let records = lib.records();
+    let x = records.iter().find(|r| r.kind == kind::D_HINTS).unwrap();
+    let y = records.iter().find(|r| r.kind == kind::D_HINTS_Y).unwrap();
+    assert_eq!((x.i[0], x.f), (1, [20.0, 20_000.0]));
+    assert_eq!(y.f, [-24.0, 24.0]);
+    // Another kind has none.
+    lib.host_call(1, op::MINI_GET_HINTS, 5);
+    assert_eq!(lib.of_kind(kind::D_HINTS)[0].i[0], 0);
+    for bad in [
+        CurveHints {
+            x_min: 2.0,
+            x_max: 1.0,
+            ..hints
+        },
+        CurveHints {
+            y_max: f64::NAN,
+            ..hints
+        },
+    ] {
+        let refused = plugin
+            .set_curve_hints(CurveKind::GainResponse, Some(bad))
+            .unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::InvalidInput);
+    }
+    plugin
+        .set_curve_hints(CurveKind::GainResponse, None)
+        .unwrap();
+    lib.host_call(1, op::MINI_GET_HINTS, kind_code);
+    assert_eq!(lib.of_kind(kind::D_HINTS)[0].i[0], 0, "cleared");
+}
+
+#[test]
+fn mini_curve_changes_and_dynamic_are_notices() {
+    let lib = lib();
+    let plugin = make_with(
+        &lib,
+        &host().offer(HostExtensions::MINI_CURVE_DISPLAY),
+        INSTRUMENT,
+        None,
+    );
+    lib.host_call(1, op::MINI_CHANGED, 1);
+    lib.host_call(1, op::MINI_CHANGED, 2);
+    lib.host_call(1, op::MINI_SET_DYNAMIC, 1);
+    let notices = plugin.take_notices();
+    assert_eq!(
+        notices.mini_curve,
+        MiniCurveChanged::CURVE | MiniCurveChanged::AXIS_NAME
+    );
+    assert_eq!(notices.mini_curve_dynamic, Some(true));
+    lib.host_call(1, op::MINI_SET_DYNAMIC, 0);
+    assert_eq!(plugin.take_notices().mini_curve_dynamic, Some(false));
+    assert_eq!(plugin.take_notices().mini_curve_dynamic, None);
+}
+
+#[test]
+fn a_directory_request_is_served_when_the_app_serves_that_access() {
+    let lib = lib();
+    let host = host().resource_directories(&[DirectoryAccess::Shared]);
+    let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
+    assert_eq!(
+        lib.host_call(1, op::RESOURCE_REQUEST, 1),
+        1,
+        "shared is served"
+    );
+    assert_eq!(
+        lib.host_call(1, op::RESOURCE_REQUEST, 0),
+        0,
+        "exclusive is not"
+    );
+    lib.host_call(1, op::RESOURCE_RELEASE, 1);
+    assert_eq!(
+        plugin.next_host_event(),
+        Some(HostEvent::RequestDirectory {
+            access: DirectoryAccess::Shared
+        })
+    );
+    assert_eq!(
+        plugin.next_host_event(),
+        Some(HostEvent::ReleaseDirectory {
+            access: DirectoryAccess::Shared
+        })
+    );
+    assert_eq!(plugin.next_host_event(), None);
+    assert_eq!(
+        plugin.host_events_lost(),
+        Losses::lost(1),
+        "the exclusive request"
+    );
+    lib.records();
+}
+
+#[test]
+fn a_webview_message_is_queued_whole_and_a_zero_length_one_is_a_message() {
+    let lib = lib();
+    let mut plugin = make_with(
+        &lib,
+        &host().offer(HostExtensions::WEBVIEW),
+        INSTRUMENT,
+        None,
+    );
+    assert_eq!(
+        lib.host_call(1, op::WEBVIEW_SEND, 5),
+        0,
+        "the plugin has no webview gui yet"
+    );
+    plugin
+        .gui()
+        .unwrap()
+        .create(
+            Some(tutti_clap::ext::gui::WindowApi::Webview),
+            tutti_clap::ext::gui::Embedding::Embedded,
+        )
+        .unwrap();
+    assert_eq!(
+        plugin.host_events_lost(),
+        Losses::ZERO,
+        "a refusal before a webview is not a loss"
+    );
+    assert_eq!(lib.host_call(1, op::WEBVIEW_SEND, 5), 1);
+    assert_eq!(lib.host_call(1, op::WEBVIEW_SEND, 0), 1);
+    assert_eq!(
+        plugin.next_host_event(),
+        Some(HostEvent::WebviewMessage(vec![0xAB; 5]))
+    );
+    assert_eq!(
+        plugin.next_host_event(),
+        Some(HostEvent::WebviewMessage(Vec::new()))
+    );
+}
+
+struct Tuning;
+
+impl HostTuning for Tuning {
+    fn relative(
+        &self,
+        id: Option<Id>,
+        channel: MidiChannel,
+        key: NoteNumber,
+        offset: Samples,
+    ) -> f64 {
+        f64::from(id.map_or(0, Id::get))
+            + f64::from(channel.get()) * 10.0
+            + f64::from(key.get()) / 100.0
+            + offset.get() as f64 / 1000.0
+    }
+
+    fn should_play(&self, id: Option<Id>, channel: MidiChannel, key: NoteNumber) -> bool {
+        id == Some(Id::new(3).unwrap()) && channel.get() == 2 && key.get() == 60
+    }
+}
+
+struct Pool(Arc<Mutex<u32>>);
+
+impl HostTuningPool for Pool {
+    fn count(&self) -> u32 {
+        *self.0.lock().unwrap()
+    }
+
+    fn info(&self, index: u32) -> Option<TuningInfo> {
+        (index < 2).then(|| TuningInfo {
+            tuning_id: Id::new(index + 3).unwrap(),
+            name: format!("Tuning {index}"),
+            is_dynamic: index == 1,
+        })
+    }
+}
+
+#[test]
+fn the_tuning_pool_is_answered_on_the_main_thread_and_the_audio_half_is_neutral_outside_process() {
+    let lib = lib();
+    let count = Arc::new(Mutex::new(2));
+    let host = host().tuning(Tuning, Pool(Arc::clone(&count)));
+    let _plugin = make_with(&lib, &host, INSTRUMENT, None);
+    assert_eq!(lib.host_call(1, op::TUNING_COUNT, 0), 2);
+    *count.lock().unwrap() = 5;
+    assert_eq!(
+        lib.host_call(1, op::TUNING_COUNT, 0),
+        5,
+        "the app's count, read each time"
+    );
+    lib.records();
+    lib.host_call(1, op::TUNING_INFO, 1);
+    let r = &lib.of_kind(kind::D_TUNING_INFO)[0];
+    assert_eq!(
+        (r.i[0], r.i[1], r.i[2], r.i[3]),
+        (1, 4, pack(b"Tuning 1"), 1)
+    );
+    lib.host_call(1, op::TUNING_INFO, 2);
+    assert_eq!(
+        lib.of_kind(kind::D_TUNING_INFO)[0].i[0],
+        0,
+        "no info past the app's answer"
+    );
+    // Called from the main thread, outside process: neutral, whatever the app would say.
+    assert_eq!(lib.host_call(1, op::TUNING_RELATIVE, 2 << 8 | 60), 0);
+    assert_eq!(lib.host_call(1, op::TUNING_SHOULD_PLAY, 2 << 8 | 60), 1);
+}

@@ -3,6 +3,7 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
 use std::sync::atomic::Ordering;
+use tutti_units::Losses;
 
 use clap_sys::ext::draft::background_progress::{
     CLAP_EXT_BACKGROUND_PROGRESS, clap_host_background_progress,
@@ -451,7 +452,11 @@ unsafe extern "C" fn request_directory(host: *const clap_host, is_shared: bool) 
         return false;
     };
     let access = DirectoryAccess::from_shared(is_shared);
-    served(block, access) && queue_command(block, || Some(HostEvent::RequestDirectory { access }))
+    if !served(block, access) {
+        block.shared.commands_lost.add(Losses::lost(1));
+        return false;
+    }
+    queue_command(block, || Some(HostEvent::RequestDirectory { access }))
 }
 
 unsafe extern "C" fn release_directory(host: *const clap_host, is_shared: bool) {
@@ -462,6 +467,8 @@ unsafe extern "C" fn release_directory(host: *const clap_host, is_shared: bool) 
     let access = DirectoryAccess::from_shared(is_shared);
     if served(block, access) {
         queue_command(block, || Some(HostEvent::ReleaseDirectory { access }));
+    } else {
+        block.shared.commands_lost.add(Losses::lost(1));
     }
 }
 
