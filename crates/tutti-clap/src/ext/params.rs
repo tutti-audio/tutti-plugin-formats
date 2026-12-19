@@ -107,6 +107,7 @@ bitflags! {
 /// without checking: that `IS_ENUM` implies `IS_STEPPED`, that `IS_BYPASS` is stepped from 0 to 1 and that a
 /// plugin has at most one bypass parameter. An app that relies on them checks them.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ParamInfo {
     /// The parameter's stable id.
     pub id: ParamId,
@@ -125,6 +126,44 @@ pub struct ParamInfo {
     pub max_value: f64,
     /// The default plain value, in `[min_value, max_value]`.
     pub default_value: f64,
+}
+
+impl ParamInfo {
+    /// A parameter `id` called `name`, with no flags and no module, over `min_value..=max_value` and
+    /// starting at `default_value`. It has no cookie: only a plugin issues one.
+    #[must_use]
+    pub fn new(
+        id: ParamId,
+        name: impl Into<String>,
+        min_value: f64,
+        max_value: f64,
+        default_value: f64,
+    ) -> Self {
+        Self {
+            id,
+            flags: ParamInfoFlags::empty(),
+            cookie: None,
+            name: name.into(),
+            module: String::new(),
+            min_value,
+            max_value,
+            default_value,
+        }
+    }
+
+    /// The parameter with `flags`.
+    #[must_use]
+    pub fn with_flags(mut self, flags: ParamInfoFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+
+    /// The parameter in the `/`-separated `module` path.
+    #[must_use]
+    pub fn with_module(mut self, module: impl Into<String>) -> Self {
+        self.module = module.into();
+        self
+    }
 }
 
 pub(crate) enum Flush<'a> {

@@ -206,6 +206,7 @@ bitflags! {
 /// The PCKN tuple (port, channel, key, note id) of a note event; `None` is CLAP's `-1` wildcard
 /// (events.h:124-140).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct NoteAddress {
     /// The note id, as the host numbered the note.
     pub note_id: Option<NoteId>,
@@ -215,6 +216,36 @@ pub struct NoteAddress {
     pub channel: Option<MidiChannel>,
     /// The key.
     pub key: Option<NoteNumber>,
+}
+
+impl NoteAddress {
+    /// The address with the note id `note_id`.
+    #[must_use]
+    pub const fn with_note_id(mut self, note_id: NoteId) -> Self {
+        self.note_id = Some(note_id);
+        self
+    }
+
+    /// The address with the note port `port_index`.
+    #[must_use]
+    pub const fn with_port_index(mut self, port_index: PortIndex) -> Self {
+        self.port_index = Some(port_index);
+        self
+    }
+
+    /// The address with the MIDI channel `channel`.
+    #[must_use]
+    pub const fn with_channel(mut self, channel: MidiChannel) -> Self {
+        self.channel = Some(channel);
+        self
+    }
+
+    /// The address with the key `key`.
+    #[must_use]
+    pub const fn with_key(mut self, key: NoteNumber) -> Self {
+        self.key = Some(key);
+        self
+    }
 }
 
 /// The address of a note-on: the port, channel and key are always named, since events.h calls a note-on with a
@@ -228,16 +259,16 @@ pub struct NoteAddress {
 /// use tutti_midi1::MidiChannel;
 /// use tutti_midi1::channel_voice::NoteNumber;
 ///
-/// let address = NoteOnAddress {
-///     note_id: None,
-///     port_index: PortIndex::new(0).unwrap(),
-///     channel: MidiChannel::new(1).unwrap(),
-///     key: NoteNumber::new(60).unwrap(),
-/// };
+/// let address = NoteOnAddress::new(
+///     PortIndex::new(0).unwrap(),
+///     MidiChannel::new(1).unwrap(),
+///     NoteNumber::new(60).unwrap(),
+/// );
 /// let wide = NoteAddress::from(address);
 /// assert_eq!(wide.key, Some(address.key));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct NoteOnAddress {
     /// The note id, as the host numbered the note.
     pub note_id: Option<NoteId>,
@@ -247,6 +278,26 @@ pub struct NoteOnAddress {
     pub channel: MidiChannel,
     /// The key.
     pub key: NoteNumber,
+}
+
+impl NoteOnAddress {
+    /// The address of the key `key` on `channel` of the note port `port_index`, with no note id.
+    #[must_use]
+    pub const fn new(port_index: PortIndex, channel: MidiChannel, key: NoteNumber) -> Self {
+        Self {
+            note_id: None,
+            port_index,
+            channel,
+            key,
+        }
+    }
+
+    /// The address with the note id `note_id`.
+    #[must_use]
+    pub const fn with_note_id(mut self, note_id: NoteId) -> Self {
+        self.note_id = Some(note_id);
+        self
+    }
 }
 
 impl From<NoteOnAddress> for NoteAddress {
@@ -266,12 +317,10 @@ impl From<NoteOnAddress> for NoteAddress {
 /// use tutti_clap::events::{NoteOn, NoteOnAddress};
 /// use tutti_units::Velocity;
 ///
-/// let _ = NoteOn {
-///     address: NoteOnAddress { note_id: None, port_index: None, channel: None, key: None },
-///     velocity: Velocity::new(0.5).unwrap(),
-/// };
+/// let _ = NoteOn::new(NoteOnAddress::new(None, None, None), Velocity::new(0.5).unwrap());
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct NoteOn {
     /// The note it names.
     pub address: NoteOnAddress,
@@ -279,13 +328,30 @@ pub struct NoteOn {
     pub velocity: Velocity,
 }
 
+impl NoteOn {
+    /// A note-on at `address` with `velocity`.
+    #[must_use]
+    pub const fn new(address: NoteOnAddress, velocity: Velocity) -> Self {
+        Self { address, velocity }
+    }
+}
+
 /// A note-off: where, and how hard.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Note {
     /// The note it names.
     pub address: NoteAddress,
     /// The velocity.
     pub velocity: Velocity,
+}
+
+impl Note {
+    /// A note-off (or choke, or end) at `address` with `velocity`.
+    #[must_use]
+    pub const fn new(address: NoteAddress, velocity: Velocity) -> Self {
+        Self { address, velocity }
+    }
 }
 
 /// A note expression's kind and value (events.h:170-203).
@@ -310,6 +376,7 @@ pub enum Expression {
 
 /// A note expression on a note.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct NoteExpression {
     /// The note it names.
     pub address: NoteAddress,
@@ -317,8 +384,20 @@ pub struct NoteExpression {
     pub expression: Expression,
 }
 
+impl NoteExpression {
+    /// `expression` on the notes `address` names.
+    #[must_use]
+    pub const fn new(address: NoteAddress, expression: Expression) -> Self {
+        Self {
+            address,
+            expression,
+        }
+    }
+}
+
 /// A parameter value (`clap_event_param_value`): the plain value, in the parameter's own range.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ParamValue {
     /// The parameter.
     pub param_id: ParamId,
@@ -330,8 +409,41 @@ pub struct ParamValue {
     pub value: f64,
 }
 
+impl ParamValue {
+    /// `value` for the parameter `param_id`, for every note and with no cookie.
+    #[must_use]
+    pub const fn new(param_id: ParamId, value: f64) -> Self {
+        Self {
+            param_id,
+            cookie: None,
+            address: NoteAddress {
+                note_id: None,
+                port_index: None,
+                channel: None,
+                key: None,
+            },
+            value,
+        }
+    }
+
+    /// The event with the parameter's `cookie`, which a [`ParamInfo`](crate::ext::params::ParamInfo) gave, if it gave one.
+    #[must_use]
+    pub const fn with_cookie(mut self, cookie: Option<Cookie>) -> Self {
+        self.cookie = cookie;
+        self
+    }
+
+    /// The event for the notes `address` names.
+    #[must_use]
+    pub const fn with_address(mut self, address: NoteAddress) -> Self {
+        self.address = address;
+        self
+    }
+}
+
 /// A parameter modulation (`clap_event_param_mod`).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ParamMod {
     /// The parameter.
     pub param_id: ParamId,
@@ -343,12 +455,45 @@ pub struct ParamMod {
     pub amount: f64,
 }
 
+impl ParamMod {
+    /// The modulation `amount` for the parameter `param_id`, for every note and with no cookie.
+    #[must_use]
+    pub const fn new(param_id: ParamId, amount: f64) -> Self {
+        Self {
+            param_id,
+            cookie: None,
+            address: NoteAddress {
+                note_id: None,
+                port_index: None,
+                channel: None,
+                key: None,
+            },
+            amount,
+        }
+    }
+
+    /// The event with the parameter's `cookie`, which a [`ParamInfo`](crate::ext::params::ParamInfo) gave, if it gave one.
+    #[must_use]
+    pub const fn with_cookie(mut self, cookie: Option<Cookie>) -> Self {
+        self.cookie = cookie;
+        self
+    }
+
+    /// The event for the notes `address` names.
+    #[must_use]
+    pub const fn with_address(mut self, address: NoteAddress) -> Self {
+        self.address = address;
+        self
+    }
+}
+
 /// A transport event (`clap_event_transport`): the fields are CLAP's, and `flags` says which are valid.
 ///
 /// Beats fields hold under `HAS_BEATS_TIMELINE`, seconds fields under `HAS_SECONDS_TIMELINE`; the loop
 /// ranges also need `IS_LOOP_ACTIVE`, and `bar_start` and `bar_number` need `HAS_BEATS_TIMELINE`. A host
 /// that does not know the bar number may send 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Transport {
     /// Which fields are valid, and the transport's state.
     pub flags: TransportFlags,
@@ -378,14 +523,116 @@ pub struct Transport {
     pub tsig_denom: u16,
 }
 
+impl Transport {
+    /// The transport with `flags` set.
+    #[must_use]
+    pub const fn with_flags(mut self, flags: TransportFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+
+    /// The transport with `song_pos_beats` set.
+    #[must_use]
+    pub const fn with_song_pos_beats(mut self, song_pos_beats: BeatTime) -> Self {
+        self.song_pos_beats = song_pos_beats;
+        self
+    }
+
+    /// The transport with `song_pos_seconds` set.
+    #[must_use]
+    pub const fn with_song_pos_seconds(mut self, song_pos_seconds: SecTime) -> Self {
+        self.song_pos_seconds = song_pos_seconds;
+        self
+    }
+
+    /// The transport with `tempo` set.
+    #[must_use]
+    pub const fn with_tempo(mut self, tempo: f64) -> Self {
+        self.tempo = tempo;
+        self
+    }
+
+    /// The transport with `tempo_inc` set.
+    #[must_use]
+    pub const fn with_tempo_inc(mut self, tempo_inc: f64) -> Self {
+        self.tempo_inc = tempo_inc;
+        self
+    }
+
+    /// The transport with `loop_start_beats` set.
+    #[must_use]
+    pub const fn with_loop_start_beats(mut self, loop_start_beats: BeatTime) -> Self {
+        self.loop_start_beats = loop_start_beats;
+        self
+    }
+
+    /// The transport with `loop_end_beats` set.
+    #[must_use]
+    pub const fn with_loop_end_beats(mut self, loop_end_beats: BeatTime) -> Self {
+        self.loop_end_beats = loop_end_beats;
+        self
+    }
+
+    /// The transport with `loop_start_seconds` set.
+    #[must_use]
+    pub const fn with_loop_start_seconds(mut self, loop_start_seconds: SecTime) -> Self {
+        self.loop_start_seconds = loop_start_seconds;
+        self
+    }
+
+    /// The transport with `loop_end_seconds` set.
+    #[must_use]
+    pub const fn with_loop_end_seconds(mut self, loop_end_seconds: SecTime) -> Self {
+        self.loop_end_seconds = loop_end_seconds;
+        self
+    }
+
+    /// The transport with `bar_start` set.
+    #[must_use]
+    pub const fn with_bar_start(mut self, bar_start: BeatTime) -> Self {
+        self.bar_start = bar_start;
+        self
+    }
+
+    /// The transport with `bar_number` set.
+    #[must_use]
+    pub const fn with_bar_number(mut self, bar_number: i32) -> Self {
+        self.bar_number = bar_number;
+        self
+    }
+
+    /// The transport with `tsig_num` set.
+    #[must_use]
+    pub const fn with_tsig_num(mut self, tsig_num: u16) -> Self {
+        self.tsig_num = tsig_num;
+        self
+    }
+
+    /// The transport with `tsig_denom` set.
+    #[must_use]
+    pub const fn with_tsig_denom(mut self, tsig_denom: u16) -> Self {
+        self.tsig_denom = tsig_denom;
+        self
+    }
+}
+
 /// A MIDI 1.0 event (`clap_event_midi`): one whole message, `data[0]` a status byte, the bytes past the
 /// message's length 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Midi {
     /// The note port.
     pub port_index: PortIndex,
     /// The message bytes.
     pub data: [u8; 3],
+}
+
+impl Midi {
+    /// The event for the bytes `data` on the note port `port_index`.
+    #[must_use]
+    pub const fn new(port_index: PortIndex, data: [u8; 3]) -> Self {
+        Self { port_index, data }
+    }
 }
 
 impl Midi {
@@ -424,6 +671,7 @@ impl Midi {
 /// A SysEx event (`clap_event_midi_sysex`): the whole message, `0xF0` first and `0xF7` last, and the bytes
 /// borrowed from the caller or from an [`OutEvents`](crate::process::OutEvents).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct MidiSysex<'a> {
     /// The note port.
     pub port_index: PortIndex,
@@ -431,13 +679,30 @@ pub struct MidiSysex<'a> {
     pub buffer: &'a [u8],
 }
 
+impl<'a> MidiSysex<'a> {
+    /// The event for the message `buffer`, `F0 .. F7`, on the note port `port_index`.
+    #[must_use]
+    pub const fn new(port_index: PortIndex, buffer: &'a [u8]) -> Self {
+        Self { port_index, buffer }
+    }
+}
+
 /// A MIDI 2.0 event (`clap_event_midi2`): one UMP, four words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Midi2 {
     /// The note port.
     pub port_index: PortIndex,
     /// The packet's words, zero past the message type's size.
     pub data: [u32; 4],
+}
+
+impl Midi2 {
+    /// The event for the packet words `data` on the note port `port_index`.
+    #[must_use]
+    pub const fn new(port_index: PortIndex, data: [u32; 4]) -> Self {
+        Self { port_index, data }
+    }
 }
 
 impl Midi2 {
@@ -573,6 +838,7 @@ pub enum EventBody<'a> {
 
 /// An event: its flags and what it is. The header's time is the offset the event travels with.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Event<'a> {
     /// The event's flags.
     pub flags: EventFlags,
@@ -580,12 +846,39 @@ pub struct Event<'a> {
     pub body: EventBody<'a>,
 }
 
+impl<'a> Event<'a> {
+    /// An event with no flags.
+    #[must_use]
+    pub const fn new(body: EventBody<'a>) -> Self {
+        Self {
+            flags: EventFlags::empty(),
+            body,
+        }
+    }
+
+    /// The event with `flags`.
+    #[must_use]
+    pub const fn with_flags(mut self, flags: EventFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+}
+
 /// How many events, and how many bytes of raw events, one `process` takes: reserved at
 /// [`activate`](crate::plugin::Plugin::activate), so the audio thread allocates nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct EventCapacity {
     /// The most input events one `process` takes.
     pub count: usize,
     /// The most payload bytes the raw events of one `process` hold in all.
     pub raw_bytes: usize,
+}
+
+impl EventCapacity {
+    /// Room for `count` input events and `raw_bytes` bytes of raw event payloads in one `process`.
+    #[must_use]
+    pub const fn new(count: usize, raw_bytes: usize) -> Self {
+        Self { count, raw_bytes }
+    }
 }

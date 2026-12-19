@@ -21,26 +21,8 @@ use crate::string_sizes::NAME_SIZE;
 pub const CONTROLS_PER_PAGE: usize = CLAP_REMOTE_CONTROLS_COUNT;
 
 /// One page of remote controls (`clap_remote_controls_page`).
-///
-/// # Examples
-///
-/// ```
-/// use tutti_clap::ext::remote_controls::RemoteControlsPage;
-/// use tutti_clap::id::Id;
-/// use tutti_units::ParamId;
-///
-/// let mut param_ids = [None; 8];
-/// param_ids[0] = Some(ParamId::new(7));
-/// let page = RemoteControlsPage {
-///     section_name: "Main".into(),
-///     page_id: Id::new(1).unwrap(),
-///     page_name: "Performance".into(),
-///     param_ids,
-///     is_for_preset: false,
-/// };
-/// assert_eq!(page.param_ids.iter().flatten().count(), 1);
-/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct RemoteControlsPage {
     /// The section the page is in.
     pub section_name: String,

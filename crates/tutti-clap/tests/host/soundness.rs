@@ -115,10 +115,8 @@ fn track_info_and_the_question_calls_count_a_wrong_thread_too() {
 #[test]
 fn a_port_type_pointer_the_plugin_kept_outlives_the_info_that_replaced_it() {
     let lib = Lib::plain();
-    let track = |port_type: &str| TrackInfo {
-        audio: Some((2, Some(PortType::from(port_type)))),
-        ..TrackInfo::default()
-    };
+    let track =
+        |port_type: &str| TrackInfo::default().with_audio(2, Some(PortType::from(port_type)));
     let mut plugin = make_with(&lib, &everything(), INSTRUMENT, Some(track("vendor-A")));
     let pack = |text: &[u8]| {
         let mut word = [0u8; 8];

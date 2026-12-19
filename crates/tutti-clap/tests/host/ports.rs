@@ -6,7 +6,6 @@ use tutti_clap::ErrorKind;
 use tutti_clap::ext::ambisonic::{AmbisonicConfig, AmbisonicNormalization, AmbisonicOrdering};
 use tutti_clap::ext::audio_ports::{AudioPortFlags, AudioPortInfo, Direction, PortType};
 use tutti_clap::ext::audio_ports_activation::SampleSize;
-use tutti_clap::ext::audio_ports_config::{AudioPortsConfig, MainPort};
 use tutti_clap::ext::configurable_audio_ports::{ConfigurationRequest, PortDetails};
 use tutti_clap::ext::note_ports::{NoteDialect, NoteDialects, NotePortInfo};
 use tutti_clap::ext::surround::{ChannelMask, arrangement};
@@ -27,20 +26,34 @@ fn audio_ports_are_described_as_the_plugin_declared_them() {
     let ports = synth.audio_ports().expect("the plugin has audio ports");
     assert_eq!(ports.ports(Direction::Output).len(), 1);
     assert_eq!(ports.ports(Direction::Input).len(), 0);
-    let expected = AudioPortInfo {
-        id: id(20),
-        name: "p".into(),
-        flags: AudioPortFlags::IS_MAIN | AudioPortFlags::SUPPORTS_64BITS,
-        channel_count: 2,
-        port_type: Some(PortType::Stereo),
-        in_place_pair: None,
+    let fields = |info: &AudioPortInfo| {
+        (
+            info.id,
+            info.name.clone(),
+            info.flags,
+            info.channel_count,
+            info.port_type.clone(),
+            info.in_place_pair,
+        )
     };
+    let expected = (
+        id(20),
+        "p".to_owned(),
+        AudioPortFlags::IS_MAIN | AudioPortFlags::SUPPORTS_64BITS,
+        2,
+        Some(PortType::Stereo),
+        None,
+    );
     assert_eq!(
-        ports.get(0, Direction::Output).unwrap(),
+        ports
+            .get(0, Direction::Output)
+            .unwrap()
+            .as_ref()
+            .map(fields),
         Some(expected.clone())
     );
     assert_eq!(
-        ports.ports(Direction::Output).next().unwrap().unwrap(),
+        fields(&ports.ports(Direction::Output).next().unwrap().unwrap()),
         expected
     );
     assert_eq!(ports.ports(Direction::Output).clone().count(), 1);
@@ -130,32 +143,30 @@ fn port_configurations_are_listed_selected_and_read_back() {
     let configs = plugin.audio_ports_config().unwrap();
     assert_eq!(configs.configs().len(), 2);
     let mut walk = configs.configs();
+    let stereo = walk.next().unwrap().unwrap();
     assert_eq!(
-        walk.next().unwrap().unwrap(),
-        AudioPortsConfig {
-            id: id(100),
-            name: "Stereo".into(),
-            input_port_count: 1,
-            output_port_count: 1,
-            main_input: Some(MainPort {
-                channel_count: 2,
-                port_type: Some(PortType::Stereo)
-            }),
-            main_output: Some(MainPort {
-                channel_count: 2,
-                port_type: Some(PortType::Stereo)
-            }),
-        }
+        (
+            stereo.id,
+            stereo.name.as_str(),
+            stereo.input_port_count,
+            stereo.output_port_count
+        ),
+        (id(100), "Stereo", 1, 1)
     );
+    for main in [&stereo.main_input, &stereo.main_output] {
+        let main = main.as_ref().expect("a main port");
+        assert_eq!(
+            (main.channel_count, &main.port_type),
+            (2, &Some(PortType::Stereo))
+        );
+    }
     let mono = walk.next().unwrap().unwrap();
     assert_eq!(mono.name, "Mono out");
     assert_eq!(mono.main_input, None, "has_main_input is false");
+    let mono_out = mono.main_output.as_ref().expect("a main output");
     assert_eq!(
-        mono.main_output,
-        Some(MainPort {
-            channel_count: 1,
-            port_type: Some(PortType::Mono)
-        })
+        (mono_out.channel_count, &mono_out.port_type),
+        (1, &Some(PortType::Mono))
     );
     assert!(walk.next().is_none());
 
@@ -242,30 +253,16 @@ fn a_configuration_reaches_the_plugin_request_by_request() {
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     let ports = plugin.configurable_audio_ports().unwrap();
     let requests = [
-        ConfigurationRequest {
-            direction: Direction::Output,
-            port_index: 0,
-            channel_count: 2,
-            port_type: Some(PortType::Stereo),
-            details: PortDetails::None,
-        },
-        ConfigurationRequest {
-            direction: Direction::Input,
-            port_index: 1,
-            channel_count: 2,
-            port_type: Some(PortType::Surround),
-            details: PortDetails::Surround(&[0, 1]),
-        },
-        ConfigurationRequest {
-            direction: Direction::Output,
-            port_index: 2,
-            channel_count: 4,
-            port_type: Some(PortType::Ambisonic),
-            details: PortDetails::Ambisonic(AmbisonicConfig {
-                ordering: AmbisonicOrdering::Acn,
-                normalization: AmbisonicNormalization::Sn3d,
-            }),
-        },
+        ConfigurationRequest::new(Direction::Output, 0, 2).with_port_type(PortType::Stereo),
+        ConfigurationRequest::new(Direction::Input, 1, 2)
+            .with_port_type(PortType::Surround)
+            .with_details(PortDetails::Surround(&[0, 1])),
+        ConfigurationRequest::new(Direction::Output, 2, 4)
+            .with_port_type(PortType::Ambisonic)
+            .with_details(PortDetails::Ambisonic(AmbisonicConfig::new(
+                AmbisonicOrdering::Acn,
+                AmbisonicNormalization::Sn3d,
+            ))),
     ];
     let _ = lib.records();
     assert!(ports.can_apply_configuration(&requests));
@@ -297,13 +294,8 @@ fn a_request_the_plugin_cannot_take_is_refused_by_it() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     let ports = plugin.configurable_audio_ports().unwrap();
-    let wide = [ConfigurationRequest {
-        direction: Direction::Output,
-        port_index: 0,
-        channel_count: 3,
-        port_type: Some(PortType::from("vendor.wide")),
-        details: PortDetails::None,
-    }];
+    let wide = [ConfigurationRequest::new(Direction::Output, 0, 3)
+        .with_port_type(PortType::from("vendor.wide"))];
     assert!(!ports.can_apply_configuration(&wide));
     assert_eq!(
         ports.apply_configuration(&wide).unwrap_err().kind(),
@@ -323,12 +315,11 @@ fn details_that_do_not_match_the_port_type_never_reach_the_plugin() {
     let ports = plugin.configurable_audio_ports().unwrap();
     let _ = lib.records();
     let request = |port_type, channel_count, details| {
-        [ConfigurationRequest {
-            direction: Direction::Output,
-            port_index: 0,
-            channel_count,
-            port_type,
-            details,
+        [{
+            let mut request = ConfigurationRequest::new(Direction::Output, 0, channel_count)
+                .with_details(details);
+            request.port_type = port_type;
+            request
         }]
     };
     let bad = [
@@ -359,18 +350,26 @@ fn note_ports_are_described_as_the_plugin_declared_them() {
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     let ports = plugin.note_ports().unwrap();
     assert_eq!(ports.ports(Direction::Input).len(), 1);
-    let expected = NotePortInfo {
-        id: id(5),
-        supported_dialects: NoteDialects::CLAP | NoteDialects::MIDI,
-        preferred_dialect: NoteDialect::Clap,
-        name: "notes in".into(),
+    let fields = |info: &NotePortInfo| {
+        (
+            info.id,
+            info.supported_dialects,
+            info.preferred_dialect,
+            info.name.clone(),
+        )
     };
+    let expected = (
+        id(5),
+        NoteDialects::CLAP | NoteDialects::MIDI,
+        NoteDialect::Clap,
+        "notes in".to_owned(),
+    );
     assert_eq!(
-        ports.get(0, Direction::Input).unwrap(),
+        ports.get(0, Direction::Input).unwrap().as_ref().map(fields),
         Some(expected.clone())
     );
     assert_eq!(
-        ports.ports(Direction::Input).next().unwrap().unwrap(),
+        fields(&ports.ports(Direction::Input).next().unwrap().unwrap()),
         expected
     );
     assert_eq!(ports.get(0, Direction::Output).unwrap().unwrap().id, id(6));
@@ -508,17 +507,14 @@ fn an_ambisonic_config_is_read_and_checked() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     let ambisonic = plugin.ambisonic().unwrap();
-    let ambix = AmbisonicConfig {
-        ordering: AmbisonicOrdering::Acn,
-        normalization: AmbisonicNormalization::Sn3d,
-    };
+    let ambix = AmbisonicConfig::new(AmbisonicOrdering::Acn, AmbisonicNormalization::Sn3d);
     assert!(ambisonic.is_config_supported(&ambix).unwrap());
     assert!(
         !ambisonic
-            .is_config_supported(&AmbisonicConfig {
-                ordering: AmbisonicOrdering::FuMa,
-                normalization: AmbisonicNormalization::MaxN,
-            })
+            .is_config_supported(&AmbisonicConfig::new(
+                AmbisonicOrdering::FuMa,
+                AmbisonicNormalization::MaxN
+            ))
             .unwrap()
     );
     assert_eq!(ambisonic.config(Direction::Output, 0), Some(ambix));
@@ -538,13 +534,11 @@ fn a_port_type_name_clap_defines_is_the_same_type_however_it_is_spelled() {
     let ports = plugin.configurable_audio_ports().unwrap();
     let _ = lib.records();
     let request = |name: &str, channel_count, details| {
-        [ConfigurationRequest {
-            direction: Direction::Output,
-            port_index: 0,
-            channel_count,
-            port_type: Some(PortType::from(name)),
-            details,
-        }]
+        [
+            ConfigurationRequest::new(Direction::Output, 0, channel_count)
+                .with_port_type(PortType::from(name))
+                .with_details(details),
+        ]
     };
     // Without details these would put a null `port_details` in front of a plugin that casts it.
     for requests in [
@@ -571,13 +565,11 @@ fn a_request_that_breaks_the_headers_channel_rules_never_reaches_the_plugin() {
     let ports = plugin.configurable_audio_ports().unwrap();
     let _ = lib.records();
     let request = |port_type, channel_count, details| {
-        [ConfigurationRequest {
-            direction: Direction::Output,
-            port_index: 0,
-            channel_count,
-            port_type: Some(port_type),
-            details,
-        }]
+        [
+            ConfigurationRequest::new(Direction::Output, 0, channel_count)
+                .with_port_type(port_type)
+                .with_details(details),
+        ]
     };
     let bad = [
         request(PortType::Mono, 2, PortDetails::None),

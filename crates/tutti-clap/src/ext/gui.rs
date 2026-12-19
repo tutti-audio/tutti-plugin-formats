@@ -179,6 +179,7 @@ impl Embedding {
 
 /// A window size in pixels; the windowing API says whether they are physical or logical.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct GuiSize {
     /// The width.
     pub width: u32,
@@ -186,8 +187,17 @@ pub struct GuiSize {
     pub height: u32,
 }
 
+impl GuiSize {
+    /// A size of `width` by `height`.
+    #[must_use]
+    pub const fn new(width: u32, height: u32) -> Self {
+        Self { width, height }
+    }
+}
+
 /// What a plugin says about resizing its embedded window (`clap_gui_resize_hints`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct ResizeHints {
     /// The window can be resized horizontally.
     pub can_resize_horizontally: bool,
@@ -203,6 +213,7 @@ pub struct ResizeHints {
 
 /// `closed`: the plugin's floating window was closed, or the connection to the gui was lost.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Closed {
     /// The gui was destroyed: the app must call [`PluginGui::destroy`] to acknowledge it.
     pub was_destroyed: bool,

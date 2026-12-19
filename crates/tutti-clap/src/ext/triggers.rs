@@ -63,6 +63,7 @@ bitflags! {
 
 /// One trigger (`clap_trigger_info`).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TriggerInfo {
     /// The trigger's stable id.
     pub id: Id,
@@ -82,6 +83,7 @@ pub struct TriggerInfo {
 /// The cookie is the one [`TriggerInfo::cookie`] gave. One read from a plugin's output (see
 /// [`TryFrom<&RawEvent>`]) has none: a plugin's own pointer is never exposed.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TriggerEvent {
     /// The trigger fired.
     pub trigger_id: Id,
@@ -89,6 +91,37 @@ pub struct TriggerEvent {
     pub cookie: Option<Cookie>,
     /// The notes it applies to; the wildcards are global.
     pub address: NoteAddress,
+}
+
+impl TriggerEvent {
+    /// The firing of the trigger `trigger_id`, global and with no cookie.
+    #[must_use]
+    pub const fn new(trigger_id: Id) -> Self {
+        Self {
+            trigger_id,
+            cookie: None,
+            address: NoteAddress {
+                note_id: None,
+                port_index: None,
+                channel: None,
+                key: None,
+            },
+        }
+    }
+
+    /// The event with the trigger's `cookie`, which a [`TriggerInfo`] gave, if it gave one.
+    #[must_use]
+    pub const fn with_cookie(mut self, cookie: Option<Cookie>) -> Self {
+        self.cookie = cookie;
+        self
+    }
+
+    /// The event for the notes `address` names.
+    #[must_use]
+    pub const fn with_address(mut self, address: NoteAddress) -> Self {
+        self.address = address;
+        self
+    }
 }
 
 impl TryFrom<&RawEvent<'_>> for TriggerEvent {

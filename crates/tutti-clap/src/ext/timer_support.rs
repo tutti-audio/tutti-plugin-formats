@@ -17,18 +17,8 @@ use crate::id::Id;
 use crate::plugin::{Main, PluginPtr};
 
 /// A periodic timer a plugin registered.
-///
-/// # Examples
-///
-/// ```
-/// use std::time::Duration;
-/// use tutti_clap::ext::timer_support::Timer;
-/// use tutti_clap::id::Id;
-///
-/// let timer = Timer { id: Id::new(1).unwrap(), period: Duration::from_millis(33) };
-/// assert_eq!(timer.period.as_millis(), 33);
-/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Timer {
     /// The id the binding gave the plugin, which [`PluginTimerSupport::on_timer`] takes.
     pub id: Id,

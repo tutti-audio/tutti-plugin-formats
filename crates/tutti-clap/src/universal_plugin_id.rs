@@ -9,7 +9,7 @@ use clap_sys::universal_plugin_id::clap_universal_plugin_id;
 #[cfg(feature = "unstable-drafts")]
 use crate::error::{Error, ErrorKind, Operation};
 
-/// A plugin ABI and identifier pair, owned.
+/// A plugin ABI and identifier pair, owned: a closed record, a pair is all the id is.
 ///
 /// `abi` is lowercase (`"clap"`, `"vst3"`, `"vst2"`, `"au"`). `id` follows the ABI: a CLAP plugin id, an AU
 /// `"type:subt:manu"`, a VST2 id as a signed 32-bit integer, a VST3 UID as a standard UUID. The binding

@@ -2,7 +2,7 @@
 //! binding's argument checks refuse before the plugin is called.
 
 use tutti_clap::ErrorKind;
-use tutti_clap::events::{Event, EventBody, NoteAddress, NoteId, PortIndex, RawEvent, space};
+use tutti_clap::events::{EventBody, NoteAddress, NoteId, PortIndex, RawEvent, space};
 use tutti_clap::ext::audio_ports::{Direction, PortType};
 use tutti_clap::ext::configurable_audio_ports::PortDetails;
 use tutti_clap::ext::gui::{Embedding, WindowApi};
@@ -12,7 +12,6 @@ use tutti_clap::ext::project_location::{LocationKind, ProjectLocationElement, Tr
 use tutti_clap::ext::resource_directory::DirectoryAccess;
 use tutti_clap::ext::triggers::{TriggerEvent, TriggerInfoFlags};
 use tutti_clap::ext::tuning::TuningEvent;
-use tutti_clap::ext::undo::UndoDeltaProperties;
 use tutti_clap::host::{Host, HostExtensions};
 use tutti_clap::id::Id;
 use tutti_clap::process::OutEvents;
@@ -37,16 +36,7 @@ fn rig() -> (Lib, tutti_clap::plugin::Plugin) {
 }
 
 fn param(id: u32, flags: ParamInfoFlags) -> ParamInfo {
-    ParamInfo {
-        id: ParamId::new(id),
-        flags,
-        cookie: None,
-        name: "p".into(),
-        module: String::new(),
-        min_value: 0.0,
-        max_value: 1.0,
-        default_value: 0.0,
-    }
+    ParamInfo::new(ParamId::new(id), "p", 0.0, 1.0, 0.0).with_flags(flags)
 }
 
 fn only(lib: &Lib, kind: u32) -> tutti_clap_test_plugin::Record {
@@ -107,11 +97,9 @@ fn flush_events_runs_inactive_and_on_the_audio_thread_and_delivers_the_events() 
     let mut plugin = make_with(&lib, &host(), INSTRUMENT, None);
     let item = [at(
         0,
-        event(EventBody::Tuning(TuningEvent {
-            port_index: None,
-            channel: MidiChannel::new(5),
-            tuning_id: Id::new(3).unwrap(),
-        })),
+        event(EventBody::Tuning(
+            TuningEvent::new(Id::new(3).unwrap()).with_channel(MidiChannel::new(5).unwrap()),
+        )),
     )];
     let mut out = OutEvents::with_capacity(4, 0);
     plugin
@@ -207,22 +195,11 @@ fn an_origin_keeps_the_rules_of_params_origin_h() {
 #[test]
 fn the_project_location_is_the_path_the_app_gave_and_a_track_needs_its_kind() {
     let (lib, mut plugin) = rig();
-    let project = ProjectLocationElement {
-        kind: LocationKind::Project,
-        track_kind: None,
-        index: None,
-        id: "p".into(),
-        name: "Song".into(),
-        color: None,
-    };
-    let track = ProjectLocationElement {
-        kind: LocationKind::Track,
-        track_kind: Some(TrackKind::AudioTrack),
-        index: Some(4),
-        id: "t4".into(),
-        name: "Bass".into(),
-        color: Some(RGBA8::new(1, 2, 3, 255)),
-    };
+    let project = ProjectLocationElement::new(LocationKind::Project, "p", "Song");
+    let track = ProjectLocationElement::new(LocationKind::Track, "t4", "Bass")
+        .with_track_kind(TrackKind::AudioTrack)
+        .with_index(4)
+        .with_color(RGBA8::new(1, 2, 3, 255));
     let mut location = plugin.project_location().unwrap();
     location.set(&[project.clone(), track.clone()]).unwrap();
     let records = lib.records();
@@ -248,26 +225,19 @@ fn the_project_location_is_the_path_the_app_gave_and_a_track_needs_its_kind() {
         (3, 3, 2, 4, 0xFF01_0203),
         "HAS_INDEX | HAS_COLOR, a track, an audio track, index 4, argb"
     );
-    let bad = ProjectLocationElement {
-        track_kind: None,
-        ..track.clone()
-    };
+    let mut bad = track.clone();
+    bad.track_kind = None;
     assert_eq!(
         location.set(&[bad]).unwrap_err().kind(),
         ErrorKind::InvalidInput
     );
-    let stray = ProjectLocationElement {
-        track_kind: Some(TrackKind::MasterTrack),
-        ..project
-    };
+    let stray = project.with_track_kind(TrackKind::MasterTrack);
     assert_eq!(
         location.set(&[stray]).unwrap_err().kind(),
         ErrorKind::InvalidInput
     );
-    let long = ProjectLocationElement {
-        name: "n".repeat(256),
-        ..track
-    };
+    let mut long = track;
+    long.name = "n".repeat(256);
     assert_eq!(
         location.set(&[long]).unwrap_err().kind(),
         ErrorKind::InvalidInput
@@ -374,12 +344,11 @@ fn the_triggers_are_one_iterator_that_knows_its_length_and_names_a_refused_index
 }
 
 fn trigger_address() -> NoteAddress {
-    NoteAddress {
-        note_id: NoteId::new(4),
-        port_index: PortIndex::new(0),
-        channel: MidiChannel::new(2),
-        key: NoteNumber::new(61),
-    }
+    NoteAddress::default()
+        .with_note_id(NoteId::new(4).unwrap())
+        .with_port_index(PortIndex::new(0).unwrap())
+        .with_channel(MidiChannel::new(2).unwrap())
+        .with_key(NoteNumber::new(61).unwrap())
 }
 
 #[test]
@@ -396,19 +365,11 @@ fn a_trigger_event_carries_its_cookie_until_a_rescan_all_ends_the_trigger_epoch(
         .unwrap()
         .unwrap()
         .cookie;
-    let trigger = TriggerEvent {
-        trigger_id: Id::new(10).unwrap(),
-        cookie,
-        address: trigger_address(),
-    };
+    let trigger = TriggerEvent::new(Id::new(10).unwrap())
+        .with_cookie(cookie)
+        .with_address(trigger_address());
     let send = |plugin: &mut tutti_clap::plugin::Plugin, body: TriggerEvent| {
-        let items = [at(
-            1,
-            Event {
-                body: EventBody::Trigger(body),
-                ..event(EventBody::Trigger(body))
-            },
-        )];
+        let items = [at(1, event(EventBody::Trigger(body)))];
         let mut out = OutEvents::with_capacity(4, 0);
         plugin
             .flush_events()
@@ -445,17 +406,7 @@ fn a_trigger_event_carries_its_cookie_until_a_rescan_all_ends_the_trigger_epoch(
         .unwrap()
         .unwrap()
         .cookie;
-    assert_eq!(
-        send(
-            &mut plugin,
-            TriggerEvent {
-                cookie: param,
-                ..trigger
-            }
-        )
-        .i[3],
-        0
-    );
+    assert_eq!(send(&mut plugin, trigger.with_cookie(param)).i[3], 0);
     // The scan after the rescan issues a cookie of the new epoch.
     let fresh = plugin
         .triggers()
@@ -466,14 +417,7 @@ fn a_trigger_event_carries_its_cookie_until_a_rescan_all_ends_the_trigger_epoch(
         .unwrap()
         .cookie;
     assert_eq!(
-        send(
-            &mut plugin,
-            TriggerEvent {
-                cookie: fresh,
-                ..trigger
-            }
-        )
-        .i[3],
+        send(&mut plugin, trigger.with_cookie(fresh)).i[3],
         TRIGGER_COOKIE as i64
     );
 }
@@ -515,11 +459,7 @@ fn the_draft_events_a_plugin_pushes_come_back_raw_and_decode_to_their_types() {
     };
     assert_eq!(
         TuningEvent::try_from(&tuning).unwrap(),
-        TuningEvent {
-            port_index: None,
-            channel: MidiChannel::new(5),
-            tuning_id: Id::new(3).unwrap(),
-        }
+        TuningEvent::new(Id::new(3).unwrap()).with_channel(MidiChannel::new(5).unwrap())
     );
     assert!(TuningEvent::try_from(&trigger).is_err(), "another space");
 }
@@ -545,13 +485,14 @@ fn undo_deltas_are_read_and_applied_and_the_context_needs_a_subscription() {
     let host = host().offer(HostExtensions::UNDO);
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     let mut delta = plugin.undo_delta().unwrap();
+    let properties = delta.delta_properties();
     assert_eq!(
-        delta.delta_properties(),
-        UndoDeltaProperties {
-            has_delta: true,
-            are_deltas_persistent: true,
-            format_version: Some(Id::new(7).unwrap()),
-        }
+        (
+            properties.has_delta,
+            properties.are_deltas_persistent,
+            properties.format_version
+        ),
+        (true, true, Some(Id::new(7).unwrap()))
     );
     assert!(
         delta
@@ -658,18 +599,9 @@ fn the_mini_curve_is_rendered_only_while_observed_and_axis_names_are_one_iterato
     assert_eq!(curve.axis_names().len(), 2);
     let (mut a, mut b, mut c) = ([0u16; 4], [0u16; 3], [0u16; 2]);
     let mut curves = [
-        CurveData {
-            kind: CurveKind::Unspecified,
-            values: &mut a,
-        },
-        CurveData {
-            kind: CurveKind::Unspecified,
-            values: &mut b,
-        },
-        CurveData {
-            kind: CurveKind::Unspecified,
-            values: &mut c,
-        },
+        CurveData::new(CurveKind::Unspecified, &mut a),
+        CurveData::new(CurveKind::Unspecified, &mut b),
+        CurveData::new(CurveKind::Unspecified, &mut c),
     ];
     let refused = curve.render(&mut curves).unwrap_err();
     assert_eq!(refused.kind(), ErrorKind::InvalidInput);
@@ -706,10 +638,7 @@ fn the_mini_curve_is_rendered_only_while_observed_and_axis_names_are_one_iterato
     assert!(names.next().is_none());
     curve.set_observed(false);
     let mut one = [0u16; 1];
-    let mut curves = [CurveData {
-        kind: CurveKind::Unspecified,
-        values: &mut one,
-    }];
+    let mut curves = [CurveData::new(CurveKind::Unspecified, &mut one)];
     assert!(curve.render(&mut curves).is_err(), "unobserved again");
 }
 

@@ -47,17 +47,17 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
         ),
         at(
             2,
-            event(EventBody::MidiSysex(MidiSysex {
-                port_index: PortIndex::new(0).unwrap(),
-                buffer: &sysex,
-            })),
+            event(EventBody::MidiSysex(MidiSysex::new(
+                PortIndex::new(0).unwrap(),
+                &sysex,
+            ))),
         ),
         at(
             3,
-            event(EventBody::Midi(Midi {
-                port_index: PortIndex::new(0).unwrap(),
-                data: [0x90, 60, 100],
-            })),
+            event(EventBody::Midi(Midi::new(
+                PortIndex::new(0).unwrap(),
+                [0x90, 60, 100],
+            ))),
         ),
     ];
     let mut out = OutEvents::with_capacity(16, 256);
@@ -82,10 +82,10 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
                     // A flush between blocks takes the same adapters, from the activation's scratch.
                     let flush_items = [at(
                         0,
-                        event(EventBody::Midi(Midi {
-                            port_index: PortIndex::new(0).unwrap(),
-                            data: [0x90, 61, 90],
-                        })),
+                        event(EventBody::Midi(Midi::new(
+                            PortIndex::new(0).unwrap(),
+                            [0x90, 61, 90],
+                        ))),
                     )];
                     audio
                         .params()

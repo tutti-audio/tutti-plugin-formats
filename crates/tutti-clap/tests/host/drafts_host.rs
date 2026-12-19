@@ -7,7 +7,7 @@ use tutti_clap::ext::resource_directory::{DirectoryAccess, DirectoryAccesses};
 use tutti_clap::ext::transport_control::TransportRequest;
 use tutti_clap::ext::triggers::{TriggerClear, TriggerRescan};
 use tutti_clap::ext::tuning::{HostTuning, HostTuningPool, TuningInfo};
-use tutti_clap::ext::undo::{Delta, UndoEvent};
+use tutti_clap::ext::undo::UndoEvent;
 use tutti_clap::fixedpoint::BeatTime;
 use tutti_clap::host::{Changed, HostEvent, HostExtensions, Requests};
 use tutti_clap::id::Id;
@@ -191,26 +191,35 @@ fn undo_calls_become_ordered_events_and_a_bad_name_is_lost() {
     while let Some(event) = plugin.next_host_event() {
         events.push(event);
     }
+    // `Delta` is what the plugin made, so a change is compared by its parts.
+    #[derive(Debug, PartialEq)]
+    enum Seen {
+        Change(String, Option<(Vec<u8>, bool)>),
+        Other(HostEvent),
+    }
     let change = |name: &str, delta: Option<&[u8]>, can_undo| {
-        HostEvent::Undo(UndoEvent::ChangeMade {
-            name: name.into(),
-            delta: delta.map(|bytes| Delta {
-                bytes: bytes.to_vec(),
-                can_undo,
-            }),
-        })
+        Seen::Change(name.into(), delta.map(|bytes| (bytes.to_vec(), can_undo)))
     };
+    let seen: Vec<Seen> = events
+        .into_iter()
+        .map(|event| match event {
+            HostEvent::Undo(UndoEvent::ChangeMade { name, delta }) => {
+                Seen::Change(name, delta.map(|d| (d.bytes, d.can_undo)))
+            }
+            other => Seen::Other(other),
+        })
+        .collect();
     assert_eq!(
-        events,
+        seen,
         [
-            HostEvent::Undo(UndoEvent::BeginChange),
+            Seen::Other(HostEvent::Undo(UndoEvent::BeginChange)),
             change("Edit", Some(b"delta!"), true),
             change("Snapshot", None, false),
             change("Redo only", Some(b"delta!"), false),
-            HostEvent::Undo(UndoEvent::CancelChange),
-            HostEvent::Undo(UndoEvent::RequestUndo),
-            HostEvent::Undo(UndoEvent::RequestRedo),
-            HostEvent::Undo(UndoEvent::WantsContextUpdates(true)),
+            Seen::Other(HostEvent::Undo(UndoEvent::CancelChange)),
+            Seen::Other(HostEvent::Undo(UndoEvent::RequestUndo)),
+            Seen::Other(HostEvent::Undo(UndoEvent::RequestRedo)),
+            Seen::Other(HostEvent::Undo(UndoEvent::WantsContextUpdates(true))),
         ],
         "the change with a name that is not UTF-8 is not among them"
     );
@@ -251,12 +260,7 @@ fn mini_curve_hints_are_per_kind_and_a_hint_not_set_is_refused() {
         INSTRUMENT,
         None,
     );
-    let hints = CurveHints {
-        x_min: 20.0,
-        x_max: 20_000.0,
-        y_min: -24.0,
-        y_max: 24.0,
-    };
+    let hints = CurveHints::new(20.0, 20_000.0, -24.0, 24.0);
     plugin
         .set_curve_hints(CurveKind::GainResponse, Some(hints))
         .unwrap();
@@ -271,15 +275,8 @@ fn mini_curve_hints_are_per_kind_and_a_hint_not_set_is_refused() {
     lib.host_call(1, op::MINI_GET_HINTS, 5);
     assert_eq!(lib.of_kind(kind::D_HINTS)[0].i[0], 0);
     for bad in [
-        CurveHints {
-            x_min: 2.0,
-            x_max: 1.0,
-            ..hints
-        },
-        CurveHints {
-            y_max: f64::NAN,
-            ..hints
-        },
+        CurveHints::new(2.0, 1.0, hints.y_min, hints.y_max),
+        CurveHints::new(hints.x_min, hints.x_max, hints.y_min, f64::NAN),
     ] {
         let refused = plugin
             .set_curve_hints(CurveKind::GainResponse, Some(bad))

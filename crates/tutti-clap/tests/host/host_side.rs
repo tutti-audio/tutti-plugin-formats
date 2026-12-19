@@ -348,12 +348,11 @@ fn config_surround_and_ambisonic_changes_are_levels_that_or_together() {
 }
 
 fn track(name: &str) -> TrackInfo {
-    TrackInfo {
-        name: Some(name.into()),
-        color: Some(RGBA8::new(1, 2, 3, 255)),
-        audio: Some((2, Some(PortType::Stereo))),
-        flags: TrackFlags::BUS | TrackFlags::RETURN,
-    }
+    TrackInfo::default()
+        .with_name(name)
+        .with_color(RGBA8::new(1, 2, 3, 255))
+        .with_audio(2, Some(PortType::Stereo))
+        .with_flags(TrackFlags::BUS | TrackFlags::RETURN)
 }
 
 const HAS_NAME: i64 = 1;
@@ -400,10 +399,7 @@ fn the_track_given_at_creation_is_what_the_plugin_reads_in_init() {
 #[test]
 fn the_flags_are_independent_bits_and_each_field_is_present_only_when_given() {
     let lib = Lib::plain();
-    let bare = TrackInfo {
-        flags: TrackFlags::MASTER,
-        ..TrackInfo::default()
-    };
+    let bare = TrackInfo::default().with_flags(TrackFlags::MASTER);
     let _plugin = make_with(&lib, &everything(), INSTRUMENT, Some(bare));
     let r = &lib.of_kind(kind::TRACK_INFO_GOT)[0];
     assert_eq!(r.i[1], FOR_MASTER, "no HAS_* flag for what is None");
@@ -450,14 +446,8 @@ fn a_track_that_cannot_be_given_to_a_plugin_is_refused_and_changes_nothing() {
     let bad = [
         track("a\0b"),
         track(&"x".repeat(256)),
-        TrackInfo {
-            audio: Some((u32::MAX, None)),
-            ..TrackInfo::default()
-        },
-        TrackInfo {
-            audio: Some((2, Some(PortType::from("a\0")))),
-            ..TrackInfo::default()
-        },
+        TrackInfo::default().with_audio(u32::MAX, None),
+        TrackInfo::default().with_audio(2, Some(PortType::from("a\0"))),
     ];
     for info in bad {
         let error = plugin.update_track_info(Some(info)).unwrap_err();
@@ -513,10 +503,7 @@ fn a_host_info_with_a_nul_is_refused_and_the_builder_getters_read_back_what_was_
     let host = host()
         .with_command_capacity(7)
         .with_max_message_bytes(9)
-        .with_flush_capacity(tutti_clap::events::EventCapacity {
-            count: 3,
-            raw_bytes: 5,
-        });
+        .with_flush_capacity(tutti_clap::events::EventCapacity::new(3, 5));
     assert_eq!(host.command_capacity(), 7);
     assert_eq!(host.max_message_bytes(), 9);
     assert_eq!(

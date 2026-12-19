@@ -35,7 +35,7 @@
 //!
 //! let entry = Entry::open("/usr/lib/clap/example.clap")?;
 //! let factory = entry.preset_discovery_factory().expect("a preset discovery factory");
-//! let indexer = IndexerInfo { name: "my host".into(), vendor: None, url: None, version: None };
+//! let indexer = IndexerInfo::new("my host");
 //! for descriptor in factory.descriptors() {
 //!     let descriptor = descriptor?;
 //!     let (_provider, declarations) = factory.create(&indexer, &descriptor.id)?.init()?;
@@ -225,7 +225,7 @@ impl<'a> PresetDiscoveryFactory<'a> {
     ///
     /// let entry = Entry::open("/usr/lib/clap/example.clap")?;
     /// let factory = entry.preset_discovery_factory().expect("a preset discovery factory");
-    /// let indexer = IndexerInfo { name: "my host".into(), vendor: None, url: None, version: None };
+    /// let indexer = IndexerInfo::new("my host");
     /// let provider = factory.create(&indexer, "com.example.presets")?;
     /// # let _ = provider;
     /// # Ok::<(), tutti_clap::Error>(())
@@ -390,7 +390,7 @@ impl Provider<Created> {
     /// # use tutti_clap::factory::preset_discovery::IndexerInfo;
     /// # let entry = Entry::open("/usr/lib/clap/example.clap")?;
     /// # let factory = entry.preset_discovery_factory().unwrap();
-    /// # let indexer = IndexerInfo { name: "my host".into(), vendor: None, url: None, version: None };
+    /// # let indexer = IndexerInfo::new("my host");
     /// let (provider, declared) = factory.create(&indexer, "com.example.presets")?.init()?;
     /// for location in &declared.locations {
     ///     println!("{}: {:?}", location.name, location.location);
@@ -462,7 +462,7 @@ impl Provider<Ready> {
     ///
     /// # let entry = Entry::open("/usr/lib/clap/example.clap")?;
     /// # let factory = entry.preset_discovery_factory().unwrap();
-    /// # let indexer = IndexerInfo { name: "my host".into(), vendor: None, url: None, version: None };
+    /// # let indexer = IndexerInfo::new("my host");
     /// # let (mut provider, _) = factory.create(&indexer, "com.example.presets")?.init()?;
     /// let mut names = Names(Vec::new());
     /// provider.metadata(PresetLocation::File(Path::new("/presets/bank.fxb")), &mut names)?;
@@ -538,7 +538,7 @@ impl Provider<Ready> {
     /// # use tutti_clap::factory::preset_discovery::IndexerInfo;
     /// # let entry = Entry::open("/usr/lib/clap/example.clap")?;
     /// # let factory = entry.preset_discovery_factory().unwrap();
-    /// # let indexer = IndexerInfo { name: "my host".into(), vendor: None, url: None, version: None };
+    /// # let indexer = IndexerInfo::new("my host");
     /// # let (mut provider, _) = factory.create(&indexer, "com.example.presets")?.init()?;
     /// let has_it = provider.raw_extension(c"com.example.extension").is_some();
     /// # let _ = has_it;

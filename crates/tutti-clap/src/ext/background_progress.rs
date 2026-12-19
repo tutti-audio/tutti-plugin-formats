@@ -30,6 +30,7 @@ use crate::thread_id;
 /// assert_eq!(Progress::default().fraction, None);
 /// ```
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Progress {
     /// How far the job is, 0 to 1; `None` until the plugin reports, and when it reported a value outside
     /// `0..=1` or NaN (dropped, never clamped). The plugin may report it going backward.

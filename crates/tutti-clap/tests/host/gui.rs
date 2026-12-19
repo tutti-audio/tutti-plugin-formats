@@ -6,7 +6,7 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tutti_clap::ext::gui::{Closed, Embedding, GuiSize, HostGui, ResizeHints, WindowApi};
+use tutti_clap::ext::gui::{Embedding, GuiSize, HostGui, WindowApi};
 use tutti_clap::host::{Changed, Host};
 use tutti_clap::plugin::{Inactive, InstanceId, Plugin};
 use tutti_clap::raw_window_handle::{
@@ -166,13 +166,7 @@ fn an_embedded_gui_forwards_each_call_with_its_arguments() {
     );
     gui.create(Some(WindowApi::X11), Embedding::Embedded)
         .unwrap();
-    assert_eq!(
-        gui.size(),
-        Some(GuiSize {
-            width: 640,
-            height: 480
-        })
-    );
+    assert_eq!(gui.size(), Some(GuiSize::new(640, 480)));
     assert!(gui.set_scale(1.5).unwrap());
     assert!(
         !gui.set_scale(3.0).unwrap(),
@@ -184,55 +178,30 @@ fn an_embedded_gui_forwards_each_call_with_its_arguments() {
         assert_eq!(error.operation(), Operation::GuiSetScale);
     }
     assert!(gui.can_resize().unwrap());
+    let hints = gui.resize_hints().unwrap().expect("the plugin gave hints");
     assert_eq!(
-        gui.resize_hints().unwrap(),
-        Some(ResizeHints {
-            can_resize_horizontally: true,
-            can_resize_vertically: false,
-            preserve_aspect_ratio: true,
-            aspect_ratio_width: 16,
-            aspect_ratio_height: 9,
-        })
+        (
+            hints.can_resize_horizontally,
+            hints.can_resize_vertically,
+            hints.preserve_aspect_ratio,
+            hints.aspect_ratio_width,
+            hints.aspect_ratio_height
+        ),
+        (true, false, true, 16, 9)
     );
     assert_eq!(
-        gui.adjust_size(GuiSize {
-            width: 803,
-            height: 605
-        })
-        .unwrap(),
-        Some(GuiSize {
-            width: 800,
-            height: 600
-        })
+        gui.adjust_size(GuiSize::new(803, 605)).unwrap(),
+        Some(GuiSize::new(800, 600))
     );
     assert_eq!(
-        gui.adjust_size(GuiSize {
-            width: 7,
-            height: 5
-        })
-        .unwrap(),
+        gui.adjust_size(GuiSize::new(7, 5)).unwrap(),
         None,
         "the plugin could not adjust it"
     );
-    gui.set_size(GuiSize {
-        width: 800,
-        height: 600,
-    })
-    .unwrap();
+    gui.set_size(GuiSize::new(800, 600)).unwrap();
+    assert_eq!(gui.size(), Some(GuiSize::new(800, 600)));
     assert_eq!(
-        gui.size(),
-        Some(GuiSize {
-            width: 800,
-            height: 600
-        })
-    );
-    assert_eq!(
-        gui.set_size(GuiSize {
-            width: 0,
-            height: 600
-        })
-        .unwrap_err()
-        .kind(),
+        gui.set_size(GuiSize::new(0, 600)).unwrap_err().kind(),
         ErrorKind::Refused
     );
     gui.show().unwrap();
@@ -271,19 +240,11 @@ fn a_floating_gui_refuses_the_embedded_only_calls_before_the_plugin_sees_them() 
         Err(ErrorKind::InvalidInput)
     );
     assert_eq!(
-        gui.adjust_size(GuiSize {
-            width: 9,
-            height: 9
-        })
-        .map_err(invalid),
+        gui.adjust_size(GuiSize::new(9, 9)).map_err(invalid),
         Err(ErrorKind::InvalidInput)
     );
     assert_eq!(
-        gui.set_size(GuiSize {
-            width: 9,
-            height: 9
-        })
-        .map_err(invalid),
+        gui.set_size(GuiSize::new(9, 9)).map_err(invalid),
         Err(ErrorKind::InvalidInput)
     );
     assert_eq!(
@@ -692,22 +653,7 @@ fn a_resize_request_on_the_main_thread_reaches_the_trait_with_its_answer() {
     let id = plugin.id();
     assert_eq!(
         calls.resize,
-        [
-            (
-                id,
-                GuiSize {
-                    width: 800,
-                    height: 600
-                }
-            ),
-            (
-                id,
-                GuiSize {
-                    width: 2000,
-                    height: 600
-                }
-            )
-        ]
+        [(id, GuiSize::new(800, 600)), (id, GuiSize::new(2000, 600))]
     );
     assert_eq!(
         (calls.show.as_slice(), calls.hide.as_slice()),
@@ -800,10 +746,7 @@ fn requests_off_the_main_thread_are_recorded_acknowledged_and_never_reach_the_tr
     let gui = plugin.take_notices().gui;
     assert_eq!(
         gui.resize,
-        Some(GuiSize {
-            width: 640,
-            height: 360
-        }),
+        Some(GuiSize::new(640, 360)),
         "the last request wins"
     );
     assert_eq!(gui.visible, Some(false), "the last of show and hide wins");
@@ -829,21 +772,12 @@ fn a_size_a_notice_cannot_hold_is_refused_off_the_main_thread() {
     assert_eq!(lib.host_call_elsewhere(op::GUI_REQUEST_RESIZE, edge), 1);
     assert_eq!(
         plugin.take_notices().gui.resize,
-        Some(GuiSize {
-            width: i32::MAX as u32,
-            height: i32::MAX as u32
-        }),
+        Some(GuiSize::new(i32::MAX as u32, i32::MAX as u32)),
         "a size is never torn"
     );
     // A zero size is a size, not "none".
     assert_eq!(lib.host_call_elsewhere(op::GUI_REQUEST_RESIZE, 0), 1);
-    assert_eq!(
-        plugin.take_notices().gui.resize,
-        Some(GuiSize {
-            width: 0,
-            height: 0
-        })
-    );
+    assert_eq!(plugin.take_notices().gui.resize, Some(GuiSize::new(0, 0)));
 }
 
 #[test]
@@ -899,12 +833,7 @@ fn resize_hints_changed_and_closed_are_levels_from_any_thread() {
     lib.host_call(1, op::GUI_CLOSED, 0);
     let notices = plugin.take_notices();
     assert_eq!(notices.changed, Changed::GUI_RESIZE_HINTS);
-    assert_eq!(
-        notices.gui.closed,
-        Some(Closed {
-            was_destroyed: false
-        })
-    );
+    assert_eq!(notices.gui.closed.map(|c| c.was_destroyed), Some(false));
     assert_eq!(
         woken.load(Ordering::SeqCst),
         0,
@@ -915,10 +844,8 @@ fn resize_hints_changed_and_closed_are_levels_from_any_thread() {
     lib.host_call_elsewhere(op::GUI_CLOSED, 0);
     assert_eq!(woken.load(Ordering::SeqCst), 1);
     assert_eq!(
-        plugin.take_notices().gui.closed,
-        Some(Closed {
-            was_destroyed: true
-        }),
+        plugin.take_notices().gui.closed.map(|c| c.was_destroyed),
+        Some(true),
         "a destroyed gui wins over a later close"
     );
     assert_eq!(plugin.take_notices().gui.closed, None);

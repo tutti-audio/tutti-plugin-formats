@@ -18,6 +18,7 @@ use crate::plugin::{Main, PluginPtr};
 /// A tuning change (`clap_event_tuning`): the tuning to use on a port and channel, sent as
 /// [`EventBody::Tuning`](crate::events::EventBody::Tuning). `None` is CLAP's `-1`, global.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct TuningEvent {
     /// The note port, or every port.
     pub port_index: Option<PortIndex>,
@@ -25,6 +26,32 @@ pub struct TuningEvent {
     pub channel: Option<MidiChannel>,
     /// The tuning, one of [`HostTuningPool`]'s.
     pub tuning_id: Id,
+}
+
+impl TuningEvent {
+    /// The tuning `tuning_id` on every port and channel.
+    #[must_use]
+    pub const fn new(tuning_id: Id) -> Self {
+        Self {
+            port_index: None,
+            channel: None,
+            tuning_id,
+        }
+    }
+
+    /// The event for the note port `port_index` only.
+    #[must_use]
+    pub const fn with_port_index(mut self, port_index: PortIndex) -> Self {
+        self.port_index = Some(port_index);
+        self
+    }
+
+    /// The event for `channel` only.
+    #[must_use]
+    pub const fn with_channel(mut self, channel: MidiChannel) -> Self {
+        self.channel = Some(channel);
+        self
+    }
 }
 
 impl TryFrom<&RawEvent<'_>> for TuningEvent {

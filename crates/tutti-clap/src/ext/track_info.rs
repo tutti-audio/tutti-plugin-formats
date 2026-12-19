@@ -45,12 +45,10 @@ bitflags! {
 /// use tutti_clap::ext::audio_ports::PortType;
 /// use tutti_clap::ext::track_info::{TrackFlags, TrackInfo};
 ///
-/// let track = TrackInfo {
-///     name: Some("Drums".into()),
-///     color: None,
-///     audio: Some((2, Some(PortType::Stereo))),
-///     flags: TrackFlags::BUS,
-/// };
+/// let track = TrackInfo::default()
+///     .with_name("Drums")
+///     .with_audio(2, Some(PortType::Stereo))
+///     .with_flags(TrackFlags::BUS);
 /// assert!(track.flags.contains(TrackFlags::BUS));
 /// ```
 ///
@@ -60,6 +58,7 @@ bitflags! {
 /// reads freed or replaced storage ([`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info)
 /// replaces it).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub struct TrackInfo {
     /// The track's name (`HAS_TRACK_NAME`), under 256 bytes and without a NUL.
     pub name: Option<String>,
@@ -70,6 +69,36 @@ pub struct TrackInfo {
     pub audio: Option<(u32, Option<PortType>)>,
     /// The kind of track.
     pub flags: TrackFlags,
+}
+
+impl TrackInfo {
+    /// The info with the track's `name`.
+    #[must_use]
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// The info with the track's `color`.
+    #[must_use]
+    pub fn with_color(mut self, color: RGBA8) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    /// The info with the track's audio channel count and port type.
+    #[must_use]
+    pub fn with_audio(mut self, channels: u32, port_type: Option<PortType>) -> Self {
+        self.audio = Some((channels, port_type));
+        self
+    }
+
+    /// The info with the kind of track.
+    #[must_use]
+    pub fn with_flags(mut self, flags: TrackFlags) -> Self {
+        self.flags = flags;
+        self
+    }
 }
 
 /// A [`TrackInfo`] as the C struct a plugin copies, with the string its `audio_port_type` points at.

@@ -111,6 +111,7 @@ bitflags! {
 
 /// One note port (`clap_note_port_info`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct NotePortInfo {
     /// The port's stable id; it may overlap between input and output ports.
     pub id: Id,

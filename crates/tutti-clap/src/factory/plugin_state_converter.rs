@@ -23,6 +23,7 @@ use crate::version::Version;
 
 /// What a converter is (`clap_plugin_state_converter_descriptor`).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct StateConverterDescriptor {
     /// The CLAP version the converter was built against.
     pub clap_version: Version,

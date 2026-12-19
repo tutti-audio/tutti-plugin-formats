@@ -281,13 +281,9 @@ fn progress_and_cancelation_reach_the_plugin_while_the_job_runs() {
         let runner = s.spawn(move || job.run());
         // The plugin reported, and waits on the gate before it looks at the cancelation.
         lib.gate(1);
-        assert_eq!(
-            plugin.progress(),
-            Progress {
-                fraction: Some(Normalized::new(0.5).unwrap()),
-                message: Some("half".into()),
-            }
-        );
+        let progress = plugin.progress();
+        assert_eq!(progress.fraction, Some(Normalized::new(0.5).unwrap()));
+        assert_eq!(progress.message.as_deref(), Some("half"));
         plugin.cancel();
         lib.gate(2);
         runner.join().unwrap()

@@ -19,6 +19,7 @@ use crate::plugin::{Inactive, Main, PluginPtr};
 
 /// The main input or output of a configuration.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct MainPort {
     /// The main port's channel count.
     pub channel_count: u32,
@@ -28,6 +29,7 @@ pub struct MainPort {
 
 /// A port configuration preset (`clap_audio_ports_config`): a name to show and the main ports.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct AudioPortsConfig {
     /// The configuration's id, which [`select`](PluginAudioPortsConfig::select) takes.
     pub id: Id,

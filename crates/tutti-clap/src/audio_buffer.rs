@@ -68,6 +68,7 @@ impl ConstantMask {
 
 /// An input port's buffer: its channels, and what CLAP's `clap_audio_buffer` carries beside them.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct AudioBuffer<'a, F: Float> {
     /// The channels, one plane each.
     pub planes: Planes<'a, F>,
@@ -76,6 +77,22 @@ pub struct AudioBuffer<'a, F: Float> {
     pub latency: Samples,
     /// Bit `c` set: channel `c` holds one constant value for the block.
     pub constant_mask: ConstantMask,
+}
+
+impl<F: Float> AudioBuffer<'_, F> {
+    /// The buffer with the I/O `latency` of its port.
+    #[must_use]
+    pub const fn with_latency(mut self, latency: Samples) -> Self {
+        self.latency = latency;
+        self
+    }
+
+    /// The buffer with `constant_mask` as the channels that hold one constant value.
+    #[must_use]
+    pub const fn with_constant_mask(mut self, constant_mask: ConstantMask) -> Self {
+        self.constant_mask = constant_mask;
+        self
+    }
 }
 
 impl<F: Float> std::fmt::Debug for AudioBuffer<'_, F> {
@@ -101,6 +118,7 @@ impl<'a, F: Float> From<Planes<'a, F>> for AudioBuffer<'a, F> {
 
 /// An output port's buffer. After [`process`](crate::plugin::AudioThread::process), `constant_mask` is what
 /// the plugin set.
+#[non_exhaustive]
 pub struct AudioBufferMut<'a, F: Float> {
     /// The channels, one plane each.
     pub planes: PlanesMut<'a, F>,
@@ -108,6 +126,22 @@ pub struct AudioBufferMut<'a, F: Float> {
     pub latency: Samples,
     /// Bit `c` set: channel `c` holds one constant value for the block.
     pub constant_mask: ConstantMask,
+}
+
+impl<F: Float> AudioBufferMut<'_, F> {
+    /// The buffer with the I/O `latency` of its port.
+    #[must_use]
+    pub const fn with_latency(mut self, latency: Samples) -> Self {
+        self.latency = latency;
+        self
+    }
+
+    /// The buffer with `constant_mask` as the channels that hold one constant value.
+    #[must_use]
+    pub const fn with_constant_mask(mut self, constant_mask: ConstantMask) -> Self {
+        self.constant_mask = constant_mask;
+        self
+    }
 }
 
 impl<F: Float> std::fmt::Debug for AudioBufferMut<'_, F> {

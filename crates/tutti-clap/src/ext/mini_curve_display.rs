@@ -85,6 +85,7 @@ bitflags! {
 /// [`Plugin::set_curve_hints`](crate::plugin::Plugin::set_curve_hints): every value is finite and each
 /// minimum is at most its maximum.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CurveHints {
     /// The least x.
     pub x_min: f64,
@@ -96,14 +97,37 @@ pub struct CurveHints {
     pub y_max: f64,
 }
 
+impl CurveHints {
+    /// The ranges `x_min..=x_max` and `y_min..=y_max`; [`set_curve_hints`](crate::plugin::Plugin::set_curve_hints)
+    /// refuses a range that is not finite or whose minimum is above its maximum.
+    #[must_use]
+    pub const fn new(x_min: f64, x_max: f64, y_min: f64, y_max: f64) -> Self {
+        Self {
+            x_min,
+            x_max,
+            y_min,
+            y_max,
+        }
+    }
+}
+
 /// One curve to render: the points are `u16`s the plugin fills (0 and `u16::MAX` are not painted; 1 is the
 /// bottom and `u16::MAX - 1` the top). `kind` is the plugin's answer.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct CurveData<'c> {
     /// What the curve shows; the plugin sets it in [`render`](PluginMiniCurveDisplay::render).
     pub kind: CurveKind,
     /// The points, leftmost first; the host's pre-allocated buffer.
     pub values: &'c mut [u16],
+}
+
+impl<'c> CurveData<'c> {
+    /// A curve of `kind` whose points the plugin fills into `values`.
+    #[must_use]
+    pub fn new(kind: CurveKind, values: &'c mut [u16]) -> Self {
+        Self { kind, values }
+    }
 }
 
 /// The plugin's mini curve (`clap_plugin_mini_curve_display`). Every call is `[main-thread]`.
@@ -217,6 +241,7 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
 
 /// The axis names of one curve.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AxisName {
     /// The x axis.
     pub x: String,

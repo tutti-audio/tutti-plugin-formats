@@ -31,10 +31,7 @@ const MIDI_SYSEX: i64 = 11;
 const MIDI2: i64 = 12;
 
 pub(crate) fn event(body: EventBody<'_>) -> Event<'_> {
-    Event {
-        flags: EventFlags::empty(),
-        body,
-    }
+    Event::new(body)
 }
 
 pub(crate) fn at(offset: usize, event: Event<'_>) -> Timed<Event<'_>> {
@@ -42,12 +39,12 @@ pub(crate) fn at(offset: usize, event: Event<'_>) -> Timed<Event<'_>> {
 }
 
 fn address(id: i32, port: i16, channel: u8, key: u8) -> NoteAddress {
-    NoteAddress {
-        note_id: NoteId::new(id),
-        port_index: PortIndex::new(port),
-        channel: MidiChannel::new(channel),
-        key: NoteNumber::new(key),
-    }
+    let address = NoteAddress::default();
+    let address = NoteId::new(id).map_or(address, |id| address.with_note_id(id));
+    let address = PortIndex::new(port).map_or(address, |port| address.with_port_index(port));
+    let address =
+        MidiChannel::new(channel).map_or(address, |channel| address.with_channel(channel));
+    NoteNumber::new(key).map_or(address, |key| address.with_key(key))
 }
 
 /// One block of `frames` frames with the given events, into a stereo scratch output.
@@ -80,31 +77,22 @@ fn note_events_reach_the_plugin_with_their_address_velocity_time_and_flags() {
     let mut rig = rig(INSTRUMENT);
     let mut audio = start(&mut rig.processor, &rig.lib);
     let velocity = Velocity::new(0.75).unwrap();
-    let on = NoteOn {
-        address: NoteOnAddress {
-            note_id: NoteId::new(5),
-            port_index: PortIndex::new(1).unwrap(),
-            channel: MidiChannel::new(2).unwrap(),
-            key: NoteNumber::new(60).unwrap(),
-        },
+    let on = NoteOn::new(
+        NoteOnAddress::new(
+            PortIndex::new(1).unwrap(),
+            MidiChannel::new(2).unwrap(),
+            NoteNumber::new(60).unwrap(),
+        )
+        .with_note_id(NoteId::new(5).unwrap()),
         velocity,
-    };
+    );
     let wildcard = NoteAddress::default();
     let items = [
         at(
             3,
-            Event {
-                flags: EventFlags::IS_LIVE,
-                body: EventBody::NoteOn(on),
-            },
+            Event::new(EventBody::NoteOn(on)).with_flags(EventFlags::IS_LIVE),
         ),
-        at(
-            4,
-            event(EventBody::NoteOff(Note {
-                address: wildcard,
-                velocity,
-            })),
-        ),
+        at(4, event(EventBody::NoteOff(Note::new(wildcard, velocity)))),
         at(5, event(EventBody::NoteChoke(address(5, 1, 2, 60)))),
         at(6, event(EventBody::NoteEnd(address(5, 1, 2, 60)))),
     ];
@@ -158,31 +146,31 @@ fn a_note_expression_and_midi_events_arrive_as_the_spec_lays_them_out() {
     let items = [
         at(
             1,
-            event(EventBody::NoteExpression(NoteExpression {
-                address: address(1, 0, 0, 64),
-                expression: Expression::Tuning(Semitones::new(-2.5)),
-            })),
+            event(EventBody::NoteExpression(NoteExpression::new(
+                address(1, 0, 0, 64),
+                Expression::Tuning(Semitones::new(-2.5)),
+            ))),
         ),
         at(
             2,
-            event(EventBody::Midi(Midi {
-                port_index: PortIndex::new(1).unwrap(),
-                data: [0x90, 60, 100],
-            })),
+            event(EventBody::Midi(Midi::new(
+                PortIndex::new(1).unwrap(),
+                [0x90, 60, 100],
+            ))),
         ),
         at(
             3,
-            event(EventBody::MidiSysex(MidiSysex {
-                port_index: PortIndex::new(2).unwrap(),
-                buffer: &sysex,
-            })),
+            event(EventBody::MidiSysex(MidiSysex::new(
+                PortIndex::new(2).unwrap(),
+                &sysex,
+            ))),
         ),
         at(
             4,
-            event(EventBody::Midi2(Midi2 {
-                port_index: PortIndex::new(3).unwrap(),
-                data: [0x4090_3C00, 0xC000_0000, 0, 0],
-            })),
+            event(EventBody::Midi2(Midi2::new(
+                PortIndex::new(3).unwrap(),
+                [0x4090_3C00, 0xC000_0000, 0, 0],
+            ))),
         ),
         at(
             5,
@@ -234,10 +222,10 @@ fn input_the_activation_cannot_hold_is_refused_before_the_plugin_is_called() {
     let mut audio = start(&mut rig.processor, &rig.lib);
     let capacity = crate::fixture::capacity();
     let note = |_: usize| {
-        event(EventBody::Midi(Midi {
-            port_index: PortIndex::new(0).unwrap(),
-            data: [0x90, 60, 100],
-        }))
+        event(EventBody::Midi(Midi::new(
+            PortIndex::new(0).unwrap(),
+            [0x90, 60, 100],
+        )))
     };
     // One event more than the activation's count.
     let too_many: Vec<_> = (0..=capacity.count).map(|i| at(i, note(i))).collect();
@@ -264,10 +252,10 @@ fn input_the_activation_cannot_hold_is_refused_before_the_plugin_is_called() {
     // Values outside events.h's ranges: volume must be above 0, tuning within 120 semitones.
     let volume = [at(
         0,
-        event(EventBody::NoteExpression(NoteExpression {
-            address: NoteAddress::default(),
-            expression: Expression::Volume(Amplitude::new(0.0).unwrap()),
-        })),
+        event(EventBody::NoteExpression(NoteExpression::new(
+            NoteAddress::default(),
+            Expression::Volume(Amplitude::new(0.0).unwrap()),
+        ))),
     )];
     assert_eq!(
         block(&mut audio, FRAMES, &volume, None),
@@ -276,10 +264,10 @@ fn input_the_activation_cannot_hold_is_refused_before_the_plugin_is_called() {
     );
     let tuning = [at(
         0,
-        event(EventBody::NoteExpression(NoteExpression {
-            address: NoteAddress::default(),
-            expression: Expression::Tuning(Semitones::new(121.0)),
-        })),
+        event(EventBody::NoteExpression(NoteExpression::new(
+            NoteAddress::default(),
+            Expression::Tuning(Semitones::new(121.0)),
+        ))),
     )];
     assert_eq!(
         block(&mut audio, FRAMES, &tuning, None),
@@ -317,24 +305,24 @@ fn input_the_activation_cannot_hold_is_refused_before_the_plugin_is_called() {
     let edge = [
         at(
             0,
-            event(EventBody::NoteExpression(NoteExpression {
-                address: NoteAddress::default(),
-                expression: Expression::Volume(Amplitude::new(4.0).unwrap()),
-            })),
+            event(EventBody::NoteExpression(NoteExpression::new(
+                NoteAddress::default(),
+                Expression::Volume(Amplitude::new(4.0).unwrap()),
+            ))),
         ),
         at(
             0,
-            event(EventBody::NoteExpression(NoteExpression {
-                address: NoteAddress::default(),
-                expression: Expression::Tuning(Semitones::new(120.0)),
-            })),
+            event(EventBody::NoteExpression(NoteExpression::new(
+                NoteAddress::default(),
+                Expression::Tuning(Semitones::new(120.0)),
+            ))),
         ),
         at(
             0,
-            event(EventBody::NoteExpression(NoteExpression {
-                address: NoteAddress::default(),
-                expression: Expression::Pressure(Normalized::new(1.0).unwrap()),
-            })),
+            event(EventBody::NoteExpression(NoteExpression::new(
+                NoteAddress::default(),
+                Expression::Pressure(Normalized::new(1.0).unwrap()),
+            ))),
         ),
     ];
     block(&mut audio, FRAMES, &edge, None).unwrap();
@@ -369,10 +357,7 @@ fn the_plugins_events_come_back_decoded_in_order() {
     assert!(value.cookie.is_some());
     assert_eq!(
         events[1].value.body,
-        EventBody::Midi(Midi {
-            port_index: PortIndex::new(0).unwrap(),
-            data: [0x90, 60, 100]
-        })
+        EventBody::Midi(Midi::new(PortIndex::new(0).unwrap(), [0x90, 60, 100]))
     );
     let EventBody::MidiSysex(sysex) = events[2].value.body else {
         panic!("a SysEx third")
@@ -383,10 +368,10 @@ fn the_plugins_events_come_back_decoded_in_order() {
     );
     assert_eq!(
         events[3].value.body,
-        EventBody::Midi2(Midi2 {
-            port_index: PortIndex::new(2).unwrap(),
-            data: [0x4090_3C00, 0xC000_0000, 0, 0]
-        })
+        EventBody::Midi2(Midi2::new(
+            PortIndex::new(2).unwrap(),
+            [0x4090_3C00, 0xC000_0000, 0, 0]
+        ))
     );
     let EventBody::Raw(raw) = events[4].value.body else {
         panic!("a raw event last")
@@ -490,12 +475,11 @@ fn a_cookie_returns_only_to_the_instance_that_issued_it() {
     let _ = first.lib.records();
 
     let echo = |cookie: Option<Cookie>| {
-        event(EventBody::ParamValue(ParamValue {
-            param_id: ParamId::new(7),
-            cookie,
-            address: NoteAddress::default(),
-            value: 0.25,
-        }))
+        event(EventBody::ParamValue(
+            ParamValue::new(ParamId::new(7), 0.25)
+                .with_cookie(cookie)
+                .with_address(NoteAddress::default()),
+        ))
     };
     {
         let mut audio = start(&mut first.processor, &first.lib);

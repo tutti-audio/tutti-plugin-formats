@@ -439,10 +439,7 @@ pub(crate) const EFFECT: &str = "tutti.test.effect";
 pub(crate) const FRAMES: usize = 64;
 
 pub(crate) fn capacity() -> EventCapacity {
-    EventCapacity {
-        count: 16,
-        raw_bytes: 256,
-    }
+    EventCapacity::new(16, 256)
 }
 
 pub(crate) fn activate(plugin: Plugin<Inactive>) -> (Plugin<Active>, Processor) {

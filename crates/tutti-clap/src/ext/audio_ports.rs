@@ -219,6 +219,7 @@ bitflags! {
 
 /// One audio port (`clap_audio_port_info`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct AudioPortInfo {
     /// The port's stable id; it may overlap between input and output ports.
     pub id: Id,

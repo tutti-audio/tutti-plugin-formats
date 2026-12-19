@@ -97,6 +97,7 @@ impl InstanceId {
 
 /// A plugin's description (`clap_plugin_descriptor`), an owned copy.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Descriptor {
     /// The CLAP version the plugin was built against.
     pub clap_version: Version,

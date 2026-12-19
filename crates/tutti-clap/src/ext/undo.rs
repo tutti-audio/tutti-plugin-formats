@@ -21,6 +21,7 @@ use crate::shared::Shared;
 
 /// A change's delta (`change_made`'s `delta` and `delta_can_undo`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Delta {
     /// The delta's bytes, in the format [`UndoDeltaProperties`] announces.
     pub bytes: Vec<u8>,
@@ -55,6 +56,7 @@ pub enum UndoEvent {
 
 /// What the plugin said about its deltas (`clap_undo_delta_properties`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub struct UndoDeltaProperties {
     /// The plugin gives deltas in `change_made`.
     pub has_delta: bool,

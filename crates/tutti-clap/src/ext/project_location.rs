@@ -110,6 +110,7 @@ impl TryFrom<u32> for TrackKind {
 /// `track_kind` is relevant only for [`LocationKind::Track`] (project-location.h): it is `Some` for a track
 /// and `None` for every other kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ProjectLocationElement {
     /// What the element is.
     pub kind: LocationKind,
@@ -123,6 +124,42 @@ pub struct ProjectLocationElement {
     pub name: String,
     /// The element's colour.
     pub color: Option<RGBA8>,
+}
+
+impl ProjectLocationElement {
+    /// An element of `kind` with the host's `id` and the shown `name`, and no track kind, index or colour.
+    #[must_use]
+    pub fn new(kind: LocationKind, id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            kind,
+            track_kind: None,
+            index: None,
+            id: id.into(),
+            name: name.into(),
+            color: None,
+        }
+    }
+
+    /// The element with the track kind `track_kind`, which a [`LocationKind::Track`] needs.
+    #[must_use]
+    pub fn with_track_kind(mut self, track_kind: TrackKind) -> Self {
+        self.track_kind = Some(track_kind);
+        self
+    }
+
+    /// The element with its `index` within the parent element.
+    #[must_use]
+    pub fn with_index(mut self, index: u32) -> Self {
+        self.index = Some(index);
+        self
+    }
+
+    /// The element with its `color`.
+    #[must_use]
+    pub fn with_color(mut self, color: RGBA8) -> Self {
+        self.color = Some(color);
+        self
+    }
 }
 
 impl ProjectLocationElement {
@@ -174,10 +211,7 @@ impl ProjectLocationElement {
 /// # use tutti_clap::plugin::{Inactive, Plugin};
 /// # use tutti_clap::ext::project_location::{LocationKind, ProjectLocationElement};
 /// fn place(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
-///     let project = ProjectLocationElement {
-///         kind: LocationKind::Project, track_kind: None, index: None,
-///         id: "p1".into(), name: "Song".into(), color: None,
-///     };
+///     let project = ProjectLocationElement::new(LocationKind::Project, "p1", "Song");
 ///     if let Some(mut location) = plugin.project_location() { location.set(&[project])?; }
 ///     Ok(())
 /// }

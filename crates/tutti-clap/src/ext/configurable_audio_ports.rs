@@ -39,6 +39,7 @@ pub enum PortDetails<'a> {
 /// [`SurroundChannel`] id per channel. The calls refuse a request that does not hold, with
 /// [`ErrorKind::InvalidInput`], before the plugin is called.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ConfigurationRequest<'a> {
     /// The port's direction.
     pub direction: Direction,
@@ -50,6 +51,35 @@ pub struct ConfigurationRequest<'a> {
     pub port_type: Option<PortType>,
     /// What `port_type` needs besides the channel count.
     pub details: PortDetails<'a>,
+}
+
+impl<'a> ConfigurationRequest<'a> {
+    /// A request for `channel_count` channels on port `port_index` of `direction`, with no port type and no
+    /// details.
+    #[must_use]
+    pub const fn new(direction: Direction, port_index: u32, channel_count: u32) -> Self {
+        Self {
+            direction,
+            port_index,
+            channel_count,
+            port_type: None,
+            details: PortDetails::None,
+        }
+    }
+
+    /// The request with the port type `port_type`.
+    #[must_use]
+    pub fn with_port_type(mut self, port_type: PortType) -> Self {
+        self.port_type = Some(port_type);
+        self
+    }
+
+    /// The request with the port `details` the port type needs.
+    #[must_use]
+    pub fn with_details(mut self, details: PortDetails<'a>) -> Self {
+        self.details = details;
+        self
+    }
 }
 
 /// The C requests of a slice, and the storage their pointers point into.

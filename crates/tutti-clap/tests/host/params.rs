@@ -5,7 +5,7 @@ use tutti_clap::ErrorKind;
 use tutti_clap::events::{
     Event, EventBody, EventCapacity, Midi, NoteAddress, ParamValue, PortIndex, RawEvent,
 };
-use tutti_clap::ext::params::{ParamInfo, ParamInfoFlags};
+use tutti_clap::ext::params::ParamInfoFlags;
 use tutti_clap::host::{Host, HostExtensions};
 use tutti_clap::process::OutEvents;
 use tutti_clap_test_plugin::{PLUGIN_COOKIE, fault, kind, mode, op, slot};
@@ -24,12 +24,9 @@ fn gain() -> ParamId {
 }
 
 fn value_event(value: f64) -> Event<'static> {
-    event(EventBody::ParamValue(ParamValue {
-        param_id: gain(),
-        cookie: None,
-        address: NoteAddress::default(),
-        value,
-    }))
+    event(EventBody::ParamValue(
+        ParamValue::new(gain(), value).with_address(NoteAddress::default()),
+    ))
 }
 
 #[test]
@@ -41,20 +38,20 @@ fn the_plugins_parameters_are_described_as_it_declared_them() {
     let mut infos = params.iter();
     let first = infos.next().unwrap().unwrap();
     assert_eq!(
-        ParamInfo {
-            cookie: None,
-            ..first.clone()
-        },
-        ParamInfo {
-            id: gain(),
-            flags: ParamInfoFlags::IS_AUTOMATABLE | ParamInfoFlags::IS_MODULATABLE,
-            cookie: None,
-            name: "Gain".into(),
-            module: "Mix/Main".into(),
-            min_value: 0.0,
-            max_value: 1.0,
-            default_value: 0.5,
-        }
+        (
+            first.id,
+            first.flags,
+            first.name.as_str(),
+            first.module.as_str(),
+            (first.min_value, first.max_value, first.default_value)
+        ),
+        (
+            gain(),
+            ParamInfoFlags::IS_AUTOMATABLE | ParamInfoFlags::IS_MODULATABLE,
+            "Gain",
+            "Mix/Main",
+            (0.0, 1.0, 0.5)
+        )
     );
     assert!(first.cookie.is_some(), "the plugin gave a cookie");
     let mode = infos.next().unwrap().unwrap();
@@ -209,10 +206,7 @@ fn flush_sets_the_output_block_from_the_input_and_counts_what_falls_outside() {
 #[test]
 fn flush_refuses_input_beyond_the_hosts_flush_capacity_before_calling_the_plugin() {
     let lib = Lib::plain();
-    let host: Host = host().with_flush_capacity(EventCapacity {
-        count: 2,
-        raw_bytes: 0,
-    });
+    let host: Host = host().with_flush_capacity(EventCapacity::new(2, 0));
     assert_eq!(host.flush_capacity().count, 2);
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     let _ = lib.records();
@@ -268,10 +262,10 @@ fn the_default_flush_capacity_is_64_events_and_no_raw_bytes() {
     let midi = |k| {
         at(
             k,
-            event(EventBody::Midi(Midi {
-                port_index: PortIndex::new(0).unwrap(),
-                data: [0x90, 60, 100],
-            })),
+            event(EventBody::Midi(Midi::new(
+                PortIndex::new(0).unwrap(),
+                [0x90, 60, 100],
+            ))),
         )
     };
     let items: Vec<_> = (0..65).map(midi).collect();
@@ -291,10 +285,10 @@ fn flush_on_the_audio_thread_uses_the_activations_scratch_and_the_processors_cou
     let _ = lib.records();
     let items = [at(
         0,
-        event(EventBody::Midi(Midi {
-            port_index: PortIndex::new(0).unwrap(),
-            data: [0x90, 61, 90],
-        })),
+        event(EventBody::Midi(Midi::new(
+            PortIndex::new(0).unwrap(),
+            [0x90, 61, 90],
+        ))),
     )];
     let mut out = OutEvents::with_capacity(16, 64);
     {
@@ -328,12 +322,11 @@ fn a_cookie_from_before_a_rescan_of_everything_arrives_as_null() {
         .unwrap();
     let (mut plugin, mut processor) = activate(plugin);
     let echo = |cookie| {
-        event(EventBody::ParamValue(ParamValue {
-            param_id: gain(),
-            cookie: Some(cookie),
-            address: NoteAddress::default(),
-            value: 0.25,
-        }))
+        event(EventBody::ParamValue(
+            ParamValue::new(gain(), 0.25)
+                .with_cookie(Some(cookie))
+                .with_address(NoteAddress::default()),
+        ))
     };
     let send = |processor: &mut tutti_clap::plugin::Processor, cookie| {
         let mut audio = start(processor, &lib);
@@ -391,12 +384,11 @@ fn a_stale_cookie_into_an_inactive_flush_arrives_null() {
     let mut flush = |plugin: &mut tutti_clap::plugin::Plugin<tutti_clap::plugin::Inactive>| {
         let items = [at(
             0,
-            event(EventBody::ParamValue(ParamValue {
-                param_id: gain(),
-                cookie: Some(issued),
-                address: NoteAddress::default(),
-                value: 0.25,
-            })),
+            event(EventBody::ParamValue(
+                ParamValue::new(gain(), 0.25)
+                    .with_cookie(Some(issued))
+                    .with_address(NoteAddress::default()),
+            )),
         )];
         let _ = lib.records();
         plugin

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-/// A CLAP version, `major.minor.revision`.
+/// A CLAP version, `major.minor.revision`: a closed record, as `clap_version` is fixed by CLAP's ABI.
 ///
 /// Versions order by major, then minor, then revision.
 ///

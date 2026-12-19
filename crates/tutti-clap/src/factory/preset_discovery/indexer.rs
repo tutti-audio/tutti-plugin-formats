@@ -117,10 +117,11 @@ pub struct Declarations {
 /// ```
 /// use tutti_clap::factory::preset_discovery::IndexerInfo;
 ///
-/// let info = IndexerInfo { name: "my host".into(), vendor: None, url: None, version: Some("1.0".into()) };
+/// let info = IndexerInfo::new("my host").with_version("1.0");
 /// assert_eq!(info.name, "my host");
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct IndexerInfo {
     /// The indexer's name, e.g. "Bitwig Studio".
     pub name: String,
@@ -130,6 +131,40 @@ pub struct IndexerInfo {
     pub url: Option<String>,
     /// Its version.
     pub version: Option<String>,
+}
+
+impl IndexerInfo {
+    /// An indexer called `name`, with no vendor, url or version.
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            vendor: None,
+            url: None,
+            version: None,
+        }
+    }
+
+    /// The info with the indexer's `vendor`.
+    #[must_use]
+    pub fn with_vendor(mut self, vendor: impl Into<String>) -> Self {
+        self.vendor = Some(vendor.into());
+        self
+    }
+
+    /// The info with the indexer's `url`.
+    #[must_use]
+    pub fn with_url(mut self, url: impl Into<String>) -> Self {
+        self.url = Some(url.into());
+        self
+    }
+
+    /// The info with the indexer's `version`.
+    #[must_use]
+    pub fn with_version(mut self, version: impl Into<String>) -> Self {
+        self.version = Some(version.into());
+        self
+    }
 }
 
 /// The C indexer a provider keeps and what it declares into. Heap-allocated and never moved: the provider holds

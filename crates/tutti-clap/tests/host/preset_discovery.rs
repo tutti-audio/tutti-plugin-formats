@@ -22,12 +22,9 @@ use tutti_clap_test_plugin::{INSTRUMENT_ID, Record, kind};
 use crate::fixture::Lib;
 
 fn indexer() -> IndexerInfo {
-    IndexerInfo {
-        name: "my host".into(),
-        vendor: Some("tutti".into()),
-        url: None,
-        version: Some("1.0".into()),
-    }
+    IndexerInfo::new("my host")
+        .with_vendor("tutti")
+        .with_version("1.0")
 }
 
 fn id(provider: &CStr) -> &str {
@@ -467,19 +464,12 @@ fn a_nul_in_an_input_is_refused_before_the_plugin_is_called() {
     for (info, provider_id) in [
         (indexer(), "tutti.test\0presets"),
         (
-            IndexerInfo {
-                name: "my\0host".into(),
-                ..indexer()
-            },
+            IndexerInfo::new("my\0host")
+                .with_vendor("tutti")
+                .with_version("1.0"),
             "tutti.test.presets",
         ),
-        (
-            IndexerInfo {
-                url: Some("\0".into()),
-                ..indexer()
-            },
-            "tutti.test.presets",
-        ),
+        (indexer().with_url("\0"), "tutti.test.presets"),
     ] {
         let error = factory.create(&info, provider_id).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput);

@@ -23,16 +23,8 @@ bitflags! {
 /// The voices of a synthesizer (`clap_voice_info`), with `1 <= voice_count <= voice_capacity`.
 ///
 /// A `voice_count` of 1 means the synthesizer is mono, and the host may use global modulation mapping only.
-///
-/// # Examples
-///
-/// ```
-/// use tutti_clap::ext::voice_info::{VoiceInfo, VoiceInfoFlags};
-///
-/// let info = VoiceInfo { voice_count: 4, voice_capacity: 8, flags: VoiceInfoFlags::empty() };
-/// assert!(info.voice_count <= info.voice_capacity);
-/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct VoiceInfo {
     /// The number of voices the patch can use now: not the number of active voices.
     pub voice_count: u32,

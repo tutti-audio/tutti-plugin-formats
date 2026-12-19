@@ -98,21 +98,30 @@ impl TryFrom<u32> for AmbisonicNormalization {
 /// use tutti_buffers::AmbisonicOrder;
 /// use tutti_clap::ext::ambisonic::{AmbisonicConfig, AmbisonicNormalization, AmbisonicOrdering};
 ///
-/// let ambix = AmbisonicConfig {
-///     ordering: AmbisonicOrdering::Acn,
-///     normalization: AmbisonicNormalization::Sn3d,
-/// };
+/// let ambix = AmbisonicConfig::new(AmbisonicOrdering::Acn, AmbisonicNormalization::Sn3d);
 /// assert!(ambix.format(AmbisonicOrder::new(5).unwrap()).is_some());
 ///
-/// let fuma = AmbisonicConfig { ordering: AmbisonicOrdering::FuMa, ..ambix };
+/// let fuma = AmbisonicConfig::new(AmbisonicOrdering::FuMa, AmbisonicNormalization::Sn3d);
 /// assert!(fuma.format(AmbisonicOrder::new(5).unwrap()).is_none(), "FuMa stops at third order");
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct AmbisonicConfig {
     /// The channel ordering.
     pub ordering: AmbisonicOrdering,
     /// The scaling.
     pub normalization: AmbisonicNormalization,
+}
+
+impl AmbisonicConfig {
+    /// The format with `ordering` and `normalization`.
+    #[must_use]
+    pub const fn new(ordering: AmbisonicOrdering, normalization: AmbisonicNormalization) -> Self {
+        Self {
+            ordering,
+            normalization,
+        }
+    }
 }
 
 impl AmbisonicConfig {

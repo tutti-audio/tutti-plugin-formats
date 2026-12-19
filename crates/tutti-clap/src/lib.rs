@@ -80,6 +80,13 @@
 //!   configurations, pages, triggers) is an [`Id`](id::Id), a `u32` that is never `CLAP_INVALID_ID`.
 //! - **`new` and `from_raw`.** `new` checks a range and returns `Option` (or `Result`); `from_raw` takes the
 //!   value CLAP's ABI carries and cannot fail, as [`BeatTime`](fixedpoint::BeatTime) does.
+//! - **Records.** A public record whose fields CLAP may extend is `#[non_exhaustive]`, so a new field is not
+//!   a breaking change. One a plugin produces (`ParamInfo`, `Descriptor`, `AudioPortInfo`, `VoiceInfo`, ...)
+//!   is read through its fields and never built by the app. One the app builds has a constructor: `new`
+//!   takes the required fields and `with_x` sets an optional one (`ParamValue::new(id, value)
+//!   .with_cookie(..)`); when every field is optional the type is `Default` and takes `with_x`
+//!   (`Transport`, `TrackInfo`, `NoteAddress`). The closed records are those CLAP's header fixes:
+//!   [`Version`](version::Version) and [`UniversalPluginId`](universal_plugin_id::UniversalPluginId).
 //! - **Names.** A setter is `with_x` on a builder (consuming) and the getter of the same value is `x()`.
 //!   Draft items are offered or named like the stable ones.
 //!

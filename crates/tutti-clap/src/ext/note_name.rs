@@ -15,16 +15,8 @@ use crate::plugin::{Main, PluginPtr};
 use crate::string_sizes::NAME_SIZE;
 
 /// The name of a note (`clap_note_name`): `None` is CLAP's `-1`, "every".
-///
-/// # Examples
-///
-/// ```
-/// use tutti_clap::ext::note_name::NoteName;
-///
-/// let name = NoteName { name: "Kick".into(), port: None, key: None, channel: None };
-/// assert_eq!(name.name, "Kick");
-/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct NoteName {
     /// The name, under [`NAME_SIZE`] bytes.
     pub name: String,

@@ -17,21 +17,8 @@ use crate::error::{Error, ErrorKind, Operation};
 
 /// A place a library's plugin files are found (`clap_plugin_invalidation_source`): a change in a file there
 /// means the library's plugins may have changed.
-///
-/// # Examples
-///
-/// ```
-/// use std::path::PathBuf;
-/// use tutti_clap::factory::plugin_invalidation::InvalidationSource;
-///
-/// let source = InvalidationSource {
-///     directory: PathBuf::from("/usr/lib/clap"),
-///     filename_glob: "*.clap".into(),
-///     recursive_scan: false,
-/// };
-/// assert!(!source.recursive_scan);
-/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct InvalidationSource {
     /// The directory to watch, absolute.
     pub directory: PathBuf,

@@ -423,18 +423,18 @@ fn steady_time_never_goes_backward_except_after_reset_or_at_a_new_activation() {
 fn the_transport_reaches_the_plugin_field_for_field() {
     let mut rig = rig(INSTRUMENT);
     let mut audio = start(&mut rig.processor, &rig.lib);
-    let transport = Transport {
-        flags: TransportFlags::HAS_TEMPO
-            | TransportFlags::IS_PLAYING
-            | TransportFlags::HAS_BEATS_TIMELINE
-            | TransportFlags::HAS_TIME_SIGNATURE,
-        tempo: 120.0,
-        song_pos_beats: BeatTime::from_raw(3 * BEATTIME_FACTOR),
-        bar_number: 2,
-        tsig_num: 3,
-        tsig_denom: 4,
-        ..Transport::default()
-    };
+    let transport = Transport::default()
+        .with_flags(
+            TransportFlags::HAS_TEMPO
+                | TransportFlags::IS_PLAYING
+                | TransportFlags::HAS_BEATS_TIMELINE
+                | TransportFlags::HAS_TIME_SIGNATURE,
+        )
+        .with_tempo(120.0)
+        .with_song_pos_beats(BeatTime::from_raw(3 * BEATTIME_FACTOR))
+        .with_bar_number(2)
+        .with_tsig_num(3)
+        .with_tsig_denom(4);
     let mut data = [0f32; 2 * FRAMES];
     let mut out = [AudioBufferMut::from(
         PlanesMut::new(&mut data, stereo()).unwrap(),
