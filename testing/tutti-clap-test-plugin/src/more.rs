@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use clap_sys::color::clap_color;
 use clap_sys::ext::latency::{clap_host_latency, clap_plugin_latency};
-use clap_sys::ext::note_name::{CLAP_EXT_NOTE_NAME, clap_host_note_name, clap_note_name, clap_plugin_note_name};
+use clap_sys::ext::note_name::{
+    CLAP_EXT_NOTE_NAME, clap_host_note_name, clap_note_name, clap_plugin_note_name,
+};
 use clap_sys::ext::param_indication::clap_plugin_param_indication;
 use clap_sys::ext::preset_load::{clap_host_preset_load, clap_plugin_preset_load};
 use clap_sys::ext::remote_controls::{
@@ -261,7 +263,11 @@ unsafe extern "C" fn note_name_get(
         }
         1 => {
             set_text(&mut out.name, b"Snare");
-            let key = if faulty(fault::NOTE_NAME_BAD_KEY) { 200 } else { 38 };
+            let key = if faulty(fault::NOTE_NAME_BAD_KEY) {
+                200
+            } else {
+                38
+            };
             (out.port, out.key, out.channel) = (0, key, 9);
         }
         2 => {
@@ -463,10 +469,9 @@ pub(super) unsafe fn host_call(host: *const clap_host, operation: u32, arg: i64)
                 (e.changed.unwrap())(host);
             }
             op::REMOTE_CONTROLS_CHANGED | op::SUGGEST_PAGE => {
-                let Some(e) = host_ext::<clap_host_remote_controls>(host, c"clap.remote-controls/2")
-                    .or_else(|| {
-                        host_ext(host, c"clap.remote-controls.draft/2")
-                    })
+                let Some(e) =
+                    host_ext::<clap_host_remote_controls>(host, c"clap.remote-controls/2")
+                        .or_else(|| host_ext(host, c"clap.remote-controls.draft/2"))
                 else {
                     return missing;
                 };

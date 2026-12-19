@@ -1,0 +1,335 @@
+//! What the plugin answers about itself: latency, tail, render, note names, voices, remote controls, preset
+//! loading and parameter indications.
+
+use std::path::Path;
+
+use tutti_clap::color::Color;
+use tutti_clap::events::PortIndex;
+use tutti_clap::ext::param_indication::AutomationState;
+use tutti_clap::ext::preset_load::PresetLocation;
+use tutti_clap::ext::render::RenderMode;
+use tutti_clap::ext::voice_info::VoiceInfoFlags;
+use tutti_clap::id::Id;
+use tutti_clap::{ErrorKind, Operation};
+use tutti_clap_test_plugin::{ext, fault, kind};
+use tutti_midi1::MidiChannel;
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_units::{Latency, ParamId, Samples, Tail};
+
+use crate::fixture::{INSTRUMENT, Lib, activate, make};
+use crate::process::start;
+
+fn plain() -> (Lib, tutti_clap::plugin::Plugin) {
+    let lib = Lib::plain();
+    let plugin = make(&lib.entry(), INSTRUMENT);
+    (lib, plugin)
+}
+
+fn pack(bytes: &[u8]) -> i64 {
+    let mut word = [0u8; 8];
+    for (w, b) in word.iter_mut().zip(bytes) {
+        *w = *b;
+    }
+    i64::from_le_bytes(word)
+}
+
+#[test]
+fn latency_is_the_activated_plugins_frames() {
+    let (lib, plugin) = plain();
+    lib.set_latency_tail(128, 0);
+    let (mut plugin, _processor) = activate(plugin);
+    assert_eq!(plugin.latency().unwrap().get(), Latency::from(128));
+    lib.set_latency_tail(u32::MAX, 0);
+    assert_eq!(plugin.latency().unwrap().get(), Latency::MAX);
+    lib.set_exts(ext::ALL & !ext::LATENCY, 0);
+    assert!(plugin.latency().is_none());
+}
+
+#[test]
+fn tail_maps_clap_frames_and_int32_max_is_unbounded() {
+    let (lib, plugin) = plain();
+    let (mut plugin, mut processor) = activate(plugin);
+    let cases = [
+        (0, Tail::None),
+        (1, Tail::Finite(Samples::new(1))),
+        (4800, Tail::Finite(Samples::new(4800))),
+        (
+            i32::MAX as u32 - 1,
+            Tail::Finite(Samples::new(i32::MAX as usize - 1)),
+        ),
+        (i32::MAX as u32, Tail::Unbounded),
+        (u32::MAX, Tail::Unbounded),
+    ];
+    for (raw, expected) in cases {
+        lib.set_latency_tail(0, raw);
+        assert_eq!(plugin.tail().unwrap().get(), expected, "main thread, {raw}");
+        let mut audio = start(&mut processor, &lib);
+        assert_eq!(audio.tail().unwrap().get(), expected, "audio thread, {raw}");
+    }
+    lib.set_exts(ext::ALL & !ext::TAIL, 0);
+    assert!(plugin.tail().is_none(), "no extension: no answer");
+}
+
+#[test]
+fn tail_is_also_read_from_an_inactive_plugin() {
+    let (lib, mut plugin) = plain();
+    lib.set_latency_tail(0, 96_000);
+    assert_eq!(
+        plugin.tail().unwrap().get(),
+        Tail::Finite(Samples::new(96_000))
+    );
+}
+
+#[test]
+fn render_mode_is_set_and_its_refusal_is_an_error() {
+    let (lib, mut plugin) = plain();
+    assert!(!plugin.render().unwrap().has_hard_realtime_requirement());
+    plugin.render().unwrap().set(RenderMode::Offline).unwrap();
+    plugin.render().unwrap().set(RenderMode::Realtime).unwrap();
+    let modes: Vec<_> = lib
+        .of_kind(kind::RENDER_SET)
+        .iter()
+        .map(|r| r.i[0])
+        .collect();
+    assert_eq!(modes, [1, 0]);
+
+    lib.set_fault(fault::RENDER_HARD_REALTIME | fault::RENDER_REFUSES);
+    assert!(plugin.render().unwrap().has_hard_realtime_requirement());
+    let error = plugin
+        .render()
+        .unwrap()
+        .set(RenderMode::Offline)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Refused);
+    assert_eq!(error.operation(), Operation::RenderSet);
+}
+
+#[test]
+fn note_names_use_none_for_every_and_refuse_a_value_out_of_range() {
+    let (lib, mut plugin) = plain();
+    let names = plugin.note_name().unwrap();
+    assert_eq!(names.count(), 3);
+    let kick = names.get(0).unwrap();
+    assert_eq!(kick.name, "Kick");
+    assert_eq!((kick.port, kick.channel), (None, None));
+    assert_eq!(kick.key, NoteNumber::new(36));
+    let snare = names.get(1).unwrap();
+    assert_eq!(snare.port, PortIndex::new(0));
+    assert_eq!(snare.key, NoteNumber::new(38));
+    assert_eq!(snare.channel, MidiChannel::new(9));
+    let all = names.get(2).unwrap();
+    assert_eq!((all.port, all.key, all.channel), (None, None, None));
+    assert_eq!(names.get(3), None);
+    drop(names);
+
+    lib.set_fault(fault::NOTE_NAME_BAD_KEY);
+    assert_eq!(
+        plugin.note_name().unwrap().get(1),
+        None,
+        "key 200 is no note number"
+    );
+    assert!(plugin.note_name().unwrap().get(0).is_some());
+}
+
+#[test]
+fn voice_info_breaking_its_range_is_refused() {
+    let (lib, plugin) = plain();
+    let (mut plugin, _processor) = activate(plugin);
+    let info = plugin.voice_info().unwrap().get().unwrap();
+    assert_eq!((info.voice_count, info.voice_capacity), (4, 8));
+    assert_eq!(info.flags, VoiceInfoFlags::SUPPORTS_OVERLAPPING_NOTES);
+    lib.set_fault(fault::VOICE_COUNT_ZERO);
+    assert_eq!(plugin.voice_info().unwrap().get(), None, "1 <= voice_count");
+    lib.set_fault(fault::VOICE_COUNT_ABOVE_CAPACITY);
+    assert_eq!(
+        plugin.voice_info().unwrap().get(),
+        None,
+        "voice_count <= voice_capacity"
+    );
+}
+
+#[test]
+fn a_remote_controls_page_maps_unused_controls_to_none() {
+    let (lib, mut plugin) = plain();
+    let pages = plugin.remote_controls().unwrap();
+    assert_eq!(pages.count(), 2);
+    let page = pages.get(0).unwrap();
+    assert_eq!(page.section_name, "Main");
+    assert_eq!(page.page_name, "Perf");
+    assert_eq!(page.page_id, Id::new(1).unwrap());
+    assert_eq!(
+        page.param_ids,
+        [
+            Some(ParamId::new(7)),
+            Some(ParamId::new(9)),
+            None,
+            Some(ParamId::new(11)),
+            None,
+            None,
+            None,
+            None
+        ]
+    );
+    assert!(!page.is_for_preset);
+    let preset = pages.get(1).unwrap();
+    assert!(preset.is_for_preset);
+    assert_eq!(preset.param_ids.iter().flatten().count(), 1);
+    assert_eq!(pages.get(2), None);
+    drop(pages);
+
+    lib.set_fault(fault::REMOTE_BAD_PAGE_ID);
+    assert_eq!(
+        plugin.remote_controls().unwrap().get(1),
+        None,
+        "a page's id is never CLAP_INVALID_ID"
+    );
+}
+
+#[test]
+fn remote_controls_preset_load_and_param_indication_answer_to_their_compat_ids() {
+    let (lib, mut plugin) = plain();
+    lib.set_exts(
+        ext::ALL,
+        ext::REMOTE_CONTROLS | ext::PRESET_LOAD | ext::PARAM_INDICATION,
+    );
+    assert_eq!(plugin.remote_controls().unwrap().count(), 2);
+    assert!(plugin.preset_load().is_some());
+    assert!(plugin.param_indication().is_some());
+}
+
+#[test]
+fn a_preset_is_loaded_from_a_file_with_its_key_or_from_the_plugin_with_no_location() {
+    let (lib, mut plugin) = plain();
+    let presets = plugin.preset_load().unwrap();
+    presets
+        .from_location(PresetLocation::File(Path::new("/a/b.fxp")), Some("bank-7"))
+        .unwrap();
+    presets.from_location(PresetLocation::Plugin, None).unwrap();
+    let records = lib.of_kind(kind::PRESET_LOAD);
+    let file = &records[0];
+    assert_eq!((file.i[0], file.i[1]), (0, 1), "kind file, a location");
+    assert_eq!(file.i[2], pack(b"/a/b.fxp"));
+    assert_eq!((file.i[3], file.i[4]), (1, pack(b"bank-7")));
+    let inside = &records[1];
+    assert_eq!(
+        (inside.i[0], inside.i[1], inside.i[3]),
+        (1, 0, 0),
+        "kind plugin: a null location and no key"
+    );
+}
+
+#[test]
+fn a_preset_the_plugin_refuses_or_a_string_with_a_nul_is_an_error() {
+    let (lib, mut plugin) = plain();
+    lib.set_fault(fault::PRESET_REFUSES);
+    let error = plugin
+        .preset_load()
+        .unwrap()
+        .from_location(PresetLocation::Plugin, None)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Refused);
+    let _ = lib.records();
+    for (location, key) in [
+        (PresetLocation::File(Path::new("/a\0b")), None),
+        (PresetLocation::Plugin, Some("k\0")),
+    ] {
+        let error = plugin
+            .preset_load()
+            .unwrap()
+            .from_location(location, key)
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    }
+    assert!(
+        lib.of_kind(kind::PRESET_LOAD).is_empty(),
+        "the plugin was not called with either"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_not_utf8_reaches_the_plugin_byte_for_byte_on_unix() {
+    use std::os::unix::ffi::OsStrExt;
+    let (lib, mut plugin) = plain();
+    let path = Path::new(std::ffi::OsStr::from_bytes(b"/p/\xFF\xFE.x"));
+    plugin
+        .preset_load()
+        .unwrap()
+        .from_location(PresetLocation::File(path), None)
+        .unwrap();
+    assert_eq!(
+        lib.of_kind(kind::PRESET_LOAD)[0].i[2],
+        pack(b"/p/\xFF\xFE.x")
+    );
+}
+
+#[test]
+fn a_mapping_indication_carries_its_colour_label_and_description() {
+    let (lib, mut plugin) = plain();
+    let color = Color {
+        alpha: 255,
+        red: 1,
+        green: 2,
+        blue: 3,
+    };
+    let indication = plugin.param_indication().unwrap();
+    indication
+        .set_mapping(
+            ParamId::new(7),
+            true,
+            Some(color),
+            Some("Knob 1"),
+            Some("CC 74"),
+        )
+        .unwrap();
+    indication
+        .set_mapping(ParamId::new(9), false, None, None, None)
+        .unwrap();
+    let records = lib.of_kind(kind::PARAM_MAPPING);
+    assert_eq!(
+        records[0].i[..5],
+        [7, 1, 0xFF01_0203, pack(b"Knob 1"), pack(b"CC 74")]
+    );
+    assert_eq!(
+        records[1].i[..5],
+        [9, 0, -1, -1, -1],
+        "no colour, label or description is null"
+    );
+
+    let _ = lib.records();
+    for (label, description) in [(Some("a\0"), None), (None, Some("b\0"))] {
+        let error = indication
+            .set_mapping(ParamId::new(7), true, None, label, description)
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    }
+    assert!(
+        lib.of_kind(kind::PARAM_MAPPING).is_empty(),
+        "the plugin was not called"
+    );
+}
+
+#[test]
+fn an_automation_indication_carries_its_state_and_colour() {
+    let (lib, mut plugin) = plain();
+    let indication = plugin.param_indication().unwrap();
+    let color = Color {
+        alpha: 128,
+        red: 255,
+        green: 0,
+        blue: 7,
+    };
+    for (state, raw) in [
+        (AutomationState::None, 0),
+        (AutomationState::Present, 1),
+        (AutomationState::Playing, 2),
+        (AutomationState::Recording, 3),
+        (AutomationState::Overriding, 4),
+    ] {
+        indication.set_automation(ParamId::new(11), state, Some(color));
+        indication.set_automation(ParamId::new(11), state, None);
+        let records = lib.of_kind(kind::PARAM_AUTOMATION);
+        assert_eq!(records[0].i[..3], [11, raw, 0x80FF_0007]);
+        assert_eq!(records[1].i[..3], [11, raw, -1]);
+    }
+}

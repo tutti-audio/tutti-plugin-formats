@@ -10,7 +10,7 @@ use tutti_clap::ErrorKind;
 use tutti_clap::audio_buffer::AudioBufferMut;
 use tutti_clap::entry::Entry;
 use tutti_clap::events::{Event, EventBody, Midi, MidiSysex, RawEvent};
-use tutti_clap::host::Requests;
+use tutti_clap::host::{Changed, HostExtensions, Requests};
 use tutti_clap::process::{OutEvents, Process};
 use tutti_clap_test_plugin::{LOG_TEXT, kind, mode, op};
 use tutti_events::{Events, Timed};
@@ -30,7 +30,7 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
     let entry = lib.entry();
     let woken = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&woken);
-    let host = host().notify(move |_| {
+    let host = host().offer(HostExtensions::TAIL).notify(move |_| {
         counter.fetch_add(1, Ordering::SeqCst);
     });
     let plugin = entry
@@ -70,7 +70,12 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
                 let mut audio = start(&mut processor, &lib);
                 // A first block takes the thread's one-time setup out of the counted one.
                 block(&mut audio, FRAMES, &items, Some(&mut out)).unwrap();
-                lib.set_mode(quiet | mode::LOG_IN_PROCESS | mode::CALLBACK_IN_PROCESS);
+                lib.set_mode(
+                    quiet
+                        | mode::LOG_IN_PROCESS
+                        | mode::CALLBACK_IN_PROCESS
+                        | mode::TAIL_CHANGED_IN_PROCESS,
+                );
                 let (result, counts) = count(|| {
                     let _scope = RealtimeScope::enter();
                     let result = block(&mut audio, FRAMES, &items, Some(&mut out));
@@ -117,7 +122,13 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
         1,
         "the request woke the app from the audio thread"
     );
-    assert_eq!(plugin.take_notices().requests, Requests::CALLBACK);
+    let notices = plugin.take_notices();
+    assert_eq!(notices.requests, Requests::CALLBACK);
+    assert_eq!(
+        notices.changed,
+        Changed::TAIL,
+        "tail.changed from the audio thread is a level"
+    );
 }
 
 thread_local! {
