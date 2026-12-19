@@ -21,9 +21,9 @@ use tutti_midi1::channel_voice::NoteNumber;
 use tutti_units::{Amplitude, Normalized, ParamId, Semitones, Velocity};
 
 use crate::events::{
-    Cookie, Event, EventBody, EventCapacity, EventFlags, Expression, Midi, Midi2, MidiSysex, Note,
-    NoteAddress, NoteExpression, NoteId, Pan, ParamMod, ParamValue, PortIndex, RawEvent, Transport,
-    TransportFlags,
+    Cookie, CookieKind, Event, EventBody, EventCapacity, EventFlags, Expression, Midi, Midi2,
+    MidiSysex, Note, NoteAddress, NoteExpression, NoteId, Pan, ParamMod, ParamValue, PortIndex,
+    RawEvent, Transport, TransportFlags,
 };
 use crate::fixedpoint::{BeatTime, SecTime};
 use crate::plugin::InstanceId;
@@ -48,6 +48,8 @@ const HEADER_BYTES: usize = size_of::<clap_event_header>();
 pub(crate) struct CookieKey {
     pub(crate) instance: InstanceId,
     pub(crate) epoch: u64,
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) trigger_epoch: u64,
 }
 
 /// Why an input event was not built.
@@ -55,6 +57,8 @@ pub(crate) enum Fault {
     OutOfRange,
     TooManyEvents,
     RawCore,
+    #[cfg(feature = "unstable-drafts")]
+    RawDraft,
 }
 
 fn put<T>(slot: &mut Slot, value: T) -> *const clap_event_header {
@@ -92,9 +96,16 @@ fn address(a: &NoteAddress) -> (i32, i16, i16, i16) {
     )
 }
 
-fn cookie_ptr(cookie: Option<Cookie>, key: CookieKey) -> *mut c_void {
+fn cookie_ptr(cookie: Option<Cookie>, key: CookieKey, kind: CookieKind) -> *mut c_void {
+    let epoch = match kind {
+        CookieKind::Param => key.epoch,
+        #[cfg(feature = "unstable-drafts")]
+        CookieKind::Trigger => key.trigger_epoch,
+    };
     match cookie {
-        Some(c) if c.instance == key.instance && c.epoch == key.epoch => c.ptr as *mut c_void,
+        Some(c) if c.instance == key.instance && c.kind == kind && c.epoch == epoch => {
+            c.ptr as *mut c_void
+        }
         _ => ptr::null_mut(),
     }
 }
@@ -198,7 +209,7 @@ fn encode(
                         flags,
                     ),
                     param_id: p.param_id.get(),
-                    cookie: cookie_ptr(p.cookie, key),
+                    cookie: cookie_ptr(p.cookie, key, CookieKind::Param),
                     note_id,
                     port_index,
                     channel,
@@ -219,7 +230,7 @@ fn encode(
                         flags,
                     ),
                     param_id: p.param_id.get(),
-                    cookie: cookie_ptr(p.cookie, key),
+                    cookie: cookie_ptr(p.cookie, key, CookieKind::Param),
                     note_id,
                     port_index,
                     channel,
@@ -283,8 +294,136 @@ fn encode(
                 data: m.data,
             },
         ),
+        #[cfg(feature = "unstable-drafts")]
+        EventBody::Trigger(t) => {
+            let (note_id, port_index, channel, k) = address(&t.address);
+            put(
+                slot,
+                clap_sys::ext::draft::triggers::clap_event_trigger {
+                    header: header_in(
+                        crate::events::space::TRIGGERS,
+                        size_of::<clap_sys::ext::draft::triggers::clap_event_trigger>(),
+                        time,
+                        clap_sys::ext::draft::triggers::CLAP_EVENT_TRIGGER,
+                        flags,
+                    ),
+                    trigger_id: t.trigger_id.get(),
+                    cookie: cookie_ptr(t.cookie, key, CookieKind::Trigger),
+                    note_id,
+                    port_index,
+                    channel,
+                    key: k,
+                },
+            )
+        }
+        #[cfg(feature = "unstable-drafts")]
+        EventBody::Tuning(t) => put(
+            slot,
+            clap_sys::ext::draft::tuning::clap_event_tuning {
+                header: header_in(
+                    crate::events::space::TUNING,
+                    size_of::<clap_sys::ext::draft::tuning::clap_event_tuning>(),
+                    time,
+                    0,
+                    flags,
+                ),
+                port_index: t.port_index.map_or(-1, PortIndex::get),
+                channel: t.channel.map_or(-1, |c| i16::from(c.get())),
+                tunning_id: t.tuning_id.get(),
+            },
+        ),
         EventBody::Raw(_) => return Ok(None),
     }))
+}
+
+#[cfg(feature = "unstable-drafts")]
+fn header_in(
+    space_id: u16,
+    size: usize,
+    time: u32,
+    type_: u16,
+    flags: EventFlags,
+) -> clap_event_header {
+    clap_event_header {
+        space_id,
+        ..header(size, time, type_, flags)
+    }
+}
+
+/// The trigger event in a raw event's payload (the bytes after the header). The cookie is not read: a
+/// plugin's own pointer in an event it sent is never exposed.
+#[cfg(feature = "unstable-drafts")]
+pub(crate) fn decode_trigger(
+    raw: &RawEvent<'_>,
+) -> Result<crate::ext::triggers::TriggerEvent, crate::events::DecodeError> {
+    use clap_sys::ext::draft::triggers::{CLAP_EVENT_TRIGGER, clap_event_trigger};
+    use std::mem::offset_of;
+
+    use crate::events::DecodeError;
+    if raw.space_id() != crate::events::space::TRIGGERS || raw.type_id() != CLAP_EVENT_TRIGGER {
+        return Err(DecodeError::WrongEvent);
+    }
+    let p = raw.payload();
+    let at = |field: usize| field - HEADER_BYTES;
+    if p.len() < at(offset_of!(clap_event_trigger, key)) + 2 {
+        return Err(DecodeError::Truncated);
+    }
+    let u32_at = |o: usize| u32::from_ne_bytes(p[o..o + 4].try_into().unwrap_or([0; 4]));
+    let i32_at = |o: usize| u32_at(o) as i32;
+    let i16_at = |o: usize| i16::from_ne_bytes(p[o..o + 2].try_into().unwrap_or([0; 2]));
+    Ok(crate::ext::triggers::TriggerEvent {
+        trigger_id: crate::id::Id::new(u32_at(at(offset_of!(clap_event_trigger, trigger_id))))
+            .ok_or(DecodeError::OutOfRange)?,
+        cookie: None,
+        address: read_address(
+            i32_at(at(offset_of!(clap_event_trigger, note_id))),
+            i16_at(at(offset_of!(clap_event_trigger, port_index))),
+            i16_at(at(offset_of!(clap_event_trigger, channel))),
+            i16_at(at(offset_of!(clap_event_trigger, key))),
+        )
+        .ok_or(DecodeError::OutOfRange)?,
+    })
+}
+
+/// The tuning event in a raw event's payload.
+#[cfg(feature = "unstable-drafts")]
+pub(crate) fn decode_tuning(
+    raw: &RawEvent<'_>,
+) -> Result<crate::ext::tuning::TuningEvent, crate::events::DecodeError> {
+    use clap_sys::ext::draft::tuning::clap_event_tuning;
+    use std::mem::offset_of;
+
+    use crate::events::DecodeError;
+    if raw.space_id() != crate::events::space::TUNING || raw.type_id() != 0 {
+        return Err(DecodeError::WrongEvent);
+    }
+    let p = raw.payload();
+    let at = |field: usize| field - HEADER_BYTES;
+    if p.len() < at(offset_of!(clap_event_tuning, tunning_id)) + 4 {
+        return Err(DecodeError::Truncated);
+    }
+    let i16_at = |o: usize| i16::from_ne_bytes(p[o..o + 2].try_into().unwrap_or([0; 2]));
+    let id_at = at(offset_of!(clap_event_tuning, tunning_id));
+    let id = u32::from_ne_bytes(p[id_at..id_at + 4].try_into().unwrap_or([0; 4]));
+    let wildcard16 = |raw: i16| -> Option<i16> { (raw == -1).then_some(-1) };
+    let port = i16_at(at(offset_of!(clap_event_tuning, port_index)));
+    let channel = i16_at(at(offset_of!(clap_event_tuning, channel)));
+    Ok(crate::ext::tuning::TuningEvent {
+        port_index: match wildcard16(port) {
+            Some(_) => None,
+            None => Some(PortIndex::new(port).ok_or(DecodeError::OutOfRange)?),
+        },
+        channel: match wildcard16(channel) {
+            Some(_) => None,
+            None => Some(
+                u8::try_from(channel)
+                    .ok()
+                    .and_then(MidiChannel::new)
+                    .ok_or(DecodeError::OutOfRange)?,
+            ),
+        },
+        tuning_id: crate::id::Id::new(id).ok_or(DecodeError::OutOfRange)?,
+    })
 }
 
 /// `clap_event_transport` for `t`.
@@ -371,6 +510,10 @@ impl InScratch {
                 if raw.space_id() == CLAP_CORE_EVENT_SPACE_ID {
                     return Err(Fault::RawCore);
                 }
+                #[cfg(feature = "unstable-drafts")]
+                if crate::events::space::is_typed(raw.space_id()) {
+                    return Err(Fault::RawDraft);
+                }
                 let payload = raw.payload();
                 raw_total = raw_total.saturating_add(payload.len());
                 let words = 2 + payload.len().div_ceil(8);
@@ -451,6 +594,7 @@ fn read_cookie(raw: *mut c_void, key: CookieKey) -> Option<Cookie> {
     (!raw.is_null()).then_some(Cookie {
         ptr: raw as usize,
         instance: key.instance,
+        kind: CookieKind::Param,
         epoch: key.epoch,
     })
 }

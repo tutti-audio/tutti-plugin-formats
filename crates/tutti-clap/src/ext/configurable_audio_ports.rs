@@ -53,13 +53,16 @@ pub struct ConfigurationRequest<'a> {
 }
 
 /// The C requests of a slice, and the storage their pointers point into.
-struct Built {
-    requests: Vec<clap_audio_port_configuration_request>,
+pub(crate) struct Built {
+    pub(crate) requests: Vec<clap_audio_port_configuration_request>,
     _port_types: Vec<Option<CString>>,
     _ambisonic: Vec<clap_ambisonic_config>,
 }
 
-fn build(requests: &[ConfigurationRequest<'_>], operation: Operation) -> Result<Built, Error> {
+pub(crate) fn build(
+    requests: &[ConfigurationRequest<'_>],
+    operation: Operation,
+) -> Result<Built, Error> {
     let invalid = |reason| Error::new(operation, ErrorKind::InvalidInput, reason);
     let mut port_types = Vec::with_capacity(requests.len());
     let mut ambisonic = Vec::with_capacity(requests.len());

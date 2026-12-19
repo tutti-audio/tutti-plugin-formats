@@ -187,8 +187,12 @@ mod sealed {
 /// A view's methods exist for the contexts CLAP's thread annotations allow.
 pub trait Context: sealed::Sealed {}
 
-/// A state a [`Plugin`] has on the main thread: [`Inactive`] or [`Active`].
-pub trait Main: Context {}
+/// A state a [`Plugin`] is in: [`Inactive`] or [`Active`], and with the `unstable-drafts` feature
+/// [`Activating`] and [`Deactivating`].
+pub trait State: sealed::Sealed {}
+
+/// A state a [`Plugin`] has on the main thread with its calls available: [`Inactive`] or [`Active`].
+pub trait Main: Context + State {}
 
 /// The state of a plugin that is not activated: CLAP's `[main-thread & !active]` calls exist here.
 #[derive(Debug)]
@@ -199,6 +203,16 @@ pub struct Active;
 /// The audio-thread context of an extension view.
 #[derive(Debug)]
 pub struct Audio;
+/// The state of a plugin whose activation runs on a background thread
+/// ([`Plugin::activate_in_background`]): none of the calls that need it inactive or active exist.
+#[cfg(feature = "unstable-drafts")]
+#[derive(Debug)]
+pub struct Activating;
+/// The state of an active plugin whose deactivation runs on a background thread
+/// ([`Plugin::deactivate_in_background`]).
+#[cfg(feature = "unstable-drafts")]
+#[derive(Debug)]
+pub struct Deactivating;
 
 impl sealed::Sealed for Inactive {}
 impl sealed::Sealed for Active {}
@@ -206,8 +220,18 @@ impl sealed::Sealed for Audio {}
 impl Context for Inactive {}
 impl Context for Active {}
 impl Context for Audio {}
+impl State for Inactive {}
+impl State for Active {}
 impl Main for Inactive {}
 impl Main for Active {}
+#[cfg(feature = "unstable-drafts")]
+impl sealed::Sealed for Activating {}
+#[cfg(feature = "unstable-drafts")]
+impl sealed::Sealed for Deactivating {}
+#[cfg(feature = "unstable-drafts")]
+impl State for Activating {}
+#[cfg(feature = "unstable-drafts")]
+impl State for Deactivating {}
 
 /// A `clap_plugin` the typestate lets one thread at a time call.
 #[derive(Clone, Copy)]
@@ -324,6 +348,32 @@ pub(crate) struct Role {
     pub(crate) state: Mutex<RoleState>,
 }
 
+/// What an activation needs besides the plugin's own `activate`, prepared on the main thread: the ports the
+/// plugin declared, the scratch `process` runs in, and what the activation will be.
+pub(crate) struct Ready {
+    layout: PortLayout,
+    scratch: Scratch,
+    can_activate_while_processing: bool,
+    min: u32,
+    max: u32,
+    capacity: EventCapacity,
+}
+
+/// The frame counts of an activation, or why they are not CLAP's (plugin.h:61-67).
+fn frame_counts(min_frames: Samples, max_frames: MaxBlock) -> Result<(usize, usize), &'static str> {
+    let limit = i32::MAX as usize;
+    let (min, max) = (min_frames.get(), max_frames.get());
+    if min == 0 || min > limit {
+        Err("min_frames is outside 1..=i32::MAX")
+    } else if max > limit {
+        Err("max_frames is above i32::MAX")
+    } else if min > max {
+        Err("min_frames is above max_frames")
+    } else {
+        Ok((min, max))
+    }
+}
+
 struct Inner {
     plugin: PluginPtr,
     descriptor: Descriptor,
@@ -334,7 +384,9 @@ struct Inner {
     flush_refused: Counter<Losses>,
     /// The gui, if one was created, and the window the plugin was given.
     gui: GuiSlot,
-    /// The commands the queue refused.
+    /// The background job of the transition the plugin is in, if it is in one.
+    #[cfg(feature = "unstable-drafts")]
+    transition: Option<Arc<crate::ext::background_progress::Job>>,
     // Dropped after `destroy`: the plugin may call the host until then, and the host's library must stay
     // loaded until the plugin is gone.
     host: HostHandle,
@@ -351,12 +403,12 @@ struct Inner {
 /// waits for a block another thread is processing; it panics, and leaks the instance instead of
 /// destroying it, if this thread itself holds the plugin's [`AudioThread`] (a bug as a second `RefCell`
 /// borrow is). [`close`](Self::close) is the call that never waits.
-pub struct Plugin<S: Main = Inactive> {
+pub struct Plugin<S: State = Inactive> {
     inner: ManuallyDrop<Box<Inner>>,
     _state: PhantomData<(S, *const ())>,
 }
 
-impl<S: Main> fmt::Debug for Plugin<S> {
+impl<S: State> fmt::Debug for Plugin<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Plugin")
             .field("id", &self.inner.shared.id)
@@ -415,12 +467,51 @@ impl Inner {
             self.shared.release();
         }
         drop(state);
+        #[cfg(feature = "unstable-drafts")]
+        self.shared.release_scratch();
         if let Some(deactivate) = self.plugin.get().deactivate {
             // SAFETY: the plugin's own call, `[main-thread & active]`, with the role released.
             unsafe { deactivate(plugin) };
         }
         self.role = None;
         Ok(())
+    }
+
+    /// Ends the lease of the background job the plugin is in the transition of: cancels it, waits for a call
+    /// it is in (`wait`) or answers `false` while one is, and undoes what it did: an activation nobody
+    /// finished is deactivated; a deactivation that ran is taken as done.
+    #[cfg(feature = "unstable-drafts")]
+    fn settle_transition(&mut self, wait: bool) -> bool {
+        use crate::ext::background_activation::Outcome;
+        // A background save or load is canceled and waited for too.
+        let state_job = self.shared.jobs.state.lock().clone();
+        if let Some(job) = &state_job {
+            if !job.close(wait) {
+                return false;
+            }
+            *self.shared.jobs.state.lock() = None;
+        }
+        let Some(job) = self.transition.clone() else {
+            return true;
+        };
+        if !job.close(wait) {
+            return false;
+        }
+        self.transition = None;
+        *self.shared.jobs.activation.lock() = None;
+        let outcome = job.call.lock().outcome.take();
+        match outcome {
+            Some(Outcome::Activated(Ok(_))) => {
+                self.shared.release_scratch();
+                if let Some(deactivate) = self.plugin.get().deactivate {
+                    // SAFETY: the plugin's own call; the job activated it and nobody else has the role.
+                    unsafe { deactivate(self.plugin.0.as_ptr()) };
+                }
+            }
+            Some(Outcome::Deactivated(Ok(()))) => self.role = None,
+            _ => {}
+        }
+        true
     }
 
     /// Deactivates if active, then destroys, then drops the host and the entry, in that order.
@@ -430,6 +521,11 @@ impl Inner {
             && (self.shared.holds_via_enter() || role.state.try_lock().is_none())
         {
             // `close` fails before it destroys anything: a plugin given back keeps its gui.
+            return Err(self);
+        }
+        // A background job ends first: it is canceled, and what it left of an activation is undone.
+        #[cfg(feature = "unstable-drafts")]
+        if !self.settle_transition(wait) {
             return Err(self);
         }
         // CLAP's order: the gui first, then the activation, then the plugin.
@@ -454,7 +550,7 @@ impl Inner {
     }
 }
 
-impl<S: Main> Drop for Plugin<S> {
+impl<S: State> Drop for Plugin<S> {
     fn drop(&mut self) {
         // SAFETY: `inner` is taken once: here, or by `into_inner`, which never runs this drop.
         let inner = unsafe { ManuallyDrop::take(&mut self.inner) };
@@ -463,7 +559,7 @@ impl<S: Main> Drop for Plugin<S> {
     }
 }
 
-impl<S: Main> Plugin<S> {
+impl<S: State> Plugin<S> {
     fn wrap(inner: Box<Inner>) -> Self {
         Self {
             inner: ManuallyDrop::new(inner),
@@ -523,6 +619,28 @@ impl<S: Main> Plugin<S> {
         self.inner.shared.commands_lost.get()
     }
 
+    /// How many host callbacks of this plugin panicked and were stopped, and how many panics in the app's
+    /// `Write` or `Read` a state stream caught.
+    #[must_use]
+    pub fn panicked(&self) -> u64 {
+        self.inner.shared.panicked()
+    }
+
+    /// Deactivates if needed and destroys the plugin without waiting.
+    ///
+    /// # Errors
+    ///
+    /// Gives the plugin back while another thread holds its [`AudioThread`], or this one does: retry later.
+    pub fn close(self) -> Result<(), Self> {
+        let inner = self.into_inner();
+        match inner.finish(false) {
+            Ok(()) => Ok(()),
+            Err(inner) => Err(Self::wrap(inner)),
+        }
+    }
+}
+
+impl<S: Main> Plugin<S> {
     /// How many events the plugin pushed that a [`flush`](crate::ext::params::PluginParams::flush) on the
     /// inactive plugin refused: cumulative, never reset on read.
     #[must_use]
@@ -686,16 +804,235 @@ impl<S: Main> Plugin<S> {
             .flat_map(|state| state.fds.iter().copied())
     }
 
+    /// The plugin's extensible audio ports (`clap.extensible-audio-ports/1`), if it has them.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn extensible_audio_ports(
+        &mut self,
+    ) -> Option<crate::ext::extensible_audio_ports::PluginExtensibleAudioPorts<'_, S>> {
+        crate::ext::extensible_audio_ports::PluginExtensibleAudioPorts::new(self.inner.plugin)
+    }
+
+    /// The plugin's octave number hook (`clap.octave-number/1`), if it has it.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn octave_number(
+        &mut self,
+    ) -> Option<crate::ext::octave_number::PluginOctaveNumber<'_, S>> {
+        crate::ext::octave_number::PluginOctaveNumber::new(self.inner.plugin)
+    }
+
+    /// The plugin's parameter origins (`clap.params-origin/1`), if it has them.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn params_origin(
+        &mut self,
+    ) -> Option<crate::ext::params_origin::PluginParamsOrigin<'_, S>> {
+        crate::ext::params_origin::PluginParamsOrigin::new(self.inner.plugin)
+    }
+
+    /// The plugin's project location hook (`clap.project-location/2`), if it has it.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn project_location(
+        &mut self,
+    ) -> Option<crate::ext::project_location::PluginProjectLocation<'_, S>> {
+        crate::ext::project_location::PluginProjectLocation::new(self.inner.plugin)
+    }
+
+    /// The plugin's resource directory (`clap.resource-directory/1`), if it has one.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn resource_directory(
+        &mut self,
+    ) -> Option<crate::ext::resource_directory::PluginResourceDirectory<'_, S>> {
+        crate::ext::resource_directory::PluginResourceDirectory::new(self.inner.plugin)
+    }
+
+    /// The plugin's webview (`clap.webview/3`), if it has one.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn webview(&mut self) -> Option<crate::ext::webview::PluginWebview<'_, S>> {
+        crate::ext::webview::PluginWebview::new(self.inner.plugin, &self.inner.shared)
+    }
+
+    /// The plugin's triggers (`clap.triggers/1`), if it has them.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn triggers(&mut self) -> Option<crate::ext::triggers::PluginTriggers<'_, S>> {
+        crate::ext::triggers::PluginTriggers::new(self.inner.plugin, &self.inner.shared)
+    }
+
+    /// The plugin's tuning hook (`clap.tuning/2`), if it has it.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn tuning(&mut self) -> Option<crate::ext::tuning::PluginTuning<'_, S>> {
+        crate::ext::tuning::PluginTuning::new(self.inner.plugin)
+    }
+
+    /// The plugin's mini curve display (`clap.mini-curve-display/3`), if it has one.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn mini_curve_display(
+        &mut self,
+    ) -> Option<crate::ext::mini_curve_display::PluginMiniCurveDisplay<'_, S>> {
+        crate::ext::mini_curve_display::PluginMiniCurveDisplay::new(self.inner.plugin)
+    }
+
+    /// The plugin's undo deltas (`clap.undo_delta/4`), if it has them.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn undo_delta(&mut self) -> Option<crate::ext::undo::PluginUndoDelta<'_, S>> {
+        crate::ext::undo::PluginUndoDelta::new(self.inner.plugin)
+    }
+
+    /// The plugin's undo context (`clap.undo_context/4`), if it has it.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn undo_context(&mut self) -> Option<crate::ext::undo::PluginUndoContext<'_, S>> {
+        crate::ext::undo::PluginUndoContext::new(self.inner.plugin, &self.inner.shared)
+    }
+
+    /// The hints for the plugin's mini curves of `kind`, which the plugin reads with the host's `get_hints`
+    /// (`[main-thread]`); `None` clears them and `get_hints` then answers false.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] when a value is not finite or a minimum is above its maximum.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn set_curve_hints(
+        &mut self,
+        kind: crate::ext::mini_curve_display::CurveKind,
+        hints: Option<crate::ext::mini_curve_display::CurveHints>,
+    ) -> Result<(), Error> {
+        if let Some(h) = &hints
+            && !crate::ext::mini_curve_display::hints_valid(h)
+        {
+            return Err(Error::new(
+                Operation::MiniCurveDisplayHints,
+                ErrorKind::InvalidInput,
+                "a hint is not finite, or a minimum is above its maximum",
+            ));
+        }
+        self.inner.host.block().main.borrow_mut().curve_hints[u32::from(kind) as usize] = hints;
+        Ok(())
+    }
+
+    /// Saves the plugin state on a background thread (`clap.background-state-context/1`): the job owns
+    /// `writer` and the plugin's state slot until it is run or dropped; see
+    /// [`background_state_context`](crate::ext::background_state_context).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Refused`] when the plugin has no `save_from_background_thread`; [`ErrorKind::Busy`] when
+    /// another background save or load holds the slot.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn save_in_background<W: std::io::Write + Send + 'static>(
+        &mut self,
+        writer: W,
+        context: crate::ext::state_context::StateContext,
+    ) -> Result<crate::ext::background_state_context::SaveJob<W>, Error> {
+        let operation = Operation::StateContextSave;
+        let call = crate::ext::View::<
+            clap_sys::ext::draft::background_state_context::clap_plugin_background_state_context,
+        >::lookup(
+            self.inner.plugin,
+            &[clap_sys::ext::draft::background_state_context::CLAP_EXT_BACKGROUND_STATE_CONTEXT],
+        )
+        .and_then(|view| view.ext().save_from_background_thread)
+        .ok_or_else(|| {
+            Error::new(
+                operation,
+                ErrorKind::Refused,
+                "the plugin has no save_from_background_thread",
+            )
+        })?;
+        let (slot, job) = self.state_job(operation)?;
+        Ok(crate::ext::background_state_context::SaveJob {
+            writer,
+            context,
+            call,
+            plugin: self.inner.plugin,
+            job,
+            slot,
+        })
+    }
+
+    /// Loads the plugin state on a background thread; see [`save_in_background`](Self::save_in_background).
+    ///
+    /// # Errors
+    ///
+    /// As [`save_in_background`](Self::save_in_background), for `load_from_background_thread`.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn load_in_background<R: std::io::Read + Send + 'static>(
+        &mut self,
+        reader: R,
+        context: crate::ext::state_context::StateContext,
+    ) -> Result<crate::ext::background_state_context::LoadJob<R>, Error> {
+        let operation = Operation::StateContextLoad;
+        let call = crate::ext::View::<
+            clap_sys::ext::draft::background_state_context::clap_plugin_background_state_context,
+        >::lookup(
+            self.inner.plugin,
+            &[clap_sys::ext::draft::background_state_context::CLAP_EXT_BACKGROUND_STATE_CONTEXT],
+        )
+        .and_then(|view| view.ext().load_from_background_thread)
+        .ok_or_else(|| {
+            Error::new(
+                operation,
+                ErrorKind::Refused,
+                "the plugin has no load_from_background_thread",
+            )
+        })?;
+        let (slot, job) = self.state_job(operation)?;
+        Ok(crate::ext::background_state_context::LoadJob {
+            reader,
+            context,
+            call,
+            plugin: self.inner.plugin,
+            job,
+            slot,
+        })
+    }
+
+    #[cfg(feature = "unstable-drafts")]
+    fn state_job(
+        &self,
+        operation: Operation,
+    ) -> Result<
+        (
+            crate::ext::background_state_context::StateSlot,
+            Arc<crate::ext::background_progress::Job>,
+        ),
+        Error,
+    > {
+        let slot = crate::ext::background_state_context::StateSlot::take(&self.inner.shared)
+            .ok_or_else(|| {
+                Error::new(
+                    operation,
+                    ErrorKind::Busy,
+                    "a background save or load already holds the plugin's state",
+                )
+            })?;
+        let job = crate::ext::background_progress::Job::new();
+        *self.inner.shared.jobs.state.lock() = Some(Arc::clone(&job));
+        Ok((slot, job))
+    }
+
+    /// What the last background save or load reported (`background_progress.progress`).
+    #[cfg(feature = "unstable-drafts")]
+    #[must_use]
+    pub fn state_progress(&self) -> crate::ext::background_progress::Progress {
+        self.inner
+            .shared
+            .jobs
+            .state
+            .lock()
+            .as_ref()
+            .map(|job| job.progress())
+            .unwrap_or_default()
+    }
+
+    /// Cancels the background save or load (`background_progress.is_canceled` then answers true).
+    #[cfg(feature = "unstable-drafts")]
+    pub fn cancel_state(&self) {
+        if let Some(job) = &*self.inner.shared.jobs.state.lock() {
+            job.cancel();
+        }
+    }
+
     /// The plugin's parameter indications (`clap.param-indication/4`, or its compat id), if it has them.
     pub fn param_indication(&mut self) -> Option<PluginParamIndication<'_, S>> {
         PluginParamIndication::new(self.inner.plugin)
-    }
-
-    /// How many host callbacks of this plugin panicked and were stopped, and how many panics in the app's
-    /// `Write` or `Read` a state stream caught.
-    #[must_use]
-    pub fn panicked(&self) -> u64 {
-        self.inner.shared.panicked()
     }
 
     /// What `get_extension` gives for `id`, for an extension this crate does not know. Using the pointer is
@@ -703,19 +1040,6 @@ impl<S: Main> Plugin<S> {
     /// `&mut self`.
     pub fn raw_extension(&mut self, id: &CStr) -> Option<NonNull<c_void>> {
         raw_extension(self.inner.plugin, id)
-    }
-
-    /// Deactivates if needed and destroys the plugin without waiting.
-    ///
-    /// # Errors
-    ///
-    /// Gives the plugin back while another thread holds its [`AudioThread`], or this one does: retry later.
-    pub fn close(self) -> Result<(), Self> {
-        let inner = self.into_inner();
-        match inner.finish(false) {
-            Ok(()) => Ok(()),
-            Err(inner) => Err(Self::wrap(inner)),
-        }
     }
 }
 
@@ -730,6 +1054,20 @@ impl Plugin<Inactive> {
     pub fn params(&mut self) -> Option<PluginParams<'_, Inactive>> {
         let inner = &mut *self.inner;
         PluginParams::new(
+            inner.plugin,
+            &inner.shared,
+            Flush::Inactive(&mut inner.flusher),
+        )
+    }
+
+    /// The plugin's flush events (`clap.flush-events/1`), if it has them: `flush` is `[main-thread &
+    /// !active]` here.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn flush_events(
+        &mut self,
+    ) -> Option<crate::ext::flush_events::PluginFlushEvents<'_, Inactive>> {
+        let inner = &mut *self.inner;
+        crate::ext::flush_events::PluginFlushEvents::new(
             inner.plugin,
             &inner.shared,
             Flush::Inactive(&mut inner.flusher),
@@ -773,7 +1111,13 @@ impl Plugin<Inactive> {
             )
         })?;
         let main = MainState::new(host.command_capacity_value(), stored);
-        let shared = Arc::new(Shared::new(InstanceId::next(), host.main.thread()));
+        #[cfg_attr(not(feature = "unstable-drafts"), allow(unused_mut))]
+        let mut shared = Shared::new(InstanceId::next(), host.main.thread());
+        #[cfg(feature = "unstable-drafts")]
+        {
+            shared = shared.with_scratch(host.scratch.clone());
+        }
+        let shared = Arc::new(shared);
         let block = HostHandle::new(host, Arc::clone(&shared), main);
         // SAFETY: CLAP makes `create_plugin` thread-safe; the host block outlives the plugin (it is dropped
         // after `destroy`) and `id` is NUL-terminated.
@@ -816,6 +1160,8 @@ impl Plugin<Inactive> {
             flusher,
             flush_refused,
             gui: GuiSlot::default(),
+            #[cfg(feature = "unstable-drafts")]
+            transition: None,
             host: block,
             _entry: entry.clone(),
         })))
@@ -843,24 +1189,15 @@ impl Plugin<Inactive> {
         max_frames: MaxBlock,
         events: EventCapacity,
     ) -> Result<(Plugin<Active>, Processor), ActivateError> {
-        let limit = i32::MAX as usize;
-        let invalid = |reason| Error::new(Operation::Activate, ErrorKind::InvalidInput, reason);
-        let (min, max) = (min_frames.get(), max_frames.get());
-        let bad = if min == 0 || min > limit {
-            Some("min_frames is outside 1..=i32::MAX")
-        } else if max > limit {
-            Some("max_frames is above i32::MAX")
-        } else if min > max {
-            Some("min_frames is above max_frames")
-        } else {
-            None
+        let (min, max) = match frame_counts(min_frames, max_frames) {
+            Ok(counts) => counts,
+            Err(reason) => {
+                return Err(ActivateError {
+                    plugin: self,
+                    error: Error::new(Operation::Activate, ErrorKind::InvalidInput, reason),
+                });
+            }
         };
-        if let Some(reason) = bad {
-            return Err(ActivateError {
-                plugin: self,
-                error: invalid(reason),
-            });
-        }
         let mut inner = self.into_inner();
         match inner.activate_inner(sample_rate, min, max, events) {
             Ok(processor) => Ok((Plugin::wrap(inner), processor)),
@@ -873,6 +1210,26 @@ impl Plugin<Inactive> {
 }
 
 impl Inner {
+    /// Reads the ports and reserves everything `process` needs, before the plugin is activated, so a
+    /// failure leaves it inactive.
+    fn prepare(&self, min: usize, max: usize, capacity: EventCapacity) -> Result<Ready, Error> {
+        let refused = |reason| Error::new(Operation::Activate, ErrorKind::Refused, reason);
+        let layout = read_layout(self.plugin.get()).map_err(refused)?;
+        let scratch = Scratch::new(&layout, capacity)
+            .map_err(|_| refused("the audio ports and events need more memory than there is"))?;
+        let can_activate_while_processing =
+            PluginAudioPortsActivation::<Inactive>::new(self.plugin, false)
+                .is_some_and(|ports| ports.can_activate_while_processing());
+        Ok(Ready {
+            layout,
+            scratch,
+            can_activate_while_processing,
+            min: min as u32,
+            max: max as u32,
+            capacity,
+        })
+    }
+
     fn activate_inner(
         &mut self,
         sample_rate: SampleRate,
@@ -881,52 +1238,56 @@ impl Inner {
         capacity: EventCapacity,
     ) -> Result<Processor, Error> {
         let refused = |reason| Error::new(Operation::Activate, ErrorKind::Refused, reason);
-        let layout = read_layout(self.plugin.get()).map_err(refused)?;
-        // Everything `process` needs is reserved before the plugin is activated, so a failure leaves it
-        // inactive.
-        let scratch = Scratch::new(&layout, capacity)
-            .map_err(|_| refused("the audio ports and events need more memory than there is"))?;
+        let ready = self.prepare(min, max, capacity)?;
         let Some(activate) = self.plugin.get().activate else {
             return Err(refused("the plugin has no activate"));
         };
-        let can_activate_while_processing =
-            PluginAudioPortsActivation::<Inactive>::new(self.plugin, false)
-                .is_some_and(|ports| ports.can_activate_while_processing());
+        #[cfg(feature = "unstable-drafts")]
+        self.shared.set_activating(true);
         // SAFETY: the plugin's own call, `[main-thread & !active]`; the frame counts fit `u32` (checked).
         let accepted = unsafe {
             activate(
                 self.plugin.0.as_ptr(),
                 sample_rate.get(),
-                min as u32,
-                max as u32,
+                ready.min,
+                ready.max,
             )
         };
+        #[cfg(feature = "unstable-drafts")]
+        self.shared.set_activating(false);
         if !accepted {
+            #[cfg(feature = "unstable-drafts")]
+            self.shared.release_scratch();
             return Err(refused("the plugin refused to activate"));
         }
+        Ok(self.install(ready))
+    }
+
+    /// Makes the activation's audio-thread role from what was prepared, after the plugin accepted.
+    fn install(&mut self, ready: Ready) -> Processor {
         let (writer, losses) = tutti_rt_metrics::counter::<Losses>();
         let role = Arc::new(Role {
-            can_activate_while_processing,
+            can_activate_while_processing: ready.can_activate_while_processing,
             plugin: self.plugin,
             shared: Arc::clone(&self.shared),
-            min_frames: min as u32,
-            max_frames: max as u32,
-            capacity,
+            min_frames: ready.min,
+            max_frames: ready.max,
+            capacity: ready.capacity,
             state: Mutex::new(RoleState {
                 gone: false,
                 processing: false,
                 next_steady: None,
-                scratch,
+                scratch: ready.scratch,
                 refused: writer,
             }),
-            layout,
+            layout: ready.layout,
         });
         self.role = Some(Arc::clone(&role));
-        Ok(Processor {
+        Processor {
             role,
             refused: losses,
             _control: ControlDrop::new(),
-        })
+        }
     }
 }
 
@@ -962,6 +1323,287 @@ impl Plugin<Active> {
             Err(error) => Err(DeactivateError {
                 plugin: Plugin::wrap(inner),
                 error,
+            }),
+        }
+    }
+}
+
+/// A [`Plugin`] state that is the transition of a background job: [`Activating`] or [`Deactivating`].
+#[cfg(feature = "unstable-drafts")]
+pub trait Transition: State {}
+#[cfg(feature = "unstable-drafts")]
+impl Transition for Activating {}
+#[cfg(feature = "unstable-drafts")]
+impl Transition for Deactivating {}
+
+#[cfg(feature = "unstable-drafts")]
+impl<S: Transition> Plugin<S> {
+    /// What the transition's job last reported (`background_progress.progress`).
+    #[must_use]
+    pub fn progress(&self) -> crate::ext::background_progress::Progress {
+        self.inner
+            .transition
+            .as_ref()
+            .map(|job| job.progress())
+            .unwrap_or_default()
+    }
+
+    /// Cancels the transition's job: the plugin's `background_progress.is_canceled` answers true from now on.
+    pub fn cancel(&self) {
+        if let Some(job) = &self.inner.transition {
+            job.cancel();
+        }
+    }
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl Plugin<Inactive> {
+    /// Activates the plugin on a background thread (`clap.background-activation/1`): the plugin goes into the
+    /// [`Activating`] state, and the [`ActivateJob`](crate::ext::background_activation::ActivateJob) is
+    /// the call, for the app to run where it likes. The arguments are those of [`activate`](Self::activate);
+    /// the ports are read and the scratch reserved here, on the main thread.
+    ///
+    /// # Errors
+    ///
+    /// As [`activate`](Self::activate), and [`ErrorKind::Refused`] when the plugin has no
+    /// `activate_from_background_thread`.
+    pub fn activate_in_background(
+        self,
+        sample_rate: SampleRate,
+        min_frames: Samples,
+        max_frames: MaxBlock,
+        events: EventCapacity,
+    ) -> Result<
+        (
+            Plugin<Activating>,
+            crate::ext::background_activation::ActivateJob,
+        ),
+        ActivateError,
+    > {
+        let (min, max) = match frame_counts(min_frames, max_frames) {
+            Ok(counts) => counts,
+            Err(reason) => {
+                return Err(ActivateError {
+                    plugin: self,
+                    error: Error::new(Operation::Activate, ErrorKind::InvalidInput, reason),
+                });
+            }
+        };
+        let mut inner = self.into_inner();
+        match inner.begin_activation(sample_rate, min, max, events) {
+            Ok(job) => Ok((Plugin::wrap(inner), job)),
+            Err(error) => Err(ActivateError {
+                plugin: Plugin::wrap(inner),
+                error,
+            }),
+        }
+    }
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl Inner {
+    fn begin_activation(
+        &mut self,
+        sample_rate: SampleRate,
+        min: usize,
+        max: usize,
+        capacity: EventCapacity,
+    ) -> Result<crate::ext::background_activation::ActivateJob, Error> {
+        use clap_sys::ext::draft::background_activation::{
+            CLAP_EXT_BACKGROUND_ACTIVATION, clap_plugin_background_activation,
+        };
+        let refused = |reason| Error::new(Operation::Activate, ErrorKind::Refused, reason);
+        let call = crate::ext::View::<clap_plugin_background_activation>::lookup(
+            self.plugin,
+            &[CLAP_EXT_BACKGROUND_ACTIVATION],
+        )
+        .and_then(|view| view.ext().activate_from_background_thread)
+        .ok_or_else(|| refused("the plugin has no activate_from_background_thread"))?;
+        let ready = self.prepare(min, max, capacity)?;
+        let job = crate::ext::background_progress::Job::new();
+        self.transition = Some(Arc::clone(&job));
+        *self.shared.jobs.activation.lock() = Some(Arc::clone(&job));
+        Ok(crate::ext::background_activation::ActivateJob {
+            plugin: self.plugin,
+            shared: Arc::clone(&self.shared),
+            job,
+            call,
+            rate: sample_rate.get(),
+            min: ready.min,
+            max: ready.max,
+            ready,
+            _not_sync: PhantomData,
+        })
+    }
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl Plugin<Activating> {
+    /// The plugin's latency (`clap.latency`), if it has it: `[main-thread & (being-activated | active)]`, so
+    /// it is readable once the job has run.
+    pub fn latency(&mut self) -> Option<PluginLatency<'_, Activating>> {
+        PluginLatency::new(self.inner.plugin)
+    }
+
+    /// Takes what the job came to: the activated plugin and its [`Processor`].
+    ///
+    /// A [`Activated`](crate::ext::background_activation::Activated) of another plugin's job abandons the
+    /// activation: this plugin's job is canceled and closed, the plugin is deactivated if the job had
+    /// activated it, and it comes back inactive with [`ErrorKind::InvalidInput`].
+    ///
+    /// # Errors
+    ///
+    /// Gives the plugin back inactive: the error the job came to ([`ErrorKind::Refused`] when the plugin
+    /// refused, [`ErrorKind::Busy`] when it ran on a thread holding the plugin's audio-thread role,
+    /// [`ErrorKind::Gone`] when it never ran), or the foreign job above.
+    pub fn finish(
+        self,
+        done: crate::ext::background_activation::Activated,
+    ) -> Result<(Plugin<Active>, Processor), ActivateError> {
+        use crate::ext::background_activation::Outcome;
+        let mut inner = self.into_inner();
+        let own = inner.transition.clone();
+        let result = match own {
+            Some(job) if Arc::ptr_eq(&job, &done.job) => {
+                inner.transition = None;
+                *inner.shared.jobs.activation.lock() = None;
+                let outcome = job.call.lock().outcome.take();
+                match outcome {
+                    Some(Outcome::Activated(Ok(ready))) => Ok(inner.install(ready)),
+                    Some(Outcome::Activated(Err(error))) => Err(error),
+                    _ => Err(Error::new(
+                        Operation::Activate,
+                        ErrorKind::Gone,
+                        "the job did not run",
+                    )),
+                }
+            }
+            _ => {
+                // Settles the plugin's own job (which closes and undoes it); the plugin is inactive after.
+                let settled = inner.settle_transition(true);
+                debug_assert!(settled, "a waiting settle always succeeds");
+                Err(Error::new(
+                    Operation::Activate,
+                    ErrorKind::InvalidInput,
+                    "the job is not this plugin's activation",
+                ))
+            }
+        };
+        match result {
+            Ok(processor) => Ok((Plugin::wrap(inner), processor)),
+            Err(error) => Err(ActivateError {
+                plugin: Plugin::wrap(inner),
+                error,
+            }),
+        }
+    }
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl Plugin<Active> {
+    /// Deactivates the plugin on a background thread (`clap.background-activation/1`): the plugin goes into
+    /// the [`Deactivating`] state, and the [`DeactivateJob`](crate::ext::background_activation::DeactivateJob)
+    /// is the call, for the app to run where it likes.
+    ///
+    /// # Errors
+    ///
+    /// Gives the plugin back: [`ErrorKind::Busy`] when this thread holds an [`AudioThread`] of the plugin,
+    /// [`ErrorKind::Refused`] when the plugin has no `deactivate_from_background_thread`.
+    pub fn deactivate_in_background(
+        self,
+    ) -> Result<
+        (
+            Plugin<Deactivating>,
+            crate::ext::background_activation::DeactivateJob,
+        ),
+        DeactivateError,
+    > {
+        use clap_sys::ext::draft::background_activation::{
+            CLAP_EXT_BACKGROUND_ACTIVATION, clap_plugin_background_activation,
+        };
+        let mut inner = self.into_inner();
+        let refusal = if inner.shared.holds_via_enter() {
+            Some((
+                ErrorKind::Busy,
+                "this thread holds the plugin's audio-thread role",
+            ))
+        } else {
+            None
+        };
+        let call = crate::ext::View::<clap_plugin_background_activation>::lookup(
+            inner.plugin,
+            &[CLAP_EXT_BACKGROUND_ACTIVATION],
+        )
+        .and_then(|view| view.ext().deactivate_from_background_thread);
+        let role = inner.role.clone();
+        let (call, role) = match (refusal, call, role) {
+            (None, Some(call), Some(role)) => (call, role),
+            (refusal, _, _) => {
+                let (kind, reason) = refusal.unwrap_or((
+                    ErrorKind::Refused,
+                    "the plugin has no deactivate_from_background_thread",
+                ));
+                return Err(DeactivateError {
+                    plugin: Plugin::wrap(inner),
+                    error: Error::new(Operation::Deactivate, kind, reason),
+                });
+            }
+        };
+        let job = crate::ext::background_progress::Job::new();
+        inner.transition = Some(Arc::clone(&job));
+        *inner.shared.jobs.activation.lock() = Some(Arc::clone(&job));
+        let deactivation = crate::ext::background_activation::DeactivateJob {
+            plugin: inner.plugin,
+            shared: Arc::clone(&inner.shared),
+            role,
+            job,
+            call,
+            _not_sync: PhantomData,
+        };
+        Ok((Plugin::wrap(inner), deactivation))
+    }
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl Plugin<Deactivating> {
+    /// Takes what the job came to: the inactive plugin.
+    ///
+    /// The plugin's own job decides, not the token given: a job that deactivated the plugin finishes it; one
+    /// that never ran is canceled and closed, and the plugin comes back active.
+    ///
+    /// # Errors
+    ///
+    /// Gives the plugin back active: [`ErrorKind::Busy`] when the job ran on a thread holding the plugin's
+    /// audio-thread role, [`ErrorKind::Gone`] when it never ran.
+    pub fn finish(
+        self,
+        _done: crate::ext::background_activation::Deactivated,
+    ) -> Result<Plugin<Inactive>, DeactivateError> {
+        use crate::ext::background_activation::Outcome;
+        let mut inner = self.into_inner();
+        let Some(job) = inner.transition.take() else {
+            return Ok(Plugin::wrap(inner));
+        };
+        *inner.shared.jobs.activation.lock() = None;
+        // A job that never ran is closed here, so it never will.
+        job.close(true);
+        let outcome = job.call.lock().outcome.take();
+        match outcome {
+            Some(Outcome::Deactivated(Ok(()))) => {
+                inner.role = None;
+                Ok(Plugin::wrap(inner))
+            }
+            Some(Outcome::Deactivated(Err(error))) => Err(DeactivateError {
+                plugin: Plugin::wrap(inner),
+                error,
+            }),
+            _ => Err(DeactivateError {
+                plugin: Plugin::wrap(inner),
+                error: Error::new(
+                    Operation::Deactivate,
+                    ErrorKind::Gone,
+                    "the job did not run",
+                ),
             }),
         }
     }
@@ -1179,5 +1821,32 @@ impl AudioThread<'_> {
     /// here, and refused unless the plugin said it can activate ports while processing.
     pub fn audio_ports_activation(&mut self) -> Option<PluginAudioPortsActivation<'_, Audio>> {
         PluginAudioPortsActivation::new(self.role.plugin, self.role.can_activate_while_processing)
+    }
+
+    /// The plugin's flush events in the audio context (`clap.flush-events/1`), if it has them: `flush` is
+    /// `[audio-thread & active]` here, in the activation's scratch.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn flush_events(
+        &mut self,
+    ) -> Option<crate::ext::flush_events::PluginFlushEvents<'_, Audio>> {
+        let role = self.role;
+        let state: &mut RoleState = &mut self.guard;
+        crate::ext::flush_events::PluginFlushEvents::new(
+            role.plugin,
+            &role.shared,
+            Flush::Audio {
+                capacity: role.capacity,
+                state,
+            },
+        )
+    }
+
+    /// The plugin's gain adjustment metering (`clap.gain-adjustment-metering/0`), if it has it: `get` is
+    /// `[audio-thread]`.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn gain_adjustment_metering(
+        &mut self,
+    ) -> Option<crate::ext::gain_adjustment_metering::PluginGainAdjustmentMetering<'_, Audio>> {
+        crate::ext::gain_adjustment_metering::PluginGainAdjustmentMetering::new(self.role.plugin)
     }
 }

@@ -1,0 +1,225 @@
+//! `project-location.h` (draft, `clap.project-location/2`): where a plugin sits in the host's project.
+
+use std::marker::PhantomData;
+
+use clap_sys::ext::draft::project_location::{
+    CLAP_EXT_PROJECT_LOCATION, CLAP_PROJECT_LOCATION_AUDIO_TRACK, CLAP_PROJECT_LOCATION_DEVICE,
+    CLAP_PROJECT_LOCATION_HAS_COLOR, CLAP_PROJECT_LOCATION_HAS_INDEX,
+    CLAP_PROJECT_LOCATION_HYBRID_TRACK, CLAP_PROJECT_LOCATION_INSTRUMENT_TRACK,
+    CLAP_PROJECT_LOCATION_MASTER_TRACK, CLAP_PROJECT_LOCATION_NESTED_DEVICE_CHAIN,
+    CLAP_PROJECT_LOCATION_PROJECT, CLAP_PROJECT_LOCATION_RETURN_TRACK, CLAP_PROJECT_LOCATION_TRACK,
+    CLAP_PROJECT_LOCATION_TRACK_GROUP, clap_plugin_project_location, clap_project_location_element,
+};
+use rgb::RGBA8;
+
+use crate::color;
+use crate::error::{Error, ErrorKind, Operation};
+use crate::ext::{View, write_field};
+use crate::plugin::{Main, PluginPtr};
+use crate::string_sizes::{NAME_SIZE, PATH_SIZE};
+
+/// What a path element is (`clap_project_location_kind`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum LocationKind {
+    /// A document, project or session.
+    Project,
+    /// A group of tracks.
+    TrackGroup,
+    /// A single track.
+    Track,
+    /// A single device.
+    Device,
+    /// A nested device chain; its parent is a device.
+    NestedDeviceChain,
+}
+
+impl From<LocationKind> for u32 {
+    fn from(kind: LocationKind) -> u32 {
+        match kind {
+            LocationKind::Project => CLAP_PROJECT_LOCATION_PROJECT,
+            LocationKind::TrackGroup => CLAP_PROJECT_LOCATION_TRACK_GROUP,
+            LocationKind::Track => CLAP_PROJECT_LOCATION_TRACK,
+            LocationKind::Device => CLAP_PROJECT_LOCATION_DEVICE,
+            LocationKind::NestedDeviceChain => CLAP_PROJECT_LOCATION_NESTED_DEVICE_CHAIN,
+        }
+    }
+}
+
+impl TryFrom<u32> for LocationKind {
+    type Error = u32;
+
+    fn try_from(raw: u32) -> Result<Self, u32> {
+        match raw {
+            CLAP_PROJECT_LOCATION_PROJECT => Ok(Self::Project),
+            CLAP_PROJECT_LOCATION_TRACK_GROUP => Ok(Self::TrackGroup),
+            CLAP_PROJECT_LOCATION_TRACK => Ok(Self::Track),
+            CLAP_PROJECT_LOCATION_DEVICE => Ok(Self::Device),
+            CLAP_PROJECT_LOCATION_NESTED_DEVICE_CHAIN => Ok(Self::NestedDeviceChain),
+            other => Err(other),
+        }
+    }
+}
+
+/// What a track is (`clap_project_location_track_kind`; the header spells the first `INSTUMENT_TRACK`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum TrackKind {
+    /// An instrument track.
+    InstrumentTrack,
+    /// An audio track.
+    AudioTrack,
+    /// Both an instrument and an audio track.
+    HybridTrack,
+    /// A return track.
+    ReturnTrack,
+    /// A master track.
+    MasterTrack,
+}
+
+impl From<TrackKind> for u32 {
+    fn from(kind: TrackKind) -> u32 {
+        match kind {
+            TrackKind::InstrumentTrack => CLAP_PROJECT_LOCATION_INSTRUMENT_TRACK,
+            TrackKind::AudioTrack => CLAP_PROJECT_LOCATION_AUDIO_TRACK,
+            TrackKind::HybridTrack => CLAP_PROJECT_LOCATION_HYBRID_TRACK,
+            TrackKind::ReturnTrack => CLAP_PROJECT_LOCATION_RETURN_TRACK,
+            TrackKind::MasterTrack => CLAP_PROJECT_LOCATION_MASTER_TRACK,
+        }
+    }
+}
+
+impl TryFrom<u32> for TrackKind {
+    type Error = u32;
+
+    fn try_from(raw: u32) -> Result<Self, u32> {
+        match raw {
+            CLAP_PROJECT_LOCATION_INSTRUMENT_TRACK => Ok(Self::InstrumentTrack),
+            CLAP_PROJECT_LOCATION_AUDIO_TRACK => Ok(Self::AudioTrack),
+            CLAP_PROJECT_LOCATION_HYBRID_TRACK => Ok(Self::HybridTrack),
+            CLAP_PROJECT_LOCATION_RETURN_TRACK => Ok(Self::ReturnTrack),
+            CLAP_PROJECT_LOCATION_MASTER_TRACK => Ok(Self::MasterTrack),
+            other => Err(other),
+        }
+    }
+}
+
+/// One element of the path from the project to the device (`clap_project_location_element`).
+///
+/// `index` and `color` are `Some` exactly when CLAP's `HAS_INDEX` and `HAS_COLOR` flags are set. The
+/// `track_kind` is relevant only for [`LocationKind::Track`] (project-location.h): it is `Some` for a track
+/// and `None` for every other kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectLocationElement {
+    /// What the element is.
+    pub kind: LocationKind,
+    /// What the track is, for a track.
+    pub track_kind: Option<TrackKind>,
+    /// The index within the parent element.
+    pub index: Option<u32>,
+    /// The host's internal id, for lookups; under [`PATH_SIZE`] bytes.
+    pub id: String,
+    /// The name shown to the user; under [`NAME_SIZE`] bytes.
+    pub name: String,
+    /// The element's colour.
+    pub color: Option<RGBA8>,
+}
+
+impl ProjectLocationElement {
+    fn to_c(&self) -> Result<clap_project_location_element, Error> {
+        let invalid = |reason| {
+            Error::new(
+                Operation::ProjectLocationSet,
+                ErrorKind::InvalidInput,
+                reason,
+            )
+        };
+        let track_kind = match (self.kind, self.track_kind) {
+            (LocationKind::Track, Some(kind)) => kind.into(),
+            (LocationKind::Track, None) => return Err(invalid("a track needs its track kind")),
+            (_, None) => 0,
+            (_, Some(_)) => return Err(invalid("only a track has a track kind")),
+        };
+        let mut raw = clap_project_location_element {
+            flags: 0,
+            kind: self.kind.into(),
+            track_kind,
+            index: self.index.unwrap_or(0),
+            id: [0; PATH_SIZE],
+            name: [0; NAME_SIZE],
+            color: color::to_c(crate::color::TRANSPARENT),
+        };
+        if self.index.is_some() {
+            raw.flags |= CLAP_PROJECT_LOCATION_HAS_INDEX;
+        }
+        if let Some(c) = self.color {
+            raw.flags |= CLAP_PROJECT_LOCATION_HAS_COLOR;
+            raw.color = color::to_c(c);
+        }
+        if !write_field(&mut raw.id, &self.id) {
+            return Err(invalid("an id holds a NUL or does not fit"));
+        }
+        if !write_field(&mut raw.name, &self.name) {
+            return Err(invalid("a name holds a NUL or does not fit"));
+        }
+        Ok(raw)
+    }
+}
+
+/// The plugin's project-location hook (`clap_plugin_project_location`).
+///
+/// # Examples
+///
+/// ```no_run
+/// # use tutti_clap::plugin::{Inactive, Plugin};
+/// # use tutti_clap::ext::project_location::{LocationKind, ProjectLocationElement};
+/// fn place(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
+///     let project = ProjectLocationElement {
+///         kind: LocationKind::Project, track_kind: None, index: None,
+///         id: "p1".into(), name: "Song".into(), color: None,
+///     };
+///     if let Some(mut location) = plugin.project_location() { location.set(&[project])?; }
+///     Ok(())
+/// }
+/// # let _ = place;
+/// ```
+#[derive(Debug)]
+pub struct PluginProjectLocation<'a, C> {
+    view: View<'a, clap_plugin_project_location>,
+    _context: PhantomData<C>,
+}
+
+impl<C: Main> PluginProjectLocation<'_, C> {
+    pub(crate) fn new(plugin: PluginPtr) -> Option<Self> {
+        Some(Self {
+            view: View::lookup(plugin, &[CLAP_EXT_PROJECT_LOCATION])?,
+            _context: PhantomData,
+        })
+    }
+
+    /// Tells the plugin its location (`[main-thread]`): the path from the project (first) to the device
+    /// itself (last), as project-location.h expects. CLAP's `set` is `void`; the `Result` is the binding's
+    /// own argument check.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`], without calling the plugin, when a string holds a NUL or does not fit
+    /// its field, a track has no track kind or another kind has one, or the path has more than `u32::MAX`
+    /// elements; [`ErrorKind::Refused`] when the plugin has no `set`.
+    pub fn set(&mut self, path: &[ProjectLocationElement]) -> Result<(), Error> {
+        let operation = Operation::ProjectLocationSet;
+        let elements = path
+            .iter()
+            .map(ProjectLocationElement::to_c)
+            .collect::<Result<Vec<_>, _>>()?;
+        let count = u32::try_from(elements.len())
+            .map_err(|_| Error::new(operation, ErrorKind::InvalidInput, "too many elements"))?;
+        let set =
+            self.view.ext().set.ok_or_else(|| {
+                Error::new(operation, ErrorKind::Refused, "the plugin has no set")
+            })?;
+        // SAFETY: the plugin's own function; `elements` is readable for `count` and lives until it returns.
+        unsafe { set(self.view.plugin(), elements.as_ptr(), count) };
+        Ok(())
+    }
+}

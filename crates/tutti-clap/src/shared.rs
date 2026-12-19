@@ -28,6 +28,8 @@ pub(crate) const RESTART: RequestFlag = RequestFlag::new(0).unwrap();
 pub(crate) const PROCESS: RequestFlag = RequestFlag::new(1).unwrap();
 pub(crate) const CALLBACK: RequestFlag = RequestFlag::new(2).unwrap();
 pub(crate) const PARAMS_FLUSH: RequestFlag = RequestFlag::new(3).unwrap();
+#[cfg(feature = "unstable-drafts")]
+pub(crate) const FLUSH_EVENTS: RequestFlag = RequestFlag::new(4).unwrap();
 
 /// The notice words that are ORed bit sets: each is one atomic, so a take reads each whole.
 #[derive(Clone, Copy)]
@@ -42,7 +44,28 @@ pub(crate) enum Word {
     GuiVisible = 5,
     /// `gui.closed`: bit 0 for a call, bit 1 for a call that said the gui was destroyed.
     GuiClosed = 6,
+    /// Draft `mini_curve_display.changed`: the flags, ORed.
+    #[cfg(feature = "unstable-drafts")]
+    MiniCurve = 7,
+    /// Draft `triggers.rescan`: the flags, ORed.
+    #[cfg(feature = "unstable-drafts")]
+    Triggers = 8,
+    /// Draft `mini_curve_display.set_dynamic`: 1 for static, 2 for dynamic; 0 for none. A latest value.
+    #[cfg(feature = "unstable-drafts")]
+    MiniCurveDynamic = 9,
 }
+
+/// How many `u32` notice words a [`Notifier`] holds.
+const WORDS: usize = 10;
+
+/// The wide word that holds the last requested gui size.
+const WIDE_SIZE: usize = 0;
+/// The wide word that holds the last `param_hovered.update`.
+#[cfg(feature = "unstable-drafts")]
+const WIDE_HOVERED: usize = 1;
+/// A hovered parameter is packed with this bit set so that the parameter 0 is not "none".
+#[cfg(feature = "unstable-drafts")]
+const HOVERED_PRESENT: u64 = 1 << 62;
 
 /// What the gui's embedding is, in [`Shared::gui_embedding`]: no gui created.
 pub(crate) const GUI_NONE: u8 = 0;
@@ -66,13 +89,38 @@ pub(crate) struct Shared {
     pub(crate) id: InstanceId,
     pub(crate) main: MainThreadId,
     requests: AtomicRequestFlags,
-    notifier: Notifier<7>,
+    notifier: Notifier<WORDS>,
     /// Who holds the audio-thread role: `thread << 1 | VIA_ENTER` for `Processor::enter`, `thread << 1` for
     /// the main side (`deactivate`); 0 for nobody.
     holder: AtomicUsize,
     /// The parameter cookie epoch: bumped by `params.rescan(ALL)`, so a cookie issued before it reaches the
     /// plugin as null.
     pub(crate) epoch: AtomicU64,
+    /// The trigger cookie epoch: bumped by `triggers.rescan(ALL)`.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) trigger_epoch: AtomicU64,
+    /// Whether the plugin subscribed to the host's undo context (`undo.set_wants_context_updates`).
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) undo_subscribed: AtomicBool,
+    /// Whether the created gui is a webview (`WindowApi::Webview`).
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) gui_webview: AtomicBool,
+    /// The OS thread running the plugin's `activate` right now (0 for none): the one thread a
+    /// `[main-thread & being-activated]` call is accepted from.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) activating: AtomicUsize,
+    /// The bytes the plugin's last `scratch_memory.reserve` got; 0 for none.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) scratch_reserved: std::sync::atomic::AtomicU32,
+    /// The app's scratch pool, if it gave one.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) scratch: Option<crate::ext::scratch_memory::ScratchPool>,
+    /// Whether a background save or load holds the state slot.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) state_busy: AtomicBool,
+    /// The background jobs of the instance the host's `background_progress` answers for.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) jobs: crate::ext::background_progress::Jobs,
     /// The embedding of the created gui (`GUI_*`): the one fact the gui callbacks read from any thread.
     gui_embedding: AtomicU8,
     /// The plugin whose `process` the role's holder is inside; null outside `process`.
@@ -98,6 +146,22 @@ impl Shared {
             notifier: Notifier::new(),
             holder: AtomicUsize::new(0),
             epoch: AtomicU64::new(0),
+            #[cfg(feature = "unstable-drafts")]
+            trigger_epoch: AtomicU64::new(0),
+            #[cfg(feature = "unstable-drafts")]
+            undo_subscribed: AtomicBool::new(false),
+            #[cfg(feature = "unstable-drafts")]
+            gui_webview: AtomicBool::new(false),
+            #[cfg(feature = "unstable-drafts")]
+            activating: AtomicUsize::new(0),
+            #[cfg(feature = "unstable-drafts")]
+            scratch_reserved: std::sync::atomic::AtomicU32::new(0),
+            #[cfg(feature = "unstable-drafts")]
+            scratch: None,
+            #[cfg(feature = "unstable-drafts")]
+            state_busy: AtomicBool::new(false),
+            #[cfg(feature = "unstable-drafts")]
+            jobs: crate::ext::background_progress::Jobs::default(),
             gui_embedding: AtomicU8::new(GUI_NONE),
             processing: AtomicPtr::new(std::ptr::null_mut()),
             exec_busy: AtomicBool::new(false),
@@ -105,6 +169,45 @@ impl Shared {
             guard: PanicCounter::new(panics.clone()),
             panics,
             ring: std::array::from_fn(|_| Mutex::new(None)),
+        }
+    }
+
+    /// Marks the calling thread as the one running the plugin's `activate` (`false` ends it).
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn set_activating(&self, on: bool) {
+        let who = if on { thread_id::current() } else { 0 };
+        self.activating.store(who, Ordering::SeqCst);
+    }
+
+    /// Whether the calling thread is inside the plugin's `activate`.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn is_activating_here(&self) -> bool {
+        self.activating.load(Ordering::SeqCst) == thread_id::current()
+    }
+
+    /// Ends the scratch reservation (deactivating releases it).
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn release_scratch(&self) {
+        self.scratch_reserved.store(0, Ordering::Release);
+    }
+
+    /// Gives the instance the app's scratch pool.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn with_scratch(
+        mut self,
+        pool: Option<crate::ext::scratch_memory::ScratchPool>,
+    ) -> Self {
+        self.scratch = pool;
+        self
+    }
+
+    /// The cookie epochs now: what the cookies a block gets must have been issued in.
+    pub(crate) fn cookie_key(&self) -> crate::codec::CookieKey {
+        crate::codec::CookieKey {
+            instance: self.id,
+            epoch: self.epoch.load(Ordering::Acquire),
+            #[cfg(feature = "unstable-drafts")]
+            trigger_epoch: self.trigger_epoch.load(Ordering::Acquire),
         }
     }
 
@@ -195,8 +298,18 @@ impl Shared {
             return None;
         }
         let packed = SIZE_PRESENT | (u64::from(size.width) << 31) | u64::from(size.height);
-        self.notifier.store_wide(packed);
+        self.notifier.store_wide(WIDE_SIZE, packed);
         Some(self.wake_due())
+    }
+
+    /// Replaces the last `param_hovered.update`; the caller must wake the app if this returns true (once per
+    /// take).
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn store_hovered(&self, hovered: Option<u32>) -> bool {
+        // `u32::MAX` (CLAP's invalid id) in the low word is "nothing hovered".
+        let packed = HOVERED_PRESENT | u64::from(hovered.unwrap_or(u32::MAX));
+        self.notifier.store_wide(WIDE_HOVERED, packed);
+        self.wake_due()
     }
 
     /// Counts a panic the binding caught outside a host callback (a state stream's `Write` or `Read`).
@@ -213,8 +326,10 @@ impl Shared {
         requests.set(Requests::PROCESS, taken.contains(PROCESS));
         requests.set(Requests::CALLBACK, taken.contains(CALLBACK));
         requests.set(Requests::PARAMS_FLUSH, taken.contains(PARAMS_FLUSH));
+        #[cfg(feature = "unstable-drafts")]
+        requests.set(Requests::FLUSH_EVENTS, taken.contains(FLUSH_EVENTS));
         let word = |w: Word| self.notifier.take_word(w as usize);
-        let packed = self.notifier.take_wide();
+        let packed = self.notifier.take_wide(WIDE_SIZE);
         let closed = word(Word::GuiClosed);
         let gui = GuiNotices {
             resize: (packed & SIZE_PRESENT != 0).then(|| GuiSize {
@@ -226,7 +341,28 @@ impl Shared {
                 was_destroyed: closed & 2 != 0,
             }),
         };
+        #[cfg(feature = "unstable-drafts")]
+        let hovered = {
+            let packed = self.notifier.take_wide(WIDE_HOVERED);
+            (packed & HOVERED_PRESENT != 0).then(|| {
+                // The low word is a `clap_id`; CLAP's invalid id is "nothing hovered".
+                match (packed & u64::from(u32::MAX)) as u32 {
+                    u32::MAX => None,
+                    id => Some(tutti_units::ParamId::new(id)),
+                }
+            })
+        };
         Notices {
+            #[cfg(feature = "unstable-drafts")]
+            hovered,
+            #[cfg(feature = "unstable-drafts")]
+            mini_curve: crate::ext::mini_curve_display::MiniCurveChanged::from_bits_retain(word(
+                Word::MiniCurve,
+            )),
+            #[cfg(feature = "unstable-drafts")]
+            triggers: crate::ext::triggers::TriggerRescan::from_bits_retain(word(Word::Triggers)),
+            #[cfg(feature = "unstable-drafts")]
+            mini_curve_dynamic: word(Word::MiniCurveDynamic).checked_sub(1).map(|v| v == 1),
             gui,
             requests,
             changed: Changed::from_bits_retain(word(Word::Changed)),

@@ -66,6 +66,18 @@ impl<'a, C: Main> PluginState<'a, C> {
     /// plugin's answer does not matter then, its state is incomplete); [`ErrorKind::Panicked`] when `out`
     /// panicked; [`ErrorKind::Refused`] when the plugin has no `save` or returns false.
     pub fn save(&self, out: &mut dyn Write) -> Result<(), Error> {
+        #[cfg(feature = "unstable-drafts")]
+        if self
+            .shared
+            .state_busy
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(Error::new(
+                Operation::StateSave,
+                ErrorKind::Busy,
+                "a background save or load holds the plugin's state",
+            ));
+        }
         let Some(save) = self.view.ext().save else {
             return Err(Error::new(
                 Operation::StateSave,
@@ -87,6 +99,18 @@ impl<'a, C: Main> PluginState<'a, C> {
     ///
     /// As [`save`](Self::save), for `input` and `load`.
     pub fn load(&self, input: &mut dyn Read) -> Result<(), Error> {
+        #[cfg(feature = "unstable-drafts")]
+        if self
+            .shared
+            .state_busy
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(Error::new(
+                Operation::StateLoad,
+                ErrorKind::Busy,
+                "a background save or load holds the plugin's state",
+            ));
+        }
         let Some(load) = self.view.ext().load else {
             return Err(Error::new(
                 Operation::StateLoad,

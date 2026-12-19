@@ -1,5 +1,7 @@
 //! Private: the `clap_host` a plugin calls, and the host extensions the binding always offers.
 
+#[cfg(feature = "unstable-drafts")]
+mod drafts;
 mod gui;
 mod menu;
 mod pool;
@@ -73,6 +75,31 @@ struct Facts {
     audio_rescans: Option<AudioPortsRescan>,
     note_dialects: Option<NoteDialects>,
     thread_pool: Option<Arc<dyn HostThreadPool>>,
+    #[cfg(feature = "unstable-drafts")]
+    resource_directories: Option<[bool; 2]>,
+    #[cfg(feature = "unstable-drafts")]
+    tuning: Option<Arc<dyn crate::ext::tuning::HostTuning>>,
+}
+
+/// The app's tuning: the audio thread's half and the main thread's pool.
+#[cfg(feature = "unstable-drafts")]
+#[derive(Clone)]
+pub(crate) struct TuningHost {
+    audio: Arc<dyn crate::ext::tuning::HostTuning>,
+    pool: Rc<RefCell<dyn crate::ext::tuning::HostTuningPool>>,
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl TuningHost {
+    pub(crate) fn new(
+        audio: impl crate::ext::tuning::HostTuning + 'static,
+        pool: impl crate::ext::tuning::HostTuningPool + 'static,
+    ) -> Self {
+        Self {
+            audio: Arc::new(audio),
+            pool: Rc::new(RefCell::new(pool)),
+        }
+    }
 }
 
 /// The state only the main thread touches: the callbacks reach it behind the thread check, so it takes no
@@ -85,6 +112,9 @@ pub(crate) struct MainState {
     pub(crate) timers: Vec<Timer>,
     /// The id the next timer gets.
     next_timer: u32,
+    /// The mini-curve hints the app gave, by curve kind.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) curve_hints: [Option<crate::ext::mini_curve_display::CurveHints>; 6],
     /// The descriptors the plugin registered, in registration order.
     #[cfg(unix)]
     pub(crate) fds: Vec<(
@@ -101,6 +131,8 @@ impl MainState {
             track_info,
             timers: Vec::new(),
             next_timer: 0,
+            #[cfg(feature = "unstable-drafts")]
+            curve_hints: [None; 6],
             #[cfg(unix)]
             fds: Vec::new(),
         }
@@ -136,6 +168,10 @@ pub(crate) struct HostBlock {
     /// thread, behind [`Shared::is_main_context`], and a re-entrant call finds it borrowed.
     gui: Option<Rc<RefCell<dyn HostGui>>>,
     context_menu: Option<Rc<RefCell<dyn HostContextMenu>>>,
+    #[cfg(feature = "unstable-drafts")]
+    tuning: Option<TuningHost>,
+    #[cfg(feature = "unstable-drafts")]
+    tuning_pool: Option<Rc<RefCell<dyn crate::ext::tuning::HostTuningPool>>>,
     _name: CString,
     _vendor: Option<CString>,
     _url: Option<CString>,
@@ -172,10 +208,18 @@ impl HostHandle {
                 audio_rescans: host.audio_rescans,
                 note_dialects: host.note_dialects,
                 thread_pool: host.thread_pool.clone(),
+                #[cfg(feature = "unstable-drafts")]
+                resource_directories: host.resource_directories,
+                #[cfg(feature = "unstable-drafts")]
+                tuning: host.tuning.as_ref().map(|t| Arc::clone(&t.audio)),
             },
             main: RefCell::new(main),
             gui: host.gui.clone(),
             context_menu: host.context_menu.clone(),
+            #[cfg(feature = "unstable-drafts")]
+            tuning: host.tuning.clone(),
+            #[cfg(feature = "unstable-drafts")]
+            tuning_pool: host.tuning.as_ref().map(|t| Rc::clone(&t.pool)),
             _name: name,
             _vendor: vendor,
             _url: url,
@@ -536,16 +580,17 @@ unsafe extern "C" fn remote_controls_suggest_page(host: *const clap_host, page_i
     }
 }
 
-/// Queues a command a preset callback built, or counts it lost: a call made where main-thread state is out of
+/// Queues a command a callback built, or counts it lost: a call made where main-thread state is out of
 /// reach, one the binding cannot read (a location kind CLAP does not define, a string that is not UTF-8), or
 /// one the full queue refuses.
-fn queue_preset(block: &HostBlock, make: impl FnOnce() -> Option<HostEvent>) {
+fn queue_command(block: &HostBlock, make: impl FnOnce() -> Option<HostEvent>) -> bool {
     let queued = main_state(block, false, |state| {
         make().is_some_and(|event| state.push(event))
     });
     if !queued {
         block.shared.commands_lost.add(Losses::lost(1));
     }
+    queued
 }
 
 unsafe extern "C" fn preset_load_on_error(
@@ -560,7 +605,7 @@ unsafe extern "C" fn preset_load_on_error(
     let Some(block) = (unsafe { block(host) }) else {
         return;
     };
-    queue_preset(block, || {
+    queue_command(block, || {
         // SAFETY: the plugin passes null or NUL-terminated strings.
         unsafe {
             Some(HostEvent::PresetError {
@@ -583,7 +628,7 @@ unsafe extern "C" fn preset_load_loaded(
     let Some(block) = (unsafe { block(host) }) else {
         return;
     };
-    queue_preset(block, || {
+    queue_command(block, || {
         // SAFETY: the plugin passes null or NUL-terminated strings.
         unsafe {
             Some(HostEvent::PresetLoaded {
@@ -668,6 +713,13 @@ unsafe extern "C" fn get_extension(host: *const clap_host, id: *const c_char) ->
         } else if id == CLAP_EXT_TIMER_SUPPORT && offered(HostExtensions::TIMER_SUPPORT) {
             ptr::from_ref(&registrations::TIMER_SUPPORT).cast()
         } else {
+            #[cfg(feature = "unstable-drafts")]
+            {
+                let draft = drafts::extension(block, id);
+                if !draft.is_null() {
+                    return draft;
+                }
+            }
             fd_support(block, id)
         }
     })
@@ -722,7 +774,11 @@ unsafe extern "C" fn event_registry_query(
         }
         // SAFETY: the plugin passes a NUL-terminated name.
         let name = unsafe { CStr::from_ptr(space_name) };
-        match EVENT_SPACES.iter().find(|(known, _)| *known == name) {
+        #[cfg(feature = "unstable-drafts")]
+        let known = EVENT_SPACES.iter().chain(drafts::EVENT_SPACES.iter());
+        #[cfg(not(feature = "unstable-drafts"))]
+        let known = EVENT_SPACES.iter();
+        match known.into_iter().find(|(known, _)| *known == name) {
             Some((_, id)) => {
                 *out = *id;
                 true

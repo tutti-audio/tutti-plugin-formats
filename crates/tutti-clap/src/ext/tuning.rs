@@ -1,0 +1,103 @@
+//! `tuning.h` (draft, `clap.tuning/2`): a host's pool of tunings, and the event that selects one.
+//!
+//! The tuning event lives in its own event space, [`space::TUNING`](crate::events::space::TUNING).
+
+use std::marker::PhantomData;
+
+use clap_sys::ext::draft::tuning::{CLAP_EXT_TUNING, clap_plugin_tuning};
+use tutti_midi1::MidiChannel;
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_units::Samples;
+
+use crate::events::{DecodeError, PortIndex, RawEvent};
+use crate::ext::View;
+use crate::id::Id;
+use crate::plugin::{Main, PluginPtr};
+
+/// A tuning change (`clap_event_tuning`): the tuning to use on a port and channel, sent as
+/// [`EventBody::Tuning`](crate::events::EventBody::Tuning). `None` is CLAP's `-1`, global.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TuningEvent {
+    /// The note port, or every port.
+    pub port_index: Option<PortIndex>,
+    /// The channel, or every channel.
+    pub channel: Option<MidiChannel>,
+    /// The tuning, one of [`HostTuningPool`]'s.
+    pub tuning_id: Id,
+}
+
+impl TryFrom<&RawEvent<'_>> for TuningEvent {
+    type Error = DecodeError;
+
+    /// Reads a tuning event a plugin pushed, which arrives as a raw event of
+    /// [`space::TUNING`](crate::events::space::TUNING).
+    fn try_from(raw: &RawEvent<'_>) -> Result<Self, DecodeError> {
+        crate::codec::decode_tuning(raw)
+    }
+}
+
+/// A tuning of the host's pool (`clap_tuning_info`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TuningInfo {
+    /// The tuning's id.
+    pub tuning_id: Id,
+    /// The displayable name, under [`NAME_SIZE`](crate::string_sizes::NAME_SIZE) bytes.
+    pub name: String,
+    /// Whether the values vary with time.
+    pub is_dynamic: bool,
+}
+
+/// The audio-thread half of the host's tuning (`clap_host_tuning::get_relative` and `should_play`), registered
+/// with [`Host::tuning`](crate::host::Host::tuning).
+///
+/// Called on the audio thread, so an implementation never allocates, locks or waits. The binding calls it
+/// only when the calling thread is inside the plugin's `process` or one of its thread-pool tasks
+/// (tuning.h: `[audio-thread & in-process]`); otherwise it answers `0.0` or `true` itself. A call whose
+/// channel or key is outside MIDI's range (0..=15, 0..=127) gets the same neutral answers.
+pub trait HostTuning: Send + Sync {
+    /// The tuning in semitones against equal temperament with A4 = 440 Hz, at `offset` frames into the
+    /// block. An unknown `tuning_id` (`None` is CLAP's invalid id) gets a sensible value: the app's.
+    fn relative(
+        &self,
+        tuning_id: Option<Id>,
+        channel: MidiChannel,
+        key: NoteNumber,
+        offset: Samples,
+    ) -> f64;
+
+    /// Whether the note should be played.
+    fn should_play(&self, tuning_id: Option<Id>, channel: MidiChannel, key: NoteNumber) -> bool;
+}
+
+/// The main-thread half of the host's tuning (`clap_host_tuning::get_tuning_count` and `get_info`),
+/// registered with [`Host::tuning`](crate::host::Host::tuning).
+pub trait HostTuningPool {
+    /// The number of tunings in the pool.
+    fn count(&self) -> u32;
+    /// The tuning at `index`, or `None`.
+    fn info(&self, index: u32) -> Option<TuningInfo>;
+}
+
+/// The plugin's tuning hook (`clap_plugin_tuning`).
+#[derive(Debug)]
+pub struct PluginTuning<'a, C> {
+    view: View<'a, clap_plugin_tuning>,
+    _context: PhantomData<C>,
+}
+
+impl<C: Main> PluginTuning<'_, C> {
+    pub(crate) fn new(plugin: PluginPtr) -> Option<Self> {
+        Some(Self {
+            view: View::lookup(plugin, &[CLAP_EXT_TUNING])?,
+            _context: PhantomData,
+        })
+    }
+
+    /// Tells the plugin a tuning was added to or removed from the pool (`[main-thread]`).
+    pub fn changed(&mut self) {
+        if let Some(changed) = self.view.ext().changed {
+            // SAFETY: the plugin's own function, on the main thread.
+            unsafe { changed(self.view.plugin()) };
+        }
+    }
+}

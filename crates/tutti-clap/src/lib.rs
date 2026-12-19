@@ -12,6 +12,8 @@
 //! follow CLAP, as running any program does; the binding makes every call a plugin can mishandle checkable
 //! from safe Rust, but it cannot make a plugin's own code safe.
 
+#[cfg(feature = "unstable-drafts")]
+mod call_scope;
 mod callbacks;
 mod codec;
 mod error;

@@ -56,3 +56,16 @@ impl PluginLatency<'_, Active> {
         })
     }
 }
+
+#[cfg(feature = "unstable-drafts")]
+impl PluginLatency<'_, crate::plugin::Activating> {
+    /// The latency the plugin adds, in frames (`[main-thread & (being-activated | active)]`): readable once
+    /// the activation job has run; zero when the plugin has no `get`.
+    #[must_use]
+    pub fn get(&self) -> Latency {
+        self.view.ext().get.map_or(Latency::ZERO, |get| {
+            // SAFETY: the plugin's own function, on the main thread, with the activation done.
+            Latency::from(unsafe { get(self.view.plugin()) })
+        })
+    }
+}

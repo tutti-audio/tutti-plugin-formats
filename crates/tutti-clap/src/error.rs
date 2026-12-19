@@ -92,6 +92,54 @@ pub enum Operation {
     ContextMenuPopulate,
     /// `clap_plugin_context_menu::perform`.
     ContextMenuPerform,
+    /// `clap_plugin_extensible_audio_ports::add_port` (draft).
+    #[cfg(feature = "unstable-drafts")]
+    ExtensibleAudioPortsAddPort,
+    /// `clap_plugin_extensible_audio_ports::remove_port` (draft).
+    #[cfg(feature = "unstable-drafts")]
+    ExtensibleAudioPortsRemovePort,
+    /// `clap_plugin_flush_events::flush` (draft).
+    #[cfg(feature = "unstable-drafts")]
+    FlushEventsFlush,
+    /// `clap_plugin_mini_curve_display::get_axis_name` (draft).
+    #[cfg(feature = "unstable-drafts")]
+    MiniCurveDisplayAxisName,
+    /// Setting the curve hints a plugin may read (draft).
+    #[cfg(feature = "unstable-drafts")]
+    MiniCurveDisplayHints,
+    /// `clap_plugin_project_location::set` (draft).
+    #[cfg(feature = "unstable-drafts")]
+    ProjectLocationSet,
+    /// `clap_plugin_resource_directory::set_directory` (draft).
+    #[cfg(feature = "unstable-drafts")]
+    ResourceDirectorySet,
+    /// `clap_plugin_undo_delta::undo` and `redo` (draft).
+    #[cfg(feature = "unstable-drafts")]
+    UndoDelta,
+    /// `clap_plugin_undo_context` (draft).
+    #[cfg(feature = "unstable-drafts")]
+    UndoContext,
+    /// `clap_plugin_webview::receive` (draft).
+    #[cfg(feature = "unstable-drafts")]
+    WebviewReceive,
+    /// Reading a resource of the webview (draft).
+    #[cfg(feature = "unstable-drafts")]
+    WebviewResource,
+    /// Making a [`ScratchPool`](crate::ext::scratch_memory::ScratchPool) (draft).
+    #[cfg(feature = "unstable-drafts")]
+    ScratchPool,
+    /// Reading a trigger's info (draft).
+    #[cfg(feature = "unstable-drafts")]
+    TriggersInfo,
+    /// `clap_plugin_invalidation_factory::refresh` (draft).
+    #[cfg(feature = "unstable-drafts")]
+    PluginInvalidationRefresh,
+    /// `clap_plugin_state_converter_factory::create` (draft).
+    #[cfg(feature = "unstable-drafts")]
+    StateConverterCreate,
+    /// `clap_plugin_state_converter::convert_state` (draft).
+    #[cfg(feature = "unstable-drafts")]
+    StateConverterConvert,
 }
 
 impl fmt::Display for Operation {
@@ -138,6 +186,38 @@ impl fmt::Display for Operation {
             Self::GuiHide => "hide gui",
             Self::ContextMenuPopulate => "populate context menu",
             Self::ContextMenuPerform => "perform context menu action",
+            #[cfg(feature = "unstable-drafts")]
+            Self::ExtensibleAudioPortsAddPort => "add an audio port",
+            #[cfg(feature = "unstable-drafts")]
+            Self::ExtensibleAudioPortsRemovePort => "remove an audio port",
+            #[cfg(feature = "unstable-drafts")]
+            Self::FlushEventsFlush => "flush events",
+            #[cfg(feature = "unstable-drafts")]
+            Self::MiniCurveDisplayAxisName => "get curve axis names",
+            #[cfg(feature = "unstable-drafts")]
+            Self::MiniCurveDisplayHints => "set curve hints",
+            #[cfg(feature = "unstable-drafts")]
+            Self::ProjectLocationSet => "set project location",
+            #[cfg(feature = "unstable-drafts")]
+            Self::ResourceDirectorySet => "set resource directory",
+            #[cfg(feature = "unstable-drafts")]
+            Self::UndoDelta => "apply undo delta",
+            #[cfg(feature = "unstable-drafts")]
+            Self::UndoContext => "set undo context",
+            #[cfg(feature = "unstable-drafts")]
+            Self::WebviewReceive => "send to webview",
+            #[cfg(feature = "unstable-drafts")]
+            Self::WebviewResource => "read webview resource",
+            #[cfg(feature = "unstable-drafts")]
+            Self::TriggersInfo => "get trigger info",
+            #[cfg(feature = "unstable-drafts")]
+            Self::ScratchPool => "create scratch pool",
+            #[cfg(feature = "unstable-drafts")]
+            Self::PluginInvalidationRefresh => "refresh plugin invalidation",
+            #[cfg(feature = "unstable-drafts")]
+            Self::StateConverterCreate => "create state converter",
+            #[cfg(feature = "unstable-drafts")]
+            Self::StateConverterConvert => "convert state",
         })
     }
 }

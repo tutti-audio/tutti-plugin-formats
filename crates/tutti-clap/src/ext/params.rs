@@ -330,6 +330,7 @@ impl PluginParams<'_, Inactive> {
             flush,
             self.shared,
             flusher,
+            Operation::ParamsFlush,
             input,
             output,
         )
@@ -364,6 +365,7 @@ impl PluginParams<'_, Audio> {
             self.shared,
             *capacity,
             state,
+            Operation::ParamsFlush,
             input,
             output,
         )

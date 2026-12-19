@@ -1,5 +1,15 @@
 //! `clap_universal_plugin_id` (universal-plugin-id.h): a plugin's ABI and identifier.
 
+#[cfg(feature = "unstable-drafts")]
+use std::ffi::c_char;
+
+#[cfg(feature = "unstable-drafts")]
+use clap_sys::universal_plugin_id::clap_universal_plugin_id;
+
+#[cfg(feature = "unstable-drafts")]
+use crate::error::{Error, ErrorKind, Operation};
+
+
 /// A plugin ABI and identifier pair, owned.
 ///
 /// `abi` is lowercase (`"clap"`, `"vst3"`, `"vst2"`, `"au"`). `id` follows the ABI: a CLAP plugin id, an AU
@@ -20,4 +30,39 @@ pub struct UniversalPluginId {
     pub abi: String,
     /// The plugin identifier, formatted as the ABI says.
     pub id: String,
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl UniversalPluginId {
+    /// Reads the id a plugin gave.
+    ///
+    /// # Safety
+    ///
+    /// `raw`'s strings are null or NUL-terminated and live for the call.
+    pub(crate) unsafe fn read(
+        operation: Operation,
+        raw: &clap_universal_plugin_id,
+    ) -> Result<Self, Error> {
+        let text = |s: *const c_char| -> Result<String, Error> {
+            if s.is_null() {
+                return Ok(String::new());
+            }
+            // SAFETY: by the caller's contract.
+            unsafe { std::ffi::CStr::from_ptr(s) }
+                .to_str()
+                .map(str::to_owned)
+                .map_err(|e| {
+                    Error::with_source(
+                        operation,
+                        ErrorKind::Io,
+                        "a universal plugin id is not UTF-8",
+                        e,
+                    )
+                })
+        };
+        Ok(Self {
+            abi: text(raw.abi)?,
+            id: text(raw.id)?,
+        })
+    }
 }

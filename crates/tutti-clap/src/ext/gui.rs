@@ -46,6 +46,10 @@ pub enum WindowApi {
     X11,
     /// `wayland`: only floating windows (gui.h: embedding is not supported).
     Wayland,
+    /// `webview` (draft): the plugin's gui is a web page the host shows; the parent is given with
+    /// [`PluginGui::set_parent_webview`]. Sizes are logical: the host does not call `set_scale`.
+    #[cfg(feature = "unstable-drafts")]
+    Webview,
     /// Any other name a plugin gives.
     Other(String),
 }
@@ -60,6 +64,8 @@ impl WindowApi {
             "uikit" => Self::UiKit,
             "x11" => Self::X11,
             "wayland" => Self::Wayland,
+            #[cfg(feature = "unstable-drafts")]
+            "webview" => Self::Webview,
             other => Self::Other(other.to_owned()),
         }
     }
@@ -73,6 +79,8 @@ impl WindowApi {
             Self::UiKit => "uikit",
             Self::X11 => "x11",
             Self::Wayland => "wayland",
+            #[cfg(feature = "unstable-drafts")]
+            Self::Webview => "webview",
             Self::Other(name) => name,
         }
     }
@@ -84,6 +92,8 @@ impl WindowApi {
             Self::UiKit => CLAP_WINDOW_API_UIKIT,
             Self::X11 => CLAP_WINDOW_API_X11,
             Self::Wayland => CLAP_WINDOW_API_WAYLAND,
+            #[cfg(feature = "unstable-drafts")]
+            Self::Webview => clap_sys::ext::draft::webview::CLAP_WINDOW_API_WEBVIEW,
             Self::Other(name) => return CString::new(name.as_str()).ok(),
         };
         Some(known.to_owned())
@@ -239,6 +249,10 @@ impl GuiSlot {
             unsafe { destroy(view.plugin()) };
         }
         shared.set_gui_embedding(GUI_NONE);
+        #[cfg(feature = "unstable-drafts")]
+        shared
+            .gui_webview
+            .store(false, std::sync::atomic::Ordering::Release);
         // After `destroy` returned: the plugin no longer holds the handle.
         self.window = None;
     }
@@ -432,6 +446,11 @@ impl<C: Main> PluginGui<'_, C> {
             self.shared.set_gui_embedding(GUI_NONE);
             return Err(refused(op, "the plugin refused to create its gui"));
         }
+        #[cfg(feature = "unstable-drafts")]
+        self.shared.gui_webview.store(
+            matches!(api, Some(WindowApi::Webview)),
+            std::sync::atomic::Ordering::Release,
+        );
         self.slot.embedding = Some(embedding);
         self.slot.api = api;
         Ok(())
@@ -454,6 +473,10 @@ impl<C: Main> PluginGui<'_, C> {
         }
         // gui.h: Cocoa and UIKit use logical sizes, and the host does not call `set_scale()` there.
         if matches!(self.slot.api, Some(WindowApi::Cocoa | WindowApi::UiKit)) {
+            return false;
+        }
+        #[cfg(feature = "unstable-drafts")]
+        if matches!(self.slot.api, Some(WindowApi::Webview)) {
             return false;
         }
         self.view.ext().set_scale.is_some_and(|call| {
@@ -584,6 +607,38 @@ impl<C: Main> PluginGui<'_, C> {
     /// kind no `clap_window` carries; [`ErrorKind::Refused`] when the plugin returns false.
     pub fn set_parent(&mut self, window: impl HasWindowHandle + 'static) -> Result<(), Error> {
         self.attach(Operation::GuiSetParent, Embedding::Embedded, window)
+    }
+
+    /// Gives a webview gui its parent (`set_parent`, `[main-thread & !floating]`): a `clap_window` of api
+    /// `"webview"` whose pointer is null, as webview.h requires ("The pointer in clap_window must be NULL,
+    /// but sizing methods are useful").
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] on a floating gui, before [`create`](Self::create), or when the gui was
+    /// not created with [`WindowApi::Webview`]; [`ErrorKind::Refused`] when the plugin returns false.
+    #[cfg(feature = "unstable-drafts")]
+    pub fn set_parent_webview(&mut self) -> Result<(), Error> {
+        let op = Operation::GuiSetParent;
+        self.require(op, Embedding::Embedded)?;
+        if self.slot.api != Some(WindowApi::Webview) {
+            return Err(invalid(op, "the gui was not created for a webview"));
+        }
+        let Some(call) = self.view.ext().set_parent else {
+            return Err(refused(op, "the plugin has no set_parent"));
+        };
+        let c_window = clap_window {
+            api: clap_sys::ext::draft::webview::CLAP_WINDOW_API_WEBVIEW.as_ptr(),
+            specific: clap_sys::ext::gui::clap_window_handle {
+                ptr: std::ptr::null_mut(),
+            },
+        };
+        // SAFETY: the plugin's own function, on the main thread; the api name is static and the pointer null.
+        if unsafe { call(self.view.plugin(), &raw const c_window) } {
+            Ok(())
+        } else {
+            Err(refused(op, "the plugin refused the webview parent"))
+        }
     }
 
     /// Keeps the plugin's floating window above `window` (`set_transient`, `[main-thread & floating]`); the

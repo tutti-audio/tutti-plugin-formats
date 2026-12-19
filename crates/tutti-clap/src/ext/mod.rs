@@ -39,19 +39,45 @@ pub mod ambisonic;
 pub mod audio_ports;
 pub mod audio_ports_activation;
 pub mod audio_ports_config;
+#[cfg(feature = "unstable-drafts")]
+pub mod background_activation;
+#[cfg(feature = "unstable-drafts")]
+pub mod background_progress;
+#[cfg(feature = "unstable-drafts")]
+pub mod background_state_context;
 pub mod configurable_audio_ports;
 pub mod context_menu;
+#[cfg(feature = "unstable-drafts")]
+pub mod extensible_audio_ports;
+#[cfg(feature = "unstable-drafts")]
+pub mod flush_events;
+#[cfg(feature = "unstable-drafts")]
+pub mod gain_adjustment_metering;
 pub mod gui;
 pub mod latency;
+#[cfg(feature = "unstable-drafts")]
+pub mod mini_curve_display;
 pub mod note_name;
 pub mod note_ports;
+#[cfg(feature = "unstable-drafts")]
+pub mod octave_number;
+#[cfg(feature = "unstable-drafts")]
+pub mod param_hovered;
 pub mod param_indication;
 pub mod params;
+#[cfg(feature = "unstable-drafts")]
+pub mod params_origin;
 #[cfg(unix)]
 pub mod posix_fd_support;
 pub mod preset_load;
+#[cfg(feature = "unstable-drafts")]
+pub mod project_location;
 pub mod remote_controls;
 pub mod render;
+#[cfg(feature = "unstable-drafts")]
+pub mod resource_directory;
+#[cfg(feature = "unstable-drafts")]
+pub mod scratch_memory;
 pub mod state;
 pub mod state_context;
 pub mod surround;
@@ -59,7 +85,17 @@ pub mod tail;
 pub mod thread_pool;
 pub mod timer_support;
 pub mod track_info;
+#[cfg(feature = "unstable-drafts")]
+pub mod transport_control;
+#[cfg(feature = "unstable-drafts")]
+pub mod triggers;
+#[cfg(feature = "unstable-drafts")]
+pub mod tuning;
+#[cfg(feature = "unstable-drafts")]
+pub mod undo;
 pub mod voice_info;
+#[cfg(feature = "unstable-drafts")]
+pub mod webview;
 
 /// A plugin's extension vtable, borrowed from the plugin handle that asked for it.
 ///

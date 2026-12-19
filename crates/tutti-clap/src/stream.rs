@@ -45,7 +45,10 @@ struct Core<'a> {
     failure: RefCell<Option<Failure>>,
     /// Set when the plugin called the stream from a thread other than the main thread.
     foreign: AtomicBool,
-    shared: &'a Shared,
+    /// The thread the stream belongs to; 0 is the instance's main thread.
+    owner: usize,
+    /// The instance's counters; `None` for a stream with no instance (a state converter's).
+    shared: Option<&'a Shared>,
 }
 
 impl<'a> Core<'a> {
@@ -54,14 +57,41 @@ impl<'a> Core<'a> {
             fuse: Fuse::new(),
             failure: RefCell::new(None),
             foreign: AtomicBool::new(false),
-            shared,
+            owner: 0,
+            shared: Some(shared),
+        }
+    }
+
+    /// A core for a stream that belongs to the calling thread, which is not the main thread (a background
+    /// save or load).
+    #[cfg(feature = "unstable-drafts")]
+    fn on_current_thread(shared: &'a Shared) -> Self {
+        Self {
+            owner: crate::thread_id::current(),
+            ..Self::new(shared)
+        }
+    }
+
+    /// A core for a stream that belongs to the calling thread and to no plugin instance.
+    #[cfg(feature = "unstable-drafts")]
+    fn detached() -> Self {
+        Self {
+            fuse: Fuse::new(),
+            failure: RefCell::new(None),
+            foreign: AtomicBool::new(false),
+            owner: crate::thread_id::current(),
+            shared: None,
         }
     }
 
     /// Whether the calling thread is not the instance's main thread, which is then remembered; it touches
     /// nothing else of the stream.
     fn off_thread(&self) -> bool {
-        let off = !self.shared.main.is_current();
+        let off = if self.owner == 0 {
+            self.shared.is_some_and(|shared| !shared.main.is_current())
+        } else {
+            self.owner != crate::thread_id::current()
+        };
         if off {
             self.foreign.store(true, Ordering::Release);
         }
@@ -99,7 +129,9 @@ impl<'a> Core<'a> {
                 None
             }
             Fused::Panicked(payload) | Fused::AlsoPanicked(payload) => {
-                self.shared.count_panic();
+                if let Some(shared) = self.shared {
+                    shared.count_panic();
+                }
                 self.fail(Failure::Panicked(PanicMessage(
                     payload.message().to_owned(),
                 )));
@@ -154,6 +186,24 @@ impl<'a> OutStream<'a> {
         Self {
             writer: RefCell::new(writer),
             core: Core::new(shared),
+        }
+    }
+
+    /// A stream that belongs to the calling thread, which is not the main thread.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn on_current_thread(writer: &'a mut dyn Write, shared: &'a Shared) -> Self {
+        Self {
+            writer: RefCell::new(writer),
+            core: Core::on_current_thread(shared),
+        }
+    }
+
+    /// A stream that belongs to the calling thread and to no plugin instance.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn detached(writer: &'a mut dyn Write) -> Self {
+        Self {
+            writer: RefCell::new(writer),
+            core: Core::detached(),
         }
     }
 
@@ -234,6 +284,24 @@ impl<'a> InStream<'a> {
         Self {
             reader: RefCell::new(reader),
             core: Core::new(shared),
+        }
+    }
+
+    /// A stream that belongs to the calling thread, which is not the main thread.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn on_current_thread(reader: &'a mut dyn Read, shared: &'a Shared) -> Self {
+        Self {
+            reader: RefCell::new(reader),
+            core: Core::on_current_thread(shared),
+        }
+    }
+
+    /// A stream that belongs to the calling thread and to no plugin instance.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn detached(reader: &'a mut dyn Read) -> Self {
+        Self {
+            reader: RefCell::new(reader),
+            core: Core::detached(),
         }
     }
 

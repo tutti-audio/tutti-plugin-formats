@@ -19,11 +19,12 @@ mod sync {
     pub(super) use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering, fence};
 }
 
-/// `N` notice words, one wide latest-value word, and the pending-wake flag.
+/// `N` notice words, two wide latest-value words, and the pending-wake flag.
 pub(crate) struct Notifier<const N: usize> {
     words: [AtomicU32; N],
-    /// A latest value of two fields packed in one word, so a take never reads one field of two requests.
-    wide: AtomicU64,
+    /// Latest values of several fields packed in one word each, so a take never reads one field of two
+    /// requests.
+    wide: [AtomicU64; 2],
     wake_pending: AtomicBool,
 }
 
@@ -31,7 +32,7 @@ impl<const N: usize> Notifier<N> {
     pub(crate) fn new() -> Self {
         Self {
             words: std::array::from_fn(|_| AtomicU32::new(0)),
-            wide: AtomicU64::new(0),
+            wide: [AtomicU64::new(0), AtomicU64::new(0)],
             wake_pending: AtomicBool::new(false),
         }
     }
@@ -48,15 +49,15 @@ impl<const N: usize> Notifier<N> {
         self.words[index].swap(value, Ordering::Release);
     }
 
-    /// Replaces the wide word with `value`: a latest value, read by the same take as the words.
-    pub(crate) fn store_wide(&self, value: u64) {
+    /// Replaces wide word `index` with `value`: a latest value, read by the same take as the words.
+    pub(crate) fn store_wide(&self, index: usize, value: u64) {
         // A swap, not a store, as in `store_word`.
-        self.wide.swap(value, Ordering::Release);
+        self.wide[index].swap(value, Ordering::Release);
     }
 
-    /// Takes the wide word, cleared.
-    pub(crate) fn take_wide(&self) -> u64 {
-        self.wide.swap(0, Ordering::Acquire)
+    /// Takes wide word `index`, cleared.
+    pub(crate) fn take_wide(&self, index: usize) -> u64 {
+        self.wide[index].swap(0, Ordering::Acquire)
     }
 
     /// Whether the app is to be woken for a notice raised just before: `off_main` (a thread other than the
@@ -123,14 +124,14 @@ mod tests {
             let raiser = {
                 let notifier = Arc::clone(&notifier);
                 thread::spawn(move || {
-                    notifier.store_wide(7);
+                    notifier.store_wide(0, 7);
                     notifier.wake_due(true)
                 })
             };
             notifier.begin_take();
-            let taken = notifier.take_wide();
+            let taken = notifier.take_wide(0);
             let woken = raiser.join().unwrap();
-            let rest = notifier.take_wide();
+            let rest = notifier.take_wide(0);
             assert_eq!(taken | rest, 7, "the value is never lost");
             assert!(
                 woken || taken == 7,

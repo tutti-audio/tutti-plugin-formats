@@ -67,6 +67,13 @@ pub struct Host {
     pub(crate) gui: Option<Rc<RefCell<dyn HostGui>>>,
     pub(crate) context_menu: Option<Rc<RefCell<dyn HostContextMenu>>>,
     pub(crate) thread_pool: Option<Arc<dyn HostThreadPool>>,
+    /// The directory accesses the app serves: `[shared, exclusive]`.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) resource_directories: Option<[bool; 2]>,
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) scratch: Option<crate::ext::scratch_memory::ScratchPool>,
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) tuning: Option<crate::callbacks::TuningHost>,
 }
 
 fn c_string(text: &str) -> Result<CString, Error> {
@@ -109,6 +116,12 @@ impl Host {
             gui: None,
             context_menu: None,
             thread_pool: None,
+            #[cfg(feature = "unstable-drafts")]
+            resource_directories: None,
+            #[cfg(feature = "unstable-drafts")]
+            scratch: None,
+            #[cfg(feature = "unstable-drafts")]
+            tuning: None,
         })
     }
 
@@ -200,6 +213,48 @@ impl Host {
         self
     }
 
+    /// Offers `clap.resource-directory/1` for the directory accesses the app serves. A plugin's request for
+    /// another access is not queued (it is counted in
+    /// [`host_events_lost`](crate::plugin::Plugin::host_events_lost)); the ones served arrive as
+    /// [`HostEvent::RequestDirectory`] and [`HostEvent::ReleaseDirectory`].
+    #[cfg(feature = "unstable-drafts")]
+    #[must_use]
+    pub fn resource_directories(
+        mut self,
+        accesses: &[crate::ext::resource_directory::DirectoryAccess],
+    ) -> Host {
+        use crate::ext::resource_directory::DirectoryAccess;
+        let mut served = self.resource_directories.unwrap_or([false; 2]);
+        for access in accesses {
+            served[usize::from(*access == DirectoryAccess::Exclusive)] = true;
+        }
+        self.resource_directories = Some(served);
+        self
+    }
+
+    /// Offers `clap.scratch-memory/1` and lends every plugin made with this host the app's pool; see
+    /// [`scratch_memory`](crate::ext::scratch_memory).
+    #[cfg(feature = "unstable-drafts")]
+    #[must_use]
+    pub fn scratch(mut self, pool: crate::ext::scratch_memory::ScratchPool) -> Host {
+        self.scratch = Some(pool);
+        self
+    }
+
+    /// Offers `clap.tuning/2` and registers the app's two halves of it: the audio thread's
+    /// [`HostTuning`](crate::ext::tuning::HostTuning) and the main thread's
+    /// [`HostTuningPool`](crate::ext::tuning::HostTuningPool).
+    #[cfg(feature = "unstable-drafts")]
+    #[must_use]
+    pub fn tuning(
+        mut self,
+        audio: impl crate::ext::tuning::HostTuning + 'static,
+        pool: impl crate::ext::tuning::HostTuningPool + 'static,
+    ) -> Host {
+        self.tuning = Some(crate::callbacks::TuningHost::new(audio, pool));
+        self
+    }
+
     /// The command-queue capacity set with [`command_capacity`](Self::command_capacity).
     #[must_use]
     pub fn command_capacity_value(&self) -> usize {
@@ -228,6 +283,9 @@ bitflags! {
         const CALLBACK = 4;
         /// `params.request_flush`: call `flush` on the plugin's parameters, or `process`.
         const PARAMS_FLUSH = 8;
+        /// `flush_events.request_flush` (draft): call `flush` on the plugin's flush events, or `process`.
+        #[cfg(feature = "unstable-drafts")]
+        const FLUSH_EVENTS = 16;
     }
 }
 
@@ -272,6 +330,32 @@ bitflags! {
         /// `clap.posix-fd-support` (unix only; a no-op elsewhere): watch the descriptors in
         /// `Plugin::fds` after [`Changed::FDS`], and call `on_fd` when one is ready.
         const POSIX_FD_SUPPORT = 8192;
+        /// `clap.param-hovered/1` (draft): show the parameter [`Notices::hovered`] names.
+        #[cfg(feature = "unstable-drafts")]
+        const PARAM_HOVERED = 1 << 14;
+        /// `clap.transport-control/2` (draft): take [`HostEvent::Transport`].
+        #[cfg(feature = "unstable-drafts")]
+        const TRANSPORT_CONTROL = 1 << 15;
+        /// `clap.undo/4` (draft): take [`HostEvent::Undo`].
+        #[cfg(feature = "unstable-drafts")]
+        const UNDO = 1 << 16;
+        /// `clap.triggers/1` (draft): rescan after [`Notices::triggers`] and clear what
+        /// [`HostEvent::TriggersClear`] names.
+        #[cfg(feature = "unstable-drafts")]
+        const TRIGGERS = 1 << 17;
+        /// `clap.mini-curve-display/3` (draft): redraw after [`Notices::mini_curve`], and follow
+        /// [`Notices::mini_curve_dynamic`].
+        #[cfg(feature = "unstable-drafts")]
+        const MINI_CURVE_DISPLAY = 1 << 18;
+        /// `clap.params-origin/1` (draft): re-read the origins after [`Changed::PARAMS_ORIGIN`].
+        #[cfg(feature = "unstable-drafts")]
+        const PARAMS_ORIGIN = 1 << 19;
+        /// `clap.flush-events/1` (draft): schedule a flush after [`Requests::FLUSH_EVENTS`].
+        #[cfg(feature = "unstable-drafts")]
+        const FLUSH_EVENTS = 1 << 20;
+        /// `clap.webview/3` (draft): take [`HostEvent::WebviewMessage`].
+        #[cfg(feature = "unstable-drafts")]
+        const WEBVIEW = 1 << 21;
     }
 }
 
@@ -307,6 +391,9 @@ bitflags! {
         /// `gui.resize_hints_changed`: read the plugin's
         /// [`resize_hints`](crate::ext::gui::PluginGui::resize_hints) again.
         const GUI_RESIZE_HINTS = 2048;
+        /// `params_origin.changed` (draft): read the parameters' origins again.
+        #[cfg(feature = "unstable-drafts")]
+        const PARAMS_ORIGIN = 4096;
     }
 }
 
@@ -344,6 +431,37 @@ pub enum HostEvent {
         /// was not UTF-8.
         load_key: Option<String>,
     },
+    /// `triggers.clear` (draft): clear what the app holds for a trigger.
+    #[cfg(feature = "unstable-drafts")]
+    TriggersClear {
+        /// The trigger.
+        trigger_id: Id,
+        /// What to clear.
+        flags: crate::ext::triggers::TriggerClear,
+    },
+    /// An undo request (draft `clap.undo/4`).
+    #[cfg(feature = "unstable-drafts")]
+    Undo(crate::ext::undo::UndoEvent),
+    /// A transport request (draft `clap.transport-control/2`).
+    #[cfg(feature = "unstable-drafts")]
+    Transport(crate::ext::transport_control::TransportRequest),
+    /// `resource_directory.request_directory` (draft): the plugin wants a directory; answer with
+    /// [`set_directory`](crate::ext::resource_directory::PluginResourceDirectory::set_directory).
+    #[cfg(feature = "unstable-drafts")]
+    RequestDirectory {
+        /// Which directory.
+        access: crate::ext::resource_directory::DirectoryAccess,
+    },
+    /// `resource_directory.release_directory` (draft): the plugin is done with a directory, so the app may
+    /// clean it up.
+    #[cfg(feature = "unstable-drafts")]
+    ReleaseDirectory {
+        /// Which directory.
+        access: crate::ext::resource_directory::DirectoryAccess,
+    },
+    /// `webview.send` (draft): the plugin's page sent a message.
+    #[cfg(feature = "unstable-drafts")]
+    WebviewMessage(Vec<u8>),
 }
 
 /// What a plugin told the host since the last [`take_notices`](crate::plugin::Plugin::take_notices).
@@ -372,4 +490,20 @@ pub struct Notices {
     pub suggest_page: Option<Id>,
     /// What the plugin asked of its gui off the main thread, and `closed`.
     pub gui: GuiNotices,
+    /// `param_hovered.update` (draft): the last call. `Some(None)` is a call with `CLAP_INVALID_ID`, nothing
+    /// is hovered; `None` is no call.
+    #[cfg(feature = "unstable-drafts")]
+    pub hovered: Option<Option<ParamId>>,
+    /// `mini_curve_display.changed` (draft): the flags of every call, ORed.
+    #[cfg(feature = "unstable-drafts")]
+    pub mini_curve: crate::ext::mini_curve_display::MiniCurveChanged,
+    /// `mini_curve_display.set_dynamic` (draft): the last call; `None` is no call.
+    #[cfg(feature = "unstable-drafts")]
+    pub mini_curve_dynamic: Option<bool>,
+    /// `triggers.rescan` (draft): the flags of every call, ORed. A [`TriggerRescan::ALL`] has also
+    /// invalidated every trigger [`Cookie`](crate::events::Cookie) issued before it.
+    ///
+    /// [`TriggerRescan::ALL`]: crate::ext::triggers::TriggerRescan::ALL
+    #[cfg(feature = "unstable-drafts")]
+    pub triggers: crate::ext::triggers::TriggerRescan,
 }

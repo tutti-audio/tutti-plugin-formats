@@ -431,6 +431,8 @@ fn fault_error(operation: Operation, fault: Fault) -> Error {
         Fault::TooManyEvents => "more input events than the capacity reserved",
         Fault::OutOfRange => "an input event is outside CLAP's range",
         Fault::RawCore => "a raw event may not be of the core space",
+        #[cfg(feature = "unstable-drafts")]
+        Fault::RawDraft => "a draft event is built from its own type, never as a raw event",
     };
     Error::new(operation, ErrorKind::InvalidInput, reason)
 }
@@ -542,10 +544,7 @@ pub(crate) fn run_process<F: Float>(
     if in_events.is_some() && events.frames() != frames {
         return Err(invalid("the input events are for another block length"));
     }
-    let key = CookieKey {
-        instance: role.shared.id,
-        epoch: role.shared.epoch.load(std::sync::atomic::Ordering::Acquire),
-    };
+    let key = role.shared.cookie_key();
     let scratch = &mut state.scratch;
     scratch
         .events
@@ -679,11 +678,15 @@ pub(crate) fn run_process<F: Float>(
         return Err(refuse(ErrorKind::Refused, "the plugin has no process"));
     };
     role.shared.enter_process(plugin.0.as_ptr());
+    #[cfg(feature = "unstable-drafts")]
+    let scope = crate::call_scope::CallScope::enter(role.shared.id);
     // SAFETY: the plugin's own `process`, `[audio-thread & active & processing]`: this thread holds the
     // role and the plugin is processing. Every pointer in `c_process` names data that lives until the call
     // returns: the scratch tables point into the caller's buffers, which `process` borrows, and the event
     // lists point at `in_list`, `out_list` and the scratch.
     let status = unsafe { call(plugin.0.as_ptr(), &raw const c_process) };
+    #[cfg(feature = "unstable-drafts")]
+    drop(scope);
     role.shared.leave_process();
     for (buffer, c) in outputs.iter_mut().zip(&scratch.outputs) {
         buffer.constant_mask = c.constant_mask;
@@ -745,6 +748,7 @@ fn flush_with(
     flush: FlushFn,
     shared: &Shared,
     adapters: Adapters<'_>,
+    operation: Operation,
     input: Events<'_, Event<'_>>,
     output: &mut OutEvents,
 ) -> Result<(), Error> {
@@ -755,18 +759,15 @@ fn flush_with(
     } = adapters;
     let frames = u32::try_from(input.frames().get()).map_err(|_| {
         Error::new(
-            Operation::ParamsFlush,
+            operation,
             ErrorKind::InvalidInput,
             "the input events' block does not fit u32",
         )
     })?;
-    let key = CookieKey {
-        instance: shared.id,
-        epoch: shared.epoch.load(std::sync::atomic::Ordering::Acquire),
-    };
+    let key = shared.cookie_key();
     scratch
         .fill(&input, capacity, key)
-        .map_err(|fault| fault_error(Operation::ParamsFlush, fault))?;
+        .map_err(|fault| fault_error(operation, fault))?;
     let in_list = InList {
         shared: ptr::from_ref(shared),
         pointers: scratch.pointers().as_ptr(),
@@ -801,6 +802,7 @@ pub(crate) fn flush_inactive(
     flush: FlushFn,
     shared: &Shared,
     flusher: &mut Flusher,
+    operation: Operation,
     input: Events<'_, Event<'_>>,
     output: &mut OutEvents,
 ) -> Result<(), Error> {
@@ -813,6 +815,7 @@ pub(crate) fn flush_inactive(
             capacity: flusher.capacity,
             refused: &mut flusher.refused,
         },
+        operation,
         input,
         output,
     )
@@ -825,6 +828,7 @@ pub(crate) fn flush_audio(
     shared: &Shared,
     capacity: EventCapacity,
     state: &mut RoleState,
+    operation: Operation,
     input: Events<'_, Event<'_>>,
     output: &mut OutEvents,
 ) -> Result<(), Error> {
@@ -837,6 +841,7 @@ pub(crate) fn flush_audio(
             capacity,
             refused: &mut state.refused,
         },
+        operation,
         input,
         output,
     )

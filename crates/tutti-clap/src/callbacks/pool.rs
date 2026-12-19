@@ -57,6 +57,8 @@ unsafe extern "C" fn request_exec(host: *const clap_host, tasks: u32) -> bool {
         let completed = AtomicU32::new(0);
         let task = |index: u32| {
             // An index the pool invents is not one of the plugin's tasks; a task that panics did not complete.
+            #[cfg(feature = "unstable-drafts")]
+            let _scope = crate::call_scope::CallScope::enter(shared.id);
             if index < tasks && shared.guarded_parked(false, || hook.exec(index)) {
                 completed.fetch_add(1, Ordering::AcqRel);
             }

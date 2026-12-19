@@ -86,18 +86,73 @@ impl RoundFrom<Pan> for tutti_units::Pan {
 pub struct Cookie {
     pub(crate) ptr: usize,
     pub(crate) instance: InstanceId,
+    pub(crate) kind: CookieKind,
     pub(crate) epoch: u64,
 }
 
+/// What a cookie was issued for: each kind has its own epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum CookieKind {
+    /// A parameter's (`params.rescan(ALL)` ends its epoch).
+    Param,
+    /// A trigger's (`triggers.rescan(ALL)` ends its epoch).
+    #[cfg(feature = "unstable-drafts")]
+    Trigger,
+}
+
 impl Cookie {
-    /// A cookie the plugin issued in `epoch`.
+    /// A parameter cookie the plugin issued in `epoch`.
     pub(crate) fn issue(ptr: usize, instance: InstanceId, epoch: u64) -> Self {
         Self {
             ptr,
             instance,
+            kind: CookieKind::Param,
             epoch,
         }
     }
+
+    /// A trigger cookie the plugin issued in `epoch`.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn issue_trigger(ptr: usize, instance: InstanceId, epoch: u64) -> Self {
+        Self {
+            ptr,
+            instance,
+            kind: CookieKind::Trigger,
+            epoch,
+        }
+    }
+}
+
+/// The ids of the draft event spaces the host's `event_registry` answers (`query`), so a draft event is
+/// built and read with no lookup.
+///
+/// Each space is named by its extension's id: `"clap.triggers/1"` and `"clap.tuning/2"`.
+#[cfg(feature = "unstable-drafts")]
+pub mod space {
+    /// The space of [`TriggerEvent`](crate::ext::triggers::TriggerEvent) (`clap.triggers/1`).
+    pub const TRIGGERS: u16 = 1;
+    /// The space of [`TuningEvent`](crate::ext::tuning::TuningEvent) (`clap.tuning/2`).
+    pub const TUNING: u16 = 2;
+
+    pub(crate) fn is_typed(space_id: u16) -> bool {
+        space_id == TRIGGERS || space_id == TUNING
+    }
+}
+
+/// Why a [`RawEvent`] is not the draft event it was asked to be.
+#[cfg(feature = "unstable-drafts")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+#[non_exhaustive]
+pub enum DecodeError {
+    /// The event is of another space or type.
+    #[error("the event is of another space or type")]
+    WrongEvent,
+    /// The payload is shorter than the event's struct.
+    #[error("the event is shorter than its struct")]
+    Truncated,
+    /// A field is outside the range CLAP states.
+    #[error("an event field is out of range")]
+    OutOfRange,
 }
 
 bitflags! {
@@ -344,18 +399,23 @@ pub struct RawEvent<'a> {
 }
 
 impl<'a> RawEvent<'a> {
-    /// A raw event of `space_id` and `type_id`, or `None` for the core space (`space_id == 0`).
+    /// A raw event of `space_id` and `type_id`, or `None` for the core space (`space_id == 0`) and, with the
+    /// `unstable-drafts` feature, for the draft spaces, whose events are built from their own types.
     ///
     /// # Examples
     ///
     /// ```
     /// use tutti_clap::events::RawEvent;
     ///
-    /// assert!(RawEvent::new(1, 99, &[1, 2, 3]).is_some());
+    /// assert!(RawEvent::new(7, 99, &[1, 2, 3]).is_some());
     /// assert!(RawEvent::new(0, 5, &[]).is_none());
     /// ```
     #[must_use]
     pub fn new(space_id: u16, type_id: u16, payload: &'a [u8]) -> Option<Self> {
+        #[cfg(feature = "unstable-drafts")]
+        if space::is_typed(space_id) {
+            return None;
+        }
         (space_id != clap_sys::events::CLAP_CORE_EVENT_SPACE_ID).then_some(Self {
             space_id,
             type_id,
@@ -421,6 +481,12 @@ pub enum EventBody<'a> {
     MidiSysex(MidiSysex<'a>),
     /// A MIDI 2.0 UMP.
     Midi2(Midi2),
+    /// A draft trigger (`clap.triggers/1`), in [`space::TRIGGERS`].
+    #[cfg(feature = "unstable-drafts")]
+    Trigger(crate::ext::triggers::TriggerEvent),
+    /// A draft tuning change (`clap.tuning/2`), in [`space::TUNING`].
+    #[cfg(feature = "unstable-drafts")]
+    Tuning(crate::ext::tuning::TuningEvent),
     /// Another event space, or a type this crate does not decode.
     Raw(RawEvent<'a>),
 }

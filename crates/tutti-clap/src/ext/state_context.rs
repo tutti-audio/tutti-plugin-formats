@@ -91,6 +91,18 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
     ///
     /// As [`PluginState::save`](crate::ext::state::PluginState::save).
     pub fn save(&self, out: &mut dyn Write, context: StateContext) -> Result<(), Error> {
+        #[cfg(feature = "unstable-drafts")]
+        if self
+            .shared
+            .state_busy
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(Error::new(
+                Operation::StateContextSave,
+                ErrorKind::Busy,
+                "a background save or load holds the plugin's state",
+            ));
+        }
         let Some(save) = self.view.ext().save else {
             return Err(Error::new(
                 Operation::StateContextSave,
@@ -113,6 +125,18 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
     ///
     /// As [`PluginState::save`](crate::ext::state::PluginState::save), for `input` and `load`.
     pub fn load(&self, input: &mut dyn Read, context: StateContext) -> Result<(), Error> {
+        #[cfg(feature = "unstable-drafts")]
+        if self
+            .shared
+            .state_busy
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(Error::new(
+                Operation::StateContextLoad,
+                ErrorKind::Busy,
+                "a background save or load holds the plugin's state",
+            ));
+        }
         let Some(load) = self.view.ext().load else {
             return Err(Error::new(
                 Operation::StateContextLoad,
