@@ -132,6 +132,8 @@ pub mod fault {
     pub const WEBVIEW_REFUSES: u32 = 16;
     /// `get_uri` answers its length minus the NUL, for a second call that disagrees with the first.
     pub const URI_LENGTH_CHANGES: u32 = 32;
+    /// `plugin_invalidation.get` answers null for index 1, which `count` counted.
+    pub const SOURCE_NULL_SECOND: u32 = 64;
 }
 
 /// Operations of [`tutti_test_host_call`](super::tutti_test_host_call) for the draft host extensions.
@@ -191,6 +193,8 @@ pub mod op {
     pub const BG_IS_CANCELED: u32 = 190;
     /// Reports progress `arg / 100` with the message "step".
     pub const BG_PROGRESS: u32 = 191;
+    /// Returns a hash of the calling thread, as the background calls record theirs.
+    pub const THREAD_HASH: u32 = 192;
     /// `get_extension(DRAFT_HOST_EXTS[arg])` is non-null.
     pub const HAS_DRAFT_EXT: u32 = 199;
 }
@@ -332,11 +336,14 @@ fn arg(which: usize) -> i64 {
     ARGS[which].load(Ordering::SeqCst)
 }
 
+/// A number that names the calling thread: the address of a const-initialised thread-local, which has no
+/// destructor to outlive the library (a `std::thread::current()` has one, which runs after the host unloaded
+/// the plugin).
 fn thread_hash() -> i64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    std::thread::current().id().hash(&mut hasher);
-    (hasher.finish() >> 2) as i64
+    thread_local! {
+        static MARK: u8 = const { 0 };
+    }
+    MARK.with(|mark| ptr::from_ref(mark) as usize as i64)
 }
 
 fn with_i(kind: u32, serial: u32, i: &[i64]) -> Record {
@@ -1387,6 +1394,7 @@ pub(super) unsafe fn host_call(host: *const clap_host, operation: u32, arg: i64)
                 };
                 (e.progress.unwrap())(host, arg as f64 / 100.0, c"step".as_ptr());
             }
+            op::THREAD_HASH => return Some(thread_hash()),
             op::HAS_DRAFT_EXT => {
                 let Some(id) = DRAFT_HOST_EXTS.get(arg as usize) else {
                     return missing;
@@ -1442,6 +1450,9 @@ unsafe extern "C" fn source_get(
     index: u32,
 ) -> *const clap_plugin_invalidation_source {
     // Index 2 and up are not there; the header makes no promise about them.
+    if index == 1 && faulty(fault::SOURCE_NULL_SECOND) {
+        return ptr::null();
+    }
     SOURCES
         .get(index as usize)
         .map_or(ptr::null(), ptr::from_ref)

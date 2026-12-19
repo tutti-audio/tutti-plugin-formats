@@ -267,12 +267,13 @@ impl StateConverter {
                 error.len(),
             )
         };
-        // The streams' failure comes first: the converter's answer is moot after it.
+        // The streams' failure comes first: the converter's answer is moot after it. The streams are asked
+        // only whether they failed; the converter's refusal is its own text below.
         input
-            .finish(operation, accepted)
+            .finish(operation, true)
             .map_err(ConvertError::Stream)?;
         output
-            .finish(operation, accepted)
+            .finish(operation, true)
             .map_err(ConvertError::Stream)?;
         if accepted {
             return Ok(());
