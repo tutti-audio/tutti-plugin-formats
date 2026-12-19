@@ -3,7 +3,7 @@
 
 use tutti_clap::ErrorKind;
 use tutti_clap::events::{
-    Event, EventBody, EventCapacity, Midi, NoteAddress, ParamValue, RawEvent,
+    Event, EventBody, EventCapacity, Midi, NoteAddress, ParamValue, PortIndex, RawEvent,
 };
 use tutti_clap::ext::params::{ParamInfo, ParamInfoFlags};
 use tutti_clap::host::{Host, HostExtensions};
@@ -269,7 +269,7 @@ fn the_default_flush_capacity_is_64_events_and_no_raw_bytes() {
         at(
             k,
             event(EventBody::Midi(Midi {
-                port_index: 0,
+                port_index: PortIndex::new(0).unwrap(),
                 data: [0x90, 60, 100],
             })),
         )
@@ -292,7 +292,7 @@ fn flush_on_the_audio_thread_uses_the_activations_scratch_and_the_processors_cou
     let items = [at(
         0,
         event(EventBody::Midi(Midi {
-            port_index: 0,
+            port_index: PortIndex::new(0).unwrap(),
             data: [0x90, 61, 90],
         })),
     )];

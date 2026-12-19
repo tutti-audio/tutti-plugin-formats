@@ -1,7 +1,7 @@
 //! `process`: what the plugin saw is exactly what the host passed, and every refusal comes before the call.
 
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
-use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
+use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput, ConstantMask};
 use tutti_clap::events::{Transport, TransportFlags};
 use tutti_clap::fixedpoint::{BEATTIME_FACTOR, BeatTime};
 use tutti_clap::plugin::{Active, AudioThread, Plugin, Processor};
@@ -85,7 +85,8 @@ fn the_instrument_sees_the_block_it_was_given_and_its_pointers() {
         .unwrap();
     assert_eq!(status, ProcessStatus::Continue);
     assert_eq!(
-        out[0].constant_mask, 0b11,
+        out[0].constant_mask,
+        ConstantMask::first(2),
         "the plugin's constant mask comes back"
     );
     let records = rig.lib.records();
@@ -151,7 +152,7 @@ fn the_effect_reads_a_separate_input_and_writes_a_separate_output() {
     let input_data: Vec<f32> = (0..2 * FRAMES).map(|i| i as f32).collect();
     let mut buffer = AudioBuffer::from(Planes::new(&input_data, stereo()).unwrap());
     buffer.latency = Samples::new(7);
-    buffer.constant_mask = 0b01;
+    buffer.constant_mask = ConstantMask::NONE.with_constant(0);
     let inputs = [AudioInput::Buffer(buffer)];
     let mut output_data = [0f32; 2 * FRAMES];
     let mut out = [AudioBufferMut::from(
@@ -500,7 +501,8 @@ fn the_process_status_maps_and_an_error_status_is_an_error() {
 fn a_silent_buffer_is_zero_and_constant_on_every_channel() {
     let mut data = [1f32; 2 * FRAMES];
     let silent = AudioBufferMut::silent(PlanesMut::new(&mut data, stereo()).unwrap());
-    assert_eq!(silent.constant_mask, 0b11);
+    assert_eq!(silent.constant_mask, ConstantMask::first(2));
+    assert!(silent.constant_mask.is_constant(1) && !silent.constant_mask.is_constant(2));
     assert!(data.iter().all(|v| *v == 0.0));
 }
 

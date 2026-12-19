@@ -7,9 +7,9 @@ use std::sync::{Arc, Barrier, mpsc};
 
 use tutti_buffers::{ChannelCount, PlanesMut};
 use tutti_clap::ErrorKind;
-use tutti_clap::audio_buffer::AudioBufferMut;
+use tutti_clap::audio_buffer::{AudioBufferMut, ConstantMask};
 use tutti_clap::entry::Entry;
-use tutti_clap::events::{Event, EventBody, Midi, MidiSysex, RawEvent};
+use tutti_clap::events::{Event, EventBody, Midi, MidiSysex, PortIndex, RawEvent};
 use tutti_clap::host::{Changed, HostExtensions, Requests};
 use tutti_clap::process::{OutEvents, Process};
 use tutti_clap_test_plugin::{LOG_TEXT, kind, mode, op};
@@ -48,14 +48,14 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
         at(
             2,
             event(EventBody::MidiSysex(MidiSysex {
-                port_index: 0,
+                port_index: PortIndex::new(0).unwrap(),
                 buffer: &sysex,
             })),
         ),
         at(
             3,
             event(EventBody::Midi(Midi {
-                port_index: 0,
+                port_index: PortIndex::new(0).unwrap(),
                 data: [0x90, 60, 100],
             })),
         ),
@@ -83,7 +83,7 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
                     let flush_items = [at(
                         0,
                         event(EventBody::Midi(Midi {
-                            port_index: 0,
+                            port_index: PortIndex::new(0).unwrap(),
                             data: [0x90, 61, 90],
                         })),
                     )];
@@ -239,7 +239,7 @@ fn the_output_constant_mask_is_the_plugins_answer_and_never_last_blocks() {
     let mut out = [AudioBufferMut::from(
         PlanesMut::new(&mut data, ChannelCount::STEREO).unwrap(),
     )];
-    for expected in [0b11, 0] {
+    for expected in [ConstantMask::first(2), ConstantMask::NONE] {
         audio
             .process(Process::<f32>::new(Samples::new(FRAMES)).audio_outputs(&mut out))
             .unwrap();

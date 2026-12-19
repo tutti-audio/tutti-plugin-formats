@@ -2044,6 +2044,33 @@ unsafe fn push_events(out: &clap_output_events, bad: bool, serial: u32) {
             push(out, &e.header, 1, serial);
             let e = note(3, 0.5);
             push(out, &e.header, 2, serial);
+            // A port index above `i16::MAX` is no note port index: a MIDI, a SysEx and a MIDI 2 event on
+            // port 40000 (refused).
+            let e = clap_event_midi {
+                header: header(size_of::<clap_event_midi>(), 6, CLAP_EVENT_MIDI, 0),
+                port_index: 40000,
+                data: [0x90, 60, 100],
+            };
+            push(out, &e.header, 3, serial);
+            let sysex = [0xF0u8, 0x7D, 0x01, 0xF7];
+            let e = clap_event_midi_sysex {
+                header: header(
+                    size_of::<clap_event_midi_sysex>(),
+                    6,
+                    CLAP_EVENT_MIDI_SYSEX,
+                    0,
+                ),
+                port_index: 40000,
+                buffer: sysex.as_ptr(),
+                size: sysex.len() as u32,
+            };
+            push(out, &e.header, 4, serial);
+            let e = clap_event_midi2 {
+                header: header(size_of::<clap_event_midi2>(), 6, CLAP_EVENT_MIDI2, 0),
+                port_index: 40000,
+                data: [0x4090_3C00, 0xC000_0000, 0, 0],
+            };
+            push(out, &e.header, 5, serial);
             return;
         }
         let e = clap_event_param_value {

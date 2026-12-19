@@ -21,10 +21,10 @@ use tutti_rt_metrics::{Counter, CounterWriter};
 use tutti_units::Samples;
 use tutti_units::{Frame, Losses};
 
-use crate::audio_buffer::{AudioBufferMut, AudioInput};
+use crate::audio_buffer::{AudioBufferMut, AudioInput, ConstantMask};
 use crate::codec::{self, CookieKey, Decoded, Fault, InScratch};
 use crate::error::{Error, ErrorKind, Operation};
-use crate::events::{Event, EventBody, EventCapacity, EventFlags, Transport};
+use crate::events::{Event, EventBody, EventCapacity, EventFlags, PortIndex, Transport};
 use crate::plugin::{PluginPtr, PortDecl, PortLayout, Role, RoleState};
 use crate::shared::Shared;
 
@@ -153,7 +153,7 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
 enum Body {
     Plain(EventBody<'static>),
     Sysex {
-        port_index: u16,
+        port_index: PortIndex,
         start: usize,
         len: usize,
     },
@@ -701,7 +701,7 @@ pub(crate) fn run_process<F: Float>(
                 decl.offset,
                 decl.channels,
                 buffer.latency,
-                buffer.constant_mask,
+                buffer.constant_mask.raw(),
             )?,
             AudioInput::InPlace => {
                 let j = pair_of(layout, decl).ok_or_else(not_pair)?;
@@ -777,7 +777,7 @@ pub(crate) fn run_process<F: Float>(
     drop(scope);
     role.shared.leave_process();
     for (buffer, c) in outputs.iter_mut().zip(&scratch.outputs) {
-        buffer.constant_mask = c.constant_mask;
+        buffer.constant_mask = ConstantMask::from_raw(c.constant_mask);
     }
     match status {
         CLAP_PROCESS_ERROR => Err(refuse(

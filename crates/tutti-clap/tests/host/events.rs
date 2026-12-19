@@ -166,21 +166,21 @@ fn a_note_expression_and_midi_events_arrive_as_the_spec_lays_them_out() {
         at(
             2,
             event(EventBody::Midi(Midi {
-                port_index: 1,
+                port_index: PortIndex::new(1).unwrap(),
                 data: [0x90, 60, 100],
             })),
         ),
         at(
             3,
             event(EventBody::MidiSysex(MidiSysex {
-                port_index: 2,
+                port_index: PortIndex::new(2).unwrap(),
                 buffer: &sysex,
             })),
         ),
         at(
             4,
             event(EventBody::Midi2(Midi2 {
-                port_index: 3,
+                port_index: PortIndex::new(3).unwrap(),
                 data: [0x4090_3C00, 0xC000_0000, 0, 0],
             })),
         ),
@@ -235,7 +235,7 @@ fn input_the_activation_cannot_hold_is_refused_before_the_plugin_is_called() {
     let capacity = crate::fixture::capacity();
     let note = |_: usize| {
         event(EventBody::Midi(Midi {
-            port_index: 0,
+            port_index: PortIndex::new(0).unwrap(),
             data: [0x90, 60, 100],
         }))
     };
@@ -370,7 +370,7 @@ fn the_plugins_events_come_back_decoded_in_order() {
     assert_eq!(
         events[1].value.body,
         EventBody::Midi(Midi {
-            port_index: 0,
+            port_index: PortIndex::new(0).unwrap(),
             data: [0x90, 60, 100]
         })
     );
@@ -379,12 +379,12 @@ fn the_plugins_events_come_back_decoded_in_order() {
     };
     assert_eq!(
         (sysex.port_index, sysex.buffer),
-        (1, &[0xF0, 0x7D, 0x01, 0xF7][..])
+        (PortIndex::new(1).unwrap(), &[0xF0, 0x7D, 0x01, 0xF7][..])
     );
     assert_eq!(
         events[3].value.body,
         EventBody::Midi2(Midi2 {
-            port_index: 2,
+            port_index: PortIndex::new(2).unwrap(),
             data: [0x4090_3C00, 0xC000_0000, 0, 0]
         })
     );
@@ -458,21 +458,22 @@ fn an_event_out_of_order_or_out_of_range_is_refused_and_the_rest_is_kept() {
     rig.lib.set_mode(mode::PUSH_BAD);
     let mut out = OutEvents::with_capacity(16, 256);
     pushed(&mut rig, FRAMES, &mut out);
-    // The plugin pushes: velocity 2.0 at 0 (out of range), a note at 5, a note at 3 (before the last).
+    // The plugin pushes: velocity 2.0 at 0 (out of range), a note at 5, a note at 3 (before the last), then a
+    // MIDI, a SysEx and a MIDI 2 event on port 40000 (past the last note port index).
     let results: Vec<i64> = rig
         .lib
         .of_kind(kind::PUSH_RESULT)
         .iter()
         .map(|r| r.i[0])
         .collect();
-    assert_eq!(results, [0, 1, 0]);
+    assert_eq!(results, [0, 1, 0, 0, 0, 0]);
     assert_eq!(out.len(), 1);
     assert_eq!(out.iter().next().unwrap().offset.get(), 5);
-    assert_eq!(rig.processor.refused_events(), Losses::refused(2));
+    assert_eq!(rig.processor.refused_events(), Losses::refused(5));
     // The list is the app's to empty; the counter is cumulative and not reset by a read.
     out.clear();
     assert!(out.is_empty());
-    assert_eq!(rig.processor.refused_events(), Losses::refused(2));
+    assert_eq!(rig.processor.refused_events(), Losses::refused(5));
 }
 
 #[test]

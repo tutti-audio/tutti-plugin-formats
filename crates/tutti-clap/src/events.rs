@@ -383,7 +383,7 @@ pub struct Transport {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Midi {
     /// The note port.
-    pub port_index: u16,
+    pub port_index: PortIndex,
     /// The message bytes.
     pub data: [u8; 3],
 }
@@ -395,16 +395,16 @@ impl Midi {
     /// # Examples
     ///
     /// ```
-    /// use tutti_clap::events::Midi;
+    /// use tutti_clap::events::{Midi, PortIndex};
     /// use tutti_midi1::data_format::parse_exact;
     ///
     /// let message = parse_exact(&[0xC3, 7]).unwrap();
-    /// let event = Midi::from_message(1, message).unwrap();
+    /// let event = Midi::from_message(PortIndex::new(1).unwrap(), message).unwrap();
     /// assert_eq!(event.data, [0xC3, 7, 0]);
     /// assert_eq!(event.message(), Some(message));
     /// ```
     #[must_use]
-    pub fn from_message(port_index: u16, message: Message) -> Option<Self> {
+    pub fn from_message(port_index: PortIndex, message: Message) -> Option<Self> {
         let data = match message {
             Message::ChannelVoice(channel, voice) => voice.to_bytes(channel).padded(),
             Message::System(system) => system.to_bytes().padded(),
@@ -426,7 +426,7 @@ impl Midi {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MidiSysex<'a> {
     /// The note port.
-    pub port_index: u16,
+    pub port_index: PortIndex,
     /// The message, `F0 .. F7`.
     pub buffer: &'a [u8],
 }
@@ -435,7 +435,7 @@ pub struct MidiSysex<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Midi2 {
     /// The note port.
-    pub port_index: u16,
+    pub port_index: PortIndex,
     /// The packet's words, zero past the message type's size.
     pub data: [u32; 4],
 }
@@ -443,7 +443,7 @@ pub struct Midi2 {
 impl Midi2 {
     /// The event for a UMP.
     #[must_use]
-    pub fn from_ump(port_index: u16, ump: Ump) -> Self {
+    pub fn from_ump(port_index: PortIndex, ump: Ump) -> Self {
         Self {
             port_index,
             data: ump.into(),

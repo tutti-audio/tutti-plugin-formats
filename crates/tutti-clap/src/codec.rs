@@ -268,7 +268,7 @@ fn encode(
             slot,
             clap_event_midi {
                 header: header(size_of::<clap_event_midi>(), time, CLAP_EVENT_MIDI, flags),
-                port_index: m.port_index,
+                port_index: m.port_index.get().unsigned_abs(),
                 data: m.data,
             },
         ),
@@ -281,7 +281,7 @@ fn encode(
                     CLAP_EVENT_MIDI_SYSEX,
                     flags,
                 ),
-                port_index: s.port_index,
+                port_index: s.port_index.get().unsigned_abs(),
                 buffer: s.buffer.as_ptr(),
                 size: u32::try_from(s.buffer.len()).map_err(|_| Fault::OutOfRange)?,
             },
@@ -290,7 +290,7 @@ fn encode(
             slot,
             clap_event_midi2 {
                 header: header(size_of::<clap_event_midi2>(), time, CLAP_EVENT_MIDI2, flags),
-                port_index: m.port_index,
+                port_index: m.port_index.get().unsigned_abs(),
                 data: m.data,
             },
         ),
@@ -561,7 +561,7 @@ impl InScratch {
 pub(crate) enum Decoded<'p> {
     Plain(EventBody<'static>),
     Sysex {
-        port_index: u16,
+        port_index: PortIndex,
         bytes: &'p [u8],
     },
     Raw {
@@ -729,7 +729,7 @@ pub(crate) unsafe fn decode<'p>(
             CLAP_EVENT_MIDI => {
                 let e = read!(clap_event_midi);
                 return plain(EventBody::Midi(Midi {
-                    port_index: e.port_index,
+                    port_index: PortIndex::new(i16::try_from(e.port_index).ok()?)?,
                     data: e.data,
                 }));
             }
@@ -747,7 +747,7 @@ pub(crate) unsafe fn decode<'p>(
                     head.time,
                     flags,
                     Decoded::Sysex {
-                        port_index: e.port_index,
+                        port_index: PortIndex::new(i16::try_from(e.port_index).ok()?)?,
                         bytes,
                     },
                 ));
@@ -755,7 +755,7 @@ pub(crate) unsafe fn decode<'p>(
             CLAP_EVENT_MIDI2 => {
                 let e = read!(clap_event_midi2);
                 return plain(EventBody::Midi2(Midi2 {
-                    port_index: e.port_index,
+                    port_index: PortIndex::new(i16::try_from(e.port_index).ok()?)?,
                     data: e.data,
                 }));
             }
@@ -784,7 +784,7 @@ pub(crate) fn raw<'a>(space_id: u16, type_id: u16, payload: &'a [u8]) -> RawEven
 }
 
 /// A `MidiSysex` over `bytes`.
-pub(crate) fn sysex(port_index: u16, bytes: &[u8]) -> MidiSysex<'_> {
+pub(crate) fn sysex(port_index: PortIndex, bytes: &[u8]) -> MidiSysex<'_> {
     MidiSysex {
         port_index,
         buffer: bytes,
