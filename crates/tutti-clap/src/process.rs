@@ -169,6 +169,11 @@ struct Stored {
 /// the ranges events.h states (velocity, pan, volume, tuning, vibrato, expression, brightness, pressure,
 /// key, channel, port index, note id). `false` is CLAP's own "the host did not take it".
 ///
+/// A plugin's note end ([`EventBody::NoteEnd`]) is the exception to the
+/// time rules: CLAP ignores its time (events.h), so it is taken whatever it says, early, late or past the
+/// block, and stored at the time of the event before it (0 when it is the first), which keeps the list
+/// ordered. Only the list's capacity can refuse it.
+///
 /// `process` empties the list when it starts, so the events are the last block's: read them with
 /// [`iter`](Self::iter) before the next call. [`clear`](Self::clear) empties it early.
 ///
@@ -269,7 +274,18 @@ impl OutEvents {
 
     /// Takes one event; `false` when it is refused.
     fn push(&mut self, time: u32, flags: EventFlags, decoded: Decoded<'_>) -> bool {
-        if self.items.len() >= self.max_events || time >= self.frames {
+        if self.items.len() >= self.max_events {
+            return false;
+        }
+        // A note end's time is ignored (events.h: `NoteEnd(.., time:ignored)`): it is stored at the time of the
+        // event before it, or 0 if none, so the list stays ordered and inside the block.
+        let ends_note = matches!(decoded, Decoded::Plain(EventBody::NoteEnd(_)));
+        let time = if ends_note {
+            self.items.last().map_or(0, |last| last.time)
+        } else {
+            time
+        };
+        if !ends_note && time >= self.frames {
             return false;
         }
         if self.items.last().is_some_and(|last| time < last.time) {

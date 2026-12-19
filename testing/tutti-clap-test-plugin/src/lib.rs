@@ -42,12 +42,12 @@ use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::entry::clap_plugin_entry;
 use clap_sys::events::{
     CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_MIDI_SYSEX, CLAP_EVENT_MIDI2,
-    CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_NOTE_ON, CLAP_EVENT_PARAM_GESTURE_BEGIN,
-    CLAP_EVENT_PARAM_GESTURE_END, CLAP_EVENT_PARAM_MOD, CLAP_EVENT_PARAM_VALUE,
-    CLAP_EVENT_TRANSPORT, clap_event_header, clap_event_midi, clap_event_midi_sysex,
-    clap_event_midi2, clap_event_note, clap_event_note_expression, clap_event_param_gesture,
-    clap_event_param_mod, clap_event_param_value, clap_event_transport, clap_input_events,
-    clap_output_events,
+    CLAP_EVENT_NOTE_END, CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_NOTE_ON,
+    CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_GESTURE_END, CLAP_EVENT_PARAM_MOD,
+    CLAP_EVENT_PARAM_VALUE, CLAP_EVENT_TRANSPORT, clap_event_header, clap_event_midi,
+    clap_event_midi_sysex, clap_event_midi2, clap_event_note, clap_event_note_expression,
+    clap_event_param_gesture, clap_event_param_mod, clap_event_param_value, clap_event_transport,
+    clap_input_events, clap_output_events,
 };
 use clap_sys::ext::ambisonic::{
     CLAP_EXT_AMBISONIC, CLAP_EXT_AMBISONIC_COMPAT, CLAP_PORT_AMBISONIC, clap_ambisonic_config,
@@ -327,6 +327,12 @@ pub mod fault {
     /// `context_menu.populate` also calls `add_item` from a thread of its own (the answer is `i[4]` of the
     /// populated record).
     pub const MENU_ADD_FROM_THREAD: u32 = 1 << 26;
+    /// The factory's descriptor 0 has a blank name (spaces only).
+    pub const DESCRIPTOR_BLANK_NAME: u32 = 1 << 27;
+    /// The factory's descriptor 0 has a blank id (an empty string).
+    pub const DESCRIPTOR_BLANK_ID: u32 = 1 << 28;
+    /// The factory's descriptor 0 has the `clap_version` 0.9.0.
+    pub const DESCRIPTOR_OLD_VERSION: u32 = 1 << 29;
 }
 
 /// Event fields in [`kind::EVENT`] records, by type.
@@ -372,6 +378,10 @@ pub mod mode {
     pub const EXEC_NESTED: u32 = 2048;
     /// A task calls the host's `log` from inside `exec`.
     pub const EXEC_LOGS: u32 = 4096;
+    /// The plugin pushes note ends at times that do not fit the block: a first one at 40, a note on at 5, a
+    /// note end at 2 (before the last event), one at 1000 (past the block), a note on at 7 and a note on
+    /// with a wildcard channel at 8.
+    pub const PUSH_NOTE_ENDS: u32 = 8192;
 }
 
 /// Operations of [`tutti_test_host_call`].
@@ -859,10 +869,53 @@ unsafe extern "C" fn factory_count(_: *const clap_plugin_factory) -> u32 {
     DESCRIPTORS.len() as u32
 }
 
+/// A descriptor whose `id`, `name` or version is broken, as `fault::DESCRIPTOR_*` asks for.
+const fn broken(
+    version: clap_sys::version::clap_version,
+    id: &'static CStr,
+    name: &'static CStr,
+) -> clap_plugin_descriptor {
+    clap_plugin_descriptor {
+        clap_version: version,
+        id: id.as_ptr(),
+        name: name.as_ptr(),
+        vendor: ptr::null(),
+        url: ptr::null(),
+        manual_url: ptr::null(),
+        support_url: ptr::null(),
+        version: ptr::null(),
+        description: ptr::null(),
+        features: NO_FEATURES.0.as_ptr(),
+    }
+}
+
+static BLANK_NAME: clap_plugin_descriptor = broken(CLAP_VERSION, INSTRUMENT_ID, c"   ");
+static BLANK_ID: clap_plugin_descriptor = broken(CLAP_VERSION, c"", c"Blank id");
+static OLD_VERSION: clap_plugin_descriptor = broken(
+    clap_sys::version::clap_version {
+        major: 0,
+        minor: 9,
+        revision: 0,
+    },
+    INSTRUMENT_ID,
+    c"Old version",
+);
+
 unsafe extern "C" fn factory_descriptor(
     _: *const clap_plugin_factory,
     index: u32,
 ) -> *const clap_plugin_descriptor {
+    if index == 0 {
+        for (bit, descriptor) in [
+            (fault::DESCRIPTOR_BLANK_NAME, &BLANK_NAME),
+            (fault::DESCRIPTOR_BLANK_ID, &BLANK_ID),
+            (fault::DESCRIPTOR_OLD_VERSION, &OLD_VERSION),
+        ] {
+            if faulty(bit) {
+                return descriptor;
+            }
+        }
+    }
     DESCRIPTORS
         .get(index as usize)
         .map_or(ptr::null(), |d| d as *const _)
@@ -1940,6 +1993,35 @@ unsafe fn push(
     record(r);
 }
 
+unsafe fn push_note_ends(out: &clap_output_events, serial: u32) {
+    unsafe {
+        let note = |time, type_| clap_event_note {
+            header: header(size_of::<clap_event_note>(), time, type_, 0),
+            note_id: 1,
+            port_index: 0,
+            channel: 0,
+            key: 60,
+            velocity: 0.5,
+        };
+        for (index, (time, type_)) in [
+            (40, CLAP_EVENT_NOTE_END),
+            (5, CLAP_EVENT_NOTE_ON),
+            (2, CLAP_EVENT_NOTE_END),
+            (1000, CLAP_EVENT_NOTE_END),
+            (7, CLAP_EVENT_NOTE_ON),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            push(out, &note(time, type_).header, index as i64, serial);
+        }
+        // A note on with a wildcard channel is invalid (events.h) and refused.
+        let mut wild = note(8, CLAP_EVENT_NOTE_ON);
+        wild.channel = -1;
+        push(out, &wild.header, 5, serial);
+    }
+}
+
 unsafe fn push_events(out: &clap_output_events, bad: bool, serial: u32) {
     unsafe {
         if bad {
@@ -2173,6 +2255,9 @@ unsafe extern "C" fn plugin_process(
             }
             if mode & mode::PUSH_BAD != 0 {
                 push_events(out, true, me.serial);
+            }
+            if mode & mode::PUSH_NOTE_ENDS != 0 {
+                push_note_ends(out, me.serial);
             }
         }
         drafts::in_process(me.host, me.serial, p.out_events);

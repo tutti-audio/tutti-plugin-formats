@@ -64,6 +64,8 @@ pub enum Operation {
     PresetDiscoveryInit,
     /// `clap_preset_discovery_provider::get_metadata`.
     PresetDiscoveryMetadata,
+    /// `clap_plugin_params_origin::get`.
+    ParamsOriginGet,
     /// `clap_plugin_param_indication::set_mapping`.
     ParamIndicationSetMapping,
     /// `clap_plugin_param_indication::set_automation`.
@@ -187,6 +189,7 @@ impl fmt::Display for Operation {
             Self::PresetDiscoveryCreate => "create preset provider",
             Self::PresetDiscoveryInit => "initialize preset provider",
             Self::PresetDiscoveryMetadata => "read preset metadata",
+            Self::ParamsOriginGet => "get parameter origin",
             Self::ParamIndicationSetMapping => "set parameter mapping",
             Self::ParamIndicationSetAutomation => "set parameter automation",
             Self::GuiCreate => "create gui",

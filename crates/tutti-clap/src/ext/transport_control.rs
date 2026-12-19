@@ -36,8 +36,12 @@ pub enum TransportRequest {
     Record(bool),
     /// Toggle recording.
     ToggleRecord,
-    /// Set the tempo in beats per minute, as the plugin gave it.
+    /// Set the tempo in beats per minute, as the plugin gave it. The binding's own rule, which
+    /// transport-control.h does not state: only a finite tempo above 0 is queued; any other is dropped and
+    /// counted in [`Plugin::host_events_lost`](crate::plugin::Plugin::host_events_lost).
     Tempo(f64),
-    /// Set the time signature, numerator and denominator, as in the transport event.
+    /// Set the time signature, numerator and denominator, as in the transport event. The binding's own rule,
+    /// which transport-control.h does not state: a request with a 0 numerator or denominator is dropped and
+    /// counted like a bad tempo.
     TimeSignature(u16, u16),
 }

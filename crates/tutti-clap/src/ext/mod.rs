@@ -6,13 +6,13 @@
 //! [`Active`](crate::plugin::Active) or [`Audio`](crate::plugin::Audio)): a view's methods exist for the
 //! contexts CLAP's thread annotations allow, so a call CLAP forbids in a context does not compile.
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! # use tutti_clap::plugin::{Active, Plugin};
-//! # use tutti_clap::ext::audio_ports::Direction;
-//! // The audio ports scan has to be done while the plugin is deactivated (audio-ports.h): the view of
-//! // an active plugin has no `count`.
-//! fn count(plugin: &mut Plugin<Active>) -> Option<u32> {
-//!     plugin.audio_ports().map(|ports| ports.count(Direction::Input))
+//! # use tutti_clap::id::Id;
+//! // Selecting a port configuration is `[main-thread & !active]` (audio-ports-config.h): the view of an
+//! // active plugin has no `select`.
+//! fn select(plugin: &mut Plugin<Active>, id: Id) {
+//!     let _ = plugin.audio_ports_config().unwrap().select(id);
 //! }
 //! ```
 //!

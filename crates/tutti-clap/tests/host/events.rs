@@ -5,7 +5,7 @@ use tutti_clap::ErrorKind;
 use tutti_clap::audio_buffer::AudioBufferMut;
 use tutti_clap::events::{
     Cookie, Event, EventBody, EventFlags, Expression, Midi, Midi2, MidiSysex, Note, NoteAddress,
-    NoteExpression, NoteId, ParamValue, PortIndex, RawEvent,
+    NoteExpression, NoteId, NoteOn, NoteOnAddress, ParamValue, PortIndex, RawEvent,
 };
 use tutti_clap::plugin::AudioThread;
 use tutti_clap::process::{OutEvents, Process};
@@ -80,8 +80,13 @@ fn note_events_reach_the_plugin_with_their_address_velocity_time_and_flags() {
     let mut rig = rig(INSTRUMENT);
     let mut audio = start(&mut rig.processor, &rig.lib);
     let velocity = Velocity::new(0.75).unwrap();
-    let note = Note {
-        address: address(5, 1, 2, 60),
+    let on = NoteOn {
+        address: NoteOnAddress {
+            note_id: NoteId::new(5),
+            port_index: PortIndex::new(1).unwrap(),
+            channel: MidiChannel::new(2).unwrap(),
+            key: NoteNumber::new(60).unwrap(),
+        },
         velocity,
     };
     let wildcard = NoteAddress::default();
@@ -90,7 +95,7 @@ fn note_events_reach_the_plugin_with_their_address_velocity_time_and_flags() {
             3,
             Event {
                 flags: EventFlags::IS_LIVE,
-                body: EventBody::NoteOn(note),
+                body: EventBody::NoteOn(on),
             },
         ),
         at(
@@ -335,7 +340,7 @@ fn input_the_activation_cannot_hold_is_refused_before_the_plugin_is_called() {
     block(&mut audio, FRAMES, &edge, None).unwrap();
 }
 
-fn pushed(rig: &mut Rig, frames: usize, out: &mut OutEvents) {
+pub(crate) fn pushed(rig: &mut Rig, frames: usize, out: &mut OutEvents) {
     let mut audio = start(&mut rig.processor, &rig.lib);
     block(&mut audio, frames, &[], Some(out)).unwrap();
 }

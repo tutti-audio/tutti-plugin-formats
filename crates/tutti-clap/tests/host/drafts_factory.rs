@@ -50,6 +50,21 @@ fn a_source_the_factory_counted_but_did_not_give_is_an_error_not_the_end() {
 }
 
 #[test]
+fn a_source_whose_directory_is_not_absolute_is_refused() {
+    let lib = Lib::plain();
+    lib.set_draft_fault(fault::SOURCE_RELATIVE_SECOND);
+    let entry = lib.entry();
+    let factory = entry.plugin_invalidation_factory().unwrap();
+    let mut sources = factory.sources();
+    assert!(sources.next().unwrap().is_ok());
+    assert_eq!(
+        sources.next().unwrap().unwrap_err().kind(),
+        ErrorKind::Refused,
+        "plugin-invalidation.h: the directory must be absolute"
+    );
+}
+
+#[test]
 fn a_refresh_answers_what_the_factory_answered() {
     let lib = Lib::plain();
     let entry = lib.entry();

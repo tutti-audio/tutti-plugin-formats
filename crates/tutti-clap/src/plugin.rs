@@ -150,10 +150,18 @@ pub(crate) unsafe fn read_descriptor(
     let missing = || {
         Error::new(
             Operation::Descriptor,
-            ErrorKind::InvalidInput,
+            ErrorKind::Refused,
             "a descriptor has no id or name",
         )
     };
+    let version = Version::from_raw(d.clap_version);
+    if !version.is_compatible() {
+        return Err(Error::new(
+            Operation::Descriptor,
+            ErrorKind::Incompatible,
+            "a descriptor's clap_version is not compatible",
+        ));
+    }
     // SAFETY: the caller's contract covers every string of the descriptor.
     unsafe {
         let mut features = Vec::new();
@@ -164,10 +172,16 @@ pub(crate) unsafe fn read_descriptor(
                 at = at.add(1);
             }
         }
+        // plugin.h calls `id` and `name` mandatory: a blank one is as good as none.
+        let mandatory = |s| {
+            optional(s)?
+                .filter(|text| !text.trim().is_empty())
+                .ok_or_else(missing)
+        };
         Ok(Some(Descriptor {
-            clap_version: Version::from_raw(d.clap_version),
-            id: optional(d.id)?.ok_or_else(missing)?,
-            name: optional(d.name)?.ok_or_else(missing)?,
+            clap_version: version,
+            id: mandatory(d.id)?,
+            name: mandatory(d.name)?,
             vendor: optional(d.vendor)?,
             url: optional(d.url)?,
             manual_url: optional(d.manual_url)?,
@@ -1983,7 +1997,8 @@ impl AudioThread<'_> {
     /// # Errors
     ///
     /// The refusals above, [`ErrorKind::NotProcessing`] when the plugin is not processing, and
-    /// [`ErrorKind::Refused`] when the plugin returns `CLAP_PROCESS_ERROR`.
+    /// [`ErrorKind::Refused`] when the plugin returns `CLAP_PROCESS_ERROR`: the output buffers then hold what
+    /// the plugin wrote before it failed, and the caller must discard them (process.h gives them no meaning).
     pub fn process<F: tutti_buffers::Float>(
         &mut self,
         process: crate::process::Process<'_, '_, '_, F>,

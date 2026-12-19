@@ -126,7 +126,9 @@ impl Cookie {
 /// The ids of the draft event spaces the host's `event_registry` answers (`query`), so a draft event is
 /// built and read with no lookup.
 ///
-/// Each space is named by its extension's id: `"clap.triggers/1"` and `"clap.tuning/2"`.
+/// Each space is named by its extension's id: `"clap.triggers/1"` and `"clap.tuning/2"`. The host's
+/// `event_registry` also answers the name `"clap.core"` for the core space 0: that name is the binding's own,
+/// since events.h gives the core space none.
 #[cfg(feature = "unstable-drafts")]
 pub mod space {
     /// The space of [`TriggerEvent`](crate::ext::triggers::TriggerEvent) (`clap.triggers/1`).
@@ -203,7 +205,69 @@ pub struct NoteAddress {
     pub key: Option<NoteNumber>,
 }
 
-/// A note-on or note-off: where, and how hard.
+/// The address of a note-on: the port, channel and key are always named, since events.h calls a note-on with a
+/// `-1` (wildcard) for any of them invalid. Only the note id may be unknown (`None` is `-1`, "not
+/// tracked").
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::events::{NoteAddress, NoteOnAddress, PortIndex};
+/// use tutti_midi1::MidiChannel;
+/// use tutti_midi1::channel_voice::NoteNumber;
+///
+/// let address = NoteOnAddress {
+///     note_id: None,
+///     port_index: PortIndex::new(0).unwrap(),
+///     channel: MidiChannel::new(1).unwrap(),
+///     key: NoteNumber::new(60).unwrap(),
+/// };
+/// let wide = NoteAddress::from(address);
+/// assert_eq!(wide.key, Some(address.key));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NoteOnAddress {
+    /// The note id, as the host numbered the note.
+    pub note_id: Option<NoteId>,
+    /// The note port.
+    pub port_index: PortIndex,
+    /// The MIDI channel.
+    pub channel: MidiChannel,
+    /// The key.
+    pub key: NoteNumber,
+}
+
+impl From<NoteOnAddress> for NoteAddress {
+    fn from(a: NoteOnAddress) -> Self {
+        NoteAddress {
+            note_id: a.note_id,
+            port_index: Some(a.port_index),
+            channel: Some(a.channel),
+            key: Some(a.key),
+        }
+    }
+}
+
+/// A note-on: where, and how hard. Its address has no wildcard, so an invalid note-on cannot be built:
+///
+/// ```compile_fail,E0308
+/// use tutti_clap::events::{NoteOn, NoteOnAddress};
+/// use tutti_units::Velocity;
+///
+/// let _ = NoteOn {
+///     address: NoteOnAddress { note_id: None, port_index: None, channel: None, key: None },
+///     velocity: Velocity::new(0.5).unwrap(),
+/// };
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoteOn {
+    /// The note it names.
+    pub address: NoteOnAddress,
+    /// The velocity.
+    pub velocity: Velocity,
+}
+
+/// A note-off: where, and how hard.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Note {
     /// The note it names.
@@ -460,7 +524,7 @@ impl<'a> RawEvent<'a> {
 #[non_exhaustive]
 pub enum EventBody<'a> {
     /// A note starts.
-    NoteOn(Note),
+    NoteOn(NoteOn),
     /// A note is released.
     NoteOff(Note),
     /// A note stops at once. It carries no velocity (events.h:157-159).

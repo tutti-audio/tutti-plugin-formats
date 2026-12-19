@@ -3,18 +3,19 @@
 use std::marker::PhantomData;
 
 use clap_sys::ext::draft::params_origin::{CLAP_EXT_PARAMS_ORIGIN, clap_plugin_params_origin};
-use tutti_units::ParamId;
 
+use crate::error::{Error, ErrorKind, Operation};
 use crate::ext::View;
+use crate::ext::params::{ParamInfo, ParamInfoFlags};
 use crate::plugin::{Main, PluginPtr};
 
 /// The plugin's parameter origins (`clap_plugin_params_origin`).
 ///
-/// The binding keeps no parameter table, so the caller keeps CLAP's rule on the answer: the host must not ask
-/// for a parameter with the `IS_ENUM` flag, and the answer is in the parameter's `[min, max]` range, an
-/// integer if the parameter is `IS_STEPPED`. After a [`ParamRescan::ALL`](crate::ext::params::ParamRescan::ALL)
-/// every origin read before is invalid. The plugin tells the host an origin changed with
-/// [`Changed::PARAMS_ORIGIN`](crate::host::Changed::PARAMS_ORIGIN).
+/// [`get`](Self::get) keeps CLAP's rules from the parameter's [`ParamInfo`]: it does not ask for a parameter
+/// with the `IS_ENUM` flag, and it refuses an answer outside the parameter's `[min, max]` range, or one that
+/// is not an integer for an `IS_STEPPED` parameter. After a
+/// [`ParamRescan::ALL`](crate::ext::params::ParamRescan::ALL) every origin read before is invalid. The plugin
+/// tells the host an origin changed with [`Changed::PARAMS_ORIGIN`](crate::host::Changed::PARAMS_ORIGIN).
 #[derive(Debug)]
 pub struct PluginParamsOrigin<'a, C> {
     view: View<'a, clap_plugin_params_origin>,
@@ -29,14 +30,40 @@ impl<C: Main> PluginParamsOrigin<'_, C> {
         })
     }
 
-    /// The origin of parameter `id` (`[main-thread]`); `None` when the parameter has none, or the plugin
-    /// answers a value that is not finite (a plain value is never NaN or infinite).
-    #[must_use]
-    pub fn get(&mut self, id: ParamId) -> Option<f64> {
-        let get = self.view.ext().get?;
+    /// The origin of the parameter `param` describes (`[main-thread]`); `Ok(None)` when the parameter has
+    /// none.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`], without calling the plugin, for an `IS_ENUM` parameter (params-origin.h:
+    /// the host must not ask for one); [`ErrorKind::Refused`] when the plugin answers a value that is not
+    /// finite, outside `[min_value, max_value]`, or not an integer for an `IS_STEPPED` parameter.
+    pub fn get(&mut self, param: &ParamInfo) -> Result<Option<f64>, Error> {
+        let error = |kind, reason| Error::new(Operation::ParamsOriginGet, kind, reason);
+        if param.flags.contains(ParamInfoFlags::IS_ENUM) {
+            return Err(error(
+                ErrorKind::InvalidInput,
+                "an enum parameter has no origin to ask for",
+            ));
+        }
+        let Some(get) = self.view.ext().get else {
+            return Ok(None);
+        };
         let mut value = 0.0;
         // SAFETY: the plugin's own function; `value` is a writable `f64`.
-        let known = unsafe { get(self.view.plugin(), id.get(), &raw mut value) };
-        (known && value.is_finite()).then_some(value)
+        if !unsafe { get(self.view.plugin(), param.id.get(), &raw mut value) } {
+            return Ok(None);
+        }
+        let stepped = param.flags.contains(ParamInfoFlags::IS_STEPPED);
+        if !value.is_finite()
+            || !(param.min_value..=param.max_value).contains(&value)
+            || (stepped && value.fract() != 0.0)
+        {
+            return Err(error(
+                ErrorKind::Refused,
+                "the plugin's origin is outside the parameter's range, or not an integer for a stepped one",
+            ));
+        }
+        Ok(Some(value))
     }
 }

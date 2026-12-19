@@ -22,8 +22,8 @@ use tutti_units::{Amplitude, Normalized, ParamId, Semitones, Velocity};
 
 use crate::events::{
     Cookie, CookieKind, Event, EventBody, EventCapacity, EventFlags, Expression, Midi, Midi2,
-    MidiSysex, Note, NoteAddress, NoteExpression, NoteId, Pan, ParamMod, ParamValue, PortIndex,
-    RawEvent, Transport, TransportFlags,
+    MidiSysex, Note, NoteAddress, NoteExpression, NoteId, NoteOn, NoteOnAddress, Pan, ParamMod,
+    ParamValue, PortIndex, RawEvent, Transport, TransportFlags,
 };
 use crate::fixedpoint::{BeatTime, SecTime};
 use crate::plugin::InstanceId;
@@ -160,7 +160,7 @@ fn encode(
                 time,
                 flags,
                 CLAP_EVENT_NOTE_ON,
-                &n.address,
+                &n.address.into(),
                 n.velocity.get(),
             ),
         ),
@@ -647,14 +647,21 @@ pub(crate) unsafe fn decode<'p>(
         match head.type_ {
             CLAP_EVENT_NOTE_ON | CLAP_EVENT_NOTE_OFF => {
                 let e = read!(clap_event_note);
-                let note = Note {
-                    address: read_address(e.note_id, e.port_index, e.channel, e.key)?,
-                    velocity: Velocity::new(e.velocity)?,
-                };
+                let address = read_address(e.note_id, e.port_index, e.channel, e.key)?;
+                let velocity = Velocity::new(e.velocity)?;
                 return plain(if head.type_ == CLAP_EVENT_NOTE_ON {
-                    EventBody::NoteOn(note)
+                    // A note-on with a wildcard port, channel or key is invalid (events.h): refused.
+                    EventBody::NoteOn(NoteOn {
+                        address: NoteOnAddress {
+                            note_id: address.note_id,
+                            port_index: address.port_index?,
+                            channel: address.channel?,
+                            key: address.key?,
+                        },
+                        velocity,
+                    })
                 } else {
-                    EventBody::NoteOff(note)
+                    EventBody::NoteOff(Note { address, velocity })
                 });
             }
             CLAP_EVENT_NOTE_CHOKE | CLAP_EVENT_NOTE_END => {

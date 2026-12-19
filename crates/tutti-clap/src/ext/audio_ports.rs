@@ -20,7 +20,7 @@ use clap_sys::id::CLAP_INVALID_ID;
 
 use crate::ext::{View, field};
 use crate::id::Id;
-use crate::plugin::{Inactive, Main};
+use crate::plugin::Main;
 
 /// Whether a port takes audio in or gives it out (`is_input`).
 ///
@@ -129,7 +129,8 @@ bitflags! {
     /// `clap_audio_port_info::flags`.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     pub struct AudioPortFlags: u32 {
-        /// The main audio input or output: there is at most one of each, at index 0.
+        /// The main audio input or output: there is at most one of each, at index 0. The binding passes the
+        /// plugin's flags through without checking that rule.
         const IS_MAIN = CLAP_AUDIO_PORT_IS_MAIN;
         /// The port can be used with 64-bit audio.
         const SUPPORTS_64BITS = CLAP_AUDIO_PORT_SUPPORTS_64BITS;
@@ -204,8 +205,10 @@ impl AudioPortInfo {
 
 /// The audio ports a plugin describes (`clap_plugin_audio_ports`).
 ///
-/// "The audio ports scan has to be done while the plugin is deactivated": the methods exist on the view of
-/// an [`Inactive`] plugin.
+/// "The audio ports scan has to be done while the plugin is deactivated" (audio-ports.h), but the plugin may
+/// rescan its port names while it is active (`CLAP_AUDIO_PORTS_RESCAN_NAMES`), and the host reads them right
+/// away: the reads exist on the view of an [`Inactive`](crate::plugin::Inactive) or an [`Active`](crate::plugin::Active) plugin. Only
+/// the app's use of what it reads (a new activation, a new port layout) waits for the plugin to be inactive.
 ///
 /// # Examples
 ///
@@ -233,7 +236,7 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
     }
 }
 
-impl PluginAudioPorts<'_, Inactive> {
+impl<C: Main> PluginAudioPorts<'_, C> {
     /// The number of ports in one direction (`[main-thread]`); 0 when the plugin has no `count`.
     #[must_use]
     pub fn count(&self, direction: Direction) -> u32 {

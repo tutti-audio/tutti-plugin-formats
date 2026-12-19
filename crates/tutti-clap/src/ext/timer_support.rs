@@ -32,7 +32,7 @@ use crate::plugin::{Main, PluginPtr};
 pub struct Timer {
     /// The id the binding gave the plugin, which [`PluginTimerSupport::on_timer`] takes.
     pub id: Id,
-    /// The period the plugin asked for. CLAP lets a host adjust a short period; the binding keeps what was
+    /// The period the plugin asked for, at least 1 ms (a period of 0 is refused when it is registered). CLAP lets a host adjust a short period; the binding keeps what was
     /// asked, and the app that schedules it may adjust it (30 Hz should be allowed).
     pub period: Duration,
 }

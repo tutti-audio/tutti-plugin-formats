@@ -12,7 +12,7 @@ use clap_sys::ext::note_ports::{
 use crate::ext::audio_ports::Direction;
 use crate::ext::{View, field};
 use crate::id::Id;
-use crate::plugin::{Inactive, Main, PluginPtr};
+use crate::plugin::{Main, PluginPtr};
 
 bitflags! {
     /// The note dialects a port speaks (`clap_note_dialect`, as a set).
@@ -110,8 +110,9 @@ pub struct NotePortInfo {
 
 /// The note ports a plugin describes (`clap_plugin_note_ports`).
 ///
-/// "The note ports scan has to be done while the plugin is deactivated": the methods exist on the view of an
-/// [`Inactive`] plugin.
+/// "The note ports scan has to be done while the plugin is deactivated" (note-ports.h), but the plugin may
+/// rescan its port names while it is active (`CLAP_NOTE_PORTS_RESCAN_NAMES`), and the host reads them right
+/// away: the reads exist on the view of an [`Inactive`](crate::plugin::Inactive) or an [`Active`](crate::plugin::Active) plugin.
 #[derive(Debug)]
 pub struct PluginNotePorts<'a, C> {
     view: View<'a, clap_plugin_note_ports>,
@@ -127,7 +128,7 @@ impl<C: Main> PluginNotePorts<'_, C> {
     }
 }
 
-impl PluginNotePorts<'_, Inactive> {
+impl<C: Main> PluginNotePorts<'_, C> {
     /// The number of ports in one direction (`[main-thread]`); 0 when the plugin has no `count`.
     #[must_use]
     pub fn count(&self, direction: Direction) -> u32 {

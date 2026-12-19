@@ -7,6 +7,7 @@ use tutti_clap::ext::audio_ports::{Direction, PortType};
 use tutti_clap::ext::configurable_audio_ports::PortDetails;
 use tutti_clap::ext::gui::{Embedding, WindowApi};
 use tutti_clap::ext::mini_curve_display::{CurveData, CurveKind};
+use tutti_clap::ext::params::{ParamInfo, ParamInfoFlags};
 use tutti_clap::ext::project_location::{LocationKind, ProjectLocationElement, TrackKind};
 use tutti_clap::ext::resource_directory::DirectoryAccess;
 use tutti_clap::ext::triggers::{TriggerEvent, TriggerInfoFlags};
@@ -33,6 +34,19 @@ fn rig() -> (Lib, tutti_clap::plugin::Plugin) {
     lib.set_draft_exts(ext::ALL);
     let plugin = make_with(&lib, &host(), INSTRUMENT, None);
     (lib, plugin)
+}
+
+fn param(id: u32, flags: ParamInfoFlags) -> ParamInfo {
+    ParamInfo {
+        id: ParamId::new(id),
+        flags,
+        cookie: None,
+        name: "p".into(),
+        module: String::new(),
+        min_value: 0.0,
+        max_value: 1.0,
+        default_value: 0.0,
+    }
 }
 
 fn only(lib: &Lib, kind: u32) -> tutti_clap_test_plugin::Record {
@@ -139,8 +153,55 @@ fn the_octave_reaches_the_plugin_and_an_origin_is_none_when_the_plugin_has_none(
     plugin.octave_number().unwrap().set_note60_octave(-2);
     assert_eq!(only(&lib, kind::D_OCTAVE).i[0], -2);
     let mut origin = plugin.params_origin().unwrap();
-    assert_eq!(origin.get(ParamId::new(5)), Some(0.25));
-    assert_eq!(origin.get(ParamId::new(6)), None);
+    assert_eq!(
+        origin.get(&param(5, ParamInfoFlags::empty())).unwrap(),
+        Some(0.25)
+    );
+    assert_eq!(
+        origin.get(&param(6, ParamInfoFlags::empty())).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn an_origin_keeps_the_rules_of_params_origin_h() {
+    let (_lib, mut plugin) = rig();
+    let mut origin = plugin.params_origin().unwrap();
+    let stepped = |id, max| {
+        let mut info = param(id, ParamInfoFlags::IS_STEPPED);
+        info.max_value = max;
+        info
+    };
+    let kind_of = |result: Result<Option<f64>, tutti_clap::Error>| result.unwrap_err().kind();
+    assert_eq!(
+        kind_of(origin.get(&param(
+            5,
+            ParamInfoFlags::IS_ENUM | ParamInfoFlags::IS_STEPPED
+        ))),
+        ErrorKind::InvalidInput,
+        "the host does not ask for an enum parameter"
+    );
+    assert_eq!(
+        kind_of(origin.get(&param(8, ParamInfoFlags::empty()))),
+        ErrorKind::Refused,
+        "7.5 is outside [0, 1]"
+    );
+    assert_eq!(
+        kind_of(origin.get(&param(11, ParamInfoFlags::empty()))),
+        ErrorKind::Refused,
+        "NaN is no value"
+    );
+    assert_eq!(
+        kind_of(origin.get(&stepped(9, 4.0))),
+        ErrorKind::Refused,
+        "0.5 is not an integer for a stepped parameter"
+    );
+    assert_eq!(origin.get(&stepped(10, 4.0)).unwrap(), Some(3.0));
+    assert_eq!(
+        origin.get(&param(12, ParamInfoFlags::empty())).unwrap(),
+        Some(0.75),
+        "a plain parameter takes any value in range"
+    );
 }
 
 #[test]

@@ -139,6 +139,8 @@ pub mod fault {
     pub const URI_LENGTH_CHANGES: u32 = 32;
     /// `plugin_invalidation.get` answers null for index 1, which `count` counted.
     pub const SOURCE_NULL_SECOND: u32 = 64;
+    /// `plugin_invalidation.get` answers the relative directory `plugins/clap` for index 1.
+    pub const SOURCE_RELATIVE_SECOND: u32 = 1 << 20;
     /// `resource_directory.get_file_path` answers `a/../../x` for index 1.
     pub const FILE_TRAVERSAL: u32 = 128;
     /// It answers the absolute `/etc/passwd` for index 1.
@@ -549,14 +551,20 @@ static ORIGIN: clap_plugin_params_origin = clap_plugin_params_origin {
     get: Some(origin_get),
 };
 
-/// Parameter 5 has the origin 0.25; the others have none.
+/// Parameter 5 has the origin 0.25, 8 has 7.5, 9 has 0.5, 10 has 3.0 and 11 has NaN; the others have none.
+/// Every id is answered, whatever the host knows of the parameter, so the host's rules are its own.
 unsafe extern "C" fn origin_get(_: *const clap_plugin, id: u32, out: *mut f64) -> bool {
-    if id == 5 {
-        unsafe { *out = 0.25 };
-        true
-    } else {
-        false
-    }
+    let value = match id {
+        5 => 0.25,
+        8 => 7.5,
+        9 => 0.5,
+        10 => 3.0,
+        11 => f64::NAN,
+        12 => 0.75,
+        _ => return false,
+    };
+    unsafe { *out = value };
+    true
 }
 
 static LOCATION: clap_plugin_project_location = clap_plugin_project_location {
@@ -1493,6 +1501,12 @@ static SOURCES: [clap_plugin_invalidation_source; 2] = [
     },
 ];
 
+static RELATIVE_SOURCE: clap_plugin_invalidation_source = clap_plugin_invalidation_source {
+    directory: c"plugins/clap".as_ptr(),
+    filename_glob: c"*.clap".as_ptr(),
+    recursive_scan: false,
+};
+
 unsafe extern "C" fn source_count(_: *const clap_plugin_invalidation_factory) -> u32 {
     2
 }
@@ -1504,6 +1518,9 @@ unsafe extern "C" fn source_get(
     // Index 2 and up are not there; the header makes no promise about them.
     if index == 1 && faulty(fault::SOURCE_NULL_SECOND) {
         return ptr::null();
+    }
+    if index == 1 && faulty(fault::SOURCE_RELATIVE_SECOND) {
+        return &RELATIVE_SOURCE;
     }
     SOURCES
         .get(index as usize)

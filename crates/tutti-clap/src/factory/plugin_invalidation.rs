@@ -71,7 +71,7 @@ impl<'a> PluginInvalidationFactory<'a> {
 
     /// The sources, in index order (`[thread-safe]`): the count is read now, and each item asks the
     /// factory for one index. An index the factory counted and then refuses, or a source that breaks a rule
-    /// (a text that is not UTF-8, a null directory or glob), is an `Err`, as a refused entry of
+    /// (a text that is not UTF-8, a null directory or glob, a directory that is not absolute), is an `Err`, as a refused entry of
     /// `fs::read_dir` is.
     pub fn sources(&self) -> Sources<'_> {
         let end = self.vtable().count.map_or(0, |count| {
@@ -159,8 +159,17 @@ impl Iterator for Sources<'_> {
             return Some(Err(refused("the factory refused a source it counted")));
         };
         Some((|| {
+            let directory = PathBuf::from(text(operation, source.directory)?);
+            if !directory.is_absolute() {
+                // plugin-invalidation.h: "the directory must be absolute".
+                return Err(Error::new(
+                    operation,
+                    ErrorKind::Refused,
+                    "a source's directory is not absolute",
+                ));
+            }
             Ok(InvalidationSource {
-                directory: PathBuf::from(text(operation, source.directory)?),
+                directory,
                 filename_glob: text(operation, source.filename_glob)?,
                 recursive_scan: source.recursive_scan,
             })

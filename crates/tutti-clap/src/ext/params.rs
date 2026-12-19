@@ -100,6 +100,11 @@ bitflags! {
 }
 
 /// One parameter (`clap_param_info`).
+///
+/// The binding checks what it needs to be safe: the values are finite and the default is within
+/// `[min_value, max_value]`. It passes the rest of what params.h says through as the plugin declared it,
+/// without checking: that `IS_ENUM` implies `IS_STEPPED`, that `IS_BYPASS` is stepped from 0 to 1 and that a
+/// plugin has at most one bypass parameter. An app that relies on them checks them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParamInfo {
     /// The parameter's stable id.
