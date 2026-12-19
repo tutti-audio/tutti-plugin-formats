@@ -57,6 +57,84 @@
 //! is_send::<tutti_clap::ActivateError>();
 //! ```
 //!
+//! # The typestate's edges
+//!
+//! A plugin is `Plugin<Inactive>` until `activate`, which gives a `Plugin<Active>` and the audio-thread
+//! [`Processor`](plugin::Processor); `deactivate` gives the `Inactive` plugin back. A call off an edge does
+//! not compile, and each block below names one and fails for that reason.
+//!
+//! An active plugin cannot be activated again:
+//!
+//! ```compile_fail,E0599
+//! use tutti_clap::plugin::{Active, Plugin};
+//! fn again(plugin: Plugin<Active>) {
+//!     let _ = plugin.activate(todo!(), todo!(), todo!(), todo!());
+//! }
+//! ```
+//!
+//! An inactive plugin cannot be deactivated:
+//!
+//! ```compile_fail,E0599
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//! fn never_active(plugin: Plugin<Inactive>) {
+//!     let _ = plugin.deactivate();
+//! }
+//! ```
+//!
+//! The audio thread's calls belong to [`AudioThread`](plugin::AudioThread), not to the main-thread handle:
+//!
+//! ```compile_fail,E0599
+//! use tutti_clap::plugin::{Active, Plugin};
+//! fn on_main(plugin: &mut Plugin<Active>) {
+//!     let _ = plugin.start_processing();
+//! }
+//! ```
+//!
+//! ```compile_fail,E0599
+//! use tutti_clap::plugin::{Active, Plugin};
+//! fn on_main(plugin: &mut Plugin<Active>) {
+//!     let _ = plugin.process(todo!::<tutti_clap::process::Process<'_, '_, '_, f32>>());
+//! }
+//! ```
+//!
+//! A block of `f32` takes `f32` buffers:
+//!
+//! ```compile_fail,E0308
+//! use tutti_clap::audio_buffer::AudioBufferMut;
+//! use tutti_clap::process::Process;
+//! use tutti_units::Samples;
+//! fn mixed(out: &mut [AudioBufferMut<'_, f64>]) {
+//!     let _ = Process::<f32>::new(Samples::new(64)).audio_outputs(out);
+//! }
+//! ```
+//!
+//! A text a view writes into the caller's buffer does not outlive the buffer:
+//!
+//! ```compile_fail,E0597
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//! use tutti_units::ParamId;
+//! fn outlives(plugin: &mut Plugin<Inactive>) {
+//!     let params = plugin.params().unwrap();
+//!     let text;
+//!     {
+//!         let mut buffer = [0u8; 32];
+//!         text = params.value_to_text(ParamId::new(1), 0.5, &mut buffer);
+//!     }
+//!     let _ = text;
+//! }
+//! ```
+//!
+//! A view borrows the plugin mutably, so two views of one plugin are never alive together:
+//!
+//! ```compile_fail,E0499
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//! fn two(plugin: &mut Plugin<Inactive>) {
+//!     let params = plugin.params();
+//!     let state = plugin.state();
+//!     let _ = (params, state);
+//! }
+//! ```
+//!
 //! # Dependencies in the public API
 //!
 //! Every dependency crate whose types the API names is re-exported at the root, so an app writes
@@ -168,3 +246,22 @@ pub use error::{
 /// ```
 #[cfg(not(feature = "unstable-drafts"))]
 const _DRAFTS_ARE_ABSENT: () = ();
+
+/// A plugin whose background activation is running is `Plugin<Activating>`: it has no `activate` and no
+/// `params` of an inactive plugin, which would race the job.
+///
+/// ```compile_fail,E0599
+/// use tutti_clap::plugin::{Activating, Plugin};
+/// fn racing(plugin: Plugin<Activating>) {
+///     let _ = plugin.activate(todo!(), todo!(), todo!(), todo!());
+/// }
+/// ```
+///
+/// ```compile_fail,E0599
+/// use tutti_clap::plugin::{Activating, Plugin};
+/// fn racing(plugin: &mut Plugin<Activating>) {
+///     let _ = plugin.params();
+/// }
+/// ```
+#[cfg(feature = "unstable-drafts")]
+const _TRANSITIONS_HAVE_NO_INACTIVE_CALLS: () = ();
