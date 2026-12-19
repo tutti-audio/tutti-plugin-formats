@@ -72,7 +72,9 @@ pub struct PluginStateContext<'a, C> {
 
 impl<C> fmt::Debug for PluginStateContext<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginStateContext").finish_non_exhaustive()
+        f.debug_struct("PluginStateContext")
+            .field("view", &self.view)
+            .finish_non_exhaustive()
     }
 }
 

@@ -161,6 +161,7 @@ impl<'a, F: Float> AudioBufferMut<'a, F> {
 
 /// An input port of a block.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub enum AudioInput<'a, F: Float> {
     /// The port's own buffer.
     Buffer(AudioBuffer<'a, F>),

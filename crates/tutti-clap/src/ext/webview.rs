@@ -30,7 +30,9 @@ pub struct PluginWebview<'a, C> {
 
 impl<C> fmt::Debug for PluginWebview<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginWebview").finish_non_exhaustive()
+        f.debug_struct("PluginWebview")
+            .field("view", &self.view)
+            .finish_non_exhaustive()
     }
 }
 

@@ -93,3 +93,13 @@ fn a_name_is_one_value_whichever_way_it_is_spelled() {
     }
     assert_eq!(PortType::from("vendor.quad").to_string(), "vendor.quad");
 }
+
+#[test]
+fn an_extension_views_debug_names_the_plugin_it_belongs_to() {
+    let lib = Lib::plain();
+    let mut plugin = crate::fixture::make(&lib.entry(), crate::fixture::INSTRUMENT);
+    let text = format!("{:?}", plugin.params().unwrap());
+    assert!(text.contains("plugin: 0x"), "{text}");
+    let text = format!("{:?}", plugin.audio_ports().unwrap());
+    assert!(text.contains("plugin: 0x"), "{text}");
+}

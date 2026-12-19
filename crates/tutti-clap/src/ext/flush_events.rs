@@ -31,7 +31,9 @@ pub struct PluginFlushEvents<'a, C> {
 
 impl<C> fmt::Debug for PluginFlushEvents<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginFlushEvents").finish_non_exhaustive()
+        f.debug_struct("PluginFlushEvents")
+            .field("view", &self.view)
+            .finish_non_exhaustive()
     }
 }
 

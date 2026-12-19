@@ -36,6 +36,7 @@ use crate::plugin::Main;
 /// assert!(!Direction::Output.is_input());
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Direction {
     /// An input port.
     Input,

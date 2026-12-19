@@ -166,7 +166,9 @@ pub(crate) struct View<'a, E> {
 
 impl<E> fmt::Debug for View<'_, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("View").finish_non_exhaustive()
+        f.debug_struct("View")
+            .field("plugin", &self.plugin.0)
+            .finish_non_exhaustive()
     }
 }
 

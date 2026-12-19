@@ -196,7 +196,9 @@ pub struct PluginUndoContext<'a, C> {
 
 impl<C> fmt::Debug for PluginUndoContext<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginUndoContext").finish_non_exhaustive()
+        f.debug_struct("PluginUndoContext")
+            .field("view", &self.view)
+            .finish_non_exhaustive()
     }
 }
 

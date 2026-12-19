@@ -20,6 +20,7 @@ use crate::plugin::{Main, PluginPtr};
 /// A shared directory is common to every plugin instance (read-only content); an exclusive one is the
 /// instance's (read-write content; it is duplicated with the instance).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum DirectoryAccess {
     /// Shared among all plugin instances.
     Shared,

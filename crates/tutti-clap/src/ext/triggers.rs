@@ -121,7 +121,9 @@ pub struct PluginTriggers<'a, C> {
 
 impl<C> fmt::Debug for PluginTriggers<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginTriggers").finish_non_exhaustive()
+        f.debug_struct("PluginTriggers")
+            .field("view", &self.view)
+            .finish_non_exhaustive()
     }
 }
 

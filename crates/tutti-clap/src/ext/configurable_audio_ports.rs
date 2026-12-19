@@ -19,6 +19,7 @@ use crate::plugin::{Inactive, Main, PluginPtr};
 
 /// What a request says about a port beyond its type (`port_details`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PortDetails<'a> {
     /// No details: a mono, stereo or other port.
     None,

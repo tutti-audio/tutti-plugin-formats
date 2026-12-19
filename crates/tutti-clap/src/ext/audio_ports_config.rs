@@ -241,7 +241,7 @@ impl<C: Main> PluginAudioPortsConfigInfo<'_, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when the port's id is `CLAP_INVALID_ID` or a
+    /// [`ErrorKind::Malformed`] when the port's id is `CLAP_INVALID_ID` or a
     /// string is not UTF-8.
     pub fn get(
         &self,

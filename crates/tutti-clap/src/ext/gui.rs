@@ -153,6 +153,7 @@ impl WindowApi {
 /// assert!(!Embedding::Embedded.is_floating());
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Embedding {
     /// The plugin embeds its window in the parent the host gives ([`PluginGui::set_parent`]).
     Embedded,
@@ -829,6 +830,8 @@ impl<C: Main> PluginGui<'_, C> {
 
 impl<C> fmt::Debug for PluginGui<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginGui").finish_non_exhaustive()
+        f.debug_struct("PluginGui")
+            .field("view", &self.view)
+            .finish_non_exhaustive()
     }
 }

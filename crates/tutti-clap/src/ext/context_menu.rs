@@ -42,6 +42,7 @@ use crate::shared::Shared;
 /// assert_ne!(target, ContextMenuTarget::Global);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ContextMenuTarget {
     /// `CLAP_CONTEXT_MENU_TARGET_KIND_GLOBAL`.
     Global,
@@ -596,6 +597,8 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
 
 impl<C> fmt::Debug for PluginContextMenu<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginContextMenu").finish_non_exhaustive()
+        f.debug_struct("PluginContextMenu")
+            .field("view", &self.view)
+            .finish_non_exhaustive()
     }
 }
