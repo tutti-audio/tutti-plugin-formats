@@ -43,7 +43,7 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
     let items: Vec<Timed<Event<'_>>> = vec![
         at(
             1,
-            event(EventBody::Raw(RawEvent::new(1, 99, &[1, 2, 3, 4]).unwrap())),
+            event(EventBody::Raw(RawEvent::new(7, 99, &[1, 2, 3, 4]).unwrap())),
         ),
         at(
             2,

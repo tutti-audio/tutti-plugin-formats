@@ -28,6 +28,7 @@
 )]
 
 pub mod discovery;
+pub mod drafts;
 pub mod more;
 pub mod ui;
 
@@ -582,6 +583,16 @@ pub extern "C" fn tutti_test_gate(operation: u32) {
     }
 }
 
+/// Signals the gate that a call entered and blocks until the gate is released.
+fn block_on_gate() {
+    let mut gate = GATE.lock().unwrap();
+    gate.0 = true;
+    GATE_CHANGED.notify_all();
+    while !gate.1 {
+        gate = GATE_CHANGED.wait(gate).unwrap();
+    }
+}
+
 /// Chooses the extensions `get_extension` gives (`present`, [`ext`] bits) and which of them it gives only
 /// under their `_COMPAT` id (`compat_only`).
 #[unsafe(no_mangle)]
@@ -882,7 +893,7 @@ unsafe extern "C" fn entry_get_factory(id: *const c_char) -> *const c_void {
     {
         (&raw const discovery::FACTORY).cast()
     } else {
-        ptr::null()
+        drafts::factory(unsafe { CStr::from_ptr(id) })
     }
 }
 
@@ -985,6 +996,7 @@ unsafe extern "C" fn plugin_activate(
     if faulty(fault::LATENCY_IN_ACTIVATE) {
         unsafe { more::host_call(me.host, op::LATENCY_CHANGED, 0) };
     }
+    unsafe { drafts::in_activate(me.host, me.serial) };
     !FAIL_ACTIVATE.load(Ordering::SeqCst)
 }
 
@@ -1248,7 +1260,7 @@ fn extension_for(id: &CStr) -> *const c_void {
             return vtable;
         }
     }
-    ptr::null()
+    drafts::extension(id)
 }
 
 unsafe extern "C" fn plugin_extension(_: *const clap_plugin, id: *const c_char) -> *const c_void {
@@ -1795,6 +1807,9 @@ fn pack(bytes: &[u8]) -> i64 {
 
 unsafe fn record_event(h: *const clap_event_header, serial: u32) {
     unsafe {
+        if drafts::record_event(h, serial) {
+            return;
+        }
         let mut r = header_record(&*h, serial);
         if (*h).space_id == CLAP_CORE_EVENT_SPACE_ID {
             match (*h).type_ {
@@ -1962,14 +1977,14 @@ unsafe fn push_events(out: &clap_output_events, bad: bool, serial: u32) {
             data: [0x4090_3C00, 0xC000_0000, 0, 0],
         };
         push(out, &e.header, 3, serial);
-        // A raw event of space 1, type 99, whose payload is four bytes after the header.
+        // A raw event of space 7, type 99, whose payload is four bytes after the header.
         #[repr(C)]
         struct Raw {
             header: clap_event_header,
             payload: [u8; 4],
         }
         let e = Raw {
-            header: header(size_of::<Raw>(), 5, 99, 1),
+            header: header(size_of::<Raw>(), 5, 99, 7),
             payload: [1, 2, 3, 4],
         };
         push(out, &e.header, 4, serial);
@@ -2136,6 +2151,7 @@ unsafe extern "C" fn plugin_process(
                 push_events(out, true, me.serial);
             }
         }
+        drafts::in_process(me.host, me.serial, p.out_events);
         record(rec(kind::PROCESS_DONE, me.serial));
         STATUS.load(Ordering::SeqCst)
     }

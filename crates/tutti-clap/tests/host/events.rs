@@ -181,7 +181,7 @@ fn a_note_expression_and_midi_events_arrive_as_the_spec_lays_them_out() {
         ),
         at(
             5,
-            event(EventBody::Raw(RawEvent::new(1, 99, &[1, 2, 3, 4]).unwrap())),
+            event(EventBody::Raw(RawEvent::new(7, 99, &[1, 2, 3, 4]).unwrap())),
         ),
     ];
     block(&mut audio, FRAMES, &items, None).unwrap();
@@ -205,7 +205,7 @@ fn a_note_expression_and_midi_events_arrive_as_the_spec_lays_them_out() {
     assert_eq!(seen[3].i[0], MIDI2);
     assert_eq!(&seen[3].i[5..9], &[0x4090_3C00, 0xC000_0000, 0, 0]);
     let raw = &seen[4];
-    assert_eq!((raw.i[0], raw.i[3]), (99, 1), "type 99 of event space 1");
+    assert_eq!((raw.i[0], raw.i[3]), (99, 7), "type 99 of event space 7");
     assert_eq!(raw.i[5], 4, "the payload follows the header, whole");
     assert_eq!(raw.i[7], i64::from_le_bytes([1, 2, 3, 4, 0, 0, 0, 0]));
 }
@@ -245,11 +245,11 @@ fn input_the_activation_cannot_hold_is_refused_before_the_plugin_is_called() {
     let raws = [
         at(
             1,
-            event(EventBody::Raw(RawEvent::new(1, 1, &payload).unwrap())),
+            event(EventBody::Raw(RawEvent::new(7, 1, &payload).unwrap())),
         ),
         at(
             2,
-            event(EventBody::Raw(RawEvent::new(1, 1, &payload).unwrap())),
+            event(EventBody::Raw(RawEvent::new(7, 1, &payload).unwrap())),
         ),
     ];
     assert_eq!(
@@ -388,7 +388,7 @@ fn the_plugins_events_come_back_decoded_in_order() {
     };
     assert_eq!(
         (raw.space_id(), raw.type_id(), raw.payload()),
-        (1, 99, &[1u8, 2, 3, 4][..])
+        (7, 99, &[1u8, 2, 3, 4][..])
     );
     assert_eq!(rig.processor.refused_events(), Losses::ZERO);
 }

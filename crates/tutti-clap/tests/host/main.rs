@@ -2,6 +2,16 @@
 //! host did. Every test loads its own copy of the library, so its globals are the test's alone.
 
 mod alloc_count;
+#[cfg(feature = "unstable-drafts")]
+mod drafts_background;
+#[cfg(feature = "unstable-drafts")]
+mod drafts_factory;
+#[cfg(feature = "unstable-drafts")]
+mod drafts_host;
+#[cfg(feature = "unstable-drafts")]
+mod drafts_plugin;
+#[cfg(feature = "unstable-drafts")]
+mod drafts_scratch;
 mod entry;
 mod events;
 mod factory;

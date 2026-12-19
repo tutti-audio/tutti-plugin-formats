@@ -676,7 +676,7 @@ pub(super) unsafe fn host_call(host: *const clap_host, operation: u32, arg: i64)
                 // The answer in bit 0 and the space id above it.
                 Some(i64::from(ok) | (i64::from(space) << 1))
             }
-            _ => None,
+            _ => super::drafts::host_call(host, operation, arg),
         }
     }
 }
@@ -706,7 +706,7 @@ unsafe fn fd_call(_: *const clap_host, _: u32, _: i64) -> Option<i64> {
 }
 
 /// The serial of the instance that `host` belongs to.
-unsafe fn serial_of(host: *const clap_host) -> u32 {
+pub(super) unsafe fn serial_of(host: *const clap_host) -> u32 {
     super::HOSTS
         .lock()
         .unwrap()

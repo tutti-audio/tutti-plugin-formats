@@ -258,6 +258,48 @@ impl Lib {
         }
     }
 
+    /// Calls the plugin's exported `name`, which takes one `u32`.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn call_u32(&self, name: &[u8], value: u32) {
+        // SAFETY: the symbol is one of the plugin's `tutti_test_set_draft_*` functions of one `u32`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(u32)>(name)
+                .expect("a test symbol"))(value)
+        }
+    }
+
+    /// The draft extensions the plugin exposes (bits of `drafts::ext`).
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn set_draft_exts(&self, bits: u32) {
+        self.call_u32(b"tutti_test_set_draft_exts\0", bits);
+    }
+
+    /// The draft behaviour of the plugin (bits of `drafts::mode`).
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn set_draft_mode(&self, bits: u32) {
+        self.call_u32(b"tutti_test_set_draft_mode\0", bits);
+    }
+
+    /// The answers of the plugin that break a rule (bits of `drafts::fault`).
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn set_draft_fault(&self, bits: u32) {
+        self.call_u32(b"tutti_test_set_draft_fault\0", bits);
+    }
+
+    /// Draft argument `which` of the plugin.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn set_draft_arg(&self, which: u32, value: i64) {
+        // SAFETY: the symbol is the plugin's `tutti_test_set_draft_arg`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(u32, i64)>(b"tutti_test_set_draft_arg\0")
+                .expect("tutti_test_set_draft_arg"))(which, value)
+        }
+    }
+
     /// Makes instance `serial` call the host on the calling thread.
     pub(crate) fn host_call(&self, serial: u32, operation: u32, arg: i64) -> i64 {
         // SAFETY: the symbol is the plugin's `tutti_test_host_call`.

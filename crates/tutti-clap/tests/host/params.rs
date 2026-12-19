@@ -223,7 +223,7 @@ fn flush_refuses_input_beyond_the_hosts_flush_capacity_before_calling_the_plugin
     // A raw payload needs raw bytes, which this host reserved none of.
     let raw = [at(
         0,
-        event(EventBody::Raw(RawEvent::new(1, 99, &[1, 2, 3, 4]).unwrap())),
+        event(EventBody::Raw(RawEvent::new(7, 99, &[1, 2, 3, 4]).unwrap())),
     )];
     let no_bytes = plugin
         .params()
