@@ -39,6 +39,7 @@ bitflags! {
 
 /// A preset file type a provider declared (`clap_preset_discovery_filetype`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Filetype {
     /// The type's name.
     pub name: String,
@@ -50,6 +51,7 @@ pub struct Filetype {
 
 /// A place a provider declared to search for presets (`clap_preset_discovery_location`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Location {
     /// What the presets of the location are.
     pub flags: PresetFlags,
@@ -61,6 +63,7 @@ pub struct Location {
 
 /// An installed sound pack a provider declared (`clap_preset_discovery_soundpack`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Soundpack {
     /// What the pack's presets are.
     pub flags: PresetFlags,
@@ -96,6 +99,7 @@ pub struct Soundpack {
 /// assert!(Declarations::default().filetypes.is_empty());
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Declarations {
     /// The preset file types.
     pub filetypes: Vec<Filetype>,

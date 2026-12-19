@@ -233,6 +233,10 @@ pub mod kind {
     /// location is non-null, `i[3]` its first eight bytes, `i[4]` which `begin_preset` calls answered
     /// true (bit n), `i[5]` the `begin_preset` calls, `i[6]` what it returned.
     pub const DISCOVERY_METADATA: u32 = 45;
+    /// What the host answered a `begin_preset` the provider made from a thread of its own: `i[0]` the answer.
+    pub const DISCOVERY_THREAD: u32 = 46;
+    /// What the indexer's `get_extension` answered after `init`: `i[0]` 1 when it was null.
+    pub const DISCOVERY_INDEXER_EXTENSION: u32 = 47;
 }
 
 /// Bits of [`tutti_test_set_exts`]: the plugin's extensions.

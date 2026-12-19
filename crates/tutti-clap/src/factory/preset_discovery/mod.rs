@@ -8,7 +8,7 @@
 //!
 //! A provider's extension is reachable only after `init` (the header forbids the call before):
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use tutti_clap::factory::preset_discovery::{Created, Provider};
 //!
 //! fn before_init(provider: &mut Provider<Created>) {
@@ -18,7 +18,7 @@
 //!
 //! and so is reading metadata:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! use tutti_clap::factory::preset_discovery::{Created, MetadataReceiver, Provider};
 //! use tutti_clap::ext::preset_load::PresetLocation;
 //!
@@ -100,6 +100,7 @@ unsafe fn text<'a>(p: *const c_char) -> Result<Option<&'a str>, Utf8Error> {
 /// # Ok::<(), tutti_clap::Error>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct ProviderDescriptor {
     /// The CLAP version the provider was written for.
     pub clap_version: Version,
@@ -164,6 +165,12 @@ pub struct PresetDiscoveryFactory<'a> {
     raw: NonNull<clap_preset_discovery_factory>,
 }
 
+// SAFETY: the factory is a static of the library, which the borrowed `Entry` keeps loaded, and CLAP makes every
+// method of it `[thread-safe]`; `Entry` is `Send + Sync`, so the shared borrow of it is too.
+unsafe impl Send for PresetDiscoveryFactory<'_> {}
+// SAFETY: as above.
+unsafe impl Sync for PresetDiscoveryFactory<'_> {}
+
 impl<'a> PresetDiscoveryFactory<'a> {
     pub(crate) fn new(entry: &'a Entry, raw: NonNull<clap_preset_discovery_factory>) -> Self {
         Self { entry, raw }
@@ -207,7 +214,22 @@ impl<'a> PresetDiscoveryFactory<'a> {
     ///
     /// [`ErrorKind::InvalidInput`] when `provider_id` or a string of `indexer` holds a NUL;
     /// [`ErrorKind::Refused`] when the factory returns null, or the provider lacks `init`, `destroy` or
-    /// `get_metadata`.
+    /// `get_metadata`. Such a provider is destroyed at once when it has a `destroy`; when it has none the
+    /// binding cannot free it, so it (and the indexer it holds) is leaked.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_clap::entry::Entry;
+    /// use tutti_clap::factory::preset_discovery::IndexerInfo;
+    ///
+    /// let entry = Entry::open("/usr/lib/clap/example.clap")?;
+    /// let factory = entry.preset_discovery_factory().expect("a preset discovery factory");
+    /// let indexer = IndexerInfo { name: "my host".into(), vendor: None, url: None, version: None };
+    /// let provider = factory.create(&indexer, "com.example.presets")?;
+    /// # let _ = provider;
+    /// # Ok::<(), tutti_clap::Error>(())
+    /// ```
     pub fn create(
         &self,
         indexer: &IndexerInfo,
@@ -233,17 +255,23 @@ impl<'a> PresetDiscoveryFactory<'a> {
         let raw = unsafe { create(self.raw.as_ptr(), core.indexer(), id.as_ptr()) };
         let raw = NonNull::new(raw.cast_mut())
             .ok_or_else(|| refused("the factory returned no provider"))?;
+        // SAFETY: the provider the factory just made is live until it is destroyed.
+        let vtable = unsafe { raw.as_ref() };
+        if vtable.init.is_none() || vtable.get_metadata.is_none() || vtable.destroy.is_none() {
+            if let Some(destroy) = vtable.destroy {
+                // SAFETY: the provider's own function, called once, while the indexer it holds is alive.
+                unsafe { destroy(raw.as_ptr()) };
+            } else {
+                // Nothing can free the provider, and it keeps the address of the indexer: both stay.
+                std::mem::forget(core);
+            }
+            return Err(refused("the provider lacks init, destroy or get_metadata"));
+        }
         let inner = Inner {
             raw,
             core,
             _entry: self.entry.clone(),
         };
-        // SAFETY: the provider is live until `inner` is dropped.
-        let vtable = unsafe { raw.as_ref() };
-        if vtable.init.is_none() || vtable.get_metadata.is_none() || vtable.destroy.is_none() {
-            // A provider that has no `destroy` cannot be destroyed: `Inner`'s drop leaves it alone.
-            return Err(refused("the provider lacks init, destroy or get_metadata"));
-        }
         Ok(Provider {
             inner,
             _state: PhantomData,
@@ -352,6 +380,22 @@ impl Provider<Created> {
     /// # Errors
     ///
     /// [`ErrorKind::Refused`] when `init` returns false; the provider is destroyed.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_clap::entry::Entry;
+    /// # use tutti_clap::factory::preset_discovery::IndexerInfo;
+    /// # let entry = Entry::open("/usr/lib/clap/example.clap")?;
+    /// # let factory = entry.preset_discovery_factory().unwrap();
+    /// # let indexer = IndexerInfo { name: "my host".into(), vendor: None, url: None, version: None };
+    /// let (provider, declared) = factory.create(&indexer, "com.example.presets")?.init()?;
+    /// for location in &declared.locations {
+    ///     println!("{}: {:?}", location.name, location.location);
+    /// }
+    /// # let _ = provider;
+    /// # Ok::<(), tutti_clap::Error>(())
+    /// ```
     pub fn init(self) -> Result<(Provider<Ready>, Declarations), Error> {
         let init = self.inner.vtable().init.ok_or_else(|| {
             Error::new(
@@ -394,6 +438,34 @@ impl Provider<Ready> {
     /// [`ErrorKind::Io`] when the provider sent a string that is not UTF-8; [`ErrorKind::Refused`] when the
     /// provider returns false and the receiver did not stop it. What the receiver got before an error stays
     /// delivered.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_clap::entry::Entry;
+    /// # use tutti_clap::factory::preset_discovery::{IndexerInfo, MetadataReceiver};
+    /// use std::path::Path;
+    /// use tutti_clap::ext::preset_load::PresetLocation;
+    ///
+    /// struct Names(Vec<String>);
+    ///
+    /// impl MetadataReceiver for Names {
+    ///     fn on_error(&mut self, _os_error: i32, _message: &str) {}
+    ///     fn begin_preset(&mut self, name: Option<&str>, _load_key: Option<&str>) -> bool {
+    ///         self.0.extend(name.map(str::to_owned));
+    ///         true
+    ///     }
+    /// }
+    ///
+    /// # let entry = Entry::open("/usr/lib/clap/example.clap")?;
+    /// # let factory = entry.preset_discovery_factory().unwrap();
+    /// # let indexer = IndexerInfo { name: "my host".into(), vendor: None, url: None, version: None };
+    /// # let (mut provider, _) = factory.create(&indexer, "com.example.presets")?.init()?;
+    /// let mut names = Names(Vec::new());
+    /// provider.metadata(PresetLocation::File(Path::new("/presets/bank.fxb")), &mut names)?;
+    /// println!("{:?}", names.0);
+    /// # Ok::<(), tutti_clap::Error>(())
+    /// ```
     pub fn metadata(
         &mut self,
         location: PresetLocation<'_>,
@@ -455,6 +527,20 @@ impl Provider<Ready> {
 
     /// What the provider's `get_extension` gives for `id`, for an extension this crate does not know. Using the
     /// pointer is the caller's `unsafe`; it is owned by the provider and valid until the provider is dropped.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_clap::entry::Entry;
+    /// # use tutti_clap::factory::preset_discovery::IndexerInfo;
+    /// # let entry = Entry::open("/usr/lib/clap/example.clap")?;
+    /// # let factory = entry.preset_discovery_factory().unwrap();
+    /// # let indexer = IndexerInfo { name: "my host".into(), vendor: None, url: None, version: None };
+    /// # let (mut provider, _) = factory.create(&indexer, "com.example.presets")?.init()?;
+    /// let has_it = provider.raw_extension(c"com.example.extension").is_some();
+    /// # let _ = has_it;
+    /// # Ok::<(), tutti_clap::Error>(())
+    /// ```
     #[must_use]
     pub fn raw_extension(&mut self, id: &CStr) -> Option<NonNull<c_void>> {
         let get = self.inner.vtable().get_extension?;

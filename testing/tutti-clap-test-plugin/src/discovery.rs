@@ -5,7 +5,8 @@
 //! - provider 1, `tutti.test.invalid`, declares what the host cannot represent next to what it can, and records
 //!   each answer as a [`kind::DISCOVERY_DECLARE`] record;
 //! - provider 2, `tutti.test.refuses`, returns false from `init`;
-//! - descriptor 3 has a name that is not UTF-8, and no provider.
+//! - descriptors 3 to 5 have no provider: a name that is not UTF-8, no id, no name; the count is 7 and
+//!   descriptor 6 is null.
 //!
 //! [`tutti_test_set_discovery`] chooses which factory ids `get_factory` answers and which rules the provider breaks.
 
@@ -38,6 +39,16 @@ pub mod fault {
     pub const IGNORE_STOP: u32 = 1;
     /// `get_metadata` of `.tbank` sends a creator that is not UTF-8.
     pub const BAD_UTF8_CREATOR: u32 = 2;
+    /// A provider has no `init`.
+    pub const MISSING_INIT: u32 = 4;
+    /// A provider has no `destroy` (and is leaked).
+    pub const MISSING_DESTROY: u32 = 8;
+    /// A provider has no `get_metadata`.
+    pub const MISSING_METADATA: u32 = 16;
+    /// A provider has no `get_extension`.
+    pub const MISSING_EXTENSION: u32 = 32;
+    /// `create` declares a filetype through the indexer (the header forbids it).
+    pub const DECLARE_IN_CREATE: u32 = 64;
 }
 
 /// The providers' ids.
@@ -76,7 +87,7 @@ fn bad_text() -> *const c_char {
 
 static BAD_NAME_DESCRIPTOR: [u8; 3] = [0xfe, 0xff, 0];
 
-static DESCRIPTORS: [clap_preset_discovery_provider_descriptor; 4] = [
+static DESCRIPTORS: [clap_preset_discovery_provider_descriptor; 6] = [
     clap_preset_discovery_provider_descriptor {
         clap_version: CLAP_VERSION,
         id: PROVIDER.as_ptr(),
@@ -101,6 +112,18 @@ static DESCRIPTORS: [clap_preset_discovery_provider_descriptor; 4] = [
         name: BAD_NAME_DESCRIPTOR.as_ptr().cast(),
         vendor: ptr::null(),
     },
+    clap_preset_discovery_provider_descriptor {
+        clap_version: CLAP_VERSION,
+        id: ptr::null(),
+        name: c"Null id".as_ptr(),
+        vendor: ptr::null(),
+    },
+    clap_preset_discovery_provider_descriptor {
+        clap_version: CLAP_VERSION,
+        id: c"tutti.test.null-name".as_ptr(),
+        name: ptr::null(),
+        vendor: ptr::null(),
+    },
 ];
 
 pub(crate) static FACTORY: clap_preset_discovery_factory = clap_preset_discovery_factory {
@@ -110,7 +133,8 @@ pub(crate) static FACTORY: clap_preset_discovery_factory = clap_preset_discovery
 };
 
 unsafe extern "C" fn factory_count(_: *const clap_preset_discovery_factory) -> u32 {
-    DESCRIPTORS.len() as u32
+    // One more than there are descriptors: the last index answers null.
+    DESCRIPTORS.len() as u32 + 1
 }
 
 unsafe extern "C" fn factory_descriptor(
@@ -166,15 +190,27 @@ unsafe extern "C" fn factory_create(
         clap: clap_preset_discovery_provider {
             desc: &DESCRIPTORS[index],
             provider_data: ptr::null_mut(),
-            init: Some(provider_init),
-            destroy: Some(provider_destroy),
-            get_metadata: Some(provider_get_metadata),
-            get_extension: Some(provider_get_extension),
+            init: (!faulty(fault::MISSING_INIT)).then_some(provider_init),
+            destroy: (!faulty(fault::MISSING_DESTROY)).then_some(provider_destroy),
+            get_metadata: (!faulty(fault::MISSING_METADATA)).then_some(provider_get_metadata),
+            get_extension: (!faulty(fault::MISSING_EXTENSION)).then_some(provider_get_extension),
         },
         indexer,
         index: index as u32,
         initializing: false,
     });
+    if faulty(fault::DECLARE_IN_CREATE) {
+        // SAFETY: the indexer is the host's, valid for the call.
+        unsafe {
+            filetype(
+                &provider,
+                c"In create".as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                PHASE_CREATE,
+            )
+        };
+    }
     Box::into_raw(provider).cast_const().cast()
 }
 
@@ -182,19 +218,26 @@ unsafe fn provider<'a>(p: *const clap_preset_discovery_provider) -> &'a mut Prov
     unsafe { &mut *p.cast::<Provider>().cast_mut() }
 }
 
+/// A flag bit CLAP does not define.
+pub const UNKNOWN_FLAG: u32 = 1 << 9;
+
 const FACTORY_FLAGS: u32 = CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT;
 const USER_FAVORITE: u32 =
     CLAP_PRESET_DISCOVERY_IS_USER_CONTENT | CLAP_PRESET_DISCOVERY_IS_FAVORITE;
 const FACTORY_DEMO: u32 =
     CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT | CLAP_PRESET_DISCOVERY_IS_DEMO_CONTENT;
 
-/// Records the answer of one `declare_*` call.
-fn declared(me: &Provider, what: i64, answer: bool) {
+const PHASE_INIT: i64 = 0;
+const PHASE_LATE: i64 = 1;
+const PHASE_CREATE: i64 = 2;
+
+/// Records the answer of one `declare_*` call, made in `phase`.
+fn declared(me: &Provider, what: i64, answer: bool, phase: i64) {
     let mut r = rec(kind::DISCOVERY_DECLARE, 0);
     r.i[0] = i64::from(me.index);
     r.i[1] = what;
     r.i[2] = i64::from(answer);
-    r.i[3] = i64::from(!me.initializing);
+    r.i[3] = phase;
     record(r);
 }
 
@@ -203,6 +246,7 @@ unsafe fn filetype(
     name: *const c_char,
     description: *const c_char,
     extension: *const c_char,
+    phase: i64,
 ) {
     let ft = clap_preset_discovery_filetype {
         name,
@@ -211,7 +255,7 @@ unsafe fn filetype(
     };
     let ix = unsafe { &*me.indexer };
     let answer = unsafe { (ix.declare_filetype.unwrap())(me.indexer, &ft) };
-    declared(me, 0, answer);
+    declared(me, 0, answer, phase);
 }
 
 unsafe fn location(
@@ -229,13 +273,13 @@ unsafe fn location(
     };
     let ix = unsafe { &*me.indexer };
     let answer = unsafe { (ix.declare_location.unwrap())(me.indexer, &loc) };
-    declared(me, 1, answer);
+    declared(me, 1, answer, PHASE_INIT);
 }
 
 unsafe fn soundpack(me: &Provider, pack: &clap_preset_discovery_soundpack) {
     let ix = unsafe { &*me.indexer };
     let answer = unsafe { (ix.declare_soundpack.unwrap())(me.indexer, pack) };
-    declared(me, 2, answer);
+    declared(me, 2, answer, PHASE_INIT);
 }
 
 unsafe extern "C" fn provider_init(p: *const clap_preset_discovery_provider) -> bool {
@@ -256,9 +300,22 @@ unsafe extern "C" fn provider_init(p: *const clap_preset_discovery_provider) -> 
                     c"Test preset".as_ptr(),
                     c"A test preset file".as_ptr(),
                     c"tpreset".as_ptr(),
+                    PHASE_INIT,
                 );
-                filetype(me, c"Any file".as_ptr(), ptr::null(), ptr::null());
-                filetype(me, c"Bank".as_ptr(), ptr::null(), c"tbank".as_ptr());
+                filetype(
+                    me,
+                    c"Any file".as_ptr(),
+                    ptr::null(),
+                    ptr::null(),
+                    PHASE_INIT,
+                );
+                filetype(
+                    me,
+                    c"Bank".as_ptr(),
+                    ptr::null(),
+                    c"tbank".as_ptr(),
+                    PHASE_INIT,
+                );
                 location(
                     me,
                     FACTORY_FLAGS,
@@ -295,9 +352,15 @@ unsafe extern "C" fn provider_init(p: *const clap_preset_discovery_provider) -> 
                 );
             }
             1 => {
-                filetype(me, bad_text(), ptr::null(), ptr::null());
-                filetype(me, c"Valid".as_ptr(), ptr::null(), c"ok".as_ptr());
-                filetype(me, ptr::null(), ptr::null(), ptr::null());
+                filetype(me, bad_text(), ptr::null(), ptr::null(), PHASE_INIT);
+                filetype(
+                    me,
+                    c"Valid".as_ptr(),
+                    ptr::null(),
+                    c"ok".as_ptr(),
+                    PHASE_INIT,
+                );
+                filetype(me, ptr::null(), ptr::null(), ptr::null(), PHASE_INIT);
                 location(
                     me,
                     0,
@@ -314,7 +377,7 @@ unsafe extern "C" fn provider_init(p: *const clap_preset_discovery_provider) -> 
                 );
                 location(
                     me,
-                    CLAP_PRESET_DISCOVERY_IS_USER_CONTENT,
+                    CLAP_PRESET_DISCOVERY_IS_USER_CONTENT | UNKNOWN_FLAG,
                     c"Valid".as_ptr(),
                     CLAP_PRESET_DISCOVERY_LOCATION_FILE,
                     c"/valid".as_ptr(),
@@ -360,6 +423,7 @@ unsafe extern "C" fn provider_init(p: *const clap_preset_discovery_provider) -> 
                     c"Declared before refusing".as_ptr(),
                     ptr::null(),
                     ptr::null(),
+                    PHASE_INIT,
                 );
             }
         }
@@ -445,7 +509,12 @@ unsafe extern "C" fn provider_get_metadata(
     if me.index == 1 {
         // A declaration outside `init`: the host answers false.
         me.initializing = false;
-        unsafe { filetype(me, c"Late".as_ptr(), ptr::null(), ptr::null()) };
+        unsafe { filetype(me, c"Late".as_ptr(), ptr::null(), ptr::null(), PHASE_LATE) };
+        let ix = unsafe { &*me.indexer };
+        let ext = unsafe { (ix.get_extension.unwrap())(me.indexer, PROVIDER_EXTENSION.as_ptr()) };
+        let mut r = rec(kind::DISCOVERY_INDEXER_EXTENSION, 0);
+        r.i[0] = i64::from(ext.is_null());
+        record(r);
     }
     let ok = unsafe { send_metadata(rx, &mut sent, location_kind, path) };
     let mut r = rec(kind::DISCOVERY_METADATA, 0);
@@ -541,6 +610,45 @@ unsafe fn send_metadata(
                 return false;
             }
             sent.feature(c"kept");
+            true
+        } else if path.ends_with(b".flags") {
+            if !sent.begin(c"Flagged".as_ptr(), ptr::null()) {
+                return false;
+            }
+            (rx.set_flags.unwrap())(rx, 0x8000_0000 | FACTORY_FLAGS);
+            true
+        } else if path.ends_with(b".nulls") {
+            if !sent.begin(c"Nulls".as_ptr(), ptr::null()) {
+                return false;
+            }
+            (rx.add_plugin_id.unwrap())(rx, ptr::null());
+            let no_abi = clap_universal_plugin_id {
+                abi: ptr::null(),
+                id: c"x".as_ptr(),
+            };
+            (rx.add_plugin_id.unwrap())(rx, &no_abi);
+            (rx.add_extra_info.unwrap())(rx, ptr::null(), c"v".as_ptr());
+            (rx.add_extra_info.unwrap())(rx, c"k".as_ptr(), ptr::null());
+            sent.feature(c"after nulls");
+            true
+        } else if path.ends_with(b".thread") {
+            // The receiver is not thread-safe: a call from another thread is refused.
+            let address = ptr::from_ref(rx) as usize;
+            let answer = std::thread::spawn(move || {
+                let rx = &*(address as *const clap_preset_discovery_metadata_receiver);
+                let answer = (rx.begin_preset.unwrap())(rx, c"From a thread".as_ptr(), ptr::null());
+                (rx.add_feature.unwrap())(rx, c"from a thread".as_ptr());
+                answer
+            })
+            .join()
+            .unwrap();
+            let mut r = rec(kind::DISCOVERY_THREAD, 0);
+            r.i[0] = i64::from(answer);
+            record(r);
+            if !sent.begin(c"Main".as_ptr(), ptr::null()) {
+                return false;
+            }
+            sent.feature(c"main");
             true
         } else if path.ends_with(b".badname") {
             sent.begin(bad_text(), ptr::null())

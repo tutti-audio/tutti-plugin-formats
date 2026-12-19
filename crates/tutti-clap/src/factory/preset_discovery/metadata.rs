@@ -31,7 +31,7 @@ use crate::universal_plugin_id::UniversalPluginId;
 ///   it is dropped, a `begin_preset` that carried it answers `false`, and
 ///   [`Provider::metadata`](super::Provider::metadata) ends with an error.
 ///
-/// Every method but `begin_preset` does nothing by default.
+/// Every method but `on_error` and `begin_preset` does nothing by default.
 ///
 /// # Examples
 ///
@@ -42,6 +42,7 @@ use crate::universal_plugin_id::UniversalPluginId;
 /// struct Names(Vec<String>);
 ///
 /// impl MetadataReceiver for Names {
+///     fn on_error(&mut self, _os_error: i32, _message: &str) {}
 ///     fn begin_preset(&mut self, name: Option<&str>, _load_key: Option<&str>) -> bool {
 ///         self.0.extend(name.map(str::to_owned));
 ///         true
@@ -50,9 +51,7 @@ use crate::universal_plugin_id::UniversalPluginId;
 /// ```
 pub trait MetadataReceiver {
     /// The provider could not read the file. `os_error` is the operating system's error, `0` when none applies.
-    fn on_error(&mut self, os_error: i32, message: &str) {
-        let _ = (os_error, message);
-    }
+    fn on_error(&mut self, os_error: i32, message: &str);
 
     /// A preset of the file starts. `name` and `load_key` are optional, and mandatory when the file is a
     /// preset container; `load_key` is what the plugin's preset-load extension takes to load the preset.

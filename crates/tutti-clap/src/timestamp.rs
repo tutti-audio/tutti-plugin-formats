@@ -4,20 +4,23 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A point in time as CLAP gives it: the number of seconds since the Unix epoch, `0` when unknown.
 ///
+/// It is not ordered: `0` means "unknown", which must not sort as the oldest time.
+///
 /// # Examples
 ///
 /// ```
-/// use std::time::{Duration, SystemTime, UNIX_EPOCH};
+/// use std::time::{Duration, UNIX_EPOCH};
 /// use tutti_clap::timestamp::Timestamp;
 ///
 /// assert!(!Timestamp::UNKNOWN.is_known());
-/// assert_eq!(Option::<SystemTime>::from(Timestamp::UNKNOWN), None);
+/// assert_eq!(Timestamp::UNKNOWN.to_system_time(), None);
 ///
 /// let t = Timestamp::new(86_400);
 /// assert_eq!(t.get(), 86_400);
-/// assert_eq!(Option::<SystemTime>::from(t), Some(UNIX_EPOCH + Duration::from_secs(86_400)));
+/// assert_eq!(t.to_system_time(), Some(UNIX_EPOCH + Duration::from_secs(86_400)));
+/// assert_eq!(Timestamp::new(u64::MAX).to_system_time(), None);
 /// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Timestamp(u64);
 
 impl Timestamp {
@@ -41,14 +44,13 @@ impl Timestamp {
     pub const fn is_known(self) -> bool {
         self.0 != 0
     }
-}
 
-impl From<Timestamp> for Option<SystemTime> {
-    /// `None` when the timestamp is unknown or past what `SystemTime` holds.
-    fn from(timestamp: Timestamp) -> Self {
-        if !timestamp.is_known() {
+    /// The time as a [`SystemTime`]: `None` when it is unknown or past what `SystemTime` holds.
+    #[must_use]
+    pub fn to_system_time(self) -> Option<SystemTime> {
+        if !self.is_known() {
             return None;
         }
-        UNIX_EPOCH.checked_add(Duration::from_secs(timestamp.0))
+        UNIX_EPOCH.checked_add(Duration::from_secs(self.0))
     }
 }

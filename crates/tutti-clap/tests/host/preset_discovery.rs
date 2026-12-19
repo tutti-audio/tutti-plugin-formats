@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use tutti_clap::entry::Entry;
 use tutti_clap::ext::preset_load::{PresetLocation, PresetLocationOwned};
 use tutti_clap::factory::preset_discovery::{
-    Declarations, Filetype, IndexerInfo, Location, MetadataReceiver, PresetFlags, Provider, Ready,
-    Soundpack,
+    Declarations, IndexerInfo, MetadataReceiver, PresetDiscoveryFactory, PresetFlags, Provider,
+    Ready,
 };
 use tutti_clap::timestamp::Timestamp;
 use tutti_clap::universal_plugin_id::UniversalPluginId;
@@ -15,7 +15,7 @@ use tutti_clap::version::Version;
 use tutti_clap::{ErrorKind, Operation};
 use tutti_clap_test_plugin::discovery::{
     FACTORY_COMPAT, FACTORY_STABLE, PROVIDER, PROVIDER_EXTENSION, PROVIDER_INVALID,
-    PROVIDER_REFUSES, fault,
+    PROVIDER_REFUSES, UNKNOWN_FLAG, fault,
 };
 use tutti_clap_test_plugin::{INSTRUMENT_ID, Record, kind};
 
@@ -50,6 +50,61 @@ fn pack(bytes: &[u8]) -> i64 {
         *w = *b;
     }
     i64::from_le_bytes(word)
+}
+
+type FiletypeRow = (String, Option<String>, Option<String>);
+type LocationRow = (PresetFlags, String, PresetLocationOwned);
+type SoundpackRow = (
+    PresetFlags,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<PathBuf>,
+    Timestamp,
+);
+
+fn filetypes(d: &Declarations) -> Vec<FiletypeRow> {
+    d.filetypes
+        .iter()
+        .map(|f| {
+            (
+                f.name.clone(),
+                f.description.clone(),
+                f.file_extension.clone(),
+            )
+        })
+        .collect()
+}
+
+fn locations(d: &Declarations) -> Vec<LocationRow> {
+    d.locations
+        .iter()
+        .map(|l| (l.flags, l.name.clone(), l.location.clone()))
+        .collect()
+}
+
+fn soundpacks(d: &Declarations) -> Vec<SoundpackRow> {
+    d.soundpacks
+        .iter()
+        .map(|p| {
+            (
+                p.flags,
+                p.id.clone(),
+                p.name.clone(),
+                p.description.clone(),
+                p.homepage_url.clone(),
+                p.vendor.clone(),
+                p.image_path.clone(),
+                p.release_timestamp,
+            )
+        })
+        .collect()
+}
+
+fn text(s: &str) -> Option<String> {
+    Some(s.into())
 }
 
 /// What a receiver was told, in order.
@@ -182,18 +237,29 @@ fn descriptors_are_an_exact_size_fused_iterator_of_owned_copies() {
     let entry = lib.entry();
     let factory = entry.preset_discovery_factory().unwrap();
     let mut all = factory.descriptors();
-    assert_eq!(all.len(), 4);
+    assert_eq!(all.len(), 7);
     let first = all.next().unwrap().unwrap();
     assert_eq!(first.id, "tutti.test.presets");
     assert_eq!(first.name, "Test presets");
     assert_eq!(first.vendor.as_deref(), Some("tutti"));
     assert_eq!(first.clap_version, Version::CURRENT);
-    assert_eq!(all.len(), 3);
+    assert_eq!(all.len(), 6);
     assert_eq!(all.next().unwrap().unwrap().vendor, None);
     assert!(all.next().unwrap().is_ok());
     let error = all.next().unwrap().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Io, "never repaired: {error}");
     assert_eq!(error.operation(), Operation::Descriptor);
+    for what in ["no id", "no name"] {
+        let error = all.next().unwrap().unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{what}: {error}");
+    }
+    let error = all.next().unwrap().unwrap_err();
+    assert_eq!(
+        error.kind(),
+        ErrorKind::Refused,
+        "a null descriptor below the count"
+    );
+    assert_eq!(all.len(), 0);
     assert!(all.next().is_none());
     assert!(all.next().is_none(), "fused");
 }
@@ -204,53 +270,49 @@ fn init_returns_exactly_what_the_provider_declared_in_order() {
     let entry = lib.entry();
     let (_provider, declared) = ready(&entry, PROVIDER);
     assert_eq!(
-        declared,
-        Declarations {
-            filetypes: vec![
-                Filetype {
-                    name: "Test preset".into(),
-                    description: Some("A test preset file".into()),
-                    file_extension: Some("tpreset".into()),
-                },
-                Filetype {
-                    name: "Any file".into(),
-                    description: None,
-                    file_extension: None,
-                },
-                Filetype {
-                    name: "Bank".into(),
-                    description: None,
-                    file_extension: Some("tbank".into()),
-                },
-            ],
-            locations: vec![
-                Location {
-                    flags: PresetFlags::IS_FACTORY_CONTENT,
-                    name: "Factory".into(),
-                    location: PresetLocationOwned::File("/presets/factory".into()),
-                },
-                Location {
-                    flags: PresetFlags::IS_USER_CONTENT | PresetFlags::IS_FAVORITE,
-                    name: "User".into(),
-                    location: PresetLocationOwned::File("/presets/user.tbank".into()),
-                },
-                Location {
-                    flags: PresetFlags::IS_FACTORY_CONTENT | PresetFlags::IS_DEMO_CONTENT,
-                    name: "Built in".into(),
-                    location: PresetLocationOwned::Plugin,
-                },
-            ],
-            soundpacks: vec![Soundpack {
-                flags: PresetFlags::IS_FACTORY_CONTENT,
-                id: "tutti.pack.one".into(),
-                name: "Pack One".into(),
-                description: Some("First".into()),
-                homepage_url: Some("https://example.com/pack".into()),
-                vendor: Some("tutti".into()),
-                image_path: Some(PathBuf::from("/img/pack.png")),
-                release_timestamp: Timestamp::new(1_700_000_000),
-            }],
-        }
+        filetypes(&declared),
+        [
+            (
+                "Test preset".into(),
+                text("A test preset file"),
+                text("tpreset")
+            ),
+            ("Any file".into(), None, None),
+            ("Bank".into(), None, text("tbank")),
+        ]
+    );
+    assert_eq!(
+        locations(&declared),
+        [
+            (
+                PresetFlags::IS_FACTORY_CONTENT,
+                "Factory".into(),
+                PresetLocationOwned::File("/presets/factory".into())
+            ),
+            (
+                PresetFlags::IS_USER_CONTENT | PresetFlags::IS_FAVORITE,
+                "User".into(),
+                PresetLocationOwned::File("/presets/user.tbank".into())
+            ),
+            (
+                PresetFlags::IS_FACTORY_CONTENT | PresetFlags::IS_DEMO_CONTENT,
+                "Built in".into(),
+                PresetLocationOwned::Plugin
+            ),
+        ]
+    );
+    assert_eq!(
+        soundpacks(&declared),
+        [(
+            PresetFlags::IS_FACTORY_CONTENT,
+            "tutti.pack.one".into(),
+            "Pack One".into(),
+            text("First"),
+            text("https://example.com/pack"),
+            text("tutti"),
+            Some(PathBuf::from("/img/pack.png")),
+            Timestamp::new(1_700_000_000)
+        )]
     );
     let answers: Vec<i64> = lib
         .of_kind(kind::DISCOVERY_DECLARE)
@@ -287,40 +349,51 @@ fn what_the_binding_cannot_represent_is_answered_false_and_not_collected() {
             (2, 1)
         ]
     );
+    assert_eq!(filetypes(&declared), [("Valid".into(), None, text("ok"))]);
     assert_eq!(
-        declared,
-        Declarations {
-            filetypes: vec![Filetype {
-                name: "Valid".into(),
-                description: None,
-                file_extension: Some("ok".into()),
-            }],
-            locations: vec![Location {
-                flags: PresetFlags::IS_USER_CONTENT,
-                name: "Valid".into(),
-                location: PresetLocationOwned::File("/valid".into()),
-            }],
-            soundpacks: vec![Soundpack {
-                flags: PresetFlags::empty(),
-                id: "p".into(),
-                name: "P".into(),
-                description: None,
-                homepage_url: None,
-                vendor: None,
-                image_path: None,
-                release_timestamp: Timestamp::UNKNOWN,
-            }],
-        }
+        locations(&declared),
+        [(
+            PresetFlags::IS_USER_CONTENT | PresetFlags::from_bits_retain(UNKNOWN_FLAG),
+            "Valid".into(),
+            PresetLocationOwned::File("/valid".into())
+        )],
+        "a bit CLAP does not define is kept"
+    );
+    assert_eq!(
+        soundpacks(&declared),
+        [(
+            PresetFlags::empty(),
+            "p".into(),
+            "P".into(),
+            None,
+            None,
+            None,
+            None,
+            Timestamp::UNKNOWN
+        )]
     );
     // A declaration after `init` is refused too.
     let mut log = Log::default();
     let _ = provider.metadata(PresetLocation::File(Path::new("/x.missing")), &mut log);
-    let late = lib.of_kind(kind::DISCOVERY_DECLARE);
+    let records = lib.records();
+    let late: Vec<&Record> = records
+        .iter()
+        .filter(|r| r.kind == kind::DISCOVERY_DECLARE)
+        .collect();
     assert_eq!(late.len(), 1);
     assert_eq!(
         (late[0].i[2], late[0].i[3]),
         (0, 1),
         "false, made outside init"
+    );
+    let extension: Vec<&Record> = records
+        .iter()
+        .filter(|r| r.kind == kind::DISCOVERY_INDEXER_EXTENSION)
+        .collect();
+    assert_eq!(extension.len(), 1);
+    assert_eq!(
+        extension[0].i[0], 1,
+        "the indexer's get_extension answers null after init too"
     );
 }
 
@@ -742,4 +815,153 @@ fn a_provider_moves_to_another_thread() {
         (1, 1),
         "the thread's drop of the provider ran deinit"
     );
+}
+
+#[test]
+fn a_declaration_during_create_is_refused_and_not_collected() {
+    let lib = Lib::plain();
+    lib.set_discovery(FACTORY_STABLE, fault::DECLARE_IN_CREATE);
+    let entry = lib.entry();
+    let (_provider, declared) = ready(&entry, PROVIDER);
+    let declares = lib.of_kind(kind::DISCOVERY_DECLARE);
+    assert_eq!(
+        (declares[0].i[2], declares[0].i[3]),
+        (0, 2),
+        "false, made in create"
+    );
+    assert_eq!(filetypes(&declared).len(), 3, "only what `init` declared");
+    assert!(filetypes(&declared).iter().all(|f| f.0 != "In create"));
+}
+
+#[test]
+fn a_provider_without_init_or_get_metadata_is_destroyed_and_refused_at_create() {
+    for missing in [fault::MISSING_INIT, fault::MISSING_METADATA] {
+        let lib = Lib::plain();
+        lib.set_discovery(FACTORY_STABLE, missing);
+        let entry = lib.entry();
+        let error = entry
+            .preset_discovery_factory()
+            .unwrap()
+            .create(&indexer(), id(PROVIDER))
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Refused);
+        assert_eq!(error.operation(), Operation::PresetDiscoveryCreate);
+        assert_eq!(
+            lib.of_kind(kind::DISCOVERY_DESTROY).len(),
+            1,
+            "its destroy ran, once (fault {missing})"
+        );
+    }
+}
+
+#[test]
+fn a_provider_without_destroy_is_refused_at_create_and_left_alone() {
+    let lib = Lib::plain();
+    lib.set_discovery(FACTORY_STABLE, fault::MISSING_DESTROY);
+    let entry = lib.entry();
+    let error = entry
+        .preset_discovery_factory()
+        .unwrap()
+        .create(&indexer(), id(PROVIDER))
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Refused);
+    assert!(
+        lib.of_kind(kind::DISCOVERY_DESTROY).is_empty(),
+        "there was nothing to call"
+    );
+    drop(entry);
+    assert_eq!(
+        lib.counts(),
+        (1, 1),
+        "the library is not held by a refused provider"
+    );
+}
+
+#[test]
+fn a_provider_without_get_extension_has_no_extensions() {
+    let lib = Lib::plain();
+    lib.set_discovery(FACTORY_STABLE, fault::MISSING_EXTENSION);
+    let entry = lib.entry();
+    let (mut provider, _) = ready(&entry, PROVIDER);
+    assert!(provider.raw_extension(PROVIDER_EXTENSION).is_none());
+}
+
+#[test]
+fn a_receiver_call_from_another_thread_is_refused_and_the_receiver_untouched() {
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    let (mut provider, _) = ready(&entry, PROVIDER);
+    let mut log = Log::default();
+    provider
+        .metadata(PresetLocation::File(&file("x.thread")), &mut log)
+        .unwrap();
+    assert_eq!(
+        log.told,
+        [Told::Begin(Some("Main".into()), None), feature("main")],
+        "nothing of the other thread's calls"
+    );
+    assert_eq!(log.begins, 1);
+    let thread = lib.of_kind(kind::DISCOVERY_THREAD);
+    assert_eq!(
+        thread[0].i[0], 0,
+        "begin_preset from the thread answered false"
+    );
+}
+
+#[test]
+fn a_null_plugin_id_or_extra_info_argument_is_dropped_without_an_error() {
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    let (mut provider, _) = ready(&entry, PROVIDER);
+    let mut log = Log::default();
+    provider
+        .metadata(PresetLocation::File(&file("x.nulls")), &mut log)
+        .unwrap();
+    assert_eq!(
+        log.told,
+        [
+            Told::Begin(Some("Nulls".into()), None),
+            feature("after nulls")
+        ]
+    );
+}
+
+#[test]
+fn flag_bits_clap_does_not_define_reach_the_receiver() {
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    let (mut provider, _) = ready(&entry, PROVIDER);
+    let mut log = Log::default();
+    provider
+        .metadata(PresetLocation::File(&file("x.flags")), &mut log)
+        .unwrap();
+    let Some(Told::Flags(flags)) = log.told.get(1) else {
+        panic!("no flags in {:?}", log.told);
+    };
+    assert_eq!(flags.bits(), 0x8000_0001);
+}
+
+#[test]
+fn the_factory_is_send_and_sync_and_answers_from_another_thread() {
+    fn is_send_sync<T: Send + Sync>(_: &T) {}
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    let factory = entry.preset_discovery_factory().unwrap();
+    is_send_sync(&factory);
+    let on_thread = std::thread::scope(|s| {
+        s.spawn(|| {
+            let factory: PresetDiscoveryFactory<'_> = factory;
+            factory.descriptors().len()
+        })
+        .join()
+        .unwrap()
+    });
+    assert_eq!(on_thread, 7);
+}
+
+#[test]
+fn a_timestamp_past_what_system_time_holds_is_none_and_zero_is_unknown() {
+    assert_eq!(Timestamp::new(u64::MAX).to_system_time(), None);
+    assert_eq!(Timestamp::UNKNOWN.to_system_time(), None);
+    assert!(Timestamp::new(1).to_system_time().is_some());
 }
