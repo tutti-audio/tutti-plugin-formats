@@ -59,8 +59,9 @@ impl Lib {
         Self::load(dir, path)
     }
 
-    /// A copy whose bytes `patch` rewrites.
-    pub(crate) fn patched(name: &str, patch: impl FnOnce(&mut Vec<u8>)) -> (PathBuf, PathBuf) {
+    /// A copy whose bytes `patch` rewrites, beside the plain copy; the returned `Lib` owns the directory and
+    /// removes both when dropped.
+    pub(crate) fn patched(name: &str, patch: impl FnOnce(&mut Vec<u8>)) -> (Lib, PathBuf) {
         let lib = Lib::named(name);
         let mut bytes = std::fs::read(&lib.path).expect("read the copy");
         patch(&mut bytes);
@@ -68,9 +69,7 @@ impl Lib {
             .dir
             .join(format!("patched{}", std::env::consts::DLL_SUFFIX));
         std::fs::write(&path, bytes).expect("write the patched copy");
-        let dir = lib.dir.clone();
-        std::mem::forget(lib);
-        (dir, path)
+        (lib, path)
     }
 
     pub(crate) fn plain() -> Lib {

@@ -57,7 +57,7 @@ fn an_init_that_returns_false_is_refused_and_nothing_else_is_called() {
 fn an_incompatible_clap_version_is_refused_before_init() {
     // CLAP_VERSION 1.2.10 as three little-endian u32s; major 0 is not compatible (version.h).
     let pattern = [1u8, 0, 0, 0, 2, 0, 0, 0, 10, 0, 0, 0];
-    let (_dir, path) = Lib::patched("old", |bytes| {
+    let (_lib, path) = Lib::patched("old", |bytes| {
         let mut patched = 0;
         for at in 0..bytes.len().saturating_sub(pattern.len()) {
             if bytes[at..at + pattern.len()] == pattern {
