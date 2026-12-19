@@ -9,6 +9,7 @@ use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::events::{
     clap_event_header, clap_event_transport, clap_input_events, clap_output_events,
 };
+use clap_sys::plugin::clap_plugin;
 use clap_sys::process::{
     CLAP_PROCESS_CONTINUE, CLAP_PROCESS_CONTINUE_IF_NOT_QUIET, CLAP_PROCESS_ERROR,
     CLAP_PROCESS_SLEEP, CLAP_PROCESS_TAIL, clap_process,
@@ -16,7 +17,7 @@ use clap_sys::process::{
 use std::sync::MutexGuard;
 use tutti_buffers::{Float, FloatWidth};
 use tutti_events::{Events, Timed};
-use tutti_rt_metrics::CounterWriter;
+use tutti_rt_metrics::{Counter, CounterWriter};
 use tutti_units::Samples;
 use tutti_units::{Frame, Losses};
 
@@ -24,7 +25,7 @@ use crate::audio_buffer::{AudioBufferMut, AudioInput};
 use crate::codec::{self, CookieKey, Decoded, Fault, InScratch};
 use crate::error::{Error, ErrorKind, Operation};
 use crate::events::{Event, EventBody, EventCapacity, EventFlags, Transport};
-use crate::plugin::{PortDecl, PortLayout, Role, RoleState};
+use crate::plugin::{PluginPtr, PortDecl, PortLayout, Role, RoleState};
 use crate::shared::Shared;
 
 /// What `process` returned (`CLAP_PROCESS_*`); `CLAP_PROCESS_ERROR` is an `Err`.
@@ -424,6 +425,16 @@ unsafe extern "C" fn out_try_push(
     })
 }
 
+/// The refusal of an input event the scratch could not build.
+fn fault_error(operation: Operation, fault: Fault) -> Error {
+    let reason = match fault {
+        Fault::TooManyEvents => "more input events than the capacity reserved",
+        Fault::OutOfRange => "an input event is outside CLAP's range",
+        Fault::RawCore => "a raw event may not be of the core space",
+    };
+    Error::new(operation, ErrorKind::InvalidInput, reason)
+}
+
 fn refuse(kind: ErrorKind, reason: &'static str) -> Error {
     Error::new(Operation::Process, kind, reason)
 }
@@ -533,17 +544,13 @@ pub(crate) fn run_process<F: Float>(
     }
     let key = CookieKey {
         instance: role.shared.id,
-        epoch: role.shared.epoch.load(std::sync::atomic::Ordering::Relaxed),
+        epoch: role.shared.epoch.load(std::sync::atomic::Ordering::Acquire),
     };
     let scratch = &mut state.scratch;
     scratch
         .events
         .fill(&events, role.capacity, key)
-        .map_err(|fault| match fault {
-            Fault::TooManyEvents => invalid("more input events than the activation's capacity"),
-            Fault::OutOfRange => invalid("an input event is outside CLAP's range"),
-            Fault::RawCore => invalid("a raw event may not be of the core space"),
-        })?;
+        .map_err(|fault| fault_error(Operation::Process, fault))?;
 
     // Pass one checks every buffer and fills the channel-pointer table; pass two builds the C buffers from
     // one pointer to that table, so no write to the table comes after a pointer into it was taken.
@@ -693,4 +700,142 @@ pub(crate) fn run_process<F: Float>(
             "the plugin returned an unknown process status",
         )),
     }
+}
+
+/// The input-event adapters of a flush on an inactive plugin, reserved when the plugin is made.
+pub(crate) struct Flusher {
+    scratch: InScratch,
+    capacity: EventCapacity,
+    refused: CounterWriter<Losses>,
+}
+
+impl Flusher {
+    /// Adapters for `capacity` events, and the count of the events the flush refused.
+    pub(crate) fn new(
+        capacity: EventCapacity,
+    ) -> Result<(Flusher, Counter<Losses>), TryReserveError> {
+        let (refused, losses) = tutti_rt_metrics::counter::<Losses>();
+        let scratch = InScratch::new(capacity)?;
+        Ok((
+            Flusher {
+                scratch,
+                capacity,
+                refused,
+            },
+            losses,
+        ))
+    }
+}
+
+type FlushFn =
+    unsafe extern "C" fn(*const clap_plugin, *const clap_input_events, *const clap_output_events);
+
+/// What one flush builds its input in and counts its refusals in.
+struct Adapters<'a> {
+    scratch: &'a mut InScratch,
+    capacity: EventCapacity,
+    refused: &'a mut CounterWriter<Losses>,
+}
+
+/// One `flush` call: `input` is built into the adapters, the plugin's events go into `output`.
+fn flush_with(
+    plugin: PluginPtr,
+    flush: FlushFn,
+    shared: &Shared,
+    adapters: Adapters<'_>,
+    input: Events<'_, Event<'_>>,
+    output: &mut OutEvents,
+) -> Result<(), Error> {
+    let Adapters {
+        scratch,
+        capacity,
+        refused,
+    } = adapters;
+    let frames = u32::try_from(input.frames().get()).map_err(|_| {
+        Error::new(
+            Operation::ParamsFlush,
+            ErrorKind::InvalidInput,
+            "the input events' block does not fit u32",
+        )
+    })?;
+    let key = CookieKey {
+        instance: shared.id,
+        epoch: shared.epoch.load(std::sync::atomic::Ordering::Acquire),
+    };
+    scratch
+        .fill(&input, capacity, key)
+        .map_err(|fault| fault_error(Operation::ParamsFlush, fault))?;
+    let in_list = InList {
+        shared: ptr::from_ref(shared),
+        pointers: scratch.pointers().as_ptr(),
+        len: scratch.pointers().len() as u32,
+    };
+    let in_c = clap_input_events {
+        ctx: ptr::from_ref(&in_list).cast_mut().cast(),
+        size: Some(in_size),
+        get: Some(in_get),
+    };
+    output.begin(frames);
+    let out_list = OutList {
+        shared: ptr::from_ref(shared),
+        events: ptr::from_mut(output),
+        refused: ptr::from_mut(refused),
+        key,
+    };
+    let out_c = clap_output_events {
+        ctx: ptr::from_ref(&out_list).cast_mut().cast(),
+        try_push: Some(out_try_push),
+    };
+    // SAFETY: the plugin's own `flush`: on the main thread of an inactive plugin, or with the audio-thread
+    // role held (the callers). The event lists point at `in_list`, `out_list` and the scratch, which live
+    // until it returns, and `output` and `refused` are borrowed exclusively for the call.
+    unsafe { flush(plugin.0.as_ptr(), &raw const in_c, &raw const out_c) };
+    Ok(())
+}
+
+/// `params.flush` on an inactive plugin.
+pub(crate) fn flush_inactive(
+    plugin: PluginPtr,
+    flush: FlushFn,
+    shared: &Shared,
+    flusher: &mut Flusher,
+    input: Events<'_, Event<'_>>,
+    output: &mut OutEvents,
+) -> Result<(), Error> {
+    flush_with(
+        plugin,
+        flush,
+        shared,
+        Adapters {
+            scratch: &mut flusher.scratch,
+            capacity: flusher.capacity,
+            refused: &mut flusher.refused,
+        },
+        input,
+        output,
+    )
+}
+
+/// `params.flush` on the audio thread, in the activation's scratch.
+pub(crate) fn flush_audio(
+    plugin: PluginPtr,
+    flush: FlushFn,
+    shared: &Shared,
+    capacity: EventCapacity,
+    state: &mut RoleState,
+    input: Events<'_, Event<'_>>,
+    output: &mut OutEvents,
+) -> Result<(), Error> {
+    flush_with(
+        plugin,
+        flush,
+        shared,
+        Adapters {
+            scratch: &mut state.scratch.events,
+            capacity,
+            refused: &mut state.refused,
+        },
+        input,
+        output,
+    )
 }

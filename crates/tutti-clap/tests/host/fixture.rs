@@ -209,7 +209,7 @@ pub(crate) fn make(entry: &Entry, id: &str) -> Plugin<Inactive> {
     entry
         .plugin_factory()
         .expect("a plugin factory")
-        .create_plugin(&host(), id)
+        .create_plugin(&host(), id, None)
         .expect("create the plugin")
 }
 

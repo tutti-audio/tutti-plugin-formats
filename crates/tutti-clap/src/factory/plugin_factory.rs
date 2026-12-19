@@ -6,6 +6,7 @@ use clap_sys::factory::plugin_factory::clap_plugin_factory;
 
 use crate::entry::Entry;
 use crate::error::Error;
+use crate::ext::track_info::TrackInfo;
 use crate::host::Host;
 use crate::plugin::{Descriptor, Inactive, Plugin, read_descriptor};
 
@@ -69,14 +70,24 @@ impl<'a> PluginFactory<'a> {
     /// `[main-thread]`: the binding calls both, on the thread of `host`).
     ///
     /// The plugin is made inactive and holds a clone of the [`Entry`], so the library stays loaded until
-    /// the plugin is dropped. (CLAP's `track_info` argument is not part of this piece.)
+    /// the plugin is dropped.
+    ///
+    /// `track_info` is what `track_info.get` answers from `init` on (a plugin reads it "when the plugin is
+    /// created"); `None` answers false. Later changes go through
+    /// [`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info).
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) when `plugin_id` holds a NUL or the call
-    /// is off the host's thread; [`ErrorKind::Refused`](crate::ErrorKind::Refused) when the factory or the
-    /// plugin's `init` declines.
-    pub fn create_plugin(&self, host: &Host, plugin_id: &str) -> Result<Plugin<Inactive>, Error> {
-        Plugin::create(self.entry, self.raw, host, plugin_id)
+    /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) when `plugin_id` holds a NUL, the call
+    /// is off the host's thread, or `track_info` cannot be given to a plugin (a NUL, a name of 256 bytes or
+    /// more, a channel count above `i32::MAX`); [`ErrorKind::Refused`](crate::ErrorKind::Refused) when the
+    /// factory or the plugin's `init` declines.
+    pub fn create_plugin(
+        &self,
+        host: &Host,
+        plugin_id: &str,
+        track_info: Option<TrackInfo>,
+    ) -> Result<Plugin<Inactive>, Error> {
+        Plugin::create(self.entry, self.raw, host, plugin_id, track_info)
     }
 }

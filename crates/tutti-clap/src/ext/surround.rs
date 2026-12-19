@@ -1,0 +1,367 @@
+//! `surround.h`: the channel map of a surround port.
+
+use std::marker::PhantomData;
+
+use bitflags::bitflags;
+use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
+use clap_sys::ext::audio_ports::clap_plugin_audio_ports;
+use clap_sys::ext::surround::{
+    CLAP_EXT_SURROUND, CLAP_EXT_SURROUND_COMPAT, CLAP_SURROUND_BC, CLAP_SURROUND_BL,
+    CLAP_SURROUND_BR, CLAP_SURROUND_FC, CLAP_SURROUND_FL, CLAP_SURROUND_FLC, CLAP_SURROUND_FR,
+    CLAP_SURROUND_FRC, CLAP_SURROUND_LFE, CLAP_SURROUND_SL, CLAP_SURROUND_SR, CLAP_SURROUND_TBC,
+    CLAP_SURROUND_TBL, CLAP_SURROUND_TBR, CLAP_SURROUND_TC, CLAP_SURROUND_TFC, CLAP_SURROUND_TFL,
+    CLAP_SURROUND_TFR, CLAP_SURROUND_TSL, CLAP_SURROUND_TSR, clap_plugin_surround,
+};
+use tutti_buffers::{Speaker, SpeakerArrangement};
+
+use crate::error::{Error, ErrorKind, Operation};
+use crate::ext::View;
+use crate::ext::audio_ports::{Direction, EMPTY_INFO};
+use crate::plugin::{Main, PluginPtr};
+
+/// A surround channel's identifier (`CLAP_SURROUND_*`), one byte in a channel map.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::ext::surround::{ChannelMask, SurroundChannel};
+///
+/// assert_eq!(SurroundChannel::try_from(2), Ok(SurroundChannel::FC));
+/// assert_eq!(SurroundChannel::try_from(20), Err(20));
+/// assert_eq!(u8::from(SurroundChannel::TSR), 19);
+/// assert_eq!(SurroundChannel::LFE.mask(), ChannelMask::LFE);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SurroundChannel {
+    /// Front left.
+    FL,
+    /// Front right.
+    FR,
+    /// Front centre.
+    FC,
+    /// Low frequency.
+    LFE,
+    /// Back (rear) left.
+    BL,
+    /// Back (rear) right.
+    BR,
+    /// Front left of centre.
+    FLC,
+    /// Front right of centre.
+    FRC,
+    /// Back (rear) centre.
+    BC,
+    /// Side left.
+    SL,
+    /// Side right.
+    SR,
+    /// Top (height) centre.
+    TC,
+    /// Top front left.
+    TFL,
+    /// Top front centre.
+    TFC,
+    /// Top front right.
+    TFR,
+    /// Top back left.
+    TBL,
+    /// Top back centre.
+    TBC,
+    /// Top back right.
+    TBR,
+    /// Top side left.
+    TSL,
+    /// Top side right.
+    TSR,
+}
+
+const CHANNELS: [(SurroundChannel, u32, Speaker); 20] = [
+    (SurroundChannel::FL, CLAP_SURROUND_FL, Speaker::FrontLeft),
+    (SurroundChannel::FR, CLAP_SURROUND_FR, Speaker::FrontRight),
+    (SurroundChannel::FC, CLAP_SURROUND_FC, Speaker::FrontCenter),
+    (
+        SurroundChannel::LFE,
+        CLAP_SURROUND_LFE,
+        Speaker::LowFrequency,
+    ),
+    (SurroundChannel::BL, CLAP_SURROUND_BL, Speaker::BackLeft),
+    (SurroundChannel::BR, CLAP_SURROUND_BR, Speaker::BackRight),
+    (
+        SurroundChannel::FLC,
+        CLAP_SURROUND_FLC,
+        Speaker::FrontLeftOfCenter,
+    ),
+    (
+        SurroundChannel::FRC,
+        CLAP_SURROUND_FRC,
+        Speaker::FrontRightOfCenter,
+    ),
+    (SurroundChannel::BC, CLAP_SURROUND_BC, Speaker::BackCenter),
+    (SurroundChannel::SL, CLAP_SURROUND_SL, Speaker::SideLeft),
+    (SurroundChannel::SR, CLAP_SURROUND_SR, Speaker::SideRight),
+    (SurroundChannel::TC, CLAP_SURROUND_TC, Speaker::TopCenter),
+    (
+        SurroundChannel::TFL,
+        CLAP_SURROUND_TFL,
+        Speaker::TopFrontLeft,
+    ),
+    (
+        SurroundChannel::TFC,
+        CLAP_SURROUND_TFC,
+        Speaker::TopFrontCenter,
+    ),
+    (
+        SurroundChannel::TFR,
+        CLAP_SURROUND_TFR,
+        Speaker::TopFrontRight,
+    ),
+    (
+        SurroundChannel::TBL,
+        CLAP_SURROUND_TBL,
+        Speaker::TopBackLeft,
+    ),
+    (
+        SurroundChannel::TBC,
+        CLAP_SURROUND_TBC,
+        Speaker::TopBackCenter,
+    ),
+    (
+        SurroundChannel::TBR,
+        CLAP_SURROUND_TBR,
+        Speaker::TopBackRight,
+    ),
+    (
+        SurroundChannel::TSL,
+        CLAP_SURROUND_TSL,
+        Speaker::TopSideLeft,
+    ),
+    (
+        SurroundChannel::TSR,
+        CLAP_SURROUND_TSR,
+        Speaker::TopSideRight,
+    ),
+];
+
+impl From<SurroundChannel> for u8 {
+    fn from(channel: SurroundChannel) -> u8 {
+        CHANNELS
+            .iter()
+            .find(|(c, ..)| *c == channel)
+            .map_or(0, |&(_, id, _)| id as u8)
+    }
+}
+
+impl TryFrom<u8> for SurroundChannel {
+    type Error = u8;
+
+    fn try_from(raw: u8) -> Result<Self, u8> {
+        CHANNELS
+            .iter()
+            .find(|&&(_, id, _)| id == u32::from(raw))
+            .map(|&(c, ..)| c)
+            .ok_or(raw)
+    }
+}
+
+impl From<SurroundChannel> for Speaker {
+    fn from(channel: SurroundChannel) -> Speaker {
+        CHANNELS
+            .iter()
+            .find(|(c, ..)| *c == channel)
+            .map_or(Speaker::Unassigned, |&(.., s)| s)
+    }
+}
+
+impl SurroundChannel {
+    /// The channel's bit in a [`ChannelMask`].
+    #[must_use]
+    pub fn mask(self) -> ChannelMask {
+        ChannelMask::from_bits_retain(1u64 << u8::from(self))
+    }
+}
+
+bitflags! {
+    /// A set of surround channels (`1 << CLAP_SURROUND_*`). A mask has no order: the order of a port's
+    /// channels is its [`channel map`](PluginSurround::channel_map).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    pub struct ChannelMask: u64 {
+        /// Front left.
+        const FL = 1 << CLAP_SURROUND_FL;
+        /// Front right.
+        const FR = 1 << CLAP_SURROUND_FR;
+        /// Front centre.
+        const FC = 1 << CLAP_SURROUND_FC;
+        /// Low frequency.
+        const LFE = 1 << CLAP_SURROUND_LFE;
+        /// Back (rear) left.
+        const BL = 1 << CLAP_SURROUND_BL;
+        /// Back (rear) right.
+        const BR = 1 << CLAP_SURROUND_BR;
+        /// Front left of centre.
+        const FLC = 1 << CLAP_SURROUND_FLC;
+        /// Front right of centre.
+        const FRC = 1 << CLAP_SURROUND_FRC;
+        /// Back (rear) centre.
+        const BC = 1 << CLAP_SURROUND_BC;
+        /// Side left.
+        const SL = 1 << CLAP_SURROUND_SL;
+        /// Side right.
+        const SR = 1 << CLAP_SURROUND_SR;
+        /// Top (height) centre.
+        const TC = 1 << CLAP_SURROUND_TC;
+        /// Top front left.
+        const TFL = 1 << CLAP_SURROUND_TFL;
+        /// Top front centre.
+        const TFC = 1 << CLAP_SURROUND_TFC;
+        /// Top front right.
+        const TFR = 1 << CLAP_SURROUND_TFR;
+        /// Top back left.
+        const TBL = 1 << CLAP_SURROUND_TBL;
+        /// Top back centre.
+        const TBC = 1 << CLAP_SURROUND_TBC;
+        /// Top back right.
+        const TBR = 1 << CLAP_SURROUND_TBR;
+        /// Top side left.
+        const TSL = 1 << CLAP_SURROUND_TSL;
+        /// Top side right.
+        const TSR = 1 << CLAP_SURROUND_TSR;
+    }
+}
+
+/// The speaker arrangement a channel map names: one speaker per byte, in the map's order.
+///
+/// `None` when a byte is not a [`SurroundChannel`] or a channel repeats.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_buffers::SpeakerArrangement;
+/// use tutti_clap::ext::surround::arrangement;
+///
+/// assert_eq!(arrangement(&[0, 1]), Some(SpeakerArrangement::STEREO));
+/// assert_eq!(arrangement(&[0, 0]), None);
+/// assert_eq!(arrangement(&[0, 99]), None);
+/// ```
+#[must_use]
+pub fn arrangement(map: &[u8]) -> Option<SpeakerArrangement> {
+    let speakers = map
+        .iter()
+        .map(|&b| SurroundChannel::try_from(b).map(Speaker::from))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    SpeakerArrangement::new(speakers).ok()
+}
+
+/// A plugin's surround channel maps (`clap_plugin_surround`).
+///
+/// The same ABI answers to the stable id and to its `_COMPAT` id.
+#[derive(Debug)]
+pub struct PluginSurround<'a, C> {
+    view: View<'a, clap_plugin_surround>,
+    _context: PhantomData<C>,
+}
+
+impl<C: Main> PluginSurround<'_, C> {
+    pub(crate) fn new(plugin: PluginPtr) -> Option<Self> {
+        Some(Self {
+            view: View::lookup(plugin, &[CLAP_EXT_SURROUND, CLAP_EXT_SURROUND_COMPAT])?,
+            _context: PhantomData,
+        })
+    }
+
+    /// Whether the plugin supports a channel mask (`[main-thread]`).
+    #[must_use]
+    pub fn is_channel_mask_supported(&self, mask: ChannelMask) -> bool {
+        self.view.ext().is_channel_mask_supported.is_some_and(|f| {
+            // SAFETY: the plugin's own function, with its pointer, on the main thread.
+            unsafe { f(self.view.plugin(), mask.bits()) }
+        })
+    }
+
+    /// Stores the surround identifier of each channel of a port into `out` and returns how many it stored
+    /// (`[main-thread]`); the identifiers are [`SurroundChannel`] ids, and [`arrangement`] reads them.
+    ///
+    /// The port's channel count comes from the plugin's own `audio-ports` extension.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`], without calling the plugin's `get_channel_map`, when `out` is smaller than
+    /// the port's channel count (surround.h: "channel_map_capacity must be greater or equal to the channel
+    /// count of the given port"); [`ErrorKind::Unsupported`] when the plugin has no `audio-ports` to say how
+    /// many channels the port has; [`ErrorKind::Refused`] when the plugin has no such port, stores nothing,
+    /// or says it stored more than `out` holds.
+    pub fn channel_map(
+        &self,
+        direction: Direction,
+        port_index: u32,
+        out: &mut [u8],
+    ) -> Result<usize, Error> {
+        let error = |kind, reason| Error::new(Operation::SurroundChannelMap, kind, reason);
+        let ports = View::<clap_plugin_audio_ports>::lookup(
+            self.view.plugin_ptr(),
+            &[CLAP_EXT_AUDIO_PORTS],
+        )
+        .ok_or_else(|| {
+            error(
+                ErrorKind::Unsupported,
+                "the plugin has no audio ports to give the channel count",
+            )
+        })?;
+        let mut info = EMPTY_INFO;
+        let described = ports.ext().get.is_some_and(|get| {
+            // SAFETY: the plugin's own function; `info` is a writable `clap_audio_port_info`.
+            unsafe {
+                get(
+                    ports.plugin(),
+                    port_index,
+                    direction.is_input(),
+                    &raw mut info,
+                )
+            }
+        });
+        if !described {
+            return Err(error(
+                ErrorKind::Refused,
+                "the plugin has no such audio port",
+            ));
+        }
+        let channels = info.channel_count as usize;
+        if out.len() < channels {
+            return Err(error(
+                ErrorKind::InvalidInput,
+                "the buffer is smaller than the port's channel count",
+            ));
+        }
+        let capacity = u32::try_from(out.len()).unwrap_or(u32::MAX);
+        let get = self
+            .view
+            .ext()
+            .get_channel_map
+            .ok_or_else(|| error(ErrorKind::Refused, "the plugin has no get_channel_map"))?;
+        // SAFETY: the plugin's own function; `out` is writable for `capacity` bytes, which is at most its
+        // length.
+        let stored = unsafe {
+            get(
+                self.view.plugin(),
+                direction.is_input(),
+                port_index,
+                out.as_mut_ptr(),
+                capacity,
+            )
+        } as usize;
+        if stored == 0 && channels > 0 {
+            return Err(error(
+                ErrorKind::Refused,
+                "the plugin stored no channel of the port",
+            ));
+        }
+        if stored > out.len() {
+            return Err(error(
+                ErrorKind::Refused,
+                "the plugin stored more channels than the buffer holds",
+            ));
+        }
+        Ok(stored)
+    }
+}

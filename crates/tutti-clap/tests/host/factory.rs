@@ -71,7 +71,7 @@ fn an_unknown_plugin_id_is_refused() {
     let error = entry
         .plugin_factory()
         .unwrap()
-        .create_plugin(&host(), "no.such.plugin")
+        .create_plugin(&host(), "no.such.plugin", None)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
 }
@@ -84,7 +84,7 @@ fn an_id_with_a_nul_is_refused_before_the_factory_is_called() {
     let error = entry
         .plugin_factory()
         .unwrap()
-        .create_plugin(&host(), "tutti.test.instrument\0x")
+        .create_plugin(&host(), "tutti.test.instrument\0x", None)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     assert!(

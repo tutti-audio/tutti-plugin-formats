@@ -3,8 +3,8 @@
 //! # Modules
 //!
 //! The modules are CLAP's header tree: [`entry`], [`factory::plugin_factory`], [`plugin`], [`host`],
-//! [`process`], [`audio_buffer`], [`events`], [`fixedpoint`], [`id`], [`version`], [`string_sizes`] and
-//! [`plugin_features`]. Every item has one path, its header's module; the crate root holds only the errors.
+//! [`process`], [`audio_buffer`], [`events`], [`fixedpoint`], [`id`], [`version`], [`string_sizes`],
+//! [`color`], [`ext`] (one module per extension header) and [`plugin_features`]. Every item has one path, its header's module; the crate root holds only the errors.
 //!
 //! # Trust
 //!
@@ -19,8 +19,10 @@ mod shared;
 mod thread_id;
 
 pub mod audio_buffer;
+pub mod color;
 pub mod entry;
 pub mod events;
+pub mod ext;
 pub mod factory;
 pub mod fixedpoint;
 pub mod host;

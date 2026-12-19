@@ -1,0 +1,180 @@
+//! `audio-ports-activation.h`: switching a port on or off without changing the plugin's ports.
+
+use std::marker::PhantomData;
+
+use clap_sys::ext::audio_ports_activation::{
+    CLAP_EXT_AUDIO_PORTS_ACTIVATION, CLAP_EXT_AUDIO_PORTS_ACTIVATION_COMPAT,
+    clap_plugin_audio_ports_activation,
+};
+
+use crate::error::{Error, ErrorKind, Operation};
+use crate::ext::View;
+use crate::ext::audio_ports::Direction;
+use crate::plugin::{Audio, Context, Inactive, PluginPtr};
+
+/// The sample size the host will give a port (`sample_size`: CLAP's 0, 32 and 64).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::ext::audio_ports_activation::SampleSize;
+///
+/// assert_eq!(u32::from(SampleSize::F64), 64);
+/// assert_eq!(SampleSize::try_from(32), Ok(SampleSize::F32));
+/// assert_eq!(SampleSize::try_from(16), Err(16));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SampleSize {
+    /// The host does not say (0).
+    Unspecified,
+    /// 32-bit float buffers.
+    F32,
+    /// 64-bit float buffers.
+    F64,
+}
+
+impl From<SampleSize> for u32 {
+    fn from(size: SampleSize) -> u32 {
+        match size {
+            SampleSize::Unspecified => 0,
+            SampleSize::F32 => 32,
+            SampleSize::F64 => 64,
+        }
+    }
+}
+
+impl TryFrom<u32> for SampleSize {
+    type Error = u32;
+
+    fn try_from(raw: u32) -> Result<Self, u32> {
+        match raw {
+            0 => Ok(SampleSize::Unspecified),
+            32 => Ok(SampleSize::F32),
+            64 => Ok(SampleSize::F64),
+            other => Err(other),
+        }
+    }
+}
+
+/// Activating and deactivating audio ports (`clap_plugin_audio_ports_activation`).
+///
+/// Ports are active after a plugin is created. `set_active` is `[active ? audio-thread : main-thread]`: it
+/// exists on the view of an [`Inactive`] plugin, and on the [`Audio`] view only when the plugin said
+/// [`can_activate_while_processing`](Self::can_activate_while_processing) at activation.
+#[derive(Debug)]
+pub struct PluginAudioPortsActivation<'a, C> {
+    view: View<'a, clap_plugin_audio_ports_activation>,
+    /// What `can_activate_while_processing` answered when the plugin was activated.
+    while_processing: bool,
+    _context: PhantomData<C>,
+}
+
+impl<C: Context> PluginAudioPortsActivation<'_, C> {
+    pub(crate) fn new(plugin: PluginPtr, while_processing: bool) -> Option<Self> {
+        Some(Self {
+            view: View::lookup(
+                plugin,
+                &[
+                    CLAP_EXT_AUDIO_PORTS_ACTIVATION,
+                    CLAP_EXT_AUDIO_PORTS_ACTIVATION_COMPAT,
+                ],
+            )?,
+            while_processing,
+            _context: PhantomData,
+        })
+    }
+
+    fn call(
+        &self,
+        direction: Direction,
+        port_index: u32,
+        is_active: bool,
+        sample_size: SampleSize,
+    ) -> Result<(), Error> {
+        let refused = |reason| {
+            Error::new(
+                Operation::AudioPortsActivationSetActive,
+                ErrorKind::Refused,
+                reason,
+            )
+        };
+        let set = self
+            .view
+            .ext()
+            .set_active
+            .ok_or_else(|| refused("the plugin has no set_active"))?;
+        // SAFETY: the plugin's own function: the caller is the main thread of a deactivated plugin, or
+        // the audio thread of an active one that allows it (checked by the callers).
+        let done = unsafe {
+            set(
+                self.view.plugin(),
+                direction.is_input(),
+                port_index,
+                is_active,
+                sample_size.into(),
+            )
+        };
+        if done {
+            Ok(())
+        } else {
+            Err(refused("the plugin refused to change the port"))
+        }
+    }
+}
+
+impl<C: crate::plugin::Main> PluginAudioPortsActivation<'_, C> {
+    /// Whether the plugin supports switching ports while it processes (`[main-thread]`).
+    #[must_use]
+    pub fn can_activate_while_processing(&self) -> bool {
+        self.view
+            .ext()
+            .can_activate_while_processing
+            .is_some_and(|can| {
+                // SAFETY: the plugin's own function, with its pointer, on the main thread.
+                unsafe { can(self.view.plugin()) }
+            })
+    }
+}
+
+impl PluginAudioPortsActivation<'_, Inactive> {
+    /// Activates or deactivates a port while the plugin is deactivated (`[main-thread]`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Refused`] when the plugin returns false: it failed, or the arguments are invalid.
+    pub fn set_active(
+        &self,
+        direction: Direction,
+        port_index: u32,
+        is_active: bool,
+        sample_size: SampleSize,
+    ) -> Result<(), Error> {
+        self.call(direction, port_index, is_active, sample_size)
+    }
+}
+
+impl PluginAudioPortsActivation<'_, Audio> {
+    /// Activates or deactivates a port on the audio thread (`[audio-thread]`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Refused`] when the plugin said it cannot change ports while processing (the plugin is
+    /// not called), or when the plugin returns false.
+    pub fn set_active(
+        &self,
+        direction: Direction,
+        port_index: u32,
+        is_active: bool,
+        sample_size: SampleSize,
+    ) -> Result<(), Error> {
+        if !self.while_processing {
+            return Err(Error::new(
+                Operation::AudioPortsActivationSetActive,
+                ErrorKind::Refused,
+                "the plugin cannot activate ports while it is active",
+            ));
+        }
+        self.call(direction, port_index, is_active, sample_size)
+    }
+}

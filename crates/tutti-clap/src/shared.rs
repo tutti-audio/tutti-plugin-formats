@@ -3,7 +3,7 @@
 //! It holds no app-supplied closure or trait object, so dropping it on the audio thread runs no app code.
 
 use std::mem;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadId;
@@ -12,13 +12,26 @@ use tutti_rt_panic::{PanicCounter, Payload};
 use tutti_rt_request_flags::{AtomicRequestFlags, RequestFlag, RequestFlags};
 use tutti_rt_scope::RealtimeScope;
 
-use crate::host::Requests;
+use crate::ext::audio_ports::AudioPortsRescan;
+use crate::ext::note_ports::NotePortsRescan;
+use crate::ext::params::ParamRescan;
+use crate::host::{Changed, Notices, Requests};
 use crate::plugin::InstanceId;
 use crate::thread_id;
 
 pub(crate) const RESTART: RequestFlag = RequestFlag::new(0).unwrap();
 pub(crate) const PROCESS: RequestFlag = RequestFlag::new(1).unwrap();
 pub(crate) const CALLBACK: RequestFlag = RequestFlag::new(2).unwrap();
+pub(crate) const PARAMS_FLUSH: RequestFlag = RequestFlag::new(3).unwrap();
+
+/// The notice words that are ORed bit sets: each is one atomic, so a take reads each whole.
+#[derive(Clone, Copy)]
+pub(crate) enum Word {
+    Changed = 0,
+    AudioPorts = 1,
+    NotePorts = 2,
+    Params = 3,
+}
 
 /// How many caught panic payloads wait for the main thread to free them.
 const RING: usize = 4;
@@ -30,11 +43,13 @@ pub(crate) struct Shared {
     pub(crate) id: InstanceId,
     pub(crate) main: MainThreadId,
     requests: AtomicRequestFlags,
+    words: [AtomicU32; 4],
     wake_pending: AtomicBool,
     /// Who holds the audio-thread role: `thread << 1 | VIA_ENTER` for `Processor::enter`, `thread << 1` for
     /// the main side (`deactivate`); 0 for nobody.
     holder: AtomicUsize,
-    /// The cookie epoch: bumped when the plugin's parameters are rescanned, which nothing does yet.
+    /// The parameter cookie epoch: bumped by `params.rescan(ALL)`, so a cookie issued before it reaches the
+    /// plugin as null.
     pub(crate) epoch: AtomicU64,
     guard: PanicCounter<u64>,
     panics: SharedCounter<u64>,
@@ -49,6 +64,7 @@ impl Shared {
             id,
             main,
             requests: AtomicRequestFlags::new(),
+            words: std::array::from_fn(|_| AtomicU32::new(0)),
             wake_pending: AtomicBool::new(false),
             holder: AtomicUsize::new(0),
             epoch: AtomicU64::new(0),
@@ -99,21 +115,41 @@ impl Shared {
         self.panics.get()
     }
 
-    /// Records a request; `wake` is whether a thread other than the main thread raised it, in which case the
-    /// caller must wake the app if this returns true (once per take).
-    pub(crate) fn raise(&self, flag: RequestFlag) -> bool {
-        self.requests.raise(flag);
+    /// Whether the app is to be woken for a notice raised now: a thread other than the main thread raised
+    /// it and no wake is pending (one wake per take).
+    fn wake_due(&self) -> bool {
         !self.main.is_current() && !self.wake_pending.swap(true, Ordering::SeqCst)
     }
 
-    pub(crate) fn take_requests(&self) -> Requests {
+    /// Records a request; the caller must wake the app if this returns true (once per take).
+    pub(crate) fn raise(&self, flag: RequestFlag) -> bool {
+        self.requests.raise(flag);
+        self.wake_due()
+    }
+
+    /// ORs `bits` into a notice word; the caller must wake the app if this returns true (once per take).
+    pub(crate) fn raise_bits(&self, word: Word, bits: u32) -> bool {
+        self.words[word as usize].fetch_or(bits, Ordering::Release);
+        self.wake_due()
+    }
+
+    /// Everything raised since the last take, cleared.
+    pub(crate) fn take_notices(&self) -> Notices {
         self.wake_pending.store(false, Ordering::SeqCst);
         let taken: RequestFlags = self.requests.take();
         let mut requests = Requests::empty();
         requests.set(Requests::RESTART, taken.contains(RESTART));
         requests.set(Requests::PROCESS, taken.contains(PROCESS));
         requests.set(Requests::CALLBACK, taken.contains(CALLBACK));
-        requests
+        requests.set(Requests::PARAMS_FLUSH, taken.contains(PARAMS_FLUSH));
+        let word = |w: Word| self.words[w as usize].swap(0, Ordering::Acquire);
+        Notices {
+            requests,
+            changed: Changed::from_bits_retain(word(Word::Changed)),
+            audio_ports: AudioPortsRescan::from_bits_retain(word(Word::AudioPorts)),
+            note_ports: NotePortsRescan::from_bits_retain(word(Word::NotePorts)),
+            params: ParamRescan::from_bits_retain(word(Word::Params)),
+        }
     }
 
     /// Records that the calling thread holds the audio-thread role.
@@ -149,10 +185,6 @@ impl Shared {
 
     /// Whether a callback may touch main-thread state: the main thread, and not holding the role through
     /// `enter` (the offline path runs `process` on the main thread, where such a call is refused).
-    #[allow(
-        dead_code,
-        reason = "the guard of the main-thread callbacks, which later pieces add"
-    )]
     pub(crate) fn is_main_context(&self) -> bool {
         self.main.is_current() && !self.holds_via_enter()
     }

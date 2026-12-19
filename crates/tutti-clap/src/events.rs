@@ -79,13 +79,25 @@ impl RoundFrom<Pan> for tutti_units::Pan {
 /// epoch: any other cookie reaches the plugin as null, which CLAP requires a plugin to handle. The binding
 /// never dereferences it, and safe code cannot make one.
 ///
-/// The epoch is a constant for now: nothing in this crate invalidates cookies until parameter rescans
-/// exist.
+/// The epoch is the plugin's parameter epoch, which `clap_host_params::rescan(CLAP_PARAM_RESCAN_ALL)` bumps
+/// ("the cookie is invalidated by a call to ... rescan(ALL)"): a cookie from before such a rescan reaches the
+/// plugin as null.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Cookie {
     pub(crate) ptr: usize,
     pub(crate) instance: InstanceId,
     pub(crate) epoch: u64,
+}
+
+impl Cookie {
+    /// A cookie the plugin issued in `epoch`.
+    pub(crate) fn issue(ptr: usize, instance: InstanceId, epoch: u64) -> Self {
+        Self {
+            ptr,
+            instance,
+            epoch,
+        }
+    }
 }
 
 bitflags! {

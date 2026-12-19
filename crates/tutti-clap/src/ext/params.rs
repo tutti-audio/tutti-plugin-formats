@@ -1,0 +1,349 @@
+//! `params.h`: a plugin's parameters, and what it tells the host about them.
+
+use std::ffi::CString;
+use std::fmt;
+use std::marker::PhantomData;
+use std::ptr;
+use std::sync::atomic::Ordering;
+
+use bitflags::bitflags;
+use clap_sys::ext::params::{
+    CLAP_EXT_PARAMS, CLAP_PARAM_CLEAR_ALL, CLAP_PARAM_CLEAR_AUTOMATIONS,
+    CLAP_PARAM_CLEAR_MODULATIONS, CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_AUTOMATABLE_PER_CHANNEL,
+    CLAP_PARAM_IS_AUTOMATABLE_PER_KEY, CLAP_PARAM_IS_AUTOMATABLE_PER_NOTE_ID,
+    CLAP_PARAM_IS_AUTOMATABLE_PER_PORT, CLAP_PARAM_IS_BYPASS, CLAP_PARAM_IS_ENUM,
+    CLAP_PARAM_IS_HIDDEN, CLAP_PARAM_IS_MODULATABLE, CLAP_PARAM_IS_MODULATABLE_PER_CHANNEL,
+    CLAP_PARAM_IS_MODULATABLE_PER_KEY, CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID,
+    CLAP_PARAM_IS_MODULATABLE_PER_PORT, CLAP_PARAM_IS_PERIODIC, CLAP_PARAM_IS_READONLY,
+    CLAP_PARAM_IS_STEPPED, CLAP_PARAM_REQUIRES_PROCESS, CLAP_PARAM_RESCAN_ALL,
+    CLAP_PARAM_RESCAN_INFO, CLAP_PARAM_RESCAN_TEXT, CLAP_PARAM_RESCAN_VALUES, clap_param_info,
+    clap_plugin_params,
+};
+use tutti_events::Events;
+use tutti_units::ParamId;
+
+use crate::error::{Error, ErrorKind, Operation};
+use crate::events::{Cookie, Event, EventCapacity};
+use crate::ext::{View, field};
+use crate::plugin::{Audio, Inactive, Main, PluginPtr, RoleState};
+use crate::process::{Flusher, OutEvents, flush_audio, flush_inactive};
+use crate::shared::Shared;
+
+bitflags! {
+    /// A parameter's flags (`clap_param_info_flags`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    pub struct ParamInfoFlags: u32 {
+        /// The value is an integer: the host converts it by truncating.
+        const IS_STEPPED = CLAP_PARAM_IS_STEPPED;
+        /// The parameter wraps around, like a phase.
+        const IS_PERIODIC = CLAP_PARAM_IS_PERIODIC;
+        /// The parameter is not shown, because it is not used now.
+        const IS_HIDDEN = CLAP_PARAM_IS_HIDDEN;
+        /// The host cannot change the parameter.
+        const IS_READONLY = CLAP_PARAM_IS_READONLY;
+        /// The parameter merges the plugin's and the host's bypass: stepped, 0 off and 1 on.
+        const IS_BYPASS = CLAP_PARAM_IS_BYPASS;
+        /// Automation can be recorded and played back.
+        const IS_AUTOMATABLE = CLAP_PARAM_IS_AUTOMATABLE;
+        /// The parameter takes automation per note id.
+        const IS_AUTOMATABLE_PER_NOTE_ID = CLAP_PARAM_IS_AUTOMATABLE_PER_NOTE_ID;
+        /// The parameter takes automation per key.
+        const IS_AUTOMATABLE_PER_KEY = CLAP_PARAM_IS_AUTOMATABLE_PER_KEY;
+        /// The parameter takes automation per channel.
+        const IS_AUTOMATABLE_PER_CHANNEL = CLAP_PARAM_IS_AUTOMATABLE_PER_CHANNEL;
+        /// The parameter takes automation per port.
+        const IS_AUTOMATABLE_PER_PORT = CLAP_PARAM_IS_AUTOMATABLE_PER_PORT;
+        /// The parameter takes a modulation signal.
+        const IS_MODULATABLE = CLAP_PARAM_IS_MODULATABLE;
+        /// The parameter takes modulation per note id.
+        const IS_MODULATABLE_PER_NOTE_ID = CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID;
+        /// The parameter takes modulation per key.
+        const IS_MODULATABLE_PER_KEY = CLAP_PARAM_IS_MODULATABLE_PER_KEY;
+        /// The parameter takes modulation per channel.
+        const IS_MODULATABLE_PER_CHANNEL = CLAP_PARAM_IS_MODULATABLE_PER_CHANNEL;
+        /// The parameter takes modulation per port.
+        const IS_MODULATABLE_PER_PORT = CLAP_PARAM_IS_MODULATABLE_PER_PORT;
+        /// A change affects the output and must go through `process` while the plugin is active.
+        const REQUIRES_PROCESS = CLAP_PARAM_REQUIRES_PROCESS;
+        /// The parameter is an enumeration (also stepped); every value has text.
+        const IS_ENUM = CLAP_PARAM_IS_ENUM;
+    }
+}
+
+bitflags! {
+    /// What a plugin asks the host to rescan (`clap_host_params::rescan`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    pub struct ParamRescan: u32 {
+        /// The values changed (a preset was loaded); they are not automation.
+        const VALUES = CLAP_PARAM_RESCAN_VALUES;
+        /// The value-to-text conversion changed.
+        const TEXT = CLAP_PARAM_RESCAN_TEXT;
+        /// The info changed: a name, a module, or the periodic or hidden flag.
+        const INFO = CLAP_PARAM_RESCAN_INFO;
+        /// Everything the host knows about parameters is invalid, cookies included (the plugin is not
+        /// active). The binding then passes the cookies it issued earlier as null.
+        const ALL = CLAP_PARAM_RESCAN_ALL;
+    }
+}
+
+bitflags! {
+    /// What a plugin asks the host to clear for a parameter (`clap_host_params::clear`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    pub struct ParamClear: u32 {
+        /// Every possible reference to the parameter.
+        const ALL = CLAP_PARAM_CLEAR_ALL;
+        /// Every automation of the parameter.
+        const AUTOMATIONS = CLAP_PARAM_CLEAR_AUTOMATIONS;
+        /// Every modulation of the parameter.
+        const MODULATIONS = CLAP_PARAM_CLEAR_MODULATIONS;
+    }
+}
+
+/// One parameter (`clap_param_info`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParamInfo {
+    /// The parameter's stable id.
+    pub id: ParamId,
+    /// The parameter's flags.
+    pub flags: ParamInfoFlags,
+    /// The plugin's cookie for the parameter, valid for the activation epoch it was issued in: it goes back
+    /// to the plugin as null after a [`ParamRescan::ALL`] and for any other plugin.
+    pub cookie: Option<Cookie>,
+    /// The displayable name; the module is not part of it.
+    pub name: String,
+    /// The module path, `/` separated.
+    pub module: String,
+    /// The least plain value; finite.
+    pub min_value: f64,
+    /// The greatest plain value; finite.
+    pub max_value: f64,
+    /// The default plain value, in `[min_value, max_value]`.
+    pub default_value: f64,
+}
+
+pub(crate) enum Flush<'a> {
+    /// A context with no `flush` (an active plugin on the main thread).
+    None,
+    Inactive(&'a mut Flusher),
+    Audio {
+        capacity: EventCapacity,
+        state: &'a mut RoleState,
+    },
+}
+
+/// A plugin's parameters (`clap_plugin_params`).
+///
+/// The reads are `[main-thread]`. `flush` is `[active ? audio-thread : main-thread]`: it exists on the view of
+/// an [`Inactive`] plugin and on the [`Audio`] view of an activation.
+///
+/// # Examples
+///
+/// ```no_run
+/// # use tutti_clap::plugin::{Inactive, Plugin};
+/// fn names(plugin: &mut Plugin<Inactive>) -> Vec<String> {
+///     let Some(params) = plugin.params() else { return Vec::new() };
+///     (0..params.count()).filter_map(|i| params.info(i)).map(|p| p.name).collect()
+/// }
+/// # let _ = names;
+/// ```
+pub struct PluginParams<'a, C> {
+    view: View<'a, clap_plugin_params>,
+    shared: &'a Shared,
+    flush: Flush<'a>,
+    _context: PhantomData<C>,
+}
+
+impl<C> fmt::Debug for PluginParams<'_, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PluginParams").finish_non_exhaustive()
+    }
+}
+
+impl<'a, C> PluginParams<'a, C> {
+    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared, flush: Flush<'a>) -> Option<Self> {
+        Some(Self {
+            view: View::lookup(plugin, &[CLAP_EXT_PARAMS])?,
+            shared,
+            flush,
+            _context: PhantomData,
+        })
+    }
+}
+
+impl<C: Main> PluginParams<'_, C> {
+    /// The number of parameters (`[main-thread]`); 0 when the plugin has no `count`.
+    #[must_use]
+    pub fn count(&self) -> u32 {
+        self.view.ext().count.map_or(0, |count| {
+            // SAFETY: the plugin's own function, with its pointer, on the main thread.
+            unsafe { count(self.view.plugin()) }
+        })
+    }
+
+    /// The parameter at `index` (`[main-thread]`); `None` when there is none, or the answer breaks a rule:
+    /// a `min_value`, `max_value` or `default_value` that is not finite, a default outside
+    /// `[min_value, max_value]`, or a name or module that is not UTF-8.
+    #[must_use]
+    pub fn info(&self, index: u32) -> Option<ParamInfo> {
+        let get = self.view.ext().get_info?;
+        let mut raw = clap_param_info {
+            id: 0,
+            flags: 0,
+            cookie: ptr::null_mut(),
+            name: [0; 256],
+            module: [0; 1024],
+            min_value: 0.0,
+            max_value: 0.0,
+            default_value: 0.0,
+        };
+        // SAFETY: the plugin's own function; `raw` is a writable `clap_param_info`.
+        if !unsafe { get(self.view.plugin(), index, &raw mut raw) } {
+            return None;
+        }
+        let range = raw.min_value..=raw.max_value;
+        let finite = raw.min_value.is_finite() && raw.max_value.is_finite();
+        if !finite || !range.contains(&raw.default_value) {
+            return None;
+        }
+        Some(ParamInfo {
+            id: ParamId::new(raw.id),
+            flags: ParamInfoFlags::from_bits_retain(raw.flags),
+            cookie: (!raw.cookie.is_null()).then(|| {
+                Cookie::issue(
+                    raw.cookie as usize,
+                    self.shared.id,
+                    self.shared.epoch.load(Ordering::Acquire),
+                )
+            }),
+            name: field(&raw.name)?,
+            module: field(&raw.module)?,
+            min_value: raw.min_value,
+            max_value: raw.max_value,
+            default_value: raw.default_value,
+        })
+    }
+
+    /// The parameter's current plain value (`[main-thread]`); `None` when the plugin has none for `id`.
+    #[must_use]
+    pub fn value(&self, id: ParamId) -> Option<f64> {
+        let get = self.view.ext().get_value?;
+        let mut value = 0.0;
+        // SAFETY: the plugin's own function; `value` is a writable `f64`.
+        unsafe { get(self.view.plugin(), id.get(), &raw mut value) }.then_some(value)
+    }
+
+    /// The text the plugin shows for `value` (`[main-thread]`), written into `out`.
+    ///
+    /// The text borrows `out`, which is its capacity: a text that does not fit is the plugin's refusal.
+    /// `None` when the plugin has no text for it, `out` is empty, the plugin wrote no terminating NUL within
+    /// `out`, or the text is not UTF-8.
+    #[must_use]
+    pub fn value_to_text<'o>(&self, id: ParamId, value: f64, out: &'o mut [u8]) -> Option<&'o str> {
+        let convert = self.view.ext().value_to_text?;
+        let first = out.first_mut()?;
+        *first = 0;
+        let capacity = u32::try_from(out.len()).unwrap_or(u32::MAX);
+        // SAFETY: the plugin's own function; `out` is writable for `capacity` bytes.
+        let done = unsafe {
+            convert(
+                self.view.plugin(),
+                id.get(),
+                value,
+                out.as_mut_ptr().cast(),
+                capacity,
+            )
+        };
+        if !done {
+            return None;
+        }
+        let written: &'o [u8] = out;
+        let end = written.iter().position(|&b| b == 0)?;
+        std::str::from_utf8(&written[..end]).ok()
+    }
+
+    /// The plain value `text` stands for (`[main-thread]`); `None` when the plugin cannot read it, or `text`
+    /// holds a NUL (CLAP's text is a C string).
+    #[must_use]
+    pub fn text_to_value(&self, id: ParamId, text: &str) -> Option<f64> {
+        let convert = self.view.ext().text_to_value?;
+        let text = CString::new(text).ok()?;
+        let mut value = 0.0;
+        // SAFETY: the plugin's own function; `text` is NUL-terminated and `value` is writable.
+        unsafe { convert(self.view.plugin(), id.get(), text.as_ptr(), &raw mut value) }
+            .then_some(value)
+    }
+}
+
+fn no_flush(reason: &'static str) -> Error {
+    Error::new(Operation::ParamsFlush, ErrorKind::Refused, reason)
+}
+
+impl PluginParams<'_, Inactive> {
+    /// Flushes parameter changes through an inactive plugin (`[main-thread]`): `input` goes in, and what the
+    /// plugin pushes goes into `output`.
+    ///
+    /// The block is `input`'s: `output` takes events before its frames, in order. The input's C events are
+    /// built in adapters reserved when the plugin was made, of the size
+    /// [`Host::flush_capacity`](crate::host::Host::flush_capacity) gave. What `output` refuses is counted in
+    /// [`Plugin::refused_events`](crate::plugin::Plugin::refused_events).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`], without calling the plugin, when the input holds more events than the
+    /// flush capacity, raw payloads over its bytes, a raw event of the core space, or a value outside CLAP's
+    /// range; [`ErrorKind::Refused`] when the plugin has no `flush`.
+    pub fn flush(
+        &mut self,
+        input: Events<'_, Event<'_>>,
+        output: &mut OutEvents,
+    ) -> Result<(), Error> {
+        let Some(flush) = self.view.ext().flush else {
+            return Err(no_flush("the plugin has no flush"));
+        };
+        let Flush::Inactive(flusher) = &mut self.flush else {
+            return Err(no_flush("this view has no flush adapters"));
+        };
+        flush_inactive(
+            self.view.plugin_ptr(),
+            flush,
+            self.shared,
+            flusher,
+            input,
+            output,
+        )
+    }
+}
+
+impl PluginParams<'_, Audio> {
+    /// Flushes parameter changes on the audio thread (`[audio-thread]`): `input` goes in, and what the
+    /// plugin pushes goes into `output`. Nothing is allocated.
+    ///
+    /// The input's C events are built in the activation's scratch, so the limits are
+    /// [`activate`](crate::plugin::Plugin::activate)'s [`EventCapacity`]; what `output` refuses is counted in
+    /// [`Processor::refused_events`](crate::plugin::Processor::refused_events).
+    ///
+    /// # Errors
+    ///
+    /// As the inactive [`flush`](PluginParams::flush).
+    pub fn flush(
+        &mut self,
+        input: Events<'_, Event<'_>>,
+        output: &mut OutEvents,
+    ) -> Result<(), Error> {
+        let Some(flush) = self.view.ext().flush else {
+            return Err(no_flush("the plugin has no flush"));
+        };
+        let Flush::Audio { capacity, state } = &mut self.flush else {
+            return Err(no_flush("this view has no flush adapters"));
+        };
+        flush_audio(
+            self.view.plugin_ptr(),
+            flush,
+            self.shared,
+            *capacity,
+            state,
+            input,
+            output,
+        )
+    }
+}

@@ -1,20 +1,87 @@
 //! Private: the `clap_host` a plugin calls, and the host extensions the binding always offers.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::{self, NonNull};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
+use clap_sys::ext::ambisonic::{
+    CLAP_EXT_AMBISONIC, CLAP_EXT_AMBISONIC_COMPAT, clap_host_ambisonic,
+};
+use clap_sys::ext::audio_ports::{CLAP_EXT_AUDIO_PORTS, clap_host_audio_ports};
+use clap_sys::ext::audio_ports_config::{
+    CLAP_EXT_AUDIO_PORTS_CONFIG, clap_host_audio_ports_config,
+};
 use clap_sys::ext::log::{
     CLAP_EXT_LOG, CLAP_LOG_DEBUG, CLAP_LOG_INFO, CLAP_LOG_WARNING, clap_host_log, clap_log_severity,
 };
+use clap_sys::ext::note_ports::{CLAP_EXT_NOTE_PORTS, clap_host_note_ports};
+use clap_sys::ext::params::{CLAP_EXT_PARAMS, CLAP_PARAM_RESCAN_ALL, clap_host_params};
+use clap_sys::ext::surround::{CLAP_EXT_SURROUND, CLAP_EXT_SURROUND_COMPAT, clap_host_surround};
 use clap_sys::ext::thread_check::{CLAP_EXT_THREAD_CHECK, clap_host_thread_check};
+use clap_sys::ext::track_info::{
+    CLAP_EXT_TRACK_INFO, CLAP_EXT_TRACK_INFO_COMPAT, clap_host_track_info, clap_track_info,
+};
 use clap_sys::host::clap_host;
+use clap_sys::id::clap_id;
 use tracing::Level;
 use tutti_rt_log::Value;
+use tutti_rt_metrics::CounterWriter;
 use tutti_rt_request_flags::RequestFlag;
+use tutti_units::{Losses, ParamId};
 
-use crate::host::{Host, Notify};
-use crate::shared::{CALLBACK, PROCESS, RESTART, Shared};
+use crate::ext::audio_ports::AudioPortsRescan;
+use crate::ext::note_ports::NoteDialects;
+use crate::ext::params::ParamClear;
+use crate::ext::track_info::StoredTrackInfo;
+use crate::host::{Changed, Host, HostEvent, HostExtensions, Notify};
+use crate::shared::{CALLBACK, PARAMS_FLUSH, PROCESS, RESTART, Shared, Word};
+
+/// What the app fixed before the plugin was made: read from any thread, never written.
+struct Facts {
+    extensions: HostExtensions,
+    audio_rescans: Option<AudioPortsRescan>,
+    note_dialects: Option<NoteDialects>,
+}
+
+/// The state only the main thread touches: the callbacks reach it behind the thread check, so it takes no
+/// lock.
+pub(crate) struct MainState {
+    queue: VecDeque<HostEvent>,
+    capacity: usize,
+    lost: CounterWriter<Losses>,
+    pub(crate) track_info: Option<StoredTrackInfo>,
+}
+
+impl MainState {
+    pub(crate) fn new(
+        capacity: usize,
+        lost: CounterWriter<Losses>,
+        track_info: Option<StoredTrackInfo>,
+    ) -> Self {
+        Self {
+            queue: VecDeque::with_capacity(capacity),
+            capacity,
+            lost,
+            track_info,
+        }
+    }
+
+    /// Queues a command; a full queue counts it as lost and never waits.
+    fn push(&mut self, event: HostEvent) {
+        if self.queue.len() < self.capacity {
+            self.queue.push_back(event);
+        } else {
+            self.lost.add(Losses::lost(1));
+        }
+    }
+
+    pub(crate) fn pop(&mut self) -> Option<HostEvent> {
+        self.queue.pop_front()
+    }
+}
 
 /// What a plugin's `clap_host` points at: the C struct first, then what its callbacks reach.
 ///
@@ -24,6 +91,10 @@ pub(crate) struct HostBlock {
     clap: clap_host,
     pub(crate) shared: Arc<Shared>,
     notify: Option<Notify>,
+    facts: Facts,
+    /// Main-thread state: touched only by a callback that passed [`Shared::is_main_context`], and by the
+    /// `Plugin` through `&mut self`.
+    pub(crate) main: RefCell<MainState>,
     _name: CString,
     _vendor: Option<CString>,
     _url: Option<CString>,
@@ -34,12 +105,8 @@ pub(crate) struct HostBlock {
 /// whole block and nothing re-borrows it mutably after it is handed out.
 pub(crate) struct HostHandle(NonNull<HostBlock>);
 
-// SAFETY: the block is shared state that the callbacks read through `&HostBlock`: `Arc<Shared>` is
-// `Send + Sync` and the notify closure is `Send + Sync`; the handle only frees it.
-unsafe impl Send for HostHandle {}
-
 impl HostHandle {
-    pub(crate) fn new(host: &Host, shared: Arc<Shared>) -> HostHandle {
+    pub(crate) fn new(host: &Host, shared: Arc<Shared>, main: MainState) -> HostHandle {
         let name = host.name.clone();
         let vendor = host.vendor.clone();
         let url = host.url.clone();
@@ -59,6 +126,12 @@ impl HostHandle {
             },
             shared,
             notify: host.notify.clone(),
+            facts: Facts {
+                extensions: host.extensions,
+                audio_rescans: host.audio_rescans,
+                note_dialects: host.note_dialects,
+            },
+            main: RefCell::new(main),
             _name: name,
             _vendor: vendor,
             _url: url,
@@ -69,6 +142,13 @@ impl HostHandle {
         unsafe { (&raw mut (*raw).clap.host_data).write(raw.cast()) };
         // SAFETY: `Box::into_raw` never returns null.
         HostHandle(unsafe { NonNull::new_unchecked(raw) })
+    }
+
+    /// The block the plugin's callbacks reach.
+    pub(crate) fn block(&self) -> &HostBlock {
+        // SAFETY: the pointer is the live block this handle owns until it is dropped; the callbacks only
+        // read it through shared references.
+        unsafe { self.0.as_ref() }
     }
 
     /// The `clap_host` to give the plugin; it is the block's first field, and the pointer is the block's.
@@ -95,14 +175,38 @@ unsafe fn block<'a>(host: *const clap_host) -> Option<&'a HostBlock> {
     unsafe { host.cast::<HostBlock>().as_ref() }
 }
 
+/// Wakes the app if `due` and it asked to be.
+fn wake(block: &HostBlock, due: bool) {
+    if due && let Some(notify) = &block.notify {
+        notify(block.shared.id);
+    }
+}
+
 fn raise(block: &HostBlock, flag: RequestFlag) {
-    block.shared.guarded((), || {
-        if block.shared.raise(flag)
-            && let Some(notify) = &block.notify
-        {
-            notify(block.shared.id);
+    block
+        .shared
+        .guarded((), || wake(block, block.shared.raise(flag)));
+}
+
+/// ORs `bits` into a notice word, under the panic guard.
+fn raise_bits(block: &HostBlock, word: Word, bits: u32) {
+    block
+        .shared
+        .guarded((), || wake(block, block.shared.raise_bits(word, bits)));
+}
+
+/// Runs `body` on the main-thread state, or answers `refusal` when the call is not on the instance's main
+/// thread (or holds the audio-thread role through `enter`): the one guard of that state.
+fn main_state<R: Copy>(block: &HostBlock, refusal: R, body: impl FnOnce(&mut MainState) -> R) -> R {
+    block.shared.guarded(refusal, || {
+        if !block.shared.is_main_context() {
+            return refusal;
         }
-    });
+        match block.main.try_borrow_mut() {
+            Ok(mut state) => body(&mut state),
+            Err(_) => refusal,
+        }
+    })
 }
 
 unsafe extern "C" fn request_restart(host: *const clap_host) {
@@ -126,6 +230,152 @@ unsafe extern "C" fn request_callback(host: *const clap_host) {
     }
 }
 
+static PARAMS: clap_host_params = clap_host_params {
+    rescan: Some(params_rescan),
+    clear: Some(params_clear),
+    request_flush: Some(params_request_flush),
+};
+
+static AUDIO_PORTS: clap_host_audio_ports = clap_host_audio_ports {
+    is_rescan_flag_supported: Some(audio_ports_is_rescan_flag_supported),
+    rescan: Some(audio_ports_rescan),
+};
+
+static AUDIO_PORTS_CONFIG: clap_host_audio_ports_config = clap_host_audio_ports_config {
+    rescan: Some(audio_ports_config_rescan),
+};
+
+static NOTE_PORTS: clap_host_note_ports = clap_host_note_ports {
+    supported_dialects: Some(note_ports_supported_dialects),
+    rescan: Some(note_ports_rescan),
+};
+
+static SURROUND: clap_host_surround = clap_host_surround {
+    changed: Some(surround_changed),
+};
+
+static AMBISONIC: clap_host_ambisonic = clap_host_ambisonic {
+    changed: Some(ambisonic_changed),
+};
+
+static TRACK_INFO: clap_host_track_info = clap_host_track_info {
+    get: Some(track_info_get),
+};
+
+unsafe extern "C" fn params_rescan(host: *const clap_host, flags: u32) {
+    // SAFETY: the plugin passes the `clap_host` it was given.
+    let Some(block) = (unsafe { block(host) }) else {
+        return;
+    };
+    // A wait-free level, accepted from any thread. The epoch moves first, so whoever reads the notice finds
+    // the cookies already invalid.
+    if flags & CLAP_PARAM_RESCAN_ALL != 0 {
+        block.shared.epoch.fetch_add(1, Ordering::AcqRel);
+    }
+    raise_bits(block, Word::Params, flags);
+}
+
+unsafe extern "C" fn params_clear(host: *const clap_host, param_id: clap_id, flags: u32) {
+    // SAFETY: as above.
+    let Some(block) = (unsafe { block(host) }) else {
+        return;
+    };
+    main_state(block, (), |state| {
+        state.push(HostEvent::ParamsClear {
+            param_id: ParamId::new(param_id),
+            flags: ParamClear::from_bits_retain(flags),
+        });
+    });
+}
+
+unsafe extern "C" fn params_request_flush(host: *const clap_host) {
+    // SAFETY: as above.
+    if let Some(block) = unsafe { block(host) } {
+        raise(block, PARAMS_FLUSH);
+    }
+}
+
+unsafe extern "C" fn audio_ports_is_rescan_flag_supported(
+    host: *const clap_host,
+    flag: u32,
+) -> bool {
+    // SAFETY: as above.
+    let Some(block) = (unsafe { block(host) }) else {
+        return false;
+    };
+    block.shared.guarded(false, || {
+        block
+            .facts
+            .audio_rescans
+            .is_some_and(|supported| flag != 0 && supported.bits() & flag == flag)
+    })
+}
+
+unsafe extern "C" fn audio_ports_rescan(host: *const clap_host, flags: u32) {
+    // SAFETY: as above.
+    if let Some(block) = unsafe { block(host) } {
+        raise_bits(block, Word::AudioPorts, flags);
+    }
+}
+
+unsafe extern "C" fn audio_ports_config_rescan(host: *const clap_host) {
+    // SAFETY: as above.
+    if let Some(block) = unsafe { block(host) } {
+        raise_bits(block, Word::Changed, Changed::AUDIO_PORTS_CONFIG.bits());
+    }
+}
+
+unsafe extern "C" fn note_ports_supported_dialects(host: *const clap_host) -> u32 {
+    // SAFETY: as above.
+    let Some(block) = (unsafe { block(host) }) else {
+        return 0;
+    };
+    block
+        .shared
+        .guarded(0, || block.facts.note_dialects.map_or(0, |d| d.bits()))
+}
+
+unsafe extern "C" fn note_ports_rescan(host: *const clap_host, flags: u32) {
+    // SAFETY: as above.
+    if let Some(block) = unsafe { block(host) } {
+        raise_bits(block, Word::NotePorts, flags);
+    }
+}
+
+unsafe extern "C" fn surround_changed(host: *const clap_host) {
+    // SAFETY: as above.
+    if let Some(block) = unsafe { block(host) } {
+        raise_bits(block, Word::Changed, Changed::SURROUND.bits());
+    }
+}
+
+unsafe extern "C" fn ambisonic_changed(host: *const clap_host) {
+    // SAFETY: as above.
+    if let Some(block) = unsafe { block(host) } {
+        raise_bits(block, Word::Changed, Changed::AMBISONIC.bits());
+    }
+}
+
+unsafe extern "C" fn track_info_get(host: *const clap_host, info: *mut clap_track_info) -> bool {
+    // SAFETY: as above.
+    let Some(block) = (unsafe { block(host) }) else {
+        return false;
+    };
+    main_state(block, false, |state| {
+        let Some(stored) = &state.track_info else {
+            return false;
+        };
+        // SAFETY: the plugin passes a writable `clap_track_info`; null is refused.
+        match unsafe { info.as_mut() } {
+            Some(out) => {
+                *out = stored.info;
+                true
+            }
+            None => false,
+        }
+    })
+}
+
 static THREAD_CHECK: clap_host_thread_check = clap_host_thread_check {
     is_main_thread: Some(is_main_thread),
     is_audio_thread: Some(is_audio_thread),
@@ -144,10 +394,31 @@ unsafe extern "C" fn get_extension(host: *const clap_host, id: *const c_char) ->
         }
         // SAFETY: the plugin passes a NUL-terminated id.
         let id = unsafe { CStr::from_ptr(id) };
+        let offered = |flag: HostExtensions| block.facts.extensions.contains(flag);
         if id == CLAP_EXT_THREAD_CHECK {
             ptr::from_ref(&THREAD_CHECK).cast()
         } else if id == CLAP_EXT_LOG {
             ptr::from_ref(&LOG).cast()
+        } else if id == CLAP_EXT_PARAMS && offered(HostExtensions::PARAMS) {
+            ptr::from_ref(&PARAMS).cast()
+        } else if id == CLAP_EXT_AUDIO_PORTS && block.facts.audio_rescans.is_some() {
+            ptr::from_ref(&AUDIO_PORTS).cast()
+        } else if id == CLAP_EXT_AUDIO_PORTS_CONFIG && offered(HostExtensions::AUDIO_PORTS_CONFIG) {
+            ptr::from_ref(&AUDIO_PORTS_CONFIG).cast()
+        } else if id == CLAP_EXT_NOTE_PORTS && block.facts.note_dialects.is_some() {
+            ptr::from_ref(&NOTE_PORTS).cast()
+        } else if (id == CLAP_EXT_SURROUND || id == CLAP_EXT_SURROUND_COMPAT)
+            && offered(HostExtensions::SURROUND)
+        {
+            ptr::from_ref(&SURROUND).cast()
+        } else if (id == CLAP_EXT_AMBISONIC || id == CLAP_EXT_AMBISONIC_COMPAT)
+            && offered(HostExtensions::AMBISONIC)
+        {
+            ptr::from_ref(&AMBISONIC).cast()
+        } else if (id == CLAP_EXT_TRACK_INFO || id == CLAP_EXT_TRACK_INFO_COMPAT)
+            && offered(HostExtensions::TRACK_INFO)
+        {
+            ptr::from_ref(&TRACK_INFO).cast()
         } else {
             ptr::null()
         }

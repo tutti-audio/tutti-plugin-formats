@@ -1,0 +1,118 @@
+//! CLAP's extensions (`ext/*.h`), plugin side: one module per header, one view type per extension.
+//!
+//! An extension is a view `Plugin<Name><'_, C>` that [`Plugin`](crate::plugin::Plugin) and
+//! [`AudioThread`](crate::plugin::AudioThread) hand out, one accessor per extension, `None` when the plugin
+//! has not got it. `C` is the context the view was taken in ([`Inactive`](crate::plugin::Inactive),
+//! [`Active`](crate::plugin::Active) or [`Audio`](crate::plugin::Audio)): a view's methods exist for the
+//! contexts CLAP's thread annotations allow, so a call CLAP forbids in a context does not compile.
+//!
+//! ```compile_fail
+//! # use tutti_clap::plugin::{Active, Plugin};
+//! # use tutti_clap::ext::audio_ports::Direction;
+//! // The audio ports scan has to be done while the plugin is deactivated (audio-ports.h): the view of
+//! // an active plugin has no `count`.
+//! fn count(plugin: &mut Plugin<Active>) -> Option<u32> {
+//!     plugin.audio_ports().map(|ports| ports.count(Direction::Input))
+//! }
+//! ```
+//!
+//! The same call on an inactive plugin compiles:
+//!
+//! ```
+//! # use tutti_clap::plugin::{Inactive, Plugin};
+//! # use tutti_clap::ext::audio_ports::Direction;
+//! fn count(plugin: &mut Plugin<Inactive>) -> Option<u32> {
+//!     plugin.audio_ports().map(|ports| ports.count(Direction::Input))
+//! }
+//! # let _ = count;
+//! ```
+
+use std::ffi::{CStr, c_char};
+use std::fmt;
+use std::marker::PhantomData;
+
+use clap_sys::plugin::clap_plugin;
+
+use crate::plugin::PluginPtr;
+
+pub mod ambisonic;
+pub mod audio_ports;
+pub mod audio_ports_activation;
+pub mod audio_ports_config;
+pub mod configurable_audio_ports;
+pub mod note_ports;
+pub mod params;
+pub mod surround;
+pub mod track_info;
+
+/// A plugin's extension vtable, borrowed from the plugin handle that asked for it.
+///
+/// `'a` is the `&mut` borrow of the plugin: the view is the only way to call the plugin meanwhile.
+pub(crate) struct View<'a, E> {
+    plugin: PluginPtr,
+    ext: &'a E,
+    _borrow: PhantomData<&'a mut ()>,
+}
+
+impl<E> fmt::Debug for View<'_, E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("View").finish_non_exhaustive()
+    }
+}
+
+impl<'a, E> View<'a, E> {
+    /// The extension the plugin gives for the first of `ids` it knows: the stable id, then the `_COMPAT` id
+    /// where the header defines one (the ABI is the same).
+    ///
+    /// `E` is the vtable type those ids name.
+    pub(crate) fn lookup(plugin: PluginPtr, ids: &[&CStr]) -> Option<Self> {
+        let get = plugin.get().get_extension?;
+        ids.iter().find_map(|id| {
+            // SAFETY: the plugin's own function with its pointer and a NUL-terminated id.
+            let ext = unsafe { get(plugin.0.as_ptr(), id.as_ptr()) }.cast::<E>();
+            // SAFETY: a non-null pointer for an id is that extension's vtable, which the plugin keeps
+            // until it is destroyed; the `&mut` borrow of the plugin handle bounds `'a`.
+            let ext = unsafe { ext.as_ref() }?;
+            Some(Self {
+                plugin,
+                ext,
+                _borrow: PhantomData,
+            })
+        })
+    }
+
+    pub(crate) fn plugin(&self) -> *const clap_plugin {
+        self.plugin.0.as_ptr()
+    }
+
+    pub(crate) fn ext(&self) -> &'a E {
+        self.ext
+    }
+
+    pub(crate) fn plugin_ptr(&self) -> PluginPtr {
+        self.plugin
+    }
+}
+
+/// A fixed-size name field, read bounded by its size up to the first NUL; `None` when it is not UTF-8.
+pub(crate) fn field(raw: &[c_char]) -> Option<String> {
+    let bytes: Vec<u8> = raw
+        .iter()
+        .map(|&c| c as u8)
+        .take_while(|&b| b != 0)
+        .collect();
+    String::from_utf8(bytes).ok()
+}
+
+/// Writes `text` into a fixed-size name field with its NUL; `false` when it does not fit or holds a NUL.
+pub(crate) fn write_field(out: &mut [c_char], text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.len() >= out.len() || bytes.contains(&0) {
+        return false;
+    }
+    for (slot, &b) in out.iter_mut().zip(bytes) {
+        *slot = b as c_char;
+    }
+    out[bytes.len()] = 0;
+    true
+}

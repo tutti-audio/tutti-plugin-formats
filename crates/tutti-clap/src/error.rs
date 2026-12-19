@@ -31,6 +31,19 @@ pub enum Operation {
     Process,
     /// Building an event.
     Event,
+    /// `clap_plugin_audio_ports_activation::set_active`.
+    AudioPortsActivationSetActive,
+    /// `clap_plugin_audio_ports_config::select`.
+    AudioPortsConfigSelect,
+    /// `clap_plugin_configurable_audio_ports::apply_configuration`.
+    ConfigurableAudioPortsApply,
+    /// `clap_plugin_surround::get_channel_map`.
+    SurroundChannelMap,
+    /// `clap_plugin_params::flush`.
+    ParamsFlush,
+    /// [`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info), and the track info
+    /// [`create_plugin`](crate::factory::plugin_factory::PluginFactory::create_plugin) is given.
+    TrackInfo,
 }
 
 impl fmt::Display for Operation {
@@ -47,6 +60,12 @@ impl fmt::Display for Operation {
             Self::StopProcessing => "stop processing",
             Self::Process => "process",
             Self::Event => "event",
+            Self::AudioPortsActivationSetActive => "set audio port active",
+            Self::AudioPortsConfigSelect => "select audio ports config",
+            Self::ConfigurableAudioPortsApply => "apply audio ports configuration",
+            Self::SurroundChannelMap => "get surround channel map",
+            Self::ParamsFlush => "flush params",
+            Self::TrackInfo => "track info",
         })
     }
 }
@@ -75,6 +94,8 @@ pub enum ErrorKind {
     Incompatible,
     /// The library has no `clap_entry`, or a name or id names nothing.
     NotFound,
+    /// The plugin does not have the extension the call needs.
+    Unsupported,
     /// A plugin panic was caught.
     Panicked,
     /// An I/O error: the library could not be opened, a path does not exist, text is not UTF-8.

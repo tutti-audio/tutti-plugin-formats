@@ -28,12 +28,21 @@ use tutti_rt_scope::ControlDrop;
 use tutti_units::Samples;
 use tutti_units::{Losses, SampleRate};
 
-use crate::callbacks::HostHandle;
+use crate::callbacks::{HostHandle, MainState};
 use crate::entry::Entry;
 use crate::error::{ActivateError, DeactivateError, Error, ErrorKind, Operation};
 use crate::events::EventCapacity;
-use crate::host::{Host, Notices};
-use crate::process::{Scratch, run_process};
+use crate::ext::ambisonic::PluginAmbisonic;
+use crate::ext::audio_ports::PluginAudioPorts;
+use crate::ext::audio_ports_activation::PluginAudioPortsActivation;
+use crate::ext::audio_ports_config::{PluginAudioPortsConfig, PluginAudioPortsConfigInfo};
+use crate::ext::configurable_audio_ports::PluginConfigurableAudioPorts;
+use crate::ext::note_ports::PluginNotePorts;
+use crate::ext::params::{Flush, PluginParams};
+use crate::ext::surround::PluginSurround;
+use crate::ext::track_info::{PluginTrackInfo, TrackInfo};
+use crate::host::{Host, HostEvent, Notices};
+use crate::process::{Flusher, Scratch, run_process};
 use crate::shared::Shared;
 use crate::version::Version;
 
@@ -158,8 +167,13 @@ mod sealed {
     pub trait Sealed {}
 }
 
+/// A context an extension view is taken in: [`Inactive`], [`Active`] or [`Audio`].
+///
+/// A view's methods exist for the contexts CLAP's thread annotations allow.
+pub trait Context: sealed::Sealed {}
+
 /// A state a [`Plugin`] has on the main thread: [`Inactive`] or [`Active`].
-pub trait Main: sealed::Sealed {}
+pub trait Main: Context {}
 
 /// The state of a plugin that is not activated: CLAP's `[main-thread & !active]` calls exist here.
 #[derive(Debug)]
@@ -173,6 +187,10 @@ pub struct Audio;
 
 impl sealed::Sealed for Inactive {}
 impl sealed::Sealed for Active {}
+impl sealed::Sealed for Audio {}
+impl Context for Inactive {}
+impl Context for Active {}
+impl Context for Audio {}
 impl Main for Inactive {}
 impl Main for Active {}
 
@@ -286,6 +304,8 @@ pub(crate) struct Role {
     pub(crate) min_frames: u32,
     pub(crate) max_frames: u32,
     pub(crate) capacity: EventCapacity,
+    /// What `audio_ports_activation.can_activate_while_processing` answered at activation.
+    pub(crate) can_activate_while_processing: bool,
     pub(crate) state: Mutex<RoleState>,
 }
 
@@ -294,9 +314,14 @@ struct Inner {
     descriptor: Descriptor,
     shared: Arc<Shared>,
     role: Option<Arc<Role>>,
+    /// The adapters of a `flush` on the inactive plugin, and what it refused.
+    flusher: Flusher,
+    flush_refused: Counter<Losses>,
+    /// The commands the queue refused.
+    host_events_lost: Counter<Losses>,
     // Dropped after `destroy`: the plugin may call the host until then, and the host's library must stay
     // loaded until the plugin is gone.
-    _host: HostHandle,
+    host: HostHandle,
     _entry: Entry,
 }
 
@@ -453,9 +478,92 @@ impl<S: Main> Plugin<S> {
     #[must_use]
     pub fn take_notices(&self) -> Notices {
         self.inner.shared.drain_panics();
-        Notices {
-            requests: self.inner.shared.take_requests(),
+        self.inner.shared.take_notices()
+    }
+
+    /// The next command a plugin asked of the app, oldest first; `None` when there is none.
+    ///
+    /// The queue holds up to [`Host::command_capacity`] commands; a call past it is counted in
+    /// [`host_events_lost`](Self::host_events_lost), never waited on.
+    pub fn next_host_event(&mut self) -> Option<HostEvent> {
+        self.inner.host.block().main.borrow_mut().pop()
+    }
+
+    /// How many commands the queue refused because it was full: cumulative, never reset on read.
+    #[must_use]
+    pub fn host_events_lost(&self) -> Losses {
+        self.inner.host_events_lost.get()
+    }
+
+    /// How many events the plugin pushed that a [`flush`](crate::ext::params::PluginParams::flush) on the
+    /// inactive plugin refused: cumulative, never reset on read.
+    #[must_use]
+    pub fn refused_events(&self) -> Losses {
+        self.inner.flush_refused.get()
+    }
+
+    /// Stores the track the plugin is on and tells the plugin (`track_info.changed`): CLAP's two halves of
+    /// one update. The plugin reads the new info from the host, which answers with the stored copy; `None`
+    /// answers false. A plugin without the extension is not called.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`], and nothing stored, when the name holds a NUL or is 256 bytes or more, the
+    /// channel count is above `i32::MAX`, or the port type holds a NUL.
+    pub fn update_track_info(&mut self, info: Option<TrackInfo>) -> Result<(), Error> {
+        let stored = info.as_ref().map(TrackInfo::to_c).transpose()?;
+        self.inner.host.block().main.borrow_mut().track_info = stored;
+        if let Some(track) = PluginTrackInfo::<S>::new(self.inner.plugin) {
+            track.changed();
         }
+        Ok(())
+    }
+
+    /// The plugin's `audio-ports` (`clap.audio-ports`), if it has them.
+    pub fn audio_ports(&mut self) -> Option<PluginAudioPorts<'_, S>> {
+        PluginAudioPorts::new(self.inner.plugin)
+    }
+
+    /// The plugin's port configurations (`clap.audio-ports-config`), if it has them.
+    pub fn audio_ports_config(&mut self) -> Option<PluginAudioPortsConfig<'_, S>> {
+        PluginAudioPortsConfig::new(self.inner.plugin)
+    }
+
+    /// The plugin's port configuration details (`clap.audio-ports-config-info/1`, or its compat id), if it
+    /// has them.
+    pub fn audio_ports_config_info(&mut self) -> Option<PluginAudioPortsConfigInfo<'_, S>> {
+        PluginAudioPortsConfigInfo::new(self.inner.plugin)
+    }
+
+    /// The plugin's port activation (`clap.audio-ports-activation/2`, or its compat id), if it has it.
+    pub fn audio_ports_activation(&mut self) -> Option<PluginAudioPortsActivation<'_, S>> {
+        PluginAudioPortsActivation::new(self.inner.plugin, false)
+    }
+
+    /// The plugin's configurable ports (`clap.configurable-audio-ports/1`, or its compat id), if it has
+    /// them.
+    pub fn configurable_audio_ports(&mut self) -> Option<PluginConfigurableAudioPorts<'_, S>> {
+        PluginConfigurableAudioPorts::new(self.inner.plugin)
+    }
+
+    /// The plugin's note ports (`clap.note-ports`), if it has them.
+    pub fn note_ports(&mut self) -> Option<PluginNotePorts<'_, S>> {
+        PluginNotePorts::new(self.inner.plugin)
+    }
+
+    /// The plugin's surround channel maps (`clap.surround/4`, or its compat id), if it has them.
+    pub fn surround(&mut self) -> Option<PluginSurround<'_, S>> {
+        PluginSurround::new(self.inner.plugin)
+    }
+
+    /// The plugin's ambisonic format (`clap.ambisonic/3`, or its compat id), if it has it.
+    pub fn ambisonic(&mut self) -> Option<PluginAmbisonic<'_, S>> {
+        PluginAmbisonic::new(self.inner.plugin)
+    }
+
+    /// The plugin's track-info hook (`clap.track-info/1`, or its compat id), if it has it.
+    pub fn track_info(&mut self) -> Option<PluginTrackInfo<'_, S>> {
+        PluginTrackInfo::new(self.inner.plugin)
     }
 
     /// How many host callbacks of this plugin panicked and were stopped.
@@ -492,12 +600,23 @@ fn raw_extension(plugin: PluginPtr, id: &CStr) -> Option<NonNull<c_void>> {
 }
 
 impl Plugin<Inactive> {
+    /// The plugin's parameters (`clap.params`), if it has them; `flush` is `[main-thread]` here.
+    pub fn params(&mut self) -> Option<PluginParams<'_, Inactive>> {
+        let inner = &mut *self.inner;
+        PluginParams::new(
+            inner.plugin,
+            &inner.shared,
+            Flush::Inactive(&mut inner.flusher),
+        )
+    }
+
     /// Makes a plugin: the factory's `create_plugin` and the plugin's `init`.
     pub(crate) fn create(
         entry: &Entry,
         factory: NonNull<clap_plugin_factory>,
         host: &Host,
         plugin_id: &str,
+        track_info: Option<TrackInfo>,
     ) -> Result<Self, Error> {
         let fail = |kind, reason| Error::new(Operation::CreatePlugin, kind, reason);
         let id = std::ffi::CString::new(plugin_id).map_err(|e| {
@@ -518,8 +637,19 @@ impl Plugin<Inactive> {
         let Some(create) = (unsafe { factory.as_ref() }).create_plugin else {
             return Err(calling("the factory has no create_plugin"));
         };
+        let stored = track_info.as_ref().map(TrackInfo::to_c).transpose()?;
+        let (flusher, flush_refused) = Flusher::new(host.flush_capacity).map_err(|e| {
+            Error::with_source(
+                Operation::CreatePlugin,
+                ErrorKind::InvalidInput,
+                "the flush capacity needs more memory than there is",
+                e,
+            )
+        })?;
+        let (lost_writer, host_events_lost) = tutti_rt_metrics::counter::<Losses>();
+        let main = MainState::new(host.command_capacity_value(), lost_writer, stored);
         let shared = Arc::new(Shared::new(InstanceId::next(), host.main.thread()));
-        let block = HostHandle::new(host, Arc::clone(&shared));
+        let block = HostHandle::new(host, Arc::clone(&shared), main);
         // SAFETY: CLAP makes `create_plugin` thread-safe; the host block outlives the plugin (it is dropped
         // after `destroy`) and `id` is NUL-terminated.
         let raw = unsafe { create(factory.as_ptr(), block.clap_host(), id.as_ptr()) };
@@ -558,7 +688,10 @@ impl Plugin<Inactive> {
             descriptor,
             shared,
             role: None,
-            _host: block,
+            flusher,
+            flush_refused,
+            host_events_lost,
+            host: block,
             _entry: entry.clone(),
         })))
     }
@@ -631,6 +764,9 @@ impl Inner {
         let Some(activate) = self.plugin.get().activate else {
             return Err(refused("the plugin has no activate"));
         };
+        let can_activate_while_processing =
+            PluginAudioPortsActivation::<Inactive>::new(self.plugin, false)
+                .is_some_and(|ports| ports.can_activate_while_processing());
         // SAFETY: the plugin's own call, `[main-thread & !active]`; the frame counts fit `u32` (checked).
         let accepted = unsafe {
             activate(
@@ -645,6 +781,7 @@ impl Inner {
         }
         let (writer, losses) = tutti_rt_metrics::counter::<Losses>();
         let role = Arc::new(Role {
+            can_activate_while_processing,
             plugin: self.plugin,
             shared: Arc::clone(&self.shared),
             min_frames: min as u32,
@@ -669,6 +806,12 @@ impl Inner {
 }
 
 impl Plugin<Active> {
+    /// The plugin's parameters (`clap.params`), if it has them; `flush` is the audio thread's while the
+    /// plugin is active ([`AudioThread::params`]).
+    pub fn params(&mut self) -> Option<PluginParams<'_, Active>> {
+        PluginParams::new(self.inner.plugin, &self.inner.shared, Flush::None)
+    }
+
     /// Deactivates the plugin (`[main-thread & active]`): takes the audio-thread role (waiting for a block
     /// another thread is processing; offline it is this thread's), stops processing if it is on, and
     /// deactivates. This activation's [`Processor`] then answers [`ErrorKind::Gone`].
@@ -875,5 +1018,26 @@ impl AudioThread<'_> {
     /// What `get_extension` gives for `id`; see [`Plugin::raw_extension`].
     pub fn raw_extension(&mut self, id: &CStr) -> Option<NonNull<c_void>> {
         raw_extension(self.role.plugin, id)
+    }
+
+    /// The plugin's parameters in the audio context (`clap.params`), if it has them: `flush` is
+    /// `[audio-thread]` here, in the activation's scratch.
+    pub fn params(&mut self) -> Option<PluginParams<'_, Audio>> {
+        let role = self.role;
+        let state: &mut RoleState = &mut self.guard;
+        PluginParams::new(
+            role.plugin,
+            &role.shared,
+            Flush::Audio {
+                capacity: role.capacity,
+                state,
+            },
+        )
+    }
+
+    /// The plugin's port activation in the audio context, if it has it: `set_active` is `[audio-thread]`
+    /// here, and refused unless the plugin said it can activate ports while processing.
+    pub fn audio_ports_activation(&mut self) -> Option<PluginAudioPortsActivation<'_, Audio>> {
+        PluginAudioPortsActivation::new(self.role.plugin, self.role.can_activate_while_processing)
     }
 }

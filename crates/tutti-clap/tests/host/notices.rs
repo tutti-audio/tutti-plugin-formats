@@ -33,7 +33,7 @@ fn a_request_from_the_main_thread_is_a_notice_and_no_wake() {
     let plugin = entry
         .plugin_factory()
         .unwrap()
-        .create_plugin(&counted_host(&woken), INSTRUMENT)
+        .create_plugin(&counted_host(&woken), INSTRUMENT, None)
         .unwrap();
     assert_eq!(plugin.take_notices().requests, Requests::empty());
     lib.host_call(1, RESTART, 0);
@@ -63,7 +63,7 @@ fn a_request_from_another_thread_wakes_the_app_once_per_take() {
     let plugin = entry
         .plugin_factory()
         .unwrap()
-        .create_plugin(&counted_host(&woken), INSTRUMENT)
+        .create_plugin(&counted_host(&woken), INSTRUMENT, None)
         .unwrap();
     call_elsewhere(&lib, op::REQUEST_CALLBACK, 0);
     call_elsewhere(&lib, RESTART, 0);
@@ -85,7 +85,7 @@ fn a_panic_in_the_apps_notify_closure_is_caught_and_counted() {
     let plugin = entry
         .plugin_factory()
         .unwrap()
-        .create_plugin(&host, INSTRUMENT)
+        .create_plugin(&host, INSTRUMENT, None)
         .unwrap();
     assert_eq!(plugin.panicked(), 0);
     assert_eq!(

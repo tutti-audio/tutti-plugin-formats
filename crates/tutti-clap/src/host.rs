@@ -6,12 +6,24 @@ use std::sync::Arc;
 
 use bitflags::bitflags;
 use tutti_rt_main_thread::MainThreadMarker;
+use tutti_units::ParamId;
 
 use crate::error::{Error, ErrorKind, Operation};
+use crate::events::EventCapacity;
+use crate::ext::audio_ports::AudioPortsRescan;
+use crate::ext::note_ports::{NoteDialects, NotePortsRescan};
+use crate::ext::params::{ParamClear, ParamRescan};
 use crate::plugin::InstanceId;
 
 /// The default capacity of a plugin's command queue, in commands: [`Host::command_capacity`].
 pub const DEFAULT_COMMAND_CAPACITY: usize = 256;
+
+/// The default input-event capacity of a flush on an inactive plugin: 64 events and no raw payload bytes
+/// ([`Host::flush_capacity`]).
+pub const DEFAULT_FLUSH_CAPACITY: EventCapacity = EventCapacity {
+    count: 64,
+    raw_bytes: 0,
+};
 
 pub(crate) type Notify = Arc<dyn Fn(InstanceId) + Send + Sync>;
 
@@ -40,6 +52,10 @@ pub struct Host {
     pub(crate) version: CString,
     pub(crate) notify: Option<Notify>,
     command_capacity: usize,
+    pub(crate) flush_capacity: EventCapacity,
+    pub(crate) extensions: HostExtensions,
+    pub(crate) audio_rescans: Option<AudioPortsRescan>,
+    pub(crate) note_dialects: Option<NoteDialects>,
 }
 
 fn c_string(text: &str) -> Result<CString, Error> {
@@ -75,6 +91,10 @@ impl Host {
             version: c_string(version)?,
             notify: None,
             command_capacity: DEFAULT_COMMAND_CAPACITY,
+            flush_capacity: DEFAULT_FLUSH_CAPACITY,
+            extensions: HostExtensions::empty(),
+            audio_rescans: None,
+            note_dialects: None,
         })
     }
 
@@ -96,6 +116,49 @@ impl Host {
     #[must_use]
     pub fn command_capacity(mut self, capacity: usize) -> Host {
         self.command_capacity = capacity;
+        self
+    }
+
+    /// Sets the input-event capacity of a [`flush`](crate::ext::params::PluginParams::flush) on an inactive
+    /// plugin made with this host: the C event structs the plugin reads are built in adapters reserved when
+    /// the plugin is made (the default is [`DEFAULT_FLUSH_CAPACITY`], 64 events and no raw payload bytes). A
+    /// flush on an activation uses the activation's capacity instead.
+    #[must_use]
+    pub fn flush_capacity(mut self, capacity: EventCapacity) -> Host {
+        self.flush_capacity = capacity;
+        self
+    }
+
+    /// The flush capacity set with [`flush_capacity`](Self::flush_capacity).
+    #[must_use]
+    pub fn flush_capacity_value(&self) -> EventCapacity {
+        self.flush_capacity
+    }
+
+    /// Declares the host duties the app takes on: each flag offers one host extension to the plugins made
+    /// with this host, and `get_extension` answers null for the rest, as a host without them does.
+    ///
+    /// Offering an extension promises the plugin that the app acts on it (it re-reads the parameters after
+    /// [`Notices::params`], say). Each call adds to what was offered before.
+    #[must_use]
+    pub fn offer(mut self, extensions: HostExtensions) -> Host {
+        self.extensions |= extensions;
+        self
+    }
+
+    /// Offers `clap.audio-ports` and says which rescans the host performs: `is_rescan_flag_supported` answers
+    /// for exactly these. What a plugin asks arrives in [`Notices::audio_ports`].
+    #[must_use]
+    pub fn audio_ports(mut self, rescans: AudioPortsRescan) -> Host {
+        self.audio_rescans = Some(rescans);
+        self
+    }
+
+    /// Offers `clap.note-ports` and says which dialects the host can send: `supported_dialects` answers with
+    /// them (one host, one answer). What a plugin asks arrives in [`Notices::note_ports`].
+    #[must_use]
+    pub fn note_ports(mut self, dialects: NoteDialects) -> Host {
+        self.note_dialects = Some(dialects);
         self
     }
 
@@ -125,7 +188,57 @@ bitflags! {
         const PROCESS = 2;
         /// `request_callback`: call [`on_main_thread`](crate::plugin::Plugin::on_main_thread).
         const CALLBACK = 4;
+        /// `params.request_flush`: call `flush` on the plugin's parameters, or `process`.
+        const PARAMS_FLUSH = 8;
     }
+}
+
+bitflags! {
+    /// The host extensions whose duty is the app's alone, which [`Host::offer`] offers to plugins.
+    ///
+    /// An extension that carries a fact has its own builder ([`Host::audio_ports`], [`Host::note_ports`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    pub struct HostExtensions: u32 {
+        /// `clap.params`: re-read the parameters after [`Notices::params`], clear what
+        /// [`HostEvent::ParamsClear`] names, and schedule a flush after [`Requests::PARAMS_FLUSH`].
+        const PARAMS = 1;
+        /// `clap.audio-ports-config`: rescan the configurations after [`Changed::AUDIO_PORTS_CONFIG`].
+        const AUDIO_PORTS_CONFIG = 2;
+        /// `clap.surround/4`: read the channel map again after [`Changed::SURROUND`].
+        const SURROUND = 4;
+        /// `clap.ambisonic/3`: read the ambisonic config again after [`Changed::AMBISONIC`].
+        const AMBISONIC = 8;
+        /// `clap.track-info/1`: the plugin reads the track the app gave
+        /// ([`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info)).
+        const TRACK_INFO = 16;
+    }
+}
+
+bitflags! {
+    /// What a plugin said changed on its side, for the app to re-read.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    pub struct Changed: u32 {
+        /// `surround.changed`: the channel map changed (the plugin is deactivated).
+        const SURROUND = 1;
+        /// `ambisonic.changed`: the ambisonic config changed (the plugin is deactivated).
+        const AMBISONIC = 2;
+        /// `audio_ports_config.rescan`: rescan the list of configurations.
+        const AUDIO_PORTS_CONFIG = 4;
+    }
+}
+
+/// What a plugin asked of the app, in order: the calls that carry data an app must not lose or reorder, read
+/// with [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum HostEvent {
+    /// `params.clear`: clear what the app holds for a parameter.
+    ParamsClear {
+        /// The parameter.
+        param_id: ParamId,
+        /// What to clear.
+        flags: ParamClear,
+    },
 }
 
 /// What a plugin told the host since the last [`take_notices`](crate::plugin::Plugin::take_notices).
@@ -136,4 +249,13 @@ bitflags! {
 pub struct Notices {
     /// The plugin's requests of the host.
     pub requests: Requests,
+    /// What the plugin said changed, to be re-read.
+    pub changed: Changed,
+    /// `audio_ports.rescan`: the flags of every call, ORed.
+    pub audio_ports: AudioPortsRescan,
+    /// `note_ports.rescan`: the flags of every call, ORed.
+    pub note_ports: NotePortsRescan,
+    /// `params.rescan`: the flags of every call, ORed. A [`ParamRescan::ALL`] has also invalidated every
+    /// [`Cookie`](crate::events::Cookie) issued before it.
+    pub params: ParamRescan,
 }
