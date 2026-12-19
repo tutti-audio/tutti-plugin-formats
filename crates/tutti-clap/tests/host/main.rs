@@ -6,6 +6,7 @@
 //! nothing leaks to another test; `cargo test` would share it, and is not how this suite runs.
 
 mod alloc_count;
+mod audio_allocs;
 mod auto_traits;
 mod conformance;
 mod display;
