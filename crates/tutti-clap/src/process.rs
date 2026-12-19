@@ -15,9 +15,9 @@ use clap_sys::process::{
 use std::sync::MutexGuard;
 use tutti_buffers::{Float, FloatWidth};
 use tutti_events::{Events, Timed};
-use tutti_units::tutti_rt_metrics::CounterWriter;
+use tutti_rt_metrics::CounterWriter;
+use tutti_units::Samples;
 use tutti_units::{Frame, Losses};
-use tutti_units_buffers::Samples;
 
 use crate::audio_buffer::{AudioBufferMut, AudioInput};
 use crate::codec::{self, CookieKey, Decoded, Fault, InScratch};
@@ -53,7 +53,7 @@ pub enum ProcessStatus {
 /// ```
 /// use tutti_clap::process::Process;
 /// use tutti_units::Frame;
-/// use tutti_units_buffers::Samples;
+/// use tutti_units::Samples;
 ///
 /// let process = Process::<f32>::new(Samples::new(64)).steady_time(Frame::new(0));
 /// # let _ = process;

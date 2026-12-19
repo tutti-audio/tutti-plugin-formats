@@ -12,7 +12,7 @@ use tutti_clap::plugin::{Active, Inactive, Plugin, Processor};
 use tutti_clap_test_plugin::Record;
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::SampleRate;
-use tutti_units_buffers::Samples;
+use tutti_units::Samples;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 

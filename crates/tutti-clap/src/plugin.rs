@@ -23,10 +23,10 @@ use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
 use std::sync::MutexGuard;
 use tutti_buffers::MaxBlock;
 use tutti_rt_lock::Mutex;
+use tutti_rt_metrics::{Counter, CounterWriter};
 use tutti_rt_scope::ControlDrop;
-use tutti_units::tutti_rt_metrics::{Counter, CounterWriter};
+use tutti_units::Samples;
 use tutti_units::{Losses, SampleRate};
-use tutti_units_buffers::Samples;
 
 use crate::callbacks::HostBlock;
 use crate::entry::Entry;
@@ -645,7 +645,7 @@ impl Inner {
         if !accepted {
             return Err(refused("the plugin refused to activate"));
         }
-        let (writer, losses) = tutti_units::tutti_rt_metrics::counter::<Losses>();
+        let (writer, losses) = tutti_rt_metrics::counter::<Losses>();
         let role = Arc::new(Role {
             plugin: self.plugin,
             shared: Arc::clone(&self.shared),

@@ -7,7 +7,7 @@ use tutti_buffers::MaxBlock;
 use tutti_clap::ErrorKind;
 use tutti_clap_test_plugin::kind;
 use tutti_units::SampleRate;
-use tutti_units_buffers::Samples;
+use tutti_units::Samples;
 
 use crate::fixture::{INSTRUMENT, Lib, activate, capacity, make};
 

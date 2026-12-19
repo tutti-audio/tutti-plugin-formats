@@ -34,13 +34,12 @@ undocumented_unsafe_blocks = "deny"
 
 [workspace.dependencies]
 # The unit, buffer, MIDI and runtime crates, pinned by revision of their repositories until they are on crates.io.
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "208328fefb4f011abb8c8bb1110b9264bef4bc91", version = "0.1.0" }
-tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "208328fefb4f011abb8c8bb1110b9264bef4bc91" }
-tutti-units-buffers = { package = "tutti-units", git = "https://github.com/tutti-audio/tutti-units", rev = "a07dfef20428fea44435f269ef4effab71a414f5", version = "0.1.0" }
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "b4c72cb6a12aa31f40508566c122f33aee54bac0", version = "0.1.0" }
-tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "b4c72cb6a12aa31f40508566c122f33aee54bac0", version = "0.1.0" }
-tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "a5153aef29b6631342ba8317d57ef68f3fdacc25", version = "0.1.0" }
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "a5153aef29b6631342ba8317d57ef68f3fdacc25", version = "0.1.0" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "87d614aaa8b167f994aff01085032fa8fe246ebc", version = "0.1.0" }
+tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "87d614aaa8b167f994aff01085032fa8fe246ebc" }
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "d05d250452130d7addbe3d72cf372c915c050084", version = "0.1.0" }
+tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "d05d250452130d7addbe3d72cf372c915c050084", version = "0.1.0" }
+tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "3d0dd680c156c0c0f29035b7592c6c1143a688dd", version = "0.1.0" }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "3d0dd680c156c0c0f29035b7592c6c1143a688dd", version = "0.1.0" }
 tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
 tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
 tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
@@ -52,6 +51,5 @@ tutti-rt-request-flags = { git = "https://github.com/tutti-audio/tutti-rt", rev 
 clap-sys = "0.6"
 libloading = "0.8"
 bitflags = "2"
-raw-window-handle = "0.6"
 thiserror = "2"
 tracing = { version = "0.1", default-features = false, features = ["std"] }

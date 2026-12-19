@@ -9,7 +9,7 @@ use tutti_clap::plugin::{Active, AudioThread, Plugin, Processor};
 use tutti_clap::process::{Process, ProcessStatus};
 use tutti_clap_test_plugin::kind;
 use tutti_units::Frame;
-use tutti_units_buffers::Samples;
+use tutti_units::Samples;
 
 use crate::fixture::{EFFECT, FRAMES, INSTRUMENT, Lib, activate, make};
 

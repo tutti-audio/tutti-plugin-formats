@@ -1,7 +1,7 @@
 //! `clap_audio_buffer` (audio-buffer.h): one audio port's data for one block, as `tutti-buffers` planar views.
 
 use tutti_buffers::{Float, Planes, PlanesMut};
-use tutti_units_buffers::Samples;
+use tutti_units::Samples;
 
 /// An input port's buffer: its channels, and what CLAP's `clap_audio_buffer` carries beside them.
 #[derive(Clone, Copy)]
