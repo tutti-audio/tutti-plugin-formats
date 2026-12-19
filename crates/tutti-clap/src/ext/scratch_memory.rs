@@ -223,7 +223,16 @@ mod tests {
                 served += usize::from(other.join().unwrap());
             }
             assert!(served >= 1, "a free slot is claimed by one of the callers");
+            if callers <= slots {
+                // A slot is free for every caller: the ones before it hold at most `callers - 1` of them.
+                assert_eq!(served, callers, "a claim finds a slot when one is free");
+            }
         });
+    }
+
+    #[test]
+    fn loom_slot_claim_two_callers_two_slots() {
+        model(2, 2);
     }
 
     #[test]

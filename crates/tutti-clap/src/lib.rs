@@ -184,6 +184,7 @@ mod callbacks;
 mod codec;
 mod error;
 mod notifier;
+mod role_token;
 mod shared;
 mod stream;
 mod thread_id;

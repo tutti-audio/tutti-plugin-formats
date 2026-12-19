@@ -21,6 +21,7 @@ use crate::host::{Changed, Notices, Requests};
 use crate::id::Id;
 use crate::notifier::Notifier;
 use crate::plugin::InstanceId;
+use crate::role_token::{ExecGate, HolderToken, VIA_ENTER};
 use crate::thread_id;
 use tutti_units::Losses;
 
@@ -82,17 +83,13 @@ pub(crate) const SIZE_SIDE_MAX: u32 = i32::MAX as u32;
 /// How many caught panic payloads wait for the main thread to free them.
 const RING: usize = 4;
 
-/// The kind of hold a thread has on the audio-thread role, the low bit of the holder word.
-const VIA_ENTER: usize = 1;
-
 pub(crate) struct Shared {
     pub(crate) id: InstanceId,
     pub(crate) main: MainThreadId,
     requests: AtomicRequestFlags,
     notifier: Notifier<WORDS>,
-    /// Who holds the audio-thread role: `thread << 1 | VIA_ENTER` for `Processor::enter`, `thread << 1` for
-    /// the main side (`deactivate`); 0 for nobody.
-    holder: AtomicUsize,
+    /// Who holds the audio-thread role.
+    holder: HolderToken,
     /// The parameter cookie epoch: bumped by `params.rescan(ALL)`, so a cookie issued before it reaches the
     /// plugin as null.
     pub(crate) epoch: AtomicU64,
@@ -128,8 +125,8 @@ pub(crate) struct Shared {
     gui_embedding: AtomicU8,
     /// The plugin whose `process` the role's holder is inside; null outside `process`.
     processing: AtomicPtr<clap_plugin>,
-    /// Whether a `thread_pool.request_exec` is running: CLAP forbids a second, concurrent or from a task.
-    exec_busy: AtomicBool,
+    /// Whether a `thread_pool.request_exec` is running.
+    exec_busy: ExecGate,
     guard: PanicCounter<u64>,
     panics: SharedCounter<u64>,
     /// Main-thread commands lost: queue full, or refused for being on the wrong thread, inside `process` or
@@ -149,7 +146,7 @@ impl Shared {
             main,
             requests: AtomicRequestFlags::new(),
             notifier: Notifier::new(),
-            holder: AtomicUsize::new(0),
+            holder: HolderToken::new(),
             epoch: AtomicU64::new(0),
             #[cfg(feature = "unstable-drafts")]
             trigger_epoch: AtomicU64::new(0),
@@ -171,7 +168,7 @@ impl Shared {
             jobs: crate::ext::background_progress::Jobs::default(),
             gui_embedding: AtomicU8::new(GUI_NONE),
             processing: AtomicPtr::new(std::ptr::null_mut()),
-            exec_busy: AtomicBool::new(false),
+            exec_busy: ExecGate::new(),
             commands_lost: SharedCounter::new(),
             misthreaded: SharedCounter::new(),
             guard: PanicCounter::new(panics.clone()),
@@ -420,31 +417,24 @@ impl Shared {
 
     /// Claims the one `request_exec` there may be at a time; `false` when one is running.
     pub(crate) fn begin_exec(&self) -> bool {
-        !self.exec_busy.swap(true, Ordering::AcqRel)
+        self.exec_busy.begin()
     }
 
     pub(crate) fn end_exec(&self) {
-        self.exec_busy.store(false, Ordering::Release);
+        self.exec_busy.end();
     }
 
     /// Records that the calling thread holds the audio-thread role.
     pub(crate) fn hold(&self, via_enter: bool) {
-        let thread = thread_id::current();
-        debug_assert!(
-            thread < usize::MAX / 2,
-            "a thread id with its top bit set cannot be a holder token"
-        );
-        let token = (thread << 1) | (usize::from(via_enter) * VIA_ENTER);
-        self.holder.store(token, Ordering::SeqCst);
+        self.holder.hold(thread_id::current(), via_enter);
     }
 
     pub(crate) fn release(&self) {
-        self.holder.store(0, Ordering::SeqCst);
+        self.holder.release();
     }
 
     fn holder_is_here(&self) -> Option<usize> {
-        let held = self.holder.load(Ordering::SeqCst);
-        (held != 0 && held >> 1 == thread_id::current()).then_some(held & VIA_ENTER)
+        self.holder.held_by(thread_id::current())
     }
 
     /// Whether the calling thread holds the audio-thread role, either way: `is_audio_thread`.
