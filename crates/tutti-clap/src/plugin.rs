@@ -28,7 +28,7 @@ use tutti_rt_scope::ControlDrop;
 use tutti_units::Samples;
 use tutti_units::{Losses, SampleRate};
 
-use crate::callbacks::HostBlock;
+use crate::callbacks::HostHandle;
 use crate::entry::Entry;
 use crate::error::{ActivateError, DeactivateError, Error, ErrorKind, Operation};
 use crate::events::EventCapacity;
@@ -213,8 +213,6 @@ pub(crate) struct PortLayout {
     pub(crate) outputs: Vec<PortDecl>,
 }
 
-const MAX_PORTS: u32 = 4096;
-
 fn read_layout(plugin: &clap_plugin) -> Result<PortLayout, &'static str> {
     let Some(get_extension) = plugin.get_extension else {
         return Ok(PortLayout::default());
@@ -234,10 +232,10 @@ fn read_layout(plugin: &clap_plugin) -> Result<PortLayout, &'static str> {
     let mut read = |is_input: bool| -> Result<Vec<PortDecl>, &'static str> {
         // SAFETY: the plugin's own function, called as CLAP's audio-ports.h says.
         let n = unsafe { count(plugin_ptr, is_input) };
-        if n > MAX_PORTS {
-            return Err("the plugin declares too many audio ports");
-        }
-        let mut decls = Vec::with_capacity(n as usize);
+        let mut decls = Vec::new();
+        decls
+            .try_reserve_exact(n as usize)
+            .map_err(|_| "the plugin declares more audio ports than memory holds")?;
         for index in 0..n {
             let mut info = clap_audio_port_info {
                 id: 0,
@@ -298,7 +296,7 @@ struct Inner {
     role: Option<Arc<Role>>,
     // Dropped after `destroy`: the plugin may call the host until then, and the host's library must stay
     // loaded until the plugin is gone.
-    _host: Box<HostBlock>,
+    _host: HostHandle,
     _entry: Entry,
 }
 
@@ -340,8 +338,8 @@ impl Inner {
         }
     }
 
-    /// Deactivates the active plugin: takes the role (waiting for a block in flight when `wait`), stops
-    /// processing if it is on, calls `deactivate` and ends the activation.
+    /// Deactivates the active plugin: takes the role (waiting for a block in flight when `wait`), ends the
+    /// activation, stops processing if it is on, and calls `deactivate` with the role released.
     fn deactivate(&mut self, wait: bool) -> Result<(), Error> {
         let Some(role) = self.role.clone() else {
             return Ok(());
@@ -362,22 +360,24 @@ impl Inner {
         } else {
             role.state.try_lock().ok_or_else(busy)?
         };
-        self.shared.hold(false);
+        // `gone` first: no `enter` gets in from here on. The role is held only to stop processing, which is
+        // `[audio-thread]`; the plugin's `deactivate` is `[main-thread & active]` and runs with none held.
+        state.gone = true;
         let plugin = self.plugin.0.as_ptr();
         if state.processing {
+            self.shared.hold(false);
             if let Some(stop) = self.plugin.get().stop_processing {
                 // SAFETY: the plugin's own call; this thread holds the role, so it is the audio thread.
                 unsafe { stop(plugin) };
             }
             state.processing = false;
+            self.shared.release();
         }
+        drop(state);
         if let Some(deactivate) = self.plugin.get().deactivate {
-            // SAFETY: as above, `[main-thread & active]`.
+            // SAFETY: the plugin's own call, `[main-thread & active]`, with the role released.
             unsafe { deactivate(plugin) };
         }
-        state.gone = true;
-        self.shared.release();
-        drop(state);
         self.role = None;
         Ok(())
     }
@@ -385,13 +385,7 @@ impl Inner {
     /// Deactivates if active, then destroys, then drops the host and the entry, in that order.
     fn finish(mut self: Box<Self>, wait: bool) -> Result<(), Box<Inner>> {
         if self.role.is_some() {
-            if self.shared.holds_via_enter() && !wait {
-                return Err(self);
-            }
-            if self.shared.holds_via_enter() && !wait {
-                return Err(self);
-            }
-            if self.shared.holds_via_enter() {
+            if wait && self.shared.holds_via_enter() {
                 // Leak: destroying the instance under a live `AudioThread` would be a use after free.
                 std::mem::forget(self);
                 assert!(
@@ -525,7 +519,7 @@ impl Plugin<Inactive> {
             return Err(calling("the factory has no create_plugin"));
         };
         let shared = Arc::new(Shared::new(InstanceId::next(), host.main.thread()));
-        let block = HostBlock::new(host, Arc::clone(&shared));
+        let block = HostHandle::new(host, Arc::clone(&shared));
         // SAFETY: CLAP makes `create_plugin` thread-safe; the host block outlives the plugin (it is dropped
         // after `destroy`) and `id` is NUL-terminated.
         let raw = unsafe { create(factory.as_ptr(), block.clap_host(), id.as_ptr()) };
@@ -630,6 +624,10 @@ impl Inner {
     ) -> Result<Processor, Error> {
         let refused = |reason| Error::new(Operation::Activate, ErrorKind::Refused, reason);
         let layout = read_layout(self.plugin.get()).map_err(refused)?;
+        // Everything `process` needs is reserved before the plugin is activated, so a failure leaves it
+        // inactive.
+        let scratch = Scratch::new(&layout, capacity)
+            .map_err(|_| refused("the audio ports and events need more memory than there is"))?;
         let Some(activate) = self.plugin.get().activate else {
             return Err(refused("the plugin has no activate"));
         };
@@ -656,7 +654,7 @@ impl Inner {
                 gone: false,
                 processing: false,
                 next_steady: None,
-                scratch: Scratch::new(&layout, capacity),
+                scratch,
                 refused: writer,
             }),
             layout,

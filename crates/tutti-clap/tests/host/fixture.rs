@@ -153,6 +153,27 @@ impl Lib {
         }
     }
 
+    pub(crate) fn set_fail_start(&self, fail: bool) {
+        // SAFETY: the symbol is the plugin's `tutti_test_set_fail_start`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(bool)>(b"tutti_test_set_fail_start\0")
+                .expect("tutti_test_set_fail_start"))(fail);
+        }
+    }
+
+    /// The gate of `mode::BLOCK`: 0 closes it, 1 waits for `process` to enter, 2 releases it.
+    pub(crate) fn gate(&self, operation: u32) {
+        // SAFETY: the symbol is the plugin's `tutti_test_gate`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(u32)>(b"tutti_test_gate\0")
+                .expect("tutti_test_gate"))(operation);
+        }
+    }
+
     /// Makes instance `serial` call the host on the calling thread.
     pub(crate) fn host_call(&self, serial: u32, operation: u32, arg: i64) -> i64 {
         // SAFETY: the symbol is the plugin's `tutti_test_host_call`.

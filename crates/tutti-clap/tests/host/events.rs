@@ -30,14 +30,14 @@ const MIDI: i64 = 10;
 const MIDI_SYSEX: i64 = 11;
 const MIDI2: i64 = 12;
 
-fn event(body: EventBody<'_>) -> Event<'_> {
+pub(crate) fn event(body: EventBody<'_>) -> Event<'_> {
     Event {
         flags: EventFlags::empty(),
         body,
     }
 }
 
-fn at(offset: usize, event: Event<'_>) -> Timed<Event<'_>> {
+pub(crate) fn at(offset: usize, event: Event<'_>) -> Timed<Event<'_>> {
     Timed::new(Samples::new(offset), event)
 }
 
@@ -51,7 +51,7 @@ fn address(id: i32, port: i16, channel: u8, key: u8) -> NoteAddress {
 }
 
 /// One block of `frames` frames with the given events, into a stereo scratch output.
-fn block(
+pub(crate) fn block(
     audio: &mut AudioThread<'_>,
     frames: usize,
     items: &[Timed<Event<'_>>],
@@ -527,4 +527,19 @@ fn a_cookie_returns_only_to_the_instance_that_issued_it() {
         "a cookie of another instance arrives as null"
     );
     drop(second_plugin);
+}
+
+#[test]
+fn process_empties_the_out_list_when_it_starts() {
+    let mut rig = rig(INSTRUMENT);
+    rig.lib.set_mode(mode::PUSH_OUT);
+    let mut out = OutEvents::with_capacity(16, 256);
+    pushed(&mut rig, FRAMES, &mut out);
+    pushed(&mut rig, FRAMES, &mut out);
+    assert_eq!(
+        out.len(),
+        5,
+        "the second block's five, not ten: nothing needed a clear"
+    );
+    assert_eq!(rig.processor.refused_events(), Losses::ZERO);
 }

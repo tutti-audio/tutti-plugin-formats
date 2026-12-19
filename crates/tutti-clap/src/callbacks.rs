@@ -1,7 +1,7 @@
 //! Private: the `clap_host` a plugin calls, and the host extensions the binding always offers.
 
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::ptr;
+use std::ptr::{self, NonNull};
 use std::sync::Arc;
 
 use clap_sys::ext::log::{
@@ -30,13 +30,21 @@ pub(crate) struct HostBlock {
     _version: CString,
 }
 
-impl HostBlock {
-    pub(crate) fn new(host: &Host, shared: Arc<Shared>) -> Box<HostBlock> {
+/// Owns a [`HostBlock`] through the raw pointer the plugin is given, so that pointer's provenance covers the
+/// whole block and nothing re-borrows it mutably after it is handed out.
+pub(crate) struct HostHandle(NonNull<HostBlock>);
+
+// SAFETY: the block is shared state that the callbacks read through `&HostBlock`: `Arc<Shared>` is
+// `Send + Sync` and the notify closure is `Send + Sync`; the handle only frees it.
+unsafe impl Send for HostHandle {}
+
+impl HostHandle {
+    pub(crate) fn new(host: &Host, shared: Arc<Shared>) -> HostHandle {
         let name = host.name.clone();
         let vendor = host.vendor.clone();
         let url = host.url.clone();
         let version = host.version.clone();
-        let mut block = Box::new(HostBlock {
+        let raw = Box::into_raw(Box::new(HostBlock {
             clap: clap_host {
                 clap_version: clap_sys::version::CLAP_VERSION,
                 host_data: ptr::null_mut(),
@@ -55,15 +63,25 @@ impl HostBlock {
             _vendor: vendor,
             _url: url,
             _version: version,
-        });
-        let me: *mut HostBlock = &raw mut *block;
-        block.clap.host_data = me.cast();
-        block
+        }));
+        // SAFETY: `raw` came from `Box::into_raw` just above and nothing else points at it yet; the
+        // field is written through the raw pointer, whose provenance is the block's.
+        unsafe { (&raw mut (*raw).clap.host_data).write(raw.cast()) };
+        // SAFETY: `Box::into_raw` never returns null.
+        HostHandle(unsafe { NonNull::new_unchecked(raw) })
     }
 
-    /// The `clap_host` to give the plugin; it is the block's first field.
+    /// The `clap_host` to give the plugin; it is the block's first field, and the pointer is the block's.
     pub(crate) fn clap_host(&self) -> *const clap_host {
-        ptr::from_ref(self).cast()
+        self.0.as_ptr().cast_const().cast()
+    }
+}
+
+impl Drop for HostHandle {
+    fn drop(&mut self) {
+        // SAFETY: the pointer is from `Box::into_raw` and is freed once, here; the plugin it was given to
+        // is destroyed by now (the `Plugin` drops this after `destroy`).
+        drop(unsafe { Box::from_raw(self.0.as_ptr()) });
     }
 }
 

@@ -1,5 +1,6 @@
 //! `clap_process` (process.h): one block of audio and events.
 
+use std::collections::TryReserveError;
 use std::ffi::c_void;
 use std::fmt;
 use std::ptr;
@@ -23,7 +24,7 @@ use crate::audio_buffer::{AudioBufferMut, AudioInput};
 use crate::codec::{self, CookieKey, Decoded, Fault, InScratch};
 use crate::error::{Error, ErrorKind, Operation};
 use crate::events::{Event, EventBody, EventCapacity, EventFlags, Transport};
-use crate::plugin::{PortLayout, Role, RoleState};
+use crate::plugin::{PortDecl, PortLayout, Role, RoleState};
 use crate::shared::Shared;
 
 /// What `process` returned (`CLAP_PROCESS_*`); `CLAP_PROCESS_ERROR` is an `Err`.
@@ -167,7 +168,8 @@ struct Stored {
 /// the ranges events.h states (velocity, pan, volume, tuning, vibrato, expression, brightness, pressure,
 /// key, channel, port index, note id). `false` is CLAP's own "the host did not take it".
 ///
-/// Read the events with [`iter`](Self::iter) and empty it with [`clear`](Self::clear) before the next block.
+/// `process` empties the list when it starts, so the events are the last block's: read them with
+/// [`iter`](Self::iter) before the next call. [`clear`](Self::clear) empties it early.
 ///
 /// # Examples
 ///
@@ -260,6 +262,7 @@ impl OutEvents {
 
     /// Sets the block the next events belong to.
     fn begin(&mut self, frames: u32) {
+        self.clear();
         self.frames = frames;
     }
 
@@ -329,21 +332,34 @@ const EMPTY_BUFFER: clap_audio_buffer = clap_audio_buffer {
     constant_mask: 0,
 };
 
+/// A vector of `n` copies of `value`, or the allocation error.
+fn filled<T: Clone>(n: usize, value: T) -> Result<Vec<T>, TryReserveError> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n)?;
+    v.resize(n, value);
+    Ok(v)
+}
+
 impl Scratch {
-    pub(crate) fn new(layout: &PortLayout, capacity: EventCapacity) -> Self {
+    /// Reserves everything one block needs; an allocation that fails (a plugin that declares more channels
+    /// than memory holds) is the error, never an abort.
+    pub(crate) fn new(
+        layout: &PortLayout,
+        capacity: EventCapacity,
+    ) -> Result<Self, TryReserveError> {
         let channels: usize = layout
             .inputs
             .iter()
             .chain(&layout.outputs)
             .map(|p| p.channels as usize)
-            .sum();
-        Self {
-            pointers: vec![ptr::null_mut(); channels],
-            inputs: vec![EMPTY_BUFFER; layout.inputs.len()],
-            outputs: vec![EMPTY_BUFFER; layout.outputs.len()],
-            paired: vec![false; layout.outputs.len()],
-            events: InScratch::new(capacity),
-        }
+            .fold(0usize, usize::saturating_add);
+        Ok(Self {
+            pointers: filled(channels, ptr::null_mut())?,
+            inputs: filled(layout.inputs.len(), EMPTY_BUFFER)?,
+            outputs: filled(layout.outputs.len(), EMPTY_BUFFER)?,
+            paired: filled(layout.outputs.len(), false)?,
+            events: InScratch::new(capacity)?,
+        })
     }
 }
 
@@ -416,18 +432,37 @@ fn invalid(reason: &'static str) -> Error {
     refuse(ErrorKind::InvalidInput, reason)
 }
 
+fn not_pair() -> Error {
+    invalid("an in-place input is not a declared pair of an output")
+}
+
+/// The output an in-place input shares: the one it names, which names it back.
+fn pair_of(layout: &PortLayout, input: &PortDecl) -> Option<usize> {
+    if input.pair == clap_sys::id::CLAP_INVALID_ID {
+        return None;
+    }
+    layout
+        .outputs
+        .iter()
+        .position(|o| o.id == input.pair && o.pair == input.id)
+}
+
+/// Builds one C buffer over the channel pointers at `offset` of `table`, which points at the whole table.
 fn write_buffer<F: Float>(
     buffer: &mut clap_audio_buffer,
     table: *mut *mut c_void,
+    offset: usize,
     channels: u32,
     latency: Samples,
     mask: u64,
 ) -> Result<(), Error> {
     let latency =
         u32::try_from(latency.get()).map_err(|_| invalid("a buffer's latency does not fit u32"))?;
+    // SAFETY: `offset + channels` is within the table, which `Scratch::new` sized from the same layout.
+    let at = unsafe { table.add(offset) };
     let (data32, data64) = match F::WIDTH {
-        FloatWidth::F32 => (table.cast(), ptr::null_mut()),
-        FloatWidth::F64 => (ptr::null_mut(), table.cast()),
+        FloatWidth::F32 => (at.cast(), ptr::null_mut()),
+        FloatWidth::F64 => (ptr::null_mut(), at.cast()),
     };
     *buffer = clap_audio_buffer {
         data32,
@@ -510,9 +545,10 @@ pub(crate) fn run_process<F: Float>(
             Fault::RawCore => invalid("a raw event may not be of the core space"),
         })?;
 
-    // The output tables first: an in-place input shares its output's.
+    // Pass one checks every buffer and fills the channel-pointer table; pass two builds the C buffers from
+    // one pointer to that table, so no write to the table comes after a pointer into it was taken.
     scratch.paired.iter_mut().for_each(|p| *p = false);
-    for (j, (buffer, decl)) in outputs.iter_mut().zip(&layout.outputs).enumerate() {
+    for (buffer, decl) in outputs.iter_mut().zip(&layout.outputs) {
         if buffer.planes.channels().count() != decl.channels as usize {
             return Err(invalid(
                 "an output's channel count differs from the declared one",
@@ -524,16 +560,8 @@ pub(crate) fn run_process<F: Float>(
         for c in 0..decl.channels as usize {
             scratch.pointers[decl.offset + c] = buffer.planes.plane_mut(c).as_mut_ptr().cast();
         }
-        let table = scratch.pointers[decl.offset..].as_mut_ptr();
-        write_buffer::<F>(
-            &mut scratch.outputs[j],
-            table,
-            decl.channels,
-            buffer.latency,
-            buffer.constant_mask,
-        )?;
     }
-    for (i, (input, decl)) in inputs.iter().zip(&layout.inputs).enumerate() {
+    for (input, decl) in inputs.iter().zip(&layout.inputs) {
         match input {
             AudioInput::Buffer(buffer) => {
                 if buffer.planes.channels().count() != decl.channels as usize {
@@ -549,35 +577,45 @@ pub(crate) fn run_process<F: Float>(
                     scratch.pointers[decl.offset + c] =
                         buffer.planes.plane(c).as_ptr().cast_mut().cast();
                 }
-                let table = scratch.pointers[decl.offset..].as_mut_ptr();
-                write_buffer::<F>(
-                    &mut scratch.inputs[i],
-                    table,
-                    decl.channels,
-                    buffer.latency,
-                    buffer.constant_mask,
-                )?;
             }
             AudioInput::InPlace => {
-                let not_pair = || invalid("an in-place input is not a declared pair of an output");
-                let j = layout
-                    .outputs
-                    .iter()
-                    .position(|o| {
-                        decl.pair != clap_sys::id::CLAP_INVALID_ID
-                            && o.id == decl.pair
-                            && o.pair == decl.id
-                    })
-                    .ok_or_else(not_pair)?;
-                let out = &layout.outputs[j];
-                if out.channels != decl.channels || scratch.paired[j] {
+                let j = pair_of(layout, decl).ok_or_else(not_pair)?;
+                if layout.outputs[j].channels != decl.channels || scratch.paired[j] {
                     return Err(not_pair());
                 }
                 scratch.paired[j] = true;
-                let table = scratch.pointers[out.offset..].as_mut_ptr();
+            }
+        }
+    }
+    let table = scratch.pointers.as_mut_ptr();
+    for (j, (buffer, decl)) in outputs.iter().zip(&layout.outputs).enumerate() {
+        // The plugin's mask is the result: it is never seeded from the last block's.
+        write_buffer::<F>(
+            &mut scratch.outputs[j],
+            table,
+            decl.offset,
+            decl.channels,
+            buffer.latency,
+            0,
+        )?;
+    }
+    for (i, (input, decl)) in inputs.iter().zip(&layout.inputs).enumerate() {
+        match input {
+            AudioInput::Buffer(buffer) => write_buffer::<F>(
+                &mut scratch.inputs[i],
+                table,
+                decl.offset,
+                decl.channels,
+                buffer.latency,
+                buffer.constant_mask,
+            )?,
+            AudioInput::InPlace => {
+                let j = pair_of(layout, decl).ok_or_else(not_pair)?;
+                // The in-place input shares the output's table.
                 write_buffer::<F>(
                     &mut scratch.inputs[i],
                     table,
+                    layout.outputs[j].offset,
                     decl.channels,
                     Samples::ZERO,
                     0,

@@ -157,3 +157,72 @@ impl Shared {
         self.main.is_current() && !self.holds_via_enter()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    use tutti_rt_main_thread::MainThreadMarker;
+
+    use super::*;
+
+    thread_local! {
+        static COUNTING: Cell<bool> = const { Cell::new(false) };
+        static FREES: Cell<u64> = const { Cell::new(0) };
+    }
+
+    struct Counting;
+
+    // SAFETY: every call is forwarded to `System`; the counter is a thread-local `Cell`.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: the caller's contract is `System`'s.
+            unsafe { System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            if COUNTING.try_with(Cell::get).unwrap_or(false) {
+                let _ = FREES.try_with(|c| c.set(c.get() + 1));
+            }
+            // SAFETY: the caller's contract is `System`'s.
+            unsafe { System.dealloc(ptr, layout) }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: Counting = Counting;
+
+    fn frees_during(f: impl FnOnce()) -> u64 {
+        FREES.with(|c| c.set(0));
+        COUNTING.with(|c| c.set(true));
+        f();
+        COUNTING.with(|c| c.set(false));
+        FREES.with(Cell::get)
+    }
+
+    #[test]
+    fn more_panics_than_the_ring_holds_are_never_freed_on_a_realtime_thread_and_never_wait() {
+        std::panic::set_hook(Box::new(|_| {}));
+        // SAFETY: the test is the main thread of its own `Shared`.
+        let main = unsafe { MainThreadMarker::new_unchecked() }.thread();
+        let shared = Shared::new(InstanceId::next(), main);
+        let panics = RING + 2;
+        let during = frees_during(|| {
+            let _scope = RealtimeScope::enter();
+            for _ in 0..panics {
+                shared.guarded((), || panic!("a callback panics"));
+            }
+        });
+        assert_eq!(shared.panicked(), panics as u64);
+        // One free per caught panic is the unwinder's own record; a payload freed would add to it.
+        assert!(
+            during <= panics as u64,
+            "a payload was freed under the scope: {during}"
+        );
+        let drained = frees_during(|| shared.drain_panics());
+        assert_eq!(
+            drained, RING as u64,
+            "the ring held its capacity of payloads; the rest were forgotten"
+        );
+    }
+}

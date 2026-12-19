@@ -18,13 +18,21 @@ use crate::error::{Error, ErrorKind, Operation};
 use crate::factory::plugin_factory::PluginFactory;
 use crate::version::Version;
 
-/// The loaded libraries by canonical path: `init` ran once for each, and runs again only after `deinit`.
-///
-/// The lock is held across `init` and `deinit`, so two calls never overlap for one path.
-static TABLE: Mutex<BTreeMap<PathBuf, Slot>> = Mutex::new(BTreeMap::new());
+/// The slot of each library path ever opened. The table's lock is held only to find or make a slot; a
+/// plugin's `init` and `deinit` run under the slot's own lock, so one library's entry points never block
+/// another's. A slot stays for the life of the process: it is a path and an empty lock.
+static TABLE: Mutex<BTreeMap<PathBuf, Arc<PathSlot>>> = Mutex::new(BTreeMap::new());
 
-struct Slot {
-    data: Arc<EntryData>,
+/// One library path: `init` ran once for `data`, and runs again only after `deinit`. Its lock serialises
+/// `init` and `deinit` for the path.
+#[derive(Debug)]
+struct PathSlot {
+    state: Mutex<SlotState>,
+}
+
+#[derive(Debug)]
+struct SlotState {
+    data: Option<Arc<EntryData>>,
     holders: usize,
 }
 
@@ -37,7 +45,7 @@ struct EntryData {
 }
 
 // SAFETY: `entry` points into the loaded library, which `_library` keeps loaded, and CLAP makes
-// `get_factory` thread-safe; `init` and `deinit` run under `TABLE`'s lock.
+// `get_factory` thread-safe; `init` and `deinit` run under the path slot's lock.
 unsafe impl Send for EntryData {}
 // SAFETY: as above; the struct is read-only after it is made.
 unsafe impl Sync for EntryData {}
@@ -61,6 +69,7 @@ unsafe impl Sync for EntryData {}
 #[derive(Debug)]
 pub struct Entry {
     data: Arc<EntryData>,
+    slot: Arc<PathSlot>,
 }
 
 impl std::fmt::Debug for EntryData {
@@ -108,11 +117,22 @@ impl Entry {
     pub fn open(path: impl AsRef<Path>) -> Result<Entry, Error> {
         let path = std::fs::canonicalize(path.as_ref())
             .map_err(|e| io_error(ErrorKind::Io, "the library path cannot be resolved", e))?;
-        let mut table = TABLE.lock();
-        if let Some(slot) = table.get_mut(&path) {
-            slot.holders += 1;
+        let slot = Arc::clone(TABLE.lock().entry(path.clone()).or_insert_with(|| {
+            Arc::new(PathSlot {
+                state: Mutex::new(SlotState {
+                    data: None,
+                    holders: 0,
+                }),
+            })
+        }));
+        // From here the path's own lock is held, across `init`: a second `open` of the path waits for it
+        // and then shares the result.
+        let mut state = slot.state.lock();
+        if let Some(data) = state.data.clone() {
+            state.holders += 1;
             return Ok(Entry {
-                data: Arc::clone(&slot.data),
+                data,
+                slot: Arc::clone(&slot),
             });
         }
         let c_path = path
@@ -173,14 +193,10 @@ impl Entry {
             version,
             _library: library,
         });
-        table.insert(
-            path,
-            Slot {
-                data: Arc::clone(&data),
-                holders: 1,
-            },
-        );
-        Ok(Entry { data })
+        state.data = Some(Arc::clone(&data));
+        state.holders = 1;
+        drop(state);
+        Ok(Entry { data, slot })
     }
 
     /// The CLAP version the library implements.
@@ -209,33 +225,28 @@ impl Entry {
 
 impl Clone for Entry {
     fn clone(&self) -> Self {
-        let mut table = TABLE.lock();
-        if let Some(slot) = table.get_mut(&self.data.path) {
-            slot.holders += 1;
-        }
+        self.slot.state.lock().holders += 1;
         Entry {
             data: Arc::clone(&self.data),
+            slot: Arc::clone(&self.slot),
         }
     }
 }
 
 impl Drop for Entry {
     fn drop(&mut self) {
-        let mut table = TABLE.lock();
-        let Some(slot) = table.get_mut(&self.data.path) else {
-            return;
-        };
-        slot.holders -= 1;
-        if slot.holders > 0 {
+        let mut state = self.slot.state.lock();
+        state.holders -= 1;
+        if state.holders > 0 {
             return;
         }
-        let slot = table.remove(&self.data.path);
+        let data = state.data.take();
         // SAFETY: the last `Entry` is gone, so no plugin made from it lives; `init` ran for this load, and
-        // the table's lock keeps another `open` of the path from running its `init` before this returns.
+        // the slot's lock keeps another `open` of the path from running its `init` before this returns.
         if let Some(deinit) = unsafe { self.data.entry.as_ref() }.deinit {
             // SAFETY: as above.
             unsafe { deinit() };
         }
-        drop(slot);
+        drop(data);
     }
 }

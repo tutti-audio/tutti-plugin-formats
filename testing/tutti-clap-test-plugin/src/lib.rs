@@ -25,8 +25,8 @@
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use std::sync::{Condvar, Mutex};
 
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::entry::clap_plugin_entry;
@@ -108,6 +108,8 @@ pub mod kind {
     pub const ON_MAIN_THREAD: u32 = 17;
     /// The result of one `try_push` the plugin made: `i[0]` accepted, `i[1]` its ordinal.
     pub const PUSH_RESULT: u32 = 18;
+    /// `process` returned (after any blocking): the last record of a block.
+    pub const PROCESS_DONE: u32 = 19;
 }
 
 /// Event fields in [`kind::EVENT`] records, by type.
@@ -132,6 +134,14 @@ pub mod mode {
     pub const PUSH_BAD: u32 = 2;
     /// The plugin calls the host's `log` in `process`.
     pub const LOG_IN_PROCESS: u32 = 4;
+    /// The plugin sets the constant mask of its output in its first block only, and leaves it alone after.
+    pub const MASK_ONCE: u32 = 8;
+    /// The plugin records nothing and allocates nothing in `process`.
+    pub const QUIET: u32 = 16;
+    /// The plugin calls the host's `request_callback` in `process`.
+    pub const CALLBACK_IN_PROCESS: u32 = 32;
+    /// `process` signals the gate and blocks until it is released (see [`super::tutti_test_gate`]).
+    pub const BLOCK: u32 = 64;
 }
 
 /// Operations of [`tutti_test_host_call`].
@@ -161,8 +171,16 @@ static SERIAL: AtomicU32 = AtomicU32::new(0);
 static MODE: AtomicU32 = AtomicU32::new(0);
 static STATUS: AtomicI32 = AtomicI32::new(CLAP_PROCESS_CONTINUE);
 static FAIL_ACTIVATE: AtomicBool = AtomicBool::new(false);
+static FAIL_START: AtomicBool = AtomicBool::new(false);
+static MASK_USED: AtomicBool = AtomicBool::new(false);
+/// Whether `process` has entered, and whether it may go on.
+static GATE: Mutex<(bool, bool)> = Mutex::new((false, false));
+static GATE_CHANGED: Condvar = Condvar::new();
 
 fn record(r: Record) {
+    if MODE.load(Ordering::SeqCst) & mode::QUIET != 0 {
+        return;
+    }
     LOG.lock().unwrap().push_back(r);
 }
 
@@ -205,6 +223,31 @@ pub extern "C" fn tutti_test_set_mode(m: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn tutti_test_set_status(s: i32) {
     STATUS.store(s, Ordering::SeqCst);
+}
+
+/// Makes `start_processing` return false (or true again).
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_fail_start(fail: bool) {
+    FAIL_START.store(fail, Ordering::SeqCst);
+}
+
+/// The gate of [`mode::BLOCK`]: 0 closes it and forgets that `process` entered, 1 waits until `process` has
+/// entered, 2 lets it go on.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_gate(operation: u32) {
+    let mut gate = GATE.lock().unwrap();
+    match operation {
+        0 => *gate = (false, false),
+        1 => {
+            while !gate.0 {
+                gate = GATE_CHANGED.wait(gate).unwrap();
+            }
+        }
+        _ => {
+            gate.1 = true;
+            GATE_CHANGED.notify_all();
+        }
+    }
 }
 
 /// Makes `activate` return false (or true again).
@@ -470,12 +513,21 @@ unsafe extern "C" fn plugin_activate(
 }
 
 unsafe extern "C" fn plugin_deactivate(plugin: *const clap_plugin) {
-    record(rec(kind::DEACTIVATE, unsafe { instance(plugin) }.serial));
+    let me = unsafe { instance(plugin) };
+    let mut r = rec(kind::DEACTIVATE, me.serial);
+    // What the host's thread-check says about this call: CLAP makes `deactivate` `[main-thread]`.
+    let host = unsafe { &*me.host };
+    let tc = unsafe { (host.get_extension.unwrap())(me.host, CLAP_EXT_THREAD_CHECK.as_ptr()) }
+        as *const clap_host_thread_check;
+    r.i[0] = unsafe { tc.as_ref() }.map_or(-1, |t| {
+        i64::from(unsafe { (t.is_audio_thread.unwrap())(me.host) })
+    });
+    record(r);
 }
 
 unsafe extern "C" fn plugin_start(plugin: *const clap_plugin) -> bool {
     record(rec(kind::START, unsafe { instance(plugin) }.serial));
-    true
+    !FAIL_START.load(Ordering::SeqCst)
 }
 
 unsafe extern "C" fn plugin_stop(plugin: *const clap_plugin) {
@@ -798,6 +850,15 @@ unsafe extern "C" fn plugin_process(
         r.i[7] = i64::from(count);
         r.i[8] = i64::from(!p.out_events.is_null());
         record(r);
+        let mode = MODE.load(Ordering::SeqCst);
+        if mode & mode::BLOCK != 0 {
+            let mut gate = GATE.lock().unwrap();
+            gate.0 = true;
+            GATE_CHANGED.notify_all();
+            while !gate.1 {
+                gate = GATE_CHANGED.wait(gate).unwrap();
+            }
+        }
         if let Some(t) = p.transport.as_ref() {
             let mut r = rec(kind::TRANSPORT, me.serial);
             r.i[0] = i64::from(t.flags);
@@ -866,9 +927,15 @@ unsafe extern "C" fn plugin_process(
                 }
             }
             // The instrument's channels are constant, and says so.
-            out.constant_mask = if me.is_effect { 0 } else { 0b11 };
+            if me.is_effect {
+                out.constant_mask = 0;
+            } else if mode & mode::MASK_ONCE == 0 || !MASK_USED.swap(true, Ordering::SeqCst) {
+                out.constant_mask = 0b11;
+            }
         }
-        let mode = MODE.load(Ordering::SeqCst);
+        if mode & mode::CALLBACK_IN_PROCESS != 0 {
+            (host.request_callback.unwrap())(me.host);
+        }
         if mode & mode::LOG_IN_PROCESS != 0 {
             let ext = (host.get_extension.unwrap())(me.host, CLAP_EXT_LOG.as_ptr())
                 as *const clap_host_log;
@@ -884,6 +951,7 @@ unsafe extern "C" fn plugin_process(
                 push_events(out, true, me.serial);
             }
         }
+        record(rec(kind::PROCESS_DONE, me.serial));
         STATUS.load(Ordering::SeqCst)
     }
 }

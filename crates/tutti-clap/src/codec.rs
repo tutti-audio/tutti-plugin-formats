@@ -1,5 +1,6 @@
 //! Private: events between Rust's types and CLAP's C structs.
 
+use std::collections::TryReserveError;
 use std::ffi::c_void;
 use std::mem::{align_of, size_of};
 use std::ptr;
@@ -324,14 +325,26 @@ pub(crate) struct InScratch {
 unsafe impl Send for InScratch {}
 
 impl InScratch {
-    pub(crate) fn new(capacity: EventCapacity) -> Self {
+    pub(crate) fn new(capacity: EventCapacity) -> Result<Self, TryReserveError> {
         // A raw event takes a 16-byte header and its payload rounded up to 8 bytes.
-        let words = capacity.count * 3 + capacity.raw_bytes / 8 + 1;
-        Self {
-            slots: vec![Slot::ZERO; capacity.count],
-            pointers: Vec::with_capacity(capacity.count),
-            raw: vec![0; words],
-        }
+        let words = capacity
+            .count
+            .saturating_mul(3)
+            .saturating_add(capacity.raw_bytes / 8)
+            .saturating_add(1);
+        let mut slots = Vec::new();
+        slots.try_reserve_exact(capacity.count)?;
+        slots.resize(capacity.count, Slot::ZERO);
+        let mut pointers = Vec::new();
+        pointers.try_reserve_exact(capacity.count)?;
+        let mut raw = Vec::new();
+        raw.try_reserve_exact(words)?;
+        raw.resize(words, 0u64);
+        Ok(Self {
+            slots,
+            pointers,
+            raw,
+        })
     }
 
     /// Builds `events` into the scratch; the C pointers stay valid until the next `fill`.
@@ -347,6 +360,10 @@ impl InScratch {
         self.pointers.clear();
         let mut cursor = 0usize;
         let mut raw_total = 0usize;
+        // One pointer for the whole arena: every raw event's pointer is derived from it, and `self.raw`
+        // is not indexed again, so no later access invalidates an earlier event's pointer.
+        let raw_words = self.raw.len();
+        let arena = self.raw.as_mut_ptr().cast::<u8>();
         for (timed, slot) in events.iter().zip(self.slots.iter_mut()) {
             let time = u32::try_from(timed.offset.get()).map_err(|_| Fault::OutOfRange)?;
             let event = timed.value;
@@ -357,10 +374,11 @@ impl InScratch {
                 let payload = raw.payload();
                 raw_total = raw_total.saturating_add(payload.len());
                 let words = 2 + payload.len().div_ceil(8);
-                if raw_total > capacity.raw_bytes || cursor + words > self.raw.len() {
+                if raw_total > capacity.raw_bytes || cursor + words > raw_words {
                     return Err(Fault::TooManyEvents);
                 }
-                let start = ptr::from_mut(&mut self.raw[cursor]).cast::<u8>();
+                // SAFETY: `cursor + words <= raw_words` (checked above), so the offset stays inside the arena.
+                let start = unsafe { arena.add(cursor * 8) };
                 let size =
                     u32::try_from(HEADER_BYTES + payload.len()).map_err(|_| Fault::OutOfRange)?;
                 let head = clap_event_header {
