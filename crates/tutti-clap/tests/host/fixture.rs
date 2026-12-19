@@ -1,0 +1,210 @@
+//! A private copy of the test plugin's library, and what a test reads from it.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use libloading::Library;
+use tutti_buffers::MaxBlock;
+use tutti_clap::entry::Entry;
+use tutti_clap::events::EventCapacity;
+use tutti_clap::host::Host;
+use tutti_clap::plugin::{Active, Inactive, Plugin, Processor};
+use tutti_clap_test_plugin::Record;
+use tutti_rt_main_thread::MainThreadMarker;
+use tutti_units::SampleRate;
+use tutti_units_buffers::Samples;
+
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+/// The test plugin's library, copied to a path of its own and loaded a second time by the test, so the
+/// test reads the plugin's records from the very image the host loaded.
+pub(crate) struct Lib {
+    pub(crate) path: PathBuf,
+    dir: PathBuf,
+    library: Library,
+}
+
+fn built_library() -> PathBuf {
+    let exe = std::env::current_exe().expect("the test executable's path");
+    let name = format!(
+        "{}tutti_clap_test_plugin{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    // The library sits in the profile directory, above the directory the test executable is built in.
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join(&name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "{name} is not above {}: build the workspace (`cargo build -p tutti-clap-test-plugin`) before the tests",
+                exe.display()
+            )
+        })
+}
+
+impl Lib {
+    /// A copy named `name` (the plugin refuses `init` when the name holds `refuse-init`).
+    pub(crate) fn named(name: &str) -> Lib {
+        let dir = std::env::temp_dir().join(format!(
+            "tutti-clap-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("a temp directory");
+        let path = dir.join(format!("{name}{}", std::env::consts::DLL_SUFFIX));
+        std::fs::copy(built_library(), &path).expect("copy the test plugin");
+        Self::load(dir, path)
+    }
+
+    /// A copy whose bytes `patch` rewrites.
+    pub(crate) fn patched(name: &str, patch: impl FnOnce(&mut Vec<u8>)) -> (PathBuf, PathBuf) {
+        let lib = Lib::named(name);
+        let mut bytes = std::fs::read(&lib.path).expect("read the copy");
+        patch(&mut bytes);
+        let path = lib.dir.join(format!("patched{}", std::env::consts::DLL_SUFFIX));
+        std::fs::write(&path, bytes).expect("write the patched copy");
+        let dir = lib.dir.clone();
+        std::mem::forget(lib);
+        (dir, path)
+    }
+
+    pub(crate) fn plain() -> Lib {
+        Self::named("plain")
+    }
+
+    fn load(dir: PathBuf, path: PathBuf) -> Lib {
+        // SAFETY: loading the test plugin, whose initializers do nothing.
+        let library = unsafe { Library::new(&path) }.expect("load the copy");
+        Lib { path, dir, library }
+    }
+
+    /// What the plugin recorded since the last call, oldest first.
+    pub(crate) fn records(&self) -> Vec<Record> {
+        // SAFETY: the symbol is the plugin's `tutti_test_take_record`.
+        let take = unsafe {
+            *self
+                .library
+                .get::<unsafe extern "C" fn(*mut Record) -> bool>(b"tutti_test_take_record\0")
+                .expect("tutti_test_take_record")
+        };
+        let mut all = Vec::new();
+        let mut r = Record::default();
+        // SAFETY: `r` is a writable `Record`.
+        while unsafe { take(&raw mut r) } {
+            all.push(r);
+        }
+        all
+    }
+
+    /// The records of one kind.
+    pub(crate) fn of_kind(&self, kind: u32) -> Vec<Record> {
+        self.records().into_iter().filter(|r| r.kind == kind).collect()
+    }
+
+    /// How often the entry's `init` and `deinit` ran.
+    pub(crate) fn counts(&self) -> (u32, u32) {
+        // SAFETY: the symbol is the plugin's `tutti_test_counts`.
+        let counts = unsafe {
+            *self
+                .library
+                .get::<unsafe extern "C" fn(*mut u32, *mut u32)>(b"tutti_test_counts\0")
+                .expect("tutti_test_counts")
+        };
+        let (mut i, mut d) = (0, 0);
+        // SAFETY: both are writable `u32`s.
+        unsafe { counts(&raw mut i, &raw mut d) };
+        (i, d)
+    }
+
+    pub(crate) fn set_mode(&self, mode: u32) {
+        // SAFETY: the symbol is the plugin's `tutti_test_set_mode`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(u32)>(b"tutti_test_set_mode\0")
+                .expect("tutti_test_set_mode"))(mode);
+        }
+    }
+
+    pub(crate) fn set_status(&self, status: i32) {
+        // SAFETY: the symbol is the plugin's `tutti_test_set_status`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(i32)>(b"tutti_test_set_status\0")
+                .expect("tutti_test_set_status"))(status);
+        }
+    }
+
+    pub(crate) fn set_fail_activate(&self, fail: bool) {
+        // SAFETY: the symbol is the plugin's `tutti_test_set_fail_activate`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(bool)>(b"tutti_test_set_fail_activate\0")
+                .expect("tutti_test_set_fail_activate"))(fail);
+        }
+    }
+
+    /// Makes instance `serial` call the host on the calling thread.
+    pub(crate) fn host_call(&self, serial: u32, operation: u32, arg: i64) -> i64 {
+        // SAFETY: the symbol is the plugin's `tutti_test_host_call`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(u32, u32, i64) -> i64>(b"tutti_test_host_call\0")
+                .expect("tutti_test_host_call"))(serial, operation, arg)
+        }
+    }
+
+    pub(crate) fn entry(&self) -> Entry {
+        Entry::open(&self.path).expect("open the test plugin")
+    }
+}
+
+impl Drop for Lib {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+pub(crate) fn marker() -> MainThreadMarker {
+    // SAFETY: a test is the host's main thread: it makes every main-thread call itself.
+    unsafe { MainThreadMarker::new_unchecked() }
+}
+
+pub(crate) fn host() -> Host {
+    Host::new(marker(), "tests", Some("tutti"), None, "0.0.1").expect("a host")
+}
+
+pub(crate) fn make(entry: &Entry, id: &str) -> Plugin<Inactive> {
+    entry
+        .plugin_factory()
+        .expect("a plugin factory")
+        .create_plugin(&host(), id)
+        .expect("create the plugin")
+}
+
+pub(crate) const INSTRUMENT: &str = "tutti.test.instrument";
+pub(crate) const EFFECT: &str = "tutti.test.effect";
+pub(crate) const FRAMES: usize = 64;
+
+pub(crate) fn capacity() -> EventCapacity {
+    EventCapacity {
+        count: 16,
+        raw_bytes: 256,
+    }
+}
+
+pub(crate) fn activate(plugin: Plugin<Inactive>) -> (Plugin<Active>, Processor) {
+    plugin
+        .activate(
+            SampleRate::new(48_000.0).unwrap(),
+            Samples::new(1),
+            MaxBlock::new(Samples::new(FRAMES)).unwrap(),
+            capacity(),
+        )
+        .expect("activate")
+}
