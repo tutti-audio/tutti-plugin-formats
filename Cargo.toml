@@ -1,0 +1,55 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/tutti-clap",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# Equals the pinned development toolchain in `rust-toolchain.toml`.
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tutti-audio/tutti-plugin-formats"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+
+# `cfg(loom)` (loom models) and `cfg(docsrs)` (docs.rs) are set from outside the build.
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)', 'cfg(docsrs)'] }
+missing_docs = "warn"
+missing_debug_implementations = "deny"
+unreachable_pub = "deny"
+
+[workspace.lints.clippy]
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+missing_safety_doc = "deny"
+debug_assert_with_mut_call = "warn"
+# Every `unsafe` block states its contract in a `// SAFETY:` comment.
+undocumented_unsafe_blocks = "deny"
+
+[workspace.dependencies]
+# The unit, buffer, MIDI and runtime crates, pinned by revision of their repositories until they are on crates.io.
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "208328fefb4f011abb8c8bb1110b9264bef4bc91", version = "0.1.0" }
+tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "208328fefb4f011abb8c8bb1110b9264bef4bc91" }
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "b4c72cb6a12aa31f40508566c122f33aee54bac0", version = "0.1.0" }
+tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "b4c72cb6a12aa31f40508566c122f33aee54bac0", version = "0.1.0" }
+tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "a5153aef29b6631342ba8317d57ef68f3fdacc25", version = "0.1.0" }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "a5153aef29b6631342ba8317d57ef68f3fdacc25", version = "0.1.0" }
+tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
+tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
+tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
+tutti-rt-scope = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
+tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
+tutti-rt-log = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
+tutti-rt-request-flags = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
+# CLAP's C ABI.
+clap-sys = "0.6"
+libloading = "0.8"
+bitflags = "2"
+raw-window-handle = "0.6"
+thiserror = "2"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
