@@ -31,7 +31,7 @@ use crate::shared::{GUI_EMBEDDED, GUI_FLOATING, GUI_NONE, Shared};
 ///
 /// assert_eq!(WindowApi::X11.as_str(), "x11");
 /// assert_eq!(WindowApi::from_name("x11"), WindowApi::X11);
-/// assert_eq!(WindowApi::from_name("Bob"), WindowApi::Other("haiku".to_owned()));
+/// assert_eq!(WindowApi::from_name("Bob"), WindowApi::Other("Bob".to_owned()));
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
