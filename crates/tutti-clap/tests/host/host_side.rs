@@ -75,8 +75,9 @@ fn a_host_offers_only_the_extensions_the_app_declared() {
     );
     let offered: Vec<_> = (0..HOST_EXTS.len())
         .filter(|&i| has(&lib, i) == 1)
+        .map(|i| HOST_EXTS[i])
         .collect();
-    assert_eq!(offered, [4, 5]);
+    assert_eq!(offered, [c"clap.surround/4", c"clap.surround.draft/4"]);
 }
 
 #[test]
@@ -89,8 +90,17 @@ fn offering_twice_adds_and_each_fact_builder_offers_its_extension() {
     let _plugin = make_with(&lib, &host, INSTRUMENT, None);
     let offered: Vec<_> = (0..HOST_EXTS.len())
         .filter(|&i| has(&lib, i) == 1)
+        .map(|i| HOST_EXTS[i])
         .collect();
-    assert_eq!(offered, [0, 3, 6, 7]);
+    assert_eq!(
+        offered,
+        [
+            c"clap.params",
+            c"clap.note-ports",
+            c"clap.ambisonic/3",
+            c"clap.ambisonic.draft/3"
+        ]
+    );
 }
 
 #[test]

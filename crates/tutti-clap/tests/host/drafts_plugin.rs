@@ -127,7 +127,7 @@ fn flush_events_runs_inactive_and_on_the_audio_thread_and_delivers_the_events() 
 }
 
 #[test]
-fn the_gain_adjustment_is_read_on_the_audio_thread() {
+fn the_audio_thread_handle_reads_the_plugins_gain_adjustment() {
     let (lib, plugin) = rig();
     let (_plugin, mut processor) = activate(plugin);
     let mut audio = start(&mut processor, &lib);

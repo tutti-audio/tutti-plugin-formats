@@ -8,7 +8,8 @@
 //!
 //! Either the raiser's claim finds the flag still set (the taker has not cleared it yet, and reads the bits
 //! after), or the taker's reads find the bits: a bit is never lost with no wake coming for it. The `loom_`
-//! test checks every interleaving of the shipped code.
+//! tests (`loom_notices`, `loom_wide_word`) check every interleaving of the shipped code; the scratch pool's
+//! slot claim has its own (`ext/scratch_memory.rs`), under the same cfg flag.
 
 use sync::{AtomicBool, AtomicU32, AtomicU64, Ordering, fence};
 

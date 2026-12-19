@@ -3,7 +3,6 @@
 
 use tutti_clap::ext::scratch_memory::ScratchPool;
 use tutti_clap_test_plugin::drafts::{ext, kind, mode, op};
-use tutti_clap_test_plugin::kind as base_kind;
 
 use crate::alloc_count::count;
 use crate::events::block;
@@ -212,5 +211,4 @@ fn a_reservation_is_taken_only_while_activating_and_within_the_pools_size() {
             "no reservation outside an activation"
         );
     }
-    let _ = base_kind::PROCESS;
 }

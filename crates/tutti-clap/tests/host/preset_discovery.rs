@@ -14,8 +14,8 @@ use tutti_clap::universal_plugin_id::UniversalPluginId;
 use tutti_clap::version::Version;
 use tutti_clap::{ErrorKind, Operation};
 use tutti_clap_test_plugin::discovery::{
-    FACTORY_COMPAT, FACTORY_STABLE, PROVIDER, PROVIDER_EXTENSION, PROVIDER_INVALID,
-    PROVIDER_REFUSES, UNKNOWN_FLAG, fault,
+    DESCRIPTOR_COUNT, FACTORY_COMPAT, FACTORY_STABLE, PROVIDER, PROVIDER_EXTENSION,
+    PROVIDER_INVALID, PROVIDER_REFUSES, UNKNOWN_FLAG, fault,
 };
 use tutti_clap_test_plugin::{INSTRUMENT_ID, Record, kind};
 
@@ -234,7 +234,7 @@ fn descriptors_are_an_exact_size_fused_iterator_of_owned_copies() {
     let entry = lib.entry();
     let factory = entry.preset_discovery_factory().unwrap();
     let mut all = factory.descriptors();
-    assert_eq!(all.len(), 7);
+    assert_eq!(all.len(), DESCRIPTOR_COUNT);
     let first = all.next().unwrap().unwrap();
     assert_eq!(first.id, "tutti.test.presets");
     assert_eq!(first.name, "Test presets");
@@ -950,7 +950,7 @@ fn the_factory_is_send_and_sync_and_answers_from_another_thread() {
         .join()
         .unwrap()
     });
-    assert_eq!(on_thread, 7);
+    assert_eq!(on_thread, DESCRIPTOR_COUNT);
 }
 
 #[test]

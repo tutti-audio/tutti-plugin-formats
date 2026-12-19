@@ -507,13 +507,19 @@ fn a_silent_buffer_is_zero_and_constant_on_every_channel() {
 }
 
 #[test]
-fn process_inside_a_realtime_scope_never_blocks_or_allocates_state() {
+fn a_silent_block_run_inside_a_realtime_scope_allocates_nothing_and_never_waits() {
     let mut rig = rig(INSTRUMENT);
     let mut audio = start(&mut rig.processor, &rig.lib);
-    let _scope = tutti_rt_scope::RealtimeScope::enter();
-    // A debug build of the lock panics on a wait inside a scope: this passes only if `enter` and
-    // `process` never wait.
     run_silent_block(&mut audio);
+    let _scope = tutti_rt_scope::RealtimeScope::enter();
+    let (_, counts) = crate::alloc_count::count(|| run_silent_block(&mut audio));
+    assert_eq!(
+        (counts.allocs, counts.frees),
+        (0, 0),
+        "the block allocated or freed: {counts:?}"
+    );
+    // In a debug build `tutti_rt_lock` also panics on a wait inside a scope, so this block ran without one
+    // (a release build does not check that; the count above holds in both).
 }
 
 #[test]

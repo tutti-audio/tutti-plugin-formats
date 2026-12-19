@@ -14,6 +14,7 @@ fn note_id_holds_the_non_negative_i32s() {
         valid: &[0, 1, i32::MAX],
         invalid: &[-1, i32::MIN],
     });
+    assert_eq!(NoteId::new(-1), None);
 }
 
 #[test]

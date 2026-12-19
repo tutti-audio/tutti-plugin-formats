@@ -87,6 +87,9 @@ fn bad_text() -> *const c_char {
 
 static BAD_NAME_DESCRIPTOR: [u8; 3] = [0xfe, 0xff, 0];
 
+/// How many descriptors the factory counts: the six it holds and one more, whose index answers null.
+pub const DESCRIPTOR_COUNT: usize = 7;
+
 static DESCRIPTORS: [clap_preset_discovery_provider_descriptor; 6] = [
     clap_preset_discovery_provider_descriptor {
         clap_version: CLAP_VERSION,
@@ -134,7 +137,7 @@ pub(crate) static FACTORY: clap_preset_discovery_factory = clap_preset_discovery
 
 unsafe extern "C" fn factory_count(_: *const clap_preset_discovery_factory) -> u32 {
     // One more than there are descriptors: the last index answers null.
-    DESCRIPTORS.len() as u32 + 1
+    DESCRIPTOR_COUNT as u32
 }
 
 unsafe extern "C" fn factory_descriptor(

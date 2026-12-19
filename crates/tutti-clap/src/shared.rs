@@ -518,6 +518,16 @@ mod tests {
         FREES.with(Cell::get)
     }
 
+    /// What the platform's unwinder frees for one caught panic whose payload is forgotten: the baseline a
+    /// parked payload must not exceed.
+    fn unwinder_frees() -> u64 {
+        std::panic::set_hook(Box::new(|_| {}));
+        frees_during(|| {
+            let payload = std::panic::catch_unwind(|| panic!("a baseline panic")).unwrap_err();
+            std::mem::forget(payload);
+        })
+    }
+
     #[test]
     fn a_parked_panic_on_another_thread_is_freed_only_by_the_drain() {
         std::panic::set_hook(Box::new(|_| {}));
@@ -530,9 +540,10 @@ mod tests {
                 .unwrap()
         });
         assert_eq!(shared.panicked(), 1);
-        // The unwinder's own record is one free; a dropped payload would add to it.
+        // The unwinder's own frees are the baseline; a dropped payload would add to them.
+        let baseline = unwinder_frees();
         assert!(
-            during <= 1,
+            during <= baseline,
             "the payload was freed on the pool thread: {during}"
         );
         assert_eq!(
@@ -556,9 +567,10 @@ mod tests {
             }
         });
         assert_eq!(shared.panicked(), panics as u64);
-        // One free per caught panic is the unwinder's own record; a payload freed would add to it.
+        // The unwinder's own frees per caught panic are the baseline; a payload freed would add to them.
+        let baseline = unwinder_frees();
         assert!(
-            during <= panics as u64,
+            during <= baseline * panics as u64,
             "a payload was freed under the scope: {during}"
         );
         let drained = frees_during(|| shared.drain_panics());
