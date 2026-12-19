@@ -25,6 +25,7 @@ use crate::plugin::{Audio, Context, Inactive, PluginPtr};
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SampleSize {
     /// The host does not say (0).
     Unspecified,

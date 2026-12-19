@@ -25,6 +25,7 @@ bitflags! {
     /// The callback is level-triggered: a writable descriptor keeps producing `on_fd` until the plugin
     /// modifies its registration to drop [`WRITE`](Self::WRITE).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct PosixFdFlags: u32 {
         /// The descriptor is readable.
         const READ = CLAP_POSIX_FD_READ;

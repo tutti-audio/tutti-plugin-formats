@@ -26,6 +26,7 @@ use crate::plugin::InstanceId;
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
 #[unit(range(min = 0, max = 2147483647))]
+#[unit(Serde(feature = "serde"))]
 pub struct NoteId(i32);
 
 impl std::fmt::Display for NoteId {
@@ -47,6 +48,7 @@ impl std::fmt::Display for NoteId {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
 #[unit(range(min = 0, max = 32767))]
+#[unit(Serde(feature = "serde"))]
 pub struct PortIndex(i16);
 
 impl std::fmt::Display for PortIndex {
@@ -70,6 +72,7 @@ impl std::fmt::Display for PortIndex {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Unit)]
 #[unit(range(min = 0.0, max = 1.0, neutral = 0.5))]
+#[unit(Serde(feature = "serde"))]
 pub struct Pan(f64);
 
 impl RoundFrom<tutti_units::Pan> for Pan {
@@ -172,6 +175,7 @@ pub enum DecodeError {
 bitflags! {
     /// `clap_event_flags`.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct EventFlags: u32 {
         /// The event is live input (a played note), not a replayed one.
         const IS_LIVE = 1;
@@ -183,6 +187,7 @@ bitflags! {
 bitflags! {
     /// `clap_transport_flags`: which fields of a [`Transport`] are valid, and the transport's state.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct TransportFlags: u32 {
         /// `tempo` and `tempo_inc` are valid.
         const HAS_TEMPO = 1 << 0;
@@ -207,6 +212,7 @@ bitflags! {
 /// (events.h:124-140).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NoteAddress {
     /// The note id, as the host numbered the note.
     pub note_id: Option<NoteId>,
@@ -269,6 +275,7 @@ impl NoteAddress {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NoteOnAddress {
     /// The note id, as the host numbered the note.
     pub note_id: Option<NoteId>,
@@ -321,6 +328,7 @@ impl From<NoteOnAddress> for NoteAddress {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NoteOn {
     /// The note it names.
     pub address: NoteOnAddress,
@@ -339,6 +347,7 @@ impl NoteOn {
 /// A note-off: where, and how hard.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Note {
     /// The note it names.
     pub address: NoteAddress,
@@ -357,6 +366,7 @@ impl Note {
 /// A note expression's kind and value (events.h:170-203).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Expression {
     /// Linear volume, `0 < x <= 4`.
     Volume(Amplitude),
@@ -377,6 +387,7 @@ pub enum Expression {
 /// A note expression on a note.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NoteExpression {
     /// The note it names.
     pub address: NoteAddress,
@@ -494,6 +505,7 @@ impl ParamMod {
 /// that does not know the bar number may send 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Transport {
     /// Which fields are valid, and the transport's state.
     pub flags: TransportFlags,
@@ -620,6 +632,7 @@ impl Transport {
 /// message's length 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Midi {
     /// The note port.
     pub port_index: PortIndex,
@@ -690,6 +703,7 @@ impl<'a> MidiSysex<'a> {
 /// A MIDI 2.0 event (`clap_event_midi2`): one UMP, four words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Midi2 {
     /// The note port.
     pub port_index: PortIndex,
@@ -868,6 +882,7 @@ impl<'a> Event<'a> {
 /// [`activate`](crate::plugin::Plugin::activate), so the audio thread allocates nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EventCapacity {
     /// The most input events one `process` takes.
     pub count: usize,

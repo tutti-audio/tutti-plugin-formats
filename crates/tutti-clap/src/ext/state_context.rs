@@ -28,6 +28,7 @@ use crate::stream::{InStream, OutStream};
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum StateContext {
     /// Storing and loading a state as a preset.
     ForPreset,

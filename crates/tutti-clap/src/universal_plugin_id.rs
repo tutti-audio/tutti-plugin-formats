@@ -24,6 +24,7 @@ use crate::error::{Error, ErrorKind, Operation};
 /// assert_eq!(id.abi, "clap");
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct UniversalPluginId {
     /// The plugin ABI name.
     pub abi: String,

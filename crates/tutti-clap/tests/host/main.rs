@@ -35,6 +35,8 @@ mod queries;
 mod ranges;
 mod registrations;
 mod robust;
+#[cfg(feature = "serde")]
+mod serde_feature;
 mod soundness;
 mod state;
 

@@ -26,6 +26,7 @@ use crate::shared::Shared;
 /// What a curve shows (`clap_mini_curve_display_curve_kind`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CurveKind {
     /// A kind none of the others fits.
     Unspecified,
@@ -73,6 +74,7 @@ impl TryFrom<u32> for CurveKind {
 bitflags! {
     /// What a plugin says changed about its curve (`clap_mini_curve_display_change_flags`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct MiniCurveChanged: u32 {
         /// The curve's content changed (only while observed and static).
         const CURVE = CLAP_MINI_CURVE_DISPLAY_CURVE_CHANGED;
@@ -86,6 +88,7 @@ bitflags! {
 /// minimum is at most its maximum.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CurveHints {
     /// The least x.
     pub x_min: f64,

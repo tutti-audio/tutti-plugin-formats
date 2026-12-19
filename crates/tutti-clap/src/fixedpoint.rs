@@ -25,6 +25,8 @@ macro_rules! fixed {
     ($(#[$doc:meta])* $name:ident, $factor:ident, $float:ident) => {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+        #[cfg_attr(feature = "serde", serde(transparent))]
         pub struct $name(i64);
 
         impl $name {

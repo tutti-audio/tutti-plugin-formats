@@ -19,6 +19,7 @@ use crate::error::{Error, ErrorKind, Operation};
 /// means the library's plugins may have changed.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct InvalidationSource {
     /// The directory to watch, absolute.
     pub directory: PathBuf,

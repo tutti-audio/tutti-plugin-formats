@@ -21,6 +21,7 @@ use crate::plugin::{Main, PluginPtr};
 /// instance's (read-write content; it is duplicated with the instance).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DirectoryAccess {
     /// Shared among all plugin instances.
     Shared,
@@ -49,6 +50,7 @@ bitflags::bitflags! {
     ///
     /// [`Host::offer_resource_directories`]: crate::host::Host::resource_directories
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct DirectoryAccesses: u8 {
         /// [`DirectoryAccess::Shared`].
         const SHARED = 1;

@@ -52,6 +52,7 @@ pub(crate) type Notify = Arc<dyn Fn(InstanceId) + Send + Sync>;
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct HostInfo {
     name: String,
     vendor: Option<String>,
@@ -360,6 +361,7 @@ impl fmt::Debug for Host {
 bitflags! {
     /// What a plugin asked of the host through `clap_host` itself (host.h).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct Requests: u32 {
         /// `request_restart`: deactivate and activate the plugin.
         const RESTART = 1;
@@ -380,6 +382,7 @@ bitflags! {
     ///
     /// An extension that carries a fact has its own builder ([`Host::offer_audio_ports`], [`Host::offer_note_ports`]).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct HostExtensions: u32 {
         /// `clap.params`: re-read the parameters after [`Notices::params`], clear what
         /// [`HostEvent::ParamsClear`] names, and schedule a flush after [`Requests::PARAMS_FLUSH`].
@@ -448,6 +451,7 @@ bitflags! {
 bitflags! {
     /// What a plugin said changed on its side, for the app to re-read.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct Changed: u32 {
         /// `surround.changed`: the channel map changed (the plugin is deactivated).
         const SURROUND = 1;

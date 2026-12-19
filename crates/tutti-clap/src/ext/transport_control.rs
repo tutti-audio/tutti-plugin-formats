@@ -8,6 +8,7 @@ use crate::fixedpoint::BeatTime;
 /// A transport request (`clap_host_transport_control`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum TransportRequest {
     /// Jump back to the start point and start.
     Start,

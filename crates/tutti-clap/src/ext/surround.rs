@@ -34,6 +34,7 @@ use crate::plugin::{Main, PluginPtr};
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SurroundChannel {
     /// Front left.
     FL,
@@ -193,6 +194,7 @@ bitflags! {
     /// A set of surround channels (`1 << CLAP_SURROUND_*`). A mask has no order: the order of a port's
     /// channels is its [`channel map`](PluginSurround::channel_map).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct ChannelMask: u64 {
         /// Front left.
         const FL = 1 << CLAP_SURROUND_FL;

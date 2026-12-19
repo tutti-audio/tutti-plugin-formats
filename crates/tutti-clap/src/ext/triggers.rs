@@ -26,6 +26,7 @@ use crate::shared::Shared;
 bitflags! {
     /// A trigger's flags (`clap_trigger_info_flags`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct TriggerInfoFlags: u32 {
         /// The trigger takes automation per note id.
         const IS_AUTOMATABLE_PER_NOTE_ID = CLAP_TRIGGER_IS_AUTOMATABLE_PER_NOTE_ID;
@@ -41,6 +42,7 @@ bitflags! {
 bitflags! {
     /// What a plugin asks the host to rescan (`clap_host_triggers::rescan`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct TriggerRescan: u32 {
         /// A name or a module changed; the new info takes effect at once.
         const INFO = CLAP_TRIGGER_RESCAN_INFO;
@@ -53,6 +55,7 @@ bitflags! {
 bitflags! {
     /// What a plugin asks the host to clear for a trigger (`clap_host_triggers::clear`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct TriggerClear: u32 {
         /// Every possible reference to the trigger.
         const ALL = CLAP_TRIGGER_CLEAR_ALL;
@@ -64,13 +67,16 @@ bitflags! {
 /// One trigger (`clap_trigger_info`).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TriggerInfo {
     /// The trigger's stable id.
     pub id: Id,
     /// The trigger's flags.
     pub flags: TriggerInfoFlags,
     /// The plugin's cookie for the trigger, valid for the trigger epoch it was issued in: it goes back to
-    /// the plugin as null after a [`TriggerRescan::ALL`] and for any other plugin.
+    /// the plugin as null after a [`TriggerRescan::ALL`] and for any other plugin. It is not serialized and
+    /// deserializes as `None`.
+    #[cfg_attr(feature = "serde", serde(skip))]
     pub cookie: Option<Cookie>,
     /// The displayable name.
     pub name: String,

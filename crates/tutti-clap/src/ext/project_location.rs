@@ -21,6 +21,7 @@ use crate::string_sizes::{NAME_SIZE, PATH_SIZE};
 /// What a path element is (`clap_project_location_kind`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum LocationKind {
     /// A document, project or session.
     Project,
@@ -64,6 +65,7 @@ impl TryFrom<u32> for LocationKind {
 /// What a track is (`clap_project_location_track_kind`; the header spells the first `INSTUMENT_TRACK`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum TrackKind {
     /// An instrument track.
     InstrumentTrack,
@@ -111,6 +113,7 @@ impl TryFrom<u32> for TrackKind {
 /// and `None` for every other kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ProjectLocationElement {
     /// What the element is.
     pub kind: LocationKind,

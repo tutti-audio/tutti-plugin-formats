@@ -14,6 +14,7 @@ use crate::plugin::{Active, PluginPtr};
 bitflags! {
     /// What a synthesizer's voices allow (`clap_voice_info_flags`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct VoiceInfoFlags: u64 {
         /// The host may send overlapping `NOTE_ON` events: the plugin tells them apart by `note_id`.
         const SUPPORTS_OVERLAPPING_NOTES = CLAP_VOICE_INFO_SUPPORTS_OVERLAPPING_NOTES;
@@ -25,6 +26,7 @@ bitflags! {
 /// A `voice_count` of 1 means the synthesizer is mono, and the host may use global modulation mapping only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct VoiceInfo {
     /// The number of voices the patch can use now: not the number of active voices.
     pub voice_count: u32,

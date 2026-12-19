@@ -37,6 +37,7 @@ use crate::plugin::Main;
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Direction {
     /// An input port.
     Input,
@@ -175,6 +176,23 @@ impl fmt::Display for PortType {
     }
 }
 
+/// The name, as CLAP spells it.
+#[cfg(feature = "serde")]
+impl serde::Serialize for PortType {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+/// Read through [`From<&str>`], so a name CLAP defines is its own variant and one name is one value.
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for PortType {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = <String as serde::Deserialize>::deserialize(deserializer)?;
+        Ok(Self::from(name.as_str()))
+    }
+}
+
 impl AsRef<str> for PortType {
     fn as_ref(&self) -> &str {
         self.as_str()
@@ -184,6 +202,7 @@ impl AsRef<str> for PortType {
 bitflags! {
     /// `clap_audio_port_info::flags`.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct AudioPortFlags: u32 {
         /// The main audio input or output: there is at most one of each, at index 0. The binding passes the
         /// plugin's flags through without checking that rule.
@@ -201,6 +220,7 @@ bitflags! {
     /// What a plugin asks the host to rescan (`clap_host_audio_ports::rescan`): the host
     /// [offers](crate::host::Host::offer_audio_ports) the ones it performs.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct AudioPortsRescan: u32 {
         /// The ports' names changed.
         const NAMES = CLAP_AUDIO_PORTS_RESCAN_NAMES;
@@ -220,6 +240,7 @@ bitflags! {
 /// One audio port (`clap_audio_port_info`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AudioPortInfo {
     /// The port's stable id; it may overlap between input and output ports.
     pub id: Id,

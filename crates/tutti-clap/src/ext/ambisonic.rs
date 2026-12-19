@@ -18,6 +18,7 @@ use crate::plugin::{Main, PluginPtr};
 /// The order in which an ambisonic port's channels are stored (`clap_ambisonic_ordering`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AmbisonicOrdering {
     /// Furse-Malham ordering.
     FuMa,
@@ -28,6 +29,7 @@ pub enum AmbisonicOrdering {
 /// How an ambisonic port's channels are scaled (`clap_ambisonic_normalization`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AmbisonicNormalization {
     /// Each channel's peak value is one.
     MaxN,
@@ -106,6 +108,7 @@ impl TryFrom<u32> for AmbisonicNormalization {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AmbisonicConfig {
     /// The channel ordering.
     pub ordering: AmbisonicOrdering,

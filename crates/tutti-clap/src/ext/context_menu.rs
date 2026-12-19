@@ -43,6 +43,7 @@ use crate::shared::Shared;
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ContextMenuTarget {
     /// `CLAP_CONTEXT_MENU_TARGET_KIND_GLOBAL`.
     Global,
@@ -87,6 +88,7 @@ impl ContextMenuTarget {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ContextMenuItemKind {
     /// An entry the user can choose.
     Entry,

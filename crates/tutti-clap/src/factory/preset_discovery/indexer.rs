@@ -25,6 +25,7 @@ bitflags! {
     ///
     /// A bit CLAP does not define is kept as the plugin wrote it.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct PresetFlags: u32 {
         /// Factory or sound-pack presets.
         const IS_FACTORY_CONTENT = CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT;
@@ -40,6 +41,7 @@ bitflags! {
 /// A preset file type a provider declared (`clap_preset_discovery_filetype`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Filetype {
     /// The type's name.
     pub name: String,
@@ -52,6 +54,7 @@ pub struct Filetype {
 /// A place a provider declared to search for presets (`clap_preset_discovery_location`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Location {
     /// What the presets of the location are.
     pub flags: PresetFlags,
@@ -64,6 +67,7 @@ pub struct Location {
 /// An installed sound pack a provider declared (`clap_preset_discovery_soundpack`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Soundpack {
     /// What the pack's presets are.
     pub flags: PresetFlags,
@@ -100,6 +104,7 @@ pub struct Soundpack {
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Declarations {
     /// The preset file types.
     pub filetypes: Vec<Filetype>,
@@ -122,6 +127,7 @@ pub struct Declarations {
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct IndexerInfo {
     /// The indexer's name, e.g. "Bitwig Studio".
     pub name: String,

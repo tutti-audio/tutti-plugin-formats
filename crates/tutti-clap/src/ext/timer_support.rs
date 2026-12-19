@@ -19,6 +19,7 @@ use crate::plugin::{Main, PluginPtr};
 /// A periodic timer a plugin registered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Timer {
     /// The id the binding gave the plugin, which [`PluginTimerSupport::on_timer`] takes.
     pub id: Id,

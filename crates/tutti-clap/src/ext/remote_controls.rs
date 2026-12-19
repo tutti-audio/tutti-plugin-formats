@@ -23,6 +23,7 @@ pub const CONTROLS_PER_PAGE: usize = CLAP_REMOTE_CONTROLS_COUNT;
 /// One page of remote controls (`clap_remote_controls_page`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct RemoteControlsPage {
     /// The section the page is in.
     pub section_name: String,

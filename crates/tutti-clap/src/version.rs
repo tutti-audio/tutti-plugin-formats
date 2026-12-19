@@ -16,6 +16,7 @@ use std::fmt;
 /// assert!(!Version { major: 0, minor: 9, revision: 0 }.is_compatible());
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Version {
     /// The major version.
     pub major: u32,

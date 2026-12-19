@@ -57,6 +57,7 @@ pub enum UndoEvent {
 /// What the plugin said about its deltas (`clap_undo_delta_properties`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct UndoDeltaProperties {
     /// The plugin gives deltas in `change_made`.
     pub has_delta: bool,

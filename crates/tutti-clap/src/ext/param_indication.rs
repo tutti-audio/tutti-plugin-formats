@@ -32,6 +32,7 @@ use crate::plugin::{Main, PluginPtr};
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AutomationState {
     /// The host has no automation for the parameter.
     None,

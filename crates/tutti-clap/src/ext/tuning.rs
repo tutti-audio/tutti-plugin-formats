@@ -19,6 +19,7 @@ use crate::plugin::{Main, PluginPtr};
 /// [`EventBody::Tuning`](crate::events::EventBody::Tuning). `None` is CLAP's `-1`, global.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TuningEvent {
     /// The note port, or every port.
     pub port_index: Option<PortIndex>,

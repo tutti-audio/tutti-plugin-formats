@@ -33,6 +33,7 @@ use crate::shared::Shared;
 bitflags! {
     /// A parameter's flags (`clap_param_info_flags`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct ParamInfoFlags: u32 {
         /// The value is an integer: the host converts it by truncating.
         const IS_STEPPED = CLAP_PARAM_IS_STEPPED;
@@ -74,6 +75,7 @@ bitflags! {
 bitflags! {
     /// What a plugin asks the host to rescan (`clap_host_params::rescan`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct ParamRescan: u32 {
         /// The values changed (a preset was loaded); they are not automation.
         const VALUES = CLAP_PARAM_RESCAN_VALUES;
@@ -90,6 +92,7 @@ bitflags! {
 bitflags! {
     /// What a plugin asks the host to clear for a parameter (`clap_host_params::clear`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct ParamClear: u32 {
         /// Every possible reference to the parameter.
         const ALL = CLAP_PARAM_CLEAR_ALL;
@@ -108,13 +111,16 @@ bitflags! {
 /// plugin has at most one bypass parameter. An app that relies on them checks them.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ParamInfo {
     /// The parameter's stable id.
     pub id: ParamId,
     /// The parameter's flags.
     pub flags: ParamInfoFlags,
     /// The plugin's cookie for the parameter, valid for the activation epoch it was issued in: it goes back
-    /// to the plugin as null after a [`ParamRescan::ALL`] and for any other plugin.
+    /// to the plugin as null after a [`ParamRescan::ALL`] and for any other plugin. It is not serialized and
+    /// deserializes as `None`.
+    #[cfg_attr(feature = "serde", serde(skip))]
     pub cookie: Option<Cookie>,
     /// The displayable name; the module is not part of it.
     pub name: String,

@@ -17,6 +17,10 @@ workspace = true
 # CLAP's draft extensions and factories (`include/clap/ext/draft`, `factory/draft`). Outside semver: a draft may
 # change in any CLAP release, and so may its binding.
 unstable-drafts = []
+# `Serialize` and `Deserialize` for the plain data types: ids, units, versions, flags, closed enums and the
+# records a plugin describes itself with. A parameter's or trigger's cookie is never written and reads back as
+# `None`.
+serde = ["dep:serde", "bitflags/serde", "rgb/serde", "tutti-units/serde", "tutti-midi1/serde"]
 
 [dependencies]
 clap-sys.workspace = true
@@ -38,10 +42,12 @@ tutti-rt-scope.workspace = true
 tutti-rt-metrics.workspace = true
 tutti-rt-log.workspace = true
 tutti-rt-request-flags.workspace = true
+serde = { workspace = true, optional = true }
 
 [dev-dependencies]
 tutti-clap-test-plugin = { path = "../../testing/tutti-clap-test-plugin" }
 tutti-test-support.workspace = true
+serde_json.workspace = true
 
 # The notice protocol's atomics become loom's under the loom cfg flag, so the `loom_notices` test in
 # `src/notifier.rs` models the shipped code. Only CI sets the flag:

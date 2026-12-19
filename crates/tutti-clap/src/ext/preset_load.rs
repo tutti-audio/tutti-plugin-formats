@@ -39,6 +39,7 @@ pub enum PresetLocation<'a> {
 /// A [`PresetLocation`] a plugin told the host, owned.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PresetLocationOwned {
     /// A file or directory path.
     File(PathBuf),

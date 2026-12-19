@@ -10,6 +10,7 @@ use crate::version::Version;
 /// The CLAP operation an [`Error`] refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Operation {
     /// [`Entry::open`](crate::entry::Entry::open): loading a library and `clap_plugin_entry::init`.
     Open,
@@ -289,6 +290,7 @@ impl fmt::Display for Operation {
 /// that is [`Malformed`](Self::Malformed). [`Error`]'s message says which argument or rule it was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ErrorKind {
     /// CLAP's `false` or null from a request that was well formed: the plugin or the library declined.
     Refused,

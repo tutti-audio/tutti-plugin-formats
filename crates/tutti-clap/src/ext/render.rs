@@ -24,6 +24,7 @@ use crate::plugin::{Main, PluginPtr};
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RenderMode {
     /// The default: processing under realtime pressure.
     Realtime,

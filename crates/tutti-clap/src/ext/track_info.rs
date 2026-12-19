@@ -27,6 +27,7 @@ use crate::plugin::{Main, PluginPtr};
 bitflags! {
     /// What kind of track the plugin is on (`CLAP_TRACK_INFO_IS_FOR_*`): three independent bits.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct TrackFlags: u32 {
         /// A return track: initialize with wet 100%.
         const RETURN = 1;
@@ -59,6 +60,7 @@ bitflags! {
 /// replaces it).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TrackInfo {
     /// The track's name (`HAS_TRACK_NAME`), under 256 bytes and without a NUL.
     pub name: Option<String>,

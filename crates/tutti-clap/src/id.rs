@@ -16,6 +16,7 @@ use tutti_units::Unit;
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
 #[unit(range(min = 0, max = 4294967294))]
+#[unit(Serde(feature = "serde"))]
 pub struct Id(u32);
 
 impl std::fmt::Display for Id {

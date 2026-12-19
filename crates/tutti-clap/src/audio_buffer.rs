@@ -20,6 +20,8 @@ use tutti_units::Samples;
 /// assert_eq!(ConstantMask::NONE, ConstantMask::default());
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
 pub struct ConstantMask(u64);
 
 impl ConstantMask {

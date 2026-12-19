@@ -17,6 +17,7 @@ use crate::string_sizes::NAME_SIZE;
 /// The name of a note (`clap_note_name`): `None` is CLAP's `-1`, "every".
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NoteName {
     /// The name, under [`NAME_SIZE`] bytes.
     pub name: String,

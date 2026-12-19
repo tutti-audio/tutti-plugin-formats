@@ -18,6 +18,17 @@ binding's items for it. With the feature on, the plugin side of each draft exten
 the two draft factories and background activation and state jobs (which the app runs on a thread of its own; the
 binding starts none) are available.
 
+## Serde
+
+The `serde` cargo feature, off by default, implements `Serialize` and `Deserialize` for the plain data types: ids,
+units, versions, timestamps, flags, closed enums and the records a plugin describes itself with (`Descriptor`,
+`AudioPortInfo`, `AudioPortsConfig`, `NotePortInfo`, `VoiceInfo`, ...) or an app declares (`TrackInfo`,
+`Transport`, the preset-discovery declarations, ...). A range-checked value deserializes through its `new`, so a
+document cannot carry one the type refuses. A parameter's or trigger's cookie is a pointer the plugin issued for one
+activation: `ParamInfo` and `TriggerInfo` do not write it and read it back as `None`, and no type that holds a
+cookie otherwise (`ParamValue`, `ParamMod`, `TriggerEvent`, `HostEvent`) is serializable. A `PortType` or
+`WindowApi` is written as its name. A path serializes only when it is UTF-8.
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](../../LICENSE-APACHE) or [MIT license](../../LICENSE-MIT) at

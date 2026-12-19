@@ -101,6 +101,7 @@ unsafe fn text<'a>(p: *const c_char) -> Result<Option<&'a str>, Utf8Error> {
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ProviderDescriptor {
     /// The CLAP version the provider was written for.
     pub clap_version: Version,

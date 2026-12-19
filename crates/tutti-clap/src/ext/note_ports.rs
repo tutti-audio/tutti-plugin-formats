@@ -20,6 +20,7 @@ use crate::plugin::{Main, PluginPtr};
 bitflags! {
     /// The note dialects a port speaks (`clap_note_dialect`, as a set).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct NoteDialects: u32 {
         /// `clap_event_note` and `clap_event_note_expression`.
         const CLAP = CLAP_NOTE_DIALECT_CLAP;
@@ -45,6 +46,7 @@ bitflags! {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum NoteDialect {
     /// CLAP's own note events.
     Clap,
@@ -101,6 +103,7 @@ impl From<NoteDialect> for NoteDialects {
 bitflags! {
     /// What a plugin asks the host to rescan (`clap_host_note_ports::rescan`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct NotePortsRescan: u32 {
         /// The ports changed: a full scan (the plugin is not active).
         const ALL = CLAP_NOTE_PORTS_RESCAN_ALL;
@@ -112,6 +115,7 @@ bitflags! {
 /// One note port (`clap_note_port_info`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NotePortInfo {
     /// The port's stable id; it may overlap between input and output ports.
     pub id: Id,

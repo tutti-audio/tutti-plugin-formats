@@ -107,6 +107,23 @@ impl fmt::Display for WindowApi {
     }
 }
 
+/// The name, as CLAP spells it.
+#[cfg(feature = "serde")]
+impl serde::Serialize for WindowApi {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+/// Read through [`From<&str>`], so a name CLAP defines is its own variant and one name is one value.
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for WindowApi {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = <String as serde::Deserialize>::deserialize(deserializer)?;
+        Ok(Self::from(name.as_str()))
+    }
+}
+
 impl AsRef<str> for WindowApi {
     fn as_ref(&self) -> &str {
         self.as_str()
@@ -154,6 +171,7 @@ impl WindowApi {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Embedding {
     /// The plugin embeds its window in the parent the host gives ([`PluginGui::set_parent`]).
     Embedded,
@@ -180,6 +198,7 @@ impl Embedding {
 /// A window size in pixels; the windowing API says whether they are physical or logical.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GuiSize {
     /// The width.
     pub width: u32,
@@ -198,6 +217,7 @@ impl GuiSize {
 /// What a plugin says about resizing its embedded window (`clap_gui_resize_hints`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ResizeHints {
     /// The window can be resized horizontally.
     pub can_resize_horizontally: bool,
@@ -214,6 +234,7 @@ pub struct ResizeHints {
 /// `closed`: the plugin's floating window was closed, or the connection to the gui was lost.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Closed {
     /// The gui was destroyed: the app must call [`PluginGui::destroy`] to acknowledge it.
     pub was_destroyed: bool,
