@@ -1,0 +1,88 @@
+//! Private: where a host object keeps what is not `Send`.
+//!
+//! `ComWrapper::new` needs `C: Send + Sync + 'static`, because a plugin may call `addRef`, `release` and any
+//! method from any thread, and the last `release` drops the payload on its thread. A host object's own
+//! fields are therefore `Arc`s, atomics and `MainCell`s; the app's trait objects and the plugin pointers the
+//! binding holds are inside a `MainCell`, reachable only on the main thread.
+
+use std::cell::{Cell, UnsafeCell};
+use std::mem;
+
+use tutti_rt_main_thread::{MainThreadId, MainThreadMarker};
+
+use crate::shared::Shared;
+
+/// A value only the main thread touches.
+pub(crate) struct MainCell<T> {
+    main: MainThreadId,
+    value: UnsafeCell<Option<T>>,
+    busy: Cell<bool>,
+}
+
+// SAFETY: the value and the flag are touched only by `with` after it has seen the main thread (and that
+// the calling thread does not hold the audio-thread role), by `take`, which needs a marker, and by `drop`,
+// which leaks a payload that is still there on any other thread. So no two threads touch them.
+unsafe impl<T> Send for MainCell<T> {}
+// SAFETY: as above.
+unsafe impl<T> Sync for MainCell<T> {}
+
+impl<T> MainCell<T> {
+    pub(crate) fn new(main: MainThreadId, value: T) -> Self {
+        Self {
+            main,
+            value: UnsafeCell::new(Some(value)),
+            busy: Cell::new(false),
+        }
+    }
+
+    /// Runs `f` on the value when the caller is in a main-thread context and the value is there and not
+    /// borrowed. Otherwise runs nothing: a wrong thread is counted in `misthreaded`, a re-entrant call in
+    /// `refused_while_borrowed`, and an emptied cell answers nothing and counts nothing (the plugin ended).
+    pub(crate) fn with<R>(&self, shared: &Shared, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        if !shared.is_main_context() {
+            shared.refuse_thread();
+            return None;
+        }
+        if self.busy.get() {
+            shared.refuse_borrowed();
+            return None;
+        }
+        // SAFETY: the calling thread is the main thread (checked), the only thread that touches the cell,
+        // and `busy` rules out a second borrow from a re-entrant call.
+        let value = unsafe { &mut *self.value.get() };
+        let value = value.as_mut()?;
+        self.busy.set(true);
+        let _reset = ResetOnDrop(&self.busy);
+        Some(f(value))
+    }
+
+    /// Moves the value out. The marker is the proof of the main thread.
+    pub(crate) fn take(&self, _main: MainThreadMarker) -> Option<T> {
+        // SAFETY: a marker exists only on the main thread, where nothing else touches the cell (a `with`
+        // that is running would be on this thread, and `take` is not called from inside one).
+        unsafe { (*self.value.get()).take() }
+    }
+}
+
+struct ResetOnDrop<'a>(&'a Cell<bool>);
+
+impl Drop for ResetOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
+impl<T> Drop for MainCell<T> {
+    fn drop(&mut self) {
+        if !self.main.is_current() {
+            // Not the main thread: dropping an `Rc` or a plugin pointer here would be wrong. Leak it.
+            mem::forget(self.value.get_mut().take());
+        }
+    }
+}
+
+impl<T> std::fmt::Debug for MainCell<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MainCell").finish_non_exhaustive()
+    }
+}

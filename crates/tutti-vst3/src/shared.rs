@@ -1,0 +1,211 @@
+//! Private: the `Sync` part of one plugin instance's host, shared by the `Plugin`, its `Processor` and the
+//! host objects the plugin holds.
+//!
+//! It holds no app-supplied closure or trait object, so dropping it on the audio thread runs no app code.
+
+use std::mem;
+
+use tutti_rt_lock::Mutex;
+use tutti_rt_main_thread::MainThreadId;
+use tutti_rt_metrics::SharedCounter;
+use tutti_rt_panic::{PanicCounter, Payload};
+use tutti_rt_scope::RealtimeScope;
+use tutti_units::Losses;
+
+use crate::host::{Changed, Notices, Notify, RestartFlags};
+use crate::id::UnitId;
+use crate::notifier::Notifier;
+use crate::plugin::InstanceId;
+use crate::role_token::{HolderToken, VIA_ENTER};
+use crate::thread_id;
+
+/// The words of the notice carrier.
+#[derive(Clone, Copy)]
+pub(crate) enum Word {
+    Changed = 0,
+    Restart = 1,
+    /// The latest `notifyUnitSelection`, stored as the id plus one (0 is none).
+    Unit = 2,
+}
+
+const WORDS: usize = 3;
+
+/// Panic payloads kept for the control side to drop: a caught payload is never freed where it was caught on
+/// a realtime thread.
+const RING: usize = 4;
+
+pub(crate) struct Shared {
+    pub(crate) id: InstanceId,
+    pub(crate) main: MainThreadId,
+    notify: Option<Notify>,
+    notifier: Notifier<WORDS>,
+    holder: HolderToken,
+    guard: PanicCounter<u64>,
+    panics: SharedCounter<u64>,
+    pub(crate) commands_lost: SharedCounter<Losses>,
+    pub(crate) edits_lost: SharedCounter<Losses>,
+    misthreaded: SharedCounter<u64>,
+    borrowed: SharedCounter<u64>,
+    ring: [Mutex<Option<Payload>>; RING],
+}
+
+impl Shared {
+    pub(crate) fn new(id: InstanceId, main: MainThreadId, notify: Option<Notify>) -> Self {
+        let panics = SharedCounter::new();
+        Self {
+            id,
+            main,
+            notify,
+            notifier: Notifier::new(),
+            holder: HolderToken::new(),
+            commands_lost: SharedCounter::new(),
+            edits_lost: SharedCounter::new(),
+            misthreaded: SharedCounter::new(),
+            borrowed: SharedCounter::new(),
+            guard: PanicCounter::new(panics.clone()),
+            panics,
+            ring: std::array::from_fn(|_| Mutex::new_initialized(None)),
+        }
+    }
+
+    /// Runs `body` (a callback the plugin made) under the panic guard: a panic is counted, its payload is
+    /// parked for the control side, and `refusal` is answered.
+    pub(crate) fn guarded<R>(&self, refusal: R, body: impl FnOnce() -> R) -> R {
+        match self.guard.run(body) {
+            Ok(r) => r,
+            Err(payload) => {
+                self.dispose(payload);
+                refusal
+            }
+        }
+    }
+
+    fn dispose(&self, payload: Payload) {
+        if !self.is_realtime() {
+            drop(payload);
+            return;
+        }
+        let mut payload = Some(payload);
+        for slot in &self.ring {
+            if let Some(mut held) = slot.try_lock()
+                && held.is_none()
+            {
+                *held = payload.take();
+                return;
+            }
+        }
+        // The ring is full: leaking one payload is the price of never freeing here.
+        mem::forget(payload);
+    }
+
+    /// Drops the payloads parked by callbacks that ran on a realtime thread. Control side only.
+    pub(crate) fn drain_panics(&self) {
+        for slot in &self.ring {
+            let taken = slot.lock().take();
+            drop(taken);
+        }
+    }
+
+    /// Wakes the app: calls its `notify` closure under the guard.
+    pub(crate) fn notify(&self) {
+        if let Some(notify) = &self.notify {
+            self.guarded((), || notify(self.id));
+        }
+    }
+
+    pub(crate) fn panicked(&self) -> u64 {
+        self.panics.get()
+    }
+
+    pub(crate) fn count_panic(&self) {
+        self.panics.add(1);
+    }
+
+    pub(crate) fn misthreaded(&self) -> u64 {
+        self.misthreaded.get()
+    }
+
+    pub(crate) fn refused_while_borrowed(&self) -> u64 {
+        self.borrowed.get()
+    }
+
+    /// Counts a call refused because the app holds the state it needs, or because it is re-entrant.
+    pub(crate) fn refuse_borrowed(&self) {
+        self.borrowed.add(1);
+    }
+
+    /// Counts a call from the wrong thread.
+    pub(crate) fn refuse_thread(&self) {
+        self.misthreaded.add(1);
+    }
+
+    /// Whether the app should be woken after a raise: off the main thread, and only the first raise since
+    /// the last take.
+    pub(crate) fn wake_due(&self) -> bool {
+        self.notifier.wake_due(!self.main.is_current())
+    }
+
+    /// ORs `bits` into `word`; whether a wake is due.
+    pub(crate) fn raise_bits(&self, word: Word, bits: u32) -> bool {
+        if bits == 0 {
+            return false;
+        }
+        self.notifier.or_bits(word as usize, bits);
+        self.wake_due()
+    }
+
+    /// Stores the latest unit selection; whether a wake is due.
+    pub(crate) fn store_unit(&self, unit: UnitId) -> bool {
+        // The word holds the id plus one: 0 is "no selection".
+        self.notifier
+            .store_word(Word::Unit as usize, unit.get() as u32 + 1);
+        self.wake_due()
+    }
+
+    pub(crate) fn take_notices(&self) -> Notices {
+        self.notifier.begin_take();
+        let word = |w: Word| self.notifier.take_word(w as usize);
+        Notices {
+            restart: RestartFlags::from_bits_retain(word(Word::Restart)),
+            changed: Changed::from_bits_retain(word(Word::Changed)),
+            unit: word(Word::Unit)
+                .checked_sub(1)
+                .and_then(|id| UnitId::new(id as i32)),
+        }
+    }
+
+    /// Records that the calling thread holds the audio-thread role.
+    pub(crate) fn hold(&self, via_enter: bool) {
+        self.holder.hold(thread_id::current(), via_enter);
+    }
+
+    pub(crate) fn release(&self) {
+        self.holder.release();
+    }
+
+    fn holder_is_here(&self) -> Option<usize> {
+        self.holder.held_by(thread_id::current())
+    }
+
+    /// Whether the calling thread holds the role.
+    pub(crate) fn is_audio_thread(&self) -> bool {
+        self.holder_is_here().is_some()
+    }
+
+    /// Whether the calling thread holds the role through `Processor::enter`.
+    pub(crate) fn holds_via_enter(&self) -> bool {
+        self.holder_is_here() == Some(VIA_ENTER)
+    }
+
+    /// Whether the calling thread is realtime: it holds the role through `enter`, or runs inside a
+    /// realtime scope.
+    pub(crate) fn is_realtime(&self) -> bool {
+        self.holds_via_enter() || RealtimeScope::is_inside()
+    }
+
+    /// Whether the calling thread is the host's main thread and does not hold the role through `enter`
+    /// (the offline path runs `process` on the main thread, where a main-thread call is refused).
+    pub(crate) fn is_main_context(&self) -> bool {
+        self.main.is_current() && !self.holds_via_enter()
+    }
+}
