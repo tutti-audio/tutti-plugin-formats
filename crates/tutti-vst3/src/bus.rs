@@ -190,8 +190,8 @@ pub enum Arrangement {
 
 /// The buses of an activated plugin, read once when it was activated.
 ///
-/// A block's buffers follow it: one audio buffer per audio bus, in the order of `getBusInfo`, active or
-/// not.
+/// A block carries one audio buffer for each *active* audio bus, in the order of `getBusInfo`: the
+/// `active_*` flags say which. The binding gives an inactive bus a silent buffer of its own.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct BusLayout {
@@ -199,6 +199,10 @@ pub struct BusLayout {
     pub audio_inputs: Vec<SpeakerMask>,
     /// The speaker arrangement of each audio output bus.
     pub audio_outputs: Vec<SpeakerMask>,
+    /// Whether each audio input bus was active when the plugin was activated.
+    pub active_inputs: Vec<bool>,
+    /// Whether each audio output bus was active when the plugin was activated.
+    pub active_outputs: Vec<bool>,
     /// The channel count of each event input bus.
     pub event_inputs: Vec<u32>,
     /// The channel count of each event output bus.

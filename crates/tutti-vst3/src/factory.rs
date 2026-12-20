@@ -269,6 +269,23 @@ impl<'m> Factory<'m> {
     /// # Errors
     ///
     /// The call itself fails with [`ErrorKind::Malformed`] when the count is negative.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_vst3::factory::Category;
+    /// # use tutti_vst3::module::Module;
+    /// # let main = tutti_vst3::tutti_rt_main_thread::MainThreadMarker::new().unwrap();
+    /// # let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
+    /// let factory = module.factory(main);
+    /// for class in factory.class_infos()? {
+    ///     let class = class?;
+    ///     if class.category == Category::AudioEffect {
+    ///         println!("{} by {}", class.name, class.vendor);
+    ///     }
+    /// }
+    /// # Ok::<(), tutti_vst3::Error>(())
+    /// ```
     pub fn class_infos(&self) -> Result<ClassInfos<'_, 'm>, Error> {
         // SAFETY: a plain query.
         let count = unsafe { self.factory.countClasses() };
@@ -316,6 +333,21 @@ impl<'m> Factory<'m> {
     /// [`ErrorKind::Refused`] when a call declines (`initialize` must answer `kResultOk`),
     /// [`ErrorKind::Malformed`] for a reply that cannot be a legal answer, and for a two-component plugin
     /// whose parts lack `IConnectionPoint`. What was initialized is terminated before the error returns.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_vst3::host::Host;
+    /// # use tutti_vst3::module::Module;
+    /// # let main = tutti_vst3::tutti_rt_main_thread::MainThreadMarker::new().unwrap();
+    /// # let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
+    /// let factory = module.factory(main);
+    /// let class = factory.class_infos()?.next().expect("a class")?;
+    /// let host = Host::new(main, "my host")?;
+    /// let plugin = factory.create_plugin(&class.id, &host, None)?;
+    /// plugin.close().map_err(tutti_vst3::Error::from)?;
+    /// # Ok::<(), tutti_vst3::Error>(())
+    /// ```
     pub fn create_plugin(
         &self,
         class: &ClassId,

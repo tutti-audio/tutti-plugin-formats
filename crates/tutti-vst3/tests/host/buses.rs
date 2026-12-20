@@ -225,6 +225,9 @@ fn the_active_plugin_reports_the_layout_it_read_at_activation() {
         [SpeakerMask::STEREO, SpeakerMask::MONO]
     );
     assert_eq!(layout.audio(Direction::Output), [SpeakerMask::STEREO]);
+    // The aux input is not default-active: only the main buses carry a buffer in a block.
+    assert_eq!(layout.active_inputs, [true, false]);
+    assert_eq!(layout.active_outputs, [true]);
     assert!(layout.events(Direction::Input).is_empty());
     assert!(layout.events(Direction::Output).is_empty());
     assert_eq!(

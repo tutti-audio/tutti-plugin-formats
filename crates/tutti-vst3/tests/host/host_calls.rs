@@ -771,3 +771,29 @@ fn a_restart_raised_from_inside_set_active_reaches_the_app() {
     );
     assert_eq!(plugin.refused_while_borrowed(), 0);
 }
+
+#[test]
+fn an_app_call_made_from_the_wake_of_a_host_callback_is_refused_and_counted_as_borrowed() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let seen = Arc::new(AtomicUsize::new(usize::MAX));
+    let lib = Lib::new();
+    let plugin = make_with(&lib, GAIN_CLASS, &{
+        let seen = Arc::clone(&seen);
+        host().with_notify(move |_| {
+            KEPT.with(|kept| {
+                if let Some(plugin) = kept.borrow_mut().as_mut() {
+                    // The plugin's `beginEdit` holds the main-only state: this drain finds it borrowed.
+                    seen.store(plugin.edits().count(), Ordering::SeqCst);
+                }
+            });
+        })
+    });
+    KEPT.with(|kept| *kept.borrow_mut() = Some(plugin));
+    let (answer, _) = lib.host_call(host_call::BEGIN_EDIT, i64::from(GAIN), 0.0);
+    assert_eq!(answer, kResultOk);
+    assert_eq!(seen.load(Ordering::SeqCst), 0, "nothing could be taken");
+    let plugin = KEPT.with(|kept| kept.borrow_mut().take()).unwrap();
+    assert_eq!(plugin.refused_while_borrowed(), 1);
+}

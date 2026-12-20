@@ -182,6 +182,20 @@ impl Module {
     /// - [`ErrorKind::Refused`]: the entry hook answered `false`.
     /// - [`ErrorKind::Malformed`]: `GetPluginFactory` answered null.
     /// - [`ErrorKind::InvalidInput`]: the path is not UTF-8 or holds a NUL.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_vst3::module::Module;
+    /// use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+    ///
+    /// let main = MainThreadMarker::new().expect("on the main thread");
+    /// let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
+    /// // A second open of the same file shares the first one's library and entry hook.
+    /// let again = Module::open(main, module.path())?;
+    /// assert_eq!(again.path(), module.path());
+    /// # Ok::<(), tutti_vst3::Error>(())
+    /// ```
     pub fn open(main: MainThreadMarker, path: impl AsRef<Path>) -> Result<Module, Error> {
         let resolve = |path: &Path| {
             std::fs::canonicalize(path)

@@ -1019,6 +1019,12 @@ impl Inner {
         let public = BusLayout {
             audio_inputs: masks(audio_in.len(), Direction::Input)?,
             audio_outputs: masks(audio_out.len(), Direction::Output)?,
+            active_inputs: (0..audio_in.len())
+                .map(|i| self.bus_active.contains(&(false, i)))
+                .collect(),
+            active_outputs: (0..audio_out.len())
+                .map(|i| self.bus_active.contains(&(true, i)))
+                .collect(),
             event_inputs: event_in.iter().map(|b| b.channels).collect(),
             event_outputs: event_out.iter().map(|b| b.channels).collect(),
         };
@@ -1723,6 +1729,21 @@ impl<S: Main> Plugin<S> {
     /// holds the [`AudioThread`], or this one does: retry later. `CloseError` is `!Send`; `?` converts it to
     /// an [`Error`] in a function that returns one (the plugin is then dropped), and
     /// [`into_inner`](CloseError::into_inner) keeps it to retry.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::plugin::{Plugin, State};
+    ///
+    /// fn shut<S: tutti_vst3::plugin::Main>(mut plugin: Plugin<S>) {
+    ///     // `close` never waits: while another thread holds the audio-thread role it gives the plugin back.
+    ///     while let Err(busy) = plugin.close() {
+    ///         plugin = busy.into_inner();
+    ///         std::thread::yield_now();
+    ///     }
+    /// }
+    /// # let _ = shut::<tutti_vst3::plugin::Inactive>;
+    /// ```
     pub fn close(self) -> Result<(), CloseError<S>> {
         let inner = self.into_inner();
         let main = inner.main;
