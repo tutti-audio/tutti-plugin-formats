@@ -24,15 +24,36 @@
 //! - a `Compatibility` entry needs a `New` class id and a non-empty `Old` list and ignores any other key;
 //! - in every object but a snapshot's and a compatibility entry's, a key may appear once: a repeat is an error.
 //!
-//! # Where the binding is stricter
+//! # Where the binding differs from the SDK parser
 //!
-//! The binding reads a record into types, so it refuses what a type cannot hold, and the SDK parser does not:
-//! a class id that is not 32 hexadecimal characters, a negative `Cardinality`, a non-finite `Scale Factor`, a
-//! number that is not an integer where one is needed (the SDK's `from_chars` stops at the first character that
-//! does not belong, so it reads `1.5` as 1), a `Factory Info` that is not an object (the SDK reports its missing
-//! keys instead), and arrays and objects nested more than 64 deep. Each is an [`Error`].
+//! The binding reads a record into types and takes the SDK's reading wherever a type can hold it. Where the
+//! type cannot, or the SDK's reading is a quirk of its own reader, it differs:
 //!
-//! A class's `Vendor` is the factory's when the class gives none, as for the classes of a loaded factory.
+//! - **Integers.** `Class Flags` and `Cardinality` are read as the SDK reads them: `std::from_chars` on the
+//!   number's text (`jsoncxx.h`, `Number::getInteger`), which stops at the first character that is not a digit.
+//!   So `1.0`, `1.5` and `1e2` read as 1, hexadecimal `0x10` reads as 0, and `+3`, `.5`, `Infinity` and `NaN`
+//!   are errors ([`ErrorKind::Range`]). The JSON5 reader itself accepts all of them as numbers, as the SDK's
+//!   does; only the integer reading is the SDK's.
+//! - **Class ids** that are not 32 hexadecimal characters are an error ([`ErrorKind::InvalidClassId`]): the
+//!   SDK keeps the text, a [`ClassId`] cannot.
+//! - **A negative `Cardinality`** is an error: [`Cardinality`] has no negative.
+//! - **`Scale Factor`** is a [`ScaleFactor`]: finite and above zero. The SDK accepts a negative one (and `stod`
+//!   fails on `1e999`, as here).
+//! - **A `Factory Info` that is not an object** is a type error; the SDK reports its keys as missing.
+//! - **Reader.** A lone `/`, an empty unquoted key and an unterminated `/*` comment are errors here, and the
+//!   SDK reads them; nesting deeper than 64 is an error here, and the SDK recurses without a bound.
+//! - **Vendor.** A class's `Vendor` is the factory's when the class gives none, as for the classes of a loaded
+//!   factory, so the record no longer says what the file says there.
+//!
+//! The SDK's writer does not escape strings (`moduleinfocreator.cpp`, `JSON5Writer::string`): a name with a `"`
+//! or a `\` produces a file the SDK's reader refuses, and so does this one.
+//!
+//! # Untrusted input
+//!
+//! A bundle is untrusted. The caller bounds the size of the file it reads (16 MiB is far above any real one):
+//! [`parse`] holds the whole tree, about twenty times the text's size, and does not limit the text it is given.
+//! Nesting is bounded (64 levels) and no input takes more than linear time. A [`Snapshot::path`] is text from
+//! the file: it may hold `..` or an absolute path, and a caller that opens it joins and checks it first.
 //!
 //! # Examples
 //!
@@ -66,7 +87,7 @@
 //! }"#;
 //! let info = moduleinfo::parse(text)?;
 //! assert_eq!(info.name, "Synth");
-//! let class = &info.classes[0].info;
+//! let class = &info.classes[0].class;
 //! assert_eq!(class.name, "Synth");
 //! assert_eq!(class.tier(), Tier::ModuleInfo);
 //! assert!(class.sub_categories().eq(["Instrument", "Synth"]));
@@ -134,7 +155,7 @@ impl ModuleInfo {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ModuleClass {
     /// The class, with [`Tier::ModuleInfo`].
-    pub info: ClassInfo,
+    pub class: ClassInfo,
     /// The class's snapshot images (`Snapshots`); empty when the key is absent.
     pub snapshots: Vec<Snapshot>,
 }
@@ -142,11 +163,60 @@ pub struct ModuleClass {
 impl ModuleClass {
     /// A class without snapshots.
     #[must_use]
-    pub fn new(info: ClassInfo) -> ModuleClass {
+    pub fn new(class: ClassInfo) -> ModuleClass {
         ModuleClass {
-            info,
+            class,
             snapshots: Vec::new(),
         }
+    }
+}
+
+/// The scale factor of a snapshot image: a finite number above zero.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::moduleinfo::ScaleFactor;
+///
+/// assert_eq!(ScaleFactor::new(2.0).unwrap().get(), 2.0);
+/// assert!(ScaleFactor::new(f64::NAN).is_none());
+/// assert!(ScaleFactor::new(0.0).is_none());
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(into = "f64", try_from = "f64"))]
+pub struct ScaleFactor(f64);
+
+impl ScaleFactor {
+    /// The scale factor `value`, or `None` unless it is finite and above zero.
+    #[must_use]
+    pub fn new(value: f64) -> Option<ScaleFactor> {
+        (value.is_finite() && value > 0.0).then_some(ScaleFactor(value))
+    }
+
+    /// The number.
+    #[must_use]
+    pub fn get(self) -> f64 {
+        self.0
+    }
+}
+
+impl From<ScaleFactor> for f64 {
+    fn from(scale: ScaleFactor) -> f64 {
+        scale.0
+    }
+}
+
+/// The number is not a scale factor: it is not finite, or not above zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a scale factor is finite and above zero")]
+pub struct ScaleFactorError;
+
+impl TryFrom<f64> for ScaleFactor {
+    type Error = ScaleFactorError;
+
+    fn try_from(value: f64) -> Result<Self, ScaleFactorError> {
+        ScaleFactor::new(value).ok_or(ScaleFactorError)
     }
 }
 
@@ -156,15 +226,16 @@ impl ModuleClass {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Snapshot {
     /// The image's scale factor: 1 for `<uid>_snapshot.png`, 2 for `<uid>_snapshot_2.0x.png`.
-    pub scale_factor: f64,
-    /// The image's path, relative to the bundle.
+    pub scale_factor: ScaleFactor,
+    /// The image's path, relative to the bundle, **as the file wrote it**: it may hold `..` or be absolute,
+    /// so join it to the bundle and check the result before opening it.
     pub path: String,
 }
 
 impl Snapshot {
     /// A snapshot image.
     #[must_use]
-    pub fn new(scale_factor: f64, path: impl Into<String>) -> Snapshot {
+    pub fn new(scale_factor: ScaleFactor, path: impl Into<String>) -> Snapshot {
         Snapshot {
             scale_factor,
             path: path.into(),
@@ -217,7 +288,10 @@ pub enum ErrorKind {
 /// A `moduleinfo.json` that is not valid: what is wrong, and where in the text.
 ///
 /// `Display` is the message and the position, `line 3, column 5`. The error is a plain value: it holds no
-/// source and no handle.
+/// source and no handle. It is the parser's own error, as `serde_json::Error` is the JSON reader's: it carries
+/// a position the crate's [`Error`](crate::Error) has no room for, and its kinds are those of a text, not of a
+/// plugin call. `From<Error> for crate::Error` gives the crate's error ([`ErrorKind::Malformed`](crate::ErrorKind::Malformed) of
+/// [`Operation::ModuleInfo`](crate::Operation::ModuleInfo)) with this one as its source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Error {
@@ -278,6 +352,17 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+impl From<Error> for crate::Error {
+    fn from(error: Error) -> crate::Error {
+        crate::Error::with_source(
+            crate::Operation::ModuleInfo,
+            crate::ErrorKind::Malformed,
+            "the module info is not a valid moduleinfo.json",
+            error,
+        )
+    }
+}
 
 /// Reads the text of a `moduleinfo.json`, by the rules in the [module docs](self).
 ///
@@ -448,8 +533,8 @@ impl Builder<'_> {
         let factory = factory.expect("`Factory Info` is required above");
         // A class that gives no vendor has the factory's, as for a loaded factory.
         for class in &mut classes {
-            if class.info.vendor.is_empty() {
-                class.info.vendor.clone_from(&factory.vendor);
+            if class.class.vendor.is_empty() {
+                class.class.vendor.clone_from(&factory.vendor);
             }
         }
         Ok(ModuleInfo {
@@ -633,25 +718,23 @@ impl Builder<'_> {
             .with_sdk_version(sdk_version)
             .with_class_flags(ClassFlags::from_bits_retain(class_flags))
             .with_sub_categories(sub_categories.join("|"));
-        Ok(ModuleClass { info, snapshots })
+        Ok(ModuleClass {
+            class: info,
+            snapshots,
+        })
     }
 
-    /// A snapshot (`:290-314`): a repeated key is not an error, the last one counts.
+    /// A snapshot (`:290-318`): a repeated key is not an error, the last one counts.
     fn snapshot(&self, value: &Value) -> Result<Snapshot, Error> {
         let members = self.object(value, "a snapshot is an object")?;
         let (mut path, mut scale) = (String::new(), 1.0);
+        let mut scale_at = value.at;
         for m in members {
             match m.name.as_str() {
                 "Path" => path = self.text(&m.value)?,
                 "Scale Factor" => {
                     scale = self.number(&m.value)?.double;
-                    if !scale.is_finite() {
-                        return Err(self.fail(
-                            ErrorKind::Range,
-                            "a scale factor is finite",
-                            m.value.at,
-                        ));
-                    }
+                    scale_at = m.value.at;
                 }
                 other => {
                     return Err(self.fail_key(
@@ -670,6 +753,13 @@ impl Builder<'_> {
                 value.at,
             ));
         }
+        let scale = ScaleFactor::new(scale).ok_or_else(|| {
+            self.fail(
+                ErrorKind::Range,
+                "a scale factor is finite and above zero",
+                scale_at,
+            )
+        })?;
         Ok(Snapshot::new(scale, path))
     }
 

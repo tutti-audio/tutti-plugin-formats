@@ -102,6 +102,8 @@ pub enum Operation {
     SendMessage,
     /// Reading the plugin compatibility JSON.
     Compatibility,
+    /// Reading a bundle's `moduleinfo.json`.
+    ModuleInfo,
 }
 
 impl fmt::Display for Operation {
@@ -140,6 +142,7 @@ impl fmt::Display for Operation {
             Self::Message => "build a message",
             Self::SendMessage => "send a message",
             Self::Compatibility => "read the compatibility information",
+            Self::ModuleInfo => "read the module info",
         })
     }
 }

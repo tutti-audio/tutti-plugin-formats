@@ -4,7 +4,13 @@
 //! commas, unquoted keys, `//` and `/* */` comments, single-quoted strings, hexadecimal numbers, a leading `+`,
 //! a leading or trailing decimal point, `Infinity` and `NaN`, and a raw line break inside a string. This reader
 //! accepts those and the same string escapes (`\" \\ \/ \b \f \n \r \t \uXXXX` with surrogate pairs; any other
-//! escape is an error, as in `json.h:700-780`), and refuses what the SDK refuses.
+//! escape is an error, as in `json.h:700-780`), and a raw tab or NUL inside a string is an error as there
+//! (`json.h:685-691`).
+//!
+//! Where it differs from `json.h`, all in text no tool writes: a lone `/` is an error here (the SDK steps over
+//! it), an empty unquoted key is an error here (the SDK reads an empty name), an unterminated `/*` comment is
+//! an error here, and arrays and objects nested more than 64 deep are an error (the SDK recurses without a
+//! bound).
 
 /// A value and where it starts (a byte offset into the text).
 #[derive(Debug)]
@@ -31,7 +37,13 @@ pub(super) struct Member {
     pub(super) value: Value,
 }
 
-/// A number token: its integer reading, when its text is an integer in `i64`, and its value as a double.
+/// A number token: its integer reading as the SDK's `Number::getInteger` takes it, and its value as a double
+/// (`getDouble`, `std::stod`).
+///
+/// `getInteger` is `std::from_chars` on the token (`jsoncxx.h`, `Number::getInteger`): an optional `-` (no `+`)
+/// and the decimal digits that follow, stopping at the first other character without an error. So `1.0`, `1e2`
+/// and `1.5` read as 1, `0x10` as 0 (it stops after the `0`), and `+3`, `.5`, `Infinity` and `NaN` have no
+/// integer reading. A value that does not fit `i64` has none either.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Number {
     pub(super) integer: Option<i64>,
@@ -244,6 +256,9 @@ impl Reader<'_> {
                 self.at += 1;
                 return Ok(out);
             }
+            if b == b'\0' || b == b'\t' {
+                return Err(self.error("a string holds a raw tab or NUL"));
+            }
             if b == b'\\' {
                 self.at += 1;
                 let escape = self.peek();
@@ -268,7 +283,7 @@ impl Reader<'_> {
             // Copy the run up to the next quote or backslash whole (both are ASCII).
             let rest = &self.text[self.at..];
             let run = rest
-                .find(|c: char| c == char::from(quote) || c == '\\')
+                .find(|c: char| matches!(c, '\\' | '\0' | '\t') || c == char::from(quote))
                 .unwrap_or(rest.len());
             out.push_str(&rest[..run]);
             self.at += run;
@@ -322,8 +337,8 @@ impl Reader<'_> {
             if digits.is_empty() {
                 return Err(self.error("a hexadecimal number has no digits"));
             }
-            let integer = i64::from_str_radix(digits, 16).ok();
-            let double = integer.map_or_else(
+            let hex_value = i64::from_str_radix(digits, 16).ok();
+            let double = hex_value.map_or_else(
                 || {
                     digits
                         .bytes()
@@ -332,7 +347,10 @@ impl Reader<'_> {
                 // A hexadecimal integer that fits `i64` is exact in `f64` up to 2^53, as the SDK's `stod` reads it.
                 |i| i as f64,
             );
-            Number { integer, double }
+            Number {
+                integer: from_chars(&self.text[start..self.at]),
+                double,
+            }
         } else {
             let negative = match self.peek() {
                 Some(b'-') => {
@@ -389,9 +407,7 @@ impl Reader<'_> {
         if leading_zero && int_digits > 1 {
             return Err(self.error("a number must not start with a zero digit before another"));
         }
-        let mut integral = true;
         if self.peek() == Some(b'.') {
-            integral = false;
             self.at += 1;
             let fraction = digits(self);
             if fraction == 0 && int_digits == 0 {
@@ -401,7 +417,6 @@ impl Reader<'_> {
             return Err(self.error("a number is expected"));
         }
         if matches!(self.peek(), Some(b'e' | b'E')) {
-            integral = false;
             self.at += 1;
             if matches!(self.peek(), Some(b'+' | b'-')) {
                 self.at += 1;
@@ -414,13 +429,24 @@ impl Reader<'_> {
         let double = token
             .parse::<f64>()
             .map_err(|_| self.error("a number is not valid"))?;
-        let integer = if integral {
-            token.parse::<i64>().ok()
-        } else {
-            None
-        };
-        Ok(Number { integer, double })
+        Ok(Number {
+            integer: from_chars(token),
+            double,
+        })
     }
+}
+
+/// `std::from_chars` into an `i64`: see [`Number`].
+fn from_chars(token: &str) -> Option<i64> {
+    let negative = usize::from(token.starts_with('-'));
+    let digits = token[negative..]
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .count();
+    if digits == 0 {
+        return None;
+    }
+    token[..negative + digits].parse().ok()
 }
 
 fn hex_digit(byte: u8) -> u8 {
@@ -503,6 +529,11 @@ mod tests {
             ("{\"a\": undefined}", "an unknown word"),
             ("", "no value"),
             ("\u{feff}{}", "a byte order mark"),
+            ("{\"a\": \"x\ty\"}", "a raw tab in a string"),
+            ("{\"a\": \"x\0y\"}", "a raw NUL in a string"),
+            // The SDK steps over a lone '/' and reads an empty unquoted key; the reader refuses both (module docs).
+            ("{ / \"a\": 1}", "a lone slash"),
+            ("{: 1}", "an empty unquoted key"),
         ] {
             assert!(parse(text).is_err(), "{why}: {text:?}");
         }
@@ -517,22 +548,55 @@ mod tests {
     }
 
     #[test]
-    fn numbers_keep_their_integer_and_double_readings() {
-        assert_eq!(number("42").integer, Some(42));
-        assert_eq!(number("-7").integer, Some(-7));
-        assert_eq!(number("+7").integer, Some(7));
-        assert_eq!(number("0x10").integer, Some(16));
-        assert_eq!(number("0X1f").integer, Some(31));
-        assert_eq!(number("1.5").integer, None);
-        assert_eq!(number("1e3").integer, None);
-        assert!((number("1e3").double - 1000.0).abs() < f64::EPSILON);
-        assert!((number(".5").double - 0.5).abs() < f64::EPSILON);
-        assert!((number("5.").double - 5.0).abs() < f64::EPSILON);
-        assert_eq!(number("9223372036854775808").integer, None);
+    fn the_integer_reading_is_the_sdks_from_chars() {
+        // jsoncxx.h `Number::getInteger`: `std::from_chars` on the token, stopping at the first character
+        // that is not a digit.
+        for (text, integer) in [
+            ("42", Some(42)),
+            ("-7", Some(-7)),
+            ("0", Some(0)),
+            ("-0", Some(0)),
+            ("1.0", Some(1)),
+            ("1.5", Some(1)),
+            ("1e3", Some(1)),
+            ("12E-1", Some(12)),
+            ("0x10", Some(0)),
+            ("0X1f", Some(0)),
+            ("5.", Some(5)),
+            ("+7", None),
+            (".5", None),
+            ("-.5", None),
+            ("Infinity", None),
+            ("-Infinity", None),
+            ("NaN", None),
+            ("9223372036854775807", Some(i64::MAX)),
+            ("9223372036854775808", None),
+        ] {
+            assert_eq!(number(text).integer, integer, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_double_reading_is_stods() {
+        for (text, double) in [
+            ("1e3", 1000.0),
+            (".5", 0.5),
+            ("5.", 5.0),
+            ("+7", 7.0),
+            ("-2.5", -2.5),
+            ("0x10", 16.0),
+            ("0X1f", 31.0),
+            ("5e-1", 0.5),
+        ] {
+            assert!(
+                (number(text).double - double).abs() < f64::EPSILON,
+                "{text}"
+            );
+        }
         assert!(number("Infinity").double.is_infinite());
         assert!(number("-Infinity").double < 0.0);
         assert!(number("NaN").double.is_nan());
-        assert_eq!(number("0").integer, Some(0));
+        assert!(number("1e999").double.is_infinite());
     }
 
     #[test]

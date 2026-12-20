@@ -4,7 +4,7 @@
 
 use tutti_vst3::factory::{Cardinality, Category, ClassFlags, FactoryFlags, Tier};
 use tutti_vst3::id::ClassId;
-use tutti_vst3::moduleinfo::{self, ErrorKind, ModuleInfo};
+use tutti_vst3::moduleinfo::{self, ErrorKind, ModuleInfo, ScaleFactor, Snapshot};
 
 const CID_A: &str = "E831FF31F2D54301928EBBEE25697802";
 const CID_B: &str = "0123456789ABCDEF0123456789ABCDEF";
@@ -15,7 +15,8 @@ fn id(text: &str) -> ClassId {
     text.parse().unwrap()
 }
 
-/// What `moduleinfocreator.cpp`'s `JSON5Writer` writes (beautified) for a module with two classes, a
+/// What `moduleinfocreator.cpp`'s `JSON5Writer` writes (beautified), imitated line by line from its code (the SDK's
+/// `moduleinfotool` is not built here) for a module with two classes, a
 /// compatibility entry, sub-categories, snapshots and an empty snapshot list: a comma after every member and
 /// every element, the last included; `"Compatibility"` and `"Sub Categories"` only when they are not empty;
 /// `"Snapshots"` always.
@@ -110,18 +111,22 @@ fn steinbergs_beautified_output_is_read_into_its_records() {
 
     assert_eq!(info.classes.len(), 2);
     let synth = &info.classes[0];
-    assert_eq!(synth.info.id, id(CID_A));
-    assert_eq!(synth.info.id.to_string(), CID_A);
-    assert_eq!(synth.info.category, Category::AudioEffect);
-    assert_eq!(synth.info.name, "Synth");
-    assert_eq!(synth.info.vendor, "Acme");
-    assert_eq!(synth.info.version, "1.2.3");
-    assert_eq!(synth.info.sdk_version, "VST 3.8.0");
-    assert_eq!(synth.info.sub_categories_text(), "Instrument|Synth");
-    assert_eq!(synth.info.class_flags, ClassFlags::DISTRIBUTABLE);
-    assert_eq!(synth.info.cardinality, Cardinality::Unlimited);
-    assert_eq!(synth.info.tier(), Tier::ModuleInfo);
-    let scales: Vec<_> = synth.snapshots.iter().map(|s| s.scale_factor).collect();
+    assert_eq!(synth.class.id, id(CID_A));
+    assert_eq!(synth.class.id.to_string(), CID_A);
+    assert_eq!(synth.class.category, Category::AudioEffect);
+    assert_eq!(synth.class.name, "Synth");
+    assert_eq!(synth.class.vendor, "Acme");
+    assert_eq!(synth.class.version, "1.2.3");
+    assert_eq!(synth.class.sdk_version, "VST 3.8.0");
+    assert_eq!(synth.class.sub_categories_text(), "Instrument|Synth");
+    assert_eq!(synth.class.class_flags, ClassFlags::DISTRIBUTABLE);
+    assert_eq!(synth.class.cardinality, Cardinality::Unlimited);
+    assert_eq!(synth.class.tier(), Tier::ModuleInfo);
+    let scales: Vec<_> = synth
+        .snapshots
+        .iter()
+        .map(|s| s.scale_factor.get())
+        .collect();
     assert_eq!(scales, [1.0, 2.5]);
     assert_eq!(
         synth.snapshots[1].path,
@@ -129,9 +134,9 @@ fn steinbergs_beautified_output_is_read_into_its_records() {
     );
 
     let controller = &info.classes[1];
-    assert_eq!(controller.info.category, Category::ComponentController);
-    assert_eq!(controller.info.cardinality, Cardinality::Limited(1));
-    assert_eq!(controller.info.sub_categories().count(), 0);
+    assert_eq!(controller.class.category, Category::ComponentController);
+    assert_eq!(controller.class.cardinality, Cardinality::Limited(1));
+    assert_eq!(controller.class.sub_categories().count(), 0);
     assert!(controller.snapshots.is_empty());
 }
 
@@ -161,7 +166,7 @@ fn read(text: &str) -> ModuleInfo {
 #[test]
 fn the_plain_module_of_these_tests_is_valid() {
     let info = read(&module("", "", ""));
-    assert_eq!(info.classes[0].info.vendor, "CV");
+    assert_eq!(info.classes[0].class.vendor, "CV");
 }
 
 /// The members of an object, one text each, joined; `skip` leaves one out.
@@ -357,40 +362,38 @@ fn a_class_needs_eight_keys_and_allows_no_other() {
 }
 
 #[test]
-fn the_class_numbers_are_integers_in_their_c_types() {
-    // `getInteger<uint32_t>` for `Class Flags`, `<int32_t>` for `Cardinality` (:63-77, :281-286).
+fn the_class_numbers_are_read_as_the_sdks_from_chars_reads_them() {
+    // `getInteger<uint32_t>` for `Class Flags`, `<int32_t>` for `Cardinality` (:63-77, :281-286), over
+    // `std::from_chars` on the token (jsoncxx.h): the digits up to the first other character.
     let class = |extra: &str| module("", "", extra);
     let flags = |value: &str| {
         class("").replace(r#""Class Flags": 0"#, &format!(r#""Class Flags": {value}"#))
     };
-    assert_eq!(
-        read(&flags("0xFFFFFFFF")).classes[0]
-            .info
-            .class_flags
-            .bits(),
-        u32::MAX
-    );
-    assert_eq!(
-        read(&flags("0x80")).classes[0].info.class_flags.bits(),
-        0x80
-    );
-    assert_eq!(read(&flags("+3")).classes[0].info.class_flags.bits(), 3);
+    let bits = |value: &str| read(&flags(value)).classes[0].class.class_flags.bits();
+    assert_eq!(bits("4294967295"), u32::MAX);
+    assert_eq!(bits("128"), 0x80);
+    // A float token reads as its leading digits: a generator that writes `1.0` is read, as by the SDK.
+    assert_eq!(bits("1.0"), 1);
+    assert_eq!(bits("3e2"), 3);
+    assert_eq!(bits("1.5"), 1);
+    // Hexadecimal reads as 0, where the digits stop after the `0`.
+    assert_eq!(bits("0xFF"), 0);
+    // No `+`, no leading decimal point, no word: `from_chars` has no value.
+    for bad in ["+3", ".5", "Infinity", "NaN"] {
+        assert_eq!(kind(&flags(bad)), ErrorKind::Range, "{bad}");
+    }
     assert_eq!(kind(&flags("4294967296")), ErrorKind::Range);
     assert_eq!(kind(&flags("-1")), ErrorKind::Range);
-    assert_eq!(kind(&flags("1.5")), ErrorKind::Range);
-    assert_eq!(kind(&flags("1e2")), ErrorKind::Range);
+    assert_eq!(kind(&flags("99999999999999999999")), ErrorKind::Range);
     assert_eq!(kind(&flags(r#""1""#)), ErrorKind::Type);
     let cardinality = |value: &str| {
         class("").replace(r#""Cardinality": 1"#, &format!(r#""Cardinality": {value}"#))
     };
-    assert_eq!(
-        read(&cardinality("2147483647")).classes[0].info.cardinality,
-        Cardinality::Unlimited
-    );
-    assert_eq!(
-        read(&cardinality("0")).classes[0].info.cardinality,
-        Cardinality::Limited(0)
-    );
+    let of = |value: &str| read(&cardinality(value)).classes[0].class.cardinality;
+    assert_eq!(of("2147483647"), Cardinality::Unlimited);
+    assert_eq!(of("2147483647.0"), Cardinality::Unlimited);
+    assert_eq!(of("0"), Cardinality::Limited(0));
+    assert_eq!(of("2e1"), Cardinality::Limited(2));
     assert_eq!(kind(&cardinality("2147483648")), ErrorKind::Range);
     assert_eq!(kind(&cardinality("-2147483649")), ErrorKind::Range);
     // In `i32` for the SDK, but no count of instances: a `Cardinality` has no negative.
@@ -412,7 +415,7 @@ fn a_class_id_is_32_hexadecimal_characters() {
     }
     assert_eq!(
         read(&full.replace(CID_A, &CID_A.to_lowercase())).classes[0]
-            .info
+            .class
             .id,
         id(CID_A)
     );
@@ -421,7 +424,7 @@ fn a_class_id_is_32_hexadecimal_characters() {
 #[test]
 fn a_class_without_a_vendor_has_the_factorys() {
     let text = module("", "", "").replace(r#""Vendor": "CV""#, r#""Vendor": """#);
-    assert_eq!(read(&text).classes[0].info.vendor, "V");
+    assert_eq!(read(&text).classes[0].class.vendor, "V");
 }
 
 #[test]
@@ -429,7 +432,7 @@ fn sub_categories_and_snapshots_are_optional_arrays() {
     let with_sub = module("", "", r#", "Sub Categories": ["Fx", "Reverb"]"#);
     assert!(
         read(&with_sub).classes[0]
-            .info
+            .class
             .sub_categories()
             .eq(["Fx", "Reverb"])
     );
@@ -456,12 +459,12 @@ fn a_snapshot_has_a_path_and_a_nonzero_scale_and_no_other_key() {
     // :290-318: `Scale Factor` defaults to 1, a repeated key is not an error, an unknown one is.
     let snap = |body: &str| module("", "", &format!(r#", "Snapshots": [ {{ {body} }} ]"#));
     let got = read(&snap(r#""Path": "a.png""#));
-    assert_eq!(got.classes[0].snapshots[0].scale_factor, 1.0);
+    assert_eq!(got.classes[0].snapshots[0].scale_factor.get(), 1.0);
     let got = read(&snap(
         r#""Path": "a.png", "Path": "b.png", "Scale Factor": 1, "Scale Factor": 2"#,
     ));
     assert_eq!(got.classes[0].snapshots[0].path, "b.png");
-    assert_eq!(got.classes[0].snapshots[0].scale_factor, 2.0);
+    assert_eq!(got.classes[0].snapshots[0].scale_factor.get(), 2.0);
     assert_eq!(kind(&snap(r#""Scale Factor": 2"#)), ErrorKind::MissingKey);
     assert_eq!(
         kind(&snap(r#""Path": "", "Scale Factor": 2"#)),
@@ -540,14 +543,14 @@ fn the_json5_the_sdk_reads_is_read_here() {
     // json.h:129-138 inside a whole module: comments, unquoted keys, single quotes, hexadecimal numbers,
     // a leading plus, trailing commas, a raw line break inside a string.
     let text = format!(
-        "// a module\n{{\n  Name: 'M', /* the name */ Version: \"two\nlines\",\n  'Factory Info': {{ Vendor: 'V', URL: 'U', 'E-Mail': 'E', Flags: {{ Unicode: true, }}, }},\n  Classes: [ {{ CID: '{CID_A}', Category: 'x', Name: 'N', Vendor: 'v', Version: '1', SDKVersion: 's', 'Class Flags': 0x3, Cardinality: +5, }}, ],\n}}\n"
+        "// a module\n{{\n  Name: 'M', /* the name */ Version: \"two\nlines\",\n  'Factory Info': {{ Vendor: 'V', URL: 'U', 'E-Mail': 'E', Flags: {{ Unicode: true, }}, }},\n  Classes: [ {{ CID: '{CID_A}', Category: 'x', Name: 'N', Vendor: 'v', Version: '1', SDKVersion: 's', 'Class Flags': 3.0, Cardinality: 5e0, }}, ],\n}}\n"
     );
     let info = read(&text);
     assert_eq!(info.version, "two\nlines");
-    assert_eq!(info.classes[0].info.class_flags.bits(), 3);
-    assert_eq!(info.classes[0].info.cardinality, Cardinality::Limited(5));
+    assert_eq!(info.classes[0].class.class_flags.bits(), 3);
+    assert_eq!(info.classes[0].class.cardinality, Cardinality::Limited(5));
     assert_eq!(
-        info.classes[0].info.category,
+        info.classes[0].class.category,
         Category::Other("x".to_owned())
     );
 }
@@ -589,4 +592,70 @@ fn the_records_round_trip_through_serde() {
     let json = serde_json::to_string(&info).unwrap();
     let back: ModuleInfo = serde_json::from_str(&json).unwrap();
     assert_eq!(back, info);
+}
+
+#[test]
+fn a_scale_factor_is_finite_and_above_zero() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.0] {
+        assert!(ScaleFactor::new(bad).is_none(), "{bad}");
+        assert!(ScaleFactor::try_from(bad).is_err(), "{bad}");
+    }
+    let two = ScaleFactor::new(2.0).unwrap();
+    assert_eq!(f64::from(two), 2.0);
+    // A snapshot, and so a `ModuleInfo`, always equals itself: no NaN can be in one.
+    let snapshot = Snapshot::new(two, "a.png");
+    assert_eq!(snapshot, snapshot.clone());
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn a_scale_factor_that_is_not_one_does_not_deserialize() {
+    assert_eq!(
+        serde_json::from_str::<ScaleFactor>("1.5").unwrap().get(),
+        1.5
+    );
+    for bad in ["0", "-1", "0.0", "-2.5"] {
+        assert!(serde_json::from_str::<ScaleFactor>(bad).is_err(), "{bad}");
+    }
+    let snapshot = r#"{"scale_factor": 0, "path": "a.png"}"#;
+    assert!(serde_json::from_str::<Snapshot>(snapshot).is_err());
+}
+
+#[test]
+fn repeated_old_arrays_append() {
+    // `parseCompatibility` (:361-372): each `Old` array appends to the entry's list.
+    let compat = format!(
+        r#", "Compatibility": [ {{ "New": "{CID_A}", "Old": ["{CID_OLD1}"], "Old": ["{CID_OLD2}"] }} ]"#
+    );
+    let got = read(&module(&compat, "", ""));
+    assert_eq!(got.compatibility[0].old_ids, [id(CID_OLD1), id(CID_OLD2)]);
+}
+
+#[test]
+fn a_raw_tab_or_nul_in_a_string_is_a_syntax_error() {
+    // json.h:685-691.
+    for text in [
+        module("", "", "").replace(r#""Name": "M""#, "\"Name\": \"M\tx\""),
+        module("", "", "").replace(r#""Name": "M""#, "\"Name\": \"M\0x\""),
+    ] {
+        assert_eq!(kind(&text), ErrorKind::Syntax);
+    }
+    // An escaped tab is fine.
+    let ok = module("", "", "").replace(r#""Name": "M""#, r#""Name": "M\tx""#);
+    assert_eq!(read(&ok).name, "M\tx");
+}
+
+#[test]
+fn the_crate_error_carries_the_parsers_with_its_position() {
+    use std::error::Error as _;
+    let error = moduleinfo::parse("{\n  \"Colour\": 1,\n}").unwrap_err();
+    let crate_error = tutti_vst3::Error::from(error.clone());
+    assert_eq!(crate_error.kind(), tutti_vst3::ErrorKind::Malformed);
+    assert_eq!(crate_error.operation(), tutti_vst3::Operation::ModuleInfo);
+    let source = crate_error
+        .source()
+        .unwrap()
+        .downcast_ref::<moduleinfo::Error>()
+        .unwrap();
+    assert_eq!(source, &error);
 }
