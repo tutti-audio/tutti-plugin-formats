@@ -1,38 +1,36 @@
 # tutti-clap
 
-A safe Rust binding to [CLAP](https://github.com/free-audio/clap), the CLever Audio Plugin API, for hosts: load a
-`.clap` library, list its plugins, create, activate and process them, and answer what a plugin asks of its host.
+A safe Rust binding to [CLAP](https://github.com/free-audio/clap) 1.2.10, the CLever Audio Plugin API, for **hosts**:
+load a `.clap` library, list its plugins, create, activate and process them, and read what a plugin asks of its host.
 
-It is a plain mirror of CLAP's own design, usable standalone like std's sockets: CLAP's names (minus `clap_` and
-`get_`), one module per CLAP header, CLAP's threading rules as types. It holds no policy and no type shared with other
-plugin formats.
+It is a plain mirror of CLAP's own design: CLAP's names (minus `clap_` and `get_`), one module per CLAP header, CLAP's
+threading rules as types (a call off its thread or state does not compile). It holds no policy: it starts no thread,
+scans no directory and opens no audio device.
 
-Part of [tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats): one binding crate per plugin
-format.
+```rust,no_run
+use tutti_clap::entry::Entry;
 
-## Draft extensions
+let entry = Entry::open("/usr/lib/clap/example.clap")?;
+let factory = entry.plugin_factory().expect("a plugin factory");
+for descriptor in factory.descriptors() {
+    println!("{}", descriptor?);
+}
+# Ok::<(), tutti_clap::Error>(())
+```
 
-CLAP's draft extensions and draft factories (CLAP 1.2.10's `ext/draft` and `factory/draft`) are behind the
-`unstable-drafts` cargo feature, off by default: a draft's header can change before it is final, and so can the
-binding's items for it. With the feature on, the plugin side of each draft extension, the host side the app serves,
-the two draft factories and background activation and state jobs (which the app runs on a thread of its own; the
-binding starts none) are available.
+The crate documentation has the full lifecycle, the threading model, the host-side poll loop, the error table and a
+runnable first host. See `examples/list_plugins.rs` and `examples/offline_render.rs`.
 
-## Serde
+Loading a plugin library runs its code: the binding makes every call checkable from safe Rust, but cannot make a
+plugin's own code safe.
 
-The `serde` cargo feature, off by default, implements `Serialize` and `Deserialize` for the plain data types: ids,
-units, versions, timestamps, flags, closed enums and the records a plugin describes itself with (`Descriptor`,
-`AudioPortInfo`, `AudioPortsConfig`, `NotePortInfo`, `VoiceInfo`, ...) or an app declares (`TrackInfo`,
-`Transport`, the preset-discovery declarations, ...). A range-checked value deserializes through its `new`, so a
-document cannot carry one the type refuses. A parameter's or trigger's cookie is a pointer the plugin issued for one
-activation: `ParamInfo` and `TriggerInfo` do not write it and read it back as `None`, and no type that holds a
-cookie otherwise (`ParamValue`, `ParamMod`, `TriggerEvent`, `HostEvent`) is serializable. A `PortType` or
-`WindowApi` is written as its name. A path serializes only when it is UTF-8.
+Cargo features, both off by default: `unstable-drafts` (CLAP's draft extensions, outside semver) and `serde` (the
+plain data types).
+
+Part of [tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats).
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](../../LICENSE-APACHE) or [MIT license](../../LICENSE-MIT) at
-your option.
-
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this crate by you, as
-defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+Licensed under either of
+[Apache License, Version 2.0](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/LICENSE-APACHE) or
+[MIT license](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/LICENSE-MIT) at your option.
