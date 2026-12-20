@@ -5,7 +5,7 @@
 //! the main thread's [`remove`](Table::remove) unpublishes the pointer, fences, and frees the value only when
 //! the count reads zero. Each side's store comes before its load of the other's word, so one of them sees the
 //! other: either the reader sees the null pointer and leaves, or the remover sees the reader and waits for
-//! it. The `loom_` test here runs that on the shipped code.
+//! it. The `loom_` tests here run that on the shipped code.
 //!
 //! Nothing here depends on the plugin being inactive when a queue closes: a reader inside a value always
 //! outlives its use of it.

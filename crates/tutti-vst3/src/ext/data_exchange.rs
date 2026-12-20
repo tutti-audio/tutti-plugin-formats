@@ -11,18 +11,19 @@
 //!    `queryInterface` for `IDataExchangeHandler`, which is the signal the SDK's own helper
 //!    (`DataExchangeHandler`) takes to send its blocks as `IMessage`s instead (see below);
 //! 2. **drive the delivery**: the binding starts no thread. When a plugin sent a block,
-//!    [`Changed::DATA_BLOCKS`] is raised and the [`with_notify`](crate::host::Host::with_notify) wake runs. The
-//!    app then calls [`Plugin::dispatch_data`] on the main thread, which hands the waiting blocks of every
-//!    queue whose receiver asked for the main thread to that receiver, and, for a queue whose receiver asked
-//!    for a background thread, [`Plugin::data_job`], whose [`DataJob`] the app runs on a thread of its
-//!    choice.
+//!    [`Changed::DATA_BLOCKS`] is raised and the [`with_notify`](crate::host::Host::with_notify) wake runs: on
+//!    the audio thread that sent the block, so the closure must not allocate, lock or wait, and once per drain
+//!    of [`Plugin::take_notices`] however many blocks were sent. The app then calls [`Plugin::dispatch_data`]
+//!    on the main thread, which hands the waiting blocks of every queue whose receiver asked for the main
+//!    thread to that receiver, and, for a queue whose receiver asked for a background thread,
+//!    [`Plugin::data_job`], whose [`DataJob`] the app runs on a thread of its choice.
 //!
 //! # Threads
 //!
 //! | Call | Thread | What the binding does |
 //! |---|---|---|
 //! | `openQueue`, `closeQueue` | main thread, plugin not active | anywhere else: `kResultFalse`, counted in [`Plugin::misthreaded`] (a thread) or [`Plugin::data_refused`] (an active plugin) |
-//! | `lockBlock`, `freeBlock` | the thread that holds the plugin's audio-thread role | wait-free, no allocation, no lock; from another thread: `kResultFalse`, counted in [`Plugin::misthreaded`] |
+//! | `lockBlock`, `freeBlock` | the thread that holds the plugin's audio-thread role | wait-free, no allocation, no lock (a sending `freeBlock` also runs the app's wake); from another thread: `kResultFalse`, counted in [`Plugin::misthreaded`] |
 //! | `queueOpened`, `queueClosed` | main thread | called inside `openQueue` and `closeQueue` |
 //! | `onDataExchangeBlocksReceived` | main thread, or the thread that runs a [`DataJob`] when `queueOpened` asked for it | under the queue's delivery lock |
 //!
@@ -92,8 +93,9 @@
 //! ([`messaging`](crate::ext::messaging)): the app **does not see them**, no [`Changed::DATA_BLOCKS`] is
 //! raised, [`Plugin::dispatch_data`] returns nothing and no counter moves. What the app must provide is
 //! what the plugin's timer needs: on Linux, [`RunLoop`](crate::ext::run_loop::RunLoop) with
-//! [`HostExtensions::RUN_LOOP`](crate::host::HostExtensions::RUN_LOOP). A message sent from the audio thread
-//! is refused (counted in [`Plugin::misthreaded`]), which is why the SDK's helper sends from a timer.
+//! [`HostExtensions::RUN_LOOP`](crate::host::HostExtensions::RUN_LOOP). A message is made on the main thread
+//! only (`createInstance` from another thread is refused and counted in [`Plugin::misthreaded`]), which is why
+//! the SDK's helper sends from a timer.
 //!
 //! | Host | The plugin sends | The app sees |
 //! |---|---|---|
@@ -147,6 +149,7 @@
 //! [`Plugin::data_malformed`]: crate::plugin::Plugin::data_malformed
 //! [`Plugin::data_blocks_lost`]: crate::plugin::Plugin::data_blocks_lost
 //! [`Plugin::misthreaded`]: crate::plugin::Plugin::misthreaded
+//! [`Plugin::take_notices`]: crate::plugin::Plugin::take_notices
 
 use std::fmt;
 use std::iter::FusedIterator;
@@ -274,7 +277,8 @@ pub struct DataQueueInfo {
     /// The alignment of each block, in bytes.
     pub alignment: u32,
     /// Whether the receiver asked for its blocks on a background thread: the app runs a [`DataJob`] for
-    /// them ([`Plugin::data_job`](crate::plugin::Plugin::data_job)); the others are delivered by [`Plugin::dispatch_data`](crate::plugin::Plugin::dispatch_data).
+    /// them ([`Plugin::data_job`](crate::plugin::Plugin::data_job)); the others are delivered by
+    /// [`Plugin::dispatch_data`](crate::plugin::Plugin::dispatch_data).
     pub background: bool,
     /// How many blocks were sent and wait for their delivery.
     pub pending: usize,
@@ -342,7 +346,8 @@ impl DataDispatch {
 }
 
 /// The delivery of the blocks a background queue's receiver asked to get off the main thread: an inert value
-/// the app runs ([`run`](Self::run)) on a thread of its choice. [`Plugin::data_job`](crate::plugin::Plugin::data_job) makes it.
+/// the app runs ([`run`](Self::run)) on a thread of its choice.
+/// [`Plugin::data_job`](crate::plugin::Plugin::data_job) makes it.
 ///
 /// It is `Send`. It holds the library (it cannot unload under a job that has not run) and the queues it
 /// delivers, and no reference into the plugin: a job that runs after its queue closed, after the plugin was
