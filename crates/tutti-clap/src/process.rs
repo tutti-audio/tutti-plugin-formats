@@ -1001,6 +1001,7 @@ fn flush_with(
         ctx: ptr::from_ref(&out_list).cast_mut().cast(),
         try_push: Some(out_try_push),
     };
+    shared.close_bind_point();
     // SAFETY: the plugin's own `flush`: on the main thread of an inactive plugin, or with the audio-thread
     // role held (the callers). The event lists point at `in_list`, `out_list` and the scratch, which live
     // until it returns, and `output` and `refused` are borrowed exclusively for the call.

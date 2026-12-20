@@ -126,6 +126,9 @@ pub(crate) struct Shared {
     /// The background jobs of the instance the host's `background_progress` answers for.
     #[cfg(feature = "unstable-drafts")]
     pub(crate) jobs: crate::ext::background_progress::Jobs,
+    /// Whether a call the plugin's bind point ends has reached the plugin: set by those calls, never cleared,
+    /// read only by `Plugin::set_bound_value`.
+    bind_closed: AtomicBool,
     /// The embedding of the created gui (`GUI_*`): the one fact the gui callbacks read from any thread.
     gui_embedding: AtomicU8,
     /// Whether the thread that holds the role through `Plugin::enter_on_main_thread` (the plugin's own thread) is inside
@@ -180,6 +183,7 @@ impl Shared {
             state_busy: Busy::new(),
             #[cfg(feature = "unstable-drafts")]
             jobs: crate::ext::background_progress::Jobs::default(),
+            bind_closed: AtomicBool::new(false),
             gui_embedding: AtomicU8::new(GUI_NONE),
             audio_call: AtomicBool::new(false),
             processing: AtomicPtr::new(std::ptr::null_mut()),
@@ -539,6 +543,16 @@ impl Shared {
     /// Whether the calling thread holds the role through `enter` or `enter_on_main_thread`.
     pub(crate) fn holds_via_enter(&self) -> bool {
         self.holder_is_here() == Some(VIA_ENTER)
+    }
+
+    /// Closes the plugin's bind point: a call that ends it is about to reach the plugin.
+    pub(crate) fn close_bind_point(&self) {
+        self.bind_closed.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether a call that ends the bind point has reached the plugin.
+    pub(crate) fn bind_point_closed(&self) -> bool {
+        self.bind_closed.load(Ordering::Relaxed)
     }
 
     /// Marks the plugin's own thread as inside (or done with) a call of its `enter_on_main_thread` `AudioThread` into

@@ -9,6 +9,7 @@ mod activation_layout;
 mod alloc_count;
 mod audio_allocs;
 mod auto_traits;
+mod bound;
 mod conformance;
 mod display;
 #[cfg(feature = "unstable-drafts")]

@@ -179,6 +179,7 @@ impl<'a, C: Main> PluginState<'a, C> {
         };
         let stream = InStream::new(input, self.shared);
         let raw = stream.c_stream();
+        self.shared.close_bind_point();
         // SAFETY: as `save`.
         let accepted = unsafe { load(self.view.plugin(), &raw const raw) };
         stream.finish("load the state", accepted)

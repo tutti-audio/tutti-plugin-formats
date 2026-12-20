@@ -32,6 +32,7 @@
 //! | restart a plugin (a sample-rate change, a `RESTART` notice) | [Acting on notices](#acting-on-notices) |
 //! | handle an error, or keep the plugin a failed call consumed | [Errors](#errors), [`Error`] |
 //! | know which thread may call what | [Threads](#threads), [`plugin`] |
+//! | keep an app's value with a plugin, set before the plugin's first state-changing call | [`Plugin::set_bound_value`](plugin::Plugin::set_bound_value) (the bind point and the drop order), [`Plugin::raw_plugin`](plugin::Plugin::raw_plugin) |
 //! | depend on this crate | the repository README ("Installing") |
 //!
 //! # Quick start
@@ -636,7 +637,9 @@
 //!   behaviour before the binding can look), or never returns from a call, takes the host down or hangs it.
 //!   Hosting a plugin in another process is the app's remedy, and this crate has no part in it;
 //! - make the pointer of a [`raw_extension`](plugin::Plugin::raw_extension) or
-//!   [`raw_factory`](entry::Entry::raw_factory) safe: using it is the caller's `unsafe`;
+//!   [`raw_factory`](entry::Entry::raw_factory) safe: using it is the caller's `unsafe`, and
+//!   [`raw_plugin`](plugin::Plugin::raw_plugin), the plugin's own `clap_plugin`, is an `unsafe fn`
+//!   because a call through it can change the plugin's state behind the binding's back;
 //! - guarantee that the *app* follows the poll loop: a command that is not read is lost when the queue
 //!   fills, and an offered extension that the app does not serve is a broken promise to the plugin.
 //!

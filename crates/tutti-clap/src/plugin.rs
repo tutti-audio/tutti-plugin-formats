@@ -53,6 +53,7 @@
 //! processing first) and destroyed. The drop never panics (see the `# Panics` of [`Plugin`]). Drop a
 //! [`Processor`] on a control thread, between streams.
 
+use std::any::Any;
 use std::cell::Ref;
 use std::ffi::{CStr, c_char, c_void};
 use std::fmt;
@@ -476,6 +477,9 @@ struct Inner {
     /// The background job of the transition the plugin is in, if it is in one.
     #[cfg(feature = "unstable-drafts")]
     transition: Option<Arc<crate::ext::background_progress::Job>>,
+    /// The value the app bound to the plugin (`Plugin::set_bound_value`): dropped after `destroy`, before the
+    /// host block and the entry.
+    bound: Option<Box<dyn Any + Send>>,
     // Dropped after `destroy`: the plugin may call the host until then, and the host's library must stay
     // loaded until the plugin is gone.
     host: HostHandle,
@@ -489,7 +493,8 @@ struct Inner {
 /// main-thread tables during any call into it.
 ///
 /// Dropping it runs CLAP's order: a background job (with the `unstable-drafts` feature) is canceled and
-/// settled, the gui is destroyed, the plugin is deactivated if it is active, then `destroy`. The drop of an
+/// settled, the gui is destroyed, the plugin is deactivated if it is active, then `destroy`, then the
+/// [bound value](Plugin::set_bound_value) is dropped, then the host block and the library keep. The drop of an
 /// active plugin waits for a block another thread is processing. [`close`](Self::close) is the call that
 /// never waits.
 ///
@@ -774,6 +779,9 @@ impl Inner {
             drop(held);
         }
         self.destroy_plugin();
+        // The bound value goes after the plugin that may use what it holds, on this (the plugin's) thread, and
+        // before the host block and the entry.
+        drop(self.bound.take());
         self.shared.drain_panics();
         Ok(())
     }
@@ -815,6 +823,13 @@ impl<S: State> Plugin<S> {
     #[must_use]
     pub fn descriptor(&self) -> &Descriptor {
         &self.inner.descriptor
+    }
+
+    /// Closes the bind point when `reached`: the calls that end it call this once they hold the plugin's view.
+    fn close_bind_point_if(&self, reached: bool) {
+        if reached {
+            self.inner.shared.close_bind_point();
+        }
     }
 
     /// The id naming this plugin in what it told the host.
@@ -968,32 +983,42 @@ impl<S: Main> Plugin<S> {
     /// [`activate`](Plugin::activate); the view has its methods on an active plugin too, where the plugin may
     /// rescan names.
     pub fn audio_ports(&mut self) -> Option<PluginAudioPorts<'_, S>> {
-        PluginAudioPorts::new(self.inner.plugin)
+        let view = PluginAudioPorts::new(self.inner.plugin);
+        self.close_bind_point_if(view.is_some());
+        view
     }
 
     /// The plugin's port configurations (`clap.audio-ports-config`), if it has them. Listing and selecting
     /// belong to an inactive plugin: the view of an active one has no methods.
     pub fn audio_ports_config(&mut self) -> Option<PluginAudioPortsConfig<'_, S>> {
-        PluginAudioPortsConfig::new(self.inner.plugin)
+        let view = PluginAudioPortsConfig::new(self.inner.plugin);
+        self.close_bind_point_if(view.is_some());
+        view
     }
 
     /// The plugin's port configuration details (`clap.audio-ports-config-info/1`, or its compat id), if it
     /// has them.
     pub fn audio_ports_config_info(&mut self) -> Option<PluginAudioPortsConfigInfo<'_, S>> {
-        PluginAudioPortsConfigInfo::new(self.inner.plugin)
+        let view = PluginAudioPortsConfigInfo::new(self.inner.plugin);
+        self.close_bind_point_if(view.is_some());
+        view
     }
 
     /// The plugin's port activation (`clap.audio-ports-activation/2`, or its compat id), if it has it. On
     /// an active plugin the view only reports `can_activate_while_processing`; `set_active` belongs to the
     /// inactive plugin and the audio thread ([`AudioThread::audio_ports_activation`]).
     pub fn audio_ports_activation(&mut self) -> Option<PluginAudioPortsActivation<'_, S>> {
-        PluginAudioPortsActivation::new(self.inner.plugin, false)
+        let view = PluginAudioPortsActivation::new(self.inner.plugin, false);
+        self.close_bind_point_if(view.is_some());
+        view
     }
 
     /// The plugin's configurable ports (`clap.configurable-audio-ports/1`, or its compat id), if it has
     /// them. Its calls are `[main-thread & !active]`: the view of an active plugin has no methods.
     pub fn configurable_audio_ports(&mut self) -> Option<PluginConfigurableAudioPorts<'_, S>> {
-        PluginConfigurableAudioPorts::new(self.inner.plugin)
+        let view = PluginConfigurableAudioPorts::new(self.inner.plugin);
+        self.close_bind_point_if(view.is_some());
+        view
     }
 
     /// The plugin's note ports (`clap.note-ports`), if it has them.
@@ -1296,6 +1321,7 @@ impl<S: Main> Plugin<S> {
             )
         })?;
         let (slot, job) = self.state_job(LOAD)?;
+        self.inner.shared.close_bind_point();
         Ok(crate::ext::background_state_context::LoadJob {
             reader,
             context,
@@ -1375,6 +1401,27 @@ impl<S: Main> Plugin<S> {
     pub fn raw_extension(&mut self, id: &CStr) -> Option<RawInterface<'_>> {
         raw_extension(self.inner.plugin, id)
     }
+
+    /// The plugin's `clap_plugin` pointer: the object every extension's functions take as their first
+    /// argument. The [`RawInterface`] borrows the plugin, so the pointer is valid while the borrow lives.
+    ///
+    /// # Safety
+    ///
+    /// The caller takes on the binding's own invariants for every use of the pointer:
+    ///
+    /// - cast it to `clap_plugin` and call only what the header allows in the plugin's current state and on
+    ///   the thread each function names; never `init`, `destroy`, `activate`, `deactivate`,
+    ///   `start_processing`, `stop_processing`, `reset` or `process`, which the binding's states and roles
+    ///   own: a call that changes the activation behind the binding's back breaks the rules it enforces;
+    /// - never call it while an [`AudioThread`] of this plugin runs on another thread unless the header
+    ///   makes the function `[thread-safe]`, as the binding does not serialize such a call with its own;
+    /// - never keep the pointer past the borrow.
+    ///
+    /// Calls through it do not close the bind point of [`set_bound_value`](Plugin::set_bound_value), which
+    /// only the binding's own entry points close.
+    pub unsafe fn raw_plugin(&self) -> RawInterface<'_> {
+        RawInterface::new(self.inner.plugin.0.cast())
+    }
 }
 
 fn raw_extension<'a>(plugin: PluginPtr, id: &CStr) -> Option<RawInterface<'a>> {
@@ -1444,6 +1491,51 @@ impl Plugin<Inactive> {
             &inner.shared,
             Flush::Inactive(&mut inner.flusher),
         )
+    }
+
+    /// Stores `value` in the plugin's bound-value slot (once): the app's own value, which the plugin keeps
+    /// until it is torn down. The binding never looks inside it.
+    ///
+    /// The slot's value is dropped after the plugin's `destroy` and before the host block and the library
+    /// keep, on the plugin's thread, as part of the teardown of [`close`](Plugin::close), of a drop, of a
+    /// refused activation's dropped plugin and of the deferred teardown of a plugin swapped out under
+    /// [`enter_on_main_thread`](Plugin::enter_on_main_thread). It is dropped exactly once.
+    ///
+    /// The bind point is open from the plugin's creation until one of the calls that reach the plugin
+    /// beyond its descriptor and extensions lookup: [`activate`](Self::activate) (and
+    /// `activate_in_background` with the `unstable-drafts` feature), a state or state-context `load`, a gui's
+    /// `create`, a `flush` of the params or of the draft flush-events extension, and the accessors of the audio-ports
+    /// family ([`audio_ports`](Plugin::audio_ports), [`audio_ports_config`](Plugin::audio_ports_config),
+    /// [`audio_ports_config_info`](Plugin::audio_ports_config_info),
+    /// [`audio_ports_activation`](Plugin::audio_ports_activation) and
+    /// [`configurable_audio_ports`](Plugin::configurable_audio_ports)) when the plugin has the extension.
+    /// `latency` and `process` need an activated plugin, so they are past it by their types. The point
+    /// closes when the call reaches the plugin, not when it succeeds, and never reopens: a plugin returned
+    /// by `deactivate` or by a refused activation is past it. A call refused before it reaches the plugin
+    /// (a frame count out of range, a missing extension) leaves the point open.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] when the plugin is past the bind point, or when it holds a value already.
+    /// `value` is dropped on this thread in both cases.
+    pub fn set_bound_value(&mut self, value: Box<dyn Any + Send>) -> Result<(), Error> {
+        const SET: &str = "set the bound value";
+        if self.inner.shared.bind_point_closed() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                SET,
+                "the plugin is past its bind point",
+            ));
+        }
+        if self.inner.bound.is_some() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                SET,
+                "the plugin holds a bound value already",
+            ));
+        }
+        self.inner.bound = Some(value);
+        Ok(())
     }
 
     /// Makes a plugin: the factory's `create_plugin` and the plugin's `init`.
@@ -1554,6 +1646,7 @@ impl Plugin<Inactive> {
             gui: GuiSlot::default(),
             #[cfg(feature = "unstable-drafts")]
             transition: None,
+            bound: None,
             host: block,
             _entry: entry.clone(),
         })))
@@ -1664,6 +1757,7 @@ impl Inner {
         max: usize,
         capacity: EventCapacity,
     ) -> Result<Processor, Error> {
+        self.shared.close_bind_point();
         let ready = self.prepare(min, max, capacity)?;
         let Some(activate) = self.plugin.get().activate else {
             return Err(Error::new(
@@ -1948,6 +2042,7 @@ impl Inner {
                 "the plugin has no activate_from_background_thread",
             )
         })?;
+        self.shared.close_bind_point();
         let ready = self.prepare(min, max, capacity)?;
         let job = crate::ext::background_progress::Job::new();
         self.transition = Some(Arc::clone(&job));
