@@ -93,6 +93,15 @@ pub enum ProcessMode {
     Offline,
 }
 
+impl fmt::Display for ProcessMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Realtime => "realtime",
+            Self::Offline => "offline",
+        })
+    }
+}
+
 /// What `setupProcessing` is given, beside the sample type (`ProcessSetup`).
 ///
 /// # Examples

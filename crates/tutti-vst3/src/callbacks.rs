@@ -1272,11 +1272,7 @@ impl IProgressTrait for Handler {
             };
             let id = st.next_progress;
             st.next_progress += 1;
-            let kind = match kind {
-                0 => ProgressKind::AsyncStateRestoration,
-                1 => ProgressKind::UiBackgroundTask,
-                n => ProgressKind::Other(n),
-            };
+            let kind = ProgressKind::from(kind);
             // SAFETY: non-null, the plugin's.
             unsafe { out_id.write(id) };
             self.push(

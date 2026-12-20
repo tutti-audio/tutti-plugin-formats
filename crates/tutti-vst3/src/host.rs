@@ -330,8 +330,19 @@ pub enum ProgressKind {
     AsyncStateRestoration,
     /// The plugin's UI works in the background, for instance loading a file (`UIBackgroundTask`).
     UiBackgroundTask,
-    /// A kind this binding does not know; the raw number.
+    /// A kind this binding does not know; the raw number. The binding makes it with [`From<u32>`], which
+    /// never gives this variant for `0` or `1`; an app that builds one by hand does the same.
     Other(u32),
+}
+
+impl From<u32> for ProgressKind {
+    fn from(raw: u32) -> Self {
+        match raw {
+            0 => ProgressKind::AsyncStateRestoration,
+            1 => ProgressKind::UiBackgroundTask,
+            n => ProgressKind::Other(n),
+        }
+    }
 }
 
 /// The ordered commands a plugin gave the main thread.

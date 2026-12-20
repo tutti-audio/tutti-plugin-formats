@@ -64,6 +64,8 @@
 //! # Ok(()) }
 //! ```
 
+use std::fmt;
+
 use bitflags::bitflags;
 use tutti_buffers::ChannelCount;
 
@@ -210,6 +212,34 @@ impl RoutingInfo {
     pub const fn with_channel(mut self, channel: u32) -> Self {
         self.channel = Some(channel);
         self
+    }
+}
+
+macro_rules! display_words {
+    ($($t:ty { $($v:ident => $text:literal),+ $(,)? })*) => {$(
+        impl fmt::Display for $t {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(match self { $(Self::$v => $text),+ })
+            }
+        }
+    )*};
+}
+
+display_words! {
+    MediaType { Audio => "audio", Event => "event" }
+    Direction { Input => "input", Output => "output" }
+    BusType { Main => "main", Aux => "aux" }
+    ProposalReply { Accepted => "accepted", Adapted => "adapted" }
+}
+
+impl fmt::Display for BusInfo {
+    /// `name (input audio, main, 2 channels)`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} ({} {}, {}, {} channels)",
+            self.name, self.direction, self.media, self.kind, self.channels
+        )
     }
 }
 

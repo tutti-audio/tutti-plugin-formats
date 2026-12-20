@@ -101,7 +101,28 @@ impl fmt::Display for ClassId {
     }
 }
 
-/// The text is not 32 hexadecimal characters: the error of [`ClassId`]'s [`FromStr`].
+impl From<[u8; 16]> for ClassId {
+    /// As [`from_bytes`](ClassId::from_bytes).
+    fn from(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+}
+
+impl From<ClassId> for [u8; 16] {
+    /// As [`to_bytes`](ClassId::to_bytes).
+    fn from(id: ClassId) -> Self {
+        id.0
+    }
+}
+
+impl AsRef<[u8]> for ClassId {
+    /// The bytes of the `TUID`, as [`to_bytes`](ClassId::to_bytes) gives them.
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// The text is not 32 hexadecimal characters: the error of [`ClassId`]'s [`FromStr`] (and [`InterfaceId`]'s).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("a class id is 32 hexadecimal characters")]
 pub struct ParseClassIdError;
@@ -198,6 +219,25 @@ impl InterfaceId {
     }
 }
 
+impl fmt::Display for InterfaceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&ClassId(self.0), f)
+    }
+}
+
+/// Reads an interface id from the text [`ClassId`] reads (and `Display` writes): 32 hexadecimal digits.
+///
+/// # Errors
+///
+/// [`ParseClassIdError`] for any other text: a `TUID` has the same text form whatever it names.
+impl FromStr for InterfaceId {
+    type Err = ParseClassIdError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse::<ClassId>().map(|id| Self(id.0))
+    }
+}
+
 impl fmt::Debug for InterfaceId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "InterfaceId({})", ClassId(self.0))
@@ -224,6 +264,13 @@ impl fmt::Debug for InterfaceId {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct SpeakerMask(u64);
+
+impl fmt::Display for SpeakerMask {
+    /// The speakers as a hexadecimal number, `0x3` for stereo.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:#x}", self.0)
+    }
+}
 
 impl SpeakerMask {
     /// No speaker.

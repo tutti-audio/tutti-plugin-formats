@@ -219,6 +219,13 @@ pub struct ParamInfo {
     pub flags: ParamFlags,
 }
 
+impl fmt::Display for ParamInfo {
+    /// `title (id 7)`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} (id {})", self.title, self.id.get())
+    }
+}
+
 impl ParamInfo {
     /// A continuous parameter `id` called `title`, starting at `default`, in the root unit with no flags,
     /// short title or units.

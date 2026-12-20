@@ -55,6 +55,12 @@ use tutti_units::{Normalized, Samples, Unit, Velocity};
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct BusChannel(u16);
 
+impl fmt::Display for BusChannel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "channel {}", self.0)
+    }
+}
+
 impl BusChannel {
     /// The channel `n` of a bus: every `u16` is one (whether the bus has it is checked at `process`).
     #[must_use]

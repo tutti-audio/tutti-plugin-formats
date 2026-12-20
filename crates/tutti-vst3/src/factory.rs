@@ -54,6 +54,8 @@
 //! # Ok::<(), tutti_vst3::Error>(())
 //! ```
 
+use std::fmt;
+
 use bitflags::bitflags;
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_vst3_sys::ComPtr;
@@ -188,6 +190,40 @@ pub enum Category {
     Other(String),
 }
 
+impl fmt::Display for Category {
+    /// The text the SDK gives the category: `Audio Module Class`, or the class's own text.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::AudioEffect => "Audio Module Class",
+            Self::ComponentController => "Component Controller Class",
+            Self::PluginCompatibility => "Plugin Compatibility Class",
+            Self::Other(text) => text,
+        })
+    }
+}
+
+impl fmt::Display for Tier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Unicode => "unicode",
+            Self::Info2 => "info2",
+            Self::Info => "info",
+            Self::ModuleInfo => "moduleinfo",
+        })
+    }
+}
+
+impl fmt::Display for ClassInfo {
+    /// `name (vendor)`, or the name alone when the class has no vendor.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.vendor.is_empty() {
+            f.write_str(&self.name)
+        } else {
+            write!(f, "{} ({})", self.name, self.vendor)
+        }
+    }
+}
+
 impl Category {
     pub(crate) fn parse(text: String) -> Category {
         if text == "Audio Module Class" {
@@ -262,6 +298,24 @@ pub struct ClassInfo {
 }
 
 impl ClassInfo {
+    /// Whether the class lists the sub-category `name` (`Fx`, `Instrument`, ...), compared exactly.
+    #[must_use]
+    pub fn has_sub_category(&self, name: &str) -> bool {
+        self.sub_categories().any(|s| s == name)
+    }
+
+    /// Whether the class is an effect: it lists the sub-category `Fx`.
+    #[must_use]
+    pub fn is_effect(&self) -> bool {
+        self.has_sub_category("Fx")
+    }
+
+    /// Whether the class is an instrument: it lists the sub-category `Instrument`.
+    #[must_use]
+    pub fn is_instrument(&self) -> bool {
+        self.has_sub_category("Instrument")
+    }
+
     /// A class of this `id` and `name`, as `tier` reports it: every other field is empty and the cardinality
     /// is [`Cardinality::Unlimited`].
     #[must_use]
