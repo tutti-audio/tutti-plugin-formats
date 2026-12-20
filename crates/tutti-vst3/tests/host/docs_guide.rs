@@ -187,7 +187,10 @@ fn the_app_drains_while_its_thread_holds_the_audio_role_and_a_plugin_callback_th
     // The plugin's callback inside `process`: refused, counted, not acted on.
     lib.set_exts(ext::CONNECTION_POINT | ext::PROCESS_HOST_CALL);
     gain(&mut audio, &mut Io::<f32>::new(64), Opts::default()).unwrap();
-    assert_eq!(half.counts().wrong_thread_calls, 1);
+    // It happened on the audio thread, so the processor's counts hold it and the plugin's do not: the two
+    // readings never count one call twice.
+    assert_eq!(audio.counts().wrong_thread_calls, 1);
+    assert_eq!(half.counts().wrong_thread_calls, 0);
     assert_eq!(half.host_events().count(), 0);
     audio.stop_processing().unwrap();
     drop(audio);

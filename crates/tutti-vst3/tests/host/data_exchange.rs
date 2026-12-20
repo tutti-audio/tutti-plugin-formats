@@ -125,7 +125,7 @@ fn a_queue_opens_and_closes_and_the_receiver_hears_both() {
         "a queue closes once"
     );
     assert_eq!(plugin.counts().malformed_data_calls, 1);
-    assert_eq!(plugin.counts().data_lost.refused, 0);
+    assert_eq!(plugin.counts().data_requests_lost.refused, 0);
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn blocks_sent_from_process_reach_the_receiver_on_the_main_thread_in_order() {
     assert_eq!(
         (
             plugin.counts().malformed_data_calls,
-            plugin.counts().data_lost.refused
+            plugin.counts().data_requests_lost.refused
         ),
         (0, 0)
     );
@@ -365,7 +365,7 @@ fn a_queue_refused_for_its_state_or_size_says_so_and_counts() {
         answer, kResultFalse,
         "a queue opens while the plugin is inactive"
     );
-    assert_eq!(plugin.counts().data_lost.refused, 1);
+    assert_eq!(plugin.counts().data_requests_lost.refused, 1);
     assert_eq!(plugin.data_queues().count(), 0);
     drop(plugin);
 
@@ -374,7 +374,7 @@ fn a_queue_refused_for_its_state_or_size_says_so_and_counts() {
     let limited = offering().with_data_exchange_limit(DataExchangeLimit::new(100, 4));
     let plugin = instrument(&lib, &limited);
     assert_eq!(open(&lib).0, kOutOfMemory);
-    assert_eq!(plugin.counts().data_lost.refused, 1);
+    assert_eq!(plugin.counts().data_requests_lost.refused, 1);
     lib.dx_config(BLOCK, 1, 0, CONTEXT, 1);
     assert_eq!(open(&lib).0, kResultOk, "a block of 64 does");
     drop(plugin);
@@ -385,7 +385,7 @@ fn a_queue_refused_for_its_state_or_size_says_so_and_counts() {
     let plugin = instrument(&lib, &limited);
     assert_eq!(open(&lib).0, kResultOk);
     assert_eq!(open(&lib).0, kOutOfMemory);
-    assert_eq!(plugin.counts().data_lost.refused, 1);
+    assert_eq!(plugin.counts().data_requests_lost.refused, 1);
     assert_eq!(plugin.data_queues().count(), 1);
 }
 
@@ -394,14 +394,14 @@ fn a_plugin_whose_controller_cannot_receive_is_refused_even_if_its_component_cou
     let lib = lib_with(dx_ext::RECEIVER_ON_GAIN_COMPONENT, 0);
     let plugin = make_with(&lib, GAIN_CLASS, &offering());
     assert_eq!(open(&lib).0, kInvalidArgument);
-    assert_eq!(plugin.counts().data_lost.refused, 1);
+    assert_eq!(plugin.counts().data_requests_lost.refused, 1);
     assert_eq!(plugin.counts().malformed_data_calls, 0);
     assert_eq!(plugin.data_queues().count(), 0);
 
     let lib = lib_with(0, 0);
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kInvalidArgument, "no receiver at all");
-    assert_eq!(plugin.counts().data_lost.refused, 1);
+    assert_eq!(plugin.counts().data_requests_lost.refused, 1);
 }
 
 #[test]
@@ -427,7 +427,7 @@ fn an_open_that_breaks_the_header_is_malformed_not_refused() {
         );
         assert_eq!(plugin.data_queues().count(), 0, "fault {fault:#x}");
     }
-    assert_eq!(plugin.counts().data_lost.refused, 0);
+    assert_eq!(plugin.counts().data_requests_lost.refused, 0);
     lib.dx_script(dx_ext::RECEIVER, 0);
     assert_eq!(open(&lib).0, kResultOk, "a header-true call is taken");
 }
@@ -454,7 +454,7 @@ fn process_with(fault: u64) -> (Record, u64, u64) {
     (
         lock,
         plugin.counts().malformed_data_calls,
-        plugin.counts().data_lost.refused,
+        plugin.counts().data_requests_lost.refused,
     )
 }
 
@@ -573,7 +573,7 @@ fn a_call_from_the_wrong_thread_is_misthreaded_not_malformed() {
     assert_eq!(
         (
             half.counts().malformed_data_calls,
-            half.counts().data_lost.refused
+            half.counts().data_requests_lost.refused
         ),
         (0, 0)
     );
@@ -595,7 +595,7 @@ fn a_receiver_cannot_close_its_queue_from_the_delivery_that_called_it() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].b, i64::from(kResultFalse));
     assert_eq!(plugin.data_queues().count(), 1);
-    assert_eq!(plugin.counts().data_lost.refused, 1);
+    assert_eq!(plugin.counts().data_requests_lost.refused, 1);
 
     // The plugin is inactive, and the delivery is `deactivate`'s: the queue's receiver is on the stack and
     // closing under it would wait for itself. The call is a refusal of the exchange, counted with the others.
@@ -623,7 +623,7 @@ fn a_receiver_cannot_close_its_queue_from_the_delivery_that_called_it() {
         [i64::from(kResultFalse)],
         "refused from inside the delivery"
     );
-    assert_eq!(plugin.counts().data_lost.refused, 1);
+    assert_eq!(plugin.counts().data_requests_lost.refused, 1);
     assert_eq!(
         plugin.counts().busy_calls,
         0,
@@ -735,7 +735,7 @@ fn a_host_that_offers_no_exchange_does_not_answer_the_interface_and_the_fallback
     assert_eq!(
         (
             plugin.counts().malformed_data_calls,
-            plugin.counts().data_lost.refused
+            plugin.counts().data_requests_lost.refused
         ),
         (0, 0)
     );
@@ -864,7 +864,7 @@ fn the_caps_of_the_header_are_taken_and_the_limit_counts_the_padded_blocks() {
         assert_eq!(
             (
                 plugin.counts().malformed_data_calls,
-                plugin.counts().data_lost.refused
+                plugin.counts().data_requests_lost.refused
             ),
             (0, 0)
         );
@@ -875,7 +875,7 @@ fn the_caps_of_the_header_are_taken_and_the_limit_counts_the_padded_blocks() {
     let limited = offering().with_data_exchange_limit(DataExchangeLimit::new(8192, 4));
     let plugin = instrument(&lib, &limited);
     assert_eq!(open(&lib).0, kOutOfMemory);
-    assert_eq!(plugin.counts().data_lost.refused, 1);
+    assert_eq!(plugin.counts().data_requests_lost.refused, 1);
     lib.dx_config(1, 2, 4096, CONTEXT, 1);
     assert_eq!(open(&lib).0, kResultOk, "two do");
 }
@@ -886,7 +886,7 @@ fn a_limit_of_no_queues_refuses_with_the_limit_answer() {
     let limited = offering().with_data_exchange_limit(DataExchangeLimit::default().with_queues(0));
     let plugin = instrument(&lib, &limited);
     assert_eq!(open(&lib).0, kOutOfMemory);
-    assert_eq!(plugin.counts().data_lost.refused, 1);
+    assert_eq!(plugin.counts().data_requests_lost.refused, 1);
     assert_eq!(plugin.counts().malformed_data_calls, 0);
 }
 
@@ -927,7 +927,7 @@ fn a_processor_passed_through_another_face_of_the_plugin_is_taken() {
     assert_eq!(
         (
             plugin.counts().malformed_data_calls,
-            plugin.counts().data_lost.refused
+            plugin.counts().data_requests_lost.refused
         ),
         (0, 0)
     );

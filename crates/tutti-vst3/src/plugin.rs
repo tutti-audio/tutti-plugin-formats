@@ -821,6 +821,7 @@ impl Inner {
         // `gone` first: no `enter` gets in from here on. The role is held only to stop processing, which is
         // `[processing-thread]`; `setActive(false)` is `[UI-thread]` and runs with none held.
         state.gone = true;
+        self.shared.set_processor_live(false);
         if state.processing {
             self.shared.hold(false);
             // SAFETY: the plugin's own call; this thread holds the role, so it is the processing thread.
@@ -977,7 +978,7 @@ impl<S: State> Plugin<S> {
             host_events_lost: shared.commands_lost.get(),
             menus_lost: shared.menus_lost.get(),
             edits_lost: shared.edits_lost.get(),
-            data_lost: Losses::refused(shared.refused_data.get()),
+            data_requests_lost: Losses::refused(shared.refused_data.get()),
             data_blocks_lost: shared.data_full.get(),
             malformed_data_calls: shared.malformed_data.get(),
             deactivate_refusals: shared.deactivate_refusals(),
@@ -1105,13 +1106,19 @@ impl std::fmt::Debug for Edits<'_> {
 /// [`parked`](Self::parked).
 ///
 /// A count of items the binding refused or lost is a [`Losses`]; every other count is a `u64`.
+///
+/// Each event is counted once, where it happens. What happened on a realtime thread (a plugin's call from
+/// `process`) is in [`ProcessorCounts`], and what happened anywhere else is here, so adding the two
+/// readings never counts a call twice.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Counts {
-    /// Host callbacks refused for the thread they came from. A plugin that makes such a call has a bug (the
-    /// header marks each callback's thread): nothing was acted on.
+    /// Host callbacks refused for the thread they came from, made off the realtime threads (those are
+    /// [`ProcessorCounts::wrong_thread_calls`]). A plugin that makes such a call has a bug (the header marks
+    /// each callback's thread): nothing was acted on.
     pub wrong_thread_calls: u64,
-    /// Host callbacks that panicked (in app code the callback ran). The panic never reached C.
+    /// Host callbacks that panicked (in app code the callback ran) off the realtime threads (those are
+    /// [`ProcessorCounts::panics`]). The panic never reached C.
     pub panics: u64,
     /// Calls refused because the app held the state they need, or because they were re-entrant: the call
     /// answered the interface's refusal.
@@ -1132,7 +1139,7 @@ pub struct Counts {
     /// `closeQueue` of a queue from inside its own receiver's delivery (answered `kResultFalse`: the delivery
     /// is on the stack, and closing under it would wait for itself). See
     /// [`ext::data_exchange`](crate::ext::data_exchange).
-    pub data_lost: Losses,
+    pub data_requests_lost: Losses,
     /// The times the plugin asked for a block (`lockBlock`) and every block of its queue was taken.
     pub data_blocks_lost: Losses,
     /// The data-exchange calls that broke the header: a queue size or count of 0 or above the caps, a
@@ -1508,6 +1515,7 @@ impl Inner {
         only_ok(op, r, "the plugin refused setActive(true)")?;
         // From here the plugin may not open or close a queue; what it opened inside `setActive(true)` stays.
         self.exchange.set_active(true);
+        self.shared.set_processor_live(true);
         let role = Arc::new(Role {
             plugin: PluginPtr(
                 NonNull::new(self.processor().as_ptr()).expect("a ComPtr is non-null"),

@@ -90,6 +90,13 @@ impl Processor {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ProcessorCounts {
+    /// Host callbacks refused for the thread they came from, made from a realtime thread (the plugin called
+    /// a main-thread callback from `process`). [`Counts::wrong_thread_calls`](super::Counts::wrong_thread_calls)
+    /// counts the others, so the two never add a call twice.
+    pub wrong_thread_calls: u64,
+    /// Host callbacks that panicked on a realtime thread (an app trait the plugin called from `process`; the
+    /// panic never reached C). [`Counts::panics`](super::Counts::panics) counts the others.
+    pub panics: u64,
     /// The events the plugin wrote that the process lists refused.
     pub events_lost: Losses,
     /// The parameter points the plugin wrote that the process lists refused.
@@ -103,6 +110,8 @@ pub struct ProcessorCounts {
 impl Role {
     pub(super) fn counts(&self) -> ProcessorCounts {
         ProcessorCounts {
+            wrong_thread_calls: self.shared.misthreaded_realtime(),
+            panics: self.shared.panicked_realtime(),
             events_lost: self.refused_events.get(),
             changes_lost: self.refused_changes.get(),
             blocks_lost: self.refused_blocks.get(),

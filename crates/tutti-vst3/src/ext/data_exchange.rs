@@ -22,7 +22,7 @@
 //!
 //! | Call | Thread | What the binding does |
 //! |---|---|---|
-//! | `openQueue`, `closeQueue` | main thread, plugin not active | anywhere else: `kResultFalse`, counted in [`Counts::wrong_thread_calls`] (a thread) or [`Counts::data_lost`] (an active plugin) |
+//! | `openQueue`, `closeQueue` | main thread, plugin not active | anywhere else: `kResultFalse`, counted in [`Counts::wrong_thread_calls`] (a thread) or [`Counts::data_requests_lost`] (an active plugin) |
 //! | `lockBlock`, `freeBlock` | the thread that holds the plugin's audio-thread role | wait-free, no allocation, no lock (a sending `freeBlock` also runs the app's wake); from another thread: `kResultFalse`, counted in [`Counts::wrong_thread_calls`] |
 //! | `queueOpened`, `queueClosed` | main thread | called inside `openQueue` and `closeQueue` |
 //! | `onDataExchangeBlocksReceived` | main thread, or the thread that runs a [`DataJob`] when `queueOpened` asked for it | under the queue's delivery lock |
@@ -100,7 +100,7 @@
 //!
 //! # Counters
 //!
-//! All cumulative and never reset: [`Counts::data_lost`] (a well-formed call the binding declined: an
+//! All cumulative and never reset: [`Counts::data_requests_lost`] (a well-formed call the binding declined: an
 //! active plugin, the limit, no receiver, or a `closeQueue` from inside its own queue's delivery),
 //! [`Counts::malformed_data_calls`] (a call that broke the header: an unknown queue, a block freed twice, a size of
 //! 0, a null out-parameter), [`Counts::data_blocks_lost`] (a `lockBlock` that found no free block) and, for a
@@ -141,7 +141,7 @@
 //! [`Plugin::dispatch_data`]: crate::plugin::Plugin::dispatch_data
 //! [`Plugin::data_job`]: crate::plugin::Plugin::data_job
 //! [`Plugin::data_queues`]: crate::plugin::Plugin::data_queues
-//! [`Counts::data_lost`]: crate::plugin::Counts::data_lost
+//! [`Counts::data_requests_lost`]: crate::plugin::Counts::data_requests_lost
 //! [`Counts::malformed_data_calls`]: crate::plugin::Counts::malformed_data_calls
 //! [`Counts::data_blocks_lost`]: crate::plugin::Counts::data_blocks_lost
 //! [`Counts::wrong_thread_calls`]: crate::plugin::Counts::wrong_thread_calls

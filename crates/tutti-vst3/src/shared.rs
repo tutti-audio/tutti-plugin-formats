@@ -50,11 +50,18 @@ pub(crate) struct Shared {
     audio_call: AtomicBool,
     guard: PanicCounter<u64>,
     panics: SharedCounter<u64>,
+    /// Whether an activation is live (between `activate` and `deactivate`): only then is there a processor
+    /// to read the realtime counts, so only then does a realtime thread's event count there.
+    processor_live: AtomicBool,
+    /// The same two counts for what happened on a realtime thread: the processor's side.
+    guard_realtime: PanicCounter<u64>,
+    panics_realtime: SharedCounter<u64>,
     pub(crate) commands_lost: SharedCounter<Losses>,
     /// Menus and menu items the binding refused at its caps, and host items cut to them.
     pub(crate) menus_lost: SharedCounter<Losses>,
     pub(crate) edits_lost: SharedCounter<Losses>,
     misthreaded: SharedCounter<u64>,
+    misthreaded_realtime: SharedCounter<u64>,
     /// `setActive(false)` calls the plugin answered with a refusal.
     deactivate_refused: SharedCounter<u64>,
     /// Data-exchange calls the binding declined though they were well formed.
@@ -71,6 +78,7 @@ pub(crate) struct Shared {
 impl Shared {
     pub(crate) fn new(id: InstanceId, main: MainThreadId, notify: Option<Notify>) -> Self {
         let panics = SharedCounter::new();
+        let panics_realtime = SharedCounter::new();
         Self {
             id,
             main,
@@ -78,10 +86,12 @@ impl Shared {
             notifier: Notifier::new(),
             holder: HolderToken::new(),
             audio_call: AtomicBool::new(false),
+            processor_live: AtomicBool::new(false),
             commands_lost: SharedCounter::new(),
             menus_lost: SharedCounter::new(),
             edits_lost: SharedCounter::new(),
             misthreaded: SharedCounter::new(),
+            misthreaded_realtime: SharedCounter::new(),
             deactivate_refused: SharedCounter::new(),
             refused_data: SharedCounter::new(),
             malformed_data: SharedCounter::new(),
@@ -90,6 +100,8 @@ impl Shared {
             borrowed: SharedCounter::new(),
             guard: PanicCounter::new(panics.clone()),
             panics,
+            guard_realtime: PanicCounter::new(panics_realtime.clone()),
+            panics_realtime,
             ring: std::array::from_fn(|_| Mutex::new_initialized(None)),
         }
     }
@@ -97,7 +109,12 @@ impl Shared {
     /// Runs `body` (a callback the plugin made) under the panic guard: a panic is counted, its payload is
     /// parked for the control side, and `refusal` is answered.
     pub(crate) fn guarded<R>(&self, refusal: R, body: impl FnOnce() -> R) -> R {
-        match self.guard.run(body) {
+        let guard = if self.counts_as_realtime() {
+            &self.guard_realtime
+        } else {
+            &self.guard
+        };
+        match guard.run(body) {
             Ok(r) => r,
             Err(payload) => {
                 self.dispose(payload);
@@ -139,12 +156,22 @@ impl Shared {
         }
     }
 
+    /// The panics of callbacks that ran off the realtime threads.
     pub(crate) fn panicked(&self) -> u64 {
         self.panics.get()
     }
 
+    /// The panics of callbacks that ran on a realtime thread.
+    pub(crate) fn panicked_realtime(&self) -> u64 {
+        self.panics_realtime.get()
+    }
+
     pub(crate) fn count_panic(&self) {
-        self.panics.add(1);
+        if self.counts_as_realtime() {
+            self.panics_realtime.add(1);
+        } else {
+            self.panics.add(1);
+        }
     }
 
     pub(crate) fn lot(&self) -> &Arc<Lot> {
@@ -163,8 +190,14 @@ impl Shared {
         self.deactivate_refused.add(1);
     }
 
+    /// The calls refused for their thread that came from a thread that is not realtime.
     pub(crate) fn misthreaded(&self) -> u64 {
         self.misthreaded.get()
+    }
+
+    /// The calls refused for their thread that came from a realtime thread.
+    pub(crate) fn misthreaded_realtime(&self) -> u64 {
+        self.misthreaded_realtime.get()
     }
 
     pub(crate) fn refused_while_borrowed(&self) -> u64 {
@@ -178,7 +211,11 @@ impl Shared {
 
     /// Counts a call from the wrong thread.
     pub(crate) fn refuse_thread(&self) {
-        self.misthreaded.add(1);
+        if self.counts_as_realtime() {
+            self.misthreaded_realtime.add(1);
+        } else {
+            self.misthreaded.add(1);
+        }
     }
 
     /// Whether the app should be woken after a raise, whatever thread raised it: only the first raise since
@@ -260,6 +297,17 @@ impl Shared {
             && (!self.main.is_current() || self.audio_call.load(Ordering::Relaxed))
     }
 
+    /// Marks an activation live or ended.
+    pub(crate) fn set_processor_live(&self, live: bool) {
+        self.processor_live.store(live, Ordering::Release);
+    }
+
+    /// Whether an event on the calling thread is the processor's to count: the thread is realtime and an
+    /// activation is live.
+    fn counts_as_realtime(&self) -> bool {
+        self.processor_live.load(Ordering::Acquire) && self.is_realtime()
+    }
+
     /// Whether the calling thread is realtime: it is the audio thread through `enter` or `enter_on_main_thread`, or runs
     /// inside a realtime scope.
     pub(crate) fn is_realtime(&self) -> bool {
@@ -271,5 +319,52 @@ impl Shared {
     /// plugin's main-thread methods).
     pub(crate) fn is_main_context(&self) -> bool {
         self.main.is_current() && !self.in_audio_call()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shared() -> Shared {
+        // SAFETY: a test thread stands in for the main thread; nothing here needs the real one.
+        let main = unsafe { tutti_rt_main_thread::MainThreadMarker::new_unchecked() }.thread();
+        Shared::new(InstanceId::next(), main, None)
+    }
+
+    #[test]
+    fn a_panic_and_a_wrong_thread_call_on_a_realtime_thread_are_the_processors_while_an_activation_is_live()
+     {
+        let shared = shared();
+        // No activation: a realtime thread's event is counted on the plugin's side.
+        {
+            let _scope = RealtimeScope::enter();
+            shared.refuse_thread();
+            shared.guarded((), || panic!("a callback of the app"));
+        }
+        assert_eq!((shared.misthreaded(), shared.panicked()), (1, 1));
+        assert_eq!(
+            (shared.misthreaded_realtime(), shared.panicked_realtime()),
+            (0, 0)
+        );
+        shared.set_processor_live(true);
+        {
+            let _scope = RealtimeScope::enter();
+            shared.refuse_thread();
+            shared.guarded((), || panic!("a callback of the app"));
+        }
+        assert_eq!(
+            (shared.misthreaded_realtime(), shared.panicked_realtime()),
+            (1, 1)
+        );
+        assert_eq!(
+            (shared.misthreaded(), shared.panicked()),
+            (1, 1),
+            "once each"
+        );
+        // Off the realtime threads the event is the plugin's again.
+        shared.refuse_thread();
+        assert_eq!(shared.misthreaded(), 2);
+        assert_eq!(shared.misthreaded_realtime(), 1);
     }
 }
