@@ -245,7 +245,7 @@ impl Lib {
         unsafe {
             (*self
                 .library
-                .get::<extern "C" fn(bool)>(b"tutti_test_set_unterminated_names ")
+                .get::<extern "C" fn(bool)>(b"tutti_test_set_unterminated_names\0")
                 .expect("tutti_test_set_unterminated_names"))(on);
         }
     }
@@ -387,7 +387,7 @@ impl Lib {
         unsafe {
             (*self
                 .library
-                .get::<extern "C" fn(Option<extern "C" fn()>)>(b"tutti_test_set_destroy_hook ")
+                .get::<extern "C" fn(Option<extern "C" fn()>)>(b"tutti_test_set_destroy_hook\0")
                 .expect("tutti_test_set_destroy_hook"))(hook)
         }
     }
