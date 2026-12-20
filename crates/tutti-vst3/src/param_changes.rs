@@ -19,6 +19,7 @@ use tutti_units::{Normalized, ParamId};
 /// One point of a parameter's change: its value at a frame of the block.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ParamPoint {
     /// The frame in the block, `0..frames`.
     pub offset: u32,

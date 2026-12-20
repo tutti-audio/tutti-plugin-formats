@@ -42,6 +42,7 @@ serde = { workspace = true, optional = true }
 [dev-dependencies]
 tutti-vst3-test-plugin = { path = "../../testing/tutti-vst3-test-plugin" }
 tutti-test-support.workspace = true
+serde_json.workspace = true
 
 # The atomics of the notice protocol (`src/notifier.rs`) and of the role's holder token (`src/role_token.rs`)
 # become loom's under the loom cfg flag, so their `loom_` tests model the shipped code. Only CI sets the flag:

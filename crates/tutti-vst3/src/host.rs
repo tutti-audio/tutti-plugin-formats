@@ -324,6 +324,7 @@ pub enum HostEvent {
 /// notice raised twice is one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Notices {
     /// `restartComponent`'s flags, ORed: the one reading of "the plugin asked for a restart".
     pub restart: RestartFlags,

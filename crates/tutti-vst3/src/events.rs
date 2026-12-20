@@ -202,6 +202,13 @@ impl NoteOff {
         }
     }
 
+    /// The tuning in cents.
+    #[must_use]
+    pub const fn with_tuning(mut self, cents: f32) -> Self {
+        self.tuning = cents;
+        self
+    }
+
     /// The id of the note.
     #[must_use]
     pub const fn with_note_id(mut self, id: NoteId) -> Self {
@@ -235,6 +242,13 @@ impl PolyPressure {
             pressure,
             note_id: None,
         }
+    }
+
+    /// The id of the note.
+    #[must_use]
+    pub const fn with_note_id(mut self, id: NoteId) -> Self {
+        self.note_id = Some(id);
+        self
     }
 }
 
@@ -558,6 +572,7 @@ impl FrameRate {
 /// The transport of a block (`ProcessContext`): every field is `Some` when its validity flag is set.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Transport {
     /// The sample rate; the setup's.
     pub sample_rate: f64,
