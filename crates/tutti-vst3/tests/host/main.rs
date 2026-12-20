@@ -22,6 +22,8 @@ mod over_release;
 mod params;
 mod process;
 mod realtime;
+#[cfg(target_os = "linux")]
+mod run_loop;
 mod state;
 
 #[global_allocator]
