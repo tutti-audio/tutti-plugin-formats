@@ -19,6 +19,8 @@
 //!
 //! The views of the units and the rest of the `vst/` interfaces arrive in later pieces.
 
+pub mod automation_state;
+pub mod channel_context;
 pub mod context_menu;
 pub mod controller;
 pub mod gui;
@@ -26,6 +28,8 @@ mod io;
 pub mod messaging;
 pub mod midi_mapping;
 pub mod note_expression;
+pub mod param_names;
+pub mod representation;
 #[cfg(target_os = "linux")]
 #[cfg_attr(docsrs, doc(cfg(target_os = "linux")))]
 pub mod run_loop;

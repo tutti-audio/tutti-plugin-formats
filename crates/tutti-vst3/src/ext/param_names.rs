@@ -1,0 +1,189 @@
+//! `IParameterFunctionName` (`ivstparameterfunctionname.h`) and `IRemapParamID` (`ivstremapparamid.h`): two ways
+//! to find a parameter without knowing its id.
+//!
+//! [`PluginParamFunction::param_for_function`] asks "which parameter is the compressor's gain reduction?" by the
+//! names of [`function_name`]; [`PluginRemapParam::compatible_param`] asks "which parameter of yours replaces
+//! parameter 5 of the plugin I am replacing you for?", so that automation of the old plugin plays on the new.
+//!
+//! # Errors
+//!
+//! [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput), without calling the plugin, for a function
+//! name with a NUL; [`ErrorKind::Refused`](crate::ErrorKind::Refused) for an answer other than `kResultOk` and
+//! `kResultFalse`; [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) for a parameter id above
+//! `0x7FFFFFFF` that is not `kNoParamId`.
+
+use std::ffi::CString;
+use std::fmt;
+use std::marker::PhantomData;
+
+use tutti_units::ParamId;
+use tutti_vst3_sys::ComPtr;
+use tutti_vst3_sys::Steinberg::Vst::{
+    IParameterFunctionName, IParameterFunctionNameTrait, IRemapParamID, IRemapParamIDTrait,
+};
+
+use crate::error::{Error, ErrorKind, Operation};
+use crate::id::{ClassId, UnitId, param_id};
+use crate::plugin::{Main, Parts};
+use crate::tresult::{Reading, read, refusal};
+
+/// The function names of `ivstparameterfunctionname.h` (`FunctionNameType`).
+pub mod function_name {
+    /// The compressor's gain reduction (`kCompGainReduction`).
+    pub const COMP_GAIN_REDUCTION: &str = "Comp:GainReduction";
+    /// The compressor's greatest gain reduction (`kCompGainReductionMax`).
+    pub const COMP_GAIN_REDUCTION_MAX: &str = "Comp:GainReductionMax";
+    /// The compressor's held peak of gain reduction (`kCompGainReductionPeakHold`).
+    pub const COMP_GAIN_REDUCTION_PEAK_HOLD: &str = "Comp:GainReductionPeakHold";
+    /// The compressor's reset of its greatest gain reduction (`kCompResetGainReductionMax`).
+    pub const COMP_RESET_GAIN_REDUCTION_MAX: &str = "Comp:ResetGainReductionMax";
+    /// Low latency mode, 0 off and 1 on (`kLowLatencyMode`).
+    pub const LOW_LATENCY_MODE: &str = "LowLatencyMode";
+    /// The mix of dry and wet signal, 0 dry to 1 wet (`kDryWetMix`).
+    pub const DRY_WET_MIX: &str = "DryWetMix";
+    /// Randomization of some parameters (`kRandomize`).
+    pub const RANDOMIZE: &str = "Randomize";
+    /// A panner's center on the left to right axis (`kPanPosCenterX`).
+    pub const PAN_POS_CENTER_X: &str = "PanPosCenterX";
+    /// A panner's center on the front to rear axis (`kPanPosCenterY`).
+    pub const PAN_POS_CENTER_Y: &str = "PanPosCenterY";
+    /// A panner's center on the bottom to top axis (`kPanPosCenterZ`).
+    pub const PAN_POS_CENTER_Z: &str = "PanPosCenterZ";
+}
+
+/// The `kNoParamId` the header uses for "none".
+const NO_PARAM_ID: u32 = u32::MAX;
+
+fn answered(
+    op: Operation,
+    r: i32,
+    id: u32,
+    reason: &'static str,
+) -> Result<Option<ParamId>, Error> {
+    match read(r) {
+        Reading::Ok if id == NO_PARAM_ID => Ok(None),
+        Reading::Ok => param_id(id)
+            .map(Some)
+            .ok_or_else(|| Error::malformed(op, "the plugin gave a parameter id above 0x7FFFFFFF")),
+        Reading::False => Ok(None),
+        _ => Err(refusal(op, r, reason)),
+    }
+}
+
+/// The parameters by function (`IParameterFunctionName`): the view
+/// [`Plugin::param_function`](crate::plugin::Plugin::param_function) gives.
+///
+/// The call is `[UI-thread & (Initialized | Connected)]`, and the view is `!Send`.
+pub struct PluginParamFunction<'a, C> {
+    controller: ComPtr<IParameterFunctionName>,
+    _parts: PhantomData<Parts<'a>>,
+    _context: PhantomData<(C, *const ())>,
+}
+
+impl<C> fmt::Debug for PluginParamFunction<'_, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PluginParamFunction")
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a, C: Main> PluginParamFunction<'a, C> {
+    pub(crate) fn new(parts: Parts<'a>) -> Option<Self> {
+        Some(Self {
+            controller: parts.controller?.cast::<IParameterFunctionName>()?,
+            _parts: PhantomData,
+            _context: PhantomData,
+        })
+    }
+
+    /// The parameter of the unit `unit` that has the function `function` (`getParameterIDFromFunctionName`);
+    /// `None` when the plugin answers `kResultFalse` or gives `kNoParamId`.
+    ///
+    /// # Errors
+    ///
+    /// As the module docs say.
+    pub fn param_for_function(
+        &self,
+        unit: UnitId,
+        function: &str,
+    ) -> Result<Option<ParamId>, Error> {
+        let op = Operation::ParamFunction;
+        let name = CString::new(function).map_err(|_| {
+            Error::new(op, ErrorKind::InvalidInput, "the function name holds a NUL")
+        })?;
+        let mut id = NO_PARAM_ID;
+        // SAFETY: `[UI-thread & (Initialized | Connected)]`; `name` is NUL-terminated and `id` is the plugin's
+        // in-out parameter.
+        let r = unsafe {
+            self.controller
+                .getParameterIDFromFunctionName(unit.get(), name.as_ptr(), &mut id)
+        };
+        answered(
+            op,
+            r,
+            id,
+            "the plugin refused to name the function's parameter",
+        )
+    }
+}
+
+/// The parameters that replace another plugin's (`IRemapParamID`): the view
+/// [`Plugin::remap_param`](crate::plugin::Plugin::remap_param) gives.
+///
+/// The call is `[UI-thread & Initialized]`, and the view is `!Send`.
+pub struct PluginRemapParam<'a, C> {
+    controller: ComPtr<IRemapParamID>,
+    _parts: PhantomData<Parts<'a>>,
+    _context: PhantomData<(C, *const ())>,
+}
+
+impl<C> fmt::Debug for PluginRemapParam<'_, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PluginRemapParam").finish_non_exhaustive()
+    }
+}
+
+impl<'a, C: Main> PluginRemapParam<'a, C> {
+    pub(crate) fn new(parts: Parts<'a>) -> Option<Self> {
+        Some(Self {
+            controller: parts.controller?.cast::<IRemapParamID>()?,
+            _parts: PhantomData,
+            _context: PhantomData,
+        })
+    }
+
+    /// The parameter of this plugin that replaces the parameter `old` of the plugin `replaced`
+    /// (`getCompatibleParamID`); `None` when the plugin answers `kResultFalse`. For a VST 2 plugin `old` is a
+    /// parameter's index.
+    ///
+    /// # Errors
+    ///
+    /// As the module docs say.
+    pub fn compatible_param(
+        &self,
+        replaced: &ClassId,
+        old: ParamId,
+    ) -> Result<Option<ParamId>, Error> {
+        let op = Operation::RemapParam;
+        let tuid = replaced.to_tuid();
+        let mut id = NO_PARAM_ID;
+        // SAFETY: `[UI-thread & Initialized]`; `tuid` is a 16-byte id and `id` is the plugin's out-parameter.
+        let r = unsafe {
+            self.controller
+                .getCompatibleParamID(&tuid, old.get(), &mut id)
+        };
+        match read(r) {
+            // The header: `newParamID` is "undefined" unless the answer is `kResultTrue`, and `kNoParamId` is a
+            // reading the answer already gave.
+            Reading::Ok => param_id(id).map(Some).ok_or_else(|| {
+                Error::malformed(op, "the plugin gave a parameter id above 0x7FFFFFFF")
+            }),
+            Reading::False => Ok(None),
+            _ => Err(refusal(
+                op,
+                r,
+                "the plugin refused to name the compatible parameter",
+            )),
+        }
+    }
+}

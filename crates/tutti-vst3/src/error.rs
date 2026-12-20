@@ -134,6 +134,18 @@ pub enum Operation {
     MidiMapping,
     /// Telling the plugin of live MIDI controller input.
     MidiLearn,
+    /// Giving the plugin its channel context.
+    ChannelContext,
+    /// Asking the plugin for its XML representation.
+    XmlRepresentation,
+    /// Telling the plugin the automation state.
+    AutomationState,
+    /// Asking the plugin whether it can be prefetched.
+    Prefetchable,
+    /// Asking the plugin for the parameter of a function name.
+    ParamFunction,
+    /// Asking the plugin for the parameter that replaces another plugin's.
+    RemapParam,
     /// Saving the data of a program or a unit (`getProgramData`, `getUnitData`).
     ProgramDataSave,
     /// Loading the data of a program or a unit (`setProgramData`, `setUnitData`, `setUnitProgramData`).
@@ -191,6 +203,12 @@ impl fmt::Display for Operation {
             Self::PhysicalUi => "read the physical UI mapping",
             Self::MidiMapping => "read the MIDI mapping",
             Self::MidiLearn => "send live MIDI input to the plugin",
+            Self::ChannelContext => "give the channel context",
+            Self::XmlRepresentation => "get the XML representation",
+            Self::AutomationState => "set the automation state",
+            Self::Prefetchable => "read the prefetch support",
+            Self::ParamFunction => "find a parameter by its function",
+            Self::RemapParam => "find the compatible parameter",
             Self::ProgramDataSave => "save the data of a program or a unit",
             Self::ProgramDataLoad => "load the data of a program or a unit",
         })

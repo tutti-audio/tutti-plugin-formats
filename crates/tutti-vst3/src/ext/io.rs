@@ -17,14 +17,14 @@ pub(crate) type Reasons = (&'static str, &'static str, &'static str);
 pub(crate) const MAX_BLOB_LEN: usize = crate::ext::state::MAX_BLOB_LEN;
 
 /// Runs `call` with a stream the plugin writes into `out`. The first failure of the stream is the error, else
-/// the plugin's answer: only `kResultOk` is success.
-pub(crate) fn save(
+/// the plugin's answer is the value: the caller reads it.
+pub(crate) fn save_answer(
     parts: &Parts<'_>,
     operation: Operation,
     reasons: Reasons,
     out: &mut dyn WriteSeek,
     call: impl FnOnce(*mut IBStream) -> tresult,
-) -> Result<(), Error> {
+) -> Result<tresult, Error> {
     let stream = StreamHandle::writer(
         out,
         parts.main.thread(),
@@ -33,6 +33,18 @@ pub(crate) fn save(
     );
     let answer = call(stream.as_ptr());
     stream.finish(operation, true, reasons)?;
+    Ok(answer)
+}
+
+/// [`save_answer`], where only `kResultOk` is success.
+pub(crate) fn save(
+    parts: &Parts<'_>,
+    operation: Operation,
+    reasons: Reasons,
+    out: &mut dyn WriteSeek,
+    call: impl FnOnce(*mut IBStream) -> tresult,
+) -> Result<(), Error> {
+    let answer = save_answer(parts, operation, reasons, out, call)?;
     only_ok(operation, answer, reasons.2)
 }
 

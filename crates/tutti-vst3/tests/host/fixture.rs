@@ -258,6 +258,14 @@ impl Lib {
         }
     }
 
+    /// Reads from (`op` 0, the `tresult`) or lets go of (`op` 1) the attribute list the plugin kept; -1000 if
+    /// none is kept.
+    pub(crate) fn extra_kept(&self, op: u32) -> i32 {
+        let f: unsafe extern "C" fn(u32) -> i32 = self.symbol(b"tutti_test_extra_kept\0");
+        // SAFETY: the plugin reads or releases its own kept list.
+        unsafe { f(op) }
+    }
+
     /// Chooses the editor view's optional interfaces and modes (`view_ext` bits).
     pub(crate) fn set_view_exts(&self, bits: u32) {
         let f: extern "C" fn(u32) = self.symbol(b"tutti_test_set_view_exts\0");

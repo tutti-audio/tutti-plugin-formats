@@ -32,15 +32,17 @@ use tutti_vst3_sys::ComRef;
 use tutti_vst3_sys::Guid;
 use tutti_vst3_sys::Interface;
 use tutti_vst3_sys::Steinberg::Vst::{
-    IKeyswitchController, IMidiLearn, IMidiLearn2, IMidiMapping, IMidiMapping2,
-    INoteExpressionController, INoteExpressionPhysicalUIMapping, IProgramListData, IUnitData,
-    IUnitInfo, KeyswitchInfo, Midi1ControllerParamIDAssignment,
-    Midi1ControllerParamIDAssignmentList, Midi2Controller, Midi2ControllerParamIDAssignment,
-    Midi2ControllerParamIDAssignmentList, NoteExpressionTypeInfo, PhysicalUIMapList, ProgramListID,
-    ProgramListInfo, String128, TChar, UnitID, UnitInfo,
+    ChannelContext, IAttributeList, IAttributeListTrait, IAutomationState, IKeyswitchController,
+    IMidiLearn, IMidiLearn2, IMidiMapping, IMidiMapping2, INoteExpressionController,
+    INoteExpressionPhysicalUIMapping, IParameterFunctionName, IPrefetchableSupport,
+    IProgramListData, IRemapParamID, IUnitData, IUnitInfo, IXmlRepresentationController,
+    KeyswitchInfo, Midi1ControllerParamIDAssignment, Midi1ControllerParamIDAssignmentList,
+    Midi2Controller, Midi2ControllerParamIDAssignment, Midi2ControllerParamIDAssignmentList,
+    NoteExpressionTypeInfo, PhysicalUIMapList, ProgramListID, ProgramListInfo, RepresentationInfo,
+    String128, TChar, UnitID, UnitInfo,
 };
 use tutti_vst3_sys::Steinberg::{
-    FIDString, IBStream, IBStreamTrait, kInvalidArgument, kResultFalse, kResultOk, tresult,
+    FIDString, IBStream, IBStreamTrait, TUID, kInvalidArgument, kResultFalse, kResultOk, tresult,
 };
 
 use crate::object::Info;
@@ -69,6 +71,18 @@ pub mod extra_ext {
     pub const MIDI_LEARN: u32 = 1 << 8;
     /// The instrument answers `IMidiLearn2`.
     pub const MIDI_LEARN2: u32 = 1 << 9;
+    /// The gain controller answers `IInfoListener`.
+    pub const INFO_LISTENER: u32 = 1 << 10;
+    /// The gain controller answers `IXmlRepresentationController`.
+    pub const XML: u32 = 1 << 11;
+    /// The gain controller answers `IAutomationState`.
+    pub const AUTOMATION_STATE: u32 = 1 << 12;
+    /// The components answer `IPrefetchableSupport`.
+    pub const PREFETCHABLE: u32 = 1 << 13;
+    /// The gain controller answers `IParameterFunctionName`.
+    pub const FUNCTION_NAME: u32 = 1 << 14;
+    /// The gain controller answers `IRemapParamID`.
+    pub const REMAP: u32 = 1 << 15;
 }
 
 /// Bits of `tutti_test_set_extra_fault`: answers that break a rule. All are off by default.
@@ -165,6 +179,26 @@ pub mod extra_fault {
     pub const M2_RESERVED_BIT: u64 = 1 << 44;
     /// The MIDI learn calls answer `kResultFalse`.
     pub const LEARN_REFUSES: u64 = 1 << 45;
+    /// `setChannelContextInfos` keeps a reference to the list (see `tutti_test_extra_kept`).
+    pub const CHANNEL_KEEP: u64 = 1 << 46;
+    /// `setChannelContextInfos` answers `kResultFalse`.
+    pub const CHANNEL_REFUSES: u64 = 1 << 47;
+    /// `getXmlRepresentationStream` answers `kResultFalse` for every remote.
+    pub const XML_FALSE: u64 = 1 << 48;
+    /// `getXmlRepresentationStream` answers `kInvalidArgument`.
+    pub const XML_INVALID: u64 = 1 << 49;
+    /// `setAutomationState` answers `kResultFalse`.
+    pub const AUTOMATION_REFUSES: u64 = 1 << 50;
+    /// `getPrefetchableSupport` answers 2 (not yet prefetchable).
+    pub const PREFETCH_NOT_YET: u64 = 1 << 51;
+    /// `getPrefetchableSupport` answers `kResultOk` with 7.
+    pub const PREFETCH_BAD: u64 = 1 << 52;
+    /// `getPrefetchableSupport` answers `kResultFalse`.
+    pub const PREFETCH_REFUSES: u64 = 1 << 53;
+    /// "DryWetMix" answers `kResultOk` with the parameter id 0x80000001.
+    pub const FUNCTION_ID_HIGH: u64 = 1 << 54;
+    /// `getCompatibleParamID` answers `kResultOk` with the parameter id 0x80000001.
+    pub const REMAP_ID_HIGH: u64 = 1 << 55;
 }
 
 /// The values of the `a` of an [`kind::EXTRA_CALL`] record.
@@ -184,6 +218,29 @@ pub mod extra_call {
     pub const LEARN2_MIDI2: i64 = 6;
     /// `IMidiLearn2::onLiveMidi1ControllerInput`: `b` is `bus << 24 | channel << 16 | controller`.
     pub const LEARN2_MIDI1: i64 = 7;
+    /// `IInfoListener::setChannelContextInfos`: `b` 1 if the list is non-null.
+    pub const CHANNEL_CONTEXT: i64 = 8;
+    /// An integer key of the channel context: `b` the key (0 "channel uid length", 1 "channel runtime id", 2
+    /// "channel name length", 3 "channel color", 4 "channel index", 5 "channel index namespace order", 6
+    /// "channel index namespace length", 7 "channel plugin location"), `y` its value. Only keys the list has.
+    pub const CHANNEL_INT: i64 = 9;
+    /// A text key of the channel context: `b` the key (0 "channel uid", 1 "channel name", 2 "channel index
+    /// namespace"); a `TEXT` record with its text follows.
+    pub const CHANNEL_TEXT: i64 = 10;
+    /// The binary key "channel image": `b` its length, `y` its first byte; the bytes are
+    /// `tutti_test_extra_received`.
+    pub const CHANNEL_BINARY: i64 = 11;
+    /// `IXmlRepresentationController::getXmlRepresentationStream`: `b` 1 for the answer `kResultOk`; four
+    /// `TEXT` records follow (vendor, name, version, host).
+    pub const XML: i64 = 12;
+    /// `IAutomationState::setAutomationState`: `b` the state.
+    pub const AUTOMATION_STATE: i64 = 13;
+    /// `IParameterFunctionName::getParameterIDFromFunctionName`: `b` the unit; a `TEXT` record with the
+    /// function name follows.
+    pub const FUNCTION_NAME: i64 = 14;
+    /// `IRemapParamID::getCompatibleParamID`: `b` the old id, `y` the first four bytes of the class id as a
+    /// number.
+    pub const REMAP: i64 = 15;
 }
 
 pub(crate) static EXTRA_EXTS: AtomicU32 = AtomicU32::new(0);
@@ -231,6 +288,16 @@ pub(crate) fn denied(iid: &Guid) -> bool {
         || off(iid, &IMidiMapping2::IID, extra_ext::MIDI_MAPPING2)
         || off(iid, &IMidiLearn::IID, extra_ext::MIDI_LEARN)
         || off(iid, &IMidiLearn2::IID, extra_ext::MIDI_LEARN2)
+        || off(
+            iid,
+            &ChannelContext::IInfoListener::IID,
+            extra_ext::INFO_LISTENER,
+        )
+        || off(iid, &IXmlRepresentationController::IID, extra_ext::XML)
+        || off(iid, &IAutomationState::IID, extra_ext::AUTOMATION_STATE)
+        || off(iid, &IPrefetchableSupport::IID, extra_ext::PREFETCHABLE)
+        || off(iid, &IParameterFunctionName::IID, extra_ext::FUNCTION_NAME)
+        || off(iid, &IRemapParamID::IID, extra_ext::REMAP)
         || off(
             iid,
             &INoteExpressionPhysicalUIMapping::IID,
@@ -988,12 +1055,216 @@ pub(crate) mod midi {
     }
 }
 
+/// `IInfoListener`, `IXmlRepresentationController`, `IAutomationState`, `IPrefetchableSupport`,
+/// `IParameterFunctionName` and `IRemapParamID`.
+///
+/// `getXmlRepresentationStream` writes `<vstXML/>`, and answers `kResultFalse` for the vendor "Nobody".
+/// `getPrefetchableSupport` answers 1. `getParameterIDFromFunctionName` answers parameter 9 for
+/// "Comp:GainReduction" in unit 0 and 17 for "DryWetMix" in unit 1, `kResultOk` with `kNoParamId` for
+/// "Randomize", and `kResultFalse` for any other. `getCompatibleParamID` answers parameter 7 for the old id 3
+/// of the class "Tutti Test Gain" and `kResultFalse` for any other.
+pub(crate) mod context {
+    use super::*;
+    use crate::com::Held;
+    use crate::record::push_text;
+    use tutti_vst3_sys::ComPtr;
+
+    static KEPT: Mutex<Option<Held<IAttributeList>>> = Mutex::new(None);
+
+    const INTS: [&CStr; 8] = [
+        c"channel uid length",
+        c"channel runtime id",
+        c"channel name length",
+        c"channel color",
+        c"channel index",
+        c"channel index namespace order",
+        c"channel index namespace length",
+        c"channel plugin location",
+    ];
+    const TEXTS: [&CStr; 3] = [c"channel uid", c"channel name", c"channel index namespace"];
+
+    pub(crate) unsafe fn set(info: &Info, list: *mut IAttributeList) -> tresult {
+        call(
+            info,
+            extra_call::CHANNEL_CONTEXT,
+            i64::from(!list.is_null()),
+            0.0,
+        );
+        let Some(list_ref) = ComRef::from_raw(list) else {
+            return kInvalidArgument;
+        };
+        for (i, key) in INTS.iter().enumerate() {
+            let mut value = 0i64;
+            if list_ref.getInt(key.as_ptr(), &mut value) == kResultOk {
+                call(info, extra_call::CHANNEL_INT, i as i64, value as f64);
+            }
+        }
+        for (i, key) in TEXTS.iter().enumerate() {
+            let mut buf = [0u16; 128];
+            if list_ref.getString(key.as_ptr(), buf.as_mut_ptr(), 256) == kResultOk {
+                call(info, extra_call::CHANNEL_TEXT, i as i64, 0.0);
+                push_text(info.id, &crate::text::read_z(buf.as_ptr(), 128));
+            }
+        }
+        let mut data: *const c_void = std::ptr::null();
+        let mut len = 0u32;
+        if list_ref.getBinary(c"channel image".as_ptr(), &mut data, &mut len) == kResultOk
+            && !data.is_null()
+        {
+            let bytes = std::slice::from_raw_parts(data.cast::<u8>(), len as usize);
+            call(
+                info,
+                extra_call::CHANNEL_BINARY,
+                i64::from(len),
+                f64::from(bytes.first().copied().unwrap_or(0)),
+            );
+            *RECEIVED.lock().unwrap_or_else(PoisonError::into_inner) = Some(bytes.to_vec());
+        }
+        if fault(extra_fault::CHANNEL_KEEP) {
+            *KEPT.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(Held(list_ref.to_com_ptr()));
+        }
+        if fault(extra_fault::CHANNEL_REFUSES) {
+            kResultFalse
+        } else {
+            kResultOk
+        }
+    }
+
+    /// `op` 0 reads "channel index" from the kept list and answers the `tresult`; 1 lets the list go.
+    pub(crate) unsafe fn kept(op: u32) -> i32 {
+        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        match (op, kept.as_ref()) {
+            (0, Some(list)) => {
+                let mut value = 0i64;
+                list.0.getInt(c"channel index".as_ptr(), &mut value)
+            }
+            (1, Some(_)) => {
+                *kept = None;
+                0
+            }
+            _ => -1000,
+        }
+    }
+
+    pub(crate) unsafe fn xml(
+        info: &Info,
+        rep: *mut RepresentationInfo,
+        stream: *mut IBStream,
+    ) -> tresult {
+        let rep = &*rep;
+        let field = |f: &[std::ffi::c_char; 64]| {
+            let bytes: Vec<u8> = f.iter().map(|&b| b as u8).take_while(|&b| b != 0).collect();
+            utf16(&String::from_utf8_lossy(&bytes))
+        };
+        let vendor = field(&rep.vendor);
+        let nobody = vendor == utf16("Nobody");
+        let r = if fault(extra_fault::XML_INVALID) {
+            kInvalidArgument
+        } else if fault(extra_fault::XML_FALSE) || nobody {
+            kResultFalse
+        } else {
+            let _ = write_all(stream, b"<vstXML/>");
+            kResultOk
+        };
+        call(info, extra_call::XML, i64::from(r == kResultOk), 0.0);
+        for units in [
+            vendor,
+            field(&rep.name),
+            field(&rep.version),
+            field(&rep.host),
+        ] {
+            push_text(info.id, &units);
+        }
+        r
+    }
+
+    pub(crate) fn automation(info: &Info, state: i32) -> tresult {
+        call(info, extra_call::AUTOMATION_STATE, i64::from(state), 0.0);
+        if fault(extra_fault::AUTOMATION_REFUSES) {
+            kResultFalse
+        } else {
+            kResultOk
+        }
+    }
+
+    pub(crate) unsafe fn prefetch(out: *mut u32) -> tresult {
+        if fault(extra_fault::PREFETCH_REFUSES) {
+            return kResultFalse;
+        }
+        *out = if fault(extra_fault::PREFETCH_BAD) {
+            7
+        } else if fault(extra_fault::PREFETCH_NOT_YET) {
+            2
+        } else {
+            1
+        };
+        kResultOk
+    }
+
+    pub(crate) unsafe fn function(
+        info: &Info,
+        unit: UnitID,
+        name: FIDString,
+        out: *mut u32,
+    ) -> tresult {
+        let key = if name.is_null() {
+            &[][..]
+        } else {
+            CStr::from_ptr(name).to_bytes()
+        };
+        call(info, extra_call::FUNCTION_NAME, i64::from(unit), 0.0);
+        push_text(info.id, &utf16(&String::from_utf8_lossy(key)));
+        match (unit, key) {
+            (0, b"Comp:GainReduction") => *out = 9,
+            (1, b"DryWetMix") => {
+                *out = if fault(extra_fault::FUNCTION_ID_HIGH) {
+                    0x8000_0001
+                } else {
+                    17
+                };
+            }
+            (_, b"Randomize") => *out = u32::MAX,
+            _ => return kResultFalse,
+        }
+        kResultOk
+    }
+
+    pub(crate) unsafe fn remap(
+        info: &Info,
+        class: *const TUID,
+        old: u32,
+        out: *mut u32,
+    ) -> tresult {
+        let bytes = crate::com::tuid_bytes(&*class);
+        call(
+            info,
+            extra_call::REMAP,
+            i64::from(old),
+            f64::from(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])),
+        );
+        if bytes == crate::ids::GAIN_CLASS && old == 3 {
+            *out = if fault(extra_fault::REMAP_ID_HIGH) {
+                0x8000_0001
+            } else {
+                7
+            };
+            kResultOk
+        } else {
+            kResultFalse
+        }
+    }
+
+    #[allow(dead_code, reason = "names the pointer type the kept list holds")]
+    type KeptList = ComPtr<IAttributeList>;
+}
+
 /// Implements the interfaces of this module that sit on a controller, for a type with an `info: Info` field.
 macro_rules! extras_controller {
     ($t:ty) => {
         const _: () = {
             use tutti_vst3_sys::Steinberg::Vst::*;
-            use tutti_vst3_sys::Steinberg::{FIDString, IBStream, tresult};
+            use tutti_vst3_sys::Steinberg::{FIDString, IBStream, TUID, tresult};
             use $crate::extras::unit_info as u;
             impl IUnitInfoTrait for $t {
                 unsafe fn getUnitCount(&self) -> i32 {
@@ -1167,6 +1438,50 @@ macro_rules! extras_controller {
                     $crate::extras::midi::learn1(&self.info, busIndex, channel, midiCC)
                 }
             }
+            impl ChannelContext::IInfoListenerTrait for $t {
+                unsafe fn setChannelContextInfos(&self, list: *mut IAttributeList) -> tresult {
+                    $crate::extras::context::set(&self.info, list)
+                }
+            }
+            impl IXmlRepresentationControllerTrait for $t {
+                unsafe fn getXmlRepresentationStream(
+                    &self,
+                    info: *mut RepresentationInfo,
+                    stream: *mut IBStream,
+                ) -> tresult {
+                    $crate::extras::context::xml(&self.info, info, stream)
+                }
+            }
+            impl IAutomationStateTrait for $t {
+                unsafe fn setAutomationState(&self, state: i32) -> tresult {
+                    $crate::extras::context::automation(&self.info, state)
+                }
+            }
+            impl IParameterFunctionNameTrait for $t {
+                unsafe fn getParameterIDFromFunctionName(
+                    &self,
+                    unitID: UnitID,
+                    functionName: FIDString,
+                    paramID: *mut ParamID,
+                ) -> tresult {
+                    $crate::extras::context::function(&self.info, unitID, functionName, paramID)
+                }
+            }
+            impl IRemapParamIDTrait for $t {
+                unsafe fn getCompatibleParamID(
+                    &self,
+                    pluginToReplaceUID: *const TUID,
+                    oldParamID: ParamID,
+                    newParamID: *mut ParamID,
+                ) -> tresult {
+                    $crate::extras::context::remap(
+                        &self.info,
+                        pluginToReplaceUID,
+                        oldParamID,
+                        newParamID,
+                    )
+                }
+            }
         };
     };
 }
@@ -1249,6 +1564,14 @@ macro_rules! extras_component {
                     midiCC: CtrlNumber,
                 ) -> tresult {
                     $crate::extras::midi::learn2_midi1(&self.info, index, channel, midiCC)
+                }
+            }
+            impl IPrefetchableSupportTrait for $t {
+                unsafe fn getPrefetchableSupport(
+                    &self,
+                    prefetchable: *mut PrefetchableSupport,
+                ) -> tresult {
+                    $crate::extras::context::prefetch(prefetchable)
                 }
             }
         };

@@ -451,6 +451,59 @@ impl Drop for LentMessage {
     }
 }
 
+/// An attribute list the app lends to a plugin for one call (the channel context). The same rules as
+/// [`LentMessage`]: it is parked, inert, in the plugin's lot, never freed while the module lives, and taken back
+/// by the next list when the plugin's references look balanced.
+pub(crate) struct LentList {
+    object: Option<PinnedWrapper<Attributes>>,
+    ended: Arc<AtomicBool>,
+    shared: Arc<Shared>,
+}
+
+impl LentList {
+    pub(crate) fn new(
+        shared: &Arc<Shared>,
+        items: impl IntoIterator<Item = (CString, Item)>,
+    ) -> Self {
+        let items: Vec<(CString, Item)> = items.into_iter().collect();
+        if let Some(object) = shared.lot().take::<PinnedWrapper<Attributes>>() {
+            object.replace(items);
+            let ended = object.own.ended.clone().expect("a lent list has its flag");
+            ended.store(false, Ordering::Release);
+            return Self {
+                object: Some(object),
+                ended,
+                shared: Arc::clone(shared),
+            };
+        }
+        let (own, ended) = Own::lent(Some(shared));
+        let list = Attributes::new(own);
+        list.replace(items);
+        Self {
+            object: Some(PinnedWrapper::new(list)),
+            ended,
+            shared: Arc::clone(shared),
+        }
+    }
+
+    pub(crate) fn as_ptr(&self) -> *mut IAttributeList {
+        self.object
+            .as_ref()
+            .and_then(|o| o.as_com_ref::<IAttributeList>())
+            .map_or(std::ptr::null_mut(), |r| r.as_ptr())
+    }
+}
+
+impl Drop for LentList {
+    fn drop(&mut self) {
+        self.ended.store(true, Ordering::Release);
+        if let Some(object) = self.object.take() {
+            let fate = standing(&object);
+            retire(Some(self.shared.lot()), object, fate);
+        }
+    }
+}
+
 impl Class for Message {
     type Interfaces = (IMessage,);
 }

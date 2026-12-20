@@ -499,6 +499,13 @@ pub unsafe extern "C" fn tutti_test_extra_received(buf: *mut u8, cap: u32) -> i6
     }
 }
 
+/// Reads from, or lets go of, the attribute list [`extra_fault::CHANNEL_KEEP`] kept: `op` 0 reads
+/// "channel index" and answers the `tresult`, `op` 1 lets the list go (0); -1000 if none is kept.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_extra_kept(op: u32) -> i32 {
+    extras::context::kept(op)
+}
+
 /// Chooses the view's optional interfaces and modes ([`view_ext`]). The default is none.
 #[unsafe(no_mangle)]
 pub extern "C" fn tutti_test_set_view_exts(bits: u32) {

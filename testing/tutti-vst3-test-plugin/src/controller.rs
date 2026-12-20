@@ -677,6 +677,11 @@ impl Class for Ctrl {
         INoteExpressionPhysicalUIMapping,
         IMidiMapping,
         IMidiLearn,
+        tutti_vst3_sys::Steinberg::Vst::ChannelContext::IInfoListener,
+        tutti_vst3_sys::Steinberg::Vst::IXmlRepresentationController,
+        tutti_vst3_sys::Steinberg::Vst::IAutomationState,
+        tutti_vst3_sys::Steinberg::Vst::IParameterFunctionName,
+        tutti_vst3_sys::Steinberg::Vst::IRemapParamID,
     );
 }
 

@@ -143,6 +143,7 @@ impl Class for Comp {
         tutti_vst3_sys::Steinberg::Vst::IUnitData,
         tutti_vst3_sys::Steinberg::Vst::IMidiMapping2,
         tutti_vst3_sys::Steinberg::Vst::IMidiLearn2,
+        tutti_vst3_sys::Steinberg::Vst::IPrefetchableSupport,
     );
 }
 

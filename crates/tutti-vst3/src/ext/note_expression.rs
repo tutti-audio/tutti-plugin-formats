@@ -19,8 +19,8 @@
 //! event bus (a bus is not limited to 16 channels), a bus is its index in the plugin's event buses.
 //!
 //! When the plugin changes what a channel has (a preset, say) it tells the host with
-//! [`Changed::NOTE_EXPRESSION_CHANGED`](crate::host::Changed::NOTE_EXPRESSION_CHANGED) (`kNoteExpressionChanged`) or
-//! [`Changed::KEYSWITCH_CHANGED`](crate::host::Changed::KEYSWITCH_CHANGED) (`kKeyswitchChanged`); the app lists them again.
+//! [`RestartFlags::NOTE_EXPRESSION_CHANGED`](crate::host::RestartFlags::NOTE_EXPRESSION_CHANGED) (`kNoteExpressionChanged`) or
+//! [`RestartFlags::KEYSWITCH_CHANGED`](crate::host::RestartFlags::KEYSWITCH_CHANGED) (`kKeyswitchChanged`); the app lists them again.
 //!
 //! # Values from the plugin
 //!

@@ -9,7 +9,7 @@
 //!
 //! [`PluginMidiLearn`] is the other way: the host tells the plugin about live controller input, so that the plugin
 //! can assign a parameter to it. The plugin answers with
-//! [`Changed::MIDI_CC_ASSIGNMENT_CHANGED`](crate::host::Changed::MIDI_CC_ASSIGNMENT_CHANGED); the app then asks for
+//! [`RestartFlags::MIDI_CC_ASSIGNMENT_CHANGED`](crate::host::RestartFlags::MIDI_CC_ASSIGNMENT_CHANGED); the app then asks for
 //! the assignments again.
 //!
 //! # Values from the plugin

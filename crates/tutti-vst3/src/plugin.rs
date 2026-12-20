@@ -63,11 +63,15 @@ use crate::error::{
     ActivateError, CloseError, ConfigureError, DeactivateError, Error, ErrorKind, Operation,
 };
 use crate::events::{ContextRequirements, EventCapacity};
+use crate::ext::automation_state::{PluginAutomationState, PluginPrefetchable};
+use crate::ext::channel_context::PluginChannelContext;
 use crate::ext::controller::PluginParams;
 use crate::ext::gui::{GuiEnv, GuiSlot, PluginGui};
 use crate::ext::messaging::PluginMessaging;
 use crate::ext::midi_mapping::{PluginMidiLearn, PluginMidiMapping};
 use crate::ext::note_expression::{PluginKeyswitches, PluginNoteExpressions, PluginPhysicalUi};
+use crate::ext::param_names::{PluginParamFunction, PluginRemapParam};
+use crate::ext::representation::PluginXmlRepresentation;
 use crate::ext::state::PluginState;
 use crate::ext::unit::{PluginProgramData, PluginUnitData, PluginUnits};
 use crate::factory::Factory;
@@ -1911,6 +1915,42 @@ impl<S: Main> Plugin<S> {
     /// [`ext::midi_mapping`](crate::ext::midi_mapping).
     pub fn midi_learn(&mut self) -> Option<PluginMidiLearn<'_, S>> {
         PluginMidiLearn::new(self.inner.parts())
+    }
+
+    /// The plugin's channel context listener, `None` when its controller has no `IInfoListener`. See
+    /// [`ext::channel_context`](crate::ext::channel_context).
+    pub fn channel_context(&mut self) -> Option<PluginChannelContext<'_, S>> {
+        PluginChannelContext::new(self.inner.parts())
+    }
+
+    /// The plugin's XML representation, `None` when its controller has no `IXmlRepresentationController`.
+    /// See [`ext::representation`](crate::ext::representation).
+    pub fn xml_representation(&mut self) -> Option<PluginXmlRepresentation<'_, S>> {
+        PluginXmlRepresentation::new(self.inner.parts())
+    }
+
+    /// The plugin's automation state listener, `None` when its controller has no `IAutomationState`. See
+    /// [`ext::automation_state`](crate::ext::automation_state).
+    pub fn automation_state(&mut self) -> Option<PluginAutomationState<'_, S>> {
+        PluginAutomationState::new(self.inner.parts())
+    }
+
+    /// The plugin's prefetch support, `None` when its component has no `IPrefetchableSupport`. See
+    /// [`ext::automation_state`](crate::ext::automation_state).
+    pub fn prefetchable(&mut self) -> Option<PluginPrefetchable<'_, S>> {
+        PluginPrefetchable::new(self.inner.parts())
+    }
+
+    /// The plugin's parameters by function, `None` when its controller has no `IParameterFunctionName`. See
+    /// [`ext::param_names`](crate::ext::param_names).
+    pub fn param_function(&mut self) -> Option<PluginParamFunction<'_, S>> {
+        PluginParamFunction::new(self.inner.parts())
+    }
+
+    /// The plugin's compatible parameters, `None` when its controller has no `IRemapParamID`. See
+    /// [`ext::param_names`](crate::ext::param_names).
+    pub fn remap_param(&mut self) -> Option<PluginRemapParam<'_, S>> {
+        PluginRemapParam::new(self.inner.parts())
     }
 
     /// The data of the plugin's programs, `None` when its component has no `IProgramListData`. See
