@@ -7,7 +7,7 @@
 //!
 //! # Using it
 //!
-//! 1. Find a class whose [`Category`] is [`Category::PluginCompatibility`] among
+//! 1. Find a class whose [`Category`](crate::factory::Category) is [`Category::PluginCompatibility`](crate::factory::Category::PluginCompatibility) among
 //!    [`Factory::class_infos`].
 //! 2. [`PluginCompatibility::new`] creates it from the factory, on the main thread.
 //! 3. [`json`](PluginCompatibility::json) writes the JSON into any `Write + Seek` (a `Cursor<Vec<u8>>`). The
@@ -47,7 +47,7 @@ use tutti_vst3_sys::Steinberg::{IPluginCompatibility, IPluginCompatibilityTrait}
 #[cfg(doc)]
 use crate::error::ErrorKind;
 use crate::error::{Error, Operation};
-use crate::factory::{Category, Factory};
+use crate::factory::Factory;
 use crate::id::ClassId;
 use crate::stream::StreamHandle;
 
@@ -66,7 +66,7 @@ impl std::fmt::Debug for PluginCompatibility {
 }
 
 impl PluginCompatibility {
-    /// Creates the compatibility object of the class `class`, whose [`Category`] is
+    /// Creates the compatibility object of the class `class`, whose [`Category`](crate::factory::Category) is
     /// [`PluginCompatibility`](Category::PluginCompatibility).
     ///
     /// # Errors
@@ -110,6 +110,3 @@ impl PluginCompatibility {
         )
     }
 }
-
-#[allow(dead_code)]
-fn _category(_: Category) {}
