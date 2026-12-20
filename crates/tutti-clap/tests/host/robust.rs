@@ -214,7 +214,7 @@ fn a_plugin_that_refuses_start_processing_leaves_the_host_not_processing() {
     let mut rig = rig(INSTRUMENT);
     rig.lib.set_fail_start(true);
     {
-        let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
+        let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
         assert_eq!(
             audio.start_processing().unwrap_err().kind(),
             ErrorKind::Refused
@@ -227,7 +227,7 @@ fn a_plugin_that_refuses_start_processing_leaves_the_host_not_processing() {
     }
     assert_eq!(rig.lib.host_call(1, op::IS_AUDIO_THREAD, 0), 0);
     rig.lib.set_fail_start(false);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
     audio.start_processing().unwrap();
 }
 

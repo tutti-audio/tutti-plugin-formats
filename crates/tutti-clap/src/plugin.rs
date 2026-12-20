@@ -21,7 +21,7 @@
 //! | `Plugin<Active>` | [`deactivate`](Plugin::deactivate), [`enter_here`](Plugin::enter_here); the same scans where CLAP allows them while active; `latency`, `voice_info` |
 //! | any `Plugin<S>` | [`take_notices`](Plugin::take_notices), [`next_host_event`](Plugin::next_host_event), [`on_main_thread`](Plugin::on_main_thread), [`close`](Plugin::close), [`descriptor`](Plugin::descriptor), the counters |
 //! | [`Processor`] | [`enter`](Processor::enter) (never waits; refused on the plugin's own thread), [`refused_events`](Processor::refused_events) |
-//! | [`AudioThread`] | [`plugin`](AudioThread::plugin) (of `enter_here`), [`start_processing`](AudioThread::start_processing), [`process`](AudioThread::process), [`stop_processing`](AudioThread::stop_processing), [`reset`](AudioThread::reset), the `Audio` views |
+//! | [`AudioThread`] | [`start_processing`](AudioThread::start_processing), [`process`](AudioThread::process), [`stop_processing`](AudioThread::stop_processing), [`reset`](AudioThread::reset), the `Audio` views |
 //!
 //! With the `unstable-drafts` feature a plugin is also `Activating` or `Deactivating` while a background job
 //! runs (`Plugin::activate_in_background`); those states have only the calls that cannot race the job.
@@ -44,8 +44,9 @@
 //!
 //! A thread that is the plugin's main thread cannot [`enter`](Processor::enter) ([`ErrorKind::MainThread`]):
 //! one thread that is both (an offline bounce) takes the role with [`Plugin::enter_here`], whose
-//! [`AudioThread`] borrows the plugin and the processor. The plugin's main-thread calls the app makes meanwhile
-//! go through [`AudioThread::plugin`].
+//! [`AudioThread`] and the plugin come back together, as `split_at_mut` gives two halves: the plugin stays
+//! mutably borrowed while the [`AudioThread`] is used, and the app's main-thread calls meanwhile go through the
+//! `&mut Plugin` that came with it.
 //!
 //! # Dropping
 //!
@@ -498,16 +499,29 @@ struct Inner {
 /// never waits.
 ///
 /// A thread that is both the plugin's main thread and its audio thread (an offline bounce) takes the role
-/// with [`enter_here`](Plugin::enter_here), whose [`AudioThread`] borrows the plugin: the plugin cannot be
-/// dropped, closed, deactivated or moved while the role is held, so the drop never meets its own thread's
-/// role.
+/// with [`enter_here`](Plugin::enter_here), whose [`AudioThread`] keeps the plugin mutably borrowed: the
+/// plugin cannot be dropped, closed, deactivated or moved while the role is held, so the drop never meets its
+/// own thread's role.
 ///
 /// ```compile_fail,E0505
 /// use tutti_clap::plugin::{Active, Plugin, Processor};
 ///
 /// fn drop_while_held(mut plugin: Plugin<Active>, mut processor: Processor) {
-///     let audio = plugin.enter_here(&mut processor).unwrap();
-///     drop(plugin); // error[E0505]: the `AudioThread` borrows the plugin
+///     let (audio, _plugin) = plugin.enter_here(&mut processor).unwrap();
+///     drop(plugin); // error[E0505]: the `AudioThread` keeps the plugin borrowed
+///     drop(audio);
+/// }
+/// ```
+///
+/// Letting go of the returned `&mut Plugin` early does not free the plugin:
+///
+/// ```compile_fail,E0505
+/// use tutti_clap::plugin::{Active, Plugin, Processor};
+///
+/// fn drop_after_the_half_is_dropped(mut plugin: Plugin<Active>, mut processor: Processor) {
+///     let (audio, half) = plugin.enter_here(&mut processor).unwrap();
+///     drop(half);
+///     drop(plugin); // error[E0505]: the `AudioThread` still lives
 ///     drop(audio);
 /// }
 /// ```
@@ -516,7 +530,7 @@ struct Inner {
 /// use tutti_clap::plugin::{Active, Plugin, Processor};
 ///
 /// fn close_while_held(mut plugin: Plugin<Active>, mut processor: Processor) {
-///     let audio = plugin.enter_here(&mut processor).unwrap();
+///     let (audio, _plugin) = plugin.enter_here(&mut processor).unwrap();
 ///     let _ = plugin.close(); // error[E0505]
 ///     drop(audio);
 /// }
@@ -526,7 +540,7 @@ struct Inner {
 /// use tutti_clap::plugin::{Active, Plugin, Processor};
 ///
 /// fn move_while_held(mut plugin: Plugin<Active>, mut processor: Processor) {
-///     let audio = plugin.enter_here(&mut processor).unwrap();
+///     let (audio, _plugin) = plugin.enter_here(&mut processor).unwrap();
 ///     let moved = plugin; // error[E0505]
 ///     drop(audio);
 ///     drop(moved);
@@ -1706,10 +1720,12 @@ impl Plugin<Active> {
     /// Takes the audio-thread role on this thread, which is also the plugin's main thread (an offline bounce),
     /// for as long as the [`AudioThread`] lives.
     ///
-    /// The [`AudioThread`] borrows the plugin and the processor, so the plugin cannot be dropped, closed,
-    /// deactivated or moved while the role is held, and the main-thread calls the app makes meanwhile go
-    /// through [`AudioThread::plugin`]. Hold it for one block, as with [`Processor::enter`]. A processor on
-    /// another thread uses [`Processor::enter`], which refuses on the plugin's thread.
+    /// Returns the [`AudioThread`] and the plugin, as `split_at_mut` returns two halves: one lifetime ties both
+    /// borrows to the [`AudioThread`], so the plugin stays mutably borrowed while the [`AudioThread`] is used
+    /// (it drops after the last use of either), whether or not the returned `&mut Plugin` is. The plugin cannot
+    /// be dropped, closed, deactivated or moved meanwhile, and the main-thread calls the app makes go through
+    /// the returned `&mut Plugin`. Hold the [`AudioThread`] for one block, as with [`Processor::enter`]. A
+    /// processor on another thread uses [`Processor::enter`], which refuses on the plugin's thread.
     ///
     /// # Errors
     ///
@@ -1722,12 +1738,12 @@ impl Plugin<Active> {
     /// use tutti_clap::plugin::{Active, Plugin, Processor};
     ///
     /// fn block(plugin: &mut Plugin<Active>, processor: &mut Processor) -> Result<(), tutti_clap::Error> {
-    ///     let mut audio = plugin.enter_here(processor)?;
+    ///     let (mut audio, plugin) = plugin.enter_here(processor)?;
     ///     if !audio.is_processing() {
     ///         audio.start_processing()?;
     ///     }
     ///     // audio.process(..)?;
-    ///     let _notices = audio.plugin().take_notices(); // a main-thread call, through the borrow
+    ///     let _notices = plugin.take_notices(); // a main-thread call, through the returned borrow
     ///     Ok(())
     /// }
     /// # let _ = block;
@@ -1735,7 +1751,7 @@ impl Plugin<Active> {
     pub fn enter_here<'a>(
         &'a mut self,
         processor: &'a mut Processor,
-    ) -> Result<AudioThread<'a, Here<'a>>, Error> {
+    ) -> Result<(AudioThread<'a>, &'a mut Plugin<Active>), Error> {
         let own = matches!(&self.inner.role, Some(role) if Arc::ptr_eq(role, &processor.role));
         if !own {
             return Err(Error::new(
@@ -1745,11 +1761,13 @@ impl Plugin<Active> {
             ));
         }
         let guard = processor.take(true)?;
-        Ok(AudioThread {
-            role: &processor.role,
-            guard,
-            here: Here(self),
-        })
+        Ok((
+            AudioThread {
+                role: &processor.role,
+                guard,
+            },
+            self,
+        ))
     }
 
     /// The plugin's parameters (`clap.params`), if it has them; `flush` is the audio thread's while the
@@ -2381,7 +2399,7 @@ impl Processor {
     /// [`ErrorKind::Gone`] when the activation has ended, [`ErrorKind::Busy`] when the role is held (the main
     /// thread is deactivating), [`ErrorKind::MainThread`] when this is the plugin's own main thread: a thread
     /// that is both main and audio thread (an offline bounce) takes the role with
-    /// [`Plugin::enter_here`], whose [`AudioThread`] also borrows the plugin.
+    /// [`Plugin::enter_here`], whose [`AudioThread`] also keeps the plugin borrowed.
     ///
     /// # Examples
     ///
@@ -2406,7 +2424,6 @@ impl Processor {
         Ok(AudioThread {
             role: &self.role,
             guard,
-            here: Detached(()),
         })
     }
 
@@ -2462,7 +2479,7 @@ impl Processor {
 /// # Panics
 ///
 /// Dropping it never panics. Dropping the [`Plugin`] on the thread that holds it does not either: an
-/// [`enter_here`](Plugin::enter_here) one borrows the plugin, so the plugin outlives it (see [`Plugin`]).
+/// [`enter_here`](Plugin::enter_here) one keeps the plugin borrowed, so the plugin outlives it (see [`Plugin`]).
 ///
 /// # Examples
 ///
@@ -2479,33 +2496,12 @@ impl Processor {
 /// }
 /// # let _ = one_block;
 /// ```
-pub struct AudioThread<'a, P = Detached> {
+pub struct AudioThread<'a> {
     role: &'a Role,
     guard: MutexGuard<'a, RoleState>,
-    here: P,
 }
 
-/// What an [`AudioThread`] of [`Processor::enter`] holds beside the role: nothing. The plugin is on another
-/// thread.
-#[derive(Debug)]
-pub struct Detached(());
-
-/// What an [`AudioThread`] of [`Plugin::enter_here`] holds beside the role: the active plugin, borrowed.
-#[derive(Debug)]
-pub struct Here<'a>(&'a mut Plugin<Active>);
-
-impl<'a> AudioThread<'a, Here<'a>> {
-    /// The plugin, for the main-thread calls the app makes while this thread holds the role: draining
-    /// [`next_host_event`](Plugin::next_host_event) and [`take_notices`](Plugin::take_notices), edits, state.
-    ///
-    /// The borrow lasts as long as this call's result: the plugin cannot be dropped, closed, deactivated or
-    /// moved while the [`AudioThread`] lives.
-    pub fn plugin(&mut self) -> &mut Plugin<Active> {
-        self.here.0
-    }
-}
-
-impl<P> fmt::Debug for AudioThread<'_, P> {
+impl fmt::Debug for AudioThread<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AudioThread")
             .field("processing", &self.guard.processing)
@@ -2513,13 +2509,13 @@ impl<P> fmt::Debug for AudioThread<'_, P> {
     }
 }
 
-impl<P> Drop for AudioThread<'_, P> {
+impl Drop for AudioThread<'_> {
     fn drop(&mut self) {
         self.role.shared.release();
     }
 }
 
-impl<P> AudioThread<'_, P> {
+impl AudioThread<'_> {
     fn error(operation: Operation, kind: ErrorKind, reason: &'static str) -> Error {
         Error::new(operation, kind, reason)
     }

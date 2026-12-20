@@ -249,7 +249,7 @@ fn a_cancelation_is_not_seen_on_the_audio_thread() {
             1,
             "the main thread sees it"
         );
-        let audio = plugin.enter_here(&mut processor).unwrap();
+        let audio = plugin.enter_here(&mut processor).unwrap().0;
         assert_eq!(
             lib.host_call(1, op::BG_IS_CANCELED, 0),
             0,
@@ -461,7 +461,7 @@ fn a_deactivation_is_refused_after_this_thread_forgot_its_audio_thread() {
     // forgotten one keeps the role, and the call answers `Busy` instead of waiting for it.
     let lib = lib();
     let (mut plugin, mut processor) = activate(make_with(&lib, &host(), INSTRUMENT, None));
-    std::mem::forget(plugin.enter_here(&mut processor).unwrap());
+    std::mem::forget(plugin.enter_here(&mut processor).unwrap().0);
     let error = plugin.deactivate_in_background().unwrap_err();
     assert_eq!(error.error().kind(), ErrorKind::Busy);
     // The role is held for good: the plugin is neither dropped nor closed here.

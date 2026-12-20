@@ -88,8 +88,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let mut peak = 0.0f32;
     {
-        // One thread is both main and audio thread: `enter_here` borrows the plugin with the role.
-        let mut audio = plugin.enter_here(&mut processor)?;
+        // One thread is both main and audio thread: `enter_here` returns the audio role and the plugin together.
+        let (mut audio, plugin) = plugin.enter_here(&mut processor)?;
         audio.start_processing()?;
         for block in 0..blocks {
             let start = block * BLOCK;
@@ -124,15 +124,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 peak = peak.max(sample.abs());
             }
             // What the plugin asked of its host while it ran: call it back when it said so.
-            if audio
-                .plugin()
-                .take_notices()
-                .requests
-                .contains(Requests::CALLBACK)
-            {
-                audio.plugin().on_main_thread();
+            if plugin.take_notices().requests.contains(Requests::CALLBACK) {
+                plugin.on_main_thread();
             }
-            while audio.plugin().next_host_event().is_some() {}
+            while plugin.next_host_event().is_some() {}
         }
         audio.stop_processing()?;
     }

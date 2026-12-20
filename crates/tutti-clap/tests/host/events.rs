@@ -48,8 +48,8 @@ fn address(id: i32, port: i16, channel: u8, key: u8) -> NoteAddress {
 }
 
 /// One block of `frames` frames with the given events, into a stereo scratch output.
-pub(crate) fn block<P>(
-    audio: &mut AudioThread<'_, P>,
+pub(crate) fn block(
+    audio: &mut AudioThread<'_>,
     frames: usize,
     items: &[Timed<Event<'_>>],
     out: Option<&mut OutEvents>,

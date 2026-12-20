@@ -87,7 +87,7 @@ fn a_callback_on_the_wrong_thread_is_counted_apart_from_the_lost_commands() {
         assert_eq!(plugin.misthreaded(), 2);
     }
     {
-        let audio = plugin.enter_here(&mut processor).unwrap();
+        let audio = plugin.enter_here(&mut processor).unwrap().0;
         assert_eq!(audio.misthreaded(), 1 + fd);
         assert_eq!(
             lib.host_call(1, op::TIMER_REGISTER, 10),

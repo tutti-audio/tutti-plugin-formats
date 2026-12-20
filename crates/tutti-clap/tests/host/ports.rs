@@ -239,7 +239,7 @@ fn audio_thread_set_active_needs_a_plugin_that_can_do_it_while_processing() {
     let (mut plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
     let _ = lib.records();
     {
-        let mut audio = plugin.enter_here(&mut processor).unwrap();
+        let mut audio = plugin.enter_here(&mut processor).unwrap().0;
         let ports = audio.audio_ports_activation().unwrap();
         let error = ports
             .set_active(Direction::Output, 0, false, SampleSize::F64)
@@ -255,7 +255,7 @@ fn audio_thread_set_active_needs_a_plugin_that_can_do_it_while_processing() {
     lib.set_fault(fault::CAN_ACTIVATE_WHILE_PROCESSING);
     let (mut plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
     let _ = lib.records();
-    let mut audio = plugin.enter_here(&mut processor).unwrap();
+    let mut audio = plugin.enter_here(&mut processor).unwrap().0;
     audio
         .audio_ports_activation()
         .unwrap()

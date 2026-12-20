@@ -330,7 +330,7 @@ fn a_request_outside_process_is_refused_without_calling_the_pool() {
         "no thread holds the audio-thread role"
     );
     {
-        let _audio = plugin.enter_here(&mut processor).unwrap();
+        let _audio = plugin.enter_here(&mut processor).unwrap().0;
         assert_eq!(
             lib.host_call(1, op::REQUEST_EXEC, 4),
             0,

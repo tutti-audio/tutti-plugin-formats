@@ -82,9 +82,9 @@
 //!
 //! // 5. Take the audio-thread role for the run, start processing, and process blocks. This thread is both
 //! //    the main thread and the audio thread, so the role is taken with `enter_here`: the `AudioThread`
-//! //    borrows the plugin and the processor. The plugin declares one stereo input and one stereo output;
+//! //    keeps the plugin borrowed and gives it back beside it (as `split_at_mut` gives two halves). The plugin declares one stereo input and one stereo output;
 //! //    a host reads `plugin.audio_ports()` before it activates and builds the buffers from what it finds.
-//! let mut audio = plugin.enter_here(&mut processor)?;
+//! let (mut audio, active) = plugin.enter_here(&mut processor)?;
 //! audio.start_processing()?;
 //! let sine: Vec<f32> = (0..2 * BLOCK).map(|i| ((i % BLOCK) as f32 * 0.05).sin()).collect();
 //! let mut out = vec![0.0f32; 2 * BLOCK];
@@ -99,9 +99,9 @@
 //!     )?;
 //!
 //!     // 6. After a call into the plugin, read what it told the host: the main-thread calls go through
-//!     //    the `AudioThread`'s borrow of the plugin.
-//!     if audio.plugin().take_notices().requests.contains(Requests::CALLBACK) {
-//!         audio.plugin().on_main_thread();
+//!     //    the `&mut Plugin` that `enter_here` returned.
+//!     if active.take_notices().requests.contains(Requests::CALLBACK) {
+//!         active.on_main_thread();
 //!     }
 //! }
 //! let peak = out.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
@@ -162,7 +162,7 @@
 //!
 //! **Panics.** Dropping a `Plugin` never panics: a thread that is both the plugin's main thread and its audio
 //! thread takes the role with [`Plugin::enter_here`](plugin::Plugin::enter_here), whose
-//! [`AudioThread`](plugin::AudioThread) borrows the plugin, so the plugin cannot be dropped, closed or moved
+//! [`AudioThread`](plugin::AudioThread) keeps the plugin borrowed, so the plugin cannot be dropped, closed or moved
 //! while the role is held (the one state left is an `AudioThread` forgotten with `mem::forget` on that
 //! thread: the drop leaks the plugin and a debug build asserts). A [`Processor`](plugin::Processor) panics when
 //! dropped inside a real-time scope in a debug build (`tutti_rt_scope::RtScope`: the app's audio block); it
@@ -260,7 +260,7 @@
 //! | the `[main-thread]` methods of the extension views (`params()` reads, `state()` save and load, `gui()`, `audio_ports()`, `latency()`, ...) | run at once: CLAP allows every `[main-thread]` call during `process`, and the binding adds no lock. What the plugin makes of a state save beside its own `process` is the plugin's rule |
 //! | [`take_notices`](plugin::Plugin::take_notices), [`next_host_event`](plugin::Plugin::next_host_event), [`on_main_thread`](plugin::Plugin::on_main_thread), [`update_track_info`](plugin::Plugin::update_track_info), the counters | run at once: they read what the callbacks recorded |
 //! | [`timers`](plugin::Plugin::timers), [`fds`](plugin::Plugin::fds) | run at once; while the guard lives, the plugin's own registration calls are refused and counted in [`refused_while_borrowed`](plugin::Plugin::refused_while_borrowed) |
-//! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. A thread that holds an [`AudioThread`](plugin::AudioThread) of [`enter_here`](plugin::Plugin::enter_here) cannot call them: the `AudioThread` borrows the plugin |
+//! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. A thread that holds an [`AudioThread`](plugin::AudioThread) of [`enter_here`](plugin::Plugin::enter_here) cannot call them: the `AudioThread` keeps the plugin borrowed |
 //! | [`close`](plugin::Plugin::close) | **never waits**: gives the plugin back in a [`CloseError`] (`Busy`) while the role is held |
 //! | the calls of an inactive plugin (`flush`, port configuration, `activate`) | do not exist on a `Plugin<Active>`: the types remove them |
 //!
@@ -268,7 +268,7 @@
 //! main thread is deactivating, and `Gone` after. On the plugin's own main thread it answers
 //! [`MainThread`](ErrorKind::MainThread): a thread that is both main and audio thread (an offline bounce)
 //! takes the role with [`Plugin::enter_here`](plugin::Plugin::enter_here), and calls the plugin's main-thread
-//! methods through [`AudioThread::plugin`](plugin::AudioThread::plugin) while it holds the role.
+//! methods through the `&mut Plugin` that `enter_here` returns beside the `AudioThread`.
 //!
 //! The plugin is C code, and plugins commonly break CLAP's annotations. A plugin may call a host callback on
 //! any thread; the binding **records** what it can from any thread (a notice raised is a wait-free atomic

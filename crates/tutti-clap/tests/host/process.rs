@@ -4,7 +4,7 @@ use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput, ConstantMask};
 use tutti_clap::events::{Transport, TransportFlags};
 use tutti_clap::fixedpoint::{BEATTIME_FACTOR, BeatTime};
-use tutti_clap::plugin::{Active, AudioThread, Here, Plugin, Processor};
+use tutti_clap::plugin::{Active, AudioThread, Plugin, Processor};
 use tutti_clap::process::{Process, ProcessStatus};
 use tutti_clap::{ErrorKind, Operation};
 use tutti_clap_test_plugin::{fault, kind};
@@ -42,13 +42,13 @@ pub(crate) fn start<'a>(processor: &'a mut Processor, lib: &Lib) -> AudioThread<
     audio
 }
 
-/// As [`start`], on the plugin's own thread: the `AudioThread` borrows the plugin.
+/// As [`start`], on the plugin's own thread: the `AudioThread` keeps the plugin borrowed.
 pub(crate) fn start_here<'a>(
     plugin: &'a mut Plugin<Active>,
     processor: &'a mut Processor,
     lib: &Lib,
-) -> AudioThread<'a, Here<'a>> {
-    let mut audio = plugin.enter_here(processor).unwrap();
+) -> AudioThread<'a> {
+    let mut audio = plugin.enter_here(processor).unwrap().0;
     if !audio.is_processing() {
         audio.start_processing().unwrap();
     }
@@ -65,7 +65,7 @@ fn stereo() -> ChannelCount {
 }
 
 /// Runs one block of the instrument into a scratch buffer.
-pub(crate) fn run_silent_block<P>(audio: &mut AudioThread<'_, P>) {
+pub(crate) fn run_silent_block(audio: &mut AudioThread<'_>) {
     let mut data = [0f32; 2 * FRAMES];
     let mut out = [AudioBufferMut::from(
         PlanesMut::new(&mut data, stereo()).unwrap(),
@@ -251,7 +251,7 @@ fn every_refusal_comes_before_the_plugin_is_called() {
     let mut data = [0f32; 2 * FRAMES];
     let mut short = [0f32; 2 * (FRAMES - 1)];
     let mut mono = [0f32; FRAMES];
-    let run = |audio: &mut AudioThread<'_, Here<'_>>, process: Process<'_, '_, '_, f32>| {
+    let run = |audio: &mut AudioThread<'_>, process: Process<'_, '_, '_, f32>| {
         audio.process(process).unwrap_err().kind()
     };
 
@@ -356,7 +356,7 @@ fn an_in_place_input_with_no_pair_is_refused_before_the_plugin_is_called() {
 #[test]
 fn processing_before_start_is_not_processing_and_the_plugin_is_not_called() {
     let mut rig = rig(INSTRUMENT);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
     let mut data = [0f32; 2 * FRAMES];
     let mut out = [AudioBufferMut::from(
         PlanesMut::new(&mut data, stereo()).unwrap(),
@@ -369,7 +369,7 @@ fn processing_before_start_is_not_processing_and_the_plugin_is_not_called() {
     no_process_call(&rig.lib);
 }
 
-fn steady<P>(audio: &mut AudioThread<'_, P>, time: Option<u64>) -> Result<(), ErrorKind> {
+fn steady(audio: &mut AudioThread<'_>, time: Option<u64>) -> Result<(), ErrorKind> {
     let mut data = [0f32; 2 * FRAMES];
     let mut out = [AudioBufferMut::from(
         PlanesMut::new(&mut data, stereo()).unwrap(),
@@ -543,7 +543,7 @@ fn a_plugin_without_start_processing_is_malformed_not_refused() {
     lib.set_fault(fault::NO_START_PROCESSING);
     let entry = lib.entry();
     let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
-    let mut audio = plugin.enter_here(&mut processor).unwrap();
+    let mut audio = plugin.enter_here(&mut processor).unwrap().0;
     let error = audio.start_processing().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
     assert_eq!(error.operation(), Operation::StartProcessing);

@@ -9,7 +9,7 @@ use tutti_clap::events::{
 };
 use tutti_clap::ext::audio_ports::Direction;
 use tutti_clap::ext::audio_ports_activation::SampleSize;
-use tutti_clap::plugin::{AudioThread, Here};
+use tutti_clap::plugin::AudioThread;
 use tutti_clap::process::{OutEvents, Process};
 use tutti_clap_test_plugin::fault;
 use tutti_events::{Events, Timed};
@@ -22,7 +22,7 @@ use crate::fixture::{EFFECT, FRAMES, INSTRUMENT, Lib, activate, make};
 use crate::process::start_here;
 
 /// A path takes the audio thread and the event list the test built outside the count.
-type Path = fn(&mut AudioThread<'_, Here<'_>>, &mut OutEvents);
+type Path = fn(&mut AudioThread<'_>, &mut OutEvents);
 
 fn stereo() -> ChannelCount {
     ChannelCount::STEREO
@@ -32,7 +32,7 @@ fn frames() -> Samples {
     Samples::new(FRAMES)
 }
 
-fn effect_with_inputs(audio: &mut AudioThread<'_, Here<'_>>, _events: &mut OutEvents) {
+fn effect_with_inputs(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
     let input = [0.5f32; 2 * FRAMES];
     let inputs = [AudioInput::Buffer(AudioBuffer::from(
         Planes::new(&input, stereo()).unwrap(),
@@ -50,7 +50,7 @@ fn effect_with_inputs(audio: &mut AudioThread<'_, Here<'_>>, _events: &mut OutEv
         .unwrap();
 }
 
-fn effect_in_place(audio: &mut AudioThread<'_, Here<'_>>, _events: &mut OutEvents) {
+fn effect_in_place(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
     let mut data = [0.5f32; 2 * FRAMES];
     let mut out = [AudioBufferMut::from(
         PlanesMut::new(&mut data, stereo()).unwrap(),
@@ -64,7 +64,7 @@ fn effect_in_place(audio: &mut AudioThread<'_, Here<'_>>, _events: &mut OutEvent
         .unwrap();
 }
 
-fn instrument_f64(audio: &mut AudioThread<'_, Here<'_>>, _events: &mut OutEvents) {
+fn instrument_f64(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
     let mut data = [0f64; 2 * FRAMES];
     let mut out = [AudioBufferMut::from(
         PlanesMut::new(&mut data, stereo()).unwrap(),
@@ -74,7 +74,7 @@ fn instrument_f64(audio: &mut AudioThread<'_, Here<'_>>, _events: &mut OutEvents
         .unwrap();
 }
 
-fn instrument_with_transport(audio: &mut AudioThread<'_, Here<'_>>, _events: &mut OutEvents) {
+fn instrument_with_transport(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
     let transport = Transport::default()
         .with_flags(TransportFlags::HAS_TEMPO | TransportFlags::IS_PLAYING)
         .with_tempo(120.0);
@@ -92,7 +92,7 @@ fn instrument_with_transport(audio: &mut AudioThread<'_, Here<'_>>, _events: &mu
 }
 
 fn instrument_with_parameter_and_expression_events(
-    audio: &mut AudioThread<'_, Here<'_>>,
+    audio: &mut AudioThread<'_>,
     events: &mut OutEvents,
 ) {
     let id = ParamId::new(7);
@@ -123,7 +123,7 @@ fn instrument_with_parameter_and_expression_events(
         .unwrap();
 }
 
-fn a_refused_block(audio: &mut AudioThread<'_, Here<'_>>, _events: &mut OutEvents) {
+fn a_refused_block(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
     let mut data = [0f32; 2 * FRAMES];
     let mut out = [AudioBufferMut::from(
         PlanesMut::new(&mut data, stereo()).unwrap(),
@@ -133,18 +133,18 @@ fn a_refused_block(audio: &mut AudioThread<'_, Here<'_>>, _events: &mut OutEvent
     // The refusal is dropped inside the scope too: freeing its error is part of the path.
 }
 
-fn stop_reset_and_start(audio: &mut AudioThread<'_, Here<'_>>, _events: &mut OutEvents) {
+fn stop_reset_and_start(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
     audio.stop_processing().unwrap();
     audio.reset();
     audio.start_processing().unwrap();
 }
 
-fn tail_and_raw_extension(audio: &mut AudioThread<'_, Here<'_>>, _events: &mut OutEvents) {
+fn tail_and_raw_extension(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
     assert!(audio.tail().is_some());
     assert!(audio.raw_extension(CLAP_EXT_PARAMS).is_some());
 }
 
-fn set_active_while_processing(audio: &mut AudioThread<'_, Here<'_>>, _events: &mut OutEvents) {
+fn set_active_while_processing(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
     audio
         .audio_ports_activation()
         .unwrap()
@@ -152,7 +152,7 @@ fn set_active_while_processing(audio: &mut AudioThread<'_, Here<'_>>, _events: &
         .unwrap();
 }
 
-fn params_flush(audio: &mut AudioThread<'_, Here<'_>>, events: &mut OutEvents) {
+fn params_flush(audio: &mut AudioThread<'_>, events: &mut OutEvents) {
     audio
         .params()
         .unwrap()
@@ -161,7 +161,7 @@ fn params_flush(audio: &mut AudioThread<'_, Here<'_>>, events: &mut OutEvents) {
 }
 
 #[cfg(feature = "unstable-drafts")]
-fn drafts_flush_and_metering(audio: &mut AudioThread<'_, Here<'_>>, events: &mut OutEvents) {
+fn drafts_flush_and_metering(audio: &mut AudioThread<'_>, events: &mut OutEvents) {
     audio
         .flush_events()
         .unwrap()
@@ -171,7 +171,7 @@ fn drafts_flush_and_metering(audio: &mut AudioThread<'_, Here<'_>>, events: &mut
 }
 
 /// Runs `path` once outside the count (the thread's one-time setup), then inside a scope and counted.
-fn assert_allocates_nothing(name: &str, audio: &mut AudioThread<'_, Here<'_>>, path: Path) {
+fn assert_allocates_nothing(name: &str, audio: &mut AudioThread<'_>, path: Path) {
     let mut out = OutEvents::with_capacity(8, 64);
     path(audio, &mut out);
     let ((), counts) = count(|| {

@@ -90,6 +90,7 @@ fn drop_deactivates_before_it_destroys_and_stops_processing_first() {
     plugin
         .enter_here(&mut processor)
         .unwrap()
+        .0
         .start_processing()
         .unwrap();
     let _ = lib.records();
@@ -124,7 +125,7 @@ fn deactivate_after_this_thread_forgot_its_audio_thread_is_busy() {
     let lib = Lib::plain();
     let entry = lib.entry();
     let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
-    std::mem::forget(plugin.enter_here(&mut processor).unwrap());
+    std::mem::forget(plugin.enter_here(&mut processor).unwrap().0);
     let error = plugin.deactivate().unwrap_err();
     assert_eq!(error.error().kind(), ErrorKind::Busy);
     assert!(
@@ -176,7 +177,7 @@ fn enter_on_the_plugins_own_thread_is_the_named_main_thread_error() {
     assert_eq!(error.kind(), ErrorKind::MainThread);
     assert_eq!(error.operation(), Operation::Enter);
     // Nothing was taken: `enter_here` gets the role at once.
-    drop(plugin.enter_here(&mut processor).unwrap());
+    drop(plugin.enter_here(&mut processor).unwrap().0);
     // Another thread is not the plugin's: the same processor enters there.
     let processor = std::thread::spawn(move || {
         drop(processor.enter().unwrap());
@@ -214,7 +215,7 @@ fn processing_state_is_checked_before_the_plugin_is_called() {
     let lib = Lib::plain();
     let entry = lib.entry();
     let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
-    let mut audio = plugin.enter_here(&mut processor).unwrap();
+    let mut audio = plugin.enter_here(&mut processor).unwrap().0;
     let _ = lib.records();
     assert_eq!(
         audio.stop_processing().unwrap_err().kind(),
