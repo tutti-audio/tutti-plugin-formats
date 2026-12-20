@@ -173,6 +173,13 @@ impl<T> Slab<T> {
         }
     }
 
+    /// The slot the next [`insert`](Self::insert) takes.
+    pub(crate) fn next_slot(&self) -> u32 {
+        self.free.last().copied().unwrap_or_else(|| {
+            u32::try_from(self.slots.len()).expect("a table holds fewer than 2^32 entries")
+        })
+    }
+
     pub(crate) fn get(&self, handle: Handle) -> Option<&T> {
         let slot = self.slots.get(handle.slot as usize)?;
         (slot.generation == handle.generation)
@@ -286,6 +293,11 @@ impl<I: Copy + Eq + Hash, M> ObjectTable<I, M> {
         let entry = self.slab.remove(handle)?;
         self.ids.remove(&entry.id);
         Some(entry)
+    }
+
+    /// The slot the next reserved entry takes.
+    pub(crate) fn next_slot(&self) -> u32 {
+        self.slab.next_slot()
     }
 
     pub(crate) fn handle_of(&self, id: I) -> Option<Handle> {

@@ -52,6 +52,8 @@ pub struct HostServices {
     pub(crate) content: Option<crate::host_content::SharedAccess>,
     /// The capacity of the queue of playback requests, when they are offered.
     pub(crate) playback: Option<usize>,
+    /// How many playback regions the controller can hold (the cells of the head and tail time).
+    pub(crate) max_regions: usize,
 }
 
 impl HostServices {
@@ -63,6 +65,7 @@ impl HostServices {
             audio: Arc::new(audio),
             content: None,
             playback: None,
+            max_regions: HostServicesBuilder::DEFAULT_MAX_REGIONS,
         }
     }
 }
@@ -73,6 +76,7 @@ impl std::fmt::Debug for HostServices {
             .field("model_updates", &self.model_updates)
             .field("content", &self.content.is_some())
             .field("playback", &self.playback)
+            .field("max_regions", &self.max_regions)
             .finish_non_exhaustive()
     }
 }
@@ -85,6 +89,7 @@ pub struct HostServicesBuilder {
     audio: Arc<dyn AudioAccess>,
     content: Option<crate::host_content::SharedAccess>,
     playback: Option<usize>,
+    max_regions: usize,
 }
 
 impl std::fmt::Debug for HostServicesBuilder {
@@ -93,6 +98,7 @@ impl std::fmt::Debug for HostServicesBuilder {
             .field("model_updates", &self.model_updates)
             .field("content", &self.content.is_some())
             .field("playback", &self.playback)
+            .field("max_regions", &self.max_regions)
             .finish_non_exhaustive()
     }
 }
@@ -144,6 +150,34 @@ impl HostServicesBuilder {
     /// The most commands [`with_playback_requests`](Self::with_playback_requests) may hold.
     pub const MAX_PLAYBACK_REQUESTS: usize = 65_536;
 
+    /// How many playback regions the controller can hold at once: the head and tail time of each is read from
+    /// a render thread without a lock (see [`HeadTailTimes`](crate::HeadTailTimes)), from a table allocated
+    /// once, here, at [`DEFAULT_MAX_REGIONS`](Self::DEFAULT_MAX_REGIONS) unless this says otherwise (16 bytes a
+    /// region). [`create_playback_region`](crate::Edit::create_playback_region) answers
+    /// [`Busy`](crate::ErrorKind::Busy) past it, before the plug-in is reached.
+    ///
+    /// # Panics
+    ///
+    /// If `regions` is above [`MAX_REGIONS`](Self::MAX_REGIONS): the table is allocated at once and an
+    /// unreasonable size would abort the process there.
+    #[must_use]
+    pub fn with_max_regions(mut self, regions: usize) -> Self {
+        assert!(
+            regions <= Self::MAX_REGIONS,
+            "a controller holds at most {} playback regions, not {regions}",
+            Self::MAX_REGIONS
+        );
+        self.max_regions = regions;
+        self
+    }
+
+    /// The number of playback regions a controller holds unless [`with_max_regions`](Self::with_max_regions)
+    /// says otherwise.
+    pub const DEFAULT_MAX_REGIONS: usize = 4_096;
+
+    /// The most regions [`with_max_regions`](Self::with_max_regions) may name.
+    pub const MAX_REGIONS: usize = 1 << 20;
+
     /// The services.
     #[must_use]
     pub fn build(self) -> HostServices {
@@ -152,6 +186,7 @@ impl HostServicesBuilder {
             audio: self.audio,
             content: self.content,
             playback: self.playback,
+            max_regions: self.max_regions,
         }
     }
 }

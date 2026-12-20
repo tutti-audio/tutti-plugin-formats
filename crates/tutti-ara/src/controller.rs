@@ -37,9 +37,10 @@ use crate::counts::{Counts, LEAKED_CONTROLLERS};
 use crate::error::{CloseError, CreateError, Error, ErrorKind};
 use crate::events::{Events, Notices};
 use crate::factory::Initialized;
+use crate::head_tail::{HeadTailShared, HeadTailTimes};
 use crate::host::{self, HostServices};
 use crate::properties::DocumentProperties;
-use crate::record::{PluginInstance, Record, from_raw, read_versioned};
+use crate::record::{PluginInstance, Record, from_raw, read_versioned, to_raw};
 use crate::registry;
 
 /// Reads a mandatory callback of the plug-in's controller interface: its function and the controller ref.
@@ -88,6 +89,7 @@ impl Initialized {
                 ),
             ));
         };
+        let max_regions = services.max_regions;
         let key = registry::reserve();
         let host_instance = host::host_instance(key, &services, self.generation());
         let record = Arc::new(Record::new(
@@ -129,6 +131,15 @@ impl Initialized {
         }
         match read_instance(instance, self.generation()) {
             Ok(plugin) => {
+                if let Some(call) = { plugin.interface.getPlaybackRegionHeadAndTailTime } {
+                    let _ = record.head_tail.set(Arc::new(HeadTailShared::new(
+                        call,
+                        to_raw(plugin.controller),
+                        max_regions,
+                        record.counters.panicked.clone(),
+                        record.counters.bad_head_tail_times.clone(),
+                    )));
+                }
                 let _ = record.instance.set(plugin);
                 Ok(DocumentController {
                     record,
@@ -307,6 +318,38 @@ impl DocumentController {
         Events {
             record: &self.record,
         }
+    }
+
+    /// The handle a render thread holds for the head and tail time of the playback region `id`: see
+    /// [`HeadTailTimes`].
+    ///
+    /// # Errors
+    ///
+    /// [`NotFound`](ErrorKind::NotFound) for a region the controller does not hold,
+    /// [`Malformed`](ErrorKind::Malformed) when the plug-in has no `getPlaybackRegionHeadAndTailTime`,
+    /// [`Gone`](ErrorKind::Gone) for a controller that is closing.
+    pub fn head_tail_times(
+        &self,
+        id: crate::value::PlaybackRegionId,
+    ) -> Result<HeadTailTimes, Error> {
+        const CALL: &str = "get a region's head and tail time";
+        self.record.ensure_open(CALL)?;
+        let shared = self.record.head_tail.get().ok_or_else(|| {
+            Error::malformed(CALL, "the plug-in has no getPlaybackRegionHeadAndTailTime")
+        })?;
+        let tables = self.record.tables.lock();
+        let (handle, _) = tables.regions.live(id).ok_or_else(|| {
+            Error::new(
+                ErrorKind::NotFound,
+                CALL,
+                format_args!("the controller holds no playback region {}", id.get()),
+            )
+        })?;
+        Ok(HeadTailTimes::new(
+            Arc::clone(shared),
+            handle.slot,
+            handle.generation,
+        ))
     }
 
     /// A hold on the controller for a plug-in instance bound to it: what a format glue stores in the
@@ -488,6 +531,10 @@ impl Record {
             for id in enabled {
                 let _ = crate::model::set_access(self, id, false);
             }
+        }
+        // No render thread is inside the plug-in's head and tail call from here on, and none calls it again.
+        if let Some(shared) = self.head_tail.get() {
+            shared.close();
         }
         self.closed.store(true, Ordering::Release);
         if self.instance.get().is_some() {

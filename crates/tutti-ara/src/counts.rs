@@ -57,6 +57,9 @@ pub struct Counts {
     pub rt_requests: u64,
     /// Playback requests dropped because the app's queue of them was full.
     pub playback_requests_lost: Losses,
+    /// Head and tail times the plug-in answered that the header does not allow (not finite, or negative): the
+    /// handle answers `None` for them.
+    pub bad_head_tail_times: u64,
     /// Callbacks other than reads and playback requests that arrived on a thread inside a realtime scope, or
     /// on a thread the header does not allow: refused before any lookup (process-wide).
     pub misthreaded: u64,
@@ -108,6 +111,7 @@ pub(crate) struct Counters {
     pub(crate) bad_read_lengths: SharedCounter<u64>,
     pub(crate) late_archive_calls: SharedCounter<u64>,
     pub(crate) concurrent_archive_calls: SharedCounter<u64>,
+    pub(crate) bad_head_tail_times: SharedCounter<u64>,
 }
 
 impl Counters {
@@ -125,6 +129,7 @@ impl Counters {
             bad_read_lengths: SharedCounter::new(),
             late_archive_calls: SharedCounter::new(),
             concurrent_archive_calls: SharedCounter::new(),
+            bad_head_tail_times: SharedCounter::new(),
         }
     }
 
@@ -143,6 +148,7 @@ impl Counters {
             bad_read_lengths: self.bad_read_lengths.get(),
             late_archive_calls: self.late_archive_calls.get(),
             concurrent_archive_calls: self.concurrent_archive_calls.get(),
+            bad_head_tail_times: self.bad_head_tail_times.get(),
             rt_reads: RT_READS.load(Ordering::Relaxed),
             misthreaded: MISTHREADED.load(Ordering::Relaxed),
             late_calls: LATE_CALLS.load(Ordering::Relaxed),

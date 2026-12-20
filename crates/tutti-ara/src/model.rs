@@ -317,7 +317,7 @@ impl Edit<'_> {
                 0 => Ok(()),
                 n => Err(busy(CALL, "musical context", n, "region sequences")),
             },
-            |plugin_ref| {
+            |_, plugin_ref| {
                 record.call(CALL, || {
                     // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
                     unsafe { destroy(controller, from_raw(plugin_ref)) }
@@ -474,7 +474,7 @@ impl Edit<'_> {
                 (0, n) => Err(busy(CALL, "region sequence", n, "renderers")),
                 (n, _) => Err(busy(CALL, "region sequence", n, "playback regions")),
             },
-            |plugin_ref| {
+            |_, plugin_ref| {
                 record.call(CALL, || {
                     // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
                     unsafe { destroy(controller, from_raw(plugin_ref)) }
@@ -756,7 +756,7 @@ impl Edit<'_> {
                 0 => Ok(()),
                 n => Err(busy(CALL, "audio source", n, "audio modifications")),
             },
-            |plugin_ref| {
+            |_, plugin_ref| {
                 record.call(CALL, || {
                     // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
                     unsafe { destroy(controller, from_raw(plugin_ref)) }
@@ -1001,7 +1001,7 @@ impl Edit<'_> {
                 0 => Ok(()),
                 n => Err(busy(CALL, "audio modification", n, "playback regions")),
             },
-            |plugin_ref| {
+            |_, plugin_ref| {
                 record.call(CALL, || {
                     // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
                     unsafe { destroy(controller, from_raw(plugin_ref)) }
@@ -1045,6 +1045,15 @@ impl Edit<'_> {
         properties.check(CALL, record.supported_transformations)?;
         let (handle, modification_ref, sequence_ref) = {
             let mut tables = record.tables.lock();
+            if let Some(shared) = record.head_tail.get()
+                && !shared.has_room(tables.regions.next_slot())
+            {
+                return Err(Error::new(
+                    ErrorKind::Busy,
+                    CALL,
+                    "the controller holds as many playback regions as `max_regions` allows",
+                ));
+            }
             let (_, m) = tables
                 .modifications
                 .live(modification)
@@ -1092,7 +1101,7 @@ impl Edit<'_> {
                 ref_result(unsafe { create(controller, from_raw(modification_ref), host_ref, raw) })
             })
         });
-        settle(
+        let plugin_ref = settle(
             record,
             CALL,
             |t| &mut t.regions,
@@ -1100,6 +1109,9 @@ impl Edit<'_> {
             created,
             "playback region",
         )?;
+        if let Some(shared) = record.head_tail.get() {
+            shared.publish(handle.slot, handle.generation, plugin_ref);
+        }
         let mut tables = record.tables.lock();
         if let Some((_, m)) = tables.modifications.live_mut(modification) {
             m.meta.regions += 1;
@@ -1185,7 +1197,11 @@ impl Edit<'_> {
                 0 => Ok(()),
                 n => Err(busy(CALL, "playback region", n, "renderers")),
             },
-            |plugin_ref| {
+            |handle, plugin_ref| {
+                // No render thread is inside the plug-in's head and tail call for this region from here on.
+                if let Some(shared) = record.head_tail.get() {
+                    shared.retire(handle.slot, handle.generation);
+                }
                 record.call(CALL, || {
                     // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
                     unsafe { destroy(controller, from_raw(plugin_ref)) }
@@ -1376,7 +1392,7 @@ fn destroy_object<I: Copy + Eq + Hash + Into<u64>, M>(
     select_ref: fn(&Tables) -> &ObjectTable<I, M>,
     select: fn(&mut Tables) -> &mut ObjectTable<I, M>,
     dependents: impl FnOnce(&Entry<I, M>) -> Result<(), Error>,
-    plugin: impl FnOnce(usize) -> Result<(), Error>,
+    plugin: impl FnOnce(Handle, usize) -> Result<(), Error>,
     after: impl FnOnce(&mut Tables, Entry<I, M>),
 ) -> Result<(), Error> {
     let (handle, plugin_ref) = {
@@ -1391,7 +1407,7 @@ fn destroy_object<I: Copy + Eq + Hash + Into<u64>, M>(
         entry.state = crate::table::State::Destroying;
         (handle, entry.plugin_ref)
     };
-    let called = plugin(plugin_ref);
+    let called = plugin(handle, plugin_ref);
     let mut tables = record.tables.lock();
     if let Some(entry) = select(&mut tables).remove(handle) {
         after(&mut tables, entry);

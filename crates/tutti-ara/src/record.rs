@@ -21,6 +21,7 @@ use crate::counts::Counters;
 use crate::error::{Error, ErrorKind};
 use crate::events::Pending;
 use crate::factory::{Companion, Factory, Initialized};
+use crate::head_tail::HeadTailShared;
 use crate::slot::Guarded;
 use crate::table::{Handle, ObjectTable, Slab};
 use crate::value::{
@@ -186,6 +187,8 @@ pub(crate) struct Record {
     /// The host instance the plug-in holds a pointer to until the controller is destroyed.
     pub(crate) host_instance: Box<sys::ARADocumentControllerHostInstance>,
     pub(crate) instance: OnceLock<PluginInstance>,
+    /// What render threads read of the regions' head and tail time; absent when the plug-in has no such call.
+    pub(crate) head_tail: OnceLock<Arc<HeadTailShared>>,
     pub(crate) tables: Mutex<Tables>,
     pub(crate) pending: Mutex<Pending>,
     pub(crate) counters: Counters,
@@ -240,6 +243,7 @@ impl Record {
             thread,
             host_instance,
             instance: OnceLock::new(),
+            head_tail: OnceLock::new(),
             // Both are taken from the plug-in's threads, so built initialized.
             tables: Mutex::new_initialized(Tables::new()),
             pending: Mutex::new_initialized(Pending::with_request_capacity(
@@ -375,7 +379,7 @@ pub(crate) use operation::Operation;
 
 /// Frees a caught panic's payload on a thread where freeing is allowed; a thread inside a realtime scope
 /// leaks it instead of panicking in a debug build.
-fn dispose(payload: tutti_rt_panic::Payload) {
+pub(crate) fn dispose(payload: tutti_rt_panic::Payload) {
     if tutti_rt_scope::RealtimeScope::is_inside() {
         std::mem::forget(payload);
     }
