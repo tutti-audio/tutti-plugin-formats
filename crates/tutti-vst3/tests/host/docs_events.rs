@@ -40,12 +40,8 @@ fn run(events: &[Event<'_>]) -> Result<(), tutti_vst3::Error> {
 fn a_tuning_the_header_gives_no_range_for_is_passed_when_finite() {
     let tuned = |cents: f64| {
         Event::new(EventBody::NoteOn(
-            NoteOn::new(
-                BusChannel::from_raw(0),
-                pitch(),
-                Velocity::new(0.5).unwrap(),
-            )
-            .with_tuning(Tuning::new(cents).unwrap()),
+            NoteOn::new(BusChannel::new(0), pitch(), Velocity::new(0.5).unwrap())
+                .with_tuning(Tuning::new(cents).unwrap()),
         ))
     };
     // The header states no range (`1.f = +1 cent`): a finite value is passed.
@@ -86,12 +82,8 @@ fn a_payload_fits_the_capacity_exactly_and_one_more_is_refused() {
 fn a_note_length_over_i32_max_is_refused_and_the_largest_is_passed() {
     let note = |length: usize| {
         Event::new(EventBody::NoteOn(
-            NoteOn::new(
-                BusChannel::from_raw(0),
-                pitch(),
-                Velocity::new(0.5).unwrap(),
-            )
-            .with_length(Samples::new(length)),
+            NoteOn::new(BusChannel::new(0), pitch(), Velocity::new(0.5).unwrap())
+                .with_length(Samples::new(length)),
         ))
     };
     run(&[note(i32::MAX as usize)]).unwrap();

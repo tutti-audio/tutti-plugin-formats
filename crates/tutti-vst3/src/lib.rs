@@ -876,8 +876,9 @@
 //!   `tutti_units::ParamId`. An id VST 3 reserves is refused by a constructor that returns `Option`.
 //! - **`new`.** `new` checks a range and returns `Option` (or `Result`); a value the app builds takes `new` for
 //!   its required fields and `with_x` for an optional one (`ClassInfo::new(id, name, source).with_vendor(..)`).
-//!   A value of which every number is valid has no `new`: it is `from_raw` and `raw` ([`BusChannel`](events::BusChannel))
-//!   or `from_bits` and `bits` ([`SpeakerMask`](id::SpeakerMask), a set of bits).
+//!   A value of which every number is valid has an infallible `new` and `get` ([`BusChannel`](events::BusChannel));
+//!   a set of bits is `from_bits` and `bits` ([`SpeakerMask`](id::SpeakerMask), [`SilenceFlags`](audio_buffer::SilenceFlags)),
+//!   and a byte id is `from_bytes` and `to_bytes` ([`ClassId`](id::ClassId)).
 //! - **Records.** A public record whose fields VST 3 may extend is `#[non_exhaustive]`, so a new field is not
 //!   a breaking change. One a plugin produces (`BusInfo`, `ParamInfo`, `ClassInfo`, ...) is read through
 //!   its fields and made by the binding.

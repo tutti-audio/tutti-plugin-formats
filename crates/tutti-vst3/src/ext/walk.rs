@@ -44,7 +44,7 @@ pub(crate) fn index_raw(operation: Operation, index: u32) -> Result<i32, Error> 
 
 /// A bus channel as the `int16` the header takes: `InvalidInput` when it does not fit.
 pub(crate) fn channel_raw(operation: Operation, channel: BusChannel) -> Result<i16, Error> {
-    i16::try_from(channel.raw()).map_err(|_| {
+    i16::try_from(channel.get()).map_err(|_| {
         Error::new(
             operation,
             ErrorKind::InvalidInput,

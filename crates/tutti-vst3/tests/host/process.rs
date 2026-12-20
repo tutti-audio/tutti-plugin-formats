@@ -1,14 +1,16 @@
 //! A block through the gain effect and the instrument: the figures the plugin must produce from what the
 //! host sent, what the plugin saw, and every block the host refuses before calling the plugin.
 
+use std::num::NonZeroU32;
 use tutti_buffers::Float;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_units::Velocity;
+
+use tutti_units::{Bpm, Velocity};
 use tutti_vst3::audio_buffer::SilenceFlags;
 use tutti_vst3::bus::{Direction, MediaType};
 use tutti_vst3::events::{
     BusChannel, ContextRequirements, Event, EventBody, EventCapacity, EventFlags, NoteId, NoteOff,
-    NoteOn, Transport,
+    NoteOn, QuarterNotes, TimeSignature, Transport,
 };
 use tutti_vst3::param_changes::ChangeCapacity;
 use tutti_vst3::process::{OutChanges, OutEvents, ProcessMode};
@@ -35,7 +37,7 @@ fn velocity(v: f64) -> Velocity {
 
 fn on(p: u8, v: f64) -> Event<'static> {
     Event::new(EventBody::NoteOn(NoteOn::new(
-        BusChannel::from_raw(0),
+        BusChannel::new(0),
         pitch(p),
         velocity(v),
     )))
@@ -43,7 +45,7 @@ fn on(p: u8, v: f64) -> Event<'static> {
 
 fn off(p: u8) -> Event<'static> {
     Event::new(EventBody::NoteOff(NoteOff::new(
-        BusChannel::from_raw(0),
+        BusChannel::new(0),
         pitch(p),
         velocity(0.0),
     )))
@@ -252,7 +254,7 @@ fn input_silence_flags_reach_the_plugin_and_the_output_flags_come_back() {
         },
     );
     assert_eq!(
-        out.raw(),
+        out.bits(),
         0b11,
         "a silent main input and no aux give a silent output"
     );
@@ -261,7 +263,7 @@ fn input_silence_flags_reach_the_plugin_and_the_output_flags_come_back() {
     let input = buses.iter().find(|r| r.a & 0xFF == 0).unwrap();
     assert_eq!(input.c, 0b11);
     let out = gain_block(&mut rig, &mut io, Opts::default());
-    assert_eq!(out.raw(), 0, "an audible input is not flagged");
+    assert_eq!(out.bits(), 0, "an audible input is not flagged");
     let out = gain_block(
         &mut rig,
         &mut io,
@@ -271,7 +273,7 @@ fn input_silence_flags_reach_the_plugin_and_the_output_flags_come_back() {
         },
     );
     assert_eq!(
-        out.raw(),
+        out.bits(),
         0,
         "one silent channel of two is not a silent bus"
     );
@@ -385,9 +387,12 @@ fn the_transport_the_plugin_reads_is_the_one_the_host_sent() {
     transport.cycle_active = true;
     transport.recording = true;
     transport.project_time_samples = 1000;
-    transport.tempo = Some(97.5);
-    transport.project_time_music = Some(12.5);
-    transport.time_signature = Some((3, 8));
+    transport.tempo = Some(Bpm::new(97.5).unwrap());
+    transport.project_time_music = Some(QuarterNotes::new(12.5).unwrap());
+    transport.time_signature = Some(TimeSignature::new(
+        NonZeroU32::new(3).unwrap(),
+        NonZeroU32::new(8).unwrap(),
+    ));
     let _ = rig.lib.records();
     gain_block(
         &mut rig,
@@ -619,7 +624,7 @@ fn the_instrument_plays_a_sine_between_note_on_and_note_off() {
     let mut out: Vec<f32> = Vec::new();
     let events = [at(8, on(69, 0.5)), at(40, off(69))];
     let silence = run_synth(&mut rig, FRAMES, &events, &mut out).unwrap();
-    assert_eq!(silence.raw(), 0);
+    assert_eq!(silence.bits(), 0);
     for c in 0..2 {
         for k in 0..FRAMES {
             let want = if (8..40).contains(&k) {
@@ -636,7 +641,7 @@ fn the_instrument_plays_a_sine_between_note_on_and_note_off() {
     }
     // Nothing sounds now: the plugin says so.
     let silence = run_synth(&mut rig, FRAMES, &[], &mut out).unwrap();
-    assert_eq!(silence.raw(), 0b11);
+    assert_eq!(silence.bits(), 0b11);
     assert!(out.iter().all(|&s| s == 0.0));
 }
 
@@ -646,10 +651,10 @@ fn a_note_off_by_id_ends_the_note_it_names() {
     let mut out: Vec<f32> = Vec::new();
     let id = NoteId::new(7).unwrap();
     let start = Event::new(EventBody::NoteOn(
-        NoteOn::new(BusChannel::from_raw(0), pitch(60), velocity(1.0)).with_note_id(id),
+        NoteOn::new(BusChannel::new(0), pitch(60), velocity(1.0)).with_note_id(id),
     ));
     let stop = Event::new(EventBody::NoteOff(
-        NoteOff::new(BusChannel::from_raw(0), pitch(61), velocity(0.0)).with_note_id(id),
+        NoteOff::new(BusChannel::new(0), pitch(61), velocity(0.0)).with_note_id(id),
     ));
     run_synth(&mut rig, FRAMES, &[at(0, start), at(10, stop)], &mut out).unwrap();
     assert_ne!(out[5], 0.0);
@@ -741,7 +746,7 @@ fn an_event_the_plugin_must_not_receive_is_refused_before_the_call() {
         (
             "channel past the bus",
             Event::new(EventBody::NoteOn(NoteOn::new(
-                BusChannel::from_raw(16),
+                BusChannel::new(16),
                 pitch(60),
                 velocity(0.5),
             ))),
@@ -749,7 +754,7 @@ fn an_event_the_plugin_must_not_receive_is_refused_before_the_call() {
         (
             "a note id in the plugin's range",
             Event::new(EventBody::NoteOn(
-                NoteOn::new(BusChannel::from_raw(0), pitch(60), velocity(0.5))
+                NoteOn::new(BusChannel::new(0), pitch(60), velocity(0.5))
                     .with_note_id(plugin_range),
             )),
         ),

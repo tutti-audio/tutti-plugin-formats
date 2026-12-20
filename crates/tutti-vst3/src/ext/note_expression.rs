@@ -58,7 +58,7 @@
 //! fn titles(plugin: &mut Plugin<Inactive>) -> Result<Vec<String>, tutti_vst3::Error> {
 //!     let Some(view) = plugin.note_expressions() else { return Ok(Vec::new()) };
 //!     Ok(view
-//!         .list(0, BusChannel::from_raw(0))?
+//!         .list(0, BusChannel::new(0))?
 //!         .filter_map(|expression| expression.ok())
 //!         .map(|expression| expression.title)
 //!         .collect())

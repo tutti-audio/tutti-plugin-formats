@@ -14,7 +14,7 @@ use tutti_vst3_test_plugin::{GAIN_CLASS, extra_ext, extra_fault};
 
 use crate::fixture::{Lib, make};
 
-const CH0: BusChannel = BusChannel::from_raw(0);
+const CH0: BusChannel = BusChannel::new(0);
 
 fn n(v: f64) -> Normalized {
     Normalized::new(v).unwrap()
@@ -87,10 +87,10 @@ fn the_expressions_of_a_channel_are_what_the_plugin_describes() {
 fn a_channel_the_plugin_has_nothing_for_lists_nothing() {
     let (_lib, mut p) = plugin(0);
     let view = p.note_expressions().unwrap();
-    assert_eq!(view.list(0, BusChannel::from_raw(1)).unwrap().len(), 0);
+    assert_eq!(view.list(0, BusChannel::new(1)).unwrap().len(), 0);
     assert_eq!(view.list(3, CH0).unwrap().count(), 0);
     let ks = p.keyswitches().unwrap();
-    assert_eq!(ks.list(0, BusChannel::from_raw(5)).unwrap().count(), 0);
+    assert_eq!(ks.list(0, BusChannel::new(5)).unwrap().count(), 0);
 }
 
 #[test]
@@ -102,7 +102,7 @@ fn a_bus_or_channel_that_does_not_fit_is_the_apps_error() {
         (e.operation(), e.kind()),
         (Operation::NoteExpression, ErrorKind::InvalidInput)
     );
-    let e = view.list(0, BusChannel::from_raw(40_000)).err().unwrap();
+    let e = view.list(0, BusChannel::new(40_000)).err().unwrap();
     assert_eq!(e.kind(), ErrorKind::InvalidInput);
 }
 
@@ -261,7 +261,7 @@ fn a_channel_without_a_mapping_is_refused_and_another_refusal_is_an_error() {
     let (_lib, mut p) = plugin(0);
     let view = p.physical_ui().unwrap();
     assert_eq!(
-        view.mapping(0, BusChannel::from_raw(1)).unwrap_err().kind(),
+        view.mapping(0, BusChannel::new(1)).unwrap_err().kind(),
         ErrorKind::Refused
     );
     assert_eq!(view.mapping(1, CH0).unwrap_err().kind(), ErrorKind::Refused);

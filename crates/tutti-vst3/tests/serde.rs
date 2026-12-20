@@ -1,10 +1,12 @@
 //! The plain-data records round-trip through a serde format.
 #![cfg(feature = "serde")]
 
-use tutti_units::{Normalized, Velocity};
+use std::num::NonZeroU32;
+
+use tutti_units::{Bpm, Normalized, Velocity};
 use tutti_vst3::events::{
-    BusChannel, EventCapacity, FrameRate, NoteId, NoteOff, PolyPressure, Transport, TransportChord,
-    Tuning,
+    BusChannel, ChordMask, EventCapacity, FrameRate, LoopRange, NoteId, NoteOff, PolyPressure,
+    QuarterNotes, Smpte, TimeSignature, Transport, TransportChord, Tuning,
 };
 use tutti_vst3::host::Notices;
 use tutti_vst3::param_changes::{ChangeCapacity, ParamPoint};
@@ -23,17 +25,13 @@ fn round_trip<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + st
 fn the_records_round_trip() {
     let pitch = NoteNumber::new(60).unwrap();
     round_trip(
-        &NoteOff::new(BusChannel::from_raw(2), pitch, Velocity::new(0.5).unwrap())
+        &NoteOff::new(BusChannel::new(2), pitch, Velocity::new(0.5).unwrap())
             .with_tuning(Tuning::new(12.0).unwrap())
             .with_note_id(NoteId::new(7).unwrap()),
     );
     round_trip(
-        &PolyPressure::new(
-            BusChannel::from_raw(2),
-            pitch,
-            Normalized::new(0.25).unwrap(),
-        )
-        .with_note_id(NoteId::new(7).unwrap()),
+        &PolyPressure::new(BusChannel::new(2), pitch, Normalized::new(0.25).unwrap())
+            .with_note_id(NoteId::new(7).unwrap()),
     );
     round_trip(&EventCapacity::new(3, 4));
     round_trip(&ChangeCapacity::new(3, 4));
@@ -41,13 +39,21 @@ fn the_records_round_trip() {
     round_trip(&Notices::default());
     let mut transport = Transport::new();
     transport.playing = true;
-    transport.cycle = Some((1.0, 2.0));
+    transport.cycle = Some(LoopRange::new(
+        QuarterNotes::new(1.0).unwrap(),
+        QuarterNotes::new(2.0).unwrap(),
+    ));
+    transport.time_signature = Some(TimeSignature::new(
+        NonZeroU32::new(6).unwrap(),
+        NonZeroU32::new(8).unwrap(),
+    ));
+    transport.tempo = Some(Bpm::new(90.0).unwrap());
     transport.clock = Some(-3);
-    transport.smpte = Some((10, FrameRate::new(30)));
+    transport.smpte = Some(Smpte::new(10, FrameRate::new(30)));
     transport.chord = Some(TransportChord::new(
         pitch,
         NoteNumber::new(62).unwrap(),
-        0x0FFF,
+        ChordMask::new(0x0FFF).unwrap(),
     ));
     round_trip(&transport);
 }

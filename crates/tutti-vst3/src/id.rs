@@ -115,24 +115,17 @@ impl From<ClassId> for [u8; 16] {
     }
 }
 
-impl AsRef<[u8]> for ClassId {
-    /// The bytes of the `TUID`, as [`to_bytes`](ClassId::to_bytes) gives them.
-    fn as_ref(&self) -> &[u8] {
-        &self.0
-    }
-}
-
-/// The text is not 32 hexadecimal characters: the error of [`ClassId`]'s [`FromStr`] (and [`InterfaceId`]'s).
+/// The text is not 32 hexadecimal characters: the error of [`ClassId`]'s [`FromStr`] and of [`InterfaceId`]'s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("a class id is 32 hexadecimal characters")]
-pub struct ParseClassIdError;
+#[error("an id is 32 hexadecimal characters")]
+pub struct ParseIdError;
 
 /// Reads `FUID::toString`'s text: exactly 32 hexadecimal digits, upper or lower case, and nothing else (no
 /// sign, no separator, no whitespace). The same text gives the same id on every platform.
 ///
 /// # Errors
 ///
-/// [`ParseClassIdError`] for any other text.
+/// [`ParseIdError`] for any other text.
 ///
 /// # Examples
 ///
@@ -142,19 +135,18 @@ pub struct ParseClassIdError;
 /// let id: ClassId = "e831ff31f2d54301928ebbee25697802".parse()?;
 /// assert_eq!(id.to_string(), "E831FF31F2D54301928EBBEE25697802");
 /// assert!("E831FF31-F2D5-4301-928E-BBEE25697802".parse::<ClassId>().is_err());
-/// # Ok::<(), tutti_vst3::id::ParseClassIdError>(())
+/// # Ok::<(), tutti_vst3::id::ParseIdError>(())
 /// ```
 impl FromStr for ClassId {
-    type Err = ParseClassIdError;
+    type Err = ParseIdError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         if text.len() != 32 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(ParseClassIdError);
+            return Err(ParseIdError);
         }
         let mut printed = [0u8; 16];
         for (i, byte) in printed.iter_mut().enumerate() {
-            *byte =
-                u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| ParseClassIdError)?;
+            *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| ParseIdError)?;
         }
         let p = printed;
         Ok(Self(if cfg!(windows) {
@@ -177,7 +169,7 @@ impl From<ClassId> for String {
 
 #[cfg(feature = "serde")]
 impl TryFrom<String> for ClassId {
-    type Error = ParseClassIdError;
+    type Error = ParseIdError;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
         text.parse()
@@ -204,11 +196,11 @@ impl InterfaceId {
     /// ```
     /// use tutti_vst3::id::{InterfaceId, inline_uid};
     ///
-    /// let id = InterfaceId::from_words(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
+    /// let id = InterfaceId::inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
     /// assert_eq!(id.to_bytes(), inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802).to_bytes());
     /// ```
     #[must_use]
-    pub const fn from_words(a: u32, b: u32, c: u32, d: u32) -> Self {
+    pub const fn inline_uid(a: u32, b: u32, c: u32, d: u32) -> Self {
         Self(tuid_bytes(tutti_vst3_sys::uid(a, b, c, d)))
     }
 
@@ -216,6 +208,20 @@ impl InterfaceId {
     #[must_use]
     pub const fn to_bytes(self) -> [u8; 16] {
         self.0
+    }
+}
+
+impl From<[u8; 16]> for InterfaceId {
+    /// As [`from_bytes`](InterfaceId::from_bytes).
+    fn from(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+}
+
+impl From<InterfaceId> for [u8; 16] {
+    /// As [`to_bytes`](InterfaceId::to_bytes).
+    fn from(id: InterfaceId) -> Self {
+        id.0
     }
 }
 
@@ -229,9 +235,9 @@ impl fmt::Display for InterfaceId {
 ///
 /// # Errors
 ///
-/// [`ParseClassIdError`] for any other text: a `TUID` has the same text form whatever it names.
+/// [`ParseIdError`] for any other text: a `TUID` has the same text form whatever it names.
 impl FromStr for InterfaceId {
-    type Err = ParseClassIdError;
+    type Err = ParseIdError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         text.parse::<ClassId>().map(|id| Self(id.0))
@@ -309,7 +315,7 @@ mod tests {
         // `u8::from_str_radix` takes a sign: `+1` pairs must not pass for hexadecimal digits.
         let signed = "+1".repeat(16);
         assert_eq!(signed.len(), 32);
-        assert_eq!(signed.parse::<ClassId>(), Err(ParseClassIdError));
+        assert_eq!(signed.parse::<ClassId>(), Err(ParseIdError));
         assert!("-1".repeat(16).parse::<ClassId>().is_err());
         assert!(format!("{}é", "A".repeat(30)).parse::<ClassId>().is_err());
         assert!(" ".repeat(32).parse::<ClassId>().is_err());
@@ -338,9 +344,9 @@ mod tests {
 
     #[test]
     fn a_bad_text_is_refused() {
-        assert_eq!("".parse::<ClassId>(), Err(ParseClassIdError));
-        assert_eq!("ZZ".repeat(16).parse::<ClassId>(), Err(ParseClassIdError));
-        assert_eq!("00".repeat(17).parse::<ClassId>(), Err(ParseClassIdError));
+        assert_eq!("".parse::<ClassId>(), Err(ParseIdError));
+        assert_eq!("ZZ".repeat(16).parse::<ClassId>(), Err(ParseIdError));
+        assert_eq!("00".repeat(17).parse::<ClassId>(), Err(ParseIdError));
     }
 
     #[test]

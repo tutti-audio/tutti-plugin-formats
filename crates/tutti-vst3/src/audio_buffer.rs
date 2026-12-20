@@ -55,13 +55,13 @@ impl SilenceFlags {
 
     /// The flags of VST3's bits (bit `c` is channel `c`).
     #[must_use]
-    pub const fn from_raw(bits: u64) -> Self {
+    pub const fn from_bits(bits: u64) -> Self {
         Self(bits)
     }
 
     /// VST3's bits.
     #[must_use]
-    pub const fn raw(self) -> u64 {
+    pub const fn bits(self) -> u64 {
         self.0
     }
 

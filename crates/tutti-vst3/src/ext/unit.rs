@@ -679,7 +679,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
                 media_raw(media) as _,
                 direction_raw(direction) as _,
                 bus,
-                i32::from(channel.raw()),
+                i32::from(channel.get()),
                 &mut unit,
             )
         };

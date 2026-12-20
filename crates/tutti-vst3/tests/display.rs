@@ -73,7 +73,7 @@ fn a_class_names_its_kind_by_its_sub_categories() {
 fn a_bus_a_channel_a_mask_and_a_parameter_print_what_names_them() {
     let bus = BusInfo::new(MediaType::Audio, Direction::Input, 2, "Main In");
     assert_eq!(bus.to_string(), "Main In (input audio, main, 2 channels)");
-    assert_eq!(BusChannel::from_raw(3).to_string(), "channel 3");
+    assert_eq!(BusChannel::new(3).to_string(), "channel 3");
     assert_eq!(SpeakerMask::STEREO.to_string(), "0x3");
     let param = ParamInfo::new(ParamId::new(7), "Gain", Normalized::new(0.5).unwrap());
     assert_eq!(param.to_string(), "Gain (id 7)");
@@ -82,7 +82,7 @@ fn a_bus_a_channel_a_mask_and_a_parameter_print_what_names_them() {
 #[test]
 fn an_interface_id_prints_and_parses_as_a_class_id_does() {
     let words = (0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
-    let id = InterfaceId::from_words(words.0, words.1, words.2, words.3);
+    let id = InterfaceId::inline_uid(words.0, words.1, words.2, words.3);
     assert_eq!(id.to_string(), "E831FF31F2D54301928EBBEE25697802");
     assert_eq!(id.to_string().parse::<InterfaceId>(), Ok(id));
     assert_eq!(
@@ -99,7 +99,7 @@ fn a_class_id_converts_to_and_from_its_bytes() {
     let bytes: [u8; 16] = id.into();
     assert_eq!(bytes, id.to_bytes());
     assert_eq!(ClassId::from(bytes), id);
-    assert_eq!(id.as_ref(), &bytes[..]);
+    assert_eq!(ClassId::from_bytes(bytes), id);
 }
 
 #[test]

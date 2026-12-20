@@ -37,17 +37,18 @@
 //! use tutti_units::Velocity;
 //!
 //! let velocity = Velocity::new(0.8).unwrap();
-//! let on = NoteOn::new(BusChannel::from_raw(0), NoteNumber::new(60).unwrap(), velocity);
+//! let on = NoteOn::new(BusChannel::new(0), NoteNumber::new(60).unwrap(), velocity);
 //! let event = Event::new(EventBody::NoteOn(on));
 //! assert_eq!(event.bus, 0);
 //! ```
 
 use std::fmt;
+use std::num::NonZeroU32;
 
 use bitflags::bitflags;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::{MidiChannel, U7};
-use tutti_units::{Normalized, Samples, Unit, Velocity};
+use tutti_units::{Bpm, Normalized, Samples, Unit, Velocity};
 
 /// An event channel: a bus's `channelCount` is not capped at 16, so the channel is a bus channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -64,13 +65,13 @@ impl fmt::Display for BusChannel {
 impl BusChannel {
     /// The channel `n` of a bus: every `u16` is one (whether the bus has it is checked at `process`).
     #[must_use]
-    pub const fn from_raw(n: u16) -> Self {
+    pub const fn new(n: u16) -> Self {
         Self(n)
     }
 
     /// The channel number.
     #[must_use]
-    pub const fn raw(self) -> u16 {
+    pub const fn get(self) -> u16 {
         self.0
     }
 
@@ -622,6 +623,22 @@ bitflags! {
     }
 }
 
+/// The intervals of a transport chord (`kChordMask`): the lower 12 bits, one for each semitone above the root.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::events::ChordMask;
+///
+/// let major = ChordMask::new(0b1001_0001).unwrap();
+/// assert_eq!(major.get(), 0x91);
+/// assert!(ChordMask::new(0x1000).is_none());
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Unit)]
+#[unit(range(bits = 12))]
+#[unit(Serde(feature = "serde"))]
+pub struct ChordMask(u16);
+
 /// A chord in the transport (`ProcessContext::Chord`): not the [`ChordEvent`] of an event list.
 ///
 /// Its mask has no bit for the key note, which is always present.
@@ -633,14 +650,14 @@ pub struct TransportChord {
     pub key_note: NoteNumber,
     /// The chord's root note.
     pub root_note: NoteNumber,
-    /// The chord's intervals, the lower 12 bits (`kChordMask`).
-    pub mask: u16,
+    /// The chord's intervals.
+    pub mask: ChordMask,
 }
 
 impl TransportChord {
     /// A chord.
     #[must_use]
-    pub const fn new(key_note: NoteNumber, root_note: NoteNumber, mask: u16) -> Self {
+    pub const fn new(key_note: NoteNumber, root_note: NoteNumber, mask: ChordMask) -> Self {
         Self {
             key_note,
             root_note,
@@ -674,6 +691,79 @@ impl FrameRate {
     }
 }
 
+/// A time signature (`timeSigNumerator`, `timeSigDenominator`): both numbers are at least 1.
+///
+/// # Examples
+///
+/// ```
+/// use std::num::NonZeroU32;
+/// use tutti_vst3::events::TimeSignature;
+///
+/// let waltz = TimeSignature::new(NonZeroU32::new(3).unwrap(), NonZeroU32::new(4).unwrap());
+/// assert_eq!((waltz.numerator.get(), waltz.denominator.get()), (3, 4));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TimeSignature {
+    /// The beats in a bar.
+    pub numerator: NonZeroU32,
+    /// The note value of a beat.
+    pub denominator: NonZeroU32,
+}
+
+impl TimeSignature {
+    /// The signature `numerator`/`denominator`.
+    #[must_use]
+    pub const fn new(numerator: NonZeroU32, denominator: NonZeroU32) -> Self {
+        Self {
+            numerator,
+            denominator,
+        }
+    }
+}
+
+/// The cycle (loop) of the transport: its start and its end in quarter notes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct LoopRange {
+    /// Where the cycle starts.
+    pub start: QuarterNotes,
+    /// Where the cycle ends.
+    pub end: QuarterNotes,
+}
+
+impl LoopRange {
+    /// The cycle from `start` to `end`.
+    #[must_use]
+    pub const fn new(start: QuarterNotes, end: QuarterNotes) -> Self {
+        Self { start, end }
+    }
+}
+
+/// The SMPTE position of the transport: the offset in subframes and the frame rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Smpte {
+    /// The offset in subframes (`smpteOffsetSubframes`).
+    pub offset_subframes: i32,
+    /// The frame rate.
+    pub rate: FrameRate,
+}
+
+impl Smpte {
+    /// The offset `offset_subframes` at `rate`.
+    #[must_use]
+    pub const fn new(offset_subframes: i32, rate: FrameRate) -> Self {
+        Self {
+            offset_subframes,
+            rate,
+        }
+    }
+}
+
 /// The transport of a block (`ProcessContext`): every field is `Some` when its validity flag is set.
 ///
 /// The sample rate (the setup's) and the system time (`host::system_time`, strictly increasing from one block
@@ -693,17 +783,17 @@ pub struct Transport {
     /// The continuous time in samples.
     pub continuous_time: Option<i64>,
     /// The project time in quarter notes.
-    pub project_time_music: Option<f64>,
+    pub project_time_music: Option<QuarterNotes>,
     /// The position of the last bar start in quarter notes.
-    pub bar_position: Option<f64>,
-    /// The cycle's start and end in quarter notes.
-    pub cycle: Option<(f64, f64)>,
-    /// The tempo in beats per minute.
-    pub tempo: Option<f64>,
-    /// The time signature, numerator and denominator.
-    pub time_signature: Option<(i32, i32)>,
-    /// The SMPTE offset in subframes and the rate.
-    pub smpte: Option<(i32, FrameRate)>,
+    pub bar_position: Option<QuarterNotes>,
+    /// The cycle's start and end.
+    pub cycle: Option<LoopRange>,
+    /// The tempo.
+    pub tempo: Option<Bpm>,
+    /// The time signature.
+    pub time_signature: Option<TimeSignature>,
+    /// The SMPTE offset and the rate.
+    pub smpte: Option<Smpte>,
     /// The samples to the next MIDI clock (24 per quarter note); signed.
     pub clock: Option<i32>,
     /// The chord.
@@ -879,7 +969,7 @@ pub(crate) mod codec {
             return Err(Refusal::Bus);
         }
         let channel_count = channels.get(event.bus as usize).copied().unwrap_or(0);
-        let channel_ok = |c: BusChannel| u32::from(c.raw()) < channel_count;
+        let channel_ok = |c: BusChannel| u32::from(c.get()) < channel_count;
         let id = |n: Option<NoteId>| match n {
             Some(n) if n.is_plugin_range() => Err(Refusal::Range),
             n => Ok(note_id_raw(n)),
@@ -903,7 +993,7 @@ pub(crate) mod codec {
                 raw.r#type = kNoteOnEvent as u16;
                 raw.__field0 = Event__type0 {
                     noteOn: NoteOnEvent {
-                        channel: i16::try_from(n.channel.raw()).map_err(|_| Refusal::Channel)?,
+                        channel: i16::try_from(n.channel.get()).map_err(|_| Refusal::Channel)?,
                         pitch: pitch(n.pitch),
                         tuning: n.tuning.get() as f32,
                         velocity: n.velocity.get() as f32,
@@ -919,7 +1009,7 @@ pub(crate) mod codec {
                 raw.r#type = kNoteOffEvent as u16;
                 raw.__field0 = Event__type0 {
                     noteOff: NoteOffEvent {
-                        channel: i16::try_from(n.channel.raw()).map_err(|_| Refusal::Channel)?,
+                        channel: i16::try_from(n.channel.get()).map_err(|_| Refusal::Channel)?,
                         pitch: pitch(n.pitch),
                         velocity: n.velocity.get() as f32,
                         noteId: id(n.note_id)?,
@@ -934,7 +1024,7 @@ pub(crate) mod codec {
                 raw.r#type = kPolyPressureEvent as u16;
                 raw.__field0 = Event__type0 {
                     polyPressure: PolyPressureEvent {
-                        channel: i16::try_from(n.channel.raw()).map_err(|_| Refusal::Channel)?,
+                        channel: i16::try_from(n.channel.get()).map_err(|_| Refusal::Channel)?,
                         pitch: pitch(n.pitch),
                         pressure: n.pressure.get() as f32,
                         noteId: id(n.note_id)?,
@@ -1235,7 +1325,7 @@ pub(crate) mod codec {
             if ty == kNoteOnEvent as u32 {
                 let n = raw.__field0.noteOn;
                 EventBody::NoteOn(NoteOn {
-                    channel: BusChannel::from_raw(n.channel as u16),
+                    channel: BusChannel::new(n.channel as u16),
                     pitch: NoteNumber::new(n.pitch as u8)?,
                     tuning: Tuning::new(f64::from(n.tuning))?,
                     velocity: Velocity::new(f64::from(n.velocity))?,
@@ -1245,7 +1335,7 @@ pub(crate) mod codec {
             } else if ty == kNoteOffEvent as u32 {
                 let n = raw.__field0.noteOff;
                 EventBody::NoteOff(NoteOff {
-                    channel: BusChannel::from_raw(n.channel as u16),
+                    channel: BusChannel::new(n.channel as u16),
                     pitch: NoteNumber::new(n.pitch as u8)?,
                     velocity: Velocity::new(f64::from(n.velocity))?,
                     note_id: note(n.noteId),
@@ -1254,7 +1344,7 @@ pub(crate) mod codec {
             } else if ty == kPolyPressureEvent as u32 {
                 let n = raw.__field0.polyPressure;
                 EventBody::PolyPressure(PolyPressure {
-                    channel: BusChannel::from_raw(n.channel as u16),
+                    channel: BusChannel::new(n.channel as u16),
                     pitch: NoteNumber::new(n.pitch as u8)?,
                     pressure: Normalized::new(f64::from(n.pressure))?,
                     note_id: note(n.noteId),
@@ -1349,9 +1439,17 @@ pub(crate) mod codec {
         flag(t.smpte.is_some(), sf::kSmpteValid as u32);
         flag(t.clock.is_some(), sf::kClockValid as u32);
         flag(t.chord.is_some(), sf::kChordValid as u32);
-        let (cycle_start, cycle_end) = t.cycle.unwrap_or((0.0, 0.0));
-        let (num, den) = t.time_signature.unwrap_or((4, 4));
-        let (subframes, rate) = t.smpte.unwrap_or((0, FrameRate::new(0)));
+        let (cycle_start, cycle_end) = t.cycle.map_or((0.0, 0.0), |c| (c.start.get(), c.end.get()));
+        let (num, den) = t.time_signature.map_or((4, 4), |s| {
+            (
+                i32::try_from(s.numerator.get()).unwrap_or(i32::MAX),
+                i32::try_from(s.denominator.get()).unwrap_or(i32::MAX),
+            )
+        });
+        let Smpte {
+            offset_subframes: subframes,
+            rate,
+        } = t.smpte.unwrap_or(Smpte::new(0, FrameRate::new(0)));
         let chord = t.chord.map_or(
             tutti_vst3_sys::Steinberg::Vst::Chord {
                 keyNote: 0xFF,
@@ -1361,7 +1459,7 @@ pub(crate) mod codec {
             |c| tutti_vst3_sys::Steinberg::Vst::Chord {
                 keyNote: c.key_note.get(),
                 rootNote: c.root_note.get(),
-                chordMask: (c.mask & 0x0FFF) as i16,
+                chordMask: c.mask.get() as i16,
             },
         );
         ProcessContext {
@@ -1370,11 +1468,11 @@ pub(crate) mod codec {
             projectTimeSamples: t.project_time_samples,
             systemTime: system_time,
             continousTimeSamples: t.continuous_time.unwrap_or(0),
-            projectTimeMusic: t.project_time_music.unwrap_or(0.0),
-            barPositionMusic: t.bar_position.unwrap_or(0.0),
+            projectTimeMusic: t.project_time_music.map_or(0.0, QuarterNotes::get),
+            barPositionMusic: t.bar_position.map_or(0.0, QuarterNotes::get),
             cycleStartMusic: cycle_start,
             cycleEndMusic: cycle_end,
-            tempo: t.tempo.unwrap_or(120.0),
+            tempo: t.tempo.map_or(120.0, Bpm::get),
             timeSigNumerator: num,
             timeSigDenominator: den,
             chord,
@@ -1426,7 +1524,7 @@ mod tests {
     #[test]
     fn every_kind_of_event_goes_out_and_comes_back_whole() {
         let id = NoteId::new(9);
-        let ch = BusChannel::from_raw(3);
+        let ch = BusChannel::new(3);
         round_trip(EventBody::NoteOn(
             NoteOn::new(ch, note(60), Velocity::new(0.5).unwrap())
                 .with_tuning(Tuning::new(-12.5).unwrap())
@@ -1486,7 +1584,7 @@ mod tests {
         let mut stored = Arena::new(64);
         let channels = [4];
         let good = Event::new(EventBody::NoteOn(NoteOn::new(
-            BusChannel::from_raw(0),
+            BusChannel::new(0),
             note(60),
             Velocity::new(0.5).unwrap(),
         )));
@@ -1575,14 +1673,24 @@ mod tests {
         t.recording = true;
         t.project_time_samples = 12_345;
         t.continuous_time = Some(54_321);
-        t.project_time_music = Some(8.5);
-        t.bar_position = Some(8.0);
-        t.cycle = Some((4.0, 12.0));
-        t.tempo = Some(133.0);
-        t.time_signature = Some((7, 8));
-        t.smpte = Some((90, FrameRate::new(29)));
+        t.project_time_music = Some(QuarterNotes::new(8.5).unwrap());
+        t.bar_position = Some(QuarterNotes::new(8.0).unwrap());
+        t.cycle = Some(LoopRange::new(
+            QuarterNotes::new(4.0).unwrap(),
+            QuarterNotes::new(12.0).unwrap(),
+        ));
+        t.tempo = Some(Bpm::new(133.0).unwrap());
+        t.time_signature = Some(TimeSignature::new(
+            NonZeroU32::new(7).unwrap(),
+            NonZeroU32::new(8).unwrap(),
+        ));
+        t.smpte = Some(Smpte::new(90, FrameRate::new(29)));
         t.clock = Some(-17);
-        t.chord = Some(TransportChord::new(note(60), note(62), 0xFFFF));
+        t.chord = Some(TransportChord::new(
+            note(60),
+            note(62),
+            ChordMask::new(0x0FFF).unwrap(),
+        ));
         let c = context(&t, 44_100.0, 99);
         for flag in [
             sf::kPlaying,
@@ -1616,7 +1724,7 @@ mod tests {
         assert_eq!(
             (c.chord.keyNote, c.chord.rootNote, c.chord.chordMask),
             (60, 62, 0x0FFF),
-            "the chord mask keeps its low 12 bits"
+            "the chord mask is its 12 bits"
         );
     }
 
@@ -1632,7 +1740,7 @@ mod tests {
             let mut rate = FrameRate::new(30);
             rate.pull_down = pull_down;
             rate.drop_frame = drop_frame;
-            t.smpte = Some((0, rate));
+            t.smpte = Some(Smpte::new(0, rate));
             assert_eq!(context(&t, 48_000.0, 1).frameRate.flags, flags);
         }
         let c = context(&Transport::new(), 48_000.0, 1);

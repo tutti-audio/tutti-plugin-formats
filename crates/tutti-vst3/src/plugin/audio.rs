@@ -424,7 +424,7 @@ fn run_checked<F: Float>(
             }
             let buf = &mut tables.inputs[i];
             buf.numChannels = channels as i32;
-            buf.silenceFlags = SilenceFlags::first(channels).raw();
+            buf.silenceFlags = SilenceFlags::first(channels).bits();
             buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
         }
         let mut empty: [crate::audio_buffer::AudioBufferMut<'_, F>; 0] = [];
@@ -462,7 +462,7 @@ fn run_checked<F: Float>(
                     for (c, slot) in ptrs.iter_mut().enumerate().take(channels) {
                         *slot = b.planes.plane(c).as_ptr().cast_mut().cast();
                     }
-                    (channels, b.silence.raw())
+                    (channels, b.silence.bits())
                 }
                 AudioInput::InPlace => {
                     let channels = layout.audio_in[i] as usize;
@@ -538,7 +538,7 @@ fn run_checked<F: Float>(
     // Read back the silence flags the plugin left on the outputs.
     if !flush && let Some(outputs) = audio_outputs.as_mut() {
         for (output, &i) in outputs.iter_mut().zip(&role.layout.idx_out) {
-            output.silence = SilenceFlags::from_raw(state.tables.outputs[i].silenceFlags);
+            output.silence = SilenceFlags::from_bits(state.tables.outputs[i].silenceFlags);
         }
     }
     match (out_events.as_mut(), out_changes.as_mut()) {

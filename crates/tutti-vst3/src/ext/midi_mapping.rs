@@ -43,7 +43,7 @@
 //!
 //! fn pitch_bend_param(plugin: &mut Plugin<Inactive>) -> Option<tutti_units::ParamId> {
 //!     let map = plugin.midi_mapping()?;
-//!     map.assignment(0, BusChannel::from_raw(0), CtrlNumber::PITCH_BEND).ok()
+//!     map.assignment(0, BusChannel::new(0), CtrlNumber::PITCH_BEND).ok()
 //! }
 //!
 //! fn readable(plugin: &mut Plugin<Inactive>) -> Result<usize, tutti_vst3::Error> {

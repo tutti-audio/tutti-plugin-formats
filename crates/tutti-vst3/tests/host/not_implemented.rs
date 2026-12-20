@@ -324,7 +324,7 @@ fn output_silence_flags_are_zero_when_the_plugin_is_called() {
         },
     )
     .unwrap();
-    assert_eq!(silent.raw(), 0b11);
+    assert_eq!(silent.bits(), 0b11);
     let _ = rig.lib.records();
     blocks::plain(&mut audio, &mut io).unwrap();
     drop(audio);

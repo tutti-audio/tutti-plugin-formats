@@ -32,7 +32,7 @@ fn a_gain_block_with_changes_in_and_out_and_a_transport_allocates_nothing() {
     let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
     let mut transport = tutti_vst3::events::Transport::new();
     transport.playing = true;
-    transport.tempo = Some(120.0);
+    transport.tempo = Some(tutti_units::Bpm::new(120.0).unwrap());
     let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
     // The first block warms what a block may build lazily, outside the count.
     audio.start_processing().unwrap();
@@ -74,7 +74,7 @@ fn an_instrument_block_with_events_in_and_out_allocates_nothing() {
         at(
             1,
             Event::new(EventBody::NoteOn(NoteOn::new(
-                BusChannel::from_raw(0),
+                BusChannel::new(0),
                 note(60),
                 tutti_units::Velocity::new(0.5).unwrap(),
             ))),
@@ -82,7 +82,7 @@ fn an_instrument_block_with_events_in_and_out_allocates_nothing() {
         at(
             9,
             Event::new(EventBody::NoteOff(NoteOff::new(
-                BusChannel::from_raw(0),
+                BusChannel::new(0),
                 note(60),
                 tutti_units::Velocity::new(0.0).unwrap(),
             ))),
@@ -116,6 +116,6 @@ fn an_instrument_block_with_events_in_and_out_allocates_nothing() {
         .unwrap()
     });
     assert_eq!((counted.allocs, counted.frees), (0, 0));
-    assert_eq!(silence.raw(), 0);
+    assert_eq!(silence.bits(), 0);
     assert_eq!(out_events.len(), 2);
 }

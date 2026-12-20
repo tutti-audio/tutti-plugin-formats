@@ -2,7 +2,7 @@
 //! `From` and `TryFrom` agree, and the error carries the number it refused.
 
 use tutti_test_support::range_contract::{RangeContract, check_range_contract};
-use tutti_vst3::events::{NoteExpressionTypeId, NoteId, QuarterNotes, Tuning};
+use tutti_vst3::events::{ChordMask, NoteExpressionTypeId, NoteId, QuarterNotes, Tuning};
 use tutti_vst3::ext::data_exchange::DataQueueId;
 use tutti_vst3::ext::midi_mapping::{CtrlNumber, Midi2Controller};
 use tutti_vst3::id::{ProgramListId, UnitId};
@@ -78,5 +78,15 @@ fn the_event_values_refuse_what_the_header_cannot_carry() {
         get: QuarterNotes::get,
         valid: &[0.0, -2.5, 1.0e300],
         invalid: &[f64::NAN, f64::INFINITY, f64::NEG_INFINITY],
+    });
+}
+
+#[test]
+fn a_chord_mask_is_twelve_bits() {
+    check_range_contract(&RangeContract {
+        new: ChordMask::new,
+        get: ChordMask::get,
+        valid: &[0, 0x91, 0x0FFF],
+        invalid: &[0x1000, u16::MAX],
     });
 }
