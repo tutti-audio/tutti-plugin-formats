@@ -5,11 +5,11 @@ error[E0277]: `*const ()` cannot be sent between threads safely
   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `*const ()` cannot be sent between threads safely
   |
   = help: within `tutti_ara::Bound<tutti_ara::clap::Clap>`, the trait `Send` is not implemented for `*const ()`
-note: required because it appears within the type `tutti_ara::roles::Held`
+note: required because it appears within the type `tutti_ara::roles::Binding`
  --> $WORKSPACE/crates/tutti-ara/src/roles.rs
   |
-  | struct Held {
-  |        ^^^^
+  | struct Binding {
+  |        ^^^^^^^
 note: required because it appears within the type `tutti_ara::Bound<tutti_ara::clap::Clap>`
  --> $WORKSPACE/crates/tutti-ara/src/roles.rs
   |

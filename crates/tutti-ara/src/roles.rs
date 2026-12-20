@@ -223,7 +223,7 @@ impl Bind {
             Ok(read) => {
                 let _ = self.instance.extension.set(read);
                 Ok(Bound {
-                    held: Held {
+                    binding: Binding {
                         instance: Arc::downgrade(&self.instance),
                         assigned: self.assigned,
                         plugin: self.plugin,
@@ -392,12 +392,12 @@ pub(crate) mod sealed {
 /// [`EditorRenderer`], [`EditorView`]) borrow the value without `F`: once they exist the format no longer
 /// matters for soundness.
 pub struct Bound<F: Format> {
-    held: Held,
+    binding: Binding,
     _format: PhantomData<fn() -> F>,
 }
 
-/// What a [`Bound`] holds, whatever its format.
-struct Held {
+/// The binding of a plug-in instance to the document controller, whatever its format.
+struct Binding {
     instance: Weak<Instance>,
     assigned: Roles,
     plugin: u64,
@@ -407,7 +407,7 @@ struct Held {
 impl<F: Format> std::fmt::Debug for Bound<F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Bound")
-            .field("assigned", &self.held.assigned)
+            .field("assigned", &self.binding.assigned)
             .finish_non_exhaustive()
     }
 }
@@ -416,31 +416,31 @@ impl<F: Format> Bound<F> {
     /// The roles this instance was assigned.
     #[must_use]
     pub fn assigned(&self) -> Roles {
-        self.held.assigned
+        self.binding.assigned
     }
 
     /// The editor renderer, `None` when the role was not assigned. May be used while the plug-in is active.
     pub fn editor_renderer(&mut self) -> Option<EditorRenderer<'_>> {
-        self.held
+        self.binding
             .assigned
             .contains(Roles::EDITOR_RENDERER)
             .then_some(EditorRenderer {
-                bound: &mut self.held,
+                bound: &mut self.binding,
             })
     }
 
     /// The editor view, `None` when the role was not assigned.
     pub fn editor_view(&mut self) -> Option<EditorView<'_>> {
-        self.held
+        self.binding
             .assigned
             .contains(Roles::EDITOR_VIEW)
             .then_some(EditorView {
-                bound: &mut self.held,
+                bound: &mut self.binding,
             })
     }
 }
 
-impl Held {
+impl Binding {
     fn live(&self, call: &'static str) -> Result<Arc<Instance>, Error> {
         let instance = self.instance.upgrade().ok_or_else(|| {
             Error::new(
@@ -460,7 +460,7 @@ impl Held {
 /// the plug-in cannot be activated while it does. Made by `clap::playback_renderer` and `vst3::playback_renderer`.
 ///
 pub struct PlaybackRenderer<'a> {
-    bound: &'a mut Held,
+    bound: &'a mut Binding,
     _plugin: PhantomData<&'a mut ()>,
 }
 
@@ -484,7 +484,7 @@ impl<'a> PlaybackRenderer<'a> {
         borrow: PhantomData<&'a mut ()>,
     ) -> Result<Self, Error> {
         const CALL: &str = "make a playback renderer view";
-        let bound = &mut bound.held;
+        let bound = &mut bound.binding;
         if bound.plugin != plugin {
             return Err(Error::invalid(
                 CALL,
@@ -568,7 +568,7 @@ fn playback_of(
 
 /// The regions or sequences an editor renderer holds: `regions` and `sequences` are never both in use.
 pub struct EditorRenderer<'a> {
-    bound: &'a mut Held,
+    bound: &'a mut Binding,
 }
 
 impl std::fmt::Debug for EditorRenderer<'_> {
@@ -786,7 +786,7 @@ impl ViewSelection {
 /// "The calls should only be made while the plug-in is showing its UI, or before" (`ARAInterface.h`
 /// line 3585): the app sends the selection when the editor is opened (or reopened) and when it changes.
 pub struct EditorView<'a> {
-    bound: &'a mut Held,
+    bound: &'a mut Binding,
 }
 
 impl std::fmt::Debug for EditorView<'_> {
