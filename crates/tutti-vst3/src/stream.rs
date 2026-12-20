@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_rt_lock::Mutex;
+use tutti_rt_main_thread::MainThreadId;
 use tutti_rt_panic::{Fuse, Fused};
 use tutti_vst3_sys::Steinberg::{
     IBStream, IBStreamTrait, ISizeableStream, ISizeableStreamTrait, int32, int64, kInvalidArgument,
@@ -66,6 +67,8 @@ struct Core {
     foreign: AtomicBool,
     failure: Mutex<Option<Failure>>,
     io: Mutex<Target>,
+    /// The only thread the stream answers on, whether or not an instance's counters watch it.
+    main: MainThreadId,
     shared: Option<Arc<Shared>>,
 }
 
@@ -86,10 +89,10 @@ impl Core {
         if !self.live.load(Ordering::Acquire) || self.failed() {
             return true;
         }
-        if let Some(shared) = &self.shared
-            && !shared.main.is_current()
-        {
-            shared.refuse_thread();
+        if !self.main.is_current() {
+            if let Some(shared) = &self.shared {
+                shared.refuse_thread();
+            }
             self.foreign.store(true, Ordering::Release);
             return true;
         }
@@ -328,13 +331,14 @@ pub(crate) struct StreamHandle {
 }
 
 impl StreamHandle {
-    fn new(target: Target, shared: Option<Arc<Shared>>) -> Self {
+    fn new(target: Target, main: MainThreadId, shared: Option<Arc<Shared>>) -> Self {
         let core = Arc::new(Core {
             fuse: Fuse::new(),
             live: AtomicBool::new(true),
             foreign: AtomicBool::new(false),
             failure: Mutex::new_initialized(None),
             io: Mutex::new_initialized(target),
+            main,
             shared,
         });
         Self {
@@ -346,21 +350,29 @@ impl StreamHandle {
     }
 
     /// A stream the plugin writes into.
-    pub(crate) fn writer(writer: &mut (dyn WriteSeek + '_), shared: Option<Arc<Shared>>) -> Self {
+    pub(crate) fn writer(
+        writer: &mut (dyn WriteSeek + '_),
+        main: MainThreadId,
+        shared: Option<Arc<Shared>>,
+    ) -> Self {
         let ptr: *mut (dyn WriteSeek + '_) = writer;
         // SAFETY: the lifetime is erased; the pointer is used only while `live` is set, and `finish` (or
         // drop) clears it before `writer`'s borrow ends.
         let ptr: *mut (dyn WriteSeek + 'static) = unsafe { std::mem::transmute(ptr) };
-        Self::new(Target::Write(ptr), shared)
+        Self::new(Target::Write(ptr), main, shared)
     }
 
     /// A stream the plugin reads from.
     #[allow(dead_code, reason = "state restore reads through it")]
-    pub(crate) fn reader(reader: &mut (dyn ReadSeek + '_), shared: Option<Arc<Shared>>) -> Self {
+    pub(crate) fn reader(
+        reader: &mut (dyn ReadSeek + '_),
+        main: MainThreadId,
+        shared: Option<Arc<Shared>>,
+    ) -> Self {
         let ptr: *mut (dyn ReadSeek + '_) = reader;
         // SAFETY: as in `writer`.
         let ptr: *mut (dyn ReadSeek + 'static) = unsafe { std::mem::transmute(ptr) };
-        Self::new(Target::Read(ptr), shared)
+        Self::new(Target::Read(ptr), main, shared)
     }
 
     /// The `IBStream` the plugin is given; valid while the handle lives.
@@ -417,9 +429,9 @@ impl StreamHandle {
 impl Drop for StreamHandle {
     fn drop(&mut self) {
         self.core.live.store(false, Ordering::Release);
-        // `finish` already ended it; a drop without `finish` ends it here.
-        if let Some(mut io) = self.core.io.try_lock() {
-            *io = Target::Ended;
-        }
+        // `finish` already ended it; a drop without `finish` ends it here. The lock waits for a call another
+        // thread has in flight, so the borrow the stream was built over ends only after the last of them
+        // (`with_io` never waits on the handle, so this cannot deadlock).
+        *self.core.io.lock() = Target::Ended;
     }
 }

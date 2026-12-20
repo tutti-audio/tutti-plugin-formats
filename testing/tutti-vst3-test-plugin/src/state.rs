@@ -32,74 +32,76 @@ pub mod ext {
 /// Bits of `tutti_test_set_fault`: answers that break a rule. All are off by default.
 pub mod fault {
     /// `countClasses` answers -1.
-    pub const NEGATIVE_COUNT: u32 = 1;
+    pub const NEGATIVE_COUNT: u64 = 1;
     /// `getClassInfo`, `getClassInfo2` and `getClassInfoUnicode` of the last counted index (3) answer
     /// `kResultFalse`.
-    pub const LAST_CLASS_FALSE: u32 = 1 << 1;
+    pub const LAST_CLASS_FALSE: u64 = 1 << 1;
     /// `getClassInfoUnicode` of class 0 writes a name with an unpaired surrogate (0xD800) after "Tutti".
-    pub const CLASS_NAME_SURROGATE: u32 = 1 << 2;
+    pub const CLASS_NAME_SURROGATE: u64 = 1 << 2;
     /// `GetPluginFactory` returns null.
-    pub const FACTORY_NULL: u32 = 1 << 3;
+    pub const FACTORY_NULL: u64 = 1 << 3;
     /// `getBusCount` answers -1 for the audio and event buses of every direction.
-    pub const BUS_COUNT_NEGATIVE: u32 = 1 << 4;
+    pub const BUS_COUNT_NEGATIVE: u64 = 1 << 4;
     /// Audio output bus 0's name has an unpaired surrogate (0xD800) after "Main".
-    pub const BUS_NAME_SURROGATE: u32 = 1 << 5;
+    pub const BUS_NAME_SURROGATE: u64 = 1 << 5;
     /// `getBusInfo` of audio output bus 0 writes a channel count one above what `getBusArrangement` reports.
-    pub const BUS_CHANNEL_DISAGREES: u32 = 1 << 6;
+    pub const BUS_CHANNEL_DISAGREES: u64 = 1 << 6;
     /// `setupProcessing` answers `super::BAD_TRESULT`, a value that is no result code of any OS.
-    pub const BAD_SETUP_RESULT: u32 = 1 << 7;
+    pub const BAD_SETUP_RESULT: u64 = 1 << 7;
     /// The instrument answers `queryInterface(IEditController)` with `kResultOk` and a null pointer.
-    pub const QUERY_NULL_OK: u32 = 1 << 8;
+    pub const QUERY_NULL_OK: u64 = 1 << 8;
     /// `getParameterCount` answers -3.
-    pub const PARAM_COUNT_NEGATIVE: u32 = 1 << 9;
+    pub const PARAM_COUNT_NEGATIVE: u64 = 1 << 9;
     /// The last parameter (index 2) has the id 0x8000000B (above `0x7FFFFFFF`) in `getParameterInfo`.
-    pub const PARAM_ID_HIGH: u32 = 1 << 10;
+    pub const PARAM_ID_HIGH: u64 = 1 << 10;
     /// `getParamNormalized` answers 1.5 for every id.
-    pub const PARAM_NORMALIZED_OUT_OF_RANGE: u32 = 1 << 11;
+    pub const PARAM_NORMALIZED_OUT_OF_RANGE: u64 = 1 << 11;
     /// `getParamNormalized` answers NaN for every id.
-    pub const PARAM_NORMALIZED_NAN: u32 = 1 << 12;
+    pub const PARAM_NORMALIZED_NAN: u64 = 1 << 12;
     /// `process` adds an output event with busIndex 7.
-    pub const OUT_EVENT_BAD_BUS: u32 = 1 << 13;
+    pub const OUT_EVENT_BAD_BUS: u64 = 1 << 13;
     /// `process` adds an output note on at sampleOffset `numSamples + 5`.
-    pub const OUT_EVENT_BAD_OFFSET: u32 = 1 << 14;
+    pub const OUT_EVENT_BAD_OFFSET: u64 = 1 << 14;
     /// `process` adds an output note on with channel 99.
-    pub const OUT_EVENT_BAD_CHANNEL: u32 = 1 << 15;
+    pub const OUT_EVENT_BAD_CHANNEL: u64 = 1 << 15;
     /// `process` adds an output sysex (data event) with null bytes and size 4.
-    pub const OUT_EVENT_SYSEX_NULL: u32 = 1 << 16;
+    pub const OUT_EVENT_SYSEX_NULL: u64 = 1 << 16;
     /// `process` adds an output chord event and a note expression text event whose text is null and
     /// textLen 3.
-    pub const OUT_EVENT_TEXT_NULL: u32 = 1 << 17;
+    pub const OUT_EVENT_TEXT_NULL: u64 = 1 << 17;
     /// `process` adds a point of value 1.5 to the queue of the meter (id 9).
-    pub const OUT_PARAM_TOO_BIG: u32 = 1 << 18;
+    pub const OUT_PARAM_TOO_BIG: u64 = 1 << 18;
     /// `process` adds a point of value NaN to the queue of the meter.
-    pub const OUT_PARAM_NAN: u32 = 1 << 19;
+    pub const OUT_PARAM_NAN: u64 = 1 << 19;
     /// `process` adds a point at offset `numSamples + 5` to the queue of the meter.
-    pub const OUT_PARAM_BAD_OFFSET: u32 = 1 << 20;
+    pub const OUT_PARAM_BAD_OFFSET: u64 = 1 << 20;
     /// Each `process` releases the four process-time objects once more than it holds.
-    pub const OVER_RELEASE_IN_PROCESS: u32 = 1 << 21;
+    pub const OVER_RELEASE_IN_PROCESS: u64 = 1 << 21;
     /// The module entry returns false.
-    pub const ENTRY_FAILS: u32 = 1 << 22;
+    pub const ENTRY_FAILS: u64 = 1 << 22;
     /// The module exit returns false.
-    pub const EXIT_FAILS: u32 = 1 << 23;
+    pub const EXIT_FAILS: u64 = 1 << 23;
     /// `canProcessSampleSize` answers `kResultFalse` for 64-bit samples.
-    pub const NO_64_BIT: u32 = 1 << 24;
+    pub const NO_64_BIT: u64 = 1 << 24;
     /// `canProcessSampleSize` answers `kResultFalse` for 32-bit samples.
-    pub const NO_32_BIT: u32 = 1 << 25;
+    pub const NO_32_BIT: u64 = 1 << 25;
     /// Each `process` asks the input event list for `IEventList` with `queryInterface` and releases the answer:
     /// the count moves and comes back.
-    pub const QUERY_IN_PROCESS: u32 = 1 << 26;
+    pub const QUERY_IN_PROCESS: u64 = 1 << 26;
     /// Each `process` writes, after the input events, a chord with a root of 200, a note-expression value with
     /// the invalid type id, a note-on with a NaN tuning, and then one good note-on (pitch 60, bus 0).
-    pub const OUT_EVENT_BAD_FIELDS: u32 = 1 << 27;
+    pub const OUT_EVENT_BAD_FIELDS: u64 = 1 << 27;
     /// Each `process` writes two good note-ons whose `ppqPosition` goes backwards (10.0, then 1.0) at the same
     /// sample offset.
-    pub const OUT_EVENT_PPQ_BACKWARDS: u32 = 1 << 28;
+    pub const OUT_EVENT_PPQ_BACKWARDS: u64 = 1 << 28;
     /// `getControllerClassId` answers `kNotImplemented` before `initialize` and `kResultOk` with the class after.
-    pub const CONTROLLER_CLASS_AFTER_INIT: u32 = 1 << 29;
+    pub const CONTROLLER_CLASS_AFTER_INIT: u64 = 1 << 29;
     /// `getClassInfoUnicode` answers `kNotImplemented` for class 1 (the SDK then asks `getClassInfo2`).
-    pub const INFO3_FAILS_AT_1: u32 = 1 << 30;
+    pub const INFO3_FAILS_AT_1: u64 = 1 << 30;
     /// `getClassInfo2` answers `kNotImplemented` for class 1 (the SDK then asks `getClassInfo`).
-    pub const INFO2_FAILS_AT_1: u32 = 1 << 31;
+    pub const INFO2_FAILS_AT_1: u64 = 1 << 31;
+    /// `getCompatibilityJSON` writes the JSON from a thread of its own and waits for it.
+    pub const COMPAT_FROM_THREAD: u64 = 1 << 32;
 }
 
 /// A `tresult` that is none of `kResultOk`, `kResultFalse`, `kInvalidArgument`, `kNotImplemented`,
@@ -179,7 +181,7 @@ pub mod call {
 }
 
 pub(crate) static EXTS: AtomicU32 = AtomicU32::new(ext::CONNECTION_POINT);
-pub(crate) static FAULTS: AtomicU32 = AtomicU32::new(0);
+pub(crate) static FAULTS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static LATENCY: AtomicU32 = AtomicU32::new(0);
 pub(crate) static TAIL: AtomicU32 = AtomicU32::new(0);
 pub(crate) static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -253,7 +255,7 @@ pub(crate) fn res(call: u32, default: i32) -> i32 {
     }
 }
 
-pub(crate) fn fault(bit: u32) -> bool {
+pub(crate) fn fault(bit: u64) -> bool {
     FAULTS.load(Ordering::Relaxed) & bit != 0
 }
 

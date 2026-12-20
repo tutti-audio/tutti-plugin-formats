@@ -310,7 +310,7 @@ fn a_query_that_answers_ok_with_nothing_is_no_interface() {
     assert!(!plugin.has_controller());
 }
 
-fn bad_output_events(bit: u32, refused: u64) {
+fn bad_output_events(bit: u64, refused: u64) {
     let mut rig = rig::<f32>(INSTRUMENT_CLASS);
     rig.lib.set_fault(bit);
     let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 256));
@@ -355,7 +355,7 @@ fn an_output_event_the_plugin_adds_wrongly_is_refused_to_the_plugin_and_counted(
     bad_output_events(fault::OUT_EVENT_TEXT_NULL, 2);
 }
 
-fn bad_output_points(bit: u32) {
+fn bad_output_points(bit: u64) {
     let mut rig = rig::<f32>(GAIN_CLASS);
     rig.lib.set_fault(bit);
     let mut io = Io::<f32>::new(FRAMES);

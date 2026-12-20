@@ -295,6 +295,9 @@ pub mod kind {
     pub const RETAINED_CALL: u32 = 81;
     /// `tutti_test_over_release` ran: `a` the extra releases per object; `b` how many objects.
     pub const OVER_RELEASED: u32 = 82;
+    /// The write the compatibility object's own thread made into the host's stream (`fault::COMPAT_FROM_THREAD`): `a` the
+    /// answer it got.
+    pub const COMPAT_THREAD_WRITE: u32 = 83;
 }
 
 /// How many records the queue keeps; past it the oldest is dropped and counted.

@@ -19,6 +19,7 @@ use crate::stream::StreamHandle;
 /// A plugin compatibility class made from a factory.
 pub struct PluginCompatibility {
     object: ComPtr<IPluginCompatibility>,
+    main: tutti_rt_main_thread::MainThreadId,
 }
 
 impl std::fmt::Debug for PluginCompatibility {
@@ -39,12 +40,15 @@ impl PluginCompatibility {
     pub fn new(
         factory: &Factory<'_>,
         class: &ClassId,
-        _main: MainThreadMarker,
+        main: MainThreadMarker,
     ) -> Result<Self, Error> {
         let object = factory
             .raw_create::<IPluginCompatibility>(class)
             .map_err(|e| Error::new(Operation::Compatibility, e.kind(), e.reason()))?;
-        Ok(Self { object })
+        Ok(Self {
+            object,
+            main: main.thread(),
+        })
     }
 
     /// Writes the class's compatibility JSON into `out`.
@@ -54,7 +58,7 @@ impl PluginCompatibility {
     /// `Operation::Compatibility`: [`ErrorKind::Io`] when `out` fails, [`ErrorKind::Panicked`] when it
     /// panics, [`ErrorKind::Refused`] when the plugin declines.
     pub fn json(&mut self, out: &mut (impl Write + Seek)) -> Result<(), Error> {
-        let stream = StreamHandle::writer(out, None);
+        let stream = StreamHandle::writer(out, self.main, None);
         // SAFETY: the stream's `IBStream` is valid while `stream` lives.
         let r = unsafe { self.object.getCompatibilityJSON(stream.as_ptr()) };
         stream.finish(

@@ -242,7 +242,7 @@ fn objects_the_plugin_still_holds_when_the_activation_ends_are_leaked_inert_and_
 }
 
 /// One block with every list under `exts` and `faults`.
-fn run_one_block(exts: u32, faults: u32) -> Rig {
+fn run_one_block(exts: u32, faults: u64) -> Rig {
     let mut rig = rig_with_exts::<f32>(GAIN_CLASS, exts);
     rig.lib.set_fault(faults);
     let mut io = Io::<f32>::new(FRAMES);

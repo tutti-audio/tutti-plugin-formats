@@ -299,7 +299,7 @@ pub extern "C" fn tutti_test_set_exts(bits: u32) {
 
 /// Chooses the malformed answers ([`fault`]). The default is none.
 #[unsafe(no_mangle)]
-pub extern "C" fn tutti_test_set_fault(bits: u32) {
+pub extern "C" fn tutti_test_set_fault(bits: u64) {
     state::FAULTS.store(bits, Ordering::SeqCst);
 }
 

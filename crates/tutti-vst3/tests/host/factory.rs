@@ -411,3 +411,27 @@ fn two_hard_links_of_one_library_are_one_module_with_one_entry_hook() {
     drop(second);
     assert_eq!(lib.counts().module_exit, 1);
 }
+
+#[test]
+fn a_plugin_thread_that_writes_into_the_compatibility_stream_is_refused_and_the_call_fails() {
+    let lib = Lib::new();
+    lib.set_fault(fault::COMPAT_FROM_THREAD);
+    let module = lib.open();
+    let factory = module.factory(marker());
+    let mut compat = PluginCompatibility::new(&factory, &class(COMPAT_CLASS), marker()).unwrap();
+    let mut out = Cursor::new(Vec::new());
+    let error = compat.json(&mut out).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(error.operation(), Operation::Compatibility);
+    assert!(
+        out.into_inner().is_empty(),
+        "the app's writer was never called"
+    );
+    let writes = lib.of_kind(kind::COMPAT_THREAD_WRITE);
+    assert_eq!(writes.len(), 1);
+    assert_eq!(
+        writes[0].a,
+        i64::from(tutti_vst3_sys::Steinberg::kResultFalse),
+        "the plugin's thread was refused"
+    );
+}

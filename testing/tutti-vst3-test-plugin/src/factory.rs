@@ -97,7 +97,7 @@ impl Class for Factory {
 }
 impl Obj for Factory {}
 
-fn tier_fails(bit: u32, index: i32) -> bool {
+fn tier_fails(bit: u64, index: i32) -> bool {
     fault(bit) && index == 1
 }
 
@@ -354,6 +354,30 @@ impl IPluginCompatibilityTrait for Compat {
         };
         let mut bytes = COMPAT_JSON.as_bytes().to_vec();
         let mut written = 0;
+        if fault(fault::COMPAT_FROM_THREAD) {
+            let kept = SendPtr(s.to_com_ptr());
+            let answer = std::thread::spawn(move || {
+                let kept = kept;
+                let mut written = 0;
+                let mut bytes = COMPAT_JSON.as_bytes().to_vec();
+                kept.0.as_com_ref().write(
+                    bytes.as_mut_ptr() as *mut c_void,
+                    bytes.len() as i32,
+                    &mut written,
+                )
+            })
+            .join()
+            .unwrap_or(kInvalidArgument);
+            push(
+                kind::COMPAT_THREAD_WRITE,
+                i64::from(answer),
+                0,
+                0,
+                next_seq(),
+                0.0,
+            );
+            return kResultOk;
+        }
         let r = s.write(
             bytes.as_mut_ptr() as *mut c_void,
             bytes.len() as i32,
@@ -362,3 +386,9 @@ impl IPluginCompatibilityTrait for Compat {
         if r == kResultOk { kResultOk } else { r }
     }
 }
+
+/// A stream reference handed to a thread of the plugin's own.
+struct SendPtr(tutti_vst3_sys::ComPtr<IBStream>);
+
+// SAFETY: the test plugin deliberately uses the host's stream from another thread: that is the case under test.
+unsafe impl Send for SendPtr {}
