@@ -3,7 +3,7 @@
 
 use tutti_vst3::bus::{Direction, IoMode, MediaType};
 use tutti_vst3::{ErrorKind, Operation};
-use tutti_vst3_sys::Steinberg::{kNotImplemented, kResultFalse};
+use tutti_vst3_sys::Steinberg::{kNotImplemented, kResultFalse, kResultOk};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, Record, call, fault, kind};
 
 use crate::blocks::{self, Io, Opts, main_in};
@@ -88,8 +88,10 @@ fn the_controller_class_is_asked_before_initialize_and_not_implemented_means_no_
         .iter()
         .filter(|r| r.kind == kind::GET_CONTROLLER_CLASS_ID)
         .collect();
-    assert_eq!(asked.len(), 1);
-    assert_eq!(asked[0].b, i64::from(kNotImplemented));
+    assert_eq!(asked.len(), 2, "asked again once initialized");
+    assert!(asked.iter().all(|r| r.b == i64::from(kNotImplemented)));
+    assert!(asked[0].x < first_seq(&records, kind::INITIALIZE));
+    assert!(asked[1].x > first_seq(&records, kind::INITIALIZE));
     assert!(
         records
             .iter()
@@ -323,5 +325,41 @@ fn output_silence_flags_are_zero_when_the_plugin_is_called() {
     assert_eq!(
         outputs[0].c, 0,
         "the host cleared the output flags before the call"
+    );
+}
+
+#[test]
+fn a_controller_class_the_plugin_names_only_after_initialize_is_still_a_separate_controller() {
+    let lib = Lib::new();
+    lib.set_fault(fault::CONTROLLER_CLASS_AFTER_INIT);
+    let plugin = make(&lib, GAIN_CLASS);
+    let records = lib.records();
+    let asked: Vec<_> = records
+        .iter()
+        .filter(|r| r.kind == kind::GET_CONTROLLER_CLASS_ID)
+        .collect();
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[0].b, i64::from(kNotImplemented));
+    assert_eq!(asked[1].b, i64::from(kResultOk));
+    assert!(plugin.has_controller());
+    assert_eq!(
+        records.iter().filter(|r| r.kind == kind::CONNECT).count(),
+        2,
+        "the two halves are connected"
+    );
+    crate::lifecycle::assert_no_illegal(&records);
+}
+
+#[test]
+fn a_controller_class_the_plugin_names_before_initialize_is_asked_once() {
+    let lib = Lib::new();
+    let _plugin = make(&lib, GAIN_CLASS);
+    let records = lib.records();
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r| r.kind == kind::GET_CONTROLLER_CLASS_ID)
+            .count(),
+        1
     );
 }

@@ -183,9 +183,17 @@ fn bus_name(gain: bool, media: u32, dir: u32, index: i32) -> Vec<u16> {
 
 impl IComponentTrait for Comp {
     unsafe fn getControllerClassId(&self, class_id: *mut TUID) -> tresult {
-        self.info
-            .check(call::GET_CONTROLLER_CLASS_ID, &[lifecycle::CREATED]);
-        let default = if self.is_gain() && !class_id.is_null() {
+        let late = fault(fault::CONTROLLER_CLASS_AFTER_INIT);
+        self.info.check(
+            call::GET_CONTROLLER_CLASS_ID,
+            if late {
+                &[lifecycle::CREATED, lifecycle::INITIALIZED]
+            } else {
+                &[lifecycle::CREATED]
+            },
+        );
+        let early = late && self.info.state() == lifecycle::CREATED;
+        let default = if self.is_gain() && !class_id.is_null() && !early {
             *class_id = bytes_tuid(GAIN_CONTROLLER_CLASS);
             kResultOk
         } else {

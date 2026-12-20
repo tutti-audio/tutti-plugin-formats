@@ -94,6 +94,8 @@ pub mod fault {
     /// Each `process` writes two good note-ons whose `ppqPosition` goes backwards (10.0, then 1.0) at the same
     /// sample offset.
     pub const OUT_EVENT_PPQ_BACKWARDS: u32 = 1 << 28;
+    /// `getControllerClassId` answers `kNotImplemented` before `initialize` and `kResultOk` with the class after.
+    pub const CONTROLLER_CLASS_AFTER_INIT: u32 = 1 << 29;
 }
 
 /// A `tresult` that is none of `kResultOk`, `kResultFalse`, `kInvalidArgument`, `kNotImplemented`,

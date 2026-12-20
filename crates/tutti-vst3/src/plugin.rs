@@ -366,7 +366,7 @@ pub(crate) fn create(
     // `kResultOk` names a separate controller.
     let mut controller_class = [0 as std::ffi::c_char; 16];
     // SAFETY: `controller_class` is a TUID out-parameter.
-    let separate =
+    let mut separate =
         read(unsafe { component.getControllerClassId(&mut controller_class) }) == Reading::Ok;
 
     let main_cell_ids = Vec::<u32>::new();
@@ -399,6 +399,12 @@ pub(crate) fn create(
         ));
     }
     drop(base);
+    if !separate {
+        // The SDK's `PlugProvider` asks again once the component is initialized: some plugins answer only then.
+        // SAFETY: `controller_class` is a TUID out-parameter; the component is initialized.
+        separate =
+            read(unsafe { component.getControllerClassId(&mut controller_class) }) == Reading::Ok;
+    }
 
     let mut inner = Box::new(Inner {
         shared: Arc::clone(&shared),

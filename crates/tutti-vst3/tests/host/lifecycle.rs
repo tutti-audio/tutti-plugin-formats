@@ -37,7 +37,7 @@ fn seq_of(records: &[Record], kind: u32, of: u32) -> f64 {
         .x
 }
 
-fn assert_no_illegal(records: &[Record]) {
+pub(crate) fn assert_no_illegal(records: &[Record]) {
     let illegal: Vec<_> = records.iter().filter(|r| r.kind == kind::ILLEGAL).collect();
     assert!(
         illegal.is_empty(),
