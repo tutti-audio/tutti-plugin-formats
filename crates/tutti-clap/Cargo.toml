@@ -49,6 +49,9 @@ tutti-rt-log.workspace = true
 tutti-rt-request-flags.workspace = true
 serde = { workspace = true, optional = true }
 
+[target.'cfg(windows)'.dependencies]
+known-folders.workspace = true
+
 [dev-dependencies]
 trybuild.workspace = true
 tutti-clap-test-plugin = { path = "../../testing/tutti-clap-test-plugin" }

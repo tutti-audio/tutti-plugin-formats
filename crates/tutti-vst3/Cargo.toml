@@ -49,6 +49,9 @@ serde = { workspace = true, optional = true }
 # The clock the rest of tutti uses: `getSystemTime`, and the run loop's timers (Linux only).
 web-time.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+known-folders.workspace = true
+
 [dev-dependencies]
 trybuild.workspace = true
 tutti-vst3-test-plugin = { path = "../../testing/tutti-vst3-test-plugin" }

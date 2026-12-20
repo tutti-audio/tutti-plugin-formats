@@ -158,6 +158,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "known-folders"
+version = "1.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a1886916523694cd6ea3d175f03a1e5010699a2a4cc13696d83d7bea1d80638"
+dependencies = [
+ "windows-sys",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -573,6 +582,7 @@ version = "0.1.0"
 dependencies = [
  "bitflags",
  "clap-sys",
+ "known-folders",
  "libloading",
  "loom",
  "raw-window-handle",
@@ -760,6 +770,7 @@ version = "0.1.0"
 dependencies = [
  "bitflags",
  "keyboard-types",
+ "known-folders",
  "libloading",
  "loom",
  "raw-window-handle",

@@ -174,9 +174,18 @@ impl SearchEnv {
         self
     }
 
-    /// The environment of this process: [`Os::current`], `HOME`, `LOCALAPPDATA` and `COMMONPROGRAMFILES`,
-    /// and `app_dir` from the running executable: its folder, and on macOS the enclosing `.app` bundle, or `None`
-    /// when the executable is not in one.
+    /// The environment of this process: [`Os::current`].
+    ///
+    /// The folders come from the OS's own lookup, which holds when a variable is unset or overridden:
+    ///
+    /// - `home`: `std::env::home_dir` (Rust 1.100's docs: on Unix `HOME`, then the passwd entry; on Windows
+    ///   `USERPROFILE`, then `GetUserProfileDirectory`; never `HOME` on Windows).
+    /// - `local_app_data` (Windows only, `None` elsewhere): the `FOLDERID_LocalAppData` known folder, else
+    ///   `LOCALAPPDATA`.
+    /// - `common_program_files` (Windows only, `None` elsewhere): the `FOLDERID_ProgramFilesCommon` known folder,
+    ///   else `COMMONPROGRAMFILES`.
+    /// - `app_dir`: from the running executable: its folder, and on macOS the enclosing `.app` bundle, or `None`
+    ///   when the executable is not in one.
     ///
     /// # Examples
     ///
@@ -202,12 +211,42 @@ impl SearchEnv {
         };
         SearchEnv {
             os: Os::current(),
-            home: var("HOME").map(PathBuf::from),
-            local_app_data: var("LOCALAPPDATA").map(PathBuf::from),
-            common_program_files: var("COMMONPROGRAMFILES").map(PathBuf::from),
+            home: std::env::home_dir(),
+            local_app_data: known_local_app_data().or_else(|| {
+                cfg!(windows)
+                    .then(|| var("LOCALAPPDATA").map(PathBuf::from))
+                    .flatten()
+            }),
+            common_program_files: known_common_program_files().or_else(|| {
+                cfg!(windows)
+                    .then(|| var("COMMONPROGRAMFILES").map(PathBuf::from))
+                    .flatten()
+            }),
             app_dir,
         }
     }
+}
+
+/// The Windows Common Program Files folder (`FOLDERID_ProgramFilesCommon`); `None` off Windows.
+#[cfg(windows)]
+fn known_common_program_files() -> Option<PathBuf> {
+    known_folders::get_known_folder_path(known_folders::KnownFolder::ProgramFilesCommon)
+}
+
+#[cfg(not(windows))]
+fn known_common_program_files() -> Option<PathBuf> {
+    None
+}
+
+/// The Windows Local AppData folder (`FOLDERID_LocalAppData`); `None` off Windows.
+#[cfg(windows)]
+fn known_local_app_data() -> Option<PathBuf> {
+    known_folders::get_known_folder_path(known_folders::KnownFolder::LocalAppData)
+}
+
+#[cfg(not(windows))]
+fn known_local_app_data() -> Option<PathBuf> {
+    None
 }
 
 /// How widely a search folder is shared: the portal's three levels.
@@ -550,6 +589,30 @@ mod tests {
                 .iter()
                 .all(|p| !p.path.to_string_lossy().contains("(x86)"))
         );
+    }
+
+    #[test]
+    fn from_process_reads_the_os_folders() {
+        let env = SearchEnv::from_process();
+        assert_eq!(env.home, std::env::home_dir());
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                env.common_program_files,
+                known_folders::get_known_folder_path(
+                    known_folders::KnownFolder::ProgramFilesCommon
+                )
+            );
+            assert_eq!(
+                env.local_app_data,
+                known_folders::get_known_folder_path(known_folders::KnownFolder::LocalAppData)
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(env.common_program_files, None);
+            assert_eq!(env.local_app_data, None);
+        }
     }
 
     #[test]

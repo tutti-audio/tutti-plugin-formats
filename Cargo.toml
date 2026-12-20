@@ -50,6 +50,8 @@ tutti-rt-scope = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b67
 tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
 tutti-rt-log = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
 tutti-rt-request-flags = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
+# Windows' known folders for `SearchEnv::from_process`: Local AppData and Common Program Files.
+known-folders = "1"
 # CLAP's C ABI.
 clap-sys = "0.6"
 # VST 3's C++ ABI: raw bindings generated from the SDK 3.8.0 headers, pinned by revision of their repository.
