@@ -102,6 +102,10 @@ pub mod fault {
     pub const INFO2_FAILS_AT_1: u64 = 1 << 31;
     /// `getCompatibilityJSON` writes the JSON from a thread of its own and waits for it.
     pub const COMPAT_FROM_THREAD: u64 = 1 << 32;
+    /// Inside `connect`, the object sends a message through the peer it was just given.
+    pub const MESSAGE_IN_CONNECT: u64 = 1 << 33;
+    /// Inside `setActive(true)`, the component calls the handler's `restartComponent(kLatencyChanged)`.
+    pub const RESTART_IN_SET_ACTIVE: u64 = 1 << 34;
 }
 
 /// A `tresult` that is none of `kResultOk`, `kResultFalse`, `kInvalidArgument`, `kNotImplemented`,

@@ -11,7 +11,7 @@ use tutti_vst3::plugin::{Inactive, Plugin};
 use tutti_vst3_sys::Steinberg::{
     kInvalidArgument, kNoInterface, kNotImplemented, kResultFalse, kResultOk,
 };
-use tutti_vst3_test_plugin::{GAIN_CLASS, host_call, kind};
+use tutti_vst3_test_plugin::{GAIN_CLASS, fault, host_call, kind};
 
 use crate::blocks::GAIN;
 use crate::fixture::{Lib, host, make_with, marker};
@@ -732,4 +732,42 @@ fn an_object_asked_for_from_a_realtime_thread_is_refused_and_counted_not_built()
     // Outside the scope the same call works.
     let (_, record) = lib.host_call(host_call::CTX_CREATE_ATTRIBUTE_LIST, 0, 0.0);
     assert_eq!(record.x, 42.0);
+}
+
+#[test]
+fn a_message_sent_through_the_proxy_from_inside_connect_is_delivered() {
+    let lib = Lib::new();
+    lib.set_fault(fault::MESSAGE_IN_CONNECT);
+    let _plugin = make_with(&lib, GAIN_CLASS, &host());
+    let delivered: Vec<_> = lib
+        .records()
+        .into_iter()
+        .filter(|r| r.kind == kind::NOTIFY && r.a == 1)
+        .collect();
+    assert!(
+        !delivered.is_empty(),
+        "the proxy was free for a call made from inside its own connect"
+    );
+}
+
+#[test]
+fn a_restart_raised_from_inside_set_active_reaches_the_app() {
+    use tutti_vst3::plugin::{Active, Plugin};
+    let lib = Lib::new();
+    lib.set_fault(fault::RESTART_IN_SET_ACTIVE);
+    let plugin = crate::fixture::make_with(&lib, GAIN_CLASS, &host());
+    let mut plugin = plugin.configure::<f32>(crate::fixture::setup()).unwrap();
+    plugin.activate_default_buses().unwrap();
+    let (plugin, _processor): (Plugin<Active>, _) = plugin
+        .activate(
+            tutti_vst3::events::EventCapacity::default(),
+            tutti_vst3::param_changes::ChangeCapacity::default(),
+        )
+        .unwrap();
+    let notices = plugin.take_notices();
+    assert!(
+        notices.restart.contains(RestartFlags::LATENCY_CHANGED),
+        "{notices:?}"
+    );
+    assert_eq!(plugin.refused_while_borrowed(), 0);
 }

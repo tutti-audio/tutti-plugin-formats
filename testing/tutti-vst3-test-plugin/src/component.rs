@@ -308,6 +308,15 @@ impl IComponentTrait for Comp {
         let r = res(call::SET_ACTIVE, kResultOk);
         self.info
             .rec(kind::SET_ACTIVE, i64::from(state), i64::from(r), 0.0);
+        if on && crate::state::fault(crate::state::fault::RESTART_IN_SET_ACTIVE) {
+            let mut rec = crate::record::Record::default();
+            crate::host_calls::host_call(
+                crate::host_calls::host_call::HANDLER_RESTART,
+                1 << 3,
+                0.0,
+                &mut rec,
+            );
+        }
         if r == kResultOk {
             self.info.set_state(if on {
                 lifecycle::ACTIVE

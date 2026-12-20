@@ -972,33 +972,38 @@ impl ConnectionProxy {
         main: MainThreadMarker,
     ) -> tresult {
         let _ = main;
-        let Some(state) = self.state.with(&self.shared, |s| {
+        // The destination is stored before `src.connect(this)`, and the cell is released before the call: a
+        // plugin whose `connect` answers through this proxy (the SDK's own does) finds it free.
+        let Some(src) = self.state.with(&self.shared, |s| {
             if s.dst.is_some() {
-                return kResultFalse;
+                return None;
             }
             s.dst = Some(other);
-            let src = s.src.clone();
-            // SAFETY: `this` is the proxy's own live face; `src` is the plugin's connection point.
-            let r = unsafe { src.connect(this) };
-            if read(r) != Reading::Ok {
-                s.dst = None;
-            }
-            r
+            Some(s.src.clone())
         }) else {
             return kResultFalse;
         };
-        state
+        let Some(src) = src else {
+            return kResultFalse;
+        };
+        // SAFETY: `this` is the proxy's own live face; `src` is the plugin's connection point.
+        let r = unsafe { src.connect(this) };
+        if read(r) != Reading::Ok {
+            let _ = self.state.with(&self.shared, |s| s.dst = None);
+        }
+        r
     }
 
-    /// Disconnects: `src.disconnect(this)` and the destination cleared.
+    /// Disconnects: the destination cleared, then `src.disconnect(this)` with the cell free.
     pub(crate) fn unlink(&self, this: *mut IConnectionPoint) {
-        self.state.with(&self.shared, |s| {
-            if let Some(dst) = s.dst.take() {
-                let _ = dst;
-                // SAFETY: as in `link`.
-                unsafe { s.src.disconnect(this) };
-            }
-        });
+        let src = self
+            .state
+            .with(&self.shared, |s| s.dst.take().map(|_| s.src.clone()))
+            .flatten();
+        if let Some(src) = src {
+            // SAFETY: as in `link`.
+            unsafe { src.disconnect(this) };
+        }
     }
 
     pub(crate) fn release_main(&self, main: MainThreadMarker) {
@@ -1021,13 +1026,13 @@ impl IConnectionPointTrait for ConnectionProxy {
 
     unsafe fn notify(&self, message: *mut IMessage) -> tresult {
         self.shared.guarded(kResultFalse, || {
-            self.state
-                .with(&self.shared, |s| match &s.dst {
-                    // SAFETY: `message` is the plugin's, valid for the call.
-                    Some(dst) => unsafe { dst.notify(message) },
-                    None => kResultFalse,
-                })
-                .unwrap_or(kResultFalse)
+            // The destination is cloned out of the cell and the cell released before the call: a plugin that
+            // answers from inside its `notify` through this proxy finds it free.
+            let Some(Some(dst)) = self.state.with(&self.shared, |s| s.dst.clone()) else {
+                return kResultFalse;
+            };
+            // SAFETY: `message` is the plugin's, valid for the call.
+            unsafe { dst.notify(message) }
         })
     }
 }

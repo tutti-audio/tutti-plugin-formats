@@ -26,6 +26,15 @@ pub(crate) unsafe fn connect(info: &Info, other: *mut IConnectionPoint) -> tresu
         && let Some(o) = ComRef::from_raw(other)
     {
         peer_set(info.id, info.role, o.to_com_ptr());
+        if crate::state::fault(crate::state::fault::MESSAGE_IN_CONNECT) {
+            let mut rec = crate::record::Record::default();
+            crate::host_calls::host_call(
+                crate::host_calls::host_call::CTX_CREATE_MESSAGE,
+                0,
+                0.0,
+                &mut rec,
+            );
+        }
     }
     r
 }
