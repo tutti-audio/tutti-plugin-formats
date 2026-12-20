@@ -1,6 +1,7 @@
 //! The claims of the module guide (`tutti_vst3::module`) that no other test pins.
 
 use tutti_vst3::module::Module;
+#[cfg(unix)]
 use tutti_vst3::{ErrorKind, Operation};
 
 use crate::fixture::{Lib, marker};
