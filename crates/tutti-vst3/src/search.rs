@@ -95,18 +95,21 @@ impl Os {
 /// A folder whose variable is `None` is left out, never guessed. A value that is empty or not an absolute path
 /// of [`os`](Self::os) is left out too: a search folder is never relative to the working directory.
 ///
-/// The record is built with a struct literal (`..SearchEnv::default()`), so a field added for a later VST 3
-/// release is a breaking change of this crate.
+/// The record is `#[non_exhaustive]`: it is built with [`default`](Self::default) or
+/// [`from_process`](Self::from_process) and the `with_*` setters, so a variable a later VST 3 release adds is
+/// not a breaking change of this crate.
 ///
 /// # Examples
 ///
 /// ```
 /// use tutti_vst3::search::{Os, SearchEnv};
 ///
-/// let env = SearchEnv { os: Os::Windows, ..SearchEnv::default() };
+/// let env = SearchEnv::default().with_os(Os::Windows).with_local_app_data("C:\\Users\\me\\AppData\\Local");
 /// assert_eq!(env.app_dir, None);
+/// assert!(env.local_app_data.is_some());
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SearchEnv {
     /// The OS whose table is used.
@@ -136,6 +139,41 @@ impl Default for SearchEnv {
 }
 
 impl SearchEnv {
+    /// With this OS, whose table is used.
+    #[must_use]
+    pub fn with_os(mut self, os: Os) -> Self {
+        self.os = os;
+        self
+    }
+
+    /// With this home folder (`$HOME`).
+    #[must_use]
+    pub fn with_home(mut self, home: impl Into<PathBuf>) -> Self {
+        self.home = Some(home.into());
+        self
+    }
+
+    /// With this `%LOCALAPPDATA%`.
+    #[must_use]
+    pub fn with_local_app_data(mut self, path: impl Into<PathBuf>) -> Self {
+        self.local_app_data = Some(path.into());
+        self
+    }
+
+    /// With this `%COMMONPROGRAMFILES%`.
+    #[must_use]
+    pub fn with_common_program_files(mut self, path: impl Into<PathBuf>) -> Self {
+        self.common_program_files = Some(path.into());
+        self
+    }
+
+    /// With this `$APPFOLDER`, the folder the host application is in.
+    #[must_use]
+    pub fn with_app_dir(mut self, path: impl Into<PathBuf>) -> Self {
+        self.app_dir = Some(path.into());
+        self
+    }
+
     /// The environment of this process: [`Os::current`], `HOME`, `LOCALAPPDATA` and `COMMONPROGRAMFILES`,
     /// and `app_dir` from the running executable: its folder, and on macOS the enclosing `.app` bundle, or `None`
     /// when the executable is not in one.
@@ -355,6 +393,22 @@ mod tests {
             .iter()
             .map(|p| (p.group, p.index, p.path.to_str().unwrap()))
             .collect()
+    }
+
+    #[test]
+    fn the_setters_fill_the_one_field_each_names() {
+        let e = SearchEnv::default()
+            .with_os(Os::Linux)
+            .with_home("/home/ada")
+            .with_local_app_data("/l")
+            .with_common_program_files("/c")
+            .with_app_dir("/a");
+        assert_eq!(e.os, Os::Linux);
+        assert_eq!(e.home, Some("/home/ada".into()));
+        assert_eq!(e.local_app_data, Some("/l".into()));
+        assert_eq!(e.common_program_files, Some("/c".into()));
+        assert_eq!(e.app_dir, Some("/a".into()));
+        assert_eq!(SearchEnv::default().with_os(Os::Linux).home, None);
     }
 
     #[test]
