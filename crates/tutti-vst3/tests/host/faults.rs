@@ -71,6 +71,28 @@ fn a_class_name_that_is_not_text_is_malformed() {
 }
 
 #[test]
+fn a_class_the_path_breaks_is_the_one_malformed_item_and_the_others_are_ok() {
+    let lib = Lib::tagged("bad-class-");
+    let module = lib.open();
+    let factory = module.factory(marker());
+    let items: Vec<_> = factory.class_infos().unwrap().collect();
+    // The iterator ends at its first error, so the classes before the third are the ones that are Ok.
+    assert_eq!(items.len(), 3);
+    assert!(items[0].is_ok() && items[1].is_ok());
+    assert_eq!(items[2].as_ref().unwrap_err().kind(), ErrorKind::Malformed);
+    let plain = Lib::new();
+    let module = plain.open();
+    assert!(
+        module
+            .factory(marker())
+            .class_infos()
+            .unwrap()
+            .all(|c| c.is_ok()),
+        "every class is valid unless the path asks otherwise"
+    );
+}
+
+#[test]
 fn a_null_factory_is_malformed_and_the_module_is_exited() {
     let lib = Lib::new();
     lib.set_fault(fault::FACTORY_NULL);

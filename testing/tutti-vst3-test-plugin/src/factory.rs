@@ -71,6 +71,16 @@ fn classes() -> [ClassDef; 4] {
     ]
 }
 
+/// The cardinality of class `index`: negative (never legal) for the third class when the library's path
+/// holds `bad-class`.
+fn cardinality(index: i32) -> i32 {
+    if index == 2 && crate::where_loaded::path_holds("bad-class") {
+        -1
+    } else {
+        kManyInstances as i32
+    }
+}
+
 fn fill_category(dst: &mut [c_char], c: &CStr) {
     fill_c(dst, c.to_str().unwrap_or(""));
 }
@@ -145,7 +155,7 @@ impl IPluginFactoryTrait for Factory {
             let c = &classes()[index as usize];
             let i = &mut *info;
             i.cid = tuid(c.cid);
-            i.cardinality = kManyInstances as i32;
+            i.cardinality = cardinality(index);
             fill_category(&mut i.category, c.category);
             fill_c(&mut i.name, c.name);
             kResultOk
@@ -247,7 +257,7 @@ impl IPluginFactory2Trait for Factory {
             let c = &classes()[index as usize];
             let i = &mut *info;
             i.cid = tuid(c.cid);
-            i.cardinality = kManyInstances as i32;
+            i.cardinality = cardinality(index);
             fill_category(&mut i.category, c.category);
             fill_c(&mut i.name, c.name);
             i.classFlags = 0;
@@ -281,7 +291,7 @@ impl IPluginFactory3Trait for Factory {
             let c = &classes()[index as usize];
             let i = &mut *info;
             i.cid = tuid(c.cid);
-            i.cardinality = kManyInstances as i32;
+            i.cardinality = cardinality(index);
             fill_category(&mut i.category, c.category);
             let mut name = utf16(c.name);
             if index == 0 && fault(crate::state::fault::CLASS_NAME_SURROGATE) {

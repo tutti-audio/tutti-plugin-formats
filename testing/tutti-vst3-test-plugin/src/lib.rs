@@ -21,7 +21,10 @@
 //! - [`tutti_test_set_view_exts`] and [`tutti_test_set_view_fault`] script the editor view ([`view_ext`],
 //!   [`view_fault`]); [`tutti_test_view_call`] makes the plugin call the host's frame, run loop or context
 //!   menu from the calling thread ([`view_call`]);
-//! - [`tutti_test_class_tuid`] writes a class id.
+//! - [`tutti_test_class_tuid`] writes a class id;
+//! - a library loaded from a path that holds `bad-class` (a copy of it in a directory of that name: a patched
+//!   copy would break a macOS code signature) gives its third class (index 2) a negative cardinality in
+//!   every class-info call, which a host reads as a malformed record; the other classes are valid.
 //!
 //! # The classes
 //!
@@ -118,6 +121,7 @@ mod text;
 #[cfg(target_os = "linux")]
 mod view_loop;
 mod view_menu;
+mod where_loaded;
 
 #[cfg(not(windows))]
 use std::ffi::c_void;

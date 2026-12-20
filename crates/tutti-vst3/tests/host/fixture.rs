@@ -128,8 +128,18 @@ impl Lib {
 
     /// A bundle holding a copy of the plugin whose bytes `patch` rewrites.
     pub(crate) fn with_bytes(patch: impl FnOnce(&mut Vec<u8>)) -> Lib {
+        Lib::build("", patch)
+    }
+
+    /// A bundle in a directory whose name holds `tag`, which scripts the plugin by its path: it lists one
+    /// malformed class when the path holds `bad-class`.
+    pub(crate) fn tagged(tag: &str) -> Lib {
+        Lib::build(tag, |_| {})
+    }
+
+    fn build(tag: &str, patch: impl FnOnce(&mut Vec<u8>)) -> Lib {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-            "tutti-vst3-test-{}-{}",
+            "tutti-vst3-test-{tag}{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
