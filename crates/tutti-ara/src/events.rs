@@ -1,0 +1,350 @@
+//! What the plug-in tells the host (§ model updates): levels in [`Notices`] and the coalesced dirty records
+//! in [`Event`]s.
+//!
+//! The plug-in sends the notifications only from inside `notifyModelUpdates`, and any number of them. "Plug-ins
+//! must send this notification reliably to avoid data loss when hosts rely on it in order to optimize saving ARA
+//! data only when it has actually changed", so nothing here can drop one: the dirty records **coalesce** (a
+//! source, a modification or a region has one record, whose range is the union of the ranges reported and whose
+//! "remains unchanged" flags are the intersection), and a record is not lost however many arrive.
+
+use std::collections::{BTreeMap, HashMap};
+
+use crate::value::{
+    AnalysisState, AudioModificationId, AudioSourceId, ContentUpdateFlags, ModificationTime,
+    PlaybackRegionId, PlaybackTime, Progress, TimeRange,
+};
+use tutti_units::Seconds;
+
+/// The state of one analysis, the latest the plug-in reported for a source.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct AnalysisNotice {
+    /// The audio source being analysed.
+    pub source: AudioSourceId,
+    /// Where the analysis stands.
+    pub state: AnalysisState,
+    /// How far it is.
+    pub progress: Progress,
+}
+
+/// The levels that changed since the last [`take_notices`](crate::DocumentController::take_notices): the
+/// latest value of each, as a level is.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct Notices {
+    /// The latest analysis state of each source that reported one, in the order they first reported.
+    pub analysis: Vec<AnalysisNotice>,
+    /// The latest progress of storing an archive.
+    pub archiving: Option<Progress>,
+    /// The latest progress of restoring an archive.
+    pub unarchiving: Option<Progress>,
+}
+
+impl Notices {
+    /// Whether nothing changed.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.analysis.is_empty() && self.archiving.is_none() && self.unarchiving.is_none()
+    }
+}
+
+/// The content of an object the plug-in reads changed: the host should treat it as modified (and saved
+/// state as dirty).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum ModelUpdate {
+    /// The content of an audio source changed.
+    AudioSource {
+        /// The source.
+        id: AudioSourceId,
+        /// The changed range, or `None` when all of it may have changed.
+        range: Option<TimeRange<ModificationTime>>,
+        /// What the change leaves unchanged: empty when everything may have changed.
+        remains_unchanged: ContentUpdateFlags,
+    },
+    /// The content of an audio modification changed.
+    AudioModification {
+        /// The modification.
+        id: AudioModificationId,
+        /// The changed range, or `None` when all of it may have changed.
+        range: Option<TimeRange<ModificationTime>>,
+        /// What the change leaves unchanged.
+        remains_unchanged: ContentUpdateFlags,
+    },
+    /// The content of a playback region changed.
+    PlaybackRegion {
+        /// The region.
+        id: PlaybackRegionId,
+        /// The changed range, or `None` when all of it may have changed.
+        range: Option<TimeRange<PlaybackTime>>,
+        /// What the change leaves unchanged.
+        remains_unchanged: ContentUpdateFlags,
+    },
+}
+
+/// One thing the plug-in tells the host, drained by [`events`](crate::DocumentController::events).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Event {
+    /// An object's content changed (coalesced).
+    ModelUpdate(ModelUpdate),
+    /// The plug-in's document data changed (2.3: `notifyDocumentDataChanged`): a host that saves "when the
+    /// plug-in's state changed" saves. Once per set flag.
+    DocumentDataChanged,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Target {
+    Source(AudioSourceId),
+    Modification(AudioModificationId),
+    Region(PlaybackRegionId),
+}
+
+/// A changed range as `(start, end)` in seconds; `None` is everything.
+type Span = Option<(f64, f64)>;
+
+#[derive(Clone, Copy, Debug)]
+struct Dirty {
+    target: Target,
+    span: Span,
+    remains: ContentUpdateFlags,
+}
+
+impl Dirty {
+    fn into_update(self) -> ModelUpdate {
+        let range =
+            |span: Span| span.map(|(start, end)| (Seconds::new(start), Seconds::new(end - start)));
+        match self.target {
+            Target::Source(id) => ModelUpdate::AudioSource {
+                id,
+                range: range(self.span).map(|(s, d)| TimeRange::new(s, d)),
+                remains_unchanged: self.remains,
+            },
+            Target::Modification(id) => ModelUpdate::AudioModification {
+                id,
+                range: range(self.span).map(|(s, d)| TimeRange::new(s, d)),
+                remains_unchanged: self.remains,
+            },
+            Target::Region(id) => ModelUpdate::PlaybackRegion {
+                id,
+                range: range(self.span).map(|(s, d)| TimeRange::new(s, d)),
+                remains_unchanged: self.remains,
+            },
+        }
+    }
+}
+
+/// The range a plug-in reported, as a span: a range that is not finite, or has a negative duration, is
+/// treated as "everything" so that nothing is lost.
+pub(crate) fn span_of(start: f64, duration: f64) -> Span {
+    (start.is_finite() && duration.is_finite() && duration >= 0.0)
+        .then_some((start, start + duration))
+}
+
+/// The coalescing queue of one controller.
+#[derive(Debug, Default)]
+pub(crate) struct Pending {
+    next_seq: u64,
+    order: BTreeMap<u64, Dirty>,
+    index: HashMap<Target, u64>,
+    document_data: bool,
+    analysis: Vec<AnalysisNotice>,
+    archiving: Option<Progress>,
+    unarchiving: Option<Progress>,
+}
+
+impl Pending {
+    /// Records that `target` changed over `span`, leaving `remains` unchanged. A record that exists is
+    /// widened: the union of the spans (`None` wins), the intersection of the flags.
+    pub(crate) fn mark(&mut self, target: Target, span: Span, remains: ContentUpdateFlags) {
+        if let Some(seq) = self.index.get(&target)
+            && let Some(dirty) = self.order.get_mut(seq)
+        {
+            dirty.span = match (dirty.span, span) {
+                (Some((a0, a1)), Some((b0, b1))) => Some((a0.min(b0), a1.max(b1))),
+                _ => None,
+            };
+            dirty.remains &= remains;
+            return;
+        }
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        self.order.insert(
+            seq,
+            Dirty {
+                target,
+                span,
+                remains,
+            },
+        );
+        self.index.insert(target, seq);
+    }
+
+    pub(crate) fn mark_document_data(&mut self) {
+        self.document_data = true;
+    }
+
+    /// The latest analysis state of `source`.
+    pub(crate) fn set_analysis(&mut self, notice: AnalysisNotice) {
+        match self.analysis.iter_mut().find(|n| n.source == notice.source) {
+            Some(slot) => *slot = notice,
+            None => self.analysis.push(notice),
+        }
+    }
+
+    pub(crate) fn set_archiving(&mut self, progress: Progress) {
+        self.archiving = Some(progress);
+    }
+
+    pub(crate) fn set_unarchiving(&mut self, progress: Progress) {
+        self.unarchiving = Some(progress);
+    }
+
+    /// The oldest record, then the document-data flag.
+    pub(crate) fn pop_event(&mut self) -> Option<Event> {
+        if let Some((_, dirty)) = self.order.pop_first() {
+            self.index.remove(&dirty.target);
+            return Some(Event::ModelUpdate(dirty.into_update()));
+        }
+        std::mem::take(&mut self.document_data).then_some(Event::DocumentDataChanged)
+    }
+
+    pub(crate) fn take_notices(&mut self) -> Notices {
+        Notices {
+            analysis: std::mem::take(&mut self.analysis),
+            archiving: self.archiving.take(),
+            unarchiving: self.unarchiving.take(),
+        }
+    }
+
+    /// Forgets what refers to a destroyed object, so a late record names nothing that is gone.
+    pub(crate) fn forget(&mut self, target: Target) {
+        if let Some(seq) = self.index.remove(&target) {
+            self.order.remove(&seq);
+        }
+        if let Target::Source(id) = target {
+            self.analysis.retain(|n| n.source != id);
+        }
+    }
+}
+
+/// The draining iterator of [`DocumentController::events`](crate::DocumentController::events): each `next`
+/// takes the oldest event; what is not taken stays queued, as `mpsc::Receiver::try_iter` leaves it.
+pub struct Events<'a> {
+    pub(crate) record: &'a crate::record::Record,
+}
+
+impl Iterator for Events<'_> {
+    type Item = Event;
+
+    fn next(&mut self) -> Option<Event> {
+        self.record.pending.lock().pop_event()
+    }
+}
+
+impl std::iter::FusedIterator for Events<'_> {}
+
+impl std::fmt::Debug for Events<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Events").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span(update: &ModelUpdate) -> Option<(f64, f64)> {
+        match update {
+            ModelUpdate::AudioSource { range, .. }
+            | ModelUpdate::AudioModification { range, .. } => {
+                range.map(|r| (r.start().get(), r.duration().get()))
+            }
+            ModelUpdate::PlaybackRegion { range, .. } => {
+                range.map(|r| (r.start().get(), r.duration().get()))
+            }
+        }
+    }
+
+    #[test]
+    fn records_of_one_object_coalesce_into_a_union_and_an_intersection() {
+        let mut pending = Pending::default();
+        let target = Target::Source(AudioSourceId::new(1));
+        let all = ContentUpdateFlags::all();
+        pending.mark(target, Some((1.0, 3.0)), all);
+        pending.mark(
+            target,
+            Some((2.0, 6.0)),
+            ContentUpdateFlags::NOTE_REMAINS_UNCHANGED,
+        );
+        let Some(Event::ModelUpdate(update)) = pending.pop_event() else {
+            panic!("one record")
+        };
+        assert_eq!(span(&update), Some((1.0, 5.0)));
+        assert!(matches!(
+            update,
+            ModelUpdate::AudioSource { remains_unchanged, .. } if remains_unchanged == ContentUpdateFlags::NOTE_REMAINS_UNCHANGED
+        ));
+        assert_eq!(pending.pop_event(), None);
+    }
+
+    #[test]
+    fn an_unbounded_range_wins_and_a_bad_range_is_everything() {
+        let mut pending = Pending::default();
+        let target = Target::Region(PlaybackRegionId::new(2));
+        pending.mark(target, span_of(0.0, 1.0), ContentUpdateFlags::all());
+        pending.mark(target, span_of(0.0, f64::NAN), ContentUpdateFlags::all());
+        let Some(Event::ModelUpdate(update)) = pending.pop_event() else {
+            panic!("one record")
+        };
+        assert_eq!(span(&update), None);
+    }
+
+    #[test]
+    fn records_drain_oldest_first_then_the_document_data_flag_once() {
+        let mut pending = Pending::default();
+        pending.mark_document_data();
+        pending.mark_document_data();
+        pending.mark(
+            Target::Source(AudioSourceId::new(1)),
+            None,
+            ContentUpdateFlags::empty(),
+        );
+        pending.mark(
+            Target::Modification(AudioModificationId::new(1)),
+            None,
+            ContentUpdateFlags::empty(),
+        );
+        pending.mark(
+            Target::Source(AudioSourceId::new(1)),
+            None,
+            ContentUpdateFlags::empty(),
+        );
+        assert!(matches!(
+            pending.pop_event(),
+            Some(Event::ModelUpdate(ModelUpdate::AudioSource { .. }))
+        ));
+        assert!(matches!(
+            pending.pop_event(),
+            Some(Event::ModelUpdate(ModelUpdate::AudioModification { .. }))
+        ));
+        assert_eq!(pending.pop_event(), Some(Event::DocumentDataChanged));
+        assert_eq!(pending.pop_event(), None);
+    }
+
+    #[test]
+    fn the_latest_analysis_state_of_a_source_replaces_the_earlier_one() {
+        let mut pending = Pending::default();
+        let source = AudioSourceId::new(4);
+        let notice = |state, p| AnalysisNotice {
+            source,
+            state,
+            progress: Progress::new(p).unwrap(),
+        };
+        pending.set_analysis(notice(AnalysisState::Started, 0.0));
+        pending.set_analysis(notice(AnalysisState::Updated, 0.5));
+        let notices = pending.take_notices();
+        assert_eq!(notices.analysis, vec![notice(AnalysisState::Updated, 0.5)]);
+        assert!(pending.take_notices().is_empty());
+    }
+}

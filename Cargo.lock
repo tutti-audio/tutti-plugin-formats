@@ -587,6 +587,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-ara"
+version = "0.1.0"
+dependencies = [
+ "bitflags",
+ "serde",
+ "tracing",
+ "trybuild",
+ "tutti-ara-sys",
+ "tutti-ara-test-plugin",
+ "tutti-rt-lock",
+ "tutti-rt-main-thread",
+ "tutti-rt-metrics",
+ "tutti-rt-panic",
+ "tutti-rt-scope",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-ara-sys"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-ara-sys?rev=15d097e52682b0a409e72f76342e312158780cf5#15d097e52682b0a409e72f76342e312158780cf5"

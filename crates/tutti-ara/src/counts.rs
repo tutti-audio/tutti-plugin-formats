@@ -1,0 +1,72 @@
+//! What the binding counts: refusals, losses and panics, which are counts an app can act on.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use tutti_rt_metrics::SharedCounter;
+
+/// The counts of one controller, read with [`DocumentController::counts`](crate::DocumentController::counts).
+///
+/// Plain data, printable with `{:?}`. The counts only grow. The two process-wide ones, `late_calls` and
+/// `leaked_controllers`, are the counts a controller that is gone cannot hold.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Counts {
+    /// Callbacks that named an object of this controller by a ref that is stale or of the wrong kind; they
+    /// were answered with the C fallback.
+    pub stale_refs: u64,
+    /// Panics caught in a plug-in call or an app callback.
+    pub panicked: u64,
+    /// Audio reads the default audio access answered `kARAFalse` to (it has no audio to give).
+    pub read_failures: u64,
+    /// Model-update notifications that arrived outside `notifyModelUpdates`. They are recorded all the
+    /// same: a dirty mark is never lost.
+    pub model_updates_outside: u64,
+    /// Callback arguments the header does not allow (an analysis state it does not list).
+    pub bad_arguments: u64,
+    /// Calls the plug-in made with a controller ref that no controller holds any more (process-wide).
+    pub late_calls: u64,
+    /// Controllers whose last holder was dropped off the thread they were made on: they are leaked
+    /// (process-wide).
+    pub leaked_controllers: u64,
+}
+
+pub(crate) static LATE_CALLS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static LEAKED_CONTROLLERS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn late_call() {
+    LATE_CALLS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The counters of one controller record.
+#[derive(Debug)]
+pub(crate) struct Counters {
+    pub(crate) stale_refs: SharedCounter<u64>,
+    pub(crate) panicked: SharedCounter<u64>,
+    pub(crate) read_failures: SharedCounter<u64>,
+    pub(crate) model_updates_outside: SharedCounter<u64>,
+    pub(crate) bad_arguments: SharedCounter<u64>,
+}
+
+impl Counters {
+    pub(crate) fn new() -> Self {
+        Self {
+            stale_refs: SharedCounter::new(),
+            panicked: SharedCounter::new(),
+            read_failures: SharedCounter::new(),
+            model_updates_outside: SharedCounter::new(),
+            bad_arguments: SharedCounter::new(),
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> Counts {
+        Counts {
+            stale_refs: self.stale_refs.get(),
+            panicked: self.panicked.get(),
+            read_failures: self.read_failures.get(),
+            model_updates_outside: self.model_updates_outside.get(),
+            bad_arguments: self.bad_arguments.get(),
+            late_calls: LATE_CALLS.load(Ordering::Relaxed),
+            leaked_controllers: LEAKED_CONTROLLERS.load(Ordering::Relaxed),
+        }
+    }
+}

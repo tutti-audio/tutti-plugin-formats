@@ -1,0 +1,100 @@
+//! A safe Rust host binding to ARA 2.3 (Audio Random Access): the document controller, its model and the
+//! interfaces the plug-in calls back. The crate names no plug-in format.
+//!
+//! "ARA Audio Random Access" is a registered trademark of Celemony Software GmbH. This crate is a binding to
+//! that API: it is not made, endorsed or certified by Celemony Software GmbH, and says nothing about whether
+//! software built on it is compatible with ARA plug-ins.
+//!
+//! ARA lets a host share its document with a plug-in: the host mirrors its arrangement (musical contexts,
+//! region sequences, audio sources, audio modifications, playback regions) into the plug-in's **document
+//! controller**, answers the plug-in's calls for audio and archives, and binds plug-in instances to the
+//! controller. This crate is the host side of that, in the style of `tutti-clap`; the format-specific glue
+//! (how a CLAP or VST 3 plug-in reaches its factory and is bound) lives in separate crates.
+//!
+//! # The path of an app
+//!
+//! 1. A glue crate gives a [`Factory`] (the one `unsafe` entry is [`Factory::from_raw`]).
+//! 2. [`Factory::initialize`] picks the newest [`Generation`] both sides speak and gives an [`Initialized`].
+//! 3. [`Initialized::create_controller`] makes a [`DocumentController`] from [`HostServices`] and the
+//!    [`DocumentProperties`].
+//! 4. [`DocumentController::edit`] opens an edit cycle; the [`Edit`] guard has the model calls (create, update
+//!    and destroy of each object kind) and ends the cycle when it is dropped. [`Edit::finish`] also calls
+//!    `notifyModelUpdates`.
+//! 5. The app calls [`DocumentController::notify_model_updates`] periodically and drains
+//!    [`take_notices`](DocumentController::take_notices) and [`events`](DocumentController::events).
+//! 6. [`DocumentController::close`] destroys the controller; the last [`Initialized`] clone's drop calls
+//!    `uninitializeARA`.
+//!
+//! ```no_run
+//! use tutti_ara::{
+//!     AssertMode, DocumentProperties, Factory, Generation, HostServices, MusicalContextId,
+//!     MusicalContextProperties,
+//! };
+//! use tutti_rt_main_thread::MainThreadMarker;
+//!
+//! fn build(factory: &Factory, main: MainThreadMarker) -> Result<(), tutti_ara::Error> {
+//!     let init = factory.initialize(main, Generation::V2_3Final, AssertMode::Count)?;
+//!     let services = HostServices::builder().with_model_updates().build();
+//!     let mut controller = init
+//!         .create_controller(main, services, &DocumentProperties::new().with_name("song"))
+//!         .map_err(tutti_ara::Error::from)?;
+//!     let mut edit = controller.edit()?;
+//!     edit.create_musical_context(MusicalContextId::new(1), &MusicalContextProperties::new())?;
+//!     edit.finish();
+//!     for event in controller.events() {
+//!         println!("{event:?}");
+//!     }
+//!     controller.close(main).map_err(tutti_ara::Error::from)?;
+//!     Ok(())
+//! }
+//! ```
+//!
+//! # Threads
+//!
+//! The controller, its edit cycles and every model call belong to the model thread (the main thread): they
+//! take a [`MainThreadMarker`](tutti_rt_main_thread::MainThreadMarker) or hold one, and the handle is `!Send`.
+//! The plug-in's callbacks may arrive on any thread; they find their controller by a generation-checked key
+//! and answer a fallback (counted in [`Counts`]) for a ref that names nothing.
+//!
+//! # Errors
+//!
+//! Every fallible call returns [`Error`], with an [`ErrorKind`]. The binding's own refusals happen before the
+//! plug-in is reached; see [`error`](mod@error).
+//!
+//! # Not in this piece
+//!
+//! Audio access and archiving have default answers (see [`host`](mod@host)); content readers and analysis,
+//! `store` and `restore`, plug-in instance roles, the head and tail time and the playback requests come with
+//! later pieces.
+
+mod assertion;
+mod controller;
+mod counts;
+pub mod error;
+mod events;
+mod factory;
+pub mod host;
+mod model;
+mod properties;
+mod record;
+mod registry;
+mod table;
+mod value;
+
+pub use assertion::{AssertCounts, AssertMode, Assertion};
+pub use controller::{BoundValue, DocumentController, Edit};
+pub use counts::Counts;
+pub use error::{CloseError, CreateError, Error, ErrorKind};
+pub use events::{AnalysisNotice, Event, Events, ModelUpdate, Notices};
+pub use factory::{Companion, Factory, Initialized, Keep};
+pub use host::{HostServices, HostServicesBuilder};
+pub use properties::{
+    AudioModificationProperties, AudioSourceProperties, DocumentProperties,
+    MusicalContextProperties, PlaybackRegionProperties, RegionSequenceProperties,
+};
+pub use value::{
+    AnalysisState, AudioModificationId, AudioSourceId, ChannelArrangement, Color, ContentTypeId,
+    ContentUpdateFlags, Generation, ModificationTime, MusicalContextId, PersistentId,
+    PersistentIdBuf, PersistentIdError, PlaybackRegionId, PlaybackTime, Progress, RegionSequenceId,
+    SampleCount, TimeRange, TransformationFlags,
+};

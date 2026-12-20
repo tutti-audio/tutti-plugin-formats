@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/tutti-ara",
     "crates/tutti-clap",
     "crates/tutti-vst3",
     "testing/tutti-ara-test-plugin",

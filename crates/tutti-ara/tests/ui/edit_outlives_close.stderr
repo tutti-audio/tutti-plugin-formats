@@ -1,0 +1,11 @@
+error[E0505]: cannot move out of `controller` because it is borrowed
+ --> tests/ui/edit_outlives_close.rs:8:13
+  |
+6 |     let mut controller = controller;
+  |         -------------- binding `controller` declared here
+7 |     let edit = controller.edit().unwrap();
+  |                ---------- borrow of `controller` occurs here
+8 |     let _ = controller.close(main);
+  |             ^^^^^^^^^^ move out of `controller` occurs here
+9 |     drop(edit);
+  |          ---- borrow later used here

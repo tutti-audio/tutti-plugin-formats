@@ -1,0 +1,479 @@
+//! Edit cycles, the model calls and the lifetime rules.
+
+use tutti_ara::{
+    AudioModificationId, AudioModificationProperties, AudioSourceId, ErrorKind, HostServices,
+    ModificationTime, MusicalContextId, MusicalContextProperties, PlaybackRegionId,
+    PlaybackRegionProperties, PlaybackTime, RegionSequenceId, RegionSequenceProperties, TimeRange,
+};
+use tutti_units::Seconds;
+
+use crate::rig::*;
+
+fn range<D>(start: f64, duration: f64) -> TimeRange<D> {
+    TimeRange::new(Seconds::new(start), Seconds::new(duration))
+}
+
+const CONTEXT: MusicalContextId = MusicalContextId::new(1);
+const SEQUENCE: RegionSequenceId = RegionSequenceId::new(1);
+const SOURCE: AudioSourceId = AudioSourceId::new(1);
+const MODIFICATION: AudioModificationId = AudioModificationId::new(1);
+const REGION: PlaybackRegionId = PlaybackRegionId::new(1);
+
+/// A controller with one object of each kind, wired, and the log cleared.
+fn graph(plug: &Plug) -> (tutti_ara::Initialized, tutti_ara::DocumentController) {
+    let init = plug.initialize();
+    let mut controller = plug.controller(&init, HostServices::builder().build());
+    {
+        let mut edit = controller.edit().unwrap();
+        edit.create_musical_context(CONTEXT, &MusicalContextProperties::new().with_name("ctx"))
+            .unwrap();
+        edit.create_region_sequence(
+            SEQUENCE,
+            &RegionSequenceProperties::new(CONTEXT).with_name("seq"),
+        )
+        .unwrap();
+        edit.create_audio_source(SOURCE, &source_properties("src"))
+            .unwrap();
+        edit.create_audio_modification(
+            MODIFICATION,
+            SOURCE,
+            &AudioModificationProperties::new(pid("mod")),
+        )
+        .unwrap();
+        edit.create_playback_region(
+            REGION,
+            MODIFICATION,
+            &PlaybackRegionProperties::new(
+                SEQUENCE,
+                range::<ModificationTime>(0.0, 1.0),
+                range::<PlaybackTime>(2.0, 1.0),
+            ),
+        )
+        .unwrap();
+    }
+    unsafe { ara_test_log_clear() };
+    (init, controller)
+}
+
+#[test]
+fn the_edit_cycle_is_begin_calls_end_and_finish_notifies_after_it() {
+    let plug = plug();
+    let init = plug.initialize();
+    let mut controller = plug.controller(&init, HostServices::builder().build());
+    unsafe { ara_test_log_clear() };
+    {
+        let mut edit = controller.edit().unwrap();
+        edit.create_musical_context(
+            CONTEXT,
+            &MusicalContextProperties::new()
+                .with_name("ctx")
+                .with_order_index(3),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        names(),
+        ["beginEditing", "createMusicalContext", "endEditing"]
+    );
+    let line = &lines("createMusicalContext")[0];
+    assert_eq!(field(line, "name"), "ctx");
+    assert_eq!(field(line, "order"), "3");
+
+    unsafe { ara_test_log_clear() };
+    let mut edit = controller.edit().unwrap();
+    edit.update_document(&tutti_ara::DocumentProperties::new().with_name("renamed"))
+        .unwrap();
+    edit.finish();
+    assert_eq!(
+        names(),
+        [
+            "beginEditing",
+            "updateDocumentProperties",
+            "endEditing",
+            "notifyModelUpdates"
+        ]
+    );
+}
+
+#[test]
+fn an_object_that_does_not_exist_is_refused_before_the_plug_in_is_reached() {
+    let plug = plug();
+    let init = plug.initialize();
+    let mut controller = plug.controller(&init, HostServices::builder().build());
+    unsafe { ara_test_log_clear() };
+    let mut edit = controller.edit().unwrap();
+    let error = edit
+        .create_region_sequence(SEQUENCE, &RegionSequenceProperties::new(CONTEXT))
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
+    let error = edit.destroy_audio_source(SOURCE).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
+    edit.create_musical_context(CONTEXT, &MusicalContextProperties::new())
+        .unwrap();
+    let error = edit
+        .create_musical_context(CONTEXT, &MusicalContextProperties::new())
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    drop(edit);
+    assert_eq!(
+        names(),
+        ["beginEditing", "createMusicalContext", "endEditing"]
+    );
+}
+
+#[test]
+fn destroying_an_object_with_dependents_is_busy_and_never_reaches_the_plug_in() {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug);
+    let mut edit = controller.edit().unwrap();
+    for (what, result) in [
+        ("context", edit.destroy_musical_context(CONTEXT)),
+        ("sequence", edit.destroy_region_sequence(SEQUENCE)),
+        ("source", edit.destroy_audio_source(SOURCE)),
+        (
+            "modification",
+            edit.destroy_audio_modification(MODIFICATION),
+        ),
+    ] {
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::Busy, "{what}");
+    }
+    drop(edit);
+    assert_eq!(
+        names(),
+        ["beginEditing", "endEditing"],
+        "no destroy call was made"
+    );
+
+    // Dependents first, and the same calls then succeed.
+    let mut edit = controller.edit().unwrap();
+    edit.destroy_playback_region(REGION).unwrap();
+    edit.destroy_audio_modification(MODIFICATION).unwrap();
+    edit.destroy_audio_source(SOURCE).unwrap();
+    edit.destroy_region_sequence(SEQUENCE).unwrap();
+    edit.destroy_musical_context(CONTEXT).unwrap();
+}
+
+#[test]
+fn moving_a_region_to_another_sequence_moves_the_dependency() {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug);
+    let mut edit = controller.edit().unwrap();
+    let other = RegionSequenceId::new(2);
+    edit.create_region_sequence(
+        other,
+        &RegionSequenceProperties::new(CONTEXT).with_order_index(1),
+    )
+    .unwrap();
+    edit.update_playback_region(
+        REGION,
+        &PlaybackRegionProperties::new(
+            other,
+            range::<ModificationTime>(0.0, 1.0),
+            range::<PlaybackTime>(2.0, 1.0),
+        ),
+    )
+    .unwrap();
+    edit.destroy_region_sequence(SEQUENCE).unwrap();
+    assert_eq!(
+        edit.destroy_region_sequence(other).unwrap_err().kind(),
+        ErrorKind::Busy
+    );
+}
+
+#[test]
+fn leftover_objects_are_destroyed_leaf_first_inside_one_cycle_when_the_controller_closes() {
+    let plug = plug();
+    let (_init, controller) = graph(&plug);
+    controller.close(plug.main).unwrap();
+    assert_eq!(
+        names(),
+        [
+            "beginEditing",
+            "destroyPlaybackRegion",
+            "destroyAudioModification",
+            "destroyAudioSource",
+            "destroyRegionSequence",
+            "destroyMusicalContext",
+            "endEditing",
+            "destroyDocumentController",
+        ]
+    );
+}
+
+#[test]
+fn dropping_the_controller_destroys_it_like_close_and_uninitializes_after_it() {
+    let plug = plug();
+    let (init, controller) = graph(&plug);
+    drop(controller);
+    assert_eq!(names().last().unwrap(), "destroyDocumentController");
+    assert_eq!(
+        unsafe { ara_test_uninit_count() },
+        0,
+        "the app still holds the initialization"
+    );
+    drop(init);
+    assert_eq!(unsafe { ara_test_uninit_count() }, 1);
+}
+
+#[test]
+fn a_forgotten_edit_is_busy_until_close_which_ends_the_cycle_first() {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug);
+    std::mem::forget(controller.edit().unwrap());
+    assert_eq!(controller.edit().unwrap_err().kind(), ErrorKind::Busy);
+    assert_eq!(
+        controller.notify_model_updates().unwrap_err().kind(),
+        ErrorKind::Busy
+    );
+    assert_eq!(
+        names(),
+        ["beginEditing"],
+        "the refusals never reached the plug-in"
+    );
+    controller.close(plug.main).unwrap();
+    let names = names();
+    assert_eq!(
+        names[1], "endEditing",
+        "close ends the pending cycle before it destroys anything"
+    );
+    assert_eq!(
+        names.iter().filter(|n| *n == "beginEditing").count(),
+        2,
+        "leftovers get a cycle of their own"
+    );
+    assert_eq!(names.last().unwrap(), "destroyDocumentController");
+}
+
+#[test]
+fn close_is_busy_while_a_bound_value_lives_and_the_last_release_destroys() {
+    let plug = plug();
+    let (_init, controller) = graph(&plug);
+    let bound = controller.bound_value();
+    let failed = controller.close(plug.main).unwrap_err();
+    assert_eq!(failed.error().kind(), ErrorKind::Busy);
+    assert!(lines("destroyDocumentController").is_empty());
+    let controller = failed.into_inner();
+    drop(controller);
+    assert!(
+        lines("destroyDocumentController").is_empty(),
+        "the bound value still holds it"
+    );
+    drop(bound);
+    assert_eq!(lines("destroyDocumentController").len(), 1);
+}
+
+#[test]
+fn a_create_the_plug_in_answers_with_null_or_minus_one_is_malformed_and_leaves_nothing() {
+    let plug = plug();
+    for mode in [1, 2] {
+        unsafe { ara_test_reset() };
+        unsafe { ara_test_set_create_result(c"audio_source".as_ptr(), mode) };
+        let init = plug.initialize();
+        let mut controller = plug.controller(&init, HostServices::builder().build());
+        let mut edit = controller.edit().unwrap();
+        let error = edit
+            .create_audio_source(SOURCE, &source_properties("src"))
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
+        // The id and the persistent id are free again.
+        unsafe { ara_test_set_create_result(c"audio_source".as_ptr(), 0) };
+        edit.create_audio_source(SOURCE, &source_properties("src"))
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_controller_the_plug_in_refuses_gives_the_services_back() {
+    let plug = plug();
+    let init = plug.initialize();
+    unsafe { ara_test_set_create_result(c"controller".as_ptr(), 1) };
+    let services = HostServices::builder().with_model_updates().build();
+    let failed = init
+        .create_controller(plug.main, services, &tutti_ara::DocumentProperties::new())
+        .unwrap_err();
+    assert_eq!(failed.error().kind(), ErrorKind::Refused);
+    let _services = failed.into_inner();
+}
+
+#[test]
+fn a_controller_interface_cut_inside_the_mandatory_calls_is_malformed() {
+    let plug = plug();
+    let init = plug.initialize();
+    let required = tutti_ara_sys::implemented_size::<tutti_ara_sys::ARADocumentControllerInterface>(
+        "storeObjectsToArchive",
+    );
+    unsafe { ara_test_set_dc_struct_size(required - 4) };
+    let failed = init
+        .create_controller(
+            plug.main,
+            HostServices::builder().build(),
+            &tutti_ara::DocumentProperties::new(),
+        )
+        .unwrap_err();
+    assert_eq!(
+        failed.error().kind(),
+        ErrorKind::Malformed,
+        "{}",
+        failed.error()
+    );
+}
+
+#[test]
+fn deactivation_and_access_follow_the_order_the_header_gives() {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug);
+    let mut edit = controller.edit().unwrap();
+    // A modification with a region is not deactivated, a source with an active modification neither.
+    assert_eq!(
+        edit.set_audio_modification_deactivated(MODIFICATION, true)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Busy
+    );
+    assert_eq!(
+        edit.set_audio_source_deactivated(SOURCE, true)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Busy
+    );
+    edit.destroy_playback_region(REGION).unwrap();
+    edit.set_audio_modification_deactivated(MODIFICATION, true)
+        .unwrap();
+    edit.set_audio_source_deactivated(SOURCE, true).unwrap();
+    assert_eq!(
+        edit.enable_samples_access(SOURCE).unwrap_err().kind(),
+        ErrorKind::InvalidInput
+    );
+    // The source comes back before its modification.
+    assert_eq!(
+        edit.set_audio_modification_deactivated(MODIFICATION, false)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
+    edit.set_audio_source_deactivated(SOURCE, false).unwrap();
+    edit.set_audio_modification_deactivated(MODIFICATION, false)
+        .unwrap();
+}
+
+#[test]
+fn source_shape_changes_only_while_access_is_disabled() {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug);
+    let longer = tutti_ara::AudioSourceProperties::new(
+        pid("src"),
+        tutti_ara::SampleCount::new(96_000).unwrap(),
+        tutti_units::SampleRate::new(48_000.0).unwrap(),
+        2,
+        tutti_ara::ChannelArrangement::Undefined,
+    );
+    controller.enable_samples_access(SOURCE).unwrap();
+    {
+        let mut edit = controller.edit().unwrap();
+        assert_eq!(
+            edit.update_audio_source(SOURCE, &longer)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidInput
+        );
+    }
+    controller.disable_samples_access(SOURCE).unwrap();
+    let mut edit = controller.edit().unwrap();
+    edit.update_audio_source(SOURCE, &longer).unwrap();
+    drop(edit);
+    let enables = lines("enableAudioSourceSamplesAccess");
+    assert_eq!(
+        enables
+            .iter()
+            .map(|l| field(l, "enable"))
+            .collect::<Vec<_>>(),
+        ["1", "0"]
+    );
+    assert_eq!(
+        field(&lines("updateAudioSourceProperties")[0], "sampleCount"),
+        "96000"
+    );
+}
+
+#[test]
+fn a_region_with_flags_the_factory_does_not_list_is_unsupported() {
+    let plug = plug();
+    unsafe { ara_test_set_transformation_flags(0) };
+    let (_init, mut controller) = graph(&plug);
+    let mut edit = controller.edit().unwrap();
+    let properties = PlaybackRegionProperties::new(
+        SEQUENCE,
+        range::<ModificationTime>(0.0, 1.0),
+        range::<PlaybackTime>(2.0, 1.0),
+    )
+    .with_transformation(tutti_ara::TransformationFlags::TIMESTRETCH);
+    let error = edit
+        .update_playback_region(REGION, &properties)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+}
+
+#[test]
+fn the_structs_the_host_fills_carry_the_size_of_the_fields_the_binding_writes() {
+    use tutti_ara_sys as sys;
+    let plug = plug();
+    let init = plug.initialize();
+    let mut controller = plug.controller(&init, HostServices::builder().build());
+    let created = &lines("createDocumentController")[0];
+    assert_eq!(
+        field(created, "props_struct_size"),
+        sys::implemented_size::<sys::ARADocumentProperties>("name").to_string()
+    );
+    assert_eq!(
+        field(created, "host_struct_size"),
+        sys::implemented_size::<sys::ARADocumentControllerHostInstance>(
+            "playbackControllerInterface"
+        )
+        .to_string()
+    );
+    let mut edit = controller.edit().unwrap();
+    edit.create_musical_context(CONTEXT, &MusicalContextProperties::new())
+        .unwrap();
+    edit.create_region_sequence(SEQUENCE, &RegionSequenceProperties::new(CONTEXT))
+        .unwrap();
+    edit.create_audio_source(SOURCE, &source_properties("src"))
+        .unwrap();
+    edit.create_audio_modification(
+        MODIFICATION,
+        SOURCE,
+        &AudioModificationProperties::new(pid("mod")),
+    )
+    .unwrap();
+    edit.create_playback_region(
+        REGION,
+        MODIFICATION,
+        &PlaybackRegionProperties::new(
+            SEQUENCE,
+            range::<ModificationTime>(0.0, 1.0),
+            range::<PlaybackTime>(0.0, 1.0),
+        ),
+    )
+    .unwrap();
+    drop(edit);
+    let size = |name: &str| field(&lines(name)[0], "struct_size");
+    assert_eq!(
+        size("createMusicalContext"),
+        sys::implemented_size::<sys::ARAMusicalContextProperties>("color").to_string()
+    );
+    assert_eq!(
+        size("createRegionSequence"),
+        sys::implemented_size::<sys::ARARegionSequenceProperties>("color").to_string()
+    );
+    assert_eq!(
+        size("createAudioSource"),
+        sys::implemented_size::<sys::ARAAudioSourceProperties>("channelArrangement").to_string()
+    );
+    assert_eq!(
+        size("createAudioModification"),
+        sys::implemented_size::<sys::ARAAudioModificationProperties>("persistentID").to_string()
+    );
+    assert_eq!(
+        size("createPlaybackRegion"),
+        sys::implemented_size::<sys::ARAPlaybackRegionProperties>("color").to_string()
+    );
+}

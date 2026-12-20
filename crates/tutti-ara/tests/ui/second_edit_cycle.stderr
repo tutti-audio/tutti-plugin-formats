@@ -1,0 +1,9 @@
+error[E0499]: cannot borrow `*controller` as mutable more than once at a time
+ --> tests/ui/second_edit_cycle.rs:6:18
+  |
+5 |     let first = controller.edit().unwrap();
+  |                 ---------- first mutable borrow occurs here
+6 |     let second = controller.edit().unwrap();
+  |                  ^^^^^^^^^^ second mutable borrow occurs here
+7 |     drop((first, second));
+  |           ----- first borrow later used here

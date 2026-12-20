@@ -1,0 +1,464 @@
+//! The properties of each model object: plain values the app builds and hands in.
+//!
+//! A properties value is borrowed for one call (the plug-in copies what it keeps), is `#[non_exhaustive]`
+//! and is built with `new` and `with_x`. A name that is not set is a null pointer: "NULL if the host cannot
+//! provide a name ... should not make up a dummy name". The ids of the objects a properties value refers to
+//! (the musical context of a region sequence, the region sequence of a playback region) are resolved to the
+//! plug-in's refs when the call is made; an id the controller does not hold is
+//! [`NotFound`](crate::ErrorKind::NotFound).
+//!
+//! The binding writes the `structSize` of the part of each struct it implements, never `size_of`: every
+//! field of the generations it speaks.
+
+use std::ffi::CString;
+
+use tutti_ara_sys as sys;
+use tutti_units::SampleRate;
+
+use crate::error::Error;
+use crate::value::{
+    ChannelArrangement, Color, ModificationTime, MusicalContextId, PersistentId, PlaybackTime,
+    RegionSequenceId, SampleCount, TimeRange, TransformationFlags,
+};
+
+fn c_name(call: &'static str, name: Option<&str>) -> Result<Option<CString>, Error> {
+    name.map(|name| {
+        CString::new(name).map_err(|_| Error::invalid(call, "the name contains a NUL byte"))
+    })
+    .transpose()
+}
+
+fn ptr_or_null(name: &Option<CString>) -> sys::ARAUtf8String {
+    name.as_ref().map_or(std::ptr::null(), |c| c.as_ptr())
+}
+
+fn color_c(color: Option<Color>) -> Option<sys::ARAColor> {
+    color.map(|color| {
+        let [r, g, b] = color.get();
+        sys::ARAColor { r, g, b }
+    })
+}
+
+fn color_ptr(color: &Option<sys::ARAColor>) -> *const sys::ARAColor {
+    color.as_ref().map_or(std::ptr::null(), std::ptr::from_ref)
+}
+
+/// The properties of the document (`ARADocumentProperties`).
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct DocumentProperties<'a> {
+    pub(crate) name: Option<&'a str>,
+}
+
+impl<'a> DocumentProperties<'a> {
+    /// Properties with no name.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The document's name.
+    #[must_use]
+    pub fn with_name(mut self, name: &'a str) -> Self {
+        self.name = Some(name);
+        self
+    }
+
+    pub(crate) fn with_raw<R>(
+        &self,
+        call: &'static str,
+        f: impl FnOnce(&sys::ARADocumentProperties) -> R,
+    ) -> Result<R, Error> {
+        let name = c_name(call, self.name)?;
+        let raw = sys::ARADocumentProperties {
+            structSize: sys::implemented_size::<sys::ARADocumentProperties>("name"),
+            name: ptr_or_null(&name),
+        };
+        Ok(f(&raw))
+    }
+}
+
+/// The properties of a musical context (`ARAMusicalContextProperties`).
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct MusicalContextProperties<'a> {
+    pub(crate) name: Option<&'a str>,
+    pub(crate) order_index: i32,
+    pub(crate) color: Option<Color>,
+}
+
+impl<'a> MusicalContextProperties<'a> {
+    /// Properties with no name or color and order index 0.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The context's name.
+    #[must_use]
+    pub fn with_name(mut self, name: &'a str) -> Self {
+        self.name = Some(name);
+        self
+    }
+
+    /// The order the host shows the contexts in. It must differ from every other live context's.
+    #[must_use]
+    pub fn with_order_index(mut self, order_index: i32) -> Self {
+        self.order_index = order_index;
+        self
+    }
+
+    /// The context's color.
+    #[must_use]
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    pub(crate) fn with_raw<R>(
+        &self,
+        call: &'static str,
+        f: impl FnOnce(&sys::ARAMusicalContextProperties) -> R,
+    ) -> Result<R, Error> {
+        let name = c_name(call, self.name)?;
+        let color = color_c(self.color);
+        let raw = sys::ARAMusicalContextProperties {
+            structSize: sys::implemented_size::<sys::ARAMusicalContextProperties>("color"),
+            name: ptr_or_null(&name),
+            orderIndex: self.order_index,
+            color: color_ptr(&color),
+        };
+        Ok(f(&raw))
+    }
+}
+
+/// The properties of a region sequence (`ARARegionSequenceProperties`).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct RegionSequenceProperties<'a> {
+    pub(crate) name: Option<&'a str>,
+    pub(crate) order_index: i32,
+    pub(crate) musical_context: MusicalContextId,
+    pub(crate) color: Option<Color>,
+}
+
+impl<'a> RegionSequenceProperties<'a> {
+    /// Properties of a sequence in `musical_context`, with no name or color and order index 0.
+    #[must_use]
+    pub fn new(musical_context: MusicalContextId) -> Self {
+        Self {
+            name: None,
+            order_index: 0,
+            musical_context,
+            color: None,
+        }
+    }
+
+    /// The sequence's name.
+    #[must_use]
+    pub fn with_name(mut self, name: &'a str) -> Self {
+        self.name = Some(name);
+        self
+    }
+
+    /// The order the host shows the sequences in. It must differ from every other live sequence's.
+    #[must_use]
+    pub fn with_order_index(mut self, order_index: i32) -> Self {
+        self.order_index = order_index;
+        self
+    }
+
+    /// The sequence's color.
+    #[must_use]
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    pub(crate) fn with_raw<R>(
+        &self,
+        call: &'static str,
+        context: sys::ARAMusicalContextRef,
+        f: impl FnOnce(&sys::ARARegionSequenceProperties) -> R,
+    ) -> Result<R, Error> {
+        let name = c_name(call, self.name)?;
+        let color = color_c(self.color);
+        let raw = sys::ARARegionSequenceProperties {
+            structSize: sys::implemented_size::<sys::ARARegionSequenceProperties>("color"),
+            name: ptr_or_null(&name),
+            orderIndex: self.order_index,
+            musicalContextRef: context,
+            color: color_ptr(&color),
+        };
+        Ok(f(&raw))
+    }
+}
+
+/// The properties of an audio source (`ARAAudioSourceProperties`).
+///
+/// The sample count, sample rate and channel count may only change while access to the source is
+/// disabled.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct AudioSourceProperties<'a> {
+    pub(crate) name: Option<&'a str>,
+    pub(crate) persistent_id: PersistentId<'a>,
+    pub(crate) sample_count: SampleCount,
+    pub(crate) sample_rate: SampleRate,
+    pub(crate) channel_count: u32,
+    pub(crate) merits_64_bit_samples: bool,
+    pub(crate) channel_arrangement: ChannelArrangement,
+}
+
+impl<'a> AudioSourceProperties<'a> {
+    /// Properties of a source of `channel_count` channels with no name. The persistent id must be unique
+    /// among the document's audio sources.
+    #[must_use]
+    pub fn new(
+        persistent_id: PersistentId<'a>,
+        sample_count: SampleCount,
+        sample_rate: SampleRate,
+        channel_count: u32,
+        channel_arrangement: ChannelArrangement,
+    ) -> Self {
+        Self {
+            name: None,
+            persistent_id,
+            sample_count,
+            sample_rate,
+            channel_count,
+            merits_64_bit_samples: false,
+            channel_arrangement,
+        }
+    }
+
+    /// The source's name.
+    #[must_use]
+    pub fn with_name(mut self, name: &'a str) -> Self {
+        self.name = Some(name);
+        self
+    }
+
+    /// Whether the data has a resolution that 32 bit samples cannot hold: a hint the plug-in may ignore.
+    #[must_use]
+    pub fn with_merits_64_bit_samples(mut self, merits: bool) -> Self {
+        self.merits_64_bit_samples = merits;
+        self
+    }
+
+    pub(crate) fn with_raw<R>(
+        &self,
+        call: &'static str,
+        f: impl FnOnce(&sys::ARAAudioSourceProperties) -> R,
+    ) -> Result<R, Error> {
+        let name = c_name(call, self.name)?;
+        let id = CString::new(self.persistent_id.as_str())
+            .map_err(|_| Error::invalid(call, "the persistent id contains a NUL byte"))?;
+        let channel_count = i32::try_from(self.channel_count)
+            .ok()
+            .filter(|&count| count > 0)
+            .ok_or_else(|| Error::invalid(call, "the channel count is not in 1..=i32::MAX"))?;
+        let sample_count = i64::try_from(self.sample_count.get())
+            .map_err(|_| Error::invalid(call, "the sample count exceeds i64::MAX"))?;
+        // A word-aligned scratch for the arrangement data the plug-in reads through a `const void *`.
+        let (data_type, vst3, map): (_, u64, &[u8]) = match &self.channel_arrangement {
+            ChannelArrangement::Undefined => (sys::kARAChannelArrangementUndefined, 0, &[]),
+            ChannelArrangement::Vst3(speakers) => (
+                sys::kARAChannelArrangementVST3SpeakerArrangement,
+                *speakers,
+                &[],
+            ),
+            ChannelArrangement::ClapMap(map) => {
+                if map.len() != self.channel_count as usize {
+                    return Err(Error::invalid(
+                        call,
+                        "a CLAP channel map has one byte per channel",
+                    ));
+                }
+                (sys::kARAChannelArrangementCLAPChannelMap, 0, map.as_slice())
+            }
+        };
+        let data: *const std::ffi::c_void = match &self.channel_arrangement {
+            ChannelArrangement::Undefined => std::ptr::null(),
+            ChannelArrangement::Vst3(_) => std::ptr::from_ref(&vst3).cast(),
+            ChannelArrangement::ClapMap(_) => map.as_ptr().cast(),
+        };
+        let raw = sys::ARAAudioSourceProperties {
+            structSize: sys::implemented_size::<sys::ARAAudioSourceProperties>(
+                "channelArrangement",
+            ),
+            name: ptr_or_null(&name),
+            persistentID: id.as_ptr(),
+            sampleCount: sample_count,
+            sampleRate: self.sample_rate.get(),
+            channelCount: channel_count,
+            merits64BitSamples: sys::ARABool::from(self.merits_64_bit_samples),
+            channelArrangementDataType: data_type,
+            channelArrangement: data,
+        };
+        Ok(f(&raw))
+    }
+}
+
+/// The properties of an audio modification (`ARAAudioModificationProperties`).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct AudioModificationProperties<'a> {
+    pub(crate) name: Option<&'a str>,
+    pub(crate) persistent_id: PersistentId<'a>,
+}
+
+impl<'a> AudioModificationProperties<'a> {
+    /// Properties with no name. The persistent id must be unique among the document's audio modifications.
+    #[must_use]
+    pub fn new(persistent_id: PersistentId<'a>) -> Self {
+        Self {
+            name: None,
+            persistent_id,
+        }
+    }
+
+    /// The modification's name.
+    #[must_use]
+    pub fn with_name(mut self, name: &'a str) -> Self {
+        self.name = Some(name);
+        self
+    }
+
+    pub(crate) fn with_raw<R>(
+        &self,
+        call: &'static str,
+        f: impl FnOnce(&sys::ARAAudioModificationProperties) -> R,
+    ) -> Result<R, Error> {
+        let name = c_name(call, self.name)?;
+        let id = CString::new(self.persistent_id.as_str())
+            .map_err(|_| Error::invalid(call, "the persistent id contains a NUL byte"))?;
+        let raw = sys::ARAAudioModificationProperties {
+            structSize: sys::implemented_size::<sys::ARAAudioModificationProperties>(
+                "persistentID",
+            ),
+            name: ptr_or_null(&name),
+            persistentID: id.as_ptr(),
+        };
+        Ok(f(&raw))
+    }
+}
+
+/// The properties of a playback region (`ARAPlaybackRegionProperties`).
+///
+/// Without [`TransformationFlags::TIMESTRETCH`] the two durations must be equal. A duration of zero is
+/// passed through ("Plug-ins must deal with durationInModificationTime being 0.0").
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct PlaybackRegionProperties<'a> {
+    pub(crate) transformation: TransformationFlags,
+    pub(crate) modification_time: TimeRange<ModificationTime>,
+    pub(crate) playback_time: TimeRange<PlaybackTime>,
+    pub(crate) region_sequence: RegionSequenceId,
+    pub(crate) name: Option<&'a str>,
+    pub(crate) color: Option<Color>,
+}
+
+impl<'a> PlaybackRegionProperties<'a> {
+    /// Properties of a region on `region_sequence` that plays `modification_time` of its modification at
+    /// `playback_time`, with no transformation, name or color.
+    #[must_use]
+    pub fn new(
+        region_sequence: RegionSequenceId,
+        modification_time: TimeRange<ModificationTime>,
+        playback_time: TimeRange<PlaybackTime>,
+    ) -> Self {
+        Self {
+            transformation: TransformationFlags::NO_CHANGES,
+            modification_time,
+            playback_time,
+            region_sequence,
+            name: None,
+            color: None,
+        }
+    }
+
+    /// How the region's audio is transformed: a subset of the factory's supported flags.
+    #[must_use]
+    pub fn with_transformation(mut self, transformation: TransformationFlags) -> Self {
+        self.transformation = transformation;
+        self
+    }
+
+    /// The region's name.
+    #[must_use]
+    pub fn with_name(mut self, name: &'a str) -> Self {
+        self.name = Some(name);
+        self
+    }
+
+    /// The region's color.
+    #[must_use]
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    /// The rules the header states for a region's times and flags, checked before the plug-in is reached.
+    pub(crate) fn check(
+        &self,
+        call: &'static str,
+        supported: TransformationFlags,
+    ) -> Result<(), Error> {
+        if !self.modification_time.is_valid() || !self.playback_time.is_valid() {
+            return Err(Error::invalid(
+                call,
+                "a region's times are finite and its durations are not negative",
+            ));
+        }
+        let flags = self.transformation;
+        if !supported.contains(flags) {
+            return Err(Error::new(
+                crate::ErrorKind::Unsupported,
+                call,
+                "the transformation flags are not a subset of the plug-in's supported flags",
+            ));
+        }
+        if flags.contains(TransformationFlags::TIMESTRETCH_REFLECTING_TEMPO)
+            && !flags.contains(TransformationFlags::TIMESTRETCH)
+        {
+            return Err(Error::invalid(
+                call,
+                "TIMESTRETCH_REFLECTING_TEMPO needs TIMESTRETCH",
+            ));
+        }
+        if !flags.contains(TransformationFlags::TIMESTRETCH)
+            && self.modification_time.duration() != self.playback_time.duration()
+        {
+            return Err(Error::invalid(
+                call,
+                "without TIMESTRETCH the durations in modification and playback time are equal",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn with_raw<R>(
+        &self,
+        call: &'static str,
+        sequence: sys::ARARegionSequenceRef,
+        f: impl FnOnce(&sys::ARAPlaybackRegionProperties) -> R,
+    ) -> Result<R, Error> {
+        let name = c_name(call, self.name)?;
+        let color = color_c(self.color);
+        let raw = sys::ARAPlaybackRegionProperties {
+            structSize: sys::implemented_size::<sys::ARAPlaybackRegionProperties>("color"),
+            transformationFlags: self.transformation.bits(),
+            startInModificationTime: self.modification_time.start().get(),
+            durationInModificationTime: self.modification_time.duration().get(),
+            startInPlaybackTime: self.playback_time.start().get(),
+            durationInPlaybackTime: self.playback_time.duration().get(),
+            // The deprecated musical context of a region is NULL: the sequence names it.
+            musicalContextRef: std::ptr::null_mut(),
+            regionSequenceRef: sequence,
+            name: ptr_or_null(&name),
+            color: color_ptr(&color),
+        };
+        Ok(f(&raw))
+    }
+}
