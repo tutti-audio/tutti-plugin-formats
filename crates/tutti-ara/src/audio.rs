@@ -35,9 +35,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use tutti_rt_lock::Mutex;
-use tutti_units::SampleRate;
+use tutti_units::{SampleRate, Samples};
 
-use crate::value::{AudioSourceId, SampleCount};
+use crate::value::AudioSourceId;
 
 /// Why a read or the creation of a reader failed, as the app says it.
 #[derive(Clone, Debug)]
@@ -79,15 +79,15 @@ impl StdError for ReadError {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ReadFailure {
-    /// The source that could not be read.
-    pub source: AudioSourceId,
+    /// The audio source that could not be read. (Not `source`: [`Error::source`](StdError::source) is the cause.)
+    pub audio_source: AudioSourceId,
     /// What the app said.
     pub error: ReadError,
 }
 
 impl fmt::Display for ReadFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "audio source {:?} could not be read", self.source)
+        write!(f, "audio source {:?} could not be read", self.audio_source)
     }
 }
 
@@ -106,7 +106,7 @@ pub struct ReaderFormat {
     /// The source's sample rate.
     pub sample_rate: SampleRate,
     /// The length of the source.
-    pub frames: SampleCount,
+    pub frames: Samples,
     /// Whether the plug-in reads 64-bit samples: [`AudioBuffers::channel_f64`] then answers, not
     /// [`channel_f32`](AudioBuffers::channel_f32).
     pub is_64_bit: bool,
@@ -336,7 +336,12 @@ impl Staged {
             scratch: None,
         };
         if !aligned {
-            let total = channels * frames;
+            // `fill_silence` accepted the length, so the product fits; a plug-in that breaks the contract with
+            // a count that does not fit gets no channels staged, and nothing is written for it.
+            let Some(total) = channels.checked_mul(frames) else {
+                staged.channels = 0;
+                return staged;
+            };
             let mut scratch = if is_64_bit {
                 Scratch::F64(vec![0.0; total])
             } else {

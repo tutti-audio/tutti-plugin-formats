@@ -57,19 +57,30 @@ object_id! {
     PlaybackRegionId
 }
 
-/// A value outside the range its type allows, from a `TryFrom` or a deserialization.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OutOfRange(&'static str);
+/// A [`Color`] with a component outside `0..=1` (NaN included): the three components it was given.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InvalidColor([f32; 3]);
 
-impl fmt::Display for OutOfRange {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "out of range: {}", self.0)
+impl InvalidColor {
+    /// The components that were refused.
+    #[must_use]
+    pub fn components(self) -> [f32; 3] {
+        self.0
     }
 }
 
-impl std::error::Error for OutOfRange {}
+impl fmt::Display for InvalidColor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the color {:?} has a component outside 0..=1", self.0)
+    }
+}
+
+impl std::error::Error for InvalidColor {}
 
 /// A color: three `f32` in `0..=1` (`ARAColor`).
+///
+/// There is no `tutti_units` type for a color; `new` returns `None` for a component outside the range and never
+/// clamps, as every range-checked type of the units crate does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "[f32; 3]", into = "[f32; 3]"))]
@@ -101,82 +112,10 @@ impl From<Color> for [f32; 3] {
 }
 
 impl TryFrom<[f32; 3]> for Color {
-    type Error = OutOfRange;
+    type Error = InvalidColor;
 
-    fn try_from([r, g, b]: [f32; 3]) -> Result<Self, OutOfRange> {
-        Self::new(r, g, b).ok_or(OutOfRange("a color component is in 0..=1"))
-    }
-}
-
-/// A count of sample frames: the signed `ARASampleCount`, which the header never lets be negative.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "u64", into = "u64"))]
-pub struct SampleCount(u64);
-
-impl From<SampleCount> for u64 {
-    fn from(count: SampleCount) -> Self {
-        count.0
-    }
-}
-
-impl TryFrom<u64> for SampleCount {
-    type Error = OutOfRange;
-
-    fn try_from(frames: u64) -> Result<Self, OutOfRange> {
-        Self::new(frames).ok_or(OutOfRange("a sample count is at most i64::MAX"))
-    }
-}
-
-impl SampleCount {
-    /// The count, or `None` above `i64::MAX`.
-    #[must_use]
-    pub const fn new(frames: u64) -> Option<Self> {
-        if frames > i64::MAX as u64 {
-            None
-        } else {
-            Some(Self(frames))
-        }
-    }
-
-    /// The count.
-    #[must_use]
-    pub const fn get(self) -> u64 {
-        self.0
-    }
-}
-
-/// A progress, `0..=1` (the value of the archive and analysis progress notices).
-#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "f32", into = "f32"))]
-pub struct Progress(f32);
-
-impl From<Progress> for f32 {
-    fn from(progress: Progress) -> Self {
-        progress.0
-    }
-}
-
-impl TryFrom<f32> for Progress {
-    type Error = OutOfRange;
-
-    fn try_from(value: f32) -> Result<Self, OutOfRange> {
-        Self::new(value).ok_or(OutOfRange("a progress is in 0..=1"))
-    }
-}
-
-impl Progress {
-    /// The progress, or `None` outside `0..=1` (NaN included).
-    #[must_use]
-    pub fn new(value: f32) -> Option<Self> {
-        (0.0..=1.0).contains(&value).then_some(Self(value))
-    }
-
-    /// The fraction done.
-    #[must_use]
-    pub fn get(self) -> f32 {
-        self.0
+    fn try_from([r, g, b]: [f32; 3]) -> Result<Self, InvalidColor> {
+        Self::new(r, g, b).ok_or(InvalidColor([r, g, b]))
     }
 }
 
@@ -457,6 +396,73 @@ pub enum ChannelArrangement {
     Vst3(u64),
     /// A CLAP surround channel map: one byte per channel, `channel_count` of them.
     ClapMap(Vec<u8>),
+    /// A CLAP ambisonic arrangement (`kARAChannelArrangementCLAPAmbisonicInfo`).
+    ClapAmbisonic(ClapAmbisonic),
+}
+
+/// The ordering and normalization of a CLAP ambisonic source (the data of `kARAChannelArrangementCLAPAmbisonicInfo`).
+///
+/// The header says the data is `clap_ambisonic_info`; CLAP's headers define no struct of that name, and
+/// `clap_ambisonic_config` (two `u32`, the ordering then the normalization) is what the binding writes. The
+/// values are CLAP's, which the checked constructor holds: ordering `0` FuMa or `1` ACN, normalization `0` MaxN,
+/// `1` SN3D, `2` N3D, `3` SN2D or `4` N2D. The numbers are CLAP's wire values and cross the ABI as they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "(u32, u32)", into = "(u32, u32)"))]
+pub struct ClapAmbisonic {
+    ordering: u32,
+    normalization: u32,
+}
+
+impl ClapAmbisonic {
+    /// The arrangement, or `None` for an ordering or a normalization CLAP does not define.
+    #[must_use]
+    pub const fn new(ordering: u32, normalization: u32) -> Option<Self> {
+        if ordering <= 1 && normalization <= 4 {
+            Some(Self {
+                ordering,
+                normalization,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// The ordering and the normalization, as CLAP numbers them.
+    #[must_use]
+    pub const fn get(self) -> (u32, u32) {
+        (self.ordering, self.normalization)
+    }
+}
+
+impl From<ClapAmbisonic> for (u32, u32) {
+    fn from(arrangement: ClapAmbisonic) -> Self {
+        arrangement.get()
+    }
+}
+
+/// An ordering or a normalization CLAP does not define: the pair that was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidAmbisonic((u32, u32));
+
+impl fmt::Display for InvalidAmbisonic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the ambisonic (ordering, normalization) {:?} is not CLAP's: ordering 0..=1, normalization 0..=4",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for InvalidAmbisonic {}
+
+impl TryFrom<(u32, u32)> for ClapAmbisonic {
+    type Error = InvalidAmbisonic;
+
+    fn try_from((ordering, normalization): (u32, u32)) -> Result<Self, InvalidAmbisonic> {
+        Self::new(ordering, normalization).ok_or(InvalidAmbisonic((ordering, normalization)))
+    }
 }
 
 /// The ARA API generation a controller speaks (`ARAAPIGeneration`). The binding speaks `2_0_Final` and up;
@@ -479,8 +485,8 @@ impl Generation {
     #[must_use]
     pub const fn to_raw(self) -> i32 {
         match self {
-            Self::V2_0Final => 4,
-            Self::V2_3Final => 6,
+            Self::V2_0Final => tutti_ara_sys::kARAAPIGeneration_2_0_Final,
+            Self::V2_3Final => tutti_ara_sys::kARAAPIGeneration_2_3_Final,
         }
     }
 
@@ -488,8 +494,8 @@ impl Generation {
     #[must_use]
     pub const fn from_raw(raw: i32) -> Option<Self> {
         match raw {
-            4 => Some(Self::V2_0Final),
-            6 => Some(Self::V2_3Final),
+            tutti_ara_sys::kARAAPIGeneration_2_0_Final => Some(Self::V2_0Final),
+            tutti_ara_sys::kARAAPIGeneration_2_3_Final => Some(Self::V2_3Final),
             _ => None,
         }
     }

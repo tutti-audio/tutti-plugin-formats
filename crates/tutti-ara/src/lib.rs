@@ -1,5 +1,5 @@
 //! A safe Rust host binding to ARA 2.3 (Audio Random Access): the document controller, its model and the
-//! interfaces the plug-in calls back. The crate names no plug-in format.
+//! interfaces the plug-in calls back. The core modules depend on no plug-in format crate.
 //!
 //! "ARA Audio Random Access" is a registered trademark of Celemony Software GmbH. This crate is a binding to
 //! that API: it is not made, endorsed or certified by Celemony Software GmbH, and says nothing about whether
@@ -8,9 +8,11 @@
 //! ARA lets a host share its document with a plug-in: the host mirrors its arrangement (musical contexts,
 //! region sequences, audio sources, audio modifications, playback regions) into the plug-in's **document
 //! controller**, answers the plug-in's calls for audio and archives, and binds plug-in instances to the
-//! controller. This crate is the host side of that, in the style of `tutti-clap`. The core modules name no plug-in
-//! format; how a CLAP or VST 3 plug-in reaches its factory and is bound is the glue of the `clap` and `vst3`
-//! cargo features (the `clap` and `vst3` modules, each over its one format crate).
+//! controller. This crate is the host side of that, in the style of `tutti-clap`. The core modules depend on no
+//! plug-in format crate: where ARA's own header names a companion API ([`Companion`], the
+//! [`ChannelArrangement`] data types, which are `ARAInterface.h`'s) they say so, and how a CLAP or VST 3 plug-in
+//! reaches its factory and is bound is the glue of the `clap` and `vst3` cargo features (the `clap` and `vst3`
+//! modules, each over its one format crate).
 //!
 //! # The path of an app
 //!
@@ -74,10 +76,14 @@
 //! and allocates nothing.
 //!
 //! **The format crates enter a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) around every audio-thread call
-//! they make into a plug-in** (`tutti-clap`'s `AudioThread` and `tutti-vst3`'s), so a lock or an allocation in a
-//! render-thread call of this crate is caught (it panics in a debug build) and [`Counts`]' render-thread fields
-//! (`rt_reads`, `rt_requests`) count what the plug-in does from such a thread, with nothing for the app to do. A
-//! thread the app runs a plug-in's processing on outside the bindings' calls must mark itself with a scope.
+//! they make into a plug-in** (`tutti-clap`'s `AudioThread` and `tutti-vst3`'s). What the scope catches: a
+//! `tutti_rt_lock` lock taken inside it and the drop of a `tutti_rt_scope::ControlDrop` both panic in a debug
+//! build, and a host callback checks [`RealtimeScope::is_inside`](tutti_rt_scope::RealtimeScope::is_inside)
+//! before it looks anything up, so the render-thread calls of this crate take no lock. The scope does **not**
+//! catch an allocation: only a checking global allocator does, one that asks `is_inside` in `alloc` and
+//! `dealloc` (this crate's tests install one; an app may). [`Counts`]' render-thread fields (`rt_reads`,
+//! `rt_requests`) count what the plug-in asks of this crate from such a thread. A thread the app runs a
+//! plug-in's processing on outside the bindings' calls must mark itself with a scope.
 
 #[cfg(not(target_pointer_width = "64"))]
 compile_error!(
@@ -128,7 +134,7 @@ pub use content::{
     Availability, BarSignature, Chord, ContentEvent, ContentGrade, ContentReader, ContentTarget,
     KeySignature, Note, TempoEntry, Tuning,
 };
-pub use controller::{BoundValue, DocumentController, Edit};
+pub use controller::{DocumentController, Edit};
 pub use counts::Counts;
 pub use error::{CloseError, CreateError, Error, ErrorKind};
 pub use events::{AnalysisNotice, Event, Events, MAX_READ_FAILURES, ModelUpdate, Notices};
@@ -145,8 +151,8 @@ pub use roles::{
     Bound, EditorRenderer, EditorView, Format, PlaybackRenderer, Roles, ViewSelection,
 };
 pub use value::{
-    AnalysisState, AudioModificationId, AudioSourceId, ChannelArrangement, Color, ContentTypeId,
-    ContentUpdateFlags, Generation, ModificationTime, MusicalContextId, OutOfRange, PersistentId,
-    PersistentIdBuf, PersistentIdError, PlaybackRegionId, PlaybackTime, Progress, RegionSequenceId,
-    SampleCount, TimeRange, TransformationFlags,
+    AnalysisState, AudioModificationId, AudioSourceId, ChannelArrangement, ClapAmbisonic, Color,
+    ContentTypeId, ContentUpdateFlags, Generation, InvalidAmbisonic, InvalidColor,
+    ModificationTime, MusicalContextId, PersistentId, PersistentIdBuf, PersistentIdError,
+    PlaybackRegionId, PlaybackTime, RegionSequenceId, TimeRange, TransformationFlags,
 };

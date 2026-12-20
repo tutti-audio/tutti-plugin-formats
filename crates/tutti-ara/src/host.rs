@@ -34,14 +34,14 @@ use std::ptr::{null, null_mut, without_provenance_mut};
 use std::sync::Arc;
 
 use tutti_ara_sys as sys;
-use tutti_units::SampleRate;
+use tutti_units::{Normalized, SampleRate};
 
 use crate::audio::{AudioAccess, Read, ReaderFormat, ReaderSlot, Staged};
 use crate::events::{AnalysisNotice, Target, span_of};
 use crate::record::Record;
 use crate::registry;
 use crate::table::{Handle, Kind, ReaderRef, decode_reader, reader_ref};
-use crate::value::{AnalysisState, ContentUpdateFlags, Generation, Progress, SampleCount};
+use crate::value::{AnalysisState, ContentUpdateFlags, Generation};
 
 /// What the app offers the plug-in to call back. Built with [`HostServices::builder`].
 #[derive(Clone)]
@@ -248,7 +248,7 @@ unsafe extern "C" fn create_audio_reader(
                             entry.id,
                             u8::try_from(entry.meta.channel_count).ok()?,
                             SampleRate::new(entry.meta.sample_rate)?,
-                            SampleCount::new(entry.meta.sample_count)?,
+                            entry.meta.sample_count,
                         ))
                     })
             };
@@ -480,9 +480,10 @@ unsafe extern "C" fn analysis_progress(
                 stale(record);
                 return;
             };
-            let (Some(state), Some(progress)) =
-                (AnalysisState::from_raw(state), Progress::new(value))
-            else {
+            let (Some(state), Some(progress)) = (
+                AnalysisState::from_raw(state),
+                Normalized::new(f64::from(value)),
+            ) else {
                 record.counters.bad_arguments.add(1);
                 return;
             };

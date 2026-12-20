@@ -1,4 +1,4 @@
-//! The document controller: its life, the edit-cycle guard and the bound value.
+//! The document controller: its life and the edit-cycle guard.
 //!
 //! # Lifecycle
 //!
@@ -7,12 +7,12 @@
 //! controller `&mut`: a model change outside a cycle, a second cycle and a `store` while one is open do not
 //! compile.
 //!
-//! The controller's core is shared. The handle and every [`BoundValue`] (what a format glue stores in the
-//! plug-in instance it bound) hold it, so "rendering the plug-in, accessing its state or showing its UI is only
-//! valid as long as the ARA document controller it has been bound is still alive". [`close`](DocumentController::close)
-//! destroys it when no bound value lives and gives the controller back (with [`ErrorKind::Busy`]) while one
-//! does; a drop releases the handle's hold, and the **last** hold released destroys the controller, on the
-//! thread it was made on (off it, the controller leaks and is counted).
+//! The controller's core is shared. The handle and every bound plug-in instance (what the format glue stores
+//! in the plug-in it bound, see [`Bound`](crate::Bound)) hold it, so "rendering the plug-in, accessing its state or
+//! showing its UI is only valid as long as the ARA document controller it has been bound is still alive".
+//! [`close`](DocumentController::close) destroys it when no bound instance lives and gives the controller back
+//! (with [`ErrorKind::Busy`]) while one does; a drop releases the handle's hold, and the **last** hold released
+//! destroys the controller, on the thread it was made on (off it, the controller leaks and is counted).
 //!
 //! Objects still in the tables at that point are destroyed by the binding, **leaf-first** (regions,
 //! modifications, sources, sequences, contexts) inside one edit cycle, before `destroyDocumentController`: the
@@ -129,7 +129,10 @@ impl Initialized {
                 ),
             ));
         }
-        match read_instance(instance, self.generation()) {
+        match read_instance(instance).and_then(|plugin| {
+            check_factory(&record, factory, &plugin)?;
+            Ok(plugin)
+        }) {
             Ok(plugin) => {
                 if let Some(call) = { plugin.interface.getPlaybackRegionHeadAndTailTime } {
                     let _ = record.head_tail.set(Arc::new(HeadTailShared::new(
@@ -159,9 +162,31 @@ impl Initialized {
     }
 }
 
+/// `getFactory`: "the static ARA factory that was used to create this controller". A plug-in that answers another
+/// one (or none) is not the plug-in the factory described. The plug-in may omit the call.
+fn check_factory(
+    record: &Record,
+    factory: &crate::Factory,
+    plugin: &PluginInstance,
+) -> Result<(), Error> {
+    const CALL: &str = "create the document controller";
+    let Some(get_factory) = ({ plugin.interface.getFactory }) else {
+        return Ok(());
+    };
+    // SAFETY: the plug-in's function with its own controller ref.
+    let answered = record.call(CALL, || unsafe { get_factory(plugin.controller) })?;
+    if answered == factory.raw() {
+        Ok(())
+    } else {
+        Err(Error::malformed(
+            CALL,
+            "the controller's getFactory answers another factory than the one it was created with",
+        ))
+    }
+}
+
 fn read_instance(
     instance: *const sys::ARADocumentControllerInstance,
-    _generation: crate::value::Generation,
 ) -> Result<PluginInstance, Error> {
     const CALL: &str = "create the document controller";
     // SAFETY: the plug-in returned a non-null instance, whose `structSize` is its first field.
@@ -205,8 +230,8 @@ fn read_instance(
 
 /// The host's side of the plug-in's document controller.
 ///
-/// `!Send`: the controller and its edit cycles live on the thread that made it, ARA's model thread. See [`edit`](Self::edit), [`bound_value`](Self::bound_value) and
-/// [`close`](Self::close) for its life.
+/// `!Send`: the controller and its edit cycles live on the thread that made it, ARA's model thread. See
+/// [`edit`](Self::edit) and [`close`](Self::close) for its life.
 pub struct DocumentController {
     pub(crate) record: Arc<Record>,
     #[allow(
@@ -350,16 +375,6 @@ impl DocumentController {
         ))
     }
 
-    /// A hold on the controller for a plug-in instance bound to it: what a format glue stores in the
-    /// instance, so the controller outlives it. While one lives [`close`](Self::close) answers `Busy`.
-    #[must_use]
-    pub fn bound_value(&self) -> BoundValue {
-        self.record.holders.fetch_add(1, Ordering::AcqRel);
-        BoundValue {
-            record: Arc::clone(&self.record),
-        }
-    }
-
     /// Destroys the controller (leftover objects first, leaf-first) and releases the initialization.
     ///
     /// `main` is the proof that this runs on the main thread (the marker of the thread the controller was
@@ -375,7 +390,7 @@ impl DocumentController {
     ///
     /// # Errors
     ///
-    /// The controller back with [`Busy`](ErrorKind::Busy) while a [`BoundValue`] lives.
+    /// The controller back with [`Busy`](ErrorKind::Busy) while a bound plug-in instance lives.
     pub fn close(mut self, main: MainThreadMarker) -> Result<Counts, CloseError> {
         let _ = main;
         if self.record.holders.load(Ordering::Acquire) != 1 {
@@ -399,28 +414,6 @@ impl Drop for DocumentController {
         if !self.released {
             self.record.release();
         }
-    }
-}
-
-/// A hold on a controller, for a plug-in instance bound to it. The glue crates store it in the instance
-/// (the format crates keep it in a type-erased slot and drop it after the plug-in's own destroy).
-///
-/// It is `Send`: the format's instance may be dropped anywhere, but the controller is destroyed only on the
-/// thread it was made on; a last hold dropped elsewhere leaks the controller and counts it
-/// (`leaked_controllers`).
-pub struct BoundValue {
-    record: Arc<Record>,
-}
-
-impl std::fmt::Debug for BoundValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BoundValue").finish_non_exhaustive()
-    }
-}
-
-impl Drop for BoundValue {
-    fn drop(&mut self) {
-        self.record.release();
     }
 }
 
@@ -643,10 +636,15 @@ impl Record {
     reason = "calls into the C test plug-in, one test per process"
 )]
 mod tests {
-    use tutti_ara_test_plugin::{ara_test_factory, ara_test_reset};
+    use std::ffi::CStr;
+
+    use tutti_ara_test_plugin::{
+        ara_test_factory, ara_test_log_len, ara_test_log_line, ara_test_reset,
+        ara_test_uninit_count,
+    };
 
     use super::*;
-    use crate::{AssertMode, Companion, Factory, Generation};
+    use crate::{AssertMode, Companion, Factory, Generation, Roles};
 
     struct Silent;
 
@@ -717,5 +715,64 @@ mod tests {
         drop(scope);
         assert_eq!(answer, 1);
         assert_eq!(controller.counts().panicked, 1);
+    }
+
+    /// How many times the plug-in logged `destroyDocumentController`.
+    fn destroys() -> usize {
+        // SAFETY: the log's lines are NUL-terminated and valid for the call.
+        (0..unsafe { ara_test_log_len() })
+            .filter(|&i| {
+                unsafe { CStr::from_ptr(ara_test_log_line(i)) }
+                    .to_bytes()
+                    .starts_with(b"destroyDocumentController")
+            })
+            .count()
+    }
+
+    /// What the format glue stores in a plug-in it bound: a hold on the controller.
+    fn hold(controller: &DocumentController) -> Box<dyn std::any::Any + Send> {
+        crate::roles::Bind::new(controller, Companion::Vst3, 1, Roles::all(), Roles::empty())
+            .unwrap()
+            .value()
+    }
+
+    #[test]
+    fn close_is_busy_while_a_bound_instance_lives_and_the_last_release_destroys() {
+        let (_init, controller, main) = controller();
+        let bound = hold(&controller);
+        let failed = controller.close(main).unwrap_err();
+        assert_eq!(failed.error().kind(), ErrorKind::Busy);
+        assert_eq!(destroys(), 0);
+        let controller = failed.into_inner();
+        drop(controller);
+        assert_eq!(destroys(), 0, "the bound instance still holds it");
+        drop(bound);
+        assert_eq!(destroys(), 1);
+    }
+
+    #[test]
+    fn the_last_hold_dropped_off_the_model_thread_leaks_the_controller_and_counts_it() {
+        let (init, controller, main) = controller();
+        let bound = hold(&controller);
+        drop(controller);
+        assert_eq!(destroys(), 0);
+        std::thread::spawn(move || drop(bound)).join().unwrap();
+        assert_eq!(destroys(), 0, "never destroyed off the model thread");
+        // The leaked controller still holds the initialization, so the plug-in is not uninitialized under it.
+        drop(init);
+        assert_eq!(unsafe { ara_test_uninit_count() }, 0);
+        // A controller made later reads the process-wide count.
+        let init = unsafe { Factory::from_raw(ara_test_factory(), Box::new(()), Companion::Vst3) }
+            .unwrap()
+            .initialize(main, Generation::V2_3Final, AssertMode::Count)
+            .unwrap();
+        let later = init
+            .create_controller(
+                main,
+                HostServices::builder(Silent).build(),
+                &DocumentProperties::new(),
+            )
+            .unwrap();
+        assert_eq!(later.counts().leaked_controllers, 1);
     }
 }

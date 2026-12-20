@@ -13,7 +13,8 @@
 //! * [`close`](Guarded::close) clears `live` and bumps the generation in one read-modify-write, so every
 //!   callback that has not entered refuses from then on and a stashed ref is dead at once. It then **yields
 //!   until the in-flight count is zero** (an `Acquire` load that pairs with each `Entry`'s `Release`
-//!   decrement) and takes the payload pointer away. The wait is bounded by one callback's use of the payload
+//!   decrement), and leaves the payload pointer where it is: only a callback that enters a live slot reads it,
+//!   and `open` replaces it first. The wait is bounded by one callback's use of the payload
 //!   on a thread that has already entered, takes no lock, and is the one thing that keeps the borrowed value
 //!   alive for it.
 //!
@@ -37,14 +38,10 @@
 //! `loom_a_stashed_ref_is_dead_after_the_close` covers the generation only: a ref of a closed operation is
 //! refused, also once the next operation is open. It does not exercise the publish.
 //!
-//! The first model failed in CI with "Concurrent write accesses to `UnsafeCell`": its two callbacks wrote the
-//! lent cell, and two entered callbacks (A enters, B enters, A writes, B writes) share the payload by `&T`, which
-//! the slot allows. The model was wrong, not the protocol; the callbacks read now. The unit test
-//! `the_close_waits_for_a_callback_that_is_inside` failed for a like reason of its own: it released the callback
-//! after the closing thread *began* (sent a message before calling `close`), so the callback could leave before
-//! the close cleared `live` and `close` rightly answered that nobody was inside. It now releases the callback
-//! once `live` is observed clear, which is after the closing read-modify-write and while the callback's count
-//! is still held.
+//! The model's callbacks read the lent cell and never write it: two entered callbacks (A enters, B enters, A
+//! writes, B writes) share the payload by `&T`, which the slot allows. The unit test
+//! `the_close_waits_for_a_callback_that_is_inside` releases the callback once `live` is observed clear, which is
+//! after the closing read-modify-write and while the callback's count is still held.
 
 #[cfg(loom)]
 use loom::sync::atomic::{AtomicU64, Ordering};
@@ -323,10 +320,8 @@ mod tests {
     /// the lender's write) or refused. Loom reports a race if a read is not ordered before the write, i.e. if
     /// the close returned while a callback was inside, or a callback entered after the close saw zero.
     ///
-    /// The first version of this model had the two callbacks *write* the cell, and loom reported "Concurrent
-    /// write accesses to `UnsafeCell`" for two entered callbacks writing together: the interleaving (A enters,
-    /// B enters, A writes, B writes) is allowed by the slot, which shares the payload by `&T`, so the model was
-    /// wrong, not the protocol. The callbacks read now.
+    /// The callbacks read the cell: two entered callbacks share the payload by `&T`, so a model that had them
+    /// write together would race by the slot's own rules.
     #[test]
     fn loom_a_callback_never_outlives_the_close() {
         loom::model(|| {

@@ -6,10 +6,10 @@ use std::sync::{Mutex, MutexGuard};
 
 use tutti_ara::{
     AssertMode, AudioSourceProperties, ChannelArrangement, Companion, DocumentController,
-    DocumentProperties, Factory, Generation, HostServices, Initialized, PersistentId, SampleCount,
+    DocumentProperties, Factory, Generation, HostServices, Initialized, PersistentId,
 };
 use tutti_rt_main_thread::MainThreadMarker;
-use tutti_units::SampleRate;
+use tutti_units::{SampleRate, Samples};
 
 pub(crate) use tutti_ara_test_plugin::*;
 
@@ -115,7 +115,7 @@ pub(crate) fn pid(text: &str) -> PersistentId<'_> {
 pub(crate) fn source_properties(id: &str) -> AudioSourceProperties<'_> {
     AudioSourceProperties::new(
         pid(id),
-        SampleCount::new(48_000).unwrap(),
+        Samples::new(48_000),
         SampleRate::new(48_000.0).unwrap(),
         2,
         ChannelArrangement::Undefined,

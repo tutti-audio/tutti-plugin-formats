@@ -12,12 +12,15 @@
 //! for the two calls that answer a boolean or a null.
 //!
 //! ```
-//! use tutti_ara::{Error, ErrorKind};
+//! use tutti_ara::ErrorKind;
 //!
-//! fn kind_of(error: &Error) -> ErrorKind {
-//!     error.kind()
+//! // Match on the kind to decide what to do; its text is for people.
+//! fn worth_retrying_after_the_reader_is_closed(kind: ErrorKind) -> bool {
+//!     matches!(kind, ErrorKind::Busy)
 //! }
-//! # let _ = kind_of;
+//! assert!(worth_retrying_after_the_reader_is_closed(ErrorKind::Busy));
+//! assert!(!worth_retrying_after_the_reader_is_closed(ErrorKind::NotFound));
+//! assert_eq!(ErrorKind::NotFound.to_string(), "not found");
 //! ```
 
 use std::borrow::Cow;
@@ -41,8 +44,9 @@ pub enum ErrorKind {
     /// An argument breaks a rule ARA or this crate states: a duplicate id, a range, a NUL in a string, a
     /// value the plug-in said it does not support.
     InvalidInput,
-    /// No generation both sides speak, or the plug-in speaks a generation another initialization of the
-    /// same factory did not pick.
+    /// No generation both sides speak: the plug-in's range and the generations the binding speaks (up to the
+    /// one asked for) share none. A second initialization of a factory that picks another generation than the
+    /// live one is [`InvalidInput`](Self::InvalidInput).
     Incompatible,
     /// The call names an id the controller does not hold.
     NotFound,

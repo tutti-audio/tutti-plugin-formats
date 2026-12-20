@@ -740,16 +740,14 @@ impl EditorRenderer<'_> {
 
 /// What the app selected, for an editor view.
 ///
-/// Lists are ordered by importance (the most important first), and an empty selection is valid.
+/// Lists are ordered by importance (the most important first), and an empty selection is valid. Built with
+/// [`new`](Self::new) and the `with_*` methods, as the property types are.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct ViewSelection {
-    /// The selected playback regions.
-    pub regions: Vec<PlaybackRegionId>,
-    /// The selected region sequences.
-    pub sequences: Vec<RegionSequenceId>,
-    /// The selected span of the song, if any.
-    pub time_range: Option<TimeRange<PlaybackTime>>,
+    pub(crate) regions: Vec<PlaybackRegionId>,
+    pub(crate) sequences: Vec<RegionSequenceId>,
+    pub(crate) time_range: Option<TimeRange<PlaybackTime>>,
 }
 
 impl ViewSelection {

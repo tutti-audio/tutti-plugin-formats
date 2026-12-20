@@ -11,11 +11,12 @@
 //!
 //! `tutti-clap` enters a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) around every audio-thread call it makes
 //! into a plug-in (`process`, `start_processing`, `stop_processing`, `reset` and the audio-thread extension
-//! calls), so this crate's [`HeadTailTimes`](crate::HeadTailTimes) and other render-thread calls are checked
-//! without the app doing anything (a lock or an allocation inside a scope panics in a debug build and is
-//! counted). A thread the app runs a plug-in's processing on outside `tutti-clap`'s calls (a raw extension
-//! pointer, say) must mark itself with a scope. The binding itself never takes a lock or allocates on those
-//! calls.
+//! calls), so this crate's [`HeadTailTimes`](crate::HeadTailTimes) and other render-thread calls know they are on
+//! a render thread without the app doing anything. A `tutti_rt_lock` lock taken inside a scope and the drop of a
+//! `ControlDrop` panic in a debug build; an allocation is not caught by the scope, only by a checking global
+//! allocator that asks `RealtimeScope::is_inside` (see the crate docs). A thread the app runs a plug-in's
+//! processing on outside `tutti-clap`'s calls (a raw extension pointer, say) must mark itself with a scope. The
+//! binding itself never takes a lock or allocates on those calls.
 //!
 //! # Latency
 //!
@@ -42,10 +43,18 @@ impl sealed::Sealed for Clap {}
 impl Format for Clap {}
 
 /// The feature string of a plug-in that supports ARA (`"ara:supported"`), in its descriptor's features.
-pub const FEATURE_SUPPORTED: &str = "ara:supported";
+pub const FEATURE_SUPPORTED: &str = feature(sys::CLAP_PLUGIN_FEATURE_ARA_SUPPORTED);
 
 /// The feature string of a plug-in that needs ARA to work (`"ara:required"`).
-pub const FEATURE_REQUIRED: &str = "ara:required";
+pub const FEATURE_REQUIRED: &str = feature(sys::CLAP_PLUGIN_FEATURE_ARA_REQUIRED);
+
+/// The header's feature string as text; the header's strings are ASCII.
+const fn feature(string: &CStr) -> &str {
+    match string.to_str() {
+        Ok(text) => text,
+        Err(_) => panic!("an ARA feature string is ASCII"),
+    }
+}
 
 /// The ARA factories of a CLAP library: what `clap_entry.get_factory` gave for the ARA factory id, matched to
 /// plug-ins by their ids.

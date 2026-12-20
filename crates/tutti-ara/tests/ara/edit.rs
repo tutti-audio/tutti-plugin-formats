@@ -245,24 +245,6 @@ fn a_forgotten_edit_is_busy_until_close_which_ends_the_cycle_first() {
 }
 
 #[test]
-fn close_is_busy_while_a_bound_value_lives_and_the_last_release_destroys() {
-    let plug = plug();
-    let (_init, controller) = graph(&plug);
-    let bound = controller.bound_value();
-    let failed = controller.close(plug.main).unwrap_err();
-    assert_eq!(failed.error().kind(), ErrorKind::Busy);
-    assert!(lines("destroyDocumentController").is_empty());
-    let controller = failed.into_inner();
-    drop(controller);
-    assert!(
-        lines("destroyDocumentController").is_empty(),
-        "the bound value still holds it"
-    );
-    drop(bound);
-    assert_eq!(lines("destroyDocumentController").len(), 1);
-}
-
-#[test]
 fn a_create_the_plug_in_answers_with_null_or_minus_one_is_malformed_and_leaves_nothing() {
     let plug = plug();
     for mode in [1, 2] {
@@ -373,7 +355,7 @@ fn source_shape_changes_only_while_access_is_disabled() {
     let (_init, mut controller) = graph(&plug);
     let longer = tutti_ara::AudioSourceProperties::new(
         pid("src"),
-        tutti_ara::SampleCount::new(96_000).unwrap(),
+        tutti_units::Samples::new(96_000),
         tutti_units::SampleRate::new(48_000.0).unwrap(),
         2,
         tutti_ara::ChannelArrangement::Undefined,
@@ -580,23 +562,139 @@ fn an_edit_dropped_during_an_unwind_ends_its_cycle() {
     controller.edit().unwrap().finish();
 }
 
+fn arrangement_source(
+    id: &str,
+    channels: u32,
+    arrangement: tutti_ara::ChannelArrangement,
+) -> tutti_ara::AudioSourceProperties<'_> {
+    tutti_ara::AudioSourceProperties::new(
+        pid(id),
+        tutti_units::Samples::new(48_000),
+        tutti_units::SampleRate::new(48_000.0).unwrap(),
+        channels,
+        arrangement,
+    )
+}
+
 #[test]
-fn the_last_hold_dropped_off_the_model_thread_leaks_the_controller_and_counts_it() {
+fn a_clap_ambisonic_arrangement_is_checked_and_reaches_the_plug_in_as_two_words() {
+    use tutti_ara::{ChannelArrangement, ClapAmbisonic};
+    // CLAP's ordering is FuMa 0 or ACN 1, its normalization MaxN 0, SN3D 1, N3D 2, SN2D 3 or N2D 4.
+    for ordering in 0..4 {
+        for normalization in 0..7 {
+            assert_eq!(
+                ClapAmbisonic::new(ordering, normalization).map(ClapAmbisonic::get),
+                (ordering <= 1 && normalization <= 4).then_some((ordering, normalization)),
+                "{ordering} {normalization}"
+            );
+        }
+    }
     let plug = plug();
-    let (init, controller) = graph(&plug);
-    let bound = controller.bound_value();
-    drop(controller);
-    assert!(lines("destroyDocumentController").is_empty());
-    std::thread::spawn(move || drop(bound)).join().unwrap();
-    assert!(
-        lines("destroyDocumentController").is_empty(),
-        "never destroyed off the model thread"
+    let init = plug
+        .factory(tutti_ara::Companion::Clap)
+        .initialize(
+            plug.main,
+            tutti_ara::Generation::V2_3Final,
+            tutti_ara::AssertMode::Count,
+        )
+        .unwrap();
+    let mut controller = plug.controller(&init, builder().build());
+    let mut edit = controller.edit().unwrap();
+    // Order 1 ambisonics: (1 + 1)^2 = 4 channels, ACN ordering (1) and SN3D normalization (1).
+    edit.create_audio_source(
+        SOURCE,
+        &arrangement_source(
+            "ambi",
+            4,
+            ChannelArrangement::ClapAmbisonic(ClapAmbisonic::new(1, 1).unwrap()),
+        ),
+    )
+    .unwrap();
+    let created = &lines("createAudioSource")[0];
+    // `kARAChannelArrangementCLAPAmbisonicInfo` is 5.
+    assert_eq!(field(created, "arrangementType"), "5");
+    let data = &lines("arrangementData")[0];
+    assert_eq!(field(data, "ambisonic"), "1,1");
+    assert_eq!(
+        field(data, "aligned"),
+        "1",
+        "the plug-in reads aligned words"
     );
-    // The leaked controller still holds the initialization, so the plug-in is not uninitialized under it.
-    drop(init);
-    assert_eq!(unsafe { ara_test_uninit_count() }, 0);
-    // A controller made later reads the process-wide count.
+    // A CLAP channel map is `kARAChannelArrangementCLAPChannelMap`, 4: one byte per channel.
+    edit.create_audio_source(
+        AudioSourceId::new(2),
+        &arrangement_source("map", 3, ChannelArrangement::ClapMap(vec![0, 1, 2])),
+    )
+    .unwrap();
+    assert_eq!(
+        field(&lines("createAudioSource")[1], "arrangementType"),
+        "4"
+    );
+    assert_eq!(field(&lines("arrangementData")[1], "map"), "0,1,2");
+}
+
+#[test]
+fn a_channel_arrangement_of_another_companion_api_is_refused_before_the_plug_in() {
+    use tutti_ara::{ChannelArrangement, ClapAmbisonic};
+    let plug = plug();
+    let init = plug.initialize(); // a VST 3 controller
+    let mut controller = plug.controller(&init, builder().build());
+    let mut edit = controller.edit().unwrap();
+    for (id, arrangement) in [
+        (
+            "ambi",
+            ChannelArrangement::ClapAmbisonic(ClapAmbisonic::new(1, 1).unwrap()),
+        ),
+        ("map", ChannelArrangement::ClapMap(vec![0, 1, 2, 3])),
+    ] {
+        let error = edit
+            .create_audio_source(SOURCE, &arrangement_source(id, 4, arrangement))
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{id}: {error}");
+    }
+    assert!(lines("createAudioSource").is_empty());
+    // A VST 3 speaker arrangement is the data type of this controller: kARAChannelArrangementVST3SpeakerArrangement.
+    edit.create_audio_source(
+        SOURCE,
+        &arrangement_source("vst3", 2, ChannelArrangement::Vst3(0b11)),
+    )
+    .unwrap();
+    assert_eq!(
+        field(&lines("createAudioSource")[0], "arrangementType"),
+        "1"
+    );
+    assert_eq!(field(&lines("arrangementData")[0], "vst3"), "3");
+}
+
+#[test]
+fn the_controllers_get_factory_is_asked_once_and_must_name_the_factory_that_made_it() {
+    let plug = plug();
     let init = plug.initialize();
-    let later = plug.controller(&init, builder().build());
-    assert_eq!(later.counts().leaked_controllers, 1);
+    let _controller = plug.controller(&init, builder().build());
+    assert_eq!(lines("getFactory"), ["getFactory"]);
+}
+
+/// A controller whose `getFactory` answers as `mode` says (see `ara_test_set_get_factory`) is refused.
+fn get_factory_refused(mode: i32) {
+    let plug = plug();
+    let init = plug.initialize();
+    unsafe { ara_test_set_get_factory(mode) };
+    let failed = init
+        .create_controller(
+            plug.main,
+            builder().build(),
+            &tutti_ara::DocumentProperties::new(),
+        )
+        .unwrap_err();
+    assert_eq!(failed.error().kind(), ErrorKind::Malformed);
+}
+
+#[test]
+fn a_controller_whose_get_factory_answers_nothing_is_malformed() {
+    get_factory_refused(1);
+}
+
+#[test]
+fn a_controller_whose_get_factory_answers_another_factory_is_malformed() {
+    get_factory_refused(2);
 }

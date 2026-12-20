@@ -45,9 +45,8 @@
 //! They run the shipped `HeadTailShared` under `cfg(loom)`, with a "plug-in" that is an `extern "C"` function
 //! reading loom cells (its memory), so an access the protocol does not order is a race loom reports. Each starts
 //! the render thread **before** the control side publishes, retires or closes (`thread::spawn` is itself an
-//! ordering edge, so a thread started after would see the writes whatever the orderings are). They were not
-//! compiled or run where this was written (loom runs in CI only); the weakenings below are what each model's
-//! cells and assertions are built to catch:
+//! ordering edge, so a thread started after would see the writes whatever the orderings are). Loom runs in CI
+//! only; the weakenings below are what each model's cells and assertions are built to catch:
 //!
 //! * `loom_head_tail_times_publish`: `publish`'s `Release` store of `state`, or `get`'s `Acquire` load of it,
 //!   weakened: `get` sees the region live and reads an unwritten `plugin_ref` or the plug-in's memory before

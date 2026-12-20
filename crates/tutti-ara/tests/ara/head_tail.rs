@@ -137,9 +137,10 @@ fn a_render_thread_asks_without_allocating_locking_or_looking_up() {
             .spawn(|| {
                 let before = crate::alloc::IN_SCOPE.load(Ordering::Relaxed);
                 let block = tutti_rt_scope::RealtimeScope::enter();
-                // A lock would panic here in a debug build (the registry's and the tables' are
-                // `tutti_rt_lock` mutexes), an allocation or a free is counted, and a late or stale lookup
-                // would be counted in the controller.
+                // An allocation or a free is counted (in every build), and a late or stale lookup would be
+                // counted in the controller. A lock would also panic here, but only in a debug build (the
+                // registry's and the tables' are `tutti_rt_lock` mutexes, which check the scope there): the
+                // lock half of this test is a debug-build check.
                 for _ in 0..100 {
                     assert!(times.get().is_some());
                 }

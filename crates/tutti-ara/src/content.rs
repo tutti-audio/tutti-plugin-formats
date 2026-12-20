@@ -179,9 +179,10 @@ pub struct Chord {
     pub root: i32,
     /// The bass note, as an index in the circle of fifths from C.
     pub bass: i32,
-    /// For each chromatic interval above the root: `0` unused, `1` to `13` the diatonic degree it has in
-    /// the chord, `255` used with no known degree (any other byte is not valid and is refused where it is
-    /// read or given). All unused is the "undefined chord" that marks a gap.
+    /// For each chromatic interval above the root: `0` unused, the diatonic degree it has in the chord (`1` to
+    /// `7`, `9`, `11` and `13`, the header's `kARAChordDiatonicDegree*`), `255` used with no known degree (any
+    /// other byte is not valid and is refused where it is read or given). All unused is the "undefined chord"
+    /// that marks a gap.
     pub intervals: [u8; 12],
     /// The name as the provider displays it.
     pub name: Option<String>,
@@ -517,9 +518,10 @@ event!(Chord, sys::ARAContentChord, SheetChords, |e| {
     })
 });
 
-/// A byte of a chord's interval array: unused, a diatonic degree `1..=13`, or used with no known degree.
+/// A byte of a chord's interval array, as the header lists them (`ARAChordIntervalUsage`): `0x00` unused, the
+/// diatonic degrees `1` to `7`, `9`, `11` (`0x0B`) and `13` (`0x0D`), and `0xFF` used with no known degree.
 pub(crate) fn is_chord_interval(byte: u8) -> bool {
-    byte <= 13 || byte == 0xFF
+    matches!(byte, 0x00..=0x07 | 0x09 | 0x0B | 0x0D | 0xFF)
 }
 
 impl Record {
@@ -907,9 +909,17 @@ mod tests {
     }
 
     #[test]
-    fn a_chord_interval_is_unused_a_degree_to_13_or_used_without_one() {
-        assert!((0..=13).all(is_chord_interval));
-        assert!(is_chord_interval(255));
-        assert!((14..255).all(|byte| !is_chord_interval(byte)));
+    fn a_chord_interval_is_one_of_the_bytes_the_header_lists() {
+        // `kARAChordIntervalUnused`, degrees 1 to 7, 9, 11 and 13, and `kARAChordIntervalUsed`.
+        let listed = [
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x09, 0x0B, 0x0D, 0xFF,
+        ];
+        for byte in 0..=u8::MAX {
+            assert_eq!(
+                is_chord_interval(byte),
+                listed.contains(&byte),
+                "{byte:#04x}"
+            );
+        }
     }
 }

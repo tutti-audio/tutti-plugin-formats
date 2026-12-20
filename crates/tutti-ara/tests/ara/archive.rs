@@ -538,3 +538,81 @@ fn a_chunk_id_that_is_not_a_persistent_id_is_malformed() {
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
 }
+
+/// A stream that makes the plug-in's progress calls from inside its first use: from the thread that is inside
+/// `store` or `restore`, as the header lets the plug-in.
+struct Reporting {
+    inner: Cursor<Vec<u8>>,
+    /// The `(value, unarchiving)` calls to make at the first use.
+    calls: Vec<(f32, i32)>,
+}
+
+impl Reporting {
+    fn report(&mut self) {
+        for (value, unarchiving) in std::mem::take(&mut self.calls) {
+            // SAFETY: the plug-in's globals are held by this test's `plug`.
+            unsafe { ara_test_archive_progress(0, value, unarchiving) };
+        }
+    }
+}
+
+impl Write for Reporting {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        self.report();
+        self.inner.write(buffer)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl Read for Reporting {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.report();
+        self.inner.read(buffer)
+    }
+}
+
+impl Seek for Reporting {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(to)
+    }
+}
+
+#[test]
+fn archiving_progress_inside_a_store_is_the_plug_ins_last_level_and_another_kind_or_a_bad_value_is_counted()
+ {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug);
+    configure(&mut controller, "hold_readers 0\n");
+    let _ = controller.take_notices();
+    let mut sink = Reporting {
+        inner: Cursor::new(Vec::new()),
+        // Accepted: the plug-in's own 0.5 and 1.0 (its last, 1.0, is the level left). Refused and counted: a
+        // restore's kind of progress inside a store, and 7.0.
+        calls: vec![(0.25, 0), (0.5, 1), (7.0, 0)],
+    };
+    controller.store(&mut sink, None).unwrap();
+    let notices = controller.take_notices();
+    assert_eq!(notices.archiving.map(|p| p.get()), Some(1.0));
+    assert_eq!(notices.unarchiving, None);
+    assert_eq!(controller.counts().bad_arguments, 2);
+}
+
+#[test]
+fn unarchiving_progress_inside_a_restore_is_the_plug_ins_last_level_and_another_kind_is_counted() {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug);
+    let mut source = Reporting {
+        inner: Cursor::new(archive("hold_readers 0\n")),
+        // A store's kind of progress inside a restore is refused and counted.
+        calls: vec![(0.25, 1), (0.9, 0)],
+    };
+    let mut edit = controller.edit().unwrap();
+    edit.restore(&mut source, pid(ARCHIVE_ID), None).unwrap();
+    drop(edit);
+    let notices = controller.take_notices();
+    assert_eq!(notices.unarchiving.map(|p| p.get()), Some(1.0));
+    assert_eq!(notices.archiving, None);
+    assert_eq!(controller.counts().bad_arguments, 1);
+}

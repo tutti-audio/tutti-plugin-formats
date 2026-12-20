@@ -307,15 +307,12 @@ fn a_callback_from_another_thread_finds_its_controller() {
 }
 
 #[test]
-fn analysis_and_archive_progress_are_latest_value_notices() {
+fn analysis_progress_is_a_latest_value_notice() {
     let plug = plug();
     let (_init, mut controller) = graph(&plug, services());
     let source = host_ref("audio_source", 1);
     unsafe { ara_test_notify_analysis(0, source, 0, 0.1) };
     unsafe { ara_test_notify_analysis(0, source, 1, 0.6) };
-    unsafe { ara_test_archive_progress(0, 0.25, 0) };
-    unsafe { ara_test_archive_progress(0, 0.75, 0) };
-    unsafe { ara_test_archive_progress(0, 0.5, 1) };
     let notices = controller.take_notices();
     assert_eq!(
         notices.analysis.len(),
@@ -324,17 +321,27 @@ fn analysis_and_archive_progress_are_latest_value_notices() {
     );
     assert_eq!(notices.analysis[0].source, SOURCE);
     assert_eq!(notices.analysis[0].state, AnalysisState::Updated);
-    assert_eq!(notices.analysis[0].progress.get(), 0.6);
-    assert_eq!(notices.archiving.unwrap().get(), 0.75);
-    assert_eq!(notices.unarchiving.unwrap().get(), 0.5);
+    assert_eq!(notices.analysis[0].progress.get(), f64::from(0.6_f32));
     assert!(
         controller.take_notices().is_empty(),
         "a level is taken once"
     );
     // A value outside 0..=1 is a bad argument, not a notice.
-    unsafe { ara_test_archive_progress(0, 7.0, 0) };
+    unsafe { ara_test_notify_analysis(0, source, 1, 7.0) };
     assert!(controller.take_notices().is_empty());
     assert_eq!(controller.counts().bad_arguments, 1);
+}
+
+#[test]
+fn archive_progress_outside_a_store_or_restore_is_the_plug_ins_error_and_counted() {
+    // "This may only be called from storeObjectsToArchive()" / "restoreObjectsFromArchive()".
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug, services());
+    unsafe { ara_test_archive_progress(0, 0.25, 0) };
+    unsafe { ara_test_archive_progress(0, 0.5, 1) };
+    let notices = controller.take_notices();
+    assert_eq!((notices.archiving, notices.unarchiving), (None, None));
+    assert_eq!(controller.counts().bad_arguments, 2);
 }
 
 #[test]

@@ -41,6 +41,8 @@ unsafe extern "C" {
     pub unsafe fn ara_test_set_transformation_flags(flags: ARAPlaybackTransformationFlags);
     /// The `structSize` the factory writes (0 is `sizeof`).
     pub unsafe fn ara_test_set_factory_struct_size(size: ARASize);
+    /// What the controller's `getFactory` answers: 0 the factory, 1 NULL, 2 another factory.
+    pub unsafe fn ara_test_set_get_factory(mode: i32);
     /// Whether the factory says `supportsStoringAudioFileChunks` (default: it does).
     pub unsafe fn ara_test_set_supports_chunks(supported: i32);
     /// How many readers the plug-in holds now.

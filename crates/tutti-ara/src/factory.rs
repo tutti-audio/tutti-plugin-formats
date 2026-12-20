@@ -248,6 +248,11 @@ impl Factory {
     /// * `keep` owns whatever provides `raw` (the library, the factory object): it is released only after
     ///   the last [`Initialized`] of this factory is gone. It is `Send + Sync`, so a provider that is not
     ///   (a COM object) is held in a main-thread cell by the glue.
+    /// * The plug-in's callbacks (the factory's function pointers and the ones of every controller made from it)
+    ///   stay callable while `keep` lives: the library is not unloaded under them.
+    /// * `raw`'s address identifies the factory: two calls with the same address are one factory, and
+    ///   [`initialize`](Self::initialize) shares one initialization between them. Two different plug-ins never
+    ///   give the same address while either is alive.
     /// * `companion` is the API the plug-in will be bound with.
     pub unsafe fn from_raw(
         raw: *const sys::ARAFactory,
@@ -362,6 +367,11 @@ impl Factory {
     #[must_use]
     pub fn companion(&self) -> Companion {
         self.inner.companion
+    }
+
+    /// The plug-in's own factory pointer, which its controllers' `getFactory` answers.
+    pub(crate) fn raw(&self) -> *const sys::ARAFactory {
+        self.inner.raw
     }
 
     pub(crate) fn table(&self) -> &sys::ARAFactory {

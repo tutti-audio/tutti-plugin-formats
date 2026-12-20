@@ -14,10 +14,10 @@ use tutti_ara::{
     AudioSourceId, AudioSourceProperties, ChannelArrangement, DocumentController,
     DocumentProperties, Factory, Generation, HostServices, Initialized, MusicalContextId,
     MusicalContextProperties, PersistentId, PlaybackRegionId, PlaybackRegionProperties, ReadError,
-    ReaderFormat, RegionSequenceId, RegionSequenceProperties, SampleCount, TimeRange,
+    ReaderFormat, RegionSequenceId, RegionSequenceProperties, TimeRange,
 };
 use tutti_rt_main_thread::MainThreadMarker;
-use tutti_units::{SampleRate, Seconds};
+use tutti_units::{SampleRate, Samples, Seconds};
 
 pub(crate) const FACTORY_ID: &str = "org.example.ara-test.factory.v1";
 
@@ -213,7 +213,7 @@ pub(crate) fn build_model(controller: &mut DocumentController) {
         source,
         &AudioSourceProperties::new(
             PersistentId::new("src").unwrap(),
-            SampleCount::new(48_000).unwrap(),
+            Samples::new(48_000),
             SampleRate::new(48_000.0).unwrap(),
             2,
             ChannelArrangement::Undefined,

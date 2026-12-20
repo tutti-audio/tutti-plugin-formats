@@ -9,7 +9,7 @@ use crate::HostServices;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use tutti_ara_sys as sys;
 use tutti_rt_lock::Mutex;
@@ -110,7 +110,7 @@ pub(crate) struct SequenceMeta {
 
 pub(crate) struct SourceMeta {
     pub(crate) persistent_id: PersistentIdBuf,
-    pub(crate) sample_count: u64,
+    pub(crate) sample_count: tutti_units::Samples,
     pub(crate) sample_rate: f64,
     pub(crate) channel_count: u32,
     pub(crate) access: Access,
@@ -204,6 +204,9 @@ pub(crate) struct Record {
     pub(crate) counters: Counters,
     /// The archive of the `store` or `restore` in progress, lent to the callbacks (see [`crate::slot`]).
     pub(crate) archive: Guarded<ArchiveOperation>,
+    /// The kind of the archive operation open (`archive::MODE_*`), so that a progress callback, which carries no
+    /// archive ref, is accepted only inside the operation the header allows it in.
+    pub(crate) archive_mode: AtomicU8,
     /// What the restores of the open edit cycle did.
     pub(crate) cycle: Mutex<RestoreCycle>,
     /// Content readers the app holds open (`mem::forget` leaves them counted).
@@ -261,6 +264,7 @@ impl Record {
             )),
             counters,
             archive: Guarded::new(),
+            archive_mode: AtomicU8::new(crate::archive::MODE_NONE),
             cycle: Mutex::new_initialized(RestoreCycle::default()),
             open_readers: AtomicU32::new(0),
             in_call: AtomicU32::new(0),

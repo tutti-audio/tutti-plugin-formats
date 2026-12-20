@@ -20,10 +20,12 @@
 //!
 //! `tutti-vst3` enters a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) around every audio-thread call it makes
 //! into a plug-in (`process`, `flush`, `setProcessing` and `getTailSamples` on the audio thread), so this
-//! crate's [`HeadTailTimes`](crate::HeadTailTimes) and other render-thread calls are checked without the app
-//! doing anything (a lock or an allocation inside a scope panics in a debug build and is counted). A thread the
-//! app runs a plug-in's processing on outside `tutti-vst3`'s calls must mark itself with a scope. The binding
-//! itself never takes a lock or allocates on those calls.
+//! crate's [`HeadTailTimes`](crate::HeadTailTimes) and other render-thread calls know they are on a render thread
+//! without the app doing anything. A `tutti_rt_lock` lock taken inside a scope and the drop of a `ControlDrop`
+//! panic in a debug build; an allocation is not caught by the scope, only by a checking global allocator that
+//! asks `RealtimeScope::is_inside` (see the crate docs). A thread the app runs a plug-in's processing on outside
+//! `tutti-vst3`'s calls must mark itself with a scope. The binding itself never takes a lock or allocates on
+//! those calls.
 //!
 //! # Latency
 //!

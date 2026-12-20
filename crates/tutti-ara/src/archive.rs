@@ -34,9 +34,11 @@ use std::collections::HashSet;
 use std::ffi::{CString, c_char};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::ptr::null;
+use std::sync::atomic::Ordering;
 
 use tutti_ara_sys as sys;
 use tutti_rt_lock::Mutex;
+use tutti_units::Normalized;
 
 use crate::controller::{DocumentController, Edit, callback};
 use crate::error::{Error, ErrorKind};
@@ -106,6 +108,11 @@ impl<W: Write + Seek + Send> Io for WriteIo<'_, W> {
         Ok(())
     }
 }
+
+/// What `Record::archive_mode` says when no operation is open, a restore is, or a store is.
+pub(crate) const MODE_NONE: u8 = 0;
+pub(crate) const MODE_READ: u8 = 1;
+pub(crate) const MODE_WRITE: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -295,6 +302,13 @@ fn run(
     operation: &Operation,
     plugin: impl FnOnce(usize) -> Result<sys::ARABool, Error>,
 ) -> Result<(), Error> {
+    record.archive_mode.store(
+        match operation.mode {
+            Mode::Read => MODE_READ,
+            Mode::Write => MODE_WRITE,
+        },
+        Ordering::Release,
+    );
     // SAFETY: the slot is closed (an operation takes the controller `&mut`, so there is one at a time), and
     // `operation` outlives the `close` below, which waits for every callback inside.
     let generation = unsafe { record.archive.open(operation) };
@@ -304,6 +318,7 @@ fn run(
     }
     .encode(Kind::Archive);
     let answered = plugin(reference);
+    record.archive_mode.store(MODE_NONE, Ordering::Release);
     if record.archive.close() {
         record.counters.late_archive_calls.add(1);
     }
@@ -347,6 +362,10 @@ impl DocumentController {
     ///
     /// The stream is borrowed for the call: the plug-in may write from any thread of its own meanwhile, and a
     /// stashed archive ref is dead when the call returns.
+    ///
+    /// The archive's positions are the stream's absolute positions from 0: the binding seeks to the plug-in's
+    /// position with `SeekFrom::Start` and ignores where the stream stood when the call began, so a stream that
+    /// is to hold more than the archive is the app's to slice. A range the plug-in skips reads back as zeros.
     ///
     /// # Errors
     ///
@@ -912,9 +931,13 @@ unsafe extern "C" fn archiving_progress(
     value: f32,
 ) {
     crate::host::with_record(controller.addr(), Kind::ControllerArchiving, (), |record| {
-        match crate::value::Progress::new(value) {
-            Some(progress) => record.pending.lock().set_archiving(progress),
-            None => record.counters.bad_arguments.add(1),
+        // "This may only be called from storeObjectsToArchive()": a call with no store open is the plug-in's
+        // error, counted.
+        match Normalized::new(f64::from(value)) {
+            Some(progress) if record.archive_mode.load(Ordering::Acquire) == MODE_WRITE => {
+                record.pending.lock().set_archiving(progress);
+            }
+            _ => record.counters.bad_arguments.add(1),
         }
     });
 }
@@ -924,9 +947,13 @@ unsafe extern "C" fn unarchiving_progress(
     value: f32,
 ) {
     crate::host::with_record(controller.addr(), Kind::ControllerArchiving, (), |record| {
-        match crate::value::Progress::new(value) {
-            Some(progress) => record.pending.lock().set_unarchiving(progress),
-            None => record.counters.bad_arguments.add(1),
+        // "This may only be called from ... restoreObjectsFromArchive()": a call with no restore open is the
+        // plug-in's error, counted.
+        match Normalized::new(f64::from(value)) {
+            Some(progress) if record.archive_mode.load(Ordering::Acquire) == MODE_READ => {
+                record.pending.lock().set_unarchiving(progress);
+            }
+            _ => record.counters.bad_arguments.add(1),
         }
     });
 }

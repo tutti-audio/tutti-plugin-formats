@@ -209,7 +209,7 @@ fn a_failing_read_is_silence_and_the_app_hears_about_it() {
     assert_eq!(controller.counts().read_failures, 1);
     let notices = controller.take_notices();
     assert_eq!(notices.read_failures.len(), 1);
-    assert_eq!(notices.read_failures[0].source, SOURCE);
+    assert_eq!(notices.read_failures[0].audio_source, SOURCE);
     assert_eq!(
         notices.read_failures[0].error.to_string(),
         "the network went away"

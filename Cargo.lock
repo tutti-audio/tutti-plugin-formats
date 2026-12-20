@@ -604,6 +604,7 @@ dependencies = [
  "tutti-rt-metrics",
  "tutti-rt-panic",
  "tutti-rt-scope",
+ "tutti-test-support",
  "tutti-units",
  "tutti-vst3",
 ]

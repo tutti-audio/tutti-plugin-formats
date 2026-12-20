@@ -94,7 +94,9 @@ fn check_arrangement(
     let ok = match arrangement {
         ChannelArrangement::Undefined => true,
         ChannelArrangement::Vst3(_) => companion == Companion::Vst3,
-        ChannelArrangement::ClapMap(_) => companion == Companion::Clap,
+        ChannelArrangement::ClapMap(_) | ChannelArrangement::ClapAmbisonic(_) => {
+            companion == Companion::Clap
+        }
     };
     if ok {
         Ok(())
@@ -522,7 +524,7 @@ impl Edit<'_> {
                     id,
                     SourceMeta {
                         persistent_id: persistent.clone(),
-                        sample_count: properties.sample_count.get(),
+                        sample_count: properties.sample_count,
                         sample_rate: properties.sample_rate.get(),
                         channel_count: properties.channel_count,
                         access: Access::Disabled,
@@ -605,7 +607,7 @@ impl Edit<'_> {
                     format_args!("the persistent id {persistent} is held by another audio source"),
                 ));
             }
-            let changed = meta.sample_count != properties.sample_count.get()
+            let changed = meta.sample_count != properties.sample_count
                 || meta.sample_rate != properties.sample_rate.get()
                 || meta.channel_count != properties.channel_count;
             if changed && meta.access != Access::Disabled {
@@ -625,7 +627,7 @@ impl Edit<'_> {
         let mut tables = record.tables.lock();
         if let Some((_, entry)) = tables.sources.live_mut(id) {
             entry.meta.persistent_id = persistent.clone();
-            entry.meta.sample_count = properties.sample_count.get();
+            entry.meta.sample_count = properties.sample_count;
             entry.meta.sample_rate = properties.sample_rate.get();
             entry.meta.channel_count = properties.channel_count;
         }

@@ -13,12 +13,12 @@
 use std::ffi::CString;
 
 use tutti_ara_sys as sys;
-use tutti_units::SampleRate;
+use tutti_units::{SampleRate, Samples};
 
 use crate::error::Error;
 use crate::value::{
     ChannelArrangement, Color, ModificationTime, MusicalContextId, PersistentId, PlaybackTime,
-    RegionSequenceId, SampleCount, TimeRange, TransformationFlags,
+    RegionSequenceId, TimeRange, TransformationFlags,
 };
 
 fn c_name(call: &'static str, name: Option<&str>) -> Result<Option<CString>, Error> {
@@ -197,6 +197,13 @@ impl<'a> RegionSequenceProperties<'a> {
     }
 }
 
+/// The bytes of a CLAP ambisonic arrangement: `clap_ambisonic_config`, two `u32` (see [`ClapAmbisonic`]).
+#[repr(C)]
+struct Ambisonic {
+    ordering: u32,
+    normalization: u32,
+}
+
 /// The properties of an audio source (`ARAAudioSourceProperties`).
 ///
 /// The sample count, sample rate and channel count may only change while access to the source is
@@ -206,7 +213,7 @@ impl<'a> RegionSequenceProperties<'a> {
 pub struct AudioSourceProperties<'a> {
     pub(crate) name: Option<&'a str>,
     pub(crate) persistent_id: PersistentId<'a>,
-    pub(crate) sample_count: SampleCount,
+    pub(crate) sample_count: Samples,
     pub(crate) sample_rate: SampleRate,
     pub(crate) channel_count: u32,
     pub(crate) merits_64_bit_samples: bool,
@@ -219,7 +226,7 @@ impl<'a> AudioSourceProperties<'a> {
     #[must_use]
     pub fn new(
         persistent_id: PersistentId<'a>,
-        sample_count: SampleCount,
+        sample_count: Samples,
         sample_rate: SampleRate,
         channel_count: u32,
         channel_arrangement: ChannelArrangement,
@@ -264,6 +271,19 @@ impl<'a> AudioSourceProperties<'a> {
         let sample_count = i64::try_from(self.sample_count.get())
             .map_err(|_| Error::invalid(call, "the sample count exceeds i64::MAX"))?;
         // A word-aligned scratch for the arrangement data the plug-in reads through a `const void *`.
+        let ambisonic = match &self.channel_arrangement {
+            ChannelArrangement::ClapAmbisonic(arrangement) => {
+                let (ordering, normalization) = arrangement.get();
+                Ambisonic {
+                    ordering,
+                    normalization,
+                }
+            }
+            _ => Ambisonic {
+                ordering: 0,
+                normalization: 0,
+            },
+        };
         let (data_type, vst3, map): (_, u64, &[u8]) = match &self.channel_arrangement {
             ChannelArrangement::Undefined => (sys::kARAChannelArrangementUndefined, 0, &[]),
             ChannelArrangement::Vst3(speakers) => (
@@ -280,11 +300,15 @@ impl<'a> AudioSourceProperties<'a> {
                 }
                 (sys::kARAChannelArrangementCLAPChannelMap, 0, map.as_slice())
             }
+            ChannelArrangement::ClapAmbisonic(_) => {
+                (sys::kARAChannelArrangementCLAPAmbisonicInfo, 0, &[])
+            }
         };
         let data: *const std::ffi::c_void = match &self.channel_arrangement {
             ChannelArrangement::Undefined => std::ptr::null(),
             ChannelArrangement::Vst3(_) => std::ptr::from_ref(&vst3).cast(),
             ChannelArrangement::ClapMap(_) => map.as_ptr().cast(),
+            ChannelArrangement::ClapAmbisonic(_) => std::ptr::from_ref(&ambisonic).cast(),
         };
         let raw = sys::ARAAudioSourceProperties {
             structSize: sys::implemented_size::<sys::ARAAudioSourceProperties>(

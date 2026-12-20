@@ -17,9 +17,9 @@ use crate::audio::ReadFailure;
 use crate::playback::PlaybackRequest;
 use crate::value::{
     AnalysisState, AudioModificationId, AudioSourceId, ContentUpdateFlags, ModificationTime,
-    PlaybackRegionId, PlaybackTime, Progress, TimeRange,
+    PlaybackRegionId, PlaybackTime, TimeRange,
 };
-use tutti_units::Seconds;
+use tutti_units::{Normalized, Seconds};
 
 /// The state of one analysis, the latest the plug-in reported for a source.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,7 +30,7 @@ pub struct AnalysisNotice {
     /// Where the analysis stands.
     pub state: AnalysisState,
     /// How far it is.
-    pub progress: Progress,
+    pub progress: Normalized,
 }
 
 /// The levels that changed since the last [`take_notices`](crate::DocumentController::take_notices): the
@@ -41,9 +41,9 @@ pub struct Notices {
     /// The latest analysis state of each source that reported one, in the order they first reported.
     pub analysis: Vec<AnalysisNotice>,
     /// The latest progress of storing an archive.
-    pub archiving: Option<Progress>,
+    pub archiving: Option<Normalized>,
     /// The latest progress of restoring an archive.
-    pub unarchiving: Option<Progress>,
+    pub unarchiving: Option<Normalized>,
     /// The reads and reader creations the app's audio access failed, oldest first (the newest
     /// [`MAX_READ_FAILURES`] are kept; [`Counts::read_failures`](crate::Counts::read_failures) counts all).
     pub read_failures: Vec<ReadFailure>,
@@ -168,8 +168,8 @@ pub(crate) struct Pending {
     index: HashMap<Target, u64>,
     document_data: bool,
     analysis: Vec<AnalysisNotice>,
-    archiving: Option<Progress>,
-    unarchiving: Option<Progress>,
+    archiving: Option<Normalized>,
+    unarchiving: Option<Normalized>,
     read_failures: Vec<ReadFailure>,
     /// The latest request to move the position: a level, so a newer one replaces it.
     position: Option<PlaybackRequest>,
@@ -244,7 +244,7 @@ impl Pending {
         }
     }
 
-    pub(crate) fn set_archiving(&mut self, progress: Progress) {
+    pub(crate) fn set_archiving(&mut self, progress: Normalized) {
         self.archiving = Some(progress);
     }
 
@@ -258,12 +258,12 @@ impl Pending {
             self.read_failures.remove(0);
         }
         self.read_failures.push(ReadFailure {
-            source,
+            audio_source: source,
             error: error.clone(),
         });
     }
 
-    pub(crate) fn set_unarchiving(&mut self, progress: Progress) {
+    pub(crate) fn set_unarchiving(&mut self, progress: Normalized) {
         self.unarchiving = Some(progress);
     }
 
@@ -300,7 +300,7 @@ impl Pending {
         }
         if let Target::Source(id) = target {
             self.analysis.retain(|n| n.source != id);
-            self.read_failures.retain(|f| f.source != id);
+            self.read_failures.retain(|f| f.audio_source != id);
         }
     }
 }
@@ -416,7 +416,7 @@ mod tests {
         let notice = |state, p| AnalysisNotice {
             source,
             state,
-            progress: Progress::new(p).unwrap(),
+            progress: Normalized::new(p).unwrap(),
         };
         pending.set_analysis(notice(AnalysisState::Started, 0.0));
         pending.set_analysis(notice(AnalysisState::Updated, 0.5));

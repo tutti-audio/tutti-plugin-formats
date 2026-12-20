@@ -133,6 +133,8 @@ typedef struct {
     int alg_of[MAX_REFS];
     /* What `isLicensedForCapabilities` answers. */
     int licensed;
+    /* What `getFactory` answers: 0 the factory, 1 NULL, 2 another factory. */
+    int get_factory_mode;
 } Config;
 static Config cfg;
 
@@ -285,7 +287,14 @@ static void fire(uintptr_t cref, int kind, uintptr_t host_ref, int arg, double a
 static const ARAFactory *the_factory(void);
 
 static void ARA_CALL dc_destroyDocumentController(ARADocumentControllerRef c) { (void)c; just("destroyDocumentController"); }
-static const ARAFactory *ARA_CALL dc_getFactory(ARADocumentControllerRef c) { (void)c; return the_factory(); }
+static ARAFactory other_factory;
+static const ARAFactory *ARA_CALL dc_getFactory(ARADocumentControllerRef c)
+{
+    (void)c;
+    just("getFactory");
+    /* Mode 1 answers NULL, mode 2 another factory than the one that made the controller. */
+    return cfg.get_factory_mode == 1 ? 0 : cfg.get_factory_mode == 2 ? &other_factory : the_factory();
+}
 static void run_host_reads(void);
 static void ARA_CALL dc_beginEditing(ARADocumentControllerRef c) { (void)c; in_edit = 1; just("beginEditing"); }
 static void ARA_CALL dc_endEditing(ARADocumentControllerRef c) { (void)c; run_host_reads(); in_edit = 0; just("endEditing"); }
@@ -382,6 +391,23 @@ static void log_as(const char *what, const void *ref, const ARAAudioSourceProper
         GET(p, ARAAudioSourceProperties, channelArrangement, 0) == 0);
     f_size(&l, p, p ? p->structSize : 0);
     emit(&l);
+    /* What the arrangement data holds, read as its type says: a VST 3 speaker arrangement (a 64-bit word), a CLAP
+       channel map (one byte per channel) or a CLAP ambisonic configuration (two 32-bit words). */
+    if (HAS(p, ARAAudioSourceProperties, channelArrangement) && p->channelArrangement) {
+        Line d = begin("arrangementData"); f_r(&d, "ref", 1, ref);
+        const unsigned char *data = p->channelArrangement;
+        if (p->channelArrangementDataType == kARAChannelArrangementVST3SpeakerArrangement) {
+            uint64_t v; memcpy(&v, data, sizeof v);
+            app(&d, " vst3=%llu", (unsigned long long)v);
+        } else if (p->channelArrangementDataType == kARAChannelArrangementCLAPChannelMap) {
+            app(&d, " map=");
+            for (ARAInt32 i = 0; i < p->channelCount; ++i) app(&d, "%s%u", i ? "," : "", (unsigned)data[i]);
+        } else if (p->channelArrangementDataType == kARAChannelArrangementCLAPAmbisonicInfo) {
+            uint32_t w[2]; memcpy(w, data, sizeof w);
+            app(&d, " ambisonic=%u,%u aligned=%d", (unsigned)w[0], (unsigned)w[1], (int)(((uintptr_t)data & 3) == 0));
+        }
+        emit(&d);
+    }
 #undef AS
 }
 static ARAAudioSourceRef ARA_CALL dc_createAudioSource(ARADocumentControllerRef c, ARAAudioSourceHostRef h,
@@ -1273,6 +1299,7 @@ const ARAFactory *ara_test_factory(void) { return the_factory(); }
 void ara_test_set_generation_range(ARAAPIGeneration low, ARAAPIGeneration high) { ensure(); cfg.low = low; cfg.high = high; }
 void ara_test_set_transformation_flags(ARAPlaybackTransformationFlags flags) { ensure(); cfg.flags = flags; }
 void ara_test_set_factory_struct_size(ARASize size) { ensure(); cfg.factory_size = size; }
+void ara_test_set_get_factory(int mode) { ensure(); cfg.get_factory_mode = mode; }
 void ara_test_set_supports_chunks(int supported) { ensure(); cfg.chunks_off = !supported; }
 int ara_test_held_readers(void)
 {
