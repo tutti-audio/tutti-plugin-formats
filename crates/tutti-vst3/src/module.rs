@@ -562,20 +562,65 @@ pub mod bundle {
         }
     }
 
-    /// The path of the binary inside a `.vst3` bundle, by the layout of this OS:
+    /// The path of the binary inside a `.vst3` bundle, by the layout of this OS ([`module_binary_for`]):
     ///
     /// - Linux: `<name>.vst3/Contents/<arch>-linux/<name>.so`;
     /// - Windows: `<name>.vst3/Contents/<arch>-win/<name>.vst3`;
-    /// - macOS: `<name>.vst3/Contents/MacOS/<CFBundleExecutable>`, read from `Info.plist`, else the bundle's
-    ///   name.
+    /// - macOS: `<name>.vst3/Contents/MacOS/<CFBundleExecutable>`, read from `Info.plist` (**this reads that
+    ///   file**), else the bundle's name.
     ///
-    /// The path is not checked to exist.
+    /// `bundle` is the path the search found: the binary is named after its stem. The path is not checked to
+    /// exist.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] when `bundle` has no file name; [`ErrorKind::Unsupported`] on an
     /// architecture the layout does not name.
     pub fn module_binary(bundle: &Path) -> Result<PathBuf, Error> {
+        let os = crate::Os::current();
+        let executable = (os == crate::Os::MacOs)
+            .then(|| {
+                std::fs::read_to_string(bundle.join("Contents").join("Info.plist"))
+                    .ok()
+                    .and_then(|plist| bundle_executable(&plist))
+            })
+            .flatten();
+        module_binary_for(os, architecture(), bundle, executable.as_deref())
+    }
+
+    /// [`module_binary`] for `os`, from explicit values: a pure function, so every OS's layout is testable on
+    /// any host.
+    ///
+    /// `architecture` is the name of the `Contents` subfolder ([`architecture`] gives this build's; `None` on
+    /// macOS, which has none, and for an architecture the layout does not name). `executable` is the bundle's
+    /// `CFBundleExecutable`, used on macOS only; `None` there names the binary after the bundle.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] when `bundle` has no file name; [`ErrorKind::Unsupported`] when `os` is not
+    /// macOS and `architecture` is `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use tutti_vst3::Os;
+    /// use tutti_vst3::module::bundle::module_binary_for;
+    ///
+    /// let bundle = Path::new("Synth.vst3");
+    /// let linux = module_binary_for(Os::Linux, Some("x86_64-linux"), bundle, None)?;
+    /// assert_eq!(
+    ///     linux,
+    ///     bundle.join("Contents").join("x86_64-linux").join("Synth.so"),
+    /// );
+    /// # Ok::<(), tutti_vst3::Error>(())
+    /// ```
+    pub fn module_binary_for(
+        os: crate::Os,
+        architecture: Option<&str>,
+        bundle: &Path,
+        executable: Option<&str>,
+    ) -> Result<PathBuf, Error> {
         let stem = bundle.file_stem().and_then(|s| s.to_str()).ok_or_else(|| {
             Error::new(
                 Operation::Open,
@@ -591,21 +636,14 @@ pub mod bundle {
                 "the bundle layout names no directory for this architecture",
             )
         };
-        Ok(if cfg!(target_os = "macos") {
-            let named = std::fs::read_to_string(contents.join("Info.plist"))
-                .ok()
-                .and_then(|plist| bundle_executable(&plist));
-            contents
-                .join("MacOS")
-                .join(named.unwrap_or_else(|| stem.to_owned()))
-        } else if cfg!(windows) {
-            contents
-                .join(architecture().ok_or_else(unsupported)?)
-                .join(format!("{stem}.vst3"))
-        } else {
-            contents
-                .join(architecture().ok_or_else(unsupported)?)
-                .join(format!("{stem}.so"))
+        Ok(match os {
+            crate::Os::MacOs => contents.join("MacOS").join(executable.unwrap_or(stem)),
+            crate::Os::Windows => contents
+                .join(architecture.ok_or_else(unsupported)?)
+                .join(format!("{stem}.vst3")),
+            crate::Os::Linux => contents
+                .join(architecture.ok_or_else(unsupported)?)
+                .join(format!("{stem}.so")),
         })
     }
 
@@ -634,5 +672,50 @@ pub mod bundle {
             .replace("&apos;", "'")
             .replace("&amp;", "&");
         (!name.is_empty() && !name.contains(['/', '\\', '\0'])).then_some(name)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::Os;
+
+        #[test]
+        fn each_os_names_its_binary_by_the_portals_layout() {
+            // Portal, Plugin Format: `Contents/<arch>-linux/<name>.so`, `Contents/<arch>-win/<name>.vst3`,
+            // `Contents/MacOS/<executable>`.
+            let b = Path::new("Synth.vst3");
+            let contents = b.join("Contents");
+            assert_eq!(
+                module_binary_for(Os::Linux, Some("aarch64-linux"), b, Some("ignored")).unwrap(),
+                contents.join("aarch64-linux").join("Synth.so")
+            );
+            assert_eq!(
+                module_binary_for(Os::Windows, Some("arm64-win"), b, None).unwrap(),
+                contents.join("arm64-win").join("Synth.vst3")
+            );
+            assert_eq!(
+                module_binary_for(Os::MacOs, None, b, Some("SynthExe")).unwrap(),
+                contents.join("MacOS").join("SynthExe")
+            );
+            assert_eq!(
+                module_binary_for(Os::MacOs, Some("x86_64-linux"), b, None).unwrap(),
+                contents.join("MacOS").join("Synth")
+            );
+        }
+
+        #[test]
+        fn a_layout_without_an_architecture_is_unsupported_off_macos() {
+            let b = Path::new("Synth.vst3");
+            for os in [Os::Linux, Os::Windows] {
+                let e = module_binary_for(os, None, b, None).unwrap_err();
+                assert_eq!(e.kind(), ErrorKind::Unsupported, "{os:?}");
+            }
+        }
+
+        #[test]
+        fn a_bundle_without_a_name_is_invalid_input() {
+            let e = module_binary_for(Os::MacOs, None, Path::new("/"), None).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::InvalidInput);
+        }
     }
 }
