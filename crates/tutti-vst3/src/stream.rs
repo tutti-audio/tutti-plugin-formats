@@ -13,8 +13,9 @@
 //! when the call returns, the stream is inert and every later call answers `kResultFalse` without touching the
 //! (dropped) value. When the handle drops the object is freed if its count was never touched (the plugin only
 //! called it); a plugin that did touch it (`addRef`, a successful `queryInterface`, a `release` it did not
-//! own) may hold a reference, so the small inert object is leaked and counted in
-//! [`Plugin::leaked_objects`](crate::plugin::Plugin::leaked_objects).
+//! own) may hold a reference, so the small inert object is parked in the plugin's lot (see
+//! [`Plugin::parked_objects`](crate::plugin::Plugin::parked_objects)): the next stream of its kind takes it back
+//! and re-arms it, so a plugin keeps at most one, and the module frees it after its library is unloaded.
 //!
 //! A Rust I/O error of the app's `read`, `write` or `seek` becomes `kResultFalse` and is kept, as the first
 //! failure of the stream, as the source of the operation's [`Error`]; `Interrupted` is retried; a panic in the
@@ -45,7 +46,6 @@ use std::error::Error as StdError;
 use std::ffi::c_void;
 use std::fmt;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::mem::ManuallyDrop;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -64,6 +64,7 @@ use tutti_vst3_sys::{Class, PinnedWrapper};
 use crate::callbacks::{Attributes, Own};
 use crate::error::{Error, ErrorKind, Operation};
 use crate::ext::state::StateContext;
+use crate::parking::retire;
 use crate::shared::Shared;
 use crate::text;
 
@@ -227,8 +228,15 @@ impl Core {
 
 /// The stream object. `X` is what a context adds: nothing, or the `IStreamAttributes` answers.
 struct Stream<X> {
-    core: Arc<Core>,
+    /// The call the stream serves: replaced when a parked stream is taken back for the next call.
+    core: Mutex<Arc<Core>>,
     context: X,
+}
+
+impl<X> Stream<X> {
+    fn core(&self) -> Arc<Core> {
+        Arc::clone(&self.core.lock())
+    }
 }
 
 /// A stream with no context: it does not answer `IStreamAttributes`.
@@ -236,8 +244,10 @@ struct Plain;
 
 /// A stream with a context: its `IStreamAttributes` answers.
 struct Contextual {
-    file_stem: Option<String128>,
+    file_stem: Mutex<Option<String128>>,
     attributes: PinnedWrapper<Attributes>,
+    /// Ends the attribute list with the call.
+    ended: Arc<AtomicBool>,
 }
 
 impl Class for Stream<Plain> {
@@ -250,10 +260,10 @@ impl Class for Stream<Contextual> {
 
 impl IStreamAttributesTrait for Stream<Contextual> {
     unsafe fn getFileName(&self, name: *mut String128) -> tresult {
-        if self.core.refused() || name.is_null() {
+        if self.core().refused() || name.is_null() {
             return kResultFalse;
         }
-        match self.context.file_stem {
+        match *self.context.file_stem.lock() {
             Some(file_stem) => {
                 // SAFETY: non-null, the plugin's `String128`.
                 unsafe { name.write(file_stem) };
@@ -264,7 +274,7 @@ impl IStreamAttributesTrait for Stream<Contextual> {
     }
 
     unsafe fn getAttributes(&self) -> *mut IAttributeList {
-        if self.core.refused() {
+        if self.core().refused() {
             return std::ptr::null_mut();
         }
         self.context
@@ -284,22 +294,22 @@ impl<X: Send + Sync + 'static> IBStreamTrait for Stream<X> {
             // SAFETY: non-null, the plugin's.
             unsafe { num_read.write(0) };
         }
-        if self.core.refused() {
+        if self.core().refused() {
             return kResultFalse;
         }
-        if self.core.direction != Direction::Load {
-            self.core.fail(Failure::Misused(
+        if self.core().direction != Direction::Load {
+            self.core().fail(Failure::Misused(
                 "the plugin read from a stream it saves into",
             ));
             return kNotImplemented;
         }
         let Ok(wanted) = usize::try_from(num_bytes) else {
-            self.core
+            self.core()
                 .fail(Failure::Misused("the plugin read a negative byte count"));
             return kInvalidArgument;
         };
         if buffer.is_null() && wanted > 0 {
-            self.core
+            self.core()
                 .fail(Failure::Misused("the plugin read into a null buffer"));
             return kInvalidArgument;
         }
@@ -307,7 +317,7 @@ impl<X: Send + Sync + 'static> IBStreamTrait for Stream<X> {
         let mut chunk = [0u8; 4096];
         while done < wanted {
             let n = (wanted - done).min(chunk.len());
-            let got = self.core.with_io(|t| match t {
+            let got = self.core().with_io(|t| match t {
                 // SAFETY: live; the pointer is the borrowed reader.
                 Target::Read(r) => retry(|| unsafe { (**r).read(&mut chunk[..n]) }),
                 _ => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
@@ -341,22 +351,22 @@ impl<X: Send + Sync + 'static> IBStreamTrait for Stream<X> {
             // SAFETY: non-null, the plugin's.
             unsafe { num_written.write(0) };
         }
-        if self.core.refused() {
+        if self.core().refused() {
             return kResultFalse;
         }
-        if self.core.direction != Direction::Save {
-            self.core.fail(Failure::Misused(
+        if self.core().direction != Direction::Save {
+            self.core().fail(Failure::Misused(
                 "the plugin wrote to a stream it loads from",
             ));
             return kNotImplemented;
         }
         let Ok(len) = usize::try_from(num_bytes) else {
-            self.core
+            self.core()
                 .fail(Failure::Misused("the plugin wrote a negative byte count"));
             return kInvalidArgument;
         };
         if buffer.is_null() && len > 0 {
-            self.core
+            self.core()
                 .fail(Failure::Misused("the plugin wrote from a null buffer"));
             return kInvalidArgument;
         }
@@ -365,7 +375,7 @@ impl<X: Send + Sync + 'static> IBStreamTrait for Stream<X> {
             // SAFETY: `buffer` holds `len` readable bytes.
             let src =
                 unsafe { std::slice::from_raw_parts(buffer.cast::<u8>().add(done), len - done) };
-            let wrote = self.core.with_io(|t| match t {
+            let wrote = self.core().with_io(|t| match t {
                 // SAFETY: live; the pointer is the borrowed writer.
                 Target::Write(w) => retry(|| unsafe { (**w).write(src) }),
                 _ => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
@@ -374,7 +384,7 @@ impl<X: Send + Sync + 'static> IBStreamTrait for Stream<X> {
                 return kResultFalse;
             };
             if wrote == 0 {
-                self.core
+                self.core()
                     .fail(Failure::Io(io::Error::from(io::ErrorKind::WriteZero)));
                 return kResultFalse;
             }
@@ -389,13 +399,15 @@ impl<X: Send + Sync + 'static> IBStreamTrait for Stream<X> {
     }
 
     unsafe fn seek(&self, pos: int64, mode: int32, result: *mut int64) -> tresult {
-        if self.core.refused() {
+        if self.core().refused() {
             return kResultFalse;
         }
         if !(0..=2).contains(&mode) {
             return kInvalidArgument;
         }
-        let landed = self.core.with_io(|t| self.core.seek_relative(t, pos, mode));
+        let landed = self
+            .core()
+            .with_io(|t| self.core().seek_relative(t, pos, mode));
         match landed {
             Some(Landed::At(at)) => {
                 if !result.is_null() {
@@ -413,13 +425,13 @@ impl<X: Send + Sync + 'static> IBStreamTrait for Stream<X> {
         if pos.is_null() {
             return kInvalidArgument;
         }
-        if self.core.refused() {
+        if self.core().refused() {
             return kResultFalse;
         }
-        let at = self.core.with_io(|t| {
+        let at = self.core().with_io(|t| {
             Ok(t.seeker()?
                 .stream_position()?
-                .saturating_sub(self.core.base))
+                .saturating_sub(self.core().base))
         });
         match at {
             Some(at) => {
@@ -434,15 +446,15 @@ impl<X: Send + Sync + 'static> IBStreamTrait for Stream<X> {
 
 impl<X: Send + Sync + 'static> ISizeableStreamTrait for Stream<X> {
     unsafe fn getStreamSize(&self, size: *mut int64) -> tresult {
-        if self.core.refused() || size.is_null() {
+        if self.core().refused() || size.is_null() {
             return kResultFalse;
         }
-        let end = self.core.with_io(|t| {
+        let end = self.core().with_io(|t| {
             let s = t.seeker()?;
             let here = s.stream_position()?;
             let end = s.seek(SeekFrom::End(0))?;
             s.seek(SeekFrom::Start(here))?;
-            Ok(end.saturating_sub(self.core.base))
+            Ok(end.saturating_sub(self.core().base))
         });
         match end {
             Some(end) => {
@@ -461,14 +473,14 @@ impl<X: Send + Sync + 'static> ISizeableStreamTrait for Stream<X> {
 
 /// The stream object, plain or with a context.
 enum Object {
-    Plain(ManuallyDrop<PinnedWrapper<Stream<Plain>>>),
-    Contextual(ManuallyDrop<PinnedWrapper<Stream<Contextual>>>),
+    Plain(PinnedWrapper<Stream<Plain>>),
+    Contextual(PinnedWrapper<Stream<Contextual>>),
 }
 
 /// A stream the binding owns for the length of one call.
 pub(crate) struct StreamHandle {
     core: Arc<Core>,
-    object: Object,
+    object: Option<Object>,
     /// Ends the context's attribute list with the stream.
     ended: Arc<AtomicBool>,
 }
@@ -481,7 +493,6 @@ impl StreamHandle {
         shared: Option<Arc<Shared>>,
         context: Option<&StateContext>,
     ) -> Self {
-        let (own, ended) = Own::lent(shared.as_ref());
         let (base, failure) = match target.seeker().and_then(|s| s.stream_position()) {
             Ok(base) => (base, None),
             Err(error) => (0, Some(Failure::Io(error))),
@@ -496,30 +507,59 @@ impl StreamHandle {
             direction,
             base,
             main,
-            shared,
+            shared: shared.clone(),
         });
-        let object = match context {
-            None => Object::Plain(ManuallyDrop::new(PinnedWrapper::new(Stream {
-                core: Arc::clone(&core),
-                context: Plain,
-            }))),
+        let lot = shared.as_ref().map(|s| s.lot());
+        let (object, ended) = match context {
+            None => {
+                let object = match lot.and_then(|l| l.take::<PinnedWrapper<Stream<Plain>>>()) {
+                    Some(parked) => {
+                        *parked.core.lock() = Arc::clone(&core);
+                        parked
+                    }
+                    None => PinnedWrapper::new(Stream {
+                        core: Mutex::new_initialized(Arc::clone(&core)),
+                        context: Plain,
+                    }),
+                };
+                (Object::Plain(object), Arc::new(AtomicBool::new(false)))
+            }
             Some(context) => {
-                let attributes = PinnedWrapper::new(Attributes::new(own));
-                for (key, item) in context.items() {
-                    attributes.insert(key, item);
-                }
-                Object::Contextual(ManuallyDrop::new(PinnedWrapper::new(Stream {
-                    core: Arc::clone(&core),
-                    context: Contextual {
-                        file_stem: context.file_stem.as_deref().map(text::to_string128),
-                        attributes,
-                    },
-                })))
+                let file_stem = context.file_stem.as_deref().map(text::to_string128);
+                let items = context.items();
+                let object = match lot.and_then(|l| l.take::<PinnedWrapper<Stream<Contextual>>>()) {
+                    Some(parked) => {
+                        // Re-armed in the order a plugin cannot see: the content first, then the flag
+                        // that lets the attribute list answer, then the core that lets the stream answer.
+                        parked.context.attributes.replace(items);
+                        *parked.context.file_stem.lock() = file_stem;
+                        parked.context.ended.store(false, Ordering::Release);
+                        *parked.core.lock() = Arc::clone(&core);
+                        parked
+                    }
+                    None => {
+                        let (own, ended) = Own::lent(shared.as_ref());
+                        let attributes = PinnedWrapper::new(Attributes::new(own));
+                        for (key, item) in items {
+                            attributes.insert(key, item);
+                        }
+                        PinnedWrapper::new(Stream {
+                            core: Mutex::new_initialized(Arc::clone(&core)),
+                            context: Contextual {
+                                file_stem: Mutex::new_initialized(file_stem),
+                                attributes,
+                                ended,
+                            },
+                        })
+                    }
+                };
+                let ended = Arc::clone(&object.context.ended);
+                (Object::Contextual(object), ended)
             }
         };
         Self {
             core,
-            object,
+            object: Some(object),
             ended,
         }
     }
@@ -554,8 +594,9 @@ impl StreamHandle {
     /// The `IBStream` the plugin is given; valid while the handle lives.
     pub(crate) fn as_ptr(&self) -> *mut IBStream {
         match &self.object {
-            Object::Plain(o) => o.as_com_ref::<IBStream>().map(|r| r.as_ptr()),
-            Object::Contextual(o) => o.as_com_ref::<IBStream>().map(|r| r.as_ptr()),
+            Some(Object::Plain(o)) => o.as_com_ref::<IBStream>().map(|r| r.as_ptr()),
+            Some(Object::Contextual(o)) => o.as_com_ref::<IBStream>().map(|r| r.as_ptr()),
+            None => None,
         }
         .unwrap_or(std::ptr::null_mut())
     }
@@ -607,30 +648,26 @@ impl StreamHandle {
     }
 }
 
-/// Frees the stream if no plugin can still hold it, and leaks it (inert, counted) if one may.
+/// Frees the stream if no plugin can still hold it, and parks it (inert) if one may.
 ///
 /// The count cannot say who holds a reference (one stray `release` cancels another part's `addRef`), so it
-/// decides nothing: an object whose count was ever touched, or whose attribute list's was, is leaked. A plugin
-/// that only called the stream, as the COM rules allow for an object lent for one call, leaks nothing.
+/// decides nothing: an object whose count was ever touched, or whose attribute list's was, is parked in the
+/// plugin's lot and the next call of its kind takes it back. A plugin that only called the stream, as the COM
+/// rules allow for an object lent for one call, parks nothing.
 impl Drop for StreamHandle {
     fn drop(&mut self) {
         self.end();
-        let touched = match &self.object {
-            Object::Plain(o) => o.count_touched(),
-            Object::Contextual(o) => o.count_touched() || o.context.attributes.count_touched(),
-        };
-        if touched {
-            if let Some(shared) = &self.core.shared {
-                shared.count_leaked(1);
+        let lot = self.core.shared.as_ref().map(|s| Arc::clone(s.lot()));
+        match self.object.take() {
+            Some(Object::Plain(o)) => {
+                let touched = o.count_touched();
+                retire(lot.as_deref(), o, touched);
             }
-            return;
-        }
-        // SAFETY: dropped once, here, and never used again.
-        unsafe {
-            match &mut self.object {
-                Object::Plain(o) => ManuallyDrop::drop(o),
-                Object::Contextual(o) => ManuallyDrop::drop(o),
+            Some(Object::Contextual(o)) => {
+                let touched = o.count_touched() || o.context.attributes.count_touched();
+                retire(lot.as_deref(), o, touched);
             }
+            None => {}
         }
     }
 }

@@ -6,6 +6,7 @@
 //! that closure, on the thread that drops the `Processor`: the app drops a `Processor` off the audio thread.
 
 use std::mem;
+use std::sync::Arc;
 
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadId;
@@ -17,6 +18,7 @@ use tutti_units::Losses;
 use crate::host::{Changed, Notices, Notify, RestartFlags};
 use crate::id::UnitId;
 use crate::notifier::Notifier;
+use crate::parking::Lot;
 use crate::plugin::InstanceId;
 use crate::role_token::{HolderToken, VIA_ENTER};
 use crate::thread_id;
@@ -47,7 +49,7 @@ pub(crate) struct Shared {
     pub(crate) commands_lost: SharedCounter<Losses>,
     pub(crate) edits_lost: SharedCounter<Losses>,
     misthreaded: SharedCounter<u64>,
-    leaked: SharedCounter<u64>,
+    lot: Arc<Lot>,
     borrowed: SharedCounter<u64>,
     ring: [Mutex<Option<Payload>>; RING],
 }
@@ -64,7 +66,7 @@ impl Shared {
             commands_lost: SharedCounter::new(),
             edits_lost: SharedCounter::new(),
             misthreaded: SharedCounter::new(),
-            leaked: SharedCounter::new(),
+            lot: Arc::new(Lot::new()),
             borrowed: SharedCounter::new(),
             guard: PanicCounter::new(panics.clone()),
             panics,
@@ -125,12 +127,12 @@ impl Shared {
         self.panics.add(1);
     }
 
-    pub(crate) fn leaked_objects(&self) -> u64 {
-        self.leaked.get()
+    pub(crate) fn lot(&self) -> &Arc<Lot> {
+        &self.lot
     }
 
-    pub(crate) fn count_leaked(&self, n: u64) {
-        self.leaked.add(n);
+    pub(crate) fn parked_objects(&self) -> u64 {
+        self.lot.len() as u64
     }
 
     pub(crate) fn misthreaded(&self) -> u64 {

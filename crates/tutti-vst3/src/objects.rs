@@ -8,7 +8,6 @@
 //! object is released and the role is gone.
 
 use std::cell::UnsafeCell;
-use std::mem::ManuallyDrop;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -25,6 +24,7 @@ use crate::events::Event as PubEvent;
 use crate::events::EventCapacity;
 use crate::events::codec::{self, Arena, Payload, PlainEvent, Refusal};
 use crate::param_changes::{ChangeCapacity, ParamPoint, ParamQueue};
+use crate::parking::retire;
 use crate::process::{OutChanges, OutEvents};
 use crate::shared::Shared;
 use tutti_units::Normalized;
@@ -483,13 +483,23 @@ pub(crate) enum Fit {
     Changes,
 }
 
-/// The four lists of a block and the epoch that gates them. Built at `activate`; freed with the role.
-pub(crate) struct Scratch {
+/// What a set of process-time objects is built for: a parked set is taken back only for the same shape.
+#[derive(PartialEq)]
+struct Shape {
+    events: EventCapacity,
+    changes: ChangeCapacity,
+    event_in: Box<[u32]>,
+    event_out: Box<[u32]>,
+}
+
+/// The four lists of a block and the epoch that gates them, built at `activate`.
+pub(crate) struct Bundle {
+    shape: Shape,
     gate: Arc<Gate>,
-    in_events: ManuallyDrop<PinnedWrapper<InEvents>>,
-    out_events: ManuallyDrop<PinnedWrapper<OutEventsObject>>,
-    in_changes: ManuallyDrop<PinnedWrapper<ChangesIn>>,
-    out_changes: ManuallyDrop<PinnedWrapper<ChangesOut>>,
+    in_events: PinnedWrapper<InEvents>,
+    out_events: PinnedWrapper<OutEventsObject>,
+    in_changes: PinnedWrapper<ChangesIn>,
+    out_changes: PinnedWrapper<ChangesOut>,
     event_capacity: usize,
     /// What the app's events refused or lost counts here; the plugin's output refusals too.
     pub(crate) refused_events: Arc<SharedCounter<Losses>>,
@@ -499,46 +509,31 @@ pub(crate) struct Scratch {
     event_channels: Box<[u32]>,
 }
 
-/// Frees each process-time object no plugin can still hold and leaks the rest.
+/// The role's process-time objects: a [`Bundle`] it owns while it lives.
 ///
 /// A plugin may keep a pointer to an object past its block. The count cannot say who holds a reference (one
-/// stray `release` cancels another part's `addRef`), so it decides nothing: an object whose count was ever
-/// touched (a successful `queryInterface` or an `addRef`, or a `release` past zero) is leaked, with the queues
-/// it owns, inert (outside a block every method answers a refusal) and counted in
-/// [`Shared::leaked_objects`]. An object a plugin only called, as the COM rules allow for an object lent for one
-/// call, is freed. The leak is bounded: at most the objects of one activation.
+/// stray `release` cancels another part's `addRef`), so it decides nothing: a set with any object whose count
+/// was ever touched (a successful `queryInterface` or an `addRef`, or a `release` past zero), or any queue's,
+/// is parked, inert (outside a block every method answers a refusal), in the plugin's lot, and the next
+/// activation of the same shape takes it back. A set the plugin only called is freed.
+pub(crate) struct Scratch {
+    bundle: Option<Bundle>,
+    shared: Arc<Shared>,
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = Bundle;
+
+    fn deref(&self) -> &Bundle {
+        self.bundle.as_ref().expect("a scratch holds its bundle")
+    }
+}
+
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let mut leaked = 0u64;
-        // SAFETY: each field is dropped here at most once, and never used again.
-        unsafe {
-            if self.in_events.count_touched() {
-                leaked += 1;
-            } else {
-                ManuallyDrop::drop(&mut self.in_events);
-            }
-            if self.out_events.count_touched() {
-                leaked += 1;
-            } else {
-                ManuallyDrop::drop(&mut self.out_events);
-            }
-            let held = self.in_changes.count_touched()
-                || self.in_changes.queues.iter().any(|q| q.count_touched());
-            if held {
-                leaked += 1;
-            } else {
-                ManuallyDrop::drop(&mut self.in_changes);
-            }
-            let held = self.out_changes.count_touched()
-                || self.out_changes.queues.iter().any(|q| q.count_touched());
-            if held {
-                leaked += 1;
-            } else {
-                ManuallyDrop::drop(&mut self.out_changes);
-            }
-        }
-        if leaked > 0 {
-            self.gate.shared.count_leaked(leaked);
+        if let Some(bundle) = self.bundle.take() {
+            let touched = bundle.touched();
+            retire(Some(self.shared.lot()), bundle, touched);
         }
     }
 }
@@ -551,7 +546,42 @@ impl Scratch {
         event_in: &[u32],
         event_out: &[u32],
     ) -> Self {
-        let gate = Gate::new(shared);
+        let shape = Shape {
+            events,
+            changes,
+            event_in: event_in.into(),
+            event_out: event_out.into(),
+        };
+        let bundle = match shared.lot().take_if::<Bundle>(|b| b.shape == shape) {
+            Some(parked) => parked,
+            None => Bundle::build(&shared, shape),
+        };
+        Self {
+            bundle: Some(bundle),
+            shared,
+        }
+    }
+}
+
+impl Bundle {
+    fn touched(&self) -> bool {
+        self.in_events.count_touched()
+            || self.out_events.count_touched()
+            || self.in_changes.count_touched()
+            || self.in_changes.queues.iter().any(|q| q.count_touched())
+            || self.out_changes.count_touched()
+            || self.out_changes.queues.iter().any(|q| q.count_touched())
+    }
+
+    fn build(shared: &Arc<Shared>, shape: Shape) -> Self {
+        let Shape {
+            events,
+            changes,
+            event_in,
+            event_out,
+        } = &shape;
+        let (events, changes) = (*events, *changes);
+        let gate = Gate::new(Arc::clone(shared));
         let refused_events = Arc::new(SharedCounter::new());
         let refused_changes = Arc::new(SharedCounter::new());
         let queues_in = (0..changes.queues)
@@ -575,11 +605,11 @@ impl Scratch {
             })
             .collect();
         Self {
-            in_events: ManuallyDrop::new(PinnedWrapper::new(InEvents {
+            in_events: PinnedWrapper::new(InEvents {
                 gate: Arc::clone(&gate),
                 items: Guarded::new(Vec::with_capacity(events.count)),
-            })),
-            out_events: ManuallyDrop::new(PinnedWrapper::new(OutEventsObject {
+            }),
+            out_events: PinnedWrapper::new(OutEventsObject {
                 gate: Arc::clone(&gate),
                 state: Guarded::new(OutEventsState {
                     items: Vec::with_capacity(events.count),
@@ -587,27 +617,28 @@ impl Scratch {
                     capacity: events.count,
                 }),
                 buses: u32::try_from(event_out.len()).unwrap_or(u32::MAX),
-                channels: event_out.into(),
+                channels: event_out.clone(),
                 refused: Arc::clone(&refused_events),
-            })),
-            in_changes: ManuallyDrop::new(PinnedWrapper::new(ChangesIn {
+            }),
+            in_changes: PinnedWrapper::new(ChangesIn {
                 gate: Arc::clone(&gate),
                 queues: queues_in,
                 count: Guarded::new(0),
-            })),
-            out_changes: ManuallyDrop::new(PinnedWrapper::new(ChangesOut {
+            }),
+            out_changes: PinnedWrapper::new(ChangesOut {
                 gate: Arc::clone(&gate),
                 queues: queues_out,
                 used: Guarded::new(0),
                 refused: Arc::clone(&refused_changes),
-            })),
+            }),
             event_capacity: events.count,
             refused_events,
             refused_changes,
             arena_in: Guarded::new(Arena::new(events.raw_bytes)),
             event_buses: u32::try_from(event_in.len()).unwrap_or(u32::MAX),
-            event_channels: event_in.into(),
+            event_channels: event_in.clone(),
             gate,
+            shape,
         }
     }
 

@@ -207,24 +207,24 @@ fn retaining_rig() -> Rig {
 }
 
 #[test]
-fn objects_the_plugin_still_holds_when_the_activation_ends_are_leaked_inert_and_counted() {
+fn objects_the_plugin_still_holds_when_the_activation_ends_are_parked_inert_and_counted() {
     let rig = retaining_rig();
     let Rig {
         processor,
         plugin,
         lib,
     } = rig;
-    assert_eq!(plugin.leaked_objects(), 0);
+    assert_eq!(plugin.parked_objects(), 0);
     let (plugin, refusal) = plugin.deactivate().unwrap();
     assert!(refusal.is_none());
     assert_eq!(
-        plugin.leaked_objects(),
+        plugin.parked_objects(),
         0,
         "the processor still holds the role"
     );
     drop(processor);
-    // The plugin still holds the input and output lists of both kinds: four objects stay allocated.
-    assert_eq!(plugin.leaked_objects(), 4);
+    // The plugin still holds the input and output lists of both kinds: the set stays allocated, parked.
+    assert_eq!(plugin.parked_objects(), 1);
     // They are inert: a call outside a block touches nothing and answers a refusal.
     for call in [
         retained::IN_CHANGES_COUNT,
@@ -266,34 +266,74 @@ fn run_one_block(exts: u32, faults: u64) -> Rig {
 }
 
 /// Ends the activation (plugin first deactivated, then the processor dropped) and reads the leak count.
-fn leaked_after_the_activation(rig: Rig) -> u64 {
+fn parked_after_the_activation(rig: Rig) -> u64 {
     let Rig {
         processor, plugin, ..
     } = rig;
     let (plugin, _) = plugin.deactivate().unwrap();
     drop(processor);
-    plugin.leaked_objects()
+    plugin.parked_objects()
 }
 
 #[test]
-fn a_plugin_that_only_calls_the_objects_leaks_nothing() {
+fn a_plugin_that_only_calls_the_objects_parks_nothing() {
     let rig = run_one_block(0, 0);
-    assert_eq!(leaked_after_the_activation(rig), 0);
+    assert_eq!(parked_after_the_activation(rig), 0);
 }
 
 #[test]
-fn a_plugin_that_asks_for_an_interface_and_gives_it_back_leaks_the_object() {
+fn a_plugin_that_asks_for_an_interface_and_gives_it_back_parks_the_object() {
     // The count is back at its start, but a counted reference existed: the object is not freed.
     let rig = run_one_block(0, fault::QUERY_IN_PROCESS);
-    assert_eq!(leaked_after_the_activation(rig), 1, "the input event list");
+    assert_eq!(parked_after_the_activation(rig), 1, "the input event list");
 }
 
 #[test]
-fn an_add_ref_and_a_stray_release_that_bring_the_count_back_to_one_still_leak() {
+fn an_add_ref_and_a_stray_release_that_bring_the_count_back_to_one_still_park() {
     let rig = run_one_block(ext::RETAIN, 0);
     // One release of the five kept references: the count reads one again for each object.
     rig.lib.over_release(0);
-    assert_eq!(leaked_after_the_activation(rig), 4);
+    assert_eq!(parked_after_the_activation(rig), 1, "the set of four lists");
+}
+
+#[test]
+fn a_parked_set_is_taken_back_by_the_next_activation_of_the_same_shape() {
+    let Rig {
+        processor,
+        plugin,
+        lib,
+    } = retaining_rig();
+    let (plugin, _) = plugin.deactivate().unwrap();
+    drop(processor);
+    assert_eq!(plugin.parked_objects(), 1);
+    let mut plugin = plugin;
+    for _ in 0..20 {
+        let (events, changes) = crate::fixture::capacities();
+        let (active, mut processor) = plugin.activate(events, changes).unwrap();
+        {
+            let mut io = Io::<f32>::new(FRAMES);
+            let changes = [point(0, 0.25)];
+            let queues = [queue(GAIN, &changes)];
+            let mut audio = processor.enter().unwrap();
+            audio.start_processing().unwrap();
+            blocks::gain(
+                &mut audio,
+                &mut io,
+                Opts {
+                    changes: &queues,
+                    ..Opts::default()
+                },
+            )
+            .unwrap();
+        }
+        let (back, _) = active.deactivate().unwrap();
+        drop(processor);
+        plugin = back;
+        assert_eq!(plugin.parked_objects(), 1, "the same set, again");
+    }
+    // The kept pointers still answer a refusal between blocks.
+    let (answer, _) = lib.retained_call(retained::IN_CHANGES_COUNT, 0);
+    assert_eq!(answer, 0);
 }
 
 #[test]

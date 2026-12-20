@@ -348,6 +348,7 @@ pub(crate) fn create(
         factory.main.thread(),
         host.notify.clone(),
     ));
+    factory.module.data.adopt(Arc::clone(shared.lot()));
     let component = factory.raw_create::<IComponent>(class)?;
     let processor = component.cast::<IAudioProcessor>().ok_or_else(|| {
         creating(
@@ -773,16 +774,19 @@ impl<S: State> Plugin<S> {
         self.inner.shared.misthreaded()
     }
 
-    /// How many process-time objects (the event lists and parameter-change lists handed to `process`) were
-    /// leaked because the plugin still held a reference when its activation ended: cumulative over this plugin.
+    /// How many objects lent to this plugin are parked now: a state stream or its attribute list, a message,
+    /// or the event and parameter-change lists of a block.
     ///
-    /// A plugin may keep such a pointer past the block it was given in. The object is then never freed, so
-    /// the pointer stays valid memory, and it answers a refusal outside a block. The count is made when the
-    /// activation's last holder (the plugin and its [`Processor`]) is dropped. At most one object per list
-    /// and activation leaks.
+    /// A plugin may `addRef` or query an object it is lent for one call and keep the pointer. The count
+    /// cannot say who holds a reference, so such an object is never freed under the plugin: it is parked,
+    /// inert (every call answers a refusal) until the next call of its kind takes it back, so a plugin holds at
+    /// most one parked object per kind (the block's lists, one set per distinct capacity). The parked
+    /// objects are freed when the plugin's [`Module`] has no holder left, after its exit
+    /// hook has run and the library is unloaded. An object the plugin only called is freed at the end of the
+    /// call and never counted.
     #[must_use]
-    pub fn leaked_objects(&self) -> u64 {
-        self.inner.shared.leaked_objects()
+    pub fn parked_objects(&self) -> u64 {
+        self.inner.shared.parked_objects()
     }
 
     /// How many host callbacks panicked: cumulative.

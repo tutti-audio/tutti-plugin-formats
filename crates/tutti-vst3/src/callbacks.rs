@@ -8,7 +8,6 @@
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, CString, c_void};
-use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -38,6 +37,7 @@ use crate::bus::{Direction, MediaType};
 use crate::host::{Changed, HostEvent, HostExtensions, ProgressKind, RestartFlags, system_time};
 use crate::id::{InterfaceId, ProgramListId, UnitId, param_id};
 use crate::main_cell::MainCell;
+use crate::parking::retire;
 use crate::shared::{Shared, Word};
 use crate::text;
 use crate::tresult::{Reading, read};
@@ -143,6 +143,13 @@ impl Attributes {
     /// Stores `item` under `key`: what the app's own message and a state context are built with.
     pub(crate) fn insert(&self, key: CString, item: Item) {
         self.map.lock().insert(key, item);
+    }
+
+    /// Replaces the whole content with `items`.
+    pub(crate) fn replace(&self, items: impl IntoIterator<Item = (CString, Item)>) {
+        let mut map = self.map.lock();
+        map.clear();
+        map.extend(items);
     }
 }
 
@@ -367,9 +374,10 @@ impl Message {
 
 /// The app's own message, lent to a plugin for one `notify`. A plugin that follows the COM rules for an object
 /// it was lent never touches its count; one that does (`addRef`, `queryInterface`, a stray `release`) may
-/// hold it, so it is leaked, inert, and counted in [`Shared::leaked_objects`]; an untouched one is freed.
+/// hold it, so it is parked, inert, in the plugin's lot (see [`crate::parking`]) and the next message takes it
+/// back; an untouched one is freed at the end of the call.
 pub(crate) struct LentMessage {
-    object: ManuallyDrop<PinnedWrapper<Message>>,
+    object: Option<PinnedWrapper<Message>>,
     ended: Arc<AtomicBool>,
     shared: Arc<Shared>,
 }
@@ -380,6 +388,25 @@ impl LentMessage {
         id: CString,
         items: impl IntoIterator<Item = (CString, Item)>,
     ) -> Self {
+        let items: Vec<(CString, Item)> = items.into_iter().collect();
+        if let Some(object) = shared.lot().take::<PinnedWrapper<Message>>() {
+            *object.id.lock() = id;
+            match &object.attributes {
+                Held::Pinned(a) => a.replace(items),
+                Held::Counted(a) => a.replace(items),
+            }
+            let ended = object
+                .own
+                .ended
+                .clone()
+                .expect("a lent message has its flag");
+            ended.store(false, Ordering::Release);
+            return Self {
+                object: Some(object),
+                ended,
+                shared: Arc::clone(shared),
+            };
+        }
         let (own, ended) = Own::lent(Some(shared));
         let message = Message {
             id: Mutex::new_initialized(id),
@@ -390,7 +417,7 @@ impl LentMessage {
             message.attributes.insert(key, item);
         }
         Self {
-            object: ManuallyDrop::new(PinnedWrapper::new(message)),
+            object: Some(PinnedWrapper::new(message)),
             ended,
             shared: Arc::clone(shared),
         }
@@ -398,7 +425,8 @@ impl LentMessage {
 
     pub(crate) fn as_ptr(&self) -> *mut IMessage {
         self.object
-            .as_com_ref::<IMessage>()
+            .as_ref()
+            .and_then(|o| o.as_com_ref::<IMessage>())
             .map_or(std::ptr::null_mut(), |r| r.as_ptr())
     }
 }
@@ -406,11 +434,9 @@ impl LentMessage {
 impl Drop for LentMessage {
     fn drop(&mut self) {
         self.ended.store(true, Ordering::Release);
-        if self.object.count_touched() || self.object.attributes.touched() {
-            self.shared.count_leaked(1);
-        } else {
-            // SAFETY: dropped once, here, and never used again.
-            unsafe { ManuallyDrop::drop(&mut self.object) };
+        if let Some(object) = self.object.take() {
+            let touched = object.count_touched() || object.attributes.touched();
+            retire(Some(self.shared.lot()), object, touched);
         }
     }
 }

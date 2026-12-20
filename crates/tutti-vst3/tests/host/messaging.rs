@@ -195,19 +195,19 @@ fn a_plugin_that_releases_the_message_once_too_often_leaves_the_host_sound() {
         plugin.messaging().send(Side::Controller, &full()).unwrap();
     }
     assert_eq!(
-        plugin.leaked_objects(),
+        plugin.parked_objects(),
         0,
         "a stray release alone leaves the count untouched"
     );
 }
 
 #[test]
-fn a_message_the_plugin_keeps_is_inert_after_send_and_leaked_not_freed() {
+fn a_message_the_plugin_keeps_is_inert_after_send_and_parked_not_freed() {
     let lib = connected();
     let mut plugin = make(&lib, GAIN_CLASS);
     lib.set_fault(fault::MESSAGE_KEEP);
     plugin.messaging().send(Side::Controller, &full()).unwrap();
-    assert_eq!(plugin.leaked_objects(), 1, "the plugin took a reference");
+    assert_eq!(plugin.parked_objects(), 1, "the plugin took a reference");
     let _ = lib.records();
     assert!(lib.kept_message_read());
     let kept = of(&lib.records(), kind::KEPT_MESSAGE);
@@ -215,17 +215,29 @@ fn a_message_the_plugin_keeps_is_inert_after_send_and_leaked_not_freed() {
     assert_eq!(kept[0].a, -1, "the id reads null once the call is over");
     assert_eq!(kept[0].b, 0, "and so does the attribute list");
     lib.kept_message_release();
-    assert_eq!(plugin.leaked_objects(), 1);
+    assert_eq!(plugin.parked_objects(), 1);
+    for _ in 0..1000 {
+        plugin.messaging().send(Side::Controller, &full()).unwrap();
+    }
+    assert_eq!(
+        plugin.parked_objects(),
+        1,
+        "one message, taken back each time"
+    );
+    let _ = lib.records();
+    assert!(lib.kept_message_read());
+    let kept = of(&lib.records(), kind::KEPT_MESSAGE);
+    assert_eq!(kept[0].a, -1, "and it refuses between calls");
 }
 
 #[test]
-fn a_plugin_that_only_reads_the_message_leaks_nothing() {
+fn a_plugin_that_only_reads_the_message_parks_nothing() {
     let lib = connected();
     let mut plugin = make(&lib, GAIN_CLASS);
     for side in [Side::Component, Side::Controller] {
         plugin.messaging().send(side, &full()).unwrap();
     }
-    assert_eq!(plugin.leaked_objects(), 0);
+    assert_eq!(plugin.parked_objects(), 0);
 }
 
 #[test]

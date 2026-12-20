@@ -34,6 +34,7 @@ use tutti_vst3_sys::Steinberg::IPluginFactory;
 use crate::callbacks::FactoryContext;
 use crate::error::{Error, ErrorKind, Operation};
 use crate::factory::Factory;
+use crate::parking::Lot;
 
 /// What names one library file: its device and inode on unix (two hard links or bind mounts of one file are one
 /// image to the loader, so one slot), its canonical path elsewhere.
@@ -89,6 +90,8 @@ pub(crate) struct ModuleData {
     context: OnceLock<ComWrapper<FactoryContext>>,
     context_given: std::sync::atomic::AtomicBool,
     library: Option<Library>,
+    /// The parked-object lots of the plugins made from this module, freed after the library is unloaded.
+    lots: Mutex<Vec<Arc<Lot>>>,
 }
 
 // SAFETY: `factory` is an owned reference to the plugin's factory, which VST 3 makes callable from any thread
@@ -125,6 +128,14 @@ impl ModuleData {
             .get_or_init(|| ComWrapper::new(FactoryContext::new()))
     }
 
+    /// Takes a plugin's lot: its parked objects are freed when the module finishes.
+    pub(crate) fn adopt(&self, lot: Arc<Lot>) {
+        let mut lots = self.lots.lock();
+        // A lot nothing else holds and nothing is parked in can never be filled again.
+        lots.retain(|l| Arc::strong_count(l) > 1 || l.len() > 0);
+        lots.push(lot);
+    }
+
     /// Releases the factory, runs the exit hook and unloads: on the main thread.
     fn finish(mut self: Arc<Self>) {
         let Some(data) = Arc::get_mut(&mut self) else {
@@ -143,6 +154,10 @@ impl ModuleData {
             unsafe { exit() };
         }
         drop(data.library.take());
+        // No plugin code is left to reach a parked object.
+        for lot in data.lots.get_mut().drain(..) {
+            lot.free();
+        }
     }
 }
 
@@ -497,6 +512,7 @@ fn load(given: &Path, file: &Path, main: MainThreadMarker) -> Result<ModuleData,
         context: OnceLock::new(),
         context_given: std::sync::atomic::AtomicBool::new(false),
         library: Some(library),
+        lots: Mutex::new_initialized(Vec::new()),
     })
 }
 

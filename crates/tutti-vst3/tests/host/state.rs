@@ -778,7 +778,7 @@ fn a_context_string_with_a_nul_is_cut_there() {
 }
 
 #[test]
-fn a_plugin_that_releases_the_stream_once_too_often_leaves_the_host_sound_and_leaks_nothing() {
+fn a_plugin_that_releases_the_stream_once_too_often_leaves_the_host_sound_and_parks_nothing() {
     let (lib, mut plugin) = gain();
     lib.set_fault(fault::STATE_OVER_RELEASE | fault::STATE_NO_QUERY);
     let mut out = Cursor::new(Vec::new());
@@ -791,14 +791,14 @@ fn a_plugin_that_releases_the_stream_once_too_often_leaves_the_host_sound_and_le
         )
         .unwrap();
     assert_eq!(
-        plugin.leaked_objects(),
+        plugin.parked_objects(),
         0,
         "a single stray release leaves the count untouched"
     );
 }
 
 #[test]
-fn a_plugin_that_touches_the_streams_count_leaves_it_inert_and_counted() {
+fn a_plugin_that_touches_the_streams_count_leaves_it_inert_and_parked() {
     // A query that fails (a plain stream has no IStreamAttributes) touches nothing; one that answers is a
     // new reference the plugin may hold.
     let (lib, mut plugin) = gain();
@@ -807,39 +807,108 @@ fn a_plugin_that_touches_the_streams_count_leaves_it_inert_and_counted() {
         .state()
         .save_component(&mut Cursor::new(Vec::new()))
         .unwrap();
-    assert_eq!(plugin.leaked_objects(), 0);
+    assert_eq!(plugin.parked_objects(), 0);
     let context = StateContext::new(StateType::Project).with_name("x");
     plugin
         .state()
         .in_context(&context)
         .save_component(&mut Cursor::new(Vec::new()))
         .unwrap();
-    assert_eq!(plugin.leaked_objects(), 1);
+    assert_eq!(plugin.parked_objects(), 1);
     lib.set_fault(fault::STATE_OVER_RELEASE | fault::ATTRIBUTES_OVER_RELEASE);
     plugin
         .state()
         .in_context(&context)
         .save_component(&mut Cursor::new(Vec::new()))
         .unwrap();
-    assert_eq!(plugin.leaked_objects(), 2);
+    assert_eq!(
+        plugin.parked_objects(),
+        1,
+        "the touched stream is taken back and re-armed, not replaced"
+    );
 }
 
 #[test]
-fn a_stream_the_plugin_keeps_is_inert_and_leaked_not_freed() {
+fn a_thousand_contextual_saves_by_a_plugin_that_queries_for_stream_attributes_park_one_object() {
+    let (lib, mut plugin) = gain();
+    let full = StateContext::new(StateType::Project)
+        .with_name("Lead")
+        .with_file_stem("lead");
+    for _ in 0..1000 {
+        plugin
+            .state()
+            .in_context(&full)
+            .save_component(&mut Cursor::new(Vec::new()))
+            .unwrap();
+    }
+    assert_eq!(plugin.parked_objects(), 1);
+    // The parked stream is re-armed with each call's context: nothing of the earlier one is left.
+    let _ = lib.records();
+    while lib.take_text().is_some() {}
+    plugin
+        .state()
+        .in_context(&StateContext::new(StateType::Default))
+        .save_component(&mut Cursor::new(Vec::new()))
+        .unwrap();
+    let attrs = lib.of_kind(kind::STREAM_CONTEXT_ATTR);
+    assert_eq!(attrs.len(), 4);
+    assert_eq!(attrs.iter().filter(|r| r.b == 0).count(), 1, "{attrs:?}");
+    assert_eq!(plugin.parked_objects(), 1);
+}
+
+#[test]
+fn the_objects_of_a_dropped_plugin_are_freed_when_its_modules_last_holder_drops() {
+    use std::sync::Arc;
+    let lib = Lib::new();
+    let guard = Arc::new(());
+    let watch = Arc::downgrade(&guard);
+    let host = crate::fixture::host().with_notify({
+        let held = Arc::clone(&guard);
+        move |_| {
+            let _ = &held;
+        }
+    });
+    drop(guard);
+    let module = lib.open();
+    let factory = module.factory(crate::fixture::marker());
+    let mut plugin = factory
+        .create_plugin(&crate::fixture::class(GAIN_CLASS), &host, None)
+        .unwrap();
+    drop(host);
+    plugin
+        .state()
+        .in_context(&StateContext::new(StateType::Project).with_name("x"))
+        .save_component(&mut Cursor::new(Vec::new()))
+        .unwrap();
+    assert_eq!(plugin.parked_objects(), 1);
+    drop(plugin);
+    // The parked stream is still allocated (it holds the plugin's shared state, which holds the app's
+    // closure): a pointer a plugin kept stays valid while the library is loaded.
+    assert!(watch.upgrade().is_some());
+    drop(factory);
+    drop(module);
+    assert!(
+        watch.upgrade().is_none(),
+        "freed after the exit hook and the unload"
+    );
+}
+
+#[test]
+fn a_stream_the_plugin_keeps_is_inert_and_parked_not_freed() {
     let (lib, mut plugin) = gain();
     lib.set_fault(fault::STATE_KEEP_STREAM | fault::STATE_NO_QUERY);
     plugin
         .state()
         .save_component(&mut Cursor::new(Vec::new()))
         .unwrap();
-    assert_eq!(plugin.leaked_objects(), 1, "the plugin took a reference");
+    assert_eq!(plugin.parked_objects(), 1, "the plugin took a reference");
     assert_ne!(lib.state_late_write(), kResultOk, "and the stream refuses");
     lib.state_release();
-    assert_eq!(plugin.leaked_objects(), 1);
+    assert_eq!(plugin.parked_objects(), 1);
 }
 
 #[test]
-fn a_plugin_that_only_calls_its_streams_leaks_nothing() {
+fn a_plugin_that_only_calls_its_streams_parks_nothing() {
     let (lib, mut plugin) = gain();
     lib.set_fault(fault::STATE_NO_QUERY);
     let mut out = Cursor::new(Vec::new());
@@ -849,5 +918,5 @@ fn a_plugin_that_only_calls_its_streams_leaks_nothing() {
         .state()
         .load(&mut [1u8; 4].as_slice(), Some(&mut [2u8; 4].as_slice()))
         .unwrap();
-    assert_eq!(plugin.leaked_objects(), 0);
+    assert_eq!(plugin.parked_objects(), 0);
 }
