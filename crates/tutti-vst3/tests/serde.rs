@@ -165,7 +165,7 @@ fn the_mapping_the_context_and_the_small_records_round_trip() {
         param,
         1,
         channel,
-        Midi2Controller::new(3, true, 4).unwrap(),
+        Midi2Controller::from_parts(3, true, 4).unwrap(),
     ));
     round_trip(
         &ChannelContext::new()
@@ -193,12 +193,10 @@ fn the_range_types_serialize_as_their_raw_and_refuse_outside_it() {
         invalid: &[-1, 130, 300],
     });
     check_range_serde(&RangeContract {
-        new: |(bank, registered, index): (u8, bool, u8)| {
-            Midi2Controller::new(bank, registered, index)
-        },
-        get: <(u8, bool, u8)>::from,
-        valid: &[(0, false, 0), (127, true, 127)],
-        invalid: &[(128, false, 0), (0, true, 128)],
+        new: Midi2Controller::new,
+        get: Midi2Controller::get,
+        valid: &[0, 0x7FFF],
+        invalid: &[0x8000, u16::MAX],
     });
 }
 

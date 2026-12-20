@@ -117,28 +117,25 @@ fn a_controller_number_a_mapping_does_not_carry_is_not_a_controller_number() {
         CtrlNumber::from(ControllerNumber::new(74).unwrap()).get(),
         74
     );
-    assert_eq!(CtrlNumber::try_from(130).unwrap_err().raw(), 130);
+    assert_eq!(CtrlNumber::try_from(130).unwrap_err().0, 130);
     assert_eq!(i16::from(CtrlNumber::PITCH_BEND), 129);
 }
 
 #[test]
 fn a_midi2_controller_holds_seven_bits_of_bank_and_index() {
     check_range_contract(&RangeContract {
-        new: |(bank, registered, index): (u8, bool, u8)| {
-            Midi2Controller::new(bank, registered, index)
-        },
-        get: <(u8, bool, u8)>::from,
-        valid: &[(0, false, 0), (127, true, 127), (3, true, 4)],
-        invalid: &[(128, false, 0), (0, true, 128), (255, false, 255)],
+        new: Midi2Controller::new,
+        get: Midi2Controller::get,
+        valid: &[0, 0x7FFF, 0x0384],
+        invalid: &[0x8000, u16::MAX],
     });
-    let c = Midi2Controller::new(3, true, 4).unwrap();
+    let c = Midi2Controller::from_parts(3, true, 4).unwrap();
     assert_eq!((c.bank(), c.registered(), c.index()), (3, true, 4));
-    assert_eq!(
-        Midi2Controller::try_from((128, false, 0))
-            .unwrap_err()
-            .raw(),
-        (128, false, 0)
-    );
+    assert_eq!(c.get(), 0x0384);
+    assert_eq!(Midi2Controller::new(c.get()), Some(c));
+    for (bank, index) in [(128, 0), (0, 128), (255, 255)] {
+        assert_eq!(Midi2Controller::from_parts(bank, false, index), None);
+    }
 }
 
 #[test]
@@ -173,13 +170,13 @@ fn a_plugin_with_the_new_interface_lists_its_assignments_and_has_no_old_call() {
                 ParamId::new(7),
                 0,
                 ch(0),
-                Midi2Controller::new(1, true, 2).unwrap()
+                Midi2Controller::from_parts(1, true, 2).unwrap()
             ),
             Midi2Assignment::new(
                 ParamId::new(9),
                 0,
                 ch(15),
-                Midi2Controller::new(3, false, 4).unwrap()
+                Midi2Controller::from_parts(3, false, 4).unwrap()
             ),
         ]
     );
@@ -303,7 +300,7 @@ fn the_reserved_bit_of_a_controller_is_not_read() {
         .collect();
     assert_eq!(
         list[1].controller,
-        Midi2Controller::new(3, false, 4).unwrap()
+        Midi2Controller::from_parts(3, false, 4).unwrap()
     );
 }
 
@@ -350,7 +347,7 @@ fn live_input_reaches_the_old_interface() {
     );
     assert_eq!(
         learn
-            .live_midi2(0, ch(0), Midi2Controller::new(1, true, 1).unwrap())
+            .live_midi2(0, ch(0), Midi2Controller::from_parts(1, true, 1).unwrap())
             .unwrap_err()
             .kind(),
         ErrorKind::Unsupported
@@ -363,7 +360,11 @@ fn live_input_reaches_the_new_interface_with_the_controller_whole() {
     let mut learn = p.midi_learn().unwrap();
     assert!(learn.has_midi2());
     learn
-        .live_midi2(2, ch(5), Midi2Controller::new(127, true, 100).unwrap())
+        .live_midi2(
+            2,
+            ch(5),
+            Midi2Controller::from_parts(127, true, 100).unwrap(),
+        )
         .unwrap();
     learn.live_midi1(3, ch(6), CtrlNumber::PITCH_BEND).unwrap();
     let calls = lib.of_kind(kind::EXTRA_CALL);
@@ -407,7 +408,7 @@ fn a_plugin_that_is_not_learning_answers_false_and_another_refusal_is_an_error()
     assert!(!learn.live_midi1(0, ch(0), c).unwrap());
     assert!(
         !learn
-            .live_midi2(0, ch(0), Midi2Controller::new(1, true, 1).unwrap())
+            .live_midi2(0, ch(0), Midi2Controller::from_parts(1, true, 1).unwrap())
             .unwrap()
     );
     let (_lib, mut p) = legacy(extra_fault::LEARN_REFUSES);
@@ -432,8 +433,8 @@ fn a_plugin_without_the_interfaces_has_neither_view() {
 
 #[test]
 fn a_controller_or_bank_above_the_range_is_not_a_controller() {
-    assert_eq!(Midi2Controller::new(128, false, 0), None);
-    assert_eq!(Midi2Controller::new(0, false, 128), None);
-    let c = Midi2Controller::new(127, true, 127).unwrap();
+    assert_eq!(Midi2Controller::from_parts(128, false, 0), None);
+    assert_eq!(Midi2Controller::from_parts(0, false, 128), None);
+    let c = Midi2Controller::from_parts(127, true, 127).unwrap();
     assert_eq!((c.bank(), c.registered(), c.index()), (127, true, 127));
 }

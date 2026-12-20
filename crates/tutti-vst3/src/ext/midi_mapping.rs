@@ -70,7 +70,7 @@ use std::marker::PhantomData;
 
 use tutti_midi1::MidiChannel;
 use tutti_midi1::control_change::ControllerNumber;
-use tutti_units::ParamId;
+use tutti_units::{ParamId, Unit};
 use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::Vst::{
     IMidiLearn, IMidiLearn2, IMidiLearn2Trait, IMidiLearnTrait, IMidiMapping, IMidiMapping2,
@@ -91,12 +91,12 @@ use crate::tresult::{Reading, only_ok, read, refusal};
 /// A MIDI 1.0 controller number as a mapping carries it (`CtrlNumber`, an `int16`): `0..kCountCtrlNumber`, the
 /// 128 controllers and past them the channel pressure and the pitch bend (`ivstmidicontrollers.h`).
 ///
-/// The numbers from `kCtrlProgramChange` (130) on are "extra for kLegacyMIDICCOutEvent": a mapping never
+/// The numbers from `kCtrlProgramChange` (130) on are "extra for kLegacyMIDICCOut Event": a mapping never
 /// carries them, so they are the constants of [`LegacyMidiCcOut`](crate::events::LegacyMidiCcOut), and the
 /// validator calls a plugin's answer for one "a wrong ControllerNumbers value (bigger than the max)".
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "i16", into = "i16"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(min = 0, max = 129))]
+#[unit(Serde(feature = "serde"))]
 pub struct CtrlNumber(i16);
 
 impl CtrlNumber {
@@ -106,22 +106,6 @@ impl CtrlNumber {
     pub const AFTER_TOUCH: Self = Self(128);
     /// Pitch bend (`kPitchBend`).
     pub const PITCH_BEND: Self = Self(129);
-
-    /// A controller number, or `None` for one outside `0..`[`COUNT`](Self::COUNT).
-    #[must_use]
-    pub const fn new(raw: i16) -> Option<Self> {
-        if raw >= 0 && raw < Self::COUNT {
-            Some(Self(raw))
-        } else {
-            None
-        }
-    }
-
-    /// The number the plugin uses.
-    #[must_use]
-    pub const fn get(self) -> i16 {
-        self.0
-    }
 }
 
 impl From<ControllerNumber> for CtrlNumber {
@@ -130,144 +114,62 @@ impl From<ControllerNumber> for CtrlNumber {
     }
 }
 
-impl From<CtrlNumber> for i16 {
-    fn from(n: CtrlNumber) -> i16 {
-        n.0
-    }
-}
-
-/// The error of [`CtrlNumber`]'s `TryFrom<i16>`: the number is outside `0..130`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CtrlNumberOutOfRange(i16);
-
-impl CtrlNumberOutOfRange {
-    /// The number that was refused.
-    #[must_use]
-    pub const fn raw(self) -> i16 {
-        self.0
-    }
-}
-
-impl fmt::Display for CtrlNumberOutOfRange {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "the MIDI controller number {:?} is not in 0..130, which a mapping carries",
-            self.0
-        )
-    }
-}
-
-impl std::error::Error for CtrlNumberOutOfRange {}
-
-impl TryFrom<i16> for CtrlNumber {
-    type Error = CtrlNumberOutOfRange;
-
-    fn try_from(raw: i16) -> Result<Self, Self::Error> {
-        Self::new(raw).ok_or(CtrlNumberOutOfRange(raw))
-    }
-}
-
-/// A MIDI 2.0 registered or assignable controller (`Midi2Controller`): a bank and an index, 7 bits each.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(
-    feature = "serde",
-    serde(try_from = "(u8, bool, u8)", into = "(u8, bool, u8)")
-)]
-pub struct Midi2Controller {
-    bank: u8,
-    registered: bool,
-    index: u8,
-}
+/// A MIDI 2.0 registered or assignable controller (`Midi2Controller`): a bank and an index, 7 bits each, and
+/// whether it is a registered one.
+///
+/// The value is the 15 bits `bank << 8 | registered << 7 | index`: [`new`](Self::new) and [`get`](Self::get)
+/// take and give them, and [`from_parts`](Self::from_parts) builds one from the three parts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
+#[unit(range(bits = 15))]
+#[unit(Serde(feature = "serde"))]
+pub struct Midi2Controller(u16);
 
 impl Midi2Controller {
     /// The controller `index` of `bank`, registered or assignable; `None` for a bank or index above 127.
     #[must_use]
-    pub const fn new(bank: u8, registered: bool, index: u8) -> Option<Self> {
+    pub const fn from_parts(bank: u8, registered: bool, index: u8) -> Option<Self> {
         if bank > 127 || index > 127 {
             None
         } else {
-            Some(Self {
-                bank,
-                registered,
-                index,
-            })
+            Some(Self(
+                (bank as u16) << 8 | (registered as u16) << 7 | index as u16,
+            ))
         }
     }
 
     /// The bank (the most significant byte of the controller).
     #[must_use]
     pub const fn bank(self) -> u8 {
-        self.bank
+        (self.0 >> 8) as u8
     }
 
     /// Whether the controller is a registered one, else an assignable one.
     #[must_use]
     pub const fn registered(self) -> bool {
-        self.registered
+        self.0 >> 7 & 1 == 1
     }
 
     /// The index within the bank (the least significant byte).
     #[must_use]
     pub const fn index(self) -> u8 {
-        self.index
+        (self.0 & 0x7F) as u8
     }
 
     fn raw(self) -> RawMidi2Controller {
         let mut raw = RawMidi2Controller { __bits0: [0; 2] };
-        raw.set_bank(self.bank);
-        raw.set_registered(u8::from(self.registered));
-        raw.set_index(self.index);
+        raw.set_bank(self.bank());
+        raw.set_registered(u8::from(self.registered()));
+        raw.set_index(self.index());
         raw
     }
 
     /// The controller of the generated struct: a 7-bit bank and a 7-bit index cannot be out of range.
     fn from_raw(raw: RawMidi2Controller) -> Self {
-        Self {
-            bank: raw.bank(),
-            registered: raw.registered() != 0,
-            index: raw.index(),
-        }
-    }
-}
-
-/// The error of [`Midi2Controller`]'s `TryFrom<(u8, bool, u8)>`: the bank or the index is above 127.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Midi2ControllerOutOfRange((u8, bool, u8));
-
-impl Midi2ControllerOutOfRange {
-    /// The bank, the registered flag and the index that were refused.
-    #[must_use]
-    pub const fn raw(self) -> (u8, bool, u8) {
-        self.0
-    }
-}
-
-impl fmt::Display for Midi2ControllerOutOfRange {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "the MIDI 2.0 controller {:?} has a bank or index above 127",
-            self.0
+        Self(
+            (u16::from(raw.bank()) << 8)
+                | (u16::from(raw.registered() != 0) << 7)
+                | u16::from(raw.index()),
         )
-    }
-}
-
-impl std::error::Error for Midi2ControllerOutOfRange {}
-
-impl TryFrom<(u8, bool, u8)> for Midi2Controller {
-    type Error = Midi2ControllerOutOfRange;
-
-    fn try_from((bank, registered, index): (u8, bool, u8)) -> Result<Self, Self::Error> {
-        Self::new(bank, registered, index)
-            .ok_or(Midi2ControllerOutOfRange((bank, registered, index)))
-    }
-}
-
-impl From<Midi2Controller> for (u8, bool, u8) {
-    fn from(c: Midi2Controller) -> Self {
-        (c.bank, c.registered, c.index)
     }
 }
 

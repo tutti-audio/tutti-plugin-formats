@@ -50,12 +50,10 @@ fn the_midi_mapping_numbers_keep_the_contract() {
         invalid: &[-1, 130, 300],
     });
     check_range_contract(&RangeContract {
-        new: |(bank, registered, index): (u8, bool, u8)| {
-            Midi2Controller::new(bank, registered, index)
-        },
-        get: <(u8, bool, u8)>::from,
-        valid: &[(0, false, 0), (127, true, 127)],
-        invalid: &[(128, false, 0), (0, true, 128)],
+        new: Midi2Controller::new,
+        get: Midi2Controller::get,
+        valid: &[0, 0x7FFF],
+        invalid: &[0x8000, u16::MAX],
     });
 }
 

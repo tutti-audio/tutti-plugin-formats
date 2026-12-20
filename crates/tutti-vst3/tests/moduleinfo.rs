@@ -643,10 +643,14 @@ fn the_records_round_trip_through_serde() {
 
 #[test]
 fn a_scale_factor_is_finite_and_above_zero() {
-    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.0] {
-        assert!(ScaleFactor::new(bad).is_none(), "{bad}");
-        assert!(ScaleFactor::try_from(bad).is_err(), "{bad}");
-    }
+    tutti_test_support::range_contract::check_range_contract(
+        &tutti_test_support::range_contract::RangeContract {
+            new: ScaleFactor::new,
+            get: ScaleFactor::get,
+            valid: &[1.0, 2.0, 0.5, f64::MIN_POSITIVE, f64::MAX],
+            invalid: &[f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.0],
+        },
+    );
     let two = ScaleFactor::new(2.0).unwrap();
     assert_eq!(f64::from(two), 2.0);
     // A snapshot, and so a `ModuleInfo`, always equals itself: no NaN can be in one.

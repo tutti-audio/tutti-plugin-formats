@@ -115,6 +115,8 @@ mod reader;
 use std::fmt;
 use std::str::FromStr;
 
+use tutti_units::Unit;
+
 use crate::factory::{
     Cardinality, Category, ClassFlags, ClassInfo, FactoryFlags, FactoryInfo, InfoSource,
 };
@@ -203,43 +205,10 @@ impl ModuleClass {
 /// assert!(ScaleFactor::new(f64::NAN).is_none());
 /// assert!(ScaleFactor::new(0.0).is_none());
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(into = "f64", try_from = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Unit)]
+#[unit(range(what = "finite and above zero", valid = |raw| raw.is_finite() && raw > 0.0))]
+#[unit(Serde(feature = "serde"))]
 pub struct ScaleFactor(f64);
-
-impl ScaleFactor {
-    /// The scale factor `value`, or `None` unless it is finite and above zero.
-    #[must_use]
-    pub fn new(value: f64) -> Option<ScaleFactor> {
-        (value.is_finite() && value > 0.0).then_some(ScaleFactor(value))
-    }
-
-    /// The number.
-    #[must_use]
-    pub fn get(self) -> f64 {
-        self.0
-    }
-}
-
-impl From<ScaleFactor> for f64 {
-    fn from(scale: ScaleFactor) -> f64 {
-        scale.0
-    }
-}
-
-/// The number is not a scale factor: it is not finite, or not above zero.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("a scale factor is finite and above zero")]
-pub struct ScaleFactorError;
-
-impl TryFrom<f64> for ScaleFactor {
-    type Error = ScaleFactorError;
-
-    fn try_from(value: f64) -> Result<Self, ScaleFactorError> {
-        ScaleFactor::new(value).ok_or(ScaleFactorError)
-    }
-}
 
 /// A snapshot image of a class (`Snapshots` of a class).
 #[derive(Clone, Debug, PartialEq)]
