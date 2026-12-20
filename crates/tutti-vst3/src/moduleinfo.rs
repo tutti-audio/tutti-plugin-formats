@@ -3,7 +3,7 @@
 //!
 //! The file is `Contents/Resources/moduleinfo.json` ([`bundle::module_info_path`](crate::module::bundle::module_info_path)):
 //! the same facts as the module's factory, plus the class snapshots and an optional list of compatible
-//! classes. [`parse`] reads its text; reading the file is the app's. A module with no such file has to be
+//! classes. Parsing a `str` (`text.parse::<ModuleInfo>()`, [`FromStr`](ModuleInfo#impl-FromStr-for-ModuleInfo)) reads its text; reading the file is the app's. A module with no such file has to be
 //! loaded to learn its classes. The module is behind the opt-in `moduleinfo` feature.
 //!
 //! # Using it
@@ -11,7 +11,7 @@
 //! 1. Read the file at [`bundle::module_info_path`](crate::module::bundle::module_info_path) into a string. The
 //!    binding does no file I/O here and does not limit the size: bound it as you read (16 MiB is far above any
 //!    real file).
-//! 2. [`parse`] gives a [`ModuleInfo`]: the module's name and version, the factory's information, its
+//! 2. `text.parse::<ModuleInfo>()` gives a [`ModuleInfo`]: the module's name and version, the factory's information, its
 //!    [`classes`](ModuleInfo::classes) and the [`compatibility`](ModuleInfo::compatibility) entries. A
 //!    [`ModuleClass::class`] is a [`ClassInfo`] with [`InfoSource::ModuleInfo`], the record the factory would give
 //!    ([`Factory::class_infos`](crate::factory::Factory::class_infos)) without loading the module.
@@ -67,7 +67,7 @@
 //! # Untrusted input
 //!
 //! A bundle is untrusted. The caller bounds the size of the file it reads (16 MiB is far above any real one):
-//! [`parse`] holds the whole parsed tree in memory and does not limit the text it is given. Nesting is bounded
+//! Parsing holds the whole parsed tree in memory and does not limit the text it is given. Nesting is bounded
 //! (64 levels): deeper text is a [`ModuleInfoErrorKind::Syntax`] error. A [`Snapshot::path`] is text from the file: it may
 //! hold `..` or an absolute path, and a caller that opens it joins and checks it first.
 //!
@@ -75,7 +75,7 @@
 //!
 //! ```
 //! use tutti_vst3::factory::InfoSource;
-//! use tutti_vst3::moduleinfo;
+//! use tutti_vst3::moduleinfo::{self, ModuleInfo};
 //!
 //! let text = r#"{
 //!   "Name": "Synth",
@@ -101,7 +101,7 @@
 //!     },
 //!   ],
 //! }"#;
-//! let info = moduleinfo::parse(text)?;
+//! let info: ModuleInfo = text.parse()?;
 //! assert_eq!(info.name, "Synth");
 //! let class = &info.classes[0].class;
 //! assert_eq!(class.name, "Synth");
@@ -113,6 +113,7 @@
 mod reader;
 
 use std::fmt;
+use std::str::FromStr;
 
 use crate::factory::{
     Cardinality, Category, ClassFlags, ClassInfo, FactoryFlags, FactoryInfo, InfoSource,
@@ -404,30 +405,34 @@ impl From<ModuleInfoError> for crate::Error {
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::moduleinfo::{self, ModuleInfoErrorKind};
+/// use tutti_vst3::moduleinfo::{ModuleInfo, ModuleInfoErrorKind};
 ///
 /// // A key the top level does not know is an error, with its position.
-/// let error = moduleinfo::parse("{\n  \"Colour\": 1,\n}").unwrap_err();
+/// let error = "{\n  \"Colour\": 1,\n}".parse::<ModuleInfo>().unwrap_err();
 /// assert_eq!(error.kind(), ModuleInfoErrorKind::UnexpectedKey);
 /// assert_eq!((error.line(), error.column()), (2, 3));
 /// ```
-pub fn parse(text: &str) -> Result<ModuleInfo, ModuleInfoError> {
-    let located = |kind, message, key: Option<&str>, offset: usize| {
-        let before = &text[..offset.min(text.len())];
-        let line = 1 + before.matches('\n').count();
-        let column = 1 + before.rsplit('\n').next().map_or(0, |l| l.chars().count());
-        ModuleInfoError {
-            kind,
-            message,
-            key: key.map(str::to_owned),
-            offset,
-            line,
-            column,
-        }
-    };
-    let root = reader::parse(text)
-        .map_err(|e| located(ModuleInfoErrorKind::Syntax, e.message, None, e.at))?;
-    Builder { located: &located }.module_info(&root)
+impl FromStr for ModuleInfo {
+    type Err = ModuleInfoError;
+
+    fn from_str(text: &str) -> Result<Self, ModuleInfoError> {
+        let located = |kind, message, key: Option<&str>, offset: usize| {
+            let before = &text[..offset.min(text.len())];
+            let line = 1 + before.matches('\n').count();
+            let column = 1 + before.rsplit('\n').next().map_or(0, |l| l.chars().count());
+            ModuleInfoError {
+                kind,
+                message,
+                key: key.map(str::to_owned),
+                offset,
+                line,
+                column,
+            }
+        };
+        let root = reader::parse(text)
+            .map_err(|e| located(ModuleInfoErrorKind::Syntax, e.message, None, e.at))?;
+        Builder { located: &located }.module_info(&root)
+    }
 }
 
 type Located<'a> =

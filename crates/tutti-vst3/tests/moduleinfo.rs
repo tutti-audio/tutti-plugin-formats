@@ -1,4 +1,4 @@
-//! `moduleinfo::parse` against Steinberg's own output and the accept and refuse rules of the SDK's parser
+//! `ModuleInfo::from_str` against Steinberg's own output and the accept and refuse rules of the SDK's parser
 //! (`public.sdk/source/vst/moduleinfo/moduleinfoparser.cpp`).
 #![cfg(feature = "moduleinfo")]
 
@@ -92,7 +92,7 @@ const COMPACT: &str = r#"{"Name": "M","Version": "1","Factory Info": {"Vendor": 
 
 #[test]
 fn steinbergs_beautified_output_is_read_into_its_records() {
-    let info = moduleinfo::parse(&steinbergs_output()).unwrap();
+    let info = str::parse::<ModuleInfo>(&steinbergs_output()).unwrap();
     assert_eq!(
         (info.name.as_str(), info.version.as_str()),
         ("Synth", "1.2.3")
@@ -142,7 +142,7 @@ fn steinbergs_beautified_output_is_read_into_its_records() {
 
 #[test]
 fn steinbergs_compact_output_is_read() {
-    let info = moduleinfo::parse(COMPACT).unwrap();
+    let info = str::parse::<ModuleInfo>(COMPACT).unwrap();
     assert_eq!(info.name, "M");
     assert!(info.classes.is_empty() && info.compatibility.is_empty());
     assert_eq!(info.factory.flags, FactoryFlags::empty());
@@ -156,11 +156,11 @@ fn module(top: &str, factory: &str, class: &str) -> String {
 }
 
 fn kind(text: &str) -> ModuleInfoErrorKind {
-    moduleinfo::parse(text).expect_err(text).kind()
+    str::parse::<ModuleInfo>(text).expect_err(text).kind()
 }
 
 fn read(text: &str) -> ModuleInfo {
-    moduleinfo::parse(text).unwrap_or_else(|e| panic!("{e}: {text}"))
+    str::parse::<ModuleInfo>(text).unwrap_or_else(|e| panic!("{e}: {text}"))
 }
 
 #[test]
@@ -193,9 +193,10 @@ fn the_top_level_needs_four_keys_and_allows_no_other() {
         r#""Classes": []"#,
     ];
     let keys = ["Name", "Version", "Factory Info", "Classes"];
-    assert!(moduleinfo::parse(&format!("{{ {} }}", members(&parts, None))).is_ok());
+    assert!(str::parse::<ModuleInfo>(&format!("{{ {} }}", members(&parts, None))).is_ok());
     for (i, key) in keys.iter().enumerate() {
-        let error = moduleinfo::parse(&format!("{{ {} }}", members(&parts, Some(i)))).unwrap_err();
+        let error =
+            str::parse::<ModuleInfo>(&format!("{{ {} }}", members(&parts, Some(i)))).unwrap_err();
         assert_eq!(error.kind(), ModuleInfoErrorKind::MissingKey, "{key}");
         assert_eq!(error.key(), Some(*key));
     }
@@ -274,9 +275,9 @@ fn factory_info_needs_its_four_keys_and_ignores_the_rest() {
     let with = |body: &str| {
         format!(r#"{{ "Name": "M", "Version": "1", "Factory Info": {{ {body} }}, "Classes": [] }}"#)
     };
-    assert!(moduleinfo::parse(&with(&members(&parts, None))).is_ok());
+    assert!(str::parse::<ModuleInfo>(&with(&members(&parts, None))).is_ok());
     for (i, key) in keys.iter().enumerate() {
-        let error = moduleinfo::parse(&with(&members(&parts, Some(i)))).unwrap_err();
+        let error = str::parse::<ModuleInfo>(&with(&members(&parts, Some(i)))).unwrap_err();
         assert_eq!(error.kind(), ModuleInfoErrorKind::MissingKey, "{key}");
         assert_eq!(error.key(), Some(*key));
     }
@@ -352,9 +353,9 @@ fn a_class_needs_eight_keys_and_allows_no_other() {
     let with = |body: &str| {
         format!(r#"{{ "Name": "M", "Version": "1", {FACTORY}, "Classes": [ {{ {body} }} ] }}"#)
     };
-    assert!(moduleinfo::parse(&with(&members(&parts, None))).is_ok());
+    assert!(str::parse::<ModuleInfo>(&with(&members(&parts, None))).is_ok());
     for (i, key) in keys.iter().enumerate() {
-        let error = moduleinfo::parse(&with(&members(&parts, Some(i)))).unwrap_err();
+        let error = str::parse::<ModuleInfo>(&with(&members(&parts, Some(i)))).unwrap_err();
         assert_eq!(error.kind(), ModuleInfoErrorKind::MissingKey, "{key}");
         assert_eq!(error.key(), Some(*key));
     }
@@ -606,7 +607,7 @@ fn text_that_is_not_json5_is_a_syntax_error_with_its_position() {
     for text in ["", "{", "{\"Name\": }", "[]x", "{\"Name\": \"a\\x\"}"] {
         assert_eq!(kind(text), ModuleInfoErrorKind::Syntax, "{text:?}");
     }
-    let error = moduleinfo::parse("{\n  \"Name\": \"M\",\n  \"Version\" 1\n}").unwrap_err();
+    let error = str::parse::<ModuleInfo>("{\n  \"Name\": \"M\",\n  \"Version\" 1\n}").unwrap_err();
     assert_eq!(error.kind(), ModuleInfoErrorKind::Syntax);
     assert_eq!((error.line(), error.column()), (3, 13));
     assert_eq!(error.offset(), 29);
@@ -622,7 +623,7 @@ fn text_that_is_not_json5_is_a_syntax_error_with_its_position() {
 #[test]
 fn an_error_names_its_key_and_position() {
     let text = "{\n  \"Colour\": 1,\n}";
-    let error = moduleinfo::parse(text).unwrap_err();
+    let error = str::parse::<ModuleInfo>(text).unwrap_err();
     assert_eq!(error.kind(), ModuleInfoErrorKind::UnexpectedKey);
     assert_eq!(error.key(), Some("Colour"));
     assert_eq!((error.line(), error.column()), (2, 3));
@@ -634,7 +635,7 @@ fn an_error_names_its_key_and_position() {
 #[cfg(feature = "serde")]
 #[test]
 fn the_records_round_trip_through_serde() {
-    let info = moduleinfo::parse(&steinbergs_output()).unwrap();
+    let info = str::parse::<ModuleInfo>(&steinbergs_output()).unwrap();
     let json = serde_json::to_string(&info).unwrap();
     let back: ModuleInfo = serde_json::from_str(&json).unwrap();
     assert_eq!(back, info);
@@ -694,7 +695,7 @@ fn a_raw_tab_or_nul_in_a_string_is_a_syntax_error() {
 #[test]
 fn the_crate_error_carries_the_parsers_with_its_position() {
     use std::error::Error as _;
-    let error = moduleinfo::parse("{\n  \"Colour\": 1,\n}").unwrap_err();
+    let error = str::parse::<ModuleInfo>("{\n  \"Colour\": 1,\n}").unwrap_err();
     let crate_error = tutti_vst3::Error::from(error.clone());
     assert_eq!(crate_error.kind(), tutti_vst3::ErrorKind::Malformed);
     assert_eq!(crate_error.operation(), tutti_vst3::Operation::ModuleInfo);
