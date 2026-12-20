@@ -11,7 +11,9 @@ use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, UNKNOWN_CLASS, fault, kind};
 
 use crate::blocks::{self, Io, METER, Opts, Synth};
-use crate::fixture::{FRAMES, Lib, capacities, class, host, make, make_with, marker, rig, setup};
+use crate::fixture::{
+    Bare, FRAMES, Lib, capacities, class, host, make, make_with, marker, rig, setup,
+};
 
 #[test]
 fn a_negative_class_count_is_malformed() {
@@ -110,75 +112,40 @@ fn a_failing_module_exit_is_recorded_and_harmless() {
     assert_eq!(again.factory(marker()).class_infos().unwrap().len(), 4);
 }
 
-/// Patches every occurrence of the symbol name `from` in a library's bytes to `to` (a name of the same length).
-fn rename_symbol(bytes: &mut [u8], from: &[u8], to: &[u8]) {
-    assert_eq!(from.len(), to.len());
-    let mut patched = 0;
-    let mut at = 0;
-    while let Some(found) = bytes[at..].windows(from.len()).position(|w| w == from) {
-        bytes[at + found..at + found + to.len()].copy_from_slice(to);
-        at += found + to.len();
-        patched += 1;
-    }
-    assert!(
-        patched > 0,
-        "the symbol {:?} is in the library",
-        String::from_utf8_lossy(from)
-    );
-}
-
-/// The module hooks of this OS, as the SDK's module loaders name them: `(entry, exit, mandatory)`. Linux and
-/// macOS modules must export both; a Windows module's `InitDll` and `ExitDll` are optional.
-#[cfg(target_os = "linux")]
-const HOOKS: (&[u8], &[u8], bool) = (b"ModuleEntry\0", b"ModuleExit\0", true);
-#[cfg(target_os = "macos")]
-const HOOKS: (&[u8], &[u8], bool) = (b"bundleEntry\0", b"bundleExit\0", true);
-#[cfg(windows)]
-const HOOKS: (&[u8], &[u8], bool) = (b"InitDll\0", b"ExitDll\0", false);
-
-fn broken(name: &[u8]) -> Vec<u8> {
-    let mut broken = name.to_vec();
-    let at = broken.len() - 2;
-    broken[at] = b'z';
-    broken
-}
+/// Whether this OS's loader requires the module's entry and exit hooks (Linux and macOS: both; Windows:
+/// `InitDll` and `ExitDll` are optional).
+const HOOKS_MANDATORY: bool = !cfg!(windows);
 
 #[test]
 fn a_library_without_the_factory_symbol_is_incompatible() {
-    let lib = Lib::with_bytes(|bytes| {
-        rename_symbol(bytes, b"GetPluginFactory\0", b"GetPluginFactorz\0");
-    });
-    let error = Module::open(marker(), &lib.bundle).unwrap_err();
+    let bare = Bare::new(true, true, false);
+    let error = Module::open(marker(), &bare.bundle).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Incompatible);
     assert_eq!(error.operation(), Operation::Open);
 }
 
 #[test]
-fn a_library_without_a_hook_the_os_requires_is_incompatible_and_one_without_an_optional_hook_loads()
-{
-    let (entry, exit, mandatory) = HOOKS;
-    for name in [entry, exit] {
-        let lib = Lib::with_bytes(|bytes| rename_symbol(bytes, name, &broken(name)));
-        let opened = Module::open(marker(), &lib.bundle);
-        if mandatory {
-            let error = opened.unwrap_err();
-            assert_eq!(
-                error.kind(),
-                ErrorKind::Incompatible,
-                "{:?}",
-                String::from_utf8_lossy(name)
-            );
-            assert_eq!(error.operation(), Operation::Open);
-            assert_eq!(
-                lib.counts().module_entry,
-                0,
-                "a module that lacks a hook never runs its entry"
-            );
+fn a_library_without_a_hook_the_os_requires_is_incompatible_and_one_without_an_optional_hook_goes_on()
+ {
+    // The factory exists in each library and answers null: a library that passes the hook check is therefore
+    // `Malformed` at the factory, one that fails it `Incompatible`, so the two outcomes tell the checks apart.
+    for (entry, exit) in [(false, true), (true, false), (false, false)] {
+        let bare = Bare::new(entry, exit, true);
+        let error = Module::open(marker(), &bare.bundle).unwrap_err();
+        assert_eq!(error.operation(), Operation::Open);
+        let expected = if HOOKS_MANDATORY {
+            ErrorKind::Incompatible
         } else {
-            let module = opened.expect("a hook the OS does not require");
-            assert_eq!(module.factory(marker()).class_infos().unwrap().len(), 4);
-        }
+            ErrorKind::Malformed
+        };
+        assert_eq!(error.kind(), expected, "entry {entry}, exit {exit}");
     }
+    let bare = Bare::new(true, true, true);
+    assert_eq!(
+        Module::open(marker(), &bare.bundle).unwrap_err().kind(),
+        ErrorKind::Malformed,
+        "both hooks present: the factory's null answer is what fails"
+    );
 }
 
 #[test]

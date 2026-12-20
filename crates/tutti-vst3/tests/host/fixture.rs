@@ -305,6 +305,90 @@ impl Lib {
     }
 }
 
+/// A library built for one test from a few lines of source, exporting exactly the module symbols asked for: a
+/// library that lacks a symbol really lacks it, on every OS's loader (a byte-patched name would leave the
+/// macOS export trie, which `dlsym` reads, intact).
+pub(crate) struct Bare {
+    dir: PathBuf,
+    pub(crate) bundle: PathBuf,
+}
+
+impl Bare {
+    /// A bundle whose library exports the OS's entry hook, its exit hook and `GetPluginFactory` (which
+    /// answers null) as asked.
+    pub(crate) fn new(entry: bool, exit: bool, factory: bool) -> Bare {
+        let (entry_name, exit_name, abi, entry_args) = if cfg!(target_os = "macos") {
+            ("bundleEntry", "bundleExit", "C", "_bundle: *mut u8")
+        } else if cfg!(windows) {
+            ("InitDll", "ExitDll", "system", "")
+        } else {
+            ("ModuleEntry", "ModuleExit", "C", "_handle: *mut u8")
+        };
+        let mut source = String::new();
+        for (wanted, name, args, result) in [
+            (entry, entry_name, entry_args, "bool"),
+            (exit, exit_name, "", "bool"),
+            (factory, "GetPluginFactory", "", "*mut u8"),
+        ] {
+            if wanted {
+                let value = if result == "bool" {
+                    "true"
+                } else {
+                    "std::ptr::null_mut()"
+                };
+                source += &format!(
+                    "#[unsafe(no_mangle)] pub extern \"{abi}\" fn {name}({args}) -> {result} {{ {value} }}\n"
+                );
+            }
+        }
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "tutti-vst3-bare-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let bundle = dir.join(format!("{BUNDLE}.vst3"));
+        let binary = binary_in(&bundle, BUNDLE);
+        std::fs::create_dir_all(binary.parent().expect("the binary has a directory"))
+            .expect("a bundle directory");
+        #[cfg(target_os = "macos")]
+        std::fs::write(
+            bundle.join("Contents").join("Info.plist"),
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n\
+                 <key>CFBundleExecutable</key><string>{BUNDLE}</string>\n\
+                 <key>CFBundleIdentifier</key><string>invalid.tutti.test</string>\n\
+                 <key>CFBundlePackageType</key><string>BNDL</string>\n</dict></plist>\n"
+            ),
+        )
+        .expect("an Info.plist");
+        let src = dir.join("bare.rs");
+        std::fs::write(&src, source).expect("the source");
+        let status = std::process::Command::new("rustc")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args([
+                "--edition",
+                "2024",
+                "--crate-type",
+                "cdylib",
+                "--crate-name",
+                "bare",
+            ])
+            .args(["-A", "warnings", "-o"])
+            .arg(&binary)
+            .arg(&src)
+            .status()
+            .expect("rustc runs");
+        assert!(status.success(), "rustc built the bare library");
+        Bare { dir, bundle }
+    }
+}
+
+impl Drop for Bare {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 impl Drop for Lib {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
