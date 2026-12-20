@@ -2,41 +2,57 @@
 //! parameter, and the live MIDI input a plugin may learn from.
 //!
 //! VST 3 has no MIDI controller events: a host turns a controller message into a change of the parameter the
-//! plugin names for it. The plugin names them through [`PluginMidiMapping`]: [`assignment`] asks for one
-//! controller of one channel, [`midi1_assignments`] and [`midi2_assignments`] list every assignment (MIDI 1.0 controllers
-//! and MIDI 2.0 registered and assignable controllers; VST 3.8.0). A MIDI 2.0 capable host asks for the
-//! 3.8.0 interface first and falls back to the old one: [`kind`] says which the plugin has.
+//! plugin names for it. The plugin names them through [`PluginMidiMapping`]: [`assignment`] asks `IMidiMapping`
+//! for one controller of one channel; [`midi1_assignments`] and [`midi2_assignments`] ask `IMidiMapping2` (VST
+//! 3.8.0) to list every assignment (MIDI 1.0 controllers, and MIDI 2.0 registered and assignable controllers).
+//! Each call needs its own interface and is [`ErrorKind::Unsupported`] without it: a MIDI 2.0 capable host asks
+//! for the 3.8.0 interface first and falls back to the old one, and [`kind`] says which the plugin has.
 //!
 //! [`PluginMidiLearn`] is the other way: the host tells the plugin about live controller input, so that the plugin
 //! can assign a parameter to it. The plugin answers with
-//! [`RestartFlags::MIDI_CC_ASSIGNMENT_CHANGED`](crate::host::RestartFlags::MIDI_CC_ASSIGNMENT_CHANGED); the app then asks for
+//! [`RestartFlags::MIDI_CC_ASSIGNMENT_CHANGED`](crate::host::RestartFlags::MIDI_CC_ASSIGNMENT_CHANGED); the app
+//! then asks for
 //! the assignments again.
 //!
 //! # Values from the plugin
 //!
-//! A parameter id above `0x7FFFFFFF`, a negative bus index, a channel above 15 or a controller number outside
-//! `0..130` is [`ErrorKind::Malformed`]. The assignment lists come from one call that fills a buffer the host
-//! sized, and each entry is an item of its own: an entry that breaks a rule is that item's `Err` and the
-//! others are read.
+//! A parameter id above `0x7FFFFFFF` is [`ErrorKind::Malformed`] wherever it comes. In an assignment list a
+//! negative bus index, a channel above 15 or (MIDI 1.0) a controller number outside `0..130` is too. The lists
+//! come from one call that fills a buffer the host sized, and each entry is an item of its own: an entry that
+//! breaks a rule is that item's `Err` and the iterator goes on, so a caller that wants every readable
+//! assignment skips the errors. A count above one million is [`ErrorKind::Malformed`] for the whole call.
 //!
 //! # Errors
 //!
 //! Calls fail with [`Operation::MidiMapping`] or [`Operation::MidiLearn`]. [`ErrorKind::Unsupported`] is a
 //! call whose interface the plugin does not have (it has the other generation), [`ErrorKind::InvalidInput`]
-//! the app's argument, [`ErrorKind::Refused`] the plugin's answer.
+//! the app's argument (a bus or channel that does not fit the header's `int32` and `int16`), and a plugin's
+//! answer other than `kResultOk` is the kind its `tresult` names ([`ErrorKind::Refused`] for `kInvalidArgument`
+//! and `kInternalError`; see [`Error`]).
 //!
 //! # Examples
 //!
+//! The parameter a plugin drives with pitch bend, and every readable MIDI 1.0 assignment of a plugin that has
+//! the 3.8.0 interface:
+//!
 //! ```no_run
+//! use tutti_vst3::bus::Direction;
 //! use tutti_vst3::events::BusChannel;
 //! use tutti_vst3::ext::midi_mapping::CtrlNumber;
 //! use tutti_vst3::plugin::{Inactive, Plugin};
 //!
-//! fn pitch_bend_param(plugin: &mut Plugin<Inactive>) -> Result<Option<tutti_units::ParamId>, tutti_vst3::Error> {
+//! fn pitch_bend_param(
+//!     plugin: &mut Plugin<Inactive>,
+//! ) -> Result<Option<tutti_units::ParamId>, tutti_vst3::Error> {
 //!     let Some(map) = plugin.midi_mapping() else { return Ok(None) };
 //!     map.assignment(0, BusChannel::new(0), CtrlNumber::PITCH_BEND)
 //! }
-//! # let _ = pitch_bend_param;
+//!
+//! fn readable(plugin: &mut Plugin<Inactive>) -> Result<usize, tutti_vst3::Error> {
+//!     let Some(map) = plugin.midi_mapping() else { return Ok(0) };
+//!     Ok(map.midi1_assignments(Direction::Input)?.filter_map(Result::ok).count())
+//! }
+//! # let _ = (pitch_bend_param, readable);
 //! ```
 //!
 //! [`assignment`]: PluginMidiMapping::assignment
@@ -410,8 +426,9 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::Unsupported`] when the plugin does not have `IMidiMapping`; [`ErrorKind::InvalidInput`] for
-    /// a `bus` or `channel` that does not fit the header's `int32` and `int16`; [`ErrorKind::Refused`] for any
-    /// other answer but `kResultOk`; [`ErrorKind::Malformed`] for a parameter id above `0x7FFFFFFF`.
+    /// a `bus` or `channel` that does not fit the header's `int32` and `int16`; the kind the plugin's `tresult`
+    /// names ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`) for any answer but
+    /// `kResultOk` and `kResultFalse`; [`ErrorKind::Malformed`] for a parameter id above `0x7FFFFFFF`.
     pub fn assignment(
         &self,
         bus: u32,
@@ -447,10 +464,11 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Unsupported`] when the plugin does not have `IMidiMapping2`; [`ErrorKind::Refused`] when
-    /// the fill call answers other than `kResultOk`; [`ErrorKind::Malformed`] when the count is above one
-    /// million. An item is [`ErrorKind::Malformed`] when its parameter id is above `0x7FFFFFFF`, its bus index
-    /// is negative, its channel above 15 or its controller number outside `0..130`.
+    /// [`ErrorKind::Unsupported`] when the plugin does not have `IMidiMapping2`; the kind the plugin's `tresult`
+    /// names ([`ErrorKind::Refused`] for `kResultFalse`) when the fill call answers other than `kResultOk`;
+    /// [`ErrorKind::Malformed`] when the count is above one million. An item is [`ErrorKind::Malformed`] when
+    /// its parameter id is above `0x7FFFFFFF`, its bus index is negative, its channel above 15 or its
+    /// controller number outside `0..130`.
     pub fn midi1_assignments(&self, direction: Direction) -> Result<Assignments1, Error> {
         let op = Operation::MidiMapping;
         let current = self
@@ -645,7 +663,8 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::Unsupported`] when the plugin does not have `IMidiLearn`; [`ErrorKind::InvalidInput`] for a
-    /// `bus` or `channel` that does not fit; [`ErrorKind::Refused`] for any answer but `kResultOk` and
+    /// `bus` or `channel` that does not fit; the kind the plugin's `tresult` names
+    /// ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`) for any answer but `kResultOk` and
     /// `kResultFalse`.
     pub fn live_input(
         &mut self,
@@ -668,7 +687,8 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
     ///
     /// # Errors
     ///
-    /// As [`live_input`](Self::live_input), with `IMidiLearn2` for the interface; `true` and `false` as there.
+    /// As [`live_input`](Self::live_input), with `IMidiLearn2` for the interface and no channel to refuse (a
+    /// [`MidiChannel`] fits); `true` and `false` as there.
     pub fn live_midi1(
         &mut self,
         bus: u32,
@@ -695,7 +715,7 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
     ///
     /// # Errors
     ///
-    /// As [`live_input`](Self::live_input), with `IMidiLearn2` for the interface; `true` and `false` as there.
+    /// As [`live_midi1`](Self::live_midi1).
     pub fn live_midi2(
         &mut self,
         bus: u32,

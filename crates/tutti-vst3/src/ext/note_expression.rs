@@ -19,8 +19,18 @@
 //! event bus (a bus is not limited to 16 channels), a bus is its index in the plugin's event buses.
 //!
 //! When the plugin changes what a channel has (a preset, say) it tells the host with
-//! [`RestartFlags::NOTE_EXPRESSION_CHANGED`](crate::host::RestartFlags::NOTE_EXPRESSION_CHANGED) (`kNoteExpressionChanged`) or
-//! [`RestartFlags::KEYSWITCH_CHANGED`](crate::host::RestartFlags::KEYSWITCH_CHANGED) (`kKeyswitchChanged`); the app lists them again.
+//! [`RestartFlags::NOTE_EXPRESSION_CHANGED`](crate::host::RestartFlags::NOTE_EXPRESSION_CHANGED)
+//! (`kNoteExpressionChanged`) or [`RestartFlags::KEYSWITCH_CHANGED`](crate::host::RestartFlags::KEYSWITCH_CHANGED)
+//! (`kKeyswitchChanged`); the app lists them again.
+//!
+//! # Walking a table
+//!
+//! [`list`](PluginNoteExpressions::list) of the expressions and of the key switches reads the plugin's count once
+//! and gives an iterator over owned items; each item is its own call (`getNoteExpressionInfo(index)`), made when
+//! the iterator reaches it. An item that fails is that item's `Err` and the walk goes on to the next index, so
+//! `len()` stays the count and a caller that wants every readable item skips the errors. A count that is
+//! negative or above one million is one `Err` item (the count) and the end of the walk. The iterator is fused
+//! and clones.
 //!
 //! # Values from the plugin
 //!
@@ -32,10 +42,14 @@
 //!
 //! Calls fail with [`Operation::NoteExpression`], [`Operation::Keyswitch`] or [`Operation::PhysicalUi`].
 //! [`ErrorKind::InvalidInput`] is the app's argument (a bus that does not fit an `int32`, a channel that does
-//! not fit an `int16`, a text with a NUL), [`ErrorKind::Refused`] the plugin's answer, [`ErrorKind::Malformed`]
-//! the plugin breaking a rule.
+//! not fit an `int16`, a text with a NUL), [`ErrorKind::Malformed`] the plugin breaking a rule, and the
+//! plugin's own refusal carries the kind its `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`,
+//! `kInvalidArgument` and `kInternalError`; see [`Error`]).
 //!
 //! # Examples
+//!
+//! The titles of the expressions of the first channel of the first event bus, skipping an expression the plugin
+//! could not describe:
 //!
 //! ```no_run
 //! use tutti_vst3::events::BusChannel;
@@ -43,7 +57,11 @@
 //!
 //! fn titles(plugin: &mut Plugin<Inactive>) -> Result<Vec<String>, tutti_vst3::Error> {
 //!     let Some(view) = plugin.note_expressions() else { return Ok(Vec::new()) };
-//!     view.list(0, BusChannel::new(0))?.map(|e| e.map(|e| e.title)).collect()
+//!     Ok(view
+//!         .list(0, BusChannel::new(0))?
+//!         .filter_map(|expression| expression.ok())
+//!         .map(|expression| expression.title)
+//!         .collect())
 //! }
 //! # let _ = titles;
 //! ```
@@ -51,6 +69,7 @@
 //! [`value_to_text`]: PluginNoteExpressions::value_to_text
 //! [`text_to_value`]: PluginNoteExpressions::text_to_value
 //! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
+//! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
 //! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
 //! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
 //! [`Operation::NoteExpression`]: crate::Operation::NoteExpression
@@ -462,12 +481,13 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit the header's `int32` and `int16`.
-    /// An item is [`ErrorKind::Malformed`] when the count is negative or above one million (one item, then
-    /// the end), or the expression's type id is invalid or an earlier item's, its text is not text, its unit
-    /// id is below `-1`, a value is not in `[0, 1]`, its step count is negative, or its associated parameter
-    /// is above `0x7FFFFFFF`; [`ErrorKind::Refused`] when the plugin answers other than `kResultOk` for an
-    /// index below its count.
+    /// The call itself fails with [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit the
+    /// header's `int32` and `int16`. An item is [`ErrorKind::Malformed`] when the count is negative or above
+    /// one million (one item, then the end), or the expression's type id is invalid or the same as an
+    /// earlier item's, its text is not text, its unit id is below `-1`, a value is not in `[0, 1]`, its step
+    /// count is negative, or its associated parameter is above `0x7FFFFFFF`; an item is the kind the plugin's
+    /// `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) when it answers other than `kResultOk` for
+    /// an index below its count.
     pub fn list(&self, bus: u32, channel: BusChannel) -> Result<Expressions<'_, 'a, C>, Error> {
         let op = Operation::NoteExpression;
         let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
@@ -491,8 +511,9 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit; [`ErrorKind::Refused`] for any
-    /// other answer but `kResultOk`; [`ErrorKind::Malformed`] for text that is not text.
+    /// [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit; the kind the plugin's `tresult`
+    /// names ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`) for any other answer but
+    /// `kResultOk`, `kResultFalse` and `kNotImplemented`; [`ErrorKind::Malformed`] for text that is not text.
     pub fn value_to_text(
         &self,
         bus: u32,
@@ -531,8 +552,10 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit or a `text` with a NUL (the
-    /// header's text is a NUL-terminated `TChar*`, so its length is the plugin's to bound); [`ErrorKind::Refused`] for any other answer but `kResultOk`; [`ErrorKind::Malformed`]
-    /// for a value outside `[0, 1]`.
+    /// header's text is a NUL-terminated `TChar*`, so its length is the plugin's to bound); the kind the
+    /// plugin's `tresult` names ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`) for any
+    /// other answer but `kResultOk`, `kResultFalse` and `kNotImplemented`; [`ErrorKind::Malformed`] for a value
+    /// outside `[0, 1]`.
     pub fn text_to_value(
         &self,
         bus: u32,
@@ -607,11 +630,12 @@ impl<'a, C: Main> PluginKeyswitches<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit. An item is
-    /// [`ErrorKind::Malformed`] when the count is negative or above one million (one item, then the end), or
-    /// the type is not one the header defines, a key is not in `[0, 127]` (the remapped key may be `-1`),
-    /// a text is not text or the unit id is below `-1`; [`ErrorKind::Refused`] when the plugin answers
-    /// other than `kResultOk` for an index below its count.
+    /// The call itself fails with [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit. An
+    /// item is [`ErrorKind::Malformed`] when the count is negative or above one million (one item, then the
+    /// end), or the type is not one the header defines, a key is not in `[0, 127]` (the remapped key may be
+    /// `-1`), a text is not text or the unit id is below `-1`; an item is the kind the plugin's `tresult`
+    /// names ([`ErrorKind::Refused`] for `kResultFalse`) when it answers other than `kResultOk` for an index
+    /// below its count.
     pub fn list(&self, bus: u32, channel: BusChannel) -> Result<Keyswitches<'_, 'a, C>, Error> {
         let op = Operation::Keyswitch;
         let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
@@ -737,8 +761,9 @@ impl<'a, C: Main> PluginPhysicalUi<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit; [`ErrorKind::Refused`] when the
-    /// plugin answers other than `kResultOk` or `kResultFalse`.
+    /// [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit; the kind the plugin's `tresult`
+    /// names ([`ErrorKind::Unsupported`] for `kNotImplemented`, [`ErrorKind::Refused`] for `kInvalidArgument`)
+    /// when it answers other than `kResultOk` or `kResultFalse`.
     pub fn mapping(
         &self,
         bus: u32,
