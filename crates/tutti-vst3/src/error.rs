@@ -232,7 +232,7 @@ impl fmt::Display for ErrorKind {
 
 /// An operation the binding or the plugin refused.
 ///
-/// See the [module docs](self) for how to read it.
+/// See the crate-level error table for how to read it.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Error {

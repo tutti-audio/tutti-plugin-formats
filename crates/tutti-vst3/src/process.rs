@@ -8,9 +8,9 @@
 //! - **Frames** are within `0..=max_block`; `0` is the flush form. Every buffer holds exactly `frames`.
 //! - **Buses are positional**: input slot `i` is audio input bus `i` of `getBusInfo`, active or not; an
 //!   inactive bus still gets a real buffer.
-//! - **Input events** are [`Events`](tutti_events::Events) over a slice of
+//! - **Input events** are [`Events`] over a slice of
 //!   [`Timed<Event>`](tutti_events::Timed): sorted by offset and by project position, each offset inside the
-//!   block, at most the activation's [`EventCapacity`](crate::events::EventCapacity).
+//!   block, at most the activation's [`EventCapacity`].
 //! - **Input parameter changes** are one [`ParamQueue`] per parameter id, points sorted by offset, values in
 //!   `0..=1`, offsets inside the block.
 //! - **Output** goes to an [`OutEvents`] and an [`OutChanges`] built before the stream starts; `process`
