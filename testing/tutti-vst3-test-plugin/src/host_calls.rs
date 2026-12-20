@@ -112,8 +112,8 @@ pub mod host_call {
     /// The interfaces `CTX_IS_PLUG_INTERFACE_SUPPORTED` asks about, by `a`: 0 `IComponent`, 1
     /// `IAudioProcessor`, 2 `IEditController`, 3 `IConnectionPoint`, 4 `IUnitInfo`, 5
     /// `IProcessContextRequirements`, 6 `IAudioPresentationLatency`, 7 `IMidiMapping`, 8
-    /// `INoteExpressionController`, 9 an id no host has, 10 `IParameterFinder`, 11 `IPlugViewContentScaleSupport`, 12 `IContextMenuTarget`.
-    pub const SUPPORT_TABLE: &str = "IComponent IAudioProcessor IEditController IConnectionPoint IUnitInfo IProcessContextRequirements IAudioPresentationLatency IMidiMapping INoteExpressionController unknown IParameterFinder IPlugViewContentScaleSupport IContextMenuTarget";
+    /// `INoteExpressionController`, 9 an id no host has, 10 `IParameterFinder`, 11 `IPlugViewContentScaleSupport`, 12 `IContextMenuTarget`, 13 `IDataExchangeReceiver`.
+    pub const SUPPORT_TABLE: &str = "IComponent IAudioProcessor IEditController IConnectionPoint IUnitInfo IProcessContextRequirements IAudioPresentationLatency IMidiMapping INoteExpressionController unknown IParameterFinder IPlugViewContentScaleSupport IContextMenuTarget IDataExchangeReceiver";
 }
 
 fn non_null(p: *mut c_void) -> bool {

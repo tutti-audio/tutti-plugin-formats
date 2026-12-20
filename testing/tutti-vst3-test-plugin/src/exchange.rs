@@ -572,7 +572,7 @@ pub(crate) unsafe fn on_blocks(
             i64::from(block.size),
             seq as i64,
             f64::from(u8::from(ok)),
-            0.0,
+            f64::from((block.data as usize).trailing_zeros()),
         );
     }
     push(

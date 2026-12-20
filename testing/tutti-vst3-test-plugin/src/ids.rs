@@ -159,6 +159,7 @@ pub(crate) fn support_iid(i: i64) -> Option<[u8; 16]> {
         10 => b::<tutti_vst3_sys::Steinberg::Vst::IParameterFinder>(),
         11 => b::<tutti_vst3_sys::Steinberg::IPlugViewContentScaleSupport>(),
         12 => b::<tutti_vst3_sys::Steinberg::Vst::IContextMenuTarget>(),
+        13 => b::<tutti_vst3_sys::Steinberg::Vst::IDataExchangeReceiver>(),
         _ => return None,
     })
 }

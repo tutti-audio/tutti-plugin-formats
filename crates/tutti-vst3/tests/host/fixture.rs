@@ -324,6 +324,47 @@ impl Lib {
         f(samples);
     }
 
+    /// Chooses what the plugin does with the data exchange (`dx_ext` bits) and which of its calls break the
+    /// header (`dx_fault` bits).
+    pub(crate) fn dx_script(&self, ext: u32, fault: u64) {
+        let f: extern "C" fn(u32, u64) = self.symbol(b"tutti_test_set_dx\0");
+        f(ext, fault);
+    }
+
+    /// Chooses the queue the plugin opens: block size, blocks, alignment, user context, and how many blocks
+    /// each `process` locks.
+    pub(crate) fn dx_config(
+        &self,
+        block_size: u32,
+        blocks: u32,
+        alignment: u32,
+        user_context: u32,
+        per_process: u32,
+    ) {
+        let f: extern "C" fn(u32, u32, u32, u32, u32) = self.symbol(b"tutti_test_dx_config\0");
+        f(block_size, blocks, alignment, user_context, per_process);
+    }
+
+    /// Makes the plugin call the host's `IDataExchangeHandler` from the calling thread (`dx_call::*`): the
+    /// answer and the `DX_CALL` record.
+    pub(crate) fn dx_call(&self, kind: u32, a: i64) -> (i32, Record) {
+        let f: unsafe extern "C" fn(u32, i64, *mut Record) -> i32 =
+            self.symbol(b"tutti_test_dx_call\0");
+        let mut r = Record::default();
+        // SAFETY: `r` is a writable `Record`.
+        let t = unsafe { f(kind, a, &raw mut r) };
+        (t, r)
+    }
+
+    /// The same, on a thread of its own.
+    pub(crate) fn dx_call_elsewhere(&self, kind: u32, a: i64) -> i32 {
+        std::thread::scope(|s| {
+            s.spawn(|| self.dx_call(kind, a).0)
+                .join()
+                .expect("the thread did not panic")
+        })
+    }
+
     /// Restores the default script.
     pub(crate) fn reset(&self) {
         let f: extern "C" fn() = self.symbol(b"tutti_test_reset\0");

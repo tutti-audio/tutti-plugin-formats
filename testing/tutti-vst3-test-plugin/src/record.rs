@@ -410,7 +410,7 @@ pub mod kind {
     /// `thread` is the thread the call ran on.
     pub const DX_BLOCKS: u32 = 144;
     /// One block of a `DX_BLOCKS` call: `a` its block id, `b` its size, `c` its sequence number, `x` 1.0 if its
-    /// bytes are the pattern.
+    /// bytes are the pattern, `y` the number of trailing zero bits of its address (its alignment is at least `1 << y`).
     pub const DX_BLOCK: u32 = 145;
     /// A `DataExchange` message a plugin half received (the SDK helper's fallback): `a` the user context, `b`
     /// the byte count of its `Data`, `c` the sequence number, `x` 1.0 if the pattern is intact.
