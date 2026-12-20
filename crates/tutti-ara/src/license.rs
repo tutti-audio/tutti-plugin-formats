@@ -14,7 +14,7 @@ use tutti_ara_sys as sys;
 
 use crate::controller::DocumentController;
 use crate::error::{Error, ErrorKind};
-use crate::record::Record;
+use crate::record::{Record, array_ptr};
 use crate::value::{ContentTypeId, TransformationFlags};
 
 impl Record {
@@ -48,11 +48,7 @@ impl Record {
         };
         let raw: Vec<_> = analysis.iter().map(|ty| ty.to_raw() as _).collect();
         // "If not intending to use analysis, the count should be 0 and the array pointer NULL."
-        let types = if raw.is_empty() {
-            std::ptr::null()
-        } else {
-            raw.as_ptr()
-        };
+        let types = array_ptr(&raw);
         // SAFETY: the plug-in's function with its own controller ref; the types are valid for the call only,
         // which is all the header asks ("must be evaluated inside the call, and the pointer must not be
         // stored").

@@ -42,7 +42,7 @@ use crate::controller::{DocumentController, Edit, callback};
 use crate::error::{Error, ErrorKind};
 use crate::factory::read_text;
 use crate::host::ptr;
-use crate::record::{Record, from_raw};
+use crate::record::{Record, array_ptr, from_raw};
 use crate::table::{Handle, Kind};
 use crate::value::{AudioModificationId, AudioSourceId, PersistentId, PersistentIdBuf};
 
@@ -401,17 +401,9 @@ impl DocumentController {
             ),
             documentData: sys::ARABool::from(filter.document_data),
             audioSourceRefsCount: sources.len(),
-            audioSourceRefs: if sources.is_empty() {
-                null()
-            } else {
-                sources.as_ptr()
-            },
+            audioSourceRefs: array_ptr(&sources),
             audioModificationRefsCount: modifications.len(),
-            audioModificationRefs: if modifications.is_empty() {
-                null()
-            } else {
-                modifications.as_ptr()
-            },
+            audioModificationRefs: array_ptr(&modifications),
         });
         let mut io = WriteIo { sink, high: 0 };
         let operation = Operation::new(Mode::Write, 0, None, &mut io);
@@ -670,24 +662,17 @@ struct Prepared {
 
 impl Prepared {
     fn raw(&self) -> sys::ARARestoreObjectsFilter {
-        let array = |list: &Vec<*const c_char>| {
-            if list.is_empty() {
-                null()
-            } else {
-                list.as_ptr()
-            }
-        };
         sys::ARARestoreObjectsFilter {
             structSize: sys::implemented_size::<sys::ARARestoreObjectsFilter>(
                 "audioModificationCurrentIDs",
             ),
             documentData: sys::ARABool::from(self.document_data),
             audioSourceIDsCount: self.source_archive.len(),
-            audioSourceArchiveIDs: array(&self.source_archive),
-            audioSourceCurrentIDs: array(&self.source_current),
+            audioSourceArchiveIDs: array_ptr(&self.source_archive),
+            audioSourceCurrentIDs: array_ptr(&self.source_current),
             audioModificationIDsCount: self.modification_archive.len(),
-            audioModificationArchiveIDs: array(&self.modification_archive),
-            audioModificationCurrentIDs: array(&self.modification_current),
+            audioModificationArchiveIDs: array_ptr(&self.modification_archive),
+            audioModificationCurrentIDs: array_ptr(&self.modification_current),
         }
     }
 }

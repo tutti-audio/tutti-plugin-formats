@@ -378,7 +378,9 @@ impl Factory {
     ///
     /// [`Incompatible`](ErrorKind::Incompatible) when no generation up to `max` is common,
     /// [`InvalidInput`](ErrorKind::InvalidInput) when a live initialization of this factory picked
-    /// another generation and [`Panicked`](ErrorKind::Panicked) for a panic in the plug-in's call.
+    /// another generation, [`Busy`](ErrorKind::Busy) when the factory's last initialization was dropped off the
+    /// thread that made it (it leaked: the plug-in is still initialized and is never uninitialized) and
+    /// [`Panicked`](ErrorKind::Panicked) for a panic in the plug-in's call.
     pub fn initialize(
         &self,
         main: MainThreadMarker,
@@ -403,7 +405,17 @@ impl Factory {
             })?;
         let key = self.inner.raw as usize;
         let mut slots = SLOTS.lock();
-        if let Some(existing) = slots.get(&key).and_then(Weak::upgrade) {
+        if matches!(slots.get(&key), Some(Slot::Leaked)) {
+            return Err(Error::new(
+                ErrorKind::Busy,
+                CALL,
+                "the factory's last initialization was dropped off the thread that made it and leaked: the plug-in is still initialized and is never uninitialized, so it cannot be initialized again",
+            ));
+        }
+        if let Some(existing) = slots.get(&key).and_then(|slot| match slot {
+            Slot::Live(weak) => weak.upgrade(),
+            Slot::Leaked => None,
+        }) {
             return if existing.generation == picked {
                 Ok(Initialized { inner: existing })
             } else {
@@ -444,13 +456,20 @@ impl Factory {
             thread: main.thread(),
             key,
         });
-        slots.insert(key, Arc::downgrade(&inner));
+        slots.insert(key, Slot::Live(Arc::downgrade(&inner)));
         Ok(Initialized { inner })
     }
 }
 
-static SLOTS: LazyLock<Mutex<HashMap<usize, Weak<InitInner>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// What the process knows of a factory's initialization.
+enum Slot {
+    /// Initialized; the weak reference is dead once the last [`Initialized`] and controller are gone.
+    Live(Weak<InitInner>),
+    /// The last hold was dropped off the initializing thread: the plug-in stays initialized for good.
+    Leaked,
+}
+
+static SLOTS: LazyLock<Mutex<HashMap<usize, Slot>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 static FACTORY_GUARD: LazyLock<PanicCounter<u64>> =
     LazyLock::new(|| PanicCounter::new(SharedCounter::new()));
@@ -468,14 +487,14 @@ impl Drop for InitInner {
     fn drop(&mut self) {
         if !self.thread.is_current() {
             // The initialization and the library are leaked: a deinitialization is a main-thread act and
-            // the plug-in's memory stays valid.
+            // the plug-in's memory stays valid. The slot says so, so that another `initialize` of the factory
+            // is refused and never calls `initializeARAWithConfiguration` a second time with no
+            // `uninitializeARA` between.
+            SLOTS.lock().insert(self.key, Slot::Leaked);
             return;
         }
         let mut slots = SLOTS.lock();
-        if slots
-            .get(&self.key)
-            .is_some_and(|weak| weak.strong_count() == 0)
-        {
+        if matches!(slots.get(&self.key), Some(Slot::Live(weak)) if weak.strong_count() == 0) {
             slots.remove(&self.key);
         }
         if let Some(uninitialize) = { self.factory.inner.table.uninitializeARA } {

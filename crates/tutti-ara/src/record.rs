@@ -39,6 +39,16 @@ pub(crate) fn from_raw<T>(raw: usize) -> *mut T {
     std::ptr::with_exposed_provenance_mut(raw)
 }
 
+/// The pointer of an array handed to the plug-in with its count: NULL for an empty one, as the header asks
+/// ("count 0 ... pointer NULL"), never the dangling pointer an empty `Vec` has.
+pub(crate) fn array_ptr<T>(items: &[T]) -> *const T {
+    if items.is_empty() {
+        std::ptr::null()
+    } else {
+        items.as_ptr()
+    }
+}
+
 /// Reads a versioned struct a plug-in owns: the bytes its `structSize` covers, and a zero for every field
 /// that is not wholly inside them. Reading `size_of::<T>()` bytes would read past a smaller struct, and a
 /// field cut in half is not a pointer.

@@ -38,7 +38,7 @@ use crate::controller::DocumentController;
 use crate::error::{Error, ErrorKind};
 use crate::factory::Companion;
 use crate::model::{range_ptr, range_raw};
-use crate::record::{Record, from_raw, read_versioned, to_raw};
+use crate::record::{Record, array_ptr, from_raw, read_versioned, to_raw};
 use crate::table::Handle;
 use crate::value::{PlaybackRegionId, PlaybackTime, RegionSequenceId, TimeRange};
 
@@ -870,9 +870,9 @@ impl EditorView<'_> {
         let raw = sys::ARAViewSelection {
             structSize: size_of::<sys::ARAViewSelection>(),
             playbackRegionRefsCount: regions.len(),
-            playbackRegionRefs: regions.as_ptr(),
+            playbackRegionRefs: array_ptr(&regions),
             regionSequenceRefsCount: sequences.len(),
-            regionSequenceRefs: sequences.as_ptr(),
+            regionSequenceRefs: array_ptr(&sequences),
             timeRange: range_ptr(&range),
         };
         instance.record.call(CALL, || {
@@ -920,7 +920,7 @@ impl EditorView<'_> {
         };
         instance.record.call(CALL, || {
             // SAFETY: as for `notify_selection`.
-            unsafe { function(from_raw(view), refs.len(), refs.as_ptr()) }
+            unsafe { function(from_raw(view), refs.len(), array_ptr(&refs)) }
         })
     }
 }

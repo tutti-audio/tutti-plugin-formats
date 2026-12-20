@@ -101,10 +101,28 @@ fn a_factory_struct_cut_inside_the_mandatory_fields_is_malformed() {
 fn the_configuration_the_plug_in_sees_has_the_size_of_the_fields_the_binding_writes() {
     let plug = plug();
     let _init = plug.initialize();
-    let expected = tutti_ara_sys::implemented_size::<tutti_ara_sys::ARAInterfaceConfiguration>(
-        "assertFunctionAddress",
-    );
+    // `structSize` (8), `desiredApiGeneration` (4) and the assert cell's address (8) under the header's packing:
+    // 1-byte on x86, which is 20 bytes, and 8-byte on ARM, which pads the generation to 8 and is 24.
+    let expected = if cfg!(target_arch = "x86_64") { 20 } else { 24 };
     assert_eq!(unsafe { ara_test_seen_config_size() }, expected);
+}
+
+#[test]
+fn a_last_initialization_dropped_off_its_thread_leaks_and_the_factory_is_not_initialized_again() {
+    let plug = plug();
+    let init = plug.initialize();
+    assert_eq!(unsafe { ara_test_init_count() }, 1);
+    std::thread::spawn(move || drop(init)).join().unwrap();
+    // The leaked initialization is never uninitialized ...
+    assert_eq!(unsafe { ara_test_uninit_count() }, 0);
+    // ... so the header's "single call to initializeARAWithConfiguration() and another single call to
+    // uninitializeARA()" forbids a second initialize: it is refused and the plug-in is not called.
+    let error = plug
+        .factory(Companion::Vst3)
+        .initialize(plug.main, Generation::V2_3Final, AssertMode::Count)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Busy, "{error}");
+    assert_eq!(unsafe { ara_test_init_count() }, 1);
 }
 
 #[test]

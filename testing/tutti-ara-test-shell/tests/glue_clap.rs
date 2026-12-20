@@ -464,6 +464,10 @@ fn an_editor_view_is_told_the_selection_and_the_hidden_sequences() {
     assert_eq!(field(line, "sequences"), format!("[{}]", sequence_ref(0)));
     assert_eq!(field(line, "range"), "2,3.5");
     assert_eq!(field(line, "instance"), "1");
+    assert_eq!(
+        (field(line, "regions_null"), field(line, "sequences_null")),
+        ("0".to_owned(), "0".to_owned())
+    );
     // The empty selection is valid and has no range.
     rig.doors.clear_log();
     view.notify_selection(&ViewSelection::new()).unwrap();
@@ -472,6 +476,19 @@ fn an_editor_view_is_told_the_selection_and_the_hidden_sequences() {
         (field(line, "regions"), field(line, "range")),
         ("[]".to_owned(), "NULL".to_owned())
     );
+    // "count 0 ... pointer NULL": an empty list is a NULL pointer, not a dangling one.
+    assert_eq!(
+        (field(line, "regions_null"), field(line, "sequences_null")),
+        ("1".to_owned(), "1".to_owned())
+    );
+    rig.doors.clear_log();
+    view.notify_hide_sequences(&[]).unwrap();
+    let none = &rig.doors.lines("editorView.notifyHideRegionSequences")[0];
+    assert_eq!(
+        (field(none, "sequences"), field(none, "null")),
+        ("[]".to_owned(), "1".to_owned())
+    );
+    rig.doors.clear_log();
     view.notify_hide_sequences(&[SECOND_SEQUENCE, SEQUENCE])
         .unwrap();
     let hidden = &rig.doors.lines("editorView.notifyHideRegionSequences")[0];
@@ -479,6 +496,7 @@ fn an_editor_view_is_told_the_selection_and_the_hidden_sequences() {
         field(hidden, "sequences"),
         format!("[{},{}]", sequence_ref(1), sequence_ref(0))
     );
+    assert_eq!(field(hidden, "null"), "0");
     let unknown = view
         .notify_selection(
             &ViewSelection::new().with_regions([tutti_ara::PlaybackRegionId::new(99)]),

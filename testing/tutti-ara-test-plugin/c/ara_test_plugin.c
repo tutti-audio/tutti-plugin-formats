@@ -1113,6 +1113,8 @@ static void ARA_CALL ev_select(ARAEditorViewRef r, const ARAViewSelection *sel)
         for (ARASize i = 0; i < sel->regionSequenceRefsCount; ++i) app(&l, i ? ",0x%zx" : "0x%zx", (size_t)(uintptr_t)sel->regionSequenceRefs[i]);
         app(&l, "]");
         f_range(&l, sel->timeRange);
+        /* The header: a count of 0 goes with a NULL pointer. */
+        app(&l, " regions_null=%d sequences_null=%d", sel->playbackRegionRefs == 0, sel->regionSequenceRefs == 0);
     }
     emit(&l);
 }
@@ -1121,7 +1123,7 @@ static void ARA_CALL ev_hide(ARAEditorViewRef r, ARASize n, const ARARegionSeque
     Line l = begin("editorView.notifyHideRegionSequences");
     app(&l, " instance=%u sequences=[", inst_of(r));
     for (ARASize i = 0; i < n; ++i) app(&l, i ? ",0x%zx" : "0x%zx", (size_t)(uintptr_t)refs[i]);
-    app(&l, "]");
+    app(&l, "] null=%d", refs == 0);
     emit(&l);
 }
 
