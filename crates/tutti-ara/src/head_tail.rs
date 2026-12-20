@@ -404,7 +404,7 @@ mod loom_tests {
         let panics = SharedCounter::new();
         let shared = Arc::new(HeadTailShared::new(
             model_call,
-            std::sync::Arc::as_ptr(plugin).addr(),
+            std::sync::Arc::as_ptr(plugin).expose_provenance(),
             2,
             panics.clone(),
             SharedCounter::new(),

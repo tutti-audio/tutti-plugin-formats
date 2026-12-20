@@ -57,6 +57,14 @@ fn is<I: Interface>(iid: &TUID) -> bool {
     iid.iter().zip(I::IID).all(|(a, b)| *a as u8 == b)
 }
 
+/// An SDK enum constant as the `int32` a struct field holds: `c_uint` on unix and `c_int` on Windows.
+fn sdk_i32(value: impl TryInto<i32>) -> i32 {
+    value
+        .try_into()
+        .ok()
+        .expect("an SDK constant fits an int32")
+}
+
 fn note(text: &core::ffi::CStr) {
     // SAFETY: the plug-in's log is single-threaded and the test calls from one thread at a time.
     unsafe { c::ara_test_note(text.as_ptr()) };
@@ -200,7 +208,7 @@ unsafe extern "system" fn getFactoryInfo(
     fill_c(&mut info.vendor, VENDOR);
     fill_c(&mut info.url, "https://example.invalid/tutti-ara-test");
     fill_c(&mut info.email, "test@example.invalid");
-    info.flags = kUnicode as i32;
+    info.flags = sdk_i32(kUnicode);
     kResultOk
 }
 
@@ -247,7 +255,7 @@ unsafe extern "system" fn getClassInfo(
     // SAFETY: the host's out-parameter.
     let info = unsafe { &mut *info };
     info.cid = cid;
-    info.cardinality = kManyInstances as i32;
+    info.cardinality = sdk_i32(kManyInstances);
     fill_c(&mut info.category, &category);
     fill_c(&mut info.name, name);
     kResultOk
@@ -264,7 +272,7 @@ unsafe extern "system" fn getClassInfo2(
     // SAFETY: the host's out-parameter.
     let info = unsafe { &mut *info };
     info.cid = cid;
-    info.cardinality = kManyInstances as i32;
+    info.cardinality = sdk_i32(kManyInstances);
     fill_c(&mut info.category, &category);
     fill_c(&mut info.name, name);
     info.classFlags = 0;
@@ -286,7 +294,7 @@ unsafe extern "system" fn getClassInfoUnicode(
     // SAFETY: the host's out-parameter.
     let info = unsafe { &mut *info };
     info.cid = cid;
-    info.cardinality = kManyInstances as i32;
+    info.cardinality = sdk_i32(kManyInstances);
     fill_c(&mut info.category, &category);
     fill_w(&mut info.name, name);
     info.classFlags = 0;
