@@ -30,7 +30,7 @@
 //! The [`Fds`] guard holds the table: while it lives, the plugin's `register_fd`, `modify_fd` and
 //! `unregister_fd` are refused, and so is every other main-thread host call that needs the same state
 //! (`track_info.get`, the mini-curve hints, any command a plugin queues); each is counted in
-//! [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed).
+//! [`Counts::busy_calls`](crate::plugin::Counts::busy_calls).
 //!
 //! # Examples
 //!
@@ -93,7 +93,7 @@ bitflags! {
 /// While the guard is alive the plugin's `register_fd`, `modify_fd` and `unregister_fd` are refused (they
 /// answer false), and so is every other main-thread host call that needs the instance's main-thread state
 /// (`track_info.get`, the mini-curve hints, the commands a plugin queues, the timer registrations). Each is
-/// counted in [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed), because a
+/// counted in [`Counts::busy_calls`](crate::plugin::Counts::busy_calls), because a
 /// plugin may call them from its own event handling. Drop the guard before the app's event loop
 /// runs, and read again after [`Changed::FDS`](crate::host::Changed::FDS).
 ///

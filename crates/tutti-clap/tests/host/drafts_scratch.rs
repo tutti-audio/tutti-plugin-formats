@@ -178,18 +178,18 @@ fn outside_a_process_or_pool_call_access_is_null_and_without_a_pool_nothing_is_o
     let lib = lib();
     let host = host().offer_scratch(ScratchPool::new(POOL, 2).unwrap());
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
-    assert_eq!(plugin.misthreaded(), 0);
+    assert_eq!(plugin.counts().wrong_thread_calls, 0);
     assert_eq!(
         lib.host_call(1, op::SCRATCH_ACCESS, 0),
         0,
         "the main thread, no call scope"
     );
     assert_eq!(
-        plugin.misthreaded(),
+        plugin.counts().wrong_thread_calls,
         1,
         "an access outside any call is a wrong thread"
     );
-    assert_eq!(plugin.host_events_lost(), Losses::default());
+    assert_eq!(plugin.counts().commands_lost, Losses::default());
     let bare = Lib::plain();
     bare.set_draft_exts(ext::ALL);
     let _plain = make_with(&bare, &super::fixture::host(), INSTRUMENT, None);

@@ -85,7 +85,11 @@ fn timers_are_main_thread_only_and_never_made_inside_process() {
         );
     }
     assert_eq!(plugin.timers().len(), 1);
-    assert_eq!(plugin.misthreaded(), 1, "only the other thread's call");
+    assert_eq!(
+        plugin.counts().wrong_thread_calls,
+        1,
+        "only the other thread's call"
+    );
 }
 
 #[test]

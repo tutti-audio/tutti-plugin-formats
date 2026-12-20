@@ -284,7 +284,7 @@ fn a_panic_in_the_pool_answers_false_and_is_counted() {
     block_asking(&lib, &mut plugin, &mut processor, 4, 0);
     let _ = std::panic::take_hook();
     assert_eq!(lib.exec_answer(0), 0);
-    assert_eq!(plugin.panicked(), 1);
+    assert_eq!(plugin.counts().panics, 1);
 }
 
 #[test]

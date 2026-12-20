@@ -19,7 +19,7 @@
 //! The requests share the bounded host-event queue
 //! ([`Host::with_command_capacity`](crate::host::Host::with_command_capacity)): a request that finds it
 //! full, a tempo that is not finite or not above 0, and a time signature with a 0 numerator or denominator
-//! are dropped and counted in [`Plugin::host_events_lost`](crate::plugin::Plugin::host_events_lost).
+//! are dropped and counted in [`Counts::commands_lost`](crate::plugin::Counts::commands_lost).
 //!
 //! # Examples
 //!
@@ -80,7 +80,7 @@ pub enum TransportRequest {
     ToggleRecord,
     /// Set the tempo in beats per minute, as the plugin gave it. The binding's own rule, which
     /// transport-control.h does not state: only a finite tempo above 0 is queued; any other is dropped and
-    /// counted in [`Plugin::host_events_lost`](crate::plugin::Plugin::host_events_lost).
+    /// counted in [`Counts::commands_lost`](crate::plugin::Counts::commands_lost).
     Tempo(f64),
     /// Set the time signature, numerator and denominator, as in the transport event. The binding's own rule,
     /// which transport-control.h does not state: a request with a 0 numerator or denominator is dropped and

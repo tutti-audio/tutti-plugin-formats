@@ -20,7 +20,7 @@
 //! | `Plugin<Inactive>` | [`activate`](Plugin::activate); the scans of ports, parameters and state; `flush` of the parameters |
 //! | `Plugin<Active>` | [`deactivate`](Plugin::deactivate), [`enter_here`](Plugin::enter_here); the same scans where CLAP allows them while active; `latency`, `voice_info` |
 //! | any `Plugin<S>` | [`take_notices`](Plugin::take_notices), [`next_host_event`](Plugin::next_host_event), [`on_main_thread`](Plugin::on_main_thread), [`close`](Plugin::close), [`descriptor`](Plugin::descriptor), the counters |
-//! | [`Processor`] | [`enter`](Processor::enter) (never waits; refused on the plugin's own thread), [`refused_events`](Processor::refused_events) |
+//! | [`Processor`] | [`enter`](Processor::enter) (never waits; refused on the plugin's own thread), [`counts`](Processor::counts) |
 //! | [`AudioThread`] | [`start_processing`](AudioThread::start_processing), [`process`](AudioThread::process), [`stop_processing`](AudioThread::stop_processing), [`reset`](AudioThread::reset), the `Audio` views |
 //!
 //! With the `unstable-drafts` feature a plugin is also `Activating` or `Deactivating` while a background job
@@ -859,7 +859,7 @@ impl<S: State> Plugin<S> {
     ///
     /// The queue holds up to [`Host::with_command_capacity`] commands; a call past it, or one refused by the thread
     /// rule, is counted in
-    /// [`host_events_lost`](Self::host_events_lost), never waited on.
+    /// [`Counts::commands_lost`], never waited on.
     ///
     /// # Examples
     ///
@@ -885,47 +885,16 @@ impl<S: State> Plugin<S> {
         self.inner.host.block().main.borrow_mut().pop()
     }
 
-    /// How many commands the plugin made that were lost: the queue was full, or it copied more than
-    /// [`Host::with_max_message_bytes`], or the binding could not read it (a location kind CLAP does not
-    /// define, a string that is not UTF-8). Cumulative, never reset on read.
-    ///
-    /// A call refused for its thread is counted in [`misthreaded`](Self::misthreaded) and one refused for
-    /// a borrowed state in [`refused_while_borrowed`](Self::refused_while_borrowed), each in one reading only.
+    /// The plugin's counters: cumulative since it was created, never reset on read.
     #[must_use]
-    pub fn host_events_lost(&self) -> Losses {
-        self.inner.shared.commands_lost.get()
-    }
-
-    /// How many host callbacks of this plugin panicked and were stopped, and how many panics in the app's
-    /// `Write` or `Read` a state stream caught.
-    ///
-    /// This and [`misthreaded`](Self::misthreaded) count calls, so they are plain `u64`s; the counts of
-    /// lost events ([`host_events_lost`](Self::host_events_lost), [`refused_events`](Self::refused_events))
-    /// are [`Losses`].
-    #[must_use]
-    pub fn panicked(&self) -> u64 {
-        self.inner.shared.panicked()
-    }
-
-    /// How many host callbacks of this plugin were refused for the thread they were made on: a
-    /// `[main-thread]` callback from another thread (or inside `process`), an `[audio-thread]` one from a
-    /// thread that does not hold the role. Cumulative, never reset on read, and never also counted in
-    /// [`host_events_lost`](Self::host_events_lost): a plugin that makes such a call has a bug.
-    #[must_use]
-    pub fn misthreaded(&self) -> u64 {
-        self.inner.shared.misthreaded()
-    }
-
-    /// How many `[main-thread]` host callbacks of this plugin were refused because the state they need was
-    /// borrowed: the app held a [`Timers`] or [`Fds`] guard (a timer or descriptor registration, a
-    /// `track_info.get`, a mini-curve hints `get` and any command a callback queues all need that state), or the
-    /// call was re-entrant (made from inside an app trait object that was running). Cumulative, never reset on
-    /// read. It is neither a wrong thread ([`misthreaded`](Self::misthreaded)) nor a lost command
-    /// ([`host_events_lost`](Self::host_events_lost)): the plugin did nothing wrong, and the call
-    /// answered its refusal (false, or a registration that was not made).
-    #[must_use]
-    pub fn refused_while_borrowed(&self) -> u64 {
-        self.inner.shared.refused_while_borrowed()
+    pub fn counts(&self) -> Counts {
+        Counts {
+            wrong_thread_calls: self.inner.shared.misthreaded(),
+            panics: self.inner.shared.panicked(),
+            busy_calls: self.inner.shared.refused_while_borrowed(),
+            commands_lost: self.inner.shared.commands_lost.get(),
+            events_lost: self.inner.flush_refused.get(),
+        }
     }
 
     /// Deactivates if needed and destroys the plugin without waiting.
@@ -969,13 +938,6 @@ impl<S: State> Plugin<S> {
 }
 
 impl<S: Main> Plugin<S> {
-    /// How many events the plugin pushed that a [`flush`](crate::ext::params::PluginParams::flush) on the
-    /// inactive plugin refused: cumulative, never reset on read.
-    #[must_use]
-    pub fn refused_events(&self) -> Losses {
-        self.inner.flush_refused.get()
-    }
-
     /// Stores the track the plugin is on and tells the plugin (`track_info.changed`): CLAP's two halves of
     /// one update. The plugin reads the new info from the host, which answers with the stored copy; `None`
     /// answers false. A plugin without the extension is not called.
@@ -1117,7 +1079,7 @@ impl<S: Main> Plugin<S> {
     ///
     /// The guard holds the table: while it is alive the plugin's `register_timer` and `unregister_timer`
     /// (and every other main-thread host call that needs that state: [`Timers`] lists them) are refused and
-    /// counted in [`refused_while_borrowed`](Self::refused_while_borrowed), and a call into the plugin cannot
+    /// counted in [`Counts::busy_calls`], and a call into the plugin cannot
     /// overlap it:
     ///
     /// ```compile_fail,E0502
@@ -1752,6 +1714,7 @@ impl Plugin<Active> {
         Ok((
             AudioThread {
                 role: &processor.role,
+                refused: &processor.refused,
                 guard: ManuallyDrop::new(guard),
                 here: true,
             },
@@ -2198,6 +2161,51 @@ impl Plugin<Deactivating> {
     }
 }
 
+/// The counters of a [`Plugin`], from [`Plugin::counts`]: cumulative since the plugin was created, never reset
+/// on read.
+///
+/// A call is counted in one field only: a plugin that makes a call from the wrong thread has a bug, and a
+/// call refused for a borrowed state is the app's own guard at work.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Counts {
+    /// Host callbacks of this plugin refused for the thread they were made on: a `[main-thread]` callback
+    /// from another thread (or inside `process`), an `[audio-thread]` one from a thread that does not hold
+    /// the role.
+    pub wrong_thread_calls: u64,
+    /// Host callbacks of this plugin that panicked and were stopped, and panics in the app's `Write` or
+    /// `Read` that a state stream caught.
+    pub panics: u64,
+    /// `[main-thread]` host callbacks refused because the state they need was borrowed: the app held a
+    /// [`Timers`] or [`Fds`] guard (a timer or descriptor registration, a `track_info.get`, a mini-curve
+    /// hints `get` and any command a callback queues all need that state), or the call was re-entrant (made
+    /// from inside an app trait object that was running). The plugin did nothing wrong, and the call answered
+    /// its refusal (false, or a registration that was not made).
+    pub busy_calls: u64,
+    /// Commands the plugin made that were lost: the queue was full, or it copied more than
+    /// [`Host::with_max_message_bytes`], or the binding could not read it (a location kind CLAP does not
+    /// define, a string that is not UTF-8).
+    pub commands_lost: Losses,
+    /// Events the plugin pushed that a [`flush`](crate::ext::params::PluginParams::flush) on the inactive
+    /// plugin refused.
+    pub events_lost: Losses,
+}
+
+/// The counters of a [`Processor`], from [`Processor::counts`]: cumulative over the activation, never reset
+/// on read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ProcessorCounts {
+    /// Host callbacks of this plugin refused for the thread they were made on, as
+    /// [`Counts::wrong_thread_calls`].
+    pub wrong_thread_calls: u64,
+    /// Host callbacks of this plugin that panicked and were stopped.
+    pub panics: u64,
+    /// Events the plugin pushed that [`OutEvents`](crate::process::OutEvents) refused: a full list, or an
+    /// event out of order, at or past the block, or outside CLAP's ranges.
+    pub events_lost: Losses,
+}
+
 /// The audio-thread half of an activated plugin: `Send + Sync`, so it moves to the audio callback.
 ///
 /// It holds the activation's role and the scratch reserved at [`activate`](Plugin::activate), and nothing of
@@ -2272,6 +2280,7 @@ impl Processor {
         let guard = self.take(Thread::Audio)?;
         Ok(AudioThread {
             role: &self.role,
+            refused: &self.refused,
             guard: ManuallyDrop::new(guard),
             here: false,
         })
@@ -2302,12 +2311,14 @@ impl Processor {
         Ok(guard)
     }
 
-    /// How many events the plugin pushed that [`OutEvents`](crate::process::OutEvents) refused, over this
-    /// activation: cumulative, never reset on read. A full list or an event out of order, at or past the
-    /// block, or outside CLAP's ranges is refused.
+    /// The counters of this activation: cumulative, never reset on read.
     #[must_use]
-    pub fn refused_events(&self) -> Losses {
-        self.refused.get()
+    pub fn counts(&self) -> ProcessorCounts {
+        ProcessorCounts {
+            wrong_thread_calls: self.role.shared.misthreaded(),
+            panics: self.role.shared.panicked(),
+            events_lost: self.refused.get(),
+        }
     }
 }
 
@@ -2345,6 +2356,7 @@ impl Processor {
 /// ```
 pub struct AudioThread<'a> {
     role: &'a Role,
+    refused: &'a Counter<Losses>,
     guard: ManuallyDrop<MutexGuard<'a, RoleState>>,
     /// Made by `enter_here`, on the plugin's own thread.
     here: bool,
@@ -2538,17 +2550,14 @@ impl AudioThread<'_> {
         self.guard.processing
     }
 
-    /// How many host callbacks of this plugin panicked and were stopped.
+    /// The counters of the [`Processor`] this guard borrows, as [`Processor::counts`].
     #[must_use]
-    pub fn panicked(&self) -> u64 {
-        self.role.shared.panicked()
-    }
-
-    /// How many host callbacks of this plugin were refused for the thread they were made on, as
-    /// [`Plugin::misthreaded`].
-    #[must_use]
-    pub fn misthreaded(&self) -> u64 {
-        self.role.shared.misthreaded()
+    pub fn counts(&self) -> ProcessorCounts {
+        ProcessorCounts {
+            wrong_thread_calls: self.role.shared.misthreaded(),
+            panics: self.role.shared.panicked(),
+            events_lost: self.refused.get(),
+        }
     }
 
     /// What `get_extension` gives for `id`, with the contract of [`Plugin::raw_extension`]; the extension's

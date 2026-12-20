@@ -44,7 +44,7 @@ fn a_note_end_is_taken_whatever_its_time_and_stored_at_the_event_before_it() {
         "a note end sits at the event before it, or 0; the list stays ordered"
     );
     assert_eq!(
-        rig.processor.refused_events(),
+        rig.processor.counts().events_lost,
         Losses::refused(1),
         "only the invalid note on is a loss"
     );

@@ -239,7 +239,7 @@ struct Stored {
 /// caller so `process` never allocates.
 ///
 /// The plugin's `try_push` copies each event in. It answers `false`, and the binding counts the event in
-/// [`Processor::refused_events`](crate::plugin::Processor::refused_events), when the list or the arena is
+/// [`ProcessorCounts::events_lost`](crate::plugin::ProcessorCounts::events_lost), when the list or the arena is
 /// full, the event is before the last one, its time is at or past the block's frames, or a field is outside
 /// the ranges events.h states (velocity, pan, volume, tuning, vibrato, expression, brightness, pressure,
 /// key, channel, port index, note id). `false` is CLAP's own "the host did not take it".

@@ -11,7 +11,7 @@
 //! binding finds the job by the calling thread, else the instance's running activation job, else its running
 //! state job. With no job, `is_canceled` answers false and `progress` is dropped. A call made on the audio
 //! thread or a realtime thread is refused (it is not a background call) and counted in
-//! [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded).
+//! [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls).
 //!
 //! # What the app does
 //!

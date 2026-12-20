@@ -380,7 +380,7 @@ fn the_plugins_events_come_back_decoded_in_order() {
         (raw.space_id(), raw.type_id(), raw.payload()),
         (7, 99, &[1u8, 2, 3, 4][..])
     );
-    assert_eq!(rig.processor.refused_events(), Losses::ZERO);
+    assert_eq!(rig.processor.counts().events_lost, Losses::ZERO);
 }
 
 #[test]
@@ -402,7 +402,7 @@ fn what_the_list_cannot_take_is_refused_to_the_plugin_and_counted() {
         "offsets 4 and 5 are not in a 4-frame block"
     );
     assert_eq!(out.len(), 3);
-    assert_eq!(rig.processor.refused_events(), Losses::refused(2));
+    assert_eq!(rig.processor.counts().events_lost, Losses::refused(2));
 
     // A full list.
     let mut rig = crate::process::rig(INSTRUMENT);
@@ -410,7 +410,7 @@ fn what_the_list_cannot_take_is_refused_to_the_plugin_and_counted() {
     let mut out = OutEvents::with_capacity(2, 256);
     pushed(&mut rig, FRAMES, &mut out);
     assert_eq!(out.len(), 2);
-    assert_eq!(rig.processor.refused_events(), Losses::refused(3));
+    assert_eq!(rig.processor.counts().events_lost, Losses::refused(3));
 
     // A payload arena too small for the raw event (four bytes) after the SysEx took its four.
     let mut rig = crate::process::rig(INSTRUMENT);
@@ -418,7 +418,7 @@ fn what_the_list_cannot_take_is_refused_to_the_plugin_and_counted() {
     let mut out = OutEvents::with_capacity(16, 4);
     pushed(&mut rig, FRAMES, &mut out);
     assert_eq!(out.len(), 4, "everything but the raw event");
-    assert_eq!(rig.processor.refused_events(), Losses::refused(1));
+    assert_eq!(rig.processor.counts().events_lost, Losses::refused(1));
 
     // No list at all.
     let mut rig = crate::process::rig(INSTRUMENT);
@@ -427,7 +427,7 @@ fn what_the_list_cannot_take_is_refused_to_the_plugin_and_counted() {
         let mut audio = start_here(&mut rig.plugin, &mut rig.processor, &rig.lib);
         block(&mut audio, FRAMES, &[], None).unwrap();
     }
-    assert_eq!(rig.processor.refused_events(), Losses::refused(5));
+    assert_eq!(rig.processor.counts().events_lost, Losses::refused(5));
     let results: Vec<i64> = rig
         .lib
         .of_kind(kind::PUSH_RESULT)
@@ -454,11 +454,11 @@ fn an_event_out_of_order_or_out_of_range_is_refused_and_the_rest_is_kept() {
     assert_eq!(results, [0, 1, 0, 0, 0, 0]);
     assert_eq!(out.len(), 1);
     assert_eq!(out.iter().next().unwrap().offset.get(), 5);
-    assert_eq!(rig.processor.refused_events(), Losses::refused(5));
+    assert_eq!(rig.processor.counts().events_lost, Losses::refused(5));
     // The list is the app's to empty; the counter is cumulative and not reset by a read.
     out.clear();
     assert!(out.is_empty());
-    assert_eq!(rig.processor.refused_events(), Losses::refused(5));
+    assert_eq!(rig.processor.counts().events_lost, Losses::refused(5));
 }
 
 #[test]
@@ -478,7 +478,7 @@ fn events_that_break_events_h_are_refused_and_counted_and_the_valid_ones_after_t
         .map(|r| r.i[0])
         .collect();
     assert_eq!(results, [0, 0, 0, 0, 1, 1, 1, 1, 1]);
-    assert_eq!(rig.processor.refused_events(), Losses::refused(4));
+    assert_eq!(rig.processor.counts().events_lost, Losses::refused(4));
     let events: Vec<_> = out.iter().collect();
     assert_eq!(events.len(), 5);
     assert!(matches!(events[0].value.body, EventBody::NoteOn(_)));
@@ -574,5 +574,5 @@ fn process_empties_the_out_list_when_it_starts() {
         5,
         "the second block's five, not ten: nothing needed a clear"
     );
-    assert_eq!(rig.processor.refused_events(), Losses::ZERO);
+    assert_eq!(rig.processor.counts().events_lost, Losses::ZERO);
 }

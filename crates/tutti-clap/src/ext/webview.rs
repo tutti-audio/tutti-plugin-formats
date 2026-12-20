@@ -29,7 +29,7 @@
 //! while it can post them. The event queue is bounded
 //! ([`Host::with_command_capacity`](crate::host::Host::with_command_capacity)), and so is one message
 //! ([`Host::with_max_message_bytes`](crate::host::Host::with_max_message_bytes)); what either refuses is
-//! counted in [`Plugin::host_events_lost`](crate::plugin::Plugin::host_events_lost).
+//! counted in [`Counts::commands_lost`](crate::plugin::Counts::commands_lost).
 //!
 //! # Examples
 //!

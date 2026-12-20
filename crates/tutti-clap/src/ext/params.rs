@@ -45,8 +45,8 @@
 //!   plugin wants to push reach the app.
 //!
 //! The events a flush produces land in the caller's [`OutEvents`]; what `output` refuses is counted in
-//! [`Plugin::refused_events`](crate::plugin::Plugin::refused_events) (inactive) or
-//! [`Processor::refused_events`](crate::plugin::Processor::refused_events) (audio).
+//! [`Counts::events_lost`](crate::plugin::Counts::events_lost) (inactive) or
+//! [`ProcessorCounts::events_lost`](crate::plugin::ProcessorCounts::events_lost) (audio).
 //!
 //! # Errors
 //!
@@ -501,7 +501,7 @@ impl PluginParams<'_, Inactive> {
     /// The block is `input`'s: `output` takes events before its frames, in order. The input's C events are
     /// built in adapters reserved when the plugin was made, of the size
     /// [`Host::with_flush_capacity`](crate::host::Host::with_flush_capacity) gave. What `output` refuses is counted in
-    /// [`Plugin::refused_events`](crate::plugin::Plugin::refused_events).
+    /// [`Counts::events_lost`](crate::plugin::Counts::events_lost).
     ///
     /// # Errors
     ///
@@ -540,7 +540,7 @@ impl PluginParams<'_, Audio> {
     ///
     /// The input's C events are built in the activation's scratch, so the limits are
     /// [`activate`](crate::plugin::Plugin::activate)'s [`EventCapacity`]; what `output` refuses is counted in
-    /// [`Processor::refused_events`](crate::plugin::Processor::refused_events).
+    /// [`ProcessorCounts::events_lost`](crate::plugin::ProcessorCounts::events_lost).
     ///
     /// # Errors
     ///

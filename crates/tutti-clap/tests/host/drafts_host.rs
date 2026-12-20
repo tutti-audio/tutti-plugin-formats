@@ -162,7 +162,7 @@ fn the_transport_queue_is_ordered_and_a_full_one_counts_what_it_refused() {
     for operation in [op::TRANSPORT_START, op::TRANSPORT_STOP, op::TRANSPORT_PAUSE] {
         lib.host_call(1, operation, 0);
     }
-    assert_eq!(plugin.host_events_lost(), Losses::lost(1));
+    assert_eq!(plugin.counts().commands_lost, Losses::lost(1));
     assert_eq!(
         plugin.next_host_event(),
         Some(HostEvent::Transport(TransportRequest::Start))
@@ -223,7 +223,7 @@ fn undo_calls_become_ordered_events_and_a_bad_name_is_lost() {
         ],
         "the change with a name that is not UTF-8 is not among them"
     );
-    assert_eq!(plugin.host_events_lost(), Losses::lost(1));
+    assert_eq!(plugin.counts().commands_lost, Losses::lost(1));
 }
 
 #[test]
@@ -343,7 +343,7 @@ fn a_directory_request_is_served_when_the_app_serves_that_access() {
     );
     assert_eq!(plugin.next_host_event(), None);
     assert_eq!(
-        plugin.host_events_lost(),
+        plugin.counts().commands_lost,
         Losses::ZERO,
         "the exclusive request was answered false, not lost"
     );
@@ -373,7 +373,7 @@ fn a_webview_message_is_queued_whole_and_a_zero_length_one_is_a_message() {
         )
         .unwrap();
     assert_eq!(
-        plugin.host_events_lost(),
+        plugin.counts().commands_lost,
         Losses::ZERO,
         "a refusal before a webview is not a loss"
     );
@@ -406,11 +406,11 @@ fn a_message_past_the_hosts_byte_cap_is_refused_and_counted_and_copies_nothing()
         .unwrap();
     assert_eq!(lib.host_call(1, op::WEBVIEW_SEND, 10), 1, "at the cap");
     assert_eq!(lib.host_call(1, op::WEBVIEW_SEND, 11), 0, "one past it");
-    assert_eq!(plugin.host_events_lost(), Losses::lost(1));
+    assert_eq!(plugin.counts().commands_lost, Losses::lost(1));
     // "Edit" and a 6-byte delta are 10 bytes; "Snapshot" is 8 and has none; a name past the cap is one too.
     assert_eq!(lib.host_call(1, op::UNDO_CHANGE_MADE, 0), 0);
     assert_eq!(lib.host_call(1, op::UNDO_CHANGE_MADE, 1), 0);
-    assert_eq!(plugin.host_events_lost(), Losses::lost(1), "both fit");
+    assert_eq!(plugin.counts().commands_lost, Losses::lost(1), "both fit");
     let mut events = Vec::new();
     while let Some(event) = plugin.next_host_event() {
         events.push(event);
@@ -432,7 +432,7 @@ fn an_undo_change_past_the_byte_cap_is_refused_whole() {
         0,
         "the name alone"
     );
-    assert_eq!(plugin.host_events_lost(), Losses::lost(2));
+    assert_eq!(plugin.counts().commands_lost, Losses::lost(2));
     assert!(plugin.next_host_event().is_none());
 }
 
@@ -553,7 +553,7 @@ fn an_empty_set_of_resource_directory_accesses_offers_nothing() {
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     assert_eq!(lib.host_call(1, op::HAS_DRAFT_EXT, 7), 0, "not offered");
     assert_eq!(plugin.next_host_event(), None);
-    assert_eq!(plugin.host_events_lost(), Losses::ZERO);
+    assert_eq!(plugin.counts().commands_lost, Losses::ZERO);
 }
 
 struct PanickingTuning;
@@ -605,7 +605,7 @@ fn a_panic_in_the_audio_tuning_is_counted_answers_neutral_and_is_not_freed_on_th
         .map(|r| (r.i[0], r.f[0]))
         .collect();
     assert_eq!(seen, [(1, 0.0)]);
-    assert_eq!(plugin.panicked(), 2, "should_play and get_relative");
+    assert_eq!(plugin.counts().panics, 2, "should_play and get_relative");
     // Only the unwinder's own record of each caught panic is freed there; the payloads are freed by the
     // drain below, which could not free them if the audio thread had.
     assert!(counts.frees <= 2, "{counts:?}");
@@ -623,5 +623,5 @@ fn a_panic_in_the_tuning_pool_is_counted_and_answers_no_tunings() {
     lib.records();
     lib.host_call(1, op::TUNING_INFO, 0);
     assert_eq!(lib.of_kind(kind::D_TUNING_INFO)[0].i[0], 0, "no info");
-    assert_eq!(plugin.panicked(), 2);
+    assert_eq!(plugin.counts().panics, 2);
 }

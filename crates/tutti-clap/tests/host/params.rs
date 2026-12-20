@@ -181,7 +181,7 @@ fn flush_on_an_inactive_plugin_delivers_exactly_its_events_and_collects_its_outp
         out.iter().next().unwrap().value.body,
         EventBody::ParamValue(_)
     ));
-    assert_eq!(plugin.refused_events(), Losses::ZERO);
+    assert_eq!(plugin.counts().events_lost, Losses::ZERO);
 }
 
 #[test]
@@ -201,7 +201,7 @@ fn flush_sets_the_output_block_from_the_input_and_counts_what_falls_outside() {
         [1, 2, 3],
         "the events at 4 and 5 are at or past the block"
     );
-    assert_eq!(plugin.refused_events(), Losses::refused(2));
+    assert_eq!(plugin.counts().events_lost, Losses::refused(2));
 }
 
 #[test]
@@ -303,7 +303,7 @@ fn flush_on_the_audio_thread_uses_the_activations_scratch_and_the_processors_cou
     let seen = lib.of_kind(kind::EVENT);
     assert_eq!((seen[0].i[0], seen[0].i[1]), (MIDI, 0));
     assert_eq!(out.len(), 3);
-    assert_eq!(processor.refused_events(), Losses::refused(2));
+    assert_eq!(processor.counts().events_lost, Losses::refused(2));
     drop(plugin);
 }
 

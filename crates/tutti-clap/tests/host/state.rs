@@ -292,7 +292,7 @@ fn a_panic_in_the_writer_or_reader_is_caught_counted_and_reported() {
         "{:?}",
         error.source()
     );
-    assert_eq!(plugin.panicked(), 1);
+    assert_eq!(plugin.counts().panics, 1);
     let error = plugin
         .state()
         .unwrap()
@@ -306,7 +306,7 @@ fn a_panic_in_the_writer_or_reader_is_caught_counted_and_reported() {
             .to_string()
             .contains("the reader is broken")
     );
-    assert_eq!(plugin.panicked(), 2);
+    assert_eq!(plugin.counts().panics, 2);
     std::panic::set_hook(previous);
 }
 

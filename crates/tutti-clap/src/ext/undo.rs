@@ -35,7 +35,7 @@
 //! ([`Host::with_command_capacity`](crate::host::Host::with_command_capacity)), and a change's name and
 //! delta together are bounded by
 //! [`Host::with_max_message_bytes`](crate::host::Host::with_max_message_bytes): what either refuses is
-//! counted in [`Plugin::host_events_lost`](crate::plugin::Plugin::host_events_lost).
+//! counted in [`Counts::commands_lost`](crate::plugin::Counts::commands_lost).
 //!
 //! # Errors
 //!

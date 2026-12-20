@@ -30,7 +30,7 @@
 //! requires. While it lives the plugin's `register_timer` and `unregister_timer` are refused, and so is every
 //! other main-thread host call that needs the same state (`track_info.get`, the mini-curve hints, any
 //! command a plugin queues, the descriptor registrations); each is counted in
-//! [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed).
+//! [`Counts::busy_calls`](crate::plugin::Counts::busy_calls).
 //!
 //! # Examples
 //!
@@ -82,7 +82,7 @@ pub struct Timer {
 /// While the guard is alive the plugin's `register_timer` and `unregister_timer` are refused (they answer
 /// false), and so is every other main-thread host call that needs the instance's main-thread state
 /// (`track_info.get`, the mini-curve hints, the commands a plugin queues, the descriptor registrations). Each
-/// is counted in [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed), because
+/// is counted in [`Counts::busy_calls`](crate::plugin::Counts::busy_calls), because
 /// a plugin may call them from its own event handling, with no call of the app's in progress. Drop the guard
 /// before the app's event loop runs, and read again after [`Changed::TIMERS`](crate::host::Changed::TIMERS).
 ///

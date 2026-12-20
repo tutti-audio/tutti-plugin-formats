@@ -198,7 +198,7 @@ fn a_panic_in_the_apps_builder_is_caught_counted_and_refused_to_the_plugin() {
         .populate(None, &mut builder)
         .unwrap();
     let _ = std::panic::take_hook();
-    assert_eq!(plugin.panicked(), 2, "the two entries");
+    assert_eq!(plugin.counts().panics, 2, "the two entries");
     assert_eq!(
         populated(&lib).i[2],
         0b101_0101,
@@ -505,8 +505,8 @@ fn a_panic_in_perform_can_popup_or_popup_is_counted_and_refused_to_the_plugin() 
         "can_popup false"
     );
     assert_eq!(lib.host_call(1, op::MENU_POPUP, 0), 0, "popup refused");
-    assert_eq!(plugin.panicked(), 3);
+    assert_eq!(plugin.counts().panics, 3);
     // A later call still reaches the trait: a panic does not leave the menu marked as running.
     assert_eq!(lib.host_call(1, op::MENU_PERFORM, 1), 0);
-    assert_eq!(plugin.panicked(), 4);
+    assert_eq!(plugin.counts().panics, 4);
 }

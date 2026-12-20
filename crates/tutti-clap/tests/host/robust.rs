@@ -182,7 +182,7 @@ fn a_panic_in_a_host_callback_during_process_is_not_freed_there_and_is_freed_by_
         counts.frees <= 1,
         "more than the unwinder's record was freed on the audio thread: {counts:?}"
     );
-    assert_eq!(plugin.panicked(), 1);
+    assert_eq!(plugin.counts().panics, 1);
     let (_, main) = count(|| plugin.take_notices());
     assert!(main.frees >= 1, "take_notices frees the payload: {main:?}");
     // The role was given back when the block ended.

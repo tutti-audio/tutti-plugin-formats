@@ -713,7 +713,7 @@ fn a_request_made_while_the_trait_runs_answers_false_without_calling_it_again() 
     let calls = calls.lock().unwrap();
     assert_eq!(calls.resize.len(), 1);
     assert!(calls.show.is_empty(), "the trait was not entered twice");
-    assert_eq!(plugin.panicked(), 0);
+    assert_eq!(plugin.counts().panics, 0);
 }
 
 #[test]
@@ -725,7 +725,7 @@ fn a_panic_in_the_trait_answers_false_and_is_counted() {
     std::panic::set_hook(Box::new(|_| {}));
     assert_eq!(lib.host_call(1, op::GUI_REQUEST_RESIZE, (1 << 32) | 1), 0);
     let _ = std::panic::take_hook();
-    assert_eq!(plugin.panicked(), 1);
+    assert_eq!(plugin.counts().panics, 1);
     // The trait is usable again: the panic did not leave it borrowed.
     assert_eq!(lib.host_call(1, op::GUI_REQUEST_SHOW, 0), 1);
 }

@@ -87,13 +87,13 @@ fn a_panic_in_the_apps_notify_closure_is_caught_and_counted() {
         .unwrap()
         .create_plugin(&host, INSTRUMENT, None)
         .unwrap();
-    assert_eq!(plugin.panicked(), 0);
+    assert_eq!(plugin.counts().panics, 0);
     assert_eq!(
         call_elsewhere(&lib, RESTART, 0),
         0,
         "the plugin's call returned"
     );
-    assert_eq!(plugin.panicked(), 1);
+    assert_eq!(plugin.counts().panics, 1);
     assert_eq!(
         plugin.take_notices().requests,
         Requests::RESTART,

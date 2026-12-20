@@ -171,7 +171,7 @@
 //! dropped inside a real-time scope in a debug build (`tutti_rt_scope::RtScope`: the app's audio block); it
 //! is not reachable from code that holds an [`AudioThread`](plugin::AudioThread) for one block only, which is
 //! the rule below. A panic in a plugin callback of the host side is caught and counted
-//! ([`Plugin::panicked`](plugin::Plugin::panicked)), never unwound into C.
+//! ([`Counts::panics`](plugin::Counts::panics)), never unwound into C.
 //!
 //! # A real-time host
 //!
@@ -270,7 +270,7 @@
 //! |---|---|
 //! | the `[main-thread]` methods of the extension views (`params()` reads, `state()` save and load, `gui()`, `audio_ports()`, `latency()`, ...) | run at once: CLAP allows every `[main-thread]` call during `process`, and the binding adds no lock. What the plugin makes of a state save beside its own `process` is the plugin's rule |
 //! | [`take_notices`](plugin::Plugin::take_notices), [`next_host_event`](plugin::Plugin::next_host_event), [`on_main_thread`](plugin::Plugin::on_main_thread), [`update_track_info`](plugin::Plugin::update_track_info), the counters | run at once: they read what the callbacks recorded |
-//! | [`timers`](plugin::Plugin::timers), [`fds`](plugin::Plugin::fds) | run at once; while the guard lives, the plugin's own registration calls are refused and counted in [`refused_while_borrowed`](plugin::Plugin::refused_while_borrowed) |
+//! | [`timers`](plugin::Plugin::timers), [`fds`](plugin::Plugin::fds) | run at once; while the guard lives, the plugin's own registration calls are refused and counted in [`busy_calls`](plugin::Counts::busy_calls) |
 //! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. A thread that holds an [`AudioThread`](plugin::AudioThread) of [`enter_here`](plugin::Plugin::enter_here) cannot call them by name (the `AudioThread` keeps the plugin borrowed); a plugin swapped out of the returned borrow and dropped there is torn down when the `AudioThread` ends |
 //! | [`close`](plugin::Plugin::close) | **never waits**: gives the plugin back in a [`Failed`] (`Busy`) while the role is held |
 //! | the calls of an inactive plugin (`flush`, port configuration, `activate`) | do not exist on a `Plugin<Active>`: the types remove them |
@@ -286,9 +286,9 @@
 //! write), and runs a `[main-thread]` callback only on the plugin's main thread, outside a block: a call from
 //! another thread, or from inside `process` on the offline path where the main thread also holds the audio
 //! role, is refused with CLAP's C fallback (`false`, or nothing) and counted in
-//! [`Plugin::misthreaded`](plugin::Plugin::misthreaded). A plugin that makes such a call has a bug, and the
+//! [`Counts::wrong_thread_calls`](plugin::Counts::wrong_thread_calls). A plugin that makes such a call has a bug, and the
 //! count is how an app sees it. A callback's panic is caught and counted in
-//! [`Plugin::panicked`](plugin::Plugin::panicked).
+//! [`Counts::panics`](plugin::Counts::panics).
 //!
 //! The auto traits are pinned:
 //!
@@ -351,7 +351,7 @@
 //!   matter (`params.clear`, preset load results, and with the drafts undo and transport requests). They go
 //!   in a bounded queue of [`Host::command_capacity`](host::Host::command_capacity) slots; a command made
 //!   while it is full is **lost**, counted in
-//!   [`Plugin::host_events_lost`](plugin::Plugin::host_events_lost), never waited on.
+//!   [`Counts::commands_lost`](plugin::Counts::commands_lost), never waited on.
 //!
 //! A [`Host::with_notify`](host::Host::with_notify) wake tells the app that a notice was raised off the main
 //! thread (`request_process` and `request_callback` come from `process`, so the wake may run on the audio
@@ -390,7 +390,7 @@
 //!         }
 //!     }
 //!     // What else a plugin lost is a count, not an event.
-//!     let _lost = plugin.host_events_lost();
+//!     let _lost = plugin.counts().commands_lost;
 //!     notices
 //! }
 //! # let _ = poll::<tutti_clap::plugin::Inactive>;

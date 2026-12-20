@@ -110,7 +110,7 @@ impl PluginFlushEvents<'_, Inactive> {
     /// Flushes `input` through an inactive plugin (`[main-thread & !active]`); what the plugin pushes goes
     /// into `output`, after its earlier events. The input's C events are built in the adapters of
     /// [`Host::with_flush_capacity`](crate::host::Host::with_flush_capacity). What `output` refuses is counted
-    /// in [`Plugin::refused_events`](crate::plugin::Plugin::refused_events).
+    /// in [`Counts::events_lost`](crate::plugin::Counts::events_lost).
     ///
     /// # Errors
     ///
@@ -146,7 +146,7 @@ impl PluginFlushEvents<'_, Inactive> {
 impl PluginFlushEvents<'_, Audio> {
     /// Flushes `input` on the audio thread (`[audio-thread]`), in the activation's scratch. Nothing is
     /// allocated. What `output` refuses is counted in
-    /// [`Processor::refused_events`](crate::plugin::Processor::refused_events).
+    /// [`ProcessorCounts::events_lost`](crate::plugin::ProcessorCounts::events_lost).
     ///
     /// # Errors
     ///

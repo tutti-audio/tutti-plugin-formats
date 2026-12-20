@@ -335,9 +335,9 @@ fn raise_bits(block: &HostBlock, word: Word, bits: u32) {
 }
 
 /// Runs `body` on the main-thread state; `None` when the call is not on the instance's main thread (or holds
-/// the audio-thread role through `enter`), which is counted in `misthreaded`, or when the state is borrowed
+/// the audio-thread role through `enter`), which is counted in `wrong_thread_calls`, or when the state is borrowed
 /// (a re-entrant call, or the app holds a `Timers` or `Fds` guard), which is counted in
-/// `refused_while_borrowed`: the one guard of that state. A refusal is counted here and nowhere else.
+/// `busy_calls`: the one guard of that state. A refusal is counted here and nowhere else.
 fn try_main_state<R>(block: &HostBlock, body: impl FnOnce(&mut MainState) -> R) -> Option<R> {
     if !block.shared.require_main_context() {
         return None;
@@ -644,7 +644,7 @@ unsafe extern "C" fn remote_controls_suggest_page(host: *const clap_host, page_i
 
 /// Queues a command a callback built, or counts it lost: one the binding cannot read (a location kind CLAP does not define, a string that is not UTF-8), or
 /// one the full queue refuses. A call made where main-thread state is out of reach is counted in
-/// `misthreaded` or `refused_while_borrowed`, not here.
+/// `wrong_thread_calls` or `busy_calls`, not here.
 #[cfg(feature = "unstable-drafts")]
 fn queue_command(block: &HostBlock, make: impl FnOnce() -> Option<HostEvent>) -> bool {
     queue_command_sized(block, 0, make)
