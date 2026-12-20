@@ -10,7 +10,8 @@
 //! The list is the portal's: its folders in the order it numbers them, which is the order a host scans them
 //! ("The host should scan, at first, higher level of priority. First found plug-in (for a given Processor UID)
 //! has to be used."). Each folder has a [`Level`], and its [`index`](SearchPath::index) is **the portal's
-//! number for it** (1-based, counted over the whole list of its OS), so a folder left out for an unset
+//! number for it**: 1-based and counted over the whole list of its OS, not restarting at each level (Linux's
+//! global folders are 2 to 5), so a folder left out for an unset
 //! variable leaves a gap and the others keep their numbers:
 //!
 //! | # | macOS | Windows | Linux |
@@ -26,11 +27,14 @@
 //! (`module_linux.cpp:263-293`). The Windows `Program Files (x86)` folder, for 32-bit plugins, is left out:
 //! the binding loads none. No environment variable defines a VST 3 folder, so none is read.
 //!
+//! A path is built with the separator of [`SearchEnv::os`] (`/` for Linux and macOS, `\` for Windows), not of
+//! the host the code runs on, so the table of an OS is the same on every host.
+//!
 //! # Examples
 //!
 //! ```
 //! use std::path::PathBuf;
-//! use tutti_vst3::{Level, Os, SearchEnv, search_paths};
+//! use tutti_vst3::search::{Level, Os, SearchEnv, search_paths};
 //!
 //! let mut env = SearchEnv::default();
 //! env.os = Os::Linux;
@@ -48,8 +52,10 @@ use std::path::PathBuf;
 /// The extension of a VST 3 bundle, without the dot (the portal's "Plugin Format").
 pub const BUNDLE_EXTENSION: &str = "vst3";
 
-/// The OS whose conventions a search follows: the folders and what an absolute path looks like.
+/// The OS whose conventions a search follows: the folders, the path separator and what an absolute path looks
+/// like.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Os {
     /// Linux, and any other Unix without a table of its own.
@@ -80,10 +86,13 @@ impl Os {
 /// A folder whose variable is `None` is left out, never guessed. A value that is empty or not an absolute path
 /// of [`os`](Self::os) is left out too: a search folder is never relative to the working directory.
 ///
+/// The record is built with a struct literal (`..SearchEnv::default()`), so a field added for a later VST 3
+/// release is a breaking change of this crate.
+///
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::{Os, SearchEnv};
+/// use tutti_vst3::search::{Os, SearchEnv};
 ///
 /// let env = SearchEnv { os: Os::Windows, ..SearchEnv::default() };
 /// assert_eq!(env.app_dir, None);
@@ -119,14 +128,14 @@ impl Default for SearchEnv {
 
 impl SearchEnv {
     /// The environment of this process: [`Os::current`], `HOME`, `LOCALAPPDATA` and `COMMONPROGRAMFILES`,
-    /// and `app_dir` from the folder of the running executable (the application folder of the portal; on
-    /// macOS the enclosing `.app` bundle, when the executable is in one, else the executable's folder).
+    /// and `app_dir` from the running executable: its folder, and on macOS the enclosing `.app` bundle, or `None`
+    /// when the executable is not in one.
     ///
     /// # Examples
     ///
     /// ```
-    /// let env = tutti_vst3::SearchEnv::from_process();
-    /// assert_eq!(env.os, tutti_vst3::Os::current());
+    /// let env = tutti_vst3::search::SearchEnv::from_process();
+    /// assert_eq!(env.os, tutti_vst3::search::Os::current());
     /// ```
     #[must_use]
     pub fn from_process() -> SearchEnv {
@@ -134,16 +143,16 @@ impl SearchEnv {
         let exe_dir = std::env::current_exe()
             .ok()
             .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
-        // `Foo.app/Contents/MacOS/foo`: the folder the portal's `Contents/VST3` is in.
+        // macOS: the `Foo.app` the executable is in (`Foo.app/Contents/MacOS/foo`), the folder the portal's
+        // `Contents/VST3` is in; an executable outside a bundle has no such folder.
         let app_dir = match Os::current() {
             Os::MacOs => exe_dir.as_deref().and_then(|dir| {
                 dir.ancestors()
                     .find(|a| a.extension().is_some_and(|e| e == "app"))
                     .map(std::path::Path::to_path_buf)
             }),
-            _ => None,
-        }
-        .or(exe_dir);
+            _ => exe_dir,
+        };
         SearchEnv {
             os: Os::current(),
             home: var("HOME").map(PathBuf::from),
@@ -156,6 +165,7 @@ impl SearchEnv {
 
 /// How widely a search folder is shared: the portal's three levels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Level {
     /// The user's folder.
@@ -171,7 +181,7 @@ pub enum Level {
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::{Level, SearchPath};
+/// use tutti_vst3::search::{Level, SearchPath};
 ///
 /// let p = SearchPath::new("/usr/lib/vst3", Level::Global, 3);
 /// assert_eq!(p.index, 3);
@@ -184,7 +194,8 @@ pub struct SearchPath {
     pub path: PathBuf,
     /// Its level.
     pub group: Level,
-    /// The portal's number for the folder, counted from 1 over its OS's list: smaller is earlier.
+    /// The portal's number for the folder: counted from 1 over its OS's whole list (not per level), so a folder
+    /// left out for an unset variable leaves a gap. Smaller is earlier.
     pub index: u16,
 }
 
@@ -209,7 +220,7 @@ impl SearchPath {
 ///
 /// ```
 /// use std::path::PathBuf;
-/// use tutti_vst3::{Level, Os, SearchEnv, search_paths};
+/// use tutti_vst3::search::{Level, Os, SearchEnv, search_paths};
 ///
 /// let mut env = SearchEnv::default();
 /// env.os = Os::MacOs;
@@ -226,7 +237,7 @@ pub fn search_paths(env: &SearchEnv) -> Vec<SearchPath> {
     let under = |base: &Option<PathBuf>, parts: &[&str]| {
         base.as_deref()
             .filter(|b| is_absolute(os, b))
-            .map(|b| parts.iter().fold(b.to_path_buf(), |p, part| p.join(part)))
+            .map(|b| join_in(os, b, parts))
     };
     let fixed = |path: &str| Some(PathBuf::from(path));
     // The portal's rows, in its numbering: (level, folder).
@@ -266,6 +277,40 @@ pub fn search_paths(env: &SearchEnv) -> Vec<SearchPath> {
         .collect()
 }
 
+/// `base` with each of `parts` after it, separated by `os`'s separator (`\` on Windows, `/` elsewhere) whatever
+/// host this runs on.
+pub(crate) fn join_in(os: Os, base: &std::path::Path, parts: &[&str]) -> PathBuf {
+    let separator = if os == Os::Windows { "\\" } else { "/" };
+    let mut text = base.as_os_str().to_os_string();
+    for part in parts {
+        let ends_in_separator = {
+            let lossy = text.to_string_lossy();
+            lossy.ends_with('/') || (os == Os::Windows && lossy.ends_with('\\'))
+        };
+        if !ends_in_separator {
+            text.push(separator);
+        }
+        text.push(part);
+    }
+    PathBuf::from(text)
+}
+
+/// The last component of `path` without its extension, split by `os`'s separators whatever host this runs on:
+/// `Synth` for `/x/Synth.vst3` and for `C:\x\Synth.vst3` (as Windows).
+pub(crate) fn stem_in(os: Os, path: &std::path::Path) -> Option<String> {
+    let text = path.to_str()?;
+    let is_separator = |c: char| c == '/' || (os == Os::Windows && c == '\\');
+    let name = text
+        .trim_end_matches(is_separator)
+        .rsplit(is_separator)
+        .next()?;
+    let stem = match name.rfind('.') {
+        Some(dot) if dot > 0 => &name[..dot],
+        _ => name,
+    };
+    (!stem.is_empty()).then(|| stem.to_owned())
+}
+
 /// Whether `path` is absolute by `os`'s rules, whatever host this runs on: a leading `/` on Linux and macOS;
 /// on Windows a drive letter, a colon and a separator (`C:\`, `C:/`) or a UNC prefix (`\\`).
 fn is_absolute(os: Os, path: &std::path::Path) -> bool {
@@ -278,7 +323,7 @@ fn is_absolute(os: Os, path: &std::path::Path) -> bool {
                 && bytes[0].is_ascii_alphabetic()
                 && bytes[1] == b':'
                 && matches!(bytes[2], b'\\' | b'/');
-            drive || bytes.starts_with(b"\\\\")
+            drive || bytes.starts_with(b"\\\\") || bytes.starts_with(b"//")
         }
     }
 }
@@ -295,14 +340,11 @@ mod tests {
         }
     }
 
-    fn join(base: &str, parts: &[&str]) -> PathBuf {
-        parts.iter().fold(PathBuf::from(base), |p, s| p.join(s))
-    }
-
-    fn rows(paths: &[SearchPath]) -> Vec<(Level, u16, PathBuf)> {
+    /// The rows as `(group, index, path text)`: paths are compared as the text the table of `os` gives.
+    fn rows(paths: &[SearchPath]) -> Vec<(Level, u16, &str)> {
         paths
             .iter()
-            .map(|p| (p.group, p.index, p.path.clone()))
+            .map(|p| (p.group, p.index, p.path.to_str().unwrap()))
             .collect()
     }
 
@@ -320,25 +362,13 @@ mod tests {
         assert_eq!(
             rows(&search_paths(&e)),
             [
-                (
-                    Level::User,
-                    1,
-                    join("/Users/ada", &["Library", "Audio", "Plug-ins", "VST3"])
-                ),
-                (
-                    Level::Global,
-                    2,
-                    PathBuf::from("/Library/Audio/Plug-ins/VST3")
-                ),
-                (
-                    Level::Global,
-                    3,
-                    PathBuf::from("/Network/Library/Audio/Plug-ins/VST3")
-                ),
+                (Level::User, 1, "/Users/ada/Library/Audio/Plug-ins/VST3"),
+                (Level::Global, 2, "/Library/Audio/Plug-ins/VST3"),
+                (Level::Global, 3, "/Network/Library/Audio/Plug-ins/VST3"),
                 (
                     Level::Application,
                     4,
-                    join("/Applications/Host.app", &["Contents", "VST3"])
+                    "/Applications/Host.app/Contents/VST3"
                 ),
             ]
         );
@@ -346,7 +376,7 @@ mod tests {
 
     #[test]
     fn windows_follows_the_portals_three_folders() {
-        // Portal, Windows: 1 User, 2 Global (native Program Files), 3 Application.
+        // Portal, Windows: 1 User, 2 Global (native Program Files), 3 Application; `\` on every host.
         let mut e = env(Os::Windows);
         e.local_app_data = Some("C:\\Users\\ada\\AppData\\Local".into());
         e.common_program_files = Some("C:\\Program Files\\Common Files".into());
@@ -357,17 +387,10 @@ mod tests {
                 (
                     Level::User,
                     1,
-                    join(
-                        "C:\\Users\\ada\\AppData\\Local",
-                        &["Programs", "Common", "VST3"]
-                    )
+                    "C:\\Users\\ada\\AppData\\Local\\Programs\\Common\\VST3"
                 ),
-                (
-                    Level::Global,
-                    2,
-                    join("C:\\Program Files\\Common Files", &["VST3"])
-                ),
-                (Level::Application, 3, join("D:\\Host", &["VST3"])),
+                (Level::Global, 2, "C:\\Program Files\\Common Files\\VST3"),
+                (Level::Application, 3, "D:\\Host\\VST3"),
             ]
         );
     }
@@ -381,14 +404,27 @@ mod tests {
         assert_eq!(
             rows(&search_paths(&e)),
             [
-                (Level::User, 1, join("/home/ada", &[".vst3"])),
-                (Level::Global, 2, PathBuf::from("/usr/lib64/vst3")),
-                (Level::Global, 3, PathBuf::from("/usr/lib/vst3")),
-                (Level::Global, 4, PathBuf::from("/usr/local/lib64/vst3")),
-                (Level::Global, 5, PathBuf::from("/usr/local/lib/vst3")),
-                (Level::Application, 6, join("/opt/host", &["vst3"])),
+                (Level::User, 1, "/home/ada/.vst3"),
+                (Level::Global, 2, "/usr/lib64/vst3"),
+                (Level::Global, 3, "/usr/lib/vst3"),
+                (Level::Global, 4, "/usr/local/lib64/vst3"),
+                (Level::Global, 5, "/usr/local/lib/vst3"),
+                (Level::Application, 6, "/opt/host/vst3"),
             ]
         );
+    }
+
+    #[test]
+    fn a_base_that_ends_in_a_separator_is_not_doubled() {
+        let mut w = env(Os::Windows);
+        w.app_dir = Some("C:\\Host\\".into());
+        assert_eq!(
+            rows(&search_paths(&w)),
+            [(Level::Application, 3, "C:\\Host\\VST3")]
+        );
+        let mut l = env(Os::Linux);
+        l.home = Some("/home/ada/".into());
+        assert_eq!(search_paths(&l)[0].path.to_str(), Some("/home/ada/.vst3"));
     }
 
     #[test]
@@ -402,7 +438,7 @@ mod tests {
         w.app_dir = Some("C:\\Host".into());
         assert_eq!(
             rows(&search_paths(&w)),
-            [(Level::Application, 3, join("C:\\Host", &["VST3"]))]
+            [(Level::Application, 3, "C:\\Host\\VST3")]
         );
         assert!(search_paths(&env(Os::Windows)).is_empty());
         let mac = search_paths(&env(Os::MacOs));
@@ -420,6 +456,8 @@ mod tests {
         w.common_program_files = Some("Common Files".into());
         w.app_dir = Some("C:rel".into());
         assert!(search_paths(&w).is_empty());
+        w.app_dir = Some("//server/share".into());
+        assert_eq!(search_paths(&w).len(), 1);
     }
 
     #[test]
@@ -452,12 +490,49 @@ mod tests {
     }
 
     #[test]
-    fn from_process_reads_this_builds_os() {
-        assert_eq!(SearchEnv::from_process().os, Os::current());
-        assert!(
-            SearchEnv::from_process()
-                .app_dir
-                .is_some_and(|d| Path::new(&d).is_absolute())
+    fn the_current_os_is_the_targets() {
+        let expected = if cfg!(windows) {
+            Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::MacOs
+        } else {
+            Os::Linux
+        };
+        assert_eq!(Os::current(), expected);
+        assert_eq!(SearchEnv::default().os, expected);
+        assert_eq!(SearchEnv::from_process().os, expected);
+        if expected != Os::MacOs {
+            assert!(
+                SearchEnv::from_process()
+                    .app_dir
+                    .is_some_and(|d| d.is_absolute())
+            );
+        }
+    }
+
+    #[test]
+    fn a_stem_and_a_join_follow_the_os_not_the_host() {
+        assert_eq!(
+            stem_in(Os::Windows, Path::new("C:\\p\\Synth.vst3")).as_deref(),
+            Some("Synth")
+        );
+        assert_eq!(
+            stem_in(Os::MacOs, Path::new("/p/Synth.vst3/")).as_deref(),
+            Some("Synth")
+        );
+        // A backslash is an ordinary character off Windows.
+        assert_eq!(
+            stem_in(Os::Linux, Path::new("a\\b.vst3")).as_deref(),
+            Some("a\\b")
+        );
+        assert_eq!(stem_in(Os::Linux, Path::new("/")), None);
+        assert_eq!(
+            join_in(Os::Windows, Path::new("C:\\x"), &["a", "b"]).to_str(),
+            Some("C:\\x\\a\\b")
+        );
+        assert_eq!(
+            join_in(Os::MacOs, Path::new("/x"), &["a", "b"]).to_str(),
+            Some("/x/a/b")
         );
     }
 }

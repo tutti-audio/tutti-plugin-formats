@@ -5,7 +5,7 @@
 //!
 //! The crate is for the author of a *host*: it loads a `.vst3` module ([`module`]), lists its classes
 //! ([`factory`]), creates a plugin ([`plugin`]), processes blocks of audio, events and parameter changes
-//! ([`process`]) and records what a plugin asked of its host ([`host`]). [`search_paths`] names the folders a
+//! ([`process`]) and records what a plugin asked of its host ([`host`]). [`search::search_paths`] names the folders a
 //! host searches for `.vst3` bundles. Raw COM stays in the private
 //! `tutti-vst3-sys` layer.
 //!
@@ -76,7 +76,6 @@ mod stream;
 pub use error::{
     ActivateError, CloseError, ConfigureError, DeactivateError, Error, ErrorKind, Operation,
 };
-pub use search::{BUNDLE_EXTENSION, Level, Os, SearchEnv, SearchPath, search_paths};
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
