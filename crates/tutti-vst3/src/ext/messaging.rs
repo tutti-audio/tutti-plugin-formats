@@ -4,17 +4,28 @@
 //! A two-component plugin has an audio component and an edit controller that talk through
 //! `IConnectionPoint::notify`, passing an `IMessage`: an id and an `IAttributeList`. They never talk to each
 //! other directly: [`Factory::create_plugin`](crate::factory::Factory::create_plugin) connects them through
-//! a proxy of the binding on each side (the SDK host does the same), so a message reaches the other half only
-//! when it is sent on the main thread (a message from the audio thread is discarded and counted in
-//! [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded)). A half may answer from inside its own
+//! a proxy of the binding on each side (the SDK host does the same). A half may answer from inside its own
 //! `connect` or `notify`: the proxy is free during the call, so the reply goes through.
 //!
-//! A plugin makes its messages with the host's `IHostApplication::createInstance`, which the binding answers.
-//! The app does not see what the halves say to each other. What it can do is [`send`](PluginMessaging::send)
+//! A plugin makes its messages with the host's `IHostApplication::createInstance`, which the binding answers on
+//! the main thread only: a request from another thread (the audio thread, say) is refused and counted in
+//! [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded). The app does not see what the halves say to
+//! each other. What it can do is [`send`](PluginMessaging::send)
 //! a [`Message`] of its own to either half, for a plugin that takes commands that way.
 //!
 //! A [`Message`] is plain data: an id and an [`Attributes`] list of [`Value`]s (`setInt`, `setFloat`,
-//! `setString`, `setBinary`). It is turned into the plugin's `IMessage` when it is sent.
+//! `setString`, `setBinary`). It is turned into the plugin's `IMessage` when it is sent, and that object is
+//! lent for the one call: it is inert afterwards and parked, never freed, while the module lives (see
+//! [`Plugin::parked_objects`](crate::plugin::Plugin::parked_objects)).
+//!
+//! # Errors
+//!
+//! Building a message or an attribute list fails with [`Operation::Message`] and [`ErrorKind::InvalidInput`]
+//! (an empty or NUL-holding id or key, a string with a NUL). [`send`](PluginMessaging::send) fails with
+//! [`Operation::SendMessage`]: [`ErrorKind::Unsupported`] when the half has no `IConnectionPoint`, and the kind
+//! the plugin's answer names when it does not answer `kResultOk` ([`ErrorKind::Refused`] for `kResultFalse`,
+//! `kInvalidArgument` and `kInternalError`; [`ErrorKind::WrongState`] for `kNotInitialized`;
+//! [`ErrorKind::OutOfMemory`] for `kOutOfMemory`; [`ErrorKind::Malformed`] for a code no header defines).
 //!
 //! # Examples
 //!
@@ -30,6 +41,15 @@
 //! }
 //! # let _ = ping;
 //! ```
+//!
+//! [`Operation::Message`]: crate::Operation::Message
+//! [`Operation::SendMessage`]: crate::Operation::SendMessage
+//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
+//! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
+//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
+//! [`ErrorKind::WrongState`]: crate::ErrorKind::WrongState
+//! [`ErrorKind::OutOfMemory`]: crate::ErrorKind::OutOfMemory
+//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
 
 use std::ffi::CString;
 use std::fmt;
@@ -142,8 +162,8 @@ impl Attributes {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when `key` is empty or has a NUL, or a [`Value::String`] has a NUL: the C
-    /// interface cannot carry them. A float is carried as it is, NaN and infinities included (`setFloat`
+    /// With [`Operation::Message`], [`ErrorKind::InvalidInput`] when `key` is empty or has a NUL, or a
+    /// [`Value::String`] has a NUL: the C interface cannot carry them. A float is carried as it is, NaN and infinities included (`setFloat`
     /// takes any `double`); a serde format that cannot write one fails on it.
     pub fn set(&mut self, key: &str, value: impl Into<Value>) -> Result<Option<Value>, Error> {
         name(key, "an attribute's key is empty or has a NUL")?;
@@ -240,7 +260,7 @@ impl Message {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when `id` is empty or has a NUL.
+    /// With [`Operation::Message`], [`ErrorKind::InvalidInput`] when `id` is empty or has a NUL.
     pub fn new(id: &str) -> Result<Self, Error> {
         name(id, "a message's id is empty or has a NUL")?;
         Ok(Self {
@@ -259,7 +279,7 @@ impl Message {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when `id` is empty or has a NUL; the id is kept.
+    /// With [`Operation::Message`], [`ErrorKind::InvalidInput`] when `id` is empty or has a NUL; the id is kept.
     pub fn set_id(&mut self, id: &str) -> Result<(), Error> {
         name(id, "a message's id is empty or has a NUL")?;
         id.clone_into(&mut self.id);
@@ -343,8 +363,11 @@ impl<'a, C: Main> PluginMessaging<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Unsupported`] when the half has no `IConnectionPoint`, or no such half exists (a plugin
-    /// with no controller); [`ErrorKind::Refused`] when it does not answer `kResultOk`.
+    /// With [`Operation::SendMessage`], [`ErrorKind::Unsupported`] when the half has no `IConnectionPoint`, or no
+    /// such half exists (a plugin with no controller); [`ErrorKind::Refused`] (or the kind the answer names,
+    /// see the module docs) when it does not answer `kResultOk`; [`ErrorKind::InvalidInput`] when the message
+    /// cannot be turned into an `IMessage` (a message built by `Message::new` and the setters cannot fail
+    /// here).
     pub fn send(&mut self, to: Side, message: &Message) -> Result<(), Error> {
         let op = Operation::SendMessage;
         let unsupported = || {
