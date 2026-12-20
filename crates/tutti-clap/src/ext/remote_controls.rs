@@ -1,4 +1,51 @@
 //! `remote-controls.h`: pages of eight parameters for a hardware controller.
+//!
+//! A plugin groups its most useful parameters into pages of [`CONTROLS_PER_PAGE`] controls, so a hardware
+//! controller with eight knobs can map to a page at a time. Pages are in sections and may be specific to the
+//! loaded preset ([`RemoteControlsPage::is_for_preset`]).
+//!
+//! # Using it
+//!
+//! 1. [`Plugin::remote_controls`](crate::plugin::Plugin::remote_controls) gives the view on an
+//!    [`Inactive`](crate::plugin::Inactive) or an [`Active`](crate::plugin::Active) plugin
+//!    (`[main-thread]`), `None` when the plugin has none. The stable id and its `_COMPAT` id answer to the
+//!    same view.
+//! 2. [`pages`](PluginRemoteControls::pages) scans the pages into owned [`RemoteControlsPage`] copies, in
+//!    index order. A control with no parameter is `None` in [`param_ids`](RemoteControlsPage::param_ids);
+//!    the others name a parameter of [`params`](crate::ext::params).
+//!
+//! # What the host must do
+//!
+//! A host that offers [`HostExtensions::REMOTE_CONTROLS`](crate::host::HostExtensions::REMOTE_CONTROLS) with
+//! [`Host::offer`](crate::host::Host::offer) promises two things:
+//!
+//! - Scan [`pages`](PluginRemoteControls::pages) again after
+//!   [`Changed::REMOTE_CONTROLS`](crate::host::Changed::REMOTE_CONTROLS) shows in
+//!   [`Notices::changed`](crate::host::Notices::changed).
+//! - Show the page [`Notices::suggest_page`](crate::host::Notices::suggest_page) names, the last one the
+//!   plugin suggested because it is what the user is editing in its gui. A suggestion of `CLAP_INVALID_ID` is
+//!   not a page and is dropped by the binding.
+//!
+//! # Errors
+//!
+//! A scan item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin breaks a
+//! rule of the header; the scan goes on with the next page.
+//!
+//! # Examples
+//!
+//! List the pages with the parameters they map:
+//!
+//! ```no_run
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//!
+//! fn pages(plugin: &mut Plugin<Inactive>) -> Result<Vec<(String, usize)>, tutti_clap::Error> {
+//!     let Some(remote) = plugin.remote_controls() else { return Ok(Vec::new()) };
+//!     remote
+//!         .pages()
+//!         .map(|page| page.map(|p| (p.page_name, p.param_ids.iter().flatten().count())))
+//!         .collect()
+//! }
+//! ```
 
 use std::fmt;
 use std::iter::FusedIterator;
@@ -37,7 +84,8 @@ pub struct RemoteControlsPage {
     pub is_for_preset: bool,
 }
 
-/// The plugin's remote-controls hook (`clap_plugin_remote_controls`).
+/// The plugin's remote-controls hook (`clap_plugin_remote_controls`): [`pages`](Self::pages),
+/// `[main-thread]`.
 ///
 /// The same ABI answers to the stable id and to its `_COMPAT` id.
 #[derive(Debug)]
@@ -64,8 +112,9 @@ impl<'a, C: Main> PluginRemoteControls<'a, C> {
     ///
     /// # Errors
     ///
-    /// An item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin has no `get` or answers false for an
-    /// index below its count, a `page_id` is `CLAP_INVALID_ID`, or a name is not UTF-8.
+    /// An item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin has no `get`
+    /// or answers false for an index below its count, a `page_id` is `CLAP_INVALID_ID`, or a name is not
+    /// UTF-8.
     #[must_use]
     pub fn pages(&self) -> Pages<'_, 'a, C> {
         let len = self.view.ext().count.map_or(0, |count| {

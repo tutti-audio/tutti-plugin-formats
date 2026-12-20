@@ -1,12 +1,32 @@
 //! The 39 plugin feature strings (plugin-features.h), to compare with [`Descriptor::features`](crate::plugin::Descriptor::features).
 //!
+//! A plugin lists feature strings in its descriptor so a host can file it, filter it and decide how to use it.
+//! The constants are CLAP's own spellings, in three groups of the header:
+//!
+//! - the plugin's type: [`INSTRUMENT`], [`AUDIO_EFFECT`], [`NOTE_EFFECT`], [`NOTE_DETECTOR`] and [`ANALYZER`];
+//! - sub-categories, from [`SYNTHESIZER`] to [`MASTERING`]: what kind of instrument or effect it is;
+//! - audio capabilities: [`MONO`], [`STEREO`], [`SURROUND`] and [`AMBISONIC`].
+//!
+//! A descriptor holds the strings as the plugin wrote them, in its order. A plugin may list any of them and may
+//! list strings of its own, so a host matches the ones it knows and ignores the rest; the strings compare
+//! exactly, in lowercase. The strings are also what a preset's
+//! [`add_feature`](crate::factory::preset_discovery::MetadataReceiver::add_feature) takes.
+//!
 //! # Examples
+//!
+//! Match the type of a descriptor's plugin:
 //!
 //! ```
 //! use tutti_clap::plugin_features;
 //!
-//! let features = ["instrument".to_string(), "stereo".to_string()];
-//! assert!(features.iter().any(|f| f == plugin_features::INSTRUMENT));
+//! fn has(features: &[String], wanted: &str) -> bool {
+//!     features.iter().any(|f| f == wanted)
+//! }
+//!
+//! let features = ["instrument".to_string(), "synthesizer".to_string(), "stereo".to_string()];
+//! assert!(has(&features, plugin_features::INSTRUMENT));
+//! assert!(has(&features, plugin_features::STEREO));
+//! assert!(!has(&features, plugin_features::AUDIO_EFFECT));
 //! ```
 
 /// The `instrument` feature.

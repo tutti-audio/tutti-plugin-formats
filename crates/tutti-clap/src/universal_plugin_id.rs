@@ -1,4 +1,19 @@
 //! `clap_universal_plugin_id` (universal-plugin-id.h): a plugin's ABI and identifier.
+//!
+//! A [`UniversalPluginId`] names a plugin in any format: the ABI says which (`clap`, `vst3`, `vst2`, `au`) and
+//! the id is that format's own. Preset discovery uses it for the plugins a preset works with
+//! ([`add_plugin_id`](crate::factory::preset_discovery::MetadataReceiver::add_plugin_id)): a library may
+//! describe a preset that loads in its VST3 build as well as in its CLAP build. The binding passes both
+//! strings as the plugin wrote them and does not check the id against its ABI's format.
+//!
+//! # Examples
+//!
+//! ```
+//! use tutti_clap::universal_plugin_id::UniversalPluginId;
+//!
+//! let id = UniversalPluginId { abi: "au".into(), id: "aumu:Demo:Acme".into() };
+//! assert_eq!(id.abi, "au");
+//! ```
 
 #[cfg(feature = "unstable-drafts")]
 use std::ffi::c_char;

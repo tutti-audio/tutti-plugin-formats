@@ -1,6 +1,68 @@
 //! `tuning.h` (draft, `clap.tuning/2`): a host's pool of tunings, and the event that selects one.
 //!
+//! A tuning maps each MIDI key to a pitch offset from equal temperament, which lets a host retune every
+//! plugin with one scale (just intonation, a microtonal scale). The host keeps a pool of tunings, each with
+//! an id; a plugin lists them to the user and picks one with a [`TuningEvent`], and asks the host, per note
+//! and in the audio thread, how far a key is from equal temperament and whether it should sound at all.
+//! This is a draft: it may change in any CLAP release.
+//!
 //! The tuning event lives in its own event space, [`space::TUNING`](crate::events::space::TUNING).
+//!
+//! # The host's duty
+//!
+//! The extension is mostly the host's, and the app implements two traits for it and registers both with
+//! [`Host::offer_tuning`](crate::host::Host::offer_tuning), which is the offer (there is no
+//! [`HostExtensions`](crate::host::HostExtensions) flag):
+//!
+//! - [`HostTuning`], the audio thread's half: [`relative`](HostTuning::relative) and
+//!   [`should_play`](HostTuning::should_play). It must never allocate, lock or wait.
+//! - [`HostTuningPool`], the main thread's half: the [`TuningInfo`]s a plugin lists. The binding answers
+//!   CLAP's count and info from the slice each time, so the pool may change between calls.
+//!
+//! After the pool changes (a tuning is added or removed) the app tells each plugin with
+//! [`PluginTuning::changed`], so it lists the pool again.
+//!
+//! # Using the plugin side
+//!
+//! Take the view with [`Plugin::tuning`](crate::plugin::Plugin::tuning) on an inactive or an active plugin
+//! (`[main-thread]`; `None` when the plugin has no such extension) and call
+//! [`changed`](PluginTuning::changed). To select a tuning, send a [`TuningEvent`]
+//! ([`EventBody::Tuning`](crate::events::EventBody::Tuning)) in the plugin's input events.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use tutti_clap::ext::tuning::{HostTuning, HostTuningPool, TuningInfo};
+//! use tutti_clap::host::{Host, HostInfo};
+//! use tutti_clap::id::Id;
+//! use tutti_clap::tutti_midi1::MidiChannel;
+//! use tutti_clap::tutti_midi1::channel_voice::NoteNumber;
+//! use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
+//! use tutti_clap::tutti_units::Samples;
+//!
+//! // A host whose one tuning is equal temperament, which every key plays at.
+//! struct Equal;
+//! impl HostTuning for Equal {
+//!     fn relative(&self, _: Option<Id>, _: Option<MidiChannel>, _: NoteNumber, _: Samples) -> f64 {
+//!         0.0
+//!     }
+//!     fn should_play(&self, _: Option<Id>, _: Option<MidiChannel>, _: NoteNumber) -> bool {
+//!         true
+//!     }
+//! }
+//! struct Pool(Vec<TuningInfo>);
+//! impl HostTuningPool for Pool {
+//!     fn tunings(&self) -> &[TuningInfo] {
+//!         &self.0
+//!     }
+//! }
+//!
+//! fn host(main: MainThreadMarker) -> Result<Host, tutti_clap::Error> {
+//!     let equal = TuningInfo::new(Id::new(1).unwrap(), "Equal temperament", false)?;
+//!     Ok(Host::new(main, &HostInfo::new("demo", "1"))?.offer_tuning(Equal, Pool(vec![equal])))
+//! }
+//! # let _ = host;
+//! ```
 
 use std::marker::PhantomData;
 
@@ -153,7 +215,7 @@ pub trait HostTuningPool {
     fn tunings(&self) -> &[TuningInfo];
 }
 
-/// The plugin's tuning hook (`clap_plugin_tuning`).
+/// The plugin's tuning hook (`clap_plugin_tuning`); `[main-thread]`, in an inactive or an active plugin.
 #[derive(Debug)]
 pub struct PluginTuning<'a, C> {
     view: View<'a, clap_plugin_tuning>,
@@ -168,7 +230,9 @@ impl<C: Main> PluginTuning<'_, C> {
         })
     }
 
-    /// Tells the plugin a tuning was added to or removed from the pool (`[main-thread]`).
+    /// Tells the plugin a tuning was added to or removed from the pool (`[main-thread]`): the plugin lists
+    /// the pool again. Does nothing when the plugin has no `changed`; CLAP's call returns nothing, so there
+    /// is no error to report.
     pub fn changed(&mut self) {
         if let Some(changed) = self.view.ext().changed {
             // SAFETY: the plugin's own function, on the main thread.

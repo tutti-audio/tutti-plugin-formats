@@ -1,9 +1,81 @@
 //! `context-menu.h`: the plugin's context menu items, and the host's.
 //!
-//! Both directions build a menu through the same [`ContextMenuBuilder`] trait. On the plugin side the app
-//! implements the builder and the plugin adds its items to it ([`PluginContextMenu::populate`]); on the host
-//! side the app implements [`HostContextMenu`] and the binding hands it the plugin's own builder, wrapped as a
+//! A context menu is the menu a user opens on a plugin or on one of its parameters. CLAP lets each side
+//! contribute items to the other's menu: the host asks the plugin for its items to add them to the host's
+//! menu, and the plugin asks the host for its items to add them to the plugin's own menu. Both directions
+//! build a menu through the same [`ContextMenuBuilder`] trait. On the plugin side the app implements the
+//! builder and the plugin adds its items to it ([`PluginContextMenu::populate`]); on the host side the app
+//! implements [`HostContextMenu`] and the binding hands it the plugin's own builder, wrapped as a
 //! `&mut dyn ContextMenuBuilder`.
+//!
+//! # Using it
+//!
+//! The plugin's items, in the app's menu:
+//!
+//! 1. [`Plugin::context_menu`](crate::plugin::Plugin::context_menu) gives the view on an
+//!    [`Inactive`](crate::plugin::Inactive) or an [`Active`](crate::plugin::Active) plugin (`[main-thread]`),
+//!    `None` when the plugin has no menu.
+//! 2. [`populate`](PluginContextMenu::populate) with a [`ContextMenuTarget`] (`None` is the plugin as a
+//!    whole) and an app builder: the plugin calls [`ContextMenuBuilder::add_item`] once per
+//!    [`ContextMenuItem`], and [`supports`](ContextMenuBuilder::supports) to ask which kinds the app can
+//!    show. Each entry carries an action id.
+//! 3. When the user picks an entry, [`perform`](PluginContextMenu::perform) with the same target and the
+//!    entry's action id.
+//!
+//! The host's items, in the plugin's menu: implement [`HostContextMenu`] and register it with
+//! [`Host::offer_context_menu`](crate::host::Host::offer_context_menu). The plugin then calls the trait on
+//! the main thread, inside its own call.
+//!
+//! # What the host must do
+//!
+//! Offering a [`HostContextMenu`] has no [`HostExtensions`](crate::host::HostExtensions) flag. The promise is
+//! the trait's: [`populate`](HostContextMenu::populate) adds items through the builder it is given and returns
+//! whether it did, [`perform`](HostContextMenu::perform) runs an action id that `populate` handed out,
+//! [`can_popup`](HostContextMenu::can_popup) says whether the host shows a popup, and
+//! [`popup`](HostContextMenu::popup) shows it.
+//!
+//! # Errors
+//!
+//! [`ErrorKind::Refused`] is the plugin returning false; [`ErrorKind::Malformed`] is a plugin with the
+//! extension and no `populate` or `perform` function. A panic in the app's builder is caught, counted and
+//! answered to the plugin as a refused item; it is no error of the call.
+//!
+//! # Examples
+//!
+//! Collect a plugin's items for one parameter:
+//!
+//! ```no_run
+//! use tutti_clap::ext::context_menu::{
+//!     ContextMenuBuilder, ContextMenuItem, ContextMenuItemKind, ContextMenuTarget,
+//! };
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//! use tutti_clap::tutti_units::ParamId;
+//!
+//! #[derive(Default)]
+//! struct Labels(Vec<String>);
+//!
+//! impl ContextMenuBuilder for Labels {
+//!     fn add_item(&mut self, item: ContextMenuItem<'_>) -> bool {
+//!         if let ContextMenuItem::Entry { label, .. } = item {
+//!             self.0.push(label.to_owned());
+//!         }
+//!         true
+//!     }
+//!     fn supports(&self, kind: ContextMenuItemKind) -> bool {
+//!         kind == ContextMenuItemKind::Entry
+//!     }
+//! }
+//!
+//! fn entries(plugin: &mut Plugin<Inactive>) -> Result<Vec<String>, tutti_clap::Error> {
+//!     let Some(mut menu) = plugin.context_menu() else { return Ok(Vec::new()) };
+//!     let mut labels = Labels::default();
+//!     menu.populate(Some(ContextMenuTarget::Param(ParamId::new(0))), &mut labels)?;
+//!     Ok(labels.0)
+//! }
+//! ```
+//!
+//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
+//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
 
 use std::cell::UnsafeCell;
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -504,7 +576,9 @@ unsafe extern "C" fn builder_supports(
     })
 }
 
-/// The plugin's context menu (`clap_plugin_context_menu`), under `clap.context-menu/1` or its compat id.
+/// The plugin's context menu (`clap_plugin_context_menu`), under `clap.context-menu/1` or its compat id:
+/// [`populate`](Self::populate) and [`perform`](Self::perform), both `[main-thread]`. The module docs are
+/// the guide.
 pub struct PluginContextMenu<'a, C> {
     view: View<'a, clap_plugin_context_menu>,
     shared: &'a Shared,
@@ -523,9 +597,11 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
         })
     }
 
-    /// Asks the plugin to add its items for `target` to `builder` (`populate`, `[main-thread]`).
+    /// Asks the plugin to add its items for `target` to `builder` (`populate`, `[main-thread]`); a `None`
+    /// target is CLAP's null target, "assume global context".
     ///
-    /// A panic in `builder` is caught and counted: the item it was adding is refused to the plugin.
+    /// A panic in `builder` is caught and counted: the item it was adding is refused to the plugin, and the
+    /// call goes on.
     ///
     /// # Errors
     ///
@@ -567,7 +643,7 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
     }
 
     /// Performs the plugin's action `action_id`, which an earlier [`populate`](Self::populate) gave the app
-    /// (`perform`, `[main-thread]`).
+    /// (`perform`, `[main-thread]`); `target` is the one `populate` was given.
     ///
     /// # Errors
     ///

@@ -1,5 +1,70 @@
 //! `mini-curve-display.h` (draft, `clap.mini-curve-display/3`): a small curve the host draws for a plugin,
 //! such as an equalizer's response in a mixer strip.
+//!
+//! The plugin computes the curve and the host paints it, so a strip can show a plugin's character without
+//! its gui. A curve is a row of `u16` points the plugin fills into a buffer the host owns; a plugin may give
+//! several curves (a filter's gain and phase response), each with a [`CurveKind`] that says what its axes
+//! mean. This is a draft: it may change in any CLAP release.
+//!
+//! # Using it
+//!
+//! 1. Offer the extension with
+//!    [`HostExtensions::MINI_CURVE_DISPLAY`](crate::host::HostExtensions::MINI_CURVE_DISPLAY) in
+//!    [`Host::offer`](crate::host::Host::offer).
+//! 2. Tell the plugin the ranges of the axes with
+//!    [`Plugin::set_curve_hints`](crate::plugin::Plugin::set_curve_hints), one [`CurveKind`] at a time
+//!    (the plugin reads them with the host's `get_hints`).
+//! 3. Take the view with [`Plugin::mini_curve_display`](crate::plugin::Plugin::mini_curve_display) on an
+//!    inactive or an active plugin (`[main-thread]`; `None` when the plugin has no such extension).
+//! 4. Call [`set_observed(true)`](PluginMiniCurveDisplay::set_observed) while a strip shows the curve, and
+//!    `false` when it stops: [`render`](PluginMiniCurveDisplay::render) is refused while the curve is not
+//!    observed, and becoming observed invalidates the curve and its axis names.
+//! 5. Read the axis names with [`axis_names`](PluginMiniCurveDisplay::axis_names), whose length is the
+//!    number of curves the plugin wants painted, then call `render` with one [`CurveData`] per curve, each
+//!    over a buffer of the width the strip paints.
+//!
+//! # The host's duty
+//!
+//! A plugin says its curve changed with `clap_host_mini_curve_display::changed`, which arrives as
+//! [`Notices::mini_curve`](crate::host::Notices::mini_curve), the flags of every call ORed
+//! ([`MiniCurveChanged`]). After one the app renders again (and reads the axis names again after
+//! [`MiniCurveChanged::AXIS_NAME`]). A plugin may declare its curve dynamic (it changes without telling,
+//! as a gain-reduction trace does) with `set_dynamic`, which arrives as
+//! [`Notices::mini_curve_dynamic`](crate::host::Notices::mini_curve_dynamic): the app then redraws on its
+//! own clock instead of waiting for `changed`.
+//!
+//! # Errors
+//!
+//! [`ErrorKind::InvalidInput`] is a call the header forbids (a render while the curve is not observed, a
+//! hint outside its rules); an item of [`axis_names`](PluginMiniCurveDisplay::axis_names) is
+//! [`ErrorKind::Refused`] when the plugin has no names for a curve it counted and
+//! [`ErrorKind::Malformed`] when a name is not UTF-8 or the plugin has no `get_axis_name`.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use tutti_clap::ext::mini_curve_display::{CurveData, CurveHints, CurveKind};
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//!
+//! // Paint a gain response of 128 points over 20 Hz to 20 kHz and -24 to +24 dB.
+//! fn paint(plugin: &mut Plugin<Inactive>) -> Result<Vec<Vec<u16>>, tutti_clap::Error> {
+//!     let hints = CurveHints::new(20.0, 20_000.0, -24.0, 24.0);
+//!     plugin.set_curve_hints(CurveKind::GainResponse, Some(hints))?;
+//!     let Some(mut curve) = plugin.mini_curve_display() else { return Ok(Vec::new()) };
+//!     curve.set_observed(true);
+//!     let count = curve.axis_names().len();
+//!     let mut buffers = vec![vec![0u16; 128]; count];
+//!     let mut data: Vec<CurveData<'_>> = buffers
+//!         .iter_mut()
+//!         .map(|values| CurveData::new(CurveKind::Unspecified, values))
+//!         .collect();
+//!     let rendered = curve.render(&mut data)?;
+//!     drop(data);
+//!     buffers.truncate(rendered as usize);
+//!     Ok(buffers)
+//! }
+//! # let _ = paint;
+//! ```
 
 use std::fmt;
 use std::iter::FusedIterator;
@@ -84,8 +149,12 @@ bitflags! {
 }
 
 /// The ranges of a curve's axes (`clap_mini_curve_display_curve_hints`), which the host gives the plugin with
-/// [`Plugin::set_curve_hints`](crate::plugin::Plugin::set_curve_hints): every value is finite and each
-/// minimum is at most its maximum.
+/// [`Plugin::set_curve_hints`](crate::plugin::Plugin::set_curve_hints) for one [`CurveKind`]. The header's
+/// rules hold when the hints are given, not when the value is built: every value is finite, each minimum is
+/// at most its maximum, the x range of a [`GainResponse`](CurveKind::GainResponse) or
+/// [`PhaseResponse`](CurveKind::PhaseResponse) curve (in Hz) starts above 0, and the x range of a
+/// [`GainReduction`](CurveKind::GainReduction) or [`TimeSeries`](CurveKind::TimeSeries) curve (in seconds)
+/// starts at 0 and lasts more than 0.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -101,8 +170,9 @@ pub struct CurveHints {
 }
 
 impl CurveHints {
-    /// The ranges `x_min..=x_max` and `y_min..=y_max`; [`set_curve_hints`](crate::plugin::Plugin::set_curve_hints)
-    /// refuses a range that is not finite or whose minimum is above its maximum.
+    /// The ranges `x_min..=x_max` and `y_min..=y_max`. Nothing is checked here:
+    /// [`set_curve_hints`](crate::plugin::Plugin::set_curve_hints) refuses, with
+    /// [`ErrorKind::InvalidInput`], a range that breaks the rules above.
     #[must_use]
     pub const fn new(x_min: f64, x_max: f64, y_min: f64, y_max: f64) -> Self {
         Self {
@@ -133,7 +203,8 @@ impl<'c> CurveData<'c> {
     }
 }
 
-/// The plugin's mini curve (`clap_plugin_mini_curve_display`). Every call is `[main-thread]`.
+/// The plugin's mini curve (`clap_plugin_mini_curve_display`); the module page has the how-to. Every call
+/// is `[main-thread]`, in an inactive or an active plugin.
 pub struct PluginMiniCurveDisplay<'a, C> {
     view: View<'a, clap_plugin_mini_curve_display>,
     shared: &'a Shared,
@@ -167,9 +238,12 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
     }
 
     /// Renders the curves into `out`, first curve first (`render`): the host paints each over the one
-    /// before. Returns how many curves were rendered, at most `out.len()`.
+    /// before. Returns how many curves were rendered, at most `out.len()`; each of those has its
+    /// [`kind`](CurveData::kind) set by the plugin and its points filled in.
     ///
-    /// A curve whose kind the plugin sets to a value CLAP does not define ends the count before it.
+    /// A curve whose kind the plugin sets to a value CLAP does not define ends the count before it. The
+    /// count is 0, with the plugin not called, when `out` is longer than `u32::MAX` or the plugin has no
+    /// `render`; a buffer longer than `u32::MAX` points is cut to what CLAP counts.
     ///
     /// # Errors
     ///
@@ -213,7 +287,9 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
     }
 
     /// Tells the plugin whether the curve is observed (`set_observed`). While it is not, `render` is not to
-    /// be called; becoming observed invalidates the curve and its axis names.
+    /// be called ([`render`](Self::render) refuses); becoming observed invalidates the curve and its axis
+    /// names. Does nothing to the plugin when it has no `set_observed`, but the binding's own record of
+    /// the state changes either way.
     pub fn set_observed(&mut self, observed: bool) {
         self.shared
             .mini_curve_observed
@@ -229,7 +305,8 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
     ///
     /// An item is an `Err` when the plugin answers false for a curve it counted
     /// ([`ErrorKind::Refused`]), a name is not UTF-8 or the plugin has no `get_axis_name`
-    /// ([`ErrorKind::Malformed`]).
+    /// ([`ErrorKind::Malformed`]). The iterator's length is the number of curves the plugin wants painted:
+    /// 0 when it has no `get_curve_count`.
     pub fn axis_names(&mut self) -> AxisNames<'_> {
         let end = self.curve_count();
         AxisNames {

@@ -3,6 +3,57 @@
 //! The plugin reads it from the host (`clap_host_track_info::get`), which the binding answers from
 //! the [`TrackInfo`] the app gave: with [`create_plugin`](crate::factory::plugin_factory::PluginFactory::create_plugin)
 //! and later [`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info).
+//!
+//! A plugin on a bus, a return or the master initializes differently from one on an instrument track, and a
+//! gui may show the track's name and colour. The host owns that information, so the binding keeps one
+//! [`TrackInfo`] per plugin and answers the plugin's reads with it.
+//!
+//! # Using it
+//!
+//! 1. Build a [`TrackInfo`] with its `with_*` methods: each field is one of CLAP's `HAS_*` flags, so a field
+//!    left unset is a fact the host does not give.
+//! 2. Pass it to [`create_plugin`](crate::factory::plugin_factory::PluginFactory::create_plugin) when the
+//!    plugin is made, or `None` for a plugin that has no track.
+//! 3. When the track changes (renamed, recoloured, moved to another kind),
+//!    [`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info) stores the new value and then
+//!    tells the plugin ([`PluginTrackInfo::changed`]); the plugin reads the new info from the host. `None`
+//!    says the plugin is on no track.
+//!
+//! # What the host must do
+//!
+//! The flag [`HostExtensions::TRACK_INFO`](crate::host::HostExtensions::TRACK_INFO) offers
+//! `clap.track-info/1` to the plugin; its promise is that the app keeps the stored info true, by calling
+//! `update_track_info` whenever the track changes. There is nothing to re-read: the plugin's `changed` is
+//! not a notice, since the host is the one who knows.
+//!
+//! # Errors
+//!
+//! [`ErrorKind::InvalidInput`], and nothing stored, for a name that holds a NUL or is 256 bytes or more, a
+//! channel count above `i32::MAX`, or a port type that holds a NUL: from
+//! [`create_plugin`](crate::factory::plugin_factory::PluginFactory::create_plugin) and from
+//! `update_track_info`.
+//!
+//! # Examples
+//!
+//! Tell a plugin it moved to a bus track:
+//!
+//! ```no_run
+//! use tutti_clap::ext::audio_ports::PortType;
+//! use tutti_clap::ext::track_info::{TrackFlags, TrackInfo};
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//! use tutti_clap::rgb::RGBA8;
+//!
+//! fn move_to_bus(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
+//!     let bus = TrackInfo::default()
+//!         .with_name("Drum bus")
+//!         .with_color(RGBA8::new(200, 80, 40, 255))
+//!         .with_audio(2, Some(PortType::Stereo))
+//!         .with_flags(TrackFlags::BUS);
+//!     plugin.update_track_info(Some(bus))
+//! }
+//! ```
+//!
+//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
 
 use std::ffi::CString;
 use std::marker::PhantomData;
@@ -39,6 +90,8 @@ bitflags! {
 }
 
 /// The track a plugin is on (`clap_track_info`): each `Option` is one of CLAP's `HAS_*` flags.
+///
+/// The default is a track with no name, no colour, no audio and no flag.
 ///
 /// # Examples
 ///
@@ -187,7 +240,7 @@ impl TrackInfo {
     }
 }
 
-/// The plugin's track-info hook (`clap_plugin_track_info`).
+/// The plugin's track-info hook (`clap_plugin_track_info`): [`changed`](Self::changed), `[main-thread]`.
 ///
 /// The same ABI answers to the stable id and to its `_COMPAT` id.
 #[derive(Debug)]
@@ -206,7 +259,9 @@ impl<C: Main> PluginTrackInfo<'_, C> {
 
     /// Tells the plugin the track info changed (`[main-thread]`); it reads the new info from the host.
     ///
-    /// [`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info) stores the info and calls this.
+    /// [`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info) stores the info and calls this;
+    /// call it alone only to repeat the notification of an info that is already stored. A plugin with no
+    /// `changed` is not called.
     pub fn changed(&self) {
         if let Some(changed) = self.view.ext().changed {
             // SAFETY: the plugin's own function, with its pointer, on the main thread.

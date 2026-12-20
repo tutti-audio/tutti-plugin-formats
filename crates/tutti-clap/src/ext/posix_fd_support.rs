@@ -3,6 +3,55 @@
 //! The binding keeps the registrations ([`Plugin::fds`](crate::plugin::Plugin::fds)) and raises
 //! [`Changed::FDS`](crate::host::Changed::FDS) when they change; it never polls. The app watches the
 //! descriptors in its own loop and calls [`PluginPosixFdSupport::on_fd`] when one is ready.
+//!
+//! A plugin that waits on a socket or a pipe on the main thread asks the host to watch the descriptor in the
+//! host's own event loop instead of blocking. The module exists on unix only.
+//!
+//! # Using it
+//!
+//! 1. Offer [`HostExtensions::POSIX_FD_SUPPORT`](crate::host::HostExtensions::POSIX_FD_SUPPORT) with
+//!    [`Host::offer`](crate::host::Host::offer).
+//! 2. After [`Changed::FDS`](crate::host::Changed::FDS) shows in
+//!    [`Notices::changed`](crate::host::Notices::changed), read [`Plugin::fds`](crate::plugin::Plugin::fds)
+//!    and set the app's watches to match: each entry is a descriptor and the [`PosixFdFlags`] the plugin
+//!    wants (a registration, a modification and an unregistration all raise the same flag).
+//! 3. When a descriptor is ready, call [`PluginPosixFdSupport::on_fd`] with it and the flags that happened,
+//!    on the main thread. Get the view from
+//!    [`Plugin::posix_fd_support`](crate::plugin::Plugin::posix_fd_support) on an
+//!    [`Inactive`](crate::plugin::Inactive) or [`Active`](crate::plugin::Active) plugin.
+//!
+//! # What the host must do
+//!
+//! The flag promises the plugin its descriptors are watched until it unregisters them. The callback is
+//! level-triggered ([`PosixFdFlags`]): a descriptor that stays writable keeps producing `on_fd` until the
+//! plugin modifies its registration to drop [`WRITE`](PosixFdFlags::WRITE). The binding never closes a
+//! descriptor: it belongs to the plugin.
+//!
+//! The [`Fds`] guard holds the table: while it lives, the plugin's `register_fd`, `modify_fd` and
+//! `unregister_fd` are refused and counted in [`Plugin::host_events_lost`](crate::plugin::Plugin::host_events_lost).
+//!
+//! # Examples
+//!
+//! Report every watched descriptor as readable:
+//!
+//! ```no_run
+//! use tutti_clap::ext::posix_fd_support::PosixFdFlags;
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//!
+//! fn ready(plugin: &mut Plugin<Inactive>) {
+//!     let watched: Vec<_> = plugin
+//!         .fds()
+//!         .iter()
+//!         .filter(|(_, wanted)| wanted.contains(PosixFdFlags::READ))
+//!         .map(|&(fd, _)| fd)
+//!         .collect();
+//!     if let Some(mut support) = plugin.posix_fd_support() {
+//!         for fd in watched {
+//!             support.on_fd(fd, PosixFdFlags::READ);
+//!         }
+//!     }
+//! }
+//! ```
 
 use std::cell::Ref;
 use std::fmt;
@@ -61,7 +110,9 @@ impl fmt::Debug for Fds<'_> {
     }
 }
 
-/// The plugin's descriptor hook (`clap_plugin_posix_fd_support`).
+/// The plugin's descriptor hook (`clap_plugin_posix_fd_support`): [`on_fd`](Self::on_fd), `[main-thread]`.
+///
+/// The module docs are the guide.
 #[derive(Debug)]
 pub struct PluginPosixFdSupport<'a, C> {
     view: View<'a, clap_plugin_posix_fd_support>,
@@ -76,7 +127,8 @@ impl<C: Main> PluginPosixFdSupport<'_, C> {
         })
     }
 
-    /// Tells the plugin descriptor `fd` has the events `flags` (`on_fd`, `[main-thread]`).
+    /// Tells the plugin descriptor `fd` has the events `flags` (`on_fd`, `[main-thread]`). The descriptor is
+    /// one of [`Plugin::fds`](crate::plugin::Plugin::fds); a plugin with no `on_fd` is not called.
     pub fn on_fd(&mut self, fd: RawFd, flags: PosixFdFlags) {
         if let Some(call) = self.view.ext().on_fd {
             // SAFETY: the plugin's own function, on the main thread.

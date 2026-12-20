@@ -1,4 +1,46 @@
 //! `render.h`: whether a plugin has realtime pressure.
+//!
+//! A plugin may use a costlier algorithm when it is not rendering in real time: a bounce to disk, say. The
+//! host tells it which mode it is in with [`RenderMode`], and asks whether the plugin must run in real time
+//! whatever the host does (a plugin that proxies a hardware device cannot be rendered faster than the device
+//! runs). The extension is the host's to call; it has no [`HostExtensions`](crate::host::HostExtensions)
+//! flag and raises no notice.
+//!
+//! # Using it
+//!
+//! 1. [`Plugin::render`](crate::plugin::Plugin::render) gives the view on an
+//!    [`Inactive`](crate::plugin::Inactive) or an [`Active`](crate::plugin::Active) plugin
+//!    (`[main-thread]`), `None` when the plugin has no render hook. The audio thread has no view.
+//! 2. [`has_hard_realtime_requirement`](PluginRender::has_hard_realtime_requirement) says whether an offline
+//!    render is allowed at all.
+//! 3. [`set`](PluginRender::set) with [`RenderMode::Offline`] before an offline render and
+//!    [`RenderMode::Realtime`] after it. The default is realtime.
+//!
+//! # Errors
+//!
+//! [`ErrorKind::Refused`] is the plugin declining the mode (a plugin with a hard realtime requirement
+//! refuses [`RenderMode::Offline`]); [`ErrorKind::Malformed`] is a plugin with the extension and no `set`.
+//!
+//! # Examples
+//!
+//! Switch a plugin to offline rendering when it allows it:
+//!
+//! ```no_run
+//! use tutti_clap::ext::render::RenderMode;
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//!
+//! fn go_offline(plugin: &mut Plugin<Inactive>) -> Result<bool, tutti_clap::Error> {
+//!     let Some(render) = plugin.render() else { return Ok(true) };
+//!     if render.has_hard_realtime_requirement() {
+//!         return Ok(false);
+//!     }
+//!     render.set(RenderMode::Offline)?;
+//!     Ok(true)
+//! }
+//! ```
+//!
+//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
+//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -62,7 +104,8 @@ impl TryFrom<i32> for RenderMode {
     }
 }
 
-/// The plugin's render hook (`clap_plugin_render`).
+/// The plugin's render hook (`clap_plugin_render`): [`has_hard_realtime_requirement`](Self::has_hard_realtime_requirement)
+/// and [`set`](Self::set), both `[main-thread]`.
 #[derive(Debug)]
 pub struct PluginRender<'a, C> {
     view: View<'a, clap_plugin_render>,
@@ -90,7 +133,7 @@ impl<C: Main> PluginRender<'_, C> {
             })
     }
 
-    /// Sets the render mode (`[main-thread]`).
+    /// Sets the render mode (`[main-thread]`); the plugin keeps it until the next call.
     ///
     /// # Errors
     ///

@@ -1,15 +1,53 @@
 //! `background-progress.h` (draft, `clap.background-progress/1`): a background job's progress and
 //! cancelation.
 //!
+//! A plugin's `*_from_background_thread` calls can take long. While one runs, the plugin reports how far it
+//! is (`progress`) and checks whether the host wants it to stop (`is_canceled`), so the host can show a
+//! progress bar and a cancel button. This is a draft: it may change in any CLAP release.
+//!
 //! The extension is the host's, and the binding answers it itself (as it does `log`): it is the host's answer
-//! about the binding's own job. A plugin calls `is_canceled` and `progress` from the thread that runs one of
-//! its `*_from_background_thread` calls; the binding finds the job by the calling thread, else the
-//! instance's running activation job, else its running state job. With no job, `is_canceled` answers false
-//! and `progress` is dropped. The app reads progress with
-//! [`Plugin::progress`](crate::plugin::Plugin::progress) and
-//! [`Plugin::state_progress`](crate::plugin::Plugin::state_progress), and cancels with
-//! [`Plugin::cancel`](crate::plugin::Plugin::cancel) and
-//! [`Plugin::cancel_state`](crate::plugin::Plugin::cancel_state).
+//! about the binding's own job, so there is no flag to offer it and nothing for the app to implement. A
+//! plugin calls `is_canceled` and `progress` from the thread that runs one of its background calls; the
+//! binding finds the job by the calling thread, else the instance's running activation job, else its running
+//! state job. With no job, `is_canceled` answers false and `progress` is dropped. A call made on the audio
+//! thread or a realtime thread is refused (it is not a background call) and counted in
+//! [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded).
+//!
+//! # What the app does
+//!
+//! The jobs are made by [`background_activation`](crate::ext::background_activation) (an
+//! [`ActivateJob`](crate::ext::background_activation::ActivateJob) or
+//! [`DeactivateJob`](crate::ext::background_activation::DeactivateJob)) and
+//! [`background_state_context`](crate::ext::background_state_context) (a
+//! [`SaveJob`](crate::ext::background_state_context::SaveJob) or
+//! [`LoadJob`](crate::ext::background_state_context::LoadJob)); the app runs them and, from the main thread
+//! while one is in flight:
+//!
+//! - reads how far a transition is with [`Plugin::progress`](crate::plugin::Plugin::progress), and how far
+//!   a background save or load is with [`Plugin::state_progress`](crate::plugin::Plugin::state_progress);
+//!   each answers a [`Progress`], the plugin's last report, and a default one before it reported;
+//! - asks the plugin to stop with [`Plugin::cancel`](crate::plugin::Plugin::cancel) or
+//!   [`Plugin::cancel_state`](crate::plugin::Plugin::cancel_state): the plugin's `is_canceled` answers true
+//!   from then on. A cancelation is a request: the plugin ends its call when it chooses, and the job's
+//!   result says whether it did (a canceled activation may still succeed).
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use tutti_clap::plugin::{Active, Plugin};
+//!
+//! // Show the progress of a background save, and cancel it once it reports over a half.
+//! fn watch(plugin: &Plugin<Active>) {
+//!     let progress = plugin.state_progress();
+//!     if let Some(fraction) = progress.fraction {
+//!         println!("{:?}: {fraction:?}", progress.message);
+//!         if fraction.get() > 0.5 {
+//!             plugin.cancel_state();
+//!         }
+//!     }
+//! }
+//! # let _ = watch;
+//! ```
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -20,7 +58,11 @@ use tutti_units::Normalized;
 use crate::ext::background_activation::Outcome;
 use crate::thread_id;
 
-/// What a background job last reported (`progress(x, msg)`).
+/// What a background job last reported (`progress(x, msg)`): the app reads it with
+/// [`Plugin::progress`](crate::plugin::Plugin::progress) or
+/// [`Plugin::state_progress`](crate::plugin::Plugin::state_progress). A report replaces the one before; a
+/// message the plugin gives past the host's
+/// [`with_max_message_bytes`](crate::host::Host::with_max_message_bytes) is dropped with it.
 ///
 /// # Examples
 ///

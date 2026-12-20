@@ -1,5 +1,50 @@
 //! `clap_plugin_invalidation_factory` (factory/draft/plugin-invalidation.h): where a library's plugin files
 //! live, so a host knows when to scan again.
+//!
+//! A host keeps a database of the plugins it found. When a library installs a new plugin, or the user adds a
+//! preset pack, the database goes stale. The factory tells the host which directories and file names (a
+//! glob each) hold what the library's plugins depend on, so the host can watch them and scan again when one
+//! changes, instead of scanning everything on every start. This is a draft: it may change in any CLAP
+//! release.
+//!
+//! # Using it
+//!
+//! 1. Open the library with [`Entry::open`](crate::entry::Entry::open) and take the factory with
+//!    [`Entry::plugin_invalidation_factory`]: `None` when the library has none. The factory is
+//!    `Send + Sync` (its methods are `[thread-safe]`), so a scanner thread may hold it.
+//! 2. Walk the places with [`PluginInvalidationFactory::sources`]: each [`InvalidationSource`] is an
+//!    absolute directory, a glob matched against file names there (no path) and whether subdirectories
+//!    count.
+//! 3. Watch them with the OS's file watcher (the binding has none). When a matching file changes, call
+//!    [`PluginInvalidationFactory::refresh`]; if it answers `false`, the plugin needs to be reloaded, so
+//!    close the plugins made from the library and open it again.
+//!
+//! The host has no flag or event for this extension: the factory is read, never called back.
+//!
+//! # Errors
+//!
+//! An item of [`sources`](PluginInvalidationFactory::sources) is [`ErrorKind::Malformed`] when the factory
+//! refuses an index it counted, has no `get`, or answers a source with a null or non-UTF-8 directory or
+//! glob, or a directory that is not absolute.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use std::path::PathBuf;
+//!
+//! use tutti_clap::entry::Entry;
+//!
+//! // The directories to watch for a library, skipping a source the library got wrong.
+//! fn watched(entry: &Entry) -> Vec<PathBuf> {
+//!     let Some(factory) = entry.plugin_invalidation_factory() else { return Vec::new() };
+//!     factory
+//!         .sources()
+//!         .filter_map(Result::ok)
+//!         .map(|source| source.directory)
+//!         .collect()
+//! }
+//! # let _ = watched;
+//! ```
 
 use std::ffi::{CStr, c_char};
 use std::fmt;
@@ -47,8 +92,9 @@ unsafe impl Sync for PluginInvalidationFactory<'_> {}
 
 impl Entry {
     /// The library's plugin invalidation factory (`clap.plugin-invalidation-factory/1`), `None` when it has
-    /// none. `get_factory` is `[thread-safe]`.
+    /// none. `get_factory` is `[thread-safe]`; the module page has the how-to.
     #[must_use]
+    #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
     pub fn plugin_invalidation_factory(&self) -> Option<PluginInvalidationFactory<'_>> {
         let raw = self.raw_factory(
             clap_sys::factory::draft::plugin_invalidation::CLAP_PLUGIN_INVALIDATION_FACTORY_ID,
@@ -68,8 +114,9 @@ impl<'a> PluginInvalidationFactory<'a> {
 
     /// The sources, in index order (`[thread-safe]`): the count is read now, and each item asks the
     /// factory for one index. An index the factory counted and then refuses, or a source that breaks a rule
-    /// (a text that is not UTF-8, a null directory or glob, a directory that is not absolute), is an `Err`, as a refused entry of
-    /// `fs::read_dir` is.
+    /// (a text that is not UTF-8, a null directory or glob, a directory that is not absolute), is an
+    /// [`ErrorKind::Malformed`] `Err`, as a refused entry of `fs::read_dir` is. A factory with no `count`
+    /// has no sources.
     pub fn sources(&self) -> Sources<'_> {
         let end = self.vtable().count.map_or(0, |count| {
             // SAFETY: the factory's own function with its own pointer; CLAP makes it thread-safe.
@@ -84,10 +131,11 @@ impl<'a> PluginInvalidationFactory<'a> {
         }
     }
 
-    /// Refreshes the plugin files (`refresh`, `[thread-safe]`), as the invalidation of a source asked.
+    /// Refreshes the plugin files (`refresh`, `[thread-safe]`), as the invalidation of a source asked: call
+    /// it when a file a source describes changed.
     ///
     /// Returns `false` when the plugin needs to be reloaded (the header's own answer; also when the factory
-    /// has no `refresh`).
+    /// has no `refresh`), and `true` when the library took the change without a reload.
     pub fn refresh(&self) -> bool {
         self.vtable().refresh.is_some_and(|refresh| {
             // SAFETY: the factory's own function with its own pointer.

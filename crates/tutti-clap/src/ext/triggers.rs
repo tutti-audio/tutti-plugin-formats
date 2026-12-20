@@ -1,6 +1,57 @@
 //! `triggers.h` (draft, `clap.triggers/1`): events a plugin exposes that fire something, such as an envelope.
 //!
+//! A parameter holds a value; a trigger has none, it is an instant: "fire the envelope", "reset the
+//! sequence", "randomise". A plugin lists its triggers with an id, a name and a module path so a host can
+//! offer them for automation and mapping, and the host fires one by sending a [`TriggerEvent`] in the
+//! plugin's input events. This is a draft: it may change in any CLAP release.
+//!
 //! The trigger event lives in its own event space, [`space::TRIGGERS`](crate::events::space::TRIGGERS).
+//!
+//! # Using it
+//!
+//! 1. Offer the extension with [`HostExtensions::TRIGGERS`](crate::host::HostExtensions::TRIGGERS) in
+//!    [`Host::offer`](crate::host::Host::offer).
+//! 2. Take the view with [`Plugin::triggers`](crate::plugin::Plugin::triggers) on an inactive or an active
+//!    plugin (`[main-thread]`; `None` when the plugin has no such extension).
+//! 3. Walk the triggers with [`iter`](PluginTriggers::iter): each is a [`TriggerInfo`] with an id, flags
+//!    that say what an event can address (a note id, a key, a channel, a port), a name and a module path.
+//! 4. To fire one, put a [`TriggerEvent`] ([`EventBody::Trigger`](crate::events::EventBody::Trigger)) in the
+//!    input events of the next `process` or flush, with the [`cookie`](TriggerInfo::cookie) the info gave.
+//!
+//! # The host's duty
+//!
+//! A plugin changes its list with `clap_host_triggers::rescan`, which arrives as
+//! [`Notices::triggers`](crate::host::Notices::triggers) (the flags of every call, ORed). After one the app
+//! walks the triggers again: [`TriggerRescan::INFO`] means a name or module changed and the new info is in
+//! force at once; [`TriggerRescan::ALL`] means everything known about triggers is invalid, every cookie
+//! issued before included (the binding then sends such a cookie to the plugin as null). A plugin removes
+//! what the app holds for a trigger with `clear`, which arrives as
+//! [`HostEvent::TriggersClear`](crate::host::HostEvent::TriggersClear) with a [`TriggerClear`]: the app
+//! removes every reference to the trigger ([`TriggerClear::ALL`]) or its automation only
+//! ([`TriggerClear::AUTOMATIONS`]).
+//!
+//! # Errors
+//!
+//! An item of [`iter`](PluginTriggers::iter) is [`ErrorKind::Malformed`] when the plugin refuses an index
+//! it counted, has no `get_info`, or answers an invalid id or a text that is not UTF-8.
+//!
+//! # Examples
+//!
+//! List the triggers, then build the event that fires the first one on every note:
+//!
+//! ```no_run
+//! use tutti_clap::events::{Event, EventBody};
+//! use tutti_clap::ext::triggers::TriggerEvent;
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//!
+//! fn first_trigger_event(plugin: &mut Plugin<Inactive>) -> Option<Event<'static>> {
+//!     let mut triggers = plugin.triggers()?;
+//!     let info = triggers.iter().find_map(Result::ok)?;
+//!     let event = TriggerEvent::new(info.id).with_cookie(info.cookie);
+//!     Some(Event::new(EventBody::Trigger(event)))
+//! }
+//! # let _ = first_trigger_event;
+//! ```
 
 use std::fmt;
 use std::iter::FusedIterator;
@@ -84,7 +135,8 @@ pub struct TriggerInfo {
     pub module: String,
 }
 
-/// A trigger event (`clap_event_trigger`), sent as [`EventBody::Trigger`](crate::events::EventBody::Trigger).
+/// A trigger event (`clap_event_trigger`), sent as [`EventBody::Trigger`](crate::events::EventBody::Trigger)
+/// in a plugin's input events.
 ///
 /// The cookie is the one [`TriggerInfo::cookie`] gave. One read from a plugin's output (see
 /// [`TryFrom<&RawEvent>`]) has none: a plugin's own pointer is never exposed.
@@ -140,7 +192,8 @@ impl TryFrom<&RawEvent<'_>> for TriggerEvent {
     }
 }
 
-/// The plugin's triggers (`clap_plugin_triggers`). Every call is `[main-thread]`.
+/// The plugin's triggers (`clap_plugin_triggers`); the module page has the how-to. Every call is
+/// `[main-thread]`, in an inactive or an active plugin.
 ///
 /// # Examples
 ///
@@ -177,7 +230,11 @@ impl<'a, C: Main> PluginTriggers<'a, C> {
 
     /// The plugin's triggers, in index order: the count is read now, and each item asks the plugin for one
     /// index. An index the plugin counted and then refuses, or answers with a value that breaks a rule (an
-    /// invalid id, a name that is not UTF-8), is an `Err`, as a refused entry of `fs::read_dir` is.
+    /// invalid id, a name that is not UTF-8), is an [`ErrorKind::Malformed`] `Err`, as a refused entry of
+    /// `fs::read_dir` is. A plugin with no `count` has no triggers.
+    ///
+    /// The cookie of each item is valid for the trigger epoch it was read in: a
+    /// [`TriggerRescan::ALL`] ends it.
     pub fn iter(&mut self) -> Triggers<'_> {
         let end = self.view.ext().count.map_or(0, |count| {
             // SAFETY: the plugin's own function, on the main thread.

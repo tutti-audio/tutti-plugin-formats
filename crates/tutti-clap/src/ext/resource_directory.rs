@@ -1,5 +1,79 @@
 //! `resource-directory.h` (draft, `clap.resource-directory/1`): a directory the host gives a plugin for its
 //! files.
+//!
+//! A plugin with files of its own (samples, wavetables, a user's presets) can keep them beside the project
+//! instead of in a global folder, so a project moves with its resources. The plugin asks the host for a
+//! directory; the host answers with a path it owns, and later asks the plugin to collect its files into it
+//! or to list the ones it uses there. Two directories exist: a *shared* one, common to every instance of
+//! the plugin (read-only content), and an *exclusive* one, the instance's own (read-write content, copied
+//! with the instance). This is a draft: it may change in any CLAP release.
+//!
+//! # The host's duty
+//!
+//! 1. Offer the extension with
+//!    [`Host::offer_resource_directories`](crate::host::Host::offer_resource_directories), naming the
+//!    [`DirectoryAccesses`] the app serves. A plugin's request for an access the app never offered is
+//!    answered false and is not queued.
+//! 2. Read [`HostEvent::RequestDirectory`](crate::host::HostEvent::RequestDirectory) and
+//!    [`HostEvent::ReleaseDirectory`](crate::host::HostEvent::ReleaseDirectory) from
+//!    [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event), on the main thread.
+//! 3. Answer a request with [`set_directory`](PluginResourceDirectory::set_directory): create the directory
+//!    (the path must be absolute) and give it to the plugin. A release means the plugin is done with the
+//!    directory, so the app may clean it up. The directory stays valid until the app sets another or the
+//!    plugin is destroyed; `None` clears it.
+//!
+//! # Using the plugin side
+//!
+//! Take the view with [`Plugin::resource_directory`](crate::plugin::Plugin::resource_directory) on an
+//! inactive or an active plugin (`[main-thread]`; `None` when the plugin has no such extension). Before the
+//! project is saved or the instance is copied, call [`collect`](PluginResourceDirectory::collect) so the
+//! plugin puts its resources into the directory; [`files`](PluginResourceDirectory::files) lists, relative
+//! to the shared directory, the files the plugin uses there, which the app may delete when no plugin
+//! needs them.
+//!
+//! The host-event queue is bounded
+//! ([`Host::with_command_capacity`](crate::host::Host::with_command_capacity)); what it refuses is counted
+//! in [`Plugin::host_events_lost`](crate::plugin::Plugin::host_events_lost).
+//!
+//! # Errors
+//!
+//! [`set_directory`](PluginResourceDirectory::set_directory) is [`ErrorKind::InvalidInput`] for a path that
+//! is not absolute or holds a NUL and [`ErrorKind::Malformed`] for a plugin with no `set_directory`; an item
+//! of [`files`](PluginResourceDirectory::files) is [`ErrorKind::Malformed`].
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use std::path::Path;
+//!
+//! use tutti_clap::ext::resource_directory::DirectoryAccess;
+//! use tutti_clap::host::HostEvent;
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//!
+//! // Serve each directory the plugin asks for under `root`, and list the shared files it uses.
+//! fn serve(plugin: &mut Plugin<Inactive>, root: &Path) -> Result<(), tutti_clap::Error> {
+//!     while let Some(event) = plugin.next_host_event() {
+//!         if let HostEvent::RequestDirectory { access } = event {
+//!             let dir = root.join(match access {
+//!                 DirectoryAccess::Shared => "shared",
+//!                 _ => "exclusive",
+//!             });
+//!             let _ = std::fs::create_dir_all(&dir);
+//!             if let Some(mut resources) = plugin.resource_directory() {
+//!                 resources.set_directory(Some(&dir), access)?;
+//!                 resources.collect(false);
+//!             }
+//!         }
+//!     }
+//!     if let Some(mut resources) = plugin.resource_directory() {
+//!         for file in resources.files() {
+//!             println!("uses {}", file?.display());
+//!         }
+//!     }
+//!     Ok(())
+//! }
+//! # let _ = serve;
+//! ```
 
 use std::ffi::CString;
 use std::fmt;
@@ -48,7 +122,7 @@ impl DirectoryAccess {
 bitflags::bitflags! {
     /// A set of [`DirectoryAccess`]es: the ones the app serves ([`Host::offer_resource_directories`]).
     ///
-    /// [`Host::offer_resource_directories`]: crate::host::Host::resource_directories
+    /// [`Host::offer_resource_directories`]: crate::host::Host::offer_resource_directories
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct DirectoryAccesses: u8 {
@@ -70,7 +144,8 @@ impl DirectoryAccess {
     }
 }
 
-/// The plugin's resource directory (`clap_plugin_resource_directory`). Every call is `[main-thread]`.
+/// The plugin's resource directory (`clap_plugin_resource_directory`); the module page has the how-to.
+/// Every call is `[main-thread]`, in an inactive or an active plugin.
 ///
 /// What the plugin asks of the host arrives as
 /// [`HostEvent::RequestDirectory`](crate::host::HostEvent::RequestDirectory) and
@@ -143,7 +218,8 @@ impl<C: Main> PluginResourceDirectory<'_, C> {
     }
 
     /// Asks the plugin to put its resources into the directory (`[main-thread]`); `all` includes its
-    /// factory content.
+    /// factory content. Does nothing when the plugin has no `collect`; CLAP's call returns nothing, so there
+    /// is no error to report.
     pub fn collect(&mut self, all: bool) {
         if let Some(collect) = self.view.ext().collect {
             // SAFETY: the plugin's own function, on the main thread.
@@ -153,11 +229,12 @@ impl<C: Main> PluginResourceDirectory<'_, C> {
 
     /// The files the plugin uses in the shared directory, as paths relative to it (`[main-thread]`): the
     /// count is read now, and each item asks the plugin for one index, growing the binding's own buffer for
-    /// a path longer than it.
+    /// a path longer than it (up to a bound of a mebibyte). A plugin with no `get_files_count` has none.
     ///
-    /// An item is an [`ErrorKind::Malformed`] `Err` when the plugin answers -1 for an index below the count,
-    /// a path that is not UTF-8, or a path that is absolute or has a `..` component (the host may delete files
-    /// by these paths, so a path leaving the directory is refused).
+    /// An item is an [`ErrorKind::Malformed`] `Err` when the plugin has no `get_file_path`, answers -1 for
+    /// an index below the count, answers a path that is not UTF-8, is longer than the bound or changes
+    /// length between the two asks, or answers a path that is absolute, rooted or has a `..` component (the
+    /// host may delete files by these paths, so a path leaving the directory is refused).
     pub fn files(&mut self) -> Files<'_> {
         let end = self.view.ext().get_files_count.map_or(0, |count| {
             // SAFETY: the plugin's own function, on the main thread.

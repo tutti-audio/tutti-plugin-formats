@@ -1,4 +1,27 @@
 //! `clap_beattime` and `clap_sectime` (fixedpoint.h): positions as 31-bit fixed point.
+//!
+//! CLAP keeps a position of the transport in an `i64` that counts `1 / 2^31` of a beat ([`BeatTime`]) or of a
+//! second ([`SecTime`]), so the position is exact and compares without rounding. The binding keeps the raw
+//! count ([`raw`](BeatTime::raw), [`from_raw`](BeatTime::from_raw)) and converts to and from the
+//! [`tutti_units`] floats with [`TryRoundFrom`] (a float to fixed point, which can fail) and [`RoundFrom`]
+//! (fixed point to a float, which cannot). Converting to fixed point rounds to the nearest unit; converting
+//! back may round as `f64` does.
+//!
+//! # Errors
+//!
+//! A float that is NaN, infinite or too large for an `i64` count is refused with [`OutOfFixedRange`].
+//!
+//! # Examples
+//!
+//! ```
+//! use tutti_clap::fixedpoint::{BEATTIME_FACTOR, BeatTime};
+//! use tutti_units::{Beat, RoundFrom, TryRoundFrom};
+//!
+//! let time = BeatTime::try_round_from(Beat::new(0.5)).unwrap();
+//! assert_eq!(time.raw(), BEATTIME_FACTOR / 2);
+//! assert_eq!(Beat::round_from(time), Beat::new(0.5));
+//! assert!(BeatTime::try_round_from(Beat::new(f64::MAX)).is_err());
+//! ```
 
 use tutti_units::{Beat, RoundFrom, Seconds, TryRoundFrom};
 

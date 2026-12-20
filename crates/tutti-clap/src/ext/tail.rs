@@ -1,4 +1,37 @@
 //! `tail.h`: how long a plugin goes on sounding after its input stops.
+//!
+//! A reverb or a delay rings out after its input goes silent. The host asks the plugin for that tail to know
+//! when it can stop processing a silent plugin. CLAP counts it in frames; [`from_raw`] turns the count into
+//! a [`Tail`]: 0 is [`Tail::None`], a count of `i32::MAX` or more is [`Tail::Unbounded`], anything else is
+//! [`Tail::Finite`].
+//!
+//! # Using it
+//!
+//! 1. [`Plugin::tail`](crate::plugin::Plugin::tail) (an [`Inactive`](crate::plugin::Inactive) or
+//!    [`Active`](crate::plugin::Active) plugin, `[main-thread]`) or
+//!    [`AudioThread::tail`](crate::plugin::AudioThread::tail) (the [`Audio`](crate::plugin::Audio) context,
+//!    `[audio-thread]`) gives the view. `None` is a plugin with no tail extension: it says nothing about one,
+//!    and a host that must pick reads that as [`Tail::None`].
+//! 2. [`PluginTail::get`] reads the tail, [`Tail::None`] when the plugin has no `get`.
+//!
+//! # What the host must do
+//!
+//! A host that offers [`HostExtensions::TAIL`](crate::host::HostExtensions::TAIL) with
+//! [`Host::offer`](crate::host::Host::offer) promises to read the tail again after
+//! [`Changed::TAIL`](crate::host::Changed::TAIL) shows in [`Notices::changed`](crate::host::Notices::changed).
+//! The plugin may raise it from `process`, so the notice is taken on the main thread after the block, and
+//! the tail it names is read with [`get`](PluginTail::get) there.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use tutti_clap::plugin::{Active, Plugin};
+//! use tutti_clap::tutti_units::Tail;
+//!
+//! fn ringing_out(plugin: &mut Plugin<Active>) -> bool {
+//!     plugin.tail().map_or(false, |tail| tail.get() != Tail::None)
+//! }
+//! ```
 
 use std::marker::PhantomData;
 
@@ -36,9 +69,7 @@ pub fn from_raw(frames: u32) -> Tail {
 
 /// The plugin's tail hook (`clap_plugin_tail`).
 ///
-/// `get` is `[main-thread, audio-thread]`: it exists on the view of every context. A plugin without the
-/// extension (no view) has no tail answer: the binding says nothing for it. A host that must pick reads
-/// that as no tail.
+/// `get` is `[main-thread, audio-thread]`: it exists on the view of every context.
 ///
 /// # Examples
 ///

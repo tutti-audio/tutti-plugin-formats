@@ -1,4 +1,89 @@
 //! `clap_plugin_factory` (factory/plugin-factory.h): the plugins a library offers.
+//!
+//! One `.clap` file may hold several plugins. The plugin factory counts them, describes each with a
+//! [`Descriptor`] (id, name, vendor, features, ...), and creates one by id.
+//!
+//! # Using it
+//!
+//! 1. [`Entry::open`] the library and ask it for [`Entry::plugin_factory`], which is `None` for a library that
+//!    offers no plugins.
+//! 2. [`descriptors`](PluginFactory::descriptors) walks the plugins in index order. A descriptor is an owned
+//!    copy: it needs neither the factory nor the library afterwards, so a plugin scanner can list a library,
+//!    close it and show the result. Scanning loads the library but creates no plugin.
+//! 3. [`create_plugin`](PluginFactory::create_plugin) makes the plugin whose [`Descriptor::id`] is given, for a
+//!    [`Host`]. The result is a [`Plugin<Inactive>`](Plugin): `init` has run and nothing else has.
+//!
+//! # The factory and the host
+//!
+//! The plugin keeps a pointer to the `clap_host` it was made with, so the binding builds one for each plugin
+//! from the [`Host`] given to [`create_plugin`](PluginFactory::create_plugin): the host's name and version, the
+//! extensions it [offers](Host::offer), its capacities and its wake ([`Host::with_notify`]). The plugin owns
+//! that state; the [`Host`] is only read during the call, so one [`Host`] makes any number of plugins and may be
+//! dropped afterwards. The [`Host`] is `!Send` and made from a
+//! [`MainThreadMarker`](crate::tutti_rt_main_thread::MainThreadMarker), and `create_plugin` must be called on
+//! that thread because `init` is `[main-thread]`; the plugin then lives on that thread.
+//!
+//! Each plugin holds a clone of the [`Entry`], so the library stays loaded until the last plugin made from it
+//! is dropped, even when the app drops its own [`Entry`] first.
+//!
+//! # Errors
+//!
+//! The plugin side that breaks the header is [`ErrorKind::Malformed`](crate::ErrorKind::Malformed): a
+//! descriptor without an id or a name, a string that is not UTF-8, a factory with no `get_plugin_descriptor`.
+//! A descriptor of an unusable `clap_version` is [`ErrorKind::Incompatible`](crate::ErrorKind::Incompatible).
+//! A library that declines to make a plugin (an unknown id, say) is
+//! [`ErrorKind::Refused`](crate::ErrorKind::Refused).
+//!
+//! # Examples
+//!
+//! List a library's plugins, with the features that tell an instrument from an effect:
+//!
+//! ```no_run
+//! use tutti_clap::entry::Entry;
+//! use tutti_clap::plugin_features;
+//!
+//! fn list(path: &str) -> Result<(), tutti_clap::Error> {
+//!     let entry = Entry::open(path)?;
+//!     let Some(factory) = entry.plugin_factory() else {
+//!         return Ok(());
+//!     };
+//!     for descriptor in factory.descriptors() {
+//!         let descriptor = descriptor?;
+//!         let kind = if descriptor.features.iter().any(|f| f == plugin_features::INSTRUMENT) {
+//!             "instrument"
+//!         } else {
+//!             "other"
+//!         };
+//!         println!(
+//!             "{} {:?} ({kind}) features: {}",
+//!             descriptor.id,
+//!             descriptor.name,
+//!             descriptor.features.join(", "),
+//!         );
+//!     }
+//!     Ok(())
+//! }
+//! # let _ = list;
+//! ```
+//!
+//! Create the first plugin for a host:
+//!
+//! ```no_run
+//! use tutti_clap::entry::Entry;
+//! use tutti_clap::host::{Host, HostInfo};
+//! use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
+//!
+//! fn first(path: &str, main: MainThreadMarker) -> Result<(), tutti_clap::Error> {
+//!     let entry = Entry::open(path)?;
+//!     let factory = entry.plugin_factory().expect("a plugin factory");
+//!     let host = Host::new(main, &HostInfo::new("my-host", "0.1"))?;
+//!     let descriptor = factory.descriptors().next().expect("a plugin")?;
+//!     let plugin = factory.create_plugin(&host, &descriptor.id, None)?;
+//!     println!("{}", plugin.descriptor());
+//!     Ok(())
+//! }
+//! # let _ = first;
+//! ```
 
 use std::iter::FusedIterator;
 use std::ptr::NonNull;
@@ -11,7 +96,7 @@ use crate::ext::track_info::TrackInfo;
 use crate::host::Host;
 use crate::plugin::{Descriptor, Inactive, Plugin, read_descriptor};
 
-/// The plugin descriptors of a [`PluginFactory`]: see [`PluginFactory::descriptors`].
+/// The plugin descriptors of a [`PluginFactory`], in index order: see [`PluginFactory::descriptors`].
 #[derive(Debug, Clone)]
 pub struct PluginDescriptors<'f, 'a> {
     factory: &'f PluginFactory<'a>,
@@ -53,7 +138,10 @@ impl ExactSizeIterator for PluginDescriptors<'_, '_> {}
 
 impl FusedIterator for PluginDescriptors<'_, '_> {}
 
-/// A library's plugin factory, borrowed from its [`Entry`].
+/// A library's plugin factory, borrowed from its [`Entry`]: it lists the library's plugins and creates them.
+///
+/// Get it with [`Entry::plugin_factory`]. It is `Copy`, and it borrows the [`Entry`] so the library stays
+/// loaded while the factory is used.
 ///
 /// # Examples
 ///
@@ -130,12 +218,37 @@ impl<'a> PluginFactory<'a> {
     /// created"); `None` answers false. Later changes go through
     /// [`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info).
     ///
+    /// `plugin_id` is a [`Descriptor::id`] from [`descriptors`](Self::descriptors). The plugin keeps what it
+    /// needs of `host`, which is not borrowed afterwards; see the [module](self).
+    ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) when `plugin_id` holds a NUL, the call
-    /// is off the host's thread, or `track_info` cannot be given to a plugin (a NUL, a name of 256 bytes or
-    /// more, a channel count above `i32::MAX`); [`ErrorKind::Refused`](crate::ErrorKind::Refused) when the
-    /// factory or the plugin's `init` declines.
+    /// is off the host's thread, `track_info` cannot be given to a plugin (a NUL, a name of 256 bytes or
+    /// more, a channel count above `i32::MAX`), or the host's flush capacity needs more memory than there is;
+    /// [`ErrorKind::Refused`](crate::ErrorKind::Refused) when the factory returns no plugin (an id it does not
+    /// know) or the plugin's `init` returns false; [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when
+    /// the factory has no `create_plugin`, the plugin has no `init` or no descriptor, or its descriptor is
+    /// malformed as [`descriptors`](Self::descriptors) says;
+    /// [`ErrorKind::Incompatible`](crate::ErrorKind::Incompatible) when the plugin's descriptor has an
+    /// unusable `clap_version`. A plugin that was made and then failed is destroyed.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_clap::entry::Entry;
+    /// use tutti_clap::host::{Host, HostInfo};
+    /// use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
+    ///
+    /// # fn demo(main: MainThreadMarker) -> Result<(), tutti_clap::Error> {
+    /// let entry = Entry::open("/usr/lib/clap/example.clap")?;
+    /// let factory = entry.plugin_factory().expect("a plugin factory");
+    /// let host = Host::new(main, &HostInfo::new("my-host", "0.1"))?;
+    /// let plugin = factory.create_plugin(&host, "com.example.synth", None)?;
+    /// # let _ = plugin;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn create_plugin(
         &self,
         host: &Host,

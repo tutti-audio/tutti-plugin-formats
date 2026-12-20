@@ -1,4 +1,50 @@
 //! `note-name.h`: the names a plugin gives to notes, such as a drum map.
+//!
+//! A drum machine or a sampler names its keys ("Kick", "Snare") and a host shows those names in its piano
+//! roll or drum editor. A [`NoteName`] names a key on a note port and a channel; each of the three may be
+//! "every" (`None`, CLAP's `-1`), so one entry can name a key on all channels.
+//!
+//! # Using it
+//!
+//! 1. [`Plugin::note_name`](crate::plugin::Plugin::note_name) gives the view on an
+//!    [`Inactive`](crate::plugin::Inactive) or an [`Active`](crate::plugin::Active) plugin
+//!    (`[main-thread]`), `None` when the plugin has no note names.
+//! 2. [`note_names`](PluginNoteName::note_names) scans the names into owned [`NoteName`] copies, in index
+//!    order. An item that breaks a rule is an `Err` and the scan goes on.
+//!
+//! # What the host must do
+//!
+//! A host that offers [`HostExtensions::NOTE_NAME`](crate::host::HostExtensions::NOTE_NAME) with
+//! [`Host::offer`](crate::host::Host::offer) promises to scan the names again after
+//! [`Changed::NOTE_NAME`](crate::host::Changed::NOTE_NAME) shows in
+//! [`Notices::changed`](crate::host::Notices::changed).
+//!
+//! # Errors
+//!
+//! A scan item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin breaks a
+//! rule of the header; see [`note_names`](PluginNoteName::note_names).
+//!
+//! # Examples
+//!
+//! The name of key 36 on any channel of port 0:
+//!
+//! ```no_run
+//! use tutti_clap::events::PortIndex;
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//! use tutti_clap::tutti_midi1::channel_voice::NoteNumber;
+//!
+//! fn kick(plugin: &mut Plugin<Inactive>) -> Result<Option<String>, tutti_clap::Error> {
+//!     let Some(names) = plugin.note_name() else { return Ok(None) };
+//!     let key = NoteNumber::new(36);
+//!     for name in names.note_names() {
+//!         let name = name?;
+//!         if name.key == key && name.port.is_none_or(|port| Some(port) == PortIndex::new(0)) {
+//!             return Ok(Some(name.name));
+//!         }
+//!     }
+//!     Ok(None)
+//! }
+//! ```
 
 use std::fmt;
 use std::iter::FusedIterator;
@@ -29,7 +75,8 @@ pub struct NoteName {
     pub channel: Option<MidiChannel>,
 }
 
-/// The plugin's note-name hook (`clap_plugin_note_name`).
+/// The plugin's note-name hook (`clap_plugin_note_name`): [`note_names`](Self::note_names),
+/// `[main-thread]`.
 #[derive(Debug)]
 pub struct PluginNoteName<'a, C> {
     view: View<'a, clap_plugin_note_name>,
@@ -60,9 +107,9 @@ impl<'a, C: Main> PluginNoteName<'a, C> {
     ///
     /// # Errors
     ///
-    /// An item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin has no `get` or answers false for an
-    /// index below its count, a port, key or channel is neither `-1` nor in range, or the name is not
-    /// UTF-8.
+    /// An item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin has no `get`
+    /// or answers false for an index below its count, a port, key or channel is neither `-1` nor in range, or
+    /// the name is not UTF-8.
     #[must_use]
     pub fn note_names(&self) -> NoteNames<'_, 'a, C> {
         let len = self.view.ext().count.map_or(0, |count| {

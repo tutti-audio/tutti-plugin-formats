@@ -1,9 +1,97 @@
 //! `gui.h`: a plugin's window, embedded in the host's or floating, and what the plugin asks of the host's.
 //!
-//! The plugin side is [`PluginGui`]. The host side is split by what the answer needs: `resize_hints_changed`
-//! and `closed` are [`GuiNotices`] in [`Notices`](crate::host::Notices); `request_resize`, `request_show` and
+//! A plugin with a gui draws its own window. The host either gives it a parent window to draw into
+//! ([`Embedding::Embedded`]) or lets the plugin open a window of its own ([`Embedding::Floating`]). The
+//! plugin side is [`PluginGui`]; the host side is split by what the answer needs: `resize_hints_changed` and
+//! `closed` are [`GuiNotices`] in [`Notices`](crate::host::Notices); `request_resize`, `request_show` and
 //! `request_hide` answer, so they call the app's [`HostGui`], registered with
 //! [`Host::offer_gui`](crate::host::Host::offer_gui).
+//!
+//! # Using it
+//!
+//! Every call is `[main-thread]` and exists on an [`Inactive`](crate::plugin::Inactive) and an
+//! [`Active`](crate::plugin::Active) plugin: a gui is independent of activation.
+//!
+//! 1. [`Plugin::gui`](crate::plugin::Plugin::gui) gives the view, `None` when the plugin has no gui.
+//! 2. Pick an api and an embedding. [`is_api_supported`](PluginGui::is_api_supported) asks about one;
+//!    [`preferred_api`](PluginGui::preferred_api) is the plugin's own hint, which the host need not honor.
+//!    An embedded gui needs the [`WindowApi`] of the parent the host will give (`x11` on an X11 window, and
+//!    so on); a floating gui may pass `None`.
+//! 3. [`create`](PluginGui::create) makes the gui's resources. Nothing is visible yet.
+//! 4. Embedded: [`set_scale`](PluginGui::set_scale) if the api uses physical sizes (not Cocoa, UIKit or
+//!    webview), [`size`](PluginGui::size), and [`set_parent`](PluginGui::set_parent) with the host's window.
+//!    Floating: [`set_transient`](PluginGui::set_transient) keeps the window above the host's, and
+//!    [`suggest_title`](PluginGui::suggest_title) names it.
+//! 5. [`show`](PluginGui::show) and [`hide`](PluginGui::hide) toggle visibility; the resources stay.
+//! 6. An embedded window follows the host window's size: [`can_resize`](PluginGui::can_resize),
+//!    [`resize_hints`](PluginGui::resize_hints) and [`adjust_size`](PluginGui::adjust_size) say what is
+//!    allowed and [`set_size`](PluginGui::set_size) applies it.
+//! 7. [`destroy`](PluginGui::destroy) frees the resources and drops the window object the plugin was given.
+//!    Dropping the [`Plugin`](crate::plugin::Plugin) destroys a gui that is still there, before the
+//!    activation and the plugin, as CLAP orders it.
+//!
+//! The view takes the window by value: [`set_parent`](PluginGui::set_parent) and
+//! [`set_transient`](PluginGui::set_transient) want a `HasWindowHandle + 'static` and keep it alive until
+//! `destroy` or the next call, because the plugin holds the native handle that long.
+//!
+//! # What the host must do
+//!
+//! Registering a [`HostGui`] with [`Host::offer_gui`](crate::host::Host::offer_gui) offers `clap.gui` to the
+//! plugins made with that host and promises these:
+//!
+//! - Answer `request_resize` on the main thread: [`HostGui::request_resize`] returns true if the size is
+//!   accepted (and the host then resizes its window; it need not call [`set_size`](PluginGui::set_size)),
+//!   and [`request_show`](HostGui::request_show) and [`request_hide`](HostGui::request_hide) show or hide
+//!   the host's frame around the gui.
+//! - Read [`Notices::gui`](crate::host::Notices::gui) after a [`take_notices`](crate::plugin::Plugin::take_notices):
+//!   requests a plugin made off the main thread are recorded there as the last of each kind, and the
+//!   app applies them on its own thread ([`set_size`](PluginGui::set_size) to revert a resize that cannot be
+//!   satisfied). `closed` with [`was_destroyed`](Closed::was_destroyed) set must be answered with
+//!   [`destroy`](PluginGui::destroy).
+//! - Re-read [`resize_hints`](PluginGui::resize_hints) after
+//!   [`Changed::GUI_RESIZE_HINTS`](crate::host::Changed::GUI_RESIZE_HINTS).
+//!
+//! # Errors
+//!
+//! [`ErrorKind::InvalidInput`] is a call the typestate of the gui refuses without calling the plugin: a call
+//! before `create`, a call that needs an embedded gui on a floating one (or the reverse), a second `create`,
+//! a NUL in a name, a window of the wrong api. [`ErrorKind::Refused`] is the plugin returning false.
+//! [`ErrorKind::Malformed`] is a function the plugin must have for the call and has not.
+//!
+//! # Examples
+//!
+//! Open an embedded gui in a host window, size it, and close it:
+//!
+//! ```no_run
+//! use tutti_clap::ext::gui::{Embedding, GuiSize, WindowApi};
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//! use tutti_clap::raw_window_handle::HasWindowHandle;
+//!
+//! fn open(
+//!     plugin: &mut Plugin<Inactive>,
+//!     window: impl HasWindowHandle + 'static,
+//! ) -> Result<(), tutti_clap::Error> {
+//!     let Some(mut gui) = plugin.gui() else { return Ok(()) };
+//!     if !gui.is_api_supported(WindowApi::X11, Embedding::Embedded) {
+//!         return Ok(());
+//!     }
+//!     gui.create(Some(WindowApi::X11), Embedding::Embedded)?;
+//!     gui.set_scale(1.0)?;
+//!     gui.set_parent(window)?;
+//!     if gui.can_resize()? {
+//!         let wanted = gui.adjust_size(GuiSize::new(800, 600))?.unwrap_or(GuiSize::new(800, 600));
+//!         gui.set_size(wanted)?;
+//!     }
+//!     gui.show()?;
+//!     assert!(gui.size().is_some());
+//!     gui.destroy();
+//!     Ok(())
+//! }
+//! ```
+//!
+//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
+//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
+//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
 
 use std::ffi::{CStr, CString, c_char, c_ulong, c_void};
 use std::fmt;
@@ -340,7 +428,8 @@ impl GuiSlot {
     }
 }
 
-/// The plugin's gui (`clap_plugin_gui`).
+/// The plugin's gui (`clap_plugin_gui`), taken with [`Plugin::gui`](crate::plugin::Plugin::gui). The module
+/// docs are the guide.
 ///
 /// Every call is `[main-thread]`. The ones CLAP marks `& !floating` (`can_resize`, `resize_hints`,
 /// `adjust_size`, `set_size`, `set_parent`) are refused with [`ErrorKind::InvalidInput`] on a floating gui, and
@@ -493,7 +582,9 @@ impl<C: Main> PluginGui<'_, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] when a gui exists already, `api` holds a NUL, an embedded window has no
-    /// `api`, or a webview gui is floating; [`ErrorKind::Refused`] when the plugin returns false.
+    /// `api`, or a webview gui is floating (a webview api needs the `unstable-drafts` feature, and is refused
+    /// without it); [`ErrorKind::Malformed`] when the plugin has no `create`; [`ErrorKind::Refused`] when the
+    /// plugin returns false.
     pub fn create(&mut self, api: Option<WindowApi>, embedding: Embedding) -> Result<(), Error> {
         let op = Operation::GuiCreate;
         if self.slot.is_created() {
@@ -556,7 +647,7 @@ impl<C: Main> PluginGui<'_, C> {
     }
 
     /// Frees the gui's resources (`destroy`), then drops the window the plugin was given. Nothing happens
-    /// when no gui exists.
+    /// when no gui exists. The next [`create`](Self::create) may pick another api and embedding.
     pub fn destroy(&mut self) {
         self.slot.destroy(self.view.plugin_ptr(), self.shared);
     }
@@ -712,8 +803,10 @@ impl<C: Main> PluginGui<'_, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] on a floating gui, before [`create`](Self::create), when the window gives
-    /// no handle, or when its handle is a Wayland one (gui.h: "embed is currently not supported") or of a
-    /// kind no `clap_window` carries; [`ErrorKind::Refused`] when the plugin returns false.
+    /// no handle, when its handle is a Wayland one (gui.h: "embed is currently not supported") or of a
+    /// kind no `clap_window` carries, or when its api is not the one the gui was created for;
+    /// [`ErrorKind::Malformed`] when the plugin has no `set_parent`; [`ErrorKind::Refused`] when the plugin
+    /// returns false.
     pub fn set_parent(&mut self, window: impl HasWindowHandle + 'static) -> Result<(), Error> {
         self.attach(Operation::GuiSetParent, Embedding::Embedded, window)
     }
@@ -728,6 +821,7 @@ impl<C: Main> PluginGui<'_, C> {
     /// not created with [`WindowApi::Webview`] or already given its parent; [`ErrorKind::Refused`] when the
     /// plugin returns false.
     #[cfg(feature = "unstable-drafts")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
     pub fn set_parent_webview(&mut self) -> Result<(), Error> {
         let op = Operation::GuiSetParent;
         self.require(op, Embedding::Embedded)?;
@@ -760,7 +854,8 @@ impl<C: Main> PluginGui<'_, C> {
     ///
     /// # Errors
     ///
-    /// As [`set_parent`](Self::set_parent), with the refusal of an embedded gui.
+    /// As [`set_parent`](Self::set_parent), with `set_transient` as the plugin's call, and
+    /// [`ErrorKind::InvalidInput`] on an embedded gui.
     pub fn set_transient(&mut self, window: impl HasWindowHandle + 'static) -> Result<(), Error> {
         self.attach(Operation::GuiSetTransient, Embedding::Floating, window)
     }
@@ -816,7 +911,7 @@ impl<C: Main> PluginGui<'_, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] on an embedded gui, before [`create`](Self::create), or when the title
-    /// holds a NUL.
+    /// holds a NUL. A plugin with no `suggest_title` is not called and the call succeeds.
     pub fn suggest_title(&mut self, title: &str) -> Result<(), Error> {
         let op = Operation::GuiSuggestTitle;
         self.require(op, Embedding::Floating)?;
@@ -828,12 +923,12 @@ impl<C: Main> PluginGui<'_, C> {
         Ok(())
     }
 
-    /// Shows the window (`show`).
+    /// Shows the window (`show`, `[main-thread]`).
     ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] before [`create`](Self::create); [`ErrorKind::Refused`] when the plugin
-    /// returns false.
+    /// returns false or has no `show`.
     pub fn show(&mut self) -> Result<(), Error> {
         self.visibility(Operation::GuiShow, self.view.ext().show)
     }

@@ -32,6 +32,19 @@
 //! }
 //! # let _ = count;
 //! ```
+//!
+//! # Draft extensions
+//!
+//! With the `unstable-drafts` cargo feature the crate also binds CLAP's draft extensions
+//! (`include/clap/ext/draft`). A draft may change in any CLAP release, and so may its binding: it is outside
+//! this crate's semver promise. Each draft module follows the same shapes as a stable one (a
+//! `Plugin<Name><'_, C>` view, a [`HostExtensions`](crate::host::HostExtensions) flag or a
+//! [`Host`](crate::host::Host) builder for the host side, an [`Error`](crate::Error) with an
+//! [`Operation`](crate::error::Operation) of its own), and its page names the thread and state each call
+//! needs. A draft whose host side carries a duty reaches the app as a
+//! [`Notices`](crate::host::Notices) field, a [`Changed`](crate::host::Changed) or
+//! [`Requests`](crate::host::Requests) flag, or a [`HostEvent`](crate::host::HostEvent) variant, and the page
+//! says what the app does after it.
 
 use std::ffi::{CStr, c_char};
 use std::fmt;
@@ -46,43 +59,56 @@ pub mod audio_ports;
 pub mod audio_ports_activation;
 pub mod audio_ports_config;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod background_activation;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod background_progress;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod background_state_context;
 pub mod configurable_audio_ports;
 pub mod context_menu;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod extensible_audio_ports;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod flush_events;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod gain_adjustment_metering;
 pub mod gui;
 pub mod latency;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod mini_curve_display;
 pub mod note_name;
 pub mod note_ports;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod octave_number;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod param_hovered;
 pub mod param_indication;
 pub mod params;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod params_origin;
 #[cfg(unix)]
 pub mod posix_fd_support;
 pub mod preset_load;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod project_location;
 pub mod remote_controls;
 pub mod render;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod resource_directory;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod scratch_memory;
 pub mod state;
 pub mod state_context;
@@ -92,15 +118,20 @@ pub mod thread_pool;
 pub mod timer_support;
 pub mod track_info;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod transport_control;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod triggers;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod tuning;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod undo;
 pub mod voice_info;
 #[cfg(feature = "unstable-drafts")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub mod webview;
 
 /// The position of an index-ordered walk over `len` items of a view `V`: the shared core of the named

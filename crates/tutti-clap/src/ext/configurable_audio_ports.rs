@@ -1,4 +1,50 @@
 //! `configurable-audio-ports.h`: the host pushes a port configuration to the plugin.
+//!
+//! Where [`audio_ports_config`](crate::ext::audio_ports_config) has the plugin list the layouts it can take and
+//! the app pick one, here the app starts from the layout it needs (a track of six channels, an ambisonic bus)
+//! and asks the plugin to adopt it. It is the extension for a plugin that adapts to whatever surrounds it. A
+//! plugin may offer both. [`audio_ports_activation`](crate::ext::audio_ports_activation) is the third: it
+//! keeps the layout and switches one port on or off.
+//!
+//! # Configuring the ports
+//!
+//! 1. [`Plugin::configurable_audio_ports`](crate::plugin::Plugin::configurable_audio_ports) answers `None`
+//!    when the plugin has no such extension. Both calls are `[main-thread & !active]`: they exist on the view
+//!    of an [`Inactive`] plugin only (the view of an active one has no methods).
+//! 2. Describe each port to change as a [`ConfigurationRequest`]: the [`Direction`], the port index, the channel
+//!    count, and for a [`Surround`](PortType::Surround) or [`Ambisonic`](PortType::Ambisonic) port the matching
+//!    [`PortDetails`]. A request is checked before the plugin is called: a mono port has one channel, a stereo
+//!    port two, and a surround map holds one distinct [`SurroundChannel`] id per channel.
+//! 3. Ask [`can_apply_configuration`](PluginConfigurableAudioPorts::can_apply_configuration) to test the
+//!    requests together without changing anything, then
+//!    [`apply_configuration`](PluginConfigurableAudioPorts::apply_configuration) to apply all of them or
+//!    none.
+//! 4. Read the ports again with [`audio_ports`](crate::ext::audio_ports) and activate.
+//!
+//! The extension has no host side: the plugin never asks the host to apply anything.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use tutti_clap::ext::audio_ports::{Direction, PortType};
+//! use tutti_clap::ext::configurable_audio_ports::ConfigurationRequest;
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//!
+//! /// Asks the plugin to take a stereo main input and a stereo main output.
+//! fn make_stereo(plugin: &mut Plugin<Inactive>) -> Result<bool, tutti_clap::Error> {
+//!     let Some(ports) = plugin.configurable_audio_ports() else {
+//!         return Ok(false);
+//!     };
+//!     let requests = [Direction::Input, Direction::Output]
+//!         .map(|direction| ConfigurationRequest::new(direction, 0, 2).with_port_type(PortType::Stereo));
+//!     if !ports.can_apply_configuration(&requests) {
+//!         return Ok(false);
+//!     }
+//!     ports.apply_configuration(&requests)?;
+//!     Ok(true)
+//! }
+//! # let _ = make_stereo;
+//! ```
 
 use std::ffi::{CString, c_void};
 use std::marker::PhantomData;
@@ -17,7 +63,8 @@ use crate::ext::audio_ports::{Direction, PortType};
 use crate::ext::surround::SurroundChannel;
 use crate::plugin::{Inactive, Main, PluginPtr};
 
-/// What a request says about a port beyond its type (`port_details`).
+/// What a request says about a port beyond its type (`port_details`): the channel map of a surround port or the
+/// format of an ambisonic one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PortDetails<'a> {
@@ -35,9 +82,25 @@ pub enum PortDetails<'a> {
 /// `details` must match `port_type`, as the header casts `port_details` by it: a
 /// [`Surround`](PortType::Surround) port has [`PortDetails::Surround`] with one id per channel, an
 /// [`Ambisonic`](PortType::Ambisonic) port has [`PortDetails::Ambisonic`], any other port has
-/// [`PortDetails::None`]. A [`PortType`] made from a name CLAP defines (`"surround"`, ...) is that type. A mono port has one channel and a stereo port two; a surround map holds one distinct
-/// [`SurroundChannel`] id per channel. The calls refuse a request that does not hold, with
-/// [`ErrorKind::InvalidInput`], before the plugin is called.
+/// [`PortDetails::None`]. A [`PortType`] made from a name CLAP defines (`"surround"`, ...) is that type. A mono
+/// port has one channel and a stereo port two; a surround map holds one distinct [`SurroundChannel`] id per
+/// channel. The calls refuse a request that does not hold, with [`ErrorKind::InvalidInput`], before the plugin
+/// is called.
+///
+/// Build one with [`new`](Self::new) and the `with_*` methods; the type is `#[non_exhaustive]`.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::ext::audio_ports::{Direction, PortType};
+/// use tutti_clap::ext::configurable_audio_ports::{ConfigurationRequest, PortDetails};
+///
+/// let map = [0, 1, 2, 3, 4, 5]; // FL FR FC LFE BL BR
+/// let request = ConfigurationRequest::new(Direction::Output, 0, 6)
+///     .with_port_type(PortType::Surround)
+///     .with_details(PortDetails::Surround(&map));
+/// assert_eq!(request.channel_count, 6);
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ConfigurationRequest<'a> {
@@ -177,8 +240,9 @@ pub(crate) fn build(
 
 /// Pushing a port configuration to a plugin (`clap_plugin_configurable_audio_ports`).
 ///
-/// Both calls are `[main-thread & !active]`: the methods exist on the view of an [`Inactive`] plugin. The
-/// same ABI answers to the stable id and to its `_COMPAT` id.
+/// Taken with [`Plugin::configurable_audio_ports`](crate::plugin::Plugin::configurable_audio_ports). Both
+/// calls are `[main-thread & !active]`: the methods exist on the view of an [`Inactive`] plugin. The same ABI
+/// answers to the stable id and to its `_COMPAT` id. See the [module](self) for the flow.
 #[derive(Debug)]
 pub struct PluginConfigurableAudioPorts<'a, C> {
     view: View<'a, clap_plugin_configurable_audio_ports>,
@@ -201,8 +265,12 @@ impl<C: Main> PluginConfigurableAudioPorts<'_, C> {
 }
 
 impl PluginConfigurableAudioPorts<'_, Inactive> {
-    /// Whether the plugin can apply the requests together (`[main-thread & !active]`); `false` for a request
-    /// whose details do not match its port type.
+    /// Whether the plugin can apply the requests together (`[main-thread & !active]`), without applying them.
+    ///
+    /// `false` also when a request is invalid (its details do not match its port type, a surround map has the
+    /// wrong length, a port type holds a NUL), when there are more requests than a `u32` counts, or when the
+    /// plugin has no `can_apply_configuration`: nothing says why, so call
+    /// [`apply_configuration`](Self::apply_configuration) for the error.
     #[must_use]
     pub fn can_apply_configuration(&self, requests: &[ConfigurationRequest<'_>]) -> bool {
         let (Some(can), Ok(built)) = (
@@ -223,8 +291,11 @@ impl PluginConfigurableAudioPorts<'_, Inactive> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] before the plugin is called when a request's details do not match its
-    /// port type, a surround map's length is not the channel count, or a port type holds a NUL;
-    /// [`ErrorKind::Refused`] when the plugin does not apply them.
+    /// port type, a mono or stereo port has the wrong channel count, a surround map's length is not the
+    /// channel count, holds an id CLAP does not define or repeats a channel, a port type holds a NUL, or
+    /// there are more requests than a `u32` counts;
+    /// [`ErrorKind::Refused`] when the plugin does not apply them (its `apply_configuration` returned false,
+    /// or it has none).
     pub fn apply_configuration(&self, requests: &[ConfigurationRequest<'_>]) -> Result<(), Error> {
         let operation = Operation::ConfigurableAudioPortsApply;
         let built = build(requests, operation)?;

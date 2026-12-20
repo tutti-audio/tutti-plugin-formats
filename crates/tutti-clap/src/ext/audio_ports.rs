@@ -1,4 +1,81 @@
 //! `audio-ports.h`: the audio ports a plugin describes, and the rescans it may ask the host for.
+//!
+//! A plugin exchanges audio with its host through ports. Each port has an id, a name, a channel count, a
+//! [type](PortType) and [flags](AudioPortFlags), and may name a port of the other direction whose buffer it can
+//! share. The plugin describes them with the `clap.audio-ports` extension, which the app reads through
+//! [`Plugin::audio_ports`](crate::plugin::Plugin::audio_ports).
+//!
+//! # Reading the ports
+//!
+//! 1. Make the plugin ([`PluginFactory::create_plugin`](crate::factory::plugin_factory::PluginFactory::create_plugin)).
+//!    It is [`Inactive`](crate::plugin::Inactive).
+//! 2. Take the view with `plugin.audio_ports()`; it is `None` when the plugin has no audio ports (a pure note
+//!    effect, say). [`ports`](PluginAudioPorts::ports) walks one [`Direction`] in index order and
+//!    [`get`](PluginAudioPorts::get) reads one port. Both copy: nothing borrows the plugin afterwards.
+//! 3. [Activate](crate::plugin::Plugin::activate) the plugin. Activation reads the ports itself and checks
+//!    every `process` call's buffers against them, so the layout the app activates with is the layout the
+//!    plugin described at that moment.
+//!
+//! The scan belongs to a deactivated plugin: audio-ports.h says it "has to be done while the plugin is
+//! deactivated". The reads exist on the view of an [`Inactive`](crate::plugin::Inactive) and of an
+//! [`Active`](crate::plugin::Active) plugin, because the plugin may rescan its port names while it is active
+//! ([`AudioPortsRescan::NAMES`]) and the app reads them right away; any other change needs the plugin
+//! deactivated first. The view carries `[main-thread]` calls and is `!Send`.
+//!
+//! # Port types and in-place pairs
+//!
+//! [`AudioPortInfo::port_type`] is [`PortType::Mono`] or [`PortType::Stereo`] for one or two channels, and
+//! [`PortType::Surround`] or [`PortType::Ambisonic`] for the ports whose channel layout comes from the
+//! [`surround`](crate::ext::surround) and [`ambisonic`](crate::ext::ambisonic) extensions. `None` is
+//! "unspecified": arbitrary audio. A name CLAP does not define reads as [`PortType::Other`].
+//!
+//! [`AudioPortInfo::in_place_pair`] names the port of the other direction whose buffer this port may share
+//! (`None` is `CLAP_INVALID_ID`: no sharing), so a plugin that can process in place says so there. A port's
+//! id may overlap between the two directions, so a port is named by its [`Direction`] and its id.
+//!
+//! # What the plugin may ask of the host
+//!
+//! A plugin tells the host its ports changed with `clap_host_audio_ports::rescan`. The host side exists only
+//! when the app offers it: [`Host::offer_audio_ports`](crate::host::Host::offer_audio_ports) takes the
+//! [`AudioPortsRescan`] flags the app performs, and `is_rescan_flag_supported` answers for exactly those.
+//! Without the offer the plugin finds no `clap.audio-ports` host extension.
+//!
+//! The app's duty after an offer: when [`Notices::audio_ports`](crate::host::Notices::audio_ports) is not empty
+//! after [`Plugin::take_notices`](crate::plugin::Plugin::take_notices), read the ports again. For
+//! [`NAMES`](AudioPortsRescan::NAMES) alone that is a read on the live plugin. For any other flag the app
+//! [deactivates](crate::plugin::Plugin::deactivate) the plugin, reads the ports, and activates it again. The
+//! flags come exactly as the plugin sent them, so a flag the app did not offer can still appear.
+//!
+//! # Errors
+//!
+//! A plugin whose answers break the header ([`ErrorKind::Malformed`](crate::ErrorKind::Malformed)) is the
+//! plugin's fault, not the app's: a port with the id `CLAP_INVALID_ID`, a name that is not UTF-8, a missing
+//! `get`, or no port for an index below its `count`.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use tutti_clap::ext::audio_ports::Direction;
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//!
+//! fn print_ports(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
+//!     let Some(ports) = plugin.audio_ports() else {
+//!         println!("no audio ports");
+//!         return Ok(());
+//!     };
+//!     for direction in [Direction::Input, Direction::Output] {
+//!         for port in ports.ports(direction) {
+//!             let port = port?;
+//!             println!(
+//!                 "{direction} {}: {} ({} ch, {:?}, in place with {:?})",
+//!                 port.id, port.name, port.channel_count, port.port_type, port.in_place_pair,
+//!             );
+//!         }
+//!     }
+//!     Ok(())
+//! }
+//! # let _ = print_ports;
+//! ```
 
 use std::ffi::{CStr, c_char};
 use std::fmt;
@@ -26,6 +103,8 @@ use crate::id::Id;
 use crate::plugin::Main;
 
 /// Whether a port takes audio in or gives it out (`is_input`).
+///
+/// A port id is unique within one direction only, so a port is named by its direction and id.
 ///
 /// # Examples
 ///
@@ -218,7 +297,11 @@ bitflags! {
 
 bitflags! {
     /// What a plugin asks the host to rescan (`clap_host_audio_ports::rescan`): the host
-    /// [offers](crate::host::Host::offer_audio_ports) the ones it performs.
+    /// [offers](crate::host::Host::offer_audio_ports) the ones it performs, and the ones a plugin asked for
+    /// arrive in [`Notices::audio_ports`](crate::host::Notices::audio_ports).
+    ///
+    /// Every flag but [`NAMES`](Self::NAMES) needs the plugin deactivated: the app deactivates it, reads the
+    /// ports again and activates it again.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct AudioPortsRescan: u32 {
@@ -237,7 +320,7 @@ bitflags! {
     }
 }
 
-/// One audio port (`clap_audio_port_info`).
+/// One audio port (`clap_audio_port_info`), an owned copy of what the plugin wrote.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -289,10 +372,15 @@ impl AudioPortInfo {
 
 /// The audio ports a plugin describes (`clap_plugin_audio_ports`).
 ///
-/// "The audio ports scan has to be done while the plugin is deactivated" (audio-ports.h), but the plugin may
-/// rescan its port names while it is active (`CLAP_AUDIO_PORTS_RESCAN_NAMES`), and the host reads them right
-/// away: the reads exist on the view of an [`Inactive`](crate::plugin::Inactive) or an [`Active`](crate::plugin::Active) plugin. Only
-/// the app's use of what it reads (a new activation, a new port layout) waits for the plugin to be inactive.
+/// Taken with [`Plugin::audio_ports`](crate::plugin::Plugin::audio_ports), which answers `None` when the plugin
+/// has no audio ports. The methods exist for the context `C` of an [`Inactive`](crate::plugin::Inactive) or an
+/// [`Active`](crate::plugin::Active) plugin: "the audio ports scan has to be done while the plugin is
+/// deactivated" (audio-ports.h), but the plugin may rescan its port names while it is active
+/// ([`AudioPortsRescan::NAMES`]), and the app reads them right away. Only the app's use of what it reads (a
+/// new activation, a new port layout) waits for the plugin to be inactive. See the [module](self) for the
+/// whole flow.
+///
+/// Every method is `[main-thread]`, and the view is `!Send` and `!Sync`.
 ///
 /// # Examples
 ///
@@ -300,10 +388,13 @@ impl AudioPortInfo {
 /// # use tutti_clap::plugin::{Inactive, Plugin};
 /// use tutti_clap::ext::audio_ports::Direction;
 ///
-/// fn outputs(plugin: &mut Plugin<Inactive>) -> u32 {
-///     plugin.audio_ports().map_or(0, |ports| ports.ports(Direction::Output).len() as u32)
+/// fn main_output_channels(plugin: &mut Plugin<Inactive>) -> Result<Option<u32>, tutti_clap::Error> {
+///     let Some(ports) = plugin.audio_ports() else {
+///         return Ok(None);
+///     };
+///     Ok(ports.get(0, Direction::Output)?.map(|port| port.channel_count))
 /// }
-/// # let _ = outputs;
+/// # let _ = main_output_channels;
 /// ```
 #[derive(Debug)]
 pub struct PluginAudioPorts<'a, C> {
@@ -342,10 +433,28 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
 
     /// The port `index` in one direction (`[main-thread]`); `Ok(None)` when the plugin has no such port.
     ///
+    /// `index` is the position `process` names the port by, not [`AudioPortInfo::id`].
+    ///
     /// # Errors
     ///
     /// [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when the port's id is `CLAP_INVALID_ID` or a
     /// string is not UTF-8.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_clap::plugin::{Inactive, Plugin};
+    /// use tutti_clap::ext::audio_ports::Direction;
+    ///
+    /// # fn demo(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
+    /// if let Some(ports) = plugin.audio_ports() {
+    ///     if let Some(port) = ports.get(0, Direction::Input)? {
+    ///         println!("{}: {} channels", port.name, port.channel_count);
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn get(&self, index: u32, direction: Direction) -> Result<Option<AudioPortInfo>, Error> {
         let Some(get) = self.view.ext().get else {
             return Ok(None);
@@ -366,7 +475,8 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
     }
 }
 
-/// The ports of a [`PluginAudioPorts`] view in one direction: see [`PluginAudioPorts::ports`].
+/// The ports of a [`PluginAudioPorts`] view in one direction, in index order: see
+/// [`PluginAudioPorts::ports`].
 pub struct AudioPortInfos<'v, 'a, C>(Walk<'v, PluginAudioPorts<'a, C>>, Direction);
 
 impl<C> Clone for AudioPortInfos<'_, '_, C> {

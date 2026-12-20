@@ -1,4 +1,53 @@
 //! `audio-ports-activation.h`: switching a port on or off without changing the plugin's ports.
+//!
+//! A plugin with several ports (a multi-output sampler, a side-chain input) may not need all of them. An
+//! inactive port costs the plugin nothing: the host does not supply it, or ignores it. This extension lets the
+//! app say which ports it will use, and tell the plugin the sample size it will give. It keeps the port layout
+//! of [`audio_ports`](crate::ext::audio_ports) as it is, unlike
+//! [`audio_ports_config`](crate::ext::audio_ports_config) and
+//! [`configurable_audio_ports`](crate::ext::configurable_audio_ports), which change the layout. All ports are
+//! active when a plugin is created.
+//!
+//! # Switching a port
+//!
+//! `set_active` is `[active ? audio-thread : main-thread]`, so there are two calls, one per context:
+//!
+//! - On an [`Inactive`] plugin, [`Plugin::audio_ports_activation`](crate::plugin::Plugin::audio_ports_activation)
+//!   gives a view whose [`set_active`](PluginAudioPortsActivation::set_active) runs on the main thread. Do it
+//!   before [`activate`](crate::plugin::Plugin::activate).
+//! - On the audio thread, [`AudioThread::audio_ports_activation`](crate::plugin::AudioThread::audio_ports_activation)
+//!   gives an [`Audio`] view. Its `set_active` is refused, without calling the plugin, unless the plugin said
+//!   [`can_activate_while_processing`](PluginAudioPortsActivation::can_activate_while_processing) when it was
+//!   activated.
+//!
+//! The view of an [`Active`](crate::plugin::Active) plugin on the main thread has
+//! [`can_activate_while_processing`](PluginAudioPortsActivation::can_activate_while_processing) and no
+//! `set_active`: CLAP gives an active plugin's call to the audio thread.
+//!
+//! The extension has no host side.
+//!
+//! # Errors
+//!
+//! [`ErrorKind::Refused`] is the plugin's `false`: it failed, or an argument was invalid (a port index it does
+//! not have, say). [`ErrorKind::Malformed`] is a plugin that offers the extension without a `set_active`.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use tutti_clap::ext::audio_ports::Direction;
+//! use tutti_clap::ext::audio_ports_activation::SampleSize;
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//!
+//! /// Turns off the second output before activation, and asks for 32-bit buffers on the first.
+//! fn use_one_output(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
+//!     if let Some(activation) = plugin.audio_ports_activation() {
+//!         activation.set_active(Direction::Output, 1, false, SampleSize::Unspecified)?;
+//!         activation.set_active(Direction::Output, 0, true, SampleSize::F32)?;
+//!     }
+//!     Ok(())
+//! }
+//! # let _ = use_one_output;
+//! ```
 
 use std::marker::PhantomData;
 
@@ -62,7 +111,9 @@ impl TryFrom<u32> for SampleSize {
 ///
 /// Ports are active after a plugin is created. `set_active` is `[active ? audio-thread : main-thread]`: it
 /// exists on the view of an [`Inactive`] plugin, and on the [`Audio`] view only when the plugin said
-/// [`can_activate_while_processing`](Self::can_activate_while_processing) at activation.
+/// [`can_activate_while_processing`](Self::can_activate_while_processing) at activation. The view of an
+/// [`Active`](crate::plugin::Active) plugin has `can_activate_while_processing` and no `set_active`. See the
+/// [module](self).
 #[derive(Debug)]
 pub struct PluginAudioPortsActivation<'a, C> {
     view: View<'a, clap_plugin_audio_ports_activation>,
@@ -124,7 +175,11 @@ impl<C: Context> PluginAudioPortsActivation<'_, C> {
 }
 
 impl<C: crate::plugin::Main> PluginAudioPortsActivation<'_, C> {
-    /// Whether the plugin supports switching ports while it processes (`[main-thread]`).
+    /// Whether the plugin supports switching ports while it processes (`[main-thread]`); `false` when the
+    /// plugin has no `can_activate_while_processing`.
+    ///
+    /// The answer is read when the plugin is activated and decides whether the [`Audio`] view's `set_active`
+    /// calls the plugin.
     #[must_use]
     pub fn can_activate_while_processing(&self) -> bool {
         self.view
@@ -140,9 +195,13 @@ impl<C: crate::plugin::Main> PluginAudioPortsActivation<'_, C> {
 impl PluginAudioPortsActivation<'_, Inactive> {
     /// Activates or deactivates a port while the plugin is deactivated (`[main-thread]`).
     ///
+    /// `port_index` is the port's index in `direction`, as [`PluginAudioPorts::get`](crate::ext::audio_ports::PluginAudioPorts::get) takes it, and
+    /// `sample_size` is what the host will give it (a port that is off ignores it).
+    ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin returns false: it failed, or the arguments are invalid.
+    /// [`ErrorKind::Refused`] when the plugin returns false: it failed, or the arguments are invalid;
+    /// [`ErrorKind::Malformed`] when the plugin has no `set_active`.
     pub fn set_active(
         &self,
         direction: Direction,
@@ -157,10 +216,13 @@ impl PluginAudioPortsActivation<'_, Inactive> {
 impl PluginAudioPortsActivation<'_, Audio> {
     /// Activates or deactivates a port on the audio thread (`[audio-thread]`).
     ///
+    /// The binding adds no allocation or wait of its own to the call.
+    ///
     /// # Errors
     ///
     /// [`ErrorKind::Refused`] when the plugin said it cannot change ports while processing (the plugin is
-    /// not called), or when the plugin returns false.
+    /// not called), or when the plugin returns false; [`ErrorKind::Malformed`] when the plugin has no
+    /// `set_active`.
     pub fn set_active(
         &self,
         direction: Direction,

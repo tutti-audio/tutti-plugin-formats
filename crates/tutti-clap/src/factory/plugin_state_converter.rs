@@ -1,5 +1,61 @@
 //! `clap_plugin_state_converter_factory` (factory/draft/plugin-state-converter.h): converting the saved state
 //! of one plugin into another's.
+//!
+//! A vendor that replaces a plugin (a rewrite, a rename, a move from another format) can ship a converter
+//! that reads the old plugin's saved state and writes the new one's, so a project that uses the old plugin
+//! opens with the new one and keeps its settings. The converter also maps a parameter of the old plugin to
+//! the new one, for the automation. This is a draft: it may change in any CLAP release.
+//!
+//! # Using it
+//!
+//! 1. Open the library with [`Entry::open`](crate::entry::Entry::open) and take the factory with
+//!    [`Entry::plugin_state_converter_factory`]: `None` when the library has none. The factory is
+//!    `Send + Sync` (its methods are `[thread-safe]`).
+//! 2. List the converters with [`PluginStateConverterFactory::descriptors`]. A
+//!    [`StateConverterDescriptor`] names the plugin it reads
+//!    ([`src_plugin_id`](StateConverterDescriptor::src_plugin_id)) and the one it writes
+//!    ([`dst_plugin_id`](StateConverterDescriptor::dst_plugin_id)); pick the one whose source is the plugin
+//!    the project saved.
+//! 3. Make it with [`PluginStateConverterFactory::create`], by the descriptor's id.
+//! 4. Convert the state with [`StateConverter::convert_state`], from a [`Read`] of the saved bytes into a
+//!    [`Write`]; the result is the state of the destination plugin, for its
+//!    [`state().load`](crate::ext::state::PluginState). Map automation with
+//!    [`convert_normalized_value`](StateConverter::convert_normalized_value) or
+//!    [`convert_plain_value`](StateConverter::convert_plain_value).
+//!
+//! The host has no flag or event for this factory. The [`StateConverter`] is `!Send`: it is dropped on the
+//! thread that made it, and it keeps the library loaded until then. A conversion takes `&self` and is
+//! `[thread-safe]`, and **blocks** for as long as the converter and the stream's `read` and `write` take.
+//!
+//! # Errors
+//!
+//! An item of [`descriptors`](PluginStateConverterFactory::descriptors) is [`ErrorKind::Malformed`] for a
+//! descriptor the factory refuses or that has no id or name or a text that is not UTF-8;
+//! [`create`](PluginStateConverterFactory::create) and
+//! [`convert_state`](StateConverter::convert_state) list their own kinds.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use tutti_clap::entry::Entry;
+//!
+//! // Convert a saved state of the plugin `old_id` into the state of the plugin that replaced it.
+//! fn upgrade(entry: &Entry, old_id: &str, saved: &[u8]) -> Result<Option<Vec<u8>>, tutti_clap::Error> {
+//!     let Some(factory) = entry.plugin_state_converter_factory() else { return Ok(None) };
+//!     for descriptor in factory.descriptors() {
+//!         let descriptor = descriptor?;
+//!         if descriptor.src_plugin_id.id == old_id {
+//!             let converter = factory.create(&descriptor.id)?;
+//!             let mut converted = Vec::new();
+//!             let mut source = saved;
+//!             converter.convert_state(&mut source, &mut converted)?;
+//!             return Ok(Some(converted));
+//!         }
+//!     }
+//!     Ok(None)
+//! }
+//! # let _ = upgrade;
+//! ```
 
 use std::borrow::Cow;
 use std::ffi::{CStr, CString, c_char};
@@ -62,8 +118,9 @@ unsafe impl Sync for PluginStateConverterFactory<'_> {}
 
 impl Entry {
     /// The library's state converter factory (`clap.plugin-state-converter-factory/1`), `None` when it has
-    /// none. `get_factory` is `[thread-safe]`.
+    /// none. `get_factory` is `[thread-safe]`; the module page has the how-to.
     #[must_use]
+    #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
     pub fn plugin_state_converter_factory(&self) -> Option<PluginStateConverterFactory<'_>> {
         let raw = self.raw_factory(CLAP_PLUGIN_STATE_CONVERTER_FACTORY_ID)?;
         Some(PluginStateConverterFactory {
@@ -99,8 +156,8 @@ impl<'a> PluginStateConverterFactory<'a> {
 
     /// The converters' descriptors, in index order (`[thread-safe]`): the count is read now, and each item
     /// asks the factory for one index. An index the factory counted and then refuses, or a descriptor that
-    /// breaks a rule (no id or name, a text that is not UTF-8), is an `Err`, as a refused entry of
-    /// `fs::read_dir` is.
+    /// breaks a rule (no id or name, a text that is not UTF-8), is an [`ErrorKind::Malformed`] `Err`, as a
+    /// refused entry of `fs::read_dir` is. A factory with no `count` has no descriptors.
     pub fn descriptors(&self) -> ConverterDescriptors<'_> {
         let end = self.vtable().count.map_or(0, |count| {
             // SAFETY: the factory's own function with its own pointer; CLAP makes it thread-safe.
@@ -115,12 +172,13 @@ impl<'a> PluginStateConverterFactory<'a> {
         }
     }
 
-    /// Creates the converter `converter_id` (`[thread-safe]`).
+    /// Creates the converter `converter_id` (`[thread-safe]`): a descriptor's
+    /// [`id`](StateConverterDescriptor::id).
     ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] when the id holds a NUL; [`ErrorKind::Refused`] when the factory has no
-    /// converter of that id.
+    /// converter of that id (it returns null); [`ErrorKind::Malformed`] when the factory has no `create`.
     pub fn create(&self, converter_id: &str) -> Result<StateConverter, Error> {
         let operation = Operation::StateConverterCreate;
         let id = CString::new(converter_id).map_err(|e| {
@@ -251,6 +309,9 @@ impl StateConverter {
 
     /// Converts the state in `src` into `dst` (`[thread-safe]`).
     ///
+    /// This **blocks** the calling thread for the length of the converter's call, which includes every
+    /// `read` and `write` it makes. `dst` may hold a partial state after a failure; discard it.
+    ///
     /// # Errors
     ///
     /// [`ErrorKind::Refused`], whose [reason](Error::reason) carries the converter's error text when it gave
@@ -303,7 +364,8 @@ impl StateConverter {
     }
 
     /// The parameter and normalized value in the destination plugin for a source parameter's normalized
-    /// value (`[thread-safe]`); `None` when the converter has no answer.
+    /// value (`[thread-safe]`); `None` when the converter has no answer, has no such function, or answers
+    /// a value that is not a number.
     pub fn convert_normalized_value(
         &self,
         src_param_id: ParamId,

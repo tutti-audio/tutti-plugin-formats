@@ -1,4 +1,98 @@
 //! `params.h`: a plugin's parameters, and what it tells the host about them.
+//!
+//! A CLAP plugin publishes its parameters as a list of [`ParamInfo`] records addressed by a stable
+//! [`ParamId`], each with a plain value in `[min_value, max_value]`. The extension has three parts: the
+//! reads of the list, of a value and of its text; `flush`, which moves parameter events through a plugin that
+//! is not processing; and the notices the plugin sends the host when its list or values change.
+//!
+//! # Using it
+//!
+//! 1. [`Plugin::params`](crate::plugin::Plugin::params) gives the view, `None` when the plugin has no
+//!    parameters. It exists on an [`Inactive`] plugin and on an [`Active`] one; the audio thread's view
+//!    ([`AudioThread::params`](crate::plugin::AudioThread::params)) is the [`Audio`] context.
+//! 2. [`iter`](PluginParams::iter) scans the list into owned [`ParamInfo`] copies, in index order. A
+//!    parameter that breaks a rule is an `Err` item and the scan goes on. Keep the [`ParamInfo::cookie`] with
+//!    the id: a [`ParamValue`](crate::events::ParamValue) sent back with
+//!    [`with_cookie`](crate::events::ParamValue::with_cookie) lets the plugin skip its lookup.
+//! 3. [`value`](PluginParams::value) reads the plugin's current plain value, and
+//!    [`value_to_text`](PluginParams::value_to_text) and [`text_to_value`](PluginParams::text_to_value)
+//!    convert between a value and the text the plugin shows for it.
+//! 4. A value is written by sending a [`ParamValue`](crate::events::ParamValue) event: with `process` while
+//!    the plugin is active, or with `flush` while it is not (or from the audio thread between blocks).
+//!
+//! The reads are `[main-thread]` and exist on both main-thread contexts. `flush` is
+//! `[active ? audio-thread : main-thread]`: the [`Inactive`] view and the [`Audio`] view have it, the
+//! [`Active`] main-thread view does not, so a flush of an active plugin from the main thread does not
+//! compile.
+//!
+//! # What the host must do
+//!
+//! A host that offers [`HostExtensions::PARAMS`](crate::host::HostExtensions::PARAMS) with
+//! [`Host::offer`](crate::host::Host::offer) promises the plugin three things:
+//!
+//! - After [`Notices::params`](crate::host::Notices::params) is not empty (read with
+//!   [`Plugin::take_notices`](crate::plugin::Plugin::take_notices)), re-read what it names:
+//!   [`ParamRescan::VALUES`] the values, [`ParamRescan::TEXT`] the texts, [`ParamRescan::INFO`] the
+//!   [`ParamInfo`] records. [`ParamRescan::ALL`] invalidates everything the app holds, every
+//!   [`Cookie`] included: scan the list again and replace the stored cookies. A cookie issued before an
+//!   `ALL` is passed to the plugin as null, which is always safe, so a stale one costs a lookup and
+//!   nothing else.
+//! - Clear what a [`HostEvent::ParamsClear`](crate::host::HostEvent::ParamsClear) names (the automation or
+//!   the modulation the app holds for the parameter), read with
+//!   [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event).
+//! - Schedule a flush after [`Requests::PARAMS_FLUSH`](crate::host::Requests::PARAMS_FLUSH): call `flush`
+//!   on the plugin's parameters while it is inactive, or run `process` while it is active, so the events the
+//!   plugin wants to push reach the app.
+//!
+//! The events a flush produces land in the caller's [`OutEvents`]; what `output` refuses is counted in
+//! [`Plugin::refused_events`](crate::plugin::Plugin::refused_events) (inactive) or
+//! [`Processor::refused_events`](crate::plugin::Processor::refused_events) (audio).
+//!
+//! # Errors
+//!
+//! [`ErrorKind::Malformed`] is the plugin's fault: a scan item whose record breaks a params.h rule, or a
+//! `flush` the plugin has no function for. [`ErrorKind::InvalidInput`] is the caller's: a NUL in text, or
+//! an input event the binding cannot encode (too many events for the flush capacity, a raw event of the
+//! core space, a value outside CLAP's range).
+//!
+//! # Examples
+//!
+//! Scan the parameters, read each value and its text, then set one through an inactive flush:
+//!
+//! ```no_run
+//! use tutti_clap::events::{Event, EventBody, ParamValue};
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//! use tutti_clap::process::OutEvents;
+//! use tutti_clap::tutti_events::{Events, Timed};
+//! use tutti_clap::tutti_units::Samples;
+//!
+//! fn demo(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
+//!     let Some(mut params) = plugin.params() else { return Ok(()) };
+//!     let list: Vec<_> = params.iter().collect::<Result<_, _>>()?;
+//!     let mut text = [0u8; 64];
+//!     for info in &list {
+//!         if let Some(value) = params.value(info.id) {
+//!             let shown = params.value_to_text(info.id, value, &mut text);
+//!             println!("{}: {value} ({shown:?})", info.name);
+//!         }
+//!     }
+//!     if let Some(first) = list.first() {
+//!         let set = ParamValue::new(first.id, first.default_value).with_cookie(first.cookie);
+//!         let event = Timed::new(Samples::new(0), Event::new(EventBody::ParamValue(set)));
+//!         let mut out = OutEvents::with_capacity(16, 0);
+//!         params.flush(Events::new(&[event], Samples::new(1)).unwrap(), &mut out)?;
+//!         assert_eq!(params.value(first.id), Some(first.default_value));
+//!     }
+//!     Ok(())
+//! }
+//! ```
+//!
+//! [`Active`]: crate::plugin::Active
+//! [`Cookie`]: crate::events::Cookie
+//! [`EventCapacity`]: crate::events::EventCapacity
+//! [`OutEvents`]: crate::process::OutEvents
+//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
+//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
 
 use std::ffi::CString;
 use std::fmt;
@@ -182,7 +276,8 @@ pub(crate) enum Flush<'a> {
     },
 }
 
-/// A plugin's parameters (`clap_plugin_params`).
+/// A plugin's parameters (`clap_plugin_params`): the view [`Plugin::params`](crate::plugin::Plugin::params)
+/// and [`AudioThread::params`](crate::plugin::AudioThread::params) give. The module docs are the guide.
 ///
 /// The reads are `[main-thread]`. `flush` is `[active ? audio-thread : main-thread]`: it exists on the view of
 /// an [`Inactive`] plugin and on the [`Audio`] view of an activation.
@@ -332,7 +427,8 @@ impl<'a, C: Main> PluginParams<'a, C> {
         })
     }
 
-    /// The parameter's current plain value (`[main-thread]`); `None` when the plugin has none for `id`.
+    /// The parameter's current plain value (`[main-thread]`); `None` when the plugin has no `get_value` or
+    /// answers false for `id` (no such parameter).
     #[must_use]
     pub fn value(&self, id: ParamId) -> Option<f64> {
         let get = self.view.ext().get_value?;
@@ -412,8 +508,9 @@ impl PluginParams<'_, Inactive> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, when the input holds more events than the
-    /// flush capacity, raw payloads over its bytes, a raw event of the core space, or a value outside CLAP's
-    /// range; [`ErrorKind::Malformed`] when the plugin has no `flush`.
+    /// flush capacity, raw payloads over its bytes, a raw event of the core space, a value outside CLAP's
+    /// range, or a block of more than `u32::MAX` frames; [`ErrorKind::Malformed`] when the plugin has no
+    /// `flush`.
     pub fn flush(
         &mut self,
         input: Events<'_, Event<'_>>,
@@ -450,7 +547,8 @@ impl PluginParams<'_, Audio> {
     ///
     /// # Errors
     ///
-    /// As the inactive [`flush`](PluginParams::flush).
+    /// The same kinds as the inactive [`flush`](PluginParams::flush), with the activation's
+    /// [`EventCapacity`] as the limit.
     pub fn flush(
         &mut self,
         input: Events<'_, Event<'_>>,

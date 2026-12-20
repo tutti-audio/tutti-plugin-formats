@@ -1,7 +1,73 @@
 //! `undo.h` (draft, `clap.undo/4`): a plugin's undo history merged into the host's.
 //!
-//! The plugin side is two extensions: [`PluginUndoDelta`] (`clap.undo_delta/4`) and [`PluginUndoContext`]
-//! (`clap.undo_context/4`). What the plugin asks of the host arrives as [`HostEvent::Undo`](crate::host::HostEvent::Undo).
+//! A plugin that edits its own state (a sampler cutting a sample, a sequencer drawing a note) has changes
+//! the user expects to undo with the host's undo command, in order with the host's own. This is a draft: it
+//! may change in any CLAP release.
+//!
+//! Three extensions make it up:
+//!
+//! - `clap.undo/4`, the host's: the plugin reports each change and may ask for an undo or a redo. It
+//!   reaches the app as [`UndoEvent`]s in [`HostEvent::Undo`](crate::host::HostEvent::Undo).
+//! - `clap.undo_delta/4`, the plugin's, [`PluginUndoDelta`]: the plugin describes the deltas it gives and
+//!   takes, and applies one when the host undoes or redoes.
+//! - `clap.undo_context/4`, the plugin's, [`PluginUndoContext`]: the host tells the plugin whether an undo
+//!   or a redo is possible and what it is called, so the plugin can show it. The plugin subscribes first.
+//!
+//! # The host's duty
+//!
+//! Offer `clap.undo/4` with [`HostExtensions::UNDO`](crate::host::HostExtensions::UNDO) in
+//! [`Host::offer`](crate::host::Host::offer), then read [`HostEvent::Undo`](crate::host::HostEvent::Undo)
+//! from [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event), in order, on the main thread:
+//!
+//! - [`BeginChange`](UndoEvent::BeginChange): a long change (a drag) starts. Until a
+//!   [`ChangeMade`](UndoEvent::ChangeMade) or a [`CancelChange`](UndoEvent::CancelChange) the app does not
+//!   undo or redo.
+//! - [`ChangeMade`](UndoEvent::ChangeMade): record an undo step named for the user. The plugin state saved
+//!   now includes the change. With no [`Delta`] the app takes a snapshot of the plugin's state (save it
+//!   before and after); with one it keeps the bytes and the plugin's [`UndoDeltaProperties`] format.
+//! - [`RequestUndo`](UndoEvent::RequestUndo) and [`RequestRedo`](UndoEvent::RequestRedo): do what the host's
+//!   own undo and redo do. Undoing a step of a delta is [`PluginUndoDelta::undo`]; of a snapshot, a state
+//!   load.
+//! - [`WantsContextUpdates`](UndoEvent::WantsContextUpdates): the plugin subscribed or unsubscribed from the
+//!   context. While it is subscribed the app calls [`PluginUndoContext`] as its undo history changes.
+//!
+//! The events share the bounded host-event queue
+//! ([`Host::with_command_capacity`](crate::host::Host::with_command_capacity)), and a change's name and
+//! delta together are bounded by
+//! [`Host::with_max_message_bytes`](crate::host::Host::with_max_message_bytes): what either refuses is
+//! counted in [`Plugin::host_events_lost`](crate::plugin::Plugin::host_events_lost).
+//!
+//! # Errors
+//!
+//! [`ErrorKind::Refused`] is the plugin declining a delta, or a context call before the plugin subscribed;
+//! [`ErrorKind::Malformed`] is a plugin that lacks a function the extension promises;
+//! [`ErrorKind::InvalidInput`] is a name with a NUL, and the plugin is not called.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use tutti_clap::ext::undo::UndoEvent;
+//! use tutti_clap::host::HostEvent;
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//!
+//! // Keep a stack of step names and tell a subscribed plugin what the next undo is.
+//! fn track(plugin: &mut Plugin<Inactive>, steps: &mut Vec<String>) -> Result<(), tutti_clap::Error> {
+//!     let mut changed = false;
+//!     while let Some(event) = plugin.next_host_event() {
+//!         if let HostEvent::Undo(UndoEvent::ChangeMade { name, .. }) = event {
+//!             steps.push(name);
+//!             changed = true;
+//!         }
+//!     }
+//!     if changed && let Some(mut context) = plugin.undo_context() {
+//!         // Refused until the plugin sent `WantsContextUpdates(true)`.
+//!         let _ = context.set_can_undo(true);
+//!         let _ = context.set_undo_name(steps.last().map(String::as_str));
+//!     }
+//!     Ok(())
+//! }
+//! # let _ = track;
+//! ```
 
 use std::ffi::CString;
 use std::fmt;
@@ -19,7 +85,8 @@ use crate::id::Id;
 use crate::plugin::{Main, PluginPtr};
 use crate::shared::Shared;
 
-/// A change's delta (`change_made`'s `delta` and `delta_can_undo`).
+/// A change's delta (`change_made`'s `delta` and `delta_can_undo`): the bytes the app keeps with the undo
+/// step and gives back to [`PluginUndoDelta::undo`] or [`redo`](PluginUndoDelta::redo).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Delta {
@@ -29,7 +96,10 @@ pub struct Delta {
     pub can_undo: bool,
 }
 
-/// What a plugin asked of the host's undo history, in order.
+/// What a plugin asked of the host's undo history, in order: [`HostEvent::Undo`] carries one. The module
+/// page says what the app does for each.
+///
+/// [`HostEvent::Undo`]: crate::host::HostEvent::Undo
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum UndoEvent {
@@ -67,7 +137,8 @@ pub struct UndoDeltaProperties {
     pub format_version: Option<Id>,
 }
 
-/// The plugin's undo deltas (`clap_plugin_undo_delta`). Every call is `[main-thread]`.
+/// The plugin's undo deltas (`clap_plugin_undo_delta`); the module page has the how-to. Every call is
+/// `[main-thread]`, in an inactive or an active plugin.
 #[derive(Debug)]
 pub struct PluginUndoDelta<'a, C> {
     view: View<'a, clap_plugin_undo_delta>,
@@ -83,7 +154,8 @@ impl<C: Main> PluginUndoDelta<'_, C> {
     }
 
     /// What the plugin says about its deltas; all false and `None` when it has no
-    /// `get_delta_properties`.
+    /// `get_delta_properties`. The format version is `Some` only for persistent deltas, as the header
+    /// requires an invalid id otherwise.
     #[must_use]
     pub fn delta_properties(&mut self) -> UndoDeltaProperties {
         let Some(get) = self.view.ext().get_delta_properties else {
@@ -107,7 +179,8 @@ impl<C: Main> PluginUndoDelta<'_, C> {
         }
     }
 
-    /// Whether the plugin can apply a delta of `format_version`.
+    /// Whether the plugin can apply a delta of `format_version`: ask before using a delta stored by an
+    /// earlier session.
     ///
     /// # Errors
     ///
@@ -128,20 +201,23 @@ impl<C: Main> PluginUndoDelta<'_, C> {
         Ok(unsafe { can(self.view.plugin(), format_version.get()) })
     }
 
-    /// Undoes with `delta`.
+    /// Undoes a change with its `delta`, the bytes of a [`Delta`] a [`UndoEvent::ChangeMade`] gave, in the
+    /// `format_version` the plugin announced.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin refuses; [`ErrorKind::Malformed`] when it has no `undo`.
+    /// [`ErrorKind::Refused`] when the plugin returns false; [`ErrorKind::Malformed`] when it has no
+    /// `undo`.
     pub fn undo(&mut self, format_version: Id, delta: &[u8]) -> Result<(), Error> {
         self.apply(self.view.ext().undo, format_version, delta)
     }
 
-    /// Redoes with `delta`.
+    /// Redoes a change with its `delta`; see [`undo`](Self::undo).
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin refuses; [`ErrorKind::Malformed`] when it has no `redo`.
+    /// [`ErrorKind::Refused`] when the plugin returns false; [`ErrorKind::Malformed`] when it has no
+    /// `redo`.
     pub fn redo(&mut self, format_version: Id, delta: &[u8]) -> Result<(), Error> {
         self.apply(self.view.ext().redo, format_version, delta)
     }
@@ -186,9 +262,10 @@ impl<C: Main> PluginUndoDelta<'_, C> {
     }
 }
 
-/// The plugin's undo context (`clap_plugin_undo_context`).
+/// The plugin's undo context (`clap_plugin_undo_context`); the module page has the how-to.
 ///
-/// Every call is `[main-thread & plugin-subscribed-to-undo-context]`: it is refused with
+/// Every call is `[main-thread & plugin-subscribed-to-undo-context]`, in an inactive or an active plugin:
+/// it is refused with
 /// [`ErrorKind::Refused`] until the plugin subscribed with `set_wants_context_updates`
 /// ([`UndoEvent::WantsContextUpdates`]), and after it unsubscribed.
 pub struct PluginUndoContext<'a, C> {
@@ -226,42 +303,43 @@ impl<'a, C: Main> PluginUndoContext<'a, C> {
         }
     }
 
-    /// Whether an undo is possible now.
+    /// Tells the plugin whether an undo is possible now.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] while the plugin is not subscribed; [`ErrorKind::Malformed`] when it has no
-    /// such call.
+    /// [`ErrorKind::Refused`], without calling the plugin, while it is not subscribed;
+    /// [`ErrorKind::Malformed`] when it has no `set_can_undo`.
     pub fn set_can_undo(&mut self, can_undo: bool) -> Result<(), Error> {
         self.subscribed()?;
         self.flag(self.view.ext().set_can_undo, can_undo)
     }
 
-    /// Whether a redo is possible now.
+    /// Tells the plugin whether a redo is possible now.
     ///
     /// # Errors
     ///
-    /// As [`set_can_undo`](Self::set_can_undo).
+    /// As [`set_can_undo`](Self::set_can_undo), for `set_can_redo`.
     pub fn set_can_redo(&mut self, can_redo: bool) -> Result<(), Error> {
         self.subscribed()?;
         self.flag(self.view.ext().set_can_redo, can_redo)
     }
 
-    /// The name of the next undo step; `None` is none.
+    /// Tells the plugin the name of the next undo step; `None` is none.
     ///
     /// # Errors
     ///
-    /// As [`set_can_undo`](Self::set_can_undo), and [`ErrorKind::InvalidInput`] for a name with a NUL.
+    /// As [`set_can_undo`](Self::set_can_undo), for `set_undo_name`, and [`ErrorKind::InvalidInput`] for a
+    /// name with a NUL.
     pub fn set_undo_name(&mut self, name: Option<&str>) -> Result<(), Error> {
         self.subscribed()?;
         self.name(self.view.ext().set_undo_name, name)
     }
 
-    /// The name of the next redo step; `None` is none.
+    /// Tells the plugin the name of the next redo step; `None` is none.
     ///
     /// # Errors
     ///
-    /// As [`set_undo_name`](Self::set_undo_name).
+    /// As [`set_undo_name`](Self::set_undo_name), for `set_redo_name`.
     pub fn set_redo_name(&mut self, name: Option<&str>) -> Result<(), Error> {
         self.subscribed()?;
         self.name(self.view.ext().set_redo_name, name)

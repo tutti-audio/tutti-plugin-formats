@@ -1,4 +1,49 @@
 //! `ambisonic.h`: the channel format of an ambisonic port.
+//!
+//! A port of type [`PortType::Ambisonic`] has `(order + 1)²` channels; this extension says how they are
+//! arranged. An [`AmbisonicConfig`] holds the [`ordering`](AmbisonicOrdering) (FuMa or ACN) and the
+//! [`normalization`](AmbisonicNormalization) (MaxN, SN3D, N3D, SN2D, N2D). The order is not in the
+//! configuration: it follows from the port's channel count, and [`AmbisonicConfig::format`] joins the two into
+//! a [`tutti_buffers::AmbisonicFormat`].
+//!
+//! # Using it
+//!
+//! 1. [`Plugin::audio_ports`](crate::plugin::Plugin::audio_ports) finds the ports whose type is
+//!    [`PortType::Ambisonic`] and their channel counts.
+//! 2. [`Plugin::ambisonic`](crate::plugin::Plugin::ambisonic) answers `None` when the plugin has no ambisonic
+//!    extension. [`config`](PluginAmbisonic::config) reads the format of one port, and
+//!    [`is_config_supported`](PluginAmbisonic::is_config_supported) asks whether the plugin takes a format.
+//! 3. To make a port take a format, send an [`AmbisonicConfig`] in a
+//!    [`PortDetails::Ambisonic`](crate::ext::configurable_audio_ports::PortDetails::Ambisonic) through
+//!    [`configurable_audio_ports`](crate::ext::configurable_audio_ports).
+//!
+//! Both calls are `[main-thread]`, and exist for an [`Inactive`](crate::plugin::Inactive) and an
+//! [`Active`](crate::plugin::Active) plugin.
+//!
+//! # The host's side
+//!
+//! A plugin tells the host its format changed with `clap_host_ambisonic::changed`, while it is deactivated. The
+//! app offers it with [`Host::offer`](crate::host::Host::offer) and [`HostExtensions::AMBISONIC`]; the duty is to
+//! read the formats again when [`Notices::changed`] holds [`Changed::AMBISONIC`].
+//!
+//! [`HostExtensions::AMBISONIC`]: crate::host::HostExtensions::AMBISONIC
+//! [`Notices::changed`]: crate::host::Notices::changed
+//! [`Changed::AMBISONIC`]: crate::host::Changed::AMBISONIC
+//! [`PortType::Ambisonic`]: crate::ext::audio_ports::PortType::Ambisonic
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use tutti_buffers::{AmbisonicFormat, AmbisonicOrder};
+//! use tutti_clap::ext::audio_ports::Direction;
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//!
+//! /// The format of the first input port, whose order the caller worked out from its channel count.
+//! fn input_format(plugin: &mut Plugin<Inactive>, order: AmbisonicOrder) -> Option<AmbisonicFormat> {
+//!     plugin.ambisonic()?.config(Direction::Input, 0)?.format(order)
+//! }
+//! # let _ = input_format;
+//! ```
 
 use std::marker::PhantomData;
 
@@ -16,6 +61,16 @@ use crate::ext::audio_ports::Direction;
 use crate::plugin::{Main, PluginPtr};
 
 /// The order in which an ambisonic port's channels are stored (`clap_ambisonic_ordering`).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::ext::ambisonic::AmbisonicOrdering;
+///
+/// assert_eq!(u32::from(AmbisonicOrdering::Acn), 1);
+/// assert_eq!(AmbisonicOrdering::try_from(0), Ok(AmbisonicOrdering::FuMa));
+/// assert_eq!(AmbisonicOrdering::try_from(7), Err(7));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -164,7 +219,8 @@ impl AmbisonicConfig {
 
 /// The ambisonic format of a plugin's ports (`clap_plugin_ambisonic`).
 ///
-/// The same ABI answers to the stable id and to its `_COMPAT` id.
+/// Taken with [`Plugin::ambisonic`](crate::plugin::Plugin::ambisonic). Both methods are `[main-thread]` and
+/// exist for an inactive and an active plugin. See the [module](self). The same ABI answers to the stable id and to its `_COMPAT` id.
 #[derive(Debug)]
 pub struct PluginAmbisonic<'a, C> {
     view: View<'a, clap_plugin_ambisonic>,
@@ -179,7 +235,8 @@ impl<C: Main> PluginAmbisonic<'_, C> {
         })
     }
 
-    /// Whether the plugin supports `config` (`[main-thread]`).
+    /// Whether the plugin supports `config` (`[main-thread]`); it says nothing of the order, which is the
+    /// port's channel count.
     ///
     /// # Errors
     ///

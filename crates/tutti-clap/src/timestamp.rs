@@ -1,4 +1,18 @@
 //! `clap_timestamp` (timestamp.h): seconds since the Unix epoch, where 0 is "unknown".
+//!
+//! A [`Timestamp`] is how the preset-discovery factory dates a preset or a sound pack. It is a count of
+//! whole seconds, so it is exact and cheap to store, and [`to_system_time`](Timestamp::to_system_time) turns
+//! it into a [`SystemTime`] for display. CLAP uses `0` for "unknown", so [`Timestamp::UNKNOWN`] and
+//! [`is_known`](Timestamp::is_known) keep that out of the arithmetic.
+//!
+//! # Examples
+//!
+//! ```
+//! use tutti_clap::timestamp::Timestamp;
+//!
+//! assert_eq!(Timestamp::UNKNOWN.to_string(), "unknown");
+//! assert_eq!(Timestamp::new(1_700_000_000).to_string(), "1700000000");
+//! ```
 
 use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

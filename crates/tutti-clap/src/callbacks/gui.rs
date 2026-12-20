@@ -1,5 +1,6 @@
-//! `clap_host_gui`: a plugin's gui requests. The ones that answer reach the app's [`HostGui`] on the main
-//! thread; off it they are recorded as a level; `resize_hints_changed` and `closed` are levels from any thread.
+//! `clap_host_gui`: a plugin's gui requests. The ones that answer reach the app's
+//! [`HostGui`](crate::ext::gui::HostGui) on the main thread; off it they are recorded as a level;
+//! `resize_hints_changed` and `closed` are levels from any thread.
 
 use clap_sys::ext::gui::clap_host_gui;
 use clap_sys::host::clap_host;

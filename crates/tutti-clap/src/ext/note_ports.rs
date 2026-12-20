@@ -1,4 +1,62 @@
 //! `note-ports.h`: the note ports a plugin describes, and the dialects a host sends.
+//!
+//! A note port is where a plugin takes notes in (an instrument) or gives them out (a note effect, an
+//! arpeggiator). Each port speaks one or more [dialects](NoteDialects): CLAP's own note events, MIDI 1.0, MIDI
+//! with MPE, or MIDI 2.0, and prefers one. The events themselves go through [`process`](crate::process) and
+//! [`events`](crate::events); this module says which ports exist and what they understand.
+//!
+//! # Reading the ports
+//!
+//! 1. [`Plugin::note_ports`](crate::plugin::Plugin::note_ports) answers `None` when the plugin has no note
+//!    ports. [`ports`](PluginNotePorts::ports) walks one [`Direction`] in index order and
+//!    [`get`](PluginNotePorts::get) reads one port; both copy. The index is the port number events name.
+//! 2. Send a port the events of a dialect in [`NotePortInfo::supported_dialects`]; the
+//!    [`preferred_dialect`](NotePortInfo::preferred_dialect) is the one the plugin likes best.
+//!
+//! The scan belongs to a deactivated plugin ("the note ports scan has to be done while the plugin is
+//! deactivated", note-ports.h), but the plugin may rescan its port names while it is active
+//! ([`NotePortsRescan::NAMES`]), so the reads exist on the view of an [`Inactive`](crate::plugin::Inactive) and of an
+//! [`Active`](crate::plugin::Active) plugin. Every call is `[main-thread]`; the view is `!Send`.
+//!
+//! # The host's side
+//!
+//! The plugin asks which dialects the host sends, and tells the host its ports changed. Both exist only when the
+//! app offers them with [`Host::offer_note_ports`](crate::host::Host::offer_note_ports), which takes the
+//! [`NoteDialects`] the app can send: `supported_dialects` answers with exactly that set. When
+//! [`Notices::note_ports`](crate::host::Notices::note_ports) is not empty after
+//! [`Plugin::take_notices`](crate::plugin::Plugin::take_notices), read the ports again: for
+//! [`NAMES`](NotePortsRescan::NAMES) alone on the live plugin, for [`ALL`](NotePortsRescan::ALL)
+//! [deactivate](crate::plugin::Plugin::deactivate) the plugin, read, and activate it again. The flags come as
+//! the plugin sent them.
+//!
+//! # Errors
+//!
+//! [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) is a plugin that breaks the header: a port id of
+//! `CLAP_INVALID_ID`, a preferred dialect that is not exactly one dialect, a name that is not UTF-8, a missing
+//! `get`, or no port for an index below `count`.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use tutti_clap::ext::audio_ports::Direction;
+//! use tutti_clap::ext::note_ports::NoteDialects;
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//!
+//! /// The indices of the input ports that take MIDI 1.0.
+//! fn midi_inputs(plugin: &mut Plugin<Inactive>) -> Result<Vec<usize>, tutti_clap::Error> {
+//!     let Some(ports) = plugin.note_ports() else {
+//!         return Ok(Vec::new());
+//!     };
+//!     let mut found = Vec::new();
+//!     for (index, port) in ports.ports(Direction::Input).enumerate() {
+//!         if port?.supported_dialects.contains(NoteDialects::MIDI) {
+//!             found.push(index);
+//!         }
+//!     }
+//!     Ok(found)
+//! }
+//! # let _ = midi_inputs;
+//! ```
 
 use std::fmt;
 use std::iter::FusedIterator;
@@ -101,7 +159,8 @@ impl From<NoteDialect> for NoteDialects {
 }
 
 bitflags! {
-    /// What a plugin asks the host to rescan (`clap_host_note_ports::rescan`).
+    /// What a plugin asks the host to rescan (`clap_host_note_ports::rescan`); the ones asked arrive in
+    /// [`Notices::note_ports`](crate::host::Notices::note_ports).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct NotePortsRescan: u32 {
@@ -112,7 +171,7 @@ bitflags! {
     }
 }
 
-/// One note port (`clap_note_port_info`).
+/// One note port (`clap_note_port_info`), an owned copy of what the plugin wrote.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -129,9 +188,11 @@ pub struct NotePortInfo {
 
 /// The note ports a plugin describes (`clap_plugin_note_ports`).
 ///
-/// "The note ports scan has to be done while the plugin is deactivated" (note-ports.h), but the plugin may
-/// rescan its port names while it is active (`CLAP_NOTE_PORTS_RESCAN_NAMES`), and the host reads them right
-/// away: the reads exist on the view of an [`Inactive`](crate::plugin::Inactive) or an [`Active`](crate::plugin::Active) plugin.
+/// Taken with [`Plugin::note_ports`](crate::plugin::Plugin::note_ports). "The note ports scan has to be done
+/// while the plugin is deactivated" (note-ports.h), but the plugin may rescan its port names while it is
+/// active (`CLAP_NOTE_PORTS_RESCAN_NAMES`), and the host reads them right away: the reads exist on the view of
+/// an [`Inactive`](crate::plugin::Inactive) or an [`Active`](crate::plugin::Active) plugin. Every method is
+/// `[main-thread]`. See the [module](self).
 #[derive(Debug)]
 pub struct PluginNotePorts<'a, C> {
     view: View<'a, clap_plugin_note_ports>,
@@ -205,7 +266,7 @@ impl<'a, C: Main> PluginNotePorts<'a, C> {
     }
 }
 
-/// The ports of a [`PluginNotePorts`] view in one direction: see [`PluginNotePorts::ports`].
+/// The ports of a [`PluginNotePorts`] view in one direction, in index order: see [`PluginNotePorts::ports`].
 pub struct NotePortInfos<'v, 'a, C>(Walk<'v, PluginNotePorts<'a, C>>, Direction);
 
 impl<C> Clone for NotePortInfos<'_, '_, C> {
