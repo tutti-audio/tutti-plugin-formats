@@ -1,0 +1,304 @@
+//! The module, its factory, the classes it lists, the plugins it creates and the compatibility class.
+
+use std::io::{Cursor, Seek, SeekFrom, Write};
+
+use tutti_vst3::compat::PluginCompatibility;
+use tutti_vst3::factory::{Cardinality, Category, ClassFlags, FactoryFlags, Tier};
+use tutti_vst3::module::{Module, bundle};
+use tutti_vst3::{ErrorKind, Operation};
+use tutti_vst3_test_plugin::factory::COMPAT_JSON;
+use tutti_vst3_test_plugin::{
+    COMPAT_CLASS, GAIN_CLASS, GAIN_CONTROLLER_CLASS, INSTRUMENT_CLASS, UNKNOWN_CLASS, kind,
+};
+
+use crate::fixture::{BUNDLE, Lib, binary_in, class, host, marker};
+
+#[test]
+fn the_factory_says_who_made_it() {
+    let lib = Lib::new();
+    let module = lib.open();
+    let info = module.factory(marker()).info().unwrap();
+    assert_eq!(info.vendor, "Tutti Test Vendor");
+    assert_eq!(info.url, "https://example.invalid/tutti-test");
+    assert_eq!(info.email, "test@example.invalid");
+    assert_eq!(info.flags, FactoryFlags::UNICODE);
+}
+
+#[test]
+fn the_classes_are_listed_in_the_factorys_order_with_everything_it_says_of_each() {
+    let lib = Lib::new();
+    let module = lib.open();
+    let factory = module.factory(marker());
+    let classes = factory.class_infos().unwrap();
+    assert_eq!(classes.len(), 4);
+    let classes: Vec<_> = classes.map(Result::unwrap).collect();
+    let ids = [
+        GAIN_CLASS,
+        GAIN_CONTROLLER_CLASS,
+        INSTRUMENT_CLASS,
+        COMPAT_CLASS,
+    ];
+    for (info, id) in classes.iter().zip(ids) {
+        assert_eq!(info.id, class(id));
+        assert_eq!(info.id.to_bytes(), id);
+        assert_eq!(
+            info.id.to_bytes(),
+            lib.class_tuid(ids.iter().position(|&i| i == id).unwrap() as u32)
+        );
+        assert_eq!(
+            info.tier(),
+            Tier::Unicode,
+            "the test plugin has IPluginFactory3 only"
+        );
+        assert_eq!(
+            info.vendor, "Tutti Test Vendor",
+            "a class without a vendor takes the factory's"
+        );
+        assert_eq!(info.cardinality, Cardinality::Unlimited);
+    }
+    let names: Vec<_> = classes.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Tutti Test Gain",
+            "Tutti Test Gain Controller",
+            "Tutti Test Instrument",
+            "Tutti Test Compatibility"
+        ]
+    );
+    let categories: Vec<_> = classes.iter().map(|c| c.category.clone()).collect();
+    assert_eq!(
+        categories,
+        [
+            Category::AudioEffect,
+            Category::ComponentController,
+            Category::AudioEffect,
+            Category::PluginCompatibility
+        ]
+    );
+    assert_eq!(classes[0].sub_categories_text(), "Fx");
+    assert_eq!(classes[2].sub_categories_text(), "Instrument|Synth");
+    assert_eq!(
+        classes[2].sub_categories().collect::<Vec<_>>(),
+        ["Instrument", "Synth"]
+    );
+    assert_eq!(classes[1].sub_categories().count(), 0);
+    assert_eq!(classes[0].version, "1.0.0");
+    assert_eq!(classes[0].sdk_version, "VST 3.8.0");
+    assert!(classes[0].class_flags.contains(ClassFlags::empty()));
+}
+
+#[test]
+fn a_class_is_found_by_its_id_and_an_unknown_one_is_none() {
+    let lib = Lib::new();
+    let module = lib.open();
+    let factory = module.factory(marker());
+    let found = factory
+        .class_info(&class(INSTRUMENT_CLASS))
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.name, "Tutti Test Instrument");
+    assert_eq!(factory.class_info(&class(UNKNOWN_CLASS)).unwrap(), None);
+}
+
+#[test]
+fn creating_an_unknown_class_is_not_found_and_leaves_nothing_behind() {
+    let lib = Lib::new();
+    let module = lib.open();
+    let error = module
+        .factory(marker())
+        .create_plugin(&class(UNKNOWN_CLASS), &host(), None)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert_eq!(error.operation(), Operation::CreatePlugin);
+    assert_eq!(lib.counts().instances_alive, 0);
+}
+
+#[test]
+fn a_class_that_is_not_a_component_cannot_become_a_plugin() {
+    let lib = Lib::new();
+    let module = lib.open();
+    for id in [GAIN_CONTROLLER_CLASS, COMPAT_CLASS] {
+        let error = module
+            .factory(marker())
+            .create_plugin(&class(id), &host(), None)
+            .unwrap_err();
+        assert_eq!(error.operation(), Operation::CreatePlugin);
+        assert!(
+            matches!(
+                error.kind(),
+                ErrorKind::Unsupported | ErrorKind::NotFound | ErrorKind::Malformed
+            ),
+            "{:?}",
+            error.kind()
+        );
+        assert_eq!(lib.counts().instances_alive, 0, "nothing is kept");
+    }
+}
+
+#[test]
+fn every_factory_of_a_module_gets_the_host_context_once_and_answers_the_same_classes() {
+    let lib = Lib::new();
+    let module = lib.open();
+    let _ = lib.records();
+    let first = module.factory(marker()).class_infos().unwrap().len();
+    let second = module.factory(marker()).class_infos().unwrap().len();
+    assert_eq!((first, second), (4, 4));
+    let contexts = lib.of_kind(kind::SET_HOST_CONTEXT);
+    assert!(
+        !contexts.is_empty(),
+        "the factory was given its host context"
+    );
+}
+
+#[test]
+fn the_same_path_opened_twice_shares_one_library_and_runs_the_hooks_once() {
+    let lib = Lib::new();
+    let first = lib.open();
+    let second = lib.open();
+    assert_eq!(first.path(), second.path());
+    let counts = lib.counts();
+    assert_eq!((counts.module_entry, counts.module_exit), (1, 0));
+    assert_eq!(counts.factory_created, 1, "one GetPluginFactory");
+    drop(first);
+    assert_eq!(lib.counts().module_exit, 0, "a holder is left");
+    drop(second);
+    // The exit runs here or at the next main-thread call: opening is that call.
+    let third = lib.open();
+    let counts = lib.counts();
+    assert_eq!(
+        (counts.module_entry, counts.module_exit),
+        (2, 1),
+        "a fresh load after the last holder left"
+    );
+    drop(third);
+}
+
+#[test]
+fn a_path_is_a_bundle_or_the_library_itself() {
+    let lib = Lib::new();
+    let by_bundle = lib.open();
+    let by_binary = Module::open(marker(), &lib.binary).unwrap();
+    assert_eq!(
+        by_bundle.path(),
+        std::fs::canonicalize(&lib.bundle).unwrap()
+    );
+    assert_eq!(
+        by_binary.path(),
+        std::fs::canonicalize(&lib.binary).unwrap()
+    );
+    for module in [&by_bundle, &by_binary] {
+        assert_eq!(module.factory(marker()).class_infos().unwrap().len(), 4);
+    }
+}
+
+#[test]
+fn the_bundle_layout_is_the_one_of_this_os() {
+    let lib = Lib::new();
+    assert_eq!(
+        bundle::module_binary(&lib.bundle).unwrap(),
+        binary_in(&lib.bundle, BUNDLE)
+    );
+    assert_eq!(lib.binary, binary_in(&lib.bundle, BUNDLE));
+    assert!(lib.binary.is_file());
+    assert_eq!(
+        bundle::module_info_path(&lib.bundle),
+        lib.bundle
+            .join("Contents")
+            .join("Resources")
+            .join("moduleinfo.json")
+    );
+    assert!(!bundle::architecture().is_empty());
+    assert_ne!(bundle::architecture(), "unknown");
+    let error = bundle::module_binary(std::path::Path::new("/")).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+}
+
+#[test]
+fn the_compatibility_class_writes_its_json() {
+    let lib = Lib::new();
+    let module = lib.open();
+    let factory = module.factory(marker());
+    let mut compat = PluginCompatibility::new(&factory, &class(COMPAT_CLASS), marker()).unwrap();
+    let mut out = Cursor::new(Vec::new());
+    compat.json(&mut out).unwrap();
+    assert_eq!(String::from_utf8(out.into_inner()).unwrap(), COMPAT_JSON);
+    // A second call writes it again, from the start of a fresh sink.
+    let mut again = Cursor::new(Vec::new());
+    compat.json(&mut again).unwrap();
+    assert_eq!(again.into_inner(), COMPAT_JSON.as_bytes());
+}
+
+#[test]
+fn the_compatibility_class_is_not_a_plugin_class_and_a_plugin_class_is_not_compatibility() {
+    let lib = Lib::new();
+    let module = lib.open();
+    let factory = module.factory(marker());
+    let error = PluginCompatibility::new(&factory, &class(GAIN_CLASS), marker()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unsupported);
+    assert_eq!(error.operation(), Operation::Compatibility);
+    let error = PluginCompatibility::new(&factory, &class(UNKNOWN_CLASS), marker()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert_eq!(error.operation(), Operation::Compatibility);
+    assert_eq!(
+        lib.counts().instances_alive,
+        0,
+        "the gain object was released"
+    );
+}
+
+struct Failing;
+
+impl Write for Failing {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("the disk is full"))
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Seek for Failing {
+    fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
+        Ok(0)
+    }
+}
+
+struct Panicking;
+
+impl Write for Panicking {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        panic!("the sink panicked")
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Seek for Panicking {
+    fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
+        Ok(0)
+    }
+}
+
+#[test]
+fn a_sink_that_fails_or_panics_is_named_and_the_error_keeps_its_cause() {
+    let lib = Lib::new();
+    let module = lib.open();
+    let factory = module.factory(marker());
+    let mut compat = PluginCompatibility::new(&factory, &class(COMPAT_CLASS), marker()).unwrap();
+    let error = compat.json(&mut Failing).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Io);
+    assert_eq!(error.operation(), Operation::Compatibility);
+    let source = std::error::Error::source(&error).expect("the io error is the source");
+    assert!(source.to_string().contains("the disk is full"), "{source}");
+    let error = compat.json(&mut Panicking).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Panicked);
+    let source = std::error::Error::source(&error).expect("the panic message is the source");
+    assert!(source.to_string().contains("the sink panicked"), "{source}");
+    // The object is still usable.
+    let mut out = Cursor::new(Vec::new());
+    compat.json(&mut out).unwrap();
+    assert_eq!(out.into_inner(), COMPAT_JSON.as_bytes());
+    let _ = Write::flush(&mut Failing);
+}

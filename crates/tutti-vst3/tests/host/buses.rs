@@ -24,25 +24,37 @@ fn the_gain_effects_buses_are_what_the_plugin_declares() {
     assert_eq!(inputs.len(), 2);
     let inputs: Vec<_> = inputs.map(Result::unwrap).collect();
     assert_eq!(
-        inputs.iter().map(|b| (b.name.as_str(), b.channels, b.kind)).collect::<Vec<_>>(),
+        inputs
+            .iter()
+            .map(|b| (b.name.as_str(), b.channels, b.kind))
+            .collect::<Vec<_>>(),
         [("Main In", 2, BusType::Main), ("Aux In", 1, BusType::Aux)]
     );
     assert_eq!(inputs[0].flags, BusFlags::DEFAULT_ACTIVE);
     assert_eq!(inputs[1].flags, BusFlags::empty());
-    assert!(inputs.iter().all(|b| b.media == MediaType::Audio && b.direction == Direction::Input));
+    assert!(
+        inputs
+            .iter()
+            .all(|b| b.media == MediaType::Audio && b.direction == Direction::Input)
+    );
     let outputs: Vec<_> = plugin
         .buses(MediaType::Audio, Direction::Output)
         .unwrap()
         .map(Result::unwrap)
         .collect();
     assert_eq!(outputs.len(), 1);
-    assert_eq!((outputs[0].name.as_str(), outputs[0].channels), ("Main Out", 2));
+    assert_eq!(
+        (outputs[0].name.as_str(), outputs[0].channels),
+        ("Main Out", 2)
+    );
     assert_eq!(outputs[0].flags, BusFlags::DEFAULT_ACTIVE);
     for direction in [Direction::Input, Direction::Output] {
         assert_eq!(plugin.buses(MediaType::Event, direction).unwrap().len(), 0);
     }
     assert_eq!(
-        plugin.bus_info(MediaType::Audio, Direction::Input, 1).unwrap(),
+        plugin
+            .bus_info(MediaType::Audio, Direction::Input, 1)
+            .unwrap(),
         inputs[1]
     );
     for (media, direction, index) in [
@@ -60,14 +72,26 @@ fn the_gain_effects_buses_are_what_the_plugin_declares() {
 fn the_instruments_event_buses_carry_sixteen_channels() {
     let lib = Lib::new();
     let plugin = make(&lib, INSTRUMENT_CLASS);
-    let notes = plugin.bus_info(MediaType::Event, Direction::Input, 0).unwrap();
+    let notes = plugin
+        .bus_info(MediaType::Event, Direction::Input, 0)
+        .unwrap();
     assert_eq!((notes.name.as_str(), notes.channels), ("Notes", 16));
     assert_eq!(notes.flags, BusFlags::DEFAULT_ACTIVE);
-    let out = plugin.bus_info(MediaType::Event, Direction::Output, 0).unwrap();
+    let out = plugin
+        .bus_info(MediaType::Event, Direction::Output, 0)
+        .unwrap();
     assert_eq!((out.name.as_str(), out.channels), ("Notes Out", 16));
     assert_eq!(out.flags, BusFlags::empty(), "not active by default");
-    assert_eq!(plugin.buses(MediaType::Audio, Direction::Input).unwrap().len(), 0);
-    let audio = plugin.bus_info(MediaType::Audio, Direction::Output, 0).unwrap();
+    assert_eq!(
+        plugin
+            .buses(MediaType::Audio, Direction::Input)
+            .unwrap()
+            .len(),
+        0
+    );
+    let audio = plugin
+        .bus_info(MediaType::Audio, Direction::Output, 0)
+        .unwrap();
     assert_eq!(audio.channels, 2);
 }
 
@@ -83,7 +107,11 @@ fn the_default_buses_are_the_ones_the_plugin_flags_and_activation_is_exact() {
         .map(|r| (r.a, r.b))
         .collect();
     // media | direction << 8 | index << 16, and the state.
-    assert_eq!(activated, [(0, 1), (1 << 8, 1)], "main in, then main out; the aux bus stays inactive");
+    assert_eq!(
+        activated,
+        [(0, 1), (1 << 8, 1)],
+        "main in, then main out; the aux bus stays inactive"
+    );
     plugin
         .activate_bus(MediaType::Audio, Direction::Input, 1, true)
         .unwrap();
@@ -113,9 +141,18 @@ fn the_default_buses_are_the_ones_the_plugin_flags_and_activation_is_exact() {
 fn an_arrangement_the_plugin_takes_is_accepted_and_one_it_does_not_is_adapted() {
     let lib = Lib::new();
     let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
-    assert_eq!(plugin.bus_arrangement(Direction::Input, 0).unwrap(), SpeakerMask::STEREO);
-    assert_eq!(plugin.bus_arrangement(Direction::Input, 1).unwrap(), SpeakerMask::MONO);
-    assert_eq!(plugin.bus_arrangement(Direction::Output, 0).unwrap(), SpeakerMask::STEREO);
+    assert_eq!(
+        plugin.bus_arrangement(Direction::Input, 0).unwrap(),
+        SpeakerMask::STEREO
+    );
+    assert_eq!(
+        plugin.bus_arrangement(Direction::Input, 1).unwrap(),
+        SpeakerMask::MONO
+    );
+    assert_eq!(
+        plugin.bus_arrangement(Direction::Output, 0).unwrap(),
+        SpeakerMask::STEREO
+    );
     let accepted = plugin
         .propose_arrangements(
             &[SpeakerMask::STEREO, SpeakerMask::STEREO],
@@ -123,14 +160,23 @@ fn an_arrangement_the_plugin_takes_is_accepted_and_one_it_does_not_is_adapted() 
         )
         .unwrap();
     assert_eq!(accepted, Arrangement::Accepted);
-    assert_eq!(plugin.bus_arrangement(Direction::Input, 1).unwrap(), SpeakerMask::STEREO);
-    assert_eq!(plugin.bus_arrangement(Direction::Output, 0).unwrap(), SpeakerMask::MONO);
+    assert_eq!(
+        plugin.bus_arrangement(Direction::Input, 1).unwrap(),
+        SpeakerMask::STEREO
+    );
+    assert_eq!(
+        plugin.bus_arrangement(Direction::Output, 0).unwrap(),
+        SpeakerMask::MONO
+    );
     // Too few buses for this plugin: it keeps what it has.
     let adapted = plugin
         .propose_arrangements(&[SpeakerMask::STEREO], &[SpeakerMask::STEREO])
         .unwrap();
     assert_eq!(adapted, Arrangement::Adapted);
-    assert_eq!(plugin.bus_arrangement(Direction::Output, 0).unwrap(), SpeakerMask::MONO);
+    assert_eq!(
+        plugin.bus_arrangement(Direction::Output, 0).unwrap(),
+        SpeakerMask::MONO
+    );
     let odd = SpeakerMask::new(0b111);
     assert_eq!(
         plugin
@@ -140,7 +186,10 @@ fn an_arrangement_the_plugin_takes_is_accepted_and_one_it_does_not_is_adapted() 
     );
     let records = lib.of_kind(kind::SET_BUS_ARRANGEMENTS);
     // The buses counted: inputs | outputs << 16.
-    assert_eq!(records.iter().map(|r| r.a).collect::<Vec<_>>(), [2 | 1 << 16, 1 | 1 << 16, 2 | 1 << 16]);
+    assert_eq!(
+        records.iter().map(|r| r.a).collect::<Vec<_>>(),
+        [2 | 1 << 16, 1 | 1 << 16, 2 | 1 << 16]
+    );
 }
 
 #[test]
@@ -170,11 +219,17 @@ fn a_proposal_the_plugin_refuses_or_answers_badly_is_an_error() {
 fn the_active_plugin_reports_the_layout_it_read_at_activation() {
     let rig = crate::fixture::rig::<f32>(GAIN_CLASS);
     let layout = rig.plugin.bus_layout();
-    assert_eq!(layout.audio(Direction::Input), [SpeakerMask::STEREO, SpeakerMask::MONO]);
+    assert_eq!(
+        layout.audio(Direction::Input),
+        [SpeakerMask::STEREO, SpeakerMask::MONO]
+    );
     assert_eq!(layout.audio(Direction::Output), [SpeakerMask::STEREO]);
     assert!(layout.events(Direction::Input).is_empty());
     assert!(layout.events(Direction::Output).is_empty());
-    assert_eq!(rig.plugin.bus_arrangement(Direction::Input, 1).unwrap(), SpeakerMask::MONO);
+    assert_eq!(
+        rig.plugin.bus_arrangement(Direction::Input, 1).unwrap(),
+        SpeakerMask::MONO
+    );
     let error = rig.plugin.bus_arrangement(Direction::Input, 2).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::NotFound);
     let instrument = crate::fixture::rig::<f32>(INSTRUMENT_CLASS);
@@ -225,7 +280,11 @@ fn latency_and_tail_are_read_when_asked() {
         let (events, changes) = capacities();
         plugin.activate(events, changes).unwrap()
     };
-    assert_eq!(activated.latency().unwrap(), latency(7), "the active plugin reads it too");
+    assert_eq!(
+        activated.latency().unwrap(),
+        latency(7),
+        "the active plugin reads it too"
+    );
 }
 
 #[test]
@@ -248,7 +307,8 @@ fn the_presentation_latency_reaches_the_plugin_only_when_it_has_the_interface() 
         .collect();
     // direction | bus << 8, then the latency.
     assert_eq!(sent, [(1, 256), (1 << 8, 0)]);
-    rig.lib.set_result(call::SET_PRESENTATION_LATENCY, kResultFalse);
+    rig.lib
+        .set_result(call::SET_PRESENTATION_LATENCY, kResultFalse);
     let error = rig
         .plugin
         .set_presentation_latency(Direction::Output, 0, latency(1))
@@ -266,7 +326,8 @@ fn the_presentation_latency_reaches_the_plugin_only_when_it_has_the_interface() 
             .kind(),
         ErrorKind::Unsupported
     );
-    rig.lib.set_result(call::SET_PRESENTATION_LATENCY, NO_OVERRIDE);
+    rig.lib
+        .set_result(call::SET_PRESENTATION_LATENCY, NO_OVERRIDE);
 
     let mut without = crate::fixture::rig::<f32>(GAIN_CLASS);
     let error = without
@@ -275,5 +336,10 @@ fn the_presentation_latency_reaches_the_plugin_only_when_it_has_the_interface() 
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Unsupported);
     assert_eq!(error.tresult(), None, "the plugin was not asked");
-    assert!(without.lib.of_kind(kind::SET_PRESENTATION_LATENCY).is_empty());
+    assert!(
+        without
+            .lib
+            .of_kind(kind::SET_PRESENTATION_LATENCY)
+            .is_empty()
+    );
 }

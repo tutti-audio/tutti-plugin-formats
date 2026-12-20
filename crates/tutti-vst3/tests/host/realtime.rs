@@ -3,12 +3,12 @@
 //! The plugin's own library has an allocator of its own, so the count sees the host binding's allocations and
 //! the test's; the plugin is told to stay quiet (`ext::QUIET`) as well.
 
+use tutti_midi1::channel_voice::NoteNumber;
 use tutti_rt_scope::RealtimeScope;
 use tutti_vst3::events::{BusChannel, Event, EventBody, EventCapacity, NoteOff, NoteOn};
 use tutti_vst3::param_changes::ChangeCapacity;
 use tutti_vst3::process::{OutChanges, OutEvents};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS};
-use tutti_midi1::channel_voice::NoteNumber;
 
 use crate::alloc_count::count;
 use crate::blocks::{self, GAIN, Io, Opts, Synth, at, point, queue};
@@ -71,8 +71,22 @@ fn an_instrument_block_with_events_in_and_out_allocates_nothing() {
     let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 256));
     let note = |p: u8| NoteNumber::new(p).unwrap();
     let events = [
-        at(1, Event::new(EventBody::NoteOn(NoteOn::new(BusChannel::new(0), note(60), 0.5)))),
-        at(9, Event::new(EventBody::NoteOff(NoteOff::new(BusChannel::new(0), note(60), 0.0)))),
+        at(
+            1,
+            Event::new(EventBody::NoteOn(NoteOn::new(
+                BusChannel::new(0),
+                note(60),
+                0.5,
+            ))),
+        ),
+        at(
+            9,
+            Event::new(EventBody::NoteOff(NoteOff::new(
+                BusChannel::new(0),
+                note(60),
+                0.0,
+            ))),
+        ),
     ];
     let mut data: Vec<f32> = Vec::new();
     let mut audio = rig.processor.enter().unwrap();

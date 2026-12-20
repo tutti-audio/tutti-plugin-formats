@@ -4,12 +4,12 @@
 use tutti_vst3::bus::{Direction, IoMode, MediaType};
 use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_sys::Steinberg::{kNotImplemented, kResultFalse};
-use tutti_vst3_test_plugin::{
-    GAIN_CLASS, INSTRUMENT_CLASS, Record, call, fault, kind,
-};
+use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, Record, call, fault, kind};
 
 use crate::blocks::{self, Io, Opts, main_in};
-use crate::fixture::{FRAMES, Lib, MAX_BLOCK, Rig, capacities, class, host, make, marker, rig, setup};
+use crate::fixture::{
+    FRAMES, Lib, MAX_BLOCK, Rig, capacities, class, host, make, marker, rig, setup,
+};
 
 fn create(lib: &Lib, class_bytes: [u8; 16], mode: Option<IoMode>) -> Result<(), tutti_vst3::Error> {
     let module = lib.open();
@@ -21,7 +21,11 @@ fn create(lib: &Lib, class_bytes: [u8; 16], mode: Option<IoMode>) -> Result<(), 
 }
 
 fn first_seq(records: &[Record], kind: u32) -> f64 {
-    records.iter().find(|r| r.kind == kind).unwrap_or_else(|| panic!("no record {kind}")).x
+    records
+        .iter()
+        .find(|r| r.kind == kind)
+        .unwrap_or_else(|| panic!("no record {kind}"))
+        .x
 }
 
 #[test]
@@ -38,14 +42,21 @@ fn set_io_mode_is_sent_only_when_asked_and_not_implemented_is_success() {
     }
     let lib = Lib::new();
     create(&lib, GAIN_CLASS, None).unwrap();
-    assert!(lib.of_kind(kind::SET_IO_MODE).is_empty(), "no mode, no call");
+    assert!(
+        lib.of_kind(kind::SET_IO_MODE).is_empty(),
+        "no mode, no call"
+    );
     lib.set_result(call::SET_IO_MODE, kNotImplemented);
     create(&lib, GAIN_CLASS, Some(IoMode::Advanced)).unwrap();
     lib.set_result(call::SET_IO_MODE, kResultFalse);
     let error = create(&lib, GAIN_CLASS, Some(IoMode::Advanced)).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
     assert_eq!(error.operation(), Operation::CreatePlugin);
-    assert_eq!(lib.counts().instances_alive, 0, "the objects of the failed create are gone");
+    assert_eq!(
+        lib.counts().instances_alive,
+        0,
+        "the objects of the failed create are gone"
+    );
 }
 
 #[test]
@@ -69,10 +80,17 @@ fn the_controller_class_is_asked_before_initialize_and_not_implemented_means_no_
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].b, i64::from(kNotImplemented));
     assert!(
-        records.iter().filter(|r| r.kind == kind::INITIALIZE).count() == 1,
+        records
+            .iter()
+            .filter(|r| r.kind == kind::INITIALIZE)
+            .count()
+            == 1,
         "one object, initialized once"
     );
-    assert!(plugin.has_controller(), "the single component is its own controller");
+    assert!(
+        plugin.has_controller(),
+        "the single component is its own controller"
+    );
 }
 
 #[test]
@@ -96,15 +114,31 @@ fn a_single_component_found_through_a_null_answer_is_not_a_controller() {
 fn buses_are_asked_and_activated_before_setup_processing() {
     let lib = Lib::new();
     let mut plugin = make(&lib, GAIN_CLASS);
-    assert_eq!(plugin.buses(MediaType::Audio, Direction::Input).unwrap().len(), 2);
-    assert!(plugin.bus_info(MediaType::Audio, Direction::Output, 0).is_ok());
+    assert_eq!(
+        plugin
+            .buses(MediaType::Audio, Direction::Input)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(
+        plugin
+            .bus_info(MediaType::Audio, Direction::Output, 0)
+            .is_ok()
+    );
     for active in [true, false, true] {
         plugin
             .activate_bus(MediaType::Audio, Direction::Input, 0, active)
             .unwrap();
     }
     let records = lib.records();
-    assert_eq!(records.iter().filter(|r| r.kind == kind::ACTIVATE_BUS).count(), 3);
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r| r.kind == kind::ACTIVATE_BUS)
+            .count(),
+        3
+    );
     assert!(records.iter().all(|r| r.kind != kind::SETUP_PROCESSING));
     assert!(records.iter().all(|r| r.kind != kind::ILLEGAL));
 }
@@ -113,7 +147,13 @@ fn buses_are_asked_and_activated_before_setup_processing() {
 fn bus_queries_are_allowed_once_set_up_and_after_activation() {
     let lib = Lib::new();
     let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
-    assert_eq!(plugin.buses(MediaType::Audio, Direction::Output).unwrap().len(), 1);
+    assert_eq!(
+        plugin
+            .buses(MediaType::Audio, Direction::Output)
+            .unwrap()
+            .len(),
+        1
+    );
     let rig = rig::<f32>(GAIN_CLASS);
     assert_eq!(
         rig.plugin.bus_layout().audio(Direction::Output).len(),
@@ -150,7 +190,16 @@ fn a_restart_is_stop_deactivate_setup_activate_start_in_that_order() {
                 || r.kind == kind::SET_ACTIVE
                 || r.kind == kind::SETUP_PROCESSING
         })
-        .map(|r| (r.kind, if r.kind == kind::SETUP_PROCESSING { 0 } else { r.a }))
+        .map(|r| {
+            (
+                r.kind,
+                if r.kind == kind::SETUP_PROCESSING {
+                    0
+                } else {
+                    r.a
+                },
+            )
+        })
         .collect();
     assert_eq!(
         steps,
@@ -203,9 +252,17 @@ fn a_process_call_may_come_from_another_thread_than_set_processing() {
     let (mut processor, io) = thread.join().unwrap();
     assert_eq!(io.out(0, 3), main_in(0, 3));
     let records = lib.records();
-    let start = records.iter().find(|r| r.kind == kind::SET_PROCESSING).unwrap();
+    let start = records
+        .iter()
+        .find(|r| r.kind == kind::SET_PROCESSING)
+        .unwrap();
     let process = records.iter().find(|r| r.kind == kind::PROCESS).unwrap();
     assert_ne!(start.thread, process.thread, "two threads");
+    assert_eq!(
+        start.thread,
+        lib.current_thread(),
+        "setProcessing ran on this thread"
+    );
     assert!(records.iter().all(|r| r.kind != kind::ILLEGAL));
     processor.enter().unwrap().stop_processing().unwrap();
 }
@@ -252,5 +309,8 @@ fn output_silence_flags_are_zero_when_the_plugin_is_called() {
         .filter(|r| r.a & 0xFF == 1)
         .collect();
     assert_eq!(outputs.len(), 1);
-    assert_eq!(outputs[0].c, 0, "the host cleared the output flags before the call");
+    assert_eq!(
+        outputs[0].c, 0,
+        "the host cleared the output flags before the call"
+    );
 }

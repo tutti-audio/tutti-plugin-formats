@@ -47,7 +47,10 @@ fn a_class_the_factory_counts_and_then_refuses_ends_the_list_there() {
     assert!(classes.next().is_none(), "and it stays ended");
     assert!(factory.class_info(&class(GAIN_CLASS)).unwrap().is_some());
     assert_eq!(
-        factory.class_info(&class(UNKNOWN_CLASS)).unwrap_err().kind(),
+        factory
+            .class_info(&class(UNKNOWN_CLASS))
+            .unwrap_err()
+            .kind(),
         ErrorKind::Refused,
         "a scan that reaches the refused class fails"
     );
@@ -122,10 +125,19 @@ fn a_library_without_the_entry_or_the_factory_symbol_is_incompatible() {
                 at += found + to.len();
                 patched += 1;
             }
-            assert!(patched > 0, "the symbol {:?} is in the library", String::from_utf8_lossy(from));
+            assert!(
+                patched > 0,
+                "the symbol {:?} is in the library",
+                String::from_utf8_lossy(from)
+            );
         });
         let error = Module::open(marker(), &lib.bundle).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::Incompatible, "{:?}", String::from_utf8_lossy(from));
+        assert_eq!(
+            error.kind(),
+            ErrorKind::Incompatible,
+            "{:?}",
+            String::from_utf8_lossy(from)
+        );
         assert_eq!(error.operation(), Operation::Open);
     }
 }
@@ -134,10 +146,16 @@ fn a_library_without_the_entry_or_the_factory_symbol_is_incompatible() {
 fn a_path_that_is_not_a_module_is_io_or_incompatible() {
     let lib = Lib::new();
     let missing = lib.dir.join("missing.vst3");
-    assert_eq!(Module::open(marker(), &missing).unwrap_err().kind(), ErrorKind::Io);
+    assert_eq!(
+        Module::open(marker(), &missing).unwrap_err().kind(),
+        ErrorKind::Io
+    );
     let text = lib.dir.join("text.so");
     std::fs::write(&text, b"not a library").unwrap();
-    assert_eq!(Module::open(marker(), &text).unwrap_err().kind(), ErrorKind::Io);
+    assert_eq!(
+        Module::open(marker(), &text).unwrap_err().kind(),
+        ErrorKind::Io
+    );
 }
 
 #[test]
@@ -145,7 +163,9 @@ fn a_negative_bus_count_is_malformed_and_ends_every_walk_of_the_buses() {
     let lib = Lib::new();
     let plugin = make(&lib, GAIN_CLASS);
     lib.set_fault(fault::BUS_COUNT_NEGATIVE);
-    let error = plugin.buses(MediaType::Audio, Direction::Input).unwrap_err();
+    let error = plugin
+        .buses(MediaType::Audio, Direction::Input)
+        .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
     assert_eq!(
         plugin
@@ -162,7 +182,11 @@ fn a_negative_bus_count_is_malformed_and_ends_every_walk_of_the_buses() {
     let (events, changes) = capacities();
     let failed = configured.activate(events, changes).unwrap_err();
     assert_eq!(failed.error().kind(), ErrorKind::Malformed);
-    assert_eq!(failed.error().operation(), Operation::BusInfo, "the failing read names itself");
+    assert_eq!(
+        failed.error().operation(),
+        Operation::BusInfo,
+        "the failing read names itself"
+    );
     lib.set_fault(0);
     let (_plugin, _processor) = failed.into_inner().activate(events, changes).unwrap();
 }
@@ -177,7 +201,11 @@ fn a_bus_name_that_is_not_text_is_malformed_for_that_bus_only() {
     assert_eq!(error.kind(), ErrorKind::Malformed);
     assert_eq!(error.operation(), Operation::BusInfo);
     assert!(outputs.next().is_none());
-    assert!(plugin.bus_info(MediaType::Audio, Direction::Input, 0).is_ok());
+    assert!(
+        plugin
+            .bus_info(MediaType::Audio, Direction::Input, 0)
+            .is_ok()
+    );
 }
 
 #[test]
@@ -189,7 +217,10 @@ fn a_bus_whose_channel_count_disagrees_with_its_arrangement_cannot_be_activated(
     let failed = plugin.activate(events, changes).unwrap_err();
     assert_eq!(failed.error().kind(), ErrorKind::Malformed);
     assert_eq!(failed.error().operation(), Operation::BusInfo);
-    assert!(lib.of_kind(kind::SET_ACTIVE).is_empty(), "the plugin was never activated");
+    assert!(
+        lib.of_kind(kind::SET_ACTIVE).is_empty(),
+        "the plugin was never activated"
+    );
 }
 
 #[test]
@@ -206,7 +237,10 @@ fn a_parameter_count_or_id_the_header_rules_out_fails_the_create() {
         assert_eq!(error.operation(), Operation::ParamsInfo);
         assert_eq!(lib.counts().instances_alive, 0, "what was built is gone");
         let terminated = lib.of_kind(kind::TERMINATE).len();
-        assert_eq!(terminated, 2, "the component and the controller were terminated");
+        assert_eq!(
+            terminated, 2,
+            "the component and the controller were terminated"
+        );
     }
 }
 
@@ -236,11 +270,22 @@ fn bad_output_events(bit: u32, refused: u64) {
     .run(&mut audio)
     .unwrap();
     drop(audio);
-    assert_eq!(out_events.len(), 0, "fault {bit:#x}: nothing the plugin added was kept");
-    assert_eq!(rig.processor.refused_events(), Losses::refused(refused), "fault {bit:#x}");
+    assert_eq!(
+        out_events.len(),
+        0,
+        "fault {bit:#x}: nothing the plugin added was kept"
+    );
+    assert_eq!(
+        rig.processor.refused_events(),
+        Losses::refused(refused),
+        "fault {bit:#x}"
+    );
     assert_eq!(out_events.lost(), Losses::default());
     let adds = rig.lib.of_kind(kind::PROCESS_OUT_EVENT);
-    assert!(adds.iter().all(|r| r.a == i64::from(tutti_vst3_sys::Steinberg::kResultFalse)));
+    assert!(
+        adds.iter()
+            .all(|r| r.a == i64::from(tutti_vst3_sys::Steinberg::kResultFalse))
+    );
 }
 
 #[test]
@@ -270,12 +315,19 @@ fn bad_output_points(bit: u32) {
     .unwrap();
     drop(audio);
     let mut seen = Vec::new();
-    let mut it = out.iter();
-    while let Some((id, points)) = it.next() {
+    for (id, points) in out.iter() {
         seen.push((id.get(), points.len()));
     }
-    assert_eq!(seen, [(METER, 1)], "fault {bit:#x}: only the meter's good point is kept");
-    assert_eq!(rig.processor.refused_changes(), Losses::refused(1), "fault {bit:#x}");
+    assert_eq!(
+        seen,
+        [(METER, 1)],
+        "fault {bit:#x}: only the meter's good point is kept"
+    );
+    assert_eq!(
+        rig.processor.refused_changes(),
+        Losses::refused(1),
+        "fault {bit:#x}"
+    );
     assert_eq!(out.lost(), Losses::default());
 }
 

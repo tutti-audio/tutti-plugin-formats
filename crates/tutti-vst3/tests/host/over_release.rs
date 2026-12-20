@@ -1,12 +1,12 @@
 //! A plugin that releases a process-time object it does not own, or keeps one past its block: the host's
 //! objects stay valid and answer as an empty, refusing object once the block is over.
 
+use tutti_midi1::channel_voice::NoteNumber;
 use tutti_vst3::events::{BusChannel, Event, EventBody, EventCapacity, NoteOn};
 use tutti_vst3::param_changes::ChangeCapacity;
 use tutti_vst3::process::{OutChanges, OutEvents};
 use tutti_vst3_sys::Steinberg::{kInvalidArgument, kResultFalse};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, ext, fault, kind, retained};
-use tutti_midi1::channel_voice::NoteNumber;
 
 use crate::blocks::{self, GAIN, Io, METER, Opts, Synth, at, point, queue};
 use crate::fixture::{FRAMES, rig_with_exts};
@@ -143,7 +143,11 @@ fn stale_event_lists_hold_nothing_and_refuse_every_add() {
             "call {call} is refused: {answer}"
         );
     }
-    assert_eq!(rig.processor.refused_events().total(), 0, "a stale add is not counted as this block's");
+    assert_eq!(
+        rig.processor.refused_events().total(),
+        0,
+        "a stale add is not counted as this block's"
+    );
     rig.lib.over_release(0);
 }
 

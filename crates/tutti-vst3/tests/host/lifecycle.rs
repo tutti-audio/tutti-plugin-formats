@@ -39,7 +39,10 @@ fn seq_of(records: &[Record], kind: u32, of: u32) -> f64 {
 
 fn assert_no_illegal(records: &[Record]) {
     let illegal: Vec<_> = records.iter().filter(|r| r.kind == kind::ILLEGAL).collect();
-    assert!(illegal.is_empty(), "the plugin saw illegal calls: {illegal:?}");
+    assert!(
+        illegal.is_empty(),
+        "the plugin saw illegal calls: {illegal:?}"
+    );
 }
 
 #[test]
@@ -94,7 +97,11 @@ fn a_plugin_goes_through_every_state_and_back_with_only_legal_calls() {
     let controller = calls_of(
         &records,
         role::CONTROLLER,
-        &[kind::INITIALIZE, kind::SET_COMPONENT_HANDLER, kind::TERMINATE],
+        &[
+            kind::INITIALIZE,
+            kind::SET_COMPONENT_HANDLER,
+            kind::TERMINATE,
+        ],
     );
     assert_eq!(
         controller,
@@ -178,7 +185,9 @@ fn a_refused_setupprocessing_names_who_is_at_fault_and_returns_the_plugin() {
     for (result, expected) in cases {
         let lib = Lib::new();
         lib.set_result(call::SETUP_PROCESSING, result);
-        let failed = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap_err();
+        let failed = make(&lib, GAIN_CLASS)
+            .configure::<f32>(setup())
+            .unwrap_err();
         assert_eq!(failed.error().kind(), expected, "tresult {result}");
         assert_eq!(failed.error().operation(), Operation::Configure);
         assert_eq!(failed.error().tresult(), Some(result));
@@ -191,7 +200,9 @@ fn a_refused_setupprocessing_names_who_is_at_fault_and_returns_the_plugin() {
 fn a_setupprocessing_answer_no_header_defines_is_malformed() {
     let lib = Lib::new();
     lib.set_fault(fault::BAD_SETUP_RESULT);
-    let failed = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap_err();
+    let failed = make(&lib, GAIN_CLASS)
+        .configure::<f32>(setup())
+        .unwrap_err();
     assert_eq!(failed.error().kind(), ErrorKind::Malformed);
     assert_eq!(failed.error().tresult(), Some(BAD_TRESULT));
 }
@@ -233,7 +244,8 @@ fn a_refused_setactive_true_returns_the_plugin_set_up_and_it_can_try_again() {
 }
 
 #[test]
-fn an_activation_capacity_beyond_what_the_binding_reserves_is_refused_before_the_plugin_is_called() {
+fn an_activation_capacity_beyond_what_the_binding_reserves_is_refused_before_the_plugin_is_called()
+{
     use tutti_vst3::events::EventCapacity;
     use tutti_vst3::param_changes::ChangeCapacity;
     let lib = Lib::new();
@@ -322,7 +334,10 @@ fn a_refused_setprocessing_leaves_the_role_as_it_was() {
     lib.set_result(call::SET_PROCESSING, NO_OVERRIDE);
     audio.start_processing().unwrap();
     lib.set_result(call::SET_PROCESSING, kResultFalse);
-    assert_eq!(audio.stop_processing().unwrap_err().kind(), ErrorKind::Refused);
+    assert_eq!(
+        audio.stop_processing().unwrap_err().kind(),
+        ErrorKind::Refused
+    );
     assert!(audio.is_processing(), "the plugin did not stop");
     lib.set_result(call::SET_PROCESSING, NO_OVERRIDE);
     audio.stop_processing().unwrap();
@@ -374,7 +389,10 @@ fn close_while_this_thread_holds_the_role_returns_the_plugin_and_dropping_it_pan
     let plugin = plugin.close().unwrap_err();
     let _ = lib.records();
     let dropped = catch_unwind(AssertUnwindSafe(move || drop(plugin)));
-    assert!(dropped.is_err(), "destroying under a live AudioThread panics");
+    assert!(
+        dropped.is_err(),
+        "destroying under a live AudioThread panics"
+    );
     let records = lib.records();
     assert!(
         records.iter().all(|r| r.kind != kind::SET_ACTIVE
@@ -440,7 +458,11 @@ fn deactivating_a_processing_plugin_stops_it_first() {
     let (_plugin, refusal) = plugin.deactivate().unwrap();
     assert!(refusal.is_none());
     let records = lib.records();
-    let calls = calls_of(&records, role::GAIN, &[kind::SET_PROCESSING, kind::SET_ACTIVE]);
+    let calls = calls_of(
+        &records,
+        role::GAIN,
+        &[kind::SET_PROCESSING, kind::SET_ACTIVE],
+    );
     assert_eq!(calls, [(kind::SET_PROCESSING, 0), (kind::SET_ACTIVE, 0)]);
     assert_no_illegal(&records);
 }
@@ -493,7 +515,10 @@ fn dropping_an_active_processing_plugin_stops_deactivates_terminates_and_destroy
     assert!(terminate_component < destroy_component);
     assert!(terminate_controller < destroy_controller);
     assert_eq!(
-        records.iter().filter(|r| r.kind == kind::DISCONNECT).count(),
+        records
+            .iter()
+            .filter(|r| r.kind == kind::DISCONNECT)
+            .count(),
         2,
         "both sides of the connection are disconnected"
     );
@@ -631,7 +656,9 @@ fn the_connection_is_wired_component_first_and_the_controller_follows() {
     assert_eq!(object_role(connects[0]), i64::from(role::GAIN));
     assert_eq!(object_role(connects[1]), i64::from(role::CONTROLLER));
     assert!(
-        connects.iter().all(|r| r.a == 1 && r.b == i64::from(kResultOk)),
+        connects
+            .iter()
+            .all(|r| r.a == 1 && r.b == i64::from(kResultOk)),
         "each side is given a peer and answers kResultOk"
     );
     // getControllerClassId and setIoMode come after createInstance and before initialize.

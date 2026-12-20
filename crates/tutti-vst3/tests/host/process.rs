@@ -2,6 +2,7 @@
 //! host sent, what the plugin saw, and every block the host refuses before calling the plugin.
 
 use tutti_buffers::Float;
+use tutti_midi1::channel_voice::NoteNumber;
 use tutti_vst3::audio_buffer::SilenceFlags;
 use tutti_vst3::bus::{Direction, MediaType};
 use tutti_vst3::events::{
@@ -12,10 +13,11 @@ use tutti_vst3::param_changes::ChangeCapacity;
 use tutti_vst3::process::{OutChanges, OutEvents, ProcessMode};
 use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_sys::Steinberg::{kNotImplemented, kResultFalse};
-use tutti_vst3_test_plugin::{BAD_TRESULT, ext, GAIN_CLASS, INSTRUMENT_CLASS, call, kind};
-use tutti_midi1::channel_voice::NoteNumber;
+use tutti_vst3_test_plugin::{BAD_TRESULT, GAIN_CLASS, INSTRUMENT_CLASS, call, ext, kind};
 
-use crate::blocks::{self, GAIN, METER, Io, Opts, Synth, at, aux_in, main_in, point, queue, stored};
+use crate::blocks::{
+    self, GAIN, Io, METER, Opts, Synth, at, aux_in, main_in, point, queue, stored,
+};
 use crate::fixture::{FRAMES, Lib, Rig, capacities, make, rig, rig_with, setup};
 
 fn rate() -> f64 {
@@ -27,11 +29,19 @@ fn pitch(p: u8) -> NoteNumber {
 }
 
 fn on(p: u8, velocity: f32) -> Event<'static> {
-    Event::new(EventBody::NoteOn(NoteOn::new(BusChannel::new(0), pitch(p), velocity)))
+    Event::new(EventBody::NoteOn(NoteOn::new(
+        BusChannel::new(0),
+        pitch(p),
+        velocity,
+    )))
 }
 
 fn off(p: u8) -> Event<'static> {
-    Event::new(EventBody::NoteOff(NoteOff::new(BusChannel::new(0), pitch(p), 0.0)))
+    Event::new(EventBody::NoteOff(NoteOff::new(
+        BusChannel::new(0),
+        pitch(p),
+        0.0,
+    )))
 }
 
 /// Runs a gain block of `F` and returns the output and the records the plugin made of it.
@@ -49,7 +59,11 @@ fn gain_is_the_inputs_times_the_gain<F: Float>() {
     gain_block(&mut rig, &mut io, Opts::default());
     for c in 0..2 {
         for i in 0..FRAMES {
-            assert_eq!(io.out(c, i), stored::<F>(main_in(c, i)), "channel {c} sample {i}");
+            assert_eq!(
+                io.out(c, i),
+                stored::<F>(main_in(c, i)),
+                "channel {c} sample {i}"
+            );
         }
     }
     // The gain follows the curve: 1.0 until 16, 0.5 from 16 (0.25 normalized), 1.5 from 48 (0.75).
@@ -72,7 +86,11 @@ fn gain_is_the_inputs_times_the_gain<F: Float>() {
             } else {
                 1.5
             };
-            assert_eq!(io.out(c, i), stored::<F>(main_in(c, i) * g), "channel {c} sample {i}");
+            assert_eq!(
+                io.out(c, i),
+                stored::<F>(main_in(c, i) * g),
+                "channel {c} sample {i}"
+            );
         }
     }
     // The last value stays for the next block, which has no change.
@@ -107,7 +125,10 @@ fn the_plugin_is_told_the_block_it_is_given() {
     assert_eq!(process[0].c & 0xFF, 2, "a buffer for each input bus");
     assert_eq!((process[0].c >> 8) & 0xFF, 1);
     assert!(records.iter().all(|r| r.kind != kind::ILLEGAL));
-    let buses: Vec<_> = records.iter().filter(|r| r.kind == kind::PROCESS_BUS).collect();
+    let buses: Vec<_> = records
+        .iter()
+        .filter(|r| r.kind == kind::PROCESS_BUS)
+        .collect();
     assert_eq!(buses.len(), 3);
     // The stereo buses have every channel pointer set; the mono aux bus has its one.
     let channels: Vec<_> = buses.iter().map(|r| (r.b & 0xFFFF, r.b >> 16)).collect();
@@ -136,7 +157,11 @@ fn the_aux_bus_is_added_only_when_it_is_active_though_its_buffer_is_always_passe
         for c in 0..2 {
             for i in 0..FRAMES {
                 let aux = if active { aux_in(i) } else { 0.0 };
-                assert_eq!(io.out(c, i), main_in(c, i) + aux, "aux {active} channel {c} sample {i}");
+                assert_eq!(
+                    io.out(c, i),
+                    main_in(c, i) + aux,
+                    "aux {active} channel {c} sample {i}"
+                );
             }
         }
     }
@@ -177,7 +202,11 @@ fn input_silence_flags_reach_the_plugin_and_the_output_flags_come_back() {
             ..Opts::default()
         },
     );
-    assert_eq!(out.raw(), 0b11, "a silent main input and no aux give a silent output");
+    assert_eq!(
+        out.raw(),
+        0b11,
+        "a silent main input and no aux give a silent output"
+    );
     let buses = rig.lib.of_kind(kind::PROCESS_BUS);
     // The input bus is `dir 0`, the output `dir 1`; `c` is the flags the plugin read.
     let input = buses.iter().find(|r| r.a & 0xFF == 0).unwrap();
@@ -192,7 +221,11 @@ fn input_silence_flags_reach_the_plugin_and_the_output_flags_come_back() {
             ..Opts::default()
         },
     );
-    assert_eq!(out.raw(), 0, "one silent channel of two is not a silent bus");
+    assert_eq!(
+        out.raw(),
+        0,
+        "one silent channel of two is not a silent bus"
+    );
 }
 
 #[test]
@@ -233,9 +266,14 @@ fn the_meter_is_written_out_as_a_parameter_change_at_the_blocks_peak() {
     );
     let peak = (0..FRAMES).map(|i| main_in(0, i).abs()).fold(0.0, f64::max);
     let mut seen = Vec::new();
-    let mut it = out.iter();
-    while let Some((id, points)) = it.next() {
-        seen.push((id.get(), points.iter().map(|p| (p.offset, p.value.get())).collect::<Vec<_>>()));
+    for (id, points) in out.iter() {
+        seen.push((
+            id.get(),
+            points
+                .iter()
+                .map(|p| (p.offset, p.value.get()))
+                .collect::<Vec<_>>(),
+        ));
     }
     assert_eq!(seen, [(METER, vec![(0, peak)])]);
     assert_eq!(out.lost().total(), 0);
@@ -256,7 +294,10 @@ fn a_block_may_flush_parameters_without_audio() {
     let process: Vec<_> = records.iter().filter(|r| r.kind == kind::PROCESS).collect();
     assert_eq!(process.len(), 1);
     assert_eq!(process[0].a, 0, "no frames");
-    let buses: Vec<_> = records.iter().filter(|r| r.kind == kind::PROCESS_BUS).collect();
+    let buses: Vec<_> = records
+        .iter()
+        .filter(|r| r.kind == kind::PROCESS_BUS)
+        .collect();
     assert!(
         buses.iter().all(|r| r.b & 0xFFFF == 0),
         "every bus has no channels"
@@ -375,7 +416,11 @@ fn a_transport_at_another_rate_or_with_a_system_time_that_does_not_advance_is_re
     )
     .unwrap();
     drop(audio);
-    assert_eq!(rig.lib.of_kind(kind::PROCESS).len(), 2, "only the valid blocks reached the plugin");
+    assert_eq!(
+        rig.lib.of_kind(kind::PROCESS).len(),
+        2,
+        "only the valid blocks reached the plugin"
+    );
 }
 
 #[test]
@@ -450,13 +495,17 @@ fn every_refused_block_leaves_the_plugin_uncalled() {
     // The wrong sample type: an f32 setup given f64 buffers.
     let mut io64 = Io::<f64>::new(FRAMES);
     assert_eq!(
-        blocks::gain(&mut audio, &mut io64, Opts::default()).unwrap_err().kind(),
+        blocks::gain(&mut audio, &mut io64, Opts::default())
+            .unwrap_err()
+            .kind(),
         ErrorKind::InvalidInput
     );
     // A block longer than the setup's largest.
     let mut long = Io::<f32>::new(crate::fixture::MAX_BLOCK + 1);
     assert_eq!(
-        blocks::gain(&mut audio, &mut long, Opts::default()).unwrap_err().kind(),
+        blocks::gain(&mut audio, &mut long, Opts::default())
+            .unwrap_err()
+            .kind(),
         ErrorKind::InvalidInput
     );
     // An in-place input with channels the output does not have.
@@ -573,7 +622,10 @@ fn a_note_off_by_id_ends_the_note_it_names() {
     ));
     run_synth(&mut rig, FRAMES, &[at(0, start), at(10, stop)], &mut out).unwrap();
     assert_ne!(out[5], 0.0);
-    assert_eq!(out[20], 0.0, "the note ended at frame 10, though the pitch differs");
+    assert_eq!(
+        out[20], 0.0,
+        "the note ended at frame 10, though the pitch differs"
+    );
 }
 
 #[test]
@@ -582,7 +634,10 @@ fn the_instrument_hands_back_every_event_it_was_given() {
     // Output bus 0 is "Notes Out"; it must be active for the plugin's events to be taken.
     let mut out: Vec<f32> = Vec::new();
     let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 256));
-    let events = [at(2, on(60, 0.25).with_flags(EventFlags::IS_LIVE)), at(9, off(60))];
+    let events = [
+        at(2, on(60, 0.25).with_flags(EventFlags::IS_LIVE)),
+        at(9, off(60)),
+    ];
     let mut audio = rig.processor.enter().unwrap();
     audio.start_processing().unwrap();
     Synth {
@@ -611,7 +666,11 @@ fn an_out_event_list_smaller_than_the_plugins_output_counts_what_it_lost() {
     let mut rig = rig::<f32>(INSTRUMENT_CLASS);
     let mut out: Vec<f32> = Vec::new();
     let mut out_events = OutEvents::with_capacity(EventCapacity::new(1, 64));
-    let events = [at(2, on(60, 0.25)), at(3, on(62, 0.25)), at(4, on(64, 0.25))];
+    let events = [
+        at(2, on(60, 0.25)),
+        at(3, on(62, 0.25)),
+        at(4, on(64, 0.25)),
+    ];
     let mut audio = rig.processor.enter().unwrap();
     audio.start_processing().unwrap();
     Synth {
@@ -650,7 +709,11 @@ fn an_event_the_plugin_must_not_receive_is_refused_before_the_call() {
         ("bus past the event buses", on(60, 0.5).with_bus(3)),
         (
             "channel past the bus",
-            Event::new(EventBody::NoteOn(NoteOn::new(BusChannel::new(16), pitch(60), 0.5))),
+            Event::new(EventBody::NoteOn(NoteOn::new(
+                BusChannel::new(16),
+                pitch(60),
+                0.5,
+            ))),
         ),
         ("velocity above one", on(60, 1.5)),
         ("negative velocity", on(60, -0.5)),

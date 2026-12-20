@@ -174,7 +174,8 @@ impl Lib {
 
     /// What the plugin recorded since the last call, oldest first.
     pub(crate) fn records(&self) -> Vec<Record> {
-        let take: unsafe extern "C" fn(*mut Record) -> bool = self.symbol(b"tutti_test_take_record\0");
+        let take: unsafe extern "C" fn(*mut Record) -> bool =
+            self.symbol(b"tutti_test_take_record\0");
         let mut all = Vec::new();
         let mut r = Record::default();
         // SAFETY: `r` is a writable `Record`.
@@ -194,7 +195,8 @@ impl Lib {
 
     /// The oldest text a `TEXT` record announced, as UTF-16 units.
     pub(crate) fn take_text(&self) -> Option<Vec<u16>> {
-        let take: unsafe extern "C" fn(*mut u16, u32) -> i32 = self.symbol(b"tutti_test_take_text\0");
+        let take: unsafe extern "C" fn(*mut u16, u32) -> i32 =
+            self.symbol(b"tutti_test_take_text\0");
         let mut buf = vec![0u16; 1024];
         // SAFETY: `buf` is writable for the `cap` units given.
         let n = unsafe { take(buf.as_mut_ptr(), 1024) };
@@ -354,9 +356,7 @@ pub(crate) fn rig_with<F: Float>(
     change_capacity: ChangeCapacity,
 ) -> Rig {
     let plugin = make(&lib, class_bytes);
-    let mut plugin = plugin
-        .configure::<F>(setup)
-        .expect("configure the plugin");
+    let mut plugin = plugin.configure::<F>(setup).expect("configure the plugin");
     plugin.activate_default_buses().expect("default buses");
     let (events, _) = capacities();
     let (plugin, processor) = plugin
