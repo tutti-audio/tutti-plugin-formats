@@ -778,14 +778,18 @@ impl<C: Main> PluginGui<'_, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] on a floating gui or before [`create`](Self::create);
-    /// [`ErrorKind::Refused`] when the plugin could not resize.
+    /// [`ErrorKind::Refused`] when the plugin could not resize; [`ErrorKind::Malformed`] when it has no
+    /// `set_size`.
     pub fn set_size(&mut self, size: GuiSize) -> Result<(), Error> {
         let op = Operation::GuiSetSize;
         self.require(op, Embedding::Embedded)?;
-        let done = self.view.ext().set_size.is_some_and(|call| {
-            // SAFETY: the plugin's own function, on the main thread, with an embedded gui created.
-            unsafe { call(self.view.plugin(), size.width, size.height) }
-        });
+        let call = self
+            .view
+            .ext()
+            .set_size
+            .ok_or_else(|| malformed(op, "the plugin has no set_size"))?;
+        // SAFETY: the plugin's own function, on the main thread, with an embedded gui created.
+        let done = unsafe { call(self.view.plugin(), size.width, size.height) };
         done.then_some(())
             .ok_or_else(|| refused(op, "the plugin could not resize its window"))
     }
@@ -928,7 +932,7 @@ impl<C: Main> PluginGui<'_, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] before [`create`](Self::create); [`ErrorKind::Refused`] when the plugin
-    /// returns false or has no `show`.
+    /// returns false; [`ErrorKind::Malformed`] when it has no `show`.
     pub fn show(&mut self) -> Result<(), Error> {
         self.visibility(Operation::GuiShow, self.view.ext().show)
     }
@@ -948,8 +952,9 @@ impl<C: Main> PluginGui<'_, C> {
         call: Option<unsafe extern "C" fn(*const clap_sys::plugin::clap_plugin) -> bool>,
     ) -> Result<(), Error> {
         self.created(op)?;
+        let call = call.ok_or_else(|| malformed(op, "the plugin has no such function"))?;
         // SAFETY: the plugin's own function, on the main thread, with a gui created.
-        let done = call.is_some_and(|call| unsafe { call(self.view.plugin()) });
+        let done = unsafe { call(self.view.plugin()) };
         done.then_some(())
             .ok_or_else(|| refused(op, "the plugin refused"))
     }

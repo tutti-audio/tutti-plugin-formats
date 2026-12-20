@@ -189,7 +189,7 @@ impl<'a, C: Main> PluginWebview<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, for a message over `u32::MAX` bytes;
-    /// [`ErrorKind::Refused`] when the plugin returns false or has no `receive`.
+    /// [`ErrorKind::Refused`] when the plugin returns false; [`ErrorKind::Malformed`] when it has no `receive`.
     pub fn receive(&mut self, message: &[u8]) -> Result<(), Error> {
         let operation = Operation::WebviewReceive;
         let size = u32::try_from(message.len()).map_err(|_| {
@@ -206,7 +206,9 @@ impl<'a, C: Main> PluginWebview<'a, C> {
                 "the plugin refused the message",
             )
         };
-        let receive = self.view.ext().receive.ok_or_else(refused)?;
+        let receive = self.view.ext().receive.ok_or_else(|| {
+            Error::new(operation, ErrorKind::Malformed, "the plugin has no receive")
+        })?;
         // SAFETY: the plugin's own function; `message` is readable for `size` bytes.
         if unsafe { receive(self.view.plugin(), message.as_ptr().cast(), size) } {
             Ok(())

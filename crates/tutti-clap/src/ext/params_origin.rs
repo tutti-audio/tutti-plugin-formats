@@ -105,7 +105,7 @@ impl<C: Main> PluginParamsOrigin<'_, C> {
             || (stepped && value.fract() != 0.0)
         {
             return Err(error(
-                ErrorKind::Refused,
+                ErrorKind::Malformed,
                 "the plugin's origin is outside the parameter's range, or not an integer for a stepped one",
             ));
         }

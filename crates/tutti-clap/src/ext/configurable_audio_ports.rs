@@ -294,8 +294,8 @@ impl PluginConfigurableAudioPorts<'_, Inactive> {
     /// port type, a mono or stereo port has the wrong channel count, a surround map's length is not the
     /// channel count, holds an id CLAP does not define or repeats a channel, a port type holds a NUL, or
     /// there are more requests than a `u32` counts;
-    /// [`ErrorKind::Refused`] when the plugin does not apply them (its `apply_configuration` returned false,
-    /// or it has none).
+    /// [`ErrorKind::Refused`] when the plugin does not apply them (its `apply_configuration` returned false);
+    /// [`ErrorKind::Malformed`] when it has no `apply_configuration`.
     pub fn apply_configuration(&self, requests: &[ConfigurationRequest<'_>]) -> Result<(), Error> {
         let operation = Operation::ConfigurableAudioPortsApply;
         let built = build(requests, operation)?;
@@ -308,7 +308,13 @@ impl PluginConfigurableAudioPorts<'_, Inactive> {
                 "the plugin refused the configuration",
             )
         };
-        let apply = self.view.ext().apply_configuration.ok_or_else(refused)?;
+        let apply = self.view.ext().apply_configuration.ok_or_else(|| {
+            Error::new(
+                operation,
+                ErrorKind::Malformed,
+                "the plugin has no apply_configuration",
+            )
+        })?;
         // SAFETY: the plugin's own function; the requests and what they point at live until it returns.
         if unsafe { apply(self.view.plugin(), built.requests.as_ptr(), count) } {
             Ok(())

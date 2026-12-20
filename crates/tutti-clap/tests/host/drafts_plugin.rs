@@ -171,17 +171,17 @@ fn an_origin_keeps_the_rules_of_params_origin_h() {
     );
     assert_eq!(
         kind_of(origin.get(&param(8, ParamInfoFlags::empty()))),
-        ErrorKind::Refused,
+        ErrorKind::Malformed,
         "7.5 is outside [0, 1]"
     );
     assert_eq!(
         kind_of(origin.get(&param(11, ParamInfoFlags::empty()))),
-        ErrorKind::Refused,
+        ErrorKind::Malformed,
         "NaN is no value"
     );
     assert_eq!(
         kind_of(origin.get(&stepped(9, 4.0))),
-        ErrorKind::Refused,
+        ErrorKind::Malformed,
         "0.5 is not an integer for a stepped parameter"
     );
     assert_eq!(origin.get(&stepped(10, 4.0)).unwrap(), Some(3.0));

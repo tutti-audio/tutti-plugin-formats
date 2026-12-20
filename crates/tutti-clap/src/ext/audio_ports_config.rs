@@ -212,7 +212,7 @@ impl<'a> PluginAudioPortsConfig<'a, Inactive> {
     /// # Errors
     ///
     /// [`ErrorKind::Refused`] when the plugin could not apply it: its `select` returned false (an id it does
-    /// not know, say) or it has no `select`.
+    /// not know, say); [`ErrorKind::Malformed`] when it has no `select`.
     pub fn select(&self, id: Id) -> Result<(), Error> {
         let refused = || {
             Error::new(
@@ -221,7 +221,13 @@ impl<'a> PluginAudioPortsConfig<'a, Inactive> {
                 "the plugin refused to select the configuration",
             )
         };
-        let select = self.view.ext().select.ok_or_else(refused)?;
+        let select = self.view.ext().select.ok_or_else(|| {
+            Error::new(
+                Operation::AudioPortsConfigSelect,
+                ErrorKind::Malformed,
+                "the plugin has no select",
+            )
+        })?;
         // SAFETY: the plugin's own function, on the main thread with the plugin deactivated (the view
         // exists only for an `Inactive` plugin).
         if unsafe { select(self.view.plugin(), id.get()) } {
@@ -322,7 +328,8 @@ impl<C: Main> PluginAudioPortsConfigInfo<'_, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Malformed`] when the port's id is `CLAP_INVALID_ID` or a string is not UTF-8.
+    /// [`ErrorKind::Malformed`] when the plugin has no `get`, the port's id is `CLAP_INVALID_ID` or a string is
+    /// not UTF-8.
     pub fn get(
         &self,
         config_id: Id,
@@ -330,7 +337,11 @@ impl<C: Main> PluginAudioPortsConfigInfo<'_, C> {
         direction: Direction,
     ) -> Result<Option<AudioPortInfo>, Error> {
         let Some(get) = self.view.ext().get else {
-            return Ok(None);
+            return Err(Error::new(
+                Operation::AudioPortsConfigInfoGet,
+                ErrorKind::Malformed,
+                "the plugin has no get",
+            ));
         };
         let mut info = EMPTY_INFO;
         // SAFETY: the plugin's own function; `info` is a writable `clap_audio_port_info`.
