@@ -6,9 +6,28 @@
 //! they point to, into the plugin-facing list during the call. Output events come back through
 //! [`OutEvents`](crate::process::OutEvents).
 //!
-//! Note pitches are MIDI note numbers (`0..=127`); VST3 names note 69 A3 where MIDI names it A4, and the
-//! number is converted, never the name. A note id of `-1` is none; ids in `-10000..=-1000` are the plugin's own
-//! and an input event may not carry one.
+//! Note pitches are MIDI note numbers (`0..=127`), passed to the plugin as they are. VST3 names note 69 A3 where
+//! MIDI names it A4: the number is the same, only the name differs. A note id of `-1` is none; ids in
+//! `-10000..=-1000` are the plugin's own and an input event may not carry one.
+//!
+//! # Using it
+//!
+//! A block's input events are [`Events`](tutti_events::Events) over [`Timed<Event>`](tutti_events::Timed): each
+//! event's offset is its frame in the block, and the [`Event`] says the bus, the project position and flags.
+//! `process` refuses the block with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput), before the
+//! plugin is called, when
+//!
+//! - the list was made for another block length, or has more events than [`EventCapacity::count`], or its
+//!   payloads (system exclusive data, chord and scale names, text) do not fit [`EventCapacity::raw_bytes`];
+//! - an event names a bus the plugin does not have, or (a note event) a channel past its bus's channel count;
+//! - a velocity or pressure is outside `0..=1` or is NaN, a tuning or a project position is not finite, or an
+//!   input event carries a note id in the plugin's range.
+//!
+//! The plugin's output events come back as [`Event`]s of the app's [`OutEvents`](crate::process::OutEvents); a
+//! plugin event that breaks these rules is refused to the plugin and counted
+//! ([`Processor::refused_events`](crate::plugin::Processor::refused_events)).
+//!
+//! The transport of a block is a [`Transport`]: a field that is `None` is not valid, and the plugin is told so.
 //!
 //! ```
 //! use tutti_vst3::events::{Event, EventBody, NoteOn, BusChannel};
@@ -150,9 +169,9 @@ pub struct NoteOn {
     pub channel: BusChannel,
     /// The pitch, as a MIDI note number.
     pub pitch: NoteNumber,
-    /// The tuning in cents, `-120.0..=120.0`.
+    /// The tuning in cents; VST 3 gives `-120.0..=120.0`, and any finite value is passed.
     pub tuning: f32,
-    /// The velocity, `0.0..=1.0`.
+    /// The velocity, `0.0..=1.0`: another value, or NaN, is refused at `process`.
     pub velocity: f32,
     /// The note's length in samples, `0` when unknown.
     pub length: i32,
@@ -205,7 +224,7 @@ pub struct NoteOff {
     pub channel: BusChannel,
     /// The pitch, as a MIDI note number.
     pub pitch: NoteNumber,
-    /// The release velocity, `0.0..=1.0`.
+    /// The release velocity, `0.0..=1.0`: another value, or NaN, is refused at `process`.
     pub velocity: f32,
     /// The id of the note the event ends.
     pub note_id: Option<NoteId>,
@@ -250,7 +269,7 @@ pub struct PolyPressure {
     pub channel: BusChannel,
     /// The pitch, as a MIDI note number.
     pub pitch: NoteNumber,
-    /// The pressure, `0.0..=1.0`.
+    /// The pressure, `0.0..=1.0`: another value, or NaN, is refused at `process`.
     pub pressure: f32,
     /// The id of the note.
     pub note_id: Option<NoteId>,
@@ -370,7 +389,7 @@ impl<'a> ScaleEvent<'a> {
 pub struct LegacyMidiCcOut {
     /// The controller number (`ControllerNumbers`).
     pub control: u8,
-    /// The channel, `0..=15`.
+    /// The MIDI channel, `0..=15` (the header's; it is not checked).
     pub channel: i8,
     /// The value.
     pub value: i8,
@@ -423,7 +442,7 @@ pub enum EventBody<'a> {
     NoteOn(NoteOn),
     /// A note ends.
     NoteOff(NoteOff),
-    /// Bytes: a system exclusive message.
+    /// Bytes: a system exclusive message, or the data of a kind this binding does not name.
     Data {
         /// What the bytes are.
         kind: DataKind,
@@ -466,7 +485,8 @@ pub enum EventBody<'a> {
 pub struct Event<'a> {
     /// The index of the event bus.
     pub bus: u32,
-    /// The project position in quarter notes: advisory, with no ordering rule (a finite number).
+    /// The project position in quarter notes: advisory, with no ordering rule. It must be finite: an input
+    /// event with another value is refused at `process`.
     pub ppq_position: f64,
     /// The event's flags.
     pub flags: EventFlags,
@@ -509,6 +529,8 @@ impl<'a> Event<'a> {
 }
 
 /// What a block's event lists can hold, reserved at activation so the audio thread allocates nothing.
+///
+/// A block of input events over either bound is refused at `process`. The output lists have the same room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -516,7 +538,8 @@ pub struct EventCapacity {
     /// The events one block carries, in each direction.
     pub count: usize,
     /// The bytes of payload (system exclusive data, chord and scale names, text) one block carries, in each
-    /// direction; text is kept as UTF-16 and takes two bytes a unit.
+    /// direction. An input's data bytes and its UTF-16 text (two bytes a unit, and one unit of terminator per
+    /// text) are each this many bytes; an output's data bytes and text, stored as UTF-8, share this many.
     pub raw_bytes: usize,
 }
 

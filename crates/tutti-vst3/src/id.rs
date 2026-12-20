@@ -3,7 +3,8 @@
 //! A [`ClassId`] is a `TUID`, 16 bytes, laid out as the platform lays them out (a COM `GUID` on Windows,
 //! each of the four 32-bit words big-endian elsewhere). Build one with [`inline_uid`], the SDK's
 //! `INLINE_UID`; its text form is `FUID::toString`'s 32 hexadecimal characters, the form
-//! `moduleinfo.json` and the snapshot file names carry.
+//! `moduleinfo.json` and the snapshot file names carry. [`InterfaceId`] names an interface the same way, and the
+//! plugin's own ids ([`UnitId`], [`ProgramListId`]) refuse the values the headers reserve.
 //!
 //! ```
 //! use tutti_vst3::id::{ClassId, inline_uid};
@@ -99,11 +100,28 @@ impl fmt::Display for ClassId {
     }
 }
 
-/// The text is not 32 hexadecimal characters.
+/// The text is not 32 hexadecimal characters: the error of [`ClassId`]'s [`FromStr`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("a class id is 32 hexadecimal characters")]
 pub struct ParseClassIdError;
 
+/// Reads `FUID::toString`'s text: exactly 32 hexadecimal digits, upper or lower case, and nothing else (no
+/// sign, no separator, no whitespace). The same text gives the same id on every platform.
+///
+/// # Errors
+///
+/// [`ParseClassIdError`] for any other text.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::id::ClassId;
+///
+/// let id: ClassId = "e831ff31f2d54301928ebbee25697802".parse()?;
+/// assert_eq!(id.to_string(), "E831FF31F2D54301928EBBEE25697802");
+/// assert!("E831FF31-F2D5-4301-928E-BBEE25697802".parse::<ClassId>().is_err());
+/// # Ok::<(), tutti_vst3::id::ParseClassIdError>(())
+/// ```
 impl FromStr for ClassId {
     type Err = ParseClassIdError;
 
@@ -157,7 +175,16 @@ impl InterfaceId {
         Self(bytes)
     }
 
-    /// The SDK's `INLINE_UID (a, b, c, d)` for an interface.
+    /// The SDK's `INLINE_UID (a, b, c, d)` for an interface: the same bytes [`inline_uid`] gives a class id.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::id::{InterfaceId, inline_uid};
+    ///
+    /// let id = InterfaceId::from_words(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
+    /// assert_eq!(id.to_bytes(), inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802).to_bytes());
+    /// ```
     #[must_use]
     pub const fn from_words(a: u32, b: u32, c: u32, d: u32) -> Self {
         Self(tuid_bytes(tutti_vst3_sys::uid(a, b, c, d)))
@@ -178,8 +205,20 @@ impl fmt::Debug for InterfaceId {
 
 /// A speaker arrangement: one bit per speaker (`SpeakerArrangement`, `vstspeaker.h`).
 ///
-/// The bits in ascending order are the channels in order. The binding does not name the arrangements; a
-/// mask of 0 is no speaker.
+/// The bits in ascending order are the channels in order. The binding names only [`EMPTY`](Self::EMPTY),
+/// [`LEFT`](Self::LEFT), [`MONO`](Self::MONO) and [`STEREO`](Self::STEREO); any other arrangement is its bits,
+/// from `new`. A mask of 0 is no speaker.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::id::SpeakerMask;
+///
+/// // `k30Cine`: L, R and C are bits 0, 1 and 2.
+/// let three = SpeakerMask::new(0b111);
+/// assert_eq!(three.channel_count(), 3);
+/// assert_eq!(SpeakerMask::STEREO.channel_count(), 2);
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
@@ -188,7 +227,7 @@ pub struct SpeakerMask(u64);
 impl SpeakerMask {
     /// No speaker.
     pub const EMPTY: Self = Self(0);
-    /// One speaker, the left channel of a stereo pair: bit 0.
+    /// One speaker, the left channel of a stereo pair: bit 0 (`kSpeakerL`).
     pub const LEFT: Self = Self(1);
     /// Mono: the one center speaker, bit 19 (`kSpeakerM`).
     pub const MONO: Self = Self(1 << 19);
@@ -291,7 +330,7 @@ impl UnitId {
     /// The root unit, the component itself (`kRootUnitId`).
     pub const ROOT: Self = Self(0);
 
-    /// A unit id, or `None` for a negative value (`kNoParentUnitId` is `-1`, "no unit").
+    /// A unit id, or `None` for a negative value (`kNoParentUnitId` is `-1`, "no unit"); never clamps.
     #[must_use]
     pub const fn new(id: i32) -> Option<Self> {
         if id >= 0 { Some(Self(id)) } else { None }
@@ -311,7 +350,7 @@ impl UnitId {
 pub struct ProgramListId(i32);
 
 impl ProgramListId {
-    /// A program list id, or `None` for a negative value (`kNoProgramListId` is `-1`, "no list").
+    /// A program list id, or `None` for a negative value (`kNoProgramListId` is `-1`, "no list"); never clamps.
     #[must_use]
     pub const fn new(id: i32) -> Option<Self> {
         if id >= 0 { Some(Self(id)) } else { None }

@@ -1,17 +1,51 @@
 //! `ivstcomponent.h`: the buses a component has, and how their channels are arranged.
 //!
-//! A component has audio and event buses, input and output. [`Plugin::buses`](crate::plugin::Plugin::buses)
-//! lists them (one iterator, the count taken once), [`bus_info`](crate::plugin::Plugin::bus_info) looks one
-//! up by its index, which is its identity (`activateBus` and the order of the buffers of a block name it).
-//! A bus is inactive until [`activate_bus`](crate::plugin::Plugin::activate_bus) says so; a block still
-//! carries a real, silent buffer for an inactive audio bus.
+//! A component has audio and event buses, input and output.
+//!
+//! # Using it
+//!
+//! 1. [`Plugin::buses`](crate::plugin::Plugin::buses) lists the buses of one media type and direction: one
+//!    iterator, the count taken once. A bus the plugin cannot describe is that item's `Err` and the walk goes on
+//!    with the next bus. [`bus_info`](crate::plugin::Plugin::bus_info) looks one up by its index, which is its
+//!    identity: `activateBus` and the order of a block's buffers name it.
+//! 2. Every bus starts inactive. [`activate_bus`](crate::plugin::Plugin::activate_bus) activates one;
+//!    [`activate_default_buses`](crate::plugin::Plugin::activate_default_buses) activates those the plugin flags
+//!    [`BusFlags::DEFAULT_ACTIVE`].
+//! 3. [`activate`](crate::plugin::Plugin::activate) reads the buses once into a [`BusLayout`]. From then on a
+//!    block carries one audio buffer for each *active* audio input and output bus, in bus order, and none for an
+//!    inactive one: the binding hands the plugin a silent buffer of its own for it (an input flagged silent).
+//!    A block whose buffers are not one per active bus is refused with
+//!    [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput).
 //!
 //! # Arrangements
 //!
 //! [`propose_arrangements`](crate::plugin::Plugin::propose_arrangements) offers the plugin a
-//! [`SpeakerMask`] per audio bus. The answer is [`Arrangement::Accepted`] (the plugin now has the proposal)
-//! or [`Arrangement::Adapted`] (the plugin kept or chose other arrangements: read them back with
-//! [`bus_arrangement`](crate::plugin::Plugin::bus_arrangement), and propose again or accept them).
+//! [`SpeakerMask`] per audio bus, one for each input and output bus the plugin has. The answer is
+//! [`Arrangement::Accepted`] (the plugin now has the proposal) or [`Arrangement::Adapted`] (the plugin kept or
+//! chose other arrangements: read them back with
+//! [`bus_arrangement`](crate::plugin::Plugin::bus_arrangement), and propose again or accept them). An
+//! arrangement whose channel count differs from its bus's channels cannot be activated.
+//!
+//! # Examples
+//!
+//! Activate the buses the plugin flags active by default, then list the audio inputs:
+//!
+//! ```no_run
+//! # use tutti_vst3::plugin::{Plugin, SetUp};
+//! use tutti_vst3::bus::{Direction, MediaType};
+//! # fn demo(mut plugin: Plugin<SetUp>) -> Result<(), tutti_vst3::Error> {
+//! plugin.activate_default_buses()?;
+//! for (index, bus) in plugin.buses(MediaType::Audio, Direction::Input)?.enumerate() {
+//!     // A bus the plugin could not describe is this item's `Err`; the next one is read.
+//!     match bus {
+//!         Ok(bus) => println!("input {index}: {} ({} channels)", bus.name, bus.channels),
+//!         Err(error) => eprintln!("input {index}: {error}"),
+//!     }
+//! }
+//! # Ok(()) }
+//! ```
+//!
+//! Propose stereo and read back what the plugin kept:
 //!
 //! ```no_run
 //! # use tutti_vst3::plugin::{Inactive, Plugin};
@@ -101,7 +135,7 @@ pub struct BusInfo {
     pub media: MediaType,
     /// In or out.
     pub direction: Direction,
-    /// The channel count: audio channels, or the event channels (up to 16 for MIDI-like events).
+    /// The channel count: audio channels, or the channels of an event bus (16 for a MIDI-like one).
     pub channels: u32,
     /// The bus's name.
     pub name: String,
@@ -145,7 +179,8 @@ impl BusInfo {
     }
 }
 
-/// A route from an input bus channel to an output bus (`RoutingInfo`).
+/// A bus and one of its channels, or all of them (`RoutingInfo`); the plugin's answer to
+/// [`routing_info`](crate::plugin::Plugin::routing_info) names where an input goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -188,10 +223,12 @@ pub enum Arrangement {
     Adapted,
 }
 
-/// The buses of an activated plugin, read once when it was activated.
+/// The buses of an activated plugin, read once when it was activated
+/// ([`bus_layout`](crate::plugin::Plugin::bus_layout)).
 ///
 /// A block carries one audio buffer for each *active* audio bus, in the order of `getBusInfo`: the
-/// `active_*` flags say which. The binding gives an inactive bus a silent buffer of its own.
+/// `active_*` flags say which. An inactive bus has none; the binding gives the plugin a silent buffer of its own
+/// for it.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct BusLayout {
