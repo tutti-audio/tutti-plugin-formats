@@ -41,6 +41,9 @@ pub struct Counts {
     /// Archive callbacks that arrived while another callback was using the app's stream (answered
     /// `kARAFalse`).
     pub concurrent_archive_calls: u64,
+    /// Events of the host's content the binding did not give the plug-in because they are not valid (see
+    /// [`host_content`](crate::ContentAccess)), and a tempo map with fewer than two points.
+    pub bad_content: u64,
     /// Audio reads that arrived on a thread inside a realtime scope: answered silence before any lookup
     /// (process-wide: finding the controller takes a lock).
     pub rt_reads: u64,
@@ -81,6 +84,7 @@ pub(crate) struct Counters {
     pub(crate) panicked: SharedCounter<u64>,
     pub(crate) read_failures: SharedCounter<u64>,
     pub(crate) concurrent_reads: SharedCounter<u64>,
+    pub(crate) bad_content: SharedCounter<u64>,
     pub(crate) outside_model_call: SharedCounter<u64>,
     pub(crate) model_updates_outside: SharedCounter<u64>,
     pub(crate) bad_arguments: SharedCounter<u64>,
@@ -96,6 +100,7 @@ impl Counters {
             panicked: SharedCounter::new(),
             read_failures: SharedCounter::new(),
             concurrent_reads: SharedCounter::new(),
+            bad_content: SharedCounter::new(),
             outside_model_call: SharedCounter::new(),
             model_updates_outside: SharedCounter::new(),
             bad_arguments: SharedCounter::new(),
@@ -111,6 +116,7 @@ impl Counters {
             panicked: self.panicked.get(),
             read_failures: self.read_failures.get(),
             concurrent_reads: self.concurrent_reads.get(),
+            bad_content: self.bad_content.get(),
             outside_model_call: self.outside_model_call.get(),
             model_updates_outside: self.model_updates_outside.get(),
             bad_arguments: self.bad_arguments.get(),

@@ -134,6 +134,8 @@ pub struct Tables {
     pub(crate) regions: ObjectTable<PlaybackRegionId, RegionMeta>,
     /// The readers the app's audio access made: a reader's ref holds its format, the entry its life.
     pub(crate) readers: Slab<Arc<crate::audio::ReaderSlot>>,
+    /// The readers of host content the app made for the plug-in.
+    pub(crate) host_readers: Slab<Arc<crate::host_content::HostReader>>,
     /// The persistent ids of the audio sources and of the audio modifications: each unique within its kind.
     pub(crate) source_persistent_ids: HashSet<PersistentIdBuf>,
     pub(crate) modification_persistent_ids: HashSet<PersistentIdBuf>,
@@ -154,6 +156,7 @@ impl Tables {
             modifications: ObjectTable::new(),
             regions: ObjectTable::new(),
             readers: Slab::with_max_generation(crate::table::READER_MAX_GENERATION),
+            host_readers: Slab::new(),
             source_persistent_ids: HashSet::new(),
             modification_persistent_ids: HashSet::new(),
         }

@@ -12,6 +12,7 @@ mod archive;
 mod audio;
 mod content;
 mod edit;
+mod host_content;
 mod host_side;
 mod init;
 mod rig;

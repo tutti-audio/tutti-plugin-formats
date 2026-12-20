@@ -178,6 +178,119 @@ pub struct Chord {
     pub position: f64,
 }
 
+impl Note {
+    /// A note with no pitch, at full level, from `start` lasting `duration`.
+    #[must_use]
+    pub fn new(start: Seconds, duration: Seconds) -> Self {
+        Self {
+            frequency: None,
+            pitch: None,
+            volume: 1.0,
+            start,
+            attack: Seconds::new(0.0),
+            duration,
+            signal_duration: duration,
+        }
+    }
+
+    /// The note's pitch: its average frequency and its MIDI note number.
+    #[must_use]
+    pub fn with_pitch(mut self, frequency: Hz, pitch: i32) -> Self {
+        self.frequency = Some(frequency);
+        self.pitch = Some(pitch);
+        self
+    }
+
+    /// The note's level, `0.0` to `1.0` (checked where the plug-in is given it).
+    #[must_use]
+    pub fn with_volume(mut self, volume: f32) -> Self {
+        self.volume = volume;
+        self
+    }
+}
+
+impl TempoEntry {
+    /// The point where `time` is `quarter` quarter notes.
+    #[must_use]
+    pub fn new(time: Seconds, quarter: f64) -> Self {
+        Self { time, quarter }
+    }
+}
+
+impl BarSignature {
+    /// The signature `numerator/denominator` from `position` quarter notes.
+    #[must_use]
+    pub fn new(numerator: i32, denominator: i32, position: f64) -> Self {
+        Self {
+            numerator,
+            denominator,
+            position,
+        }
+    }
+}
+
+impl Tuning {
+    /// A tuning of concert pitch `concert_pitch` with `offsets` cents from `root` on.
+    #[must_use]
+    pub fn new(concert_pitch: Hz, root: i32, offsets: [f32; 12]) -> Self {
+        Self {
+            concert_pitch,
+            root,
+            offsets,
+            name: None,
+        }
+    }
+
+    /// The name the provider displays.
+    #[must_use]
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+}
+
+impl KeySignature {
+    /// A key of `root` using the intervals marked in `used`, from `position` quarter notes.
+    #[must_use]
+    pub fn new(root: i32, used: [bool; 12], position: f64) -> Self {
+        Self {
+            root,
+            used,
+            name: None,
+            position,
+        }
+    }
+
+    /// The name the provider displays.
+    #[must_use]
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+}
+
+impl Chord {
+    /// A chord of `root` over `bass` with `intervals` (see [`intervals`](Self::intervals)), from `position`
+    /// quarter notes.
+    #[must_use]
+    pub fn new(root: i32, bass: i32, intervals: [u8; 12], position: f64) -> Self {
+        Self {
+            root,
+            bass,
+            intervals,
+            name: None,
+            position,
+        }
+    }
+
+    /// The name the provider displays.
+    #[must_use]
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+}
+
 mod sealed {
     use super::Which;
     use crate::record::Tables;

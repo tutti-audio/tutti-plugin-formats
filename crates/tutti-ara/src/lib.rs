@@ -79,6 +79,7 @@ pub mod error;
 mod events;
 mod factory;
 pub mod host;
+mod host_content;
 mod model;
 mod properties;
 mod record;
@@ -100,6 +101,7 @@ pub use error::{CloseError, CreateError, Error, ErrorKind};
 pub use events::{AnalysisNotice, Event, Events, MAX_READ_FAILURES, ModelUpdate, Notices};
 pub use factory::{Companion, Factory, Initialized, Keep};
 pub use host::{HostServices, HostServicesBuilder};
+pub use host_content::{ContentAccess, EventSource, HostEvent, HostRequest, HostSubject};
 pub use properties::{
     AudioModificationProperties, AudioSourceProperties, DocumentProperties,
     MusicalContextProperties, PlaybackRegionProperties, RegionSequenceProperties,

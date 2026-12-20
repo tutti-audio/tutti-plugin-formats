@@ -20,6 +20,8 @@ pub(crate) enum Kind {
     AudioModification = 4,
     PlaybackRegion = 5,
     AudioReader = 6,
+    /// A reader of host content the app made for the plug-in.
+    ContentReader = 7,
     ControllerAudio = 0x11,
     ControllerArchiving = 0x12,
     ControllerContent = 0x13,
@@ -38,6 +40,7 @@ impl Kind {
             4 => Self::AudioModification,
             5 => Self::PlaybackRegion,
             6 => Self::AudioReader,
+            7 => Self::ContentReader,
             0x11 => Self::ControllerAudio,
             0x12 => Self::ControllerArchiving,
             0x13 => Self::ControllerContent,

@@ -12,7 +12,7 @@
 //! | model updates | complete: notifications become [`Event`](crate::Event)s and [`Notices`](crate::Notices), offered with [`HostServicesBuilder::with_model_updates`] |
 //! | audio access | complete: the app's [`AudioAccess`] opens a reader per plug-in reader; reads run concurrently on the plug-in's threads, a read on a realtime thread answers silence before any lookup |
 //! | archiving | complete: the app's stream is lent to the callbacks for the length of a [`store`](crate::DocumentController::store) or [`restore`](crate::Edit::restore); progress is a level in [`Notices`](crate::Notices) |
-//! | content access | **absent**: a null interface, which the header allows ("plug-in must check") |
+//! | content access | complete, optional: [`HostServicesBuilder::with_content_access`]; events are checked before the plug-in sees them |
 //! | playback controller | **absent**: a null interface; the host "may ignore" the requests |
 //!
 //! The defaults answer what the header allows without giving the plug-in a false picture: an unreadable
@@ -40,6 +40,7 @@ use crate::value::{AnalysisState, ContentUpdateFlags, Generation, Progress, Samp
 pub struct HostServices {
     pub(crate) model_updates: bool,
     pub(crate) audio: Arc<dyn AudioAccess>,
+    pub(crate) content: Option<crate::host_content::SharedAccess>,
 }
 
 impl HostServices {
@@ -49,6 +50,7 @@ impl HostServices {
         HostServicesBuilder {
             model_updates: false,
             audio: Arc::new(audio),
+            content: None,
         }
     }
 }
@@ -67,6 +69,7 @@ impl std::fmt::Debug for HostServices {
 pub struct HostServicesBuilder {
     model_updates: bool,
     audio: Arc<dyn AudioAccess>,
+    content: Option<crate::host_content::SharedAccess>,
 }
 
 impl std::fmt::Debug for HostServicesBuilder {
@@ -87,12 +90,22 @@ impl HostServicesBuilder {
         self
     }
 
+    /// Offers the content access: the song's timeline and what the host knows of an audio source, read by
+    /// the plug-in (see [`ContentAccess`](crate::ContentAccess)). Without it the plug-in sees a null
+    /// interface.
+    #[must_use]
+    pub fn with_content_access(mut self, access: impl crate::ContentAccess) -> Self {
+        self.content = Some(crate::host_content::shared(access));
+        self
+    }
+
     /// The services.
     #[must_use]
     pub fn build(self) -> HostServices {
         HostServices {
             model_updates: self.model_updates,
             audio: self.audio,
+            content: self.content,
         }
     }
 }
@@ -509,6 +522,14 @@ pub(crate) fn host_instance(
     } else {
         (null_mut(), null())
     };
+    let (content_ref, content_table) = if services.content.is_some() {
+        (
+            ptr(key.encode(Kind::ControllerContent)),
+            &raw const crate::host_content::CONTENT_ACCESS,
+        )
+    } else {
+        (null_mut(), null())
+    };
     Box::new(sys::ARADocumentControllerHostInstance {
         structSize: sys::implemented_size::<sys::ARADocumentControllerHostInstance>(
             "playbackControllerInterface",
@@ -517,8 +538,8 @@ pub(crate) fn host_instance(
         audioAccessControllerInterface: &raw const AUDIO_ACCESS,
         archivingControllerHostRef: ptr(key.encode(Kind::ControllerArchiving)),
         archivingControllerInterface: &raw const crate::archive::ARCHIVING,
-        contentAccessControllerHostRef: null_mut(),
-        contentAccessControllerInterface: null(),
+        contentAccessControllerHostRef: content_ref,
+        contentAccessControllerInterface: content_table,
         modelUpdateControllerHostRef: update_ref,
         modelUpdateControllerInterface: update_table,
         playbackControllerHostRef: null_mut(),

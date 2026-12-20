@@ -152,6 +152,11 @@ static ContentRow rows[32];
 static size_t row_count;
 static struct { int live; int type; long events, bad; } content_readers[16];
 
+typedef struct { int kind; unsigned serial; int type, has_range; double start, duration; } HostRead;
+#define MAX_HOST_READS 16
+static HostRead host_reads[MAX_HOST_READS];
+static size_t host_read_count;
+
 static int ready;
 static void reset_state(void)
 {
@@ -169,7 +174,7 @@ static void reset_state(void)
     memset(&H, 0, sizeof H);
     log_count = 0; log_lost = 0;
     memset(script, 0, sizeof script); script_len = 0; stashed_archive_ref = 0; overread_length = 0;
-    memset(rows, 0, sizeof rows); row_count = 0;
+    memset(rows, 0, sizeof rows); row_count = 0; host_read_count = 0;
     memset(content_readers, 0, sizeof content_readers);
     ready = 1;
 }
@@ -251,8 +256,9 @@ static const ARAFactory *the_factory(void);
 
 static void ARA_CALL dc_destroyDocumentController(ARADocumentControllerRef c) { (void)c; just("destroyDocumentController"); }
 static const ARAFactory *ARA_CALL dc_getFactory(ARADocumentControllerRef c) { (void)c; return the_factory(); }
+static void run_host_reads(void);
 static void ARA_CALL dc_beginEditing(ARADocumentControllerRef c) { (void)c; just("beginEditing"); }
-static void ARA_CALL dc_endEditing(ARADocumentControllerRef c) { (void)c; just("endEditing"); }
+static void ARA_CALL dc_endEditing(ARADocumentControllerRef c) { (void)c; run_host_reads(); just("endEditing"); }
 static void ARA_CALL dc_notifyModelUpdates(ARADocumentControllerRef c)
 {
     (void)c;
@@ -509,6 +515,11 @@ static void apply_line(char *line)
             q.host_ref = host_refs[k][serial < MAX_REFS ? serial : 0]; q.arg = has; q.a = a; q.b = b; q.flags = flags;
         }
         if (queue_count < MAX_QUEUE) queue[queue_count++] = q;
+    } else if (!strcmp(word, "host_read")) {
+        HostRead h; memset(&h, 0, sizeof h);
+        if (sscanf(rest, "%31s %u %d %d %lf %lf", kind, &h.serial, &h.type, &h.has_range, &h.start, &h.duration) != 6) return;
+        h.kind = !strcmp(kind, "context") ? K_MC : K_AS;
+        if (host_read_count < MAX_HOST_READS) host_reads[host_read_count++] = h;
     } else if (!strcmp(word, "content")) {
         ContentRow r; memset(&r, 0, sizeof r);
         if (sscanf(rest, "%31s %u %d %d %d %ld %ld %d", kind, &r.serial, &r.type, &r.available, &r.grade,
@@ -561,6 +572,81 @@ static void app_filter_id_list(Line *l, const char *key, int has, size_t count, 
     for (size_t i = 0; i < count; ++i)
         app(l, "%s%s>%s", i ? "," : "", ids ? ids[i] : "?", current ? current[i] : "-");
     if (!count) app(l, "-");
+}
+
+
+/* What the plug-in reads of the host's content, from endEditing as the header allows. Each event is logged in
+   a form the test computes. */
+static void log_host_event(int type, const void *e, int index)
+{
+    Line l = begin("hostEvent"); f_i(&l, "index", 1, index);
+    switch (type) {
+    case kARAContentTypeNotes: {
+        const ARAContentNote *n = e;
+        app(&l, " note f=%g pitch=%d vol=%g start=%g", (double)n->frequency, (int)n->pitchNumber, (double)n->volume, (double)n->startPosition);
+        break; }
+    case kARAContentTypeTempoEntries: {
+        const ARAContentTempoEntry *t = e;
+        app(&l, " tempo time=%g quarter=%g", (double)t->timePosition, (double)t->quarterPosition);
+        break; }
+    case kARAContentTypeBarSignatures: {
+        const ARAContentBarSignature *b = e;
+        app(&l, " bar %d/%d at=%g", (int)b->numerator, (int)b->denominator, (double)b->position);
+        break; }
+    case kARAContentTypeStaticTuning: {
+        const ARAContentTuning *t = e;
+        app(&l, " tuning concert=%g root=%d o1=%g name=%s", (double)t->concertPitchFrequency, (int)t->root, (double)t->tunings[1], t->name ? t->name : "NULL");
+        break; }
+    case kARAContentTypeKeySignatures: {
+        const ARAContentKeySignature *k = e;
+        int used = 0; for (int i = 0; i < 12; ++i) used += k->intervals[i] != 0;
+        app(&l, " key root=%d used=%d name=%s at=%g", (int)k->root, used, k->name ? k->name : "NULL", (double)k->position);
+        break; }
+    case kARAContentTypeSheetChords: {
+        const ARAContentChord *c = e;
+        app(&l, " chord root=%d bass=%d i4=%d name=%s at=%g", (int)c->root, (int)c->bass, (int)c->intervals[4], c->name ? c->name : "NULL", (double)c->position);
+        break; }
+    }
+    emit(&l);
+}
+static void run_host_reads(void)
+{
+    if (!host_read_count) return;
+    size_t n = host_read_count;
+    host_read_count = 0;
+    if (!H.present[T_CONTENT]) { just("hostRead content=absent"); return; }
+    ARAContentAccessControllerHostRef cref = H.instance.contentAccessControllerHostRef;
+    for (size_t i = 0; i < n; ++i) {
+        HostRead h = host_reads[i];
+        const void *subject = (const void *)host_refs[h.kind][h.serial < MAX_REFS ? h.serial : 0];
+        int ctx = h.kind == K_MC;
+        Line l = begin("hostRead"); app(&l, " subject=%s#%u type=%d", ctx ? "context" : "source", h.serial, h.type);
+        ARABool avail = ctx ? H.content.isMusicalContextContentAvailable(cref, (ARAMusicalContextHostRef)subject, h.type)
+                            : H.content.isAudioSourceContentAvailable(cref, (ARAAudioSourceHostRef)subject, h.type);
+        app(&l, " available=%d", (int)avail);
+        if (avail) {
+            int grade = ctx ? (int)H.content.getMusicalContextContentGrade(cref, (ARAMusicalContextHostRef)subject, h.type)
+                            : (int)H.content.getAudioSourceContentGrade(cref, (ARAAudioSourceHostRef)subject, h.type);
+            app(&l, " grade=%d", grade);
+        }
+        ARAContentTimeRange range = { h.start, h.duration };
+        const ARAContentTimeRange *rp = h.has_range ? &range : 0;
+        ARAContentReaderHostRef reader = 0;
+        if (avail)
+            reader = ctx ? H.content.createMusicalContextContentReader(cref, (ARAMusicalContextHostRef)subject, h.type, rp)
+                         : H.content.createAudioSourceContentReader(cref, (ARAAudioSourceHostRef)subject, h.type, rp);
+        if (!avail) { emit(&l); continue; }
+        if (!reader) { app(&l, " reader=null"); emit(&l); continue; }
+        int count = (int)H.content.getContentReaderEventCount(cref, reader);
+        app(&l, " events=%d", count);
+        emit(&l);
+        for (int k = 0; k < count; ++k) {
+            const void *e = H.content.getContentReaderDataForEvent(cref, reader, k);
+            if (!e) { Line t = begin("hostEvent"); f_i(&t, "index", 1, k); app(&t, " null"); emit(&t); }
+            else log_host_event(h.type, e, k);
+        }
+        H.content.destroyContentReader(cref, reader);
+    }
 }
 
 static ARABool ARA_CALL dc_restoreObjectsFromArchive(ARADocumentControllerRef c, ARAArchiveReaderHostRef r,
@@ -1190,6 +1276,14 @@ uintptr_t ara_test_held_reader(int index)
 {
     ensure();
     return index >= 0 && index < MAX_HELD ? held[index].reader : 0;
+}
+int ara_test_host_content_available(uintptr_t cref, uintptr_t subject, int type)
+{
+    ensure();
+    if (!H.present[T_CONTENT] || !H.content.isAudioSourceContentAvailable) return -99;
+    return (int)H.content.isAudioSourceContentAvailable(
+        (ARAContentAccessControllerHostRef)pick(cref, (void *)H.instance.contentAccessControllerHostRef),
+        (ARAAudioSourceHostRef)subject, type);
 }
 uintptr_t ara_test_stashed_archive_ref(void) { ensure(); return stashed_archive_ref; }
 void ara_test_playback(uintptr_t cref, int which, double a, double b)

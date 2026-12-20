@@ -174,6 +174,10 @@ unsafe extern "C" {
     pub unsafe fn ara_test_held_reader(index: i32) -> usize;
     /// The archive ref the plug-in saw in its last `store` or `restore` (0 before one): a late call uses it.
     pub unsafe fn ara_test_stashed_archive_ref() -> usize;
+    /// `isAudioSourceContentAvailable` of the host's content access, from the caller's thread and outside any
+    /// call (`-99` when the host gave no content access).
+    pub unsafe fn ara_test_host_content_available(cref: usize, subject: usize, content: i32)
+    -> i32;
     /// A playback request to the host (`which`: 0 start, 1 stop, 2 position `a`, 3 cycle range `a` and `b`, 4
     /// enable cycle when `a` is non-zero), with the real playback controller ref when `cref` is 0.
     pub unsafe fn ara_test_playback(cref: usize, which: i32, a: f64, b: f64);
