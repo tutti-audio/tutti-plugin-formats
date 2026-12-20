@@ -164,6 +164,7 @@ unsafe extern "C" fn stop_processing(_: *const clap_plugin) {}
 unsafe extern "C" fn reset(_: *const clap_plugin) {}
 
 unsafe extern "C" fn process(_: *const clap_plugin, _: *const clap_process) -> clap_process_status {
+    doors::process_hook();
     CLAP_PROCESS_CONTINUE
 }
 

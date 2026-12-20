@@ -511,3 +511,67 @@ fn a_plug_in_whose_extension_names_another_factory_is_refused_and_holds_nothing(
         .close(main())
         .expect("the refused bind holds nothing");
 }
+
+/// One `process` block of the shell, through the binding.
+fn process_block(audio: &mut tutti_clap::plugin::AudioThread<'_>) {
+    audio.start_processing().expect("start");
+    audio
+        .process(tutti_clap::process::Process::<f32>::new(Samples::new(64)))
+        .expect("process");
+    audio.stop_processing().expect("stop");
+}
+
+#[test]
+fn a_callback_from_inside_a_process_call_is_a_render_thread_call_without_the_app_entering_a_scope()
+{
+    let rig = Rig::new();
+    let init = rig.init();
+    let mut controller = controller(
+        &init,
+        HostServices::builder(NoAudio).with_model_updates().build(),
+    );
+    build_model(&mut controller);
+    let mut plugin = rig.plugin();
+    let _bound = bind(
+        &mut plugin,
+        &controller,
+        Roles::all(),
+        Roles::PLAYBACK_RENDERER,
+    )
+    .expect("bind");
+    let (mut plugin, mut processor) = plugin
+        .activate(
+            SampleRate::new(48_000.0).unwrap(),
+            Samples::new(1),
+            MaxBlock::new(Samples::new(64)).unwrap(),
+            EventCapacity::new(4, 0),
+        )
+        .unwrap_or_else(|failed| panic!("activate: {}", failed.error()));
+    // The plug-in's notification from the main thread, outside any call, is accepted.
+    rig.doors.notify_document_data();
+    assert_eq!(controller.counts().misthreaded, 0);
+    rig.doors.set_process_notifies(true);
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                assert!(!tutti_rt_scope::RealtimeScope::is_inside());
+                process_block(&mut processor.enter().expect("the audio thread"));
+            })
+            .join()
+            .unwrap();
+    });
+    assert_eq!(
+        controller.counts().misthreaded,
+        1,
+        "the notification from process was refused as a render thread's"
+    );
+    // On the plugin's own thread the same holds inside the call, and not between calls.
+    process_block(&mut plugin.enter_on_main_thread(&mut processor).unwrap().0);
+    assert_eq!(controller.counts().misthreaded, 2);
+    rig.doors.notify_document_data();
+    assert_eq!(
+        controller.counts().misthreaded,
+        2,
+        "a main-thread call is not marked"
+    );
+}

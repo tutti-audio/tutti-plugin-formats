@@ -31,3 +31,4 @@ libloading.workspace = true
 tutti-clap = { path = "../../crates/tutti-clap" }
 tutti-vst3 = { path = "../../crates/tutti-vst3" }
 tutti-rt-main-thread.workspace = true
+tutti-rt-scope.workspace = true

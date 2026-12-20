@@ -73,11 +73,11 @@
 //! render thread asks for a region's head and tail time through a [`HeadTailTimes`] handle, which takes no lock
 //! and allocates nothing.
 //!
-//! **The format crates do not enter a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) when a plug-in processes.**
-//! The app enters one on every thread it calls a plug-in's `process` on, if it wants a lock or an allocation in a
-//! render-thread call of this crate to be caught (it panics in a debug build); the calls themselves take no lock
-//! and allocate nothing either way. The same app code is what makes [`Counts`]' render-thread fields
-//! (`rt_reads`, `rt_requests`) count what the plug-in does from such a thread.
+//! **The format crates enter a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) around every audio-thread call
+//! they make into a plug-in** (`tutti-clap`'s `AudioThread` and `tutti-vst3`'s), so a lock or an allocation in a
+//! render-thread call of this crate is caught (it panics in a debug build) and [`Counts`]' render-thread fields
+//! (`rt_reads`, `rt_requests`) count what the plug-in does from such a thread, with nothing for the app to do. A
+//! thread the app runs a plug-in's processing on outside the bindings' calls must mark itself with a scope.
 
 #[cfg(not(target_pointer_width = "64"))]
 compile_error!(

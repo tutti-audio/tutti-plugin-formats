@@ -353,3 +353,70 @@ fn a_factory_dropped_off_the_main_thread_leaks_its_object_and_never_releases_it_
     drop(factory);
     assert_eq!(rig.doors.lines("note"), ["note vst3 main factory released"]);
 }
+
+#[test]
+fn a_callback_from_inside_a_process_call_is_a_render_thread_call_without_the_app_entering_a_scope()
+{
+    let rig = Rig::new();
+    let module = rig.module();
+    let init = rig.init(&module);
+    let mut controller = controller(
+        &init,
+        HostServices::builder(NoAudio).with_model_updates().build(),
+    );
+    build_model(&mut controller);
+    let mut plugin = rig.plugin(&module, &rig.class(&module));
+    let _bound = bind(
+        &mut plugin,
+        &controller,
+        Roles::all(),
+        Roles::PLAYBACK_RENDERER,
+    )
+    .expect("bind");
+    let plugin = plugin
+        .configure::<f32>(ProcessSetup::new(
+            MaxBlock::new(Samples::new(64)).unwrap(),
+            SampleRate::new(48_000.0).unwrap(),
+        ))
+        .unwrap_or_else(|failed| panic!("configure: {}", failed.error()));
+    let plugin: Plugin<SetUp> = plugin;
+    let (mut plugin, mut processor) = plugin
+        .activate(
+            tutti_vst3::events::EventCapacity::new(4, 0),
+            tutti_vst3::param_changes::ChangeCapacity::new(4, 4),
+        )
+        .expect("activate");
+    let block = |audio: &mut tutti_vst3::plugin::AudioThread<'_>| {
+        audio.start_processing().expect("start");
+        audio
+            .process(tutti_vst3::process::Process::<f32>::new(Samples::new(64)))
+            .expect("process");
+        audio.stop_processing().expect("stop");
+    };
+    // The plug-in's notification from the main thread, outside any call, is accepted.
+    rig.doors.notify_document_data();
+    assert_eq!(controller.counts().misthreaded, 0);
+    rig.doors.set_process_notifies(true);
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                assert!(!tutti_rt_scope::RealtimeScope::is_inside());
+                block(&mut processor.enter().expect("the audio thread"));
+            })
+            .join()
+            .unwrap();
+    });
+    assert_eq!(
+        controller.counts().misthreaded,
+        1,
+        "the notification from process was refused as a render thread's"
+    );
+    block(&mut plugin.enter_on_main_thread(&mut processor).unwrap().0);
+    assert_eq!(controller.counts().misthreaded, 2);
+    rig.doors.notify_document_data();
+    assert_eq!(
+        controller.counts().misthreaded,
+        2,
+        "a main-thread call is not marked"
+    );
+}

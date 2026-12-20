@@ -21,10 +21,10 @@
 //! # Realtime threads
 //!
 //! The header forbids these callbacks on a render thread, and the binding refuses one before any lookup, but
-//! it can tell a render thread only by what the app marked: a thread inside a
-//! [`RealtimeScope`](tutti_rt_scope::RealtimeScope). The format bindings do not enter one for a plug-in's
-//! processing; **the app enters a `RealtimeScope` on every thread that runs a plug-in's processing**. A
-//! callback from an unmarked render thread takes the registry's and the tables' locks (the header allows
+//! it can tell a render thread only by a mark: a thread inside a
+//! [`RealtimeScope`](tutti_rt_scope::RealtimeScope). `tutti-clap` and `tutti-vst3` enter one around every
+//! audio-thread call they make into a plug-in; **a thread the app runs a plug-in's processing on outside the
+//! bindings must enter a `RealtimeScope` itself**. A callback from an unmarked render thread takes the registry's and the tables' locks (the header allows
 //! these calls to block, but the plug-in broke the rule and nothing can detect it), and
 //! [`rt_reads`](crate::Counts::rt_reads), [`rt_requests`](crate::Counts::rt_requests) and
 //! [`misthreaded`](crate::Counts::misthreaded) count marked threads only.

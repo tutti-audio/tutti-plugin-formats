@@ -39,8 +39,35 @@ pub extern "C" fn ara_shell_reset() {
     CLAP_IDS.store(0, Ordering::SeqCst);
     FACTORY_MISMATCH.store(0, Ordering::SeqCst);
     VST3_MODE.store(0, Ordering::SeqCst);
+    PROCESS_NOTIFIES.store(0, Ordering::SeqCst);
     // SAFETY: the test calls the doors one at a time.
     unsafe { c::ara_test_reset() };
+}
+
+/// 1: the shells' `process` makes a host callback (the document's data-changed notification) that the host
+/// refuses on a render thread, so the test reads from the controller's counts whether `process` ran in a
+/// `RealtimeScope`.
+pub(crate) static PROCESS_NOTIFIES: AtomicI32 = AtomicI32::new(0);
+
+/// What both shells' `process` does: the plug-in notifies the host when armed.
+pub(crate) fn process_hook() {
+    if PROCESS_NOTIFIES.load(Ordering::SeqCst) != 0 {
+        // SAFETY: the plug-in's door; cref 0 is the controller host ref the plug-in was given.
+        unsafe { c::ara_test_notify_document_data(0) };
+    }
+}
+
+/// Arms (or disarms) the callback `process` makes (see `PROCESS_NOTIFIES`).
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_set_process_notifies(on: i32) {
+    PROCESS_NOTIFIES.store(on, Ordering::SeqCst);
+}
+
+/// The plug-in notifies the host's controller from the calling thread, as `process` does when armed.
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_notify_document_data() {
+    // SAFETY: as in `process_hook`.
+    unsafe { c::ara_test_notify_document_data(0) };
 }
 
 /// The CLAP shell's ARA ids (see `CLAP_IDS`).

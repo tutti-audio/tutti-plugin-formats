@@ -103,6 +103,16 @@ impl Doors {
         self.set(b"ara_shell_set_bind_mode\0", mode);
     }
 
+    /// Whether the shells' `process` notifies the host's controller (see `ara_shell_set_process_notifies`).
+    pub(crate) fn set_process_notifies(&self, on: bool) {
+        self.set(b"ara_shell_set_process_notifies\0", i32::from(on));
+    }
+
+    /// The plug-in's notification, made on the calling thread.
+    pub(crate) fn notify_document_data(&self) {
+        self.call(b"ara_shell_notify_document_data\0");
+    }
+
     pub(crate) fn set_head_tail(&self, head: f64, tail: f64) {
         self.door::<extern "C" fn(f64, f64)>(b"ara_shell_set_head_tail\0")(head, tail);
     }

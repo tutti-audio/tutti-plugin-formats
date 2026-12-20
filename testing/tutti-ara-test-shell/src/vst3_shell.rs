@@ -597,6 +597,7 @@ unsafe extern "system" fn setProcessing(_: *mut IAudioProcessor, _: u8) -> tresu
 }
 
 unsafe extern "system" fn process(_: *mut IAudioProcessor, _: *mut ProcessData) -> tresult {
+    crate::doors::process_hook();
     kResultOk
 }
 

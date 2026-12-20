@@ -9,10 +9,12 @@
 //!
 //! # Realtime threads
 //!
-//! `tutti-clap` does not enter a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) when a plug-in processes: the
-//! app enters one on every thread it runs a plug-in's `process` on if it wants this crate's
-//! [`HeadTailTimes`](crate::HeadTailTimes) and other render-thread calls checked (a lock or an allocation inside
-//! a scope panics in a debug build and is counted). The binding itself never takes a lock or allocates on those
+//! `tutti-clap` enters a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) around every audio-thread call it makes
+//! into a plug-in (`process`, `start_processing`, `stop_processing`, `reset` and the audio-thread extension
+//! calls), so this crate's [`HeadTailTimes`](crate::HeadTailTimes) and other render-thread calls are checked
+//! without the app doing anything (a lock or an allocation inside a scope panics in a debug build and is
+//! counted). A thread the app runs a plug-in's processing on outside `tutti-clap`'s calls (a raw extension
+//! pointer, say) must mark itself with a scope. The binding itself never takes a lock or allocates on those
 //! calls.
 //!
 //! # Latency

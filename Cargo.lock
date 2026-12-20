@@ -634,6 +634,7 @@ dependencies = [
  "tutti-buffers",
  "tutti-clap",
  "tutti-rt-main-thread",
+ "tutti-rt-scope",
  "tutti-units",
  "tutti-vst3",
  "tutti-vst3-sys",
