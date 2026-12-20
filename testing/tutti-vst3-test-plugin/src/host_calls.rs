@@ -227,7 +227,7 @@ unsafe fn query(origin: u32, target: *mut FUnknown, iid: [u8; 16], index: i64) -
     }
 }
 
-/// Makes the call; see [`host_call`].
+/// Makes the call; see [`host_call`](mod@host_call).
 pub(crate) unsafe fn host_call(kind_: u32, a: i64, b: f64, out_rec: *mut Record) -> i32 {
     use host_call as k;
     let o = match kind_ {

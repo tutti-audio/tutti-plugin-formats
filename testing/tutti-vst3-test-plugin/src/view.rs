@@ -3,7 +3,7 @@
 //! it, and the calls the plugin makes on the host's frame, run loop and context menu when a test asks
 //! ([`view_call`]).
 //!
-//! The view has its own script words, apart from [`ext`](crate::ext) and [`fault`](crate::fault):
+//! The view has its own script words, apart from [`ext`](crate::ext) and [`fault`](mod@crate::fault):
 //! [`tutti_test_set_view_exts`](crate::tutti_test_set_view_exts) and
 //! [`tutti_test_set_view_fault`](crate::tutti_test_set_view_fault). Every call of the three interfaces is a
 //! record ([`kind::VIEW_CREATE`] and its siblings) made on the calling thread.

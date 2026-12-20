@@ -2,7 +2,7 @@
 //! `ivstmidilearn.h`, `ivstchannelcontextinfo.h`, `ivstrepresentation.h`, `ivstautomationstate.h` and the
 //! other optional interfaces of the edit controller and the component.
 //!
-//! They have script words of their own, apart from [`ext`](crate::ext) and [`fault`](crate::fault):
+//! They have script words of their own, apart from [`ext`](crate::ext) and [`fault`](mod@crate::fault):
 //! [`tutti_test_set_extra_exts`](crate::tutti_test_set_extra_exts) chooses which of them answer
 //! `queryInterface` ([`extra_ext`]; the default is none) and
 //! [`tutti_test_set_extra_fault`](crate::tutti_test_set_extra_fault) which answers are malformed

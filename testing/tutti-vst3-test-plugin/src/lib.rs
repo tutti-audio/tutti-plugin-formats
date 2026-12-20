@@ -12,10 +12,10 @@
 //!   alive, `addRef` and `release` calls, dropped records); [`tutti_test_current_thread`] the id the
 //!   records' `thread` uses;
 //! - [`tutti_test_set_exts`] and [`tutti_test_set_fault`] choose which optional interfaces answer
-//!   ([`ext`]) and which answers are malformed ([`fault`]); [`tutti_test_set_result`] overrides the
+//!   ([`ext`]) and which answers are malformed ([`fault`](mod@fault)); [`tutti_test_set_result`] overrides the
 //!   `tresult` of a named call ([`call`]); [`tutti_test_set_latency`] and [`tutti_test_set_tail`] set what
 //!   `getLatencySamples` and `getTailSamples` answer; [`tutti_test_reset`] undoes all of these;
-//! - [`tutti_test_host_call`] makes the plugin call the host ([`host_call`]) from the calling thread;
+//! - [`tutti_test_host_call`] makes the plugin call the host ([`host_call`](mod@host_call)) from the calling thread;
 //! - [`tutti_test_retained_call`] and [`tutti_test_over_release`] call the process-time objects the
 //!   plugin kept under [`ext::RETAIN`], after `process` returned ([`retained`]);
 //! - [`tutti_test_set_view_exts`] and [`tutti_test_set_view_fault`] script the editor view ([`view_ext`],
@@ -80,8 +80,8 @@
 //! # The script
 //!
 //! Everything the plugin does beyond the above is chosen through its exported functions: the optional
-//! interfaces ([`ext`]), the faults ([`fault`]), the `tresult` of each call ([`call`]) and the calls it makes
-//! to the host ([`host_call`]). It calls the host on its own only where VST 3 requires it (to keep the host
+//! interfaces ([`ext`]), the faults ([`fault`](mod@fault)), the `tresult` of each call ([`call`]) and the calls it makes
+//! to the host ([`host_call`](mod@host_call)). It calls the host on its own only where VST 3 requires it (to keep the host
 //! context and the component handler, and to ask the host context for the interfaces it implements: those
 //! are recorded as [`kind::HOST_QUERY`]).
 //!
@@ -321,7 +321,7 @@ pub extern "C" fn tutti_test_set_exts(bits: u32) {
     state::EXTS.store(bits, Ordering::SeqCst);
 }
 
-/// Chooses the malformed answers ([`fault`]). The default is none.
+/// Chooses the malformed answers ([`fault`](mod@fault)). The default is none.
 #[unsafe(no_mangle)]
 pub extern "C" fn tutti_test_set_fault(bits: u64) {
     state::FAULTS.store(bits, Ordering::SeqCst);
@@ -450,9 +450,9 @@ pub unsafe extern "C" fn tutti_test_class_tuid(index: u32, out: *mut u8) -> bool
     true
 }
 
-/// Makes the plugin call the host from the calling thread ([`host_call`]): `kind` which call, `a` and `b`
+/// Makes the plugin call the host from the calling thread ([`host_call`](mod@host_call)): `kind` which call, `a` and `b`
 /// its arguments, `out` (may be null) receives the [`kind::HOST_CALL`] record, which is also queued.
-/// Answers the `tresult` the host gave, or one of the codes of [`host_call`].
+/// Answers the `tresult` the host gave, or one of the codes of [`host_call`](mod@host_call).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tutti_test_host_call(kind: u32, a: i64, b: f64, out: *mut Record) -> i32 {
     host_calls::host_call(kind, a, b, out)

@@ -141,7 +141,7 @@ pub(crate) unsafe fn notify(info: &Info, message: *mut IMessage) -> tresult {
 
 static KEPT: std::sync::Mutex<Option<crate::com::Held<IMessage>>> = std::sync::Mutex::new(None);
 
-/// Reads the kept message (see [`fault::MESSAGE_KEEP`](crate::fault::MESSAGE_KEEP)) and records it; false if
+/// Reads the kept message (see [`fault::MESSAGE_KEEP`]) and records it; false if
 /// none is kept.
 pub(crate) unsafe fn read_kept() -> bool {
     let kept = KEPT

@@ -2,7 +2,7 @@
 //! sent, and `host_call` makes the plugin call each draft host extension.
 //!
 //! The draft extensions are chosen with [`tutti_test_set_draft_exts`] (bits of [`ext`]), the plugin's
-//! behaviour with [`tutti_test_set_draft_mode`] (bits of [`mode`], with an argument), and the answers that
+//! behaviour with [`tutti_test_set_draft_mode`] (bits of [`mode`](mod@mode), with an argument), and the answers that
 //! break a rule with [`tutti_test_set_draft_fault`] (bits of [`fault`]).
 
 use std::ffi::{CStr, c_char, c_void};
@@ -338,7 +338,7 @@ pub extern "C" fn tutti_test_set_draft_exts(present: u32) {
     EXTS.store(present, Ordering::SeqCst);
 }
 
-/// Sets the [`mode`] bits.
+/// Sets the [`mode`](mod@mode) bits.
 #[unsafe(no_mangle)]
 pub extern "C" fn tutti_test_set_draft_mode(bits: u32) {
     MODE.store(bits, Ordering::SeqCst);
