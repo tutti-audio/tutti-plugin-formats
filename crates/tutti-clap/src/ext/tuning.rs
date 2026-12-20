@@ -58,7 +58,7 @@
 //! }
 //!
 //! fn host(main: MainThreadMarker) -> Result<Host, tutti_clap::Error> {
-//!     let equal = TuningInfo::new(Id::new(1).unwrap(), "Equal temperament", false)?;
+//!     let equal = TuningInfo::new(Id::new(1).unwrap(), "Equal temperament")?;
 //!     Ok(Host::new(main, &HostInfo::new("demo", "1"))?.offer_tuning(Equal, Pool(vec![equal])))
 //! }
 //! # let _ = host;
@@ -153,18 +153,23 @@ impl TryFrom<TuningInfoWire> for TuningInfo {
     type Error = Error;
 
     fn try_from(wire: TuningInfoWire) -> Result<Self, Error> {
-        Self::new(wire.tuning_id, wire.name, wire.is_dynamic)
+        let tuning = Self::new(wire.tuning_id, wire.name)?;
+        Ok(if wire.is_dynamic {
+            tuning.dynamic()
+        } else {
+            tuning
+        })
     }
 }
 
 impl TuningInfo {
-    /// A tuning with `name`, and whether its values vary with time.
+    /// A tuning with `name`, whose values do not vary with time (see [`dynamic`](Self::dynamic)).
     ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] when the name has a NUL or does not fit CLAP's
     /// [`NAME_SIZE`](crate::string_sizes::NAME_SIZE) bytes with its NUL.
-    pub fn new(tuning_id: Id, name: impl Into<String>, is_dynamic: bool) -> Result<Self, Error> {
+    pub fn new(tuning_id: Id, name: impl Into<String>) -> Result<Self, Error> {
         let name = name.into();
         let invalid = |reason| Error::new(ErrorKind::InvalidInput, reason);
         if name.contains('\0') {
@@ -176,8 +181,15 @@ impl TuningInfo {
         Ok(Self {
             tuning_id,
             name,
-            is_dynamic,
+            is_dynamic: false,
         })
+    }
+
+    /// The same tuning, marked as one whose values vary with time.
+    #[must_use]
+    pub fn dynamic(mut self) -> Self {
+        self.is_dynamic = true;
+        self
     }
 
     /// The tuning's id.

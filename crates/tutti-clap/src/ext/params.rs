@@ -465,28 +465,31 @@ impl<'a, C: Main> PluginParams<'a, C> {
         std::str::from_utf8(&written[..end]).ok()
     }
 
-    /// The plain value `text` stands for (`[main-thread]`); `Ok(None)` when the plugin cannot read it.
+    /// The plain value `text` stands for (`[main-thread]`).
     ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, when `text` holds a NUL (CLAP's text is a C
-    /// string).
-    pub fn text_to_value(&self, id: ParamId, text: &str) -> Result<Option<f64>, Error> {
+    /// string); [`ErrorKind::Refused`] when the plugin cannot read the text (or has no `text_to_value`).
+    pub fn text_to_value(&self, id: ParamId, text: &str) -> Result<f64, Error> {
         let text = CString::new(text).map_err(|_| {
             Error::new(
                 ErrorKind::InvalidInput,
                 "convert parameter text: the text holds a NUL",
             )
         })?;
-        let Some(convert) = self.view.ext().text_to_value else {
-            return Ok(None);
+        let refused = || {
+            Error::new(
+                ErrorKind::Refused,
+                "convert parameter text: the plugin cannot read the text",
+            )
         };
+        let convert = self.view.ext().text_to_value.ok_or_else(refused)?;
         let mut value = 0.0;
         // SAFETY: the plugin's own function; `text` is NUL-terminated and `value` is writable.
-        Ok(
-            unsafe { convert(self.view.plugin(), id.get(), text.as_ptr(), &raw mut value) }
-                .then_some(value),
-        )
+        unsafe { convert(self.view.plugin(), id.get(), text.as_ptr(), &raw mut value) }
+            .then_some(value)
+            .ok_or_else(refused)
     }
 }
 

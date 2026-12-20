@@ -68,10 +68,10 @@ fn audio_and_note_port_reads_are_available_on_an_active_plugin_for_a_names_resca
     let (mut plugin, _processor) = activate(make(&lib.entry(), INSTRUMENT));
     let ports = plugin.audio_ports().unwrap();
     assert_eq!(ports.ports(Direction::Output).len(), 1);
-    assert_eq!(ports.get(0, Direction::Output).unwrap().unwrap().name, "p");
+    assert_eq!(ports.port(0, Direction::Output).unwrap().name, "p");
     let notes = plugin.note_ports().unwrap();
     assert!(notes.ports(Direction::Input).len() >= 1);
-    assert!(notes.get(0, Direction::Input).unwrap().is_some());
+    assert!(notes.port(0, Direction::Input).is_ok());
 }
 
 #[test]

@@ -76,10 +76,10 @@
 //!         return Ok(());
 //!     }
 //!     gui.create(Some(WindowApi::X11), Embedding::Embedded)?;
-//!     gui.set_scale(1.0)?;
+//!     let _ = gui.set_scale(1.0); // a plugin may ignore the scale: `Refused`
 //!     gui.set_parent(window)?;
 //!     if gui.can_resize()? {
-//!         let wanted = gui.adjust_size(GuiSize::new(800, 600))?.unwrap_or(GuiSize::new(800, 600));
+//!         let wanted = gui.adjust_size(GuiSize::new(800, 600)).unwrap_or(GuiSize::new(800, 600));
 //!         gui.set_size(wanted)?;
 //!     }
 //!     gui.show()?;
@@ -655,16 +655,16 @@ impl<C: Main> PluginGui<'_, C> {
         self.slot.destroy(self.view.plugin_ptr(), self.shared);
     }
 
-    /// Sets the absolute scale, `2.0` being 200% (`set_scale`): `Ok(true)` when the plugin applied it,
-    /// `Ok(false)` when it ignored it or could not, which CLAP allows (a plugin may work the factor out
-    /// itself), or when the gui was created for Cocoa or UIKit (logical sizes; gui.h: "don't call
-    /// `set_scale()`") or a webview, where the plugin is not called.
+    /// Sets the absolute scale, `2.0` being 200% (`set_scale`).
     ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] when `scale` is not a positive finite number or no gui exists;
+    /// [`ErrorKind::Refused`] when the plugin ignored it or could not apply it, which CLAP allows (a plugin may
+    /// work the factor out itself); [`ErrorKind::Unsupported`] when the gui was created for Cocoa or UIKit
+    /// (logical sizes; gui.h: "don't call `set_scale()`") or a webview, where the plugin is not called;
     /// [`ErrorKind::Malformed`] when the plugin has no `set_scale`.
-    pub fn set_scale(&mut self, scale: f64) -> Result<bool, Error> {
+    pub fn set_scale(&mut self, scale: f64) -> Result<(), Error> {
         if !(scale.is_finite() && scale > 0.0) {
             return Err(invalid("the scale is not a positive finite number"));
         }
@@ -673,10 +673,16 @@ impl<C: Main> PluginGui<'_, C> {
         }
         // gui.h: Cocoa and UIKit use logical sizes, and the host does not call `set_scale()` there.
         if matches!(self.slot.api, Some(WindowApi::Cocoa | WindowApi::UiKit)) {
-            return Ok(false);
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "set the gui scale: a Cocoa or UIKit gui uses logical sizes",
+            ));
         }
         if matches!(self.slot.api, Some(WindowApi::Webview)) {
-            return Ok(false);
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "set the gui scale: a webview gui has logical sizes",
+            ));
         }
         let call = self
             .view
@@ -684,7 +690,14 @@ impl<C: Main> PluginGui<'_, C> {
             .set_scale
             .ok_or_else(|| malformed("the plugin has no set_scale"))?;
         // SAFETY: the plugin's own function, on the main thread, with a gui created.
-        Ok(unsafe { call(self.view.plugin(), scale) })
+        unsafe { call(self.view.plugin(), scale) }
+            .then_some(())
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::Refused,
+                    "set the gui scale: the plugin did not apply it",
+                )
+            })
     }
 
     /// The gui's current size (`get_size`); `None` when no gui exists or the plugin could not say.
@@ -722,17 +735,22 @@ impl<C: Main> PluginGui<'_, C> {
     }
 
     /// The plugin's hints on how to resize the embedded window (`get_resize_hints`,
-    /// `[main-thread & !floating]`); `None` when it has none. The app reads them again after
+    /// `[main-thread & !floating]`). The app reads them again after
     /// [`Changed::GUI_RESIZE_HINTS`](crate::host::Changed::GUI_RESIZE_HINTS).
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] on a floating gui or before [`create`](Self::create).
-    pub fn resize_hints(&self) -> Result<Option<ResizeHints>, Error> {
+    /// [`ErrorKind::InvalidInput`] on a floating gui or before [`create`](Self::create);
+    /// [`ErrorKind::Refused`] when the plugin has no hints (or no `get_resize_hints`).
+    pub fn resize_hints(&self) -> Result<ResizeHints, Error> {
         self.require(Embedding::Embedded)?;
-        let Some(call) = self.view.ext().get_resize_hints else {
-            return Ok(None);
+        let refused = || {
+            Error::new(
+                ErrorKind::Refused,
+                "read the gui resize hints: the plugin has none",
+            )
         };
+        let call = self.view.ext().get_resize_hints.ok_or_else(refused)?;
         let mut hints = clap_gui_resize_hints {
             can_resize_horizontally: false,
             can_resize_vertically: false,
@@ -742,26 +760,33 @@ impl<C: Main> PluginGui<'_, C> {
         };
         // SAFETY: the plugin's own function, on the main thread; `hints` is writable.
         let given = unsafe { call(self.view.plugin(), &raw mut hints) };
-        Ok(given.then_some(ResizeHints {
-            can_resize_horizontally: hints.can_resize_horizontally,
-            can_resize_vertically: hints.can_resize_vertically,
-            preserve_aspect_ratio: hints.preserve_aspect_ratio,
-            aspect_ratio_width: hints.aspect_ratio_width,
-            aspect_ratio_height: hints.aspect_ratio_height,
-        }))
+        given
+            .then_some(ResizeHints {
+                can_resize_horizontally: hints.can_resize_horizontally,
+                can_resize_vertically: hints.can_resize_vertically,
+                preserve_aspect_ratio: hints.preserve_aspect_ratio,
+                aspect_ratio_width: hints.aspect_ratio_width,
+                aspect_ratio_height: hints.aspect_ratio_height,
+            })
+            .ok_or_else(refused)
     }
 
     /// The closest usable size that fits in `size` (`adjust_size`, `[main-thread & !floating]`); it does not
-    /// change the size. `None` when the plugin could not adjust it.
+    /// change the size.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] on a floating gui or before [`create`](Self::create).
-    pub fn adjust_size(&self, size: GuiSize) -> Result<Option<GuiSize>, Error> {
+    /// [`ErrorKind::InvalidInput`] on a floating gui or before [`create`](Self::create);
+    /// [`ErrorKind::Refused`] when the plugin could not adjust it (or has no `adjust_size`).
+    pub fn adjust_size(&self, size: GuiSize) -> Result<GuiSize, Error> {
         self.require(Embedding::Embedded)?;
-        let Some(call) = self.view.ext().adjust_size else {
-            return Ok(None);
+        let refused = || {
+            Error::new(
+                ErrorKind::Refused,
+                "adjust the gui size: the plugin could not adjust it",
+            )
         };
+        let call = self.view.ext().adjust_size.ok_or_else(refused)?;
         let mut adjusted = size;
         // SAFETY: the plugin's own function, on the main thread; both are writable.
         let done = unsafe {
@@ -771,7 +796,7 @@ impl<C: Main> PluginGui<'_, C> {
                 &raw mut adjusted.height,
             )
         };
-        Ok(done.then_some(adjusted))
+        done.then_some(adjusted).ok_or_else(refused)
     }
 
     /// Sets the embedded window's size (`set_size`, `[main-thread & !floating]`).

@@ -485,10 +485,10 @@ impl HostTuningPool for Pool {
 #[test]
 fn a_tuning_name_is_checked_when_it_is_built() {
     let id = Id::new(1).unwrap();
-    assert!(TuningInfo::new(id, "ok", false).is_ok());
-    assert!(TuningInfo::new(id, "a\0b", false).is_err());
-    assert!(TuningInfo::new(id, "x".repeat(256), false).is_err());
-    assert!(TuningInfo::new(id, "x".repeat(255), false).is_ok());
+    assert!(TuningInfo::new(id, "ok").is_ok());
+    assert!(TuningInfo::new(id, "a\0b").is_err());
+    assert!(TuningInfo::new(id, "x".repeat(256)).is_err());
+    assert!(TuningInfo::new(id, "x".repeat(255)).is_ok());
 }
 
 #[test]
@@ -497,7 +497,9 @@ fn the_tuning_pool_is_answered_on_the_main_thread_and_the_audio_half_is_neutral_
     let pool = Pool(
         (0..2)
             .map(|i| {
-                TuningInfo::new(Id::new(i + 3).unwrap(), format!("Tuning {i}"), i == 1).unwrap()
+                let tuning =
+                    TuningInfo::new(Id::new(i + 3).unwrap(), format!("Tuning {i}")).unwrap();
+                if i == 1 { tuning.dynamic() } else { tuning }
             })
             .collect(),
     );

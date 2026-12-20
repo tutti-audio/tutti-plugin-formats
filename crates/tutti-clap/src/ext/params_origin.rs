@@ -25,6 +25,7 @@
 //! # Examples
 //!
 //! ```no_run
+//! use tutti_clap::ErrorKind;
 //! use tutti_clap::plugin::{Inactive, Plugin};
 //!
 //! // The origin of every parameter that has one, by parameter name.
@@ -36,8 +37,10 @@
 //!     let Some(mut origin) = plugin.params_origin() else { return Ok(Vec::new()) };
 //!     let mut found = Vec::new();
 //!     for info in list? {
-//!         if let Some(value) = origin.get(&info)? {
-//!             found.push((info.name.clone(), value));
+//!         match origin.get(&info) {
+//!             Ok(value) => found.push((info.name.clone(), value)),
+//!             Err(error) if error.kind() == ErrorKind::Refused => {} // no origin
+//!             Err(error) => return Err(error),
 //!         }
 //!     }
 //!     Ok(found)
@@ -75,15 +78,16 @@ impl<C: Main> PluginParamsOrigin<'_, C> {
         })
     }
 
-    /// The origin of the parameter `param` describes (`[main-thread]`); `Ok(None)` when the parameter has
-    /// none (the plugin returns false) or the plugin has no `get`.
+    /// The origin of the parameter `param` describes (`[main-thread]`).
     ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, for an `IS_ENUM` parameter (params-origin.h:
-    /// the host must not ask for one); [`ErrorKind::Refused`] when the plugin answers a value that is not
-    /// finite, outside `[min_value, max_value]`, or not an integer for an `IS_STEPPED` parameter.
-    pub fn get(&mut self, param: &ParamInfo) -> Result<Option<f64>, Error> {
+    /// the host must not ask for one); [`ErrorKind::Refused`] when the parameter has no origin (the plugin
+    /// returns false); [`ErrorKind::Unsupported`] when the plugin has no `get`;
+    /// [`ErrorKind::Malformed`] when the plugin answers a value that is not finite, outside
+    /// `[min_value, max_value]`, or not an integer for an `IS_STEPPED` parameter.
+    pub fn get(&mut self, param: &ParamInfo) -> Result<f64, Error> {
         let error = |kind, reason| Error::new(kind, reason);
         if param.flags.contains(ParamInfoFlags::IS_ENUM) {
             return Err(error(
@@ -92,12 +96,18 @@ impl<C: Main> PluginParamsOrigin<'_, C> {
             ));
         }
         let Some(get) = self.view.ext().get else {
-            return Ok(None);
+            return Err(error(
+                ErrorKind::Unsupported,
+                "read a parameter origin: the plugin has no get",
+            ));
         };
         let mut value = 0.0;
         // SAFETY: the plugin's own function; `value` is a writable `f64`.
         if !unsafe { get(self.view.plugin(), param.id.get(), &raw mut value) } {
-            return Ok(None);
+            return Err(error(
+                ErrorKind::Refused,
+                "read a parameter origin: the parameter has no origin",
+            ));
         }
         let stepped = param.flags.contains(ParamInfoFlags::IS_STEPPED);
         if !value.is_finite()
@@ -109,6 +119,6 @@ impl<C: Main> PluginParamsOrigin<'_, C> {
                 "the plugin's origin is outside the parameter's range, or not an integer for a stepped one",
             ));
         }
-        Ok(Some(value))
+        Ok(value)
     }
 }

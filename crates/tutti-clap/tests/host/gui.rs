@@ -181,9 +181,10 @@ fn an_embedded_gui_forwards_each_call_with_its_arguments() {
     gui.create(Some(WindowApi::X11), Embedding::Embedded)
         .unwrap();
     assert_eq!(gui.size(), Some(GuiSize::new(640, 480)));
-    assert!(gui.set_scale(1.5).unwrap());
-    assert!(
-        !gui.set_scale(3.0).unwrap(),
+    gui.set_scale(1.5).unwrap();
+    assert_eq!(
+        gui.set_scale(3.0).unwrap_err().kind(),
+        ErrorKind::Refused,
         "the plugin ignored it, which CLAP allows"
     );
     for scale in [f64::NAN, 0.0, -1.0, f64::INFINITY] {
@@ -196,7 +197,7 @@ fn an_embedded_gui_forwards_each_call_with_its_arguments() {
         );
     }
     assert!(gui.can_resize().unwrap());
-    let hints = gui.resize_hints().unwrap().expect("the plugin gave hints");
+    let hints = gui.resize_hints().unwrap();
     assert_eq!(
         (
             hints.can_resize_horizontally,
@@ -209,11 +210,11 @@ fn an_embedded_gui_forwards_each_call_with_its_arguments() {
     );
     assert_eq!(
         gui.adjust_size(GuiSize::new(803, 605)).unwrap(),
-        Some(GuiSize::new(800, 600))
+        GuiSize::new(800, 600)
     );
     assert_eq!(
-        gui.adjust_size(GuiSize::new(7, 5)).unwrap(),
-        None,
+        gui.adjust_size(GuiSize::new(7, 5)).unwrap_err().kind(),
+        ErrorKind::Refused,
         "the plugin could not adjust it"
     );
     gui.set_size(GuiSize::new(800, 600)).unwrap();
@@ -476,7 +477,7 @@ fn set_scale_is_not_called_on_a_cocoa_or_uikit_gui() {
         let mut gui = plugin.gui().unwrap();
         gui.create(Some(api.clone()), Embedding::Embedded).unwrap();
         let _ = gui_records(&lib);
-        let applied = gui.set_scale(1.5).unwrap();
+        let applied = gui.set_scale(1.5).is_ok();
         let called = gui_records(&lib)
             .iter()
             .any(|r| r.i[0] == gui_op::SET_SCALE);

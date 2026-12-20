@@ -69,7 +69,7 @@ use clap_sys::ext::note_ports::{
     CLAP_NOTE_PORTS_RESCAN_NAMES, clap_note_port_info, clap_plugin_note_ports,
 };
 
-use crate::error::Error;
+use crate::error::{Error, ErrorKind};
 use crate::ext::audio_ports::Direction;
 use crate::ext::{View, Walk, field};
 use crate::id::Id;
@@ -231,16 +231,21 @@ impl<'a, C: Main> PluginNotePorts<'a, C> {
         NotePortInfos(Walk::new(self, len), direction)
     }
 
-    /// The port `index` in one direction (`[main-thread]`); `Ok(None)` when the plugin has no such port.
+    /// The port `index` in one direction (`[main-thread]`).
     ///
     /// # Errors
     ///
+    /// [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) when the plugin has no such port;
     /// [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when the port's id is `CLAP_INVALID_ID`, its
     /// preferred dialect is not one dialect, or a string is not UTF-8.
-    pub fn get(&self, index: u32, direction: Direction) -> Result<Option<NotePortInfo>, Error> {
-        let Some(get) = self.view.ext().get else {
-            return Ok(None);
+    pub fn port(&self, index: u32, direction: Direction) -> Result<NotePortInfo, Error> {
+        let not_found = || {
+            Error::new(
+                ErrorKind::NotFound,
+                "read a note port: the plugin has no such port",
+            )
         };
+        let get = self.view.ext().get.ok_or_else(not_found)?;
         let malformed = |reason| Error::malformed(reason);
         let mut raw = clap_note_port_info {
             id: 0,
@@ -257,15 +262,15 @@ impl<'a, C: Main> PluginNotePorts<'a, C> {
                 &raw mut raw,
             )
         } {
-            return Ok(None);
+            return Err(not_found());
         }
-        Ok(Some(NotePortInfo {
+        Ok(NotePortInfo {
             id: Id::new(raw.id).ok_or_else(|| malformed("a port id is CLAP_INVALID_ID"))?,
             supported_dialects: NoteDialects::from_bits_retain(raw.supported_dialects),
             preferred_dialect: NoteDialect::try_from(raw.preferred_dialect)
                 .map_err(|_| malformed("a preferred dialect is not one dialect"))?,
             name: field(&raw.name).ok_or_else(|| malformed("a port name is not UTF-8"))?,
-        }))
+        })
     }
 }
 
@@ -292,12 +297,14 @@ impl<C: Main> Iterator for NotePortInfos<'_, '_, C> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let (view, index) = self.0.step()?;
-        Some(view.get(index, self.1).and_then(|port| {
-            port.ok_or_else(|| {
+        Some(view.port(index, self.1).map_err(|error| {
+            if error.kind() == ErrorKind::NotFound {
                 Error::malformed(
                     "read a note port: the plugin has no port for an index below its count",
                 )
-            })
+            } else {
+                error
+            }
         }))
     }
 

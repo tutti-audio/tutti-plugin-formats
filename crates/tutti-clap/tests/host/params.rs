@@ -103,9 +103,18 @@ fn value_text_is_written_in_the_callers_buffer_and_read_back() {
         None
     );
 
-    assert_eq!(params.text_to_value(gain(), "-3.5 dB").unwrap(), Some(-3.5));
-    assert_eq!(params.text_to_value(gain(), "loud").unwrap(), None);
-    assert_eq!(params.text_to_value(ParamId::new(9), "1").unwrap(), None);
+    assert_eq!(params.text_to_value(gain(), "-3.5 dB").unwrap(), -3.5);
+    assert_eq!(
+        params.text_to_value(gain(), "loud").unwrap_err().kind(),
+        ErrorKind::Refused
+    );
+    assert_eq!(
+        params
+            .text_to_value(ParamId::new(9), "1")
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Refused
+    );
     assert_eq!(
         params.text_to_value(gain(), "1\x002").unwrap_err().kind(),
         ErrorKind::InvalidInput,

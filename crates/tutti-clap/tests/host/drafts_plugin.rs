@@ -9,7 +9,7 @@ use tutti_clap::ext::gui::{Embedding, WindowApi};
 use tutti_clap::ext::mini_curve_display::{CurveData, CurveKind};
 use tutti_clap::ext::params::{ParamInfo, ParamInfoFlags};
 use tutti_clap::ext::project_location::{LocationKind, ProjectLocationElement, TrackKind};
-use tutti_clap::ext::resource_directory::DirectoryAccess;
+use tutti_clap::ext::resource_directory::{Collect, DirectoryAccess};
 use tutti_clap::ext::triggers::{TriggerEvent, TriggerInfoFlags};
 use tutti_clap::ext::tuning::TuningEvent;
 use tutti_clap::host::{Host, HostExtensions};
@@ -143,11 +143,15 @@ fn the_octave_reaches_the_plugin_and_an_origin_is_none_when_the_plugin_has_none(
     let mut origin = plugin.params_origin().unwrap();
     assert_eq!(
         origin.get(&param(5, ParamInfoFlags::empty())).unwrap(),
-        Some(0.25)
+        0.25
     );
     assert_eq!(
-        origin.get(&param(6, ParamInfoFlags::empty())).unwrap(),
-        None
+        origin
+            .get(&param(6, ParamInfoFlags::empty()))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Refused,
+        "the parameter has no origin"
     );
 }
 
@@ -160,7 +164,7 @@ fn an_origin_keeps_the_rules_of_params_origin_h() {
         info.max_value = max;
         info
     };
-    let kind_of = |result: Result<Option<f64>, tutti_clap::Error>| result.unwrap_err().kind();
+    let kind_of = |result: Result<f64, tutti_clap::Error>| result.unwrap_err().kind();
     assert_eq!(
         kind_of(origin.get(&param(
             5,
@@ -184,10 +188,10 @@ fn an_origin_keeps_the_rules_of_params_origin_h() {
         ErrorKind::Malformed,
         "0.5 is not an integer for a stepped parameter"
     );
-    assert_eq!(origin.get(&stepped(10, 4.0)).unwrap(), Some(3.0));
+    assert_eq!(origin.get(&stepped(10, 4.0)).unwrap(), 3.0);
     assert_eq!(
         origin.get(&param(12, ParamInfoFlags::empty())).unwrap(),
-        Some(0.75),
+        0.75,
         "a plain parameter takes any value in range"
     );
 }
@@ -270,7 +274,7 @@ fn the_resource_directory_takes_an_absolute_path_and_lists_the_plugins_files() {
         .unwrap_err();
     assert_eq!(relative.kind(), ErrorKind::InvalidInput);
     assert!(lib.of_kind(kind::D_RESOURCE_SET).is_empty());
-    dir.collect(true);
+    dir.collect(Collect::All);
     assert_eq!(only(&lib, kind::D_RESOURCE_COLLECT).i[0], 1);
     let files = dir.files();
     assert_eq!(files.len(), 2);
@@ -649,7 +653,11 @@ fn a_webview_gui_is_given_its_null_parent_and_other_guis_are_refused_it() {
     gui.create(Some(WindowApi::Webview), Embedding::Embedded)
         .unwrap();
     assert_eq!(WindowApi::Webview.as_str(), "webview");
-    assert!(!gui.set_scale(2.0).unwrap(), "a webview has logical sizes");
+    assert_eq!(
+        gui.set_scale(2.0).unwrap_err().kind(),
+        ErrorKind::Unsupported,
+        "a webview has logical sizes"
+    );
     gui.set_parent_webview().unwrap();
     let parents: Vec<_> = lib
         .of_kind(base_kind::GUI)
@@ -679,7 +687,10 @@ fn a_webview_gui_is_given_its_null_parent_and_other_guis_are_refused_it() {
     assert_eq!(WindowApi::from("webview"), WindowApi::Webview);
     gui.create(Some(WindowApi::from("webview")), Embedding::Embedded)
         .unwrap();
-    assert!(!gui.set_scale(2.0).unwrap());
+    assert_eq!(
+        gui.set_scale(2.0).unwrap_err().kind(),
+        ErrorKind::Unsupported
+    );
     gui.set_parent_webview().unwrap();
     gui.destroy();
     gui.create(Some(WindowApi::X11), Embedding::Embedded)

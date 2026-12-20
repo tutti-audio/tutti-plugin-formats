@@ -40,8 +40,8 @@ fn a_second_main_port_in_one_direction_is_malformed_and_the_walk_goes_on() {
     let second = outputs.next().unwrap().unwrap_err();
     assert_eq!(second.kind(), ErrorKind::Malformed);
     assert!(outputs.next().is_none(), "the walk ended with the ports");
-    // `get` reads one port and cannot see the others.
-    assert!(ports.get(1, Direction::Output).unwrap().is_some());
+    // `port` reads one port and cannot see the others.
+    assert!(ports.port(1, Direction::Output).is_ok());
     lib.set_ports_fault(0);
 }
 
@@ -71,27 +71,20 @@ fn audio_ports_are_described_as_the_plugin_declared_them() {
         Some(PortType::Stereo),
         None,
     );
-    assert_eq!(
-        ports
-            .get(0, Direction::Output)
-            .unwrap()
-            .as_ref()
-            .map(fields),
-        Some(expected.clone())
-    );
+    assert_eq!(fields(&ports.port(0, Direction::Output).unwrap()), expected);
     assert_eq!(
         fields(&ports.ports(Direction::Output).next().unwrap().unwrap()),
         expected
     );
     assert_eq!(ports.ports(Direction::Output).clone().count(), 1);
     assert_eq!(
-        ports.get(1, Direction::Output).unwrap(),
-        None,
+        ports.port(1, Direction::Output).unwrap_err().kind(),
+        ErrorKind::NotFound,
         "no such index"
     );
     assert_eq!(
-        ports.get(0, Direction::Input).unwrap(),
-        None,
+        ports.port(0, Direction::Input).unwrap_err().kind(),
+        ErrorKind::NotFound,
         "an instrument has no input"
     );
 
@@ -99,8 +92,7 @@ fn audio_ports_are_described_as_the_plugin_declared_them() {
     let input = effect
         .audio_ports()
         .unwrap()
-        .get(0, Direction::Input)
-        .unwrap()
+        .port(0, Direction::Input)
         .unwrap();
     assert_eq!((input.id, input.in_place_pair), (id(10), Some(id(20))));
 }
@@ -112,7 +104,7 @@ fn a_port_name_that_is_not_utf8_is_refused_never_repaired() {
     lib.set_fault(fault::BAD_PORT_NAME);
     let ports = plugin.audio_ports().unwrap();
     assert_eq!(
-        ports.get(0, Direction::Output).unwrap_err().kind(),
+        ports.port(0, Direction::Output).unwrap_err().kind(),
         ErrorKind::Malformed
     );
     assert_eq!(
@@ -207,10 +199,13 @@ fn port_configurations_are_listed_selected_and_read_back() {
 
     let info = plugin.audio_ports_config_info().unwrap();
     assert_eq!(info.current_config(), Some(id(200)));
-    let port = info.get(id(200), 0, Direction::Output).unwrap().unwrap();
+    let port = info.port(id(200), 0, Direction::Output).unwrap();
     assert_eq!((port.id, port.channel_count), (id(2), 1));
     assert_eq!(port.port_type, Some(PortType::Mono));
-    assert_eq!(info.get(id(200), 0, Direction::Input).unwrap(), None);
+    assert_eq!(
+        info.port(id(200), 0, Direction::Input).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
 }
 
 #[test]
@@ -394,16 +389,16 @@ fn note_ports_are_described_as_the_plugin_declared_them() {
         NoteDialect::Clap,
         "notes in".to_owned(),
     );
-    assert_eq!(
-        ports.get(0, Direction::Input).unwrap().as_ref().map(fields),
-        Some(expected.clone())
-    );
+    assert_eq!(fields(&ports.port(0, Direction::Input).unwrap()), expected);
     assert_eq!(
         fields(&ports.ports(Direction::Input).next().unwrap().unwrap()),
         expected
     );
-    assert_eq!(ports.get(0, Direction::Output).unwrap().unwrap().id, id(6));
-    assert_eq!(ports.get(1, Direction::Input).unwrap(), None);
+    assert_eq!(ports.port(0, Direction::Output).unwrap().id, id(6));
+    assert_eq!(
+        ports.port(1, Direction::Input).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
 }
 
 #[test]
@@ -413,7 +408,7 @@ fn a_preferred_dialect_that_is_two_dialects_is_refused() {
     lib.set_fault(fault::BAD_PREFERRED_DIALECT);
     let ports = plugin.note_ports().unwrap();
     assert_eq!(
-        ports.get(0, Direction::Input).unwrap_err().kind(),
+        ports.port(0, Direction::Input).unwrap_err().kind(),
         ErrorKind::Malformed
     );
     assert_eq!(

@@ -133,7 +133,7 @@ use clap_sys::ext::audio_ports::{
 use clap_sys::ext::surround::CLAP_PORT_SURROUND;
 use clap_sys::id::CLAP_INVALID_ID;
 
-use crate::error::Error;
+use crate::error::{Error, ErrorKind};
 use crate::ext::{View, Walk, field};
 use crate::id::Id;
 use crate::plugin::Main;
@@ -426,7 +426,7 @@ impl AudioPortInfo {
 ///     let Some(ports) = plugin.audio_ports() else {
 ///         return Ok(None);
 ///     };
-///     Ok(ports.get(0, Direction::Output)?.map(|port| port.channel_count))
+///     Ok(ports.port(0, Direction::Output).ok().map(|port| port.channel_count))
 /// }
 /// # let _ = main_output_channels;
 /// ```
@@ -470,12 +470,13 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
         }
     }
 
-    /// The port `index` in one direction (`[main-thread]`); `Ok(None)` when the plugin has no such port.
+    /// The port `index` in one direction (`[main-thread]`).
     ///
     /// `index` is the position `process` names the port by, not [`AudioPortInfo::id`].
     ///
     /// # Errors
     ///
+    /// [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) when the plugin has no such port;
     /// [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when the port's id is `CLAP_INVALID_ID` or a
     /// string is not UTF-8.
     ///
@@ -487,17 +488,21 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
     ///
     /// # fn demo(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
     /// if let Some(ports) = plugin.audio_ports() {
-    ///     if let Some(port) = ports.get(0, Direction::Input)? {
+    ///     if let Ok(port) = ports.port(0, Direction::Input) {
     ///         println!("{}: {} channels", port.name, port.channel_count);
     ///     }
     /// }
     /// # Ok(())
     /// # }
     /// ```
-    pub fn get(&self, index: u32, direction: Direction) -> Result<Option<AudioPortInfo>, Error> {
-        let Some(get) = self.view.ext().get else {
-            return Ok(None);
+    pub fn port(&self, index: u32, direction: Direction) -> Result<AudioPortInfo, Error> {
+        let not_found = || {
+            Error::new(
+                ErrorKind::NotFound,
+                "read an audio port: the plugin has no such port",
+            )
         };
+        let get = self.view.ext().get.ok_or_else(not_found)?;
         let mut info = EMPTY_INFO;
         // SAFETY: the plugin's own function; `info` is a writable `clap_audio_port_info`.
         let found = unsafe {
@@ -508,7 +513,10 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
                 &raw mut info,
             )
         };
-        found.then(|| AudioPortInfo::read(&info)).transpose()
+        if !found {
+            return Err(not_found());
+        }
+        AudioPortInfo::read(&info)
     }
 }
 
@@ -540,18 +548,22 @@ impl<C> fmt::Debug for AudioPortInfos<'_, '_, C> {
     }
 }
 
+/// A port missing below the plugin's own count is the plugin's fault, not an absent index.
+fn below_count(error: Error) -> Error {
+    if error.kind() == ErrorKind::NotFound {
+        Error::malformed("read an audio port: the plugin has no port for an index below its count")
+    } else {
+        error
+    }
+}
+
 impl<C: Main> Iterator for AudioPortInfos<'_, '_, C> {
     type Item = Result<AudioPortInfo, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
         let (view, index) = self.walk.step()?;
         let main_seen = &mut self.main_seen;
-        Some(view.get(index, self.direction).and_then(|port| {
-            let port = port.ok_or_else(|| {
-                Error::malformed(
-                    "read an audio port: the plugin has no port for an index below its count",
-                )
-            })?;
+        Some(view.port(index, self.direction).map_err(below_count).and_then(|port| {
             if port.flags.contains(AudioPortFlags::IS_MAIN) {
                 if *main_seen {
                     return Err(Error::malformed(

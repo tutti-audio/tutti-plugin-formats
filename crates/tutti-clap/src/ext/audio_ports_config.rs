@@ -287,7 +287,7 @@ impl FusedIterator for Configs<'_, '_> {}
 ///     let Some(config) = info.current_config() else {
 ///         return Ok(None);
 ///     };
-///     Ok(info.get(config, 0, Direction::Output)?.map(|port| port.channel_count))
+///     Ok(info.port(config, 0, Direction::Output).ok().map(|port| port.channel_count))
 /// }
 /// # let _ = selected_main_output;
 /// ```
@@ -321,19 +321,18 @@ impl<C: Main> PluginAudioPortsConfigInfo<'_, C> {
     }
 
     /// The port `port_index` of configuration `config_id` (`[main-thread]`), as
-    /// [`PluginAudioPorts::get`](crate::ext::audio_ports::PluginAudioPorts::get) answers; `Ok(None)` when
-    /// there is none.
+    /// [`PluginAudioPorts::port`](crate::ext::audio_ports::PluginAudioPorts::port) answers.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Malformed`] when the plugin has no `get`, the port's id is `CLAP_INVALID_ID` or a string is
+    /// [`ErrorKind::NotFound`] when the plugin has no such port; [`ErrorKind::Malformed`] when the plugin has no `get`, the port's id is `CLAP_INVALID_ID` or a string is
     /// not UTF-8.
-    pub fn get(
+    pub fn port(
         &self,
         config_id: Id,
         port_index: u32,
         direction: Direction,
-    ) -> Result<Option<AudioPortInfo>, Error> {
+    ) -> Result<AudioPortInfo, Error> {
         let Some(get) = self.view.ext().get else {
             return Err(Error::new(
                 ErrorKind::Malformed,
@@ -351,6 +350,12 @@ impl<C: Main> PluginAudioPortsConfigInfo<'_, C> {
                 &raw mut info,
             )
         };
-        found.then(|| AudioPortInfo::read(&info)).transpose()
+        if !found {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                "read an audio port of a configuration: the plugin has no such port",
+            ));
+        }
+        AudioPortInfo::read(&info)
     }
 }

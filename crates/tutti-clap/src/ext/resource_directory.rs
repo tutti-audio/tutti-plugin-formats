@@ -46,7 +46,7 @@
 //! ```no_run
 //! use std::path::Path;
 //!
-//! use tutti_clap::ext::resource_directory::DirectoryAccess;
+//! use tutti_clap::ext::resource_directory::{Collect, DirectoryAccess};
 //! use tutti_clap::host::HostEvent;
 //! use tutti_clap::plugin::{Inactive, Plugin};
 //!
@@ -62,7 +62,7 @@
 //!             let _ = std::fs::create_dir_all(&dir);
 //!             if let Some(mut resources) = plugin.resource_directory() {
 //!                 resources.set_directory(Some(&dir), access)?;
-//!                 resources.collect(false);
+//!                 resources.collect(Collect::UserContent);
 //!             }
 //!         }
 //!     }
@@ -118,6 +118,17 @@ impl DirectoryAccess {
             Self::Exclusive
         }
     }
+}
+
+/// What [`PluginResourceDirectory::collect`] asks the plugin to put into the directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Collect {
+    /// Every resource, the plugin's factory content included.
+    All,
+    /// The resources that are not factory content.
+    UserContent,
 }
 
 bitflags::bitflags! {
@@ -208,13 +219,13 @@ impl<C: Main> PluginResourceDirectory<'_, C> {
         Ok(())
     }
 
-    /// Asks the plugin to put its resources into the directory (`[main-thread]`); `all` includes its
-    /// factory content. Does nothing when the plugin has no `collect`; CLAP's call returns nothing, so there
+    /// Asks the plugin to put its resources into the directory (`[main-thread]`); `what` says whether
+    /// its factory content is included. Does nothing when the plugin has no `collect`; CLAP's call returns nothing, so there
     /// is no error to report.
-    pub fn collect(&mut self, all: bool) {
+    pub fn collect(&mut self, what: Collect) {
         if let Some(collect) = self.view.ext().collect {
             // SAFETY: the plugin's own function, on the main thread.
-            unsafe { collect(self.view.plugin(), all) };
+            unsafe { collect(self.view.plugin(), what == Collect::All) };
         }
     }
 

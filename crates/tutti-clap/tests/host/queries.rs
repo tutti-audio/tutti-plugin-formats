@@ -400,8 +400,7 @@ fn a_fixed_size_name_with_no_nul_is_read_to_the_end_of_its_field_and_no_further(
     let port = plugin
         .audio_ports()
         .unwrap()
-        .get(0, tutti_clap::ext::audio_ports::Direction::Output)
-        .unwrap()
+        .port(0, tutti_clap::ext::audio_ports::Direction::Output)
         .unwrap();
     assert_eq!(port.name, name);
     let infos: Vec<_> = plugin.params().unwrap().iter().collect();
