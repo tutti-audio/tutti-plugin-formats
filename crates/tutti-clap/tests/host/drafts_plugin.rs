@@ -359,7 +359,7 @@ fn trigger_address() -> NoteAddress {
 fn a_trigger_event_carries_its_cookie_until_a_rescan_all_ends_the_trigger_epoch() {
     let lib = Lib::plain();
     lib.set_draft_exts(ext::ALL);
-    let host: Host = host().offer(HostExtensions::TRIGGERS | HostExtensions::PARAMS);
+    let host: Host = host().with_extensions(HostExtensions::TRIGGERS | HostExtensions::PARAMS);
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     let cookie = plugin
         .triggers()
@@ -486,7 +486,7 @@ fn a_tuning_change_reaches_the_plugin() {
 fn undo_deltas_are_read_and_applied_and_the_context_needs_a_subscription() {
     let lib = Lib::plain();
     lib.set_draft_exts(ext::ALL);
-    let host = host().offer(HostExtensions::UNDO);
+    let host = host().with_extensions(HostExtensions::UNDO);
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     let mut delta = plugin.undo_delta().unwrap();
     let properties = delta.delta_properties();

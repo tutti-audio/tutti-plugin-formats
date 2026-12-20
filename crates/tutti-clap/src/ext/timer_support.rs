@@ -11,7 +11,7 @@
 //! # Using it
 //!
 //! 1. Offer [`HostExtensions::TIMER_SUPPORT`](crate::host::HostExtensions::TIMER_SUPPORT) with
-//!    [`Host::offer`](crate::host::Host::offer).
+//!    [`Host::with_extensions`](crate::host::Host::with_extensions).
 //! 2. After [`Changed::TIMERS`](crate::host::Changed::TIMERS) shows in
 //!    [`Notices::changed`](crate::host::Notices::changed), read [`Plugin::timers`](crate::plugin::Plugin::timers)
 //!    and (re)schedule each [`Timer`] on the app's event loop with its period.

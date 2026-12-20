@@ -2,7 +2,7 @@
 //!
 //! A plugin that can split its work into independent tasks asks the host to run them on the host's own
 //! threads, so it does not start threads of its own. This extension is host-side only: the app implements
-//! [`HostThreadPool`] and registers it with [`Host::offer_thread_pool`](crate::host::Host::offer_thread_pool).
+//! [`HostThreadPool`] and registers it with [`Host::with_thread_pool`](crate::host::Host::with_thread_pool).
 //! The plugin's side, `exec`, is called by the binding inside the host's `request_exec`; the crate has no
 //! public view of it.
 //!
@@ -10,7 +10,7 @@
 //!
 //! 1. Implement [`HostThreadPool::request_exec`]: run `task(i)` for each `i` in `0..tasks`, on any of the app's
 //!    threads, and return when all of them have returned.
-//! 2. Register the pool with [`Host::offer_thread_pool`](crate::host::Host::offer_thread_pool) before the plugins
+//! 2. Register the pool with [`Host::with_thread_pool`](crate::host::Host::with_thread_pool) before the plugins
 //!    are made. A plugin that asks for tasks from `process` then calls the pool on the audio thread.
 //!
 //! # What the host must do
@@ -28,7 +28,7 @@
 //!
 //! ```
 //! use tutti_clap::ext::thread_pool::HostThreadPool;
-//! use tutti_clap::host::{Host, HostInfo};
+//! use tutti_clap::host::Host;
 //! use tutti_clap::plugin::InstanceId;
 //! use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
 //!
@@ -43,9 +43,9 @@
 //!
 //! // SAFETY: this example's thread stands in for the main thread.
 //! let main = unsafe { MainThreadMarker::new_unchecked() };
-//! let host = Host::new(main, &HostInfo::new("my-host", "0.1"))
+//! let host = Host::new(main, "my-host", "0.1")
 //!     .expect("a host with plain strings")
-//!     .offer_thread_pool(Inline);
+//!     .with_thread_pool(Inline);
 //! # let _ = host;
 //! ```
 
@@ -57,7 +57,7 @@ use crate::plugin::{InstanceId, PluginPtr};
 
 /// The app's threads, running the tasks a plugin asks for from inside its `process` (`clap_host_thread_pool`).
 ///
-/// Offered to a plugin by [`Host::offer_thread_pool`](crate::host::Host::offer_thread_pool); it is called on the audio
+/// Offered to a plugin by [`Host::with_thread_pool`](crate::host::Host::with_thread_pool); it is called on the audio
 /// thread, so it must not allocate, lock or wait beyond what the hand-off to its threads takes (CLAP warns that
 /// a pool may break hard real-time rules).
 ///

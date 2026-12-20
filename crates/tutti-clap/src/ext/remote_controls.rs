@@ -17,7 +17,7 @@
 //! # What the host must do
 //!
 //! A host that offers [`HostExtensions::REMOTE_CONTROLS`](crate::host::HostExtensions::REMOTE_CONTROLS) with
-//! [`Host::offer`](crate::host::Host::offer) promises two things:
+//! [`Host::with_extensions`](crate::host::Host::with_extensions) promises two things:
 //!
 //! - Scan [`pages`](PluginRemoteControls::pages) again after
 //!   [`Changed::REMOTE_CONTROLS`](crate::host::Changed::REMOTE_CONTROLS) shows in

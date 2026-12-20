@@ -47,7 +47,7 @@ fn each_new_duty_offers_its_extension_under_its_ids_and_nothing_else() {
     ];
     for (flag, expected) in table {
         let lib = Lib::plain();
-        let _plugin = make_with(&lib, &host().offer(flag), INSTRUMENT, None);
+        let _plugin = make_with(&lib, &host().with_extensions(flag), INSTRUMENT, None);
         assert_eq!(indices_offered(&lib), expected, "{flag:?}");
     }
 }

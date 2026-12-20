@@ -28,7 +28,7 @@
 //! # What the host must do
 //!
 //! A host that offers [`HostExtensions::PARAMS`](crate::host::HostExtensions::PARAMS) with
-//! [`Host::offer`](crate::host::Host::offer) promises the plugin three things:
+//! [`Host::with_extensions`](crate::host::Host::with_extensions) promises the plugin three things:
 //!
 //! - After [`Notices::params`](crate::host::Notices::params) is not empty (read with
 //!   [`Plugin::take_notices`](crate::plugin::Plugin::take_notices)), re-read what it names:

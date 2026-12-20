@@ -23,7 +23,7 @@
 //! # The host's side
 //!
 //! A plugin tells the host its channel map changed with `clap_host_surround::changed`. The app offers it with
-//! [`Host::offer`](crate::host::Host::offer) and [`HostExtensions::SURROUND`]; the plugin is deactivated when
+//! [`Host::with_extensions`](crate::host::Host::with_extensions) and [`HostExtensions::SURROUND`]; the plugin is deactivated when
 //! it calls. The app's duty is to read the channel maps again when [`Notices::changed`] holds
 //! [`Changed::SURROUND`], and [deactivate](crate::plugin::Plugin::deactivate) and activate the plugin if it
 //! uses the new layout.

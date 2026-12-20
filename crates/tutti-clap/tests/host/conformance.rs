@@ -90,7 +90,7 @@ fn the_surround_channel_map_is_readable_on_an_active_plugin() {
 #[test]
 fn a_timer_of_period_zero_is_refused_and_registers_nothing() {
     let lib = Lib::plain();
-    let host = host().offer(HostExtensions::TIMER_SUPPORT);
+    let host = host().with_extensions(HostExtensions::TIMER_SUPPORT);
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     assert_eq!(lib.host_call(1, op::TIMER_REGISTER, 0), -2);
     assert!(plugin.timers().is_empty());

@@ -5,7 +5,7 @@
 //! plugin side is [`PluginGui`]; the host side is split by what the answer needs: `resize_hints_changed` and
 //! `closed` are [`GuiNotices`] in [`Notices`](crate::host::Notices); `request_resize`, `request_show` and
 //! `request_hide` answer, so they call the app's [`HostGui`], registered with
-//! [`Host::offer_gui`](crate::host::Host::offer_gui).
+//! [`Host::with_gui`](crate::host::Host::with_gui).
 //!
 //! # Using it
 //!
@@ -36,7 +36,7 @@
 //!
 //! # What the host must do
 //!
-//! Registering a [`HostGui`] with [`Host::offer_gui`](crate::host::Host::offer_gui) offers `clap.gui` to the
+//! Registering a [`HostGui`] with [`Host::with_gui`](crate::host::Host::with_gui) offers `clap.gui` to the
 //! plugins made with that host and promises these:
 //!
 //! - Answer `request_resize` on the main thread: [`HostGui::request_resize`] returns true if the size is
@@ -353,7 +353,7 @@ pub struct GuiNotices {
 
 /// The app's answers to a plugin's gui requests, called on the instance's main thread inside the plugin's call.
 ///
-/// Register it with [`Host::offer_gui`](crate::host::Host::offer_gui) before the plugin is made: registering it offers
+/// Register it with [`Host::with_gui`](crate::host::Host::with_gui) before the plugin is made: registering it offers
 /// `clap.gui` to the plugins. Every call carries the [`InstanceId`] of the plugin that made it.
 ///
 /// A call made on another thread does not reach the trait (see [`GuiNotices`]), nor does a

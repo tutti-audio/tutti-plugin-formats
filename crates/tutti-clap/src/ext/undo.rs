@@ -16,7 +16,7 @@
 //! # The host's duty
 //!
 //! Offer `clap.undo/4` with [`HostExtensions::UNDO`](crate::host::HostExtensions::UNDO) in
-//! [`Host::offer`](crate::host::Host::offer), then read [`HostEvent::Undo`](crate::host::HostEvent::Undo)
+//! [`Host::with_extensions`](crate::host::Host::with_extensions), then read [`HostEvent::Undo`](crate::host::HostEvent::Undo)
 //! from [`Plugin::host_events`](crate::plugin::Plugin::host_events), in order, on the main thread:
 //!
 //! - [`BeginChange`](UndoEvent::BeginChange): a long change (a drag) starts. Until a

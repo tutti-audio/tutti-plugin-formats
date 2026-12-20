@@ -163,7 +163,7 @@ fn latency_is_read_only_after_the_job_ran_and_succeeded() {
 fn a_refused_activation_ends_the_scratch_reservation_it_made() {
     let lib = lib();
     let pool = ScratchPool::new(4096, 1).unwrap();
-    let host = host().offer_scratch(pool);
+    let host = host().with_scratch(pool);
     let (plugin, job) = activating(make_with(&lib, &host, INSTRUMENT, None));
     lib.set_draft_mode(mode::RESERVE_ON_ACTIVATE | mode::BG_REFUSE);
     lib.set_draft_arg(0, 1000);
@@ -424,7 +424,7 @@ fn a_drop_cancels_a_running_job_and_waits_for_its_call_before_destroying_the_plu
 fn a_scratch_reservation_inside_the_job_is_accepted_and_one_past_the_pool_is_not() {
     for (bytes, expected) in [(2048, 1), (1 << 20, 0)] {
         let lib = lib();
-        let host = host().offer_scratch(ScratchPool::new(4096, 1).unwrap());
+        let host = host().with_scratch(ScratchPool::new(4096, 1).unwrap());
         let (plugin, job) = activating(make_with(&lib, &host, INSTRUMENT, None));
         lib.set_draft_mode(mode::RESERVE_ON_ACTIVATE);
         lib.set_draft_arg(0, bytes);

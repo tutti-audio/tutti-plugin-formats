@@ -9,7 +9,7 @@
 //!
 //! 1. Offer the extension with
 //!    [`HostExtensions::TRANSPORT_CONTROL`](crate::host::HostExtensions::TRANSPORT_CONTROL) in
-//!    [`Host::offer`](crate::host::Host::offer).
+//!    [`Host::with_extensions`](crate::host::Host::with_extensions).
 //! 2. Read the requests, in order, from
 //!    [`Plugin::host_events`](crate::plugin::Plugin::host_events) as
 //!    [`HostEvent::Transport`](crate::host::HostEvent::Transport) holding a [`TransportRequest`], on the main

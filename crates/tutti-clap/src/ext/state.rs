@@ -22,7 +22,7 @@
 //! # What the host must do
 //!
 //! A host that offers [`HostExtensions::STATE`](crate::host::HostExtensions::STATE) with
-//! [`Host::offer`](crate::host::Host::offer) promises to save the plugin's state again after
+//! [`Host::with_extensions`](crate::host::Host::with_extensions) promises to save the plugin's state again after
 //! [`Changed::STATE_DIRTY`](crate::host::Changed::STATE_DIRTY) shows in
 //! [`Notices::changed`](crate::host::Notices::changed) (the plugin called `mark_dirty`): it marks its
 //! project as modified, or saves at once.

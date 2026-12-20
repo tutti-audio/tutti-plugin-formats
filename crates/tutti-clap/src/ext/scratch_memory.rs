@@ -8,7 +8,7 @@
 //!
 //! # The host's duty
 //!
-//! Make a [`ScratchPool`] and offer it with [`Host::offer_scratch`](crate::host::Host::offer_scratch); the
+//! Make a [`ScratchPool`] and offer it with [`Host::with_scratch`](crate::host::Host::with_scratch); the
 //! extension is then offered to every plugin made with that host, and the plugins share the pool. There is
 //! no [`HostExtensions`](crate::host::HostExtensions) flag and no event to read: the binding answers the
 //! plugin's `reserve` and `access` itself. Size the pool for the largest request a plugin may make
@@ -37,13 +37,13 @@
 //!
 //! ```no_run
 //! use tutti_clap::ext::scratch_memory::ScratchPool;
-//! use tutti_clap::host::{Host, HostInfo};
+//! use tutti_clap::host::Host;
 //! use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
 //!
 //! // One mebibyte of scratch for the audio thread and three thread-pool workers.
 //! fn host(main: MainThreadMarker) -> Result<Host, tutti_clap::Error> {
 //!     let pool = ScratchPool::new(1 << 20, 4)?;
-//!     Ok(Host::new(main, &HostInfo::new("demo", "1"))?.offer_scratch(pool))
+//!     Ok(Host::new(main, "demo", "1")?.with_scratch(pool))
 //! }
 //! # let _ = host;
 //! ```

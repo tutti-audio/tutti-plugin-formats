@@ -44,7 +44,7 @@
 //! use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
 //! use tutti_clap::entry::Entry;
 //! use tutti_clap::events::EventCapacity;
-//! use tutti_clap::host::{Host, HostInfo, Requests};
+//! use tutti_clap::host::{Host, Requests};
 //! use tutti_clap::plugin_features::AUDIO_EFFECT;
 //! use tutti_clap::process::Process;
 //! use tutti_clap::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
@@ -67,7 +67,7 @@
 //!
 //! // 3. Make a host (on the main thread: the marker is the proof) and create the plugin with it.
 //! let main = MainThreadMarker::new().ok_or("not on the main thread")?;
-//! let host = Host::new(main, &HostInfo::new("my-host", "0.1"))?;
+//! let host = Host::new(main, "my-host", "0.1")?;
 //! let plugin = factory.create_plugin(&host, &descriptor.id, None)?;
 //!
 //! // 4. Activate it: this splits the main-thread handle from the audio-thread `Processor`. A refused
@@ -687,7 +687,7 @@
 //! |---|---|---|
 //! | [`entry`] | `entry.h` | [`Entry`](entry::Entry): load and initialize a library |
 //! | [`factory`] | `factory/` | [`plugin_factory`](factory::plugin_factory), [`preset_discovery`](factory::preset_discovery) and, with `unstable-drafts`, `plugin_invalidation` and `plugin_state_converter` |
-//! | [`host`] | `host.h` | [`Host`](host::Host), [`HostInfo`](host::HostInfo), [`Notices`](host::Notices), [`HostEvent`](host::HostEvent) and the host extension flags |
+//! | [`host`] | `host.h` | [`Host`](host::Host), [`Notices`](host::Notices), [`HostEvent`](host::HostEvent) and the host extension flags |
 //! | [`plugin`] | `plugin.h` | [`Plugin`](plugin::Plugin), [`Processor`](plugin::Processor), [`AudioThread`](plugin::AudioThread), [`Descriptor`](plugin::Descriptor) |
 //! | [`process`] | `process.h` | [`Process`](process::Process), [`OutEvents`](process::OutEvents), [`ProcessStatus`](process::ProcessStatus) |
 //! | [`audio_buffer`] | `audio-buffer.h` | one port's planar buffer for one block |

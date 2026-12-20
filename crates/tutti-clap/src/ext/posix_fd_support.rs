@@ -10,7 +10,7 @@
 //! # Using it
 //!
 //! 1. Offer [`HostExtensions::POSIX_FD_SUPPORT`](crate::host::HostExtensions::POSIX_FD_SUPPORT) with
-//!    [`Host::offer`](crate::host::Host::offer).
+//!    [`Host::with_extensions`](crate::host::Host::with_extensions).
 //! 2. After [`Changed::FDS`](crate::host::Changed::FDS) shows in
 //!    [`Notices::changed`](crate::host::Notices::changed), read [`Plugin::fds`](crate::plugin::Plugin::fds)
 //!    and set the app's watches to match: each entry is a descriptor and the [`PosixFdFlags`] the plugin

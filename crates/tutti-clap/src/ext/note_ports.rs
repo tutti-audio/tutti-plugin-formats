@@ -21,7 +21,7 @@
 //! # The host's side
 //!
 //! The plugin asks which dialects the host sends, and tells the host its ports changed. Both exist only when the
-//! app offers them with [`Host::offer_note_ports`](crate::host::Host::offer_note_ports), which takes the
+//! app offers them with [`Host::with_note_ports`](crate::host::Host::with_note_ports), which takes the
 //! [`NoteDialects`] the app can send: `supported_dialects` answers with exactly that set. When
 //! [`Notices::note_ports`](crate::host::Notices::note_ports) is not empty after
 //! [`Plugin::take_notices`](crate::plugin::Plugin::take_notices), read the ports again: for

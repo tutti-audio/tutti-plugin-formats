@@ -33,7 +33,7 @@ fn scratch_records(lib: &Lib) -> Vec<[i64; 4]> {
 #[test]
 fn the_slot_is_one_aligned_writable_pointer_for_the_whole_call_and_costs_no_allocation() {
     let lib = lib();
-    let host = host().offer_scratch(ScratchPool::new(POOL, 2).unwrap());
+    let host = host().with_scratch(ScratchPool::new(POOL, 2).unwrap());
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     lib.set_draft_arg(0, 1000);
     lib.set_draft_mode(mode::RESERVE_ON_ACTIVATE | mode::ACCESS_IN_PROCESS);
@@ -50,7 +50,7 @@ fn the_slot_is_one_aligned_writable_pointer_for_the_whole_call_and_costs_no_allo
 #[test]
 fn a_claimed_slot_is_released_at_the_end_of_the_call_so_a_one_slot_pool_serves_every_block() {
     let lib = lib();
-    let host = host().offer_scratch(ScratchPool::new(POOL, 1).unwrap());
+    let host = host().with_scratch(ScratchPool::new(POOL, 1).unwrap());
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     lib.set_draft_arg(0, 1000);
     lib.set_draft_mode(mode::RESERVE_ON_ACTIVATE | mode::ACCESS_IN_PROCESS);
@@ -68,7 +68,7 @@ fn a_call_past_the_last_slot_gets_null_while_the_other_holds_it() {
     let lib = lib();
     let pool = ScratchPool::new(POOL, 1).unwrap();
     assert_eq!((pool.bytes(), pool.slots()), (POOL, 1));
-    let host = host().offer_scratch(pool);
+    let host = host().with_scratch(pool);
     let first = make_with(&lib, &host, INSTRUMENT, None);
     let second = make_with(&lib, &host, INSTRUMENT, None);
     lib.set_draft_arg(0, 1000);
@@ -109,7 +109,7 @@ fn a_call_past_the_last_slot_gets_null_while_the_other_holds_it() {
 /// Two instances hold the two slots of one pool at once, each filling the whole slot with its own byte.
 fn two_holders_fill(pool_bytes: usize) -> Vec<[i64; 3]> {
     let lib = lib();
-    let host = host().offer_scratch(ScratchPool::new(pool_bytes, 2).unwrap());
+    let host = host().with_scratch(ScratchPool::new(pool_bytes, 2).unwrap());
     let first = make_with(&lib, &host, INSTRUMENT, None);
     let second = make_with(&lib, &host, INSTRUMENT, None);
     lib.set_draft_arg(0, pool_bytes as i64);
@@ -164,7 +164,7 @@ fn two_holders_get_slots_that_are_aligned_apart_by_the_size_and_keep_their_whole
 #[test]
 fn without_a_reservation_access_is_null_even_inside_process() {
     let lib = lib();
-    let host = host().offer_scratch(ScratchPool::new(POOL, 2).unwrap());
+    let host = host().with_scratch(ScratchPool::new(POOL, 2).unwrap());
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     let (mut plugin, mut processor) = activate(plugin);
     lib.set_draft_mode(mode::ACCESS_IN_PROCESS);
@@ -176,7 +176,7 @@ fn without_a_reservation_access_is_null_even_inside_process() {
 #[test]
 fn outside_a_process_or_pool_call_access_is_null_and_without_a_pool_nothing_is_offered() {
     let lib = lib();
-    let host = host().offer_scratch(ScratchPool::new(POOL, 2).unwrap());
+    let host = host().with_scratch(ScratchPool::new(POOL, 2).unwrap());
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     assert_eq!(plugin.counts().wrong_thread_calls, 0);
     assert_eq!(
@@ -205,7 +205,7 @@ fn a_reservation_is_taken_only_while_activating_and_within_the_pools_size() {
     let cases = [(1000, 1), (POOL as i64, 1), (POOL as i64 + 1, 0), (0, 0)];
     for (bytes, expected) in cases {
         let lib = lib();
-        let host = host().offer_scratch(ScratchPool::new(POOL, 2).unwrap());
+        let host = host().with_scratch(ScratchPool::new(POOL, 2).unwrap());
         let plugin = make_with(&lib, &host, INSTRUMENT, None);
         lib.set_draft_mode(mode::RESERVE_ON_ACTIVATE);
         lib.set_draft_arg(0, bytes);
@@ -246,7 +246,7 @@ fn the_last_reservation_replaces_the_ones_before_and_a_refused_one_ends_them() {
     ];
     for (first, second, answers, slot) in cases {
         let lib = lib();
-        let host = host().offer_scratch(ScratchPool::new(POOL, 2).unwrap());
+        let host = host().with_scratch(ScratchPool::new(POOL, 2).unwrap());
         let plugin = make_with(&lib, &host, INSTRUMENT, None);
         lib.set_draft_arg(0, first);
         lib.set_draft_arg(2, second);
@@ -268,7 +268,7 @@ fn the_last_reservation_replaces_the_ones_before_and_a_refused_one_ends_them() {
 #[test]
 fn deactivating_releases_the_reservation_and_a_new_activation_starts_with_none() {
     let lib = lib();
-    let host = host().offer_scratch(ScratchPool::new(POOL, 2).unwrap());
+    let host = host().with_scratch(ScratchPool::new(POOL, 2).unwrap());
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     lib.set_draft_arg(0, 1000);
     lib.set_draft_mode(mode::RESERVE_ON_ACTIVATE | mode::ACCESS_IN_PROCESS);
@@ -318,8 +318,8 @@ impl HostThreadPool for Elsewhere {
 fn task_slots(pool: impl HostThreadPool + 'static, slots: usize) -> Vec<(i64, i64, i64)> {
     let lib = lib();
     let host = host()
-        .offer_scratch(ScratchPool::new(POOL, slots).unwrap())
-        .offer_thread_pool(pool);
+        .with_scratch(ScratchPool::new(POOL, slots).unwrap())
+        .with_thread_pool(pool);
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     lib.set_draft_arg(0, 1000);
     lib.set_draft_mode(mode::RESERVE_ON_ACTIVATE | mode::ACCESS_IN_TASK);

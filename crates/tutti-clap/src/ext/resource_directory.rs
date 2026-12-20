@@ -11,7 +11,7 @@
 //! # The host's duty
 //!
 //! 1. Offer the extension with
-//!    [`Host::offer_resource_directories`](crate::host::Host::offer_resource_directories), naming the
+//!    [`Host::with_resource_directories`](crate::host::Host::with_resource_directories), naming the
 //!    [`DirectoryAccesses`] the app serves. A plugin's request for an access the app never offered is
 //!    answered false and is not queued.
 //! 2. Read [`HostEvent::RequestDirectory`](crate::host::HostEvent::RequestDirectory) and
@@ -132,9 +132,9 @@ pub enum Collect {
 }
 
 bitflags::bitflags! {
-    /// A set of [`DirectoryAccess`]es: the ones the app serves ([`Host::offer_resource_directories`]).
+    /// A set of [`DirectoryAccess`]es: the ones the app serves ([`Host::with_resource_directories`]).
     ///
-    /// [`Host::offer_resource_directories`]: crate::host::Host::offer_resource_directories
+    /// [`Host::with_resource_directories`]: crate::host::Host::with_resource_directories
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct DirectoryAccesses: u8 {

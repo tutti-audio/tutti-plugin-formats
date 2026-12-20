@@ -10,7 +10,7 @@
 //!
 //! 1. Offer the extension with
 //!    [`HostExtensions::FLUSH_EVENTS`](crate::host::HostExtensions::FLUSH_EVENTS) in
-//!    [`Host::offer`](crate::host::Host::offer). Without it a plugin cannot ask for a flush.
+//!    [`Host::with_extensions`](crate::host::Host::with_extensions). Without it a plugin cannot ask for a flush.
 //! 2. Take the view with [`Plugin::flush_events`](crate::plugin::Plugin::flush_events) on an inactive
 //!    plugin (`[main-thread & !active]`), or with
 //!    [`AudioThread::flush_events`](crate::plugin::AudioThread::flush_events) on the audio thread of an

@@ -15,7 +15,7 @@
 //! # What the host must do
 //!
 //! A host that offers [`HostExtensions::NOTE_NAME`](crate::host::HostExtensions::NOTE_NAME) with
-//! [`Host::offer`](crate::host::Host::offer) promises to scan the names again after
+//! [`Host::with_extensions`](crate::host::Host::with_extensions) promises to scan the names again after
 //! [`Changed::NOTE_NAME`](crate::host::Changed::NOTE_NAME) shows in
 //! [`Notices::changed`](crate::host::Notices::changed).
 //!

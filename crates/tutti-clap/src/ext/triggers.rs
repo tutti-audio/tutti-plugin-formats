@@ -10,7 +10,7 @@
 //! # Using it
 //!
 //! 1. Offer the extension with [`HostExtensions::TRIGGERS`](crate::host::HostExtensions::TRIGGERS) in
-//!    [`Host::offer`](crate::host::Host::offer).
+//!    [`Host::with_extensions`](crate::host::Host::with_extensions).
 //! 2. Take the view with [`Plugin::triggers`](crate::plugin::Plugin::triggers) on an inactive or an active
 //!    plugin (`[main-thread]`; `None` when the plugin has no such extension).
 //! 3. Walk the triggers with [`iter`](PluginTriggers::iter): each is a [`TriggerInfo`] with an id, flags

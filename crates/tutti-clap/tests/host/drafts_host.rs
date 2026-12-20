@@ -47,7 +47,7 @@ fn a_draft_extension_is_offered_only_when_the_app_offered_it() {
         | HostExtensions::MINI_CURVE_DISPLAY
         | HostExtensions::WEBVIEW;
     let lib = self::lib();
-    let _plugin = make_with(&lib, &host().offer(all), INSTRUMENT, None);
+    let _plugin = make_with(&lib, &host().with_extensions(all), INSTRUMENT, None);
     let offered: Vec<i64> = (0..DRAFT_HOST_EXTS.len())
         .map(|i| lib.host_call(1, op::HAS_DRAFT_EXT, i as i64))
         .collect();
@@ -60,7 +60,7 @@ fn a_hover_is_the_last_one_and_an_invalid_id_is_no_hover() {
     let lib = lib();
     let plugin = make_with(
         &lib,
-        &host().offer(HostExtensions::PARAM_HOVERED),
+        &host().with_extensions(HostExtensions::PARAM_HOVERED),
         INSTRUMENT,
         None,
     );
@@ -76,7 +76,7 @@ fn a_hover_is_the_last_one_and_an_invalid_id_is_no_hover() {
 #[test]
 fn params_origin_changed_and_a_flush_request_are_notices() {
     let lib = lib();
-    let host = host().offer(HostExtensions::PARAMS_ORIGIN | HostExtensions::FLUSH_EVENTS);
+    let host = host().with_extensions(HostExtensions::PARAMS_ORIGIN | HostExtensions::FLUSH_EVENTS);
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     lib.host_call(1, op::PARAMS_ORIGIN_CHANGED, 0);
     lib.host_call(1, op::FLUSH_REQUEST, 0);
@@ -104,7 +104,7 @@ fn every_transport_request_queues_what_the_plugin_asked() {
     let lib = lib();
     let mut plugin = make_with(
         &lib,
-        &host().offer(HostExtensions::TRANSPORT_CONTROL),
+        &host().with_extensions(HostExtensions::TRANSPORT_CONTROL),
         INSTRUMENT,
         None,
     );
@@ -156,7 +156,7 @@ fn every_transport_request_queues_what_the_plugin_asked() {
 fn the_transport_queue_is_ordered_and_a_full_one_counts_what_it_refused() {
     let lib = lib();
     let host = host()
-        .offer(HostExtensions::TRANSPORT_CONTROL)
+        .with_extensions(HostExtensions::TRANSPORT_CONTROL)
         .with_command_capacity(2);
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     for operation in [op::TRANSPORT_START, op::TRANSPORT_STOP, op::TRANSPORT_PAUSE] {
@@ -177,7 +177,12 @@ fn the_transport_queue_is_ordered_and_a_full_one_counts_what_it_refused() {
 #[test]
 fn undo_calls_become_ordered_events_and_a_bad_name_is_lost() {
     let lib = lib();
-    let mut plugin = make_with(&lib, &host().offer(HostExtensions::UNDO), INSTRUMENT, None);
+    let mut plugin = make_with(
+        &lib,
+        &host().with_extensions(HostExtensions::UNDO),
+        INSTRUMENT,
+        None,
+    );
     lib.host_call(1, op::UNDO_BEGIN, 0);
     lib.host_call(1, op::UNDO_CHANGE_MADE, 0);
     lib.host_call(1, op::UNDO_CHANGE_MADE, 1);
@@ -231,7 +236,7 @@ fn a_trigger_rescan_is_a_notice_and_a_clear_is_a_command() {
     let lib = lib();
     let mut plugin = make_with(
         &lib,
-        &host().offer(HostExtensions::TRIGGERS),
+        &host().with_extensions(HostExtensions::TRIGGERS),
         INSTRUMENT,
         None,
     );
@@ -256,7 +261,7 @@ fn mini_curve_hints_are_per_kind_and_a_hint_not_set_is_refused() {
     let lib = lib();
     let mut plugin = make_with(
         &lib,
-        &host().offer(HostExtensions::MINI_CURVE_DISPLAY),
+        &host().with_extensions(HostExtensions::MINI_CURVE_DISPLAY),
         INSTRUMENT,
         None,
     );
@@ -295,7 +300,7 @@ fn mini_curve_changes_and_dynamic_are_notices() {
     let lib = lib();
     let plugin = make_with(
         &lib,
-        &host().offer(HostExtensions::MINI_CURVE_DISPLAY),
+        &host().with_extensions(HostExtensions::MINI_CURVE_DISPLAY),
         INSTRUMENT,
         None,
     );
@@ -316,7 +321,7 @@ fn mini_curve_changes_and_dynamic_are_notices() {
 #[test]
 fn a_directory_request_is_served_when_the_app_serves_that_access() {
     let lib = lib();
-    let host = host().offer_resource_directories(DirectoryAccesses::SHARED);
+    let host = host().with_resource_directories(DirectoryAccesses::SHARED);
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     assert_eq!(
         lib.host_call(1, op::RESOURCE_REQUEST, 1),
@@ -355,7 +360,7 @@ fn a_webview_message_is_queued_whole_and_a_zero_length_one_is_a_message() {
     let lib = lib();
     let mut plugin = make_with(
         &lib,
-        &host().offer(HostExtensions::WEBVIEW),
+        &host().with_extensions(HostExtensions::WEBVIEW),
         INSTRUMENT,
         None,
     );
@@ -393,7 +398,7 @@ fn a_webview_message_is_queued_whole_and_a_zero_length_one_is_a_message() {
 fn a_message_past_the_hosts_byte_cap_is_refused_and_counted_and_copies_nothing() {
     let lib = lib();
     let host = host()
-        .offer(HostExtensions::WEBVIEW | HostExtensions::UNDO)
+        .with_extensions(HostExtensions::WEBVIEW | HostExtensions::UNDO)
         .with_max_message_bytes(10);
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     plugin
@@ -438,16 +443,12 @@ fn an_undo_change_past_the_byte_cap_is_refused_whole() {
 
 fn host_with_cap(bytes: usize) -> tutti_clap::host::Host {
     host()
-        .offer(HostExtensions::UNDO)
+        .with_extensions(HostExtensions::UNDO)
         .with_max_message_bytes(bytes)
 }
 
 #[test]
 fn the_default_byte_cap_is_64_kib() {
-    assert_eq!(
-        host().max_message_bytes(),
-        tutti_clap::host::DEFAULT_MAX_MESSAGE_BYTES
-    );
     assert_eq!(tutti_clap::host::DEFAULT_MAX_MESSAGE_BYTES, 64 * 1024);
 }
 
@@ -503,7 +504,7 @@ fn the_tuning_pool_is_answered_on_the_main_thread_and_the_audio_half_is_neutral_
             })
             .collect(),
     );
-    let host = host().offer_tuning(Tuning, pool);
+    let host = host().with_tuning(Tuning, pool);
     let _plugin = make_with(&lib, &host, INSTRUMENT, None);
     assert_eq!(lib.host_call(1, op::TUNING_COUNT, 0), 2);
     lib.records();
@@ -528,7 +529,7 @@ fn the_tuning_pool_is_answered_on_the_main_thread_and_the_audio_half_is_neutral_
 fn the_tuning_reaches_the_app_in_process_with_the_global_channel_and_is_neutral_out_of_range() {
     let lib = lib();
     let pool = Pool(Vec::new());
-    let host = host().offer_tuning(Tuning, pool);
+    let host = host().with_tuning(Tuning, pool);
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     lib.set_draft_mode(mode::TUNING_IN_PROCESS | mode::TUNING_EDGES);
     let (mut plugin, mut processor) = activate(plugin);
@@ -551,7 +552,7 @@ fn the_tuning_reaches_the_app_in_process_with_the_global_channel_and_is_neutral_
 #[test]
 fn an_empty_set_of_resource_directory_accesses_offers_nothing() {
     let lib = lib();
-    let host = host().offer_resource_directories(DirectoryAccesses::empty());
+    let host = host().with_resource_directories(DirectoryAccesses::empty());
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     assert_eq!(lib.host_call(1, op::HAS_DRAFT_EXT, 7), 0, "not offered");
     assert_eq!(plugin.host_events().next(), None);
@@ -582,7 +583,7 @@ impl HostTuningPool for PanickingPool {
 fn a_panic_in_the_audio_tuning_is_counted_answers_neutral_and_is_not_freed_on_the_audio_thread() {
     std::panic::set_hook(Box::new(|_| {}));
     let lib = lib();
-    let host = host().offer_tuning(PanickingTuning, Pool(Vec::new()));
+    let host = host().with_tuning(PanickingTuning, Pool(Vec::new()));
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     lib.set_draft_mode(mode::TUNING_IN_PROCESS);
     let (plugin, mut processor) = activate(plugin);
@@ -619,7 +620,7 @@ fn a_panic_in_the_audio_tuning_is_counted_answers_neutral_and_is_not_freed_on_th
 fn a_panic_in_the_tuning_pool_is_counted_and_answers_no_tunings() {
     std::panic::set_hook(Box::new(|_| {}));
     let lib = lib();
-    let host = host().offer_tuning(Tuning, PanickingPool);
+    let host = host().with_tuning(Tuning, PanickingPool);
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     assert_eq!(lib.host_call(1, op::TUNING_COUNT, 0), 0);
     lib.records();

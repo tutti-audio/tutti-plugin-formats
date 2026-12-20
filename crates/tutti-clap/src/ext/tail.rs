@@ -17,7 +17,7 @@
 //! # What the host must do
 //!
 //! A host that offers [`HostExtensions::TAIL`](crate::host::HostExtensions::TAIL) with
-//! [`Host::offer`](crate::host::Host::offer) promises to read the tail again after
+//! [`Host::with_extensions`](crate::host::Host::with_extensions) promises to read the tail again after
 //! [`Changed::TAIL`](crate::host::Changed::TAIL) shows in [`Notices::changed`](crate::host::Notices::changed).
 //! The plugin may raise it from `process`, so the notice is taken on the main thread after the block, and
 //! the tail it names is read with [`get`](PluginTail::get) there.

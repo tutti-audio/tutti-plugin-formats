@@ -10,7 +10,7 @@
 //!
 //! 1. Offer the extension with
 //!    [`HostExtensions::MINI_CURVE_DISPLAY`](crate::host::HostExtensions::MINI_CURVE_DISPLAY) in
-//!    [`Host::offer`](crate::host::Host::offer).
+//!    [`Host::with_extensions`](crate::host::Host::with_extensions).
 //! 2. Tell the plugin the ranges of the axes with
 //!    [`Plugin::set_curve_hints`](crate::plugin::Plugin::set_curve_hints), one [`CurveKind`] at a time
 //!    (the plugin reads them with the host's `get_hints`).

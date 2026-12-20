@@ -31,9 +31,11 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
     let entry = lib.entry();
     let woken = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&woken);
-    let host = host().offer(HostExtensions::TAIL).with_notify(move |_| {
-        counter.fetch_add(1, Ordering::SeqCst);
-    });
+    let host = host()
+        .with_extensions(HostExtensions::TAIL)
+        .with_notify(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
     let plugin = entry
         .plugin_factory()
         .unwrap()

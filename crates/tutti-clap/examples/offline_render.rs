@@ -14,7 +14,7 @@ use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
 use tutti_clap::entry::Entry;
 use tutti_clap::events::EventCapacity;
 use tutti_clap::ext::audio_ports::Direction;
-use tutti_clap::host::{Host, HostInfo, Requests};
+use tutti_clap::host::{Host, Requests};
 use tutti_clap::process::Process;
 use tutti_clap::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     };
     let main = MainThreadMarker::new().ok_or("not on the main thread")?;
-    let host = Host::new(main, &HostInfo::new("offline-render", "0.1"))?;
+    let host = Host::new(main, "offline-render", "0.1")?;
     let mut plugin = factory.create_plugin(&host, &id, None)?;
     println!("{}", plugin.descriptor());
 

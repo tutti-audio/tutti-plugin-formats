@@ -35,7 +35,7 @@ fn woken(count: &Arc<AtomicUsize>) -> Host {
 
 pub(crate) fn everything() -> Host {
     host()
-        .offer(
+        .with_extensions(
             HostExtensions::PARAMS
                 | HostExtensions::AUDIO_PORTS_CONFIG
                 | HostExtensions::SURROUND
@@ -49,8 +49,8 @@ pub(crate) fn everything() -> Host {
                 | HostExtensions::REMOTE_CONTROLS
                 | HostExtensions::PRESET_LOAD,
         )
-        .offer_audio_ports(AudioPortsRescan::NAMES | AudioPortsRescan::FLAGS)
-        .offer_note_ports(NoteDialects::CLAP | NoteDialects::MIDI2)
+        .with_audio_ports(AudioPortsRescan::NAMES | AudioPortsRescan::FLAGS)
+        .with_note_ports(NoteDialects::CLAP | NoteDialects::MIDI2)
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn a_host_offers_only_the_extensions_the_app_declared() {
     let lib = Lib::plain();
     let _surround = make_with(
         &lib,
-        &host().offer(HostExtensions::SURROUND),
+        &host().with_extensions(HostExtensions::SURROUND),
         INSTRUMENT,
         None,
     );
@@ -84,9 +84,9 @@ fn a_host_offers_only_the_extensions_the_app_declared() {
 fn offering_twice_adds_and_each_fact_builder_offers_its_extension() {
     let lib = Lib::plain();
     let host = host()
-        .offer(HostExtensions::PARAMS)
-        .offer(HostExtensions::AMBISONIC)
-        .offer_note_ports(NoteDialects::CLAP);
+        .with_extensions(HostExtensions::PARAMS)
+        .with_extensions(HostExtensions::AMBISONIC)
+        .with_note_ports(NoteDialects::CLAP);
     let _plugin = make_with(&lib, &host, INSTRUMENT, None);
     let offered: Vec<_> = (0..HOST_EXTS.len())
         .filter(|&i| has(&lib, i) == 1)
@@ -122,7 +122,7 @@ fn a_flush_request_from_any_thread_is_a_request_and_wakes_the_app_once() {
     let wakes = Arc::new(AtomicUsize::new(0));
     let plugin = make_with(
         &lib,
-        &woken(&wakes).offer(HostExtensions::PARAMS),
+        &woken(&wakes).with_extensions(HostExtensions::PARAMS),
         INSTRUMENT,
         None,
     );
@@ -231,7 +231,7 @@ fn rescans_with_no_flag_raise_nothing_and_wake_nobody() {
     let wakes = Arc::new(AtomicUsize::new(0));
     let plugin = make_with(
         &lib,
-        &woken(&wakes).offer(HostExtensions::PARAMS),
+        &woken(&wakes).with_extensions(HostExtensions::PARAMS),
         INSTRUMENT,
         None,
     );
@@ -247,7 +247,7 @@ fn a_rescan_flag_the_host_did_not_offer_is_forwarded_as_sent() {
     let lib = Lib::plain();
     let plugin = make_with(
         &lib,
-        &host().offer_audio_ports(AudioPortsRescan::NAMES),
+        &host().with_audio_ports(AudioPortsRescan::NAMES),
         INSTRUMENT,
         None,
     );
@@ -361,7 +361,7 @@ fn config_surround_and_ambisonic_changes_are_levels_that_or_together() {
     let wakes = Arc::new(AtomicUsize::new(0));
     let plugin = make_with(
         &lib,
-        &woken(&wakes).offer(
+        &woken(&wakes).with_extensions(
             HostExtensions::AUDIO_PORTS_CONFIG
                 | HostExtensions::SURROUND
                 | HostExtensions::AMBISONIC,
@@ -521,27 +521,16 @@ fn track_info_from_another_thread_is_refused() {
 }
 
 #[test]
-fn a_host_info_with_a_nul_is_refused_and_the_builder_getters_read_back_what_was_set() {
+fn a_host_string_with_a_nul_is_refused() {
     use crate::fixture::marker;
-    use tutti_clap::host::HostInfo;
 
-    for info in [
-        HostInfo::new("a\0b", "1"),
-        HostInfo::new("a", "1\0"),
-        HostInfo::new("a", "1").with_vendor("v\0"),
-        HostInfo::new("a", "1").with_url("u\0"),
-    ] {
-        let error = Host::new(marker(), &info).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{info:?}");
+    let errors = [
+        Host::new(marker(), "a\0b", "1").map(drop),
+        Host::new(marker(), "a", "1\0").map(drop),
+        host().with_vendor("v\0").map(drop),
+        host().with_url("u\0").map(drop),
+    ];
+    for error in errors {
+        assert_eq!(error.unwrap_err().kind(), ErrorKind::InvalidInput);
     }
-    let host = host()
-        .with_command_capacity(7)
-        .with_max_message_bytes(9)
-        .with_flush_capacity(tutti_clap::events::EventCapacity::new(3, 5));
-    assert_eq!(host.command_capacity(), 7);
-    assert_eq!(host.max_message_bytes(), 9);
-    assert_eq!(
-        (host.flush_capacity().count, host.flush_capacity().raw_bytes),
-        (3, 5)
-    );
 }

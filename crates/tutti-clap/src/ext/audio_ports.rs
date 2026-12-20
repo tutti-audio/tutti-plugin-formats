@@ -72,7 +72,7 @@
 //! # What the plugin may ask of the host
 //!
 //! A plugin tells the host its ports changed with `clap_host_audio_ports::rescan`. The host side exists only
-//! when the app offers it: [`Host::offer_audio_ports`](crate::host::Host::offer_audio_ports) takes the
+//! when the app offers it: [`Host::with_audio_ports`](crate::host::Host::with_audio_ports) takes the
 //! [`AudioPortsRescan`] flags the app performs, and `is_rescan_flag_supported` answers for exactly those.
 //! Without the offer the plugin finds no `clap.audio-ports` host extension.
 //!
@@ -334,7 +334,7 @@ bitflags! {
 
 bitflags! {
     /// What a plugin asks the host to rescan (`clap_host_audio_ports::rescan`): the host
-    /// [offers](crate::host::Host::offer_audio_ports) the ones it performs, and the ones a plugin asked for
+    /// [offers](crate::host::Host::with_audio_ports) the ones it performs, and the ones a plugin asked for
     /// arrive in [`Notices::audio_ports`](crate::host::Notices::audio_ports).
     ///
     /// Every flag but [`NAMES`](Self::NAMES) needs the plugin deactivated: the app deactivates it, reads the

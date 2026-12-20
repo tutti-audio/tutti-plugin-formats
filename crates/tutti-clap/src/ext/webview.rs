@@ -9,7 +9,7 @@
 //!
 //! 1. Offer the extension with
 //!    [`HostExtensions::WEBVIEW`](crate::host::HostExtensions::WEBVIEW) in
-//!    [`Host::offer`](crate::host::Host::offer).
+//!    [`Host::with_extensions`](crate::host::Host::with_extensions).
 //! 2. Create the gui with [`WindowApi::Webview`](crate::ext::gui::WindowApi::Webview) and give it its parent
 //!    with [`PluginGui::set_parent_webview`](crate::ext::gui::PluginGui::set_parent_webview).
 //! 3. Take the view with [`Plugin::webview`](crate::plugin::Plugin::webview) on an inactive or an active

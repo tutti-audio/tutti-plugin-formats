@@ -26,7 +26,7 @@
 //! # What the plugin may ask of the host
 //!
 //! A plugin whose list changed calls `clap_host_audio_ports_config::rescan`. The host side exists only after
-//! [`Host::offer`](crate::host::Host::offer) with [`HostExtensions::AUDIO_PORTS_CONFIG`]; the app's duty is
+//! [`Host::with_extensions`](crate::host::Host::with_extensions) with [`HostExtensions::AUDIO_PORTS_CONFIG`]; the app's duty is
 //! then to scan the list again once [`Notices::changed`](crate::host::Notices::changed) holds
 //! [`Changed::AUDIO_PORTS_CONFIG`], while the plugin is inactive.
 //!

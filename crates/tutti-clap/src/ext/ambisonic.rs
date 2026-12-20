@@ -23,7 +23,7 @@
 //! # The host's side
 //!
 //! A plugin tells the host its format changed with `clap_host_ambisonic::changed`, while it is deactivated. The
-//! app offers it with [`Host::offer`](crate::host::Host::offer) and [`HostExtensions::AMBISONIC`]; the duty is to
+//! app offers it with [`Host::with_extensions`](crate::host::Host::with_extensions) and [`HostExtensions::AMBISONIC`]; the duty is to
 //! read the formats again when [`Notices::changed`] holds [`Changed::AMBISONIC`].
 //!
 //! [`HostExtensions::AMBISONIC`]: crate::host::HostExtensions::AMBISONIC

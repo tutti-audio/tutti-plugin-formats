@@ -15,7 +15,7 @@
 //! # What the host must do
 //!
 //! A host that offers [`HostExtensions::VOICE_INFO`](crate::host::HostExtensions::VOICE_INFO) with
-//! [`Host::offer`](crate::host::Host::offer) promises to read the voice info again after
+//! [`Host::with_extensions`](crate::host::Host::with_extensions) promises to read the voice info again after
 //! [`Changed::VOICE_INFO`](crate::host::Changed::VOICE_INFO) shows in
 //! [`Notices::changed`](crate::host::Notices::changed), and to use it to send overlapping `NOTE_ON` events
 //! only when [`SUPPORTS_OVERLAPPING_NOTES`](VoiceInfoFlags::SUPPORTS_OVERLAPPING_NOTES) is set.

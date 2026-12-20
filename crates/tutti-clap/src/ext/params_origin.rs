@@ -8,7 +8,7 @@
 //!
 //! 1. Offer the extension with
 //!    [`HostExtensions::PARAMS_ORIGIN`](crate::host::HostExtensions::PARAMS_ORIGIN) in
-//!    [`Host::offer`](crate::host::Host::offer).
+//!    [`Host::with_extensions`](crate::host::Host::with_extensions).
 //! 2. Take the view with [`Plugin::params_origin`](crate::plugin::Plugin::params_origin) on an inactive or
 //!    an active plugin (`[main-thread]`; `None` when the plugin has no such extension).
 //! 3. For each parameter ([`PluginParams::iter`](crate::ext::params::PluginParams::iter)), call

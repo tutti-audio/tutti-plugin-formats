@@ -13,14 +13,14 @@
 //! | a rescan of audio ports, note ports, parameters | level: the flags ORed in [`Notices`] | the same |
 //! | `params.clear`, preset results, drafts' undo and transport requests | ordered queue: [`HostEvent`] | [`Plugin::host_events`](crate::plugin::Plugin::host_events) |
 //! | a gui, context-menu or thread-pool request that needs an answer | a trait the app registered: [`HostGui`], [`HostContextMenu`], [`HostThreadPool`] | called by the binding on the thread CLAP names |
-//! | a log message | `tracing`, or the real-time log of `tutti_rt_log` on the audio thread | see [`Host::offer`] |
+//! | a log message | `tracing`, or the real-time log of `tutti_rt_log` on the audio thread | see [`Host::with_extensions`] |
 //!
 //! # Offering extensions
 //!
-//! An extension is offered by a [`HostExtensions`] flag ([`Host::offer`]; a pure duty of the app), a builder
-//! that takes a fact ([`offer_audio_ports`](Host::offer_audio_ports), [`offer_note_ports`](Host::offer_note_ports))
-//! or a builder that registers a trait ([`offer_gui`](Host::offer_gui),
-//! [`offer_context_menu`](Host::offer_context_menu), [`offer_thread_pool`](Host::offer_thread_pool)). Offering
+//! An extension is offered by a [`HostExtensions`] flag ([`Host::with_extensions`]; a pure duty of the app), a builder
+//! that takes a fact ([`with_audio_ports`](Host::with_audio_ports), [`with_note_ports`](Host::with_note_ports))
+//! or a builder that registers a trait ([`with_gui`](Host::with_gui),
+//! [`with_context_menu`](Host::with_context_menu), [`with_thread_pool`](Host::with_thread_pool)). Offering
 //! is a promise that the app does the duty; `get_extension` answers null for an extension that was not
 //! offered. The flags and their duties:
 //!
@@ -98,80 +98,6 @@ pub const DEFAULT_FLUSH_CAPACITY: EventCapacity = EventCapacity {
 
 pub(crate) type Notify = Arc<dyn Fn(InstanceId) + Send + Sync>;
 
-/// What a host tells its plugins about itself (`clap_host`'s `name`, `vendor`, `url` and `version`).
-///
-/// host.h makes the name and the version mandatory, so [`new`](Self::new) takes them; the vendor and the url
-/// are optional and set with [`with_vendor`](Self::with_vendor) and [`with_url`](Self::with_url).
-///
-/// ```
-/// use tutti_clap::host::HostInfo;
-///
-/// let info = HostInfo::new("my-host", "0.1").with_url("https://example.org");
-/// assert_eq!((info.name(), info.version()), ("my-host", "0.1"));
-/// assert_eq!(info.vendor(), None);
-/// assert_eq!(info.url(), Some("https://example.org"));
-/// ```
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct HostInfo {
-    name: String,
-    vendor: Option<String>,
-    url: Option<String>,
-    version: String,
-}
-
-impl HostInfo {
-    /// The info of a host called `name` at `version`, with no vendor and no url.
-    #[must_use]
-    pub fn new(name: impl Into<String>, version: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            vendor: None,
-            url: None,
-            version: version.into(),
-        }
-    }
-
-    /// Sets the vendor.
-    #[must_use]
-    pub fn with_vendor(mut self, vendor: impl Into<String>) -> Self {
-        self.vendor = Some(vendor.into());
-        self
-    }
-
-    /// Sets the url.
-    #[must_use]
-    pub fn with_url(mut self, url: impl Into<String>) -> Self {
-        self.url = Some(url.into());
-        self
-    }
-
-    /// The host's name.
-    #[must_use]
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The host's version text.
-    #[must_use]
-    pub fn version(&self) -> &str {
-        &self.version
-    }
-
-    /// The host's vendor, if set.
-    #[must_use]
-    pub fn vendor(&self) -> Option<&str> {
-        self.vendor.as_deref()
-    }
-
-    /// The host's url, if set.
-    #[must_use]
-    pub fn url(&self) -> Option<&str> {
-        self.url.as_deref()
-    }
-}
-
 /// A host: the facts every plugin made with it is told, and the wake it gives the app.
 ///
 /// A `Host` is made on the main thread and never leaves it (`!Send`), so every plugin of one `Host` shares
@@ -184,21 +110,21 @@ impl HostInfo {
 /// ```
 /// use std::sync::mpsc;
 ///
-/// use tutti_clap::host::{Host, HostExtensions, HostInfo};
+/// use tutti_clap::host::{Host, HostExtensions};
 /// use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// // The marker is the proof that this is the main thread: make it where the app's main-thread code starts.
 /// let main = MainThreadMarker::new().ok_or("not on the main thread")?;
 /// let (wake, woken) = mpsc::sync_channel(1);
-/// let host = Host::new(main, &HostInfo::new("my-host", "0.1").with_vendor("me"))?
+/// let host = Host::new(main, "my-host", "0.1")?.with_vendor("me")?
 ///     // May run on the audio thread: `try_send` neither allocates nor waits.
 ///     .with_notify(move |plugin| {
 ///         let _ = wake.try_send(plugin);
 ///     })
-///     .offer(HostExtensions::PARAMS | HostExtensions::STATE)
+///     .with_extensions(HostExtensions::PARAMS | HostExtensions::STATE)
 ///     .with_command_capacity(64);
-/// assert_eq!(host.command_capacity(), 64);
+///
 /// # drop(woken);
 /// # Ok(())
 /// # }
@@ -240,21 +166,22 @@ fn c_string(text: &str) -> Result<CString, Error> {
 }
 
 impl Host {
-    /// A host described by `info`, made on the main thread `main` proves.
+    /// A host called `name` at `version` (`clap_host`'s mandatory `name` and `version`), made on the main
+    /// thread `main` proves, with no vendor and no url.
     ///
-    /// The builder methods follow one scheme: `with_x` sets a value and `x()` reads it back; `offer` and
-    /// `offer_*` offer a host extension, draft or not.
+    /// Every builder method is `with_x`: it sets a value, or offers a host extension to the plugins, draft
+    /// or not.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when a string of `info` holds a NUL byte.
-    pub fn new(main: MainThreadMarker, info: &HostInfo) -> Result<Host, Error> {
+    /// [`ErrorKind::InvalidInput`] when `name` or `version` holds a NUL byte.
+    pub fn new(main: MainThreadMarker, name: &str, version: &str) -> Result<Host, Error> {
         Ok(Host {
             main,
-            name: c_string(info.name())?,
-            vendor: info.vendor().map(c_string).transpose()?,
-            url: info.url().map(c_string).transpose()?,
-            version: c_string(info.version())?,
+            name: c_string(name)?,
+            vendor: None,
+            url: None,
+            version: c_string(version)?,
             notify: None,
             command_capacity: DEFAULT_COMMAND_CAPACITY,
             max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
@@ -272,6 +199,26 @@ impl Host {
             #[cfg(feature = "unstable-drafts")]
             tuning: None,
         })
+    }
+
+    /// Sets the vendor the plugins are told (`clap_host`'s `vendor`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] when `vendor` holds a NUL byte.
+    pub fn with_vendor(mut self, vendor: &str) -> Result<Host, Error> {
+        self.vendor = Some(c_string(vendor)?);
+        Ok(self)
+    }
+
+    /// Sets the url the plugins are told (`clap_host`'s `url`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] when `url` holds a NUL byte.
+    pub fn with_url(mut self, url: &str) -> Result<Host, Error> {
+        self.url = Some(c_string(url)?);
+        Ok(self)
     }
 
     /// Sets the wake the app gets when a plugin raises a notice off the main thread: `f` is called with the
@@ -320,12 +267,6 @@ impl Host {
         self
     }
 
-    /// The flush capacity set with [`with_flush_capacity`](Self::with_flush_capacity).
-    #[must_use]
-    pub fn flush_capacity(&self) -> EventCapacity {
-        self.flush_capacity
-    }
-
     /// Declares the host duties the app takes on: each flag offers one host extension to the plugins made
     /// with this host, and `get_extension` answers null for the extensions that need an offer and were not.
     ///
@@ -339,7 +280,7 @@ impl Host {
     /// Offering an extension promises the plugin that the app acts on it (it re-reads the parameters after
     /// [`Notices::params`], say). Each call adds to what was offered before.
     #[must_use]
-    pub fn offer(mut self, extensions: HostExtensions) -> Host {
+    pub fn with_extensions(mut self, extensions: HostExtensions) -> Host {
         self.extensions |= extensions;
         self
     }
@@ -347,7 +288,7 @@ impl Host {
     /// Offers `clap.audio-ports` and says which rescans the host performs: `is_rescan_flag_supported` answers
     /// for exactly these. What a plugin asks arrives in [`Notices::audio_ports`].
     #[must_use]
-    pub fn offer_audio_ports(mut self, rescans: AudioPortsRescan) -> Host {
+    pub fn with_audio_ports(mut self, rescans: AudioPortsRescan) -> Host {
         self.audio_rescans = Some(rescans);
         self
     }
@@ -355,7 +296,7 @@ impl Host {
     /// Offers `clap.note-ports` and says which dialects the host can send: `supported_dialects` answers with
     /// them (one host, one answer). What a plugin asks arrives in [`Notices::note_ports`].
     #[must_use]
-    pub fn offer_note_ports(mut self, dialects: NoteDialects) -> Host {
+    pub fn with_note_ports(mut self, dialects: NoteDialects) -> Host {
         self.note_dialects = Some(dialects);
         self
     }
@@ -364,14 +305,14 @@ impl Host {
     /// serves every plugin made with this host; each call names its plugin. `resize_hints_changed` and
     /// `closed` arrive in [`Notices::gui`] and [`Changed::GUI_RESIZE_HINTS`].
     #[must_use]
-    pub fn offer_gui(mut self, gui: impl HostGui + 'static) -> Host {
+    pub fn with_gui(mut self, gui: impl HostGui + 'static) -> Host {
         self.gui = Some(Rc::new(RefCell::new(gui)));
         self
     }
 
     /// Offers `clap.context-menu/1` and registers the app's side of it: [`HostContextMenu`].
     #[must_use]
-    pub fn offer_context_menu(mut self, menu: impl HostContextMenu + 'static) -> Host {
+    pub fn with_context_menu(mut self, menu: impl HostContextMenu + 'static) -> Host {
         self.context_menu = Some(Rc::new(RefCell::new(menu)));
         self
     }
@@ -379,7 +320,7 @@ impl Host {
     /// Offers `clap.thread-pool` and registers the app's threads: [`HostThreadPool`]. It is called on the
     /// audio thread.
     #[must_use]
-    pub fn offer_thread_pool(mut self, pool: impl HostThreadPool + 'static) -> Host {
+    pub fn with_thread_pool(mut self, pool: impl HostThreadPool + 'static) -> Host {
         self.thread_pool = Some(Arc::new(pool));
         self
     }
@@ -390,7 +331,7 @@ impl Host {
     /// [`HostEvent::ReleaseDirectory`].
     #[cfg(feature = "unstable-drafts")]
     #[must_use]
-    pub fn offer_resource_directories(
+    pub fn with_resource_directories(
         mut self,
         accesses: crate::ext::resource_directory::DirectoryAccesses,
     ) -> Host {
@@ -402,7 +343,7 @@ impl Host {
     /// [`scratch_memory`](crate::ext::scratch_memory).
     #[cfg(feature = "unstable-drafts")]
     #[must_use]
-    pub fn offer_scratch(mut self, pool: crate::ext::scratch_memory::ScratchPool) -> Host {
+    pub fn with_scratch(mut self, pool: crate::ext::scratch_memory::ScratchPool) -> Host {
         self.scratch = Some(pool);
         self
     }
@@ -412,7 +353,7 @@ impl Host {
     /// [`HostTuningPool`](crate::ext::tuning::HostTuningPool).
     #[cfg(feature = "unstable-drafts")]
     #[must_use]
-    pub fn offer_tuning(
+    pub fn with_tuning(
         mut self,
         audio: impl crate::ext::tuning::HostTuning + 'static,
         pool: impl crate::ext::tuning::HostTuningPool + 'static,
@@ -421,15 +362,11 @@ impl Host {
         self
     }
 
-    /// The byte cap set with [`with_max_message_bytes`](Self::with_max_message_bytes).
-    #[must_use]
-    pub fn max_message_bytes(&self) -> usize {
+    pub(crate) fn max_message_bytes(&self) -> usize {
         self.max_message_bytes
     }
 
-    /// The command-queue capacity set with [`with_command_capacity`](Self::with_command_capacity).
-    #[must_use]
-    pub fn command_capacity(&self) -> usize {
+    pub(crate) fn command_capacity(&self) -> usize {
         self.command_capacity
     }
 }
@@ -463,9 +400,9 @@ bitflags! {
 }
 
 bitflags! {
-    /// The host extensions whose duty is the app's alone, which [`Host::offer`] offers to plugins.
+    /// The host extensions whose duty is the app's alone, which [`Host::with_extensions`] offers to plugins.
     ///
-    /// An extension that carries a fact has its own builder ([`Host::offer_audio_ports`], [`Host::offer_note_ports`]).
+    /// An extension that carries a fact has its own builder ([`Host::with_audio_ports`], [`Host::with_note_ports`]).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct HostExtensions: u32 {

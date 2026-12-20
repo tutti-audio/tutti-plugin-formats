@@ -17,7 +17,7 @@
 //! # What the host must do
 //!
 //! A host that offers [`HostExtensions::PRESET_LOAD`](crate::host::HostExtensions::PRESET_LOAD) with
-//! [`Host::offer`](crate::host::Host::offer) promises to read these from
+//! [`Host::with_extensions`](crate::host::Host::with_extensions) promises to read these from
 //! [`Plugin::host_events`](crate::plugin::Plugin::host_events):
 //!
 //! - [`HostEvent::PresetError`](crate::host::HostEvent::PresetError): the plugin could not load a preset,

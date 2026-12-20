@@ -28,7 +28,7 @@ use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
 use tutti_clap::entry::Entry;
 use tutti_clap::events::{Event, EventBody, EventCapacity, ParamValue};
 use tutti_clap::ext::audio_ports::Direction;
-use tutti_clap::host::{Host, HostExtensions, HostInfo, Requests};
+use tutti_clap::host::{Host, HostExtensions, Requests};
 use tutti_clap::plugin::{Active, Inactive, Plugin, Processor};
 use tutti_clap::process::Process;
 use tutti_clap::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
@@ -248,11 +248,11 @@ fn main() -> Result<(), BoxError> {
     // a bounded channel, which allocates, locks and waits for nothing.
     let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
     let (wake, woken) = mpsc::sync_channel(1);
-    let host = Host::new(main_thread, &HostInfo::new("realtime-host", "0.1"))?
+    let host = Host::new(main_thread, "realtime-host", "0.1")?
         .with_notify(move |instance| match wake.try_send(instance) {
             Ok(()) | Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {}
         })
-        .offer(HostExtensions::PARAMS | HostExtensions::LATENCY);
+        .with_extensions(HostExtensions::PARAMS | HostExtensions::LATENCY);
     let mut plugin = factory.create_plugin(&host, &id, None)?;
     println!("{}", plugin.descriptor());
 

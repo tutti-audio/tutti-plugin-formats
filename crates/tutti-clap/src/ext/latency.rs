@@ -15,7 +15,7 @@
 //! # What the host must do
 //!
 //! A host that offers [`HostExtensions::LATENCY`](crate::host::HostExtensions::LATENCY) with
-//! [`Host::offer`](crate::host::Host::offer) promises to re-read the latency after
+//! [`Host::with_extensions`](crate::host::Host::with_extensions) promises to re-read the latency after
 //! [`Changed::LATENCY`](crate::host::Changed::LATENCY) shows in
 //! [`Notices::changed`](crate::host::Notices::changed) (the plugin says it from `activate`), and, if the
 //! plugin is active, to restart it: the plugin asks with

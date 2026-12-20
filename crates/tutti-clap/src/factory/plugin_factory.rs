@@ -70,13 +70,13 @@
 //!
 //! ```no_run
 //! use tutti_clap::entry::Entry;
-//! use tutti_clap::host::{Host, HostInfo};
+//! use tutti_clap::host::Host;
 //! use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
 //!
 //! fn first(path: &str, main: MainThreadMarker) -> Result<(), tutti_clap::Error> {
 //!     let entry = Entry::open(path)?;
 //!     let factory = entry.plugin_factory().expect("a plugin factory");
-//!     let host = Host::new(main, &HostInfo::new("my-host", "0.1"))?;
+//!     let host = Host::new(main, "my-host", "0.1")?;
 //!     let descriptor = factory.descriptors().next().expect("a plugin")?;
 //!     let plugin = factory.create_plugin(&host, &descriptor.id, None)?;
 //!     println!("{}", plugin.descriptor());
@@ -239,7 +239,7 @@ impl<'a> PluginFactory<'a> {
     ///
     /// ```no_run
     /// use tutti_clap::entry::Entry;
-    /// use tutti_clap::host::{Host, HostInfo};
+    /// use tutti_clap::host::Host;
     /// use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
     ///
     /// # fn demo() -> Result<(), Box<dyn std::error::Error>> {
@@ -247,7 +247,7 @@ impl<'a> PluginFactory<'a> {
     /// let main = MainThreadMarker::new().ok_or("not on the main thread")?;
     /// let entry = Entry::open("/usr/lib/clap/example.clap")?;
     /// let factory = entry.plugin_factory().expect("a plugin factory");
-    /// let host = Host::new(main, &HostInfo::new("my-host", "0.1"))?;
+    /// let host = Host::new(main, "my-host", "0.1")?;
     /// let plugin = factory.create_plugin(&host, "com.example.synth", None)?;
     /// # let _ = plugin;
     /// # Ok(())

@@ -16,7 +16,7 @@ use crate::fixture::{INSTRUMENT, Lib, activate, host, make_with};
 use crate::host_side::everything;
 
 fn timers_host() -> tutti_clap::host::Host {
-    host().offer(HostExtensions::TIMER_SUPPORT | HostExtensions::POSIX_FD_SUPPORT)
+    host().with_extensions(HostExtensions::TIMER_SUPPORT | HostExtensions::POSIX_FD_SUPPORT)
 }
 
 #[test]

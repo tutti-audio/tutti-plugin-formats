@@ -11,7 +11,7 @@
 //! # The host's duty
 //!
 //! The extension is mostly the host's, and the app implements two traits for it and registers both with
-//! [`Host::offer_tuning`](crate::host::Host::offer_tuning), which is the offer (there is no
+//! [`Host::with_tuning`](crate::host::Host::with_tuning), which is the offer (there is no
 //! [`HostExtensions`](crate::host::HostExtensions) flag):
 //!
 //! - [`HostTuning`], the audio thread's half: [`relative`](HostTuning::relative) and
@@ -33,7 +33,7 @@
 //!
 //! ```no_run
 //! use tutti_clap::ext::tuning::{HostTuning, HostTuningPool, TuningInfo};
-//! use tutti_clap::host::{Host, HostInfo};
+//! use tutti_clap::host::Host;
 //! use tutti_clap::id::Id;
 //! use tutti_clap::tutti_midi1::MidiChannel;
 //! use tutti_clap::tutti_midi1::channel_voice::NoteNumber;
@@ -59,7 +59,7 @@
 //!
 //! fn host(main: MainThreadMarker) -> Result<Host, tutti_clap::Error> {
 //!     let equal = TuningInfo::new(Id::new(1).unwrap(), "Equal temperament")?;
-//!     Ok(Host::new(main, &HostInfo::new("demo", "1"))?.offer_tuning(Equal, Pool(vec![equal])))
+//!     Ok(Host::new(main, "demo", "1")?.with_tuning(Equal, Pool(vec![equal])))
 //! }
 //! # let _ = host;
 //! ```
@@ -212,7 +212,7 @@ impl TuningInfo {
 }
 
 /// The audio-thread half of the host's tuning (`clap_host_tuning::get_relative` and `should_play`), registered
-/// with [`Host::offer_tuning`](crate::host::Host::offer_tuning).
+/// with [`Host::with_tuning`](crate::host::Host::with_tuning).
 ///
 /// Called on the audio thread, so an implementation never allocates, locks or waits. The binding calls it
 /// only when the calling thread is inside the plugin's `process` or one of its thread-pool tasks
@@ -240,7 +240,7 @@ pub trait HostTuning: Send + Sync {
 }
 
 /// The main-thread half of the host's tuning (`clap_host_tuning::get_tuning_count` and `get_info`),
-/// registered with [`Host::offer_tuning`](crate::host::Host::offer_tuning).
+/// registered with [`Host::with_tuning`](crate::host::Host::with_tuning).
 pub trait HostTuningPool {
     /// The tunings of the pool, in index order: the binding answers CLAP's count and info from this slice
     /// each time a plugin asks, so the app may change it between calls.
