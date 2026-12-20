@@ -136,7 +136,8 @@ impl KnobMode {
 /// The binding checks what the SDK's validator (`testsuite/general/scanparameters.cpp`) rejects and a host
 /// needs to read the record: the id is one a plugin may use (lines 126-132) and no other parameter has it
 /// (134-142), the texts are text, the step count is not negative (146-152), the default is a normalized value
-/// or `-1` (194-201), and the unit id is not below `-1` (205-210). An empty title (170-175) is passed through.
+/// or `-1` (194-201), the title is not empty (170-175: "has no title"), and the unit id is not below `-1`
+/// (205-210).
 /// The rest of what the header says (a read-only parameter is not automatable, a program change names a unit
 /// with a list) is passed as the plugin declared it.
 #[derive(Clone, Debug, PartialEq)]
@@ -338,9 +339,13 @@ fn decode(raw: RawInfo) -> Result<ParameterInfo, Error> {
     if raw.unitId < -1 {
         return Err(malformed("a parameter's unit id is below -1"));
     }
+    let title = field(&raw.title, "a parameter's title is not text")?;
+    if title.is_empty() {
+        return Err(malformed("a parameter has no title"));
+    }
     Ok(ParameterInfo {
         id,
-        title: field(&raw.title, "a parameter's title is not text")?,
+        title,
         short_title: field(&raw.shortTitle, "a parameter's short title is not text")?,
         units: field(&raw.units, "a parameter's units are not text")?,
         step_count,

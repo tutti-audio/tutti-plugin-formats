@@ -179,13 +179,26 @@ fn a_second_parameter_with_an_id_is_an_item_error_and_the_walk_continues() {
 }
 
 #[test]
-fn an_empty_title_and_undefined_flag_bits_are_passed_through() {
+fn undefined_flag_bits_are_passed_through() {
     let (lib, mut plugin) = gain();
-    lib.set_fault(fault::PARAM_TITLE_EMPTY | fault::PARAM_FLAGS_UNDEFINED);
+    lib.set_fault(fault::PARAM_FLAGS_UNDEFINED);
     let items = all(&mut plugin);
     let mode = items[3].as_ref().unwrap();
-    assert_eq!(mode.title, "");
     assert_eq!(mode.flags.bits(), ParameterFlags::IS_LIST.bits() | 1 << 9);
+}
+
+#[test]
+fn an_empty_title_is_that_items_malformed_and_the_walk_continues() {
+    // scanparameters.cpp:170-175 rejects a parameter with no title.
+    let (lib, mut plugin) = gain();
+    let clean = all(&mut plugin).len();
+    lib.set_fault(fault::PARAM_TITLE_EMPTY);
+    let items = all(&mut plugin);
+    assert_eq!(items.len(), clean);
+    let err = items[3].as_ref().unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Malformed);
+    assert_eq!(items.iter().filter(|i| i.is_err()).count(), 1);
+    assert!(items[4..].iter().all(|i| i.is_ok()), "the walk went on");
 }
 
 #[test]
