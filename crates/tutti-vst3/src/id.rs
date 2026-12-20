@@ -108,7 +108,7 @@ impl FromStr for ClassId {
     type Err = ParseClassIdError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        if text.len() != 32 || !text.is_ascii() {
+        if text.len() != 32 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(ParseClassIdError);
         }
         let mut printed = [0u8; 16];
@@ -216,6 +216,22 @@ impl SpeakerMask {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_class_id_is_exactly_32_hexadecimal_digits() {
+        // `u8::from_str_radix` takes a sign: `+1` pairs must not pass for hexadecimal digits.
+        let signed = "+1".repeat(16);
+        assert_eq!(signed.len(), 32);
+        assert_eq!(signed.parse::<ClassId>(), Err(ParseClassIdError));
+        assert!("-1".repeat(16).parse::<ClassId>().is_err());
+        assert!(format!("{}é", "A".repeat(30)).parse::<ClassId>().is_err());
+        assert!(" ".repeat(32).parse::<ClassId>().is_err());
+        assert!(
+            "e831ff31f2d54301928ebbee25697802"
+                .parse::<ClassId>()
+                .is_ok()
+        );
+    }
+
     use super::*;
 
     #[test]
