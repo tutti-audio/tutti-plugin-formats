@@ -283,8 +283,9 @@ bitflags! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct AudioPortFlags: u32 {
-        /// The main audio input or output: there is at most one of each, at index 0. The binding passes the
-        /// plugin's flags through without checking that rule.
+        /// The main audio input or output: there is at most one of each. [`ports`](PluginAudioPorts::ports)
+        /// refuses a second main port of a direction as malformed; [`get`](PluginAudioPorts::get) reads one
+        /// port and cannot see the others.
         const IS_MAIN = CLAP_AUDIO_PORT_IS_MAIN;
         /// The port can be used with 64-bit audio.
         const SUPPORTS_64BITS = CLAP_AUDIO_PORT_SUPPORTS_64BITS;
@@ -420,15 +421,20 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
     /// # Errors
     ///
     /// An item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin has no
-    /// `get` or answers false for an index below its count, a port's id is `CLAP_INVALID_ID`, or a string
-    /// is not UTF-8.
+    /// `get` or answers false for an index below its count, a port's id is `CLAP_INVALID_ID`, a string
+    /// is not UTF-8, or the port is a second one flagged [`IS_MAIN`](AudioPortFlags::IS_MAIN) in this
+    /// direction (audio-ports.h: at most one main port per direction). The walk continues after an error.
     #[must_use]
     pub fn ports(&self, direction: Direction) -> AudioPortInfos<'_, 'a, C> {
         let len = self.view.ext().count.map_or(0, |count| {
             // SAFETY: the plugin's own function, with its pointer, on the main thread.
             unsafe { count(self.view.plugin(), direction.is_input()) }
         });
-        AudioPortInfos(Walk::new(self, len), direction)
+        AudioPortInfos {
+            walk: Walk::new(self, len),
+            direction,
+            main_seen: false,
+        }
     }
 
     /// The port `index` in one direction (`[main-thread]`); `Ok(None)` when the plugin has no such port.
@@ -477,19 +483,28 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
 
 /// The ports of a [`PluginAudioPorts`] view in one direction, in index order: see
 /// [`PluginAudioPorts::ports`].
-pub struct AudioPortInfos<'v, 'a, C>(Walk<'v, PluginAudioPorts<'a, C>>, Direction);
+pub struct AudioPortInfos<'v, 'a, C> {
+    walk: Walk<'v, PluginAudioPorts<'a, C>>,
+    direction: Direction,
+    /// Whether a port flagged main was read: a second one is malformed.
+    main_seen: bool,
+}
 
 impl<C> Clone for AudioPortInfos<'_, '_, C> {
     fn clone(&self) -> Self {
-        Self(self.0.clone(), self.1)
+        Self {
+            walk: self.walk.clone(),
+            direction: self.direction,
+            main_seen: self.main_seen,
+        }
     }
 }
 
 impl<C> fmt::Debug for AudioPortInfos<'_, '_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("AudioPortInfos")
-            .field(&self.0)
-            .field(&self.1)
+            .field(&self.walk)
+            .field(&self.direction)
             .finish()
     }
 }
@@ -498,19 +513,30 @@ impl<C: Main> Iterator for AudioPortInfos<'_, '_, C> {
     type Item = Result<AudioPortInfo, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let (view, index) = self.0.step()?;
-        Some(view.get(index, self.1).and_then(|port| {
-            port.ok_or_else(|| {
+        let (view, index) = self.walk.step()?;
+        let main_seen = &mut self.main_seen;
+        Some(view.get(index, self.direction).and_then(|port| {
+            let port = port.ok_or_else(|| {
                 Error::malformed(
                     Operation::AudioPortsGet,
                     "the plugin has no port for an index below its count",
                 )
-            })
+            })?;
+            if port.flags.contains(AudioPortFlags::IS_MAIN) {
+                if *main_seen {
+                    return Err(Error::malformed(
+                        Operation::AudioPortsGet,
+                        "the plugin flags a second main port in one direction",
+                    ));
+                }
+                *main_seen = true;
+            }
+            Ok(port)
         }))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.0.hint()
+        self.walk.hint()
     }
 }
 

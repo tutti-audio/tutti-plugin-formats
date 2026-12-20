@@ -19,6 +19,33 @@ fn id(raw: u32) -> Id {
 }
 
 #[test]
+fn a_second_main_port_in_one_direction_is_malformed_and_the_walk_goes_on() {
+    use tutti_clap_test_plugin::ports_fault;
+
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    let mut synth = make(&entry, INSTRUMENT);
+    lib.set_ports_fault(ports_fault::TWO_MAINS);
+    let ports = synth.audio_ports().unwrap();
+    let mut outputs = ports.ports(Direction::Output);
+    assert_eq!(outputs.len(), 2);
+    assert!(
+        outputs
+            .next()
+            .unwrap()
+            .unwrap()
+            .flags
+            .contains(AudioPortFlags::IS_MAIN)
+    );
+    let second = outputs.next().unwrap().unwrap_err();
+    assert_eq!(second.kind(), ErrorKind::Malformed);
+    assert!(outputs.next().is_none(), "the walk ended with the ports");
+    // `get` reads one port and cannot see the others.
+    assert!(ports.get(1, Direction::Output).unwrap().is_some());
+    lib.set_ports_fault(0);
+}
+
+#[test]
 fn audio_ports_are_described_as_the_plugin_declared_them() {
     let lib = Lib::plain();
     let entry = lib.entry();

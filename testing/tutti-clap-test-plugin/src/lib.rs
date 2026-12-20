@@ -713,12 +713,15 @@ static PORT_INPUT_PAIR: AtomicU64 = AtomicU64::new(u64::MAX);
 /// Bits of [`tutti_test_set_ports_fault`].
 static PORTS_FAULT: AtomicU32 = AtomicU32::new(0);
 
-/// What `audio_ports.get` refuses (bit 0) and whether the extension has no `get` (bit 1).
+/// What `audio_ports.get` refuses (bit 0), whether the extension has no `get` (bit 1) and whether it
+/// declares two main outputs (bit 2).
 pub mod ports_fault {
     /// `audio_ports.get` returns false for every port it counted.
     pub const GET_REFUSES: u32 = 1;
     /// The audio-ports extension has a `count` and no `get`.
     pub const NO_GET: u32 = 2;
+    /// The plugin declares a second output port flagged main (audio-ports.h allows one per direction).
+    pub const TWO_MAINS: u32 = 4;
 }
 
 /// Sets the channel count every audio port declares, and the `in_place_pair` the effect's input declares
@@ -1261,7 +1264,8 @@ static AUDIO_PORTS_WITHOUT_GET: clap_plugin_audio_ports = clap_plugin_audio_port
 
 unsafe extern "C" fn ports_count(plugin: *const clap_plugin, is_input: bool) -> u32 {
     let me = unsafe { instance(plugin) };
-    u32::from(me.is_effect || !is_input)
+    let second_main = !is_input && PORTS_FAULT.load(Ordering::SeqCst) & ports_fault::TWO_MAINS != 0;
+    u32::from(me.is_effect || !is_input) + u32::from(second_main)
 }
 
 unsafe extern "C" fn ports_get(
@@ -1271,6 +1275,13 @@ unsafe extern "C" fn ports_get(
     info: *mut clap_audio_port_info,
 ) -> bool {
     let me = unsafe { instance(plugin) };
+    if !is_input && index == 1 && PORTS_FAULT.load(Ordering::SeqCst) & ports_fault::TWO_MAINS != 0 {
+        // A second main output, under an id of its own.
+        port_info(21, CLAP_AUDIO_PORT_IS_MAIN, CLAP_INVALID_ID, unsafe {
+            &mut *info
+        });
+        return true;
+    }
     if index != 0
         || (is_input && !me.is_effect)
         || PORTS_FAULT.load(Ordering::SeqCst) & ports_fault::GET_REFUSES != 0
