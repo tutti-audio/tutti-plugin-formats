@@ -132,7 +132,7 @@ fn a_block_the_binding_or_the_plugin_refuses_is_counted_and_one_before_start_is_
     let refused = gain(&mut audio, &mut io, Opts::default()).unwrap_err();
     assert_eq!(refused.kind(), ErrorKind::Refused);
     drop(audio);
-    assert_eq!(processor.refused_blocks().total(), 1);
+    assert_eq!(processor.counts().blocks_lost.total(), 1);
 }
 
 #[test]
@@ -170,18 +170,22 @@ fn the_app_drains_while_its_thread_holds_the_audio_role_and_a_plugin_callback_th
         })
     );
     assert_eq!(half.take_edits().len(), 1);
-    assert_eq!(half.misthreaded(), 0, "the app's own drain is not counted");
+    assert_eq!(
+        half.counts().wrong_thread_calls,
+        0,
+        "the app's own drain is not counted"
+    );
     // The app's own call between blocks, on the thread that holds the role, is a main-thread call too.
     assert_eq!(
         lib.host_call(host_call::REQUEST_OPEN_EDITOR, 0, 0.0).0,
         tutti_vst3_sys::Steinberg::kResultOk
     );
     assert!(half.next_host_event().is_some());
-    assert_eq!(half.misthreaded(), 0);
+    assert_eq!(half.counts().wrong_thread_calls, 0);
     // The plugin's callback inside `process`: refused, counted, not acted on.
     lib.set_exts(ext::CONNECTION_POINT | ext::PROCESS_HOST_CALL);
     gain(&mut audio, &mut Io::<f32>::new(64), Opts::default()).unwrap();
-    assert_eq!(half.misthreaded(), 1);
+    assert_eq!(half.counts().wrong_thread_calls, 1);
     assert_eq!(half.next_host_event(), None);
     audio.stop_processing().unwrap();
     drop(audio);
@@ -199,14 +203,14 @@ fn a_lost_command_and_a_refused_edit_move_their_own_counters_only() {
     for id in 0..3 {
         lib.host_call(host_call::BEGIN_EDIT, id, 0.0);
     }
-    assert_eq!(plugin.host_events_lost().lost, 2);
-    assert_eq!(plugin.host_events_lost().refused, 0);
-    assert_eq!(plugin.edits_lost(), tutti_units::Losses::default());
+    assert_eq!(plugin.counts().host_events_lost.lost, 2);
+    assert_eq!(plugin.counts().host_events_lost.refused, 0);
+    assert_eq!(plugin.counts().edits_lost, tutti_units::Losses::default());
     // An id the controller does not list has no slot (no slack): refused, a different counter.
     lib.host_call(host_call::PERFORM_EDIT, 4000, 0.5);
-    assert_eq!(plugin.edits_lost().refused, 1);
-    assert_eq!(plugin.edits_lost().lost, 0);
-    assert_eq!(plugin.host_events_lost().lost, 2, "unchanged");
+    assert_eq!(plugin.counts().edits_lost.refused, 1);
+    assert_eq!(plugin.counts().edits_lost.lost, 0);
+    assert_eq!(plugin.counts().host_events_lost.lost, 2, "unchanged");
 }
 
 #[test]
@@ -234,7 +238,7 @@ fn what_the_plugin_writes_past_the_activation_capacity_is_refused_to_it_and_coun
     )
     .unwrap();
     drop(audio);
-    assert_eq!(rig.processor.refused_changes(), Losses::refused(1));
+    assert_eq!(rig.processor.counts().changes_lost, Losses::refused(1));
     assert_eq!(out.iter().count(), 0, "nothing the plugin wrote is kept");
 
     // Events: room for one, and the plugin writes two good note-ons.
@@ -263,7 +267,7 @@ fn what_the_plugin_writes_past_the_activation_capacity_is_refused_to_it_and_coun
     .unwrap();
     drop(audio);
     assert_eq!(out_events.len(), 1);
-    assert_eq!(processor.refused_events(), Losses::refused(1));
+    assert_eq!(processor.counts().events_lost, Losses::refused(1));
 }
 
 #[test]

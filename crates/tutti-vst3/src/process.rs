@@ -27,7 +27,7 @@
 //! declared before it calls the plugin, with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) and
 //! [`Operation::Process`](crate::Operation::Process); the plugin's own
 //! refusal is [`ErrorKind::Refused`](crate::ErrorKind::Refused). Both are counted in
-//! [`Processor::refused_blocks`](crate::plugin::Processor::refused_blocks).
+//! [`ProcessorCounts::blocks_lost`](crate::plugin::ProcessorCounts::blocks_lost).
 //!
 //! # Examples
 //!

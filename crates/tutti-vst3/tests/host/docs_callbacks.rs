@@ -45,9 +45,9 @@ fn a_panic_in_the_apps_resize_is_caught_answered_false_and_counted() {
         let mut gui = plugin.gui().unwrap();
         assert!(gui.create(ViewType::Editor).unwrap());
     }
-    assert_eq!(plugin.panicked(), 0);
+    assert_eq!(plugin.counts().panics, 0);
     assert_eq!(lib.view_call(view_call::RESIZE_VIEW, 320, 240, 0).0, FALSE);
-    assert_eq!(plugin.panicked(), 1);
+    assert_eq!(plugin.counts().panics, 1);
 }
 
 #[test]
@@ -55,10 +55,10 @@ fn a_panic_in_the_apps_menu_request_is_caught_answered_null_and_counted() {
     let lib = lib();
     let host = host().offer_context_menu(PanickingMenus);
     let plugin = make_with(&lib, GAIN_CLASS, &host);
-    assert_eq!(plugin.panicked(), 0);
+    assert_eq!(plugin.counts().panics, 0);
     let (answer, record) = lib.view_call(view_call::MENU_CREATE, 7, 0, 0);
     assert_eq!((answer, record.c), (OK, 0), "no menu was made");
-    assert_eq!(plugin.panicked(), 1);
+    assert_eq!(plugin.counts().panics, 1);
 }
 
 #[cfg(target_os = "linux")]

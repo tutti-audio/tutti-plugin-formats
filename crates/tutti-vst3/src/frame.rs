@@ -11,10 +11,10 @@
 //! plugin's own UI event). Its order is the SDK's `editorhost.cpp:396-419`: the view and the rect are checked,
 //! `getSize` is compared with the request, the app's [`HostGui`](crate::ext::gui::HostGui) runs, and `onSize`
 //! is called when the view is still not at the size. A `resizeView` that arrives while the call runs (the
-//! plugin's `onSize` asking again) answers `kResultFalse` and counts in `refused_while_borrowed`: the cell
+//! plugin's `onSize` asking again) answers `kResultFalse` and counts in `busy_calls`: the cell
 //! that holds the app's trait is busy.
 //!
-//! A call from another thread is refused (`kResultFalse`) and counted in `misthreaded`; the size it asked for
+//! A call from another thread is refused (`kResultFalse`) and counted in `wrong_thread_calls`; the size it asked for
 //! is recorded in [`Notices::gui`](crate::host::Notices::gui).
 
 use std::sync::Arc;
@@ -123,7 +123,7 @@ impl Class for Frame {
 
 /// The app's answer to a resize, with the frame's cell borrowed for exactly that call: a `resizeView` that
 /// arrives while the app's trait runs cannot be answered by it and is refused (`kResultFalse`, counted in
-/// `refused_while_borrowed`), as the SDK's host refuses one from inside its own window resize
+/// `busy_calls`), as the SDK's host refuses one from inside its own window resize
 /// (`editorhost.cpp:408-415`).
 fn ask_app(frame: &Frame, gui: &GuiHost, wanted: &RawRect) -> bool {
     frame

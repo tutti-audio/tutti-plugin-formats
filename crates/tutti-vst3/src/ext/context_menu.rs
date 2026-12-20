@@ -53,19 +53,19 @@
 //! `None`), when the parameter id the plugin names is above `0x7FFFFFFF`, when the view it names is not the view
 //! [`PluginGui`](crate::ext::gui::PluginGui) made (a null view is accepted as "the instance as a whole", though
 //! the header asks for a valid one), when the registered trait is already running (counted in
-//! [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed)), when the call is not on
-//! the main thread (counted in [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded)), and when the cap
+//! [`Counts::busy_calls`](crate::plugin::Counts::busy_calls)), when the call is not on
+//! the main thread (counted in [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls)), and when the cap
 //! of menus is full.
 //!
 //! # Counters
 //!
-//! [`Plugin::menus_lost`](crate::plugin::Plugin::menus_lost) counts the losses at the caps: a menu refused at
+//! [`Counts::menus_lost`](crate::plugin::Counts::menus_lost) counts the losses at the caps: a menu refused at
 //! [`MAX_MENUS`], an `addItem` refused at [`MAX_ITEMS`] and each host item cut to the cap. It is cumulative.
 //!
 //! # Errors
 //!
 //! No call of this module returns an error: the plugin is answered with a `tresult` or null, and a panic in
-//! the app's trait is caught and counted in [`Plugin::panicked`](crate::plugin::Plugin::panicked).
+//! the app's trait is caught and counted in [`Counts::panics`](crate::plugin::Counts::panics).
 //!
 //! # Examples
 //!

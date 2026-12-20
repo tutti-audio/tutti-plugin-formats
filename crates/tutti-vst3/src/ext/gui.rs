@@ -68,9 +68,9 @@
 //! (`iplugview.h:113-120`). As in the SDK's host (`editorhost.cpp:408-415`) only the app's own resize is
 //! guarded: a `resizeView` from inside `onSize` or `attached` is answered like any other, and one that
 //! arrives while [`HostGui::resize_view`] runs cannot re-enter it and answers `kResultFalse`, counted in
-//! [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed). A `resizeView` that names
+//! [`Counts::busy_calls`](crate::plugin::Counts::busy_calls). A `resizeView` that names
 //! no view, another view or no rect answers `kInvalidArgument`. A `resizeView` from another thread is refused
-//! (`kResultFalse`), counted in [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded), and its size
+//! (`kResultFalse`), counted in [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls), and its size
 //! recorded in [`Notices::gui`](crate::host::Notices::gui).
 //!
 //! # Errors
@@ -375,7 +375,7 @@ impl ViewType {
 pub struct GuiNotices {
     /// `resizeView` off the main thread: the last size asked for, as a rect at the origin. The call answered
     /// `kResultFalse` (the host did not resize) and was counted in
-    /// [`misthreaded`](crate::plugin::Plugin::misthreaded); the app may apply the size on its own thread with
+    /// [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls); the app may apply the size on its own thread with
     /// [`set_size`](PluginGui::set_size). A request with a negative side is not recorded.
     pub resize: Option<ViewRect>,
 }

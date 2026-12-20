@@ -142,7 +142,7 @@ fn stale_event_lists_hold_nothing_and_refuse_every_add() {
         );
     }
     assert_eq!(
-        rig.processor.refused_events().total(),
+        rig.processor.counts().events_lost.total(),
         0,
         "a stale add is not counted as this block's"
     );
@@ -214,17 +214,17 @@ fn objects_the_plugin_still_holds_when_the_activation_ends_are_parked_inert_and_
         plugin,
         lib,
     } = rig;
-    assert_eq!(plugin.parked_objects(), 0);
+    assert_eq!(plugin.counts().parked, 0);
     let (plugin, refusal) = plugin.deactivate().unwrap().into_parts();
     assert!(refusal.is_none());
     assert_eq!(
-        plugin.parked_objects(),
+        plugin.counts().parked,
         0,
         "the processor still holds the role"
     );
     drop(processor);
     // The plugin still holds the input and output lists of both kinds: the set stays allocated, parked.
-    assert_eq!(plugin.parked_objects(), 1);
+    assert_eq!(plugin.counts().parked, 1);
     // They are inert: a call outside a block touches nothing and answers a refusal.
     for call in [
         retained::IN_CHANGES_COUNT,
@@ -272,7 +272,7 @@ fn parked_after_the_activation(rig: Rig) -> u64 {
     } = rig;
     let (plugin, _) = plugin.deactivate().unwrap().into_parts();
     drop(processor);
-    plugin.parked_objects()
+    plugin.counts().parked
 }
 
 #[test]
@@ -305,7 +305,7 @@ fn a_set_the_plugin_still_holds_is_never_reused_and_stays_inert() {
     } = retaining_rig();
     let (plugin, _) = plugin.deactivate().unwrap().into_parts();
     drop(processor);
-    assert_eq!(plugin.parked_objects(), 1);
+    assert_eq!(plugin.counts().parked, 1);
     let mut plugin = plugin;
     for round in 0..20u64 {
         let (events, changes) = crate::fixture::capacities();
@@ -329,7 +329,7 @@ fn a_set_the_plugin_still_holds_is_never_reused_and_stays_inert() {
         let (back, _) = active.deactivate().unwrap().into_parts();
         drop(processor);
         plugin = back;
-        assert_eq!(plugin.parked_objects(), 2 + round, "a new set each time");
+        assert_eq!(plugin.counts().parked, 2 + round, "a new set each time");
     }
     // The kept pointers still answer a refusal between blocks.
     let (answer, _) = lib.retained_call(retained::IN_CHANGES_COUNT, 0);
@@ -345,14 +345,14 @@ fn a_set_the_plugin_gave_every_reference_back_is_reused_by_the_next_activation()
     } = run_one_block(0, fault::QUERY_IN_PROCESS);
     let (mut plugin, _) = plugin.deactivate().unwrap().into_parts();
     drop(processor);
-    assert_eq!(plugin.parked_objects(), 1);
+    assert_eq!(plugin.counts().parked, 1);
     for _ in 0..20 {
         let (events, changes) = crate::fixture::capacities();
         let (active, processor) = plugin.activate(events, changes).unwrap();
         let (back, _) = active.deactivate().unwrap().into_parts();
         drop(processor);
         plugin = back;
-        assert_eq!(plugin.parked_objects(), 1, "the same set, again");
+        assert_eq!(plugin.counts().parked, 1, "the same set, again");
     }
 }
 

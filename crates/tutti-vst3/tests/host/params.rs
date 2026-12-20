@@ -278,7 +278,7 @@ fn a_controller_that_echoes_the_hosts_value_is_not_an_edit() {
     lib.set_fault(fault::ECHO_EDIT_IN_SET);
     plugin.params().unwrap().set_value(id(7), n(0.5)).unwrap();
     assert_eq!(plugin.take_edits().len(), 0, "the echo is dropped");
-    assert_eq!(plugin.edits_lost().refused, 1, "and counted");
+    assert_eq!(plugin.counts().edits_lost.refused, 1, "and counted");
     // Outside a `set_value`, the same call is an edit.
     lib.set_fault(0);
     lib.host_call(host_call::PERFORM_EDIT, 7, 0.5);
@@ -298,12 +298,12 @@ fn the_echo_guard_holds_on_a_thread_that_holds_the_role_through_enter_here() {
     let (audio, half) = plugin.enter_here(&mut processor).unwrap();
     half.params().unwrap().set_value(id(7), n(0.5)).unwrap();
     assert_eq!(half.take_edits().len(), 0, "the echo is dropped");
-    assert_eq!(half.edits_lost().refused, 1, "and counted");
-    assert_eq!(half.misthreaded(), 0);
+    assert_eq!(half.counts().edits_lost.refused, 1, "and counted");
+    assert_eq!(half.counts().wrong_thread_calls, 0);
     lib.set_fault(0);
     lib.host_call(host_call::PERFORM_EDIT, 7, 0.5);
     assert_eq!(half.take_edits().len(), 1, "an edit outside `set_value`");
-    assert_eq!(half.misthreaded(), 0);
+    assert_eq!(half.counts().wrong_thread_calls, 0);
     drop(audio);
 }
 
@@ -582,7 +582,7 @@ fn an_edit_of_another_parameter_during_set_value_is_the_plugins_own() {
     plugin.params().unwrap().set_value(id(7), n(0.5)).unwrap();
     let edits: Vec<_> = plugin.take_edits().collect();
     assert_eq!(edits, [(id(9), n(0.5))], "the Meter edit is recorded");
-    assert_eq!(plugin.edits_lost().refused, 0);
+    assert_eq!(plugin.counts().edits_lost.refused, 0);
 }
 
 #[test]
@@ -601,7 +601,7 @@ fn the_echo_flag_is_back_after_set_value_even_when_it_is_refused() {
     params.set_value(id(7), n(0.25)).unwrap();
     params.set_value(id(7), n(0.75)).unwrap();
     assert_eq!(
-        plugin.edits_lost().refused,
+        plugin.counts().edits_lost.refused,
         2,
         "each call dropped its own echo"
     );

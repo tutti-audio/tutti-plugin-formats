@@ -42,7 +42,7 @@
 //! [`in_context`](PluginState::in_context) gives a view that passes one. Every stream is lent to the plugin for
 //! one call: when the call returns it is inert (it answers `kResultFalse` and never reaches the app's value),
 //! and it is parked, never freed, while the module lives (see
-//! [`Plugin::parked_objects`](crate::plugin::Plugin::parked_objects)).
+//! [`Counts::parked`](crate::plugin::Counts::parked)).
 //!
 //! The loaded blobs are read to the end of their readers, once, and replayed from memory, so a plugin may
 //! seek in what it reads and the app's reader needs no `Seek`. A reader holding more than one state is

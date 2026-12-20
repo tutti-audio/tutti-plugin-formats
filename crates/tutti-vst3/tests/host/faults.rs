@@ -341,7 +341,7 @@ fn bad_output_events(bit: u64, refused: u64) {
         "fault {bit:#x}: nothing the plugin added was kept"
     );
     assert_eq!(
-        rig.processor.refused_events(),
+        rig.processor.counts().events_lost,
         Losses::refused(refused),
         "fault {bit:#x}"
     );
@@ -389,7 +389,7 @@ fn bad_output_points(bit: u64) {
         "fault {bit:#x}: only the meter's good point is kept"
     );
     assert_eq!(
-        rig.processor.refused_changes(),
+        rig.processor.counts().changes_lost,
         Losses::refused(1),
         "fault {bit:#x}"
     );
@@ -423,7 +423,7 @@ fn a_bad_field_in_an_output_event_is_refused_and_counted_and_the_good_event_afte
     .unwrap();
     drop(audio);
     // A chord root of 200, an invalid note-expression type id and a NaN tuning are refused; the note-on stays.
-    assert_eq!(rig.processor.refused_events(), Losses::refused(3));
+    assert_eq!(rig.processor.counts().events_lost, Losses::refused(3));
     assert_eq!(out_events.len(), 1);
     assert_eq!(out_events.iter().count(), 1, "iteration never ends early");
 }
@@ -447,6 +447,6 @@ fn output_events_are_not_refused_for_the_order_of_their_ppq_positions() {
     .run(&mut audio)
     .unwrap();
     drop(audio);
-    assert_eq!(rig.processor.refused_events(), Losses::default());
+    assert_eq!(rig.processor.counts().events_lost, Losses::default());
     assert_eq!(out_events.len(), 2);
 }

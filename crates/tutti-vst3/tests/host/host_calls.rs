@@ -72,7 +72,7 @@ fn a_gesture_is_begin_edit_the_edits_and_end_edit_in_order() {
         [(ParamId::new(GAIN), Normalized::new(0.75).unwrap())]
     );
     assert_eq!(plugin.take_edits().len(), 0, "a take clears them");
-    assert_eq!(plugin.edits_lost(), Losses::default());
+    assert_eq!(plugin.counts().edits_lost, Losses::default());
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn an_edit_outside_the_unit_range_is_refused_and_counted() {
         assert_eq!(answer, kInvalidArgument, "value {value}");
     }
     assert_eq!(plugin.take_edits().len(), 0);
-    assert_eq!(plugin.edits_lost().refused, 3);
+    assert_eq!(plugin.counts().edits_lost.refused, 3);
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn an_edit_of_an_unknown_parameter_has_a_slot_only_while_the_slack_lasts() {
         kResultOk,
         "an id that has a slot keeps it"
     );
-    assert_eq!(plugin.edits_lost().refused, 1);
+    assert_eq!(plugin.counts().edits_lost.refused, 1);
     let edits: Vec<_> = plugin
         .take_edits()
         .map(|(id, v)| (id.get(), v.get()))
@@ -137,7 +137,7 @@ fn the_command_queue_keeps_its_capacity_and_counts_what_it_drops() {
         })
         .collect();
     assert_eq!(ids, [0, 1, 2, 3], "the oldest are kept");
-    assert_eq!(plugin.host_events_lost().lost, 6);
+    assert_eq!(plugin.counts().host_events_lost.lost, 6);
     // A take makes room again.
     lib.host_call(host_call::BEGIN_EDIT, 99, 0.0);
     assert_eq!(events(&mut plugin).len(), 1);
@@ -154,7 +154,7 @@ fn a_command_capacity_of_zero_keeps_no_command_and_counts_every_one() {
         assert_eq!(lib.host_call(host_call::BEGIN_EDIT, i, 0.0).0, kResultOk);
     }
     assert!(events(&mut plugin).is_empty());
-    assert_eq!(plugin.host_events_lost().lost, 3);
+    assert_eq!(plugin.counts().host_events_lost.lost, 3);
 }
 
 #[test]
@@ -335,7 +335,7 @@ fn progress_starts_updates_and_finishes() {
         ]
     );
     assert_eq!(
-        plugin.edits_lost().refused,
+        plugin.counts().edits_lost.refused,
         1,
         "the refused update is counted"
     );
@@ -439,12 +439,16 @@ fn a_call_from_another_thread_is_refused_counted_and_not_acted_on() {
     for (n, (call, a)) in calls.into_iter().enumerate() {
         let (answer, _) = lib.host_call_elsewhere(call, a, 0.5);
         assert_eq!(answer, kResultFalse, "call {call}");
-        assert_eq!(plugin.misthreaded(), n as u64 + 1, "call {call} is counted");
+        assert_eq!(
+            plugin.counts().wrong_thread_calls,
+            n as u64 + 1,
+            "call {call} is counted"
+        );
     }
     assert!(events(&mut plugin).is_empty());
     assert!(plugin.take_notices().is_empty());
     assert_eq!(plugin.take_edits().len(), 0);
-    assert_eq!(plugin.panicked(), 0);
+    assert_eq!(plugin.counts().panics, 0);
     // The main thread is not affected.
     assert_eq!(lib.host_call(host_call::BEGIN_EDIT, 1, 0.0).0, kResultOk);
     assert_eq!(events(&mut plugin).len(), 1);
@@ -609,7 +613,7 @@ fn a_message_the_plugin_sends_reaches_the_other_component_with_its_attributes() 
                 .x,
             2.5
         );
-        assert_eq!(plugin.misthreaded(), 0);
+        assert_eq!(plugin.counts().wrong_thread_calls, 0);
     }
 }
 
@@ -618,10 +622,10 @@ fn create_instance_off_the_main_thread_is_refused_and_counted() {
     let (lib, plugin) = plain();
     let (_, record) = lib.host_call_elsewhere(host_call::CTX_CREATE_ATTRIBUTE_LIST, 0, 0.0);
     assert_eq!(record.c, 0, "no list");
-    assert_eq!(plugin.misthreaded(), 1);
+    assert_eq!(plugin.counts().wrong_thread_calls, 1);
     let (_, record) = lib.host_call_elsewhere(host_call::CTX_CREATE_MESSAGE, 1, 0.0);
     assert_ne!(record.c, i64::from(kResultOk));
-    assert_eq!(plugin.misthreaded(), 2);
+    assert_eq!(plugin.counts().wrong_thread_calls, 2);
 }
 
 #[test]
@@ -690,7 +694,7 @@ fn a_raise_on_the_main_thread_outside_any_host_call_wakes_the_app_once_per_drain
     let (answer, _) = lib.host_call_elsewhere(host_call::HANDLER_RESTART, 1, 0.0);
     assert_ne!(answer, kResultOk);
     assert_eq!(woken.load(Ordering::SeqCst), 3);
-    assert_eq!(plugin.misthreaded(), 1);
+    assert_eq!(plugin.counts().wrong_thread_calls, 1);
 }
 
 thread_local! {
@@ -781,7 +785,7 @@ fn an_object_asked_for_from_a_realtime_thread_is_refused_and_counted_not_built()
     };
     assert_eq!(answer, kResultFalse);
     assert_eq!(record.c, 0, "no list");
-    assert_eq!(plugin.misthreaded(), 1);
+    assert_eq!(plugin.counts().wrong_thread_calls, 1);
     // Outside the scope the same call works.
     let (_, record) = lib.host_call(host_call::CTX_CREATE_ATTRIBUTE_LIST, 0, 0.0);
     assert_eq!(record.x, 42.0);
@@ -822,7 +826,7 @@ fn a_restart_raised_from_inside_set_active_reaches_the_app() {
         notices.restart.contains(RestartFlags::LATENCY_CHANGED),
         "{notices:?}"
     );
-    assert_eq!(plugin.refused_while_borrowed(), 0);
+    assert_eq!(plugin.counts().busy_calls, 0);
 }
 
 #[test]
@@ -848,5 +852,5 @@ fn an_app_call_made_from_the_wake_of_a_host_callback_is_refused_and_counted_as_b
     assert_eq!(answer, kResultOk);
     assert_eq!(seen.load(Ordering::SeqCst), 0, "nothing could be taken");
     let plugin = KEPT.with(|kept| kept.borrow_mut().take()).unwrap();
-    assert_eq!(plugin.refused_while_borrowed(), 1);
+    assert_eq!(plugin.counts().busy_calls, 1);
 }

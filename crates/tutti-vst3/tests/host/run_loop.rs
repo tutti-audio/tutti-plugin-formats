@@ -247,7 +247,7 @@ fn a_handler_may_unregister_itself_or_another_from_inside_its_callback() {
     assert_eq!(plugin.run_loop().poll(late), 1);
     assert!(plugin.run_loop().timers().is_empty());
     assert_eq!(
-        plugin.refused_while_borrowed(),
+        plugin.counts().busy_calls,
         0,
         "no table was held across the callback"
     );
@@ -301,12 +301,12 @@ fn registration_is_refused_while_the_app_holds_a_guard_and_off_the_main_thread()
         );
         assert_eq!(guard.len(), 1, "nothing changed under the guard");
     }
-    assert_eq!(plugin.refused_while_borrowed(), 2);
+    assert_eq!(plugin.counts().busy_calls, 2);
     assert_eq!(
         lib.view_call_elsewhere(view_call::RL_REGISTER_TIMER, 10, CONTEXT, 1),
         FALSE
     );
-    assert_eq!(plugin.misthreaded(), 1);
+    assert_eq!(plugin.counts().wrong_thread_calls, 1);
     assert_eq!(plugin.run_loop().timers().len(), 1);
 }
 

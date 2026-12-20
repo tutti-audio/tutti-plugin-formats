@@ -227,7 +227,7 @@
 //! host callbacks panics, unless the thread is already panicking, and the instance is **leaked** instead of
 //! destroyed under a live call. A [`Processor`](plugin::Processor) is dropped on a control thread (see the next
 //! section). A panic in a host callback is caught and counted
-//! ([`Plugin::panicked`](plugin::Plugin::panicked)), never unwound into C.
+//! ([`Counts::panics`](crate::plugin::Counts::panics)), never unwound into C.
 //!
 //! # A real-time host
 //!
@@ -311,7 +311,7 @@
 //! [`EventCapacity`](events::EventCapacity) and [`ChangeCapacity`](param_changes::ChangeCapacity), clears
 //! them at the start of a block and pushes below the capacity, which never allocates. A block that carries more
 //! than the activation reserved is refused before the plugin is called (`InvalidInput`, counted in
-//! [`Processor::refused_blocks`](plugin::Processor::refused_blocks)). A change made on the main thread (the
+//! [`ProcessorCounts::blocks_lost`](crate::plugin::ProcessorCounts::blocks_lost)). A change made on the main thread (the
 //! app's own, or an edit the plugin's editor made: [`Plugin::take_edits`](plugin::Plugin::take_edits)) travels in a
 //! bounded queue whose `try_send` refuses when full. The example does exactly this; its audio thread merges
 //! what the queue holds into one point per parameter.
@@ -362,13 +362,13 @@
 //! `[UI-thread]` callbacks only on the plugin's main thread, outside a block: a call from another thread, or
 //! from inside `process` on the offline path where the main thread also holds the audio role, is refused with
 //! the interface's own refusal (`kResultFalse`, or a null object) and counted in
-//! [`Plugin::misthreaded`](plugin::Plugin::misthreaded). A plugin that makes such a call has a bug (the header
+//! [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls). A plugin that makes such a call has a bug (the header
 //! puts these on the UI thread), and the count is how an app sees it. The app's own calls
 //! ([`next_host_event`](plugin::Plugin::next_host_event), [`take_edits`](plugin::Plugin::take_edits)) are main-thread
 //! calls whatever role their thread also holds, and are never counted. The exceptions are the calls VST 3 puts on the audio thread (the data-exchange
 //! `lockBlock` and `freeBlock`, answered on the thread that holds the role) and a view's `resizeView`, which
 //! is recorded in [`GuiNotices`](ext::gui::GuiNotices) when it comes off the main thread. A callback's panic is
-//! caught and counted in [`Plugin::panicked`](plugin::Plugin::panicked).
+//! caught and counted in [`Counts::panics`](crate::plugin::Counts::panics).
 //!
 //! The auto traits are pinned:
 //!
@@ -442,7 +442,7 @@
 //! is bounded by what the plugin itself keeps. The parked objects are freed when the plugin's
 //! [`Module`](module::Module) has no holder left, after its exit hook has run and the library is unloaded.
 //!
-//! What an app sees of the rule: [`Plugin::parked_objects`](plugin::Plugin::parked_objects) says how many are
+//! What an app sees of the rule: [`Counts::parked`](crate::plugin::Counts::parked) says how many are
 //! parked now, and a plugin that keeps objects or calls them late makes the number grow, which is a plugin
 //! worth quarantining. What it does not see: a use after the plugin's end reaches a live, inert object, never
 //! freed memory. The count is evidence, not proof: a stray `release` that cancelled a real reference makes a
@@ -469,11 +469,11 @@
 //!   parameter gesture's `BeginEdit` and `EndEdit`, a request to open the editor, a bus activation, a
 //!   progress, a program list change). They go in a bounded queue of
 //!   [`Host::command_capacity`](host::Host::command_capacity) slots; a command made while it is full is
-//!   **lost**, counted in [`Plugin::host_events_lost`](plugin::Plugin::host_events_lost), never waited on.
+//!   **lost**, counted in [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost), never waited on.
 //! - **Edits** ([`Plugin::take_edits`](plugin::Plugin::take_edits)): the latest value of each parameter the plugin's
 //!   editor changed (`performEdit`), one per parameter id, so many intermediate values are one. They go in a
 //!   carrier with a slot per parameter of the plugin plus [`Host::edit_capacity`](host::Host::edit_capacity)
-//!   spare ones; an edit that finds no slot is counted in [`Plugin::edits_lost`](plugin::Plugin::edits_lost).
+//!   spare ones; an edit that finds no slot is counted in [`Counts::edits_lost`](crate::plugin::Counts::edits_lost).
 //!
 //! A [`Host::with_notify`](host::Host::with_notify) wake tells the app that something was raised: it fires at
 //! most once between two drains ([`take_notices`](plugin::Plugin::take_notices),
@@ -518,7 +518,7 @@
 //!         println!("the plugin set {id} to {value}"); // forward it to the audio thread as a change
 //!     }
 //!     // What else a plugin lost is a count, not an event.
-//!     let _lost = (plugin.host_events_lost(), plugin.edits_lost());
+//!     let _lost = plugin.counts();
 //!     notices
 //! }
 //! # let _ = poll::<tutti_vst3::plugin::Inactive>;
@@ -538,7 +538,7 @@
 //! registered on the [`Host`](host::Host) with an `offer_*` builder. A plugin's call that needs an answer at once
 //! runs a method of the trait on the main thread inside the plugin's call; each trait's rustdoc names the
 //! rule. A call made while another of that trait's calls is running is not re-entered: it answers the
-//! interface's refusal and is counted in [`refused_while_borrowed`](plugin::Plugin::refused_while_borrowed).
+//! interface's refusal and is counted in [`Counts::busy_calls`](crate::plugin::Counts::busy_calls).
 //!
 //! # Acting on notices
 //!
@@ -598,7 +598,7 @@
 //! ([above](#sending-a-block-its-events-and-changes)), and let the audio thread put it in the next block's
 //! [`in_changes`](process::Process::in_changes). An edit the app's own
 //! [`set_value`](ext::controller::PluginParams::set_value) provoked (the controller echoing it) is not an edit:
-//! it is dropped and counted in [`edits_lost`](plugin::Plugin::edits_lost).
+//! it is dropped and counted in [`Counts::edits_lost`](crate::plugin::Counts::edits_lost).
 //!
 //! **Restarting.** `deactivate` and `activate` consume the plugin, and the old
 //! [`Processor`](plugin::Processor) lives on the audio thread. So the app stores the plugin by state, in an
@@ -680,18 +680,18 @@
 //!
 //! | Counter | Counts | Means |
 //! |---|---|---|
-//! | [`Plugin::misthreaded`](plugin::Plugin::misthreaded) | host callbacks refused for the thread they came from | the plugin broke a thread annotation; nothing was acted on |
-//! | [`Plugin::refused_while_borrowed`](plugin::Plugin::refused_while_borrowed) | calls refused because the app held the state they need | a plugin called back from inside an app call, or an app trait was running: the call answered the refusal |
-//! | [`Plugin::panicked`](plugin::Plugin::panicked), [`AudioThread::panicked`](plugin::AudioThread::panicked) | host callbacks that panicked (in app code the callback ran) | a bug in the app's `notify`, `HostGui` or `HostContextMenu`; the panic never reached C |
-//! | [`Plugin::host_events_lost`](plugin::Plugin::host_events_lost) | commands the queue could not take (`lost`) | the app polls too rarely, or too small a [`command_capacity`](host::Host::command_capacity) |
-//! | [`Plugin::edits_lost`](plugin::Plugin::edits_lost) | edits the carrier could not take, that were out of range, or that echoed the app's own `set_value` (`refused`) | an unknown parameter id past the slack ([`edit_capacity`](host::Host::edit_capacity)), or a plugin sending a bad value |
-//! | [`Plugin::menus_lost`](plugin::Plugin::menus_lost) | context menus and menu items refused at the caps (`lost`) | a plugin building more than [`MAX_MENUS`](ext::context_menu::MAX_MENUS) menus or [`MAX_ITEMS`](ext::context_menu::MAX_ITEMS) items |
-//! | [`Plugin::refused_data`](plugin::Plugin::refused_data) | well-formed data-exchange calls the binding declined | a queue opened while active, over the [limit](ext::data_exchange::DataExchangeLimit), or to a controller that cannot receive |
-//! | [`Plugin::malformed_data`](plugin::Plugin::malformed_data) | data-exchange calls that broke the header | a size of 0, a block freed twice, a null argument: the plugin has a bug |
-//! | [`Plugin::data_blocks_lost`](plugin::Plugin::data_blocks_lost) | `lockBlock` calls that found every block taken (`lost`) | the controller's receiver is slower than the processor: more blocks in the queue |
-//! | [`Plugin::parked_objects`](plugin::Plugin::parked_objects) | **not cumulative**: the objects parked now | what the plugin keeps ([the lent-object rule](#the-lent-object-rule)) |
-//! | [`Processor::refused_blocks`](plugin::Processor::refused_blocks) | `process` and `flush` calls that returned an error while processing (`refused`) | the app built a block that does not match the plugin, or the plugin refused it: read the `process` error |
-//! | [`Processor::refused_events`](plugin::Processor::refused_events), [`Processor::refused_changes`](plugin::Processor::refused_changes) | events and parameter points the plugin wrote that the process lists refused (`refused`) | the plugin wrote more than the activation's capacity, or something VST 3 does not allow |
+//! | [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls) | host callbacks refused for the thread they came from | the plugin broke a thread annotation; nothing was acted on |
+//! | [`Counts::busy_calls`](crate::plugin::Counts::busy_calls) | calls refused because the app held the state they need | a plugin called back from inside an app call, or an app trait was running: the call answered the refusal |
+//! | [`Counts::panics`](crate::plugin::Counts::panics) | host callbacks that panicked (in app code the callback ran) | a bug in the app's `notify`, `HostGui` or `HostContextMenu`; the panic never reached C |
+//! | [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost) | commands the queue could not take (`lost`) | the app polls too rarely, or too small a [`command_capacity`](host::Host::command_capacity) |
+//! | [`Counts::edits_lost`](crate::plugin::Counts::edits_lost) | edits the carrier could not take, that were out of range, or that echoed the app's own `set_value` (`refused`) | an unknown parameter id past the slack ([`edit_capacity`](host::Host::edit_capacity)), or a plugin sending a bad value |
+//! | [`Counts::menus_lost`](crate::plugin::Counts::menus_lost) | context menus and menu items refused at the caps (`lost`) | a plugin building more than [`MAX_MENUS`](ext::context_menu::MAX_MENUS) menus or [`MAX_ITEMS`](ext::context_menu::MAX_ITEMS) items |
+//! | [`Counts::data_lost`](crate::plugin::Counts::data_lost) | well-formed data-exchange calls the binding declined | a queue opened while active, over the [limit](ext::data_exchange::DataExchangeLimit), or to a controller that cannot receive |
+//! | [`Counts::malformed_data_calls`](crate::plugin::Counts::malformed_data_calls) | data-exchange calls that broke the header | a size of 0, a block freed twice, a null argument: the plugin has a bug |
+//! | [`Counts::data_blocks_lost`](crate::plugin::Counts::data_blocks_lost) | `lockBlock` calls that found every block taken (`lost`) | the controller's receiver is slower than the processor: more blocks in the queue |
+//! | [`Counts::parked`](crate::plugin::Counts::parked) | **not cumulative**: the objects parked now | what the plugin keeps ([the lent-object rule](#the-lent-object-rule)) |
+//! | [`ProcessorCounts::blocks_lost`](crate::plugin::ProcessorCounts::blocks_lost) | `process` and `flush` calls that returned an error while processing (`refused`) | the app built a block that does not match the plugin, or the plugin refused it: read the `process` error |
+//! | [`ProcessorCounts::events_lost`](crate::plugin::ProcessorCounts::events_lost), [`ProcessorCounts::changes_lost`](crate::plugin::ProcessorCounts::changes_lost) | events and parameter points the plugin wrote that the process lists refused (`refused`) | the plugin wrote more than the activation's capacity, or something VST 3 does not allow |
 //! | [`OutEvents::lost`](process::OutEvents::lost), [`OutChanges::lost`](process::OutChanges::lost) | the same, per list | read after a block, with the lists the app owns |
 //!
 //! # A plugin with a separate controller
@@ -818,7 +818,7 @@
 //! - every string, count and pointer a plugin hands back: strings are never repaired (a class name that is
 //!   not UTF-8 is an error), a C string read from a fixed array is bounded by the array, a count below zero
 //!   or a value outside its range is [`ErrorKind::Malformed`], and a plugin's output events and parameter
-//!   points the lists refuse are counted ([`Processor::refused_events`](plugin::Processor::refused_events));
+//!   points the lists refuse are counted ([`ProcessorCounts::events_lost`](crate::plugin::ProcessorCounts::events_lost));
 //! - the thread of every host callback, with a panic guard around each (a panic never unwinds into C);
 //! - the objects lent to a plugin ([the lent-object rule](#the-lent-object-rule)).
 //!

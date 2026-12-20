@@ -296,7 +296,7 @@ fn a_view_opened_on_a_thread_that_holds_the_role_through_enter_here_is_not_misth
         assert_eq!(gui.size().unwrap(), ViewRect::new(0, 0, 640, 480));
     }
     assert_eq!(calls.borrow().sizes, [(id, ViewRect::new(0, 0, 640, 480))]);
-    assert_eq!(half.misthreaded(), 0);
+    assert_eq!(half.counts().wrong_thread_calls, 0);
     drop(audio);
 }
 
@@ -321,7 +321,7 @@ fn a_resize_from_inside_on_size_is_answered_as_the_sdk_host_does() {
         [ViewRect::new(0, 0, 640, 480), ViewRect::new(0, 0, 656, 496)],
         "the nested request reached the app"
     );
-    assert_eq!(plugin.refused_while_borrowed(), 0);
+    assert_eq!(plugin.counts().busy_calls, 0);
     let records = lib.records();
     let nested: Vec<_> = of(&records, kind::VIEW_FRAME_CALL)
         .into_iter()
@@ -356,7 +356,7 @@ fn a_resize_that_arrives_while_the_app_resizes_is_refused_and_counted() {
     assert!(gui.create(ViewType::Editor).unwrap());
     assert_eq!(lib.view_call(view_call::RESIZE_VIEW, 320, 240, 0).0, OK);
     assert_eq!(*answers.borrow(), [FALSE]);
-    assert_eq!(plugin.refused_while_borrowed(), 1);
+    assert_eq!(plugin.counts().busy_calls, 1);
 }
 
 /// `iplugview.h:113-120` and `editorhost.cpp:405-406`: a request for the size the view has is answered
@@ -455,7 +455,7 @@ fn a_resize_from_another_thread_is_refused_counted_and_recorded() {
     ];
     assert_eq!(answers, [FALSE, FALSE]);
     assert!(calls.borrow().sizes.is_empty());
-    assert_eq!(plugin.misthreaded(), 2);
+    assert_eq!(plugin.counts().wrong_thread_calls, 2);
     let notices = plugin.take_notices();
     assert_eq!(
         notices.gui.resize,
@@ -488,9 +488,9 @@ fn a_frame_a_plugin_keeps_is_inert_after_the_view_ends_and_the_next_view_works()
     }
     assert_eq!(lib.view_call(view_call::RESIZE_VIEW, 300, 200, 0).0, FALSE);
     assert!(calls.borrow().sizes.is_empty());
-    assert_eq!(plugin.misthreaded(), 0);
+    assert_eq!(plugin.counts().wrong_thread_calls, 0);
     assert!(
-        plugin.parked_objects() >= 1,
+        plugin.counts().parked >= 1,
         "a touched frame is parked, never freed"
     );
     let mut gui = plugin.gui().unwrap();
@@ -885,7 +885,7 @@ fn frames_the_plugin_released_are_reused_by_the_next_view() {
         gui.set_parent(native().0).unwrap();
         gui.destroy();
     }
-    assert_eq!(plugin.parked_objects(), 1);
+    assert_eq!(plugin.counts().parked, 1);
 }
 
 /// A frame the plugin still holds after `setFrame(nullptr)` is never reused: each view makes its own, the held
@@ -916,7 +916,7 @@ fn frames_the_plugin_keeps_are_parked_inert_and_freed_at_unload() {
         assert!(gui.create(ViewType::Editor).unwrap());
         gui.set_parent(native().0).unwrap();
         gui.destroy();
-        assert_eq!(plugin.parked_objects(), round, "a new frame for each view");
+        assert_eq!(plugin.counts().parked, round, "a new frame for each view");
         assert_eq!(
             lib.view_call(view_call::RESIZE_VIEW, 300, 200, 0).0,
             FALSE,

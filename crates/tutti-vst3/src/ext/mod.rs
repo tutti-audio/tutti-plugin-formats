@@ -22,7 +22,7 @@
 //!   [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) and the plugin is not called.
 //! - **An object lent to the plugin is parked, never freed.** The streams of a state, a message, an attribute
 //!   list and the lists of a process block are lent for a call and inert afterwards; a plugin may still hold
-//!   one, so it is kept while the module lives ([`Plugin::parked_objects`](crate::plugin::Plugin::parked_objects)).
+//!   one, so it is kept while the module lives ([`Counts::parked`](crate::plugin::Counts::parked)).
 //!
 //! - [`controller`]: `IEditController`, `IEditController2`, `IEditControllerHostEditing`: the parameters;
 //! - [`state`]: the component's and the controller's state;

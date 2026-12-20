@@ -228,7 +228,7 @@ fn a_block_must_carry_a_buffer_for_each_active_bus_and_none_for_an_inactive_one(
         assert_eq!(error.operation(), Operation::Process);
         drop(audio);
         assert!(rig.lib.of_kind(kind::PROCESS).is_empty());
-        assert_eq!(rig.processor.refused_blocks().total(), 1);
+        assert_eq!(rig.processor.counts().blocks_lost.total(), 1);
     }
 }
 
@@ -331,7 +331,7 @@ fn the_meter_is_written_out_as_a_parameter_change_at_the_blocks_peak() {
     }
     assert_eq!(by_reference, 1);
     assert_eq!(out.lost().total(), 0);
-    assert_eq!(rig.processor.refused_changes().total(), 0);
+    assert_eq!(rig.processor.counts().changes_lost.total(), 0);
 }
 
 #[test]
@@ -808,7 +808,7 @@ fn an_in_place_input_without_an_output_bus_of_its_index_and_width_is_refused_unc
     assert_eq!(error.operation(), Operation::Process);
     drop(audio);
     assert!(rig.lib.of_kind(kind::PROCESS).is_empty());
-    assert_eq!(rig.processor.refused_blocks().total(), 1);
+    assert_eq!(rig.processor.counts().blocks_lost.total(), 1);
 }
 
 #[test]
@@ -818,12 +818,12 @@ fn an_output_list_the_app_did_not_give_refuses_the_plugins_writes_and_counts_the
     gain_block(&mut rig, &mut io, Opts::default());
     // The gain plugin writes its meter point each block: with no `out_changes` it is refused, and counted.
     assert_eq!(
-        rig.processor.refused_changes(),
+        rig.processor.counts().changes_lost,
         tutti_units::Losses::refused(1)
     );
     gain_block(&mut rig, &mut io, Opts::default());
     assert_eq!(
-        rig.processor.refused_changes(),
+        rig.processor.counts().changes_lost,
         tutti_units::Losses::refused(2)
     );
 }

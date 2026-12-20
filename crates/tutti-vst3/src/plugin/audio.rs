@@ -3,8 +3,7 @@
 use super::*;
 
 /// The audio-thread half of an activated plugin: `Send` and `Sync`, holds nothing of the app's and nothing
-/// main-thread. `Sync` so the counters ([`refused_events`](Self::refused_events), [`refused_blocks`](Self::refused_blocks),
-/// ...) read from any thread through `&self`; the role itself is taken with `&mut self`
+/// main-thread. `Sync` so the counters ([`counts`](Self::counts)) read from any thread through `&self`; the role itself is taken with `&mut self`
 /// ([`enter`](Self::enter)), so one holder at a time. See the crate docs' [Threads](crate#threads) section.
 ///
 /// A `Processor` that outlives its [`Plugin`] answers [`ErrorKind::Gone`]. Dropping it while the [`Plugin`]
@@ -79,24 +78,35 @@ impl Processor {
         Ok(guard)
     }
 
-    /// The events the plugin wrote that the process lists refused, over this activation: cumulative.
+    /// Every count of the activation in one value, readable from any thread. See [`ProcessorCounts`].
     #[must_use]
-    pub fn refused_events(&self) -> Losses {
-        self.role.refused_events.get()
+    pub fn counts(&self) -> ProcessorCounts {
+        self.role.counts()
     }
+}
 
+/// The counts of one activation, read with [`Processor::counts`] or [`AudioThread::counts`]: each a
+/// [`Losses`], cumulative over the activation and never reset.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ProcessorCounts {
+    /// The events the plugin wrote that the process lists refused.
+    pub events_lost: Losses,
+    /// The parameter points the plugin wrote that the process lists refused.
+    pub changes_lost: Losses,
     /// The `process` and `flush` calls that returned an error while processing: the binding refused the block
     /// before calling the plugin (`InvalidInput`), or the plugin answered anything but `kResultOk`. A call
-    /// before `start_processing` (`NotProcessing`) is not counted. Cumulative.
-    #[must_use]
-    pub fn refused_blocks(&self) -> Losses {
-        self.role.refused_blocks.get()
-    }
+    /// before `start_processing` (`NotProcessing`) is not counted.
+    pub blocks_lost: Losses,
+}
 
-    /// The parameter points the plugin wrote that the process lists refused: cumulative.
-    #[must_use]
-    pub fn refused_changes(&self) -> Losses {
-        self.role.refused_changes.get()
+impl Role {
+    pub(super) fn counts(&self) -> ProcessorCounts {
+        ProcessorCounts {
+            events_lost: self.refused_events.get(),
+            changes_lost: self.refused_changes.get(),
+            blocks_lost: self.refused_blocks.get(),
+        }
     }
 }
 
@@ -171,17 +181,10 @@ impl AudioThread<'_> {
         self.guard.processing
     }
 
-    /// How many host callbacks panicked: cumulative.
+    /// Every count of the activation, as [`Processor::counts`] reads them.
     #[must_use]
-    pub fn panicked(&self) -> u64 {
-        self.role.shared.panicked()
-    }
-
-    /// How many host callbacks of this plugin were refused for the thread they were made on: cumulative, the
-    /// count [`Plugin::misthreaded`] reads.
-    #[must_use]
-    pub fn misthreaded(&self) -> u64 {
-        self.role.shared.misthreaded()
+    pub fn counts(&self) -> ProcessorCounts {
+        self.role.counts()
     }
 
     /// `setProcessing(true)`.

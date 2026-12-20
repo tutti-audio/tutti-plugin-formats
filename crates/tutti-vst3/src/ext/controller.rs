@@ -28,7 +28,7 @@
 //! each parameter edited. `setParamNormalized` is "never passed back to the host" by the controller
 //! (`ivsteditcontroller.h`): a `performEdit` that arrives while the app's own
 //! [`set_value`](PluginParams::set_value) is running is dropped and counted in
-//! [`Plugin::edits_lost`](crate::plugin::Plugin::edits_lost), not recorded as an edit.
+//! [`Counts::edits_lost`](crate::plugin::Counts::edits_lost), not recorded as an edit.
 //!
 //! When the *host* edits a parameter that is not automatable, not read-only and not hidden, it brackets the
 //! sequence of `set_value` with [`begin_edit`](PluginParams::begin_edit) and
@@ -510,7 +510,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     ///
     /// The controller must not echo the change to the host through the component handler: a `performEdit` of
     /// this parameter that arrives during this call is dropped and counted in
-    /// [`edits_lost`](crate::plugin::Plugin::edits_lost). A `performEdit` of another parameter (one the
+    /// [`Counts::edits_lost`](crate::plugin::Counts::edits_lost). A `performEdit` of another parameter (one the
     /// controller moved as a consequence) is the plugin's own edit and is recorded. The host brackets the
     /// values of a parameter that is not automatable with [`begin_edit`](Self::begin_edit) and
     /// [`end_edit`](Self::end_edit).

@@ -22,8 +22,8 @@
 //!
 //! | Call | Thread | What the binding does |
 //! |---|---|---|
-//! | `openQueue`, `closeQueue` | main thread, plugin not active | anywhere else: `kResultFalse`, counted in [`Plugin::misthreaded`] (a thread) or [`Plugin::refused_data`] (an active plugin) |
-//! | `lockBlock`, `freeBlock` | the thread that holds the plugin's audio-thread role | wait-free, no allocation, no lock (a sending `freeBlock` also runs the app's wake); from another thread: `kResultFalse`, counted in [`Plugin::misthreaded`] |
+//! | `openQueue`, `closeQueue` | main thread, plugin not active | anywhere else: `kResultFalse`, counted in [`Counts::wrong_thread_calls`] (a thread) or [`Counts::data_lost`] (an active plugin) |
+//! | `lockBlock`, `freeBlock` | the thread that holds the plugin's audio-thread role | wait-free, no allocation, no lock (a sending `freeBlock` also runs the app's wake); from another thread: `kResultFalse`, counted in [`Counts::wrong_thread_calls`] |
 //! | `queueOpened`, `queueClosed` | main thread | called inside `openQueue` and `closeQueue` |
 //! | `onDataExchangeBlocksReceived` | main thread, or the thread that runs a [`DataJob`] when `queueOpened` asked for it | under the queue's delivery lock |
 //!
@@ -52,7 +52,7 @@
 //! delivered on the main thread (the default) or a background thread.
 //!
 //! `lockBlock` answers `kResultOk` with a free block or `kOutOfMemory` when every block is locked or waiting
-//! for its delivery (counted in [`Plugin::data_blocks_lost`]); `freeBlock(.., true)` queues the block for the
+//! for its delivery (counted in [`Counts::data_blocks_lost`]); `freeBlock(.., true)` queues the block for the
 //! receiver, and `freeBlock(.., false)` discards it. A block id that is not locked (freed twice, never locked,
 //! out of range) is *malformed* (`kResultFalse`); an unknown queue is `kInvalidArgument`. After a block is
 //! delivered it is free again: the receiver's pointer is valid only inside the call.
@@ -90,7 +90,7 @@
 //! raised, [`Plugin::dispatch_data`] returns nothing and no counter moves. What the app must provide is
 //! what the plugin's timer needs: on Linux, [`RunLoop`](crate::ext::run_loop::RunLoop) with
 //! [`HostExtensions::RUN_LOOP`](crate::host::HostExtensions::RUN_LOOP). A message is made on the main thread
-//! only (`createInstance` from another thread is refused and counted in [`Plugin::misthreaded`]), which is why
+//! only (`createInstance` from another thread is refused and counted in [`Counts::wrong_thread_calls`]), which is why
 //! the SDK's helper sends from a timer.
 //!
 //! | Host | The plugin sends | The app sees |
@@ -100,11 +100,11 @@
 //!
 //! # Counters
 //!
-//! All cumulative and never reset: [`Plugin::refused_data`] (a well-formed call the binding declined: an
+//! All cumulative and never reset: [`Counts::data_lost`] (a well-formed call the binding declined: an
 //! active plugin, the limit, no receiver, or a `closeQueue` from inside its own queue's delivery),
-//! [`Plugin::malformed_data`] (a call that broke the header: an unknown queue, a block freed twice, a size of
-//! 0, a null out-parameter), [`Plugin::data_blocks_lost`] (a `lockBlock` that found no free block) and, for a
-//! call from the wrong thread, [`Plugin::misthreaded`].
+//! [`Counts::malformed_data_calls`] (a call that broke the header: an unknown queue, a block freed twice, a size of
+//! 0, a null out-parameter), [`Counts::data_blocks_lost`] (a `lockBlock` that found no free block) and, for a
+//! call from the wrong thread, [`Counts::wrong_thread_calls`].
 //!
 //! # Examples
 //!
@@ -141,10 +141,10 @@
 //! [`Plugin::dispatch_data`]: crate::plugin::Plugin::dispatch_data
 //! [`Plugin::data_job`]: crate::plugin::Plugin::data_job
 //! [`Plugin::data_queues`]: crate::plugin::Plugin::data_queues
-//! [`Plugin::refused_data`]: crate::plugin::Plugin::refused_data
-//! [`Plugin::malformed_data`]: crate::plugin::Plugin::malformed_data
-//! [`Plugin::data_blocks_lost`]: crate::plugin::Plugin::data_blocks_lost
-//! [`Plugin::misthreaded`]: crate::plugin::Plugin::misthreaded
+//! [`Counts::data_lost`]: crate::plugin::Counts::data_lost
+//! [`Counts::malformed_data_calls`]: crate::plugin::Counts::malformed_data_calls
+//! [`Counts::data_blocks_lost`]: crate::plugin::Counts::data_blocks_lost
+//! [`Counts::wrong_thread_calls`]: crate::plugin::Counts::wrong_thread_calls
 //! [`Plugin::take_notices`]: crate::plugin::Plugin::take_notices
 
 use std::fmt;

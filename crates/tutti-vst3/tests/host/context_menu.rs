@@ -232,7 +232,7 @@ fn popup_shows_the_hosts_items_then_the_plugins_and_runs_what_was_chosen() {
             .map(|r| r.a)
             .collect();
         assert_eq!(executed, plugin_ran);
-        assert_eq!(plugin.refused_while_borrowed(), 0);
+        assert_eq!(plugin.counts().busy_calls, 0);
     }
 }
 
@@ -286,7 +286,7 @@ fn a_request_off_the_main_thread_is_refused_and_counted() {
             .expect("the thread did not panic")
     });
     assert_eq!(c, 0);
-    assert!(plugin.misthreaded() >= 1);
+    assert!(plugin.counts().wrong_thread_calls >= 1);
     assert!(log.borrow().requests.is_empty());
 }
 
@@ -307,8 +307,8 @@ fn many_menus_in_a_row_are_served_and_the_registry_is_bounded() {
         log.borrow().dropped >= 30,
         "a released menu's builder is dropped when the next is made"
     );
-    assert!(plugin.parked_objects() <= 2);
-    assert_eq!(plugin.menus_lost().lost, 0);
+    assert!(plugin.counts().parked <= 2);
+    assert_eq!(plugin.counts().menus_lost.lost, 0);
 }
 
 #[test]
@@ -328,8 +328,12 @@ fn a_menu_is_capped_in_items_and_the_loss_is_counted() {
         lib.view_call(view_call::MENU_ADD_ITEM, 99, 0, 0).0,
         OUT_OF_MEMORY
     );
-    assert_eq!(plugin.menus_lost().lost, 1);
-    assert_eq!(plugin.host_events_lost().lost, 0, "not the command queue's");
+    assert_eq!(plugin.counts().menus_lost.lost, 1);
+    assert_eq!(
+        plugin.counts().host_events_lost.lost,
+        0,
+        "not the command queue's"
+    );
 }
 
 #[test]
@@ -424,7 +428,7 @@ fn popup_that_cannot_be_shown_answers_false_and_a_dismissal_answers_ok() {
         lib.view_call_elsewhere(view_call::MENU_POPUP, 1, 2, 0),
         FALSE
     );
-    assert_eq!(plugin.misthreaded(), 1);
+    assert_eq!(plugin.counts().wrong_thread_calls, 1);
     assert_eq!(
         log.borrow().popups.len(),
         1,
@@ -470,7 +474,7 @@ fn a_menu_asked_for_inside_popup_is_refused_and_counted() {
     assert_eq!(create(&lib, 7), 1);
     assert_eq!(lib.view_call(view_call::MENU_POPUP, 0, 0, 0).0, OK);
     assert_eq!(*answers.borrow(), [FALSE]);
-    assert_eq!(plugin.refused_while_borrowed(), 1);
+    assert_eq!(plugin.counts().busy_calls, 1);
 }
 
 #[test]
@@ -486,7 +490,7 @@ fn host_items_past_the_cap_are_cut_and_counted() {
     let plugin = make_with(&lib, GAIN_CLASS, &host().offer_context_menu(menus));
     assert_eq!(create(&lib, 7), 1);
     assert_eq!(lib.view_call(view_call::MENU_ITEM_COUNT, 0, 0, 0).1.c, 64);
-    assert_eq!(plugin.menus_lost().lost, 36);
+    assert_eq!(plugin.counts().menus_lost.lost, 36);
 }
 
 #[test]
@@ -575,10 +579,10 @@ fn a_thousand_menus_the_plugin_releases_park_a_fixed_number() {
     }
     assert_eq!(log.borrow().requests.len(), 1000);
     assert!(
-        plugin.parked_objects() <= 1,
+        plugin.counts().parked <= 1,
         "one menu, armed again each time"
     );
-    assert_eq!(plugin.menus_lost().lost, 0);
+    assert_eq!(plugin.counts().menus_lost.lost, 0);
 }
 
 /// A menu the plugin still holds is never reused: it stays registered (so the registry's cap is what bounds
@@ -616,8 +620,8 @@ fn menus_the_plugin_keeps_are_bounded_inert_and_freed_at_unload() {
         served, 8,
         "the registry's cap bounds what a plugin may hold"
     );
-    assert_eq!(plugin.menus_lost().lost, 12);
-    assert_eq!(plugin.parked_objects(), 0, "held menus stay registered");
+    assert_eq!(plugin.counts().menus_lost.lost, 12);
+    assert_eq!(plugin.counts().parked, 0, "held menus stay registered");
     drop(plugin);
     assert_eq!(
         log.borrow().dropped,

@@ -9,7 +9,7 @@
 //!
 //! A plugin makes its messages with the host's `IHostApplication::createInstance`, which the binding answers on
 //! the main thread only: a request from another thread (the audio thread, say) is refused and counted in
-//! [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded). A half that calls its peer's `notify` (the
+//! [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls). A half that calls its peer's `notify` (the
 //! proxy) from another thread is answered `kResultFalse`, its message is discarded and the call is counted there
 //! too. The app does not see what the halves say to
 //! each other. What it can do is [`send`](PluginMessaging::send)
@@ -18,7 +18,7 @@
 //! A [`Message`] is plain data: an id and an [`Attributes`] list of [`Value`]s (`setInt`, `setFloat`,
 //! `setString`, `setBinary`). It is turned into the plugin's `IMessage` when it is sent, and that object is
 //! lent for the one call: it is inert afterwards and parked, never freed, while the module lives (see
-//! [`Plugin::parked_objects`](crate::plugin::Plugin::parked_objects)).
+//! [`Counts::parked`](crate::plugin::Counts::parked)).
 //!
 //! # Errors
 //!
@@ -364,7 +364,7 @@ impl<'a, C: Main> PluginMessaging<'a, C> {
     /// (`addRef`, `queryInterface`, or a `release` it does not own) may hold it, and a thread of the plugin may
     /// call it at any time, so the binding parks the small object instead of freeing it (the next message takes
     /// it back when the plugin's count is at the owner's and never when the plugin still holds it; see
-    /// [`Plugin::parked_objects`](crate::plugin::Plugin::parked_objects)).
+    /// [`Counts::parked`](crate::plugin::Counts::parked)).
     ///
     /// # Errors
     ///

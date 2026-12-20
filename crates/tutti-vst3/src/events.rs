@@ -27,7 +27,7 @@
 //!
 //! The plugin's output events come back as [`Event`]s of the app's [`OutEvents`](crate::process::OutEvents); a
 //! plugin event that breaks these rules is refused to the plugin and counted
-//! ([`Processor::refused_events`](crate::plugin::Processor::refused_events)).
+//! ([`ProcessorCounts::events_lost`](crate::plugin::ProcessorCounts::events_lost)).
 //!
 //! The transport of a block is a [`Transport`]: a field that is `None` is not valid, and the plugin is told so.
 //!

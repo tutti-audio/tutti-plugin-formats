@@ -109,7 +109,7 @@
 
 mod audio;
 
-pub use audio::{AudioThread, Processor};
+pub use audio::{AudioThread, Processor, ProcessorCounts};
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -998,92 +998,22 @@ impl<S: State> Plugin<S> {
         self.inner.controller.as_ref().is_some_and(|c| !c.single)
     }
 
-    /// How many host callbacks were refused for the thread they came from: cumulative, never reset.
+    /// Every count of the plugin in one value: cumulative except [`Counts::parked`]. See [`Counts`].
     #[must_use]
-    pub fn misthreaded(&self) -> u64 {
-        self.inner.shared.misthreaded()
-    }
-
-    /// How many data-exchange calls the binding declined though they were well formed: an `openQueue` or
-    /// `closeQueue` while the plugin is active, one over the host's
-    /// [limit](crate::ext::data_exchange::DataExchangeLimit), one the plugin's controller cannot receive, and a
-    /// `closeQueue` of a queue from inside its own receiver's delivery (answered `kResultFalse`: the delivery
-    /// is on the stack, and closing under it would wait for itself).
-    /// Cumulative, never reset. See [`ext::data_exchange`](crate::ext::data_exchange).
-    #[must_use]
-    pub fn refused_data(&self) -> u64 {
-        self.inner.shared.refused_data.get()
-    }
-
-    /// How many data-exchange calls broke the header: a queue size or count of 0 or above the caps, a
-    /// misaligned or null argument, an unknown queue or block, a block freed twice. Cumulative, never reset.
-    /// (A call from the wrong thread is counted in [`misthreaded`](Self::misthreaded).)
-    #[must_use]
-    pub fn malformed_data(&self) -> u64 {
-        self.inner.shared.malformed_data.get()
-    }
-
-    /// How many times the plugin asked for a block (`lockBlock`) and every block of its queue was taken:
-    /// cumulative, never reset.
-    #[must_use]
-    pub fn data_blocks_lost(&self) -> Losses {
-        self.inner.shared.data_full.get()
-    }
-
-    /// How many objects lent to this plugin are parked now: a state stream or its attribute list, a message,
-    /// or the event and parameter-change lists of a block.
-    ///
-    /// A plugin may call an object it is lent from any thread, keep its pointer, or `addRef` it and keep it.
-    /// Nothing lent to a plugin is freed while its module lives: at the end of its life the object is parked,
-    /// inert (every call answers a refusal), and then
-    /// - if the count is at the host's own (the plugin never touched it, or its references look balanced) the
-    ///   next request of its kind takes it back and arms it again, so such objects count once per kind (the
-    ///   block's lists, one set per distinct capacity). The count is evidence, not proof: a stray `release` that cancelled a real
-    ///   reference makes a held object look balanced, and that stays memory-safe, because the object is never
-    ///   freed, only armed again;
-    /// - if the count is above it (the plugin still holds the object) it is never reused: one is parked per
-    ///   object the plugin keeps, so what this adds up to is bounded by what the plugin itself keeps.
-    ///
-    /// The parked objects are freed when the plugin's [`Module`] has no holder left, after its exit hook has
-    /// run and the library is unloaded.
-    #[must_use]
-    pub fn parked_objects(&self) -> u64 {
-        self.inner.shared.parked_objects()
-    }
-
-    /// How many host callbacks panicked: cumulative.
-    #[must_use]
-    pub fn panicked(&self) -> u64 {
-        self.inner.shared.panicked()
-    }
-
-    /// How many calls were refused because the app held the state they need: cumulative.
-    #[must_use]
-    pub fn refused_while_borrowed(&self) -> u64 {
-        self.inner.shared.refused_while_borrowed()
-    }
-
-    /// The commands the queue could not take: cumulative. Context menus have a counter of their own
-    /// ([`menus_lost`](Self::menus_lost)).
-    #[must_use]
-    pub fn host_events_lost(&self) -> Losses {
-        self.inner.shared.commands_lost.get()
-    }
-
-    /// The context menus and menu items refused at the caps ([`MAX_MENUS`](crate::ext::context_menu::MAX_MENUS)
-    /// and [`MAX_ITEMS`](crate::ext::context_menu::MAX_ITEMS)), and the host's items cut to the cap:
-    /// cumulative.
-    #[must_use]
-    pub fn menus_lost(&self) -> Losses {
-        self.inner.shared.menus_lost.get()
-    }
-
-    /// The edits the carrier could not take, or the plugin sent out of range: cumulative. A `performEdit` the
-    /// controller sends while the app's own `set_value` is running (the controller echoing it) is counted here
-    /// too, and is not an edit.
-    #[must_use]
-    pub fn edits_lost(&self) -> Losses {
-        self.inner.shared.edits_lost.get()
+    pub fn counts(&self) -> Counts {
+        let shared = &self.inner.shared;
+        Counts {
+            wrong_thread_calls: shared.misthreaded(),
+            panics: shared.panicked(),
+            busy_calls: shared.refused_while_borrowed(),
+            host_events_lost: shared.commands_lost.get(),
+            menus_lost: shared.menus_lost.get(),
+            edits_lost: shared.edits_lost.get(),
+            data_lost: Losses::refused(shared.refused_data.get()),
+            data_blocks_lost: shared.data_full.get(),
+            malformed_data_calls: shared.malformed_data.get(),
+            parked: shared.parked_objects(),
+        }
     }
 
     /// What the plugin raised since the last take, cleared: wait-free, callable from any thread that has the
@@ -1107,7 +1037,7 @@ impl<S: State> Plugin<S> {
     }
 
     /// The next ordered command, oldest first; read these before [`take_edits`](Self::take_edits). `None` when the queue
-    /// is empty; a command made while it was full is counted in [`host_events_lost`](Self::host_events_lost).
+    /// is empty; a command made while it was full is counted in [`Counts::host_events_lost`].
     ///
     /// # Examples
     ///
@@ -1189,6 +1119,63 @@ impl std::fmt::Debug for Edits<'_> {
             .field("left", &self.items.len())
             .finish_non_exhaustive()
     }
+}
+
+/// The counts of one [`Plugin`], read with [`Plugin::counts`]: each cumulative and never reset, except
+/// [`parked`](Self::parked).
+///
+/// A count of items the binding refused or lost is a [`Losses`]; every other count is a `u64`.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Counts {
+    /// Host callbacks refused for the thread they came from. A plugin that makes such a call has a bug (the
+    /// header marks each callback's thread): nothing was acted on.
+    pub wrong_thread_calls: u64,
+    /// Host callbacks that panicked (in app code the callback ran). The panic never reached C.
+    pub panics: u64,
+    /// Calls refused because the app held the state they need, or because they were re-entrant: the call
+    /// answered the interface's refusal.
+    pub busy_calls: u64,
+    /// The commands the queue could not take. Context menus have a count of their own
+    /// ([`menus_lost`](Self::menus_lost)).
+    pub host_events_lost: Losses,
+    /// The context menus and menu items refused at the caps ([`MAX_MENUS`](crate::ext::context_menu::MAX_MENUS)
+    /// and [`MAX_ITEMS`](crate::ext::context_menu::MAX_ITEMS)), and the host's items cut to the cap.
+    pub menus_lost: Losses,
+    /// The edits the carrier could not take, or the plugin sent out of range. A `performEdit` the controller
+    /// sends while the app's own `set_value` is running (the controller echoing it) is counted here too, and
+    /// is not an edit.
+    pub edits_lost: Losses,
+    /// The data-exchange calls the binding declined though they were well formed (`refused`): an `openQueue`
+    /// or `closeQueue` while the plugin is active, one over the host's
+    /// [limit](crate::ext::data_exchange::DataExchangeLimit), one the plugin's controller cannot receive, and a
+    /// `closeQueue` of a queue from inside its own receiver's delivery (answered `kResultFalse`: the delivery
+    /// is on the stack, and closing under it would wait for itself). See
+    /// [`ext::data_exchange`](crate::ext::data_exchange).
+    pub data_lost: Losses,
+    /// The times the plugin asked for a block (`lockBlock`) and every block of its queue was taken.
+    pub data_blocks_lost: Losses,
+    /// The data-exchange calls that broke the header: a queue size or count of 0 or above the caps, a
+    /// misaligned or null argument, an unknown queue or block, a block freed twice. (A call from the wrong
+    /// thread is counted in [`wrong_thread_calls`](Self::wrong_thread_calls).)
+    pub malformed_data_calls: u64,
+    /// **Not cumulative**: the objects lent to this plugin that are parked now (a state stream or its
+    /// attribute list, a message, or the event and parameter-change lists of a block).
+    ///
+    /// A plugin may call an object it is lent from any thread, keep its pointer, or `addRef` it and keep it.
+    /// Nothing lent to a plugin is freed while its module lives: at the end of its life the object is parked,
+    /// inert (every call answers a refusal), and then
+    /// - if the count is at the host's own (the plugin never touched it, or its references look balanced) the
+    ///   next request of its kind takes it back and arms it again, so such objects count once per kind (the
+    ///   block's lists, one set per distinct capacity). The count is evidence, not proof: a stray `release`
+    ///   that cancelled a real reference makes a held object look balanced, and that stays memory-safe,
+    ///   because the object is never freed, only armed again;
+    /// - if the count is above it (the plugin still holds the object) it is never reused: one is parked per
+    ///   object the plugin keeps, so what this adds up to is bounded by what the plugin itself keeps.
+    ///
+    /// The parked objects are freed when the plugin's [`Module`] has no holder left, after its exit hook has
+    /// run and the library is unloaded.
+    pub parked: u64,
 }
 
 /// The edited parameters: `(id, latest value)`.

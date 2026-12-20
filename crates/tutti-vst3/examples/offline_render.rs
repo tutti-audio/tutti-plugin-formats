@@ -131,10 +131,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     // on the UI thread), so a plugin that does shows up as a `misthreaded` count.
     println!(
         "refused blocks {:?}, refused events {:?}, host events lost {:?}, misthreaded {}",
-        processor.refused_blocks().total(),
-        processor.refused_events().total(),
-        plugin.host_events_lost().total(),
-        plugin.misthreaded()
+        processor.counts().blocks_lost.total(),
+        processor.counts().events_lost.total(),
+        plugin.counts().host_events_lost.total(),
+        plugin.counts().wrong_thread_calls
     );
     let (plugin, refusal) = plugin
         .deactivate()

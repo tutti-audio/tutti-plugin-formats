@@ -51,7 +51,7 @@
 //!
 //! The [`Timers`] and [`Fds`] guards hold the tables: while one lives, the plugin's registration calls are
 //! refused (they answer `kResultFalse`) and counted in
-//! [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed). Drop a guard before the
+//! [`Counts::busy_calls`](crate::plugin::Counts::busy_calls). Drop a guard before the
 //! app's event loop runs.
 //!
 //! # Errors
@@ -60,7 +60,7 @@
 //! (`kNotImplemented` when the run loop is not offered, `kInvalidArgument` for a null handler, a period of 0 or
 //! a negative descriptor, `kResultFalse` while a guard holds the tables, off the main thread and for a handler
 //! that is not registered), and a call made off the main thread is counted in
-//! [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded).
+//! [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls).
 //!
 //! # Examples
 //!
@@ -440,7 +440,7 @@ pub struct Timer {
 /// The timers a plugin registered, in registration order: a guard over the tables.
 ///
 /// While it lives, the plugin's registration calls are refused and counted in
-/// [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed). It is `!Send`.
+/// [`Counts::busy_calls`](crate::plugin::Counts::busy_calls). It is `!Send`.
 pub struct Timers<'a>(Ref<'a, Tables>);
 
 impl Timers<'_> {
@@ -476,7 +476,7 @@ impl fmt::Debug for Timers<'_> {
 ///
 /// One item for each registration, so a descriptor registered for two handlers appears twice. While the guard
 /// lives, the plugin's registration calls are refused and counted in
-/// [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed). It is `!Send`.
+/// [`Counts::busy_calls`](crate::plugin::Counts::busy_calls). It is `!Send`.
 pub struct Fds<'a>(Ref<'a, Tables>);
 
 impl Fds<'_> {

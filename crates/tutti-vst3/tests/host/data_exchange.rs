@@ -121,8 +121,8 @@ fn a_queue_opens_and_closes_and_the_receiver_hears_both() {
         kResultFalse,
         "a queue closes once"
     );
-    assert_eq!(plugin.malformed_data(), 1);
-    assert_eq!(plugin.refused_data(), 0);
+    assert_eq!(plugin.counts().malformed_data_calls, 1);
+    assert_eq!(plugin.counts().data_lost.refused, 0);
 }
 
 #[test]
@@ -187,8 +187,14 @@ fn blocks_sent_from_process_reach_the_receiver_on_the_main_thread_in_order() {
     // The delivered blocks are free again.
     process_here(&mut plugin, &mut processor, 2);
     assert_eq!(plugin.dispatch_data().blocks, 4);
-    assert_eq!(plugin.data_blocks_lost().lost, 0);
-    assert_eq!((plugin.malformed_data(), plugin.refused_data()), (0, 0));
+    assert_eq!(plugin.counts().data_blocks_lost.lost, 0);
+    assert_eq!(
+        (
+            plugin.counts().malformed_data_calls,
+            plugin.counts().data_lost.refused
+        ),
+        (0, 0)
+    );
 }
 
 #[test]
@@ -201,7 +207,11 @@ fn a_discarded_block_is_not_delivered_and_is_free_at_once() {
     assert_eq!(plugin.data_queues().next().unwrap().1.pending, 0);
     assert!(plugin.take_notices().changed.is_empty());
     assert!(plugin.dispatch_data().is_empty());
-    assert_eq!(plugin.data_blocks_lost().lost, 0, "12 locks of 4 blocks");
+    assert_eq!(
+        plugin.counts().data_blocks_lost.lost,
+        0,
+        "12 locks of 4 blocks"
+    );
 }
 
 #[test]
@@ -352,7 +362,7 @@ fn a_queue_refused_for_its_state_or_size_says_so_and_counts() {
         answer, kResultFalse,
         "a queue opens while the plugin is inactive"
     );
-    assert_eq!(plugin.refused_data(), 1);
+    assert_eq!(plugin.counts().data_lost.refused, 1);
     assert_eq!(plugin.data_queues().count(), 0);
     drop(plugin);
 
@@ -361,7 +371,7 @@ fn a_queue_refused_for_its_state_or_size_says_so_and_counts() {
     let limited = offering().with_data_exchange_limit(DataExchangeLimit::new(100, 4));
     let plugin = instrument(&lib, &limited);
     assert_eq!(open(&lib).0, kOutOfMemory);
-    assert_eq!(plugin.refused_data(), 1);
+    assert_eq!(plugin.counts().data_lost.refused, 1);
     lib.dx_config(BLOCK, 1, 0, CONTEXT, 1);
     assert_eq!(open(&lib).0, kResultOk, "a block of 64 does");
     drop(plugin);
@@ -372,7 +382,7 @@ fn a_queue_refused_for_its_state_or_size_says_so_and_counts() {
     let plugin = instrument(&lib, &limited);
     assert_eq!(open(&lib).0, kResultOk);
     assert_eq!(open(&lib).0, kOutOfMemory);
-    assert_eq!(plugin.refused_data(), 1);
+    assert_eq!(plugin.counts().data_lost.refused, 1);
     assert_eq!(plugin.data_queues().count(), 1);
 }
 
@@ -381,14 +391,14 @@ fn a_plugin_whose_controller_cannot_receive_is_refused_even_if_its_component_cou
     let lib = lib_with(dx_ext::RECEIVER_ON_GAIN_COMPONENT, 0);
     let plugin = make_with(&lib, GAIN_CLASS, &offering());
     assert_eq!(open(&lib).0, kInvalidArgument);
-    assert_eq!(plugin.refused_data(), 1);
-    assert_eq!(plugin.malformed_data(), 0);
+    assert_eq!(plugin.counts().data_lost.refused, 1);
+    assert_eq!(plugin.counts().malformed_data_calls, 0);
     assert_eq!(plugin.data_queues().count(), 0);
 
     let lib = lib_with(0, 0);
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kInvalidArgument, "no receiver at all");
-    assert_eq!(plugin.refused_data(), 1);
+    assert_eq!(plugin.counts().data_lost.refused, 1);
 }
 
 #[test]
@@ -407,10 +417,14 @@ fn an_open_that_breaks_the_header_is_malformed_not_refused() {
     for (n, fault) in faults.into_iter().enumerate() {
         lib.dx_script(dx_ext::RECEIVER, fault);
         assert_eq!(open(&lib).0, kInvalidArgument, "fault {fault:#x}");
-        assert_eq!(plugin.malformed_data(), n as u64 + 1, "fault {fault:#x}");
+        assert_eq!(
+            plugin.counts().malformed_data_calls,
+            n as u64 + 1,
+            "fault {fault:#x}"
+        );
         assert_eq!(plugin.data_queues().count(), 0, "fault {fault:#x}");
     }
-    assert_eq!(plugin.refused_data(), 0);
+    assert_eq!(plugin.counts().data_lost.refused, 0);
     lib.dx_script(dx_ext::RECEIVER, 0);
     assert_eq!(open(&lib).0, kResultOk, "a header-true call is taken");
 }
@@ -421,7 +435,7 @@ fn a_close_of_a_queue_that_is_not_open_is_malformed() {
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kResultOk);
     assert_eq!(lib.dx_call(dx_call::CLOSE, -1).0, kResultFalse);
-    assert_eq!(plugin.malformed_data(), 1);
+    assert_eq!(plugin.counts().malformed_data_calls, 1);
     assert_eq!(plugin.data_queues().count(), 1, "the queue is still open");
 }
 
@@ -434,7 +448,11 @@ fn process_with(fault: u64) -> (Record, u64, u64) {
     let _ = lib.records();
     process_here(&mut plugin, &mut processor, 1);
     let lock = of(&lib.records(), kind::DX_LOCK)[0];
-    (lock, plugin.malformed_data(), plugin.refused_data())
+    (
+        lock,
+        plugin.counts().malformed_data_calls,
+        plugin.counts().data_lost.refused,
+    )
 }
 
 #[test]
@@ -510,8 +528,12 @@ fn a_lock_with_every_block_taken_is_out_of_memory_and_counted_as_lost() {
         [0, 1, 2, 3],
         "four different blocks"
     );
-    assert_eq!(plugin.data_blocks_lost().lost, 2);
-    assert_eq!(plugin.malformed_data(), 0, "a full queue is not malformed");
+    assert_eq!(plugin.counts().data_blocks_lost.lost, 2);
+    assert_eq!(
+        plugin.counts().malformed_data_calls,
+        0,
+        "a full queue is not malformed"
+    );
 }
 
 #[test]
@@ -523,17 +545,17 @@ fn a_call_from_the_wrong_thread_is_misthreaded_not_malformed() {
         kResultFalse,
         "openQueue is a main-thread call"
     );
-    assert_eq!(plugin.misthreaded(), 1);
+    assert_eq!(plugin.counts().wrong_thread_calls, 1);
     assert_eq!(plugin.data_queues().count(), 0);
     assert_eq!(open(&lib).0, kResultOk);
     assert_eq!(lib.dx_call_elsewhere(dx_call::CLOSE, -1), kResultFalse);
-    assert_eq!(plugin.misthreaded(), 2);
+    assert_eq!(plugin.counts().wrong_thread_calls, 2);
     assert_eq!(plugin.data_queues().count(), 1, "still open");
 
     let (mut plugin, mut processor) = activate(plugin);
     let (audio, half) = plugin.enter_here(&mut processor).expect("the audio thread");
     assert_eq!(lib.dx_call_elsewhere(dx_call::LOCK, 0), kResultFalse);
-    assert_eq!(half.misthreaded(), 3);
+    assert_eq!(half.counts().wrong_thread_calls, 3);
     let (locked, record) = lib.dx_call(dx_call::LOCK, 0);
     assert_eq!(locked, kResultOk, "the audio thread may lock");
     assert_eq!(
@@ -541,9 +563,15 @@ fn a_call_from_the_wrong_thread_is_misthreaded_not_malformed() {
         kResultFalse,
         "and only it may free"
     );
-    assert_eq!(half.misthreaded(), 4);
+    assert_eq!(half.counts().wrong_thread_calls, 4);
     assert_eq!(lib.dx_call(dx_call::FREE, record.c).0, kResultOk);
-    assert_eq!((half.malformed_data(), half.refused_data()), (0, 0));
+    assert_eq!(
+        (
+            half.counts().malformed_data_calls,
+            half.counts().data_lost.refused
+        ),
+        (0, 0)
+    );
     drop(audio);
 }
 
@@ -562,7 +590,7 @@ fn a_receiver_cannot_close_its_queue_from_the_delivery_that_called_it() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].b, i64::from(kResultFalse));
     assert_eq!(plugin.data_queues().count(), 1);
-    assert_eq!(plugin.refused_data(), 1);
+    assert_eq!(plugin.counts().data_lost.refused, 1);
 
     // The plugin is inactive, and the delivery is `deactivate`'s: the queue's receiver is on the stack and
     // closing under it would wait for itself. The call is a refusal of the exchange, counted with the others.
@@ -590,13 +618,13 @@ fn a_receiver_cannot_close_its_queue_from_the_delivery_that_called_it() {
         [i64::from(kResultFalse)],
         "refused from inside the delivery"
     );
-    assert_eq!(plugin.refused_data(), 1);
+    assert_eq!(plugin.counts().data_lost.refused, 1);
     assert_eq!(
-        plugin.refused_while_borrowed(),
+        plugin.counts().busy_calls,
         0,
         "one reading: the exchange's counter"
     );
-    assert_eq!(plugin.malformed_data(), 0);
+    assert_eq!(plugin.counts().malformed_data_calls, 0);
     assert_eq!(plugin.data_queues().count(), 1, "the queue is still open");
     assert!(of(&records, kind::DX_CLOSED).is_empty());
     // Outside a delivery the same close is taken.
@@ -699,7 +727,13 @@ fn a_host_that_offers_no_exchange_does_not_answer_the_interface_and_the_fallback
     );
     assert!(plugin.dispatch_data().is_empty(), "the app sees nothing");
     assert!(plugin.take_notices().changed.is_empty());
-    assert_eq!((plugin.malformed_data(), plugin.refused_data()), (0, 0));
+    assert_eq!(
+        (
+            plugin.counts().malformed_data_calls,
+            plugin.counts().data_lost.refused
+        ),
+        (0, 0)
+    );
 }
 
 #[test]
@@ -761,7 +795,7 @@ fn every_path_of_the_audio_thread_allocates_nothing() {
         dx_fault::FREE_TWICE,
     );
     assert_eq!(counted(&mut audio, &mut out, 1), (0, 0), "double free");
-    assert_eq!(half.malformed_data(), 1);
+    assert_eq!(half.counts().malformed_data_calls, 1);
     let _ = half.dispatch_data();
 
     // A lock and a free on a queue that is not open.
@@ -783,12 +817,12 @@ fn every_path_of_the_audio_thread_allocates_nothing() {
         (0, 0),
         "unknown queue, free"
     );
-    assert_eq!(half.malformed_data(), 3);
+    assert_eq!(half.counts().malformed_data_calls, 3);
 
     // A queue with every block taken (one block stays locked from the free above).
     lib.dx_script(dx_ext::RECEIVER | dx_ext::PROCESS_HOLD, 0);
     assert_eq!(counted(&mut audio, &mut out, 3), (0, 0), "full queue");
-    assert_eq!(half.data_blocks_lost().lost, 2);
+    assert_eq!(half.counts().data_blocks_lost.lost, 2);
 
     audio.stop_processing().expect("stop");
     drop(audio);
@@ -796,7 +830,7 @@ fn every_path_of_the_audio_thread_allocates_nothing() {
     // A plugin that is no longer active: the caller holds no audio-thread role.
     let (mut plugin, refusal) = plugin.deactivate().expect("deactivate").into_parts();
     assert!(refusal.is_none());
-    let misthreaded = plugin.misthreaded();
+    let misthreaded = plugin.counts().wrong_thread_calls;
     let ((), counts) = count(|| {
         let _scope = RealtimeScope::enter();
         assert_eq!(lib.dx_call(dx_call::LOCK, 0).0, kResultFalse);
@@ -806,7 +840,7 @@ fn every_path_of_the_audio_thread_allocates_nothing() {
         (0, 0),
         "a deactivated plugin"
     );
-    assert_eq!(plugin.misthreaded(), misthreaded + 1);
+    assert_eq!(plugin.counts().wrong_thread_calls, misthreaded + 1);
     let _ = plugin.dispatch_data();
 }
 
@@ -820,7 +854,13 @@ fn the_caps_of_the_header_are_taken_and_the_limit_counts_the_padded_blocks() {
         assert_eq!(open(&lib).0, kResultOk, "{size} x {blocks} at {alignment}");
         let (_, info) = plugin.data_queues().next().expect("the queue");
         assert_eq!((info.blocks, info.block_size), (blocks, size));
-        assert_eq!((plugin.malformed_data(), plugin.refused_data()), (0, 0));
+        assert_eq!(
+            (
+                plugin.counts().malformed_data_calls,
+                plugin.counts().data_lost.refused
+            ),
+            (0, 0)
+        );
     }
     // A block of 1 byte at an alignment of 4096 takes 4096: four of them do not fit in 8 KiB.
     let lib = lib_with(dx_ext::RECEIVER, 0);
@@ -828,7 +868,7 @@ fn the_caps_of_the_header_are_taken_and_the_limit_counts_the_padded_blocks() {
     let limited = offering().with_data_exchange_limit(DataExchangeLimit::new(8192, 4));
     let plugin = instrument(&lib, &limited);
     assert_eq!(open(&lib).0, kOutOfMemory);
-    assert_eq!(plugin.refused_data(), 1);
+    assert_eq!(plugin.counts().data_lost.refused, 1);
     lib.dx_config(1, 2, 4096, CONTEXT, 1);
     assert_eq!(open(&lib).0, kResultOk, "two do");
 }
@@ -839,8 +879,8 @@ fn a_limit_of_no_queues_refuses_with_the_limit_answer() {
     let limited = offering().with_data_exchange_limit(DataExchangeLimit::default().with_queues(0));
     let plugin = instrument(&lib, &limited);
     assert_eq!(open(&lib).0, kOutOfMemory);
-    assert_eq!(plugin.refused_data(), 1);
-    assert_eq!(plugin.malformed_data(), 0);
+    assert_eq!(plugin.counts().data_lost.refused, 1);
+    assert_eq!(plugin.counts().malformed_data_calls, 0);
 }
 
 #[test]
@@ -877,7 +917,13 @@ fn a_processor_passed_through_another_face_of_the_plugin_is_taken() {
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kResultOk);
     assert_eq!(plugin.data_queues().count(), 1);
-    assert_eq!((plugin.malformed_data(), plugin.refused_data()), (0, 0));
+    assert_eq!(
+        (
+            plugin.counts().malformed_data_calls,
+            plugin.counts().data_lost.refused
+        ),
+        (0, 0)
+    );
 }
 
 #[test]
@@ -927,15 +973,14 @@ fn a_separate_controller_that_answers_the_receiver_gets_the_queue_and_its_blocks
 }
 
 #[test]
-fn the_audio_thread_counts_the_calls_refused_for_their_thread_as_the_plugin_does() {
+fn the_plugin_counts_a_call_refused_for_its_thread_while_the_audio_thread_is_held() {
     let lib = lib_with(dx_ext::RECEIVER, 0);
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kResultOk);
     let (mut plugin, mut processor) = activate(plugin);
-    let (audio, half) = plugin.enter_here(&mut processor).expect("the audio thread");
-    assert_eq!(audio.misthreaded(), 0);
+    let (_audio, half) = plugin.enter_here(&mut processor).expect("the audio thread");
+    assert_eq!(half.counts().wrong_thread_calls, 0);
     // `lockBlock` is an audio-thread call: from another thread it is refused and counted.
     assert_eq!(lib.dx_call_elsewhere(dx_call::LOCK, 0), kResultFalse);
-    assert_eq!(audio.misthreaded(), 1);
-    assert_eq!(half.misthreaded(), audio.misthreaded());
+    assert_eq!(half.counts().wrong_thread_calls, 1);
 }

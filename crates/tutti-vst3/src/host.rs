@@ -12,10 +12,10 @@
 //! 3. **Host traits** where the plugin needs the app's answer during its call (a view's `IPlugFrame`).
 //!
 //! A callback runs on the thread the plugin chose. A call that must be on the main thread and is not is
-//! refused, not acted on, and counted in [`misthreaded`](crate::plugin::Plugin::misthreaded); a call that
+//! refused, not acted on, and counted in [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls); a call that
 //! arrives while the app holds the state it needs is counted in
-//! [`refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed); a command the queue could not
-//! take is counted in [`host_events_lost`](crate::plugin::Plugin::host_events_lost).
+//! [`Counts::busy_calls`](crate::plugin::Counts::busy_calls); a command the queue could not
+//! take is counted in [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost).
 //!
 //! ```no_run
 //! # use tutti_vst3::host::{Host, HostExtensions};
@@ -131,7 +131,7 @@ impl Host {
     /// and counted, and raises nothing.
     ///
     /// `f` may run on any thread, so it must not allocate, lock or wait: unpark a thread, write an eventfd.
-    /// A panic in `f` is caught and counted in [`Plugin::panicked`](crate::plugin::Plugin::panicked).
+    /// A panic in `f` is caught and counted in [`Counts::panics`](crate::plugin::Counts::panics).
     #[must_use]
     pub fn with_notify(mut self, f: impl Fn(InstanceId) + Send + Sync + 'static) -> Host {
         self.notify = Some(Arc::new(f));
@@ -142,7 +142,7 @@ impl Host {
     /// [`DEFAULT_COMMAND_CAPACITY`]).
     ///
     /// A command made while the queue is full is lost and counted in
-    /// [`host_events_lost`](crate::plugin::Plugin::host_events_lost); with `0` every command is.
+    /// [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost); with `0` every command is.
     #[must_use]
     pub fn with_command_capacity(mut self, capacity: usize) -> Host {
         self.command_capacity = capacity;
@@ -151,7 +151,7 @@ impl Host {
 
     /// Sets how many parameter ids beyond the plugin's own count the edit carrier of each plugin has room
     /// for (the default is [`DEFAULT_EDIT_CAPACITY`]): an edit of an id the carrier has no slot for is
-    /// counted in [`edits_lost`](crate::plugin::Plugin::edits_lost).
+    /// counted in [`Counts::edits_lost`](crate::plugin::Counts::edits_lost).
     #[must_use]
     pub fn with_edit_capacity(mut self, capacity: usize) -> Host {
         self.edit_capacity = capacity;

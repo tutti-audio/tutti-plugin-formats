@@ -13,7 +13,7 @@
 //! when the call returns, the stream is inert and every later call answers `kResultFalse` without touching the
 //! (dropped) value. When the handle drops the object is parked, never freed: a plugin may call it from any thread, or
 //! keep its pointer with or without a count, so the small inert object goes to the plugin's lot (see
-//! [`Plugin::parked_objects`](crate::plugin::Plugin::parked_objects)). When its count is at the host's own
+//! [`Counts::parked`](crate::plugin::Counts::parked)). When its count is at the host's own
 //! (never touched, or balanced) the next stream of its kind takes it back and re-arms it; when the plugin still
 //! holds it, it is never reused. The module frees what is parked after its library is unloaded.
 //!
