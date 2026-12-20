@@ -334,6 +334,10 @@ pub enum ErrorKind {
     /// An argument breaks a rule CLAP or this crate states: out of range, a NUL, a buffer that does not
     /// match the declared ports, an event outside CLAP's range, a call off the main thread.
     InvalidInput,
+    /// The call is the audio thread's and this thread is the plugin's own main thread: a thread that is both
+    /// takes the role with [`Plugin::enter_here`](crate::plugin::Plugin::enter_here), not
+    /// [`Processor::enter`](crate::plugin::Processor::enter).
+    MainThread,
     /// The library is not one this crate can use because of its CLAP version: the entry's or a
     /// descriptor's `clap_version` is not [compatible](crate::version::Version::is_compatible). The error's
     /// [`plugin_version`](Error::plugin_version) is that version.
@@ -367,6 +371,7 @@ impl fmt::Display for ErrorKind {
             Self::NotProcessing => "not processing",
             Self::AlreadyProcessing => "already processing",
             Self::InvalidInput => "invalid input",
+            Self::MainThread => "main thread",
             Self::Incompatible => "incompatible",
             Self::NotFound => "not found",
             Self::Unsupported => "unsupported",

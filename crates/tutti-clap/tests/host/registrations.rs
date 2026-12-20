@@ -71,14 +71,14 @@ fn the_app_calls_on_timer_with_the_id_it_read() {
 #[test]
 fn timers_are_main_thread_only_and_never_made_inside_process() {
     let lib = Lib::plain();
-    let (plugin, mut processor) = activate(make_with(&lib, &timers_host(), INSTRUMENT, None));
+    let (mut plugin, mut processor) = activate(make_with(&lib, &timers_host(), INSTRUMENT, None));
     assert_eq!(
         lib.host_call_elsewhere(op::TIMER_REGISTER, 10),
         -2,
         "another thread is refused"
     );
     {
-        let _audio = processor.enter().unwrap();
+        let _audio = plugin.enter_here(&mut processor).unwrap();
         assert_eq!(
             lib.host_call(1, op::TIMER_REGISTER, 10),
             -2,

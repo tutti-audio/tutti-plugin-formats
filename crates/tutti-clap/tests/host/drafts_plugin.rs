@@ -26,7 +26,7 @@ use tutti_units::{ParamId, Samples};
 use crate::events::{at, block, event};
 use crate::fixture::{FRAMES, INSTRUMENT, Lib, activate, host, make_with};
 use crate::host_side::pack;
-use crate::process::start;
+use crate::process::start_here;
 
 fn rig() -> (Lib, tutti_clap::plugin::Plugin) {
     let lib = Lib::plain();
@@ -116,8 +116,8 @@ fn flush_events_runs_inactive_and_on_the_audio_thread_and_delivers_the_events() 
         (2, 0, 3, -1, 5),
         "space 2, the tuning 3, every port, channel 5"
     );
-    let (_plugin, mut processor) = activate(plugin);
-    let mut audio = start(&mut processor, &lib);
+    let (mut plugin, mut processor) = activate(plugin);
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
     audio
         .flush_events()
         .unwrap()
@@ -129,8 +129,8 @@ fn flush_events_runs_inactive_and_on_the_audio_thread_and_delivers_the_events() 
 #[test]
 fn the_audio_thread_handle_reads_the_plugins_gain_adjustment() {
     let (lib, plugin) = rig();
-    let (_plugin, mut processor) = activate(plugin);
-    let mut audio = start(&mut processor, &lib);
+    let (mut plugin, mut processor) = activate(plugin);
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
     let gain = audio.gain_adjustment_metering().unwrap().get();
     assert_eq!(gain, -3.5);
 }
@@ -427,10 +427,10 @@ fn the_draft_events_a_plugin_pushes_come_back_raw_and_decode_to_their_types() {
     let lib = Lib::plain();
     lib.set_draft_exts(ext::ALL);
     let plugin = make_with(&lib, &host(), INSTRUMENT, None);
-    let (_plugin, mut processor) = activate(plugin);
+    let (mut plugin, mut processor) = activate(plugin);
     lib.set_draft_mode(mode::PUSH_DRAFT_OUT);
     let mut out = OutEvents::with_capacity(8, 256);
-    let mut audio = start(&mut processor, &lib);
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
     block(&mut audio, FRAMES, &[], Some(&mut out)).unwrap();
     let results: Vec<_> = lib
         .of_kind(base_kind::PUSH_RESULT)

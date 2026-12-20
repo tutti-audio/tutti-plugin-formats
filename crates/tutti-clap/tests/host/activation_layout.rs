@@ -9,7 +9,7 @@ use tutti_clap_test_plugin::{kind, ports_fault};
 use tutti_units::Samples;
 
 use crate::fixture::{EFFECT, FRAMES, INSTRUMENT, Lib, activate, capacity, make};
-use crate::process::start;
+use crate::process::start_here;
 
 fn try_activate(
     plugin: tutti_clap::plugin::Plugin<tutti_clap::plugin::Inactive>,
@@ -89,8 +89,8 @@ fn an_in_place_input_is_refused_unless_the_pair_names_each_other() {
         let lib = Lib::plain();
         lib.set_port_shape(2, pair);
         let entry = lib.entry();
-        let (_plugin, mut processor) = activate(make(&entry, EFFECT));
-        let mut audio = start(&mut processor, &lib);
+        let (mut plugin, mut processor) = activate(make(&entry, EFFECT));
+        let mut audio = start_here(&mut plugin, &mut processor, &lib);
         let mut data = [0f32; 2 * FRAMES];
         let mut out = [AudioBufferMut::from(
             PlanesMut::new(&mut data, ChannelCount::STEREO).unwrap(),

@@ -7,6 +7,7 @@ use tutti_clap::events::{
 };
 use tutti_clap::ext::params::ParamInfoFlags;
 use tutti_clap::host::{Host, HostExtensions};
+use tutti_clap::plugin::{Active, Plugin};
 use tutti_clap::process::OutEvents;
 use tutti_clap_test_plugin::{PLUGIN_COOKIE, fault, kind, mode, op, slot};
 use tutti_events::{Events, Timed};
@@ -14,7 +15,7 @@ use tutti_units::{Losses, ParamId, Samples};
 
 use crate::events::{at, block, event};
 use crate::fixture::{FRAMES, INSTRUMENT, Lib, activate, host, make, make_with};
-use crate::process::start;
+use crate::process::start_here;
 
 const PARAM_VALUE: i64 = 5;
 const MIDI: i64 = 10;
@@ -280,7 +281,7 @@ fn the_default_flush_capacity_is_64_events_and_no_raw_bytes() {
 #[test]
 fn flush_on_the_audio_thread_uses_the_activations_scratch_and_the_processors_count() {
     let lib = Lib::plain();
-    let (plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
+    let (mut plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
     lib.set_mode(mode::PUSH_OUT);
     let _ = lib.records();
     let items = [at(
@@ -292,7 +293,7 @@ fn flush_on_the_audio_thread_uses_the_activations_scratch_and_the_processors_cou
     )];
     let mut out = OutEvents::with_capacity(16, 64);
     {
-        let mut audio = processor.enter().unwrap();
+        let mut audio = plugin.enter_here(&mut processor).unwrap();
         audio
             .params()
             .unwrap()
@@ -328,23 +329,27 @@ fn a_cookie_from_before_a_rescan_of_everything_arrives_as_null() {
                 .with_address(NoteAddress::default()),
         ))
     };
-    let send = |processor: &mut tutti_clap::plugin::Processor, cookie| {
-        let mut audio = start(processor, &lib);
-        block(&mut audio, FRAMES, &[at(0, echo(cookie))], None).unwrap();
-        lib.of_kind(kind::EVENT)[0].i[slot::EXTRA]
-    };
+    let send =
+        |plugin: &mut Plugin<Active>, processor: &mut tutti_clap::plugin::Processor, cookie| {
+            let mut audio = start_here(plugin, processor, &lib);
+            block(&mut audio, FRAMES, &[at(0, echo(cookie))], None).unwrap();
+            lib.of_kind(kind::EVENT)[0].i[slot::EXTRA]
+        };
     assert_eq!(
-        send(&mut processor, issued),
+        send(&mut plugin, &mut processor, issued),
         PLUGIN_COOKIE as i64,
         "as issued"
     );
     // VALUES, TEXT and INFO leave cookies valid.
     lib.host_call(1, op::PARAMS_RESCAN, 0b111);
-    assert_eq!(send(&mut processor, issued), PLUGIN_COOKIE as i64);
+    assert_eq!(
+        send(&mut plugin, &mut processor, issued),
+        PLUGIN_COOKIE as i64
+    );
     // ALL ends the epoch the cookie was issued in.
     lib.host_call(1, op::PARAMS_RESCAN, 0b1000);
     assert_eq!(
-        send(&mut processor, issued),
+        send(&mut plugin, &mut processor, issued),
         0,
         "invalidated by rescan(ALL)"
     );
@@ -359,7 +364,10 @@ fn a_cookie_from_before_a_rescan_of_everything_arrives_as_null() {
         .cookie
         .unwrap();
     assert_ne!(fresh, issued);
-    assert_eq!(send(&mut processor, fresh), PLUGIN_COOKIE as i64);
+    assert_eq!(
+        send(&mut plugin, &mut processor, fresh),
+        PLUGIN_COOKIE as i64
+    );
 }
 
 #[test]

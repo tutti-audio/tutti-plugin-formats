@@ -8,7 +8,7 @@ use tutti_clap::version::Version;
 use tutti_clap::{Error, ErrorKind, IncompatibleVersion, Operation};
 use tutti_units::{SampleRate, Samples};
 
-use crate::fixture::{INSTRUMENT, Lib, activate, capacity, make};
+use crate::fixture::{Holder, INSTRUMENT, Lib, activate, capacity, make};
 use tutti_clap_test_plugin::fault;
 
 fn refused_activation() -> tutti_clap::ActivateError {
@@ -65,14 +65,14 @@ fn into_parts_gives_the_plugin_back_with_the_cause() {
 fn a_refused_close_names_busy_and_hands_the_plugin_back() {
     let lib = Lib::plain();
     let entry = lib.entry();
-    let (plugin, mut processor) = activate(make(&entry, INSTRUMENT));
-    let audio = processor.enter().unwrap();
+    let (plugin, processor) = activate(make(&entry, INSTRUMENT));
+    let holder = Holder::hold(processor);
     let closed = plugin.close().unwrap_err();
     assert_eq!(closed.to_string(), "the plugin was not closed");
     let cause = closed.source().expect("the cause");
     assert!(cause.to_string().starts_with("close the plugin: "));
     assert_eq!(closed.error().kind(), ErrorKind::Busy);
-    drop(audio);
+    let _processor = holder.release();
     let (plugin, error) = closed.into_parts();
     assert_eq!(error.operation(), Operation::Close);
     plugin.close().unwrap();

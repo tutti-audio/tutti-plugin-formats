@@ -123,8 +123,8 @@ fn thread_check_answers_by_thread_and_is_always_offered() {
 fn the_thread_holding_the_audio_role_is_the_audio_thread_and_stays_the_main_thread() {
     let lib = Lib::plain();
     let entry = lib.entry();
-    let (_plugin, mut processor) = activate(make(&entry, INSTRUMENT));
-    let audio = processor.enter().unwrap();
+    let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
+    let audio = plugin.enter_here(&mut processor).unwrap();
     // Offline, this is the main thread running `process`; while it holds the role it answers audio.
     assert_eq!(lib.host_call(1, op::IS_AUDIO_THREAD, 0), 1);
     assert_eq!(
@@ -220,12 +220,12 @@ fn a_plugin_log_off_the_audio_thread_goes_to_tracing_at_its_severity() {
 fn a_plugin_log_during_process_goes_through_the_realtime_log_not_tracing() {
     let lib = Lib::plain();
     let entry = lib.entry();
-    let (_plugin, mut processor) = activate(make(&entry, INSTRUMENT));
+    let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
     lib.set_mode(mode::LOG_IN_PROCESS);
     tutti_rt_log::set_max_level(LevelFilter::DEBUG);
     let seen = Seen::default();
     {
-        let mut audio = processor.enter().unwrap();
+        let mut audio = plugin.enter_here(&mut processor).unwrap();
         audio.start_processing().unwrap();
         tracing::subscriber::with_default(Capture(seen.clone()), || {
             crate::process::run_silent_block(&mut audio);
@@ -293,10 +293,10 @@ fn a_log_message_that_is_null_or_not_utf8_is_dropped_off_the_audio_thread() {
 #[test]
 fn every_severity_on_the_audio_thread_reaches_the_realtime_log_at_its_level() {
     let lib = Lib::plain();
-    let (_plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
+    let (mut plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
     lib.set_mode(mode::LOG_IN_PROCESS);
     tutti_rt_log::set_max_level(LevelFilter::DEBUG);
-    let mut audio = processor.enter().unwrap();
+    let mut audio = plugin.enter_here(&mut processor).unwrap();
     audio.start_processing().unwrap();
     let (mut tx, mut rx) = channel(32);
     let mut seen = Vec::new();
@@ -321,10 +321,10 @@ fn every_severity_on_the_audio_thread_reaches_the_realtime_log_at_its_level() {
 fn a_log_message_that_is_null_or_not_utf8_is_dropped_on_the_audio_thread_and_the_next_one_arrives()
 {
     let lib = Lib::plain();
-    let (_plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
+    let (mut plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
     lib.set_mode(mode::LOG_IN_PROCESS);
     tutti_rt_log::set_max_level(LevelFilter::DEBUG);
-    let mut audio = processor.enter().unwrap();
+    let mut audio = plugin.enter_here(&mut processor).unwrap();
     audio.start_processing().unwrap();
     for kind in [1, 2, 0] {
         lib.set_log(2, kind);

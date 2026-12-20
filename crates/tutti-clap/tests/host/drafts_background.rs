@@ -15,9 +15,11 @@ use tutti_clap_test_plugin::kind as base_kind;
 use tutti_units::{Normalized, SampleRate, Samples};
 
 use crate::events::block;
-use crate::fixture::{EFFECT, FRAMES, INSTRUMENT, Lib, activate, capacity, host, make_with};
+use crate::fixture::{
+    EFFECT, FRAMES, Holder, INSTRUMENT, Lib, activate, capacity, host, make_with,
+};
 use crate::host_side::pack;
-use crate::process::start;
+use crate::process::start_here;
 
 fn lib() -> Lib {
     let lib = Lib::plain();
@@ -64,7 +66,7 @@ fn the_job_runs_where_the_app_runs_it_and_finish_gives_the_active_plugin_that_pr
     assert_ne!(r.i[2], main_hash);
     assert_eq!(r.i[3], 0, "not canceled when it began");
     let (mut plugin, mut processor): (Plugin<Active>, Processor) = plugin.finish(done).unwrap();
-    let mut audio = start(&mut processor, &lib);
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
     block(&mut audio, FRAMES, &[], None).unwrap();
     assert_eq!(lib.of_kind(base_kind::PROCESS).len(), 1);
     drop(audio);
@@ -178,8 +180,8 @@ fn a_refused_activation_ends_the_scratch_reservation_it_made() {
     };
     // The next activation makes no reservation: access in `process` is null.
     lib.set_draft_mode(mode::ACCESS_IN_PROCESS);
-    let (_plugin, mut processor) = activate(failed.into_inner());
-    let mut audio = start(&mut processor, &lib);
+    let (mut plugin, mut processor) = activate(failed.into_inner());
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
     block(&mut audio, FRAMES, &[], None).unwrap();
     assert_eq!(lib.of_kind(kind::D_SCRATCH)[0].i[0], 0);
 }
@@ -217,14 +219,14 @@ fn a_close_that_cannot_finish_cancels_and_closes_nothing() {
 }
 
 #[test]
-fn a_deactivating_plugin_is_given_back_by_close_on_the_thread_that_holds_its_role() {
+fn a_deactivating_plugin_is_given_back_by_close_while_another_thread_holds_its_role() {
     let lib = lib();
-    let (plugin, mut processor) = activate(make_with(&lib, &host(), INSTRUMENT, None));
+    let (plugin, processor) = activate(make_with(&lib, &host(), INSTRUMENT, None));
     let (plugin, job) = plugin.deactivate_in_background().unwrap();
-    // This thread holds the role; the job (not run) would wait for it, so a drop could never end.
-    let audio = processor.enter().unwrap();
+    // Another thread holds the role; the job (not run) would wait for it, so a close must not.
+    let holder = Holder::hold(processor);
     let plugin = plugin.close().unwrap_err().into_inner();
-    drop(audio);
+    let _processor = holder.release();
     let done = job.run();
     let _ = plugin.finish(done).unwrap();
 }
@@ -247,7 +249,7 @@ fn a_cancelation_is_not_seen_on_the_audio_thread() {
             1,
             "the main thread sees it"
         );
-        let audio = processor.enter().unwrap();
+        let audio = plugin.enter_here(&mut processor).unwrap();
         assert_eq!(
             lib.host_call(1, op::BG_IS_CANCELED, 0),
             0,
@@ -454,14 +456,17 @@ fn a_deactivation_runs_on_the_apps_thread_and_finish_gives_the_inactive_plugin()
 }
 
 #[test]
-fn a_deactivation_is_refused_while_this_thread_holds_the_audio_thread_role() {
+fn a_deactivation_is_refused_after_this_thread_forgot_its_audio_thread() {
+    // `enter_here`'s `AudioThread` borrows the plugin, so the call cannot be written while it lives; a
+    // forgotten one keeps the role, and the call answers `Busy` instead of waiting for it.
     let lib = lib();
-    let (plugin, mut processor) = activate(make_with(&lib, &host(), INSTRUMENT, None));
-    let audio = processor.enter().unwrap();
+    let (mut plugin, mut processor) = activate(make_with(&lib, &host(), INSTRUMENT, None));
+    std::mem::forget(plugin.enter_here(&mut processor).unwrap());
     let error = plugin.deactivate_in_background().unwrap_err();
     assert_eq!(error.error().kind(), ErrorKind::Busy);
-    drop(audio);
-    let _ = error.into_inner();
+    // The role is held for good: the plugin is neither dropped nor closed here.
+    std::mem::forget(error);
+    std::mem::forget(processor);
 }
 
 fn saved(lib: &Lib, plugin: &mut Plugin<Inactive>, context: StateContext) -> Vec<u8> {

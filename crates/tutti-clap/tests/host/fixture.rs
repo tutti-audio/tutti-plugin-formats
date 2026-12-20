@@ -550,3 +550,33 @@ pub(crate) fn activate(plugin: Plugin<Inactive>) -> (Plugin<Active>, Processor) 
         )
         .expect("activate")
 }
+
+/// A thread that holds a processor's audio-thread role until it is released: another thread than the
+/// plugin's own, which is the only kind that can hold the role while the plugin is used.
+pub(crate) struct Holder {
+    release: std::sync::mpsc::Sender<()>,
+    thread: std::thread::JoinHandle<Processor>,
+}
+
+impl Holder {
+    /// Moves `processor` to a new thread that enters and waits; returns once the role is held.
+    pub(crate) fn hold(mut processor: Processor) -> Self {
+        let (held_tx, held_rx) = std::sync::mpsc::channel();
+        let (release, release_rx) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            let audio = processor.enter().unwrap();
+            held_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            drop(audio);
+            processor
+        });
+        held_rx.recv().unwrap();
+        Self { release, thread }
+    }
+
+    /// Lets go of the role and gives the processor back.
+    pub(crate) fn release(self) -> Processor {
+        self.release.send(()).unwrap();
+        self.thread.join().unwrap()
+    }
+}

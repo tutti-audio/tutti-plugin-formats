@@ -17,7 +17,7 @@ use tutti_midi1::channel_voice::NoteNumber;
 use tutti_units::{Latency, ParamId, Samples, Tail};
 
 use crate::fixture::{INSTRUMENT, Lib, activate, make};
-use crate::process::start;
+use crate::process::start_here;
 
 fn plain() -> (Lib, tutti_clap::plugin::Plugin) {
     let lib = Lib::plain();
@@ -63,7 +63,7 @@ fn tail_maps_clap_frames_and_int32_max_is_unbounded() {
     for (raw, expected) in cases {
         lib.set_latency_tail(0, raw);
         assert_eq!(plugin.tail().unwrap().get(), expected, "main thread, {raw}");
-        let mut audio = start(&mut processor, &lib);
+        let mut audio = start_here(&mut plugin, &mut processor, &lib);
         assert_eq!(audio.tail().unwrap().get(), expected, "audio thread, {raw}");
     }
     lib.set_exts(ext::ALL & !ext::TAIL, 0);

@@ -19,7 +19,7 @@ use tutti_units::{Losses, ParamId, Samples};
 use crate::events::block;
 use crate::fixture::{FRAMES, INSTRUMENT, Lib, activate, host, make_with};
 use crate::host_side::pack;
-use crate::process::start;
+use crate::process::{start, start_here};
 
 fn lib() -> Lib {
     let lib = Lib::plain();
@@ -529,8 +529,8 @@ fn the_tuning_reaches_the_app_in_process_with_the_global_channel_and_is_neutral_
     let host = host().offer_tuning(Tuning, pool);
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     lib.set_draft_mode(mode::TUNING_IN_PROCESS | mode::TUNING_EDGES);
-    let (_plugin, mut processor) = activate(plugin);
-    let mut audio = start(&mut processor, &lib);
+    let (mut plugin, mut processor) = activate(plugin);
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
     block(&mut audio, FRAMES, &[], None).unwrap();
     let seen: Vec<_> = lib
         .of_kind(kind::D_TUNING_PROCESS)

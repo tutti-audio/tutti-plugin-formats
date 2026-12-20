@@ -13,7 +13,7 @@ use tutti_clap_test_plugin::drafts::{ext, kind, mode, op};
 use crate::alloc_count::count;
 use crate::events::block;
 use crate::fixture::{FRAMES, INSTRUMENT, Lib, activate, host, make_with};
-use crate::process::start;
+use crate::process::start_here;
 
 const POOL: usize = 4096;
 
@@ -37,8 +37,8 @@ fn the_slot_is_one_aligned_writable_pointer_for_the_whole_call_and_costs_no_allo
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     lib.set_draft_arg(0, 1000);
     lib.set_draft_mode(mode::RESERVE_ON_ACTIVATE | mode::ACCESS_IN_PROCESS);
-    let (_plugin, mut processor) = activate(plugin);
-    let mut audio = start(&mut processor, &lib);
+    let (mut plugin, mut processor) = activate(plugin);
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
     block(&mut audio, FRAMES, &[], None).unwrap();
     let (result, counts) = count(|| block(&mut audio, FRAMES, &[], None));
     result.unwrap();
@@ -54,8 +54,8 @@ fn a_claimed_slot_is_released_at_the_end_of_the_call_so_a_one_slot_pool_serves_e
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     lib.set_draft_arg(0, 1000);
     lib.set_draft_mode(mode::RESERVE_ON_ACTIVATE | mode::ACCESS_IN_PROCESS);
-    let (_plugin, mut processor) = activate(plugin);
-    let mut audio = start(&mut processor, &lib);
+    let (mut plugin, mut processor) = activate(plugin);
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
     for _ in 0..3 {
         block(&mut audio, FRAMES, &[], None).unwrap();
     }
@@ -74,11 +74,11 @@ fn a_call_past_the_last_slot_gets_null_while_the_other_holds_it() {
     lib.set_draft_arg(0, 1000);
     lib.set_draft_mode(mode::RESERVE_ON_ACTIVATE);
     let (_first, mut first_processor) = activate(first);
-    let (_second, mut second_processor) = activate(second);
+    let (mut second, mut second_processor) = activate(second);
     lib.set_draft_mode(mode::ACCESS_IN_PROCESS | mode::BLOCK_AFTER_ACCESS);
     lib.set_draft_arg(1, 1);
     lib.gate(0);
-    let mut audio = start(&mut second_processor, &lib);
+    let mut audio = start_here(&mut second, &mut second_processor, &lib);
     std::thread::scope(|s| {
         let holder = s.spawn(|| {
             let mut audio = first_processor.enter().unwrap();
@@ -115,11 +115,11 @@ fn two_holders_fill(pool_bytes: usize) -> Vec<[i64; 3]> {
     lib.set_draft_arg(0, pool_bytes as i64);
     lib.set_draft_mode(mode::RESERVE_ON_ACTIVATE);
     let (_first, mut first_processor) = activate(first);
-    let (_second, mut second_processor) = activate(second);
+    let (mut second, mut second_processor) = activate(second);
     lib.set_draft_mode(mode::FILL_SCRATCH | mode::BLOCK_AFTER_ACCESS);
     lib.set_draft_arg(1, 1);
     lib.gate(0);
-    let mut audio = start(&mut second_processor, &lib);
+    let mut audio = start_here(&mut second, &mut second_processor, &lib);
     std::thread::scope(|s| {
         let holder = s.spawn(|| {
             let mut audio = first_processor.enter().unwrap();
@@ -166,9 +166,9 @@ fn without_a_reservation_access_is_null_even_inside_process() {
     let lib = lib();
     let host = host().offer_scratch(ScratchPool::new(POOL, 2).unwrap());
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
-    let (_plugin, mut processor) = activate(plugin);
+    let (mut plugin, mut processor) = activate(plugin);
     lib.set_draft_mode(mode::ACCESS_IN_PROCESS);
-    let mut audio = start(&mut processor, &lib);
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
     block(&mut audio, FRAMES, &[], None).unwrap();
     assert_eq!(scratch_records(&lib)[0][0], 0);
 }
@@ -253,9 +253,9 @@ fn the_last_reservation_replaces_the_ones_before_and_a_refused_one_ends_them() {
         lib.set_draft_mode(
             mode::RESERVE_ON_ACTIVATE | mode::RESERVE_TWICE_ON_ACTIVATE | mode::ACCESS_IN_PROCESS,
         );
-        let (_plugin, mut processor) = activate(plugin);
+        let (mut plugin, mut processor) = activate(plugin);
         assert_eq!(reserve_answers(&lib), answers, "{first} then {second}");
-        let mut audio = start(&mut processor, &lib);
+        let mut audio = start_here(&mut plugin, &mut processor, &lib);
         block(&mut audio, FRAMES, &[], None).unwrap();
         assert_eq!(
             scratch_records(&lib)[0][0],
@@ -272,9 +272,9 @@ fn deactivating_releases_the_reservation_and_a_new_activation_starts_with_none()
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     lib.set_draft_arg(0, 1000);
     lib.set_draft_mode(mode::RESERVE_ON_ACTIVATE | mode::ACCESS_IN_PROCESS);
-    let (plugin, mut processor) = activate(plugin);
+    let (mut plugin, mut processor) = activate(plugin);
     {
-        let mut audio = start(&mut processor, &lib);
+        let mut audio = start_here(&mut plugin, &mut processor, &lib);
         block(&mut audio, FRAMES, &[], None).unwrap();
         assert_eq!(scratch_records(&lib)[0][0], 1, "reserved: a slot");
     }
@@ -282,8 +282,8 @@ fn deactivating_releases_the_reservation_and_a_new_activation_starts_with_none()
     let plugin = plugin.deactivate().unwrap();
     // The plugin reserves nothing the second time.
     lib.set_draft_mode(mode::ACCESS_IN_PROCESS);
-    let (_plugin, mut processor) = activate(plugin);
-    let mut audio = start(&mut processor, &lib);
+    let (mut plugin, mut processor) = activate(plugin);
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
     block(&mut audio, FRAMES, &[], None).unwrap();
     assert_eq!(
         scratch_records(&lib)[0][0],
@@ -323,10 +323,10 @@ fn task_slots(pool: impl HostThreadPool + 'static, slots: usize) -> Vec<(i64, i6
     let plugin = make_with(&lib, &host, INSTRUMENT, None);
     lib.set_draft_arg(0, 1000);
     lib.set_draft_mode(mode::RESERVE_ON_ACTIVATE | mode::ACCESS_IN_TASK);
-    let (_plugin, mut processor) = activate(plugin);
+    let (mut plugin, mut processor) = activate(plugin);
     lib.set_exec_tasks(2);
     lib.set_mode(tutti_clap_test_plugin::mode::EXEC_IN_PROCESS);
-    let mut audio = start(&mut processor, &lib);
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
     block(&mut audio, FRAMES, &[], None).unwrap();
     lib.of_kind(kind::D_SCRATCH_TASK)
         .iter()

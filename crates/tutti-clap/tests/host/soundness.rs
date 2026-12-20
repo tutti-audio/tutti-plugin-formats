@@ -73,7 +73,7 @@ fn while_the_app_holds_the_descriptors_the_plugins_changes_are_refused_and_count
 #[test]
 fn a_callback_on_the_wrong_thread_is_counted_apart_from_the_lost_commands() {
     let lib = Lib::plain();
-    let (plugin, mut processor) = activate(make_with(&lib, &timers_host(), INSTRUMENT, None));
+    let (mut plugin, mut processor) = activate(make_with(&lib, &timers_host(), INSTRUMENT, None));
     assert_eq!(plugin.misthreaded(), 0);
     assert!(lib.host_call(1, op::TIMER_REGISTER, 10) >= 0);
     assert_eq!(plugin.misthreaded(), 0, "a call on the main thread is none");
@@ -87,7 +87,7 @@ fn a_callback_on_the_wrong_thread_is_counted_apart_from_the_lost_commands() {
         assert_eq!(plugin.misthreaded(), 2);
     }
     {
-        let audio = processor.enter().unwrap();
+        let audio = plugin.enter_here(&mut processor).unwrap();
         assert_eq!(audio.misthreaded(), 1 + fd);
         assert_eq!(
             lib.host_call(1, op::TIMER_REGISTER, 10),

@@ -16,7 +16,7 @@ use tutti_clap_test_plugin::{HOST_EXTS, ext, kind, mode, op};
 use tutti_units::{Losses, ParamId};
 
 use crate::fixture::{INSTRUMENT, Lib, activate, host, make_with};
-use crate::process::start;
+use crate::process::start_here;
 
 fn has(lib: &Lib, index: usize) -> i64 {
     lib.host_call(1, op::HAS_EXT, index as i64)
@@ -247,7 +247,7 @@ fn a_main_thread_call_made_from_inside_process_is_refused() {
     plugin
         .update_track_info(Some(TrackInfo::default()))
         .unwrap();
-    let mut audio = start(&mut processor, &lib);
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
     lib.set_mode(mode::TRACK_INFO_IN_PROCESS | mode::CLEAR_IN_PROCESS);
     crate::process::run_silent_block(&mut audio);
     drop(audio);

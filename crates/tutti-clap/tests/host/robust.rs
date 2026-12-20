@@ -22,7 +22,7 @@ use tutti_units::Samples;
 use crate::alloc_count::count;
 use crate::events::{at, block, event};
 use crate::fixture::{FRAMES, INSTRUMENT, Lib, activate, host};
-use crate::process::{Rig, rig, start};
+use crate::process::{Rig, rig, start, start_here};
 
 #[test]
 fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_and_frees_nothing()
@@ -156,7 +156,7 @@ fn a_panic_in_a_host_callback_during_process_is_not_freed_there_and_is_freed_by_
         .unwrap()
         .create_plugin(&panicking_host(), INSTRUMENT, None)
         .unwrap();
-    let (plugin, mut processor) = activate(plugin);
+    let (mut plugin, mut processor) = activate(plugin);
     let quiet = mode::QUIET;
     lib.set_mode(quiet);
     let counts = std::thread::scope(|scope| {
@@ -186,7 +186,7 @@ fn a_panic_in_a_host_callback_during_process_is_not_freed_there_and_is_freed_by_
     let (_, main) = count(|| plugin.take_notices());
     assert!(main.frees >= 1, "take_notices frees the payload: {main:?}");
     // The role was given back when the block ended.
-    assert!(processor.enter().is_ok());
+    assert!(plugin.enter_here(&mut processor).is_ok());
     assert_eq!(lib.host_call(1, op::IS_AUDIO_THREAD, 0), 0);
 }
 
@@ -194,7 +194,7 @@ fn a_panic_in_a_host_callback_during_process_is_not_freed_there_and_is_freed_by_
 fn the_role_is_given_back_when_process_returns_an_error() {
     let mut rig = rig(INSTRUMENT);
     {
-        let mut audio = start(&mut rig.processor, &rig.lib);
+        let mut audio = start_here(&mut rig.plugin, &mut rig.processor, &rig.lib);
         let error = audio
             .process(Process::<f32>::new(Samples::new(FRAMES + 1)))
             .unwrap_err();
@@ -206,7 +206,7 @@ fn the_role_is_given_back_when_process_returns_an_error() {
         );
     }
     assert_eq!(rig.lib.host_call(1, op::IS_AUDIO_THREAD, 0), 0);
-    assert!(rig.processor.enter().is_ok());
+    assert!(rig.plugin.enter_here(&mut rig.processor).is_ok());
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn a_plugin_that_refuses_start_processing_leaves_the_host_not_processing() {
     let mut rig = rig(INSTRUMENT);
     rig.lib.set_fail_start(true);
     {
-        let mut audio = rig.processor.enter().unwrap();
+        let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
         assert_eq!(
             audio.start_processing().unwrap_err().kind(),
             ErrorKind::Refused
@@ -227,7 +227,7 @@ fn a_plugin_that_refuses_start_processing_leaves_the_host_not_processing() {
     }
     assert_eq!(rig.lib.host_call(1, op::IS_AUDIO_THREAD, 0), 0);
     rig.lib.set_fail_start(false);
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     audio.start_processing().unwrap();
 }
 
@@ -235,7 +235,7 @@ fn a_plugin_that_refuses_start_processing_leaves_the_host_not_processing() {
 fn the_output_constant_mask_is_the_plugins_answer_and_never_last_blocks() {
     let mut rig = rig(INSTRUMENT);
     rig.lib.set_mode(mode::MASK_ONCE);
-    let mut audio = start(&mut rig.processor, &rig.lib);
+    let mut audio = start_here(&mut rig.plugin, &mut rig.processor, &rig.lib);
     let mut data = [0f32; 2 * FRAMES];
     let mut out = [AudioBufferMut::from(
         PlanesMut::new(&mut data, ChannelCount::STEREO).unwrap(),
@@ -367,10 +367,10 @@ fn the_role_is_busy_while_deactivate_stops_the_plugin_and_gone_from_then_on() {
     for blocked_call in [mode::BLOCK_STOP, mode::BLOCK_DEACTIVATE] {
         let Rig {
             lib,
-            plugin,
+            mut plugin,
             mut processor,
         } = rig(INSTRUMENT);
-        drop(start(&mut processor, &lib));
+        drop(start_here(&mut plugin, &mut processor, &lib));
         lib.set_mode(blocked_call);
         lib.gate(0);
         let during = std::thread::scope(|scope| {

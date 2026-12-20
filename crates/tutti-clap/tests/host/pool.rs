@@ -14,7 +14,7 @@ use tutti_rt_scope::RealtimeScope;
 use crate::alloc_count::count;
 use crate::fixture::{INSTRUMENT, Lib, activate, host, make_with};
 use crate::notices::{Capture, Seen};
-use crate::process::{run_silent_block, start};
+use crate::process::{run_silent_block, start, start_here};
 
 /// What a pool was asked.
 #[derive(Default)]
@@ -164,8 +164,8 @@ impl HostThreadPool for Elsewhere {
 #[test]
 fn a_plugins_log_from_a_pool_thread_takes_the_realtime_path_like_its_panics() {
     let reported = Arc::new(Mutex::new(None));
-    let (lib, _plugin, mut processor) = rig(Elsewhere(Arc::clone(&reported)));
-    block_asking(&lib, &mut processor, 2, mode::EXEC_LOGS);
+    let (lib, mut plugin, mut processor) = rig(Elsewhere(Arc::clone(&reported)));
+    block_asking(&lib, &mut plugin, &mut processor, 2, mode::EXEC_LOGS);
     assert_eq!(lib.exec_answer(0), 1);
     let (to_tracing, batch) = reported.lock().unwrap().take().unwrap();
     assert_eq!(to_tracing, 0, "nothing allocating on a pool thread");
@@ -192,9 +192,15 @@ fn asked() -> Arc<Asked> {
 }
 
 /// One block of the instrument that asks for `tasks` tasks.
-fn block_asking(lib: &Lib, processor: &mut Processor, tasks: u32, extra: u32) {
+fn block_asking(
+    lib: &Lib,
+    plugin: &mut Plugin<Active>,
+    processor: &mut Processor,
+    tasks: u32,
+    extra: u32,
+) {
     lib.set_exec_tasks(tasks);
-    let mut audio = start(processor, lib);
+    let mut audio = start_here(plugin, processor, lib);
     lib.set_mode(mode::EXEC_IN_PROCESS | extra);
     run_silent_block(&mut audio);
 }
@@ -206,8 +212,8 @@ fn runs(lib: &Lib, tasks: u32) -> Vec<u32> {
 #[test]
 fn every_task_runs_exactly_once_on_the_pools_two_threads_and_the_plugin_is_told_true() {
     let asked = asked();
-    let (lib, plugin, mut processor) = rig(TwoThreads(Arc::clone(&asked)));
-    block_asking(&lib, &mut processor, 8, 0);
+    let (lib, mut plugin, mut processor) = rig(TwoThreads(Arc::clone(&asked)));
+    block_asking(&lib, &mut plugin, &mut processor, 8, 0);
     assert_eq!(lib.exec_answer(0), 1);
     assert_eq!(runs(&lib, 9), [1, 1, 1, 1, 1, 1, 1, 1, 0]);
     let runners = asked.runners.lock().unwrap();
@@ -220,8 +226,8 @@ fn every_task_runs_exactly_once_on_the_pools_two_threads_and_the_plugin_is_told_
 #[test]
 fn a_task_run_inline_is_one_too() {
     let asked = asked();
-    let (lib, _plugin, mut processor) = rig(Inline(Arc::clone(&asked)));
-    block_asking(&lib, &mut processor, 5, 0);
+    let (lib, mut plugin, mut processor) = rig(Inline(Arc::clone(&asked)));
+    block_asking(&lib, &mut plugin, &mut processor, 5, 0);
     assert_eq!(lib.exec_answer(0), 1);
     assert_eq!(runs(&lib, 5), [1; 5]);
     assert_eq!(asked.calls.load(Ordering::SeqCst), 1);
@@ -230,8 +236,8 @@ fn a_task_run_inline_is_one_too() {
 #[test]
 fn a_request_for_no_tasks_is_true_without_the_pool() {
     let asked = asked();
-    let (lib, _plugin, mut processor) = rig(Inline(Arc::clone(&asked)));
-    block_asking(&lib, &mut processor, 0, 0);
+    let (lib, mut plugin, mut processor) = rig(Inline(Arc::clone(&asked)));
+    block_asking(&lib, &mut plugin, &mut processor, 0, 0);
     assert_eq!(lib.exec_answer(0), 1);
     assert_eq!(asked.calls.load(Ordering::SeqCst), 0);
 }
@@ -239,16 +245,16 @@ fn a_request_for_no_tasks_is_true_without_the_pool() {
 #[test]
 fn fewer_tasks_than_asked_is_false_whatever_the_pool_says() {
     let asked = asked();
-    let (lib, _plugin, mut processor) = rig(Lying(Arc::clone(&asked)));
-    block_asking(&lib, &mut processor, 4, 0);
+    let (lib, mut plugin, mut processor) = rig(Lying(Arc::clone(&asked)));
+    block_asking(&lib, &mut plugin, &mut processor, 4, 0);
     assert_eq!(lib.exec_answer(0), 0);
     assert_eq!(runs(&lib, 4), [1, 1, 1, 0]);
 }
 
 #[test]
 fn an_index_the_pool_invents_is_not_a_task_and_is_not_run() {
-    let (lib, _plugin, mut processor) = rig(Inventing);
-    block_asking(&lib, &mut processor, 3, 0);
+    let (lib, mut plugin, mut processor) = rig(Inventing);
+    block_asking(&lib, &mut plugin, &mut processor, 3, 0);
     assert_eq!(
         lib.exec_runs(8),
         0,
@@ -264,8 +270,8 @@ fn an_index_the_pool_invents_is_not_a_task_and_is_not_run() {
 #[test]
 fn a_pool_that_rejects_runs_nothing_and_the_plugin_is_told_false() {
     let asked = asked();
-    let (lib, _plugin, mut processor) = rig(Rejecting(Arc::clone(&asked)));
-    block_asking(&lib, &mut processor, 4, 0);
+    let (lib, mut plugin, mut processor) = rig(Rejecting(Arc::clone(&asked)));
+    block_asking(&lib, &mut plugin, &mut processor, 4, 0);
     assert_eq!(lib.exec_answer(0), 0);
     assert_eq!(runs(&lib, 4), [0; 4]);
     assert_eq!(asked.calls.load(Ordering::SeqCst), 1);
@@ -273,9 +279,9 @@ fn a_pool_that_rejects_runs_nothing_and_the_plugin_is_told_false() {
 
 #[test]
 fn a_panic_in_the_pool_answers_false_and_is_counted() {
-    let (lib, plugin, mut processor) = rig(Panicking);
+    let (lib, mut plugin, mut processor) = rig(Panicking);
     std::panic::set_hook(Box::new(|_| {}));
-    block_asking(&lib, &mut processor, 4, 0);
+    block_asking(&lib, &mut plugin, &mut processor, 4, 0);
     let _ = std::panic::take_hook();
     assert_eq!(lib.exec_answer(0), 0);
     assert_eq!(plugin.panicked(), 1);
@@ -284,8 +290,8 @@ fn a_panic_in_the_pool_answers_false_and_is_counted() {
 #[test]
 fn a_host_without_a_pool_does_not_offer_the_extension() {
     let lib = Lib::plain();
-    let (_plugin, mut processor) = activate(make_with(&lib, &host(), INSTRUMENT, None));
-    block_asking(&lib, &mut processor, 4, 0);
+    let (mut plugin, mut processor) = activate(make_with(&lib, &host(), INSTRUMENT, None));
+    block_asking(&lib, &mut plugin, &mut processor, 4, 0);
     assert_eq!(lib.exec_answer(0), -1);
 }
 
@@ -293,12 +299,12 @@ fn a_host_without_a_pool_does_not_offer_the_extension() {
 fn a_request_from_inside_a_task_is_refused_on_a_pool_thread_and_on_the_calling_thread() {
     for pool in [0, 1] {
         let asked = asked();
-        let (lib, _plugin, mut processor) = if pool == 0 {
+        let (lib, mut plugin, mut processor) = if pool == 0 {
             rig(TwoThreads(Arc::clone(&asked)))
         } else {
             rig(Inline(Arc::clone(&asked)))
         };
-        block_asking(&lib, &mut processor, 4, mode::EXEC_NESTED);
+        block_asking(&lib, &mut plugin, &mut processor, 4, mode::EXEC_NESTED);
         assert_eq!(lib.exec_answer(0), 1, "the outer request completes");
         assert_eq!(runs(&lib, 4), [1; 4]);
         assert_eq!(
@@ -317,14 +323,14 @@ fn a_request_from_inside_a_task_is_refused_on_a_pool_thread_and_on_the_calling_t
 #[test]
 fn a_request_outside_process_is_refused_without_calling_the_pool() {
     let asked = asked();
-    let (lib, _plugin, mut processor) = rig(Inline(Arc::clone(&asked)));
+    let (lib, mut plugin, mut processor) = rig(Inline(Arc::clone(&asked)));
     assert_eq!(
         lib.host_call(1, op::REQUEST_EXEC, 4),
         0,
         "no thread holds the audio-thread role"
     );
     {
-        let _audio = processor.enter().unwrap();
+        let _audio = plugin.enter_here(&mut processor).unwrap();
         assert_eq!(
             lib.host_call(1, op::REQUEST_EXEC, 4),
             0,
@@ -369,8 +375,8 @@ fn a_request_from_a_thread_without_the_role_while_one_runs_is_refused() {
     let answer = Arc::new(AtomicU32::new(9));
     let pool = Concurrent(lib.host_call_fn(), Arc::clone(&answer));
     let plugin = make_with(&lib, &host().offer_thread_pool(pool), INSTRUMENT, None);
-    let (_plugin, mut processor) = activate(plugin);
-    block_asking(&lib, &mut processor, 3, 0);
+    let (mut plugin, mut processor) = activate(plugin);
+    block_asking(&lib, &mut plugin, &mut processor, 3, 0);
     assert_eq!(answer.load(Ordering::SeqCst), 0);
     assert_eq!(lib.exec_answer(0), 1, "the running request completed");
     assert_eq!(runs(&lib, 3), [1; 3]);
@@ -379,12 +385,12 @@ fn a_request_from_a_thread_without_the_role_while_one_runs_is_refused() {
 #[test]
 fn a_plugin_without_the_thread_pool_extension_is_refused() {
     let asked = asked();
-    let (lib, _plugin, mut processor) = rig(Inline(Arc::clone(&asked)));
+    let (lib, mut plugin, mut processor) = rig(Inline(Arc::clone(&asked)));
     lib.set_exts(
         tutti_clap_test_plugin::ext::ALL & !tutti_clap_test_plugin::ext::THREAD_POOL,
         0,
     );
-    block_asking(&lib, &mut processor, 4, 0);
+    block_asking(&lib, &mut plugin, &mut processor, 4, 0);
     assert_eq!(lib.exec_answer(0), 0);
     assert_eq!(asked.calls.load(Ordering::SeqCst), 0);
 }

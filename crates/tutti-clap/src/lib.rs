@@ -80,10 +80,11 @@
 //!     EventCapacity::new(16, 256),
 //! )?;
 //!
-//! // 5. Take the audio-thread role for the run, start processing, and process blocks. The plugin declares
-//! //    one stereo input and one stereo output; a host reads `plugin.audio_ports()` before it activates
-//! //    and builds the buffers from what it finds.
-//! let mut audio = processor.enter()?;
+//! // 5. Take the audio-thread role for the run, start processing, and process blocks. This thread is both
+//! //    the main thread and the audio thread, so the role is taken with `enter_here`: the `AudioThread`
+//! //    borrows the plugin and the processor. The plugin declares one stereo input and one stereo output;
+//! //    a host reads `plugin.audio_ports()` before it activates and builds the buffers from what it finds.
+//! let mut audio = plugin.enter_here(&mut processor)?;
 //! audio.start_processing()?;
 //! let sine: Vec<f32> = (0..2 * BLOCK).map(|i| ((i % BLOCK) as f32 * 0.05).sin()).collect();
 //! let mut out = vec![0.0f32; 2 * BLOCK];
@@ -97,9 +98,10 @@
 //!             .audio_outputs(&mut output),
 //!     )?;
 //!
-//!     // 6. After a call into the plugin, read what it told the host.
-//!     if plugin.take_notices().requests.contains(Requests::CALLBACK) {
-//!         plugin.on_main_thread();
+//!     // 6. After a call into the plugin, read what it told the host: the main-thread calls go through
+//!     //    the `AudioThread`'s borrow of the plugin.
+//!     if audio.plugin().take_notices().requests.contains(Requests::CALLBACK) {
+//!         audio.plugin().on_main_thread();
 //!     }
 //! }
 //! let peak = out.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
@@ -107,7 +109,7 @@
 //! # let in_peak = sine.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
 //! # assert!((peak - 2.0 * in_peak).abs() < 1e-4, "the test plugin doubles its input");
 //!
-//! // 7. Let go of the role, then deactivate (it would be `Busy` while this thread holds it). Dropping the
+//! // 7. Let go of the role, then deactivate (the borrow ends when `audio` drops). Dropping the
 //! //    plugin deactivates and destroys it as well; `deactivate` and `close` say what went wrong. They
 //! //    hand the plugin back in their error, which makes it `!Send`: `?` works here because `main`
 //! //    returns `Box<dyn Error>`. Into `anyhow` or a `Box<dyn Error + Send + Sync>`, write
@@ -158,13 +160,15 @@
 //! (stopping processing first if it was started), then destroyed; the library is unloaded after the last
 //! plugin and the last [`Entry`](entry::Entry) are gone, and `deinit` runs then.
 //!
-//! **Panics.** A `Plugin` panics when dropped on the thread that holds its [`AudioThread`](plugin::AudioThread) (the
-//! wait could never end), unless that thread is already panicking, in which case the instance is leaked
-//! instead. A [`Processor`](plugin::Processor) panics when dropped inside a real-time scope in a debug build
-//! (`tutti_rt_scope::RtScope`: the app's audio block). Neither is reachable from code that holds an
-//! [`AudioThread`](plugin::AudioThread) for one block only, which is the rule below. A panic in a plugin
-//! callback of the host side is caught and counted ([`Plugin::panicked`](plugin::Plugin::panicked)), never
-//! unwound into C.
+//! **Panics.** Dropping a `Plugin` never panics: a thread that is both the plugin's main thread and its audio
+//! thread takes the role with [`Plugin::enter_here`](plugin::Plugin::enter_here), whose
+//! [`AudioThread`](plugin::AudioThread) borrows the plugin, so the plugin cannot be dropped, closed or moved
+//! while the role is held (the one state left is an `AudioThread` forgotten with `mem::forget` on that
+//! thread: the drop leaks the plugin and a debug build asserts). A [`Processor`](plugin::Processor) panics when
+//! dropped inside a real-time scope in a debug build (`tutti_rt_scope::RtScope`: the app's audio block); it
+//! is not reachable from code that holds an [`AudioThread`](plugin::AudioThread) for one block only, which is
+//! the rule below. A panic in a plugin callback of the host side is caught and counted
+//! ([`Plugin::panicked`](plugin::Plugin::panicked)), never unwound into C.
 //!
 //! # A real-time host
 //!
@@ -256,12 +260,15 @@
 //! | the `[main-thread]` methods of the extension views (`params()` reads, `state()` save and load, `gui()`, `audio_ports()`, `latency()`, ...) | run at once: CLAP allows every `[main-thread]` call during `process`, and the binding adds no lock. What the plugin makes of a state save beside its own `process` is the plugin's rule |
 //! | [`take_notices`](plugin::Plugin::take_notices), [`next_host_event`](plugin::Plugin::next_host_event), [`on_main_thread`](plugin::Plugin::on_main_thread), [`update_track_info`](plugin::Plugin::update_track_info), the counters | run at once: they read what the callbacks recorded |
 //! | [`timers`](plugin::Plugin::timers), [`fds`](plugin::Plugin::fds) | run at once; while the guard lives, the plugin's own registration calls are refused and counted in [`refused_while_borrowed`](plugin::Plugin::refused_while_borrowed) |
-//! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. `Busy` only when the calling thread itself holds an [`AudioThread`](plugin::AudioThread) (the wait could never end) |
+//! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. A thread that holds an [`AudioThread`](plugin::AudioThread) of [`enter_here`](plugin::Plugin::enter_here) cannot call them: the `AudioThread` borrows the plugin |
 //! | [`close`](plugin::Plugin::close) | **never waits**: gives the plugin back in a [`CloseError`] (`Busy`) while the role is held |
 //! | the calls of an inactive plugin (`flush`, port configuration, `activate`) | do not exist on a `Plugin<Active>`: the types remove them |
 //!
 //! The audio thread's own [`enter`](plugin::Processor::enter) never waits either: it answers `Busy` while the
-//! main thread is deactivating, and `Gone` after.
+//! main thread is deactivating, and `Gone` after. On the plugin's own main thread it answers
+//! [`MainThread`](ErrorKind::MainThread): a thread that is both main and audio thread (an offline bounce)
+//! takes the role with [`Plugin::enter_here`](plugin::Plugin::enter_here), and calls the plugin's main-thread
+//! methods through [`AudioThread::plugin`](plugin::AudioThread::plugin) while it holds the role.
 //!
 //! The plugin is C code, and plugins commonly break CLAP's annotations. A plugin may call a host callback on
 //! any thread; the binding **records** what it can from any thread (a notice raised is a wait-free atomic
@@ -506,15 +513,16 @@
 //!
 //! | Kind | Whose fault | A host's policy | Returned by |
 //! |---|---|---|---|
-//! | [`InvalidInput`](ErrorKind::InvalidInput) | the caller's argument: out of range, a NUL, buffers that do not match the declared ports, an event outside CLAP's range, a call off the main thread | fix the call | `activate`, `process`, `create_plugin`, `Host::new`, `Entry::open` (a path that is not UTF-8), `update_track_info`, the extension setters that check ranges |
+//! | [`InvalidInput`](ErrorKind::InvalidInput) | the caller's argument: out of range, a NUL, buffers that do not match the declared ports, an event outside CLAP's range, a call off the main thread, a `Processor` of another plugin | fix the call | `activate`, `process`, `Plugin::enter_here`, `create_plugin`, `Host::new`, `Entry::open` (a path that is not UTF-8), `update_track_info`, the extension setters that check ranges |
 //! | [`Refused`](ErrorKind::Refused) | the plugin or library declined a well-formed request (CLAP's `false` or null) | retry, or tell the user | `Entry::open` (`init` false), `create_plugin` (unknown id, `init` false), `activate`, `start_processing`, `process` (`CLAP_PROCESS_ERROR`), the extension calls that answer `false` |
 //! | [`Malformed`](ErrorKind::Malformed) | the plugin broke a rule of CLAP's ABI or a header: a null function an extension needs, a string that is not UTF-8, a mandatory field that is null or blank, an answer that cannot be | quarantine the plugin | descriptors, port and parameter scans, `Entry::open` (a `clap_entry` that lacks `init`, `deinit` or `get_factory`), `start_processing` |
 //! | [`Incompatible`](ErrorKind::Incompatible) | the library's or descriptor's `clap_version` is not compatible ([`Error::plugin_version`] has it) | skip the plugin | `Entry::open`, descriptors |
 //! | [`NotFound`](ErrorKind::NotFound) | the library has no `clap_entry` symbol (it is not a CLAP library) | skip the file | `Entry::open` only |
 //! | [`Io`](ErrorKind::Io) | the library path cannot be resolved, the library cannot be loaded (the source is the loader's error), or a state stream's `Write` or `Read` failed (an `io::Error`) | report | `Entry::open`, the state calls |
 //! | [`Panicked`](ErrorKind::Panicked) | a panic was caught in app code the call runs: the `Write` or `Read` of a state stream, or a preset-discovery receiver | fix the app code | the state calls, preset discovery |
-//! | [`Busy`](ErrorKind::Busy) | the audio-thread role is held, by another thread or by this one, or a background job holds the slot | retry later | `deactivate`, `close`, `Processor::enter`, the state calls (only with drafts, while a background job holds the slot) |
-//! | [`Gone`](ErrorKind::Gone) | the activation this [`Processor`](plugin::Processor) belongs to has ended | stop calling it | `Processor::enter` |
+//! | [`Busy`](ErrorKind::Busy) | the audio-thread role is held, by another thread or by an `AudioThread` that was forgotten, or a background job holds the slot | retry later | `deactivate`, `close`, `Processor::enter`, the state calls (only with drafts, while a background job holds the slot) |
+//! | [`MainThread`](ErrorKind::MainThread) | `Processor::enter` on the plugin's own main thread | take the role with `Plugin::enter_here` | `Processor::enter` |
+//! | [`Gone`](ErrorKind::Gone) | the activation this [`Processor`](plugin::Processor) belongs to has ended | stop calling it | `Processor::enter`, `Plugin::enter_here` |
 //! | [`NotProcessing`](ErrorKind::NotProcessing), [`AlreadyProcessing`](ErrorKind::AlreadyProcessing) | the call is out of order | fix the call | `stop_processing`, `process`; `start_processing` |
 //! | [`Unsupported`](ErrorKind::Unsupported) | the plugin lacks an optional extension a call builds on (an accessor itself answers `None`) | do without | `ext::surround`, the draft background jobs |
 //!

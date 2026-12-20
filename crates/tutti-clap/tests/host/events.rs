@@ -17,7 +17,7 @@ use tutti_units::Samples;
 use tutti_units::{Amplitude, Losses, Normalized, ParamId, Semitones, Velocity};
 
 use crate::fixture::{FRAMES, INSTRUMENT};
-use crate::process::{Rig, rig, start};
+use crate::process::{Rig, rig, start_here};
 
 // The CLAP event types of events.h.
 const NOTE_ON: i64 = 0;
@@ -48,8 +48,8 @@ fn address(id: i32, port: i16, channel: u8, key: u8) -> NoteAddress {
 }
 
 /// One block of `frames` frames with the given events, into a stereo scratch output.
-pub(crate) fn block(
-    audio: &mut AudioThread<'_>,
+pub(crate) fn block<P>(
+    audio: &mut AudioThread<'_, P>,
     frames: usize,
     items: &[Timed<Event<'_>>],
     out: Option<&mut OutEvents>,
@@ -75,7 +75,7 @@ fn events_seen(rig: &Rig) -> Vec<Record> {
 #[test]
 fn note_events_reach_the_plugin_with_their_address_velocity_time_and_flags() {
     let mut rig = rig(INSTRUMENT);
-    let mut audio = start(&mut rig.processor, &rig.lib);
+    let mut audio = start_here(&mut rig.plugin, &mut rig.processor, &rig.lib);
     let velocity = Velocity::new(0.75).unwrap();
     let on = NoteOn::new(
         NoteOnAddress::new(
@@ -141,7 +141,7 @@ fn note_events_reach_the_plugin_with_their_address_velocity_time_and_flags() {
 #[test]
 fn a_note_expression_and_midi_events_arrive_as_the_spec_lays_them_out() {
     let mut rig = rig(INSTRUMENT);
-    let mut audio = start(&mut rig.processor, &rig.lib);
+    let mut audio = start_here(&mut rig.plugin, &mut rig.processor, &rig.lib);
     let sysex = [0xF0u8, 0x7D, 0x01, 0xF7];
     let items = [
         at(
@@ -219,7 +219,7 @@ fn a_raw_event_of_the_core_space_cannot_be_made() {
 #[test]
 fn input_the_activation_cannot_hold_is_refused_before_the_plugin_is_called() {
     let mut rig = rig(INSTRUMENT);
-    let mut audio = start(&mut rig.processor, &rig.lib);
+    let mut audio = start_here(&mut rig.plugin, &mut rig.processor, &rig.lib);
     let capacity = crate::fixture::capacity();
     let note = |_: usize| {
         event(EventBody::Midi(Midi::new(
@@ -299,7 +299,7 @@ fn input_the_activation_cannot_hold_is_refused_before_the_plugin_is_called() {
         "the plugin was never called"
     );
     // The limits themselves are accepted: the full count, a volume above zero, tuning at 120.
-    let mut audio = start(&mut rig.processor, &rig.lib);
+    let mut audio = start_here(&mut rig.plugin, &mut rig.processor, &rig.lib);
     let full: Vec<_> = (0..capacity.count).map(|i| at(i, note(i))).collect();
     block(&mut audio, FRAMES, &full, None).unwrap();
     let edge = [
@@ -329,7 +329,7 @@ fn input_the_activation_cannot_hold_is_refused_before_the_plugin_is_called() {
 }
 
 pub(crate) fn pushed(rig: &mut Rig, frames: usize, out: &mut OutEvents) {
-    let mut audio = start(&mut rig.processor, &rig.lib);
+    let mut audio = start_here(&mut rig.plugin, &mut rig.processor, &rig.lib);
     block(&mut audio, frames, &[], Some(out)).unwrap();
 }
 
@@ -424,7 +424,7 @@ fn what_the_list_cannot_take_is_refused_to_the_plugin_and_counted() {
     let mut rig = crate::process::rig(INSTRUMENT);
     rig.lib.set_mode(mode::PUSH_OUT);
     {
-        let mut audio = start(&mut rig.processor, &rig.lib);
+        let mut audio = start_here(&mut rig.plugin, &mut rig.processor, &rig.lib);
         block(&mut audio, FRAMES, &[], None).unwrap();
     }
     assert_eq!(rig.processor.refused_events(), Losses::refused(5));
@@ -525,7 +525,7 @@ fn a_cookie_returns_only_to_the_instance_that_issued_it() {
         ))
     };
     {
-        let mut audio = start(&mut first.processor, &first.lib);
+        let mut audio = start_here(&mut first.plugin, &mut first.processor, &first.lib);
         block(
             &mut audio,
             FRAMES,
@@ -545,11 +545,11 @@ fn a_cookie_returns_only_to_the_instance_that_issued_it() {
 
     // Another instance of the same library, with the cookie of the first.
     let entry = first.lib.entry();
-    let (second_plugin, mut second_processor) =
+    let (mut second_plugin, mut second_processor) =
         crate::fixture::activate(crate::fixture::make(&entry, INSTRUMENT));
     let _ = first.lib.records();
     {
-        let mut audio = start(&mut second_processor, &first.lib);
+        let mut audio = start_here(&mut second_plugin, &mut second_processor, &first.lib);
         block(&mut audio, FRAMES, &[at(0, echo(Some(cookie)))], None).unwrap();
     }
     let seen = events_seen(&first);

@@ -17,7 +17,7 @@ use tutti_clap::{ErrorKind, Operation};
 use tutti_clap_test_plugin::ui::gui_op;
 use tutti_clap_test_plugin::{Record, fault, kind, op};
 
-use crate::fixture::{INSTRUMENT, Lib, host, make_with};
+use crate::fixture::{Holder, INSTRUMENT, Lib, host, make_with};
 use crate::host_side::pack;
 
 /// What the app's `HostGui` was asked, and what it does.
@@ -630,12 +630,12 @@ fn a_close_that_fails_keeps_the_gui() {
         .unwrap()
         .set_parent(observed(&lib, &log, "w", xlib(1)))
         .unwrap();
-    let (plugin, mut processor) = crate::fixture::activate(plugin);
-    let audio = processor.enter().unwrap();
+    let (plugin, processor) = crate::fixture::activate(plugin);
+    let holder = Holder::hold(processor);
     let plugin = plugin.close().expect_err("the role is held").into_inner();
     assert_eq!(lib.gui_count_fn()(0), 0, "the plugin was not touched");
     assert!(log.lock().unwrap().is_empty());
-    drop(audio);
+    let _processor = holder.release();
     plugin.close().expect("the role is free");
     assert_eq!(lib.gui_count_fn()(0), 1);
     assert_eq!(*log.lock().unwrap(), [("w", 1, 1, 0)]);
