@@ -178,17 +178,22 @@ fn preset_errors_and_loads_are_commands_with_owned_data_in_order() {
 }
 
 #[test]
-fn a_preset_call_from_another_thread_is_refused_and_counted_lost() {
+fn a_preset_call_from_another_thread_is_refused_and_counted_as_misthreaded() {
     let lib = Lib::plain();
     let mut plugin = make_with(&lib, &everything(), INSTRUMENT, None);
     elsewhere(&lib, op::PRESET_LOADED, 0);
     elsewhere(&lib, op::PRESET_ON_ERROR, 0);
     assert_eq!(plugin.next_host_event(), None, "neither reached the queue");
-    assert_eq!(plugin.host_events_lost(), Losses::lost(2));
+    assert_eq!(plugin.misthreaded(), 2);
+    assert_eq!(
+        plugin.host_events_lost(),
+        Losses::ZERO,
+        "counted in one reading"
+    );
     // The same calls on the main thread are taken.
     lib.host_call(1, op::PRESET_LOADED, 0);
     assert!(plugin.next_host_event().is_some());
-    assert_eq!(plugin.host_events_lost(), Losses::lost(2));
+    assert_eq!(plugin.misthreaded(), 2);
 }
 
 #[test]

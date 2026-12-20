@@ -27,7 +27,10 @@
 //! plugin makes it.
 //!
 //! The [`Timers`] guard holds the table: drop it before calling into the plugin, as the borrow checker
-//! requires, and while it lives the plugin's `register_timer` and `unregister_timer` are refused.
+//! requires. While it lives the plugin's `register_timer` and `unregister_timer` are refused, and so is every
+//! other main-thread host call that needs the same state (`track_info.get`, the mini-curve hints, any
+//! command a plugin queues, the descriptor registrations); each is counted in
+//! [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed).
 //!
 //! # Examples
 //!
@@ -77,7 +80,9 @@ pub struct Timer {
 /// that dereferences to the slice, in registration order.
 ///
 /// While the guard is alive the plugin's `register_timer` and `unregister_timer` are refused (they answer
-/// false and are counted in [`Plugin::host_events_lost`](crate::plugin::Plugin::host_events_lost)), because
+/// false), and so is every other main-thread host call that needs the instance's main-thread state
+/// (`track_info.get`, the mini-curve hints, the commands a plugin queues, the descriptor registrations). Each
+/// is counted in [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed), because
 /// a plugin may call them from its own event handling, with no call of the app's in progress. Drop the guard
 /// before the app's event loop runs, and read again after [`Changed::TIMERS`](crate::host::Changed::TIMERS).
 ///

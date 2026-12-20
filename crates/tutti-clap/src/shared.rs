@@ -131,11 +131,13 @@ pub(crate) struct Shared {
     exec_busy: ExecGate,
     guard: PanicCounter<u64>,
     panics: SharedCounter<u64>,
-    /// Main-thread commands lost: queue full, or refused for being on the wrong thread, inside `process` or
-    /// re-entrant.
+    /// Main-thread commands lost: queue full, oversize or unreadable. A call refused for its thread or for a
+    /// borrowed state is counted in the two readings below, never here.
     pub(crate) commands_lost: SharedCounter<Losses>,
     /// Host callbacks refused for the thread they were made on.
     misthreaded: SharedCounter<u64>,
+    /// Main-thread callbacks refused because the app (or a re-entrant call) held the state they need.
+    borrowed: SharedCounter<u64>,
     /// Payloads caught on a realtime thread, which must not free them there.
     ring: [Mutex<Option<Payload>>; RING],
 }
@@ -173,6 +175,7 @@ impl Shared {
             exec_busy: ExecGate::new(),
             commands_lost: SharedCounter::new(),
             misthreaded: SharedCounter::new(),
+            borrowed: SharedCounter::new(),
             guard: PanicCounter::new(panics.clone()),
             panics,
             ring: std::array::from_fn(|_| Mutex::new_initialized(None)),
@@ -272,6 +275,17 @@ impl Shared {
     /// How many callbacks were refused for the thread they came from.
     pub(crate) fn misthreaded(&self) -> u64 {
         self.misthreaded.get()
+    }
+
+    /// How many callbacks were refused for a borrowed main-thread state.
+    pub(crate) fn refused_while_borrowed(&self) -> u64 {
+        self.borrowed.get()
+    }
+
+    /// Counts one callback refused for a borrowed state; answers `false`.
+    pub(crate) fn refuse_borrowed(&self) -> bool {
+        self.borrowed.add(1);
+        false
     }
 
     /// Counts one callback refused for its thread; answers `false` so a check reads `ok || refuse`.

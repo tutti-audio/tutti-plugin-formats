@@ -54,9 +54,12 @@
 //! # Loss
 //!
 //! Nothing the plugin calls ever blocks. What cannot be recorded is counted:
-//! [`host_events_lost`](crate::plugin::Plugin::host_events_lost) (a full queue, a call from the wrong
-//! thread, an oversize or unreadable command), [`misthreaded`](crate::plugin::Plugin::misthreaded) and
-//! [`panicked`](crate::plugin::Plugin::panicked). A level is never lost.
+//! [`host_events_lost`](crate::plugin::Plugin::host_events_lost) (a full queue, an oversize or unreadable
+//! command), [`misthreaded`](crate::plugin::Plugin::misthreaded) (a call from the wrong thread),
+//! [`refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed) (a call refused because the app
+//! holds the state it needs, a [`Timers`](crate::ext::timer_support::Timers) or
+//! [`Fds`](crate::ext::posix_fd_support::Fds) guard, or the call is re-entrant) and
+//! [`panicked`](crate::plugin::Plugin::panicked). A call is counted in one of them only. A level is never lost.
 
 use std::cell::RefCell;
 use std::ffi::CString;

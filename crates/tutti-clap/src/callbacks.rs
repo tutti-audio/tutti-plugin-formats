@@ -291,13 +291,16 @@ fn raise_bits(block: &HostBlock, word: Word, bits: u32) {
 
 /// Runs `body` on the main-thread state; `None` when the call is not on the instance's main thread (or holds
 /// the audio-thread role through `enter`), which is counted in `misthreaded`, or when the state is borrowed
-/// (a re-entrant call, or the app holds a `Timers` or `Fds` guard), which the caller counts: the one guard of
-/// that state.
+/// (a re-entrant call, or the app holds a `Timers` or `Fds` guard), which is counted in
+/// `refused_while_borrowed`: the one guard of that state. A refusal is counted here and nowhere else.
 fn try_main_state<R>(block: &HostBlock, body: impl FnOnce(&mut MainState) -> R) -> Option<R> {
     if !block.shared.require_main_context() {
         return None;
     }
-    let mut state = block.main.try_borrow_mut().ok()?;
+    let Ok(mut state) = block.main.try_borrow_mut() else {
+        block.shared.refuse_borrowed();
+        return None;
+    };
     Some(body(&mut state))
 }
 
@@ -325,7 +328,10 @@ fn app_trait<T: ?Sized, R: Copy>(
     };
     match object.try_borrow_mut() {
         Ok(mut object) => body(&mut object),
-        Err(_) => refusal,
+        Err(_) => {
+            block.shared.refuse_borrowed();
+            refusal
+        }
     }
 }
 
@@ -400,17 +406,12 @@ unsafe extern "C" fn params_clear(host: *const clap_host, param_id: clap_id, fla
     let Some(block) = (unsafe { block(host) }) else {
         return;
     };
-    let queued = main_state(block, false, |state| {
-        state.push(HostEvent::ParamsClear {
+    queue_command_sized(block, 0, || {
+        Some(HostEvent::ParamsClear {
             param_id: ParamId::new(param_id),
             flags: ParamClear::from_bits_retain(flags),
         })
     });
-    if !queued {
-        // A command the queue could not take, or one made where main-thread state is out of reach (another
-        // thread, inside `process`, re-entrant), is lost.
-        block.shared.commands_lost.add(Losses::lost(1));
-    }
 }
 
 unsafe extern "C" fn params_request_flush(host: *const clap_host) {
@@ -592,9 +593,9 @@ unsafe extern "C" fn remote_controls_suggest_page(host: *const clap_host, page_i
     }
 }
 
-/// Queues a command a callback built, or counts it lost: a call made where main-thread state is out of
-/// reach, one the binding cannot read (a location kind CLAP does not define, a string that is not UTF-8), or
-/// one the full queue refuses.
+/// Queues a command a callback built, or counts it lost: one the binding cannot read (a location kind CLAP does not define, a string that is not UTF-8), or
+/// one the full queue refuses. A call made where main-thread state is out of reach is counted in
+/// `misthreaded` or `refused_while_borrowed`, not here.
 #[cfg(feature = "unstable-drafts")]
 fn queue_command(block: &HostBlock, make: impl FnOnce() -> Option<HostEvent>) -> bool {
     queue_command_sized(block, 0, make)
@@ -608,14 +609,18 @@ fn queue_command_sized(
     bytes: usize,
     make: impl FnOnce() -> Option<HostEvent>,
 ) -> bool {
-    let queued = bytes <= block.facts.max_message_bytes
-        && main_state(block, false, |state| {
-            make().is_some_and(|event| state.push(event))
-        });
-    if !queued {
+    if bytes > block.facts.max_message_bytes {
+        block.shared.commands_lost.add(Losses::lost(1));
+        return false;
+    }
+    // `None` is a call refused for its thread or a borrowed state, counted by `try_main_state`.
+    let outcome = block.shared.guarded(None, || {
+        try_main_state(block, |state| make().is_some_and(|event| state.push(event)))
+    });
+    if outcome == Some(false) {
         block.shared.commands_lost.add(Losses::lost(1));
     }
-    queued
+    outcome == Some(true)
 }
 
 unsafe extern "C" fn preset_load_on_error(

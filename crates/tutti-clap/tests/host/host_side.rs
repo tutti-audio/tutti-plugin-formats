@@ -193,12 +193,17 @@ fn a_command_past_the_queues_capacity_is_counted_as_lost_and_never_waited_on() {
 }
 
 #[test]
-fn a_main_thread_command_from_another_thread_is_refused_and_counted_as_lost() {
+fn a_main_thread_command_from_another_thread_is_refused_and_counted_as_misthreaded() {
     let lib = Lib::plain();
     let mut plugin = make_with(&lib, &everything(), INSTRUMENT, None);
     elsewhere(&lib, op::PARAMS_CLEAR, clear(7, ParamClear::ALL));
     assert_eq!(plugin.next_host_event(), None, "it never reached the queue");
-    assert_eq!(plugin.host_events_lost(), Losses::lost(1));
+    assert_eq!(plugin.misthreaded(), 1);
+    assert_eq!(
+        plugin.host_events_lost(),
+        Losses::ZERO,
+        "counted in one reading"
+    );
 }
 
 #[test]

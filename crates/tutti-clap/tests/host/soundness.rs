@@ -33,7 +33,8 @@ fn while_the_app_holds_the_timers_the_plugins_registrations_are_refused_and_coun
         assert_eq!(timers.len(), 1, "the table did not change under the guard");
         assert_eq!(i64::from(timers[0].id.get()), kept);
     }
-    assert_eq!(plugin.host_events_lost(), Losses::lost(2));
+    assert_eq!(plugin.refused_while_borrowed(), 2);
+    assert_eq!(plugin.host_events_lost(), Losses::ZERO);
     assert_eq!(
         plugin.take_notices().changed,
         tutti_clap::host::Changed::empty(),
@@ -43,7 +44,8 @@ fn while_the_app_holds_the_timers_the_plugins_registrations_are_refused_and_coun
     assert!(second >= 0 && second != kept, "the guard is gone: {second}");
     assert_eq!(lib.host_call(1, op::TIMER_UNREGISTER, kept), 1);
     assert_eq!(plugin.timers().len(), 1);
-    assert_eq!(plugin.host_events_lost(), Losses::lost(2));
+    assert_eq!(plugin.refused_while_borrowed(), 2);
+    assert_eq!(plugin.host_events_lost(), Losses::default());
 }
 
 #[cfg(unix)]
@@ -61,7 +63,8 @@ fn while_the_app_holds_the_descriptors_the_plugins_changes_are_refused_and_count
         assert_eq!(lib.host_call(1, op::FD_UNREGISTER, 5 << 8), 0);
         assert_eq!(&*fds, [(5, PosixFdFlags::READ)]);
     }
-    assert_eq!(plugin.host_events_lost(), Losses::lost(3));
+    assert_eq!(plugin.refused_while_borrowed(), 3);
+    assert_eq!(plugin.host_events_lost(), Losses::default());
     assert_eq!(lib.host_call(1, op::FD_MODIFY, (5 << 8) | 2), 1);
     assert_eq!(lib.host_call(1, op::FD_REGISTER, (9 << 8) | 1), 1);
     assert_eq!(plugin.fds().len(), 2);
@@ -96,9 +99,10 @@ fn a_callback_on_the_wrong_thread_is_counted_apart_from_the_lost_commands() {
     assert_eq!(plugin.misthreaded(), 2 + fd);
     assert_eq!(
         plugin.host_events_lost(),
-        Losses::lost(2 + fd),
-        "the registrations refused for their thread are lost commands as well"
+        Losses::default(),
+        "a refusal for the thread is counted in `misthreaded` only"
     );
+    assert_eq!(plugin.refused_while_borrowed(), 0);
 }
 
 #[test]
@@ -115,6 +119,20 @@ fn track_info_and_the_question_calls_count_a_wrong_thread_too() {
         "thread-check answers, and is no misuse"
     );
     assert_eq!(plugin.misthreaded(), 1);
+}
+
+#[test]
+fn while_the_app_holds_a_guard_the_other_main_thread_calls_are_refused_and_counted_the_same_way() {
+    let lib = Lib::plain();
+    let plugin = make_with(&lib, &everything(), INSTRUMENT, Some(TrackInfo::default()));
+    {
+        let _timers = plugin.timers();
+        assert_eq!(lib.host_call(1, op::TRACK_INFO_GET, 0), 0);
+    }
+    assert_eq!(plugin.refused_while_borrowed(), 1);
+    assert_eq!(plugin.misthreaded(), 0);
+    assert_eq!(plugin.host_events_lost(), Losses::default());
+    assert_eq!(lib.host_call(1, op::TRACK_INFO_GET, 0), 1);
 }
 
 #[test]

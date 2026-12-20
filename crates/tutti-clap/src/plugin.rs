@@ -829,11 +829,12 @@ impl<S: State> Plugin<S> {
         self.inner.host.block().main.borrow_mut().pop()
     }
 
-    /// How many commands the plugin made that were lost: the queue was full, or the call was made on another
-    /// thread than the main one, inside `process`, or re-entrantly, where the binding cannot queue it, or it
-    /// copied more than [`Host::with_max_message_bytes`], or the binding could not read it (a location kind
-    /// CLAP does not define, a string that is not UTF-8); and the timer and descriptor changes refused while the
-    /// app held a [`Timers`] or [`Fds`] guard. Cumulative, never reset on read.
+    /// How many commands the plugin made that were lost: the queue was full, or it copied more than
+    /// [`Host::with_max_message_bytes`], or the binding could not read it (a location kind CLAP does not
+    /// define, a string that is not UTF-8). Cumulative, never reset on read.
+    ///
+    /// A call refused for its thread is counted in [`misthreaded`](Self::misthreaded) and one refused for
+    /// a borrowed state in [`refused_while_borrowed`](Self::refused_while_borrowed), each in one reading only.
     #[must_use]
     pub fn host_events_lost(&self) -> Losses {
         self.inner.shared.commands_lost.get()
@@ -852,11 +853,23 @@ impl<S: State> Plugin<S> {
 
     /// How many host callbacks of this plugin were refused for the thread they were made on: a
     /// `[main-thread]` callback from another thread (or inside `process`), an `[audio-thread]` one from a
-    /// thread that does not hold the role. Cumulative, never reset on read, and apart from
+    /// thread that does not hold the role. Cumulative, never reset on read, and never also counted in
     /// [`host_events_lost`](Self::host_events_lost): a plugin that makes such a call has a bug.
     #[must_use]
     pub fn misthreaded(&self) -> u64 {
         self.inner.shared.misthreaded()
+    }
+
+    /// How many `[main-thread]` host callbacks of this plugin were refused because the state they need was
+    /// borrowed: the app held a [`Timers`] or [`Fds`] guard (a timer or descriptor registration, a
+    /// `track_info.get`, a mini-curve hints `get` and any command a callback queues all need that state), or the
+    /// call was re-entrant (made from inside an app trait object that was running). Cumulative, never reset on
+    /// read. It is neither a wrong thread ([`misthreaded`](Self::misthreaded)) nor a lost command
+    /// ([`host_events_lost`](Self::host_events_lost)): the plugin did nothing wrong, and the call
+    /// answered its refusal (false, or a registration that was not made).
+    #[must_use]
+    pub fn refused_while_borrowed(&self) -> u64 {
+        self.inner.shared.refused_while_borrowed()
     }
 
     /// Deactivates if needed and destroys the plugin without waiting.
@@ -1043,7 +1056,9 @@ impl<S: Main> Plugin<S> {
     /// [`Changed::TIMERS`](crate::host::Changed::TIMERS).
     ///
     /// The guard holds the table: while it is alive the plugin's `register_timer` and `unregister_timer`
-    /// are refused and counted ([`Timers`]), and a call into the plugin cannot overlap it:
+    /// (and every other main-thread host call that needs that state: [`Timers`] lists them) are refused and
+    /// counted in [`refused_while_borrowed`](Self::refused_while_borrowed), and a call into the plugin cannot
+    /// overlap it:
     ///
     /// ```compile_fail,E0502
     /// # use tutti_clap::plugin::{Inactive, Plugin};

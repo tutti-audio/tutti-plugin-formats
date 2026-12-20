@@ -515,8 +515,8 @@ unsafe extern "C" fn scratch_reserve(host: *const clap_host, bytes: u32, _hint: 
     })
 }
 
-/// `[audio-thread]`: no allocation, no lock; null without a reservation, outside a `process` or task call,
-/// or past the pool's slots.
+/// `[audio-thread]`: no allocation, no lock; null without a reservation or past the pool's slots, and, counted in
+/// `misthreaded`, outside a `process` or task call.
 unsafe extern "C" fn scratch_access(host: *const clap_host) -> *mut c_void {
     // SAFETY: as above.
     let Some(block) = (unsafe { block(host) }) else {
@@ -527,6 +527,10 @@ unsafe extern "C" fn scratch_access(host: *const clap_host) -> *mut c_void {
         let Some(pool) = &shared.scratch else {
             return ptr::null_mut();
         };
+        if !crate::call_scope::inside(shared.id) {
+            shared.refuse_thread();
+            return ptr::null_mut();
+        }
         if shared.scratch_reserved.load(Ordering::Acquire) == 0 {
             return ptr::null_mut();
         }

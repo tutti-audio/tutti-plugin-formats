@@ -7,7 +7,7 @@ use clap_sys::ext::timer_support::clap_host_timer_support;
 use clap_sys::host::clap_host;
 use clap_sys::id::clap_id;
 
-use super::{HostBlock, block, raise_bits, try_main_state};
+use super::{block, raise_bits, try_main_state};
 use crate::ext::timer_support::Timer;
 use crate::host::Changed;
 use crate::id::Id;
@@ -17,13 +17,6 @@ pub(super) static TIMER_SUPPORT: clap_host_timer_support = clap_host_timer_suppo
     register_timer: Some(register_timer),
     unregister_timer: Some(unregister_timer),
 };
-
-/// Counts a registration call the table could not take (another thread, or the app holds a guard of the
-/// table) in `host_events_lost`, and answers `refusal`.
-fn refused<R>(block: &HostBlock, refusal: R) -> R {
-    block.shared.commands_lost.add(tutti_units::Losses::lost(1));
-    refusal
-}
 
 /// Gives the plugin a timer id and keeps `(id, period)`; false when the id space is spent, the period is 0,
 /// the output is null, the call is not on the main thread or the app holds a [`Timers`](crate::ext::timer_support::Timers)
@@ -53,7 +46,7 @@ unsafe extern "C" fn register_timer(
             });
             Some(id)
         })
-        .unwrap_or_else(|| refused(block, None))
+        .unwrap_or(None)
     });
     let Some(id) = registered else {
         return false;
@@ -80,7 +73,7 @@ unsafe extern "C" fn unregister_timer(host: *const clap_host, timer_id: clap_id)
                 None => false,
             }
         })
-        .unwrap_or_else(|| refused(block, false))
+        .unwrap_or(false)
     });
     if removed {
         raise_bits(block, Word::Changed, Changed::TIMERS.bits());
@@ -95,7 +88,7 @@ pub(super) use fds::POSIX_FD_SUPPORT;
 mod fds {
     use clap_sys::ext::posix_fd_support::clap_host_posix_fd_support;
 
-    use super::{Changed, Word, block, clap_host, raise_bits, refused, try_main_state};
+    use super::{Changed, Word, block, clap_host, raise_bits, try_main_state};
     use crate::ext::posix_fd_support::PosixFdFlags;
 
     pub(crate) static POSIX_FD_SUPPORT: clap_host_posix_fd_support = clap_host_posix_fd_support {
@@ -136,7 +129,7 @@ mod fds {
                     _ => false,
                 }
             })
-            .unwrap_or_else(|| refused(block, false))
+            .unwrap_or(false)
         });
         if done {
             raise_bits(block, Word::Changed, Changed::FDS.bits());
