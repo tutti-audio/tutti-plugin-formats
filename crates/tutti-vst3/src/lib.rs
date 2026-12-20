@@ -327,7 +327,7 @@
 //! | Main-thread call on a `Plugin<Active>` while another thread holds the role | Answer |
 //! |---|---|
 //! | the methods of the extension views (`params()` reads and writes, `state()` save and load, `gui()`, `messaging()`, ...) and [`bus_layout`](plugin::Plugin::bus_layout), [`latency`](plugin::Plugin::latency), [`tail`](plugin::Plugin::tail) | run at once: VST 3 allows every `[UI-thread]` call during `process`, and the binding adds no lock. What the plugin makes of a state save beside its own `process` is the plugin's rule |
-//! | [`take_notices`](plugin::Plugin::take_notices), [`next_host_event`](plugin::Plugin::next_host_event), [`edits`](plugin::Plugin::take_edits), [`dispatch_data`](plugin::Plugin::dispatch_data), the counters | run at once: they read what the callbacks recorded |
+//! | [`take_notices`](plugin::Plugin::take_notices), [`next_host_event`](plugin::Plugin::next_host_event), [`take_edits`](plugin::Plugin::take_edits), [`dispatch_data`](plugin::Plugin::dispatch_data), the counters | run at once: they read what the callbacks recorded |
 //! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. `Busy` only when the calling thread itself holds an [`AudioThread`](plugin::AudioThread) (the wait could never end) |
 //! | [`close`](plugin::Plugin::close) | **never waits**: gives the plugin back in a [`CloseError`] (`Busy`) while the role is held |
 //! | the calls of an inactive plugin (`configure`, bus activation, `activate`) | do not exist on a `Plugin<Active>`: the types remove them |
@@ -343,7 +343,7 @@
 //! the interface's own refusal (`kResultFalse`, or a null object) and counted in
 //! [`Plugin::misthreaded`](plugin::Plugin::misthreaded). A plugin that makes such a call has a bug (the header
 //! puts these on the UI thread), and the count is how an app sees it. The app's own calls
-//! ([`next_host_event`](plugin::Plugin::next_host_event), [`edits`](plugin::Plugin::take_edits)) are main-thread
+//! ([`next_host_event`](plugin::Plugin::next_host_event), [`take_edits`](plugin::Plugin::take_edits)) are main-thread
 //! calls whatever role their thread also holds, and are never counted. The exceptions are the calls VST 3 puts on the audio thread (the data-exchange
 //! `lockBlock` and `freeBlock`, answered on the thread that holds the role) and a view's `resizeView`, which
 //! is recorded in [`GuiNotices`](ext::gui::GuiNotices) when it comes off the main thread. A callback's panic is
@@ -456,7 +456,7 @@
 //!
 //! A [`Host::with_notify`](host::Host::with_notify) wake tells the app that something was raised: it fires at
 //! most once between two drains ([`take_notices`](plugin::Plugin::take_notices),
-//! [`next_host_event`](plugin::Plugin::next_host_event) or [`edits`](plugin::Plugin::take_edits)), whatever thread
+//! [`next_host_event`](plugin::Plugin::next_host_event) or [`take_edits`](plugin::Plugin::take_edits)), whatever thread
 //! raised it. The component handler is `[UI-thread]`, so nearly every raise is on the main thread, from the
 //! plugin's editor or inside a call the app made; the wake may also run on the audio thread (a data-exchange
 //! block sent from `process`), so it must not allocate, lock or wait: unpark a thread, write an eventfd. A notice
@@ -468,7 +468,7 @@
 //!
 //! 1. [`take_notices`](plugin::Plugin::take_notices), and act on what it names;
 //! 2. drain [`next_host_event`](plugin::Plugin::next_host_event) until it answers `None`;
-//! 3. read [`edits`](plugin::Plugin::take_edits) (after the commands: a gesture's `BeginEdit` precedes its edits
+//! 3. read [`take_edits`](plugin::Plugin::take_edits) (after the commands: a gesture's `BeginEdit` precedes its edits
 //!    and its `EndEdit`);
 //! 4. when [`Changed::DATA_BLOCKS`](host::Changed::DATA_BLOCKS) was raised, call
 //!    [`dispatch_data`](plugin::Plugin::dispatch_data) (and run the [`data_job`](plugin::Plugin::data_job), if any);

@@ -1045,7 +1045,7 @@ impl<S: State> Plugin<S> {
         self.inner.shared.take_notices()
     }
 
-    /// The next ordered command, oldest first; read these before [`edits`](Self::take_edits). `None` when the queue
+    /// The next ordered command, oldest first; read these before [`take_edits`](Self::take_edits). `None` when the queue
     /// is empty; a command made while it was full is counted in [`host_events_lost`](Self::host_events_lost).
     ///
     /// # Examples
