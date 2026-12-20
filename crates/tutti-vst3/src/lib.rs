@@ -27,7 +27,7 @@
 //! |---|---|
 //! | list the classes of a `.vst3` module | [Quick start](#quick-start) steps 1 and 2, [`examples/list_plugins.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-vst3/examples/list_plugins.rs), [`Factory::class_infos`](factory::Factory::class_infos) |
 //! | know which folders to search for `.vst3` bundles, and which file a bundle opens | [`search::search_paths`], [`search::SearchEnv`], [`module::bundle::module_binary`] |
-//! | read a bundle's classes without loading it | [`moduleinfo`] (feature `moduleinfo`) |
+//! | read a bundle's classes without loading it | `moduleinfo` (feature `moduleinfo`) |
 //! | run a plugin on a block of audio | [Quick start](#quick-start), [`examples/offline_render.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-vst3/examples/offline_render.rs), [`process`] |
 //! | build the audio buffers from the plugin's buses | [`bus`], [`Plugin::bus_layout`](plugin::Plugin::bus_layout), [`audio_buffer`], [`process`] ("Buses are positional") |
 //! | run a plugin in real time, on two threads | [A real-time host](#a-real-time-host), [Threads](#threads), [`examples/realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-vst3/examples/realtime_host.rs) |
@@ -710,7 +710,7 @@
 //!
 //! | Kind | Whose fault | A host's policy | Returned by |
 //! |---|---|---|---|
-//! | [`InvalidInput`](ErrorKind::InvalidInput) | the caller's argument: an empty or over-long host name, a path that is not UTF-8, an id VST 3 reserves, a text with a NUL, a capacity the memory cannot hold, buffers that do not match the plugin's buses, events or changes the plugin cannot be given, a call out of its place (a second view, a controller blob for a single-component plugin). The plugin was not called | fix the call | `Host::new`, `Module::open`, `activate`, `process`, the extension setters and `state` |
+//! | [`InvalidInput`](ErrorKind::InvalidInput) | the caller's argument: an empty or over-long host name, a directory that names no bundle binary, an id VST 3 reserves, a text with a NUL, a capacity the memory cannot hold, buffers that do not match the plugin's buses, events or changes the plugin cannot be given, a call out of its place (a second view, a controller blob for a single-component plugin). The plugin was not called | fix the call | `Host::new`, `Module::open` (only the naming of a bundle's binary), `activate`, `process`, the extension setters and `state` |
 //! | [`Refused`](ErrorKind::Refused) | the plugin declined a well-formed request (`kResultFalse`, `kInternalError`, `kInvalidArgument`, or an answer the call does not allow) | retry, or tell the user | `Module::open` (the entry hook said `false`), `create_plugin` (`initialize`), `configure`, `activate`, `start_processing`, `process`, `deactivate` (beside success), the extension calls |
 //! | [`Malformed`](ErrorKind::Malformed) | the plugin broke the ABI or the spec: a `tresult` outside the set, a count below zero, a value out of its range, a pointer that cannot be, text that is not text | quarantine the plugin | class, bus and parameter reads, `create_plugin`, `Module::open` (a null factory), the extension calls |
 //! | [`Unsupported`](ErrorKind::Unsupported) | the plugin does not do this: `kNotImplemented` of a call that is not optional, an interface it lacks, an editor on a window system this binding does not host (Wayland) | do without | `configure` (a sample type the plugin cannot process), `create_plugin`, `ext::gui`, the controller calls |
@@ -882,7 +882,7 @@
 //! |---|---|---|
 //! | [`module`] | `module.h` (the SDK's hosting code) | [`Module`](module::Module): load a library and run its entry hook; [`module::bundle`] names a bundle's binary |
 //! | [`search`] | | the folders a host searches for bundles |
-//! | [`moduleinfo`] | `moduleinfo.json` | a bundle's classes without loading it (feature `moduleinfo`) |
+//! | `moduleinfo` | `moduleinfo.json` | a bundle's classes without loading it (feature `moduleinfo`) |
 //! | [`factory`] | `ipluginbase.h` | [`Factory`](factory::Factory), [`ClassInfo`](factory::ClassInfo), [`plug_type`](factory::plug_type) |
 //! | [`compat`] | `iplugincompatibility.h` | the compatibility JSON of a class |
 //! | [`host`] | `ivsthostapplication.h`, `ivsteditcontroller.h` (handler) | [`Host`](host::Host), [`Notices`](host::Notices), [`HostEvent`](host::HostEvent), the offer flags |
