@@ -1950,6 +1950,7 @@ impl<S: State> std::error::Error for WrongJob<S> {
 /// unchanged in the transition it was in ([`Still`](Self::Still), when the job was another plugin's).
 #[cfg(feature = "unstable-drafts")]
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Recovered<Back: State, Still: State> {
     /// The plugin, back in the state before the transition.
     Back(Plugin<Back>),
@@ -1968,6 +1969,7 @@ impl<S: State> fmt::Debug for WrongJob<S> {
 /// Why [`Plugin::<Activating>::finish`](Plugin::finish) gave the plugin back.
 #[cfg(feature = "unstable-drafts")]
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum FinishActivationError {
     /// The job came to an error; the plugin is inactive again.
     Failed(ActivateError),
@@ -2022,6 +2024,7 @@ impl std::error::Error for FinishActivationError {
 /// Why [`Plugin::<Deactivating>::finish`](Plugin::finish) gave the plugin back.
 #[cfg(feature = "unstable-drafts")]
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum FinishDeactivationError {
     /// The job came to an error; the plugin is active again.
     Failed(DeactivateError),
