@@ -6,6 +6,7 @@
 //!
 //! - [`tutti_test_take_record`] pops the oldest [`Record`] of what the host did;
 //! - [`tutti_test_counts`] reads how often the entry's `init` and `deinit` ran;
+//! - [`tutti_test_init_path`] reads the path `init` was given;
 //! - [`tutti_test_set_mode`], [`tutti_test_set_status`] and [`tutti_test_set_fail_activate`] script the plugin;
 //! - [`tutti_test_set_exts`] and [`tutti_test_set_fault`] choose which extensions it exposes (and under which
 //!   id) and which of its answers are malformed;
@@ -573,6 +574,8 @@ unsafe fn log_to_host(log: &clap_host_log, host: *const clap_host, severity: i32
 static LOG: Mutex<VecDeque<Record>> = Mutex::new(VecDeque::new());
 static HOSTS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
 static INITS: AtomicU32 = AtomicU32::new(0);
+/// The path the entry's `init` was last given, as bytes.
+static INIT_PATH: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 static DEINITS: AtomicU32 = AtomicU32::new(0);
 static SERIAL: AtomicU32 = AtomicU32::new(0);
 static MODE: AtomicU32 = AtomicU32::new(0);
@@ -642,6 +645,16 @@ pub unsafe extern "C" fn tutti_test_counts(inits: *mut u32, deinits: *mut u32) {
         inits.write(INITS.load(Ordering::SeqCst));
         deinits.write(DEINITS.load(Ordering::SeqCst));
     }
+}
+
+/// Writes the path the entry's `init` was last given into `out` (at most `cap` bytes, no NUL) and returns
+/// its full length in bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_init_path(out: *mut u8, cap: usize) -> usize {
+    let path = INIT_PATH.lock().unwrap();
+    let n = path.len().min(cap);
+    unsafe { ptr::copy_nonoverlapping(path.as_ptr(), out, n) };
+    path.len()
 }
 
 /// Sets the [`mode`] bits the plugin acts on in `process`.
@@ -1052,9 +1065,9 @@ pub static clap_entry: clap_plugin_entry = clap_plugin_entry {
 
 unsafe extern "C" fn entry_init(path: *const c_char) -> bool {
     // A path that names "refuse-init" makes the entry refuse, so a test can ask for that.
-    let refuse = unsafe { CStr::from_ptr(path) }
-        .to_string_lossy()
-        .contains("refuse-init");
+    let given = unsafe { CStr::from_ptr(path) };
+    *INIT_PATH.lock().unwrap() = given.to_bytes().to_vec();
+    let refuse = given.to_string_lossy().contains("refuse-init");
     let mut r = rec(kind::ENTRY_INIT, 0);
     r.i[0] = i64::from(!refuse);
     record(r);

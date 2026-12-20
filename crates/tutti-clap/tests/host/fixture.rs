@@ -150,6 +150,22 @@ impl Lib {
             .collect()
     }
 
+    /// The path the plugin's `init` was last given.
+    pub(crate) fn init_path(&self) -> Vec<u8> {
+        // SAFETY: the symbol is the plugin's `tutti_test_init_path`.
+        let read = unsafe {
+            *self
+                .library
+                .get::<unsafe extern "C" fn(*mut u8, usize) -> usize>(b"tutti_test_init_path\0")
+                .expect("tutti_test_init_path")
+        };
+        let mut buf = vec![0u8; 4096];
+        // SAFETY: `buf` is writable for the 4096 bytes given.
+        let n = unsafe { read(buf.as_mut_ptr(), buf.len()) };
+        buf.truncate(n);
+        buf
+    }
+
     /// How often the entry's `init` and `deinit` ran.
     pub(crate) fn counts(&self) -> (u32, u32) {
         // SAFETY: the symbol is the plugin's `tutti_test_counts`.

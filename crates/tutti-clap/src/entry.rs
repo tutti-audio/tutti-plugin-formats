@@ -209,6 +209,9 @@ impl Entry {
     /// Loads the library at `path` and initializes it, or shares the entry already loaded from the same
     /// file.
     ///
+    /// The plugin's `init` receives `path` as given, made absolute (`std::path::absolute`: a symlink is not
+    /// followed and Windows gets no `\\?\` prefix); [`Entry::path`] is the canonical path the entry is shared by.
+    ///
     /// The library's `clap_version` must be compatible, and its `init` must return true. When it does not,
     /// the binding calls nothing else in the library (`deinit` included, entry.h:87-89).
     ///
@@ -220,7 +223,12 @@ impl Entry {
     /// compatible ([`Error::plugin_version`] has it), [`ErrorKind::Refused`] when `init` returns false,
     /// [`ErrorKind::InvalidInput`] when the path is not UTF-8 or holds a NUL.
     pub fn open(path: impl AsRef<Path>) -> Result<Entry, Error> {
-        let path = std::fs::canonicalize(path.as_ref())
+        // The path as given, made absolute, is what the plugin's `init` and the loader see: a canonical path
+        // on Windows is a `\\?\` verbatim path, which plugins do not expect. The canonical path is the
+        // slot's identity only.
+        let given = std::path::absolute(path.as_ref())
+            .map_err(|e| io_error(ErrorKind::Io, "the library path cannot be made absolute", e))?;
+        let path = std::fs::canonicalize(&given)
             .map_err(|e| io_error(ErrorKind::Io, "the library path cannot be resolved", e))?;
         let slot = Arc::clone(TABLE.lock().entry(path.clone()).or_insert_with(|| {
             Arc::new(PathSlot {
@@ -240,7 +248,7 @@ impl Entry {
                 slot: Arc::clone(&slot),
             });
         }
-        let c_path = path
+        let c_path = given
             .to_str()
             .ok_or_else(|| {
                 Error::new(
@@ -254,7 +262,7 @@ impl Entry {
                     io_error(ErrorKind::InvalidInput, "the library path holds a NUL", e)
                 })
             })?;
-        let file = module_file(&path);
+        let file = module_file(&given);
         // SAFETY: loading a library runs its initializers, which a plugin library is trusted to make
         // safe, as the module docs state.
         let library = unsafe { Library::new(&file) }
