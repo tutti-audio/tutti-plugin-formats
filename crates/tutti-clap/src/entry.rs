@@ -29,7 +29,7 @@ use tutti_rt_lock::Mutex;
 use crate::error::{Error, ErrorKind, Operation};
 use crate::factory::plugin_factory::PluginFactory;
 use crate::factory::preset_discovery::PresetDiscoveryFactory;
-use crate::search::Os;
+use crate::search::{Os, join_in, stem_in};
 use crate::version::Version;
 
 /// The slot of each library path ever opened. The table's lock is held only to find or make a slot; a
@@ -144,18 +144,18 @@ pub fn module_file(path: &Path) -> PathBuf {
 /// # Examples
 ///
 /// ```
-/// use std::path::{Path, PathBuf};
-/// use tutti_clap::Os;
+/// use std::path::Path;
 /// use tutti_clap::entry::module_file_for;
+/// use tutti_clap::search::Os;
 ///
 /// let bundle = Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap");
 /// assert_eq!(
 ///     module_file_for(Os::MacOs, bundle, Some("SynthBinary")),
-///     bundle.join("Contents").join("MacOS").join("SynthBinary"),
+///     Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap/Contents/MacOS/SynthBinary"),
 /// );
 /// assert_eq!(
 ///     module_file_for(Os::MacOs, bundle, None),
-///     bundle.join("Contents").join("MacOS").join("Synth"),
+///     Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap/Contents/MacOS/Synth"),
 /// );
 /// assert_eq!(module_file_for(Os::Linux, bundle, Some("x")), bundle);
 /// ```
@@ -164,8 +164,9 @@ pub fn module_file_for(os: Os, path: &Path, executable: Option<&str>) -> PathBuf
     if os != Os::MacOs {
         return path.to_path_buf();
     }
-    match executable.or_else(|| path.file_stem().and_then(|s| s.to_str())) {
-        Some(name) => path.join("Contents").join("MacOS").join(name),
+    let stem = stem_in(os, path);
+    match executable.or(stem.as_deref()) {
+        Some(name) => join_in(os, path, &["Contents", "MacOS", name]),
         None => path.to_path_buf(),
     }
 }
@@ -173,7 +174,6 @@ pub fn module_file_for(os: Os, path: &Path, executable: Option<&str>) -> PathBuf
 /// The `CFBundleExecutable` string of an XML `Info.plist`: the `<string>` that follows that `<key>`. `None`
 /// for a plist that has none (or is not XML), and for a name that is empty or holds a path separator, which
 /// cannot name a file of `Contents/MacOS`.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn bundle_executable(plist: &str) -> Option<String> {
     let after_key = plist.split_once("<key>CFBundleExecutable</key>")?.1;
     let value = after_key
@@ -392,14 +392,13 @@ mod tests {
     fn a_macos_bundle_opens_its_named_executable_else_its_stem() {
         // entry.h:93: the macOS path is the bundle; its binary is `Contents/MacOS/<name>`.
         let bundle = Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap");
-        let macos = bundle.join("Contents").join("MacOS");
         assert_eq!(
             module_file_for(Os::MacOs, bundle, Some("Other")),
-            macos.join("Other")
+            Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap/Contents/MacOS/Other")
         );
         assert_eq!(
             module_file_for(Os::MacOs, bundle, None),
-            macos.join("Synth")
+            Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap/Contents/MacOS/Synth")
         );
     }
 

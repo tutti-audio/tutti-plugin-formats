@@ -7,7 +7,8 @@
 //! # Order
 //!
 //! CLAP names the folders but ranks none of them. The list is in this reading, and each entry's
-//! [`index`](SearchPath::index) is its position in the list:
+//! [`index`](SearchPath::index) is its **0-based position in the returned list** (so it counts the folders
+//! that were left out as missing nothing: the list is compact):
 //!
 //! 1. every directory of `CLAP_PATH` ([`Origin::Env`]): the app's own setting beats a default;
 //! 2. the user's folder ([`Origin::User`]);
@@ -22,11 +23,16 @@
 //! for a directory that changes with it). A repeated entry is kept: the list is the environment's, and
 //! whoever walks it knows which folders it has seen.
 //!
+//! # Paths of an OS
+//!
+//! A path is built with the separator of [`SearchEnv::os`] (`/` for Linux and macOS, `\` for Windows), not of
+//! the host the code runs on, so the table of an OS is the same on every host.
+//!
 //! # Examples
 //!
 //! ```
-//! use std::path::PathBuf;
-//! use tutti_clap::{Origin, Os, SearchEnv, search_paths};
+//! use std::path::{Path, PathBuf};
+//! use tutti_clap::search::{Origin, Os, SearchEnv, search_paths};
 //!
 //! let mut env = SearchEnv::default();
 //! env.os = Os::Linux;
@@ -46,14 +52,15 @@
 //! ```
 
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The extension of a CLAP plugin file or bundle, without the dot (`entry.h:30-32`).
 pub const FILE_EXTENSION: &str = "clap";
 
-/// The OS whose conventions a search follows: the folders, the `CLAP_PATH` separator and what an absolute
-/// path looks like.
+/// The OS whose conventions a search follows: the folders, the `CLAP_PATH` separator, the path separator and
+/// what an absolute path looks like.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Os {
     /// Linux, and any other Unix without a table of its own.
@@ -84,10 +91,13 @@ impl Os {
 /// A folder whose variable is `None` is left out, never guessed. A value that is empty or not an absolute path
 /// of [`os`](Self::os) is left out too: a search folder is never relative to the working directory.
 ///
+/// The record is built with a struct literal (`..SearchEnv::default()`), so a field added for a later CLAP
+/// release is a breaking change of this crate.
+///
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::{Os, SearchEnv};
+/// use tutti_clap::search::{Os, SearchEnv};
 ///
 /// let env = SearchEnv { os: Os::Windows, ..SearchEnv::default() };
 /// assert_eq!(env.home, None);
@@ -127,8 +137,8 @@ impl SearchEnv {
     /// # Examples
     ///
     /// ```
-    /// let env = tutti_clap::SearchEnv::from_process();
-    /// assert_eq!(env.os, tutti_clap::Os::current());
+    /// let env = tutti_clap::search::SearchEnv::from_process();
+    /// assert_eq!(env.os, tutti_clap::search::Os::current());
     /// ```
     #[must_use]
     pub fn from_process() -> SearchEnv {
@@ -145,6 +155,7 @@ impl SearchEnv {
 
 /// Which setting a search folder comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Origin {
     /// A directory of `CLAP_PATH`.
@@ -160,7 +171,7 @@ pub enum Origin {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::{Origin, SearchPath};
+/// use tutti_clap::search::{Origin, SearchPath};
 ///
 /// let p = SearchPath::new("/usr/lib/clap", Origin::Global, 1);
 /// assert_eq!(p.index, 1);
@@ -173,7 +184,7 @@ pub struct SearchPath {
     pub path: PathBuf,
     /// Which setting it comes from.
     pub group: Origin,
-    /// Its position in the list [`search_paths`] returned: smaller is earlier.
+    /// Its 0-based position in the list [`search_paths`] returned: smaller is earlier.
     pub index: u16,
 }
 
@@ -197,8 +208,8 @@ impl SearchPath {
 /// # Examples
 ///
 /// ```
-/// use std::path::PathBuf;
-/// use tutti_clap::{Os, SearchEnv, search_paths};
+/// use std::path::{Path, PathBuf};
+/// use tutti_clap::search::{Os, SearchEnv, search_paths};
 ///
 /// let mut env = SearchEnv::default();
 /// env.os = Os::Windows;
@@ -214,7 +225,7 @@ pub fn search_paths(env: &SearchEnv) -> Vec<SearchPath> {
     let under = |base: &Option<PathBuf>, parts: &[&str]| {
         base.as_deref()
             .filter(|b| is_absolute(os, b.as_os_str()))
-            .map(|b| parts.iter().fold(b.to_path_buf(), |p, part| p.join(part)))
+            .map(|b| join_in(os, b, parts))
     };
     let (user, global) = match os {
         // `~/.clap`, `/usr/lib/clap`.
@@ -247,6 +258,40 @@ pub fn search_paths(env: &SearchEnv) -> Vec<SearchPath> {
             SearchPath::new(path, group, u16::try_from(i).unwrap_or(u16::MAX))
         })
         .collect()
+}
+
+/// `base` with each of `parts` after it, separated by `os`'s separator (`\` on Windows, `/` elsewhere) whatever
+/// host this runs on.
+pub(crate) fn join_in(os: Os, base: &Path, parts: &[&str]) -> PathBuf {
+    let separator = if os == Os::Windows { "\\" } else { "/" };
+    let mut text = base.as_os_str().to_os_string();
+    for part in parts {
+        let ends_in_separator = {
+            let lossy = text.to_string_lossy();
+            lossy.ends_with('/') || (os == Os::Windows && lossy.ends_with('\\'))
+        };
+        if !ends_in_separator {
+            text.push(separator);
+        }
+        text.push(part);
+    }
+    PathBuf::from(text)
+}
+
+/// The last component of `path` without its extension, split by `os`'s separators whatever host this runs on:
+/// `Synth` for `/x/Synth.clap` and for `C:\x\Synth.clap` (as Windows).
+pub(crate) fn stem_in(os: Os, path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    let is_separator = |c: char| c == '/' || (os == Os::Windows && c == '\\');
+    let name = text
+        .trim_end_matches(is_separator)
+        .rsplit(is_separator)
+        .next()?;
+    let stem = match name.rfind('.') {
+        Some(dot) if dot > 0 => &name[..dot],
+        _ => name,
+    };
+    (!stem.is_empty()).then(|| stem.to_owned())
 }
 
 /// The entries of a search-path list, split at the OS's separator (`;` on Windows, `:` elsewhere).
@@ -293,7 +338,7 @@ fn is_absolute(os: Os, path: &OsStr) -> bool {
                 && bytes[0].is_ascii_alphabetic()
                 && bytes[1] == b':'
                 && matches!(bytes[2], b'\\' | b'/');
-            drive || bytes.starts_with(b"\\\\")
+            drive || bytes.starts_with(b"\\\\") || bytes.starts_with(b"//")
         }
     }
 }
@@ -309,14 +354,11 @@ mod tests {
         }
     }
 
-    fn join(base: &str, parts: &[&str]) -> PathBuf {
-        parts.iter().fold(PathBuf::from(base), |p, s| p.join(s))
-    }
-
-    fn rows(paths: &[SearchPath]) -> Vec<(Origin, u16, PathBuf)> {
+    /// The rows as `(group, index, path text)`: paths are compared as the text the table of `os` gives.
+    fn rows(paths: &[SearchPath]) -> Vec<(Origin, u16, &str)> {
         paths
             .iter()
-            .map(|p| (p.group, p.index, p.path.clone()))
+            .map(|p| (p.group, p.index, p.path.to_str().unwrap()))
             .collect()
     }
 
@@ -333,15 +375,15 @@ mod tests {
         assert_eq!(
             rows(&search_paths(&e)),
             [
-                (Origin::User, 0, PathBuf::from("/home/ada").join(".clap")),
-                (Origin::Global, 1, PathBuf::from("/usr/lib/clap")),
+                (Origin::User, 0, "/home/ada/.clap"),
+                (Origin::Global, 1, "/usr/lib/clap"),
             ]
         );
     }
 
     #[test]
     fn windows_lists_local_app_data_then_common_program_files() {
-        // entry.h:18-20, in the binding's order (user, then global).
+        // entry.h:18-20, in the binding's order (user, then global), with `\` on every host.
         let mut e = env(Os::Windows);
         e.local_app_data = Some("C:\\Users\\ada\\AppData\\Local".into());
         e.common_program_files = Some("C:\\Program Files\\Common Files".into());
@@ -351,18 +393,24 @@ mod tests {
                 (
                     Origin::User,
                     0,
-                    join(
-                        "C:\\Users\\ada\\AppData\\Local",
-                        &["Programs", "Common", "CLAP"]
-                    )
+                    "C:\\Users\\ada\\AppData\\Local\\Programs\\Common\\CLAP"
                 ),
-                (
-                    Origin::Global,
-                    1,
-                    join("C:\\Program Files\\Common Files", &["CLAP"])
-                ),
+                (Origin::Global, 1, "C:\\Program Files\\Common Files\\CLAP"),
             ]
         );
+    }
+
+    #[test]
+    fn a_base_that_ends_in_a_separator_is_not_doubled() {
+        let mut w = env(Os::Windows);
+        w.common_program_files = Some("C:\\Common\\".into());
+        assert_eq!(
+            rows(&search_paths(&w)),
+            [(Origin::Global, 0, "C:\\Common\\CLAP")]
+        );
+        let mut l = env(Os::Linux);
+        l.home = Some("/home/ada/".into());
+        assert_eq!(search_paths(&l)[0].path.to_str(), Some("/home/ada/.clap"));
     }
 
     #[test]
@@ -373,16 +421,8 @@ mod tests {
         assert_eq!(
             rows(&search_paths(&e)),
             [
-                (
-                    Origin::User,
-                    0,
-                    join("/Users/ada", &["Library", "Audio", "Plug-Ins", "CLAP"])
-                ),
-                (
-                    Origin::Global,
-                    1,
-                    PathBuf::from("/Library/Audio/Plug-Ins/CLAP")
-                ),
+                (Origin::User, 0, "/Users/ada/Library/Audio/Plug-Ins/CLAP"),
+                (Origin::Global, 1, "/Library/Audio/Plug-Ins/CLAP"),
             ]
         );
     }
@@ -391,7 +431,7 @@ mod tests {
     fn an_unset_variable_drops_its_folder_and_is_never_guessed() {
         assert_eq!(
             rows(&search_paths(&env(Os::Linux))),
-            [(Origin::Global, 0, PathBuf::from("/usr/lib/clap"))]
+            [(Origin::Global, 0, "/usr/lib/clap")]
         );
         assert!(search_paths(&env(Os::Windows)).is_empty());
         assert_eq!(search_paths(&env(Os::MacOs)).len(), 1);
@@ -415,45 +455,39 @@ mod tests {
         for os in [Os::Linux, Os::MacOs] {
             let mut e = env(os);
             e.clap_path = Some("/a:/b/c;d:/e".into());
-            let env_dirs: Vec<_> = search_paths(&e)
-                .into_iter()
+            let got = search_paths(&e);
+            let dirs: Vec<_> = got
+                .iter()
                 .filter(|p| p.group == Origin::Env)
-                .map(|p| p.path)
+                .map(|p| p.path.to_str().unwrap())
                 .collect();
-            assert_eq!(
-                env_dirs,
-                [
-                    PathBuf::from("/a"),
-                    PathBuf::from("/b/c;d"),
-                    PathBuf::from("/e")
-                ],
-                "{os:?}"
-            );
+            assert_eq!(dirs, ["/a", "/b/c;d", "/e"], "{os:?}");
         }
         let mut e = env(Os::Windows);
-        e.clap_path = Some("C:\\a;D:\\b:c;\\\\server\\share;E:/f".into());
-        let env_dirs: Vec<_> = search_paths(&e)
-            .into_iter()
-            .map(|p| p.path.to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(env_dirs, ["C:\\a", "D:\\b:c", "\\\\server\\share", "E:/f"]);
+        e.clap_path = Some("C:\\a;D:\\b:c;\\\\server\\share;//host/share;E:/f".into());
+        let got = search_paths(&e);
+        let dirs: Vec<_> = got.iter().map(|p| p.path.to_str().unwrap()).collect();
+        assert_eq!(
+            dirs,
+            [
+                "C:\\a",
+                "D:\\b:c",
+                "\\\\server\\share",
+                "//host/share",
+                "E:/f"
+            ]
+        );
     }
 
     #[test]
     fn empty_and_relative_clap_path_entries_are_dropped() {
         let mut e = env(Os::Linux);
         e.clap_path = Some("::rel:./x:/ok:".into());
-        assert_eq!(
-            rows(&search_paths(&e))[0],
-            (Origin::Env, 0, PathBuf::from("/ok"))
-        );
+        assert_eq!(rows(&search_paths(&e))[0], (Origin::Env, 0, "/ok"));
         assert_eq!(search_paths(&e).len(), 2);
         let mut w = env(Os::Windows);
         w.clap_path = Some(";rel;C:;C:rel;C:\\ok;".into());
-        assert_eq!(
-            rows(&search_paths(&w)),
-            [(Origin::Env, 0, PathBuf::from("C:\\ok"))]
-        );
+        assert_eq!(rows(&search_paths(&w)), [(Origin::Env, 0, "C:\\ok")]);
         e.clap_path = Some("".into());
         assert_eq!(search_paths(&e).len(), 1);
     }
@@ -496,8 +530,42 @@ mod tests {
     }
 
     #[test]
-    fn from_process_reads_this_builds_os() {
-        assert_eq!(SearchEnv::from_process().os, Os::current());
-        assert_eq!(SearchEnv::default().os, Os::current());
+    fn the_current_os_is_the_targets() {
+        let expected = if cfg!(windows) {
+            Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::MacOs
+        } else {
+            Os::Linux
+        };
+        assert_eq!(Os::current(), expected);
+        assert_eq!(SearchEnv::default().os, expected);
+        assert_eq!(SearchEnv::from_process().os, expected);
+    }
+
+    #[test]
+    fn a_stem_and_a_join_follow_the_os_not_the_host() {
+        assert_eq!(
+            stem_in(Os::Windows, Path::new("C:\\p\\Synth.clap")).as_deref(),
+            Some("Synth")
+        );
+        assert_eq!(
+            stem_in(Os::MacOs, Path::new("/p/Synth.clap/")).as_deref(),
+            Some("Synth")
+        );
+        // A backslash is an ordinary character off Windows.
+        assert_eq!(
+            stem_in(Os::Linux, Path::new("a\\b.clap")).as_deref(),
+            Some("a\\b")
+        );
+        assert_eq!(stem_in(Os::Linux, Path::new("/")), None);
+        assert_eq!(
+            join_in(Os::Windows, Path::new("C:\\x"), &["a", "b"]).to_str(),
+            Some("C:\\x\\a\\b")
+        );
+        assert_eq!(
+            join_in(Os::MacOs, Path::new("/x"), &["a", "b"]).to_str(),
+            Some("/x/a/b")
+        );
     }
 }
