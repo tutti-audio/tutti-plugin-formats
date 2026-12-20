@@ -2,6 +2,7 @@
 //! binding's argument checks refuse before the plugin is called.
 
 use tutti_clap::ErrorKind;
+use tutti_clap::events::EventCapacity;
 use tutti_clap::events::{EventBody, NoteAddress, NoteId, PortIndex, RawEvent, space};
 use tutti_clap::ext::audio_ports::{Direction, PortType};
 use tutti_clap::ext::configurable_audio_ports::PortDetails;
@@ -101,7 +102,7 @@ fn flush_events_runs_inactive_and_on_the_audio_thread_and_delivers_the_events() 
             TuningEvent::new(Id::new(3).unwrap()).with_channel(MidiChannel::new(5).unwrap()),
         )),
     )];
-    let mut out = OutEvents::with_capacity(4, 0);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(4, 0));
     plugin
         .flush_events()
         .unwrap()
@@ -374,7 +375,7 @@ fn a_trigger_event_carries_its_cookie_until_a_rescan_all_ends_the_trigger_epoch(
         .with_address(trigger_address());
     let send = |plugin: &mut tutti_clap::plugin::Plugin, body: TriggerEvent| {
         let items = [at(1, event(EventBody::Trigger(body)))];
-        let mut out = OutEvents::with_capacity(4, 0);
+        let mut out = OutEvents::with_capacity(EventCapacity::new(4, 0));
         plugin
             .flush_events()
             .unwrap()
@@ -433,7 +434,7 @@ fn the_draft_events_a_plugin_pushes_come_back_raw_and_decode_to_their_types() {
     let plugin = make_with(&lib, &host(), INSTRUMENT, None);
     let (mut plugin, mut processor) = activate(plugin);
     lib.set_draft_mode(mode::PUSH_DRAFT_OUT);
-    let mut out = OutEvents::with_capacity(8, 256);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(8, 256));
     let mut audio = start_here(&mut plugin, &mut processor, &lib);
     block(&mut audio, FRAMES, &[], Some(&mut out)).unwrap();
     let results: Vec<_> = lib

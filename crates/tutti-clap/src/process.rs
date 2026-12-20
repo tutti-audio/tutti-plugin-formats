@@ -112,13 +112,14 @@ impl fmt::Display for ProcessStatus {
 ///
 /// ```
 /// use tutti_clap::audio_buffer::AudioBufferMut;
+/// use tutti_clap::events::EventCapacity;
 /// use tutti_clap::process::{OutEvents, Process};
 /// use tutti_clap::tutti_buffers::{ChannelCount, PlanesMut};
 /// use tutti_clap::tutti_units::{Frame, Samples};
 ///
 /// let mut data = [0.0f32; 2 * 64];
 /// let mut out = [AudioBufferMut::from(PlanesMut::new(&mut data, ChannelCount::STEREO)?)];
-/// let mut events = OutEvents::with_capacity(16, 0);
+/// let mut events = OutEvents::with_capacity(EventCapacity::new(16, 0));
 /// let block = Process::<f32>::new(Samples::new(64))
 ///     .steady_time(Frame::new(0))
 ///     .audio_outputs(&mut out)
@@ -255,10 +256,11 @@ struct Stored {
 /// # Examples
 ///
 /// ```
+/// use tutti_clap::events::EventCapacity;
 /// use tutti_clap::process::OutEvents;
 ///
 /// // Built once, before the stream: room for 32 events and 1 KiB of SysEx payload.
-/// let mut out = OutEvents::with_capacity(32, 1024);
+/// let mut out = OutEvents::with_capacity(EventCapacity::new(32, 1024));
 /// assert_eq!(out.len(), 0);
 /// // After each `process`, read what the plugin sent (its offsets are inside that block) ...
 /// for event in &out {
@@ -280,9 +282,10 @@ pub struct OutEvents {
 /// It is `ExactSizeIterator + FusedIterator` and clones.
 ///
 /// ```
+/// use tutti_clap::events::EventCapacity;
 /// use tutti_clap::process::OutEvents;
 ///
-/// let out = OutEvents::with_capacity(4, 64);
+/// let out = OutEvents::with_capacity(EventCapacity::new(4, 64));
 /// let mut events = out.iter();
 /// assert_eq!(events.len(), 0);
 /// assert_eq!((&out).into_iter().count(), 0);
@@ -367,14 +370,15 @@ impl fmt::Debug for OutEvents {
 }
 
 impl OutEvents {
-    /// A list of up to `events` events whose SysEx and raw payloads total up to `bytes` bytes. Allocates
-    /// here, never in `process`.
+    /// A list of up to `capacity.count` events whose SysEx and raw payloads total up to `capacity.raw_bytes`
+    /// bytes. Allocates here, never in `process`.
     ///
     /// # Panics
     ///
     /// When the capacity overflows `isize::MAX` bytes or the allocator fails, as [`Vec::with_capacity`] does.
     #[must_use]
-    pub fn with_capacity(events: usize, bytes: usize) -> Self {
+    pub fn with_capacity(capacity: EventCapacity) -> Self {
+        let (events, bytes) = (capacity.count, capacity.raw_bytes);
         Self {
             items: Vec::with_capacity(events),
             arena: Vec::with_capacity(bytes),
@@ -802,7 +806,7 @@ pub(crate) fn run_process<F: Float>(
         size: Some(in_size),
         get: Some(in_get),
     };
-    let mut fallback = OutEvents::with_capacity(0, 0);
+    let mut fallback = OutEvents::with_capacity(EventCapacity::new(0, 0));
     let out = match out_events {
         Some(out) => out,
         None => &mut fallback,

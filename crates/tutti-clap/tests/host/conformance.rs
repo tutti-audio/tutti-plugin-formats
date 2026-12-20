@@ -3,6 +3,7 @@
 
 use tutti_clap::ErrorKind;
 use tutti_clap::events::EventBody;
+use tutti_clap::events::EventCapacity;
 use tutti_clap::ext::audio_ports::Direction;
 use tutti_clap::host::HostExtensions;
 use tutti_clap::process::OutEvents;
@@ -24,7 +25,7 @@ fn results(lib: &Lib) -> Vec<i64> {
 fn a_note_end_is_taken_whatever_its_time_and_stored_at_the_event_before_it() {
     let mut rig = rig(INSTRUMENT);
     rig.lib.set_mode(mode::PUSH_NOTE_ENDS);
-    let mut out = OutEvents::with_capacity(16, 256);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(16, 256));
     pushed(&mut rig, FRAMES, &mut out);
     // The plugin pushed: a note end at 40 (first), a note on at 5, note ends at 2 and at 1000 (past the block),
     // a note on at 7 and a note on with a wildcard channel.
@@ -54,7 +55,7 @@ fn a_note_end_is_taken_whatever_its_time_and_stored_at_the_event_before_it() {
 fn a_note_end_in_a_flush_of_no_frames_is_taken_too() {
     let mut rig = rig(INSTRUMENT);
     rig.lib.set_mode(mode::PUSH_NOTE_ENDS);
-    let mut out = OutEvents::with_capacity(16, 256);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(16, 256));
     // A block of 1 frame: the note on at 5 and 7 are refused (past it), the note ends are not.
     pushed(&mut rig, 1, &mut out);
     assert_eq!(results(&rig.lib), [1, 0, 1, 1, 0, 0]);

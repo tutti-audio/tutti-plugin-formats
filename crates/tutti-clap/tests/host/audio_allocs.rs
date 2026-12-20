@@ -3,6 +3,7 @@
 use clap_sys::ext::params::CLAP_EXT_PARAMS;
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
+use tutti_clap::events::EventCapacity;
 use tutti_clap::events::{
     Event, EventBody, Expression, NoteAddress, NoteExpression, ParamMod, ParamValue, Transport,
     TransportFlags,
@@ -172,7 +173,7 @@ fn drafts_flush_and_metering(audio: &mut AudioThread<'_>, events: &mut OutEvents
 
 /// Runs `path` once outside the count (the thread's one-time setup), then inside a scope and counted.
 fn assert_allocates_nothing(name: &str, audio: &mut AudioThread<'_>, path: Path) {
-    let mut out = OutEvents::with_capacity(8, 64);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(8, 64));
     path(audio, &mut out);
     let ((), counts) = count(|| {
         let _scope = RealtimeScope::enter();

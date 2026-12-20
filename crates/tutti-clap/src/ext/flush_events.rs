@@ -40,13 +40,14 @@
 //!
 //! ```no_run
 //! use tutti_clap::plugin::{Inactive, Plugin};
+//! use tutti_clap::events::EventCapacity;
 //! use tutti_clap::process::OutEvents;
 //! use tutti_clap::tutti_events::Events;
 //!
 //! // Let an inactive plugin deliver what it queued: no input, and what it pushes is read back.
 //! fn drain(plugin: &mut Plugin<Inactive>) -> Result<usize, tutti_clap::Error> {
 //!     let Some(mut flush) = plugin.flush_events() else { return Ok(0) };
-//!     let mut out = OutEvents::with_capacity(64, 0);
+//!     let mut out = OutEvents::with_capacity(EventCapacity::new(64, 0));
 //!     flush.flush(Events::default(), &mut out)?;
 //!     Ok(out.iter().count())
 //! }

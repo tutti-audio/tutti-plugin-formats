@@ -62,6 +62,7 @@
 //! ```no_run
 //! use tutti_clap::events::{Event, EventBody, ParamValue};
 //! use tutti_clap::plugin::{Inactive, Plugin};
+//! use tutti_clap::events::EventCapacity;
 //! use tutti_clap::process::OutEvents;
 //! use tutti_clap::tutti_events::{Events, Timed};
 //! use tutti_clap::tutti_units::Samples;
@@ -79,7 +80,7 @@
 //!     if let Some(first) = list.first() {
 //!         let set = ParamValue::new(first.id, first.default_value).with_cookie(first.cookie);
 //!         let event = Timed::new(Samples::new(0), Event::new(EventBody::ParamValue(set)));
-//!         let mut out = OutEvents::with_capacity(16, 0);
+//!         let mut out = OutEvents::with_capacity(EventCapacity::new(16, 0));
 //!         params.flush(Events::new(&[event], Samples::new(1)).unwrap(), &mut out)?;
 //!         assert_eq!(params.value(first.id), Some(first.default_value));
 //!     }

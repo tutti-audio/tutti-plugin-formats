@@ -25,8 +25,7 @@
 //!
 //! With the `unstable-drafts` feature a plugin is also `Activating` or `Deactivating` while a background job
 //! runs (`Plugin::activate_in_background`); those states have only the calls that cannot race the job.
-//! [`State`], [`Main`] and [`Context`] are sealed traits: they name the states and contexts and cannot be
-//! implemented elsewhere.
+//! [`State`] and [`Main`] are sealed traits: they name the states and cannot be implemented elsewhere.
 //!
 //! # Choosing the activation's arguments
 //!
@@ -271,17 +270,12 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// A context an extension view is taken in: [`Inactive`], [`Active`] or [`Audio`].
-///
-/// A view's methods exist for the contexts CLAP's thread annotations allow.
-pub trait Context: sealed::Sealed {}
-
 /// A state a [`Plugin`] is in: [`Inactive`] or [`Active`], and with the `unstable-drafts` feature
 /// `Activating` and `Deactivating`.
 pub trait State: sealed::Sealed {}
 
 /// A state a [`Plugin`] has on the main thread with its calls available: [`Inactive`] or [`Active`].
-pub trait Main: Context + State {}
+pub trait Main: State {}
 
 /// The state of a plugin that is not activated: CLAP's `[main-thread & !active]` calls exist here.
 #[derive(Debug)]
@@ -289,7 +283,8 @@ pub struct Inactive;
 /// The state of an activated plugin: CLAP's `[main-thread & active]` calls exist here.
 #[derive(Debug)]
 pub struct Active;
-/// The audio-thread context of an extension view.
+/// The audio-thread context of an extension view: the type parameter of the views that exist on the audio
+/// thread (a view's methods exist for the contexts CLAP's thread annotations allow).
 #[derive(Debug)]
 pub struct Audio;
 /// The state of a plugin whose activation runs on a background thread
@@ -305,10 +300,6 @@ pub struct Deactivating;
 
 impl sealed::Sealed for Inactive {}
 impl sealed::Sealed for Active {}
-impl sealed::Sealed for Audio {}
-impl Context for Inactive {}
-impl Context for Active {}
-impl Context for Audio {}
 impl State for Inactive {}
 impl State for Active {}
 impl Main for Inactive {}

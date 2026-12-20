@@ -3,6 +3,7 @@
 use tutti_buffers::{ChannelCount, PlanesMut};
 use tutti_clap::ErrorKind;
 use tutti_clap::audio_buffer::AudioBufferMut;
+use tutti_clap::events::EventCapacity;
 use tutti_clap::events::{
     Cookie, Event, EventBody, EventFlags, Expression, Midi, Midi2, MidiSysex, Note, NoteAddress,
     NoteExpression, NoteId, NoteOn, NoteOnAddress, ParamValue, PortIndex, RawEvent,
@@ -337,7 +338,7 @@ pub(crate) fn pushed(rig: &mut Rig, frames: usize, out: &mut OutEvents) {
 fn the_plugins_events_come_back_decoded_in_order() {
     let mut rig = rig(INSTRUMENT);
     rig.lib.set_mode(mode::PUSH_OUT);
-    let mut out = OutEvents::with_capacity(16, 256);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(16, 256));
     pushed(&mut rig, FRAMES, &mut out);
     let results: Vec<i64> = rig
         .lib
@@ -388,7 +389,7 @@ fn what_the_list_cannot_take_is_refused_to_the_plugin_and_counted() {
     // Events at or past the block's last frame: the plugin pushes offsets 1..=5.
     let mut rig = rig(INSTRUMENT);
     rig.lib.set_mode(mode::PUSH_OUT);
-    let mut out = OutEvents::with_capacity(16, 256);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(16, 256));
     pushed(&mut rig, 4, &mut out);
     let results: Vec<i64> = rig
         .lib
@@ -407,7 +408,7 @@ fn what_the_list_cannot_take_is_refused_to_the_plugin_and_counted() {
     // A full list.
     let mut rig = crate::process::rig(INSTRUMENT);
     rig.lib.set_mode(mode::PUSH_OUT);
-    let mut out = OutEvents::with_capacity(2, 256);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(2, 256));
     pushed(&mut rig, FRAMES, &mut out);
     assert_eq!(out.len(), 2);
     assert_eq!(rig.processor.counts().events_lost, Losses::refused(3));
@@ -415,7 +416,7 @@ fn what_the_list_cannot_take_is_refused_to_the_plugin_and_counted() {
     // A payload arena too small for the raw event (four bytes) after the SysEx took its four.
     let mut rig = crate::process::rig(INSTRUMENT);
     rig.lib.set_mode(mode::PUSH_OUT);
-    let mut out = OutEvents::with_capacity(16, 4);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(16, 4));
     pushed(&mut rig, FRAMES, &mut out);
     assert_eq!(out.len(), 4, "everything but the raw event");
     assert_eq!(rig.processor.counts().events_lost, Losses::refused(1));
@@ -441,7 +442,7 @@ fn what_the_list_cannot_take_is_refused_to_the_plugin_and_counted() {
 fn an_event_out_of_order_or_out_of_range_is_refused_and_the_rest_is_kept() {
     let mut rig = rig(INSTRUMENT);
     rig.lib.set_mode(mode::PUSH_BAD);
-    let mut out = OutEvents::with_capacity(16, 256);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(16, 256));
     pushed(&mut rig, FRAMES, &mut out);
     // The plugin pushes: velocity 2.0 at 0 (out of range), a note at 5, a note at 3 (before the last), then a
     // MIDI, a SysEx and a MIDI 2 event on port 40000 (past the last note port index).
@@ -465,7 +466,7 @@ fn an_event_out_of_order_or_out_of_range_is_refused_and_the_rest_is_kept() {
 fn events_that_break_events_h_are_refused_and_counted_and_the_valid_ones_after_them_arrive() {
     let mut rig = rig(INSTRUMENT);
     rig.lib.set_mode(mode::PUSH_MALFORMED);
-    let mut out = OutEvents::with_capacity(16, 256);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(16, 256));
     pushed(&mut rig, FRAMES, &mut out);
     // The plugin's events, in order: a header whose size is below 16, a core note with only a header, one a
     // byte short, a SysEx with a null buffer and a size (all four refused); a valid note, an event of an
@@ -508,7 +509,7 @@ fn events_that_break_events_h_are_refused_and_counted_and_the_valid_ones_after_t
 fn a_cookie_returns_only_to_the_instance_that_issued_it() {
     let mut first = rig(INSTRUMENT);
     first.lib.set_mode(mode::PUSH_OUT);
-    let mut out = OutEvents::with_capacity(16, 256);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(16, 256));
     pushed(&mut first, FRAMES, &mut out);
     let EventBody::ParamValue(issued) = out.iter().next().unwrap().value.body else {
         panic!("a param value first")
@@ -566,7 +567,7 @@ fn a_cookie_returns_only_to_the_instance_that_issued_it() {
 fn process_empties_the_out_list_when_it_starts() {
     let mut rig = rig(INSTRUMENT);
     rig.lib.set_mode(mode::PUSH_OUT);
-    let mut out = OutEvents::with_capacity(16, 256);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(16, 256));
     pushed(&mut rig, FRAMES, &mut out);
     pushed(&mut rig, FRAMES, &mut out);
     assert_eq!(

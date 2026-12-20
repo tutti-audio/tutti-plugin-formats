@@ -161,7 +161,7 @@ fn flush_on_an_inactive_plugin_delivers_exactly_its_events_and_collects_its_outp
     lib.set_mode(mode::PUSH_OUT);
     let _ = lib.records();
     let items = param_items();
-    let mut out = OutEvents::with_capacity(16, 64);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(16, 64));
     plugin
         .params()
         .unwrap()
@@ -198,7 +198,7 @@ fn flush_sets_the_output_block_from_the_input_and_counts_what_falls_outside() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     lib.set_mode(mode::PUSH_OUT);
-    let mut out = OutEvents::with_capacity(16, 64);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(16, 64));
     plugin
         .params()
         .unwrap()
@@ -219,7 +219,7 @@ fn flush_refuses_input_beyond_the_hosts_flush_capacity_before_calling_the_plugin
     let host: Host = host().with_flush_capacity(EventCapacity::new(2, 0));
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     let _ = lib.records();
-    let mut out = OutEvents::with_capacity(4, 0);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(4, 0));
     let items = [
         at(0, value_event(0.1)),
         at(1, value_event(0.2)),
@@ -262,7 +262,7 @@ fn the_default_flush_capacity_is_64_events_and_no_raw_bytes() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     let items: Vec<_> = (0..64).map(|k| at(k, value_event(0.0))).collect();
-    let mut out = OutEvents::with_capacity(4, 0);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(4, 0));
     plugin
         .params()
         .unwrap()
@@ -299,7 +299,7 @@ fn flush_on_the_audio_thread_uses_the_activations_scratch_and_the_processors_cou
             [0x90, 61, 90],
         ))),
     )];
-    let mut out = OutEvents::with_capacity(16, 64);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(16, 64));
     {
         let mut audio = plugin.enter_here(&mut processor).unwrap().0;
         audio
@@ -396,7 +396,7 @@ fn a_stale_cookie_into_an_inactive_flush_arrives_null() {
         .unwrap()
         .cookie
         .unwrap();
-    let mut out = OutEvents::with_capacity(16, 64);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(16, 64));
     let mut flush = |plugin: &mut tutti_clap::plugin::Plugin<tutti_clap::plugin::Inactive>| {
         let items = [at(
             0,

@@ -9,6 +9,7 @@ use tutti_buffers::{ChannelCount, PlanesMut};
 use tutti_clap::ErrorKind;
 use tutti_clap::audio_buffer::{AudioBufferMut, ConstantMask};
 use tutti_clap::entry::Entry;
+use tutti_clap::events::EventCapacity;
 use tutti_clap::events::{Event, EventBody, Midi, MidiSysex, PortIndex, RawEvent};
 use tutti_clap::host::{Changed, HostExtensions, Requests};
 use tutti_clap::plugin::{Active, Plugin, Processor};
@@ -63,7 +64,7 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
             ))),
         ),
     ];
-    let mut out = OutEvents::with_capacity(16, 256);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(16, 256));
     let quiet = mode::QUIET | mode::PUSH_OUT;
     lib.set_mode(quiet);
     let (counts, pushed, logged) = std::thread::scope(|scope| {

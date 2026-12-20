@@ -59,7 +59,7 @@ use clap_sys::ext::audio_ports_activation::{
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
 use crate::ext::audio_ports::Direction;
-use crate::plugin::{Audio, Context, Inactive, PluginPtr};
+use crate::plugin::{Audio, Inactive, PluginPtr};
 
 /// The sample size the host will give a port (`sample_size`: CLAP's 0, 32 and 64).
 ///
@@ -122,7 +122,7 @@ pub struct PluginAudioPortsActivation<'a, C> {
     _context: PhantomData<C>,
 }
 
-impl<C: Context> PluginAudioPortsActivation<'_, C> {
+impl<C> PluginAudioPortsActivation<'_, C> {
     pub(crate) fn new(plugin: PluginPtr, while_processing: bool) -> Option<Self> {
         Some(Self {
             view: View::lookup(
