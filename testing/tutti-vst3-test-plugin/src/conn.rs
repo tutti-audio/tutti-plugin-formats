@@ -15,7 +15,10 @@ use crate::text::read_cz;
 
 pub(crate) unsafe fn connect(info: &Info, other: *mut IConnectionPoint) -> tresult {
     info.check(call::CONNECT, &Info::LIVE);
-    let r = res(call::CONNECT, kResultOk);
+    let mut r = res(call::CONNECT, kResultOk);
+    if info.role == crate::record::role::CONTROLLER {
+        r = res(call::CONTROLLER_CONNECT, r);
+    }
     info.rec(
         kind::CONNECT,
         i64::from(!other.is_null()),

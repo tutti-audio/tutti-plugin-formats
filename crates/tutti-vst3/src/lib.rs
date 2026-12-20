@@ -734,10 +734,9 @@
 //! A call that consumes a plugin and fails gives it back: [`ConfigureError`], [`ActivateError`],
 //! [`DeactivateError`] and [`CloseError`] hold the plugin and the cause, and are `!Send` for it.
 //! `into_inner` returns the plugin, `into_parts` the plugin and the [`Error`], `into_error` drops the plugin
-//! and keeps the [`Error`] (which is `Send + Sync`, so it goes into an `anyhow::Error`). The first three print
-//! as their cause (their `Display` is the inner error's, and their `source` is the inner error's source), so a
-//! printed chain shows the cause once; [`CloseError`] prints "the plugin was not closed" and its `source` is
-//! the cause.
+//! and keeps the [`Error`] (which is `Send + Sync`, so it goes into an `anyhow::Error`). Each prints a fixed
+//! text ("the plugin was not configured", "... activated", "... deactivated", "... closed") and its `source`
+//! is the cause, so a printed chain shows the cause once, as in tutti-clap.
 //!
 //! **`?` and the handback errors.** Each converts into [`Error`] (`From`), dropping the plugin, so:
 //!
@@ -770,8 +769,9 @@
 //! # fn _unused(_: ActivateError) {}
 //! ```
 //!
-//! [`Error::plugin_version`] is reserved for an [`Incompatible`](ErrorKind::Incompatible) error that names the
-//! version a plugin's class reported; no call of this binding fills it yet, so it is `None`.
+//! An [`Incompatible`](ErrorKind::Incompatible) error names no plugin version: it ends `Module::open` before
+//! the factory exists (no entry or exit hook, no `GetPluginFactory`), and a VST 3 module has no version to
+//! read until its factory answers.
 //!
 //! # Trust and what is checked
 //!

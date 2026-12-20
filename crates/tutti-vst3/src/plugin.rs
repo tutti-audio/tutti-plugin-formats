@@ -664,8 +664,7 @@ impl Inner {
             Operation::Connect,
             r,
             "the controller's connect did not answer kResultTrue",
-        )
-        .map_err(|e| Error::new(Operation::CreatePlugin, e.kind(), e.reason()))?;
+        )?;
         Ok(())
     }
 

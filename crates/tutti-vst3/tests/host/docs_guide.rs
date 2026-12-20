@@ -4,7 +4,7 @@ use std::error::Error as _;
 use std::sync::mpsc;
 
 use tutti_units::ParamId;
-use tutti_vst3::ErrorKind;
+use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3::module::Module;
 use tutti_vst3_test_plugin::{GAIN_CLASS, call, fault, kind};
 
@@ -12,21 +12,28 @@ use crate::blocks::{Io, Opts, gain};
 use crate::fixture::{Bare, Lib, Rig, capacities, make, marker, rig, setup};
 
 #[test]
-fn the_three_handback_errors_print_as_their_cause() {
+fn the_handback_errors_print_a_fixed_text_and_the_cause_is_their_source() {
     let lib = Lib::new();
     lib.set_fault(fault::NO_32_BIT);
     let failed = make(&lib, GAIN_CLASS)
         .configure::<f32>(setup())
         .unwrap_err();
-    assert_eq!(failed.to_string(), failed.error().to_string());
-    assert!(failed.source().is_none() && failed.error().source().is_none());
+    assert_eq!(failed.to_string(), "the plugin was not configured");
+    assert_eq!(
+        failed.source().unwrap().to_string(),
+        failed.error().to_string()
+    );
 
     let lib = Lib::new();
     let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
     lib.set_result(call::SET_ACTIVE, tutti_vst3_sys::Steinberg::kResultFalse);
     let (events, changes) = capacities();
     let failed = plugin.activate(events, changes).unwrap_err();
-    assert_eq!(failed.to_string(), failed.error().to_string());
+    assert_eq!(failed.to_string(), "the plugin was not activated");
+    assert_eq!(
+        failed.source().unwrap().to_string(),
+        failed.error().to_string()
+    );
     assert_eq!(failed.error().kind(), ErrorKind::Refused);
 
     let Rig {
@@ -36,17 +43,23 @@ fn the_three_handback_errors_print_as_their_cause() {
     } = rig::<f32>(GAIN_CLASS);
     let _held = processor.enter().unwrap();
     let failed = plugin.deactivate().unwrap_err();
-    assert_eq!(failed.to_string(), failed.error().to_string());
+    assert_eq!(failed.to_string(), "the plugin was not deactivated");
+    assert_eq!(
+        failed.source().unwrap().to_string(),
+        failed.error().to_string()
+    );
     assert_eq!(failed.error().kind(), ErrorKind::Busy);
     std::mem::forget(failed.into_inner());
 }
 
 #[test]
-fn an_incompatible_module_names_no_plugin_version() {
+fn an_incompatible_module_ends_open_before_any_factory_exists() {
+    // The two `Incompatible` sites of `Module::open` are before `GetPluginFactory` answers, so the error has
+    // no plugin version to name (the binding has no `plugin_version`).
     let bare = Bare::new(true, true, false);
     let error = Module::open(marker(), &bare.bundle).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Incompatible);
-    assert_eq!(error.plugin_version(), None);
+    assert_eq!(error.operation(), Operation::Open);
 }
 
 #[test]

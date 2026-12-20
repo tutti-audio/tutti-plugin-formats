@@ -510,7 +510,7 @@ impl<'m> Factory<'m> {
     ///
     /// # Errors
     ///
-    /// `Operation::CreatePlugin`, except that the component's refused `connect` (the first of the two
+    /// `Operation::CreatePlugin`, except that a refused `connect` (either of the two
     /// connections of a two-component plugin) is `Operation::Connect`, and a controller whose parameters
     /// cannot be listed has `Operation::ParamsInfo`:
     ///

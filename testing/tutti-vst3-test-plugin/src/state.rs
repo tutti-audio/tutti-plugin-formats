@@ -256,8 +256,10 @@ pub mod call {
     pub const PARAM_VALUE_BY_STRING: u32 = 32;
     /// `IEditControllerHostEditing::beginEditFromHost` and `endEditFromHost`.
     pub const HOST_EDIT: u32 = 33;
+    /// `IConnectionPoint::connect` of the separate controller only, over [`CONNECT`]'s answer.
+    pub const CONTROLLER_CONNECT: u32 = 34;
     /// The number of overridable call ids (exclusive upper bound).
-    pub const COUNT: u32 = 34;
+    pub const COUNT: u32 = 35;
 }
 
 pub(crate) static EXTS: AtomicU32 = AtomicU32::new(ext::CONNECTION_POINT);

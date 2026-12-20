@@ -648,6 +648,24 @@ fn a_failed_connection_terminates_what_was_initialized() {
 }
 
 #[test]
+fn a_refused_controller_connect_is_a_connect_error_and_cleans_up() {
+    let lib = Lib::new();
+    lib.set_result(call::CONTROLLER_CONNECT, kResultFalse);
+    let module = lib.open();
+    let error = module
+        .factory(marker())
+        .create_plugin(
+            &crate::fixture::class(GAIN_CLASS),
+            &crate::fixture::host(),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Refused);
+    assert_eq!(error.operation(), Operation::Connect);
+    assert_eq!(lib.counts().instances_alive, 0);
+}
+
+#[test]
 fn the_connection_is_wired_component_first_and_the_controller_follows() {
     let lib = Lib::new();
     let _plugin = make(&lib, GAIN_CLASS);

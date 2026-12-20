@@ -23,9 +23,9 @@
 //!
 //! A call that consumes a plugin and fails gives it back in [`ConfigureError`], [`ActivateError`] or
 //! [`DeactivateError`]. They hold a plugin, so they are `!Send`; `into_error` drops the plugin and keeps the
-//! `Send + Sync` [`Error`]. Each of these three reports the cause once: its `Display` is the inner error's, and
-//! its `source` is the inner error's source, so a printed chain does not repeat the text. [`CloseError`] says
-//! "the plugin was not closed" and has the cause as its `source`.
+//! `Send + Sync` [`Error`]. Each of the four prints a fixed text (as tutti-clap's do:
+//! "the plugin was not configured", "... activated", "... deactivated", "... closed") and has the
+//! [`Error`] as its `source`, so a printed chain shows the cause once.
 //!
 //! # Examples
 //!
@@ -309,7 +309,6 @@ pub struct Error {
     kind: ErrorKind,
     reason: &'static str,
     tresult: Option<i32>,
-    plugin_version: Option<String>,
     source: Option<Box<dyn StdError + Send + Sync>>,
 }
 
@@ -320,7 +319,6 @@ impl Error {
             kind,
             reason,
             tresult: None,
-            plugin_version: None,
             source: None,
         }
     }
@@ -343,15 +341,6 @@ impl Error {
 
     pub(crate) fn with_tresult(mut self, tresult: i32) -> Self {
         self.tresult = Some(tresult);
-        self
-    }
-
-    #[allow(
-        dead_code,
-        reason = "the compatibility check reports the plugin's version"
-    )]
-    pub(crate) fn with_plugin_version(mut self, version: Option<String>) -> Self {
-        self.plugin_version = version.filter(|v| !v.is_empty());
         self
     }
 
@@ -378,14 +367,6 @@ impl Error {
     #[must_use]
     pub fn tresult(&self) -> Option<i32> {
         self.tresult
-    }
-
-    /// The version the plugin's class reported (`PClassInfo2::sdkVersion`), reserved for an
-    /// [`Incompatible`](ErrorKind::Incompatible) error that names it. No call of this binding fills it yet: it is
-    /// always `None`.
-    #[must_use]
-    pub fn plugin_version(&self) -> Option<&str> {
-        self.plugin_version.as_deref()
     }
 }
 
@@ -454,15 +435,14 @@ macro_rules! move_error {
 
         impl$(<$gen: $bound>)? fmt::Display for $name$(<$gen>)? {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                fmt::Display::fmt(&self.error, f)
+                f.write_str($text)
             }
         }
 
         impl$(<$gen: $bound>)? StdError for $name$(<$gen>)? {
-            // The cause is reported once: `Display` is the inner error's, so the chain continues
-            // from the inner error's own source.
+            // The cause is reported once, here: `Display` is the fixed text.
             fn source(&self) -> Option<&(dyn StdError + 'static)> {
-                StdError::source(&self.error)
+                Some(&self.error)
             }
         }
     };
