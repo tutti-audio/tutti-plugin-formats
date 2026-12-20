@@ -56,7 +56,12 @@ unsafe fn run_script(phase: i64, s: *mut IBStream) {
     let Some(stream) = ComRef::from_raw(s) else {
         return;
     };
-    let sizeable = stream.cast::<ISizeableStream>();
+    // Asking for `ISizeableStream` is a `queryInterface`: only a script that needs it does.
+    let sizeable = steps
+        .iter()
+        .any(|s| s[1] == 2 || s[1] == 3)
+        .then(|| stream.cast::<ISizeableStream>())
+        .flatten();
     for [ph, op, a, b] in steps {
         if ph != phase {
             continue;

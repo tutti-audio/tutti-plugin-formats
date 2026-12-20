@@ -325,6 +325,26 @@ impl Lib {
         f();
     }
 
+    /// Sets the state script: `[phase, op, a, b]` steps run on the stream of every state call.
+    pub(crate) fn state_script(&self, steps: &[[i64; 4]]) {
+        let f: unsafe extern "C" fn(*const i64, u32) = self.symbol(b"tutti_test_state_script\0");
+        // SAFETY: `steps` is readable for its length, four `i64`s a step.
+        unsafe { f(steps.as_ptr().cast(), steps.len() as u32) }
+    }
+
+    /// Reads the message `MESSAGE_KEEP` kept (a `KEPT_MESSAGE` record); false if none is kept.
+    pub(crate) fn kept_message_read(&self) -> bool {
+        let f: unsafe extern "C" fn() -> bool = self.symbol(b"tutti_test_kept_message_read\0");
+        // SAFETY: the plugin reads its own kept message.
+        unsafe { f() }
+    }
+
+    /// Lets the kept message go.
+    pub(crate) fn kept_message_release(&self) {
+        let f: extern "C" fn() = self.symbol(b"tutti_test_kept_message_release\0");
+        f();
+    }
+
     /// Takes one more reference to each kept process-time object, never given back; how many it held.
     pub(crate) fn hold_kept(&self) -> u32 {
         let f: extern "C" fn() -> u32 = self.symbol(b"tutti_test_hold_kept\0");

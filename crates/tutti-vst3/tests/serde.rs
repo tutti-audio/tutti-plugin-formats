@@ -78,7 +78,21 @@ fn the_controller_and_state_records_round_trip() {
     round_trip(
         &StateContext::new(StateType::TrackPreset)
             .with_name("Lead")
+            .with_file_stem("lead")
             .with_file_name("lead.vstpreset")
             .with_file_path("/presets/lead.vstpreset"),
+    );
+}
+
+#[test]
+fn a_message_round_trips_and_a_bad_one_is_refused_on_the_way_in() {
+    use tutti_vst3::ext::messaging::Message;
+    let mut m = Message::new("hello").unwrap();
+    m.attributes_mut().set("i", 3_i64).unwrap();
+    m.attributes_mut().set("s", "text").unwrap();
+    round_trip(&m);
+    assert!(serde_json::from_str::<Message>(r#"{"id":"","attributes":[]}"#).is_err());
+    assert!(
+        serde_json::from_str::<Message>(r#"{"id":"a","attributes":[["",{"Int":1}]]}"#).is_err()
     );
 }

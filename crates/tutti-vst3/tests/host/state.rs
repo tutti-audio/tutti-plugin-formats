@@ -2,10 +2,12 @@
 
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 
-use tutti_vst3::ext::state::{StateContext, StateType};
+use tutti_vst3::ext::state::{MAX_BLOB_LEN, StateContext, StateType};
 use tutti_vst3::plugin::{Inactive, Plugin};
 use tutti_vst3::{ErrorKind, Operation};
-use tutti_vst3_sys::Steinberg::{kInternalError, kNotImplemented, kResultFalse};
+use tutti_vst3_sys::Steinberg::{
+    kInternalError, kInvalidArgument, kNotImplemented, kResultFalse, kResultOk,
+};
 use tutti_vst3_test_plugin::{
     CONTROLLER_STATE, GAIN_CLASS, INSTRUMENT_CLASS, call, fault, kind, which,
 };
@@ -287,14 +289,14 @@ fn a_negative_or_null_read_is_named_and_the_stream_reads_nothing_more() {
 }
 
 #[test]
-fn a_stream_used_from_a_thread_of_the_plugins_own_is_refused_and_named() {
+fn a_stream_used_from_a_thread_of_the_plugins_own_is_refused_and_malformed() {
     let (lib, mut plugin) = gain();
     lib.set_fault(fault::STATE_FROM_THREAD);
     let mut out = Cursor::new(Vec::new());
     let e = plugin.state().save_component(&mut out).unwrap_err();
     assert_eq!(
         (e.kind(), e.operation()),
-        (ErrorKind::InvalidInput, Operation::StateSave)
+        (ErrorKind::Malformed, Operation::StateSave)
     );
     assert!(
         out.get_ref().is_empty(),
@@ -306,7 +308,7 @@ fn a_stream_used_from_a_thread_of_the_plugins_own_is_refused_and_named() {
         .unwrap_err();
     assert_eq!(
         (e.kind(), e.operation()),
-        (ErrorKind::InvalidInput, Operation::StateLoad)
+        (ErrorKind::Malformed, Operation::StateLoad)
     );
     assert_eq!(lib.received_state(which::COMPONENT).unwrap(), [] as [u8; 0]);
 }
@@ -340,11 +342,13 @@ fn a_context_reaches_the_plugin_through_the_stream() {
     let (lib, mut plugin) = gain();
     let context = StateContext::new(StateType::TrackPreset)
         .with_name("Lead")
+        .with_file_stem("lead")
         .with_file_name("lead.vstpreset")
         .with_file_path("/presets/lead.vstpreset");
     plugin
         .state()
-        .save_component_with(&context, &mut Cursor::new(Vec::new()))
+        .in_context(&context)
+        .save_component(&mut Cursor::new(Vec::new()))
         .unwrap();
     let all = lib.records();
     let of = |k: u32| {
@@ -366,7 +370,7 @@ fn a_context_reaches_the_plugin_through_the_stream() {
     assert_eq!(
         texts[texts.len() - 5..],
         [
-            "lead.vstpreset",
+            "lead",
             "TrackPreset",
             "Lead",
             "lead.vstpreset",
@@ -381,14 +385,469 @@ fn a_context_with_less_leaves_the_other_keys_unset() {
     let context = StateContext::new(StateType::Project);
     plugin
         .state()
-        .load_with(
-            &context,
-            &mut [1u8; 4].as_slice(),
-            Some(&mut [1u8; 4].as_slice()),
-        )
+        .in_context(&context)
+        .load(&mut [1u8; 4].as_slice(), Some(&mut [1u8; 4].as_slice()))
         .unwrap();
     let attrs = lib.of_kind(kind::STREAM_CONTEXT_ATTR);
     assert_eq!(attrs.len(), 12, "three loads, four keys each");
     let set = attrs.iter().filter(|r| r.b == 0).count();
     assert_eq!(set, 3, "only the state type, each time");
+}
+
+/// The `STATE_OP` records: `(op, tresult, value)` per step, oldest first.
+fn ops(lib: &Lib) -> Vec<(i64, i32, i64)> {
+    lib.of_kind(kind::STATE_OP)
+        .iter()
+        .map(|r| (r.a, r.b as i32, r.c))
+        .collect()
+}
+
+const SEEK: i64 = 0;
+const TELL: i64 = 1;
+const SIZE: i64 = 2;
+const SET_SIZE: i64 = 3;
+const WRITE: i64 = 4;
+const READ: i64 = 5;
+const TELL_NULL: i64 = 6;
+
+#[test]
+fn a_saved_blobs_positions_are_its_own_and_a_patch_at_zero_leaves_the_apps_bytes() {
+    let (lib, mut plugin) = gain();
+    lib.state_script(&[
+        [0, TELL, 0, 0],
+        [0, SIZE, 0, 0],
+        [1, SEEK, 0, 0],
+        [1, WRITE, 2, 0xAA],
+        [1, TELL, 0, 0],
+        [1, SEEK, 0, 2],
+        [1, SIZE, 0, 0],
+        [1, SEEK, -100, 1],
+        [1, TELL, 0, 0],
+        [1, SEEK, -1, 2],
+        [1, SEEK, 10, 0],
+        [1, TELL_NULL, 0, 0],
+        [1, SET_SIZE, 100, 0],
+    ]);
+    let mut out = Cursor::new(b"HEADER-APP".to_vec());
+    out.seek(SeekFrom::End(0)).unwrap();
+    plugin.state().save_component(&mut out).unwrap();
+    assert_eq!(
+        ops(&lib),
+        [
+            (TELL, kResultOk, 0),
+            (SIZE, kResultOk, 0),
+            (SEEK, kResultOk, 0),
+            (WRITE, kResultOk, 2),
+            (TELL, kResultOk, 2),
+            (SEEK, kResultOk, 4),
+            (SIZE, kResultOk, 4),
+            (SEEK, kInvalidArgument, 0),
+            (TELL, kResultOk, 4),
+            (SEEK, kResultOk, 3),
+            (SEEK, kResultOk, 10),
+            (TELL_NULL, kInvalidArgument, 0),
+            (SET_SIZE, kResultFalse, 0),
+        ],
+        "positions count from the blob's start; before it is kInvalidArgument and changes nothing"
+    );
+    let bytes = out.into_inner();
+    assert_eq!(&bytes[..10], b"HEADER-APP", "the app's bytes are untouched");
+    assert_eq!(
+        &bytes[10..12],
+        [0xAA, 0xAA],
+        "the patch is at the blob's start"
+    );
+    assert_eq!(&bytes[12..14], [0x80, 0x3F]);
+    assert_eq!(
+        bytes.len(),
+        14,
+        "a seek past the end writes nothing by itself"
+    );
+}
+
+#[test]
+fn a_loaded_blobs_positions_are_its_own_and_a_bad_seek_does_not_fail_the_load() {
+    // One object, one `setState`: the script runs once.
+    let lib = Lib::new();
+    let mut plugin = make(&lib, INSTRUMENT_CLASS);
+    lib.state_script(&[
+        [0, TELL, 0, 0],
+        [0, SIZE, 0, 0],
+        [1, TELL, 0, 0],
+        [1, SEEK, -2, 1],
+        [1, READ, 2, 0],
+        [1, SEEK, -1, 0],
+        [1, SEEK, -100, 2],
+        [1, SEEK, 100, 0],
+        [1, READ, 4, 0],
+        [1, TELL_NULL, 0, 0],
+        [1, SET_SIZE, 1, 0],
+    ]);
+    plugin
+        .state()
+        .load(&mut [1u8, 2, 3, 4].as_slice(), None)
+        .unwrap();
+    assert_eq!(
+        ops(&lib),
+        [
+            (TELL, kResultOk, 0),
+            (SIZE, kResultOk, 4),
+            (TELL, kResultOk, 4),
+            (SEEK, kResultOk, 2),
+            (READ, kResultOk, 2),
+            (SEEK, kInvalidArgument, 0),
+            (SEEK, kInvalidArgument, 0),
+            (SEEK, kResultOk, 100),
+            (READ, kResultOk, 0),
+            (TELL_NULL, kInvalidArgument, 0),
+            (SET_SIZE, kResultFalse, 0),
+        ],
+        "a read past the end gives 0 bytes, as the SDK's MemoryStream does"
+    );
+}
+
+#[test]
+fn a_writer_that_is_not_at_zero_is_not_the_plugins_concern_on_a_save_through_a_context() {
+    let (lib, mut plugin) = gain();
+    lib.state_script(&[[1, SEEK, 0, 2], [1, TELL, 0, 0]]);
+    let mut out = Cursor::new(vec![9u8; 100]);
+    out.set_position(100);
+    plugin
+        .state()
+        .in_context(&StateContext::new(StateType::Project))
+        .save_component(&mut out)
+        .unwrap();
+    assert_eq!(ops(&lib), [(SEEK, kResultOk, 4), (TELL, kResultOk, 4)]);
+}
+
+#[test]
+fn a_plugin_that_reads_a_save_stream_or_writes_a_load_stream_is_malformed() {
+    let (lib, mut plugin) = gain();
+    lib.state_script(&[[0, READ, 4, 0]]);
+    let e = plugin
+        .state()
+        .save_component(&mut Cursor::new(Vec::new()))
+        .unwrap_err();
+    assert_eq!(
+        (e.kind(), e.operation()),
+        (ErrorKind::Malformed, Operation::StateSave)
+    );
+    assert_eq!(ops(&lib), [(READ, kNotImplemented, 0)]);
+    lib.state_script(&[[0, WRITE, 4, 7]]);
+    let e = plugin
+        .state()
+        .load(&mut [1u8; 4].as_slice(), None)
+        .unwrap_err();
+    assert_eq!(
+        (e.kind(), e.operation()),
+        (ErrorKind::Malformed, Operation::StateLoad)
+    );
+}
+
+/// A writer that takes a few bytes at a time, is interrupted now and then and over-reports once.
+struct Awkward {
+    inner: Vec<u8>,
+    calls: u32,
+    over_report: bool,
+}
+
+impl Write for Awkward {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.calls += 1;
+        if self.calls % 2 == 1 {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        let n = buf.len().min(3);
+        self.inner.extend_from_slice(&buf[..n]);
+        Ok(if self.over_report { n + 5 } else { n })
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Seek for Awkward {
+    fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
+        Ok(self.inner.len() as u64)
+    }
+}
+
+#[test]
+fn a_writer_that_takes_less_or_is_interrupted_is_asked_again() {
+    let (lib, mut plugin) = gain();
+    lib.set_state(0, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    let mut out = Awkward {
+        inner: Vec::new(),
+        calls: 0,
+        over_report: false,
+    };
+    plugin.state().save_component(&mut out).unwrap();
+    assert_eq!(out.inner, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    let wrote = lib.of_kind(kind::COMP_GET_STATE);
+    assert_eq!(wrote[0].a, 10, "the plugin was told all ten were written");
+}
+
+#[test]
+fn a_writer_that_reports_more_than_it_was_given_is_clamped() {
+    let (lib, mut plugin) = gain();
+    lib.set_state(0, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    let mut out = Awkward {
+        inner: Vec::new(),
+        calls: 0,
+        over_report: true,
+    };
+    plugin.state().save_component(&mut out).unwrap();
+    assert_eq!(
+        lib.of_kind(kind::COMP_GET_STATE)[0].a,
+        10,
+        "never above what it wrote"
+    );
+}
+
+/// A reader that gives two bytes at a time, is interrupted now and then and over-reports once.
+struct Slow {
+    bytes: Vec<u8>,
+    at: usize,
+    calls: u32,
+}
+
+impl Read for Slow {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.calls += 1;
+        if self.calls % 2 == 1 {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        let n = buf.len().min(2).min(self.bytes.len() - self.at);
+        buf[..n].copy_from_slice(&self.bytes[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+#[test]
+fn a_reader_that_gives_less_or_is_interrupted_is_read_to_its_end() {
+    let (lib, mut plugin) = gain();
+    let mut slow = Slow {
+        bytes: (0..9).collect(),
+        at: 0,
+        calls: 0,
+    };
+    plugin.state().load(&mut slow, None).unwrap();
+    assert_eq!(
+        lib.received_state(which::COMPONENT).unwrap(),
+        (0..9).collect::<Vec<u8>>()
+    );
+}
+
+#[test]
+fn a_blob_over_the_bound_is_invalid_input_and_the_plugin_is_not_called() {
+    let (lib, mut plugin) = gain();
+    let mut endless = std::io::repeat(7);
+    let e = plugin.state().load(&mut endless, None).unwrap_err();
+    assert_eq!(
+        (e.kind(), e.operation()),
+        (ErrorKind::InvalidInput, Operation::StateLoad)
+    );
+    assert!(lib.of_kind(kind::COMP_SET_STATE).is_empty());
+    assert_eq!(MAX_BLOB_LEN, 256 << 20);
+}
+
+#[test]
+fn a_set_component_state_that_answers_not_implemented_is_fine_and_false_is_refused() {
+    let (lib, mut plugin) = gain();
+    lib.set_result(call::CTRL_SET_COMPONENT_STATE, kNotImplemented);
+    plugin
+        .state()
+        .load(&mut [1u8; 4].as_slice(), Some(&mut [2u8; 4].as_slice()))
+        .unwrap();
+    assert_eq!(
+        lib.received_state(which::CONTROLLER).unwrap(),
+        [2u8; 4],
+        "the controller's own state follows"
+    );
+    lib.set_result(call::CTRL_SET_COMPONENT_STATE, kResultFalse);
+    let _ = lib.records();
+    let e = plugin
+        .state()
+        .load(&mut [3u8; 4].as_slice(), Some(&mut [4u8; 4].as_slice()))
+        .unwrap_err();
+    assert_eq!(
+        (e.kind(), e.tresult()),
+        (ErrorKind::Refused, Some(kResultFalse))
+    );
+    let calls: Vec<u32> = lib
+        .records()
+        .iter()
+        .map(|r| r.kind)
+        .filter(|k| {
+            [
+                kind::COMP_SET_STATE,
+                kind::CTRL_SET_COMPONENT_STATE,
+                kind::CTRL_SET_STATE,
+            ]
+            .contains(k)
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [kind::COMP_SET_STATE, kind::CTRL_SET_COMPONENT_STATE],
+        "the component kept its blob; the controller's own state was not given"
+    );
+}
+
+#[test]
+fn a_component_that_refuses_its_blob_is_not_followed_by_the_controller() {
+    let (lib, mut plugin) = gain();
+    lib.set_result(call::COMP_SET_STATE, kResultFalse);
+    let e = plugin
+        .state()
+        .load(&mut [3u8; 4].as_slice(), Some(&mut [4u8; 4].as_slice()))
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Refused);
+    assert!(lib.of_kind(kind::CTRL_SET_COMPONENT_STATE).is_empty());
+    assert!(lib.of_kind(kind::CTRL_SET_STATE).is_empty());
+}
+
+#[test]
+fn a_controller_state_alone_and_a_controller_state_saved_in_a_context_reach_the_plugin() {
+    let (lib, mut plugin) = gain();
+    plugin
+        .state()
+        .load(&mut [].as_slice(), Some(&mut [5u8, 6].as_slice()))
+        .unwrap();
+    assert_eq!(lib.received_state(which::CONTROLLER).unwrap(), [5, 6]);
+    assert!(lib.of_kind(kind::COMP_SET_STATE).is_empty());
+    let _ = lib.records();
+    let mut out = Cursor::new(Vec::new());
+    plugin
+        .state()
+        .in_context(&StateContext::new(StateType::Default).with_name("Init"))
+        .save_controller(&mut out)
+        .unwrap();
+    assert_eq!(out.into_inner(), CONTROLLER_STATE.to_le_bytes());
+    let attrs = lib.of_kind(kind::STREAM_CONTEXT_ATTR);
+    assert_eq!(
+        attrs.iter().filter(|r| r.b == 0).count(),
+        2,
+        "StateType and Name"
+    );
+}
+
+#[test]
+fn a_context_without_a_file_stem_answers_false_and_a_long_one_is_cut_at_a_string128() {
+    let (lib, mut plugin) = gain();
+    plugin
+        .state()
+        .in_context(&StateContext::new(StateType::Project))
+        .save_component(&mut Cursor::new(Vec::new()))
+        .unwrap();
+    assert_eq!(
+        lib.of_kind(kind::STREAM_CONTEXT)[0].b,
+        i64::from(kResultFalse)
+    );
+    while lib.take_text().is_some() {}
+    let long = "s".repeat(300);
+    let path = format!("/{}", "p".repeat(2000));
+    plugin
+        .state()
+        .in_context(
+            &StateContext::new(StateType::Project)
+                .with_file_stem(long)
+                .with_file_path(path),
+        )
+        .save_component(&mut Cursor::new(Vec::new()))
+        .unwrap();
+    let texts = text(&lib);
+    assert_eq!(texts[0].len(), 127, "getFileName holds 127 units");
+    assert_eq!(
+        texts[2].len(),
+        1023,
+        "getString into 1024 units keeps 1023 and the NUL"
+    );
+}
+
+#[test]
+fn a_context_string_with_a_nul_is_cut_there() {
+    let (lib, mut plugin) = gain();
+    plugin
+        .state()
+        .in_context(&StateContext::new(StateType::Project).with_name("Le\0ad"))
+        .save_component(&mut Cursor::new(Vec::new()))
+        .unwrap();
+    assert!(text(&lib).contains(&"Le".to_owned()));
+}
+
+#[test]
+fn a_plugin_that_releases_the_stream_once_too_often_leaves_the_host_sound_and_leaks_nothing() {
+    let (lib, mut plugin) = gain();
+    lib.set_fault(fault::STATE_OVER_RELEASE | fault::STATE_NO_QUERY);
+    let mut out = Cursor::new(Vec::new());
+    plugin.state().save_component(&mut out).unwrap();
+    plugin
+        .state()
+        .load(
+            &mut out.into_inner().as_slice(),
+            Some(&mut [1u8; 4].as_slice()),
+        )
+        .unwrap();
+    assert_eq!(
+        plugin.leaked_objects(),
+        0,
+        "a single stray release leaves the count untouched"
+    );
+}
+
+#[test]
+fn a_plugin_that_touches_the_streams_count_leaves_it_inert_and_counted() {
+    // A query that fails (a plain stream has no IStreamAttributes) touches nothing; one that answers is a
+    // new reference the plugin may hold.
+    let (lib, mut plugin) = gain();
+    lib.set_fault(fault::STATE_OVER_RELEASE);
+    plugin
+        .state()
+        .save_component(&mut Cursor::new(Vec::new()))
+        .unwrap();
+    assert_eq!(plugin.leaked_objects(), 0);
+    let context = StateContext::new(StateType::Project).with_name("x");
+    plugin
+        .state()
+        .in_context(&context)
+        .save_component(&mut Cursor::new(Vec::new()))
+        .unwrap();
+    assert_eq!(plugin.leaked_objects(), 1);
+    lib.set_fault(fault::STATE_OVER_RELEASE | fault::ATTRIBUTES_OVER_RELEASE);
+    plugin
+        .state()
+        .in_context(&context)
+        .save_component(&mut Cursor::new(Vec::new()))
+        .unwrap();
+    assert_eq!(plugin.leaked_objects(), 2);
+}
+
+#[test]
+fn a_stream_the_plugin_keeps_is_inert_and_leaked_not_freed() {
+    let (lib, mut plugin) = gain();
+    lib.set_fault(fault::STATE_KEEP_STREAM | fault::STATE_NO_QUERY);
+    plugin
+        .state()
+        .save_component(&mut Cursor::new(Vec::new()))
+        .unwrap();
+    assert_eq!(plugin.leaked_objects(), 1, "the plugin took a reference");
+    assert_ne!(lib.state_late_write(), kResultOk, "and the stream refuses");
+    lib.state_release();
+    assert_eq!(plugin.leaked_objects(), 1);
+}
+
+#[test]
+fn a_plugin_that_only_calls_its_streams_leaks_nothing() {
+    let (lib, mut plugin) = gain();
+    lib.set_fault(fault::STATE_NO_QUERY);
+    let mut out = Cursor::new(Vec::new());
+    plugin.state().save_component(&mut out).unwrap();
+    plugin.state().save_controller(&mut out).unwrap();
+    plugin
+        .state()
+        .load(&mut [1u8; 4].as_slice(), Some(&mut [2u8; 4].as_slice()))
+        .unwrap();
+    assert_eq!(plugin.leaked_objects(), 0);
 }

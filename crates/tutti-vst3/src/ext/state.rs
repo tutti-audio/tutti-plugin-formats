@@ -16,8 +16,11 @@
 //!
 //! A single-component plugin (its controller is its component, [`Plugin::has_separate_controller`] is
 //! `false`) has one object and one state: [`save_controller`](PluginState::save_controller) and a controller
-//! blob given to [`load`](PluginState::load) are [`ErrorKind::InvalidInput`], and `load` calls `setState`
-//! once, not `setComponentState` as well.
+//! blob given to [`load`](PluginState::load) are [`ErrorKind::InvalidInput`], and `load` calls
+//! `IComponent::setState` once, not `setComponentState` as well. The SDK's `PresetFile::loadPreset` also calls
+//! `setComponentState` on a single object passed as the controller (`vstpresetfile.cpp:142-150`), and a
+//! single object has two distinct state methods (`IComponent::setState` and `IEditController::setState`, kept
+//! apart in `vstsinglecomponenteffect.h:22-28,81-82`): the second blob of such a plugin is unreachable here.
 //!
 //! # `kNotImplemented`
 //!
@@ -29,12 +32,22 @@
 //!
 //! # The stream
 //!
-//! The plugin writes and reads through an `IBStream` the binding backs with the caller's value, see
-//! [`stream`](crate::stream). A [`StateContext`] makes the stream answer `IStreamAttributes`, so the plugin
-//! can tell a project from a preset: the `_with` methods take one.
+//! The plugin writes and reads through an `IBStream` the binding backs with the caller's value. Its positions
+//! are the blob's own: a plugin that seeks to 0 to patch the header it wrote patches its blob, not the bytes
+//! the caller's writer holds before it (a `Cursor` the app already wrote a container header to is safe), and
+//! `tell` and `getStreamSize` count from where the blob starts. A save needs `Write + Seek` for that reason
+//! (a `Vec<u8>` is not `Seek`: wrap it in a `Cursor`). A [`StateContext`] makes the stream answer
+//! `IStreamAttributes`, so the plugin can tell a project from a preset:
+//! [`in_context`](PluginState::in_context) gives a view that passes one.
 //!
 //! The loaded blobs are read to the end of their readers, once, and replayed from memory, so a plugin may
-//! seek in what it reads and the app's reader needs no `Seek`.
+//! seek in what it reads and the app's reader needs no `Seek`. A reader holding more than one state is
+//! consumed whole (hand it a `take(len)` of the blob), and a blob longer than [`MAX_BLOB_LEN`] is
+//! [`ErrorKind::InvalidInput`]: the app's reader may be endless, memory is not.
+//!
+//! An empty component blob never calls the plugin (not even `setComponentState`), where the SDK's
+//! `PresetFile::restoreComponentState` calls `setState` with an empty stream and skips only an empty
+//! controller blob (`vstpresetfile.cpp:475`, `:526`): a load of nothing is a no-op here.
 //!
 //! After a load, take [`Plugin::take_notices`](crate::plugin::Plugin::take_notices): a plugin that changed
 //! its parameters, latency or tail says so there (`restartComponent`).
@@ -44,8 +57,10 @@
 //! Every call fails with [`Operation::StateSave`] or [`Operation::StateLoad`]: [`ErrorKind::Io`] (with the
 //! `io::Error` as its source) and [`ErrorKind::Panicked`] are the app's reader or writer, [`ErrorKind::Refused`]
 //! is the plugin's answer, [`ErrorKind::Malformed`] the plugin misusing the stream (a negative count, a
-//! null buffer, a call from inside the writer), and [`ErrorKind::InvalidInput`] the app's argument or the
-//! plugin using the stream from another thread. The first failure of the stream is the cause, whatever the
+//! null buffer, a call from inside the writer, a call from another thread, a read of a save stream), and
+//! [`ErrorKind::InvalidInput`] the app's argument (a controller blob for a single-component plugin, a blob
+//! over [`MAX_BLOB_LEN`]). A seek before the blob's start is not a failure: the plugin gets
+//! `kInvalidArgument`. The first failure of the stream is the cause, whatever the
 //! plugin answered after it.
 //!
 //! A load that fails after the component took its blob leaves the plugin with the part that was loaded.
@@ -68,9 +83,10 @@
 //!         state.save_controller(&mut controller)?;
 //!     }
 //!     let (component, controller) = (component.into_inner(), controller.into_inner());
+//!     let mut controller = controller.as_slice();
 //!     state.load(
 //!         &mut component.as_slice(),
-//!         separate.then_some(&mut controller.as_slice() as &mut dyn std::io::Read),
+//!         separate.then_some(&mut controller as &mut dyn std::io::Read),
 //!     )
 //! }
 //! ```
@@ -84,6 +100,7 @@
 //! [`Operation::StateSave`]: crate::Operation::StateSave
 //! [`Operation::StateLoad`]: crate::Operation::StateLoad
 
+use std::ffi::CString;
 use std::fmt;
 use std::io::{Cursor, Read, Seek, Write};
 use std::marker::PhantomData;
@@ -92,11 +109,126 @@ use std::sync::Arc;
 use tutti_vst3_sys::Steinberg::IBStream;
 use tutti_vst3_sys::Steinberg::Vst::{IComponentTrait, IEditControllerTrait};
 
+use crate::callbacks::Item;
 use crate::error::{Error, ErrorKind, Operation};
 use crate::plugin::{Main, Parts};
-pub use crate::stream::{StateContext, StateType};
 use crate::stream::{StreamHandle, WriteSeek, read_all};
 use crate::tresult::ok_or_not_implemented;
+
+/// What a state is for (`PresetAttributes::kStateType`, `vstpresetkeys.h`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum StateType {
+    /// The state of a plugin in a project (`kProject`, "Project").
+    Project,
+    /// The state a plugin starts with (`kDefault`, "Default").
+    Default,
+    /// A preset of one track (`kTrackPreset`, "TrackPreset").
+    TrackPreset,
+}
+
+impl StateType {
+    fn key_text(self) -> &'static str {
+        match self {
+            Self::Project => "Project",
+            Self::Default => "Default",
+            Self::TrackPreset => "TrackPreset",
+        }
+    }
+}
+
+/// The context of a state a plugin saves or loads: it makes the stream answer `IStreamAttributes`.
+///
+/// The stream's attribute list holds `StateType` and, when given, `Name`, `FileName` and `FilePathString`
+/// (`vstpresetkeys.h`); `getFileName` answers the file stem or `kResultFalse` when none was given. The SDK
+/// gives the two file names different meanings, and so does the context: [`file_stem`](Self::file_stem) is
+/// `IStreamAttributes::getFileName`, "filename (without file extension)" (`ivstattributes.h:139`), and
+/// [`file_name`](Self::file_name) is the attribute `PresetAttributes::kFileName`, "filename of the preset
+/// (including extension)" (`vstpresetkeys.h:43`). A plugin asks for the stream's attributes with
+/// `queryInterface`; without a context the stream answers `kNoInterface`.
+///
+/// A string with a NUL cannot be one `TChar` string: it is cut at the NUL, as the plugin would read it;
+/// `getFileName` holds 127 UTF-16 units at most.
+///
+/// Build one with [`new`](Self::new) and the `with_` methods; the fields are public to read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct StateContext {
+    /// What the state is for.
+    pub kind: StateType,
+    /// The preset's or project's name (`PresetAttributes::kName`).
+    pub name: Option<String>,
+    /// The file's name without its extension: what `IStreamAttributes::getFileName` answers.
+    pub file_stem: Option<String>,
+    /// The file's name with its extension: the attribute `PresetAttributes::kFileName`.
+    pub file_name: Option<String>,
+    /// The file's path (`PresetAttributes::kFilePathStringType`).
+    pub file_path: Option<String>,
+}
+
+impl StateContext {
+    /// A context of `kind` with no name and no file.
+    #[must_use]
+    pub fn new(kind: StateType) -> Self {
+        Self {
+            kind,
+            name: None,
+            file_stem: None,
+            file_name: None,
+            file_path: None,
+        }
+    }
+
+    /// The context with the name `name`.
+    #[must_use]
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// The context with the file name without its extension (`getFileName`), "lead" for `lead.vstpreset`.
+    #[must_use]
+    pub fn with_file_stem(mut self, file_stem: impl Into<String>) -> Self {
+        self.file_stem = Some(file_stem.into());
+        self
+    }
+
+    /// The context with the file name with its extension (`kFileName`), "lead.vstpreset".
+    #[must_use]
+    pub fn with_file_name(mut self, file_name: impl Into<String>) -> Self {
+        self.file_name = Some(file_name.into());
+        self
+    }
+
+    /// The context with the file path `file_path`.
+    #[must_use]
+    pub fn with_file_path(mut self, file_path: impl Into<String>) -> Self {
+        self.file_path = Some(file_path.into());
+        self
+    }
+
+    /// The attributes the stream's list holds.
+    pub(crate) fn items(&self) -> Vec<(CString, Item)> {
+        let text = |value: &str| Item::Text(value.encode_utf16().take_while(|&u| u != 0).collect());
+        let mut items = vec![(c"StateType".to_owned(), text(self.kind.key_text()))];
+        for (key, value) in [
+            (c"Name", &self.name),
+            (c"FileName", &self.file_name),
+            (c"FilePathString", &self.file_path),
+        ] {
+            if let Some(value) = value {
+                items.push((key.to_owned(), text(value)));
+            }
+        }
+        items
+    }
+}
+
+/// The most bytes [`PluginState::load`] reads of one blob: 256 MiB. A reader that holds more is
+/// [`ErrorKind::InvalidInput`], so an endless reader cannot exhaust memory.
+pub const MAX_BLOB_LEN: usize = 256 << 20;
 
 /// A plugin's state: the component's blob and the controller's. The module docs are the guide.
 ///
@@ -113,6 +245,7 @@ use crate::tresult::ok_or_not_implemented;
 /// ```
 pub struct PluginState<'a, C> {
     parts: Parts<'a>,
+    context: Option<StateContext>,
     _context: PhantomData<(C, *const ())>,
 }
 
@@ -138,16 +271,33 @@ const LOAD_REASONS: (&str, &str, &str) = (
     "the reader panicked while the plugin loaded its state",
     "the plugin refused the state",
 );
+const READ_REASONS: (&str, &str, &str) = (
+    LOAD_REASONS.0,
+    LOAD_REASONS.1,
+    "a state blob is longer than MAX_BLOB_LEN",
+);
 
 impl<'a, C: Main> PluginState<'a, C> {
     pub(crate) fn new(parts: Parts<'a>) -> Self {
         Self {
             parts,
+            context: None,
             _context: PhantomData,
         }
     }
 
-    /// Saves the component's state into `out` (`IComponent::getState`).
+    /// The same view with a [`StateContext`] the plugin can read from every stream it is given.
+    #[must_use]
+    pub fn in_context(&self, context: &StateContext) -> PluginState<'a, C> {
+        PluginState {
+            parts: self.parts,
+            context: Some(context.clone()),
+            _context: PhantomData,
+        }
+    }
+
+    /// Saves the component's state into `out` (`IComponent::getState`), from where `out` stands: the plugin's
+    /// positions are relative to it.
     ///
     /// # Errors
     ///
@@ -155,21 +305,7 @@ impl<'a, C: Main> PluginState<'a, C> {
     /// [`ErrorKind::Refused`] when the plugin answers `kResultFalse` or any code but `kResultOk` and
     /// `kNotImplemented`.
     pub fn save_component(&self, out: &mut (impl Write + Seek)) -> Result<(), Error> {
-        self.save(Blob::Component, None, out)
-    }
-
-    /// As [`save_component`](Self::save_component), with a [`StateContext`] the plugin can read from the
-    /// stream.
-    ///
-    /// # Errors
-    ///
-    /// As [`save_component`](Self::save_component).
-    pub fn save_component_with(
-        &self,
-        context: &StateContext,
-        out: &mut (impl Write + Seek),
-    ) -> Result<(), Error> {
-        self.save(Blob::Component, Some(context), out)
+        self.save(Blob::Component, out)
     }
 
     /// Saves the edit controller's own state into `out` (`IEditController::getState`).
@@ -180,28 +316,10 @@ impl<'a, C: Main> PluginState<'a, C> {
     /// separate controller ([`Plugin::has_separate_controller`](crate::plugin::Plugin::has_separate_controller)):
     /// a single-component plugin has one state, and the plugin is not called.
     pub fn save_controller(&self, out: &mut (impl Write + Seek)) -> Result<(), Error> {
-        self.save(Blob::Controller, None, out)
+        self.save(Blob::Controller, out)
     }
 
-    /// As [`save_controller`](Self::save_controller), with a [`StateContext`].
-    ///
-    /// # Errors
-    ///
-    /// As [`save_controller`](Self::save_controller).
-    pub fn save_controller_with(
-        &self,
-        context: &StateContext,
-        out: &mut (impl Write + Seek),
-    ) -> Result<(), Error> {
-        self.save(Blob::Controller, Some(context), out)
-    }
-
-    fn save(
-        &self,
-        which: Blob,
-        context: Option<&StateContext>,
-        out: &mut dyn WriteSeek,
-    ) -> Result<(), Error> {
+    fn save(&self, which: Blob, out: &mut dyn WriteSeek) -> Result<(), Error> {
         let op = Operation::StateSave;
         let controller = match which {
             Blob::Component => None,
@@ -211,7 +329,7 @@ impl<'a, C: Main> PluginState<'a, C> {
             out,
             self.parts.main.thread(),
             Some(Arc::clone(self.parts.shared)),
-            context,
+            self.context.as_ref(),
         );
         let raw = stream.as_ptr();
         let answer = match controller {
@@ -247,14 +365,16 @@ impl<'a, C: Main> PluginState<'a, C> {
     /// `IEditController::setComponentState`; `controller`, when given, is the controller's own blob, read to
     /// its end and given to `IEditController::setState`.
     ///
-    /// An empty blob never calls the plugin for its part. Both readers are read before the plugin is called,
+    /// An empty blob never calls the plugin for its part (an empty component blob skips `setComponentState`
+    /// too). A blob longer than [`MAX_BLOB_LEN`] is [`ErrorKind::InvalidInput`]. Both readers are read before the plugin is called,
     /// so a failing reader leaves the plugin as it was. A single-component plugin takes the component's blob
     /// with `setState` only.
     ///
     /// # Errors
     ///
     /// See the [module docs](self#errors): [`ErrorKind::InvalidInput`] without calling the plugin when
-    /// `controller` is given and the plugin has no separate controller; [`ErrorKind::Io`] or
+    /// `controller` is given and the plugin has no separate controller, or a blob is over [`MAX_BLOB_LEN`];
+    /// [`ErrorKind::Io`] or
     /// [`ErrorKind::Panicked`] for a reader; [`ErrorKind::Refused`] when the plugin answers `kResultFalse`
     /// or any code but `kResultOk` and `kNotImplemented`.
     pub fn load(
@@ -262,38 +382,15 @@ impl<'a, C: Main> PluginState<'a, C> {
         component: &mut dyn Read,
         controller: Option<&mut dyn Read>,
     ) -> Result<(), Error> {
-        self.load_in(None, component, controller)
-    }
-
-    /// As [`load`](Self::load), with a [`StateContext`] the plugin can read from each stream.
-    ///
-    /// # Errors
-    ///
-    /// As [`load`](Self::load).
-    pub fn load_with(
-        &self,
-        context: &StateContext,
-        component: &mut dyn Read,
-        controller: Option<&mut dyn Read>,
-    ) -> Result<(), Error> {
-        self.load_in(Some(context), component, controller)
-    }
-
-    fn load_in(
-        &self,
-        context: Option<&StateContext>,
-        component: &mut dyn Read,
-        controller: Option<&mut dyn Read>,
-    ) -> Result<(), Error> {
         let op = Operation::StateLoad;
-        let reasons = (LOAD_REASONS.0, LOAD_REASONS.1);
+        let context = self.context.as_ref();
         let own_controller = match controller {
             Some(_) => Some(self.separate_controller(op)?),
             None => None,
         };
-        let component_bytes = read_all(component, op, reasons)?;
+        let component_bytes = read_all(component, MAX_BLOB_LEN, op, READ_REASONS)?;
         let controller_bytes = match controller {
-            Some(reader) => read_all(reader, op, reasons)?,
+            Some(reader) => read_all(reader, MAX_BLOB_LEN, op, READ_REASONS)?,
             None => Vec::new(),
         };
         if !component_bytes.is_empty() {

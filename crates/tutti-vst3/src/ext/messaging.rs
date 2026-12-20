@@ -35,10 +35,9 @@ use std::ffi::CString;
 use std::fmt;
 use std::marker::PhantomData;
 
-use tutti_vst3_sys::ComWrapper;
-use tutti_vst3_sys::Steinberg::Vst::{IConnectionPoint, IConnectionPointTrait, IMessage};
+use tutti_vst3_sys::Steinberg::Vst::{IConnectionPoint, IConnectionPointTrait};
 
-use crate::callbacks::{Item, Message as ComMessage, Own};
+use crate::callbacks::{Item, LentMessage};
 use crate::error::{Error, ErrorKind, Operation};
 use crate::plugin::{Main, Parts};
 use crate::tresult::only_ok;
@@ -101,9 +100,35 @@ fn name(text: &str, reason: &'static str) -> Result<CString, Error> {
 }
 
 /// A keyed bag of values (`IAttributeList`): at most one value per key, in the order the keys were first set.
+///
+/// With the `serde` feature it is a sequence of `(key, value)` pairs, and a deserialized list is checked as
+/// [`set`](Self::set) checks (a key twice keeps the last value).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Vec<(String, Value)>", into = "Vec<(String, Value)>")
+)]
 pub struct Attributes {
     items: Vec<(String, Value)>,
+}
+
+impl From<Attributes> for Vec<(String, Value)> {
+    fn from(attributes: Attributes) -> Self {
+        attributes.items
+    }
+}
+
+impl TryFrom<Vec<(String, Value)>> for Attributes {
+    type Error = Error;
+
+    fn try_from(items: Vec<(String, Value)>) -> Result<Self, Error> {
+        let mut attributes = Attributes::new();
+        for (key, value) in items {
+            attributes.set(&key, value)?;
+        }
+        Ok(attributes)
+    }
 }
 
 impl Attributes {
@@ -117,19 +142,14 @@ impl Attributes {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when `key` is empty or has a NUL, a [`Value::Float`] is not finite or a
-    /// [`Value::String`] has a NUL: the C interface cannot carry them.
+    /// [`ErrorKind::InvalidInput`] when `key` is empty or has a NUL, or a [`Value::String`] has a NUL: the C
+    /// interface cannot carry them. A float is carried as it is, NaN and infinities included (`setFloat`
+    /// takes any `double`); a serde format that cannot write one fails on it.
     pub fn set(&mut self, key: &str, value: impl Into<Value>) -> Result<Option<Value>, Error> {
         name(key, "an attribute's key is empty or has a NUL")?;
         let value = value.into();
-        match &value {
-            Value::Float(f) if !f.is_finite() => {
-                return Err(invalid("an attribute's float is not finite"));
-            }
-            Value::String(s) if s.contains('\0') => {
-                return Err(invalid("an attribute's string has a NUL"));
-            }
-            _ => {}
+        if matches!(&value, Value::String(s) if s.contains('\0')) {
+            return Err(invalid("an attribute's string has a NUL"));
         }
         for (k, v) in &mut self.items {
             if k == key {
@@ -171,10 +191,48 @@ impl Attributes {
 }
 
 /// A message (`IMessage`): an id and its attributes.
+///
+/// With the `serde` feature it is `{ id, attributes }`, and a deserialized message is checked as
+/// [`new`](Self::new) checks.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "MessageData", into = "MessageData")
+)]
 pub struct Message {
     id: String,
     attributes: Attributes,
+}
+
+/// The wire form of a [`Message`].
+#[cfg(feature = "serde")]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg(feature = "serde")]
+struct MessageData {
+    id: String,
+    attributes: Attributes,
+}
+
+#[cfg(feature = "serde")]
+impl From<Message> for MessageData {
+    fn from(message: Message) -> Self {
+        Self {
+            id: message.id,
+            attributes: message.attributes,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<MessageData> for Message {
+    type Error = Error;
+
+    fn try_from(data: MessageData) -> Result<Self, Error> {
+        let mut message = Message::new(&data.id)?;
+        message.attributes = data.attributes;
+        Ok(message)
+    }
 }
 
 impl Message {
@@ -197,6 +255,17 @@ impl Message {
         &self.id
     }
 
+    /// Changes the message's id (`setMessageID`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] when `id` is empty or has a NUL; the id is kept.
+    pub fn set_id(&mut self, id: &str) -> Result<(), Error> {
+        name(id, "a message's id is empty or has a NUL")?;
+        id.clone_into(&mut self.id);
+        Ok(())
+    }
+
     /// The message's attributes.
     #[must_use]
     pub fn attributes(&self) -> &Attributes {
@@ -208,9 +277,8 @@ impl Message {
         &mut self.attributes
     }
 
-    /// The plugin-facing object of the message.
-    fn to_object(&self, own: Own) -> Result<ComWrapper<ComMessage>, Error> {
-        let object = ComWrapper::new(ComMessage::new(own));
+    /// The plugin-facing object of the message, lent for one call.
+    fn lend(&self, shared: &std::sync::Arc<crate::shared::Shared>) -> Result<LentMessage, Error> {
         let id = name(&self.id, "a message's id is empty or has a NUL")?;
         let mut items = Vec::with_capacity(self.attributes.len());
         for (key, value) in self.attributes.iter() {
@@ -225,8 +293,7 @@ impl Message {
                 },
             ));
         }
-        object.fill(id, items);
-        Ok(object)
+        Ok(LentMessage::new(shared, id, items))
     }
 }
 
@@ -264,8 +331,15 @@ impl<'a, C: Main> PluginMessaging<'a, C> {
         }
     }
 
-    /// Sends `message` to the half `to` (`IConnectionPoint::notify`). The plugin may keep the message; it
-    /// owns what it keeps.
+    /// Sends `message` to the half `to` (`IConnectionPoint::notify`).
+    ///
+    /// The plugin is lent the message for the call, as the header's `notify` is (a message the plugin wants
+    /// later is copied out of it). The message is inert once `send` returns: a plugin that kept a pointer reads
+    /// refusals (a null id, a null attribute list). A plugin that touches the message's reference count
+    /// (`addRef`, `queryInterface`, or a `release` it does not own) may hold it, so the binding leaks the small
+    /// object instead of freeing it and counts it in
+    /// [`Plugin::leaked_objects`](crate::plugin::Plugin::leaked_objects); a plugin that only calls it leaks
+    /// nothing.
     ///
     /// # Errors
     ///
@@ -288,10 +362,10 @@ impl<'a, C: Main> PluginMessaging<'a, C> {
             _ => self.parts.component.cast::<IConnectionPoint>(),
         }
         .ok_or_else(unsupported)?;
-        let object = message.to_object(Own::of(self.parts.shared))?;
-        let raw = object.as_com_ref::<IMessage>().ok_or_else(unsupported)?;
-        // SAFETY: `[UI-thread & Connected]`, on the main thread; `raw` is a live message for the call.
-        let r = unsafe { point.notify(raw.as_ptr()) };
+        let lent = message.lend(self.parts.shared)?;
+        // SAFETY: `[UI-thread & Connected]`, on the main thread; the message is live for the call, and a plugin
+        // that releases it too often or keeps it cannot free it: it is pinned, and inert once `lent` drops.
+        let r = unsafe { point.notify(lent.as_ptr()) };
         only_ok(op, r, "the plugin did not accept the message")
     }
 }

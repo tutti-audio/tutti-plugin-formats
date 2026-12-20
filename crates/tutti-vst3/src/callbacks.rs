@@ -8,6 +8,8 @@
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, CString, c_void};
+use std::mem::ManuallyDrop;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use tutti_rt_lock::Mutex;
@@ -30,7 +32,7 @@ use tutti_vst3_sys::Steinberg::{
     FIDString, FUnknown, IPlugView, TBool, TUID, int32, int64, kInvalidArgument, kNotImplemented,
     kResultFalse, kResultOk, tchar, tresult, uint32,
 };
-use tutti_vst3_sys::{Class, ComPtr, ComWrapper};
+use tutti_vst3_sys::{Class, ComPtr, ComWrapper, PinnedWrapper};
 
 use crate::bus::{Direction, MediaType};
 use crate::host::{Changed, HostEvent, HostExtensions, ProgressKind, RestartFlags, system_time};
@@ -75,15 +77,39 @@ pub(crate) enum Item {
 /// guard and thread counters when the object came from an instance's context, and a process-wide guard when
 /// it came from the factory's.
 #[derive(Clone, Default)]
-pub(crate) struct Own(Option<Arc<Shared>>);
+pub(crate) struct Own {
+    shared: Option<Arc<Shared>>,
+    /// Set when the call that lent the object ends: the object answers a refusal from then on.
+    ended: Option<Arc<AtomicBool>>,
+}
 
 impl Own {
     pub(crate) fn of(shared: &Arc<Shared>) -> Self {
-        Own(Some(Arc::clone(shared)))
+        Own {
+            shared: Some(Arc::clone(shared)),
+            ended: None,
+        }
+    }
+
+    /// For an object lent for one call: the `Own` and the flag that ends it.
+    pub(crate) fn lent(shared: Option<&Arc<Shared>>) -> (Self, Arc<AtomicBool>) {
+        let ended = Arc::new(AtomicBool::new(false));
+        let own = Own {
+            shared: shared.map(Arc::clone),
+            ended: Some(Arc::clone(&ended)),
+        };
+        (own, ended)
     }
 
     fn run<R>(&self, refusal: R, body: impl FnOnce() -> R) -> R {
-        if let Some(shared) = &self.0 {
+        if self
+            .ended
+            .as_ref()
+            .is_some_and(|ended| ended.load(Ordering::Acquire))
+        {
+            return refusal;
+        }
+        if let Some(shared) = &self.shared {
             if shared.is_realtime() {
                 shared.refuse_thread();
                 return refusal;
@@ -293,24 +319,98 @@ impl IAttributeListTrait for Attributes {
 /// `IMessage`: an id and an attribute list.
 pub(crate) struct Message {
     id: Mutex<CString>,
-    attributes: ComWrapper<Attributes>,
+    attributes: Held,
     own: Own,
 }
 
-impl Message {
-    pub(crate) fn new(own: Own) -> Self {
-        Self {
-            id: Mutex::new_initialized(CString::default()),
-            attributes: ComWrapper::new(Attributes::new(own.clone())),
-            own,
+/// The attribute list a message owns: counted for a message a plugin made (it owns that message and may keep
+/// the list), pinned for the app's own message (lent for one call).
+enum Held {
+    Counted(ComWrapper<Attributes>),
+    Pinned(PinnedWrapper<Attributes>),
+}
+
+impl Held {
+    fn insert(&self, key: CString, item: Item) {
+        match self {
+            Held::Counted(a) => a.insert(key, item),
+            Held::Pinned(a) => a.insert(key, item),
         }
     }
 
-    /// Sets the id and the attributes: what the app's own message is built with.
-    pub(crate) fn fill(&self, id: CString, items: impl IntoIterator<Item = (CString, Item)>) {
-        *self.id.lock() = id;
+    fn as_ptr(&self) -> *mut IAttributeList {
+        match self {
+            Held::Counted(a) => a.as_com_ref::<IAttributeList>().map(|r| r.as_ptr()),
+            Held::Pinned(a) => a.as_com_ref::<IAttributeList>().map(|r| r.as_ptr()),
+        }
+        .unwrap_or(std::ptr::null_mut())
+    }
+
+    fn touched(&self) -> bool {
+        match self {
+            Held::Counted(_) => false,
+            Held::Pinned(a) => a.count_touched(),
+        }
+    }
+}
+
+impl Message {
+    /// A message a plugin owns (made by `createInstance`).
+    pub(crate) fn new(own: Own) -> Self {
+        Self {
+            id: Mutex::new_initialized(CString::default()),
+            attributes: Held::Counted(ComWrapper::new(Attributes::new(own.clone()))),
+            own,
+        }
+    }
+}
+
+/// The app's own message, lent to a plugin for one `notify`. A plugin that follows the COM rules for an object
+/// it was lent never touches its count; one that does (`addRef`, `queryInterface`, a stray `release`) may
+/// hold it, so it is leaked, inert, and counted in [`Shared::leaked_objects`]; an untouched one is freed.
+pub(crate) struct LentMessage {
+    object: ManuallyDrop<PinnedWrapper<Message>>,
+    ended: Arc<AtomicBool>,
+    shared: Arc<Shared>,
+}
+
+impl LentMessage {
+    pub(crate) fn new(
+        shared: &Arc<Shared>,
+        id: CString,
+        items: impl IntoIterator<Item = (CString, Item)>,
+    ) -> Self {
+        let (own, ended) = Own::lent(Some(shared));
+        let message = Message {
+            id: Mutex::new_initialized(id),
+            attributes: Held::Pinned(PinnedWrapper::new(Attributes::new(own.clone()))),
+            own,
+        };
         for (key, item) in items {
-            self.attributes.insert(key, item);
+            message.attributes.insert(key, item);
+        }
+        Self {
+            object: ManuallyDrop::new(PinnedWrapper::new(message)),
+            ended,
+            shared: Arc::clone(shared),
+        }
+    }
+
+    pub(crate) fn as_ptr(&self) -> *mut IMessage {
+        self.object
+            .as_com_ref::<IMessage>()
+            .map_or(std::ptr::null_mut(), |r| r.as_ptr())
+    }
+}
+
+impl Drop for LentMessage {
+    fn drop(&mut self) {
+        self.ended.store(true, Ordering::Release);
+        if self.object.count_touched() || self.object.attributes.touched() {
+            self.shared.count_leaked(1);
+        } else {
+            // SAFETY: dropped once, here, and never used again.
+            unsafe { ManuallyDrop::drop(&mut self.object) };
         }
     }
 }
@@ -337,11 +437,8 @@ impl IMessageTrait for Message {
     }
 
     unsafe fn getAttributes(&self) -> *mut IAttributeList {
-        self.own.run(std::ptr::null_mut(), || {
-            self.attributes
-                .as_com_ref::<IAttributeList>()
-                .map_or(std::ptr::null_mut(), |r| r.as_ptr())
-        })
+        self.own
+            .run(std::ptr::null_mut(), || self.attributes.as_ptr())
     }
 }
 

@@ -421,7 +421,7 @@ fn a_plugin_thread_that_writes_into_the_compatibility_stream_is_refused_and_the_
     let mut compat = PluginCompatibility::new(&factory, &class(COMPAT_CLASS), marker()).unwrap();
     let mut out = Cursor::new(Vec::new());
     let error = compat.json(&mut out).unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(error.kind(), ErrorKind::Malformed);
     assert_eq!(error.operation(), Operation::Compatibility);
     assert!(
         out.into_inner().is_empty(),

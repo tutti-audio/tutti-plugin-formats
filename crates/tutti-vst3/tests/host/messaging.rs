@@ -158,13 +158,11 @@ fn a_message_is_built_from_values_a_plugin_can_carry() {
         );
     }
     assert_eq!(
-        a.set("f", f64::NAN).unwrap_err().kind(),
-        ErrorKind::InvalidInput
+        a.set("f", f64::INFINITY).unwrap(),
+        None,
+        "setFloat takes any double"
     );
-    assert_eq!(
-        a.set("f", f64::INFINITY).unwrap_err().kind(),
-        ErrorKind::InvalidInput
-    );
+    a.remove("f");
     assert_eq!(
         a.set("s", "a\0b").unwrap_err().kind(),
         ErrorKind::InvalidInput
@@ -186,4 +184,95 @@ fn a_message_is_built_from_values_a_plugin_can_carry() {
     assert_eq!(a.get("i"), Some(&Value::Int(2)));
     assert_eq!(a.remove("s"), Some(Value::String("x".into())));
     assert_eq!(a.get("s"), None);
+}
+
+#[test]
+fn a_plugin_that_releases_the_message_once_too_often_leaves_the_host_sound() {
+    let lib = connected();
+    let mut plugin = make(&lib, GAIN_CLASS);
+    lib.set_fault(fault::MESSAGE_OVER_RELEASE);
+    for _ in 0..3 {
+        plugin.messaging().send(Side::Controller, &full()).unwrap();
+    }
+    assert_eq!(
+        plugin.leaked_objects(),
+        0,
+        "a stray release alone leaves the count untouched"
+    );
+}
+
+#[test]
+fn a_message_the_plugin_keeps_is_inert_after_send_and_leaked_not_freed() {
+    let lib = connected();
+    let mut plugin = make(&lib, GAIN_CLASS);
+    lib.set_fault(fault::MESSAGE_KEEP);
+    plugin.messaging().send(Side::Controller, &full()).unwrap();
+    assert_eq!(plugin.leaked_objects(), 1, "the plugin took a reference");
+    let _ = lib.records();
+    assert!(lib.kept_message_read());
+    let kept = of(&lib.records(), kind::KEPT_MESSAGE);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].a, -1, "the id reads null once the call is over");
+    assert_eq!(kept[0].b, 0, "and so does the attribute list");
+    lib.kept_message_release();
+    assert_eq!(plugin.leaked_objects(), 1);
+}
+
+#[test]
+fn a_plugin_that_only_reads_the_message_leaks_nothing() {
+    let lib = connected();
+    let mut plugin = make(&lib, GAIN_CLASS);
+    for side in [Side::Component, Side::Controller] {
+        plugin.messaging().send(side, &full()).unwrap();
+    }
+    assert_eq!(plugin.leaked_objects(), 0);
+}
+
+#[test]
+fn a_message_to_a_plugin_without_a_controller_object_names_what_is_missing() {
+    // The `Controller` side of a plugin with no controller at all is `Unsupported`; the test plugin always
+    // has one, so the arm is reached through a class whose controller is its component with no connection.
+    let lib = Lib::new();
+    lib.set_exts(0);
+    let mut plugin = make(&lib, INSTRUMENT_CLASS);
+    let e = plugin
+        .messaging()
+        .send(Side::Controller, &full())
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Unsupported);
+}
+
+#[test]
+fn values_of_every_type_are_read_back_through_get() {
+    let mut m = Message::new("x").unwrap();
+    let a = m.attributes_mut();
+    a.set("f", 2.5_f64).unwrap();
+    a.set("b", vec![9u8]).unwrap();
+    a.set("i", 3_i64).unwrap();
+    assert_eq!(a.get("f"), Some(&Value::Float(2.5)));
+    assert_eq!(a.get("b"), Some(&Value::Binary(vec![9])));
+    assert_eq!(
+        a.set("i", "now text").unwrap(),
+        Some(Value::Int(3)),
+        "a key of another type is replaced"
+    );
+    assert_eq!(a.get("i"), Some(&Value::String("now text".into())));
+    assert_eq!(a.remove("f"), Some(Value::Float(2.5)));
+    assert_eq!(a.remove("f"), None);
+    assert_eq!(m.id(), "x");
+    m.set_id("y").unwrap();
+    assert_eq!(m.id(), "y");
+    assert_eq!(m.set_id("").unwrap_err().kind(), ErrorKind::InvalidInput);
+    assert_eq!(m.set_id("a\0").unwrap_err().kind(), ErrorKind::InvalidInput);
+    assert_eq!(m.id(), "y", "a refused id changes nothing");
+}
+
+#[test]
+fn a_message_with_a_set_id_is_sent_under_it() {
+    let lib = connected();
+    let mut plugin = make(&lib, GAIN_CLASS);
+    let mut m = Message::new("first").unwrap();
+    m.set_id("second").unwrap();
+    plugin.messaging().send(Side::Component, &m).unwrap();
+    assert_eq!(texts(&lib).last().map(String::as_str), Some("second"));
 }

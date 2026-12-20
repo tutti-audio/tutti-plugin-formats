@@ -759,7 +759,9 @@ impl<S: State> Plugin<S> {
 
     /// Whether the plugin's edit controller is an object of its own (a two-component plugin). A
     /// single-component plugin's controller is its component, so it has one state, and a plugin without a
-    /// controller has none: [`PluginState::save_controller`] needs this to be `true`.
+    /// controller has none: [`PluginState::save_controller`] needs this to be `true`, and so does the controller
+    /// blob of [`PluginState::load`]. The second state method of a single object
+    /// (`IEditController::setState` on the component itself) is unreachable through the binding.
     #[must_use]
     pub fn has_separate_controller(&self) -> bool {
         self.inner.controller.as_ref().is_some_and(|c| !c.single)

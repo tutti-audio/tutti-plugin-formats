@@ -59,7 +59,8 @@ pub mod module;
 pub mod param_changes;
 pub mod plugin;
 pub mod process;
-pub mod stream;
+mod stream;
+
 pub use error::{
     ActivateError, CloseError, ConfigureError, DeactivateError, Error, ErrorKind, Operation,
 };
