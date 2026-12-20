@@ -67,7 +67,7 @@ use std::sync::Arc;
 use clap_sys::plugin::clap_plugin;
 use clap_sys::stream::{clap_istream, clap_ostream};
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::background_progress::Job;
 use crate::ext::state_context::StateContext;
 use crate::plugin::PluginPtr;
@@ -96,12 +96,8 @@ impl Drop for StateSlot {
     }
 }
 
-fn gone(operation: Operation) -> Error {
-    Error::new(
-        operation,
-        ErrorKind::Gone,
-        "the plugin was closed before the job ran",
-    )
+fn gone() -> Error {
+    Error::new(ErrorKind::Gone, "the plugin was closed before the job ran")
 }
 
 /// A state save to run on a background thread, writing to a `W`: made by
@@ -155,10 +151,9 @@ impl<W: Write + Send> SaveJob<W> {
             job,
             slot,
         } = self;
-        let operation = Operation::StateContextSave;
         let state = job.call.lock();
         if state.closed {
-            return (writer, Err(gone(operation)));
+            return (writer, Err(gone()));
         }
         job.begin();
         let result = {
@@ -167,7 +162,7 @@ impl<W: Write + Send> SaveJob<W> {
             // SAFETY: the plugin's own function, `[background-thread]`; `raw` and the stream it points at
             // outlive the call, and the lease keeps the instance alive.
             let accepted = unsafe { call(plugin.0.as_ptr(), &raw const raw, context.into()) };
-            stream.finish(operation, accepted)
+            stream.finish(accepted)
         };
         job.end();
         drop(state);
@@ -215,10 +210,9 @@ impl<R: Read + Send> LoadJob<R> {
             job,
             slot,
         } = self;
-        let operation = Operation::StateContextLoad;
         let state = job.call.lock();
         if state.closed {
-            return (reader, Err(gone(operation)));
+            return (reader, Err(gone()));
         }
         job.begin();
         let result = {
@@ -226,7 +220,7 @@ impl<R: Read + Send> LoadJob<R> {
             let raw = stream.c_stream();
             // SAFETY: as in `SaveJob::run`.
             let accepted = unsafe { call(plugin.0.as_ptr(), &raw const raw, context.into()) };
-            stream.finish(operation, accepted)
+            stream.finish(accepted)
         };
         job.end();
         drop(state);

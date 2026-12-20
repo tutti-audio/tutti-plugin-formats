@@ -7,7 +7,7 @@ mod menu;
 mod pool;
 mod registrations;
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -177,9 +177,8 @@ impl MainState {
                 }
                 None => {
                     return Err(Error::new(
-                        Operation::TrackInfo,
                         ErrorKind::InvalidInput,
-                        "the plugin has seen the most distinct port types it can keep",
+                        "update track info: the plugin has seen the most distinct port types it can keep",
                     ));
                 }
             };

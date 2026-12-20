@@ -70,7 +70,7 @@ use clap_sys::ext::surround::{
 };
 use tutti_buffers::{Speaker, SpeakerArrangement};
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::View;
 use crate::ext::audio_ports::{Direction, EMPTY_INFO};
 use crate::plugin::{Main, PluginPtr};
@@ -349,9 +349,8 @@ impl<C: Main> PluginSurround<'_, C> {
     pub fn is_channel_mask_supported(&self, mask: ChannelMask) -> Result<bool, Error> {
         let f = self.view.ext().is_channel_mask_supported.ok_or_else(|| {
             Error::new(
-                Operation::SurroundMaskSupported,
                 ErrorKind::Malformed,
-                "the plugin has no is_channel_mask_supported",
+                "ask whether a surround channel mask is supported: the plugin has no is_channel_mask_supported",
             )
         })?;
         // SAFETY: the plugin's own function, with its pointer, on the main thread.
@@ -395,7 +394,7 @@ impl<C: Main> PluginSurround<'_, C> {
         port_index: u32,
         out: &mut [u8],
     ) -> Result<usize, Error> {
-        let error = |kind, reason| Error::new(Operation::SurroundChannelMap, kind, reason);
+        let error = |kind, reason| Error::new(kind, reason);
         let ports = View::<clap_plugin_audio_ports>::lookup(
             self.view.plugin_ptr(),
             &[CLAP_EXT_AUDIO_PORTS],

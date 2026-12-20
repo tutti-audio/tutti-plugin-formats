@@ -91,7 +91,7 @@ use std::ptr::NonNull;
 use clap_sys::factory::plugin_factory::clap_plugin_factory;
 
 use crate::entry::Entry;
-use crate::error::{Error, Operation};
+use crate::error::Error;
 use crate::ext::track_info::TrackInfo;
 use crate::host::Host;
 use crate::plugin::{Descriptor, Inactive, Plugin, read_descriptor};
@@ -115,8 +115,7 @@ impl Iterator for PluginDescriptors<'_, '_> {
         self.next += 1;
         let missing = || {
             Error::malformed(
-                Operation::Descriptor,
-                "the factory has no descriptor for an index below its count",
+                "read a descriptor: the factory has no descriptor for an index below its count",
             )
         };
         let Some(get) = self.factory.vtable().get_plugin_descriptor else {

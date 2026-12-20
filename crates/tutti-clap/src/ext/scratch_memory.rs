@@ -53,7 +53,7 @@ use std::sync::Arc;
 
 use sync::{AtomicBool, Ordering};
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 
 mod sync {
     #[cfg(loom)]
@@ -119,7 +119,12 @@ impl ScratchPool {
     /// [`ErrorKind::InvalidInput`] when `bytes` is 0 or above `u32::MAX` (CLAP's `reserve` takes a `u32`),
     /// `slots` is 0, or the memory cannot be allocated.
     pub fn new(bytes: usize, slots: usize) -> Result<ScratchPool, Error> {
-        let invalid = |reason| Error::new(Operation::ScratchPool, ErrorKind::InvalidInput, reason);
+        let invalid = |reason: &str| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                format!("create a scratch pool: {reason}"),
+            )
+        };
         if bytes == 0 || u32::try_from(bytes).is_err() {
             return Err(invalid("the size is outside 1..=u32::MAX"));
         }
@@ -133,9 +138,8 @@ impl ScratchPool {
         let mut memory = Vec::new();
         memory.try_reserve_exact(total).map_err(|e| {
             Error::with_source(
-                Operation::ScratchPool,
                 ErrorKind::InvalidInput,
-                "the pool needs more memory than there is",
+                "create a scratch pool: the pool needs more memory than there is",
                 e,
             )
         })?;

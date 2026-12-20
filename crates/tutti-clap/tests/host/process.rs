@@ -1,12 +1,12 @@
 //! `process`: what the plugin saw is exactly what the host passed, and every refusal comes before the call.
 
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
+use tutti_clap::ErrorKind;
 use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput, ConstantMask};
 use tutti_clap::events::{Transport, TransportFlags};
 use tutti_clap::fixedpoint::{BEATTIME_FACTOR, BeatTime};
 use tutti_clap::plugin::{Active, AudioThread, Plugin, Processor};
 use tutti_clap::process::{Process, ProcessStatus};
-use tutti_clap::{ErrorKind, Operation};
 use tutti_clap_test_plugin::{fault, kind};
 use tutti_units::Frame;
 use tutti_units::Samples;
@@ -546,7 +546,11 @@ fn a_plugin_without_start_processing_is_malformed_not_refused() {
     let mut audio = plugin.enter_here(&mut processor).unwrap().0;
     let error = audio.start_processing().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert_eq!(error.operation(), Operation::StartProcessing);
+    assert!(
+        error.reason() == "the plugin has no start_processing",
+        "{}",
+        error
+    );
     assert!(!audio.is_processing());
 }
 
@@ -565,5 +569,5 @@ fn a_plugin_without_process_is_malformed_not_refused() {
         .process(Process::<f32>::new(frames()).audio_outputs(&mut out))
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert_eq!(error.operation(), Operation::Process);
+    assert!(error.reason() == "the plugin has no process", "{}", error);
 }

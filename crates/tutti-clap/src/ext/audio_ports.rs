@@ -133,7 +133,7 @@ use clap_sys::ext::audio_ports::{
 use clap_sys::ext::surround::CLAP_PORT_SURROUND;
 use clap_sys::id::CLAP_INVALID_ID;
 
-use crate::error::{Error, Operation};
+use crate::error::Error;
 use crate::ext::{View, Walk, field};
 use crate::id::Id;
 use crate::plugin::Main;
@@ -388,11 +388,8 @@ pub(crate) const EMPTY_INFO: clap_audio_port_info = clap_audio_port_info {
 impl AudioPortInfo {
     /// Reads what the plugin wrote; [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when the id is
     /// `CLAP_INVALID_ID` or a string is not UTF-8.
-    pub(crate) fn read(
-        raw: &clap_audio_port_info,
-        operation: Operation,
-    ) -> Result<AudioPortInfo, Error> {
-        let malformed = |reason| Error::malformed(operation, reason);
+    pub(crate) fn read(raw: &clap_audio_port_info) -> Result<AudioPortInfo, Error> {
+        let malformed = |reason| Error::malformed(reason);
         // SAFETY: a plugin's `port_type` is null or a NUL-terminated string it keeps for the call.
         let port_type = unsafe { PortType::read(raw.port_type) }
             .map_err(|_| malformed("a port type is not UTF-8"))?;
@@ -511,9 +508,7 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
                 &raw mut info,
             )
         };
-        found
-            .then(|| AudioPortInfo::read(&info, Operation::AudioPortsGet))
-            .transpose()
+        found.then(|| AudioPortInfo::read(&info)).transpose()
     }
 }
 
@@ -554,15 +549,13 @@ impl<C: Main> Iterator for AudioPortInfos<'_, '_, C> {
         Some(view.get(index, self.direction).and_then(|port| {
             let port = port.ok_or_else(|| {
                 Error::malformed(
-                    Operation::AudioPortsGet,
-                    "the plugin has no port for an index below its count",
+                    "read an audio port: the plugin has no port for an index below its count",
                 )
             })?;
             if port.flags.contains(AudioPortFlags::IS_MAIN) {
                 if *main_seen {
                     return Err(Error::malformed(
-                        Operation::AudioPortsGet,
-                        "the plugin flags a second main port in one direction",
+                        "read an audio port: the plugin flags a second main port in one direction",
                     ));
                 }
                 *main_seen = true;

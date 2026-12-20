@@ -26,7 +26,7 @@ use clap_sys::factory::preset_discovery::{
 use libloading::Library;
 use tutti_rt_lock::Mutex;
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::factory::plugin_factory::PluginFactory;
 use crate::factory::preset_discovery::PresetDiscoveryFactory;
 use crate::search::{Os, join_in, stem_in};
@@ -102,7 +102,7 @@ fn io_error(
     reason: &'static str,
     source: impl std::error::Error + Send + Sync + 'static,
 ) -> Error {
-    Error::with_source(Operation::Open, kind, reason, source)
+    Error::with_source(kind, format!("open the library: {reason}"), source)
 }
 
 /// The file the OS loader opens for a plugin path (`entry.h:93`: "the path to the DSO (Linux, Windows), or the
@@ -252,9 +252,8 @@ impl Entry {
             .to_str()
             .ok_or_else(|| {
                 Error::new(
-                    Operation::Open,
                     ErrorKind::InvalidInput,
-                    "the library path is not UTF-8",
+                    "open the library: the library path is not UTF-8",
                 )
             })
             .and_then(|s| {
@@ -272,7 +271,7 @@ impl Entry {
             .map_err(|e| io_error(ErrorKind::NotFound, "the library has no clap_entry", e))
             .and_then(|symbol| {
                 NonNull::new((*symbol).cast_mut()).ok_or_else(|| {
-                    Error::new(Operation::Open, ErrorKind::Malformed, "clap_entry is null")
+                    Error::new(ErrorKind::Malformed, "open the library: clap_entry is null")
                 })
             })?;
         // SAFETY: the entry is a live static of the loaded library.
@@ -280,24 +279,21 @@ impl Entry {
         let version = Version::from_raw(raw.clap_version);
         if !version.is_compatible() {
             return Err(Error::incompatible(
-                Operation::Open,
-                "the entry's clap_version is not compatible",
+                "open the library: the entry's clap_version is not compatible",
                 version,
             ));
         }
         let (Some(init), Some(_), Some(_)) = (raw.init, raw.deinit, raw.get_factory) else {
             return Err(Error::new(
-                Operation::Open,
                 ErrorKind::Malformed,
-                "clap_entry lacks init, deinit or get_factory",
+                "open the library: clap_entry lacks init, deinit or get_factory",
             ));
         };
         // SAFETY: the plugin's `init`, called once for this load with a NUL-terminated path.
         if !unsafe { init(c_path.as_ptr()) } {
             return Err(Error::new(
-                Operation::Open,
                 ErrorKind::Refused,
-                "the plugin entry's init returned false",
+                "open the library: the plugin entry's init returned false",
             ));
         }
         let data = Arc::new(EntryData {

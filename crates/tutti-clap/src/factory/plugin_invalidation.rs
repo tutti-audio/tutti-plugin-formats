@@ -58,7 +58,7 @@ use clap_sys::factory::draft::plugin_invalidation::{
 };
 
 use crate::entry::Entry;
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 
 /// A place a library's plugin files are found (`clap_plugin_invalidation_source`): a change in a file there
 /// means the library's plugins may have changed.
@@ -166,10 +166,9 @@ impl fmt::Debug for Sources<'_> {
     }
 }
 
-fn text(operation: Operation, s: *const c_char) -> Result<String, Error> {
+fn text(s: *const c_char) -> Result<String, Error> {
     if s.is_null() {
         return Err(Error::new(
-            operation,
             ErrorKind::Malformed,
             "a source has no directory or glob",
         ));
@@ -178,14 +177,7 @@ fn text(operation: Operation, s: *const c_char) -> Result<String, Error> {
     unsafe { CStr::from_ptr(s) }
         .to_str()
         .map(str::to_owned)
-        .map_err(|e| {
-            Error::with_source(
-                operation,
-                ErrorKind::Malformed,
-                "a source's text is not UTF-8",
-                e,
-            )
-        })
+        .map_err(|e| Error::with_source(ErrorKind::Malformed, "a source's text is not UTF-8", e))
 }
 
 impl Iterator for Sources<'_> {
@@ -197,8 +189,7 @@ impl Iterator for Sources<'_> {
         }
         let index = self.next;
         self.next += 1;
-        let operation = Operation::PluginInvalidationSource;
-        let malformed = |reason| Error::new(operation, ErrorKind::Malformed, reason);
+        let malformed = |reason| Error::new(ErrorKind::Malformed, reason);
         let Some(get) = self.get else {
             return Some(Err(malformed("the factory has no get")));
         };
@@ -209,18 +200,17 @@ impl Iterator for Sources<'_> {
             return Some(Err(malformed("the factory refused a source it counted")));
         };
         Some((|| {
-            let directory = PathBuf::from(text(operation, source.directory)?);
+            let directory = PathBuf::from(text(source.directory)?);
             if !directory.is_absolute() {
                 // plugin-invalidation.h: "the directory must be absolute".
                 return Err(Error::new(
-                    operation,
                     ErrorKind::Malformed,
                     "a source's directory is not absolute",
                 ));
             }
             Ok(InvalidationSource {
                 directory,
-                filename_glob: text(operation, source.filename_glob)?,
+                filename_glob: text(source.filename_glob)?,
                 recursive_scan: source.recursive_scan,
             })
         })())

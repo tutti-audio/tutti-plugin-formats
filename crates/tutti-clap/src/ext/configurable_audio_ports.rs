@@ -56,7 +56,7 @@ use clap_sys::ext::configurable_audio_ports::{
     clap_audio_port_configuration_request, clap_plugin_configurable_audio_ports,
 };
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::View;
 use crate::ext::ambisonic::AmbisonicConfig;
 use crate::ext::audio_ports::{Direction, PortType};
@@ -152,11 +152,8 @@ pub(crate) struct Built {
     _ambisonic: Vec<clap_ambisonic_config>,
 }
 
-pub(crate) fn build(
-    requests: &[ConfigurationRequest<'_>],
-    operation: Operation,
-) -> Result<Built, Error> {
-    let invalid = |reason| Error::new(operation, ErrorKind::InvalidInput, reason);
+pub(crate) fn build(requests: &[ConfigurationRequest<'_>]) -> Result<Built, Error> {
+    let invalid = |reason| Error::new(ErrorKind::InvalidInput, reason);
     let mut port_types = Vec::with_capacity(requests.len());
     let mut ambisonic = Vec::with_capacity(requests.len());
     let mut kinds = Vec::with_capacity(requests.len());
@@ -277,13 +274,11 @@ impl PluginConfigurableAudioPorts<'_, Inactive> {
         &self,
         requests: &[ConfigurationRequest<'_>],
     ) -> Result<bool, Error> {
-        let operation = Operation::ConfigurableAudioPortsCanApply;
-        let built = build(requests, operation)?;
+        let built = build(requests)?;
         let count = u32::try_from(built.requests.len())
-            .map_err(|_| Error::new(operation, ErrorKind::InvalidInput, "too many requests"))?;
+            .map_err(|_| Error::new(ErrorKind::InvalidInput, "too many requests"))?;
         let can = self.view.ext().can_apply_configuration.ok_or_else(|| {
             Error::new(
-                operation,
                 ErrorKind::Malformed,
                 "the plugin has no can_apply_configuration",
             )
@@ -303,20 +298,12 @@ impl PluginConfigurableAudioPorts<'_, Inactive> {
     /// [`ErrorKind::Refused`] when the plugin does not apply them (its `apply_configuration` returned false);
     /// [`ErrorKind::Malformed`] when it has no `apply_configuration`.
     pub fn apply_configuration(&self, requests: &[ConfigurationRequest<'_>]) -> Result<(), Error> {
-        let operation = Operation::ConfigurableAudioPortsApply;
-        let built = build(requests, operation)?;
+        let built = build(requests)?;
         let count = u32::try_from(built.requests.len())
-            .map_err(|_| Error::new(operation, ErrorKind::InvalidInput, "too many requests"))?;
-        let refused = || {
-            Error::new(
-                operation,
-                ErrorKind::Refused,
-                "the plugin refused the configuration",
-            )
-        };
+            .map_err(|_| Error::new(ErrorKind::InvalidInput, "too many requests"))?;
+        let refused = || Error::new(ErrorKind::Refused, "the plugin refused the configuration");
         let apply = self.view.ext().apply_configuration.ok_or_else(|| {
             Error::new(
-                operation,
                 ErrorKind::Malformed,
                 "the plugin has no apply_configuration",
             )

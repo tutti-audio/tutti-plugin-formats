@@ -140,10 +140,7 @@ fn a_converter_reverses_the_state_and_a_refusal_carries_the_converters_text() {
         .convert_state(&mut &b""[..], &mut Vec::new())
         .unwrap_err();
     assert_eq!(refused.kind(), ErrorKind::Refused);
-    assert_eq!(
-        refused.reason(),
-        Some("the converter refused the state: empty")
-    );
+    assert_eq!(refused.reason(), "the converter refused the state: empty");
     assert_eq!(
         converter.convert_normalized_value(ParamId::new(1), 0.8),
         Some((ParamId::new(2), 0.4))

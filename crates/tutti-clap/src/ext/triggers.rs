@@ -66,7 +66,7 @@ use clap_sys::ext::draft::triggers::{
     CLAP_TRIGGER_RESCAN_ALL, CLAP_TRIGGER_RESCAN_INFO, clap_plugin_triggers, clap_trigger_info,
 };
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::events::{Cookie, DecodeError, NoteAddress, RawEvent};
 use crate::ext::{View, field};
 use crate::id::Id;
@@ -277,7 +277,7 @@ impl Iterator for Triggers<'_> {
         }
         let index = self.next;
         self.next += 1;
-        let refused = |kind, reason| Error::new(Operation::TriggersInfo, kind, reason);
+        let refused = |kind, reason| Error::new(kind, reason);
         let Some(get) = self.ext.get_info else {
             return Some(Err(refused(
                 ErrorKind::Malformed,
@@ -301,7 +301,7 @@ impl Iterator for Triggers<'_> {
                 "the plugin refused a trigger it counted",
             )));
         }
-        let invalid = |reason| Error::new(Operation::TriggersInfo, ErrorKind::Malformed, reason);
+        let invalid = |reason| Error::new(ErrorKind::Malformed, reason);
         let info = (|| {
             Some(TriggerInfo {
                 id: Id::new(raw.id)?,

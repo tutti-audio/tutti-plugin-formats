@@ -58,7 +58,7 @@ use clap_sys::ext::remote_controls::{
 use clap_sys::id::CLAP_INVALID_ID;
 use tutti_units::ParamId;
 
-use crate::error::{Error, Operation};
+use crate::error::Error;
 use crate::ext::{View, Walk, field};
 use crate::id::Id;
 use crate::plugin::{Main, PluginPtr};
@@ -128,7 +128,7 @@ impl<'a, C: Main> PluginRemoteControls<'a, C> {
     }
 
     fn read(&self, page_index: u32) -> Result<RemoteControlsPage, Error> {
-        let malformed = |reason| Error::malformed(Operation::RemoteControlsGet, reason);
+        let malformed = |reason| Error::malformed(reason);
         let get = self
             .view
             .ext()

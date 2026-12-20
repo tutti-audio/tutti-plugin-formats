@@ -18,7 +18,7 @@
 //!    plugin with the arguments of [`activate`](crate::plugin::Plugin::activate). It reads the audio ports
 //!    and reserves the scratch here, then gives back the plugin as a
 //!    [`Plugin<Activating>`](crate::plugin::Activating) and an [`ActivateJob`]. The call fails, giving the
-//!    inactive plugin back in an [`ActivateError`](crate::error::ActivateError), when the arguments are out
+//!    inactive plugin back in an [`Failed<Inactive>`](crate::error::Failed), when the arguments are out
 //!    of range, the ports cannot be read, or the plugin has no `clap.background-activation/1`
 //!    ([`ErrorKind::Unsupported`]) or lacks `activate_from_background_thread` ([`ErrorKind::Malformed`]).
 //! 2. Move the job to a thread of the app's choice (it is `Send`, not `Sync`) and call
@@ -35,9 +35,9 @@
 //!    [`activate`](crate::plugin::Plugin::activate) does.
 //!
 //! A token that is another plugin's job gives the plugin back unchanged
-//! ([`FinishActivationError::WrongJob`](crate::plugin::FinishActivationError::WrongJob)); a job that
+//! ([`Unfinished::WrongJob`](crate::plugin::Unfinished::WrongJob)); a job that
 //! failed gives it back inactive
-//! ([`FinishActivationError::Failed`](crate::plugin::FinishActivationError::Failed)). A job dropped without
+//! ([`Unfinished::Failed`](crate::plugin::Unfinished::Failed)). A job dropped without
 //! running leaves the plugin activating: drop or close the plugin to undo it.
 //!
 //! # Deactivating in the background
@@ -98,7 +98,7 @@ use std::sync::Arc;
 
 use clap_sys::plugin::clap_plugin;
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::background_progress::Job;
 use crate::plugin::{PluginPtr, Ready, Role};
 use crate::shared::Shared;
@@ -190,15 +190,13 @@ impl ActivateJob {
         let mut state = job.call.lock();
         let outcome = if shared.is_audio_thread() {
             Err(Error::new(
-                Operation::Activate,
                 ErrorKind::Busy,
-                "the job ran on a thread that holds the plugin's audio-thread role",
+                "activate: the job ran on a thread that holds the plugin's audio-thread role",
             ))
         } else if state.closed {
             Err(Error::new(
-                Operation::Activate,
                 ErrorKind::Gone,
-                "the plugin was closed before the job ran",
+                "activate: the plugin was closed before the job ran",
             ))
         } else {
             job.begin();
@@ -214,9 +212,8 @@ impl ActivateJob {
                 // A refused activation ends the reservation the plugin made on the way.
                 shared.release_scratch();
                 Err(Error::new(
-                    Operation::Activate,
                     ErrorKind::Refused,
-                    "the plugin refused to activate",
+                    "activate: the plugin refused to activate",
                 ))
             }
         };
@@ -282,15 +279,13 @@ impl DeactivateJob {
         let mut state = job.call.lock();
         let outcome = if shared.is_audio_thread() {
             Err(Error::new(
-                Operation::Deactivate,
                 ErrorKind::Busy,
-                "the job ran on a thread that holds the plugin's audio-thread role",
+                "deactivate: the job ran on a thread that holds the plugin's audio-thread role",
             ))
         } else if state.closed {
             Err(Error::new(
-                Operation::Deactivate,
                 ErrorKind::Gone,
-                "the plugin was closed before the job ran",
+                "deactivate: the plugin was closed before the job ran",
             ))
         } else {
             job.begin();

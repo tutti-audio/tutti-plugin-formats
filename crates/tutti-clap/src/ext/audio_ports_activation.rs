@@ -56,7 +56,7 @@ use clap_sys::ext::audio_ports_activation::{
     clap_plugin_audio_ports_activation,
 };
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::View;
 use crate::ext::audio_ports::Direction;
 use crate::plugin::{Audio, Context, Inactive, PluginPtr};
@@ -146,9 +146,8 @@ impl<C: Context> PluginAudioPortsActivation<'_, C> {
     ) -> Result<(), Error> {
         let set = self.view.ext().set_active.ok_or_else(|| {
             Error::new(
-                Operation::AudioPortsActivationSetActive,
                 ErrorKind::Malformed,
-                "the plugin has no set_active",
+                "set an audio port active: the plugin has no set_active",
             )
         })?;
         // SAFETY: the plugin's own function: the caller is the main thread of a deactivated plugin, or
@@ -166,9 +165,8 @@ impl<C: Context> PluginAudioPortsActivation<'_, C> {
             Ok(())
         } else {
             Err(Error::new(
-                Operation::AudioPortsActivationSetActive,
                 ErrorKind::Refused,
-                "the plugin refused to change the port",
+                "set an audio port active: the plugin refused to change the port",
             ))
         }
     }
@@ -232,9 +230,8 @@ impl PluginAudioPortsActivation<'_, Audio> {
     ) -> Result<(), Error> {
         if !self.while_processing {
             return Err(Error::new(
-                Operation::AudioPortsActivationSetActive,
                 ErrorKind::Refused,
-                "the plugin cannot activate ports while it is active",
+                "set an audio port active: the plugin cannot activate ports while it is active",
             ));
         }
         self.call(direction, port_index, is_active, sample_size)

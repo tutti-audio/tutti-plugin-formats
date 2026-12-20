@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use tutti_clap::ErrorKind;
 use tutti_clap::events::PortIndex;
 use tutti_clap::ext::param_indication::AutomationState;
 use tutti_clap::ext::preset_load::PresetLocation;
@@ -10,7 +11,6 @@ use tutti_clap::ext::render::RenderMode;
 use tutti_clap::ext::voice_info::VoiceInfoFlags;
 use tutti_clap::id::Id;
 use tutti_clap::rgb::RGBA8;
-use tutti_clap::{ErrorKind, Operation};
 use tutti_clap_test_plugin::{ext, fault, kind};
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
@@ -101,7 +101,11 @@ fn render_mode_is_set_and_its_refusal_is_an_error() {
         .set(RenderMode::Offline)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
-    assert_eq!(error.operation(), Operation::RenderSet);
+    assert!(
+        error.reason().starts_with("set the render mode: "),
+        "{}",
+        error
+    );
 }
 
 #[test]
@@ -240,12 +244,20 @@ fn a_param_indication_with_no_functions_is_refused_not_ignored() {
         .set_mapping(ParamId::new(7), true, None, None, None)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert_eq!(error.operation(), Operation::ParamIndicationSetMapping);
+    assert!(
+        error.reason().starts_with("set a parameter mapping: "),
+        "{}",
+        error
+    );
     let error = indication
         .set_automation(ParamId::new(7), AutomationState::None, None)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert_eq!(error.operation(), Operation::ParamIndicationSetAutomation);
+    assert!(
+        error.reason().starts_with("set a parameter automation: "),
+        "{}",
+        error
+    );
 }
 
 #[test]

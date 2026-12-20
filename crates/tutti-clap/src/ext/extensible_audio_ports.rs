@@ -49,7 +49,7 @@ use clap_sys::ext::draft::extensible_audio_ports::{
     CLAP_EXT_EXTENSIBLE_AUDIO_PORTS, clap_plugin_extensible_audio_ports,
 };
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::View;
 use crate::ext::audio_ports::{Direction, PortType};
 use crate::ext::configurable_audio_ports::{ConfigurationRequest, PortDetails, build};
@@ -117,7 +117,6 @@ impl PluginExtensibleAudioPorts<'_, Inactive> {
         port_type: Option<PortType>,
         details: PortDetails<'_>,
     ) -> Result<(), Error> {
-        let operation = Operation::ExtensibleAudioPortsAddPort;
         let request = ConfigurationRequest {
             direction,
             port_index: 0,
@@ -125,21 +124,13 @@ impl PluginExtensibleAudioPorts<'_, Inactive> {
             port_type,
             details,
         };
-        let built = build(std::slice::from_ref(&request), operation)?;
-        let refused = || {
-            Error::new(
-                operation,
-                ErrorKind::Refused,
-                "the plugin refused to add the port",
-            )
-        };
-        let add = self.view.ext().add_port.ok_or_else(|| {
-            Error::new(
-                operation,
-                ErrorKind::Malformed,
-                "the plugin has no add_port",
-            )
-        })?;
+        let built = build(std::slice::from_ref(&request))?;
+        let refused = || Error::new(ErrorKind::Refused, "the plugin refused to add the port");
+        let add = self
+            .view
+            .ext()
+            .add_port
+            .ok_or_else(|| Error::new(ErrorKind::Malformed, "the plugin has no add_port"))?;
         let c = built.requests.first().ok_or_else(refused)?;
         // SAFETY: the plugin's own function; the type and details pointers live in `built` until it returns.
         let done = unsafe {
@@ -164,16 +155,14 @@ impl PluginExtensibleAudioPorts<'_, Inactive> {
     pub fn remove_port(&mut self, direction: Direction, index: u32) -> Result<(), Error> {
         let refused = || {
             Error::new(
-                Operation::ExtensibleAudioPortsRemovePort,
                 ErrorKind::Refused,
-                "the plugin refused to remove the port",
+                "remove an audio port: the plugin refused to remove the port",
             )
         };
         let remove = self.view.ext().remove_port.ok_or_else(|| {
             Error::new(
-                Operation::ExtensibleAudioPortsRemovePort,
                 ErrorKind::Malformed,
-                "the plugin has no remove_port",
+                "remove an audio port: the plugin has no remove_port",
             )
         })?;
         // SAFETY: the plugin's own function, on the main thread of an inactive plugin.

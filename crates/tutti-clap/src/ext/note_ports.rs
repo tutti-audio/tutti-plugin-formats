@@ -69,7 +69,7 @@ use clap_sys::ext::note_ports::{
     CLAP_NOTE_PORTS_RESCAN_NAMES, clap_note_port_info, clap_plugin_note_ports,
 };
 
-use crate::error::{Error, Operation};
+use crate::error::Error;
 use crate::ext::audio_ports::Direction;
 use crate::ext::{View, Walk, field};
 use crate::id::Id;
@@ -241,7 +241,7 @@ impl<'a, C: Main> PluginNotePorts<'a, C> {
         let Some(get) = self.view.ext().get else {
             return Ok(None);
         };
-        let malformed = |reason| Error::malformed(Operation::NotePortsGet, reason);
+        let malformed = |reason| Error::malformed(reason);
         let mut raw = clap_note_port_info {
             id: 0,
             supported_dialects: 0,
@@ -295,8 +295,7 @@ impl<C: Main> Iterator for NotePortInfos<'_, '_, C> {
         Some(view.get(index, self.1).and_then(|port| {
             port.ok_or_else(|| {
                 Error::malformed(
-                    Operation::NotePortsGet,
-                    "the plugin has no port for an index below its count",
+                    "read a note port: the plugin has no port for an index below its count",
                 )
             })
         }))

@@ -95,7 +95,7 @@ use clap_sys::ext::context_menu::{
 };
 use tutti_units::ParamId;
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::View;
 use crate::id::Id;
 use crate::plugin::{InstanceId, Main, PluginPtr};
@@ -611,10 +611,8 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
         target: Option<ContextMenuTarget>,
         builder: &mut dyn ContextMenuBuilder,
     ) -> Result<(), Error> {
-        let op = Operation::ContextMenuPopulate;
         let Some(call) = self.view.ext().populate else {
             return Err(Error::new(
-                op,
                 ErrorKind::Malformed,
                 "the plugin has no populate",
             ));
@@ -639,7 +637,7 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
             )
         };
         done.then_some(())
-            .ok_or_else(|| Error::new(op, ErrorKind::Refused, "the plugin refused to populate"))
+            .ok_or_else(|| Error::new(ErrorKind::Refused, "the plugin refused to populate"))
     }
 
     /// Performs the plugin's action `action_id`, which an earlier [`populate`](Self::populate) gave the app
@@ -653,13 +651,12 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
         target: Option<ContextMenuTarget>,
         action_id: Id,
     ) -> Result<(), Error> {
-        let op = Operation::ContextMenuPerform;
         let c_target = target_to_c(target);
         let call = self
             .view
             .ext()
             .perform
-            .ok_or_else(|| Error::new(op, ErrorKind::Malformed, "the plugin has no perform"))?;
+            .ok_or_else(|| Error::new(ErrorKind::Malformed, "the plugin has no perform"))?;
         // SAFETY: the plugin's own function, on the main thread; the target is null or `c_target`.
         let done = unsafe {
             call(
@@ -669,7 +666,7 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
             )
         };
         done.then_some(())
-            .ok_or_else(|| Error::new(op, ErrorKind::Refused, "the plugin refused to perform"))
+            .ok_or_else(|| Error::new(ErrorKind::Refused, "the plugin refused to perform"))
     }
 }
 

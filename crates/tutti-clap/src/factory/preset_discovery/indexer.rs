@@ -16,7 +16,7 @@ use tutti_rt_lock::Mutex;
 use tutti_rt_panic::{Fuse, Fused};
 
 use super::text;
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::preset_load::{PresetLocationOwned, path_from_bytes};
 use crate::timestamp::Timestamp;
 
@@ -200,14 +200,7 @@ impl std::fmt::Debug for CoreBox {
 }
 
 fn c_string(text: &str, reason: &'static str) -> Result<CString, Error> {
-    CString::new(text).map_err(|e| {
-        Error::with_source(
-            Operation::PresetDiscoveryCreate,
-            ErrorKind::InvalidInput,
-            reason,
-            e,
-        )
-    })
+    CString::new(text).map_err(|e| Error::with_source(ErrorKind::InvalidInput, reason, e))
 }
 
 fn optional_c(text: Option<&str>, reason: &'static str) -> Result<Option<CString>, Error> {

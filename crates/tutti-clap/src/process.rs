@@ -64,7 +64,7 @@ use tutti_units::{Frame, Losses};
 
 use crate::audio_buffer::{AudioBufferMut, AudioInput, ConstantMask};
 use crate::codec::{self, CookieKey, Decoded, Fault, InScratch};
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::events::{Event, EventBody, EventCapacity, EventFlags, PortIndex, Transport};
 use crate::plugin::{PluginPtr, PortDecl, PortLayout, Role, RoleState};
 use crate::shared::Shared;
@@ -587,7 +587,7 @@ unsafe extern "C" fn out_try_push(
 }
 
 /// The refusal of an input event the scratch could not build.
-fn fault_error(operation: Operation, fault: Fault) -> Error {
+fn fault_error(fault: Fault) -> Error {
     let reason = match fault {
         Fault::TooManyEvents => "more input events than the capacity reserved",
         Fault::OutOfRange => "an input event is outside CLAP's range",
@@ -595,11 +595,11 @@ fn fault_error(operation: Operation, fault: Fault) -> Error {
         #[cfg(feature = "unstable-drafts")]
         Fault::RawDraft => "a draft event is built from its own type, never as a raw event",
     };
-    Error::new(operation, ErrorKind::InvalidInput, reason)
+    Error::new(ErrorKind::InvalidInput, reason)
 }
 
 fn refuse(kind: ErrorKind, reason: &'static str) -> Error {
-    Error::new(Operation::Process, kind, reason)
+    Error::new(kind, reason)
 }
 
 fn invalid(reason: &'static str) -> Error {
@@ -710,7 +710,7 @@ pub(crate) fn run_process<F: Float>(
     scratch
         .events
         .fill(&events, role.capacity, key)
-        .map_err(|fault| fault_error(Operation::Process, fault))?;
+        .map_err(fault_error)?;
 
     // Pass one checks every buffer and fills the channel-pointer table; pass two builds the C buffers from
     // one pointer to that table, so no write to the table comes after a pointer into it was taken.
@@ -909,7 +909,6 @@ fn flush_with(
     flush: FlushFn,
     shared: &Shared,
     adapters: Adapters<'_>,
-    operation: Operation,
     input: Events<'_, Event<'_>>,
     output: &mut OutEvents,
 ) -> Result<(), Error> {
@@ -920,15 +919,12 @@ fn flush_with(
     } = adapters;
     let frames = u32::try_from(input.frames().get()).map_err(|_| {
         Error::new(
-            operation,
             ErrorKind::InvalidInput,
             "the input events' block does not fit u32",
         )
     })?;
     let key = shared.cookie_key();
-    scratch
-        .fill(&input, capacity, key)
-        .map_err(|fault| fault_error(operation, fault))?;
+    scratch.fill(&input, capacity, key).map_err(fault_error)?;
     let in_list = InList {
         shared: ptr::from_ref(shared),
         pointers: scratch.pointers().as_ptr(),
@@ -963,7 +959,6 @@ pub(crate) fn flush_inactive(
     flush: FlushFn,
     shared: &Shared,
     flusher: &mut Flusher,
-    operation: Operation,
     input: Events<'_, Event<'_>>,
     output: &mut OutEvents,
 ) -> Result<(), Error> {
@@ -976,7 +971,6 @@ pub(crate) fn flush_inactive(
             capacity: flusher.capacity,
             refused: &mut flusher.refused,
         },
-        operation,
         input,
         output,
     )
@@ -993,7 +987,6 @@ pub(crate) fn flush_audio(
     shared: &Shared,
     capacity: EventCapacity,
     state: &mut RoleState,
-    operation: Operation,
     input: Events<'_, Event<'_>>,
     output: &mut OutEvents,
 ) -> Result<(), Error> {
@@ -1006,7 +999,6 @@ pub(crate) fn flush_audio(
             capacity,
             refused: &mut state.refused,
         },
-        operation,
         input,
         output,
     )

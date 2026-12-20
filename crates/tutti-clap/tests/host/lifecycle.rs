@@ -3,7 +3,7 @@
 use std::sync::mpsc;
 
 use tutti_buffers::MaxBlock;
-use tutti_clap::{ErrorKind, Operation};
+use tutti_clap::ErrorKind;
 use tutti_clap_test_plugin::kind;
 use tutti_units::SampleRate;
 use tutti_units::Samples;
@@ -156,7 +156,11 @@ fn close_gives_the_plugin_back_while_another_thread_holds_the_role() {
         .close()
         .expect_err("the role is held on another thread");
     assert_eq!(plugin.error().kind(), ErrorKind::Busy);
-    assert_eq!(plugin.error().operation(), Operation::Close);
+    assert!(
+        plugin.error().reason().starts_with("close the plugin: "),
+        "{}",
+        plugin.error()
+    );
     let plugin = plugin.into_inner();
     assert!(
         lib.of_kind(kind::DESTROY).is_empty(),
@@ -242,7 +246,11 @@ fn enter_on_the_plugins_own_thread_is_the_named_main_thread_error() {
     let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
     let error = processor.enter().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::MainThread);
-    assert_eq!(error.operation(), Operation::Enter);
+    assert!(
+        error.reason().starts_with("take the audio-thread role: "),
+        "{}",
+        error
+    );
     // Nothing was taken: `enter_here` gets the role at once.
     drop(plugin.enter_here(&mut processor).unwrap().0);
     // Another thread is not the plugin's: the same processor enters there.
@@ -263,7 +271,11 @@ fn enter_here_refuses_the_processor_of_another_plugin_and_of_an_ended_activation
     let (mut second, mut second_processor) = activate(make(&entry, INSTRUMENT));
     let error = first.enter_here(&mut second_processor).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
-    assert_eq!(error.operation(), Operation::Enter);
+    assert!(
+        error.reason().starts_with("take the audio-thread role: "),
+        "{}",
+        error
+    );
     assert!(
         second.enter_here(&mut second_processor).is_ok(),
         "the refusal took nothing: the processor's own plugin enters"

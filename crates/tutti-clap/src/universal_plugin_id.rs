@@ -22,7 +22,7 @@ use std::ffi::c_char;
 use clap_sys::universal_plugin_id::clap_universal_plugin_id;
 
 #[cfg(feature = "unstable-drafts")]
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 
 /// A plugin ABI and identifier pair, owned: a closed record, a pair is all the id is.
 ///
@@ -54,14 +54,10 @@ impl UniversalPluginId {
     /// # Safety
     ///
     /// `raw`'s strings are null or NUL-terminated and live for the call.
-    pub(crate) unsafe fn read(
-        operation: Operation,
-        raw: &clap_universal_plugin_id,
-    ) -> Result<Self, Error> {
+    pub(crate) unsafe fn read(raw: &clap_universal_plugin_id) -> Result<Self, Error> {
         let text = |s: *const c_char| -> Result<String, Error> {
             if s.is_null() {
                 return Err(Error::new(
-                    operation,
                     ErrorKind::Malformed,
                     "a universal plugin id has no abi or id",
                 ));
@@ -72,7 +68,6 @@ impl UniversalPluginId {
                 .map(str::to_owned)
                 .map_err(|e| {
                     Error::with_source(
-                        operation,
                         ErrorKind::Malformed,
                         "a universal plugin id is not UTF-8",
                         e,

@@ -2,7 +2,7 @@
 //! refuses does not deserialize.
 
 use serde_json::{from_str, json, to_string, to_value};
-use tutti_clap::{ErrorKind, Operation};
+use tutti_clap::ErrorKind;
 
 use tutti_clap::events::{
     EventCapacity, NoteAddress, NoteId, NoteOn, NoteOnAddress, Pan, PortIndex, Transport,
@@ -123,7 +123,6 @@ fn ids_units_versions_flags_and_enums_round_trip() {
     let flags = ParamInfoFlags::IS_STEPPED | ParamInfoFlags::IS_ENUM;
     assert_eq!(round_trip(&flags), flags);
     assert_eq!(round_trip(&ErrorKind::Malformed), ErrorKind::Malformed);
-    assert_eq!(round_trip(&Operation::TrackInfo), Operation::TrackInfo);
     let location = PresetLocationOwned::File("/presets/a.fxp".into());
     assert_eq!(round_trip(&location), location);
 }

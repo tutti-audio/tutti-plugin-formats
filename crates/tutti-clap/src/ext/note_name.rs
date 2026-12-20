@@ -54,7 +54,7 @@ use clap_sys::ext::note_name::{CLAP_EXT_NOTE_NAME, clap_note_name, clap_plugin_n
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
 
-use crate::error::{Error, Operation};
+use crate::error::Error;
 use crate::events::PortIndex;
 use crate::ext::{View, Walk, field};
 use crate::plugin::{Main, PluginPtr};
@@ -123,7 +123,7 @@ impl<'a, C: Main> PluginNoteName<'a, C> {
     }
 
     fn read(&self, index: u32) -> Result<NoteName, Error> {
-        let malformed = |reason| Error::malformed(Operation::NoteNameGet, reason);
+        let malformed = |reason| Error::malformed(reason);
         let get = self
             .view
             .ext()

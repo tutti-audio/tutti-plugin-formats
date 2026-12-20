@@ -70,7 +70,7 @@ use clap_sys::ext::track_info::{
 use rgb::RGBA8;
 
 use crate::color;
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::audio_ports::PortType;
 use crate::ext::{View, write_field};
 use crate::plugin::{Main, PluginPtr};
@@ -178,7 +178,7 @@ impl TrackInfo {
     /// [`ErrorKind::InvalidInput`] when the name holds a NUL or is 256 bytes or more, the channel count is
     /// above `i32::MAX`, or the port type holds a NUL.
     pub(crate) fn to_c(&self) -> Result<StoredTrackInfo, Error> {
-        let invalid = |reason| Error::new(Operation::TrackInfo, ErrorKind::InvalidInput, reason);
+        let invalid = |reason| Error::new(ErrorKind::InvalidInput, reason);
         let mut info = clap_track_info {
             flags: 0,
             name: [0; 256],

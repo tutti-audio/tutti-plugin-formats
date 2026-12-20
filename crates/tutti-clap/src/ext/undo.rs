@@ -79,7 +79,7 @@ use clap_sys::ext::draft::undo::{
     clap_undo_delta_properties,
 };
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::View;
 use crate::id::Id;
 use crate::plugin::{Main, PluginPtr};
@@ -193,9 +193,8 @@ impl<C: Main> PluginUndoDelta<'_, C> {
             .can_use_delta_format_version
             .ok_or_else(|| {
                 Error::new(
-                    Operation::UndoDeltaFormat,
                     ErrorKind::Malformed,
-                    "the plugin has no can_use_delta_format_version",
+                    "ask whether an undo delta format is supported: the plugin has no can_use_delta_format_version",
                 )
             })?;
         // SAFETY: the plugin's own function, on the main thread.
@@ -238,16 +237,14 @@ impl<C: Main> PluginUndoDelta<'_, C> {
     ) -> Result<(), Error> {
         let refused = || {
             Error::new(
-                Operation::UndoDelta,
                 ErrorKind::Refused,
-                "the plugin refused the delta",
+                "apply an undo delta: the plugin refused the delta",
             )
         };
         let call = call.ok_or_else(|| {
             Error::new(
-                Operation::UndoDelta,
                 ErrorKind::Malformed,
-                "the plugin has no undo or redo",
+                "apply an undo delta: the plugin has no undo or redo",
             )
         })?;
         // SAFETY: the plugin's own function; `delta` is readable for its length.
@@ -297,9 +294,8 @@ impl<'a, C: Main> PluginUndoContext<'a, C> {
             Ok(())
         } else {
             Err(Error::new(
-                Operation::UndoContext,
                 ErrorKind::Refused,
-                "the plugin did not subscribe to the undo context",
+                "set the undo context: the plugin did not subscribe to the undo context",
             ))
         }
     }
@@ -353,9 +349,8 @@ impl<'a, C: Main> PluginUndoContext<'a, C> {
     ) -> Result<(), Error> {
         let call = call.ok_or_else(|| {
             Error::new(
-                Operation::UndoContext,
                 ErrorKind::Malformed,
-                "the plugin has no such call",
+                "set the undo context: the plugin has no such call",
             )
         })?;
         // SAFETY: the plugin's own function, on the main thread.
@@ -372,16 +367,14 @@ impl<'a, C: Main> PluginUndoContext<'a, C> {
     ) -> Result<(), Error> {
         let call = call.ok_or_else(|| {
             Error::new(
-                Operation::UndoContext,
                 ErrorKind::Malformed,
-                "the plugin has no such call",
+                "set the undo context: the plugin has no such call",
             )
         })?;
         let c_name = name.map(CString::new).transpose().map_err(|e| {
             Error::with_source(
-                Operation::UndoContext,
                 ErrorKind::InvalidInput,
-                "the name holds a NUL",
+                "set the undo context: the name holds a NUL",
                 e,
             )
         })?;

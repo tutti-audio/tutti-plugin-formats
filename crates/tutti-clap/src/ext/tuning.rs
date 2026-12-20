@@ -71,7 +71,7 @@ use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_units::Samples;
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::events::{DecodeError, PortIndex, RawEvent};
 use crate::ext::View;
 use crate::id::Id;
@@ -166,7 +166,7 @@ impl TuningInfo {
     /// [`NAME_SIZE`](crate::string_sizes::NAME_SIZE) bytes with its NUL.
     pub fn new(tuning_id: Id, name: impl Into<String>, is_dynamic: bool) -> Result<Self, Error> {
         let name = name.into();
-        let invalid = |reason| Error::new(Operation::TuningInfo, ErrorKind::InvalidInput, reason);
+        let invalid = |reason| Error::new(ErrorKind::InvalidInput, reason);
         if name.contains('\0') {
             return Err(invalid("the tuning's name holds a NUL"));
         }

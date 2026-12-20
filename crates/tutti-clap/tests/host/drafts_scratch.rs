@@ -374,7 +374,6 @@ fn a_task_on_another_thread_is_a_call_of_its_own_with_its_own_slot() {
 
 #[test]
 fn a_scratch_pool_refuses_what_cannot_be_made_with_a_named_error() {
-    use tutti_clap::Operation;
     let max = u32::MAX as usize;
     // (bytes, slots, whether the error has a source)
     let mut cases = vec![
@@ -393,7 +392,11 @@ fn a_scratch_pool_refuses_what_cannot_be_made_with_a_named_error() {
     for (bytes, slots, source) in cases {
         let error = ScratchPool::new(bytes, slots).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{bytes} x {slots}");
-        assert_eq!(error.operation(), Operation::ScratchPool);
+        assert!(
+            error.reason().starts_with("create a scratch pool: "),
+            "{}",
+            error
+        );
         assert_eq!(
             error.source().is_some(),
             source,

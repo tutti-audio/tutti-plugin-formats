@@ -132,6 +132,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         audio.stop_processing()?;
     }
     println!("peak {peak} over {blocks} block(s)");
-    plugin.deactivate().map_err(|error| error.into_error())?;
+    plugin.deactivate().map_err(|error| error.into_parts().1)?;
     Ok(())
 }

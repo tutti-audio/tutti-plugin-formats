@@ -49,7 +49,7 @@ use clap_sys::ext::render::{
     CLAP_EXT_RENDER, CLAP_RENDER_OFFLINE, CLAP_RENDER_REALTIME, clap_plugin_render,
 };
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::View;
 use crate::plugin::{Main, PluginPtr};
 
@@ -142,9 +142,8 @@ impl<C: Main> PluginRender<'_, C> {
     pub fn set(&self, mode: RenderMode) -> Result<(), Error> {
         let set = self.view.ext().set.ok_or_else(|| {
             Error::new(
-                Operation::RenderSet,
                 ErrorKind::Malformed,
-                "the plugin has no set",
+                "set the render mode: the plugin has no set",
             )
         })?;
         // SAFETY: the plugin's own function, on the main thread.
@@ -152,9 +151,8 @@ impl<C: Main> PluginRender<'_, C> {
             Ok(())
         } else {
             Err(Error::new(
-                Operation::RenderSet,
                 ErrorKind::Refused,
-                "the plugin could not apply the render mode",
+                "set the render mode: the plugin could not apply the render mode",
             ))
         }
     }

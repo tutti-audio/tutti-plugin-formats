@@ -116,7 +116,7 @@ use clap_sys::ext::params::{
 use tutti_events::Events;
 use tutti_units::ParamId;
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::events::{Cookie, Event, EventCapacity};
 use crate::ext::{View, Walk, field};
 use crate::plugin::{Audio, Inactive, Main, PluginPtr, RoleState};
@@ -381,7 +381,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     }
 
     fn read(&self, index: u32) -> Result<ParamInfo, Error> {
-        let malformed = |reason| Error::malformed(Operation::ParamsInfo, reason);
+        let malformed = |reason| Error::malformed(reason);
         let get =
             self.view.ext().get_info.ok_or_else(|| {
                 malformed("the plugin has no get_info for an index below its count")
@@ -474,9 +474,8 @@ impl<'a, C: Main> PluginParams<'a, C> {
     pub fn text_to_value(&self, id: ParamId, text: &str) -> Result<Option<f64>, Error> {
         let text = CString::new(text).map_err(|_| {
             Error::new(
-                Operation::ParamsTextToValue,
                 ErrorKind::InvalidInput,
-                "the text holds a NUL",
+                "convert parameter text: the text holds a NUL",
             )
         })?;
         let Some(convert) = self.view.ext().text_to_value else {
@@ -492,7 +491,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
 }
 
 fn no_flush(kind: ErrorKind, reason: &'static str) -> Error {
-    Error::new(Operation::ParamsFlush, kind, reason)
+    Error::new(kind, reason)
 }
 
 impl PluginParams<'_, Inactive> {
@@ -529,7 +528,6 @@ impl PluginParams<'_, Inactive> {
             flush,
             self.shared,
             flusher,
-            Operation::ParamsFlush,
             input,
             output,
         )
@@ -568,7 +566,6 @@ impl PluginParams<'_, Audio> {
             self.shared,
             *capacity,
             state,
-            Operation::ParamsFlush,
             input,
             output,
         )

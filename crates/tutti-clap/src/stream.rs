@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use clap_sys::stream::{clap_istream, clap_ostream};
 use tutti_rt_panic::{Fuse, Fused};
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::shared::Shared;
 
 /// What a panic in the app's `Write` or `Read` said.
@@ -150,34 +150,26 @@ impl<'a> Core<'a> {
     /// The end of the operation: the first failure is its error, else `accepted` decides.
     fn finish(
         self,
-        operation: Operation,
         accepted: bool,
         reasons: (&'static str, &'static str, &'static str),
     ) -> Result<(), Error> {
         let (io_reason, panic_reason, refused_reason) = reasons;
         if self.foreign.load(Ordering::Acquire) {
             return Err(Error::new(
-                operation,
                 ErrorKind::Malformed,
                 "the plugin used the stream from another thread",
             ));
         }
         match self.failure.into_inner() {
-            Some(Failure::Io(error)) => Err(Error::with_source(
-                operation,
-                ErrorKind::Io,
-                io_reason,
-                error,
-            )),
-            Some(Failure::Misused(what)) => Err(Error::new(operation, ErrorKind::Malformed, what)),
+            Some(Failure::Io(error)) => Err(Error::with_source(ErrorKind::Io, io_reason, error)),
+            Some(Failure::Misused(what)) => Err(Error::new(ErrorKind::Malformed, what)),
             Some(Failure::Panicked(message)) => Err(Error::with_source(
-                operation,
                 ErrorKind::Panicked,
                 panic_reason,
                 message,
             )),
             None if accepted => Ok(()),
-            None => Err(Error::new(operation, ErrorKind::Refused, refused_reason)),
+            None => Err(Error::new(ErrorKind::Refused, refused_reason)),
         }
     }
 }
@@ -223,9 +215,8 @@ impl<'a> OutStream<'a> {
     }
 
     /// Ends the operation the plugin answered `accepted` to.
-    pub(crate) fn finish(self, operation: Operation, accepted: bool) -> Result<(), Error> {
+    pub(crate) fn finish(self, accepted: bool) -> Result<(), Error> {
         self.core.finish(
-            operation,
             accepted,
             (
                 "the writer failed",
@@ -321,9 +312,8 @@ impl<'a> InStream<'a> {
     }
 
     /// Ends the operation the plugin answered `accepted` to.
-    pub(crate) fn finish(self, operation: Operation, accepted: bool) -> Result<(), Error> {
+    pub(crate) fn finish(self, accepted: bool) -> Result<(), Error> {
         self.core.finish(
-            operation,
             accepted,
             (
                 "the reader failed",

@@ -71,7 +71,7 @@ use bitflags::bitflags;
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::ParamId;
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::events::EventCapacity;
 use crate::ext::audio_ports::AudioPortsRescan;
 use crate::ext::context_menu::HostContextMenu;
@@ -232,9 +232,8 @@ pub struct Host {
 fn c_string(text: &str) -> Result<CString, Error> {
     CString::new(text).map_err(|e| {
         Error::with_source(
-            Operation::CreateHost,
             ErrorKind::InvalidInput,
-            "a host string holds a NUL byte",
+            "create the host: a host string holds a NUL byte",
             e,
         )
     })

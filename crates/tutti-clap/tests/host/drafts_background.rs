@@ -7,9 +7,7 @@ use tutti_clap::ErrorKind;
 use tutti_clap::ext::background_progress::Progress;
 use tutti_clap::ext::scratch_memory::ScratchPool;
 use tutti_clap::ext::state_context::StateContext;
-use tutti_clap::plugin::{
-    Active, FinishActivationError, FinishDeactivationError, Inactive, Plugin, Processor,
-};
+use tutti_clap::plugin::{Active, Inactive, Plugin, Processor, Unfinished};
 use tutti_clap_test_plugin::drafts::{ext, kind, mode, op};
 use tutti_clap_test_plugin::kind as base_kind;
 use tutti_units::{Normalized, SampleRate, Samples};
@@ -83,7 +81,7 @@ fn a_plugin_that_refuses_comes_back_inactive_with_the_refusal() {
     let error = plugin.finish(done).unwrap_err();
     assert_eq!(error.error().kind(), ErrorKind::Refused);
     // The plugin is inactive again and can be activated the ordinary way.
-    let FinishActivationError::Failed(failed) = error else {
+    let Unfinished::Failed(failed) = error else {
         panic!("the plugin's own job failed")
     };
     let (_plugin, _processor) = activate(failed.into_inner());
@@ -98,7 +96,7 @@ fn a_job_of_another_plugin_is_refused_and_the_plugin_keeps_its_own_job() {
     let foreign = second_job.run();
     let error = first.finish(foreign).unwrap_err();
     assert_eq!(error.error().kind(), ErrorKind::InvalidInput);
-    let FinishActivationError::WrongJob(wrong) = error else {
+    let Unfinished::WrongJob(wrong) = error else {
         panic!("the token was another plugin's")
     };
     // Unchanged, still activating: its own job is valid and finishes it.
@@ -124,7 +122,7 @@ fn a_deactivation_token_of_another_plugin_is_refused_and_the_plugin_keeps_its_ow
     let foreign = second_job.run();
     let error = first.finish(foreign).unwrap_err();
     assert_eq!(error.error().kind(), ErrorKind::InvalidInput);
-    let FinishDeactivationError::WrongJob(wrong) = error else {
+    let Unfinished::WrongJob(wrong) = error else {
         panic!("the token was another plugin's")
     };
     let first = wrong.into_inner();
@@ -175,7 +173,7 @@ fn a_refused_activation_ends_the_scratch_reservation_it_made() {
         1,
         "the reservation was accepted"
     );
-    let FinishActivationError::Failed(failed) = plugin.finish(done).unwrap_err() else {
+    let Unfinished::Failed(failed) = plugin.finish(done).unwrap_err() else {
         panic!("the plugin refused")
     };
     // The next activation makes no reservation: access in `process` is null.

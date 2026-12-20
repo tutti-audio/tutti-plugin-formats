@@ -52,7 +52,7 @@ use tutti_units::ParamId;
 use rgb::RGBA8;
 
 use crate::color;
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::View;
 use crate::plugin::{Main, PluginPtr};
 
@@ -123,14 +123,7 @@ pub struct PluginParamIndication<'a, C> {
 
 fn optional_text(text: Option<&str>, reason: &'static str) -> Result<Option<CString>, Error> {
     text.map(|t| {
-        CString::new(t).map_err(|e| {
-            Error::with_source(
-                Operation::ParamIndicationSetMapping,
-                ErrorKind::InvalidInput,
-                reason,
-                e,
-            )
-        })
+        CString::new(t).map_err(|e| Error::with_source(ErrorKind::InvalidInput, reason, e))
     })
     .transpose()
 }
@@ -166,9 +159,8 @@ impl<C: Main> PluginParamIndication<'_, C> {
         let description = optional_text(description, "the description holds a NUL")?;
         let Some(set) = self.view.ext().set_mapping else {
             return Err(Error::new(
-                Operation::ParamIndicationSetMapping,
                 ErrorKind::Malformed,
-                "the plugin has no set_mapping",
+                "set a parameter mapping: the plugin has no set_mapping",
             ));
         };
         let color = color.map(color::to_c);
@@ -200,9 +192,8 @@ impl<C: Main> PluginParamIndication<'_, C> {
     ) -> Result<(), Error> {
         let Some(set) = self.view.ext().set_automation else {
             return Err(Error::new(
-                Operation::ParamIndicationSetAutomation,
                 ErrorKind::Malformed,
-                "the plugin has no set_automation",
+                "set a parameter automation: the plugin has no set_automation",
             ));
         };
         let color = color.map(color::to_c);

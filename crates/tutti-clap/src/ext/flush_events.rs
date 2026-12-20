@@ -59,7 +59,7 @@ use std::marker::PhantomData;
 use clap_sys::ext::draft::flush_events::{CLAP_EXT_FLUSH_EVENTS, clap_plugin_flush_events};
 use tutti_events::Events;
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::events::Event;
 use crate::ext::View;
 use crate::ext::params::Flush;
@@ -103,7 +103,7 @@ impl<'a, C> PluginFlushEvents<'a, C> {
 }
 
 fn no_flush(kind: ErrorKind, reason: &'static str) -> Error {
-    Error::new(Operation::FlushEventsFlush, kind, reason)
+    Error::new(kind, reason)
 }
 
 impl PluginFlushEvents<'_, Inactive> {
@@ -137,7 +137,6 @@ impl PluginFlushEvents<'_, Inactive> {
             flush,
             self.shared,
             flusher,
-            Operation::FlushEventsFlush,
             input,
             output,
         )
@@ -173,7 +172,6 @@ impl PluginFlushEvents<'_, Audio> {
             self.shared,
             *capacity,
             state,
-            Operation::FlushEventsFlush,
             input,
             output,
         )

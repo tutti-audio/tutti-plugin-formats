@@ -6,6 +6,7 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use tutti_clap::ErrorKind;
 use tutti_clap::ext::gui::{Embedding, GuiSize, HostGui, WindowApi};
 use tutti_clap::host::{Changed, Host};
 use tutti_clap::plugin::{Inactive, InstanceId, Plugin};
@@ -13,7 +14,6 @@ use tutti_clap::raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WaylandWindowHandle,
     Win32WindowHandle, WindowHandle, XcbWindowHandle, XlibWindowHandle,
 };
-use tutti_clap::{ErrorKind, Operation};
 use tutti_clap_test_plugin::ui::gui_op;
 use tutti_clap_test_plugin::{Record, fault, kind, op};
 
@@ -189,7 +189,11 @@ fn an_embedded_gui_forwards_each_call_with_its_arguments() {
     for scale in [f64::NAN, 0.0, -1.0, f64::INFINITY] {
         let error = gui.set_scale(scale).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{scale}");
-        assert_eq!(error.operation(), Operation::GuiSetScale);
+        assert!(
+            error.reason() == "the scale is not a positive finite number",
+            "{}",
+            error
+        );
     }
     assert!(gui.can_resize().unwrap());
     let hints = gui.resize_hints().unwrap().expect("the plugin gave hints");
@@ -876,5 +880,9 @@ fn the_webview_api_is_a_name_and_a_gui_for_it_needs_the_drafts() {
         .create(Some(WindowApi::Webview), Embedding::Embedded)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
-    assert_eq!(error.operation(), Operation::GuiCreate);
+    assert!(
+        error.reason().contains("needs unstable-drafts"),
+        "{}",
+        error
+    );
 }

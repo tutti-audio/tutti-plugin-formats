@@ -14,7 +14,7 @@
 //!
 //! Errors go into `Box<dyn Error + Send + Sync>`. [`Error`] does; the errors that hand a plugin back
 //! (`activate`, `deactivate`, `close`) do not, because they hold the plugin, so each of those calls is
-//! followed by `.map_err(Error::from)?`, which drops the plugin and keeps the cause.
+//! followed by `.map_err(|failed| failed.into_parts().1)?`, which drops the plugin and keeps the cause.
 
 use std::error::Error as StdError;
 use std::f32::consts::TAU;
@@ -24,7 +24,6 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use tutti_clap::Error;
 use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
 use tutti_clap::entry::Entry;
 use tutti_clap::events::{Event, EventBody, EventCapacity, ParamValue};
@@ -108,7 +107,7 @@ fn start(plugin: Plugin<Inactive>, shape: Shape) -> Result<Running, BoxError> {
             MaxBlock::new(Samples::new(BLOCK)).ok_or("block size")?,
             EventCapacity::new(EVENTS_PER_BLOCK, 256),
         )
-        .map_err(Error::from)?;
+        .map_err(|failed| failed.into_parts().1)?;
     let (changes, queue) = mpsc::sync_channel(QUEUE);
     let stop = Arc::new(AtomicBool::new(false));
     let blocks = Arc::new(AtomicU64::new(0));
@@ -133,7 +132,10 @@ fn stop(running: Running) -> Result<(Plugin<Inactive>, f32), BoxError> {
         .join()
         .map_err(|_| "the audio thread panicked")??;
     // `deactivate` waits for no block: the audio thread has ended, so the role is free.
-    let plugin = running.plugin.deactivate().map_err(Error::from)?;
+    let plugin = running
+        .plugin
+        .deactivate()
+        .map_err(|failed| failed.into_parts().1)?;
     // The processor of the ended activation is dropped here, on a control thread.
     drop(processor);
     Ok((plugin, peak))
@@ -300,7 +302,7 @@ fn main() -> Result<(), BoxError> {
     }
 
     let (plugin, peak) = stop(running)?;
-    plugin.close().map_err(Error::from)?;
+    plugin.close().map_err(|failed| failed.into_parts().1)?;
     println!(
         "{BLOCKS} blocks, {restarts} restart(s), {changes_sent} parameter change(s) sent, peak {peak}"
     );

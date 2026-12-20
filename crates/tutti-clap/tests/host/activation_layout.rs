@@ -2,9 +2,9 @@
 //! pair the plugin did not declare.
 
 use tutti_buffers::{ChannelCount, PlanesMut};
+use tutti_clap::ErrorKind;
 use tutti_clap::audio_buffer::{AudioBufferMut, AudioInput};
 use tutti_clap::process::Process;
-use tutti_clap::{ErrorKind, Operation};
 use tutti_clap_test_plugin::{kind, ports_fault};
 use tutti_units::Samples;
 
@@ -13,7 +13,7 @@ use crate::process::start_here;
 
 fn try_activate(
     plugin: tutti_clap::plugin::Plugin<tutti_clap::plugin::Inactive>,
-) -> Result<(), tutti_clap::ActivateError> {
+) -> Result<(), tutti_clap::Failed<tutti_clap::plugin::Inactive>> {
     plugin
         .activate(
             tutti_units::SampleRate::new(48_000.0).unwrap(),
@@ -43,7 +43,11 @@ fn a_port_with_more_channels_than_a_buffer_holds_is_refused_at_activate_as_malfo
             (true, Ok(())) => {}
             (false, Err(error)) => {
                 assert_eq!(error.error().kind(), ErrorKind::Malformed, "{channels}");
-                assert_eq!(error.error().operation(), Operation::Activate);
+                assert!(
+                    error.error().reason().starts_with("activate: "),
+                    "{}",
+                    error.error()
+                );
                 assert!(
                     lib.of_kind(kind::ACTIVATE).is_empty(),
                     "{channels}: the plugin was never activated"

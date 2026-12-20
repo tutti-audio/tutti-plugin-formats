@@ -105,7 +105,7 @@ use clap_sys::ext::gui::{
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::View;
 use crate::plugin::{InstanceId, Main, PluginPtr};
 use crate::shared::{GUI_EMBEDDED, GUI_FLOATING, GUI_NONE, Shared};
@@ -457,23 +457,20 @@ pub struct PluginGui<'a, C> {
     _context: PhantomData<C>,
 }
 
-fn invalid(operation: Operation, reason: &'static str) -> Error {
-    Error::new(operation, ErrorKind::InvalidInput, reason)
+fn invalid(reason: &'static str) -> Error {
+    Error::new(ErrorKind::InvalidInput, reason)
 }
 
-fn refused(operation: Operation, reason: &'static str) -> Error {
-    Error::new(operation, ErrorKind::Refused, reason)
+fn refused(reason: &'static str) -> Error {
+    Error::new(ErrorKind::Refused, reason)
 }
 
-fn malformed(operation: Operation, reason: &'static str) -> Error {
-    Error::new(operation, ErrorKind::Malformed, reason)
+fn malformed(reason: &'static str) -> Error {
+    Error::new(ErrorKind::Malformed, reason)
 }
 
 /// The `clap_window` of a raw handle: its api name and the handle's value.
-fn clap_window_of(
-    operation: Operation,
-    raw: RawWindowHandle,
-) -> Result<(&'static CStr, clap_window_handle), Error> {
+fn clap_window_of(raw: RawWindowHandle) -> Result<(&'static CStr, clap_window_handle), Error> {
     let none = ptr::null_mut::<c_void>();
     let mut specific = clap_window_handle { ptr: none };
     let api = match raw {
@@ -491,7 +488,7 @@ fn clap_window_of(
         }
         RawWindowHandle::Xlib(handle) => {
             if handle.window == 0 {
-                return Err(invalid(operation, "an Xlib window id of 0 is no window"));
+                return Err(invalid("an Xlib window id of 0 is no window"));
             }
             specific.x11 = handle.window;
             CLAP_WINDOW_API_X11
@@ -502,13 +499,11 @@ fn clap_window_of(
         }
         RawWindowHandle::Wayland(_) => {
             return Err(invalid(
-                operation,
                 "gui.h does not support a Wayland window: embedding is not supported there",
             ));
         }
         _ => {
             return Err(invalid(
-                operation,
                 "the window's handle is of a kind no CLAP window api carries",
             ));
         }
@@ -531,21 +526,21 @@ impl<'a, C> PluginGui<'a, C> {
     }
 
     /// The created gui's embedding, or the refusal of `operation`.
-    fn created(&self, operation: Operation) -> Result<Embedding, Error> {
+    fn created(&self) -> Result<Embedding, Error> {
         self.slot
             .embedding
-            .ok_or_else(|| invalid(operation, "no gui was created"))
+            .ok_or_else(|| invalid("no gui was created"))
     }
 
     /// Refuses `operation` unless the gui was created with `needed`.
-    fn require(&self, operation: Operation, needed: Embedding) -> Result<(), Error> {
-        let have = self.created(operation)?;
+    fn require(&self, needed: Embedding) -> Result<(), Error> {
+        let have = self.created()?;
         if have == needed {
             Ok(())
         } else if needed == Embedding::Embedded {
-            Err(invalid(operation, "the gui is floating"))
+            Err(invalid("the gui is floating"))
         } else {
-            Err(invalid(operation, "the gui is embedded"))
+            Err(invalid("the gui is embedded"))
         }
     }
 }
@@ -558,15 +553,14 @@ impl<C: Main> PluginGui<'_, C> {
     /// [`ErrorKind::InvalidInput`] when the api's name holds a NUL; [`ErrorKind::Malformed`] when the plugin
     /// has no `is_api_supported`.
     pub fn is_api_supported(&self, api: WindowApi, embedding: Embedding) -> Result<bool, Error> {
-        let op = Operation::GuiIsApiSupported;
         let call = self
             .view
             .ext()
             .is_api_supported
-            .ok_or_else(|| malformed(op, "the plugin has no is_api_supported"))?;
+            .ok_or_else(|| malformed("the plugin has no is_api_supported"))?;
         let name = api
             .to_c()
-            .ok_or_else(|| invalid(op, "the api's name holds a NUL"))?;
+            .ok_or_else(|| invalid("the api's name holds a NUL"))?;
         // SAFETY: the plugin's own function, on the main thread, with a NUL-terminated name.
         Ok(unsafe { call(self.view.plugin(), name.as_ptr(), embedding.is_floating()) })
     }
@@ -597,33 +591,31 @@ impl<C: Main> PluginGui<'_, C> {
     /// without it); [`ErrorKind::Malformed`] when the plugin has no `create`; [`ErrorKind::Refused`] when the
     /// plugin returns false.
     pub fn create(&mut self, api: Option<WindowApi>, embedding: Embedding) -> Result<(), Error> {
-        let op = Operation::GuiCreate;
         if self.slot.is_created() {
-            return Err(invalid(op, "a gui exists already"));
+            return Err(invalid("a gui exists already"));
         }
         #[cfg(not(feature = "unstable-drafts"))]
         if matches!(api, Some(WindowApi::Webview)) {
             return Err(invalid(
-                op,
                 "the webview api is a draft: it needs unstable-drafts",
             ));
         }
         #[cfg(feature = "unstable-drafts")]
         if matches!(api, Some(WindowApi::Webview)) && embedding == Embedding::Floating {
-            return Err(invalid(op, "a webview gui is embedded"));
+            return Err(invalid("a webview gui is embedded"));
         }
         let name = match (&api, embedding) {
             (None, Embedding::Embedded) => {
-                return Err(invalid(op, "an embedded window needs an api"));
+                return Err(invalid("an embedded window needs an api"));
             }
             (None, Embedding::Floating) => None,
             (Some(api), _) => Some(
                 api.to_c()
-                    .ok_or_else(|| invalid(op, "the api's name holds a NUL"))?,
+                    .ok_or_else(|| invalid("the api's name holds a NUL"))?,
             ),
         };
         let Some(call) = self.view.ext().create else {
-            return Err(malformed(op, "the plugin has no create"));
+            return Err(malformed("the plugin has no create"));
         };
         // The plugin may call the host's gui requests (and `webview.send`) from `create`: they see the
         // embedding and the webview.
@@ -650,7 +642,7 @@ impl<C: Main> PluginGui<'_, C> {
             self.shared
                 .gui_webview
                 .store(false, std::sync::atomic::Ordering::Release);
-            return Err(refused(op, "the plugin refused to create its gui"));
+            return Err(refused("the plugin refused to create its gui"));
         }
         self.slot.embedding = Some(embedding);
         self.slot.api = api;
@@ -673,12 +665,11 @@ impl<C: Main> PluginGui<'_, C> {
     /// [`ErrorKind::InvalidInput`] when `scale` is not a positive finite number or no gui exists;
     /// [`ErrorKind::Malformed`] when the plugin has no `set_scale`.
     pub fn set_scale(&mut self, scale: f64) -> Result<bool, Error> {
-        let op = Operation::GuiSetScale;
         if !(scale.is_finite() && scale > 0.0) {
-            return Err(invalid(op, "the scale is not a positive finite number"));
+            return Err(invalid("the scale is not a positive finite number"));
         }
         if !self.slot.is_created() {
-            return Err(invalid(op, "no gui was created"));
+            return Err(invalid("no gui was created"));
         }
         // gui.h: Cocoa and UIKit use logical sizes, and the host does not call `set_scale()` there.
         if matches!(self.slot.api, Some(WindowApi::Cocoa | WindowApi::UiKit)) {
@@ -691,7 +682,7 @@ impl<C: Main> PluginGui<'_, C> {
             .view
             .ext()
             .set_scale
-            .ok_or_else(|| malformed(op, "the plugin has no set_scale"))?;
+            .ok_or_else(|| malformed("the plugin has no set_scale"))?;
         // SAFETY: the plugin's own function, on the main thread, with a gui created.
         Ok(unsafe { call(self.view.plugin(), scale) })
     }
@@ -721,8 +712,7 @@ impl<C: Main> PluginGui<'_, C> {
     ///
     /// [`ErrorKind::InvalidInput`] on a floating gui or before [`create`](Self::create).
     pub fn can_resize(&self) -> Result<bool, Error> {
-        let op = Operation::GuiCanResize;
-        self.require(op, Embedding::Embedded)?;
+        self.require(Embedding::Embedded)?;
         // SAFETY: the plugin's own function, on the main thread, with an embedded gui created.
         Ok(self
             .view
@@ -739,7 +729,7 @@ impl<C: Main> PluginGui<'_, C> {
     ///
     /// [`ErrorKind::InvalidInput`] on a floating gui or before [`create`](Self::create).
     pub fn resize_hints(&self) -> Result<Option<ResizeHints>, Error> {
-        self.require(Operation::GuiResizeHints, Embedding::Embedded)?;
+        self.require(Embedding::Embedded)?;
         let Some(call) = self.view.ext().get_resize_hints else {
             return Ok(None);
         };
@@ -768,7 +758,7 @@ impl<C: Main> PluginGui<'_, C> {
     ///
     /// [`ErrorKind::InvalidInput`] on a floating gui or before [`create`](Self::create).
     pub fn adjust_size(&self, size: GuiSize) -> Result<Option<GuiSize>, Error> {
-        self.require(Operation::GuiAdjustSize, Embedding::Embedded)?;
+        self.require(Embedding::Embedded)?;
         let Some(call) = self.view.ext().adjust_size else {
             return Ok(None);
         };
@@ -792,17 +782,16 @@ impl<C: Main> PluginGui<'_, C> {
     /// [`ErrorKind::Refused`] when the plugin could not resize; [`ErrorKind::Malformed`] when it has no
     /// `set_size`.
     pub fn set_size(&mut self, size: GuiSize) -> Result<(), Error> {
-        let op = Operation::GuiSetSize;
-        self.require(op, Embedding::Embedded)?;
+        self.require(Embedding::Embedded)?;
         let call = self
             .view
             .ext()
             .set_size
-            .ok_or_else(|| malformed(op, "the plugin has no set_size"))?;
+            .ok_or_else(|| malformed("the plugin has no set_size"))?;
         // SAFETY: the plugin's own function, on the main thread, with an embedded gui created.
         let done = unsafe { call(self.view.plugin(), size.width, size.height) };
         done.then_some(())
-            .ok_or_else(|| refused(op, "the plugin could not resize its window"))
+            .ok_or_else(|| refused("the plugin could not resize its window"))
     }
 
     /// Embeds the plugin's window in `window` (`set_parent`, `[main-thread & !floating]`).
@@ -823,7 +812,7 @@ impl<C: Main> PluginGui<'_, C> {
     /// [`ErrorKind::Malformed`] when the plugin has no `set_parent`; [`ErrorKind::Refused`] when the plugin
     /// returns false.
     pub fn set_parent(&mut self, window: impl HasWindowHandle + 'static) -> Result<(), Error> {
-        self.attach(Operation::GuiSetParent, Embedding::Embedded, window)
+        self.attach(Embedding::Embedded, window)
     }
 
     /// Gives a webview gui its parent (`set_parent`, `[main-thread & !floating]`): a `clap_window` of api
@@ -838,16 +827,15 @@ impl<C: Main> PluginGui<'_, C> {
     #[cfg(feature = "unstable-drafts")]
     #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
     pub fn set_parent_webview(&mut self) -> Result<(), Error> {
-        let op = Operation::GuiSetParent;
-        self.require(op, Embedding::Embedded)?;
+        self.require(Embedding::Embedded)?;
         if self.slot.api != Some(WindowApi::Webview) {
-            return Err(invalid(op, "the gui was not created for a webview"));
+            return Err(invalid("the gui was not created for a webview"));
         }
         if self.slot.webview_parented {
-            return Err(invalid(op, "the webview already has its parent"));
+            return Err(invalid("the webview already has its parent"));
         }
         let Some(call) = self.view.ext().set_parent else {
-            return Err(malformed(op, "the plugin has no set_parent"));
+            return Err(malformed("the plugin has no set_parent"));
         };
         let c_window = clap_window {
             api: clap_sys::ext::draft::webview::CLAP_WINDOW_API_WEBVIEW.as_ptr(),
@@ -860,7 +848,7 @@ impl<C: Main> PluginGui<'_, C> {
             self.slot.webview_parented = true;
             Ok(())
         } else {
-            Err(refused(op, "the plugin refused the webview parent"))
+            Err(refused("the plugin refused the webview parent"))
         }
     }
 
@@ -872,28 +860,26 @@ impl<C: Main> PluginGui<'_, C> {
     /// As [`set_parent`](Self::set_parent), with `set_transient` as the plugin's call, and
     /// [`ErrorKind::InvalidInput`] on an embedded gui.
     pub fn set_transient(&mut self, window: impl HasWindowHandle + 'static) -> Result<(), Error> {
-        self.attach(Operation::GuiSetTransient, Embedding::Floating, window)
+        self.attach(Embedding::Floating, window)
     }
 
     fn attach(
         &mut self,
-        op: Operation,
         needed: Embedding,
         window: impl HasWindowHandle + 'static,
     ) -> Result<(), Error> {
-        self.require(op, needed)?;
+        self.require(needed)?;
         let raw = window
             .window_handle()
             .map_err(|e| {
-                Error::with_source(op, ErrorKind::InvalidInput, "the window gives no handle", e)
+                Error::with_source(ErrorKind::InvalidInput, "the window gives no handle", e)
             })?
             .as_raw();
-        let (api, specific) = clap_window_of(op, raw)?;
+        let (api, specific) = clap_window_of(raw)?;
         if let Some(created) = &self.slot.api
             && created.as_str().as_bytes() != api.to_bytes()
         {
             return Err(invalid(
-                op,
                 "the window's api is not the one the gui was created for",
             ));
         }
@@ -904,7 +890,7 @@ impl<C: Main> PluginGui<'_, C> {
             ext.set_transient
         };
         let Some(call) = call else {
-            return Err(malformed(op, "the plugin has no such call"));
+            return Err(malformed("the plugin has no such call"));
         };
         let c_window = clap_window {
             api: api.as_ptr(),
@@ -914,7 +900,7 @@ impl<C: Main> PluginGui<'_, C> {
         // call returns, and the window it names is kept in the slot below, which outlives the plugin's use.
         let taken = unsafe { call(self.view.plugin(), &raw const c_window) };
         if !taken {
-            return Err(refused(op, "the plugin refused the window"));
+            return Err(refused("the plugin refused the window"));
         }
         // The plugin now holds the new handle: the previous window drops here, after the call returned.
         self.slot.window = Some(Box::new(window));
@@ -928,9 +914,8 @@ impl<C: Main> PluginGui<'_, C> {
     /// [`ErrorKind::InvalidInput`] on an embedded gui, before [`create`](Self::create), or when the title
     /// holds a NUL. A plugin with no `suggest_title` is not called and the call succeeds.
     pub fn suggest_title(&mut self, title: &str) -> Result<(), Error> {
-        let op = Operation::GuiSuggestTitle;
-        self.require(op, Embedding::Floating)?;
-        let title = CString::new(title).map_err(|_| invalid(op, "the title holds a NUL byte"))?;
+        self.require(Embedding::Floating)?;
+        let title = CString::new(title).map_err(|_| invalid("the title holds a NUL byte"))?;
         if let Some(call) = self.view.ext().suggest_title {
             // SAFETY: the plugin's own function, on the main thread, with a NUL-terminated title.
             unsafe { call(self.view.plugin(), title.as_ptr()) };
@@ -945,7 +930,7 @@ impl<C: Main> PluginGui<'_, C> {
     /// [`ErrorKind::InvalidInput`] before [`create`](Self::create); [`ErrorKind::Refused`] when the plugin
     /// returns false; [`ErrorKind::Malformed`] when it has no `show`.
     pub fn show(&mut self) -> Result<(), Error> {
-        self.visibility(Operation::GuiShow, self.view.ext().show)
+        self.visibility(self.view.ext().show)
     }
 
     /// Hides the window (`hide`): its resources stay.
@@ -954,20 +939,19 @@ impl<C: Main> PluginGui<'_, C> {
     ///
     /// As [`show`](Self::show).
     pub fn hide(&mut self) -> Result<(), Error> {
-        self.visibility(Operation::GuiHide, self.view.ext().hide)
+        self.visibility(self.view.ext().hide)
     }
 
     fn visibility(
         &self,
-        op: Operation,
         call: Option<unsafe extern "C" fn(*const clap_sys::plugin::clap_plugin) -> bool>,
     ) -> Result<(), Error> {
-        self.created(op)?;
-        let call = call.ok_or_else(|| malformed(op, "the plugin has no such function"))?;
+        self.created()?;
+        let call = call.ok_or_else(|| malformed("the plugin has no such function"))?;
         // SAFETY: the plugin's own function, on the main thread, with a gui created.
         let done = unsafe { call(self.view.plugin()) };
         done.then_some(())
-            .ok_or_else(|| refused(op, "the plugin refused"))
+            .ok_or_else(|| refused("the plugin refused"))
     }
 }
 

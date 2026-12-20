@@ -48,7 +48,7 @@ use std::marker::PhantomData;
 
 use clap_sys::ext::draft::params_origin::{CLAP_EXT_PARAMS_ORIGIN, clap_plugin_params_origin};
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::View;
 use crate::ext::params::{ParamInfo, ParamInfoFlags};
 use crate::plugin::{Main, PluginPtr};
@@ -84,7 +84,7 @@ impl<C: Main> PluginParamsOrigin<'_, C> {
     /// the host must not ask for one); [`ErrorKind::Refused`] when the plugin answers a value that is not
     /// finite, outside `[min_value, max_value]`, or not an integer for an `IS_STEPPED` parameter.
     pub fn get(&mut self, param: &ParamInfo) -> Result<Option<f64>, Error> {
-        let error = |kind, reason| Error::new(Operation::ParamsOriginGet, kind, reason);
+        let error = |kind, reason| Error::new(kind, reason);
         if param.flags.contains(ParamInfoFlags::IS_ENUM) {
             return Err(error(
                 ErrorKind::InvalidInput,

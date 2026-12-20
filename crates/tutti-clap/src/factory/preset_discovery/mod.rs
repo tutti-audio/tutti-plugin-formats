@@ -62,7 +62,7 @@ use clap_sys::factory::preset_discovery::{
 };
 
 use crate::entry::Entry;
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::preset_load::{PresetLocation, path_to_c};
 use crate::version::Version;
 
@@ -132,9 +132,8 @@ impl Iterator for ProviderDescriptors<'_, '_> {
         self.next += 1;
         let refused = || {
             Error::new(
-                Operation::Descriptor,
                 ErrorKind::Malformed,
-                "the factory has no descriptor for an index below its count",
+                "read a descriptor: the factory has no descriptor for an index below its count",
             )
         };
         let Some(get) = self.factory.vtable().get_descriptor else {
@@ -239,12 +238,11 @@ impl<'a> PresetDiscoveryFactory<'a> {
         indexer: &IndexerInfo,
         provider_id: &str,
     ) -> Result<Provider<Created>, Error> {
-        let error = |kind, reason| Error::new(Operation::PresetDiscoveryCreate, kind, reason);
+        let error = |kind, reason| Error::new(kind, reason);
         let id = CString::new(provider_id).map_err(|e| {
             Error::with_source(
-                Operation::PresetDiscoveryCreate,
                 ErrorKind::InvalidInput,
-                "the provider id holds a NUL",
+                "create a preset provider: the provider id holds a NUL",
                 e,
             )
         })?;
@@ -298,17 +296,15 @@ unsafe fn read_descriptor(
     };
     let utf8 = |source| {
         Error::with_source(
-            Operation::Descriptor,
             ErrorKind::Malformed,
-            "a provider descriptor string is not UTF-8",
+            "read a descriptor: a provider descriptor string is not UTF-8",
             source,
         )
     };
     let missing = || {
         Error::new(
-            Operation::Descriptor,
             ErrorKind::Malformed,
-            "a provider descriptor has no id or name",
+            "read a descriptor: a provider descriptor has no id or name",
         )
     };
     // SAFETY: the caller's contract covers every string of the descriptor.
@@ -405,9 +401,8 @@ impl Provider<Created> {
     pub fn init(self) -> Result<(Provider<Ready>, Declarations), Error> {
         let init = self.inner.vtable().init.ok_or_else(|| {
             Error::new(
-                Operation::PresetDiscoveryInit,
                 ErrorKind::Malformed,
-                "the provider has no init",
+                "initialize a preset provider: the provider has no init",
             )
         })?;
         self.inner.core.open();
@@ -416,9 +411,8 @@ impl Provider<Created> {
         let declarations = self.inner.core.close();
         if !ok {
             return Err(Error::new(
-                Operation::PresetDiscoveryInit,
                 ErrorKind::Refused,
-                "the provider's init returned false",
+                "initialize a preset provider: the provider's init returned false",
             ));
         }
         let ready = Provider {
@@ -479,17 +473,15 @@ impl Provider<Ready> {
         receiver: &mut dyn MetadataReceiver,
     ) -> Result<(), Error> {
         let (kind, path) = match location {
-            PresetLocation::File(path) => (
-                CLAP_PRESET_DISCOVERY_LOCATION_FILE,
-                Some(path_to_c(path, Operation::PresetDiscoveryMetadata)?),
-            ),
+            PresetLocation::File(path) => {
+                (CLAP_PRESET_DISCOVERY_LOCATION_FILE, Some(path_to_c(path)?))
+            }
             PresetLocation::Plugin => (CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, None),
         };
         let Some(get_metadata) = self.inner.vtable().get_metadata else {
             return Err(Error::new(
-                Operation::PresetDiscoveryMetadata,
                 ErrorKind::Malformed,
-                "the provider has no get_metadata",
+                "read preset metadata: the provider has no get_metadata",
             ));
         };
         let call = Call::new(receiver);
@@ -505,20 +497,18 @@ impl Provider<Ready> {
             )
         };
         let outcome = call.finish();
-        let fail = |kind, reason| Error::new(Operation::PresetDiscoveryMetadata, kind, reason);
+        let fail = |kind, reason| Error::new(kind, reason);
         if let Some(message) = outcome.panic {
             return Err(Error::with_source(
-                Operation::PresetDiscoveryMetadata,
                 ErrorKind::Panicked,
-                "the metadata receiver panicked",
+                "read preset metadata: the metadata receiver panicked",
                 message,
             ));
         }
         if let Some(source) = outcome.bad_text {
             return Err(Error::with_source(
-                Operation::PresetDiscoveryMetadata,
                 ErrorKind::Malformed,
-                "the provider sent a string that is not UTF-8",
+                "read preset metadata: the provider sent a string that is not UTF-8",
                 source,
             ));
         }

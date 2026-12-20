@@ -55,7 +55,7 @@ use clap_sys::ext::ambisonic::{
 };
 use tutti_buffers::{AmbisonicFormat, AmbisonicOrder};
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::View;
 use crate::ext::audio_ports::Direction;
 use crate::plugin::{Main, PluginPtr};
@@ -244,9 +244,8 @@ impl<C: Main> PluginAmbisonic<'_, C> {
     pub fn is_config_supported(&self, config: &AmbisonicConfig) -> Result<bool, Error> {
         let supported = self.view.ext().is_config_supported.ok_or_else(|| {
             Error::new(
-                Operation::AmbisonicConfigSupported,
                 ErrorKind::Malformed,
-                "the plugin has no is_config_supported",
+                "ask whether an ambisonic config is supported: the plugin has no is_config_supported",
             )
         })?;
         let raw = config.to_c();

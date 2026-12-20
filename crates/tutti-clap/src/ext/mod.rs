@@ -39,8 +39,8 @@
 //! (`include/clap/ext/draft`). A draft may change in any CLAP release, and so may its binding: it is outside
 //! this crate's semver promise. Each draft module follows the same shapes as a stable one (a
 //! `Plugin<Name><'_, C>` view, a [`HostExtensions`](crate::host::HostExtensions) flag or a
-//! [`Host`](crate::host::Host) builder for the host side, an [`Error`](crate::Error) with an
-//! [`Operation`](crate::error::Operation) of its own), and its page names the thread and state each call
+//! [`Host`](crate::host::Host) builder for the host side, an [`Error`](crate::Error) with a reason
+//! that names the call), and its page names the thread and state each call
 //! needs. A draft whose host side carries a duty reaches the app as a
 //! [`Notices`](crate::host::Notices) field, a [`Changed`](crate::host::Changed) or
 //! [`Requests`](crate::host::Requests) flag, or a [`HostEvent`](crate::host::HostEvent) variant, and the page

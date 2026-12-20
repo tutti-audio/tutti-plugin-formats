@@ -80,7 +80,7 @@ use tutti_units::{Losses, SampleRate};
 
 use crate::callbacks::{HostHandle, MainState};
 use crate::entry::Entry;
-use crate::error::{ActivateError, CloseError, DeactivateError, Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind, Failed};
 use crate::events::EventCapacity;
 use crate::ext::ambisonic::PluginAmbisonic;
 use crate::ext::audio_ports::PluginAudioPorts;
@@ -193,9 +193,8 @@ impl fmt::Display for Descriptor {
 
 fn utf8_error(source: std::str::Utf8Error) -> Error {
     Error::with_source(
-        Operation::Descriptor,
         ErrorKind::Malformed,
-        "a descriptor string is not UTF-8",
+        "read a descriptor: a descriptor string is not UTF-8",
         source,
     )
 }
@@ -226,16 +225,14 @@ pub(crate) unsafe fn read_descriptor(
     };
     let missing = || {
         Error::new(
-            Operation::Descriptor,
             ErrorKind::Malformed,
-            "a descriptor has no id or name",
+            "read a descriptor: a descriptor has no id or name",
         )
     };
     let version = Version::from_raw(d.clap_version);
     if !version.is_compatible() {
         return Err(Error::incompatible(
-            Operation::Descriptor,
-            "a descriptor's clap_version is not compatible",
+            "read a descriptor: a descriptor's clap_version is not compatible",
             version,
         ));
     }
@@ -600,7 +597,7 @@ impl<S: State> fmt::Debug for Plugin<S> {
 }
 
 fn calling(kind: ErrorKind, what: &'static str) -> Error {
-    Error::new(Operation::CreatePlugin, kind, what)
+    Error::new(kind, what)
 }
 
 impl Inner {
@@ -623,13 +620,7 @@ impl Inner {
         let Some(role) = self.role.clone() else {
             return Ok(());
         };
-        let busy = || {
-            Error::new(
-                Operation::Deactivate,
-                ErrorKind::Busy,
-                "the audio-thread role is held",
-            )
-        };
+        let busy = || Error::new(ErrorKind::Busy, "deactivate: the audio-thread role is held");
         if self.shared.holds_via_enter() {
             // This thread forgot an `AudioThread`: waiting for it could never end.
             return Err(busy());
@@ -941,12 +932,11 @@ impl<S: State> Plugin<S> {
     ///
     /// # Errors
     ///
-    /// A [`CloseError`] giving the plugin back ([`ErrorKind::Busy`]) while another thread holds its
+    /// A [`Failed`] giving the plugin back ([`ErrorKind::Busy`]) while another thread holds its
     /// [`AudioThread`], or this one forgot it, or a background job is in flight: retry later.
     ///
-    /// `CloseError` is `!Send`: in a function that returns [`Error`], `?` converts it (dropping the plugin,
-    /// which is then dropped here and waits as `Drop` does); into `anyhow` or `Box<dyn Error + Send + Sync>`
-    /// write `.map_err(Error::from)?`; to retry use [`into_inner`](CloseError::into_inner).
+    /// `Failed` is `!Send`: to drop the plugin and keep the cause (the plugin is then dropped here and waits
+    /// as `Drop` does) take [`into_parts`](Failed::into_parts); to retry use [`into_inner`](Failed::into_inner).
     ///
     /// # Examples
     ///
@@ -962,18 +952,18 @@ impl<S: State> Plugin<S> {
     /// }
     /// # let _ = shut::<tutti_clap::plugin::Inactive>;
     /// ```
-    pub fn close(self) -> Result<(), CloseError<S>> {
+    pub fn close(self) -> Result<(), Failed<S>> {
         let inner = self.into_inner();
         match inner.finish(false) {
             Ok(()) => Ok(()),
-            Err(inner) => Err(CloseError {
-                plugin: Self::wrap(inner),
-                error: Error::new(
-                    Operation::Close,
+            Err(inner) => Err(Failed::new(
+                Self::wrap(inner),
+                Error::new(
                     ErrorKind::Busy,
-                    "the plugin's audio-thread role or a background job is held",
+                    "close the plugin: the plugin's audio-thread role or a background job is held",
                 ),
-            }),
+                "the plugin was not closed",
+            )),
         }
     }
 }
@@ -1255,9 +1245,8 @@ impl<S: Main> Plugin<S> {
             && !crate::ext::mini_curve_display::hints_valid(kind, h)
         {
             return Err(Error::new(
-                Operation::MiniCurveDisplayHints,
                 ErrorKind::InvalidInput,
-                "a hint is not finite, or a minimum is above its maximum",
+                "set the curve hints: a hint is not finite, or a minimum is above its maximum",
             ));
         }
         self.inner.host.block().main.borrow_mut().curve_hints[u32::from(kind) as usize] = hints;
@@ -1279,7 +1268,6 @@ impl<S: Main> Plugin<S> {
         writer: W,
         context: crate::ext::state_context::StateContext,
     ) -> Result<crate::ext::background_state_context::SaveJob<W>, Error> {
-        let operation = Operation::StateContextSave;
         let view = crate::ext::View::<
             clap_sys::ext::draft::background_state_context::clap_plugin_background_state_context,
         >::lookup(
@@ -1288,19 +1276,17 @@ impl<S: Main> Plugin<S> {
         )
         .ok_or_else(|| {
             Error::new(
-                operation,
                 ErrorKind::Unsupported,
                 "the plugin has no background-state-context extension",
             )
         })?;
         let call = view.ext().save_from_background_thread.ok_or_else(|| {
             Error::new(
-                operation,
                 ErrorKind::Malformed,
                 "the plugin has no save_from_background_thread",
             )
         })?;
-        let (slot, job) = self.state_job(operation)?;
+        let (slot, job) = self.state_job()?;
         Ok(crate::ext::background_state_context::SaveJob {
             writer,
             context,
@@ -1322,7 +1308,6 @@ impl<S: Main> Plugin<S> {
         reader: R,
         context: crate::ext::state_context::StateContext,
     ) -> Result<crate::ext::background_state_context::LoadJob<R>, Error> {
-        let operation = Operation::StateContextLoad;
         let view = crate::ext::View::<
             clap_sys::ext::draft::background_state_context::clap_plugin_background_state_context,
         >::lookup(
@@ -1331,19 +1316,17 @@ impl<S: Main> Plugin<S> {
         )
         .ok_or_else(|| {
             Error::new(
-                operation,
                 ErrorKind::Unsupported,
                 "the plugin has no background-state-context extension",
             )
         })?;
         let call = view.ext().load_from_background_thread.ok_or_else(|| {
             Error::new(
-                operation,
                 ErrorKind::Malformed,
                 "the plugin has no load_from_background_thread",
             )
         })?;
-        let (slot, job) = self.state_job(operation)?;
+        let (slot, job) = self.state_job()?;
         Ok(crate::ext::background_state_context::LoadJob {
             reader,
             context,
@@ -1357,7 +1340,6 @@ impl<S: Main> Plugin<S> {
     #[cfg(feature = "unstable-drafts")]
     fn state_job(
         &self,
-        operation: Operation,
     ) -> Result<
         (
             crate::ext::background_state_context::StateSlot,
@@ -1368,7 +1350,6 @@ impl<S: Main> Plugin<S> {
         let slot = crate::ext::background_state_context::StateSlot::take(&self.inner.shared)
             .ok_or_else(|| {
                 Error::new(
-                    operation,
                     ErrorKind::Busy,
                     "a background save or load already holds the plugin's state",
                 )
@@ -1463,12 +1444,11 @@ impl Plugin<Inactive> {
         plugin_id: &str,
         track_info: Option<TrackInfo>,
     ) -> Result<Self, Error> {
-        let fail = |kind, reason| Error::new(Operation::CreatePlugin, kind, reason);
+        let fail = |kind, reason| Error::new(kind, reason);
         let id = std::ffi::CString::new(plugin_id).map_err(|e| {
             Error::with_source(
-                Operation::CreatePlugin,
                 ErrorKind::InvalidInput,
-                "the plugin id holds a NUL byte",
+                "create the plugin: the plugin id holds a NUL byte",
                 e,
             )
         })?;
@@ -1488,9 +1468,8 @@ impl Plugin<Inactive> {
         let stored = track_info.as_ref().map(TrackInfo::to_c).transpose()?;
         let (flusher, flush_refused) = Flusher::new(host.flush_capacity).map_err(|e| {
             Error::with_source(
-                Operation::CreatePlugin,
                 ErrorKind::InvalidInput,
-                "the flush capacity needs more memory than there is",
+                "create the plugin: the flush capacity needs more memory than there is",
                 e,
             )
         })?;
@@ -1572,15 +1551,14 @@ impl Plugin<Inactive> {
     ///
     /// # Errors
     ///
-    /// Gives the plugin back, still inactive, in an [`ActivateError`]: [`ErrorKind::InvalidInput`] for a
+    /// Gives the plugin back, still inactive, in a `Failed<Inactive>`: [`ErrorKind::InvalidInput`] for a
     /// frame count outside the range (or buffers that need more memory than there is),
     /// [`ErrorKind::Refused`] when the plugin's `activate` returns false, [`ErrorKind::Malformed`] when its
     /// ports cannot be read or one declares more channels than a buffer holds.
     ///
-    /// `ActivateError` is `!Send` (it holds the plugin). In a function that returns [`Error`], `?` converts it
-    /// (`From`, dropping the plugin); into `anyhow` or `Box<dyn Error + Send + Sync>` write
-    /// `.map_err(Error::from)?`, or `.map_err(ActivateError::into_error)?`; to keep the plugin use
-    /// [`into_inner`](ActivateError::into_inner) or [`into_parts`](ActivateError::into_parts) first.
+    /// `Failed` is `!Send` (it holds the plugin): to drop the plugin and keep the cause take
+    /// [`into_parts`](Failed::into_parts); to keep the plugin use [`into_inner`](Failed::into_inner) or
+    /// [`into_parts`](Failed::into_parts) first.
     ///
     /// # Examples
     ///
@@ -1610,23 +1588,25 @@ impl Plugin<Inactive> {
         min_frames: Samples,
         max_frames: MaxBlock,
         events: EventCapacity,
-    ) -> Result<(Plugin<Active>, Processor), ActivateError> {
+    ) -> Result<(Plugin<Active>, Processor), Failed<Inactive>> {
         let (min, max) = match frame_counts(min_frames, max_frames) {
             Ok(counts) => counts,
             Err(reason) => {
-                return Err(ActivateError {
-                    plugin: self,
-                    error: Error::new(Operation::Activate, ErrorKind::InvalidInput, reason),
-                });
+                return Err(Failed::new(
+                    self,
+                    Error::new(ErrorKind::InvalidInput, reason),
+                    "the plugin was not activated",
+                ));
             }
         };
         let mut inner = self.into_inner();
         match inner.activate_inner(sample_rate, min, max, events) {
             Ok(processor) => Ok((Plugin::wrap(inner), processor)),
-            Err(error) => Err(ActivateError {
-                plugin: Plugin::wrap(inner),
+            Err(error) => Err(Failed::new(
+                Plugin::wrap(inner),
                 error,
-            }),
+                "the plugin was not activated",
+            )),
         }
     }
 }
@@ -1635,13 +1615,13 @@ impl Inner {
     /// Reads the ports and reserves everything `process` needs, before the plugin is activated, so a
     /// failure leaves it inactive.
     fn prepare(&self, min: usize, max: usize, capacity: EventCapacity) -> Result<Ready, Error> {
-        let malformed = |reason| Error::new(Operation::Activate, ErrorKind::Malformed, reason);
+        let malformed =
+            |reason: &str| Error::new(ErrorKind::Malformed, format!("activate: {reason}"));
         let layout = read_layout(self.plugin.get()).map_err(malformed)?;
         let scratch = Scratch::new(&layout, capacity).map_err(|_| {
             Error::new(
-                Operation::Activate,
                 ErrorKind::InvalidInput,
-                "the audio ports and events need more memory than there is",
+                "activate: the audio ports and events need more memory than there is",
             )
         })?;
         let can_activate_while_processing =
@@ -1667,9 +1647,8 @@ impl Inner {
         let ready = self.prepare(min, max, capacity)?;
         let Some(activate) = self.plugin.get().activate else {
             return Err(Error::new(
-                Operation::Activate,
                 ErrorKind::Malformed,
-                "the plugin has no activate",
+                "activate: the plugin has no activate",
             ));
         };
         #[cfg(feature = "unstable-drafts")]
@@ -1689,9 +1668,8 @@ impl Inner {
             #[cfg(feature = "unstable-drafts")]
             self.shared.release_scratch();
             return Err(Error::new(
-                Operation::Activate,
                 ErrorKind::Refused,
-                "the plugin refused to activate",
+                "activate: the plugin refused to activate",
             ));
         }
         Ok(self.install(ready))
@@ -1766,9 +1744,8 @@ impl Plugin<Active> {
         let own = matches!(&self.inner.role, Some(role) if Arc::ptr_eq(role, &processor.role));
         if !own {
             return Err(Error::new(
-                Operation::Enter,
                 ErrorKind::InvalidInput,
-                "the processor belongs to another plugin or activation",
+                "take the audio-thread role: the processor belongs to another plugin or activation",
             ));
         }
         let guard = processor.take(Thread::Plugin)?;
@@ -1807,9 +1784,8 @@ impl Plugin<Active> {
     /// Gives the plugin back with [`ErrorKind::Busy`] when this thread itself forgot (`mem::forget`) an [`AudioThread`] of
     /// this plugin, because the wait could never end.
     ///
-    /// `DeactivateError` is `!Send`: in a function that returns [`Error`], `?` converts it (dropping the
-    /// plugin); into `anyhow` or `Box<dyn Error + Send + Sync>` write `.map_err(Error::from)?`; to keep the
-    /// plugin use [`into_inner`](DeactivateError::into_inner) or [`into_parts`](DeactivateError::into_parts).
+    /// `Failed<Active>` is `!Send`: to drop the plugin and keep the cause take [`into_parts`](Failed::into_parts);
+    /// to keep the plugin use [`into_inner`](Failed::into_inner) or [`into_parts`](Failed::into_parts).
     ///
     /// # Examples
     ///
@@ -1826,14 +1802,15 @@ impl Plugin<Active> {
     /// }
     /// # let _ = stop;
     /// ```
-    pub fn deactivate(self) -> Result<Plugin<Inactive>, DeactivateError> {
+    pub fn deactivate(self) -> Result<Plugin<Inactive>, Failed<Active>> {
         let mut inner = self.into_inner();
         match inner.deactivate(true, None) {
             Ok(()) => Ok(Plugin::wrap(inner)),
-            Err(error) => Err(DeactivateError {
-                plugin: Plugin::wrap(inner),
+            Err(error) => Err(Failed::new(
+                Plugin::wrap(inner),
                 error,
-            }),
+                "the plugin was not deactivated",
+            )),
         }
     }
 }
@@ -1889,24 +1866,26 @@ impl Plugin<Inactive> {
             Plugin<Activating>,
             crate::ext::background_activation::ActivateJob,
         ),
-        ActivateError,
+        Failed<Inactive>,
     > {
         let (min, max) = match frame_counts(min_frames, max_frames) {
             Ok(counts) => counts,
             Err(reason) => {
-                return Err(ActivateError {
-                    plugin: self,
-                    error: Error::new(Operation::Activate, ErrorKind::InvalidInput, reason),
-                });
+                return Err(Failed::new(
+                    self,
+                    Error::new(ErrorKind::InvalidInput, reason),
+                    "the plugin was not activated",
+                ));
             }
         };
         let mut inner = self.into_inner();
         match inner.begin_activation(sample_rate, min, max, events) {
             Ok(job) => Ok((Plugin::wrap(inner), job)),
-            Err(error) => Err(ActivateError {
-                plugin: Plugin::wrap(inner),
+            Err(error) => Err(Failed::new(
+                Plugin::wrap(inner),
                 error,
-            }),
+                "the plugin was not activated",
+            )),
         }
     }
 }
@@ -1929,16 +1908,14 @@ impl Inner {
         )
         .ok_or_else(|| {
             Error::new(
-                Operation::Activate,
                 ErrorKind::Unsupported,
-                "the plugin has no background-activation extension",
+                "activate: the plugin has no background-activation extension",
             )
         })?;
         let call = view.ext().activate_from_background_thread.ok_or_else(|| {
             Error::new(
-                Operation::Activate,
                 ErrorKind::Malformed,
-                "the plugin has no activate_from_background_thread",
+                "activate: the plugin has no activate_from_background_thread",
             )
         })?;
         let ready = self.prepare(min, max, capacity)?;
@@ -1981,41 +1958,42 @@ impl Plugin<Activating> {
     /// Takes what the job came to: the activated plugin and its [`Processor`].
     ///
     /// The token must be this plugin's own job. Another job's token gives the plugin back unchanged, still
-    /// activating, with its own job untouched ([`FinishActivationError::WrongJob`]).
+    /// activating, with its own job untouched ([`Unfinished::WrongJob`]).
     ///
     /// # Errors
     ///
-    /// [`FinishActivationError::Failed`] gives the plugin back inactive: the error the job came to
+    /// [`Unfinished::Failed`] gives the plugin back inactive: the error the job came to
     /// ([`ErrorKind::Refused`] when the plugin refused, [`ErrorKind::Busy`] when it ran on a thread holding
     /// the plugin's audio-thread role, [`ErrorKind::Gone`] when it never ran); a refusal also ends the
     /// scratch reservation the plugin made.
     pub fn finish(
         self,
         done: crate::ext::background_activation::Activated,
-    ) -> Result<(Plugin<Active>, Processor), FinishActivationError> {
+    ) -> Result<(Plugin<Active>, Processor), Unfinished<Inactive, Activating>> {
         use crate::ext::background_activation::Outcome;
         let mut inner = self.into_inner();
         let own = match &inner.transition {
             Some(job) if Arc::ptr_eq(job, &done.job) => Arc::clone(job),
             _ => {
-                return Err(FinishActivationError::WrongJob(WrongJob {
-                    plugin: Plugin::wrap(inner),
-                    error: Error::new(
-                        Operation::Activate,
+                return Err(Unfinished::WrongJob(Failed::new(
+                    Plugin::wrap(inner),
+                    Error::new(
                         ErrorKind::InvalidInput,
-                        "the job is not this plugin's activation",
+                        "activate: the job is not this plugin's activation",
                     ),
-                }));
+                    "the activation did not finish",
+                )));
             }
         };
         inner.transition = None;
         *inner.shared.jobs.activation.lock() = None;
         let outcome = own.call.lock().outcome.take();
         let failed = |inner: Box<Inner>, error| {
-            FinishActivationError::Failed(ActivateError {
-                plugin: Plugin::wrap(inner),
+            Unfinished::Failed(Failed::new(
+                Plugin::wrap(inner),
                 error,
-            })
+                "the plugin was not activated",
+            ))
         };
         match outcome {
             Some(Outcome::Activated(Ok(ready))) => {
@@ -2028,94 +2006,40 @@ impl Plugin<Activating> {
             }
             _ => Err(failed(
                 inner,
-                Error::new(Operation::Activate, ErrorKind::Gone, "the job did not run"),
+                Error::new(ErrorKind::Gone, "activate: the job did not run"),
             )),
         }
     }
 }
 
-/// A plugin given back because the token was another plugin's job: the plugin is unchanged.
+/// Why [`Plugin::<Activating>::finish`](Plugin::finish) or [`Plugin::<Deactivating>::finish`](Plugin::finish)
+/// gave the plugin back: the plugin in the state it returned to, or unchanged in its transition.
+///
+/// `Back` is the state before the transition and `Still` the transition itself. `Display` says the job did not
+/// finish and the cause is the [source](std::error::Error::source).
 #[cfg(feature = "unstable-drafts")]
-pub struct WrongJob<S: State> {
-    plugin: Plugin<S>,
-    error: Error,
-}
-
-#[cfg(feature = "unstable-drafts")]
-impl<S: State> WrongJob<S> {
-    /// The plugin, in the state it was in.
-    #[must_use]
-    pub fn into_inner(self) -> Plugin<S> {
-        self.plugin
-    }
-
-    /// The plugin and why: [`ErrorKind::InvalidInput`].
-    #[must_use]
-    pub fn into_parts(self) -> (Plugin<S>, Error) {
-        (self.plugin, self.error)
-    }
-
-    /// The cause, dropping the plugin.
-    #[must_use]
-    pub fn into_error(self) -> Error {
-        self.error
-    }
-
-    /// Why: [`ErrorKind::InvalidInput`].
-    #[must_use]
-    pub fn error(&self) -> &Error {
-        &self.error
-    }
-}
-
-#[cfg(feature = "unstable-drafts")]
-impl<S: State> fmt::Display for WrongJob<S> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the job belongs to another plugin")
-    }
-}
-
-#[cfg(feature = "unstable-drafts")]
-impl<S: State> std::error::Error for WrongJob<S> {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.error)
-    }
-}
-
-/// The plugin a failed [`Plugin::finish`] gives back: in the state it returned to ([`Back`](Self::Back)), or
-/// unchanged in the transition it was in ([`Still`](Self::Still), when the job was another plugin's).
-#[cfg(feature = "unstable-drafts")]
-#[derive(Debug)]
 #[non_exhaustive]
-pub enum Recovered<Back: State, Still: State> {
-    /// The plugin, back in the state before the transition.
-    Back(Plugin<Back>),
-    /// The plugin, still in its transition.
-    Still(Plugin<Still>),
+pub enum Unfinished<Back: State, Still: State> {
+    /// The job came to an error; the plugin is back in the state before the transition.
+    Failed(Failed<Back>),
+    /// The token is another job's ([`ErrorKind::InvalidInput`]); the plugin is unchanged, still in its
+    /// transition.
+    WrongJob(Failed<Still>),
 }
+
 #[cfg(feature = "unstable-drafts")]
-impl<S: State> fmt::Debug for WrongJob<S> {
+impl<Back: State, Still: State> fmt::Debug for Unfinished<Back, Still> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("WrongJob")
-            .field("error", &self.error)
-            .finish_non_exhaustive()
+        match self {
+            Self::Failed(failed) => f.debug_tuple("Failed").field(failed).finish(),
+            Self::WrongJob(wrong) => f.debug_tuple("WrongJob").field(wrong).finish(),
+        }
     }
 }
 
-/// Why [`Plugin::<Activating>::finish`](Plugin::finish) gave the plugin back.
 #[cfg(feature = "unstable-drafts")]
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum FinishActivationError {
-    /// The job came to an error; the plugin is inactive again.
-    Failed(ActivateError),
-    /// The token is another job's; the plugin is unchanged, still activating.
-    WrongJob(WrongJob<Activating>),
-}
-
-#[cfg(feature = "unstable-drafts")]
-impl FinishActivationError {
-    /// Why the activation did not finish.
+impl<Back: State, Still: State> Unfinished<Back, Still> {
+    /// Why the transition did not finish.
     #[must_use]
     pub fn error(&self) -> &Error {
         match self {
@@ -2123,108 +2047,20 @@ impl FinishActivationError {
             Self::WrongJob(wrong) => wrong.error(),
         }
     }
-
-    /// The plugin, in the state it is in.
-    #[must_use]
-    pub fn into_inner(self) -> Recovered<Inactive, Activating> {
-        match self {
-            Self::Failed(failed) => Recovered::Back(failed.into_inner()),
-            Self::WrongJob(wrong) => Recovered::Still(wrong.into_inner()),
-        }
-    }
-
-    /// The cause, dropping the plugin: an [`Error`] is `Send + Sync`.
-    #[must_use]
-    pub fn into_error(self) -> Error {
-        match self {
-            Self::Failed(failed) => failed.into_error(),
-            Self::WrongJob(wrong) => wrong.into_error(),
-        }
-    }
-}
-
-/// Drops the plugin and keeps the cause, as [`FinishActivationError::into_error`]; use
-/// [`FinishActivationError::into_inner`] to keep the plugin.
-#[cfg(feature = "unstable-drafts")]
-impl From<FinishActivationError> for Error {
-    fn from(failed: FinishActivationError) -> Self {
-        failed.into_error()
-    }
 }
 
 #[cfg(feature = "unstable-drafts")]
-impl fmt::Display for FinishActivationError {
+impl<Back: State, Still: State> fmt::Display for Unfinished<Back, Still> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the background activation did not finish")
-    }
-}
-
-#[cfg(feature = "unstable-drafts")]
-impl std::error::Error for FinishActivationError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(self.error())
-    }
-}
-
-/// Why [`Plugin::<Deactivating>::finish`](Plugin::finish) gave the plugin back.
-#[cfg(feature = "unstable-drafts")]
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum FinishDeactivationError {
-    /// The job came to an error; the plugin is active again.
-    Failed(DeactivateError),
-    /// The token is another job's; the plugin is unchanged, still deactivating.
-    WrongJob(WrongJob<Deactivating>),
-}
-
-#[cfg(feature = "unstable-drafts")]
-impl FinishDeactivationError {
-    /// Why the deactivation did not finish.
-    #[must_use]
-    pub fn error(&self) -> &Error {
         match self {
-            Self::Failed(failed) => failed.error(),
-            Self::WrongJob(wrong) => wrong.error(),
-        }
-    }
-
-    /// The plugin, in the state it is in.
-    #[must_use]
-    pub fn into_inner(self) -> Recovered<Active, Deactivating> {
-        match self {
-            Self::Failed(failed) => Recovered::Back(failed.into_inner()),
-            Self::WrongJob(wrong) => Recovered::Still(wrong.into_inner()),
-        }
-    }
-
-    /// The cause, dropping the plugin: an [`Error`] is `Send + Sync`.
-    #[must_use]
-    pub fn into_error(self) -> Error {
-        match self {
-            Self::Failed(failed) => failed.into_error(),
-            Self::WrongJob(wrong) => wrong.into_error(),
+            Self::Failed(failed) => fmt::Display::fmt(failed, f),
+            Self::WrongJob(wrong) => fmt::Display::fmt(wrong, f),
         }
     }
 }
 
-/// Drops the plugin and keeps the cause, as [`FinishDeactivationError::into_error`]; use
-/// [`FinishDeactivationError::into_inner`] to keep the plugin.
 #[cfg(feature = "unstable-drafts")]
-impl From<FinishDeactivationError> for Error {
-    fn from(failed: FinishDeactivationError) -> Self {
-        failed.into_error()
-    }
-}
-
-#[cfg(feature = "unstable-drafts")]
-impl fmt::Display for FinishDeactivationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the background deactivation did not finish")
-    }
-}
-
-#[cfg(feature = "unstable-drafts")]
-impl std::error::Error for FinishDeactivationError {
+impl<Back: State, Still: State> std::error::Error for Unfinished<Back, Still> {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(self.error())
     }
@@ -2248,7 +2084,7 @@ impl Plugin<Active> {
             Plugin<Deactivating>,
             crate::ext::background_activation::DeactivateJob,
         ),
-        DeactivateError,
+        Failed<Active>,
     > {
         use clap_sys::ext::draft::background_activation::{
             CLAP_EXT_BACKGROUND_ACTIVATION, clap_plugin_background_activation,
@@ -2283,10 +2119,11 @@ impl Plugin<Active> {
             (None, Some(call), Some(role)) => (call, role),
             (refusal, _, _) => {
                 let (kind, reason) = refusal.unwrap_or(missing);
-                return Err(DeactivateError {
-                    plugin: Plugin::wrap(inner),
-                    error: Error::new(Operation::Deactivate, kind, reason),
-                });
+                return Err(Failed::new(
+                    Plugin::wrap(inner),
+                    Error::new(kind, reason),
+                    "the plugin was not deactivated",
+                ));
             }
         };
         let job = crate::ext::background_progress::Job::new();
@@ -2309,30 +2146,30 @@ impl Plugin<Deactivating> {
     /// Takes what the job came to: the inactive plugin.
     ///
     /// The token must be this plugin's own job. Another job's token gives the plugin back unchanged, still
-    /// deactivating, with its own job untouched ([`FinishDeactivationError::WrongJob`]). A job that never
+    /// deactivating, with its own job untouched ([`Unfinished::WrongJob`]). A job that never
     /// ran is canceled and closed, and the plugin comes back active.
     ///
     /// # Errors
     ///
-    /// [`FinishDeactivationError::Failed`] gives the plugin back active: [`ErrorKind::Busy`] when the job
+    /// [`Unfinished::Failed`] gives the plugin back active: [`ErrorKind::Busy`] when the job
     /// ran on a thread holding the plugin's audio-thread role, [`ErrorKind::Gone`] when it never ran.
     pub fn finish(
         self,
         done: crate::ext::background_activation::Deactivated,
-    ) -> Result<Plugin<Inactive>, FinishDeactivationError> {
+    ) -> Result<Plugin<Inactive>, Unfinished<Active, Deactivating>> {
         use crate::ext::background_activation::Outcome;
         let mut inner = self.into_inner();
         let own = match &inner.transition {
             Some(job) if Arc::ptr_eq(job, &done.job) => Arc::clone(job),
             _ => {
-                return Err(FinishDeactivationError::WrongJob(WrongJob {
-                    plugin: Plugin::wrap(inner),
-                    error: Error::new(
-                        Operation::Deactivate,
+                return Err(Unfinished::WrongJob(Failed::new(
+                    Plugin::wrap(inner),
+                    Error::new(
                         ErrorKind::InvalidInput,
-                        "the job is not this plugin's deactivation",
+                        "deactivate: the job is not this plugin's deactivation",
                     ),
-                }));
+                    "the deactivation did not finish",
+                )));
             }
         };
         inner.transition = None;
@@ -2341,10 +2178,11 @@ impl Plugin<Deactivating> {
         own.close(true);
         let outcome = own.call.lock().outcome.take();
         let failed = |inner: Box<Inner>, error| {
-            FinishDeactivationError::Failed(DeactivateError {
-                plugin: Plugin::wrap(inner),
+            Unfinished::Failed(Failed::new(
+                Plugin::wrap(inner),
                 error,
-            })
+                "the plugin was not deactivated",
+            ))
         };
         match outcome {
             Some(Outcome::Deactivated(Ok(()))) => {
@@ -2354,11 +2192,7 @@ impl Plugin<Deactivating> {
             Some(Outcome::Deactivated(Err(error))) => Err(failed(inner, error)),
             _ => Err(failed(
                 inner,
-                Error::new(
-                    Operation::Deactivate,
-                    ErrorKind::Gone,
-                    "the job did not run",
-                ),
+                Error::new(ErrorKind::Gone, "deactivate: the job did not run"),
             )),
         }
     }
@@ -2448,23 +2282,20 @@ impl Processor {
         let role = &*self.role;
         let Some(guard) = role.state.try_lock() else {
             return Err(Error::new(
-                Operation::Enter,
                 ErrorKind::Busy,
-                "the audio-thread role is held",
+                "take the audio-thread role: the audio-thread role is held",
             ));
         };
         if guard.gone {
             return Err(Error::new(
-                Operation::Enter,
                 ErrorKind::Gone,
-                "the plugin was deactivated",
+                "take the audio-thread role: the plugin was deactivated",
             ));
         }
         if thread == Thread::Audio && role.shared.main.is_current() {
             return Err(Error::new(
-                Operation::Enter,
                 ErrorKind::MainThread,
-                "this is the plugin's own thread: take the role here with Plugin::enter_here(&mut processor), or run the audio callback on another thread",
+                "take the audio-thread role: this is the plugin's own thread: take the role here with Plugin::enter_here(&mut processor), or run the audio callback on another thread",
             ));
         }
         role.shared.hold(true);
@@ -2572,8 +2403,8 @@ impl Drop for AudioThread<'_> {
 }
 
 impl AudioThread<'_> {
-    fn error(operation: Operation, kind: ErrorKind, reason: &'static str) -> Error {
-        Error::new(operation, kind, reason)
+    fn error(kind: ErrorKind, reason: &'static str) -> Error {
+        Error::new(kind, reason)
     }
 
     /// `start_processing` (`[audio-thread & active & !processing]`).
@@ -2583,10 +2414,8 @@ impl AudioThread<'_> {
     /// [`ErrorKind::AlreadyProcessing`], or [`ErrorKind::Refused`] when the plugin returns false.
     pub fn start_processing(&mut self) -> Result<(), Error> {
         let _call = AudioCall::begin(&self.role.shared, self.here);
-        let op = Operation::StartProcessing;
         if self.guard.processing {
             return Err(Self::error(
-                op,
                 ErrorKind::AlreadyProcessing,
                 "the plugin is already processing",
             ));
@@ -2594,7 +2423,6 @@ impl AudioThread<'_> {
         let plugin = self.role.plugin;
         let Some(start) = plugin.get().start_processing else {
             return Err(Self::error(
-                op,
                 ErrorKind::Malformed,
                 "the plugin has no start_processing",
             ));
@@ -2602,7 +2430,6 @@ impl AudioThread<'_> {
         // SAFETY: the plugin's own call; this thread holds the audio-thread role.
         if !unsafe { start(plugin.0.as_ptr()) } {
             return Err(Self::error(
-                op,
                 ErrorKind::Refused,
                 "the plugin refused to start processing",
             ));
@@ -2620,9 +2447,8 @@ impl AudioThread<'_> {
         let _call = AudioCall::begin(&self.role.shared, self.here);
         if !self.guard.processing {
             return Err(Self::error(
-                Operation::StopProcessing,
                 ErrorKind::NotProcessing,
-                "the plugin is not processing",
+                "stop processing: the plugin is not processing",
             ));
         }
         let plugin = self.role.plugin;

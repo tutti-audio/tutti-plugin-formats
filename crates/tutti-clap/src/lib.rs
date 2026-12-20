@@ -71,7 +71,7 @@
 //! let plugin = factory.create_plugin(&host, &descriptor.id, None)?;
 //!
 //! // 4. Activate it: this splits the main-thread handle from the audio-thread `Processor`. A refused
-//! //    activation gives the inactive plugin back (`ActivateError::into_inner`).
+//! //    activation gives the inactive plugin back (`Failed::into_inner`).
 //! const BLOCK: usize = 64;
 //! let (mut plugin, mut processor) = plugin.activate(
 //!     SampleRate::new(48_000.0).ok_or("rate")?,
@@ -113,7 +113,7 @@
 //! //    plugin deactivates and destroys it as well; `deactivate` and `close` say what went wrong. They
 //! //    hand the plugin back in their error, which makes it `!Send`: `?` works here because `main`
 //! //    returns `Box<dyn Error>`. Into `anyhow` or a `Box<dyn Error + Send + Sync>`, write
-//! //    `.map_err(tutti_clap::Error::from)?` (see "Errors" below).
+//! //    `.map_err(|failed| failed.into_parts().1)?` (see "Errors" below).
 //! audio.stop_processing()?;
 //! drop(audio);
 //! let plugin = plugin.deactivate()?;
@@ -154,7 +154,7 @@
 //! compile, each for that reason.
 //!
 //! **Closing.** [`Plugin::close`](plugin::Plugin::close) deactivates (if active) and destroys the plugin
-//! without waiting, and gives the plugin back in a [`CloseError`] (kind [`ErrorKind::Busy`]) while another
+//! without waiting, and gives the plugin back in a [`Failed`] (kind [`ErrorKind::Busy`]) while another
 //! thread is in a block or a background job is in a call. Dropping a plugin does the same but *waits* for the
 //! block in flight. In both, CLAP's order holds: the gui is destroyed first, then the plugin is deactivated
 //! (stopping processing first if it was started), then destroyed; the library is unloaded after the last
@@ -272,7 +272,7 @@
 //! | [`take_notices`](plugin::Plugin::take_notices), [`next_host_event`](plugin::Plugin::next_host_event), [`on_main_thread`](plugin::Plugin::on_main_thread), [`update_track_info`](plugin::Plugin::update_track_info), the counters | run at once: they read what the callbacks recorded |
 //! | [`timers`](plugin::Plugin::timers), [`fds`](plugin::Plugin::fds) | run at once; while the guard lives, the plugin's own registration calls are refused and counted in [`refused_while_borrowed`](plugin::Plugin::refused_while_borrowed) |
 //! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. A thread that holds an [`AudioThread`](plugin::AudioThread) of [`enter_here`](plugin::Plugin::enter_here) cannot call them by name (the `AudioThread` keeps the plugin borrowed); a plugin swapped out of the returned borrow and dropped there is torn down when the `AudioThread` ends |
-//! | [`close`](plugin::Plugin::close) | **never waits**: gives the plugin back in a [`CloseError`] (`Busy`) while the role is held |
+//! | [`close`](plugin::Plugin::close) | **never waits**: gives the plugin back in a [`Failed`] (`Busy`) while the role is held |
 //! | the calls of an inactive plugin (`flush`, port configuration, `activate`) | do not exist on a `Plugin<Active>`: the types remove them |
 //!
 //! The audio thread's own [`enter`](plugin::Processor::enter) never waits either: it answers `Busy` while the
@@ -329,7 +329,7 @@
 //!
 //! ```compile_fail,E0277
 //! fn is_send<T: Send>() {}
-//! is_send::<tutti_clap::ActivateError>();
+//! is_send::<tutti_clap::Failed<tutti_clap::plugin::Inactive>>();
 //! ```
 //!
 //!
@@ -516,9 +516,9 @@
 //!
 //! # Errors
 //!
-//! Every fallible call returns [`Error`]: an [`Operation`] (which CLAP call), an [`ErrorKind`] (what sort of
-//! failure) and, when there is one, a [source](std::error::Error::source). `Display` is
-//! `"{operation}: {reason}"` and does **not** include the source, so walk
+//! Every fallible call returns [`Error`]: an [`ErrorKind`] (what sort of failure), a reason (a sentence that
+//! names the call) and, when there is one, a [source](std::error::Error::source). `Display` is the reason
+//! and does **not** include the source, so walk
 //! [`source()`](std::error::Error::source) to print the cause. The kind is what a host acts on; the reason
 //! is text for people.
 //!
@@ -541,25 +541,22 @@
 //! something CLAP's header says it must never answer. A host retries or reports the first and may stop
 //! using a plugin after the second.
 //!
-//! A call that consumes a plugin and fails gives it back: [`ActivateError`], [`DeactivateError`] and
-//! [`CloseError`] hold the plugin and the cause, and are `!Send` for it. `into_inner` returns the plugin,
-//! `into_error` drops it and keeps the [`Error`] (which is `Send + Sync`, so it goes into an
-//! `anyhow::Error`). Their `Display` says what did not happen and the cause is the `source`, so a chain
-//! printer shows each once.
+//! A call that consumes a plugin and fails gives it back in [`Failed`]: `Failed<Inactive>` from `activate`,
+//! `Failed<Active>` from `deactivate`, `Failed<S>` from `close`. It holds the plugin and the cause, so it is
+//! `!Send`. `into_inner` returns the plugin and `into_parts` the plugin and the [`Error`] (which is
+//! `Send + Sync`, so it goes into an `anyhow::Error`). Its `Display` says what did not happen and the cause
+//! is the `source`, so a chain printer shows each once, as [`std::io::IntoInnerError`] does.
 //!
-//! **`?` and the handback errors.** Each converts into [`Error`] (`From`), dropping the plugin, so:
+//! **`?` and the handback error.** `Failed` does not convert into [`Error`]:
 //!
-//! - in a function that returns [`Error`], write `plugin.activate(..)?`;
-//! - in one that returns `Box<dyn std::error::Error>`, `?` works on the handback error itself;
-//! - in one that returns `anyhow::Result` or `Box<dyn Error + Send + Sync>`, `?` cannot convert a `!Send`
-//!   error, and the compiler's message is long: write `.map_err(Error::from)?` (or `.map_err(|e|
-//!   e.into_error())?`) to drop the plugin and keep the cause. `?` makes one conversion, so it cannot go
-//!   through [`Error`] on its own.
+//! - in a function that returns `Box<dyn std::error::Error>`, `?` works on the handback error itself;
+//! - in one that returns [`Error`], `anyhow::Result` or `Box<dyn Error + Send + Sync>`, write
+//!   `.map_err(|failed| failed.into_parts().1)?` to drop the plugin and keep the cause.
 //!
 //! To keep the plugin (to retry a refused activation, say), take it with `into_inner` or `into_parts` first.
 //!
 //! ```
-//! # use tutti_clap::{ErrorKind, ActivateError};
+//! # use tutti_clap::ErrorKind;
 //! # use tutti_clap::plugin::{Active, Inactive, Plugin, Processor};
 //! # use tutti_clap::events::EventCapacity;
 //! # use tutti_clap::tutti_buffers::MaxBlock;
@@ -581,7 +578,6 @@
 //!     None
 //! }
 //! # let _: fn(Plugin<Inactive>) -> Option<(Plugin<Active>, Processor)> = activate;
-//! # fn _unused(_: ActivateError) {}
 //! ```
 //!
 //! # Trust and what is checked
@@ -685,8 +681,7 @@
 //! # Modules
 //!
 //! The modules are CLAP's header tree; every item has one path, its header's module. The crate root holds
-//! the errors ([`Error`], [`ErrorKind`], [`Operation`], and [`ActivateError`], [`DeactivateError`] and
-//! [`CloseError`] that hand a plugin back) and the re-exports named above.
+//! the errors ([`Error`], [`ErrorKind`], and [`Failed`], which hands a plugin back) and the re-exports named above.
 //!
 //! | Module | CLAP header | Holds |
 //! |---|---|---|
@@ -823,9 +818,7 @@ pub use tutti_rt_main_thread;
 pub use tutti_ump;
 pub use tutti_units;
 
-pub use error::{
-    ActivateError, CloseError, DeactivateError, Error, ErrorKind, IncompatibleVersion, Operation,
-};
+pub use error::{Error, ErrorKind, Failed, IncompatibleVersion};
 
 /// Without the `unstable-drafts` feature none of the draft items exist: each block names one and fails to
 /// compile for that reason (E0432 an unresolved import, E0599 a missing variant, constant or method).

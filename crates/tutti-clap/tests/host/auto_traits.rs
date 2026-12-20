@@ -6,7 +6,7 @@ use tutti_clap::factory::plugin_factory::PluginFactory;
 use tutti_clap::factory::preset_discovery::{Created, PresetDiscoveryFactory, Provider, Ready};
 use tutti_clap::plugin::{Descriptor, InstanceId, Processor};
 use tutti_clap::version::Version;
-use tutti_clap::{Error, ErrorKind, Operation};
+use tutti_clap::{Error, ErrorKind};
 
 fn assert_send<T: Send>() {}
 fn assert_send_sync<T: Send + Sync>() {}
@@ -33,7 +33,6 @@ fn a_provider_is_send_and_not_sync_by_its_state() {
 fn plain_data_and_the_error_cross_threads() {
     assert_send_sync::<Error>();
     assert_send_sync::<ErrorKind>();
-    assert_send_sync::<Operation>();
     assert_send_sync::<Descriptor>();
     assert_send_sync::<InstanceId>();
     assert_send_sync::<Version>();

@@ -66,7 +66,7 @@ use clap_sys::ext::audio_ports_config::{
     clap_plugin_audio_ports_config, clap_plugin_audio_ports_config_info,
 };
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::audio_ports::{AudioPortInfo, Direction, EMPTY_INFO, PortType};
 use crate::ext::{View, Walk, field};
 use crate::id::Id;
@@ -132,10 +132,7 @@ fn main_port(
     }
     // SAFETY: the plugin's `port_type` is null or a NUL-terminated string it keeps for the call.
     let port_type = unsafe { PortType::read(raw) }.map_err(|_| {
-        Error::malformed(
-            Operation::AudioPortsConfigGet,
-            "a main port's type is not UTF-8",
-        )
+        Error::malformed("read an audio ports configuration: a main port's type is not UTF-8")
     })?;
     Ok(Some(MainPort {
         channel_count: channels,
@@ -166,7 +163,7 @@ impl<'a> PluginAudioPortsConfig<'a, Inactive> {
     }
 
     fn read(&self, index: u32) -> Result<AudioPortsConfig, Error> {
-        let malformed = |reason| Error::malformed(Operation::AudioPortsConfigGet, reason);
+        let malformed = |reason| Error::malformed(reason);
         let get = self
             .view
             .ext()
@@ -219,16 +216,14 @@ impl<'a> PluginAudioPortsConfig<'a, Inactive> {
     pub fn select(&self, id: Id) -> Result<(), Error> {
         let refused = || {
             Error::new(
-                Operation::AudioPortsConfigSelect,
                 ErrorKind::Refused,
-                "the plugin refused to select the configuration",
+                "select an audio ports configuration: the plugin refused to select the configuration",
             )
         };
         let select = self.view.ext().select.ok_or_else(|| {
             Error::new(
-                Operation::AudioPortsConfigSelect,
                 ErrorKind::Malformed,
-                "the plugin has no select",
+                "select an audio ports configuration: the plugin has no select",
             )
         })?;
         // SAFETY: the plugin's own function, on the main thread with the plugin deactivated (the view
@@ -341,9 +336,8 @@ impl<C: Main> PluginAudioPortsConfigInfo<'_, C> {
     ) -> Result<Option<AudioPortInfo>, Error> {
         let Some(get) = self.view.ext().get else {
             return Err(Error::new(
-                Operation::AudioPortsConfigInfoGet,
                 ErrorKind::Malformed,
-                "the plugin has no get",
+                "read an audio port of a configuration: the plugin has no get",
             ));
         };
         let mut info = EMPTY_INFO;
@@ -357,8 +351,6 @@ impl<C: Main> PluginAudioPortsConfigInfo<'_, C> {
                 &raw mut info,
             )
         };
-        found
-            .then(|| AudioPortInfo::read(&info, Operation::AudioPortsConfigInfoGet))
-            .transpose()
+        found.then(|| AudioPortInfo::read(&info)).transpose()
     }
 }

@@ -58,7 +58,7 @@ use clap_sys::ext::draft::project_location::{
 use rgb::RGBA8;
 
 use crate::color;
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, ErrorKind};
 use crate::ext::{View, write_field};
 use crate::plugin::{Main, PluginPtr};
 use crate::string_sizes::{NAME_SIZE, PATH_SIZE};
@@ -212,13 +212,7 @@ impl ProjectLocationElement {
 
 impl ProjectLocationElement {
     fn to_c(&self) -> Result<clap_project_location_element, Error> {
-        let invalid = |reason| {
-            Error::new(
-                Operation::ProjectLocationSet,
-                ErrorKind::InvalidInput,
-                reason,
-            )
-        };
+        let invalid = |reason| Error::new(ErrorKind::InvalidInput, reason);
         let track_kind = match (self.kind, self.track_kind) {
             (LocationKind::Track, Some(kind)) => kind.into(),
             (LocationKind::Track, None) => return Err(invalid("a track needs its track kind")),
@@ -293,17 +287,17 @@ impl<C: Main> PluginProjectLocation<'_, C> {
     /// track has no track kind or another kind has one, or the path has more than `u32::MAX` elements;
     /// [`ErrorKind::Malformed`] when the plugin has no `set`.
     pub fn set(&mut self, path: &[ProjectLocationElement]) -> Result<(), Error> {
-        let operation = Operation::ProjectLocationSet;
         let elements = path
             .iter()
             .map(ProjectLocationElement::to_c)
             .collect::<Result<Vec<_>, _>>()?;
         let count = u32::try_from(elements.len())
-            .map_err(|_| Error::new(operation, ErrorKind::InvalidInput, "too many elements"))?;
-        let set =
-            self.view.ext().set.ok_or_else(|| {
-                Error::new(operation, ErrorKind::Malformed, "the plugin has no set")
-            })?;
+            .map_err(|_| Error::new(ErrorKind::InvalidInput, "too many elements"))?;
+        let set = self
+            .view
+            .ext()
+            .set
+            .ok_or_else(|| Error::new(ErrorKind::Malformed, "the plugin has no set"))?;
         // SAFETY: the plugin's own function; `elements` is readable for `count` and lives until it returns.
         unsafe { set(self.view.plugin(), elements.as_ptr(), count) };
         Ok(())

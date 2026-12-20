@@ -3,6 +3,7 @@
 use std::ffi::CStr;
 use std::path::{Path, PathBuf};
 
+use tutti_clap::ErrorKind;
 use tutti_clap::entry::Entry;
 use tutti_clap::ext::preset_load::{PresetLocation, PresetLocationOwned};
 use tutti_clap::factory::preset_discovery::{
@@ -12,7 +13,6 @@ use tutti_clap::factory::preset_discovery::{
 use tutti_clap::timestamp::Timestamp;
 use tutti_clap::universal_plugin_id::UniversalPluginId;
 use tutti_clap::version::Version;
-use tutti_clap::{ErrorKind, Operation};
 use tutti_clap_test_plugin::discovery::{
     DESCRIPTOR_COUNT, FACTORY_COMPAT, FACTORY_STABLE, PROVIDER, PROVIDER_EXTENSION,
     PROVIDER_INVALID, PROVIDER_REFUSES, UNKNOWN_FLAG, fault,
@@ -249,7 +249,11 @@ fn descriptors_are_an_exact_size_fused_iterator_of_owned_copies() {
         ErrorKind::Malformed,
         "never repaired: {error}"
     );
-    assert_eq!(error.operation(), Operation::Descriptor);
+    assert!(
+        error.reason().starts_with("read a descriptor: "),
+        "{}",
+        error
+    );
     for what in ["no id", "no name"] {
         let error = all.next().unwrap().unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Malformed, "{what}: {error}");
@@ -409,7 +413,11 @@ fn a_provider_whose_init_returns_false_is_an_error_and_is_destroyed() {
         .unwrap();
     let error = created.init().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
-    assert_eq!(error.operation(), Operation::PresetDiscoveryInit);
+    assert!(
+        error.reason().starts_with("initialize a preset provider: "),
+        "{}",
+        error
+    );
     let destroyed = lib.of_kind(kind::DISCOVERY_DESTROY);
     assert_eq!(destroyed.len(), 1);
     assert_eq!(destroyed[0].i[0], 2);
@@ -473,7 +481,7 @@ fn a_nul_in_an_input_is_refused_before_the_plugin_is_called() {
     ] {
         let error = factory.create(&info, provider_id).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
-        assert_eq!(error.operation(), Operation::PresetDiscoveryCreate);
+        assert!(error.reason().contains("holds a NUL"), "{}", error);
     }
     assert!(lib.of_kind(kind::DISCOVERY_CREATE).is_empty());
 
@@ -586,7 +594,11 @@ fn a_provider_that_cannot_read_a_file_reports_the_error_and_the_call_is_refused(
         .metadata(PresetLocation::File(&file("gone.missing")), &mut log)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
-    assert_eq!(error.operation(), Operation::PresetDiscoveryMetadata);
+    assert!(
+        error.reason() == "the provider could not read the metadata",
+        "{}",
+        error
+    );
     assert_eq!(log.told, [Told::Error(2, "no such file".into())]);
 }
 
@@ -672,7 +684,11 @@ fn a_string_that_is_not_utf8_is_dropped_never_repaired_and_the_call_ends_in_an_e
         .metadata(PresetLocation::File(&file("bank.tbank")), &mut log)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert_eq!(error.operation(), Operation::PresetDiscoveryMetadata);
+    assert!(
+        error.reason().starts_with("read preset metadata: "),
+        "{}",
+        error
+    );
     let creators: Vec<&Told> = log
         .told
         .iter()
@@ -839,7 +855,11 @@ fn a_provider_without_init_or_get_metadata_is_destroyed_and_refused_at_create() 
             .create(&indexer(), id(PROVIDER))
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Malformed);
-        assert_eq!(error.operation(), Operation::PresetDiscoveryCreate);
+        assert!(
+            error.reason() == "the provider lacks init, destroy or get_metadata",
+            "{}",
+            error
+        );
         assert_eq!(
             lib.of_kind(kind::DISCOVERY_DESTROY).len(),
             1,
