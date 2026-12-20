@@ -4,7 +4,7 @@
 
 use tutti_vst3::factory::{Cardinality, Category, ClassFlags, FactoryFlags, Tier};
 use tutti_vst3::id::ClassId;
-use tutti_vst3::moduleinfo::{self, ErrorKind, ModuleInfo, ScaleFactor, Snapshot};
+use tutti_vst3::moduleinfo::{self, ModuleInfo, ModuleInfoErrorKind, ScaleFactor, Snapshot};
 
 const CID_A: &str = "E831FF31F2D54301928EBBEE25697802";
 const CID_B: &str = "0123456789ABCDEF0123456789ABCDEF";
@@ -155,7 +155,7 @@ fn module(top: &str, factory: &str, class: &str) -> String {
     )
 }
 
-fn kind(text: &str) -> ErrorKind {
+fn kind(text: &str) -> ModuleInfoErrorKind {
     moduleinfo::parse(text).expect_err(text).kind()
 }
 
@@ -196,12 +196,12 @@ fn the_top_level_needs_four_keys_and_allows_no_other() {
     assert!(moduleinfo::parse(&format!("{{ {} }}", members(&parts, None))).is_ok());
     for (i, key) in keys.iter().enumerate() {
         let error = moduleinfo::parse(&format!("{{ {} }}", members(&parts, Some(i)))).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::MissingKey, "{key}");
+        assert_eq!(error.kind(), ModuleInfoErrorKind::MissingKey, "{key}");
         assert_eq!(error.key(), Some(*key));
     }
     assert_eq!(
         kind(&module(r#", "Colour": 1"#, "", "")),
-        ErrorKind::UnexpectedKey
+        ModuleInfoErrorKind::UnexpectedKey
     );
 }
 
@@ -210,19 +210,19 @@ fn a_repeated_key_is_an_error_in_the_top_level_a_class_and_factory_info() {
     // `Only one 'X' key allowed` (:134-160, :215-286, :400-437).
     assert_eq!(
         kind(&module(r#", "Name": "again""#, "", "")),
-        ErrorKind::DuplicateKey
+        ModuleInfoErrorKind::DuplicateKey
     );
     assert_eq!(
         kind(&module(r#", "Version": "2""#, "", "")),
-        ErrorKind::DuplicateKey
+        ModuleInfoErrorKind::DuplicateKey
     );
     assert_eq!(
         kind(&module(r#", "Classes": []"#, "", "")),
-        ErrorKind::DuplicateKey
+        ModuleInfoErrorKind::DuplicateKey
     );
     assert_eq!(
         kind(&module(r#", "Factory Info": {}"#, "", "")),
-        ErrorKind::DuplicateKey
+        ModuleInfoErrorKind::DuplicateKey
     );
     assert_eq!(
         kind(&module(
@@ -230,7 +230,7 @@ fn a_repeated_key_is_an_error_in_the_top_level_a_class_and_factory_info() {
             "",
             ""
         )),
-        ErrorKind::DuplicateKey
+        ModuleInfoErrorKind::DuplicateKey
     );
     for repeat in [
         r#", "CID": "11111111222222223333333344444444""#,
@@ -246,19 +246,19 @@ fn a_repeated_key_is_an_error_in_the_top_level_a_class_and_factory_info() {
     ] {
         assert_eq!(
             kind(&module("", "", repeat)),
-            ErrorKind::DuplicateKey,
+            ModuleInfoErrorKind::DuplicateKey,
             "{repeat}"
         );
     }
     // The factory's own keys sit in the `module` text: repeat them there.
     let doubled =
         module("", "", "").replace(r#""Vendor": "V","#, r#""Vendor": "V", "Vendor": "W","#);
-    assert_eq!(kind(&doubled), ErrorKind::DuplicateKey);
+    assert_eq!(kind(&doubled), ModuleInfoErrorKind::DuplicateKey);
     let flags = module("", r#""Unicode": true"#, "").replace(
         r#""Flags": { "Unicode": true }"#,
         r#""Flags": { }, "Flags": { }"#,
     );
-    assert_eq!(kind(&flags), ErrorKind::DuplicateKey);
+    assert_eq!(kind(&flags), ModuleInfoErrorKind::DuplicateKey);
 }
 
 #[test]
@@ -277,7 +277,7 @@ fn factory_info_needs_its_four_keys_and_ignores_the_rest() {
     assert!(moduleinfo::parse(&with(&members(&parts, None))).is_ok());
     for (i, key) in keys.iter().enumerate() {
         let error = moduleinfo::parse(&with(&members(&parts, Some(i)))).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::MissingKey, "{key}");
+        assert_eq!(error.kind(), ModuleInfoErrorKind::MissingKey, "{key}");
         assert_eq!(error.key(), Some(*key));
     }
     let extra = with(&format!(
@@ -287,7 +287,7 @@ fn factory_info_needs_its_four_keys_and_ignores_the_rest() {
     assert_eq!(read(&extra).factory.vendor, "V");
     // The SDK reports a `Factory Info` that is no object as missing keys; here it is a type error.
     let not_object = r#"{ "Name": "M", "Version": "1", "Factory Info": 3, "Classes": [] }"#;
-    assert_eq!(kind(not_object), ErrorKind::Type);
+    assert_eq!(kind(not_object), ModuleInfoErrorKind::Type);
 }
 
 #[test]
@@ -308,17 +308,20 @@ fn factory_flags_are_three_booleans() {
     );
     assert_eq!(
         kind(&module("", r#""License Check": true"#, "")),
-        ErrorKind::UnknownFlag
+        ModuleInfoErrorKind::UnknownFlag
     );
-    assert_eq!(kind(&module("", r#""Unicode": 1"#, "")), ErrorKind::Type);
+    assert_eq!(
+        kind(&module("", r#""Unicode": 1"#, "")),
+        ModuleInfoErrorKind::Type
+    );
     assert_eq!(
         kind(&module("", r#""Unicode": "true""#, "")),
-        ErrorKind::Type
+        ModuleInfoErrorKind::Type
     );
     // An unknown flag set to false is still an error.
     assert_eq!(
         kind(&module("", r#""Other": false"#, "")),
-        ErrorKind::UnknownFlag
+        ModuleInfoErrorKind::UnknownFlag
     );
 }
 
@@ -352,12 +355,12 @@ fn a_class_needs_eight_keys_and_allows_no_other() {
     assert!(moduleinfo::parse(&with(&members(&parts, None))).is_ok());
     for (i, key) in keys.iter().enumerate() {
         let error = moduleinfo::parse(&with(&members(&parts, Some(i)))).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::MissingKey, "{key}");
+        assert_eq!(error.kind(), ModuleInfoErrorKind::MissingKey, "{key}");
         assert_eq!(error.key(), Some(*key));
     }
     assert_eq!(
         kind(&module("", "", r#", "Colour": 1"#)),
-        ErrorKind::UnexpectedKey
+        ModuleInfoErrorKind::UnexpectedKey
     );
 }
 
@@ -380,12 +383,15 @@ fn the_class_numbers_are_read_as_the_sdks_from_chars_reads_them() {
     assert_eq!(bits("0xFF"), 0);
     // No `+`, no leading decimal point, no word: `from_chars` has no value.
     for bad in ["+3", ".5", "Infinity", "NaN"] {
-        assert_eq!(kind(&flags(bad)), ErrorKind::Range, "{bad}");
+        assert_eq!(kind(&flags(bad)), ModuleInfoErrorKind::Range, "{bad}");
     }
-    assert_eq!(kind(&flags("4294967296")), ErrorKind::Range);
-    assert_eq!(kind(&flags("-1")), ErrorKind::Range);
-    assert_eq!(kind(&flags("99999999999999999999")), ErrorKind::Range);
-    assert_eq!(kind(&flags(r#""1""#)), ErrorKind::Type);
+    assert_eq!(kind(&flags("4294967296")), ModuleInfoErrorKind::Range);
+    assert_eq!(kind(&flags("-1")), ModuleInfoErrorKind::Range);
+    assert_eq!(
+        kind(&flags("99999999999999999999")),
+        ModuleInfoErrorKind::Range
+    );
+    assert_eq!(kind(&flags(r#""1""#)), ModuleInfoErrorKind::Type);
     let cardinality = |value: &str| {
         class("").replace(r#""Cardinality": 1"#, &format!(r#""Cardinality": {value}"#))
     };
@@ -394,11 +400,14 @@ fn the_class_numbers_are_read_as_the_sdks_from_chars_reads_them() {
     assert_eq!(of("2147483647.0"), Cardinality::Unlimited);
     assert_eq!(of("0"), Cardinality::Limited(0));
     assert_eq!(of("2e1"), Cardinality::Limited(2));
-    assert_eq!(kind(&cardinality("2147483648")), ErrorKind::Range);
-    assert_eq!(kind(&cardinality("-2147483649")), ErrorKind::Range);
+    assert_eq!(kind(&cardinality("2147483648")), ModuleInfoErrorKind::Range);
+    assert_eq!(
+        kind(&cardinality("-2147483649")),
+        ModuleInfoErrorKind::Range
+    );
     // In `i32` for the SDK, but no count of instances: a `Cardinality` has no negative.
-    assert_eq!(kind(&cardinality("-1")), ErrorKind::Range);
-    assert_eq!(kind(&cardinality("NaN")), ErrorKind::Range);
+    assert_eq!(kind(&cardinality("-1")), ModuleInfoErrorKind::Range);
+    assert_eq!(kind(&cardinality("NaN")), ModuleInfoErrorKind::Range);
 }
 
 #[test]
@@ -411,7 +420,7 @@ fn a_class_id_is_32_hexadecimal_characters() {
         "E831FF31F2D54301928EBBEE256978021",
     ] {
         let text = full.replace(CID_A, bad);
-        assert_eq!(kind(&text), ErrorKind::InvalidClassId, "{bad:?}");
+        assert_eq!(kind(&text), ModuleInfoErrorKind::InvalidClassId, "{bad:?}");
     }
     assert_eq!(
         read(&full.replace(CID_A, &CID_A.to_lowercase())).classes[0]
@@ -438,19 +447,19 @@ fn sub_categories_and_snapshots_are_optional_arrays() {
     );
     assert_eq!(
         kind(&module("", "", r#", "Sub Categories": "Fx""#)),
-        ErrorKind::Type
+        ModuleInfoErrorKind::Type
     );
     assert_eq!(
         kind(&module("", "", r#", "Sub Categories": [1]"#)),
-        ErrorKind::Type
+        ModuleInfoErrorKind::Type
     );
     assert_eq!(
         kind(&module("", "", r#", "Snapshots": {}"#)),
-        ErrorKind::Type
+        ModuleInfoErrorKind::Type
     );
     assert_eq!(
         kind(&module("", "", r#", "Snapshots": [3]"#)),
-        ErrorKind::Type
+        ModuleInfoErrorKind::Type
     );
 }
 
@@ -465,31 +474,34 @@ fn a_snapshot_has_a_path_and_a_nonzero_scale_and_no_other_key() {
     ));
     assert_eq!(got.classes[0].snapshots[0].path, "b.png");
     assert_eq!(got.classes[0].snapshots[0].scale_factor.get(), 2.0);
-    assert_eq!(kind(&snap(r#""Scale Factor": 2"#)), ErrorKind::MissingKey);
+    assert_eq!(
+        kind(&snap(r#""Scale Factor": 2"#)),
+        ModuleInfoErrorKind::MissingKey
+    );
     assert_eq!(
         kind(&snap(r#""Path": "", "Scale Factor": 2"#)),
-        ErrorKind::MissingKey
+        ModuleInfoErrorKind::MissingKey
     );
     assert_eq!(
         kind(&snap(r#""Path": "a.png", "Scale Factor": 0"#)),
-        ErrorKind::MissingKey
+        ModuleInfoErrorKind::MissingKey
     );
     assert_eq!(
         kind(&snap(r#""Path": "a.png", "Size": 1"#)),
-        ErrorKind::UnexpectedKey
+        ModuleInfoErrorKind::UnexpectedKey
     );
-    assert_eq!(kind(&snap(r#""Path": 1"#)), ErrorKind::Type);
+    assert_eq!(kind(&snap(r#""Path": 1"#)), ModuleInfoErrorKind::Type);
     assert_eq!(
         kind(&snap(r#""Path": "a.png", "Scale Factor": "2""#)),
-        ErrorKind::Type
+        ModuleInfoErrorKind::Type
     );
     assert_eq!(
         kind(&snap(r#""Path": "a.png", "Scale Factor": Infinity"#)),
-        ErrorKind::Range
+        ModuleInfoErrorKind::Range
     );
     assert_eq!(
         kind(&snap(r#""Path": "a.png", "Scale Factor": NaN"#)),
-        ErrorKind::Range
+        ModuleInfoErrorKind::Range
     );
 }
 
@@ -510,11 +522,11 @@ fn a_snapshot_with_a_negative_scale_is_skipped_and_counted_not_refused() {
         kind(&snaps(
             r#"{ "Path": "a.png", "Scale Factor": -1, "Size": 1 }"#
         )),
-        ErrorKind::UnexpectedKey
+        ModuleInfoErrorKind::UnexpectedKey
     );
     assert_eq!(
         kind(&snaps(r#"{ "Path": "", "Scale Factor": -1 }"#)),
-        ErrorKind::MissingKey
+        ModuleInfoErrorKind::MissingKey
     );
     // The last of a repeated key counts, so a later positive scale keeps the snapshot.
     let got = read(&snaps(
@@ -538,34 +550,37 @@ fn a_compatibility_entry_needs_new_and_old_and_ignores_other_keys() {
         r#""New": "{CID_OLD1}", "New": "{CID_A}", "Old": ["{CID_OLD2}"]"#
     ));
     assert_eq!(read(&twice).compatibility[0].new_id, id(CID_A));
-    assert_eq!(kind(&compat(r#""Old": []"#)), ErrorKind::MissingKey);
+    assert_eq!(
+        kind(&compat(r#""Old": []"#)),
+        ModuleInfoErrorKind::MissingKey
+    );
     assert_eq!(
         kind(&compat(&format!(r#""New": "{CID_A}""#))),
-        ErrorKind::MissingKey
+        ModuleInfoErrorKind::MissingKey
     );
     assert_eq!(
         kind(&compat(&format!(r#""New": "{CID_A}", "Old": []"#))),
-        ErrorKind::MissingKey
+        ModuleInfoErrorKind::MissingKey
     );
     assert_eq!(
         kind(&compat(&format!(r#""New": "{CID_A}", "Old": "x""#))),
-        ErrorKind::Type
+        ModuleInfoErrorKind::Type
     );
     assert_eq!(
         kind(&compat(&format!(r#""New": "{CID_A}", "Old": [1]"#))),
-        ErrorKind::Type
+        ModuleInfoErrorKind::Type
     );
     assert_eq!(
         kind(&compat(&format!(r#""New": "nope", "Old": ["{CID_A}"]"#))),
-        ErrorKind::InvalidClassId
+        ModuleInfoErrorKind::InvalidClassId
     );
     assert_eq!(
         kind(&module(r#", "Compatibility": {}"#, "", "")),
-        ErrorKind::Type
+        ModuleInfoErrorKind::Type
     );
     assert_eq!(
         kind(&module(r#", "Compatibility": [1]"#, "", "")),
-        ErrorKind::Type
+        ModuleInfoErrorKind::Type
     );
 }
 
@@ -589,10 +604,10 @@ fn the_json5_the_sdk_reads_is_read_here() {
 #[test]
 fn text_that_is_not_json5_is_a_syntax_error_with_its_position() {
     for text in ["", "{", "{\"Name\": }", "[]x", "{\"Name\": \"a\\x\"}"] {
-        assert_eq!(kind(text), ErrorKind::Syntax, "{text:?}");
+        assert_eq!(kind(text), ModuleInfoErrorKind::Syntax, "{text:?}");
     }
     let error = moduleinfo::parse("{\n  \"Name\": \"M\",\n  \"Version\" 1\n}").unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Syntax);
+    assert_eq!(error.kind(), ModuleInfoErrorKind::Syntax);
     assert_eq!((error.line(), error.column()), (3, 13));
     assert_eq!(error.offset(), 29);
     assert!(
@@ -600,15 +615,15 @@ fn text_that_is_not_json5_is_a_syntax_error_with_its_position() {
         "{error}"
     );
     // The top level must be an object (`parse`: `Unexpected`).
-    assert_eq!(kind("[]"), ErrorKind::Type);
-    assert_eq!(kind("3"), ErrorKind::Type);
+    assert_eq!(kind("[]"), ModuleInfoErrorKind::Type);
+    assert_eq!(kind("3"), ModuleInfoErrorKind::Type);
 }
 
 #[test]
 fn an_error_names_its_key_and_position() {
     let text = "{\n  \"Colour\": 1,\n}";
     let error = moduleinfo::parse(text).unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::UnexpectedKey);
+    assert_eq!(error.kind(), ModuleInfoErrorKind::UnexpectedKey);
     assert_eq!(error.key(), Some("Colour"));
     assert_eq!((error.line(), error.column()), (2, 3));
     assert_eq!(&text[error.offset()..error.offset() + 8], "\"Colour\"");
@@ -669,7 +684,7 @@ fn a_raw_tab_or_nul_in_a_string_is_a_syntax_error() {
         module("", "", "").replace(r#""Name": "M""#, "\"Name\": \"M\tx\""),
         module("", "", "").replace(r#""Name": "M""#, "\"Name\": \"M\0x\""),
     ] {
-        assert_eq!(kind(&text), ErrorKind::Syntax);
+        assert_eq!(kind(&text), ModuleInfoErrorKind::Syntax);
     }
     // An escaped tab is fine.
     let ok = module("", "", "").replace(r#""Name": "M""#, r#""Name": "M\tx""#);
@@ -686,7 +701,10 @@ fn the_crate_error_carries_the_parsers_with_its_position() {
     let source = crate_error
         .source()
         .unwrap()
-        .downcast_ref::<moduleinfo::Error>()
+        .downcast_ref::<moduleinfo::ModuleInfoError>()
         .unwrap();
     assert_eq!(source, &error);
+    // `reason` is the fixed text, which `Display` carries before the key and the position.
+    assert!(!error.reason().is_empty());
+    assert!(error.to_string().starts_with(error.reason()), "{error}");
 }

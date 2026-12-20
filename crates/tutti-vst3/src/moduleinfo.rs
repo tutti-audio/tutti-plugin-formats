@@ -15,7 +15,7 @@
 //!    [`classes`](ModuleInfo::classes) and the [`compatibility`](ModuleInfo::compatibility) entries. A
 //!    [`ModuleClass::class`] is a [`ClassInfo`] with [`Tier::ModuleInfo`], the record the factory would give
 //!    ([`Factory::class_infos`](crate::factory::Factory::class_infos)) without loading the module.
-//! 3. A file that is not valid is an [`Error`] naming the first fault, its key and its line and column.
+//! 3. A file that is not valid is a [`ModuleInfoError`] naming the first fault, its key and its line and column.
 //!
 //! # The reader
 //!
@@ -46,9 +46,9 @@
 //! - **Integers.** `Class Flags` and `Cardinality` are read as the SDK reads them: `std::from_chars` on the
 //!   number's text (`jsoncxx.h`, `Number::getInteger`), which stops at the first character that is not a digit.
 //!   So `1.0`, `1.5` and `1e2` read as 1, hexadecimal `0x10` reads as 0, and `+3`, `.5`, `Infinity` and `NaN`
-//!   are errors ([`ErrorKind::Range`]). The JSON5 reader itself accepts all of them as numbers, as the SDK's
+//!   are errors ([`ModuleInfoErrorKind::Range`]). The JSON5 reader itself accepts all of them as numbers, as the SDK's
 //!   does; only the integer reading is the SDK's.
-//! - **Class ids** that are not 32 hexadecimal characters are an error ([`ErrorKind::InvalidClassId`]): the
+//! - **Class ids** that are not 32 hexadecimal characters are an error ([`ModuleInfoErrorKind::InvalidClassId`]): the
 //!   SDK keeps the text, a [`ClassId`] cannot.
 //! - **A negative `Cardinality`** is an error: [`Cardinality`] has no negative.
 //! - **`Scale Factor`** is a [`ScaleFactor`]: finite and above zero. The SDK accepts a negative one, which a
@@ -68,7 +68,7 @@
 //!
 //! A bundle is untrusted. The caller bounds the size of the file it reads (16 MiB is far above any real one):
 //! [`parse`] holds the whole parsed tree in memory and does not limit the text it is given. Nesting is bounded
-//! (64 levels): deeper text is a [`ErrorKind::Syntax`] error. A [`Snapshot::path`] is text from the file: it may
+//! (64 levels): deeper text is a [`ModuleInfoErrorKind::Syntax`] error. A [`Snapshot::path`] is text from the file: it may
 //! hold `..` or an absolute path, and a caller that opens it joins and checks it first.
 //!
 //! # Examples
@@ -107,7 +107,7 @@
 //! assert_eq!(class.name, "Synth");
 //! assert_eq!(class.tier(), Tier::ModuleInfo);
 //! assert!(class.sub_categories().eq(["Instrument", "Synth"]));
-//! # Ok::<(), moduleinfo::Error>(())
+//! # Ok::<(), moduleinfo::ModuleInfoError>(())
 //! ```
 
 mod reader;
@@ -286,7 +286,7 @@ impl Compatibility {
 /// What went wrong in a `moduleinfo.json`, by kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum ErrorKind {
+pub enum ModuleInfoErrorKind {
     /// The text is not JSON5 the SDK's reader accepts.
     Syntax,
     /// A value has the wrong type: a string, number, boolean, array or object was expected.
@@ -310,12 +310,12 @@ pub enum ErrorKind {
 /// `Display` is the message and the position, `line 3, column 5`. The error is a plain value: it holds no
 /// source and no handle. It is the parser's own error, as `serde_json::Error` is the JSON reader's: it carries
 /// a position the crate's [`Error`](crate::Error) has no room for, and its kinds are those of a text, not of a
-/// plugin call. `From<Error> for crate::Error` gives the crate's error ([`ErrorKind::Malformed`](crate::ErrorKind::Malformed) of
+/// plugin call. `From<ModuleInfoError> for crate::Error` gives the crate's error ([`ErrorKind::Malformed`](crate::ErrorKind::Malformed) of
 /// [`Operation::ModuleInfo`](crate::Operation::ModuleInfo)) with this one as its source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct Error {
-    kind: ErrorKind,
+pub struct ModuleInfoError {
+    kind: ModuleInfoErrorKind,
     message: &'static str,
     key: Option<String>,
     offset: usize,
@@ -323,16 +323,16 @@ pub struct Error {
     column: usize,
 }
 
-impl Error {
+impl ModuleInfoError {
     /// What kind of fault it is.
     #[must_use]
-    pub fn kind(&self) -> ErrorKind {
+    pub fn kind(&self) -> ModuleInfoErrorKind {
         self.kind
     }
 
-    /// The fixed description of the fault.
+    /// The fixed description of the fault: the name `reason` of [`crate::Error::reason`].
     #[must_use]
-    pub fn message(&self) -> &'static str {
+    pub fn reason(&self) -> &'static str {
         self.message
     }
 
@@ -361,7 +361,7 @@ impl Error {
     }
 }
 
-impl fmt::Display for Error {
+impl fmt::Display for ModuleInfoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.message)?;
         if let Some(key) = &self.key {
@@ -371,10 +371,10 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for ModuleInfoError {}
 
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> crate::Error {
+impl From<ModuleInfoError> for crate::Error {
+    fn from(error: ModuleInfoError) -> crate::Error {
         crate::Error::with_source(
             crate::Operation::ModuleInfo,
             crate::ErrorKind::Malformed,
@@ -388,15 +388,15 @@ impl From<Error> for crate::Error {
 ///
 /// # Errors
 ///
-/// An [`Error`] naming the first fault and where it is:
+/// A [`ModuleInfoError`] naming the first fault and where it is:
 ///
-/// - [`ErrorKind::Syntax`]: the text is not JSON5 the reader accepts (including nesting past 64 levels).
-/// - [`ErrorKind::Type`]: a value of the wrong type (an object where a string is wanted, a flag that is not a
+/// - [`ModuleInfoErrorKind::Syntax`]: the text is not JSON5 the reader accepts (including nesting past 64 levels).
+/// - [`ModuleInfoErrorKind::Type`]: a value of the wrong type (an object where a string is wanted, a flag that is not a
 ///   boolean).
-/// - [`ErrorKind::Range`]: a `Class Flags` or `Cardinality` that is not an integer of its range, a negative
+/// - [`ModuleInfoErrorKind::Range`]: a `Class Flags` or `Cardinality` that is not an integer of its range, a negative
 ///   cardinality, or a scale factor that is not finite.
-/// - [`ErrorKind::DuplicateKey`], [`ErrorKind::UnexpectedKey`], [`ErrorKind::MissingKey`] (a snapshot with no
-///   path or a zero scale factor is this too), [`ErrorKind::UnknownFlag`] and [`ErrorKind::InvalidClassId`]:
+/// - [`ModuleInfoErrorKind::DuplicateKey`], [`ModuleInfoErrorKind::UnexpectedKey`], [`ModuleInfoErrorKind::MissingKey`] (a snapshot with no
+///   path or a zero scale factor is this too), [`ModuleInfoErrorKind::UnknownFlag`] and [`ModuleInfoErrorKind::InvalidClassId`]:
 ///   what their names say.
 ///
 /// A fault of a `moduleinfo.json` is never a panic and never a partial result.
@@ -404,19 +404,19 @@ impl From<Error> for crate::Error {
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::moduleinfo::{self, ErrorKind};
+/// use tutti_vst3::moduleinfo::{self, ModuleInfoErrorKind};
 ///
 /// // A key the top level does not know is an error, with its position.
 /// let error = moduleinfo::parse("{\n  \"Colour\": 1,\n}").unwrap_err();
-/// assert_eq!(error.kind(), ErrorKind::UnexpectedKey);
+/// assert_eq!(error.kind(), ModuleInfoErrorKind::UnexpectedKey);
 /// assert_eq!((error.line(), error.column()), (2, 3));
 /// ```
-pub fn parse(text: &str) -> Result<ModuleInfo, Error> {
+pub fn parse(text: &str) -> Result<ModuleInfo, ModuleInfoError> {
     let located = |kind, message, key: Option<&str>, offset: usize| {
         let before = &text[..offset.min(text.len())];
         let line = 1 + before.matches('\n').count();
         let column = 1 + before.rsplit('\n').next().map_or(0, |l| l.chars().count());
-        Error {
+        ModuleInfoError {
             kind,
             message,
             key: key.map(str::to_owned),
@@ -425,70 +425,93 @@ pub fn parse(text: &str) -> Result<ModuleInfo, Error> {
             column,
         }
     };
-    let root =
-        reader::parse(text).map_err(|e| located(ErrorKind::Syntax, e.message, None, e.at))?;
+    let root = reader::parse(text)
+        .map_err(|e| located(ModuleInfoErrorKind::Syntax, e.message, None, e.at))?;
     Builder { located: &located }.module_info(&root)
 }
 
-type Located<'a> = &'a dyn Fn(ErrorKind, &'static str, Option<&str>, usize) -> Error;
+type Located<'a> =
+    &'a dyn Fn(ModuleInfoErrorKind, &'static str, Option<&str>, usize) -> ModuleInfoError;
 
 struct Builder<'a> {
     located: Located<'a>,
 }
 
 impl Builder<'_> {
-    fn fail(&self, kind: ErrorKind, message: &'static str, at: usize) -> Error {
+    fn fail(&self, kind: ModuleInfoErrorKind, message: &'static str, at: usize) -> ModuleInfoError {
         (self.located)(kind, message, None, at)
     }
 
-    fn fail_key(&self, kind: ErrorKind, message: &'static str, key: &str, at: usize) -> Error {
+    fn fail_key(
+        &self,
+        kind: ModuleInfoErrorKind,
+        message: &'static str,
+        key: &str,
+        at: usize,
+    ) -> ModuleInfoError {
         (self.located)(kind, message, Some(key), at)
     }
 
-    fn text(&self, value: &Value) -> Result<String, Error> {
+    fn text(&self, value: &Value) -> Result<String, ModuleInfoError> {
         match &value.node {
             Node::String(s) => Ok(s.clone()),
-            _ => Err(self.fail(ErrorKind::Type, "a string is expected", value.at)),
+            _ => Err(self.fail(ModuleInfoErrorKind::Type, "a string is expected", value.at)),
         }
     }
 
-    fn object<'v>(&self, value: &'v Value, message: &'static str) -> Result<&'v [Member], Error> {
+    fn object<'v>(
+        &self,
+        value: &'v Value,
+        message: &'static str,
+    ) -> Result<&'v [Member], ModuleInfoError> {
         match &value.node {
             Node::Object(members) => Ok(members),
-            _ => Err(self.fail(ErrorKind::Type, message, value.at)),
+            _ => Err(self.fail(ModuleInfoErrorKind::Type, message, value.at)),
         }
     }
 
-    fn array<'v>(&self, value: &'v Value, message: &'static str) -> Result<&'v [Value], Error> {
+    fn array<'v>(
+        &self,
+        value: &'v Value,
+        message: &'static str,
+    ) -> Result<&'v [Value], ModuleInfoError> {
         match &value.node {
             Node::Array(items) => Ok(items),
-            _ => Err(self.fail(ErrorKind::Type, message, value.at)),
+            _ => Err(self.fail(ModuleInfoErrorKind::Type, message, value.at)),
         }
     }
 
-    fn number(&self, value: &Value) -> Result<Number, Error> {
+    fn number(&self, value: &Value) -> Result<Number, ModuleInfoError> {
         match &value.node {
             Node::Number(n) => Ok(*n),
-            _ => Err(self.fail(ErrorKind::Type, "a number is expected", value.at)),
+            _ => Err(self.fail(ModuleInfoErrorKind::Type, "a number is expected", value.at)),
         }
     }
 
     /// An integer of `min..=max` (`getInteger<T>`, `moduleinfoparser.cpp:63-77`).
-    fn integer(&self, value: &Value, min: i64, max: i64) -> Result<i64, Error> {
+    fn integer(&self, value: &Value, min: i64, max: i64) -> Result<i64, ModuleInfoError> {
         let number = self.number(value)?;
         let Some(integer) = number.integer else {
-            return Err(self.fail(ErrorKind::Range, "an integer is expected", value.at));
+            return Err(self.fail(
+                ModuleInfoErrorKind::Range,
+                "an integer is expected",
+                value.at,
+            ));
         };
         if !(min..=max).contains(&integer) {
-            return Err(self.fail(ErrorKind::Range, "the integer is out of range", value.at));
+            return Err(self.fail(
+                ModuleInfoErrorKind::Range,
+                "the integer is out of range",
+                value.at,
+            ));
         }
         Ok(integer)
     }
 
-    fn class_id(&self, value: &Value) -> Result<ClassId, Error> {
+    fn class_id(&self, value: &Value) -> Result<ClassId, ModuleInfoError> {
         self.text(value)?.parse().map_err(|_| {
             self.fail(
-                ErrorKind::InvalidClassId,
+                ModuleInfoErrorKind::InvalidClassId,
                 "a class id is 32 hexadecimal characters",
                 value.at,
             )
@@ -501,24 +524,39 @@ impl Builder<'_> {
         seen: &mut Vec<&'static str>,
         name: &'static str,
         at: usize,
-    ) -> Result<(), Error> {
+    ) -> Result<(), ModuleInfoError> {
         if seen.contains(&name) {
-            return Err(self.fail_key(ErrorKind::DuplicateKey, "a key may appear once", name, at));
+            return Err(self.fail_key(
+                ModuleInfoErrorKind::DuplicateKey,
+                "a key may appear once",
+                name,
+                at,
+            ));
         }
         seen.push(name);
         Ok(())
     }
 
-    fn require(&self, seen: &[&'static str], name: &'static str, at: usize) -> Result<(), Error> {
+    fn require(
+        &self,
+        seen: &[&'static str],
+        name: &'static str,
+        at: usize,
+    ) -> Result<(), ModuleInfoError> {
         if seen.contains(&name) {
             Ok(())
         } else {
-            Err(self.fail_key(ErrorKind::MissingKey, "a required key is missing", name, at))
+            Err(self.fail_key(
+                ModuleInfoErrorKind::MissingKey,
+                "a required key is missing",
+                name,
+                at,
+            ))
         }
     }
 
     /// `parse` (`moduleinfoparser.cpp:383-451`).
-    fn module_info(&self, root: &Value) -> Result<ModuleInfo, Error> {
+    fn module_info(&self, root: &Value) -> Result<ModuleInfo, ModuleInfoError> {
         let members = self.object(root, "the top level is an object")?;
         let mut seen = Vec::new();
         let (mut name, mut version) = (String::new(), String::new());
@@ -549,7 +587,7 @@ impl Builder<'_> {
                 }
                 other => {
                     return Err(self.fail_key(
-                        ErrorKind::UnexpectedKey,
+                        ModuleInfoErrorKind::UnexpectedKey,
                         "the top level has no such key",
                         other,
                         m.name_at,
@@ -577,7 +615,7 @@ impl Builder<'_> {
     }
 
     /// `parseFactoryInfo` (`:112-191`): other keys are ignored.
-    fn factory_info(&self, value: &Value) -> Result<FactoryInfo, Error> {
+    fn factory_info(&self, value: &Value) -> Result<FactoryInfo, ModuleInfoError> {
         let members = self.object(value, "`Factory Info` is an object")?;
         let mut seen = Vec::new();
         let (mut vendor, mut url, mut email) = (String::new(), String::new(), String::new());
@@ -610,12 +648,16 @@ impl Builder<'_> {
     }
 
     /// `Flags` (`:156-181`): a name outside the three is an error; a repeated name is not.
-    fn factory_flags(&self, value: &Value) -> Result<FactoryFlags, Error> {
+    fn factory_flags(&self, value: &Value) -> Result<FactoryFlags, ModuleInfoError> {
         let members = self.object(value, "`Flags` is an object")?;
         let mut flags = FactoryFlags::empty();
         for m in members {
             let Node::Bool(set) = m.value.node else {
-                return Err(self.fail(ErrorKind::Type, "a flag is a boolean", m.value.at));
+                return Err(self.fail(
+                    ModuleInfoErrorKind::Type,
+                    "a flag is a boolean",
+                    m.value.at,
+                ));
             };
             let flag = match m.name.as_str() {
                 "Classes Discardable" => FactoryFlags::CLASSES_DISCARDABLE,
@@ -623,7 +665,7 @@ impl Builder<'_> {
                 "Unicode" => FactoryFlags::UNICODE,
                 other => {
                     return Err(self.fail_key(
-                        ErrorKind::UnknownFlag,
+                        ModuleInfoErrorKind::UnknownFlag,
                         "no such factory flag",
                         other,
                         m.name_at,
@@ -638,14 +680,14 @@ impl Builder<'_> {
     }
 
     /// `parseClasses` (`:193-345`).
-    fn classes(&self, value: &Value) -> Result<Vec<ModuleClass>, Error> {
+    fn classes(&self, value: &Value) -> Result<Vec<ModuleClass>, ModuleInfoError> {
         self.array(value, "`Classes` is an array")?
             .iter()
             .map(|class| self.class(class))
             .collect()
     }
 
-    fn class(&self, value: &Value) -> Result<ModuleClass, Error> {
+    fn class(&self, value: &Value) -> Result<ModuleClass, ModuleInfoError> {
         let members = self.object(value, "a class is an object")?;
         let mut seen = Vec::new();
         let mut id = None;
@@ -716,7 +758,7 @@ impl Builder<'_> {
                 }
                 other => {
                     return Err(self.fail_key(
-                        ErrorKind::UnexpectedKey,
+                        ModuleInfoErrorKind::UnexpectedKey,
                         "a class has no such key",
                         other,
                         m.name_at,
@@ -739,7 +781,11 @@ impl Builder<'_> {
         let cardinality = match cardinality {
             0x7FFF_FFFF => Cardinality::Unlimited,
             n => Cardinality::Limited(u32::try_from(n).map_err(|_| {
-                self.fail(ErrorKind::Range, "a cardinality is not negative", value.at)
+                self.fail(
+                    ModuleInfoErrorKind::Range,
+                    "a cardinality is not negative",
+                    value.at,
+                )
             })?),
         };
         let info = ClassInfo::new(id.expect("`CID` is required above"), name, Tier::ModuleInfo)
@@ -759,7 +805,7 @@ impl Builder<'_> {
 
     /// A snapshot (`:290-318`): a repeated key is not an error, the last one counts. `None` for a snapshot the
     /// SDK accepts and a [`ScaleFactor`] cannot hold: a negative scale factor.
-    fn snapshot(&self, value: &Value) -> Result<Option<Snapshot>, Error> {
+    fn snapshot(&self, value: &Value) -> Result<Option<Snapshot>, ModuleInfoError> {
         let members = self.object(value, "a snapshot is an object")?;
         let (mut path, mut scale) = (String::new(), 1.0);
         let mut scale_at = value.at;
@@ -772,7 +818,7 @@ impl Builder<'_> {
                 }
                 other => {
                     return Err(self.fail_key(
-                        ErrorKind::UnexpectedKey,
+                        ModuleInfoErrorKind::UnexpectedKey,
                         "a snapshot has no such key",
                         other,
                         m.name_at,
@@ -782,7 +828,7 @@ impl Builder<'_> {
         }
         if scale == 0.0 || path.is_empty() {
             return Err(self.fail(
-                ErrorKind::MissingKey,
+                ModuleInfoErrorKind::MissingKey,
                 "a snapshot needs a path and a scale factor that is not zero",
                 value.at,
             ));
@@ -792,7 +838,7 @@ impl Builder<'_> {
         }
         let scale = ScaleFactor::new(scale).ok_or_else(|| {
             self.fail(
-                ErrorKind::Range,
+                ModuleInfoErrorKind::Range,
                 "a scale factor is finite and above zero",
                 scale_at,
             )
@@ -801,7 +847,7 @@ impl Builder<'_> {
     }
 
     /// `parseCompatibility` (`:347-381`): other keys are ignored, a repeated one is not an error.
-    fn compatibility(&self, value: &Value) -> Result<Vec<Compatibility>, Error> {
+    fn compatibility(&self, value: &Value) -> Result<Vec<Compatibility>, ModuleInfoError> {
         self.array(value, "`Compatibility` is an array")?
             .iter()
             .map(|entry| {
@@ -821,7 +867,7 @@ impl Builder<'_> {
                 }
                 let Some(new_id) = new_id else {
                     return Err(self.fail_key(
-                        ErrorKind::MissingKey,
+                        ModuleInfoErrorKind::MissingKey,
                         "a required key is missing",
                         "New",
                         entry.at,
@@ -829,7 +875,7 @@ impl Builder<'_> {
                 };
                 if old_ids.is_empty() {
                     return Err(self.fail_key(
-                        ErrorKind::MissingKey,
+                        ModuleInfoErrorKind::MissingKey,
                         "a required key is missing",
                         "Old",
                         entry.at,
