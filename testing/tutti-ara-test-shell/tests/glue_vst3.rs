@@ -1,0 +1,334 @@
+//! `tutti_ara::vst3` against the VST 3 shell: the ARA classes, the factory that keeps its module alive, the bind
+//! and the role views, with the C99 plug-in behind it logging what the binding sent.
+
+mod support;
+
+use std::path::PathBuf;
+
+use tutti_ara::vst3::{
+    AraClass, ara_classes, ara_factory, bind, playback_renderer, playback_renderer_set_up,
+};
+use tutti_ara::{Bound, DocumentController, ErrorKind, HostServices, Initialized, Roles};
+use tutti_buffers::MaxBlock;
+use tutti_units::{SampleRate, Samples};
+use tutti_vst3::host::Host;
+use tutti_vst3::module::Module;
+use tutti_vst3::plugin::{Inactive, Plugin, SetUp};
+use tutti_vst3::process::ProcessSetup;
+
+use support::*;
+
+const BUNDLE: &str = "AraShell";
+
+/// The shell in a bundle of its own, loaded a second time for the doors.
+struct Rig {
+    _scratch: Scratch,
+    bundle: PathBuf,
+    doors: Doors,
+}
+
+fn binary_in(bundle: &std::path::Path) -> PathBuf {
+    let contents = bundle.join("Contents");
+    if cfg!(target_os = "macos") {
+        contents.join("MacOS").join(BUNDLE)
+    } else if cfg!(windows) {
+        let arch = if cfg!(target_arch = "aarch64") {
+            "arm64-win"
+        } else {
+            "x86_64-win"
+        };
+        contents.join(arch).join(format!("{BUNDLE}.vst3"))
+    } else {
+        let arch = if cfg!(target_arch = "aarch64") {
+            "aarch64-linux"
+        } else {
+            "x86_64-linux"
+        };
+        contents.join(arch).join(format!("{BUNDLE}.so"))
+    }
+}
+
+impl Rig {
+    fn new() -> Rig {
+        let scratch = Scratch::new("vst3");
+        let bundle = scratch.0.join(format!("{BUNDLE}.vst3"));
+        let binary = binary_in(&bundle);
+        std::fs::create_dir_all(binary.parent().expect("a directory")).expect("a bundle directory");
+        #[cfg(target_os = "macos")]
+        std::fs::write(
+            bundle.join("Contents").join("Info.plist"),
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n\
+                 <key>CFBundleExecutable</key><string>{BUNDLE}</string>\n\
+                 <key>CFBundleIdentifier</key><string>invalid.tutti.ara-shell</string>\n\
+                 <key>CFBundlePackageType</key><string>BNDL</string>\n</dict></plist>\n"
+            ),
+        )
+        .expect("an Info.plist");
+        std::fs::copy(built_library(), &binary).expect("copy the shell");
+        let doors = Doors::open(&binary);
+        Rig {
+            _scratch: scratch,
+            bundle,
+            doors,
+        }
+    }
+
+    fn module(&self) -> Module {
+        Module::open(main(), &self.bundle).expect("open the bundle")
+    }
+
+    fn class(&self, module: &Module) -> AraClass {
+        ara_classes(module, main())
+            .expect("the classes")
+            .pop()
+            .expect("an ARA class")
+    }
+
+    fn plugin(&self, module: &Module, class: &AraClass) -> Plugin<Inactive> {
+        let host = Host::new(main(), "ara-glue-tests").expect("a host");
+        module
+            .factory(main())
+            .create_plugin(&class.audio_class(), &host, None)
+            .expect("a plug-in")
+    }
+
+    fn init(&self, module: &Module) -> Initialized {
+        initialize(&ara_factory(module, main(), &self.class(module)).expect("the factory"))
+    }
+}
+
+fn controller_with_model(init: &Initialized) -> DocumentController {
+    let mut controller = controller(init, HostServices::builder(NoAudio).build());
+    build_model(&mut controller);
+    controller
+}
+
+#[test]
+fn the_ara_classes_pair_the_main_factory_class_with_the_audio_class_of_its_name() {
+    let rig = Rig::new();
+    let module = rig.module();
+    let classes = ara_classes(&module, main()).unwrap();
+    assert_eq!(classes.len(), 1);
+    assert_eq!(classes[0].name(), "Test Plug-In");
+    assert_ne!(classes[0].main_class(), classes[0].audio_class());
+    let factory = ara_factory(&module, main(), &classes[0]).unwrap();
+    assert_eq!(factory.factory_id(), FACTORY_ID);
+    assert_eq!(factory.companion(), tutti_ara::Companion::Vst3);
+}
+
+#[test]
+fn an_audio_class_of_another_name_is_no_pair() {
+    let rig = Rig::new();
+    rig.doors.set(b"ara_shell_set_vst3_mode\0", 2);
+    let module = rig.module();
+    assert!(ara_classes(&module, main()).unwrap().is_empty());
+}
+
+#[test]
+fn a_factory_keeps_the_module_alive_and_releases_its_object_first() {
+    let rig = Rig::new();
+    let module = rig.module();
+    let init = rig.init(&module);
+    let controller = controller_with_model(&init);
+    rig.doors.clear_log();
+    drop(module);
+    let notes = |doors: &Doors| doors.lines("note");
+    assert!(
+        notes(&rig.doors).is_empty(),
+        "the module is held by what was made from it: {:?}",
+        rig.doors.log()
+    );
+    assert_eq!(controller.close(main()).map(|_| ()).map_err(|_| ()), Ok(()));
+    assert!(
+        notes(&rig.doors).is_empty(),
+        "the initialization still holds the factory"
+    );
+    // The initialization is the last holder of the factory: it releases the main factory object, then the
+    // module's last holder goes and the module exits.
+    assert!(init.close(main()).is_ok());
+    assert_eq!(
+        notes(&rig.doors),
+        ["note vst3 main factory released", "note vst3 module exit"]
+    );
+}
+
+#[test]
+fn a_bind_through_entry_point_2_sends_the_roles_and_pins_the_controller_until_the_plug_in_is_gone()
+{
+    let rig = Rig::new();
+    let module = rig.module();
+    let class = rig.class(&module);
+    let init = initialize(&ara_factory(&module, main(), &class).unwrap());
+    let controller = controller_with_model(&init);
+    let mut plugin = rig.plugin(&module, &class);
+    rig.doors.clear_log();
+    let assigned = Roles::PLAYBACK_RENDERER | Roles::EDITOR_RENDERER;
+    let bound = bind(&mut plugin, &controller, Roles::all(), assigned).expect("bind");
+    assert_eq!(bound.assigned(), assigned);
+    let log = rig.doors.lines("bind");
+    assert_eq!(
+        (field(&log[0], "known"), field(&log[0], "assigned")),
+        ("7".into(), "3".into())
+    );
+    let busy = controller.close(main()).unwrap_err();
+    assert_eq!(busy.error().kind(), ErrorKind::Busy);
+    let controller = busy.into_inner();
+    rig.doors.clear_log();
+    drop(bound);
+    drop(plugin);
+    let before = rig.doors.log();
+    assert!(
+        before.contains(&"note vst3 plugin destroyed".to_owned()),
+        "{before:?}"
+    );
+    controller
+        .close(main())
+        .expect("the plug-in released the controller");
+    let order = rig.doors.log();
+    let destroyed = order
+        .iter()
+        .position(|l| l == "note vst3 plugin destroyed")
+        .unwrap();
+    let controller_destroyed = order
+        .iter()
+        .position(|l| l.starts_with("destroyDocumentController"))
+        .unwrap();
+    assert!(destroyed < controller_destroyed, "{order:?}");
+}
+
+#[test]
+fn a_component_with_only_the_deprecated_entry_point_gets_all_three_roles() {
+    let rig = Rig::new();
+    rig.doors.set(b"ara_shell_set_vst3_mode\0", 1);
+    let module = rig.module();
+    let class = rig.class(&module);
+    let init = initialize(&ara_factory(&module, main(), &class).unwrap());
+    let controller = controller_with_model(&init);
+    let mut plugin = rig.plugin(&module, &class);
+    rig.doors.clear_log();
+    let bound = bind(
+        &mut plugin,
+        &controller,
+        Roles::PLAYBACK_RENDERER,
+        Roles::PLAYBACK_RENDERER,
+    )
+    .expect("bind");
+    let log = rig.doors.lines("bind");
+    assert_eq!(
+        (field(&log[0], "known"), field(&log[0], "assigned")),
+        ("0".into(), "0".into())
+    );
+    assert_eq!(
+        bound.assigned(),
+        Roles::all(),
+        "\"all ARA 1.x hosts use all three roles\""
+    );
+}
+
+#[test]
+fn a_component_without_an_ara_entry_point_is_unsupported_and_not_called() {
+    let rig = Rig::new();
+    rig.doors.set(b"ara_shell_set_vst3_mode\0", 3);
+    let module = rig.module();
+    let class = rig.class(&module);
+    let init = initialize(&ara_factory(&module, main(), &class).unwrap());
+    let controller = controller_with_model(&init);
+    let mut plugin = rig.plugin(&module, &class);
+    let error = bind(&mut plugin, &controller, Roles::all(), Roles::all()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unsupported);
+    assert!(rig.doors.lines("bind").is_empty());
+    controller.close(main()).expect("nothing is held");
+}
+
+#[test]
+fn a_second_bind_is_refused_and_the_plug_in_is_not_called_again() {
+    let rig = Rig::new();
+    let module = rig.module();
+    let class = rig.class(&module);
+    let init = initialize(&ara_factory(&module, main(), &class).unwrap());
+    let controller = controller_with_model(&init);
+    let mut plugin = rig.plugin(&module, &class);
+    let bound = bind(&mut plugin, &controller, Roles::all(), Roles::all()).expect("bind");
+    let again = bind(&mut plugin, &controller, Roles::all(), Roles::all()).unwrap_err();
+    assert_eq!(again.kind(), ErrorKind::InvalidInput);
+    assert_eq!(rig.doors.lines("bind").len(), 1);
+    drop((bound, plugin));
+}
+
+#[test]
+fn an_answer_the_header_forbids_is_refused_and_gives_the_controller_back() {
+    for (mode, kind) in [(1, ErrorKind::Refused), (3, ErrorKind::Malformed)] {
+        let rig = Rig::new();
+        let module = rig.module();
+        let class = rig.class(&module);
+        let init = initialize(&ara_factory(&module, main(), &class).unwrap());
+        let controller = controller_with_model(&init);
+        let mut plugin = rig.plugin(&module, &class);
+        rig.doors.set_bind_mode(mode);
+        let error = bind(
+            &mut plugin,
+            &controller,
+            Roles::all(),
+            Roles::PLAYBACK_RENDERER,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), kind, "mode {mode}: {error}");
+        controller
+            .close(main())
+            .unwrap_or_else(|_| panic!("mode {mode}: the failed bind holds the controller"));
+    }
+}
+
+fn bound(
+    rig: &Rig,
+    module: &Module,
+    init: &Initialized,
+    roles: Roles,
+) -> (DocumentController, Plugin<Inactive>, Bound) {
+    let controller = controller_with_model(init);
+    let mut plugin = rig.plugin(module, &rig.class(module));
+    let bound = bind(&mut plugin, &controller, Roles::all(), roles).expect("bind");
+    (controller, plugin, bound)
+}
+
+#[test]
+fn a_playback_renderer_over_a_plug_in_that_is_not_active_adds_and_removes_regions() {
+    let rig = Rig::new();
+    let module = rig.module();
+    let init = rig.init(&module);
+    let (mut controller, mut plugin, mut bound) =
+        bound(&rig, &module, &init, Roles::PLAYBACK_RENDERER);
+    rig.doors.clear_log();
+    {
+        let mut view = playback_renderer(&mut bound, &mut plugin).expect("the view");
+        view.add_region(REGION).unwrap();
+        let line = &rig.doors.lines("playbackRenderer.addPlaybackRegion")[0];
+        assert_eq!(field(line, "region"), region_ref(0));
+        assert_eq!(
+            controller
+                .edit()
+                .unwrap()
+                .destroy_playback_region(REGION)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Busy
+        );
+        view.remove_region(REGION).unwrap();
+    }
+    // The same plug-in once set up: the view over the other state.
+    let plugin = plugin
+        .configure::<f32>(ProcessSetup::new(
+            MaxBlock::new(Samples::new(64)).unwrap(),
+            SampleRate::new(48_000.0).unwrap(),
+        ))
+        .unwrap_or_else(|failed| panic!("configure: {}", failed.error()));
+    let mut plugin: Plugin<SetUp> = plugin;
+    let mut view = playback_renderer_set_up(&mut bound, &mut plugin).expect("the view");
+    view.add_region(SECOND_REGION).unwrap();
+    assert_eq!(
+        rig.doors.lines("playbackRenderer.addPlaybackRegion").len(),
+        2
+    );
+    drop((bound, plugin));
+}
