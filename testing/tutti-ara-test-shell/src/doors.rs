@@ -1,0 +1,122 @@
+//! The `ara_shell_*` functions a test calls through a second handle on the loaded library: the C plug-in's
+//! configuration and log, and the shells' own modes. Each is `unsafe` to call: the plug-in's state is global
+//! and single-threaded, as `tutti-ara-test-plugin` says.
+#![allow(
+    unsafe_code,
+    unreachable_pub,
+    reason = "the exported doors of a test plug-in"
+)]
+
+use core::ffi::{c_char, c_long};
+use std::sync::atomic::{AtomicI32, Ordering};
+
+use tutti_ara_test_plugin as c;
+
+/// How the CLAP shell answers the ARA ids: 0 the final and the `_COMPAT` ids, 1 the final ids only, 2 the
+/// `_COMPAT` ids only, 3 no ARA at all.
+pub(crate) static CLAP_IDS: AtomicI32 = AtomicI32::new(0);
+/// 1: the plug-in's `get_factory` answers a factory whose `factoryID` is not the ARA factory list's.
+pub(crate) static FACTORY_MISMATCH: AtomicI32 = AtomicI32::new(0);
+/// How the VST 3 shell answers: 0 normal, 1 the component has `IPlugInEntryPoint` only (no `IPlugInEntryPoint2`),
+/// 2 the audio class's name is not the factory's `plugInName`, 3 the component has no ARA entry point.
+pub(crate) static VST3_MODE: AtomicI32 = AtomicI32::new(0);
+
+pub(crate) fn clap_ids() -> i32 {
+    CLAP_IDS.load(Ordering::SeqCst)
+}
+
+pub(crate) fn factory_mismatch() -> bool {
+    FACTORY_MISMATCH.load(Ordering::SeqCst) != 0
+}
+
+pub(crate) fn vst3_mode() -> i32 {
+    VST3_MODE.load(Ordering::SeqCst)
+}
+
+/// Returns the plug-in and the shells to their pristine state.
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_reset() {
+    CLAP_IDS.store(0, Ordering::SeqCst);
+    FACTORY_MISMATCH.store(0, Ordering::SeqCst);
+    VST3_MODE.store(0, Ordering::SeqCst);
+    // SAFETY: the test calls the doors one at a time.
+    unsafe { c::ara_test_reset() };
+}
+
+/// The CLAP shell's ARA ids (see `CLAP_IDS`).
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_set_clap_ids(mode: i32) {
+    CLAP_IDS.store(mode, Ordering::SeqCst);
+}
+
+/// Whether the CLAP plug-in's `get_factory` answers a mismatching factory.
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_set_factory_mismatch(on: i32) {
+    FACTORY_MISMATCH.store(on, Ordering::SeqCst);
+}
+
+/// The VST 3 shell's mode (see `VST3_MODE`).
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_set_vst3_mode(mode: i32) {
+    VST3_MODE.store(mode, Ordering::SeqCst);
+}
+
+/// How the next binds answer (the C plug-in's `ara_test_set_bind_mode`).
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_set_bind_mode(mode: i32) {
+    // SAFETY: as above.
+    unsafe { c::ara_test_set_bind_mode(mode) };
+}
+
+/// What `getPlaybackRegionHeadAndTailTime` answers.
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_set_head_tail(head: f64, tail: f64) {
+    // SAFETY: as above.
+    unsafe { c::ara_test_set_head_tail(head, tail) };
+}
+
+/// How many times the plug-in answered `getPlaybackRegionHeadAndTailTime`.
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_head_tail_calls() -> c_long {
+    // SAFETY: a read of a counter.
+    unsafe { c::ara_test_head_tail_calls() }
+}
+
+/// How many binds made an instance.
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_instance_count() -> u32 {
+    // SAFETY: as above.
+    unsafe { c::ara_test_instance_count() }
+}
+
+/// The number of lines the plug-in logged.
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_log_len() -> usize {
+    // SAFETY: as above.
+    unsafe { c::ara_test_log_len() }
+}
+
+/// Line `i` of the plug-in's log, NUL-terminated, or NULL past the end.
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_log_line(i: usize) -> *const c_char {
+    // SAFETY: as above.
+    unsafe { c::ara_test_log_line(i) }
+}
+
+/// Empties the plug-in's log.
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_log_clear() {
+    // SAFETY: as above.
+    unsafe { c::ara_test_log_clear() };
+}
+
+/// Logs `note <text>`.
+///
+/// # Safety
+///
+/// `text` is NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ara_shell_note(text: *const c_char) {
+    // SAFETY: the caller's contract.
+    unsafe { c::ara_test_note(text) };
+}

@@ -620,6 +620,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-ara-test-shell"
+version = "0.1.0"
+dependencies = [
+ "clap-sys",
+ "libloading",
+ "tutti-ara-sys",
+ "tutti-ara-test-plugin",
+ "tutti-clap",
+ "tutti-rt-main-thread",
+ "tutti-vst3",
+ "tutti-vst3-sys",
+]
+
+[[package]]
 name = "tutti-buffers"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-buffers?rev=d05d250452130d7addbe3d72cf372c915c050084#d05d250452130d7addbe3d72cf372c915c050084"

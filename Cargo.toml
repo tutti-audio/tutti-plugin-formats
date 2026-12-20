@@ -5,6 +5,7 @@ members = [
     "crates/tutti-clap",
     "crates/tutti-vst3",
     "testing/tutti-ara-test-plugin",
+    "testing/tutti-ara-test-shell",
     "testing/tutti-clap-test-plugin",
     "testing/tutti-vst3-test-plugin",
 ]

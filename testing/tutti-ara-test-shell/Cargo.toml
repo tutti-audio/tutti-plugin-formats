@@ -1,0 +1,27 @@
+[package]
+name = "tutti-ara-test-shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "A CLAP and a VST 3 shell around the C99 ARA test plug-in, for tutti-ara's glue tests"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+tutti-ara-sys.workspace = true
+tutti-ara-test-plugin = { path = "../tutti-ara-test-plugin" }
+clap-sys.workspace = true
+tutti-vst3-sys.workspace = true
+
+[dev-dependencies]
+libloading.workspace = true
+tutti-clap = { path = "../../crates/tutti-clap" }
+tutti-vst3 = { path = "../../crates/tutti-vst3" }
+tutti-rt-main-thread.workspace = true
