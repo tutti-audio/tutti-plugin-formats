@@ -11,8 +11,10 @@
 //! 1. [`Plugin::units`](crate::plugin::Plugin::units) gives [`PluginUnits`], `None` when the plugin's
 //!    controller has no `IUnitInfo`. [`units`](PluginUnits::units) and [`program_lists`](PluginUnits::program_lists)
 //!    list the tree and the lists; [`programs`](PluginUnits::programs) lists the programs of one list.
-//!    A table is an iterator that knows its length; an item that breaks a rule is an `Err` and the walk goes on,
-//!    an item the plugin *declined* (its table shrank since it counted) is an `Err` and the walk ends.
+//!    A table is an iterator that knows its length. The count is read once, and each item is asked for when the
+//!    iterator reaches it: an item that breaks a rule, or that the plugin declines (its table shrank since it
+//!    counted), is that item's `Err` and the walk goes on to the next index. Only a count that is not a count is
+//!    the end of the walk, after one `Err` item.
 //! 2. [`select`](PluginUnits::select) tells the plugin which unit the host shows; [`selected`](PluginUnits::selected)
 //!    asks. [`by_bus`](PluginUnits::by_bus) asks which unit a bus channel belongs to.
 //! 3. [`Plugin::program_data`](crate::plugin::Plugin::program_data) and
@@ -48,10 +50,14 @@
 //! # Errors
 //!
 //! Every call fails with [`Operation::Units`], [`Operation::Programs`], [`Operation::ProgramDataSave`] or
-//! [`Operation::ProgramDataLoad`]. [`ErrorKind::Refused`] is the plugin's answer, [`ErrorKind::Malformed`] the
-//! plugin breaking a rule, [`ErrorKind::InvalidInput`] the app's argument (an index that does not fit an
-//! `int32`, a text with a NUL, a blob over [`MAX_PROGRAM_DATA_LEN`]), and
-//! [`ErrorKind::NotFound`] a list the plugin does not have.
+//! [`Operation::ProgramDataLoad`]. [`ErrorKind::Refused`] is the plugin's answer `kResultFalse`,
+//! `kInvalidArgument` or `kInternalError` where the call expects `kResultOk`; the kind follows the answer
+//! ([`ErrorKind::Unsupported`] for `kNoInterface` and `kNotImplemented`, [`ErrorKind::WrongState`] for
+//! `kNotInitialized`, [`ErrorKind::OutOfMemory`] for `kOutOfMemory`, `Malformed` for a code no header
+//! defines), and the `tresult` stays on the error. [`ErrorKind::Malformed`] is also the plugin breaking a rule,
+//! [`ErrorKind::InvalidInput`] the app's argument (an index that does not fit an `int32`, a text with a NUL, a
+//! blob over [`MAX_PROGRAM_DATA_LEN`]), [`ErrorKind::Io`] and [`ErrorKind::Panicked`] the app's reader or
+//! writer, and [`ErrorKind::NotFound`] a list the plugin does not have.
 //!
 //! # Examples
 //!
@@ -74,10 +80,27 @@
 //! # let _ = program_names;
 //! ```
 //!
+//! A unit that breaks a rule is that item's `Err`; the walk goes on and `len()` stays the plugin's count:
+//!
+//! ```no_run
+//! use tutti_vst3::plugin::{Inactive, Plugin};
+//!
+//! fn unit_names(plugin: &mut Plugin<Inactive>) -> Vec<String> {
+//!     let Some(units) = plugin.units() else { return Vec::new() };
+//!     units.units().filter_map(Result::ok).map(|unit| unit.name).collect()
+//! }
+//! # let _ = unit_names;
+//! ```
+//!
 //! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
 //! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
 //! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
 //! [`ErrorKind::NotFound`]: crate::ErrorKind::NotFound
+//! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
+//! [`ErrorKind::WrongState`]: crate::ErrorKind::WrongState
+//! [`ErrorKind::OutOfMemory`]: crate::ErrorKind::OutOfMemory
+//! [`ErrorKind::Io`]: crate::ErrorKind::Io
+//! [`ErrorKind::Panicked`]: crate::ErrorKind::Panicked
 //! [`Operation::Units`]: crate::Operation::Units
 //! [`Operation::Programs`]: crate::Operation::Programs
 //! [`Operation::ProgramDataSave`]: crate::Operation::ProgramDataSave
@@ -473,10 +496,11 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotFound`] when the plugin has no such list; [`ErrorKind::Malformed`] as
-    /// [`program_list`](Self::program_list) is, or when the count is above one million. An item is
-    /// [`ErrorKind::Refused`] when the plugin answers other than `kResultOk`, and [`ErrorKind::Malformed`]
-    /// when the name is not text or empty.
+    /// The call fails with [`ErrorKind::NotFound`] when the plugin has no such list, and with
+    /// [`ErrorKind::Malformed`] as [`program_list`](Self::program_list) does. A list counting more than one
+    /// million programs gives an iterator of one [`ErrorKind::Malformed`] item and the end. An item is
+    /// [`ErrorKind::Refused`] (or the kind the answer names) when the plugin answers other than `kResultOk`,
+    /// and [`ErrorKind::Malformed`] when the name is not text or empty.
     pub fn programs(&self, list: ProgramListId) -> Result<Programs<'_, 'a, C>, Error> {
         let info = self.program_list(list)?.ok_or_else(|| {
             Error::new(
@@ -673,9 +697,10 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] for an index that does not fit an `int32` or a blob over
-    /// [`MAX_PROGRAM_DATA_LEN`]; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for the
-    /// reader; [`ErrorKind::Refused`] for any answer but `kResultOk`.
+    /// With [`Operation::ProgramDataLoad`], [`ErrorKind::InvalidInput`] for an index that does not fit an `int32` or a
+    /// blob over [`MAX_PROGRAM_DATA_LEN`]; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for the reader (the
+    /// plugin is not called); [`ErrorKind::Malformed`] when the plugin misuses the stream;
+    /// [`ErrorKind::Refused`] (or the kind the answer names) for any answer but `kResultOk`.
     pub fn set_program_data(
         &mut self,
         list: ProgramListId,
@@ -761,10 +786,10 @@ impl<'a, C: Main> PluginProgramData<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] for an index that does not fit an `int32`; [`ErrorKind::Io`] or
-    /// [`ErrorKind::Panicked`] for `out`; [`ErrorKind::Malformed`] when the plugin misuses the stream (a
-    /// negative count, a null buffer, a call from another thread); [`ErrorKind::Refused`] for any answer but
-    /// `kResultOk`.
+    /// With [`Operation::ProgramDataSave`], [`ErrorKind::InvalidInput`] for an index that does not fit an
+    /// `int32`; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for `out`; [`ErrorKind::Malformed`] when the plugin
+    /// misuses the stream (a negative count, a null buffer, a call from another thread);
+    /// [`ErrorKind::Refused`] (or the kind the answer names) for any answer but `kResultOk`.
     pub fn save(
         &self,
         list: ProgramListId,
@@ -790,9 +815,10 @@ impl<'a, C: Main> PluginProgramData<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] for an index that does not fit an `int32` or a blob over
-    /// [`MAX_PROGRAM_DATA_LEN`]; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for
-    /// the reader; [`ErrorKind::Refused`] for any answer but `kResultOk`.
+    /// With [`Operation::ProgramDataLoad`], [`ErrorKind::InvalidInput`] for an index that does not fit an
+    /// `int32` or a blob over [`MAX_PROGRAM_DATA_LEN`]; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for the
+    /// reader (the plugin is not called); [`ErrorKind::Malformed`] when the plugin misuses the stream;
+    /// [`ErrorKind::Refused`] (or the kind the answer names) for any answer but `kResultOk`.
     pub fn load(
         &mut self,
         list: ProgramListId,
