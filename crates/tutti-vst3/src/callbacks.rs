@@ -525,6 +525,7 @@ impl Handler {
             self.shared.commands_lost.add(Losses::lost(1));
         } else {
             st.commands.push_back(event);
+            self.wake(self.shared.wake_due());
         }
     }
 
@@ -577,6 +578,7 @@ impl IComponentHandlerTrait for Handler {
                 self.shared.edits_lost.add(Losses::refused(1));
                 return kInvalidArgument;
             }
+            self.wake(self.shared.wake_due());
             kResultOk
         })
     }

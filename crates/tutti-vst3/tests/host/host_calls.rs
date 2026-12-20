@@ -570,3 +570,72 @@ fn create_instance_off_the_main_thread_is_refused_and_counted() {
     assert_ne!(record.c, i64::from(kResultOk));
     assert_eq!(plugin.misthreaded(), 2);
 }
+
+#[test]
+fn a_raise_on_the_main_thread_outside_any_host_call_wakes_the_app_once_per_drain() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let woken = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&woken);
+    let lib = Lib::new();
+    let mut plugin = make_with(
+        &lib,
+        GAIN_CLASS,
+        &host().with_notify(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }),
+    );
+    let call = |kind, a, b| lib.host_call(kind, a, b).0;
+    assert_eq!(woken.load(Ordering::SeqCst), 0, "nothing raised yet");
+    assert_eq!(
+        call(
+            host_call::HANDLER_RESTART,
+            i64::from(RestartFlags::LATENCY_CHANGED.bits()),
+            0.0
+        ),
+        kResultOk
+    );
+    assert_eq!(woken.load(Ordering::SeqCst), 1, "a notice wakes the app");
+    assert_eq!(
+        call(
+            host_call::HANDLER_RESTART,
+            i64::from(RestartFlags::PARAM_VALUES_CHANGED.bits()),
+            0.0
+        ),
+        kResultOk
+    );
+    assert_eq!(
+        woken.load(Ordering::SeqCst),
+        1,
+        "one wake until the app drains"
+    );
+    assert!(!plugin.take_notices().restart.is_empty());
+    assert_eq!(call(host_call::BEGIN_EDIT, i64::from(GAIN), 0.0), kResultOk);
+    assert_eq!(
+        woken.load(Ordering::SeqCst),
+        2,
+        "a command wakes it after the drain"
+    );
+    assert_eq!(
+        call(host_call::PERFORM_EDIT, i64::from(GAIN), 0.5),
+        kResultOk
+    );
+    assert_eq!(woken.load(Ordering::SeqCst), 2, "still undrained");
+    assert!(plugin.next_host_event().is_some());
+    assert_eq!(
+        call(host_call::PERFORM_EDIT, i64::from(GAIN), 0.75),
+        kResultOk
+    );
+    assert_eq!(
+        woken.load(Ordering::SeqCst),
+        3,
+        "an edit wakes it after a drain"
+    );
+    assert_eq!(plugin.edits().count(), 1);
+    // A raise from another thread is refused and counted, and wakes nothing.
+    let (answer, _) = lib.host_call_elsewhere(host_call::HANDLER_RESTART, 1, 0.0);
+    assert_ne!(answer, kResultOk);
+    assert_eq!(woken.load(Ordering::SeqCst), 3);
+    assert_eq!(plugin.misthreaded(), 1);
+}

@@ -84,9 +84,13 @@ impl Host {
         })
     }
 
-    /// Sets the wake the app gets when a plugin raises a notice off the main thread: `f` is called with the
-    /// plugin's id after a notice is raised, at most once between two
-    /// [`take_notices`](crate::plugin::Plugin::take_notices).
+    /// Sets the wake the app gets when a plugin raises a notice, a command or an edit, whatever thread the
+    /// raise ran on (an editor raises them from its own UI events on the main thread, outside any host call):
+    /// `f` is called with the plugin's id after the raise, at most once between two drains
+    /// ([`take_notices`](crate::plugin::Plugin::take_notices),
+    /// [`next_host_event`](crate::plugin::Plugin::next_host_event) or
+    /// [`edits`](crate::plugin::Plugin::edits)). A call from a thread the callback does not allow is refused
+    /// and counted, and raises nothing.
     ///
     /// `f` may run on any thread, so it must not allocate, lock or wait: unpark a thread, write an eventfd.
     /// A panic in `f` is caught and counted in [`Plugin::panicked`](crate::plugin::Plugin::panicked).
@@ -245,9 +249,9 @@ impl RestartFlags {
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ProgressKind {
-    /// Loading an audio file (`AsyncStateRestoration`'s sibling, `UIBackgroundTask`: the header's names).
+    /// The plugin restores its state in the background (`AsyncStateRestoration`).
     AsyncStateRestoration,
-    /// A background task of the plugin's UI.
+    /// The plugin's UI works in the background, for instance loading a file (`UIBackgroundTask`).
     UiBackgroundTask,
     /// A kind this binding does not know; the raw number.
     Other(u32),
@@ -343,7 +347,10 @@ impl Notices {
     }
 }
 
-/// The clock `getSystemTime` answers: nanoseconds since the first call in this process.
+/// The clock `getSystemTime` answers: nanoseconds on a monotonic clock since the first call in this process.
+///
+/// It is `std::time::Instant`: VST 3 hosts never run in a browser, so the web-safe clock the rest of tutti uses
+/// is not needed, and the value is only compared with itself.
 #[must_use]
 pub fn system_time() -> i64 {
     static EPOCH: OnceLock<Instant> = OnceLock::new();

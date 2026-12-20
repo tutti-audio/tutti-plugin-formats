@@ -45,6 +45,7 @@ pub(crate) struct Shared {
     pub(crate) commands_lost: SharedCounter<Losses>,
     pub(crate) edits_lost: SharedCounter<Losses>,
     misthreaded: SharedCounter<u64>,
+    leaked: SharedCounter<u64>,
     borrowed: SharedCounter<u64>,
     ring: [Mutex<Option<Payload>>; RING],
 }
@@ -61,6 +62,7 @@ impl Shared {
             commands_lost: SharedCounter::new(),
             edits_lost: SharedCounter::new(),
             misthreaded: SharedCounter::new(),
+            leaked: SharedCounter::new(),
             borrowed: SharedCounter::new(),
             guard: PanicCounter::new(panics.clone()),
             panics,
@@ -121,6 +123,14 @@ impl Shared {
         self.panics.add(1);
     }
 
+    pub(crate) fn leaked_objects(&self) -> u64 {
+        self.leaked.get()
+    }
+
+    pub(crate) fn count_leaked(&self, n: u64) {
+        self.leaked.add(n);
+    }
+
     pub(crate) fn misthreaded(&self) -> u64 {
         self.misthreaded.get()
     }
@@ -139,10 +149,15 @@ impl Shared {
         self.misthreaded.add(1);
     }
 
-    /// Whether the app should be woken after a raise: off the main thread, and only the first raise since
-    /// the last take.
+    /// Whether the app should be woken after a raise, whatever thread raised it: only the first raise since
+    /// the last drain (`take_notices`, `next_host_event` or `edits`).
     pub(crate) fn wake_due(&self) -> bool {
-        self.notifier.wake_due(!self.main.is_current())
+        self.notifier.wake_due(true)
+    }
+
+    /// Starts a drain: the next raise wakes the app again.
+    pub(crate) fn begin_drain(&self) {
+        self.notifier.begin_take();
     }
 
     /// ORs `bits` into `word`; whether a wake is due.
@@ -163,7 +178,7 @@ impl Shared {
     }
 
     pub(crate) fn take_notices(&self) -> Notices {
-        self.notifier.begin_take();
+        self.begin_drain();
         let word = |w: Word| self.notifier.take_word(w as usize);
         Notices {
             restart: RestartFlags::from_bits_retain(word(Word::Restart)),
