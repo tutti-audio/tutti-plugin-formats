@@ -662,56 +662,79 @@ impl<'a, C: Main> PluginParams<'a, C> {
         })
     }
 
-    fn controller2(&self) -> Option<ComPtr<IEditController2>> {
-        self.controller.cast::<IEditController2>()
+    fn controller2(&self, op: Operation) -> Result<ComPtr<IEditController2>, Error> {
+        self.controller.cast::<IEditController2>().ok_or_else(|| {
+            Error::new(
+                op,
+                ErrorKind::Unsupported,
+                "the controller has no IEditController2",
+            )
+        })
     }
 
-    /// Tells the controller how knobs respond (`IEditController2::setKnobMode`); `false` when the plugin does
-    /// not support it (it has no `IEditController2`, or answers anything but `kResultOk`).
-    pub fn set_knob_mode(&mut self, mode: KnobMode) -> bool {
-        let Some(c) = self.controller2() else {
-            return false;
-        };
+    /// Tells the controller how knobs respond (`IEditController2::setKnobMode`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Unsupported`] when the plugin has no `IEditController2`; the kind the plugin's `tresult`
+    /// names ([`ErrorKind::Refused`] for `kResultFalse`) for any answer but `kResultOk`. Every error is
+    /// [`Operation::ParamsKnobMode`].
+    pub fn set_knob_mode(&mut self, mode: KnobMode) -> Result<(), Error> {
+        let op = Operation::ParamsKnobMode;
+        let c = self.controller2(op)?;
         // SAFETY: `[UI-thread]`, on the main thread.
-        read(unsafe { c.setKnobMode(mode.raw()) }) == Reading::Ok
+        let r = unsafe { c.setKnobMode(mode.raw()) };
+        only_ok(op, r, "the controller refused the knob mode")
     }
 
     /// Whether the plugin has a help page (`openHelp(onlyCheck = true)`).
     #[must_use]
     pub fn can_open_help(&self) -> bool {
-        self.help_call(true)
+        self.help_call(true).is_ok()
     }
 
-    /// Opens the plugin's help page (`openHelp(false)`); `false` when it has none.
-    pub fn open_help(&mut self) -> bool {
+    /// Opens the plugin's help page (`openHelp(false)`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Unsupported`] when the plugin has no `IEditController2`; the kind the plugin's `tresult`
+    /// names ([`ErrorKind::Refused`] for `kResultFalse`: no help page) for any answer but `kResultOk`. Every
+    /// error is [`Operation::ParamsOpenHelp`].
+    pub fn open_help(&mut self) -> Result<(), Error> {
         self.help_call(false)
     }
 
-    fn help_call(&self, only_check: bool) -> bool {
-        let Some(c) = self.controller2() else {
-            return false;
-        };
+    fn help_call(&self, only_check: bool) -> Result<(), Error> {
+        let op = Operation::ParamsOpenHelp;
+        let c = self.controller2(op)?;
         // SAFETY: `[UI-thread]`, on the main thread.
-        read(unsafe { c.openHelp(u8::from(only_check)) }) == Reading::Ok
+        let r = unsafe { c.openHelp(u8::from(only_check)) };
+        only_ok(op, r, "the controller has no help page")
     }
 
     /// Whether the plugin has an about box (`openAboutBox(onlyCheck = true)`).
     #[must_use]
     pub fn can_open_about(&self) -> bool {
-        self.about_call(true)
+        self.about_call(true).is_ok()
     }
 
-    /// Opens the plugin's about box (`openAboutBox(false)`); `false` when it has none.
-    pub fn open_about(&mut self) -> bool {
+    /// Opens the plugin's about box (`openAboutBox(false)`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Unsupported`] when the plugin has no `IEditController2`; the kind the plugin's `tresult`
+    /// names ([`ErrorKind::Refused`] for `kResultFalse`: no about box) for any answer but `kResultOk`. Every
+    /// error is [`Operation::ParamsOpenAbout`].
+    pub fn open_about(&mut self) -> Result<(), Error> {
         self.about_call(false)
     }
 
-    fn about_call(&self, only_check: bool) -> bool {
-        let Some(c) = self.controller2() else {
-            return false;
-        };
+    fn about_call(&self, only_check: bool) -> Result<(), Error> {
+        let op = Operation::ParamsOpenAbout;
+        let c = self.controller2(op)?;
         // SAFETY: `[UI-thread]`, on the main thread.
-        read(unsafe { c.openAboutBox(u8::from(only_check)) }) == Reading::Ok
+        let r = unsafe { c.openAboutBox(u8::from(only_check)) };
+        only_ok(op, r, "the controller has no about box")
     }
 
     /// The parameter `id` as the host edits it from outside: not automatable, not read-only, not hidden.

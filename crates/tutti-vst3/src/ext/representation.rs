@@ -18,11 +18,12 @@
 //! use tutti_vst3::ext::representation::RepresentationInfo;
 //! use tutti_vst3::plugin::{Inactive, Plugin};
 //!
-//! fn xml_for(plugin: &mut Plugin<Inactive>) -> Result<Option<Vec<u8>>, tutti_vst3::Error> {
-//!     let Some(xml) = plugin.xml_representation() else { return Ok(None) };
+//! fn xml_for(plugin: &mut Plugin<Inactive>) -> Option<Vec<u8>> {
+//!     let xml = plugin.xml_representation()?;
 //!     let mut out = Cursor::new(Vec::new());
 //!     let info = RepresentationInfo::new("HardwareCompany").with_name("ProductRemote");
-//!     Ok(xml.write(&info, &mut out)?.then(|| out.into_inner()))
+//!     xml.write(&info, &mut out).ok()?;
+//!     Some(out.into_inner())
 //! }
 //! # let _ = xml_for;
 //! ```
@@ -156,22 +157,22 @@ impl<'a, C: Main> PluginXmlRepresentation<'a, C> {
     }
 
     /// Writes the plugin's representation for the remote `info` into `out` (`getXmlRepresentationStream`).
-    /// `Ok(false)` when the plugin answers `kResultFalse`: it has none for this remote, and `out` is as the
-    /// plugin left it.
+    /// The plugin answers `kResultFalse` when it has none for this remote ([`ErrorKind::Refused`]), and `out` is
+    /// as the plugin left it.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, for a field of `info` that has
     /// a NUL or is longer than [`MAX_FIELD_LEN`] bytes; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for `out`;
     /// [`ErrorKind::Malformed`] when the plugin misuses the stream (or answers a `tresult` outside the set); for
-    /// any other answer but `kResultOk` and `kResultFalse` the kind the plugin's `tresult` names
+    /// any other answer but `kResultOk` the kind the plugin's `tresult` names
     /// ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`). Every error is
     /// [`Operation::XmlRepresentation`].
     pub fn write(
         &self,
         info: &RepresentationInfo,
         out: &mut (impl Write + Seek),
-    ) -> Result<bool, Error> {
+    ) -> Result<(), Error> {
         let mut raw = info.raw()?;
         let controller = &self.controller;
         let answer = io::save_answer(
@@ -186,8 +187,7 @@ impl<'a, C: Main> PluginXmlRepresentation<'a, C> {
             },
         )?;
         match read(answer) {
-            Reading::Ok => Ok(true),
-            Reading::False => Ok(false),
+            Reading::Ok => Ok(()),
             _ => Err(refusal(Operation::XmlRepresentation, answer, REASONS.2)),
         }
     }

@@ -14,8 +14,8 @@
 //! [`Active`](crate::plugin::Active) plugin: an editor is independent of activation.
 //!
 //! 1. [`Plugin::gui`](crate::plugin::Plugin::gui) gives the view, `None` when the plugin has no controller.
-//! 2. [`create`](PluginGui::create) asks the controller for its editor ([`ViewType::Editor`]); `Ok(false)` is
-//!    a plugin with no editor. The frame is set at once, so the plugin may ask to resize from `attached`.
+//! 2. [`create_editor`](PluginGui::create_editor) asks the controller for its editor; a plugin with no editor is
+//!    [`ErrorKind::Unsupported`]. The frame is set at once, so the plugin may ask to resize from `attached`.
 //! 3. [`is_platform_supported`](PluginGui::is_platform_supported) asks about [`PlatformType::NATIVE`], the
 //!    kind of window this OS embeds. [`set_scale`](PluginGui::set_scale) comes before or after the next step.
 //! 4. [`set_parent`](PluginGui::set_parent) attaches the view to a window of the app. The window is taken by
@@ -70,13 +70,13 @@
 //! arrives while [`HostGui::resize_view`] runs cannot re-enter it and answers `kResultFalse`, counted in
 //! [`Counts::busy_calls`](crate::plugin::Counts::busy_calls). A `resizeView` that names
 //! no view, another view or no rect answers `kInvalidArgument`. A `resizeView` from another thread is refused
-//! (`kResultFalse`), counted in [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls), and its size
-//! recorded in [`Notices::gui`](crate::host::Notices::gui).
+//! (`kResultFalse`), counted in [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls); nothing
+//! else is recorded, and the app that wants a size reads [`size`](PluginGui::size) and applies it on its own thread.
 //!
 //! # Errors
 //!
 //! Every error of this module is [`Operation::ViewCreate`], `ViewAttach`, `ViewSize`, `ViewSetSize`,
-//! `ViewAdjustSize`, `ViewKey` or `ViewFindParameter`, by the call.
+//! `ViewAdjustSize`, `ViewKey`, `ViewWheel`, `ViewScale` or `ViewFindParameter`, by the call.
 //!
 //! - [`ErrorKind::InvalidInput`] is a call the binding refuses without calling the plugin: a view that does not
 //!   exist or exists already, a size, focus, wheel or key call before the view is attached, a window whose
@@ -96,8 +96,6 @@
 //! - Register a [`HostGui`] with [`Host::offer_gui`](crate::host::Host::offer_gui) before the plugin is made, to
 //!   answer `resizeView`. A plugin made with a host that registered none has its `resizeView` answered
 //!   `kResultFalse`.
-//! - Apply what the plugin asked for off the main thread: read [`Notices::gui`](crate::host::Notices::gui)
-//!   after [`take_notices`](crate::plugin::Plugin::take_notices) and resize the window on the app's own thread.
 //! - On Linux, offer [`HostExtensions::RUN_LOOP`](crate::host::HostExtensions::RUN_LOOP) and drive the run loop.
 //!
 //! # Wayland
@@ -113,7 +111,7 @@
 //! Open an editor in a window of the app, size it, and close it:
 //!
 //! ```no_run
-//! use tutti_vst3::ext::gui::{PlatformType, ViewRect, ViewType};
+//! use tutti_vst3::ext::gui::{PlatformType, ViewRect};
 //! use tutti_vst3::plugin::{Inactive, Plugin};
 //! use tutti_vst3::raw_window_handle::HasWindowHandle;
 //!
@@ -122,7 +120,7 @@
 //!     window: impl HasWindowHandle + 'static,
 //! ) -> Result<(), tutti_vst3::Error> {
 //!     let Some(mut gui) = plugin.gui() else { return Ok(()) };
-//!     if !gui.create(ViewType::Editor)? || !gui.is_platform_supported(PlatformType::NATIVE) {
+//!     if gui.create_editor().is_err() || !gui.is_platform_supported(PlatformType::NATIVE) {
 //!         return Ok(());
 //!     }
 //!     gui.set_parent(window)?;
@@ -173,7 +171,7 @@ use crate::main_cell::MainCell;
 use crate::parking::{retire, standing};
 use crate::plugin::{InstanceId, Main, Parts};
 use crate::shared::Shared;
-use crate::tresult::{Reading, read, refusal};
+use crate::tresult::{Reading, only_ok, read, refusal};
 
 /// A rectangle in the view's own coordinates (`ViewRect`, `iplugview.h:104-113`): pixels, physical on
 /// Windows and Linux and logical on macOS (`iplugview.h:98-100`).
@@ -323,84 +321,12 @@ impl fmt::Display for PlatformType {
     }
 }
 
-/// The view a controller can make (`ViewType`, `ivsteditcontroller.h`).
-///
-/// # Examples
-///
-/// ```
-/// use tutti_vst3::ext::gui::ViewType;
-///
-/// assert_eq!(ViewType::Editor.as_str(), "editor");
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum ViewType {
-    /// `kEditor`, `"editor"`.
-    Editor,
-}
-
-impl ViewType {
-    /// The header's string.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Editor => "editor",
-        }
-    }
-
-    fn c_str(self) -> &'static CStr {
-        match self {
-            Self::Editor => c"editor",
-        }
-    }
-}
-
-/// What a plugin asked of its editor off the main thread, since the last
-/// [`take_notices`](crate::plugin::Plugin::take_notices).
-///
-/// A level: the last request wins. A `resizeView` made on the main thread reaches the [`HostGui`] and is not
-/// recorded here.
-///
-/// # Examples
-///
-/// ```
-/// use tutti_vst3::ext::gui::GuiNotices;
-///
-/// assert_eq!(GuiNotices::default().resize, None);
-/// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct GuiNotices {
-    /// `resizeView` off the main thread: the last size asked for, as a rect at the origin. The call answered
-    /// `kResultFalse` (the host did not resize) and was counted in
-    /// [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls); the app may apply the size on its own thread with
-    /// [`set_size`](PluginGui::set_size). A request with a negative side is not recorded.
-    pub resize: Option<ViewRect>,
-}
-
-impl GuiNotices {
-    /// The notices of the carrier's wide word (see `Shared::store_gui_resize`).
-    pub(crate) fn from_wide(wide: u64) -> Self {
-        let resize = (wide >> 63 == 1)
-            .then(|| {
-                ViewRect::from_size(
-                    ((wide >> 31) & 0x7FFF_FFFF) as u32,
-                    (wide & 0x7FFF_FFFF) as u32,
-                )
-            })
-            .flatten();
-        Self { resize }
-    }
-}
-
 /// The app's answer to a plugin's request to resize its view, called on the instance's main thread inside
 /// the plugin's call.
 ///
 /// Register it with [`Host::offer_gui`](crate::host::Host::offer_gui) before the plugin is made. Every call
 /// carries the [`InstanceId`] of the plugin that made it. A call made on another thread does not reach the
-/// trait (see [`GuiNotices`]), and a call made while the trait is running answers `kResultFalse` without
+/// trait , and a call made while the trait is running answers `kResultFalse` without
 /// calling it. The trait must not call the plugin that is calling it.
 ///
 /// # Examples
@@ -631,7 +557,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
         }
     }
 
-    /// Whether a view exists: [`create`](Self::create) made one and [`destroy`](Self::destroy) has not
+    /// Whether a view exists: [`create_editor`](Self::create_editor) made one and [`destroy`](Self::destroy) has not
     /// ended it.
     #[must_use]
     pub fn has_view(&self) -> bool {
@@ -644,27 +570,32 @@ impl<'a, C: Main> PluginGui<'a, C> {
         self.slot.view.as_ref().is_some_and(|v| v.attached)
     }
 
-    /// Asks the controller for its view (`createView`) and gives it its frame (`setFrame`). `Ok(false)` is a
-    /// plugin with no view of this type (`createView` answered null).
+    /// Asks the controller for its editor view (`createView("editor")`, the one view type the header defines)
+    /// and gives it its frame (`setFrame`).
     ///
     /// The view "life time … never exceeds the life time of this controller": the binding ends it before
     /// the plugin is dropped.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when a view exists already; the plugin's refusal of `setFrame`
+    /// [`ErrorKind::InvalidInput`] when a view exists already; [`ErrorKind::Unsupported`] for a plugin with no
+    /// editor (`createView` answered null); the plugin's refusal of `setFrame`
     /// ([`ErrorKind::Refused`], [`ErrorKind::Malformed`] for a `tresult` outside the set), in which case the
     /// view is released.
-    pub fn create(&mut self, view_type: ViewType) -> Result<bool, Error> {
+    pub fn create_editor(&mut self) -> Result<(), Error> {
         let op = Operation::ViewCreate;
         if self.slot.view.is_some() {
             return Err(invalid(op, "a view exists already"));
         }
         // SAFETY: `[UI-thread & (Initialized | Connected)]`; the name is NUL-terminated and lives for the call.
-        let raw = unsafe { self.controller.createView(view_type.c_str().as_ptr()) };
+        let raw = unsafe { self.controller.createView(c"editor".as_ptr()) };
         // SAFETY: the controller gives a reference the caller releases; null is "no view".
         let Some(view) = (unsafe { ComPtr::from_raw(raw) }) else {
-            return Ok(false);
+            return Err(Error::new(
+                op,
+                ErrorKind::Unsupported,
+                "the plugin has no editor view",
+            ));
         };
         let shared = self.parts.shared;
         let main = self.parts.main;
@@ -729,11 +660,11 @@ impl<'a, C: Main> PluginGui<'a, C> {
             attached: false,
             window: None,
         });
-        Ok(true)
+        Ok(())
     }
 
     /// Ends the view: `setFrame(nullptr)`, `removed`, and the window the plugin was given is dropped. Nothing
-    /// happens when there is no view. The next [`create`](Self::create) makes another.
+    /// happens when there is no view. The next [`create_editor`](Self::create_editor) makes another.
     pub fn destroy(&mut self) {
         self.slot
             .end(self.parts.shared, self.parts.edits, self.parts.main);
@@ -760,7 +691,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] before [`create`](Self::create), when the view is attached already, when
+    /// [`ErrorKind::InvalidInput`] before [`create_editor`](Self::create_editor), when the view is attached already, when
     /// the window gives no handle or its handle is not of the kind this OS embeds;
     /// [`ErrorKind::Unsupported`] for a Wayland window, and when the plugin does not support the platform
     /// type of the window (`isPlatformTypeSupported` is asked first, as the SDK's host does,
@@ -806,7 +737,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] before [`create`](Self::create); the plugin's refusal
+    /// [`ErrorKind::InvalidInput`] before [`create_editor`](Self::create_editor); the plugin's refusal
     /// ([`ErrorKind::Refused`]); [`ErrorKind::Malformed`] for a rect of negative size or a `tresult` outside
     /// the set.
     pub fn size(&self) -> Result<ViewRect, Error> {
@@ -826,7 +757,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] before [`create`](Self::create), before the view is attached, or for a rect
+    /// [`ErrorKind::InvalidInput`] before [`create_editor`](Self::create_editor), before the view is attached, or for a rect
     /// of negative size; the plugin's refusal ([`ErrorKind::Refused`], [`ErrorKind::Malformed`] for a `tresult`
     /// outside the set).
     pub fn set_size(&mut self, size: ViewRect) -> Result<(), Error> {
@@ -861,7 +792,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] before [`create`](Self::create) or for a rect of negative size;
+    /// [`ErrorKind::InvalidInput`] before [`create_editor`](Self::create_editor) or for a rect of negative size;
     /// [`ErrorKind::Refused`] for `kInvalidArgument` or `kInternalError`; [`ErrorKind::Malformed`] for a rect
     /// of negative size or a `tresult` outside the set.
     pub fn adjust_size(&self, size: ViewRect) -> Result<ViewRect, Error> {
@@ -893,17 +824,27 @@ impl<'a, C: Main> PluginGui<'a, C> {
         }
     }
 
-    /// Sends the mouse wheel (`onWheel`): true when the plugin handled it. A distance that is not finite is
-    /// not sent and answers false, as does a view that is not attached.
-    pub fn wheel(&mut self, distance: f32) -> bool {
-        let Ok(view) = self.attached_view(Operation::ViewSize) else {
-            return false;
-        };
+    /// Sends the mouse wheel (`onWheel`): true when the plugin handled it (`kResultTrue`), false when it
+    /// answered `kResultFalse` or `kNotImplemented`.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] before the view is attached or for a `distance` that is not finite (the
+    /// plugin is not called); for any other answer but `kResultOk`, `kResultFalse` and `kNotImplemented` the
+    /// kind the plugin's `tresult` names. Every error is [`Operation::ViewWheel`].
+    pub fn wheel(&mut self, distance: f32) -> Result<bool, Error> {
+        let op = Operation::ViewWheel;
+        let view = self.attached_view(op)?;
         if !distance.is_finite() {
-            return false;
+            return Err(invalid(op, "the wheel distance is not finite"));
         }
         // SAFETY: `[UI-thread]`.
-        read(unsafe { view.onWheel(distance) }) == Reading::Ok
+        let r = unsafe { view.onWheel(distance) };
+        match read(r) {
+            Reading::Ok => Ok(true),
+            Reading::False | Reading::NotImplemented => Ok(false),
+            _ => Err(refusal(op, r, "the plugin refused the wheel")),
+        }
     }
 
     fn key(&mut self, event: &KeyboardEvent, down: bool) -> Result<bool, Error> {
@@ -932,7 +873,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] before [`create`](Self::create), before the view is attached, or for a
+    /// [`ErrorKind::InvalidInput`] before [`create_editor`](Self::create_editor), before the view is attached, or for a
     /// character outside the Basic Multilingual Plane or several characters (a `char16` is one unit), all
     /// with [`Operation::ViewKey`]; for an answer other than `kResultOk`, `kResultFalse` and `kNotImplemented`
     /// (which are `Ok(true)` and `Ok(false)`), the kind the plugin's `tresult` names
@@ -953,22 +894,30 @@ impl<'a, C: Main> PluginGui<'a, C> {
 
     /// Tells the view the display's scale (`IPlugViewContentScaleSupport::setContentScaleFactor`), `2.0`
     /// being 200%, "directly before or after the plug-in view is attached and when the scale factor changes"
-    /// (`iplugviewcontentscalesupport.h:39-41`). True when the plugin handled it; false when it does not (no
-    /// such interface, or `kResultFalse`), when no view exists, or when `scale` is not a positive finite
-    /// number (the plugin is not called). The plugin then scales and may call `resizeView`.
-    #[must_use]
-    pub fn set_scale(&mut self, scale: f32) -> bool {
-        let Ok(view) = self.view(Operation::ViewSize) else {
-            return false;
-        };
+    /// (`iplugviewcontentscalesupport.h:39-41`). The plugin then scales and may call `resizeView`.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] when no view exists or `scale` is not a positive finite number (the plugin
+    /// is not called); [`ErrorKind::Unsupported`] when the plugin has no `IPlugViewContentScaleSupport`; the
+    /// kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) for any answer but
+    /// `kResultOk`. Every error is [`Operation::ViewScale`].
+    pub fn set_scale(&mut self, scale: f32) -> Result<(), Error> {
+        let op = Operation::ViewScale;
+        let view = self.view(op)?;
         if !(scale.is_finite() && scale > 0.0) {
-            return false;
+            return Err(invalid(op, "the scale is not a positive finite number"));
         }
         let Some(support) = view.cast::<IPlugViewContentScaleSupport>() else {
-            return false;
+            return Err(Error::new(
+                op,
+                ErrorKind::Unsupported,
+                "the view has no IPlugViewContentScaleSupport",
+            ));
         };
         // SAFETY: `[UI-thread]`.
-        read(unsafe { support.setContentScaleFactor(scale) }) == Reading::Ok
+        let r = unsafe { support.setContentScaleFactor(scale) };
+        only_ok(op, r, "the plugin refused the scale")
     }
 
     /// The parameter under a point of the view (`IParameterFinder::findParameter`), in the view's
@@ -977,7 +926,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::NotFound`] when no parameter is under the point, [`ErrorKind::Unsupported`] when the plugin has
-    /// no finder; [`ErrorKind::InvalidInput`] before [`create`](Self::create); [`ErrorKind::Malformed`] for an id above
+    /// no finder; [`ErrorKind::InvalidInput`] before [`create_editor`](Self::create_editor); [`ErrorKind::Malformed`] for an id above
     /// `0x7FFFFFFF` or a `tresult` outside the set.
     pub fn param_at(&self, x: i32, y: i32) -> Result<ParamId, Error> {
         let op = Operation::ViewFindParameter;

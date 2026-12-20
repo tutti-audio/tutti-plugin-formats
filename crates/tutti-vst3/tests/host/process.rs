@@ -147,9 +147,12 @@ fn the_aux_bus_is_added_only_when_it_is_active_and_an_inactive_one_is_given_a_si
         let plugin = make(&lib, GAIN_CLASS);
         let mut plugin = plugin.configure::<f32>(setup()).unwrap();
         plugin.activate_default_buses().unwrap();
-        plugin
-            .activate_bus(MediaType::Audio, Direction::Input, 1, active)
-            .unwrap();
+        if active {
+            plugin.activate_bus(MediaType::Audio, Direction::Input, 1)
+        } else {
+            plugin.deactivate_bus(MediaType::Audio, Direction::Input, 1)
+        }
+        .unwrap();
         let (events, changes) = capacities();
         let (plugin, processor) = plugin.activate(events, changes).unwrap();
         let mut rig = Rig {
@@ -201,9 +204,12 @@ fn a_block_must_carry_a_buffer_for_each_active_bus_and_none_for_an_inactive_one(
         let plugin = make(&lib, GAIN_CLASS);
         let mut plugin = plugin.configure::<f32>(setup()).unwrap();
         plugin.activate_default_buses().unwrap();
-        plugin
-            .activate_bus(MediaType::Audio, Direction::Input, 1, aux_active)
-            .unwrap();
+        if aux_active {
+            plugin.activate_bus(MediaType::Audio, Direction::Input, 1)
+        } else {
+            plugin.deactivate_bus(MediaType::Audio, Direction::Input, 1)
+        }
+        .unwrap();
         let (events, changes) = capacities();
         let (plugin, processor) = plugin.activate(events, changes).unwrap();
         let mut rig = Rig {
@@ -780,7 +786,7 @@ fn an_in_place_input_without_an_output_bus_of_its_index_and_width_is_refused_unc
     let mut plugin = plugin.configure::<f32>(setup()).unwrap();
     plugin.activate_default_buses().unwrap();
     plugin
-        .activate_bus(MediaType::Audio, Direction::Input, 1, true)
+        .activate_bus(MediaType::Audio, Direction::Input, 1)
         .unwrap();
     let (events, changes) = capacities();
     let (plugin, processor) = plugin.activate(events, changes).unwrap();

@@ -140,9 +140,12 @@ fn buses_are_asked_and_activated_before_setup_processing() {
             .is_ok()
     );
     for active in [true, false, true] {
-        plugin
-            .activate_bus(MediaType::Audio, Direction::Input, 0, active)
-            .unwrap();
+        if active {
+            plugin.activate_bus(MediaType::Audio, Direction::Input, 0)
+        } else {
+            plugin.deactivate_bus(MediaType::Audio, Direction::Input, 0)
+        }
+        .unwrap();
     }
     let records = lib.records();
     assert_eq!(

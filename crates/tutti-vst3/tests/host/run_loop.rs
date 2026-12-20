@@ -4,7 +4,6 @@ use std::os::fd::RawFd;
 use std::time::Duration;
 
 use tutti_vst3::ErrorKind;
-use tutti_vst3::ext::gui::ViewType;
 use tutti_vst3::host::{Changed, Host, HostExtensions};
 use tutti_vst3_test_plugin::{GAIN_CLASS, kind, view_call, view_ext, view_fault};
 use web_time::Instant;
@@ -143,7 +142,7 @@ fn a_timer_of_the_frame_ends_with_the_view_and_its_handlers_are_released() {
     let before = lib.counts().view_objects_alive;
     {
         let mut gui = plugin.gui().unwrap();
-        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.create_editor().unwrap();
         // `removed` is only called on an attached view, and it is what drops the plugin's own references.
         gui.set_parent(window()).unwrap();
         assert_eq!(register_timer(&lib, 30, FRAME, 0), OK);
@@ -182,7 +181,7 @@ fn a_timer_registered_through_the_host_context_outlives_a_view_and_ends_with_the
     assert_eq!(register_timer(&lib, 30, CONTEXT, 0), OK);
     {
         let mut gui = plugin.gui().unwrap();
-        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.create_editor().unwrap();
         gui.set_parent(window()).unwrap();
         assert_eq!(register_timer(&lib, 40, FRAME, 1), OK);
     }

@@ -119,6 +119,12 @@ pub enum Operation {
     ParamsConvert,
     /// An edit the host makes (`beginEditFromHost`, `endEditFromHost`).
     ParamsEdit,
+    /// Telling the controller how knobs respond (`setKnobMode`).
+    ParamsKnobMode,
+    /// Opening the plugin's help page (`openHelp`).
+    ParamsOpenHelp,
+    /// Opening the plugin's about box (`openAboutBox`).
+    ParamsOpenAbout,
     /// Saving the component's or the controller's state (`getState`).
     StateSave,
     /// Loading a state (`setState`, `setComponentState`).
@@ -141,6 +147,10 @@ pub enum Operation {
     ViewAdjustSize,
     /// Sending the view a key (`onKeyDown`, `onKeyUp`).
     ViewKey,
+    /// Sending the view the mouse wheel (`onWheel`).
+    ViewWheel,
+    /// Telling the view the display's scale (`setContentScaleFactor`).
+    ViewScale,
     /// Asking the view which parameter is at a point (`findParameter`).
     ViewFindParameter,
     /// Reading a bundle's `moduleinfo.json`.
@@ -209,6 +219,9 @@ impl fmt::Display for Operation {
             Self::ParamsTextToValue => "read a parameter's value from text",
             Self::ParamsConvert => "convert a parameter's value",
             Self::ParamsEdit => "edit a parameter from the host",
+            Self::ParamsKnobMode => "set the knob mode",
+            Self::ParamsOpenHelp => "open the plugin's help page",
+            Self::ParamsOpenAbout => "open the plugin's about box",
             Self::StateSave => "save the state",
             Self::StateLoad => "load the state",
             Self::Message => "build a message",
@@ -220,6 +233,8 @@ impl fmt::Display for Operation {
             Self::ViewSetSize => "set the view's size",
             Self::ViewAdjustSize => "fit a size to the view's constraints",
             Self::ViewKey => "send the view a key",
+            Self::ViewWheel => "send the view the mouse wheel",
+            Self::ViewScale => "set the view's scale",
             Self::ViewFindParameter => "find the parameter at a point",
             Self::ModuleInfo => "read the module info",
             Self::Units => "read or select a unit",

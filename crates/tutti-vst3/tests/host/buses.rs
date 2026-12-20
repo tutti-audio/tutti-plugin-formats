@@ -113,10 +113,10 @@ fn the_default_buses_are_the_ones_the_plugin_flags_and_activation_is_exact() {
         "main in, then main out; the aux bus stays inactive"
     );
     plugin
-        .activate_bus(MediaType::Audio, Direction::Input, 1, true)
+        .activate_bus(MediaType::Audio, Direction::Input, 1)
         .unwrap();
     plugin
-        .activate_bus(MediaType::Audio, Direction::Input, 1, false)
+        .deactivate_bus(MediaType::Audio, Direction::Input, 1)
         .unwrap();
     let last = lib.of_kind(kind::ACTIVATE_BUS);
     assert_eq!(
@@ -124,7 +124,7 @@ fn the_default_buses_are_the_ones_the_plugin_flags_and_activation_is_exact() {
         [(1 << 16, 1), (1 << 16, 0)]
     );
     let error = plugin
-        .activate_bus(MediaType::Audio, Direction::Input, 5, true)
+        .activate_bus(MediaType::Audio, Direction::Input, 5)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
     assert_eq!(error.operation(), Operation::ActivateBus);
@@ -385,7 +385,7 @@ fn a_bus_index_that_no_int32_holds_is_refused_before_the_plugin_is_called() {
     let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
     let _ = lib.records();
     let error = plugin
-        .activate_bus(MediaType::Audio, Direction::Input, usize::MAX, true)
+        .activate_bus(MediaType::Audio, Direction::Input, usize::MAX)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     assert_eq!(error.operation(), Operation::ActivateBus);

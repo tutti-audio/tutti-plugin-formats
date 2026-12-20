@@ -204,12 +204,10 @@ fn the_representation_is_written_to_the_writer() {
         .with_name("ProductRemote")
         .with_version("1.0")
         .with_host("Nuendo");
-    assert!(
-        p.xml_representation()
-            .unwrap()
-            .write(&info, &mut out)
-            .unwrap()
-    );
+    p.xml_representation()
+        .unwrap()
+        .write(&info, &mut out)
+        .unwrap();
     assert_eq!(out.into_inner(), b"<vstXML/>");
     assert_eq!(
         texts(&lib),
@@ -218,27 +216,29 @@ fn the_representation_is_written_to_the_writer() {
 }
 
 #[test]
-fn a_plugin_without_a_representation_for_the_remote_answers_false_not_an_error() {
+fn a_plugin_without_a_representation_for_the_remote_refuses() {
     let (_lib, mut p) = with(extra_ext::XML, 0);
     let mut out = Cursor::new(Vec::new());
     let view = p.xml_representation().unwrap();
-    assert!(
-        !view
-            .write(&RepresentationInfo::new("Nobody"), &mut out)
-            .unwrap()
+    let e = view
+        .write(&RepresentationInfo::new("Nobody"), &mut out)
+        .unwrap_err();
+    assert_eq!(
+        (e.operation(), e.kind()),
+        (Operation::XmlRepresentation, ErrorKind::Refused)
     );
     assert!(out.into_inner().is_empty());
     let (_lib, mut p) = with(extra_ext::XML, extra_fault::XML_FALSE);
-    let ok = p
+    let e = p
         .xml_representation()
         .unwrap()
         .write(&RepresentationInfo::new("x"), &mut Cursor::new(Vec::new()))
-        .unwrap();
-    assert!(!ok);
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Refused);
 }
 
 #[test]
-fn another_refusal_is_an_error() {
+fn another_refusal_is_its_own_kind() {
     let (_lib, mut p) = with(extra_ext::XML, extra_fault::XML_INVALID);
     let e = p
         .xml_representation()
@@ -263,12 +263,12 @@ fn a_field_the_header_cannot_hold_is_the_apps_error_and_the_plugin_is_not_called
         assert_eq!(e.kind(), ErrorKind::InvalidInput);
     }
     let ok = RepresentationInfo::new("x".repeat(63));
-    assert!(view.write(&ok, &mut Cursor::new(Vec::new())).unwrap());
+    view.write(&ok, &mut Cursor::new(Vec::new())).unwrap();
     assert_eq!(calls(&lib, extra_call::XML).len(), 1);
     let _ = texts(&lib);
     // The field is bytes (`char8`), not ASCII: UTF-8 that fits is passed on whole.
     let moebius = RepresentationInfo::new("Möbius").with_name("é".repeat(31));
-    assert!(view.write(&moebius, &mut Cursor::new(Vec::new())).unwrap());
+    view.write(&moebius, &mut Cursor::new(Vec::new())).unwrap();
     assert_eq!(texts(&lib)[..2], ["Möbius".to_owned(), "é".repeat(31)]);
 }
 

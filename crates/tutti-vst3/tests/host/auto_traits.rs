@@ -8,7 +8,7 @@ use tutti_vst3::bus::{BusInfo, BusLayout};
 use tutti_vst3::events::{Event, EventBody, Transport};
 use tutti_vst3::ext::controller::{ParamInfo, ParamInfos, PluginParams};
 use tutti_vst3::ext::data_exchange::{DataJob, DataQueueId, DataQueueInfo, DataQueues};
-use tutti_vst3::ext::gui::{GuiNotices, PluginGui};
+use tutti_vst3::ext::gui::PluginGui;
 use tutti_vst3::ext::messaging::{Attributes, Message, PluginMessaging, Value};
 use tutti_vst3::ext::midi_mapping::PluginMidiMapping;
 use tutti_vst3::ext::note_expression::PluginNoteExpressions;
@@ -130,7 +130,6 @@ fn the_processor_the_errors_and_the_plain_data_cross_threads() {
         ClassId => (true, true);
         InterfaceId => (true, true);
         SearchEnv => (true, true);
-        GuiNotices => (true, true);
     });
 }
 

@@ -96,22 +96,6 @@ impl Frame {
     fn live(&self) -> bool {
         !self.ended.load(Ordering::Acquire)
     }
-
-    /// Records a size a plugin asked for off the main thread.
-    fn record(&self, rect: Option<RawRect>) {
-        let Some(rect) = rect else { return };
-        let size = ViewRect::new(rect.left, rect.top, rect.right, rect.bottom);
-        // Both sides must fit an `int32`: a size the carrier cannot hold exactly is not recorded wrong.
-        if let (Ok(width), Ok(height)) = (i32::try_from(size.width()), i32::try_from(size.height()))
-            && width >= 0
-            && height >= 0
-            && self
-                .shared
-                .store_gui_resize(width.unsigned_abs(), height.unsigned_abs())
-        {
-            self.shared.notify();
-        }
-    }
 }
 
 impl Class for Frame {
@@ -205,8 +189,6 @@ impl IPlugFrameTrait for Frame {
             return kResultFalse;
         }
         self.shared.guarded(kResultFalse, || {
-            // SAFETY: the plugin's pointer, null or valid for the call.
-            let rect = (!new_size.is_null()).then(|| unsafe { *new_size });
             // The cell is borrowed only to read what the frame was armed with.
             let armed = self
                 .core
@@ -214,13 +196,9 @@ impl IPlugFrameTrait for Frame {
             match armed {
                 // SAFETY: as above.
                 Some(armed) => unsafe { resize(self, view, new_size, armed) },
-                None => {
-                    // A call off the main thread was counted by the cell; the app learns of the size.
-                    if !self.shared.is_main_context() {
-                        self.record(rect);
-                    }
-                    kResultFalse
-                }
+                // A call off the main thread was counted by the cell (`wrong_thread_calls`): the host does not
+                // resize, and the app that wants the size reads it with `size` and applies it on its own thread.
+                None => kResultFalse,
             }
         })
     }

@@ -3,7 +3,7 @@
 
 use tutti_units::ParamId;
 use tutti_vst3::ext::context_menu::{HostContextMenu, HostMenu};
-use tutti_vst3::ext::gui::{HostGui, ViewRect, ViewType};
+use tutti_vst3::ext::gui::{HostGui, ViewRect};
 use tutti_vst3::plugin::InstanceId;
 use tutti_vst3_sys::Steinberg::{kResultFalse as FALSE, kResultOk as OK};
 use tutti_vst3_test_plugin::{GAIN_CLASS, view_call, view_ext};
@@ -43,7 +43,7 @@ fn a_panic_in_the_apps_resize_is_caught_answered_false_and_counted() {
     let mut plugin = make_with(&lib, GAIN_CLASS, &host);
     {
         let mut gui = plugin.gui().unwrap();
-        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.create_editor().unwrap();
     }
     assert_eq!(plugin.counts().panics, 0);
     assert_eq!(lib.view_call(view_call::RESIZE_VIEW, 320, 240, 0).0, FALSE);

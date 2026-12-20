@@ -5,7 +5,6 @@ use std::rc::Rc;
 
 use tutti_units::ParamId;
 use tutti_vst3::ext::context_menu::{ContextMenuItem, HostContextMenu, HostMenu, ItemFlags};
-use tutti_vst3::ext::gui::ViewType;
 use tutti_vst3::host::Host;
 use tutti_vst3::plugin::InstanceId;
 use tutti_vst3_test_plugin::{GAIN_CLASS, kind, view_call, view_ext, view_fault};
@@ -262,7 +261,7 @@ fn a_request_names_the_current_view_or_none() {
     let mut plugin = make_with(&lib, GAIN_CLASS, &host);
     {
         let mut gui = plugin.gui().unwrap();
-        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.create_editor().unwrap();
     }
     assert_eq!(create(&lib, 7), 1, "the view the binding made");
     plugin.gui().unwrap().destroy();

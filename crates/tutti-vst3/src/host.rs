@@ -41,7 +41,7 @@ use crate::bus::{Direction, MediaType};
 use crate::error::{Error, ErrorKind, Operation};
 use crate::ext::context_menu::HostContextMenu;
 use crate::ext::data_exchange::DataExchangeLimit;
-use crate::ext::gui::{GuiNotices, HostGui};
+use crate::ext::gui::HostGui;
 use crate::id::{ProgramListId, UnitId};
 use crate::plugin::InstanceId;
 
@@ -434,8 +434,6 @@ pub struct Notices {
     pub changed: Changed,
     /// The latest `notifyUnitSelection`.
     pub unit: Option<UnitId>,
-    /// What the plugin asked of its editor off the main thread.
-    pub gui: GuiNotices,
 }
 
 impl Notices {

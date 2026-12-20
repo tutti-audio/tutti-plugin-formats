@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
-use tutti_vst3::ext::gui::{HostGui, PlatformType, ViewRect, ViewType};
+use tutti_vst3::ext::gui::{HostGui, PlatformType, ViewRect};
 use tutti_vst3::host::Host;
 use tutti_vst3::keyboard_types::{
     Code, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey,
@@ -121,11 +121,14 @@ fn no_view_without_one_and_calls_before_create_are_refused() {
     let lib = Lib::new();
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().expect("the plugin has a controller");
-    assert!(!gui.create(ViewType::Editor).unwrap());
+    assert_eq!(
+        gui.create_editor().unwrap_err().kind(),
+        ErrorKind::Unsupported
+    );
     assert!(!gui.has_view());
     assert!(!gui.is_platform_supported(PlatformType::NATIVE));
     assert!(!gui.can_resize());
-    assert!(!gui.wheel(1.0));
+    assert_eq!(gui.wheel(1.0).unwrap_err().kind(), ErrorKind::InvalidInput);
     let e = gui.size().unwrap_err();
     assert_eq!(
         (e.kind(), e.operation()),
@@ -145,9 +148,9 @@ fn a_view_is_created_attached_sized_and_ended_in_order() {
     let _ = lib.records();
     {
         let mut gui = plugin.gui().unwrap();
-        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.create_editor().unwrap();
         assert_eq!(
-            gui.create(ViewType::Editor).unwrap_err().kind(),
+            gui.create_editor().unwrap_err().kind(),
             ErrorKind::InvalidInput
         );
         assert!(gui.is_platform_supported(PlatformType::NATIVE));
@@ -195,7 +198,7 @@ fn dropping_the_plugin_ends_an_attached_view_first() {
     let lib = lib_with_view(0);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     gui.set_parent(native().0).unwrap();
     let _ = lib.records();
     drop(plugin);
@@ -210,7 +213,7 @@ fn a_window_of_another_kind_or_wayland_is_refused_without_calling_the_plugin() {
     let lib = lib_with_view(0);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     let _ = lib.records();
     let web = Window(RawWindowHandle::Web(
         tutti_vst3::raw_window_handle::WebWindowHandle::new(1),
@@ -241,7 +244,7 @@ fn the_plugin_refusing_attached_is_a_refusal_and_a_bad_answer_is_malformed() {
         lib.set_view_fault(fault);
         let mut plugin = make_with(&lib, GAIN_CLASS, &host());
         let mut gui = plugin.gui().unwrap();
-        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.create_editor().unwrap();
         let e = gui.set_parent(native().0).unwrap_err();
         assert_eq!((e.kind(), e.operation()), (expected, Operation::ViewAttach));
         assert!(!gui.is_attached());
@@ -250,7 +253,7 @@ fn the_plugin_refusing_attached_is_a_refusal_and_a_bad_answer_is_malformed() {
     lib.set_view_fault(view_fault::NO_PLATFORM);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     assert!(!gui.is_platform_supported(PlatformType::NATIVE));
 }
 
@@ -262,7 +265,7 @@ fn resize_view_from_attached_is_answered_and_the_view_is_told_the_size() {
     let mut plugin = make_with(&lib, GAIN_CLASS, &host);
     let id = plugin.id();
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     let _ = lib.records();
     gui.set_parent(native().0).unwrap();
     assert_eq!(calls.borrow().sizes, [(id, ViewRect::new(0, 0, 640, 480))]);
@@ -291,7 +294,7 @@ fn a_view_opened_on_a_thread_that_holds_the_role_through_enter_here_is_not_misth
     let (audio, half) = plugin.enter_here(&mut processor).unwrap();
     {
         let mut gui = half.gui().unwrap();
-        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.create_editor().unwrap();
         gui.set_parent(native().0).unwrap();
         assert_eq!(gui.size().unwrap(), ViewRect::new(0, 0, 640, 480));
     }
@@ -310,7 +313,7 @@ fn a_resize_from_inside_on_size_is_answered_as_the_sdk_host_does() {
     let mut plugin = make_with(&lib, GAIN_CLASS, &host);
     {
         let mut gui = plugin.gui().unwrap();
-        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.create_editor().unwrap();
         let _ = lib.records();
         gui.set_parent(native().0).unwrap();
         assert_eq!(gui.size().unwrap(), ViewRect::new(0, 0, 656, 496));
@@ -353,7 +356,7 @@ fn a_resize_that_arrives_while_the_app_resizes_is_refused_and_counted() {
     });
     let mut plugin = make_with(&lib, GAIN_CLASS, &host);
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     assert_eq!(lib.view_call(view_call::RESIZE_VIEW, 320, 240, 0).0, OK);
     assert_eq!(*answers.borrow(), [FALSE]);
     assert_eq!(plugin.counts().busy_calls, 1);
@@ -367,7 +370,7 @@ fn a_resize_to_the_size_the_view_has_is_true_without_the_app() {
     let (host, calls) = gui_host(true);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host);
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     let _ = lib.records();
     assert_eq!(lib.view_call(view_call::RESIZE_VIEW, 400, 300, 0).0, OK);
     assert!(calls.borrow().sizes.is_empty());
@@ -381,7 +384,7 @@ fn an_app_set_size_may_make_the_plugin_ask_again_and_is_answered() {
     let (host, calls) = gui_host(true);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host);
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     gui.set_parent(native().0).unwrap();
     gui.set_size(ViewRect::new(0, 0, 500, 400)).unwrap();
     assert_eq!(
@@ -400,7 +403,7 @@ fn a_host_that_declines_or_is_absent_answers_false_and_never_calls_on_size() {
         let host_b = host();
         let mut plugin = make_with(&lib, GAIN_CLASS, if with_host { &host_a } else { &host_b });
         let mut gui = plugin.gui().unwrap();
-        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.create_editor().unwrap();
         let _ = lib.records();
         gui.set_parent(native().0).unwrap();
         let records = lib.records();
@@ -417,7 +420,7 @@ fn a_resize_that_names_no_view_or_another_view_or_no_rect_is_invalid() {
     let (host, calls) = gui_host(true);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host);
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     for k in [
         view_call::RESIZE_VIEW_NULL_VIEW,
         view_call::RESIZE_VIEW_FOREIGN_VIEW,
@@ -440,15 +443,14 @@ fn a_resize_that_names_no_view_or_another_view_or_no_rect_is_invalid() {
 }
 
 #[test]
-fn a_resize_from_another_thread_is_refused_counted_and_recorded() {
+fn a_resize_from_another_thread_is_refused_and_counted() {
     let lib = lib_with_view(0);
     let (host, calls) = gui_host(true);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host);
     {
         let mut gui = plugin.gui().unwrap();
-        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.create_editor().unwrap();
     }
-    assert_eq!(plugin.take_notices().gui.resize, None);
     let answers = [
         lib.view_call_elsewhere(view_call::RESIZE_VIEW, 333, 222, 0),
         lib.view_call_elsewhere(view_call::RESIZE_VIEW, 444, 111, 0),
@@ -456,22 +458,12 @@ fn a_resize_from_another_thread_is_refused_counted_and_recorded() {
     assert_eq!(answers, [FALSE, FALSE]);
     assert!(calls.borrow().sizes.is_empty());
     assert_eq!(plugin.counts().wrong_thread_calls, 2);
-    let notices = plugin.take_notices();
-    assert_eq!(
-        notices.gui.resize,
-        Some(ViewRect::new(0, 0, 444, 111)),
-        "the last request wins"
-    );
-    assert_eq!(plugin.take_notices().gui.resize, None, "taken once");
+    assert!(plugin.take_notices().is_empty(), "nothing is recorded");
     assert_eq!(
         lib.view_call_elsewhere(view_call::RESIZE_VIEW, -3, 5, 0),
         FALSE
     );
-    assert_eq!(
-        plugin.take_notices().gui.resize,
-        None,
-        "a negative size is not recorded"
-    );
+    assert_eq!(plugin.counts().wrong_thread_calls, 3);
 }
 
 #[test]
@@ -482,7 +474,7 @@ fn a_frame_a_plugin_keeps_is_inert_after_the_view_ends_and_the_next_view_works()
     let mut plugin = make_with(&lib, GAIN_CLASS, &host);
     {
         let mut gui = plugin.gui().unwrap();
-        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.create_editor().unwrap();
         gui.set_parent(native().0).unwrap();
         gui.destroy();
     }
@@ -494,7 +486,7 @@ fn a_frame_a_plugin_keeps_is_inert_after_the_view_ends_and_the_next_view_works()
         "a touched frame is parked, never freed"
     );
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     assert_eq!(lib.view_call(view_call::RESIZE_VIEW, 300, 200, 0).0, OK);
     assert_eq!(calls.borrow().sizes.len(), 1);
 }
@@ -504,7 +496,7 @@ fn the_frame_answers_only_the_interfaces_the_binding_offers() {
     let lib = lib_with_view(0);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     let ask = |index: i64| lib.view_call(view_call::QUERY_FRAME, index, 0, 0);
     assert_eq!(ask(0).0, OK);
     assert_eq!(ask(1).0, OK);
@@ -523,7 +515,7 @@ fn size_constraints_come_from_the_plugin_and_are_checked() {
     let lib = lib_with_view(view_ext::CONSTRAINT | view_ext::RESIZABLE);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     assert!(gui.can_resize());
     assert_eq!(
         gui.adjust_size(ViewRect::new(0, 0, 100, 50)).unwrap(),
@@ -544,7 +536,7 @@ fn size_constraints_come_from_the_plugin_and_are_checked() {
     let lib = lib_with_view(0);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     assert!(!gui.can_resize());
     let wanted = ViewRect::new(0, 0, 50, 60);
     assert_eq!(
@@ -560,7 +552,7 @@ fn a_plugin_breaking_the_size_rules_is_malformed() {
     lib.set_view_fault(view_fault::SIZE_NEGATIVE | view_fault::CONSTRAINT_NEGATIVE);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     let e = gui.size().unwrap_err();
     assert_eq!(
         (e.kind(), e.operation()),
@@ -580,7 +572,7 @@ fn a_plugin_breaking_the_size_rules_is_malformed() {
         lib.set_view_fault(fault);
         let mut plugin = make_with(&lib, GAIN_CLASS, &host());
         let mut gui = plugin.gui().unwrap();
-        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.create_editor().unwrap();
         gui.set_parent(native().0).unwrap();
         let e = gui.set_size(ViewRect::new(0, 0, 10, 10)).unwrap_err();
         assert_eq!(
@@ -595,7 +587,7 @@ fn keys_carry_the_unit_the_code_and_the_modifiers() {
     let lib = lib_with_view(0);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     gui.set_parent(native().0).unwrap();
     let _ = lib.records();
     assert!(
@@ -642,14 +634,15 @@ fn wheel_and_focus_reach_the_view_and_a_wheel_that_is_not_a_number_does_not() {
     let lib = lib_with_view(0);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     gui.set_parent(native().0).unwrap();
     let _ = lib.records();
     gui.focus(true);
     gui.focus(false);
     let _ = gui.wheel(2.5);
-    assert!(!gui.wheel(f32::NAN));
-    assert!(!gui.wheel(f32::INFINITY));
+    for bad in [f32::NAN, f32::INFINITY] {
+        assert_eq!(gui.wheel(bad).unwrap_err().kind(), ErrorKind::InvalidInput);
+    }
     let records = lib.records();
     assert_eq!(
         of(&records, kind::VIEW_FOCUS)
@@ -668,11 +661,14 @@ fn the_content_scale_goes_to_a_plugin_that_has_the_interface() {
     let lib = lib_with_view(view_ext::SCALE);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     let _ = lib.records();
-    assert!(gui.set_scale(2.0));
+    gui.set_scale(2.0).unwrap();
     for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
-        assert!(!gui.set_scale(bad));
+        assert_eq!(
+            gui.set_scale(bad).unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
     }
     let records = of(&lib.records(), kind::VIEW_SCALE);
     assert_eq!(
@@ -683,13 +679,21 @@ fn the_content_scale_goes_to_a_plugin_that_has_the_interface() {
     assert!((records[0].x - 2.0).abs() < 1e-6);
 
     lib.set_view_fault(view_fault::SCALE_NOT_HANDLED);
-    assert!(!gui.set_scale(1.5), "the plugin answered kResultFalse");
+    assert_eq!(
+        gui.set_scale(1.5).unwrap_err().kind(),
+        ErrorKind::Refused,
+        "the plugin answered kResultFalse"
+    );
 
     let lib = lib_with_view(0);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
-    assert!(!gui.set_scale(2.0), "no IPlugViewContentScaleSupport");
+    gui.create_editor().unwrap();
+    assert_eq!(
+        gui.set_scale(2.0).unwrap_err().kind(),
+        ErrorKind::Unsupported,
+        "no IPlugViewContentScaleSupport"
+    );
 }
 
 #[test]
@@ -698,7 +702,7 @@ fn the_parameter_finder_answers_an_id_or_not_found_and_a_bad_id_is_malformed() {
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     {
         let mut gui = plugin.gui().unwrap();
-        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.create_editor().unwrap();
         assert_eq!(gui.param_at(10, 10).unwrap().get(), 7);
         assert_eq!(gui.param_at(150, 0).unwrap().get(), 9);
         assert_eq!(
@@ -717,7 +721,7 @@ fn the_parameter_finder_answers_an_id_or_not_found_and_a_bad_id_is_malformed() {
     let lib = lib_with_view(0);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     assert_eq!(
         gui.param_at(10, 10).unwrap_err().kind(),
         ErrorKind::Unsupported,
@@ -753,7 +757,7 @@ fn size_focus_wheel_and_keys_are_not_sent_to_a_view_that_is_not_attached() {
     let lib = lib_with_view(0);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     let _ = lib.records();
     let e = gui.set_size(ViewRect::new(0, 0, 10, 10)).unwrap_err();
     assert_eq!(
@@ -765,7 +769,7 @@ fn size_focus_wheel_and_keys_are_not_sent_to_a_view_that_is_not_attached() {
         ErrorKind::InvalidInput
     );
     gui.focus(true);
-    assert!(!gui.wheel(1.0));
+    assert_eq!(gui.wheel(1.0).unwrap_err().kind(), ErrorKind::InvalidInput);
     assert!(lib.records().iter().all(|r| {
         ![
             kind::VIEW_ON_SIZE,
@@ -787,7 +791,7 @@ fn a_key_release_is_sent_as_one_and_the_plugins_answer_is_read() {
     let lib = lib_with_view(0);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     gui.set_parent(native().0).unwrap();
     let _ = lib.records();
     let up = key(
@@ -809,11 +813,11 @@ fn the_scale_may_come_before_or_after_the_window() {
     let lib = lib_with_view(view_ext::SCALE);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     let _ = lib.records();
-    assert!(gui.set_scale(1.5));
+    gui.set_scale(1.5).unwrap();
     gui.set_parent(native().0).unwrap();
-    assert!(gui.set_scale(2.0));
+    gui.set_scale(2.0).unwrap();
     let order: Vec<u32> = lib
         .records()
         .iter()
@@ -832,7 +836,7 @@ fn a_platform_the_plugin_does_not_support_is_refused_before_attached() {
     lib.set_view_fault(view_fault::NO_PLATFORM);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     let _ = lib.records();
     let e = gui.set_parent(native().0).unwrap_err();
     assert_eq!(
@@ -849,7 +853,7 @@ fn an_xcb_window_is_embedded_and_an_xlib_id_of_zero_is_refused() {
     let lib = lib_with_view(0);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     let zero = Window(RawWindowHandle::Xlib(XlibWindowHandle::new(0)));
     assert_eq!(
         gui.set_parent(zero).unwrap_err().kind(),
@@ -869,7 +873,7 @@ fn a_wayland_window_is_refused_on_every_os() {
     let lib = lib_with_view(0);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.create(ViewType::Editor).unwrap());
+    gui.create_editor().unwrap();
     let wayland = Window(RawWindowHandle::Wayland(
         tutti_vst3::raw_window_handle::WaylandWindowHandle::new(NonNull::dangling()),
     ));
@@ -888,7 +892,7 @@ fn frames_the_plugin_released_are_reused_by_the_next_view() {
     let mut plugin = make_with(&lib, GAIN_CLASS, &host);
     for _ in 0..200 {
         let mut gui = plugin.gui().unwrap();
-        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.create_editor().unwrap();
         gui.set_parent(native().0).unwrap();
         gui.destroy();
     }
@@ -920,7 +924,7 @@ fn frames_the_plugin_keeps_are_parked_inert_and_freed_at_unload() {
     drop(host);
     for round in 1..=5u64 {
         let mut gui = plugin.gui().unwrap();
-        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.create_editor().unwrap();
         gui.set_parent(native().0).unwrap();
         gui.destroy();
         assert_eq!(plugin.counts().parked, round, "a new frame for each view");
@@ -958,7 +962,7 @@ fn a_plugin_thread_calling_the_frame_while_the_view_ends_never_meets_a_freed_fra
             .expect("create the plugin");
         {
             let mut gui = plugin.gui().unwrap();
-            assert!(gui.create(ViewType::Editor).unwrap());
+            gui.create_editor().unwrap();
             gui.set_parent(native().0).unwrap();
         }
         assert_eq!(lib.view_call(view_call::FRAME_THREAD_START, 0, 0, 0).0, OK);

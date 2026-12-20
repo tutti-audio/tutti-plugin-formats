@@ -446,22 +446,29 @@ fn a_controller_without_the_host_editing_interface_is_unsupported() {
 fn knob_help_and_about_report_what_the_plugin_answered() {
     let (lib, mut plugin) = gain();
     let mut params = plugin.params().unwrap();
-    assert!(params.set_knob_mode(KnobMode::Linear));
+    params.set_knob_mode(KnobMode::Linear).unwrap();
     assert!(params.can_open_help());
-    assert!(params.open_help());
+    params.open_help().unwrap();
     assert!(!params.can_open_about());
-    assert!(!params.open_about());
+    assert_eq!(params.open_about().unwrap_err().kind(), ErrorKind::Refused);
     assert!(!lib.of_kind(kind::CTRL2_CALL).is_empty());
 }
 
 #[test]
-fn a_controller_without_the_second_interface_answers_false() {
+fn a_controller_without_the_second_interface_is_unsupported() {
     let lib = Lib::new();
     lib.set_exts(ext::CONNECTION_POINT | ext::HOST_EDITING);
     let mut plugin = make(&lib, GAIN_CLASS);
     let mut params = plugin.params().unwrap();
-    assert!(!params.set_knob_mode(KnobMode::Circular));
-    assert!(!params.open_help());
+    let e = params.set_knob_mode(KnobMode::Circular).unwrap_err();
+    assert_eq!(
+        (e.kind(), e.operation()),
+        (ErrorKind::Unsupported, Operation::ParamsKnobMode)
+    );
+    assert_eq!(
+        params.open_help().unwrap_err().kind(),
+        ErrorKind::Unsupported
+    );
     assert!(!params.can_open_help());
 }
 
@@ -623,14 +630,14 @@ fn the_knob_mode_and_the_only_check_flag_reach_the_plugin() {
         (KnobMode::RelativeCircular, 1),
         (KnobMode::Linear, 2),
     ] {
-        assert!(params.set_knob_mode(mode));
+        params.set_knob_mode(mode).unwrap();
         let calls = lib.of_kind(kind::CTRL2_CALL);
         assert_eq!((calls[0].a, calls[0].b), (0, number));
     }
     assert!(params.can_open_help());
-    assert!(params.open_help());
+    params.open_help().unwrap();
     assert!(!params.can_open_about());
-    assert!(!params.open_about());
+    assert!(params.open_about().is_err());
     let calls: Vec<_> = lib
         .of_kind(kind::CTRL2_CALL)
         .iter()

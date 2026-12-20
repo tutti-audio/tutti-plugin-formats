@@ -16,7 +16,6 @@ use tutti_rt_panic::{PanicCounter, Payload};
 use tutti_rt_scope::RealtimeScope;
 use tutti_units::Losses;
 
-use crate::ext::gui::GuiNotices;
 use crate::host::{Changed, Notices, Notify, RestartFlags};
 use crate::id::UnitId;
 use crate::notifier::Notifier;
@@ -210,14 +209,6 @@ impl Shared {
         self.wake_due()
     }
 
-    /// Stores the size a plugin asked for off the main thread: the last one wins, and the two sides are one
-    /// atomic value. Both sides are in `0..=i32::MAX`; bit 63 says a size is there. Whether a wake is due.
-    pub(crate) fn store_gui_resize(&self, width: u32, height: u32) -> bool {
-        let wide = 1 << 63 | u64::from(width & 0x7FFF_FFFF) << 31 | u64::from(height & 0x7FFF_FFFF);
-        self.notifier.store_wide(wide);
-        self.wake_due()
-    }
-
     pub(crate) fn take_notices(&self) -> Notices {
         self.begin_drain();
         let word = |w: Word| self.notifier.take_word(w as usize);
@@ -227,7 +218,6 @@ impl Shared {
             unit: word(Word::Unit)
                 .checked_sub(1)
                 .and_then(|id| UnitId::new(id as i32)),
-            gui: GuiNotices::from_wide(self.notifier.take_wide()),
         }
     }
 

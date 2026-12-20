@@ -1733,13 +1733,36 @@ impl<S: PreActive> Plugin<S> {
         }
     }
 
-    /// Activates or deactivates a bus (`activateBus`); all buses start inactive. Allowed before
-    /// `setupProcessing` as a widening of the header's "Setup Done".
+    /// Activates a bus (`activateBus(.., true)`); all buses start inactive. Allowed before `setupProcessing` as
+    /// a widening of the header's "Setup Done".
     ///
     /// # Errors
     ///
     /// [`ErrorKind::Refused`] when the plugin declines.
     pub fn activate_bus(
+        &mut self,
+        media: MediaType,
+        direction: Direction,
+        index: usize,
+    ) -> Result<(), Error> {
+        self.set_bus_active(media, direction, index, true)
+    }
+
+    /// Deactivates a bus (`activateBus(.., false)`). As [`activate_bus`](Self::activate_bus).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Refused`] when the plugin declines.
+    pub fn deactivate_bus(
+        &mut self,
+        media: MediaType,
+        direction: Direction,
+        index: usize,
+    ) -> Result<(), Error> {
+        self.set_bus_active(media, direction, index, false)
+    }
+
+    fn set_bus_active(
         &mut self,
         media: MediaType,
         direction: Direction,
@@ -1871,7 +1894,7 @@ impl Plugin<SetUp> {
                     self.buses(media, direction)?.collect::<Result<_, _>>()?;
                 for (index, info) in infos.iter().enumerate() {
                     if info.flags.contains(BusFlags::DEFAULT_ACTIVE) {
-                        self.activate_bus(media, direction, index, true)?;
+                        self.activate_bus(media, direction, index)?;
                     }
                 }
             }

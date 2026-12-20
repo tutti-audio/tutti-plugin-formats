@@ -367,7 +367,7 @@
 //! ([`host_events`](plugin::Plugin::host_events), [`take_edits`](plugin::Plugin::take_edits)) are main-thread
 //! calls whatever role their thread also holds, and are never counted. The exceptions are the calls VST 3 puts on the audio thread (the data-exchange
 //! `lockBlock` and `freeBlock`, answered on the thread that holds the role) and a view's `resizeView`, which
-//! is recorded in [`GuiNotices`](ext::gui::GuiNotices) when it comes off the main thread. A callback's panic is
+//! is refused (`kResultFalse`) and counted when it comes off the main thread. A callback's panic is
 //! caught and counted in [`Counts::panics`](crate::plugin::Counts::panics).
 //!
 //! The auto traits are pinned:
@@ -575,9 +575,9 @@
 //!
 //! **The other notices.** [`Notices::unit`](host::Notices::unit) is the latest `notifyUnitSelection`
 //! ([`UNIT_HANDLER`](host::HostExtensions::UNIT_HANDLER)): show that unit as the selected one.
-//! [`Notices::gui`](host::Notices::gui) holds the size a plugin's `resizeView` asked for **off the main
-//! thread** ([`GuiNotices::resize`](ext::gui::GuiNotices::resize)): the call was refused, and the app applies
-//! the size on its own thread with [`PluginGui::set_size`](ext::gui::PluginGui::set_size).
+//! A `resizeView` **off the main thread** is refused and counted, and nothing else is recorded: the app that
+//! wants a size reads [`PluginGui::size`](ext::gui::PluginGui::size) and applies it on its own thread with
+//! [`PluginGui::set_size`](ext::gui::PluginGui::set_size).
 //!
 //! **Commands** ([`HostEvent`](host::HostEvent)):
 //!
@@ -972,7 +972,7 @@
 //! use tutti_vst3::bus::{Direction, MediaType};
 //! use tutti_vst3::plugin::{Active, Plugin};
 //! fn bus(plugin: &mut Plugin<Active>) {
-//!     let _ = plugin.activate_bus(MediaType::Audio, Direction::Input, 0, true);
+//!     let _ = plugin.activate_bus(MediaType::Audio, Direction::Input, 0);
 //! }
 //! ```
 //!
