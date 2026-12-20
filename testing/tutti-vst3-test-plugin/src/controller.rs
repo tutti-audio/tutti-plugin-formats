@@ -8,8 +8,8 @@ use tutti_vst3_sys::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{
 };
 use tutti_vst3_sys::Steinberg::Vst::{
     IComponentHandler, IComponentHandlerTrait, IConnectionPoint, IConnectionPointTrait,
-    IEditController, IEditController2, IEditControllerHostEditing, IMessage, ParamID, ParamValue,
-    ParameterInfo, String128, TChar,
+    IEditController, IEditController2, IEditControllerHostEditing, IMessage, IUnitInfo, ParamID,
+    ParamValue, ParameterInfo, String128, TChar,
 };
 use tutti_vst3_sys::Steinberg::{
     FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, kInvalidArgument, kResultFalse,
@@ -670,6 +670,7 @@ impl Class for Ctrl {
         IEditController2,
         IEditControllerHostEditing,
         IConnectionPoint,
+        IUnitInfo,
     );
 }
 
@@ -678,12 +679,15 @@ impl Obj for Ctrl {
         if (*iid == IEditController2::IID && !ext_on(ext::EDIT_CONTROLLER2))
             || (*iid == IEditControllerHostEditing::IID && !ext_on(ext::HOST_EDITING))
             || (*iid == IConnectionPoint::IID && !ext_on(ext::CONNECTION_POINT))
+            || crate::extras::denied(iid)
         {
             return Gate::Deny;
         }
         Gate::Normal
     }
 }
+
+crate::extras::extras_controller!(Ctrl);
 
 impl IPluginBaseTrait for Ctrl {
     unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {

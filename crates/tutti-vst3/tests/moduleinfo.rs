@@ -507,7 +507,9 @@ fn a_snapshot_with_a_negative_scale_is_skipped_and_counted_not_refused() {
     assert_eq!(class.snapshots[0].path, "b.png");
     // A negative scale does not excuse the other rules: an unknown key and a missing path still refuse.
     assert_eq!(
-        kind(&snaps(r#"{ "Path": "a.png", "Scale Factor": -1, "Size": 1 }"#)),
+        kind(&snaps(
+            r#"{ "Path": "a.png", "Scale Factor": -1, "Size": 1 }"#
+        )),
         ErrorKind::UnexpectedKey
     );
     assert_eq!(

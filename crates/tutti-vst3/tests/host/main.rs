@@ -26,6 +26,7 @@ mod realtime;
 #[cfg(target_os = "linux")]
 mod run_loop;
 mod state;
+mod units;
 
 #[global_allocator]
 static ALLOCATOR: alloc_count::Counting = alloc_count::Counting;

@@ -1,0 +1,664 @@
+//! The interfaces of `ivstunits.h`, `ivstnoteexpression.h`, `ivstphysicalui.h`, `ivstmidicontrollers.h`,
+//! `ivstmidilearn.h`, `ivstchannelcontextinfo.h`, `ivstrepresentation.h`, `ivstautomationstate.h` and the
+//! other optional interfaces of the edit controller and the component.
+//!
+//! They have script words of their own, apart from [`ext`](crate::ext) and [`fault`](crate::fault):
+//! [`tutti_test_set_extra_exts`](crate::tutti_test_set_extra_exts) chooses which of them answer
+//! `queryInterface` ([`extra_ext`]; the default is none) and
+//! [`tutti_test_set_extra_fault`](crate::tutti_test_set_extra_fault) which answers are malformed
+//! ([`extra_fault`]; the default is none). Every call is an [`kind::EXTRA_CALL`] record whose `a` is one of
+//! [`extra_call`]; `b` and `y` are its arguments, by call.
+//!
+//! The controller-side interfaces are on the gain controller (the first fifteen interfaces the object list
+//! holds), the rest on the component object of the gain effect and the instrument.
+//!
+//! # The data
+//!
+//! Units: 0 "Root" (no list), 1 "Strings" (parent 0, list 1), 2 "Keys" (parent 0, no list), 3 "Soft" (parent
+//! 1, no list). Program lists: 1 "Presets" with the programs "Init", "Warm", "Bright"; 2 "Drums" with "Kit A"
+//! and "Kit B". Program 0 of list 1 has the attribute `MusicalInstrument` "Piano" and no other attribute;
+//! program 0 of list 2 has the pitch name "Kick" for key 36 and no other. `getUnitByBus` answers unit 1 for
+//! the channels 0 to 7 of the event input bus 0 and unit 2 for the channels 8 to 15, `kResultFalse` for any
+//! other bus. `selectUnit` accepts the units 0 to 3 and answers `kResultFalse` for another.
+//! `getProgramData(1, i)` writes `[i, 0xAB, 0xCD]`; `getUnitData(1)` writes "unit-1";
+//! `programDataSupported` is true for list 1, `unitDataSupported` for unit 1. Whatever `setProgramData`,
+//! `setUnitData` or `setUnitProgramData` read is [`tutti_test_extra_received`](crate::tutti_test_extra_received).
+
+use std::ffi::{CStr, c_void};
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+use tutti_vst3_sys::ComRef;
+use tutti_vst3_sys::Guid;
+use tutti_vst3_sys::Interface;
+use tutti_vst3_sys::Steinberg::Vst::{
+    IProgramListData, IUnitData, IUnitInfo, ProgramListID, ProgramListInfo, String128, UnitID,
+    UnitInfo,
+};
+use tutti_vst3_sys::Steinberg::{
+    FIDString, IBStream, IBStreamTrait, kInvalidArgument, kResultFalse, kResultOk, tresult,
+};
+
+use crate::object::Info;
+use crate::record::kind;
+use crate::text::{fill_w, utf16};
+
+/// Bits of `tutti_test_set_extra_exts`: the optional interfaces. Read when `queryInterface` is made.
+pub mod extra_ext {
+    /// The gain controller answers `IUnitInfo`.
+    pub const UNIT_INFO: u32 = 1;
+    /// The components answer `IProgramListData`.
+    pub const PROGRAM_DATA: u32 = 1 << 1;
+    /// The components answer `IUnitData`.
+    pub const UNIT_DATA: u32 = 1 << 2;
+}
+
+/// Bits of `tutti_test_set_extra_fault`: answers that break a rule. All are off by default.
+pub mod extra_fault {
+    /// `getUnitCount` answers -1.
+    pub const UNIT_COUNT_NEGATIVE: u64 = 1;
+    /// `getUnitCount` answers 0.
+    pub const UNIT_COUNT_ZERO: u64 = 1 << 1;
+    /// `getUnitCount` answers 2000000.
+    pub const UNIT_COUNT_HUGE: u64 = 1 << 2;
+    /// Unit 3 has the id 2, which unit 2 has.
+    pub const UNIT_DUPLICATE_ID: u64 = 1 << 3;
+    /// Unit 2 has the id -5.
+    pub const UNIT_NEGATIVE_ID: u64 = 1 << 4;
+    /// Unit 2 is its own parent.
+    pub const UNIT_PARENT_SELF: u64 = 1 << 5;
+    /// Unit 2 has an empty name.
+    pub const UNIT_NO_NAME: u64 = 1 << 6;
+    /// Unit 3 has no parent and the id 5 (a second root).
+    pub const UNIT_ORPHAN_ROOT: u64 = 1 << 7;
+    /// Unit 2 has the parent -7.
+    pub const UNIT_PARENT_BELOW_MINUS_ONE: u64 = 1 << 8;
+    /// Unit 2 has the program list -7.
+    pub const UNIT_LIST_BELOW_MINUS_ONE: u64 = 1 << 9;
+    /// Unit 2's name has an unpaired surrogate.
+    pub const UNIT_NAME_SURROGATE: u64 = 1 << 10;
+    /// `getUnitInfo` of the last index answers `kResultFalse`.
+    pub const UNIT_LAST_FALSE: u64 = 1 << 11;
+    /// `getProgramListCount` answers -1.
+    pub const LIST_COUNT_NEGATIVE: u64 = 1 << 12;
+    /// List 2 has the id 1, which list 1 has.
+    pub const LIST_DUPLICATE_ID: u64 = 1 << 13;
+    /// List 2 has an empty name.
+    pub const LIST_NO_NAME: u64 = 1 << 14;
+    /// List 2 counts -3 programs.
+    pub const LIST_PROGRAM_COUNT_NEGATIVE: u64 = 1 << 15;
+    /// List 2 has the id -2.
+    pub const LIST_NEGATIVE_ID: u64 = 1 << 16;
+    /// Program 1 of list 1 has an empty name.
+    pub const PROGRAM_NO_NAME: u64 = 1 << 17;
+    /// `getProgramName` of the last program of list 1 answers `kResultFalse`.
+    pub const PROGRAM_LAST_FALSE: u64 = 1 << 18;
+    /// `getSelectedUnit` answers -4.
+    pub const SELECTED_NEGATIVE: u64 = 1 << 19;
+    /// `getUnitByBus` answers `kResultOk` with the unit -4.
+    pub const BY_BUS_NEGATIVE: u64 = 1 << 20;
+    /// Program 2 of list 1 has a name with an unpaired surrogate.
+    pub const PROGRAM_NAME_SURROGATE: u64 = 1 << 21;
+}
+
+/// The values of the `a` of an [`kind::EXTRA_CALL`] record.
+pub mod extra_call {
+    /// `IUnitInfo::selectUnit`: `b` the unit id.
+    pub const SELECT_UNIT: i64 = 1;
+    /// `IUnitInfo::setUnitProgramData`: `b` the list or unit id, `y` the program index.
+    pub const SET_UNIT_PROGRAM_DATA: i64 = 2;
+    /// `IProgramListData::setProgramData`: `b` the list id, `y` the program index.
+    pub const SET_PROGRAM_DATA: i64 = 3;
+    /// `IUnitData::setUnitData`: `b` the unit id.
+    pub const SET_UNIT_DATA: i64 = 4;
+}
+
+pub(crate) static EXTRA_EXTS: AtomicU32 = AtomicU32::new(0);
+pub(crate) static EXTRA_FAULTS: AtomicU64 = AtomicU64::new(0);
+static SELECTED: AtomicI32 = AtomicI32::new(0);
+static RECEIVED: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+
+pub(crate) fn ext_on(bit: u32) -> bool {
+    EXTRA_EXTS.load(Ordering::Relaxed) & bit != 0
+}
+
+pub(crate) fn fault(bit: u64) -> bool {
+    EXTRA_FAULTS.load(Ordering::Relaxed) & bit != 0
+}
+
+/// Restores the default script.
+pub(crate) fn reset() {
+    EXTRA_EXTS.store(0, Ordering::SeqCst);
+    EXTRA_FAULTS.store(0, Ordering::SeqCst);
+    SELECTED.store(0, Ordering::SeqCst);
+    *RECEIVED.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+/// The bytes the last data call read, if any.
+pub(crate) fn received() -> Option<Vec<u8>> {
+    RECEIVED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// Whether `iid` is an interface of this module that the script keeps from answering.
+pub(crate) fn denied(iid: &Guid) -> bool {
+    let off = |id: &Guid, own: &Guid, bit: u32| id == own && !ext_on(bit);
+    off(iid, &IUnitInfo::IID, extra_ext::UNIT_INFO)
+        || off(iid, &IProgramListData::IID, extra_ext::PROGRAM_DATA)
+        || off(iid, &IUnitData::IID, extra_ext::UNIT_DATA)
+}
+
+fn call(info: &Info, which: i64, b: i64, y: f64) {
+    info.rec(kind::EXTRA_CALL, which, b, y);
+}
+
+fn text(s: &str) -> Vec<u16> {
+    utf16(s)
+}
+
+fn name(dst: &mut String128, s: &[u16]) {
+    fill_w(dst, s);
+}
+
+const ROOT: i32 = 0;
+const NONE: i32 = -1;
+
+struct UnitRow {
+    id: i32,
+    parent: i32,
+    list: i32,
+    name: &'static str,
+}
+
+const UNITS: [UnitRow; 4] = [
+    UnitRow {
+        id: ROOT,
+        parent: NONE,
+        list: NONE,
+        name: "Root",
+    },
+    UnitRow {
+        id: 1,
+        parent: ROOT,
+        list: 1,
+        name: "Strings",
+    },
+    UnitRow {
+        id: 2,
+        parent: ROOT,
+        list: NONE,
+        name: "Keys",
+    },
+    UnitRow {
+        id: 3,
+        parent: 1,
+        list: NONE,
+        name: "Soft",
+    },
+];
+
+const PRESETS: [&str; 3] = ["Init", "Warm", "Bright"];
+const KITS: [&str; 2] = ["Kit A", "Kit B"];
+
+/// `IUnitInfo`.
+pub(crate) mod unit_info {
+    use super::*;
+
+    pub(crate) fn unit_count(_: &Info) -> i32 {
+        if fault(extra_fault::UNIT_COUNT_NEGATIVE) {
+            -1
+        } else if fault(extra_fault::UNIT_COUNT_ZERO) {
+            0
+        } else if fault(extra_fault::UNIT_COUNT_HUGE) {
+            2_000_000
+        } else {
+            UNITS.len() as i32
+        }
+    }
+
+    pub(crate) unsafe fn unit_info(_: &Info, index: i32, out: *mut UnitInfo) -> tresult {
+        let Some(row) = usize::try_from(index).ok().and_then(|i| UNITS.get(i)) else {
+            return kInvalidArgument;
+        };
+        if fault(extra_fault::UNIT_LAST_FALSE) && index == UNITS.len() as i32 - 1 {
+            return kResultFalse;
+        }
+        let (mut id, mut parent, mut list, mut title) =
+            (row.id, row.parent, row.list, text(row.name));
+        if index == 2 {
+            if fault(extra_fault::UNIT_NEGATIVE_ID) {
+                id = -5;
+            }
+            if fault(extra_fault::UNIT_PARENT_SELF) {
+                parent = id;
+            }
+            if fault(extra_fault::UNIT_NO_NAME) {
+                title.clear();
+            }
+            if fault(extra_fault::UNIT_PARENT_BELOW_MINUS_ONE) {
+                parent = -7;
+            }
+            if fault(extra_fault::UNIT_LIST_BELOW_MINUS_ONE) {
+                list = -7;
+            }
+            if fault(extra_fault::UNIT_NAME_SURROGATE) {
+                title = vec![u16::from(b'K'), 0xD800];
+            }
+        }
+        if index == 3 {
+            if fault(extra_fault::UNIT_DUPLICATE_ID) {
+                id = 2;
+            }
+            if fault(extra_fault::UNIT_ORPHAN_ROOT) {
+                id = 5;
+                parent = -1;
+            }
+        }
+        let out = &mut *out;
+        out.id = id;
+        out.parentUnitId = parent;
+        out.programListId = list;
+        name(&mut out.name, &title);
+        kResultOk
+    }
+
+    pub(crate) fn list_count(_: &Info) -> i32 {
+        if fault(extra_fault::LIST_COUNT_NEGATIVE) {
+            -1
+        } else {
+            2
+        }
+    }
+
+    pub(crate) unsafe fn list_info(_: &Info, index: i32, out: *mut ProgramListInfo) -> tresult {
+        let out = &mut *out;
+        match index {
+            0 => {
+                out.id = 1;
+                out.programCount = PRESETS.len() as i32;
+                name(&mut out.name, &text("Presets"));
+            }
+            1 => {
+                out.id = if fault(extra_fault::LIST_DUPLICATE_ID) {
+                    1
+                } else if fault(extra_fault::LIST_NEGATIVE_ID) {
+                    -2
+                } else {
+                    2
+                };
+                out.programCount = if fault(extra_fault::LIST_PROGRAM_COUNT_NEGATIVE) {
+                    -3
+                } else {
+                    KITS.len() as i32
+                };
+                let title = if fault(extra_fault::LIST_NO_NAME) {
+                    ""
+                } else {
+                    "Drums"
+                };
+                name(&mut out.name, &text(title));
+            }
+            _ => return kInvalidArgument,
+        }
+        kResultOk
+    }
+
+    pub(crate) unsafe fn program_name(
+        _: &Info,
+        list: ProgramListID,
+        index: i32,
+        out: *mut String128,
+    ) -> tresult {
+        let Ok(i) = usize::try_from(index) else {
+            return kInvalidArgument;
+        };
+        let title = match list {
+            1 => {
+                if fault(extra_fault::PROGRAM_LAST_FALSE) && i == PRESETS.len() - 1 {
+                    return kResultFalse;
+                }
+                match PRESETS.get(i) {
+                    Some(_) if i == 1 && fault(extra_fault::PROGRAM_NO_NAME) => Vec::new(),
+                    Some(_) if i == 2 && fault(extra_fault::PROGRAM_NAME_SURROGATE) => {
+                        vec![u16::from(b'B'), 0xD800]
+                    }
+                    Some(n) => text(n),
+                    None => return kResultFalse,
+                }
+            }
+            2 => match KITS.get(i) {
+                Some(n) => text(n),
+                None => return kResultFalse,
+            },
+            _ => return kResultFalse,
+        };
+        name(&mut *out, &title);
+        kResultOk
+    }
+
+    pub(crate) unsafe fn program_info(
+        _: &Info,
+        list: ProgramListID,
+        index: i32,
+        attribute: FIDString,
+        out: *mut String128,
+    ) -> tresult {
+        if attribute.is_null() {
+            return kInvalidArgument;
+        }
+        let key = CStr::from_ptr(attribute).to_bytes();
+        if list == 1 && index == 0 && key == b"MusicalInstrument" {
+            name(&mut *out, &text("Piano"));
+            return kResultOk;
+        }
+        kResultFalse
+    }
+
+    pub(crate) fn has_pitch_names(_: &Info, list: ProgramListID, index: i32) -> tresult {
+        if list == 2 && index == 0 {
+            kResultOk
+        } else {
+            kResultFalse
+        }
+    }
+
+    pub(crate) unsafe fn pitch_name(
+        _: &Info,
+        list: ProgramListID,
+        index: i32,
+        pitch: i16,
+        out: *mut String128,
+    ) -> tresult {
+        if list == 2 && index == 0 && pitch == 36 {
+            name(&mut *out, &text("Kick"));
+            return kResultOk;
+        }
+        kResultFalse
+    }
+
+    pub(crate) fn selected(_: &Info) -> UnitID {
+        if fault(extra_fault::SELECTED_NEGATIVE) {
+            -4
+        } else {
+            SELECTED.load(Ordering::SeqCst)
+        }
+    }
+
+    pub(crate) fn select(info: &Info, unit: UnitID) -> tresult {
+        call(info, extra_call::SELECT_UNIT, i64::from(unit), 0.0);
+        if (0..=3).contains(&unit) {
+            SELECTED.store(unit, Ordering::SeqCst);
+            kResultOk
+        } else {
+            kResultFalse
+        }
+    }
+
+    pub(crate) unsafe fn by_bus(
+        _: &Info,
+        media: i32,
+        direction: i32,
+        bus: i32,
+        channel: i32,
+        out: *mut UnitID,
+    ) -> tresult {
+        if media != 1 || direction != 0 || bus != 0 || !(0..16).contains(&channel) {
+            return kResultFalse;
+        }
+        *out = if fault(extra_fault::BY_BUS_NEGATIVE) {
+            -4
+        } else if channel < 8 {
+            1
+        } else {
+            2
+        };
+        kResultOk
+    }
+
+    pub(crate) unsafe fn set_program_data(
+        info: &Info,
+        list_or_unit: i32,
+        index: i32,
+        data: *mut IBStream,
+    ) -> tresult {
+        call(
+            info,
+            extra_call::SET_UNIT_PROGRAM_DATA,
+            i64::from(list_or_unit),
+            f64::from(index),
+        );
+        read_into_received(data);
+        kResultOk
+    }
+}
+
+/// Reads the stream to its end into [`received`].
+pub(crate) unsafe fn read_into_received(s: *mut IBStream) {
+    let mut bytes = Vec::new();
+    if let Some(stream) = ComRef::from_raw(s) {
+        let mut buf = [0u8; 1024];
+        loop {
+            let mut got = 0i32;
+            let r = stream.read(buf.as_mut_ptr() as *mut c_void, buf.len() as i32, &mut got);
+            if r != kResultOk || got <= 0 {
+                break;
+            }
+            bytes.extend_from_slice(&buf[..got as usize]);
+        }
+    }
+    *RECEIVED.lock().unwrap_or_else(PoisonError::into_inner) = Some(bytes);
+}
+
+unsafe fn write_all(s: *mut IBStream, bytes: &[u8]) -> tresult {
+    let Some(stream) = ComRef::from_raw(s) else {
+        return kInvalidArgument;
+    };
+    let mut written = 0i32;
+    stream.write(
+        bytes.as_ptr() as *mut c_void,
+        bytes.len() as i32,
+        &mut written,
+    );
+    kResultOk
+}
+
+/// `IProgramListData` and `IUnitData`.
+pub(crate) mod data {
+    use super::*;
+
+    pub(crate) fn program_supported(list: ProgramListID) -> tresult {
+        if list == 1 { kResultOk } else { kResultFalse }
+    }
+
+    pub(crate) unsafe fn get_program(list: ProgramListID, index: i32, s: *mut IBStream) -> tresult {
+        if list != 1 {
+            return kResultFalse;
+        }
+        write_all(s, &[index as u8, 0xAB, 0xCD])
+    }
+
+    pub(crate) unsafe fn set_program(
+        info: &Info,
+        list: ProgramListID,
+        index: i32,
+        s: *mut IBStream,
+    ) -> tresult {
+        call(
+            info,
+            extra_call::SET_PROGRAM_DATA,
+            i64::from(list),
+            f64::from(index),
+        );
+        if list != 1 {
+            return kResultFalse;
+        }
+        read_into_received(s);
+        kResultOk
+    }
+
+    pub(crate) fn unit_supported(unit: UnitID) -> tresult {
+        if unit == 1 { kResultOk } else { kResultFalse }
+    }
+
+    pub(crate) unsafe fn get_unit(unit: UnitID, s: *mut IBStream) -> tresult {
+        if unit != 1 {
+            return kResultFalse;
+        }
+        write_all(s, b"unit-1")
+    }
+
+    pub(crate) unsafe fn set_unit(info: &Info, unit: UnitID, s: *mut IBStream) -> tresult {
+        call(info, extra_call::SET_UNIT_DATA, i64::from(unit), 0.0);
+        if unit != 1 {
+            return kResultFalse;
+        }
+        read_into_received(s);
+        kResultOk
+    }
+}
+
+/// Implements the interfaces of this module that sit on a controller, for a type with an `info: Info` field.
+macro_rules! extras_controller {
+    ($t:ty) => {
+        const _: () = {
+            use tutti_vst3_sys::Steinberg::Vst::*;
+            use tutti_vst3_sys::Steinberg::{FIDString, IBStream, tresult};
+            use $crate::extras::unit_info as u;
+            impl IUnitInfoTrait for $t {
+                unsafe fn getUnitCount(&self) -> i32 {
+                    u::unit_count(&self.info)
+                }
+                unsafe fn getUnitInfo(&self, unitIndex: i32, info: *mut UnitInfo) -> tresult {
+                    u::unit_info(&self.info, unitIndex, info)
+                }
+                unsafe fn getProgramListCount(&self) -> i32 {
+                    u::list_count(&self.info)
+                }
+                unsafe fn getProgramListInfo(
+                    &self,
+                    listIndex: i32,
+                    info: *mut ProgramListInfo,
+                ) -> tresult {
+                    u::list_info(&self.info, listIndex, info)
+                }
+                unsafe fn getProgramName(
+                    &self,
+                    listId: ProgramListID,
+                    programIndex: i32,
+                    name: *mut String128,
+                ) -> tresult {
+                    u::program_name(&self.info, listId, programIndex, name)
+                }
+                unsafe fn getProgramInfo(
+                    &self,
+                    listId: ProgramListID,
+                    programIndex: i32,
+                    attributeId: FIDString,
+                    attributeValue: *mut String128,
+                ) -> tresult {
+                    u::program_info(
+                        &self.info,
+                        listId,
+                        programIndex,
+                        attributeId,
+                        attributeValue,
+                    )
+                }
+                unsafe fn hasProgramPitchNames(
+                    &self,
+                    listId: ProgramListID,
+                    programIndex: i32,
+                ) -> tresult {
+                    u::has_pitch_names(&self.info, listId, programIndex)
+                }
+                unsafe fn getProgramPitchName(
+                    &self,
+                    listId: ProgramListID,
+                    programIndex: i32,
+                    midiPitch: i16,
+                    name: *mut String128,
+                ) -> tresult {
+                    u::pitch_name(&self.info, listId, programIndex, midiPitch, name)
+                }
+                unsafe fn getSelectedUnit(&self) -> UnitID {
+                    u::selected(&self.info)
+                }
+                unsafe fn selectUnit(&self, unitId: UnitID) -> tresult {
+                    u::select(&self.info, unitId)
+                }
+                unsafe fn getUnitByBus(
+                    &self,
+                    r#type: MediaType,
+                    dir: BusDirection,
+                    busIndex: i32,
+                    channel: i32,
+                    unitId: *mut UnitID,
+                ) -> tresult {
+                    u::by_bus(
+                        &self.info,
+                        r#type as i32,
+                        dir as i32,
+                        busIndex,
+                        channel,
+                        unitId,
+                    )
+                }
+                unsafe fn setUnitProgramData(
+                    &self,
+                    listOrUnitId: i32,
+                    programIndex: i32,
+                    data: *mut IBStream,
+                ) -> tresult {
+                    u::set_program_data(&self.info, listOrUnitId, programIndex, data)
+                }
+            }
+        };
+    };
+}
+pub(crate) use extras_controller;
+
+/// Implements the interfaces of this module that sit on a component, for a type with an `info: Info` field.
+macro_rules! extras_component {
+    ($t:ty) => {
+        const _: () = {
+            use tutti_vst3_sys::Steinberg::Vst::*;
+            use tutti_vst3_sys::Steinberg::{IBStream, tresult};
+            use $crate::extras::data as d;
+            impl IProgramListDataTrait for $t {
+                unsafe fn programDataSupported(&self, listId: ProgramListID) -> tresult {
+                    d::program_supported(listId)
+                }
+                unsafe fn getProgramData(
+                    &self,
+                    listId: ProgramListID,
+                    programIndex: i32,
+                    data: *mut IBStream,
+                ) -> tresult {
+                    d::get_program(listId, programIndex, data)
+                }
+                unsafe fn setProgramData(
+                    &self,
+                    listId: ProgramListID,
+                    programIndex: i32,
+                    data: *mut IBStream,
+                ) -> tresult {
+                    d::set_program(&self.info, listId, programIndex, data)
+                }
+            }
+            impl IUnitDataTrait for $t {
+                unsafe fn unitDataSupported(&self, unitID: UnitID) -> tresult {
+                    d::unit_supported(unitID)
+                }
+                unsafe fn getUnitData(&self, unitId: UnitID, data: *mut IBStream) -> tresult {
+                    d::get_unit(unitId, data)
+                }
+                unsafe fn setUnitData(&self, unitId: UnitID, data: *mut IBStream) -> tresult {
+                    d::set_unit(&self.info, unitId, data)
+                }
+            }
+        };
+    };
+}
+pub(crate) use extras_component;

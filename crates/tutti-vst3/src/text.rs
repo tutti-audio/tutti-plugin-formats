@@ -12,6 +12,15 @@ pub(crate) fn utf16(units: &[u16]) -> Option<String> {
         .ok()
 }
 
+/// The text of a `String128` the plugin wrote, or the plugin's malformation: an unpaired surrogate.
+pub(crate) fn field(
+    units: &[u16],
+    operation: crate::error::Operation,
+    reason: &'static str,
+) -> Result<String, crate::error::Error> {
+    utf16(units).ok_or_else(|| crate::error::Error::malformed(operation, reason))
+}
+
 /// The text of the `char8` array `bytes` up to the first NUL (or all of it), or `None` when it is not UTF-8.
 pub(crate) fn utf8(bytes: &[c_char]) -> Option<String> {
     // `c_char` is `i8` on some targets and `u8` on others.

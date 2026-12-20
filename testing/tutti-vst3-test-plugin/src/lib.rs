@@ -21,6 +21,9 @@
 //! - [`tutti_test_set_view_exts`] and [`tutti_test_set_view_fault`] script the editor view ([`view_ext`],
 //!   [`view_fault`]); [`tutti_test_view_call`] makes the plugin call the host's frame, run loop or context
 //!   menu from the calling thread ([`view_call`]);
+//! - [`tutti_test_set_extra_exts`] and [`tutti_test_set_extra_fault`] script the units, programs, note
+//!   expression, MIDI mapping and the other optional interfaces of [`extras`] ([`extra_ext`], [`extra_fault`],
+//!   [`extra_call`]); [`tutti_test_extra_received`] reads what their data calls were given;
 //! - [`tutti_test_class_tuid`] writes a class id.
 //!
 //! # The classes
@@ -101,6 +104,7 @@
 
 pub mod component;
 pub mod controller;
+pub mod extras;
 pub mod factory;
 pub mod host_calls;
 pub mod ids;
@@ -127,6 +131,7 @@ use tutti_vst3_sys::Steinberg::IPluginFactory;
 
 pub use blob::which;
 pub use controller::{CONTROLLER_STATE, param};
+pub use extras::{extra_call, extra_ext, extra_fault};
 pub use host_calls::host_call;
 pub use ids::{
     COMPAT_CLASS, GAIN_CLASS, GAIN_CONTROLLER_CLASS, INSTRUMENT_CLASS, UNKNOWN_CLASS, class,
@@ -344,6 +349,7 @@ pub extern "C" fn tutti_test_reset() {
     state::LATENCY.store(0, Ordering::SeqCst);
     state::TAIL.store(0, Ordering::SeqCst);
     controller::reset_values();
+    extras::reset();
     blob::set_blob(0, None);
     blob::set_blob(1, None);
     blob::set_script(Vec::new());
@@ -463,6 +469,34 @@ pub extern "C" fn tutti_test_hold_kept() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn tutti_test_over_release(n: u32) {
     retain::over_release(n);
+}
+
+/// Chooses which interfaces of [`extras`] answer ([`extra_ext`]). The default is none.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_extra_exts(bits: u32) {
+    extras::EXTRA_EXTS.store(bits, Ordering::SeqCst);
+}
+
+/// Chooses the malformed answers of [`extras`] ([`extra_fault`]). The default is none.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_extra_fault(bits: u64) {
+    extras::EXTRA_FAULTS.store(bits, Ordering::SeqCst);
+}
+
+/// Copies at most `cap` bytes of what the last data call of [`extras`] read to `buf` and answers their
+/// full count; -1 if none was read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_extra_received(buf: *mut u8, cap: u32) -> i64 {
+    match extras::received() {
+        Some(bytes) => {
+            if !buf.is_null() {
+                let n = bytes.len().min(cap as usize);
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, n);
+            }
+            bytes.len() as i64
+        }
+        None => -1,
+    }
 }
 
 /// Chooses the view's optional interfaces and modes ([`view_ext`]). The default is none.

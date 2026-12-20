@@ -118,6 +118,16 @@ pub enum Operation {
     ViewFindParameter,
     /// Reading a bundle's `moduleinfo.json`.
     ModuleInfo,
+    /// Reading or selecting a unit (`getUnitCount`, `getUnitInfo`, `getSelectedUnit`, `selectUnit`,
+    /// `getUnitByBus`).
+    Units,
+    /// Reading a program list or a program (`getProgramListCount`, `getProgramListInfo`, `getProgramName`,
+    /// `getProgramInfo`, `getProgramPitchName`).
+    Programs,
+    /// Saving the data of a program or a unit (`getProgramData`, `getUnitData`).
+    ProgramDataSave,
+    /// Loading the data of a program or a unit (`setProgramData`, `setUnitData`, `setUnitProgramData`).
+    ProgramDataLoad,
 }
 
 impl fmt::Display for Operation {
@@ -164,6 +174,10 @@ impl fmt::Display for Operation {
             Self::ViewKey => "send the view a key",
             Self::ViewFindParameter => "find the parameter at a point",
             Self::ModuleInfo => "read the module info",
+            Self::Units => "read or select a unit",
+            Self::Programs => "read a program list or a program",
+            Self::ProgramDataSave => "save the data of a program or a unit",
+            Self::ProgramDataLoad => "load the data of a program or a unit",
         })
     }
 }

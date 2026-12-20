@@ -387,6 +387,10 @@ pub mod kind {
     /// The result of a `tutti_test_view_call`: `a` the kind (`view_call::*`); `b` the `tresult` or code it
     /// answered (the count for `MENU_ITEM_COUNT`); `c`, `x`, `y` by kind, see the `view_call` module.
     pub const VIEW_CALL: u32 = 120;
+
+    /// A call of an interface of [`extras`](crate::extras) that changes or reads something: `a` the call
+    /// ([`extra_call`](crate::extra_call)); `b` and `y` its arguments, by call. Call record.
+    pub const EXTRA_CALL: u32 = 130;
 }
 
 /// How many records the queue keeps; past it the oldest is dropped and counted.

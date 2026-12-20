@@ -139,6 +139,8 @@ impl Class for Comp {
         IEditController,
         IEditController2,
         IEditControllerHostEditing,
+        tutti_vst3_sys::Steinberg::Vst::IProgramListData,
+        tutti_vst3_sys::Steinberg::Vst::IUnitData,
     );
 }
 
@@ -151,6 +153,7 @@ impl Obj for Comp {
             || (*iid == IEditController2::IID && (gain || !ext_on(ext::EDIT_CONTROLLER2)))
             || (*iid == IEditControllerHostEditing::IID && (gain || !ext_on(ext::HOST_EDITING)))
             || (*iid == IEditController::IID && gain)
+            || crate::extras::denied(iid)
         {
             return Gate::Deny;
         }
@@ -160,6 +163,8 @@ impl Obj for Comp {
         Gate::Normal
     }
 }
+
+crate::extras::extras_component!(Comp);
 
 impl IPluginBaseTrait for Comp {
     unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {

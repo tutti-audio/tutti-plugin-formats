@@ -67,6 +67,7 @@ use crate::ext::controller::PluginParams;
 use crate::ext::gui::{GuiEnv, GuiSlot, PluginGui};
 use crate::ext::messaging::PluginMessaging;
 use crate::ext::state::PluginState;
+use crate::ext::unit::{PluginProgramData, PluginUnitData, PluginUnits};
 use crate::factory::Factory;
 use crate::host::{Host, HostEvent, Notices};
 use crate::id::{ClassId, InterfaceId, MAX_PARAM_ID, SpeakerMask};
@@ -986,14 +987,14 @@ fn bus_index(operation: Operation, index: usize) -> Result<int32, Error> {
     })
 }
 
-fn media_raw(media: MediaType) -> i32 {
+pub(crate) fn media_raw(media: MediaType) -> i32 {
     match media {
         MediaType::Audio => 0,
         MediaType::Event => 1,
     }
 }
 
-fn direction_raw(direction: Direction) -> i32 {
+pub(crate) fn direction_raw(direction: Direction) -> i32 {
     match direction {
         Direction::Input => 0,
         Direction::Output => 1,
@@ -1872,6 +1873,24 @@ impl<S: Main> Plugin<S> {
     /// [`ext::controller`](crate::ext::controller).
     pub fn params(&mut self) -> Option<PluginParams<'_, S>> {
         PluginParams::new(self.inner.parts())
+    }
+
+    /// The plugin's units and programs, `None` when its controller has no `IUnitInfo`. See
+    /// [`ext::unit`](crate::ext::unit).
+    pub fn units(&mut self) -> Option<PluginUnits<'_, S>> {
+        PluginUnits::new(self.inner.parts())
+    }
+
+    /// The data of the plugin's programs, `None` when its component has no `IProgramListData`. See
+    /// [`ext::unit`](crate::ext::unit).
+    pub fn program_data(&mut self) -> Option<PluginProgramData<'_, S>> {
+        PluginProgramData::new(self.inner.parts())
+    }
+
+    /// The data of the plugin's units, `None` when its component has no `IUnitData`. See
+    /// [`ext::unit`](crate::ext::unit).
+    pub fn unit_data(&mut self) -> Option<PluginUnitData<'_, S>> {
+        PluginUnitData::new(self.inner.parts())
     }
 
     /// The plugin's editor, `None` when the plugin has no edit controller. See [`ext::gui`](crate::ext::gui).

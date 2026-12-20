@@ -232,6 +232,32 @@ impl Lib {
         f(bits);
     }
 
+    /// Chooses which interfaces of the plugin's `extras` answer (`extra_ext` bits).
+    pub(crate) fn set_extra_exts(&self, bits: u32) {
+        let f: extern "C" fn(u32) = self.symbol(b"tutti_test_set_extra_exts\0");
+        f(bits);
+    }
+
+    /// Chooses the malformed answers of the plugin's `extras` (`extra_fault` bits).
+    pub(crate) fn set_extra_fault(&self, bits: u64) {
+        let f: extern "C" fn(u64) = self.symbol(b"tutti_test_set_extra_fault\0");
+        f(bits);
+    }
+
+    /// The bytes the last data call of the plugin's `extras` read; `None` if none did.
+    pub(crate) fn extra_received(&self) -> Option<Vec<u8>> {
+        let f: unsafe extern "C" fn(*mut u8, u32) -> i64 =
+            self.symbol(b"tutti_test_extra_received\0");
+        // SAFETY: a null buffer asks for the length only; the second call gives room for it.
+        unsafe {
+            let len = f(std::ptr::null_mut(), 0);
+            let len = usize::try_from(len).ok()?;
+            let mut bytes = vec![0u8; len];
+            f(bytes.as_mut_ptr(), len as u32);
+            Some(bytes)
+        }
+    }
+
     /// Chooses the editor view's optional interfaces and modes (`view_ext` bits).
     pub(crate) fn set_view_exts(&self, bits: u32) {
         let f: extern "C" fn(u32) = self.symbol(b"tutti_test_set_view_exts\0");
