@@ -1277,6 +1277,7 @@ pub(crate) mod codec {
 }
 
 #[cfg(test)]
+#[allow(clippy::unnecessary_cast)] // the SDK's enum constants are `c_uint` on unix and `c_int` on Windows
 mod tests {
     //! The conversion between the public events and the C ones, and the transport and its context.
 
@@ -1411,6 +1412,7 @@ mod tests {
     #[test]
     fn a_data_event_that_states_more_bytes_than_the_arena_holds_is_refused_before_it_is_read() {
         let mut stored = Arena::new(8);
+        // SAFETY: `Event` is plain integers, floats and pointers: all-zero is a valid value.
         let mut raw: tutti_vst3_sys::Steinberg::Vst::Event = unsafe { std::mem::zeroed() };
         raw.r#type = tutti_vst3_sys::Steinberg::Vst::Event_::EventTypes_::kDataEvent as u16;
         // A size far past the arena, over a pointer that is not readable: the size is checked first.

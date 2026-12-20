@@ -193,6 +193,9 @@ struct Layout {
     public: BusLayout,
 }
 
+/// The zeroed channels of one inactive output bus.
+type SilentChannels = Box<[Box<[u64]>]>;
+
 struct Tables {
     inputs: Box<[AudioBusBuffers]>,
     outputs: Box<[AudioBusBuffers]>,
@@ -201,7 +204,7 @@ struct Tables {
     /// What an inactive bus is given: one zeroed channel shared by every inactive input, and zeroed channels of
     /// their own for each inactive output (a plugin may write to what it is given).
     silent_in: Box<[u64]>,
-    silent_out: Box<[Box<[Box<[u64]>]>]>,
+    silent_out: Box<[SilentChannels]>,
 }
 
 pub(crate) struct RoleState {
@@ -2025,12 +2028,12 @@ fn run_checked<F: Float>(
     if prefetch && role.setup.mode == ProcessMode::Offline {
         return Err(invalid("a prefetch block under an offline setup"));
     }
-    if let Some(events) = &in_events {
-        if events.frames() != frames {
-            return Err(invalid(
-                "the input events were made for another block length",
-            ));
-        }
+    if let Some(events) = &in_events
+        && events.frames() != frames
+    {
+        return Err(invalid(
+            "the input events were made for another block length",
+        ));
     }
     if in_changes.len() > role.change_capacity.queues {
         return Err(invalid(

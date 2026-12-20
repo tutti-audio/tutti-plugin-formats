@@ -130,11 +130,11 @@ fn rename_symbol(bytes: &mut [u8], from: &[u8], to: &[u8]) {
 /// The module hooks of this OS, as the SDK's module loaders name them: `(entry, exit, mandatory)`. Linux and
 /// macOS modules must export both; a Windows module's `InitDll` and `ExitDll` are optional.
 #[cfg(target_os = "linux")]
-const HOOKS: ([u8; 12], [u8; 11], bool) = (*b"ModuleEntry\0", *b"ModuleExit\0", true);
+const HOOKS: (&[u8], &[u8], bool) = (b"ModuleEntry\0", b"ModuleExit\0", true);
 #[cfg(target_os = "macos")]
-const HOOKS: ([u8; 12], [u8; 11], bool) = (*b"bundleEntry\0", *b"bundleExit\0", true);
+const HOOKS: (&[u8], &[u8], bool) = (b"bundleEntry\0", b"bundleExit\0", true);
 #[cfg(windows)]
-const HOOKS: ([u8; 9], [u8; 8], bool) = (*b"InitDll\0", *b"ExitDll\0", false);
+const HOOKS: (&[u8], &[u8], bool) = (b"InitDll\0", b"ExitDll\0", false);
 
 fn broken(name: &[u8]) -> Vec<u8> {
     let mut broken = name.to_vec();
@@ -157,7 +157,7 @@ fn a_library_without_the_factory_symbol_is_incompatible() {
 fn a_library_without_a_hook_the_os_requires_is_incompatible_and_one_without_an_optional_hook_loads()
 {
     let (entry, exit, mandatory) = HOOKS;
-    for name in [&entry[..], &exit[..]] {
+    for name in [entry, exit] {
         let lib = Lib::with_bytes(|bytes| rename_symbol(bytes, name, &broken(name)));
         let opened = Module::open(marker(), &lib.bundle);
         if mandatory {
