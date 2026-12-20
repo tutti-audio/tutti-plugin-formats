@@ -149,20 +149,20 @@ fn params_clear_is_a_command_queued_in_order() {
         clear(9, ParamClear::AUTOMATIONS | ParamClear::MODULATIONS),
     );
     assert_eq!(
-        plugin.next_host_event(),
+        plugin.host_events().next(),
         Some(HostEvent::ParamsClear {
             param_id: ParamId::new(7),
             flags: ParamClear::ALL
         })
     );
     assert_eq!(
-        plugin.next_host_event(),
+        plugin.host_events().next(),
         Some(HostEvent::ParamsClear {
             param_id: ParamId::new(9),
             flags: ParamClear::AUTOMATIONS | ParamClear::MODULATIONS
         })
     );
-    assert_eq!(plugin.next_host_event(), None);
+    assert_eq!(plugin.host_events().next(), None);
     assert_eq!(plugin.counts().commands_lost, Losses::ZERO);
 }
 
@@ -180,7 +180,7 @@ fn a_command_past_the_queues_capacity_is_counted_as_lost_and_never_waited_on() {
         Losses::lost(3),
         "a read does not reset it"
     );
-    let kept: Vec<_> = std::iter::from_fn(|| plugin.next_host_event()).collect();
+    let kept: Vec<_> = std::iter::from_fn(|| plugin.host_events().next()).collect();
     assert_eq!(kept.len(), 2);
     assert!(
         matches!(&kept[0], HostEvent::ParamsClear { param_id, .. } if *param_id == ParamId::new(0)),
@@ -188,7 +188,7 @@ fn a_command_past_the_queues_capacity_is_counted_as_lost_and_never_waited_on() {
     );
     // Room again once the app has read.
     lib.host_call(1, op::PARAMS_CLEAR, clear(8, ParamClear::ALL));
-    assert!(plugin.next_host_event().is_some());
+    assert!(plugin.host_events().next().is_some());
     assert_eq!(plugin.counts().commands_lost, Losses::lost(3));
 }
 
@@ -197,7 +197,11 @@ fn a_main_thread_command_from_another_thread_is_refused_and_counted_as_misthread
     let lib = Lib::plain();
     let mut plugin = make_with(&lib, &everything(), INSTRUMENT, None);
     elsewhere(&lib, op::PARAMS_CLEAR, clear(7, ParamClear::ALL));
-    assert_eq!(plugin.next_host_event(), None, "it never reached the queue");
+    assert_eq!(
+        plugin.host_events().next(),
+        None,
+        "it never reached the queue"
+    );
     assert_eq!(plugin.counts().wrong_thread_calls, 1);
     assert_eq!(
         plugin.counts().commands_lost,
@@ -215,7 +219,7 @@ fn a_main_thread_host_callback_during_an_app_call_under_enter_here_is_not_misthr
         crate::fixture::activate(make_with(&lib, &everything(), INSTRUMENT, None));
     let (audio, half) = plugin.enter_here(&mut processor).unwrap();
     lib.host_call(1, op::PARAMS_CLEAR, clear(7, ParamClear::ALL));
-    assert!(half.next_host_event().is_some(), "the command was taken");
+    assert!(half.host_events().next().is_some(), "the command was taken");
     assert_eq!(half.counts().wrong_thread_calls, 0);
     assert_eq!(half.counts().commands_lost, Losses::ZERO);
     drop(audio);
@@ -273,7 +277,7 @@ fn a_main_thread_call_made_from_inside_process_is_refused() {
         "track_info.get from inside process, on the thread that holds the role, answers false"
     );
     assert_eq!(
-        plugin.next_host_event(),
+        plugin.host_events().next(),
         None,
         "and params.clear queued nothing"
     );
@@ -281,7 +285,7 @@ fn a_main_thread_call_made_from_inside_process_is_refused() {
     lib.set_mode(0);
     assert_eq!(lib.host_call(1, op::TRACK_INFO_GET, 0), 1);
     lib.host_call(1, op::PARAMS_CLEAR, clear(7, ParamClear::ALL));
-    assert!(plugin.next_host_event().is_some());
+    assert!(plugin.host_events().next().is_some());
 }
 
 #[test]

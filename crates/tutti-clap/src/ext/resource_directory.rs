@@ -16,7 +16,7 @@
 //!    answered false and is not queued.
 //! 2. Read [`HostEvent::RequestDirectory`](crate::host::HostEvent::RequestDirectory) and
 //!    [`HostEvent::ReleaseDirectory`](crate::host::HostEvent::ReleaseDirectory) from
-//!    [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event), on the main thread.
+//!    [`Plugin::host_events`](crate::plugin::Plugin::host_events), on the main thread.
 //! 3. Answer a request with [`set_directory`](PluginResourceDirectory::set_directory): create the directory
 //!    (the path must be absolute) and give it to the plugin. A release means the plugin is done with the
 //!    directory, so the app may clean it up. The directory stays valid until the app sets another or the
@@ -52,7 +52,8 @@
 //!
 //! // Serve each directory the plugin asks for under `root`, and list the shared files it uses.
 //! fn serve(plugin: &mut Plugin<Inactive>, root: &Path) -> Result<(), tutti_clap::Error> {
-//!     while let Some(event) = plugin.next_host_event() {
+//!     let events: Vec<_> = plugin.host_events().collect(); // the loop below calls the plugin again
+//!     for event in events {
 //!         if let HostEvent::RequestDirectory { access } = event {
 //!             let dir = root.join(match access {
 //!                 DirectoryAccess::Shared => "shared",

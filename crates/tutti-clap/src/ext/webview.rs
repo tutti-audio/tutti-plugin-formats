@@ -24,7 +24,7 @@
 //!
 //! A plugin sends a message to its page with `clap_host_webview::send`, which arrives as
 //! [`HostEvent::WebviewMessage`](crate::host::HostEvent::WebviewMessage) from
-//! [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event). The app posts the bytes to the page.
+//! [`Plugin::host_events`](crate::plugin::Plugin::host_events). The app posts the bytes to the page.
 //! While the web view is not open and ready the plugin's `send` fails, so the app takes the events only
 //! while it can post them. The event queue is bounded
 //! ([`Host::with_command_capacity`](crate::host::Host::with_command_capacity)), and so is one message
@@ -49,7 +49,7 @@
 //!             webview.receive(message)?;
 //!         }
 //!     }
-//!     while let Some(event) = plugin.next_host_event() {
+//!     for event in plugin.host_events() {
 //!         if let HostEvent::WebviewMessage(bytes) = event {
 //!             to_page.push(bytes);
 //!         }

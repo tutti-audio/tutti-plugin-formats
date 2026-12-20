@@ -93,7 +93,7 @@ fn transport(
     arg: i64,
 ) -> TransportRequest {
     lib.host_call(1, operation, arg);
-    match plugin.next_host_event() {
+    match plugin.host_events().next() {
         Some(HostEvent::Transport(request)) => request,
         other => panic!("a transport request, got {other:?}"),
     }
@@ -149,7 +149,7 @@ fn every_transport_request_queues_what_the_plugin_asked() {
     for (operation, arg, expected) in cases {
         assert_eq!(transport(&lib, &mut plugin, operation, arg), expected);
     }
-    assert_eq!(plugin.next_host_event(), None);
+    assert_eq!(plugin.host_events().next(), None);
 }
 
 #[test]
@@ -164,14 +164,14 @@ fn the_transport_queue_is_ordered_and_a_full_one_counts_what_it_refused() {
     }
     assert_eq!(plugin.counts().commands_lost, Losses::lost(1));
     assert_eq!(
-        plugin.next_host_event(),
+        plugin.host_events().next(),
         Some(HostEvent::Transport(TransportRequest::Start))
     );
     assert_eq!(
-        plugin.next_host_event(),
+        plugin.host_events().next(),
         Some(HostEvent::Transport(TransportRequest::Stop))
     );
-    assert_eq!(plugin.next_host_event(), None);
+    assert_eq!(plugin.host_events().next(), None);
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn undo_calls_become_ordered_events_and_a_bad_name_is_lost() {
     lib.host_call(1, op::UNDO_REQUEST_REDO, 0);
     lib.host_call(1, op::UNDO_WANTS_CONTEXT, 1);
     let mut events = Vec::new();
-    while let Some(event) = plugin.next_host_event() {
+    for event in plugin.host_events() {
         events.push(event);
     }
     // `Delta` is what the plugin made, so a change is compared by its parts.
@@ -243,7 +243,7 @@ fn a_trigger_rescan_is_a_notice_and_a_clear_is_a_command() {
     );
     lib.host_call(1, op::TRIGGERS_CLEAR, 10 << 32 | 2);
     assert_eq!(
-        plugin.next_host_event(),
+        plugin.host_events().next(),
         Some(HostEvent::TriggersClear {
             trigger_id: Id::new(10).unwrap(),
             flags: TriggerClear::AUTOMATIONS
@@ -330,18 +330,18 @@ fn a_directory_request_is_served_when_the_app_serves_that_access() {
     );
     lib.host_call(1, op::RESOURCE_RELEASE, 1);
     assert_eq!(
-        plugin.next_host_event(),
+        plugin.host_events().next(),
         Some(HostEvent::RequestDirectory {
             access: DirectoryAccess::Shared
         })
     );
     assert_eq!(
-        plugin.next_host_event(),
+        plugin.host_events().next(),
         Some(HostEvent::ReleaseDirectory {
             access: DirectoryAccess::Shared
         })
     );
-    assert_eq!(plugin.next_host_event(), None);
+    assert_eq!(plugin.host_events().next(), None);
     assert_eq!(
         plugin.counts().commands_lost,
         Losses::ZERO,
@@ -380,11 +380,11 @@ fn a_webview_message_is_queued_whole_and_a_zero_length_one_is_a_message() {
     assert_eq!(lib.host_call(1, op::WEBVIEW_SEND, 5), 1);
     assert_eq!(lib.host_call(1, op::WEBVIEW_SEND, 0), 1);
     assert_eq!(
-        plugin.next_host_event(),
+        plugin.host_events().next(),
         Some(HostEvent::WebviewMessage(vec![0xAB; 5]))
     );
     assert_eq!(
-        plugin.next_host_event(),
+        plugin.host_events().next(),
         Some(HostEvent::WebviewMessage(Vec::new()))
     );
 }
@@ -412,7 +412,7 @@ fn a_message_past_the_hosts_byte_cap_is_refused_and_counted_and_copies_nothing()
     assert_eq!(lib.host_call(1, op::UNDO_CHANGE_MADE, 1), 0);
     assert_eq!(plugin.counts().commands_lost, Losses::lost(1), "both fit");
     let mut events = Vec::new();
-    while let Some(event) = plugin.next_host_event() {
+    for event in plugin.host_events() {
         events.push(event);
     }
     assert_eq!(events.len(), 3, "{events:?}");
@@ -433,7 +433,7 @@ fn an_undo_change_past_the_byte_cap_is_refused_whole() {
         "the name alone"
     );
     assert_eq!(plugin.counts().commands_lost, Losses::lost(2));
-    assert!(plugin.next_host_event().is_none());
+    assert!(plugin.host_events().next().is_none());
 }
 
 fn host_with_cap(bytes: usize) -> tutti_clap::host::Host {
@@ -552,7 +552,7 @@ fn an_empty_set_of_resource_directory_accesses_offers_nothing() {
     let host = host().offer_resource_directories(DirectoryAccesses::empty());
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     assert_eq!(lib.host_call(1, op::HAS_DRAFT_EXT, 7), 0, "not offered");
-    assert_eq!(plugin.next_host_event(), None);
+    assert_eq!(plugin.host_events().next(), None);
     assert_eq!(plugin.counts().commands_lost, Losses::ZERO);
 }
 

@@ -287,7 +287,7 @@ fn main() -> Result<(), BoxError> {
         if notices.requests.contains(Requests::CALLBACK) {
             running.plugin.on_main_thread();
         }
-        while running.plugin.next_host_event().is_some() {}
+        running.plugin.host_events().for_each(drop);
         // `PROCESS` and `PARAMS_FLUSH` ask for a block: this host runs blocks all the time, so there is
         // nothing more to do for them.
         let restart = notices.requests.contains(Requests::RESTART)

@@ -269,7 +269,7 @@
 //! | Main-thread call on a `Plugin<Active>` while another thread holds the role | Answer |
 //! |---|---|
 //! | the `[main-thread]` methods of the extension views (`params()` reads, `state()` save and load, `gui()`, `audio_ports()`, `latency()`, ...) | run at once: CLAP allows every `[main-thread]` call during `process`, and the binding adds no lock. What the plugin makes of a state save beside its own `process` is the plugin's rule |
-//! | [`take_notices`](plugin::Plugin::take_notices), [`next_host_event`](plugin::Plugin::next_host_event), [`on_main_thread`](plugin::Plugin::on_main_thread), [`update_track_info`](plugin::Plugin::update_track_info), the counters | run at once: they read what the callbacks recorded |
+//! | [`take_notices`](plugin::Plugin::take_notices), [`host_events`](plugin::Plugin::host_events), [`on_main_thread`](plugin::Plugin::on_main_thread), [`update_track_info`](plugin::Plugin::update_track_info), the counters | run at once: they read what the callbacks recorded |
 //! | [`timers`](plugin::Plugin::timers), [`fds`](plugin::Plugin::fds) | run at once; while the guard lives, the plugin's own registration calls are refused and counted in [`busy_calls`](plugin::Counts::busy_calls) |
 //! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. A thread that holds an [`AudioThread`](plugin::AudioThread) of [`enter_here`](plugin::Plugin::enter_here) cannot call them by name (the `AudioThread` keeps the plugin borrowed); a plugin swapped out of the returned borrow and dropped there is torn down when the `AudioThread` ends |
 //! | [`close`](plugin::Plugin::close) | **never waits**: gives the plugin back in a [`Failed`] (`Busy`) while the role is held |
@@ -347,7 +347,7 @@
 //!   ORed). Raising one twice before a take is one notice, and raising is wait-free from any thread, the audio
 //!   thread included.
 //! - **Commands** ([`HostEvent`](host::HostEvent), read one at a time by
-//!   [`Plugin::next_host_event`](plugin::Plugin::next_host_event)): a main-thread call whose data and order
+//!   [`Plugin::host_events`](plugin::Plugin::host_events)): a main-thread call whose data and order
 //!   matter (`params.clear`, preset load results, and with the drafts undo and transport requests). They go
 //!   in a bounded queue of [`Host::command_capacity`](host::Host::command_capacity) slots; a command made
 //!   while it is full is **lost**, counted in
@@ -365,7 +365,7 @@
 //! 1. [`take_notices`](plugin::Plugin::take_notices), and act on what it names;
 //! 2. on [`Requests::CALLBACK`](host::Requests::CALLBACK), call
 //!    [`on_main_thread`](plugin::Plugin::on_main_thread);
-//! 3. drain [`next_host_event`](plugin::Plugin::next_host_event) until it answers `None`.
+//! 3. drain [`host_events`](plugin::Plugin::host_events) until it answers `None`.
 //!
 //! ```
 //! use tutti_clap::host::{Changed, HostEvent, Notices, Requests};
@@ -380,7 +380,7 @@
 //!     if notices.changed.contains(Changed::STATE_DIRTY) {
 //!         // `Host::offer(HostExtensions::STATE)` promised this: save the state again.
 //!     }
-//!     while let Some(event) = plugin.next_host_event() {
+//!     for event in plugin.host_events() {
 //!         match event {
 //!             HostEvent::ParamsClear { param_id, flags } => {
 //!                 println!("clear {flags:?} of {param_id:?}")

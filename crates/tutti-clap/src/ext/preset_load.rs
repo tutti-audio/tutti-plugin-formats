@@ -18,7 +18,7 @@
 //!
 //! A host that offers [`HostExtensions::PRESET_LOAD`](crate::host::HostExtensions::PRESET_LOAD) with
 //! [`Host::offer`](crate::host::Host::offer) promises to read these from
-//! [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event):
+//! [`Plugin::host_events`](crate::plugin::Plugin::host_events):
 //!
 //! - [`HostEvent::PresetError`](crate::host::HostEvent::PresetError): the plugin could not load a preset,
 //!   with the OS error and a message when it gave them. The app reports it to the user; `from_location`

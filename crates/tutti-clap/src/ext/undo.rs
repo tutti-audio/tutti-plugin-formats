@@ -17,7 +17,7 @@
 //!
 //! Offer `clap.undo/4` with [`HostExtensions::UNDO`](crate::host::HostExtensions::UNDO) in
 //! [`Host::offer`](crate::host::Host::offer), then read [`HostEvent::Undo`](crate::host::HostEvent::Undo)
-//! from [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event), in order, on the main thread:
+//! from [`Plugin::host_events`](crate::plugin::Plugin::host_events), in order, on the main thread:
 //!
 //! - [`BeginChange`](UndoEvent::BeginChange): a long change (a drag) starts. Until a
 //!   [`ChangeMade`](UndoEvent::ChangeMade) or a [`CancelChange`](UndoEvent::CancelChange) the app does not
@@ -53,7 +53,7 @@
 //! // Keep a stack of step names and tell a subscribed plugin what the next undo is.
 //! fn track(plugin: &mut Plugin<Inactive>, steps: &mut Vec<String>) -> Result<(), tutti_clap::Error> {
 //!     let mut changed = false;
-//!     while let Some(event) = plugin.next_host_event() {
+//!     for event in plugin.host_events() {
 //!         if let HostEvent::Undo(UndoEvent::ChangeMade { name, .. }) = event {
 //!             steps.push(name);
 //!             changed = true;

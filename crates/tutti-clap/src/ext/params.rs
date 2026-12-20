@@ -39,7 +39,7 @@
 //!   nothing else.
 //! - Clear what a [`HostEvent::ParamsClear`](crate::host::HostEvent::ParamsClear) names (the automation or
 //!   the modulation the app holds for the parameter), read with
-//!   [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event).
+//!   [`Plugin::host_events`](crate::plugin::Plugin::host_events).
 //! - Schedule a flush after [`Requests::PARAMS_FLUSH`](crate::host::Requests::PARAMS_FLUSH): call `flush`
 //!   on the plugin's parameters while it is inactive, or run `process` while it is active, so the events the
 //!   plugin wants to push reach the app.

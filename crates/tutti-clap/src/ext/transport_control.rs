@@ -11,7 +11,7 @@
 //!    [`HostExtensions::TRANSPORT_CONTROL`](crate::host::HostExtensions::TRANSPORT_CONTROL) in
 //!    [`Host::offer`](crate::host::Host::offer).
 //! 2. Read the requests, in order, from
-//!    [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event) as
+//!    [`Plugin::host_events`](crate::plugin::Plugin::host_events) as
 //!    [`HostEvent::Transport`](crate::host::HostEvent::Transport) holding a [`TransportRequest`], on the main
 //!    thread. The app applies the ones it honours to its own transport; the plugin learns the result from
 //!    the transport it is given in `process`, not from an answer to the request.
@@ -30,7 +30,7 @@
 //!
 //! // Honour the plugin's play and stop buttons and ignore the rest.
 //! fn transport(plugin: &mut Plugin<Inactive>, playing: &mut bool) {
-//!     while let Some(event) = plugin.next_host_event() {
+//!     for event in plugin.host_events() {
 //!         match event {
 //!             HostEvent::Transport(Request::Start | Request::Continue) => *playing = true,
 //!             HostEvent::Transport(Request::Stop | Request::Pause) => *playing = false,

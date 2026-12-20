@@ -148,7 +148,7 @@ fn preset_errors_and_loads_are_commands_with_owned_data_in_order() {
     lib.host_call(1, op::PRESET_LOADED, 0);
     lib.host_call(1, op::PRESET_LOADED, 1);
     lib.host_call(1, op::PRESET_ON_ERROR, 1);
-    let events: Vec<_> = std::iter::from_fn(|| plugin.next_host_event()).collect();
+    let events: Vec<_> = std::iter::from_fn(|| plugin.host_events().next()).collect();
     assert_eq!(
         events,
         [
@@ -183,7 +183,11 @@ fn a_preset_call_from_another_thread_is_refused_and_counted_as_misthreaded() {
     let mut plugin = make_with(&lib, &everything(), INSTRUMENT, None);
     elsewhere(&lib, op::PRESET_LOADED, 0);
     elsewhere(&lib, op::PRESET_ON_ERROR, 0);
-    assert_eq!(plugin.next_host_event(), None, "neither reached the queue");
+    assert_eq!(
+        plugin.host_events().next(),
+        None,
+        "neither reached the queue"
+    );
     assert_eq!(plugin.counts().wrong_thread_calls, 2);
     assert_eq!(
         plugin.counts().commands_lost,
@@ -192,7 +196,7 @@ fn a_preset_call_from_another_thread_is_refused_and_counted_as_misthreaded() {
     );
     // The same calls on the main thread are taken.
     lib.host_call(1, op::PRESET_LOADED, 0);
-    assert!(plugin.next_host_event().is_some());
+    assert!(plugin.host_events().next().is_some());
     assert_eq!(plugin.counts().wrong_thread_calls, 2);
 }
 
@@ -205,7 +209,7 @@ fn a_preset_location_the_binding_cannot_read_is_counted_lost() {
         lib.host_call(1, op::PRESET_LOADED, scenario);
         lib.host_call(1, op::PRESET_ON_ERROR, scenario);
     }
-    assert_eq!(plugin.next_host_event(), None);
+    assert_eq!(plugin.host_events().next(), None);
     assert_eq!(plugin.counts().commands_lost, Losses::lost(4));
 }
 
@@ -221,8 +225,8 @@ fn preset_commands_past_the_queues_capacity_are_counted_lost() {
     for _ in 0..3 {
         lib.host_call(1, op::PRESET_LOADED, 1);
     }
-    assert!(plugin.next_host_event().is_some());
-    assert_eq!(plugin.next_host_event(), None);
+    assert!(plugin.host_events().next().is_some());
+    assert_eq!(plugin.host_events().next(), None);
     assert_eq!(plugin.counts().commands_lost, Losses::lost(2));
 }
 
@@ -264,7 +268,7 @@ fn preset_text_that_is_not_utf8_is_none_and_the_event_is_kept() {
     lib.host_call(1, op::PRESET_ON_ERROR, 4);
     lib.host_call(1, op::PRESET_LOADED, 4);
     assert_eq!(
-        plugin.next_host_event(),
+        plugin.host_events().next(),
         Some(HostEvent::PresetError {
             location: file("/presets/b.fxp"),
             load_key: None,
@@ -273,7 +277,7 @@ fn preset_text_that_is_not_utf8_is_none_and_the_event_is_kept() {
         })
     );
     assert_eq!(
-        plugin.next_host_event(),
+        plugin.host_events().next(),
         Some(HostEvent::PresetLoaded {
             location: file("/presets/b.fxp"),
             load_key: None,

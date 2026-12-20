@@ -19,7 +19,7 @@
 //! |---|---|
 //! | `Plugin<Inactive>` | [`activate`](Plugin::activate); the scans of ports, parameters and state; `flush` of the parameters |
 //! | `Plugin<Active>` | [`deactivate`](Plugin::deactivate), [`enter_here`](Plugin::enter_here); the same scans where CLAP allows them while active; `latency`, `voice_info` |
-//! | any `Plugin<S>` | [`take_notices`](Plugin::take_notices), [`next_host_event`](Plugin::next_host_event), [`on_main_thread`](Plugin::on_main_thread), [`close`](Plugin::close), [`descriptor`](Plugin::descriptor), the counters |
+//! | any `Plugin<S>` | [`take_notices`](Plugin::take_notices), [`host_events`](Plugin::host_events), [`on_main_thread`](Plugin::on_main_thread), [`close`](Plugin::close), [`descriptor`](Plugin::descriptor), the counters |
 //! | [`Processor`] | [`enter`](Processor::enter) (never waits; refused on the plugin's own thread), [`counts`](Processor::counts) |
 //! | [`AudioThread`] | [`start_processing`](AudioThread::start_processing), [`process`](AudioThread::process), [`stop_processing`](AudioThread::stop_processing), [`reset`](AudioThread::reset), the `Audio` views |
 //!
@@ -855,7 +855,8 @@ impl<S: State> Plugin<S> {
         self.inner.shared.take_notices()
     }
 
-    /// The next command a plugin asked of the app, oldest first; `None` when there is none.
+    /// The commands the plugin asked of the app and the app has not taken, oldest first. The iterator drains
+    /// them as it goes, so one that is dropped early leaves the rest queued.
     ///
     /// The queue holds up to [`Host::with_command_capacity`] commands; a call past it, or one refused by the thread
     /// rule, is counted in
@@ -871,7 +872,7 @@ impl<S: State> Plugin<S> {
     ///
     /// fn drain<S: State>(plugin: &mut Plugin<S>) -> usize {
     ///     let mut handled = 0;
-    ///     while let Some(event) = plugin.next_host_event() {
+    ///     for event in plugin.host_events() {
     ///         match event {
     ///             HostEvent::ParamsClear { .. } => handled += 1, // clear what the app holds
     ///             _ => {} // `HostEvent` is `#[non_exhaustive]`
@@ -881,8 +882,9 @@ impl<S: State> Plugin<S> {
     /// }
     /// # let _ = drain::<tutti_clap::plugin::Inactive>;
     /// ```
-    pub fn next_host_event(&mut self) -> Option<HostEvent> {
-        self.inner.host.block().main.borrow_mut().pop()
+    pub fn host_events(&mut self) -> impl Iterator<Item = HostEvent> + '_ {
+        let host = &self.inner.host;
+        std::iter::from_fn(move || host.block().main.borrow_mut().pop())
     }
 
     /// The plugin's counters: cumulative since it was created, never reset on read.

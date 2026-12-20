@@ -11,7 +11,7 @@
 //! | restart, process, callback, params flush | level: [`Requests`] in [`Notices`] | [`Plugin::take_notices`](crate::plugin::Plugin::take_notices) |
 //! | latency, tail, state, timers, ... changed | level: [`Changed`] in [`Notices`] | the same |
 //! | a rescan of audio ports, note ports, parameters | level: the flags ORed in [`Notices`] | the same |
-//! | `params.clear`, preset results, drafts' undo and transport requests | ordered queue: [`HostEvent`] | [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event) |
+//! | `params.clear`, preset results, drafts' undo and transport requests | ordered queue: [`HostEvent`] | [`Plugin::host_events`](crate::plugin::Plugin::host_events) |
 //! | a gui, context-menu or thread-pool request that needs an answer | a trait the app registered: [`HostGui`], [`HostContextMenu`], [`HostThreadPool`] | called by the binding on the thread CLAP names |
 //! | a log message | `tracing`, or the real-time log of `tutti_rt_log` on the audio thread | see [`Host::offer`] |
 //!
@@ -573,7 +573,7 @@ bitflags! {
 }
 
 /// What a plugin asked of the app, in order: the calls that carry data whose order matters, read with
-/// [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event).
+/// [`Plugin::host_events`](crate::plugin::Plugin::host_events).
 ///
 /// The queue is bounded ([`Host::with_command_capacity`], each plugin reserves that many slots when it is
 /// made): a command made while it is full is lost, and counted in

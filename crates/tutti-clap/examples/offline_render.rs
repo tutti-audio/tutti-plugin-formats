@@ -127,7 +127,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if plugin.take_notices().requests.contains(Requests::CALLBACK) {
                 plugin.on_main_thread();
             }
-            while plugin.next_host_event().is_some() {}
+            plugin.host_events().for_each(drop);
         }
         audio.stop_processing()?;
     }
