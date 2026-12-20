@@ -2,8 +2,9 @@
 //!
 //! The menu is a [`PinnedWrapper`]: the plugin may keep it past the call that made it, so a count never frees
 //! it. The instance keeps at most [`MAX_MENUS`] in a registry on its main-only state; a menu whose count is
-//! back at the registry's own (the plugin released the one it was given) is ended and parked when the next
-//! request needs room, and every menu is ended, before the plugin is terminated, when the plugin is dropped.
+//! back at the registry's own (the plugin released the one it was given) is ended and parked at the next
+//! request, before the cap is tested, and every menu is ended, before the plugin is terminated, when the plugin
+//! is dropped.
 //! Ending takes the builder, the host's items and the plugin's targets out of the menu on the main thread (when
 //! a call runs inside the menu, as it returns), so they drop there; an ended menu answers `kResultFalse` and
 //! touches nothing. An ended menu is never freed before the module unloads. One whose count is at the

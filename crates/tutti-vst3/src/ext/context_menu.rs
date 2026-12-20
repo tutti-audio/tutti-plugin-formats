@@ -1,45 +1,79 @@
 //! `ivstcontextmenu.h`: the context menu a plugin asks the host for (`IComponentHandler3::createContextMenu`).
 //!
 //! A plugin's editor asks the host for a menu for a parameter (or for the view as a whole), adds its own
-//! items, and asks the host to pop it up where the user clicked. The host's part is the app's: it adds its
-//! own items (a parameter's "learn", "reset"), shows the merged list and runs what the user chose. The app
-//! gives the binding a [`HostContextMenu`] with [`Host::offer_context_menu`](crate::host::Host::offer_context_menu)
-//! (which offers [`HostExtensions::COMPONENT_HANDLER_3`](crate::host::HostExtensions::COMPONENT_HANDLER_3)),
-//! and it answers every request with a [`HostMenu`].
+//! items, and asks the host to pop it up where the user clicked. The host's part is the app's: it adds its own
+//! items (a parameter's "learn", "reset"), shows the merged list and runs what the user chose. The app answers
+//! with two traits: a [`HostContextMenu`] that makes a menu for each request, and the [`HostMenu`] it makes,
+//! which holds that one menu's items and shows it. There is no plugin-side view in this module: the plugin
+//! drives the menu from its editor.
+//!
+//! # Using it
+//!
+//! 1. Implement [`HostContextMenu`] and register it with
+//!    [`Host::offer_context_menu`](crate::host::Host::offer_context_menu), which also offers
+//!    [`HostExtensions::COMPONENT_HANDLER_3`].
+//! 2. [`create_menu`](HostContextMenu::create_menu) runs when the plugin calls `createContextMenu`, with the
+//!    plugin's [`InstanceId`] and the parameter the menu is for (`None` for the view as a whole). It answers a
+//!    [`HostMenu`], or `None` for no menu (the plugin is answered null).
+//! 3. [`host_items`](HostMenu::host_items) is asked once, when the menu is made: the items the host adds. The
+//!    plugin may add its own with `addItem` and remove them with `removeItem`.
+//! 4. When the plugin calls `popup`, [`popup`](HostMenu::popup) gets the host's items followed by the plugin's
+//!    and answers the index the user chose, `None` for a dismissal. A host item is run with
+//!    [`run_host_item`](HostMenu::run_host_item); a plugin item is run by the plugin's own
+//!    `IContextMenuTarget::executeMenuItem(tag)`, called after the menu's call has returned.
+//!
+//! # What the host must do
+//!
+//! Registering a [`HostContextMenu`] promises these:
+//!
+//! - Answer on the main thread, inside the plugin's call, and never call the plugin that is calling. The
+//!   [`HostMenu`] is dropped on the main thread, when the menu ends.
+//! - [`popup`](HostMenu::popup) answers an index of the list it was given; an index outside it, or of a
+//!   disabled item or a separator, is read as a dismissal and nothing runs.
+//! - [`run_host_item`](HostMenu::run_host_item) answers whether the item ran. A host item that is disabled or a
+//!   separator is not run, whoever asks.
 //!
 //! # What the binding does
 //!
-//! `createContextMenu` is `[UI-thread]` and runs on the main thread inside the plugin's call. The binding
-//! answers it with a COM menu object that holds the builder, the host's items (asked once, when the menu is
-//! made) and the items the plugin adds with `addItem`, each with the plugin's `IContextMenuTarget`. When the
-//! plugin calls `popup`, the menu's [`popup`](HostMenu::popup) gets the host's items followed by
-//! the plugin's, and answers the index the user chose, if any. A host item is run with
-//! [`run_host_item`](HostMenu::run_host_item); a plugin item calls the plugin's
-//! `executeMenuItem(tag)` after the menu's call has returned. `popup` answers the plugin `kResultFalse` when
-//! the menu could not be shown (another thread, the menu busy, the menu ended) and `kResultOk` when it was shown,
-//! chosen from or dismissed. A selectable item the plugin adds has a target; a separator or a group item
-//! (`getItem`: "target could be not assigned") may have none, and `addItem` refuses any other item without one
-//! (`kInvalidArgument`).
+//! `createContextMenu` is `[UI-thread]`. The binding answers it with a COM menu object that holds the
+//! [`HostMenu`], the host's items and the items the plugin adds, each with the plugin's `IContextMenuTarget`.
+//! `popup` answers the plugin `kResultFalse` when the menu could not be shown (another thread, the menu busy, the
+//! menu ended) and `kResultOk` when it was shown, chosen from or dismissed. A selectable item the plugin adds has
+//! a target; a separator or a group item (`getItem`: "target could be not assigned") may have none, and
+//! `addItem` refuses any other item without one (`kInvalidArgument`).
 //!
-//! The menu object is lent to the plugin, which may keep it as long as it likes. It is inert after the
-//! plugin ends (every call answers `kResultFalse`), and the binding keeps at most
-//! [`MAX_MENUS`] live: a request that would exceed it answers null (a plugin that releases its menus frees
-//! the room). A menu holds [`MAX_ITEMS`] items, the host's and the plugin's together: an `addItem` past it
-//! answers `kOutOfMemory`, and a [`host_items`](HostMenu::host_items) list longer than the cap is cut to it.
-//! Every one of these losses counts in [`Plugin::menus_lost`](crate::plugin::Plugin::menus_lost). The caps are
-//! fixed limits, as tutti-clap's context menu has no setting for its own.
+//! The menu object is lent to the plugin, which may keep it as long as it likes: it is parked, never freed,
+//! while the module lives, and inert once the plugin ends (every call answers `kResultFalse`). The binding
+//! lends at most [`MAX_MENUS`] at a time: a menu the plugin has released makes room, and a request that would
+//! exceed the cap answers null. A menu holds [`MAX_ITEMS`] items, the host's and the plugin's together: an
+//! `addItem` past it answers `kOutOfMemory`, and a [`host_items`](HostMenu::host_items) list longer than the cap
+//! is cut to it.
 //!
-//! A request is refused (null, nothing counted) when [`HostExtensions::COMPONENT_HANDLER_3`] is not offered,
-//! when the view the plugin names is not the view [`PluginGui`](crate::ext::gui::PluginGui) made (a null view
-//! is accepted as "the instance as a whole", though the header asks for a valid one), and when
-//! the call is not on the main thread (counted in [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded)).
+//! A request answers null (no menu) when no [`HostContextMenu`] is registered (or [`create_menu`] answers
+//! `None`), when the parameter id the plugin names is above `0x7FFFFFFF`, when the view it names is not the view
+//! [`PluginGui`](crate::ext::gui::PluginGui) made (a null view is accepted as "the instance as a whole", though
+//! the header asks for a valid one), when the registered trait is already running (counted in
+//! [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed)), when the call is not on
+//! the main thread (counted in [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded)), and when the cap
+//! of menus is full.
+//!
+//! # Counters
+//!
+//! [`Plugin::menus_lost`](crate::plugin::Plugin::menus_lost) counts the losses at the caps: a menu refused at
+//! [`MAX_MENUS`], an `addItem` refused at [`MAX_ITEMS`] and each host item cut to the cap. It is cumulative.
+//!
+//! # Errors
+//!
+//! No call of this module returns an error: the plugin is answered with a `tresult` or null, and a panic in
+//! the app's trait is caught and counted in [`Plugin::panicked`](crate::plugin::Plugin::panicked).
 //!
 //! # Examples
 //!
-//! A host that adds one item and shows nothing:
+//! A host that adds a "Reset" item to every menu and has the user choose the first enabled one:
 //!
-//! ```
-//! use tutti_vst3::ext::context_menu::{HostMenu, ContextMenuItem, HostContextMenu, ItemFlags};
+//! ```no_run
+//! use tutti_vst3::ext::context_menu::{ContextMenuItem, HostContextMenu, HostMenu, ItemFlags};
+//! use tutti_vst3::host::Host;
 //! use tutti_vst3::plugin::InstanceId;
 //! use tutti_vst3::tutti_units::ParamId;
 //!
@@ -61,15 +95,22 @@
 //!         vec![ContextMenuItem::new("Reset", 1)]
 //!     }
 //!     fn run_host_item(&mut self, tag: i32) -> bool {
-//!         tag == 1
+//!         tag == 1 // reset the parameter here
 //!     }
 //!     fn popup(&mut self, items: &[ContextMenuItem], _x: i32, _y: i32) -> Option<usize> {
+//!         // A real host shows `items` at (x, y) and answers what the user picked.
 //!         items.iter().position(|item| !item.flags.contains(ItemFlags::DISABLED))
 //!     }
 //! }
+//!
+//! # fn demo(main: tutti_vst3::tutti_rt_main_thread::MainThreadMarker) -> Result<(), tutti_vst3::Error> {
+//! let host = Host::new(main, "my host")?.offer_context_menu(Menus);
+//! # let _ = host;
+//! # Ok(()) }
 //! ```
 //!
 //! [`HostExtensions::COMPONENT_HANDLER_3`]: crate::host::HostExtensions::COMPONENT_HANDLER_3
+//! [`create_menu`]: HostContextMenu::create_menu
 
 use bitflags::bitflags;
 use tutti_units::ParamId;
@@ -120,7 +161,7 @@ bitflags! {
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ContextMenuItem {
-    /// The text, at most 127 UTF-16 units.
+    /// The text; a longer one is cut to 127 UTF-16 units when the plugin reads it.
     pub name: String,
     /// The item's tag: what `executeMenuItem` is called with.
     pub tag: i32,
@@ -160,9 +201,6 @@ pub trait HostContextMenu {
 }
 
 /// The host's side of one context menu: what the app shows and runs for the menu a plugin asked for.
-///
-/// It is the counterpart of tutti-clap's `HostContextMenu::populate` and `PluginContextMenu::popup` taken
-/// together; it is not tutti-clap's `ContextMenuBuilder`, which is where items go.
 ///
 /// The trait runs on the main thread inside the plugin's call and must not call the plugin that is calling
 /// it. It is dropped on the main thread, when the menu ends.
