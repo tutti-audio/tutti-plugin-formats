@@ -89,14 +89,13 @@ fn a_callback_on_the_wrong_thread_is_counted_apart_from_the_lost_commands() {
     {
         let audio = plugin.enter_here(&mut processor).unwrap().0;
         assert_eq!(audio.misthreaded(), 1 + fd);
-        assert_eq!(
-            lib.host_call(1, op::TIMER_REGISTER, 10),
-            -2,
-            "the main thread holding the audio-thread role"
+        assert!(
+            lib.host_call(1, op::TIMER_REGISTER, 10) >= 0,
+            "the main thread holding the audio-thread role between calls is the main thread"
         );
-        assert_eq!(audio.misthreaded(), 2 + fd, "the audio thread reads it too");
+        assert_eq!(audio.misthreaded(), 1 + fd, "and is no misuse");
     }
-    assert_eq!(plugin.misthreaded(), 2 + fd);
+    assert_eq!(plugin.misthreaded(), 1 + fd);
     assert_eq!(
         plugin.host_events_lost(),
         Losses::default(),

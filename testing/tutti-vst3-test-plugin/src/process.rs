@@ -353,6 +353,17 @@ impl Comp {
         if fault(fault::OVER_RELEASE_IN_PROCESS) {
             crate::retain::over_release_now(d);
         }
+        if ext_on(ext::PROCESS_HOST_CALL) {
+            // SAFETY: the host call needs no output record.
+            unsafe {
+                crate::host_calls::host_call(
+                    crate::host_call::REQUEST_OPEN_EDITOR,
+                    0,
+                    0.0,
+                    std::ptr::null_mut(),
+                );
+            }
+        }
         let r = res(call::PROCESS, kResultOk);
         push_rt(kind::PROCESS_DONE, i64::from(r), 0, 0, seq, 0.0);
         r

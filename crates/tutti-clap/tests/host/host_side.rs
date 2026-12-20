@@ -206,6 +206,21 @@ fn a_main_thread_command_from_another_thread_is_refused_and_counted_as_misthread
     );
 }
 
+/// The plugin's own thread holds the role through `enter_here` while the app calls the plugin: a
+/// `[main-thread]` host callback it makes then is the main thread's, and is not counted as misthreaded.
+#[test]
+fn a_main_thread_host_callback_during_an_app_call_under_enter_here_is_not_misthreaded() {
+    let lib = Lib::plain();
+    let (mut plugin, mut processor) =
+        crate::fixture::activate(make_with(&lib, &everything(), INSTRUMENT, None));
+    let (audio, half) = plugin.enter_here(&mut processor).unwrap();
+    lib.host_call(1, op::PARAMS_CLEAR, clear(7, ParamClear::ALL));
+    assert!(half.next_host_event().is_some(), "the command was taken");
+    assert_eq!(half.misthreaded(), 0);
+    assert_eq!(half.host_events_lost(), Losses::ZERO);
+    drop(audio);
+}
+
 #[test]
 fn rescans_with_no_flag_raise_nothing_and_wake_nobody() {
     let lib = Lib::plain();

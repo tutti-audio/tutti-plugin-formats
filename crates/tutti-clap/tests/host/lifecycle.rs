@@ -169,6 +169,73 @@ fn close_gives_the_plugin_back_while_another_thread_holds_the_role() {
 }
 
 #[test]
+fn a_plugin_taken_out_of_the_borrow_and_dropped_under_the_role_is_torn_down_when_the_role_ends() {
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    let (mut first, mut processor) = activate(make(&entry, INSTRUMENT));
+    let (second, _second_processor) = activate(make(&entry, INSTRUMENT));
+    {
+        let (mut audio, half) = first.enter_here(&mut processor).unwrap();
+        audio.start_processing().unwrap();
+        // The borrow guards the place, not the value: `replace` hands the plugin back by value.
+        let taken = std::mem::replace(half, second);
+        let _ = lib.records();
+        drop(taken);
+        assert!(
+            kinds(&lib).is_empty(),
+            "nothing is torn down under the role it uses: {:?}",
+            kinds(&lib)
+        );
+        drop(audio);
+        assert_eq!(
+            kinds(&lib),
+            [kind::STOP, kind::DEACTIVATE, kind::DESTROY],
+            "the role ended: stop, deactivate, destroy, in a drop's order"
+        );
+    }
+    assert_eq!(processor.enter().unwrap_err().kind(), ErrorKind::Gone);
+}
+
+#[test]
+fn the_deferred_teardown_runs_while_the_thread_unwinds() {
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    let (mut first, mut processor) = activate(make(&entry, INSTRUMENT));
+    let (second, _second_processor) = activate(make(&entry, INSTRUMENT));
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let (mut audio, half) = first.enter_here(&mut processor).unwrap();
+        audio.start_processing().unwrap();
+        let _ = lib.records();
+        let _taken = std::mem::replace(half, second);
+        // `_taken` drops first (parked), then `audio` (the teardown), while this thread unwinds.
+        panic!("an unrelated panic");
+    }));
+    assert!(unwound.is_err());
+    assert_eq!(
+        kinds(&lib),
+        [kind::STOP, kind::DEACTIVATE, kind::DESTROY],
+        "torn down in order, without aborting"
+    );
+}
+
+#[test]
+fn a_plugin_dropped_under_a_forgotten_audio_thread_is_leaked_not_torn_down() {
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    let (mut first, mut processor) = activate(make(&entry, INSTRUMENT));
+    let (second, _second_processor) = activate(make(&entry, INSTRUMENT));
+    let (audio, half) = first.enter_here(&mut processor).unwrap();
+    drop(std::mem::replace(half, second));
+    std::mem::forget(audio);
+    drop(processor);
+    assert!(
+        kinds(&lib).iter().all(|k| *k != kind::DESTROY),
+        "the instance is never freed under a role that never ends: {:?}",
+        kinds(&lib)
+    );
+}
+
+#[test]
 fn enter_on_the_plugins_own_thread_is_the_named_main_thread_error() {
     let lib = Lib::plain();
     let entry = lib.entry();

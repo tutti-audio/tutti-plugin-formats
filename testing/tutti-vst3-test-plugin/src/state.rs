@@ -29,6 +29,8 @@ pub mod ext {
     /// `IEditControllerHostEditing`.
     pub const HOST_EDITING: u32 = 64;
     /// Every bit.
+    /// `process` calls the host's `requestOpenEditor` (`IComponentHandler2`), a `[UI-thread]` call. Not in `ALL`.
+    pub const PROCESS_HOST_CALL: u32 = 128;
     pub const ALL: u32 = 127;
 }
 

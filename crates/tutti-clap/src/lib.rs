@@ -82,8 +82,8 @@
 //!
 //! // 5. Take the audio-thread role for the run, start processing, and process blocks. This thread is both
 //! //    the main thread and the audio thread, so the role is taken with `enter_here`: the `AudioThread`
-//! //    keeps the plugin borrowed and gives it back beside it (as `split_at_mut` gives two halves). The plugin declares one stereo input and one stereo output;
-//! //    a host reads `plugin.audio_ports()` before it activates and builds the buffers from what it finds.
+//! //    keeps the plugin borrowed and gives it back beside it (as `split_at_mut` gives two halves). The
+//! //    plugin declares one stereo input and one stereo output; a host reads `plugin.audio_ports()` before it activates and builds the buffers from what it finds.
 //! let (mut audio, active) = plugin.enter_here(&mut processor)?;
 //! audio.start_processing()?;
 //! let sine: Vec<f32> = (0..2 * BLOCK).map(|i| ((i % BLOCK) as f32 * 0.05).sin()).collect();
@@ -162,9 +162,12 @@
 //!
 //! **Panics.** Dropping a `Plugin` never panics: a thread that is both the plugin's main thread and its audio
 //! thread takes the role with [`Plugin::enter_here`](plugin::Plugin::enter_here), whose
-//! [`AudioThread`](plugin::AudioThread) keeps the plugin borrowed, so the plugin cannot be dropped, closed or moved
-//! while the role is held (the one state left is an `AudioThread` forgotten with `mem::forget` on that
-//! thread: the drop leaks the plugin and a debug build asserts). A [`Processor`](plugin::Processor) panics when
+//! [`AudioThread`](plugin::AudioThread) keeps the plugin borrowed, so the borrow keeps the plugin from being
+//! dropped or moved by name. A plugin swapped out of the returned `&mut Plugin` (`mem::replace`, `mem::swap`)
+//! and dropped while the role is held is torn down when the role ends: the `AudioThread`'s drop, on that
+//! thread, stops processing if it was started, deactivates and destroys it in the usual order. An
+//! `AudioThread` forgotten with `mem::forget` never ends, so the plugin it was waiting to tear down is
+//! leaked (a `tracing` error names it when the activation's last handle goes). A [`Processor`](plugin::Processor) panics when
 //! dropped inside a real-time scope in a debug build (`tutti_rt_scope::RtScope`: the app's audio block); it
 //! is not reachable from code that holds an [`AudioThread`](plugin::AudioThread) for one block only, which is
 //! the rule below. A panic in a plugin callback of the host side is caught and counted
@@ -189,9 +192,17 @@
 //! // The body of an audio callback that owns `processor` and fills one planar stereo block (the first half is the left channel).
 //! fn callback(processor: &mut Processor, block: &mut [f32]) {
 //!     let frames = block.len() / 2;
-//!     let Ok(mut audio) = processor.enter() else {
-//!         block.fill(0.0); // `Gone` or `Busy`: the main thread is deactivating
-//!         return;
+//!     let mut audio = match processor.enter() {
+//!         Ok(audio) => audio,
+//!         Err(error) => {
+//!             // `Gone` or `Busy` is transient (the main thread is deactivating): silence for the block.
+//!             // `MainThread` is a setup error that never clears: this callback runs on the plugin's own
+//!             // thread, so the app must take the role there with `Plugin::enter_here` or run the callback
+//!             // on another thread. Report it, never swallow it.
+//!             debug_assert!(error.kind() != tutti_clap::ErrorKind::MainThread, "{error}");
+//!             block.fill(0.0);
+//!             return;
+//!         }
 //!     };
 //!     if !audio.is_processing() && audio.start_processing().is_err() {
 //!         block.fill(0.0);
@@ -260,7 +271,7 @@
 //! | the `[main-thread]` methods of the extension views (`params()` reads, `state()` save and load, `gui()`, `audio_ports()`, `latency()`, ...) | run at once: CLAP allows every `[main-thread]` call during `process`, and the binding adds no lock. What the plugin makes of a state save beside its own `process` is the plugin's rule |
 //! | [`take_notices`](plugin::Plugin::take_notices), [`next_host_event`](plugin::Plugin::next_host_event), [`on_main_thread`](plugin::Plugin::on_main_thread), [`update_track_info`](plugin::Plugin::update_track_info), the counters | run at once: they read what the callbacks recorded |
 //! | [`timers`](plugin::Plugin::timers), [`fds`](plugin::Plugin::fds) | run at once; while the guard lives, the plugin's own registration calls are refused and counted in [`refused_while_borrowed`](plugin::Plugin::refused_while_borrowed) |
-//! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. A thread that holds an [`AudioThread`](plugin::AudioThread) of [`enter_here`](plugin::Plugin::enter_here) cannot call them: the `AudioThread` keeps the plugin borrowed |
+//! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. A thread that holds an [`AudioThread`](plugin::AudioThread) of [`enter_here`](plugin::Plugin::enter_here) cannot call them by name (the `AudioThread` keeps the plugin borrowed); a plugin swapped out of the returned borrow and dropped there is torn down when the `AudioThread` ends |
 //! | [`close`](plugin::Plugin::close) | **never waits**: gives the plugin back in a [`CloseError`] (`Busy`) while the role is held |
 //! | the calls of an inactive plugin (`flush`, port configuration, `activate`) | do not exist on a `Plugin<Active>`: the types remove them |
 //!
@@ -520,9 +531,9 @@
 //! | [`NotFound`](ErrorKind::NotFound) | the library has no `clap_entry` symbol (it is not a CLAP library) | skip the file | `Entry::open` only |
 //! | [`Io`](ErrorKind::Io) | the library path cannot be resolved, the library cannot be loaded (the source is the loader's error), or a state stream's `Write` or `Read` failed (an `io::Error`) | report | `Entry::open`, the state calls |
 //! | [`Panicked`](ErrorKind::Panicked) | a panic was caught in app code the call runs: the `Write` or `Read` of a state stream, or a preset-discovery receiver | fix the app code | the state calls, preset discovery |
-//! | [`Busy`](ErrorKind::Busy) | the audio-thread role is held, by another thread or by an `AudioThread` that was forgotten, or a background job holds the slot | retry later | `deactivate`, `close`, `Processor::enter`, the state calls (only with drafts, while a background job holds the slot) |
-//! | [`MainThread`](ErrorKind::MainThread) | `Processor::enter` on the plugin's own main thread | take the role with `Plugin::enter_here` | `Processor::enter` |
-//! | [`Gone`](ErrorKind::Gone) | the activation this [`Processor`](plugin::Processor) belongs to has ended | stop calling it | `Processor::enter`, `Plugin::enter_here` |
+//! | [`Busy`](ErrorKind::Busy) | the audio-thread role is held: by another thread (transient: retry later), or by an `AudioThread` that was forgotten (permanent: it never ends), or a background job holds the slot | retry later; for a forgotten `AudioThread`, fix the code that forgot it | `deactivate`, `close`, `Processor::enter`, `Plugin::enter_here`, the state calls (only with drafts, while a background job holds the slot) |
+//! | [`MainThread`](ErrorKind::MainThread) | `Processor::enter` on the plugin's own main thread: a setup error, never transient | take the role there with `Plugin::enter_here(&mut processor)`, or run the audio callback on another thread | `Processor::enter` |
+//! | [`Gone`](ErrorKind::Gone) | the activation this [`Processor`](plugin::Processor) belongs to has ended | stop calling it | `Processor::enter` |
 //! | [`NotProcessing`](ErrorKind::NotProcessing), [`AlreadyProcessing`](ErrorKind::AlreadyProcessing) | the call is out of order | fix the call | `stop_processing`, `process`; `start_processing` |
 //! | [`Unsupported`](ErrorKind::Unsupported) | the plugin lacks an optional extension a call builds on (an accessor itself answers `None`) | do without | `ext::surround`, the draft background jobs |
 //!
@@ -775,6 +786,7 @@ mod callbacks;
 mod codec;
 mod error;
 mod notifier;
+mod parked;
 mod role_token;
 mod shared;
 mod stream;

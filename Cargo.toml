@@ -35,6 +35,7 @@ debug_assert_with_mut_call = "warn"
 undocumented_unsafe_blocks = "deny"
 
 [workspace.dependencies]
+trybuild = "1"
 # The unit, buffer, MIDI and runtime crates, pinned by revision of their repositories until they are on crates.io.
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "87d614aaa8b167f994aff01085032fa8fe246ebc", version = "0.1.0" }
 tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "87d614aaa8b167f994aff01085032fa8fe246ebc" }

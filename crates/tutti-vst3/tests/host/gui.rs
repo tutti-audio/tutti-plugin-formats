@@ -14,7 +14,7 @@ use tutti_vst3::raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandl
 use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_test_plugin::{GAIN_CLASS, Record, kind, view_call, view_ext, view_fault};
 
-use crate::fixture::{Lib, host, make_with, marker};
+use crate::fixture::{Lib, capacities, host, make_with, marker, setup};
 use tutti_vst3_sys::Steinberg::{
     kInvalidArgument as INVALID_ARGUMENT, kResultFalse as FALSE, kResultOk as OK,
 };
@@ -273,6 +273,31 @@ fn resize_view_from_attached_is_answered_and_the_view_is_told_the_size() {
     let call = of(&records, kind::VIEW_FRAME_CALL);
     assert_eq!((call[0].a, call[0].b, call[0].c), (640, 480, OK as i64));
     assert_eq!(gui.size().unwrap(), ViewRect::new(0, 0, 640, 480));
+}
+
+/// The plugin's own thread holds the role through `enter_here` while the app opens a view: the view's
+/// calls to the host are the main thread's.
+#[test]
+fn a_view_opened_on_a_thread_that_holds_the_role_through_enter_here_is_not_misthreaded() {
+    let lib = lib_with_view(0);
+    lib.set_view_fault(view_fault::RESIZE_IN_ATTACHED);
+    let (host, calls) = gui_host(true);
+    let plugin = make_with(&lib, GAIN_CLASS, &host);
+    let mut plugin = plugin.configure::<f32>(setup()).unwrap();
+    plugin.activate_default_buses().unwrap();
+    let (events, changes) = capacities();
+    let (mut plugin, mut processor) = plugin.activate(events, changes).unwrap();
+    let id = plugin.id();
+    let (audio, half) = plugin.enter_here(&mut processor).unwrap();
+    {
+        let mut gui = half.gui().unwrap();
+        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.set_parent(native().0).unwrap();
+        assert_eq!(gui.size().unwrap(), ViewRect::new(0, 0, 640, 480));
+    }
+    assert_eq!(calls.borrow().sizes, [(id, ViewRect::new(0, 0, 640, 480))]);
+    assert_eq!(half.misthreaded(), 0);
+    drop(audio);
 }
 
 /// The SDK's host guards only its own window resize (`editorhost.cpp:408-415`): a request from inside

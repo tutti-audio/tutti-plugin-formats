@@ -1,0 +1,8 @@
+//! The borrow of `Plugin::enter_here` is checked by rustc: each program under `tests/ui` fails to compile
+//! with E0505 (a move out of the plugin while the `AudioThread` borrows it), pinned by its `.stderr`.
+
+#[test]
+fn the_audio_thread_keeps_the_plugin_from_being_dropped_closed_deactivated_or_moved_by_name() {
+    let cases = trybuild::TestCases::new();
+    cases.compile_fail("tests/ui/*.rs");
+}

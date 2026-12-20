@@ -37,19 +37,22 @@ impl Processor {
     /// # Errors
     ///
     /// [`ErrorKind::Gone`] when the activation has ended, [`ErrorKind::Busy`] when the role is held,
-    /// [`ErrorKind::MainThread`] when this is the plugin's own main thread: a thread that is both main and
-    /// audio thread (an offline bounce) takes the role with [`Plugin::enter_here`], whose [`AudioThread`] also
-    /// keeps the plugin borrowed.
+    /// [`ErrorKind::MainThread`] when this is the plugin's own main thread: not transient, so a caller that
+    /// gets it never gets anything else on that thread. A thread that is both main and audio thread (an offline
+    /// bounce) takes the role there with `Plugin::enter_here(&mut processor)`, whose [`AudioThread`] also keeps
+    /// the plugin borrowed; an app whose audio callback runs on the plugin's own thread has the other remedy,
+    /// to run the callback on another thread.
     pub fn enter(&mut self) -> Result<AudioThread<'_>, Error> {
-        let guard = self.take(false)?;
+        let guard = self.take(Thread::Audio)?;
         Ok(AudioThread {
             role: &self.role,
-            guard,
+            guard: ManuallyDrop::new(guard),
+            here: false,
         })
     }
 
-    /// Takes the role's lock and records the holder; `here` is whether the plugin's own thread may.
-    pub(super) fn take(&self, here: bool) -> Result<MutexGuard<'_, RoleState>, Error> {
+    /// Takes the role's lock and records the holder, for a thread of the given kind.
+    pub(super) fn take(&self, thread: Thread) -> Result<MutexGuard<'_, RoleState>, Error> {
         let role = &*self.role;
         let Some(guard) = role.state.try_lock() else {
             return Err(Error::new(
@@ -65,11 +68,11 @@ impl Processor {
                 "the plugin was deactivated",
             ));
         }
-        if !here && role.shared.main.is_current() {
+        if thread == Thread::Audio && role.shared.main.is_current() {
             return Err(Error::new(
                 Operation::Enter,
                 ErrorKind::MainThread,
-                "this is the plugin's main thread: use Plugin::enter_here",
+                "this is the plugin's own thread: take the role here with Plugin::enter_here(&mut processor), or run the audio callback on another thread",
             ));
         }
         role.shared.hold(true);
@@ -104,7 +107,37 @@ impl Processor {
 /// deadlock, not undefined behaviour). It is `!Send`.
 pub struct AudioThread<'a> {
     pub(super) role: &'a Role,
-    pub(super) guard: MutexGuard<'a, RoleState>,
+    pub(super) guard: ManuallyDrop<MutexGuard<'a, RoleState>>,
+    /// Made by `enter_here`, on the plugin's own thread.
+    pub(super) here: bool,
+}
+
+/// What kind of thread takes the role: another one than the plugin's, or the plugin's own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Thread {
+    Audio,
+    Plugin,
+}
+
+/// Marks the plugin's own thread as inside a call of its `enter_here` `AudioThread` into the plugin: a host
+/// callback the plugin makes there is the audio thread's, not the main thread's.
+struct AudioCall<'a>(Option<&'a Shared>);
+
+impl<'a> AudioCall<'a> {
+    fn begin(shared: &'a Shared, here: bool) -> Self {
+        if here {
+            shared.set_audio_call(true);
+        }
+        Self(here.then_some(shared))
+    }
+}
+
+impl Drop for AudioCall<'_> {
+    fn drop(&mut self) {
+        if let Some(shared) = self.0 {
+            shared.set_audio_call(false);
+        }
+    }
 }
 
 impl fmt::Debug for AudioThread<'_> {
@@ -118,6 +151,16 @@ impl fmt::Debug for AudioThread<'_> {
 impl Drop for AudioThread<'_> {
     fn drop(&mut self) {
         self.role.shared.release();
+        // SAFETY: dropped once, here, and `self.guard` is not used again.
+        unsafe { ManuallyDrop::drop(&mut self.guard) };
+        // A plugin dropped on this thread while it held the role (one taken out of the `&mut Plugin` that
+        // `enter_here` returned) waits here: the role is free, and this is the plugin's own thread, so its
+        // teardown runs now, in the order a drop runs it.
+        if self.here
+            && let Some(inner) = self.role.parked.take()
+        {
+            let _ = inner.finish(true);
+        }
     }
 }
 
@@ -148,6 +191,7 @@ impl AudioThread<'_> {
     /// [`ErrorKind::AlreadyProcessing`]; [`ErrorKind::Refused`] when the plugin answers anything but
     /// `kResultOk` or `kNotImplemented`.
     pub fn start_processing(&mut self) -> Result<(), Error> {
+        let _call = AudioCall::begin(&self.role.shared, self.here);
         if self.guard.processing {
             return Err(Error::new(
                 Operation::StartProcessing,
@@ -172,6 +216,7 @@ impl AudioThread<'_> {
     ///
     /// [`ErrorKind::NotProcessing`]; [`ErrorKind::Refused`] as for `start_processing`.
     pub fn stop_processing(&mut self) -> Result<(), Error> {
+        let _call = AudioCall::begin(&self.role.shared, self.here);
         if !self.guard.processing {
             return Err(Error::new(
                 Operation::StopProcessing,
@@ -194,6 +239,7 @@ impl AudioThread<'_> {
     /// The call is the plugin's, made between blocks, never during one: it is the plugin's own cheap reading.
     #[must_use]
     pub fn tail(&self) -> Tail {
+        let _call = AudioCall::begin(&self.role.shared, self.here);
         // SAFETY: as in `start_processing`.
         tail_of(unsafe { self.role.plugin.com().getTailSamples() })
     }
@@ -213,6 +259,7 @@ impl AudioThread<'_> {
     /// increase; prefetch under an offline setup. [`ErrorKind::Refused`] when `process` answers anything but
     /// `kResultOk`.
     pub fn process<F: Float>(&mut self, block: Process<'_, '_, '_, F>) -> Result<(), Error> {
+        let _call = AudioCall::begin(&self.role.shared, self.here);
         run_process(self.role, &mut self.guard, block, false)
     }
 
@@ -229,6 +276,7 @@ impl AudioThread<'_> {
         let block = Process::<f32>::new(Samples::ZERO)
             .in_changes(in_changes)
             .out_changes(out_changes);
+        let _call = AudioCall::begin(&self.role.shared, self.here);
         run_process(self.role, &mut self.guard, block, true)
     }
 }

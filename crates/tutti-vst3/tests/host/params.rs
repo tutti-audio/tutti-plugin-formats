@@ -8,7 +8,7 @@ use tutti_vst3::plugin::{Inactive, Plugin};
 use tutti_vst3::{Error, ErrorKind, Operation};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, ext, fault, host_call, kind, param};
 
-use crate::fixture::{Lib, make};
+use crate::fixture::{Lib, Rig, make, rig_with_exts};
 
 fn id(raw: u32) -> ParamId {
     ParamId::new(raw)
@@ -283,6 +283,28 @@ fn a_controller_that_echoes_the_hosts_value_is_not_an_edit() {
     lib.set_fault(0);
     lib.host_call(host_call::PERFORM_EDIT, 7, 0.5);
     assert_eq!(plugin.take_edits().len(), 1);
+}
+
+/// The plugin's own thread holds the role through `enter_here` while the app makes main-thread calls: they
+/// are the main thread's, so the echo guard is on and nothing counts as misthreaded.
+#[test]
+fn the_echo_guard_holds_on_a_thread_that_holds_the_role_through_enter_here() {
+    let Rig {
+        mut processor,
+        mut plugin,
+        lib,
+    } = rig_with_exts::<f32>(GAIN_CLASS, ext::EDIT_CONTROLLER2 | ext::HOST_EDITING);
+    lib.set_fault(fault::ECHO_EDIT_IN_SET);
+    let (audio, half) = plugin.enter_here(&mut processor).unwrap();
+    half.params().unwrap().set_value(id(7), n(0.5)).unwrap();
+    assert_eq!(half.take_edits().len(), 0, "the echo is dropped");
+    assert_eq!(half.edits_lost().refused, 1, "and counted");
+    assert_eq!(half.misthreaded(), 0);
+    lib.set_fault(0);
+    lib.host_call(host_call::PERFORM_EDIT, 7, 0.5);
+    assert_eq!(half.take_edits().len(), 1, "an edit outside `set_value`");
+    assert_eq!(half.misthreaded(), 0);
+    drop(audio);
 }
 
 #[test]

@@ -45,6 +45,7 @@ mod robust;
 mod serde_feature;
 mod soundness;
 mod state;
+mod ui;
 
 #[global_allocator]
 static ALLOCATOR: alloc_count::Counting = alloc_count::Counting;

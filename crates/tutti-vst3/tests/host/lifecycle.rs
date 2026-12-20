@@ -400,6 +400,109 @@ fn close_after_this_thread_forgot_its_role_returns_the_plugin_untouched() {
     std::mem::forget(plugin);
 }
 
+/// What the plugin of `lib` was told of its component's lifecycle, oldest first.
+fn lifecycle_calls(lib: &Lib) -> Vec<(u32, i64)> {
+    calls_of(
+        &lib.records(),
+        role::GAIN,
+        &[kind::SET_PROCESSING, kind::SET_ACTIVE, kind::TERMINATE],
+    )
+}
+
+#[test]
+fn a_plugin_taken_out_of_the_borrow_and_dropped_under_the_role_is_torn_down_when_the_role_ends() {
+    let Rig {
+        mut processor,
+        plugin: mut first,
+        lib,
+    } = rig::<f32>(GAIN_CLASS);
+    let Rig {
+        processor: _second_processor,
+        plugin: second,
+        lib: _second_lib,
+    } = rig::<f32>(GAIN_CLASS);
+    {
+        let (mut audio, half) = first.enter_here(&mut processor).unwrap();
+        audio.start_processing().unwrap();
+        // The borrow guards the place, not the value: `replace` hands the plugin back by value.
+        let taken = std::mem::replace(half, second);
+        drop(taken);
+        let during = lifecycle_calls(&lib);
+        assert!(
+            !during.contains(&(kind::SET_ACTIVE, 0)) && !during.contains(&(kind::TERMINATE, 0)),
+            "nothing is torn down under the role it uses: {during:?}"
+        );
+        drop(audio);
+    }
+    let calls = lifecycle_calls(&lib);
+    assert!(
+        // `lifecycle_calls` above drained the records up to the end of the role.
+        calls
+            == [
+                (kind::SET_PROCESSING, 0),
+                (kind::SET_ACTIVE, 0),
+                (kind::TERMINATE, 0),
+            ],
+        "the role ended: stop, deactivate, destroy, in a drop's order: {calls:?}"
+    );
+    assert_eq!(processor.enter().unwrap_err().kind(), ErrorKind::Gone);
+    assert_no_illegal(&lib.records());
+}
+
+#[test]
+fn the_deferred_teardown_runs_while_the_thread_unwinds() {
+    let Rig {
+        mut processor,
+        plugin: mut first,
+        lib,
+    } = rig::<f32>(GAIN_CLASS);
+    let Rig {
+        processor: _second_processor,
+        plugin: second,
+        lib: _second_lib,
+    } = rig::<f32>(GAIN_CLASS);
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let (mut audio, half) = first.enter_here(&mut processor).unwrap();
+        audio.start_processing().unwrap();
+        let _taken = std::mem::replace(half, second);
+        // `_taken` drops first (parked), then `audio` (the teardown), while this thread unwinds.
+        panic!("an unrelated panic");
+    }));
+    assert!(unwound.is_err());
+    let calls = lifecycle_calls(&lib);
+    assert!(
+        calls.ends_with(&[
+            (kind::SET_PROCESSING, 0),
+            (kind::SET_ACTIVE, 0),
+            (kind::TERMINATE, 0),
+        ]),
+        "torn down in order, without aborting: {calls:?}"
+    );
+}
+
+#[test]
+fn a_plugin_dropped_under_a_forgotten_audio_thread_is_leaked_not_torn_down() {
+    let Rig {
+        mut processor,
+        plugin: mut first,
+        lib,
+    } = rig::<f32>(GAIN_CLASS);
+    let Rig {
+        processor: _second_processor,
+        plugin: second,
+        lib: _second_lib,
+    } = rig::<f32>(GAIN_CLASS);
+    let (audio, half) = first.enter_here(&mut processor).unwrap();
+    drop(std::mem::replace(half, second));
+    std::mem::forget(audio);
+    drop(processor);
+    let calls = lifecycle_calls(&lib);
+    assert!(
+        !calls.contains(&(kind::TERMINATE, 0)),
+        "the instance is never torn down under a role that never ends: {calls:?}"
+    );
+}
+
 #[test]
 fn enter_on_the_plugins_own_thread_is_the_named_main_thread_error() {
     let Rig {
@@ -423,7 +526,7 @@ fn enter_on_the_plugins_own_thread_is_the_named_main_thread_error() {
 }
 
 #[test]
-fn enter_here_refuses_the_processor_of_another_plugin_and_of_an_ended_activation() {
+fn enter_here_refuses_the_processor_of_another_plugin_and_of_an_earlier_activation() {
     let Rig {
         processor: _first_processor,
         plugin: mut first,

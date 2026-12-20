@@ -252,7 +252,8 @@ pub enum ErrorKind {
     /// The thing the call needs has ended: a [`Processor`](crate::plugin::Processor) whose plugin was
     /// deactivated.
     Gone,
-    /// The audio-thread role, or a resource the call needs, is held.
+    /// The audio-thread role, or a resource the call needs, is held: by another thread (transient) or by an
+    /// `AudioThread` that was forgotten (permanent).
     Busy,
     /// The call needs `start_processing` first.
     NotProcessing,
@@ -260,9 +261,10 @@ pub enum ErrorKind {
     AlreadyProcessing,
     /// The caller's argument is not valid, and the plugin was not called.
     InvalidInput,
-    /// The call is the audio thread's and this thread is the plugin's own main thread: a thread that is both
-    /// takes the role with [`Plugin::enter_here`](crate::plugin::Plugin::enter_here), not
-    /// [`Processor::enter`](crate::plugin::Processor::enter).
+    /// [`Processor::enter`](crate::plugin::Processor::enter) on the plugin's own main thread. It is a setup
+    /// error, not a transient one: take the role on this thread with
+    /// [`Plugin::enter_here`](crate::plugin::Plugin::enter_here)`(&mut processor)`, or run the audio callback on
+    /// another thread.
     MainThread,
     /// The library is not a VST 3 module this binding can use (no entry or exit hook, no `GetPluginFactory`). It ends
     /// `Module::open` before any factory exists, so there is no plugin version to name.

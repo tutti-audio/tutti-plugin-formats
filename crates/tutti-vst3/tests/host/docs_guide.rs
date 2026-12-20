@@ -7,7 +7,7 @@ use tutti_units::ParamId;
 use tutti_vst3::host::{HostEvent, HostExtensions};
 use tutti_vst3::module::Module;
 use tutti_vst3::{ErrorKind, Operation};
-use tutti_vst3_test_plugin::{GAIN_CLASS, call, fault, host_call, kind};
+use tutti_vst3_test_plugin::{GAIN_CLASS, call, ext, fault, host_call, kind};
 
 use crate::blocks::{Io, Opts, gain};
 use crate::fixture::{Bare, Lib, Rig, capacities, host, make, make_with, marker, rig, setup};
@@ -171,11 +171,16 @@ fn the_app_drains_while_its_thread_holds_the_audio_role_and_a_plugin_callback_th
     );
     assert_eq!(half.take_edits().len(), 1);
     assert_eq!(half.misthreaded(), 0, "the app's own drain is not counted");
-    // The plugin's callback on the thread that is processing: refused, counted, not acted on.
+    // The app's own call between blocks, on the thread that holds the role, is a main-thread call too.
     assert_eq!(
         lib.host_call(host_call::REQUEST_OPEN_EDITOR, 0, 0.0).0,
-        tutti_vst3_sys::Steinberg::kResultFalse
+        tutti_vst3_sys::Steinberg::kResultOk
     );
+    assert!(half.next_host_event().is_some());
+    assert_eq!(half.misthreaded(), 0);
+    // The plugin's callback inside `process`: refused, counted, not acted on.
+    lib.set_exts(ext::CONNECTION_POINT | ext::PROCESS_HOST_CALL);
+    gain(&mut audio, &mut Io::<f32>::new(64), Opts::default()).unwrap();
     assert_eq!(half.misthreaded(), 1);
     assert_eq!(half.next_host_event(), None);
     audio.stop_processing().unwrap();

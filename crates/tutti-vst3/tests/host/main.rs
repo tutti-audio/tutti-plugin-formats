@@ -37,6 +37,7 @@ mod realtime;
 #[cfg(target_os = "linux")]
 mod run_loop;
 mod state;
+mod ui;
 mod units;
 
 #[global_allocator]

@@ -79,14 +79,13 @@ fn timers_are_main_thread_only_and_never_made_inside_process() {
     );
     {
         let _audio = plugin.enter_here(&mut processor).unwrap().0;
-        assert_eq!(
-            lib.host_call(1, op::TIMER_REGISTER, 10),
-            -2,
-            "so is the main thread holding the audio-thread role"
+        assert!(
+            lib.host_call(1, op::TIMER_REGISTER, 10) >= 0,
+            "the main thread holding the role between calls is the main thread"
         );
     }
-    assert!(plugin.timers().is_empty());
-    assert_eq!(plugin.take_notices().changed, Changed::empty());
+    assert_eq!(plugin.timers().len(), 1);
+    assert_eq!(plugin.misthreaded(), 1, "only the other thread's call");
 }
 
 #[test]

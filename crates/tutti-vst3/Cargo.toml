@@ -34,6 +34,7 @@ bitflags.workspace = true
 thiserror.workspace = true
 tutti-units.workspace = true
 tutti-buffers.workspace = true
+tracing.workspace = true
 tutti-events.workspace = true
 tutti-midi1.workspace = true
 tutti-rt-main-thread.workspace = true
@@ -49,6 +50,7 @@ serde = { workspace = true, optional = true }
 web-time.workspace = true
 
 [dev-dependencies]
+trybuild.workspace = true
 tutti-vst3-test-plugin = { path = "../../testing/tutti-vst3-test-plugin" }
 tutti-test-support.workspace = true
 serde_json.workspace = true

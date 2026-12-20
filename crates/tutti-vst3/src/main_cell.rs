@@ -42,16 +42,15 @@ impl<T> MainCell<T> {
     /// borrowed. Otherwise runs nothing: a wrong thread is counted in `misthreaded`, a re-entrant call in
     /// `refused_while_borrowed`, and an emptied cell answers nothing and counts nothing (the plugin ended).
     pub(crate) fn with<R>(&self, shared: &Shared, f: impl FnOnce(&mut T) -> R) -> Option<R> {
-        if !(self.main.is_current() && !shared.holds_via_enter()) {
+        if !(self.main.is_current() && !shared.in_audio_call()) {
             shared.refuse_thread();
             return None;
         }
         self.borrow(shared, f)
     }
 
-    /// As [`with`](Self::with), for the app's own call: the marker proves the main thread, so a thread that
-    /// also holds the audio-thread role through `enter` (the offline path runs both on one thread) is not
-    /// refused. A re-entrant call is still counted in `refused_while_borrowed`.
+    /// As [`with`](Self::with), for the app's own call: the marker proves the main thread, so it is accepted
+    /// whatever the thread holds. A re-entrant call is still counted in `refused_while_borrowed`.
     pub(crate) fn with_main<R>(
         &self,
         shared: &Shared,
@@ -92,7 +91,7 @@ impl<T> MainCell<T> {
     /// As [`end`](Self::end), from a host callback: the caller must be in the main-thread context (else
     /// counted in `misthreaded`, and nothing ends). Whether the cell ended.
     pub(crate) fn end_here(&self, shared: &Shared) -> bool {
-        if !(self.main.is_current() && !shared.holds_via_enter()) {
+        if !(self.main.is_current() && !shared.in_audio_call()) {
             shared.refuse_thread();
             return false;
         }
@@ -131,7 +130,7 @@ impl<T> MainCell<T> {
     /// As [`put`](Self::put), from a host callback: the caller must be in the main-thread context (else counted
     /// in `misthreaded`, and `value` comes back).
     pub(crate) fn put_here(&self, shared: &Shared, value: T) -> Result<(), T> {
-        if !(self.main.is_current() && !shared.holds_via_enter()) {
+        if !(self.main.is_current() && !shared.in_audio_call()) {
             shared.refuse_thread();
             return Err(value);
         }

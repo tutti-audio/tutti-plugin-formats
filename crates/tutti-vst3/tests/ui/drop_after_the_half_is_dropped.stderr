@@ -1,0 +1,12 @@
+error[E0505]: cannot move out of `plugin` because it is borrowed
+ --> tests/ui/drop_after_the_half_is_dropped.rs:6:10
+  |
+3 | fn drop_after_the_half_is_dropped(mut plugin: Plugin<Active>, mut processor: Processor) {
+  |                                   ---------- binding `plugin` declared here
+4 |     let (audio, half) = plugin.enter_here(&mut processor).unwrap();
+  |                         ------ borrow of `plugin` occurs here
+5 |     let _ = half;
+6 |     drop(plugin);
+  |          ^^^^^^ move out of `plugin` occurs here
+7 |     drop(audio);
+  |          ----- borrow later used here

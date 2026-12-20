@@ -50,9 +50,12 @@
 //!
 //! Dropping a `Plugin` never panics for its own thread's role: a thread that is both the plugin's main thread
 //! and its audio thread takes the role with [`Plugin::enter_here`], whose [`AudioThread`] keeps the plugin
-//! borrowed, so the plugin cannot be dropped, closed or moved while the role is held. The one state left is an
-//! `AudioThread` forgotten with `mem::forget` on that thread: the drop leaks the plugin (destroying the
-//! instance under a held role would be a use after free) and a debug build asserts. Dropping a `Plugin`
+//! borrowed, so the borrow keeps the plugin from being dropped or moved by name. A plugin swapped out of the
+//! returned `&mut Plugin` (`mem::replace`, `mem::swap`) and dropped while the role is held is torn down when
+//! the role ends: the [`AudioThread`]'s drop, on that thread, stops processing if it was started, deactivates
+//! and destroys it in the usual order. An `AudioThread` forgotten with `mem::forget` never ends, so the plugin
+//! it was waiting to tear down is leaked (destroying the instance under a held role would be a use after
+//! free), and a `tracing` error names the leak when the activation's last handle goes. Dropping a `Plugin`
 //! from inside one of its own host callbacks still leaks and panics.
 //!
 //! ```compile_fail,E0505
@@ -72,7 +75,7 @@
 //!
 //! fn drop_after_the_half_is_dropped(mut plugin: Plugin<Active>, mut processor: Processor) {
 //!     let (audio, half) = plugin.enter_here(&mut processor).unwrap();
-//!     drop(half);
+//!     let _ = half;
 //!     drop(plugin); // error[E0505]: the `AudioThread` still lives
 //!     drop(audio);
 //! }
@@ -358,6 +361,9 @@ pub(crate) struct Role {
     refused_changes: tutti_rt_metrics::SharedCounter<Losses>,
     refused_blocks: tutti_rt_metrics::SharedCounter<Losses>,
     state: Mutex<RoleState>,
+    /// A plugin dropped on its own thread while that thread holds the role through `enter_here`, until the
+    /// `AudioThread` that holds it ends.
+    parked: crate::parked::Parked<Box<Inner>>,
 }
 
 #[derive(Clone, Copy)]
@@ -901,14 +907,17 @@ impl Inner {
             }
         }
         if wait && self.role.is_some() && self.shared.holds_via_enter() {
-            // Not reachable through the borrows: `enter_here`'s `AudioThread` keeps the plugin borrowed, and
-            // `Processor::enter` refuses on this thread. Only a forgotten `AudioThread` leaves the role held
-            // here. Leak: destroying the instance under a live `AudioThread` would be a use after free.
-            debug_assert!(
-                false,
-                "a Plugin was dropped on the thread that holds its AudioThread, which was forgotten"
-            );
-            std::mem::forget(self);
+            // This thread holds the role through `enter_here` and the plugin was taken out of the `&mut Plugin`
+            // that came with it (`mem::replace`, `mem::swap`): waiting for the role could never end, and
+            // destroying the instance under a live `AudioThread` would be a use after free. The teardown is
+            // deferred to the end of that `AudioThread`, which runs on this thread. An `AudioThread` that
+            // was forgotten (`mem::forget`) never ends: the plugin then stays parked, leaked.
+            if let Some(role) = self.role.clone()
+                && let Err(inner) = role.parked.park(self)
+            {
+                // Another thread than the plugin's cannot hold a `Plugin` (it is `!Send`): leak, never free.
+                std::mem::forget(inner);
+            }
             return Ok(());
         }
         if self.role.is_some() && self.deactivate(wait, held.take()).is_err() {
@@ -1561,6 +1570,7 @@ impl Inner {
                 refused: refused_blocks,
             }),
             layout: layout.clone(),
+            parked: crate::parked::Parked::new(self.shared.main),
         });
         self.layout = Some(layout.public);
         self.role = Some(Arc::clone(&role));
@@ -1929,15 +1939,16 @@ impl Plugin<Active> {
     ///
     /// Returns the [`AudioThread`] and the plugin, as `split_at_mut` returns two halves: one lifetime ties both
     /// borrows to the [`AudioThread`], so the plugin stays mutably borrowed while the [`AudioThread`] is used
-    /// (it drops after the last use of either), whether or not the returned `&mut Plugin` is. The plugin cannot
-    /// be dropped, closed, deactivated or moved meanwhile, and the main-thread calls the app makes go through
-    /// the returned `&mut Plugin`. Hold the [`AudioThread`] for one block, as with [`Processor::enter`]. A
+    /// (it drops after the last use of either), whether or not the returned `&mut Plugin` is. The borrow keeps
+    /// the plugin from being dropped, closed, deactivated or moved by name meanwhile, and the main-thread
+    /// calls the app makes go through the returned `&mut Plugin`. A plugin swapped out of that borrow
+    /// (`mem::replace`, `mem::swap`) and dropped meanwhile is torn down when this [`AudioThread`] ends. Hold the [`AudioThread`] for one block, as with [`Processor::enter`]. A
     /// processor on another thread uses [`Processor::enter`], which refuses on the plugin's thread.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when `processor` is not this plugin's current activation's,
-    /// [`ErrorKind::Gone`] when the activation has ended, [`ErrorKind::Busy`] when the role is held.
+    /// [`ErrorKind::InvalidInput`] when `processor` is not this plugin's current activation's (an ended
+    /// activation's included), [`ErrorKind::Busy`] when the role is held.
     ///
     /// # Examples
     ///
@@ -1967,11 +1978,12 @@ impl Plugin<Active> {
                 "the processor belongs to another plugin or activation",
             ));
         }
-        let guard = processor.take(true)?;
+        let guard = processor.take(audio::Thread::Plugin)?;
         Ok((
             AudioThread {
                 role: &processor.role,
-                guard,
+                guard: ManuallyDrop::new(guard),
+                here: true,
             },
             self,
         ))
