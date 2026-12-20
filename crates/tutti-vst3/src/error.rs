@@ -78,8 +78,28 @@ pub enum Operation {
     Latency,
     /// Reading the process-context requirements.
     ContextRequirements,
-    /// Reading a parameter id.
+    /// Reading a parameter's description (`getParameterCount`, `getParameterInfo`).
     ParamsInfo,
+    /// Reading a parameter's value (`getParamNormalized`).
+    ParamsValue,
+    /// Writing a parameter's value (`setParamNormalized`).
+    ParamsSetValue,
+    /// A parameter's value as text (`getParamStringByValue`).
+    ParamsValueToText,
+    /// A parameter's text as a value (`getParamValueByString`).
+    ParamsTextToValue,
+    /// Converting between normalized and plain values (`normalizedParamToPlain`, `plainParamToNormalized`).
+    ParamsConvert,
+    /// An edit the host makes (`beginEditFromHost`, `endEditFromHost`).
+    ParamsEdit,
+    /// Saving the component's or the controller's state (`getState`).
+    StateSave,
+    /// Loading a state (`setState`, `setComponentState`).
+    StateLoad,
+    /// Building a message or an attribute list.
+    Message,
+    /// Sending a message to a half of the plugin (`IConnectionPoint::notify`).
+    SendMessage,
     /// Reading the plugin compatibility JSON.
     Compatibility,
 }
@@ -109,6 +129,16 @@ impl fmt::Display for Operation {
             Self::Latency => "read the latency or the tail",
             Self::ContextRequirements => "read the process-context requirements",
             Self::ParamsInfo => "read a parameter",
+            Self::ParamsValue => "read a parameter's value",
+            Self::ParamsSetValue => "set a parameter's value",
+            Self::ParamsValueToText => "show a parameter's value as text",
+            Self::ParamsTextToValue => "read a parameter's value from text",
+            Self::ParamsConvert => "convert a parameter's value",
+            Self::ParamsEdit => "edit a parameter from the host",
+            Self::StateSave => "save the state",
+            Self::StateLoad => "load the state",
+            Self::Message => "build a message",
+            Self::SendMessage => "send a message",
             Self::Compatibility => "read the compatibility information",
         })
     }

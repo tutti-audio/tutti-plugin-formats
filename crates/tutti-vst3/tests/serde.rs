@@ -45,3 +45,40 @@ fn the_records_round_trip() {
     ));
     round_trip(&transport);
 }
+
+#[test]
+fn the_controller_and_state_records_round_trip() {
+    use tutti_vst3::ext::controller::{KnobMode, ParameterFlags, ParameterInfo};
+    use tutti_vst3::ext::messaging::{Side, Value};
+    use tutti_vst3::ext::state::{StateContext, StateType};
+    use tutti_vst3::id::UnitId;
+
+    round_trip(
+        &ParameterInfo::new(
+            tutti_units::ParamId::new(7),
+            "Gain",
+            Normalized::new(0.5).unwrap(),
+        )
+        .with_short_title("Gn")
+        .with_units("dB")
+        .with_step_count(3)
+        .with_unit(UnitId::new(1))
+        .with_flags(ParameterFlags::CAN_AUTOMATE | ParameterFlags::IS_LIST),
+    );
+    round_trip(&KnobMode::Linear);
+    round_trip(&Side::Controller);
+    for value in [
+        Value::Int(-1),
+        Value::Float(0.5),
+        Value::String("h\u{e9}llo".into()),
+        Value::Binary(vec![1, 2]),
+    ] {
+        round_trip(&value);
+    }
+    round_trip(
+        &StateContext::new(StateType::TrackPreset)
+            .with_name("Lead")
+            .with_file_name("lead.vstpreset")
+            .with_file_path("/presets/lead.vstpreset"),
+    );
+}

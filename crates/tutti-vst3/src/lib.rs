@@ -27,8 +27,8 @@
 //! allocates in a block. They become `tutti_rt_capped_vec::CappedVec`s when the crate adopts the split
 //! `tutti-rt` crates.
 //!
-//! This is the first piece: modules, factory, lifecycle, processing and the host side. The controller views,
-//! state, messaging, the editor and units arrive in later pieces.
+//! The edit controller is [`ext::controller`] (parameters), the state is [`ext::state`] and the connection
+//! between the plugin's halves is [`ext::messaging`]. The editor and units arrive in later pieces.
 
 pub use tutti_buffers;
 pub use tutti_events;
@@ -42,7 +42,6 @@ mod notifier;
 mod objects;
 mod role_token;
 mod shared;
-mod stream;
 mod text;
 mod thread_id;
 mod tresult;
@@ -52,6 +51,7 @@ pub mod bus;
 pub mod compat;
 mod error;
 pub mod events;
+pub mod ext;
 pub mod factory;
 pub mod host;
 pub mod id;
@@ -59,7 +59,7 @@ pub mod module;
 pub mod param_changes;
 pub mod plugin;
 pub mod process;
-
+pub mod stream;
 pub use error::{
     ActivateError, CloseError, ConfigureError, DeactivateError, Error, ErrorKind, Operation,
 };

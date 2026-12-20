@@ -9,15 +9,19 @@
 mod alloc_count;
 mod blocks;
 mod buses;
+mod controller_lifecycle;
 mod factory;
 mod faults;
 mod fixture;
 mod host_calls;
 mod lifecycle;
+mod messaging;
 mod not_implemented;
 mod over_release;
+mod params;
 mod process;
 mod realtime;
+mod state;
 
 #[global_allocator]
 static ALLOCATOR: alloc_count::Counting = alloc_count::Counting;

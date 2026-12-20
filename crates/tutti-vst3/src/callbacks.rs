@@ -60,10 +60,12 @@ fn supported_interface(iid: &TUID) -> bool {
 
 // ---- attribute lists and messages ----
 
+/// A value an attribute list holds.
 #[derive(Clone, Debug)]
-enum Value {
+pub(crate) enum Item {
     Int(i64),
     Float(f64),
+    /// UTF-16 units, without the terminator.
     Text(Vec<u16>),
     Binary(Vec<u8>),
 }
@@ -100,7 +102,7 @@ impl Own {
 
 /// `IAttributeList`: a keyed bag of values. Main thread only in practice; its own lock keeps it `Sync`.
 pub(crate) struct Attributes {
-    map: Mutex<HashMap<CString, Value>>,
+    map: Mutex<HashMap<CString, Item>>,
     own: Own,
 }
 
@@ -110,6 +112,11 @@ impl Attributes {
             map: Mutex::new_initialized(HashMap::new()),
             own,
         }
+    }
+
+    /// Stores `item` under `key`: what the app's own message and a state context are built with.
+    pub(crate) fn insert(&self, key: CString, item: Item) {
+        self.map.lock().insert(key, item);
     }
 }
 
@@ -131,7 +138,7 @@ impl IAttributeListTrait for Attributes {
             let Some(k) = key(id) else {
                 return kInvalidArgument;
             };
-            self.map.lock().insert(k, Value::Int(value));
+            self.map.lock().insert(k, Item::Int(value));
             kResultOk
         })
     }
@@ -142,7 +149,7 @@ impl IAttributeListTrait for Attributes {
                 return kInvalidArgument;
             };
             match self.map.lock().get(&k) {
-                Some(Value::Int(v)) => {
+                Some(Item::Int(v)) => {
                     // SAFETY: non-null, the plugin's.
                     unsafe { value.write(*v) };
                     kResultOk
@@ -157,7 +164,7 @@ impl IAttributeListTrait for Attributes {
             let Some(k) = key(id) else {
                 return kInvalidArgument;
             };
-            self.map.lock().insert(k, Value::Float(value));
+            self.map.lock().insert(k, Item::Float(value));
             kResultOk
         })
     }
@@ -168,7 +175,7 @@ impl IAttributeListTrait for Attributes {
                 return kInvalidArgument;
             };
             match self.map.lock().get(&k) {
-                Some(Value::Float(v)) => {
+                Some(Item::Float(v)) => {
                     // SAFETY: non-null, the plugin's.
                     unsafe { value.write(*v) };
                     kResultOk
@@ -192,7 +199,7 @@ impl IAttributeListTrait for Attributes {
                     at += 1;
                 }
             }
-            self.map.lock().insert(k, Value::Text(units));
+            self.map.lock().insert(k, Item::Text(units));
             kResultOk
         })
     }
@@ -208,7 +215,7 @@ impl IAttributeListTrait for Attributes {
                 return kInvalidArgument;
             };
             let map = self.map.lock();
-            let Some(Value::Text(units)) = map.get(&k) else {
+            let Some(Item::Text(units)) = map.get(&k) else {
                 return kResultFalse;
             };
             let room = (size as usize) / 2;
@@ -244,7 +251,7 @@ impl IAttributeListTrait for Attributes {
                 // SAFETY: non-null with `size` readable bytes.
                 unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size as usize) }.to_vec()
             };
-            self.map.lock().insert(k, Value::Binary(bytes));
+            self.map.lock().insert(k, Item::Binary(bytes));
             kResultOk
         })
     }
@@ -261,7 +268,7 @@ impl IAttributeListTrait for Attributes {
             };
             let map = self.map.lock();
             match map.get(&k) {
-                Some(Value::Binary(bytes)) => {
+                Some(Item::Binary(bytes)) => {
                     // SAFETY: both non-null, the plugin's. The pointer is into the list's own storage and is
                     // valid until the list changes or ends (the header's contract).
                     unsafe {
@@ -296,6 +303,14 @@ impl Message {
             id: Mutex::new_initialized(CString::default()),
             attributes: ComWrapper::new(Attributes::new(own.clone())),
             own,
+        }
+    }
+
+    /// Sets the id and the attributes: what the app's own message is built with.
+    pub(crate) fn fill(&self, id: CString, items: impl IntoIterator<Item = (CString, Item)>) {
+        *self.id.lock() = id;
+        for (key, item) in items {
+            self.attributes.insert(key, item);
         }
     }
 }

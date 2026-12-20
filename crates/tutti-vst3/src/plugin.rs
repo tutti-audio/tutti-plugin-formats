@@ -63,6 +63,9 @@ use crate::error::{
     ActivateError, CloseError, ConfigureError, DeactivateError, Error, ErrorKind, Operation,
 };
 use crate::events::{ContextRequirements, EventCapacity};
+use crate::ext::controller::PluginParams;
+use crate::ext::messaging::PluginMessaging;
+use crate::ext::state::PluginState;
 use crate::factory::Factory;
 use crate::host::{Host, HostEvent, Notices};
 use crate::id::{ClassId, InterfaceId, MAX_PARAM_ID, SpeakerMask};
@@ -751,6 +754,14 @@ impl<S: State> Plugin<S> {
     #[must_use]
     pub fn has_controller(&self) -> bool {
         self.inner.controller.is_some()
+    }
+
+    /// Whether the plugin's edit controller is an object of its own (a two-component plugin). A
+    /// single-component plugin's controller is its component, so it has one state, and a plugin without a
+    /// controller has none: [`PluginState::save_controller`] needs this to be `true`.
+    #[must_use]
+    pub fn has_separate_controller(&self) -> bool {
+        self.inner.controller.as_ref().is_some_and(|c| !c.single)
     }
 
     /// How many host callbacks were refused for the thread they came from: cumulative, never reset.
@@ -1764,6 +1775,49 @@ impl<S: Main> Plugin<S> {
                 ),
             }),
         }
+    }
+}
+
+/// What a view of the controller, the state or the connection needs of a plugin, borrowed from it.
+#[derive(Clone, Copy)]
+pub(crate) struct Parts<'a> {
+    pub(crate) component: &'a ComPtr<IComponent>,
+    pub(crate) controller: Option<&'a ComPtr<IEditController>>,
+    /// The controller is the component itself.
+    pub(crate) single: bool,
+    pub(crate) shared: &'a Arc<Shared>,
+    pub(crate) edits: &'a MainCell<MainState>,
+    pub(crate) main: MainThreadMarker,
+}
+
+impl Inner {
+    fn parts(&self) -> Parts<'_> {
+        Parts {
+            component: self.component(),
+            controller: self.controller.as_ref().map(|c| &c.ptr),
+            single: self.controller.as_ref().is_some_and(|c| c.single),
+            shared: &self.shared,
+            edits: &self.state,
+            main: self.main,
+        }
+    }
+}
+
+impl<S: Main> Plugin<S> {
+    /// The edit controller's parameters, `None` when the plugin has no controller. See
+    /// [`ext::controller`](crate::ext::controller).
+    pub fn params(&mut self) -> Option<PluginParams<'_, S>> {
+        PluginParams::new(self.inner.parts())
+    }
+
+    /// The plugin's state: the component's blob and the controller's. See [`ext::state`](crate::ext::state).
+    pub fn state(&mut self) -> PluginState<'_, S> {
+        PluginState::new(self.inner.parts())
+    }
+
+    /// The connection to the plugin's two halves. See [`ext::messaging`](crate::ext::messaging).
+    pub fn messaging(&mut self) -> PluginMessaging<'_, S> {
+        PluginMessaging::new(self.inner.parts())
     }
 }
 

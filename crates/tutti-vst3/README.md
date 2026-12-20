@@ -24,8 +24,9 @@ for class in factory.class_infos()? {
 # }
 ```
 
-This is the first piece: modules, factory, lifecycle, processing and the host side. The controller, state,
-messaging, editor and units arrive in later pieces.
+Covered so far: modules, factory, lifecycle, processing and the host side, and the edit controller's
+parameters (`ext::controller`), the two state blobs (`ext::state`) and messages between a plugin's halves
+(`ext::messaging`). The editor and units arrive in later pieces.
 
 Loading a plugin module runs its code: the binding makes every call checkable from safe Rust, but cannot make a
 plugin's own code safe.
