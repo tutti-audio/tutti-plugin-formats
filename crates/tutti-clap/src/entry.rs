@@ -2,6 +2,15 @@
 //!
 //! A plugin library is native code that runs when it is loaded and whenever it is called: opening one trusts
 //! it to follow CLAP, as running any program does. [`Entry::open`] is safe on that understanding.
+//!
+//! The library is initialized once per file, however many [`Entry`] values and plugins share it: `init` runs
+//! when the first is opened and `deinit` when the last `Entry` and the last plugin made from it are gone,
+//! after which the library is unloaded. An [`Entry`] is `Send + Sync` and cheap to clone. On macOS the path may
+//! be a `.clap` bundle directory; elsewhere it is the library file.
+//!
+//! From an entry the app takes [`plugin_factory`](Entry::plugin_factory) (the plugins) and
+//! [`preset_discovery_factory`](Entry::preset_discovery_factory) (the presets), then creates a plugin with a
+//! [`Host`](crate::host::Host): see the [crate docs](crate#quick-start) for the whole path.
 
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_void};
@@ -237,8 +246,16 @@ impl Entry {
         Some(PresetDiscoveryFactory::new(self, raw.cast()))
     }
 
-    /// What `get_factory` gives for `id`, for a factory this crate does not know. Using the pointer is the
-    /// caller's `unsafe`. `get_factory` is `[thread-safe]`.
+    /// What `get_factory` gives for `id`, for a factory this crate does not know: the pointer to the
+    /// library's factory struct, `None` when it has none. The function is safe; **using the pointer is the
+    /// caller's `unsafe`**:
+    ///
+    /// - cast it to the C type the id names (`clap_plugin_factory` for `CLAP_PLUGIN_FACTORY_ID`, ...), and
+    ///   call its functions on the thread its header allows;
+    /// - it is valid while the library stays loaded, which is while this `Entry` (or a clone, or a plugin made
+    ///   from it) lives: do not keep it past that. The `&self` borrow does not bound it.
+    ///
+    /// `get_factory` is `[thread-safe]`.
     #[must_use]
     pub fn raw_factory(&self, id: &CStr) -> Option<NonNull<c_void>> {
         // SAFETY: the entry is live and `get_factory` was checked present in `open`.

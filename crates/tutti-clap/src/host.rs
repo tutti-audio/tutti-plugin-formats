@@ -1,4 +1,62 @@
 //! `clap_host` (host.h): what a host tells a plugin about itself, and what the plugin asks of it.
+//!
+//! A [`Host`] is built once on the main thread and passed to
+//! [`create_plugin`](crate::factory::plugin_factory::PluginFactory::create_plugin); every plugin made with it
+//! shares its facts, its command-queue size and the host extensions it offers. Then the traffic is one-way
+//! from the plugin to the app, and **pull**: the binding records what a plugin calls, and the app reads it
+//! (the poll loop is in the [crate docs](crate#the-host-side-a-poll-loop)).
+//!
+//! | Plugin said | Carrier | The app reads it with |
+//! |---|---|---|
+//! | restart, process, callback, params flush | level: [`Requests`] in [`Notices`] | [`Plugin::take_notices`](crate::plugin::Plugin::take_notices) |
+//! | latency, tail, state, timers, ... changed | level: [`Changed`] in [`Notices`] | the same |
+//! | a rescan of audio ports, note ports, parameters | level: the flags ORed in [`Notices`] | the same |
+//! | `params.clear`, preset results, drafts' undo and transport requests | ordered queue: [`HostEvent`] | [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event) |
+//! | a gui, context-menu or thread-pool request that needs an answer | a trait the app registered: [`HostGui`], [`HostContextMenu`], [`HostThreadPool`] | called by the binding on the thread CLAP names |
+//! | a log message | `tracing`, or the real-time log of `tutti_rt_log` on the audio thread | see [`Host::offer`] |
+//!
+//! # Offering extensions
+//!
+//! An extension is offered by a [`HostExtensions`] flag ([`Host::offer`]; a pure duty of the app), a builder
+//! that takes a fact ([`offer_audio_ports`](Host::offer_audio_ports), [`offer_note_ports`](Host::offer_note_ports))
+//! or a builder that registers a trait ([`offer_gui`](Host::offer_gui),
+//! [`offer_context_menu`](Host::offer_context_menu), [`offer_thread_pool`](Host::offer_thread_pool)). Offering
+//! is a promise that the app does the duty; `get_extension` answers null for an extension that was not
+//! offered. The flags and their duties:
+//!
+//! | Flag | The plugin may call | The app must |
+//! |---|---|---|
+//! | `PARAMS` | `rescan`, `clear`, `request_flush` | re-read the parameters after [`Notices::params`], clear what [`HostEvent::ParamsClear`] names, flush after [`Requests::PARAMS_FLUSH`] |
+//! | `AUDIO_PORTS_CONFIG`, `SURROUND`, `AMBISONIC` | `rescan`, `changed` | re-read after the matching [`Changed`] flag |
+//! | `LATENCY`, `TAIL` | `changed` | re-read after [`Changed::LATENCY`] (restart an active plugin) or [`Changed::TAIL`] |
+//! | `STATE` | `mark_dirty` | save again after [`Changed::STATE_DIRTY`] |
+//! | `NOTE_NAME`, `VOICE_INFO`, `REMOTE_CONTROLS` | `changed`, `suggest_page` | re-read after the flag; show [`Notices::suggest_page`] |
+//! | `PRESET_LOAD` | `on_error`, `loaded` | take [`HostEvent::PresetError`] and [`HostEvent::PresetLoaded`] |
+//! | `TIMER_SUPPORT`, `POSIX_FD_SUPPORT` | `register_timer`, `register_fd`, ... | schedule [`Plugin::timers`](crate::plugin::Plugin::timers) / watch `Plugin::fds` after [`Changed::TIMERS`] / [`Changed::FDS`], call `on_timer` / `on_fd` |
+//! | `TRACK_INFO` | `get` | give the track with [`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info) |
+//!
+//! # Always offered
+//!
+//! The extensions whose duty is the binding's own are offered whatever the app says: `clap.log`,
+//! `clap.thread-check`, `clap.event-registry` and, with the `unstable-drafts` feature,
+//! `clap.background-progress`.
+//!
+//! - **Logging.** A message from a thread that does not hold the audio-thread role becomes a `tracing` event,
+//!   target `tutti_clap::plugin`, fields `instance` and `severity` (CLAP's value), at `DEBUG`, `INFO` or
+//!   `WARN` for the severities of those names and `ERROR` for every other. A message from a thread inside
+//!   `process` goes to the real-time log of `tutti_rt_log` instead (the audio thread must not call a
+//!   subscriber), with the same target and fields and at most 1024 bytes of text. The app's audio thread
+//!   sets its level with `tutti_rt_log::set_max_level` (a thread starts at `OFF`), flushes it into a ring
+//!   after its call, and a control thread emits the records. A null or non-UTF-8 message is dropped.
+//! - **Thread checks.** `is_main_thread` is true on the plugin's main thread (also while that thread holds the role
+//!   offline, where both answers are true); `is_audio_thread` is true on the thread that holds the role.
+//!
+//! # Loss
+//!
+//! Nothing the plugin calls ever blocks. What cannot be recorded is counted:
+//! [`host_events_lost`](crate::plugin::Plugin::host_events_lost) (a full queue, a call from the wrong
+//! thread, an oversize or unreadable command), [`misthreaded`](crate::plugin::Plugin::misthreaded) and
+//! [`panicked`](crate::plugin::Plugin::panicked). A level is never lost.
 
 use std::cell::RefCell;
 use std::ffi::CString;
@@ -118,16 +176,29 @@ impl HostInfo {
 ///
 /// # Examples
 ///
+/// A host that wakes the app's own loop when a plugin raises a notice, and offers the duties it serves:
+///
 /// ```
-/// use tutti_clap::host::{Host, HostInfo};
+/// use std::sync::mpsc;
+///
+/// use tutti_clap::host::{Host, HostExtensions, HostInfo};
 /// use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
 ///
-/// // SAFETY: this example's thread stands in for the main thread.
-/// let main = unsafe { MainThreadMarker::new_unchecked() };
-/// let info = HostInfo::new("my-host", "0.1").with_vendor("me");
-/// let host = Host::new(main, &info)?.with_command_capacity(64);
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// // The marker is the proof that this is the main thread: make it where the app's main-thread code starts.
+/// let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// let (wake, woken) = mpsc::sync_channel(1);
+/// let host = Host::new(main, &HostInfo::new("my-host", "0.1").with_vendor("me"))?
+///     // May run on the audio thread: `try_send` neither allocates nor waits.
+///     .with_notify(move |plugin| {
+///         let _ = wake.try_send(plugin);
+///     })
+///     .offer(HostExtensions::PARAMS | HostExtensions::STATE)
+///     .with_command_capacity(64);
 /// assert_eq!(host.command_capacity(), 64);
-/// # Ok::<(), tutti_clap::Error>(())
+/// # drop(woken);
+/// # Ok(())
+/// # }
 /// ```
 pub struct Host {
     pub(crate) main: MainThreadMarker,
@@ -167,7 +238,7 @@ fn c_string(text: &str) -> Result<CString, Error> {
 }
 
 impl Host {
-    /// A host described by `info`.
+    /// A host described by `info`, made on the main thread `main` proves.
     ///
     /// The builder methods follow one scheme: `with_x` sets a value and `x()` reads it back; `offer` and
     /// `offer_*` offer a host extension, draft or not.
@@ -216,6 +287,11 @@ impl Host {
 
     /// Sets the capacity of the main-thread command queue of each plugin made with this host (the default is
     /// [`DEFAULT_COMMAND_CAPACITY`]).
+    ///
+    /// The queue holds [`HostEvent`]s: a command made while it is full is lost and counted in
+    /// [`host_events_lost`](crate::plugin::Plugin::host_events_lost), and a capacity of 0 loses every command.
+    /// Each plugin reserves that many slots when it is made, so a larger value costs memory per plugin. Size it
+    /// for the most commands (`params.clear`, preset notices) the app lets accumulate between two polls.
     #[must_use]
     pub fn with_command_capacity(mut self, capacity: usize) -> Host {
         self.command_capacity = capacity;
@@ -494,7 +570,7 @@ bitflags! {
     }
 }
 
-/// What a plugin asked of the app, in order: the calls that carry data an app must not reorder, read with
+/// What a plugin asked of the app, in order: the calls that carry data whose order matters, read with
 /// [`Plugin::next_host_event`](crate::plugin::Plugin::next_host_event).
 ///
 /// The queue is bounded ([`Host::with_command_capacity`], each plugin reserves that many slots when it is

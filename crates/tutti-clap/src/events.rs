@@ -1,5 +1,27 @@
 //! The events of events.h: what a host sends a plugin in `process`, and what the plugin sends back.
 //!
+//! A stream of input events is a slice of [`Timed<Event>`](tutti_events::Timed) (an offset in frames from the
+//! block's start and an [`Event`]: flags and an [`EventBody`]) that `tutti_events::Events::new(&items, frames)`
+//! checks is sorted and inside the block. Pass it with [`Process::in_events`](crate::process::Process::in_events).
+//! What the plugin sends back is read with [`OutEvents::iter`](crate::process::OutEvents::iter). Events are
+//! typed (`NoteOn`, `ParamValue`, `Midi`, ...); an event of a space the crate does not know is
+//! [`RawEvent`]. Ranges CLAP states (a velocity, a pan, a note id) are range-checked types: building one
+//! outside its range is not possible.
+//!
+//! ```
+//! use tutti_clap::events::{Event, EventBody, ParamValue};
+//! use tutti_clap::tutti_events::{Events, Timed};
+//! use tutti_clap::tutti_units::{ParamId, Samples};
+//!
+//! let items = [Timed::new(
+//!     Samples::new(0),
+//!     Event::new(EventBody::ParamValue(ParamValue::new(ParamId::new(3), 0.25))),
+//! )];
+//! let events = Events::new(&items, Samples::new(32))?;
+//! assert_eq!(events.len(), 1);
+//! # Ok::<(), tutti_clap::tutti_events::EventsError>(())
+//! ```
+//!
 //! An event's header time is the [`Timed`](tutti_events::Timed) offset it travels with, so an
 //! [`Event`] holds the flags and the body.
 

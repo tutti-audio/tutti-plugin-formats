@@ -1,4 +1,27 @@
 //! The crate's error: which operation was refused, and why.
+//!
+//! [`Error`] carries an [`Operation`] (which CLAP call), an [`ErrorKind`] (what sort of failure: match on it to
+//! decide what to do) and, when there is one, a source. `Display` is `"{operation}: {reason}"` and omits the
+//! source; walk [`source()`](std::error::Error::source) to print the cause (the loader's error for a library
+//! that would not load, an `io::Error` from a state stream, a `Utf8Error`, an
+//! [`IncompatibleVersion`]). The table of which operation gives which kind is in the
+//! [crate docs](crate#errors); each fallible function's `# Errors` is exact.
+//!
+//! A call that consumes a plugin and fails gives it back in [`ActivateError`], [`DeactivateError`] or
+//! [`CloseError`]. They hold a plugin, so they are `!Send`; `into_error` drops the plugin and keeps the
+//! `Send + Sync` [`Error`].
+//!
+//! ```
+//! use std::error::Error as _;
+//! use tutti_clap::entry::Entry;
+//! use tutti_clap::{ErrorKind, Operation};
+//!
+//! let error = Entry::open("/no/such/library.clap").unwrap_err();
+//! assert_eq!((error.operation(), error.kind()), (Operation::Open, ErrorKind::Io));
+//! // `Display` says what was refused; the cause is the source.
+//! assert!(error.to_string().starts_with("open the library: "));
+//! assert!(error.source().is_some());
+//! ```
 
 use std::borrow::Cow;
 use std::error::Error as StdError;

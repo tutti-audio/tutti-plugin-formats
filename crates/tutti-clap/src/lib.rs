@@ -1,27 +1,214 @@
-#![doc = include_str!("../README.md")]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+//! A safe Rust host binding to [CLAP](https://github.com/free-audio/clap) 1.2.10, the CLever Audio Plugin API.
 //!
-//! # Modules
+//! This crate is for the author of a *host*: it loads a `.clap` library, lists its plugins, creates,
+//! activates and processes them, and records what a plugin asks of its host. It is a plain mirror of CLAP's
+//! own design: one module per CLAP header, CLAP's names (without the `clap_` prefix and the `get_` verb),
+//! and CLAP's threading rules written as types, so a call that CLAP forbids on a thread or in a plugin state
+//! does not compile.
 //!
-//! The modules are CLAP's header tree: [`entry`], [`factory`] ([`factory::plugin_factory`],
-//! [`factory::preset_discovery`], and with the `unstable-drafts` feature `factory::plugin_invalidation` and
-//! `factory::plugin_state_converter`), [`plugin`], [`host`], [`process`], [`audio_buffer`], [`events`],
-//! [`fixedpoint`], [`id`], [`version`], [`string_sizes`], [`timestamp`], [`universal_plugin_id`], [`color`],
-//! [`ext`] (one module per extension header) and [`plugin_features`]. Every item has one path, its header's
-//! module. The crate root holds the errors ([`Error`], [`ErrorKind`], [`Operation`] and the errors that hand
-//! a plugin back) and re-exports the crates whose types the API names: [`raw_window_handle`], [`rgb`],
-//! [`tutti_buffers`], [`tutti_events`], [`tutti_midi1`], [`tutti_rt_main_thread`], [`tutti_ump`] and
-//! [`tutti_units`].
+//! It is not
+//!
+//! - a plugin SDK: it binds the host side only (it never builds a `clap_plugin`);
+//! - a host: it holds no policy. It starts no thread, runs no event loop, scans no directory for plugins,
+//!   saves nothing to disk and opens no audio device. The app calls the plugin, and the app does what a
+//!   plugin asks of its host ([The host side](#the-host-side-a-poll-loop));
+//! - a binding of another format: a type of this crate is shared with no other plugin-format crate.
+//!
+//! # Quick start
+//!
+//! Load an effect, activate it, run a block of a sine wave through it and shut it down. This is the offline
+//! shape: one thread plays the part of the main thread and the audio thread. A real-time host does the same
+//! with the [`Processor`](plugin::Processor) moved to its audio callback ([below](#a-real-time-host)).
+//!
+//! ```
+//! use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
+//! use tutti_clap::entry::Entry;
+//! use tutti_clap::events::EventCapacity;
+//! use tutti_clap::host::{Host, HostInfo, Requests};
+//! use tutti_clap::plugin_features::AUDIO_EFFECT;
+//! use tutti_clap::process::Process;
+//! use tutti_clap::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
+//! use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
+//! use tutti_clap::tutti_units::{Frame, SampleRate, Samples};
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # let path = tutti_clap_test_plugin::library_path();
+//! // 1. Open the library (`path` is a `.clap` file) and find its plugin factory. Loading runs the
+//! //    library's code: see "Trust" below.
+//! let entry = Entry::open(path)?;
+//! let factory = entry.plugin_factory().ok_or("the library has no plugins")?;
+//!
+//! // 2. Pick a plugin. A descriptor is an owned copy; one that cannot be read is an error to skip.
+//! let descriptor = factory
+//!     .descriptors()
+//!     .filter_map(Result::ok)
+//!     .find(|d| d.features.iter().any(|f| f == AUDIO_EFFECT))
+//!     .ok_or("no audio effect")?;
+//!
+//! // 3. Make a host (on the main thread: the marker is the proof) and create the plugin with it.
+//! let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+//! let host = Host::new(main, &HostInfo::new("my-host", "0.1"))?;
+//! let plugin = factory.create_plugin(&host, &descriptor.id, None)?;
+//!
+//! // 4. Activate it: this splits the main-thread handle from the audio-thread `Processor`. A refused
+//! //    activation gives the inactive plugin back (`ActivateError::into_inner`).
+//! const BLOCK: usize = 64;
+//! let (mut plugin, mut processor) = plugin.activate(
+//!     SampleRate::new(48_000.0).ok_or("rate")?,
+//!     Samples::new(1),
+//!     MaxBlock::new(Samples::new(BLOCK)).ok_or("block")?,
+//!     EventCapacity::new(16, 256),
+//! )?;
+//!
+//! // 5. Take the audio-thread role for the run, start processing, and process blocks. The plugin declares
+//! //    one stereo input and one stereo output; a host reads `plugin.audio_ports()` before it activates
+//! //    and builds the buffers from what it finds.
+//! let mut audio = processor.enter()?;
+//! audio.start_processing()?;
+//! let sine: Vec<f32> = (0..2 * BLOCK).map(|i| ((i % BLOCK) as f32 * 0.05).sin()).collect();
+//! let mut out = vec![0.0f32; 2 * BLOCK];
+//! for block in 0..4 {
+//!     let input = [AudioInput::Buffer(AudioBuffer::from(Planes::new(&sine, ChannelCount::STEREO)?))];
+//!     let mut output = [AudioBufferMut::from(PlanesMut::new(&mut out, ChannelCount::STEREO)?)];
+//!     audio.process(
+//!         Process::<f32>::new(Samples::new(BLOCK))
+//!             .steady_time(Frame::new(block * BLOCK as u64))
+//!             .audio_inputs(&input)
+//!             .audio_outputs(&mut output),
+//!     )?;
+//!
+//!     // 6. After a call into the plugin, read what it told the host.
+//!     if plugin.take_notices().requests.contains(Requests::CALLBACK) {
+//!         plugin.on_main_thread();
+//!     }
+//! }
+//! let peak = out.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+//! println!("peak {peak}");
+//! # let in_peak = sine.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+//! # assert!((peak - 2.0 * in_peak).abs() < 1e-4, "the test plugin doubles its input");
+//!
+//! // 7. Let go of the role, then deactivate (it would be `Busy` while this thread holds it). Dropping the
+//! //    plugin deactivates and destroys it as well; `deactivate` and `close` say what went wrong.
+//! audio.stop_processing()?;
+//! drop(audio);
+//! let plugin = plugin.deactivate().map_err(|e| e.into_error())?;
+//! plugin.close().map_err(|e| e.into_error())?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! The block runs only because the test plugin of this repository is a plugin that doubles its input: the
+//! doctest above loads it, so a plugin library must be built before the doctests run (see the repository
+//! README). [`examples/list_plugins.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/list_plugins.rs)
+//! and
+//! [`examples/offline_render.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/offline_render.rs)
+//! take the path of any `.clap` file.
+//!
+//! # The lifecycle
+//!
+//! A plugin goes through CLAP's states, and the state is a type parameter of [`Plugin`](plugin::Plugin):
+//!
+//! | Step | Call | Gives | Thread |
+//! |---|---|---|---|
+//! | open the library | [`Entry::open`](entry::Entry::open) | an [`Entry`](entry::Entry), `init` called once per library file | any |
+//! | find the plugins | [`Entry::plugin_factory`](entry::Entry::plugin_factory), [`PluginFactory::descriptors`](factory::plugin_factory::PluginFactory::descriptors) | owned [`Descriptor`](plugin::Descriptor)s | any |
+//! | describe the host | [`Host::new`](host::Host::new) and its `with_*`/`offer*` builders | a [`Host`](host::Host) | main |
+//! | create | [`PluginFactory::create_plugin`](factory::plugin_factory::PluginFactory::create_plugin) | a [`Plugin<Inactive>`](plugin::Plugin) | main |
+//! | inspect | `plugin.audio_ports()`, `params()`, `state()` and the other [extension accessors](ext) | views, valid while inactive | main |
+//! | activate | [`Plugin::activate`](plugin::Plugin::activate) | a `Plugin<Active>` and a [`Processor`](plugin::Processor) | main |
+//! | take the role | [`Processor::enter`](plugin::Processor::enter) | an [`AudioThread`](plugin::AudioThread), held for one block | audio |
+//! | process | [`AudioThread::start_processing`](plugin::AudioThread::start_processing), [`process`](plugin::AudioThread::process) per block, [`stop_processing`](plugin::AudioThread::stop_processing) | a [`ProcessStatus`](process::ProcessStatus) | audio |
+//! | deactivate | [`Plugin::deactivate`](plugin::Plugin::deactivate) | the `Plugin<Inactive>` again | main |
+//! | destroy | [`Plugin::close`](plugin::Plugin::close), or drop | | main |
+//!
+//! The typestate removes the calls CLAP forbids in a state: an inactive plugin has no `process`, an active
+//! one cannot be activated again, and the calls of the audio thread belong to [`AudioThread`](plugin::AudioThread), not
+//! to the main-thread handle. The examples under ["The typestate's edges"](#the-typestates-edges) fail to
+//! compile, each for that reason.
+//!
+//! **Closing.** [`Plugin::close`](plugin::Plugin::close) deactivates (if active) and destroys the plugin
+//! without waiting, and gives the plugin back in a [`CloseError`] (kind [`ErrorKind::Busy`]) while another
+//! thread is in a block or a background job is in a call. Dropping a plugin does the same but *waits* for the
+//! block in flight. In both, CLAP's order holds: the gui is destroyed first, then the plugin is deactivated
+//! (stopping processing first if it was started), then destroyed; the library is unloaded after the last
+//! plugin and the last [`Entry`](entry::Entry) are gone, and `deinit` runs then.
+//!
+//! **Panics.** A `Plugin` panics when dropped on the thread that holds its [`AudioThread`](plugin::AudioThread) (the
+//! wait could never end), unless that thread is already panicking, in which case the instance is leaked
+//! instead. A [`Processor`](plugin::Processor) panics when dropped inside a real-time scope in a debug build
+//! (`tutti_rt_scope::RtScope`: the app's audio block). Neither is reachable from code that holds an
+//! [`AudioThread`](plugin::AudioThread) for one block only, which is the rule below. A panic in a plugin
+//! callback of the host side is caught and counted ([`Plugin::panicked`](plugin::Plugin::panicked)), never
+//! unwound into C.
+//!
+//! # A real-time host
+//!
+//! The [`Processor`](plugin::Processor) is `Send`: activate on the main thread, move it to the audio thread
+//! and call [`enter`](plugin::Processor::enter) once per block. Hold the [`AudioThread`](plugin::AudioThread)
+//! for **one block**, never across blocks: [`deactivate`](plugin::Plugin::deactivate) and the drop of the
+//! plugin wait for the block in flight, and wait that long again if the guard is kept. `enter` itself never
+//! waits: it answers [`ErrorKind::Gone`] after the activation ended and [`ErrorKind::Busy`] while the main
+//! thread deactivates, and the callback outputs silence for that block.
+//!
+//! ```no_run
+//! use tutti_clap::audio_buffer::AudioBufferMut;
+//! use tutti_clap::plugin::Processor;
+//! use tutti_clap::process::Process;
+//! use tutti_clap::tutti_buffers::{ChannelCount, PlanesMut};
+//! use tutti_clap::tutti_units::Samples;
+//!
+//! // The body of an audio callback that owns `processor` and fills one planar stereo block (the first half is the left channel).
+//! fn callback(processor: &mut Processor, block: &mut [f32]) {
+//!     let frames = block.len() / 2;
+//!     let Ok(mut audio) = processor.enter() else {
+//!         block.fill(0.0); // `Gone` or `Busy`: the main thread is deactivating
+//!         return;
+//!     };
+//!     if !audio.is_processing() && audio.start_processing().is_err() {
+//!         block.fill(0.0);
+//!         return;
+//!     }
+//!     let Ok(planes) = PlanesMut::new(block, ChannelCount::STEREO) else { return };
+//!     let mut out = [AudioBufferMut::from(planes)];
+//!     let _ = audio.process(Process::<f32>::new(Samples::new(frames)).audio_outputs(&mut out));
+//! }   // `audio` drops here: the role is released at the end of the block
+//! ```
+//!
+//! Nothing in `enter`, `process`, `start_processing` or the other [`AudioThread`](plugin::AudioThread) calls
+//! allocates, frees, locks or waits: the buffers the C event structs need are reserved at
+//! [`activate`](plugin::Plugin::activate) from its [`EventCapacity`](events::EventCapacity), and a full
+//! list is counted, never waited on. Drop the [`Processor`](plugin::Processor) on a control thread, after
+//! the stream stopped: it releases the activation's scratch if the plugin is already gone.
 //!
 //! # Threads
 //!
-//! CLAP's thread annotations are checked by the types. A handle that runs `[main-thread]` calls stays on
-//! its thread: [`Host`](host::Host), [`Plugin`](plugin::Plugin), every extension view
-//! (`ext::*::Plugin*<'_, C>`, whichever context `C` it was taken in) and the errors that hand a plugin back are
-//! `!Send` and `!Sync`; [`AudioThread`](plugin::AudioThread) and the views taken from it are too. What CLAP
-//! makes `[thread-safe]` or hands to the audio callback is `Send` (and `Sync` where its rustdoc says so):
-//! [`Entry`](entry::Entry), [`Processor`](plugin::Processor), the factories, [`Error`] and the plain data
-//! records. Each type's rustdoc states its own answer; `tests/host/auto_traits.rs` asserts the positive ones
-//! and the doctests below pin the negative ones.
+//! CLAP annotates every call `[main-thread]`, `[audio-thread]` or `[thread-safe]`; this crate checks the
+//! annotations with types.
+//!
+//! | Thread | Types | Rule |
+//! |---|---|---|
+//! | main | [`Host`](host::Host), [`Plugin<S>`](plugin::Plugin), every extension view, the errors that hand a plugin back | `!Send` and `!Sync`. [`Host::new`](host::Host::new) is the one call that takes a [`MainThreadMarker`](tutti_rt_main_thread::MainThreadMarker); every other main-thread call goes through the `Host` or a `Plugin` made with it |
+//! | audio | [`Processor`](plugin::Processor) (`Send + Sync`: it moves to the callback) and the [`AudioThread`](plugin::AudioThread) it hands out | one holder at a time; `AudioThread` is `!Send` and so are the views taken from it |
+//! | any | [`Entry`](entry::Entry), the factories, [`Error`], the plain data records | `Send`, `Sync` where the item's rustdoc says so |
+//!
+//! A [`MainThreadMarker`](tutti_rt_main_thread::MainThreadMarker) is the proof that the calling thread is the
+//! main thread. Make it where the app's main-thread code starts, with
+//! [`MainThreadMarker::new`](tutti_rt_main_thread::MainThreadMarker::new) (`None` on any other thread). A
+//! plugin hosted inside another application, or a test harness whose tests run on threads it spawned, makes it
+//! with the `unsafe` `new_unchecked`: that thread then acts as the main thread for as long as the marker
+//! lives. A [`Host`](host::Host) records its thread, and a plugin made with it is the main thread's.
+//!
+//! The plugin is C code, and plugins commonly break CLAP's annotations. A plugin may call a host callback on
+//! any thread; the binding **records** what it can from any thread (a notice raised is a wait-free atomic
+//! write), and runs a `[main-thread]` callback only on the plugin's main thread, outside a block: a call from
+//! another thread, or from inside `process` on the offline path where the main thread also holds the audio
+//! role, is refused with CLAP's C fallback (`false`, or nothing) and counted in
+//! [`Plugin::misthreaded`](plugin::Plugin::misthreaded). A plugin that makes such a call has a bug, and the
+//! count is how an app sees it. A callback's panic is caught and counted in
+//! [`Plugin::panicked`](plugin::Plugin::panicked).
+//!
+//! The auto traits are pinned:
 //!
 //! ```compile_fail,E0277
 //! fn is_send<T: Send>() {}
@@ -62,6 +249,277 @@
 //! fn is_send<T: Send>() {}
 //! is_send::<tutti_clap::ActivateError>();
 //! ```
+//!
+//!
+//! # The host side: a poll loop
+//!
+//! A plugin tells its host things: "call me back on the main thread", "my latency changed", "rescan my
+//! parameters", "clear what you hold for this parameter". CLAP delivers them as host callbacks, mostly from
+//! inside a call the host itself made, or from the plugin's own threads. The binding never runs app code in
+//! such a callback. It **records** the call, and the app **reads** the record after the call returns. There
+//! are two carriers, by the kind of the call:
+//!
+//! - **Levels** ([`Notices`](host::Notices), read by [`Plugin::take_notices`](plugin::Plugin::take_notices)):
+//!   a fact that something needs attention ([`Requests`](host::Requests): restart, process, callback,
+//!   params flush; [`Changed`](host::Changed): latency, tail, state, timers, ...; and the flags of a rescan,
+//!   ORed). Raising one twice before a take is one notice, and raising is wait-free from any thread, the audio
+//!   thread included.
+//! - **Commands** ([`HostEvent`](host::HostEvent), read one at a time by
+//!   [`Plugin::next_host_event`](plugin::Plugin::next_host_event)): a main-thread call whose data and order
+//!   matter (`params.clear`, preset load results, and with the drafts undo and transport requests). They go
+//!   in a bounded queue of [`Host::command_capacity`](host::Host::command_capacity) slots; a command made
+//!   while it is full is **lost**, counted in
+//!   [`Plugin::host_events_lost`](plugin::Plugin::host_events_lost), never waited on.
+//!
+//! A [`Host::with_notify`](host::Host::with_notify) wake tells the app that a notice was raised off the main
+//! thread (`request_process` and `request_callback` come from `process`, so the wake may run on the audio
+//! thread and must not allocate, lock or wait: unpark a thread, write an eventfd). It fires at most once
+//! between two takes. A notice raised on the main thread, which includes every call the app's own thread
+//! makes into the plugin, has no wake: the app reads after the call returns.
+//!
+//! So the app's loop is, **after every call into the plugin on the main thread and after every block**
+//! (and when the wake fires):
+//!
+//! 1. [`take_notices`](plugin::Plugin::take_notices), and act on what it names;
+//! 2. on [`Requests::CALLBACK`](host::Requests::CALLBACK), call
+//!    [`on_main_thread`](plugin::Plugin::on_main_thread);
+//! 3. drain [`next_host_event`](plugin::Plugin::next_host_event) until it answers `None`.
+//!
+//! ```
+//! use tutti_clap::host::{Changed, HostEvent, Notices, Requests};
+//! use tutti_clap::plugin::{Plugin, State};
+//!
+//! /// What an app does when the plugin's wake fires, or after a call into the plugin.
+//! fn poll<S: State>(plugin: &mut Plugin<S>) -> Notices {
+//!     let notices = plugin.take_notices();
+//!     if notices.requests.contains(Requests::CALLBACK) {
+//!         plugin.on_main_thread();
+//!     }
+//!     if notices.changed.contains(Changed::STATE_DIRTY) {
+//!         // `Host::offer(HostExtensions::STATE)` promised this: save the state again.
+//!     }
+//!     while let Some(event) = plugin.next_host_event() {
+//!         match event {
+//!             HostEvent::ParamsClear { param_id, flags } => {
+//!                 println!("clear {flags:?} of {param_id:?}")
+//!             }
+//!             // `HostEvent` is `#[non_exhaustive]`, and a variant exists only for a duty the app offered.
+//!             _ => {}
+//!         }
+//!     }
+//!     // What else a plugin lost is a count, not an event.
+//!     let _lost = plugin.host_events_lost();
+//!     notices
+//! }
+//! # let _ = poll::<tutti_clap::plugin::Inactive>;
+//! ```
+//!
+//! **Offering is a promise.** [`Host::offer`](host::Host::offer) (with a
+//! [`HostExtensions`](host::HostExtensions) flag) and the `offer_*` builders tell a plugin which host
+//! extensions exist; a plugin told that timers exist waits for `on_timer`. Each flag's rustdoc names the
+//! notice, change or event the app then reads and what it does. An extension the app does not offer is
+//! answered `null`, exactly as a host without it does. The host extensions the binding **always** offers,
+//! because their duty is the binding's own, are:
+//!
+//! | Extension | What the plugin gets |
+//! |---|---|
+//! | `clap.log` | its messages go to `tracing` (see below) |
+//! | `clap.thread-check` | `is_main_thread` is true on the plugin's main thread (also while that thread holds the role offline, where both answers are true); `is_audio_thread` is true on the thread that holds the plugin's [`AudioThread`](plugin::AudioThread), and on the main thread while it holds the role to deactivate |
+//! | `clap.event-registry` | the id of an event space by name: `clap.core` is space 0, and with the drafts, the draft event spaces; any other name answers `false` and `UINT16_MAX` |
+//! | `clap.background-progress` (drafts) | the progress and cancel of a background job |
+//!
+//! **Where a plugin's log goes.** A message logged off the audio thread becomes a `tracing` event with the
+//! target `tutti_clap::plugin` and the fields `instance` (the plugin's [`InstanceId`](plugin::InstanceId))
+//! and `severity` (CLAP's value), at `DEBUG`, `INFO` or `WARN` for those severities and `ERROR` for every
+//! other. A message logged on a thread that holds the role through
+//! [`enter`](plugin::Processor::enter) (the audio thread) never reaches `tracing`, whose subscriber may
+//! allocate, lock or write a file: it goes into the thread's real-time log of
+//! [`tutti_rt_log`](https://github.com/tutti-audio/tutti-rt), with the same target and fields and the text
+//! cut at 1024 bytes. The app's audio thread sets that log's level
+//! (`tutti_rt_log::set_max_level`; a thread starts at `OFF`, so without it nothing is kept), flushes it into a
+//! ring (`Sender::flush`) after its call, and a control thread emits each record
+//! (`tutti_rt_log::emit`). With only a `tracing` subscriber installed, the audio thread's messages are not
+//! seen. A message that is null or not UTF-8 is dropped.
+//!
+//! **What the app must answer** is a host trait: [`HostGui`](ext::gui::HostGui),
+//! [`HostContextMenu`](ext::context_menu::HostContextMenu) and
+//! [`HostThreadPool`](ext::thread_pool::HostThreadPool) (and, with the drafts, the tuning traits), each
+//! registered on the [`Host`](host::Host) with an `offer_*` builder. A plugin's call that needs an answer at
+//! once (a gui request, a thread pool task) runs a method of the trait on the thread CLAP specifies; each
+//! trait's rustdoc names it. A [`HostGui`](ext::gui::HostGui) call made while another of its calls is running is not
+//! re-entered: it answers CLAP's fallback (`false`).
+//!
+//! # Errors
+//!
+//! Every fallible call returns [`Error`]: an [`Operation`] (which CLAP call), an [`ErrorKind`] (what sort of
+//! failure) and, when there is one, a [source](std::error::Error::source). `Display` is
+//! `"{operation}: {reason}"` and does **not** include the source, so walk
+//! [`source()`](std::error::Error::source) to print the cause. The kind is what a host acts on; the reason
+//! is text for people.
+//!
+//! | Kind | Whose fault | A host's policy | Returned by |
+//! |---|---|---|---|
+//! | [`InvalidInput`](ErrorKind::InvalidInput) | the caller's argument: out of range, a NUL, buffers that do not match the declared ports, an event outside CLAP's range, a call off the main thread | fix the call | `activate`, `process`, `create_plugin`, `Host::new`, `Entry::open` (a path that is not UTF-8), `update_track_info`, the extension setters that check ranges |
+//! | [`Refused`](ErrorKind::Refused) | the plugin or library declined a well-formed request (CLAP's `false` or null) | retry, or tell the user | `Entry::open` (`init` false), `create_plugin` (unknown id, `init` false), `activate`, `start_processing`, `process` (`CLAP_PROCESS_ERROR`), the extension calls that answer `false` |
+//! | [`Malformed`](ErrorKind::Malformed) | the plugin broke a rule of CLAP's ABI or a header: a null function an extension needs, a string that is not UTF-8, a mandatory field that is null or blank, an answer that cannot be | quarantine the plugin | descriptors, port and parameter scans, `Entry::open` (a `clap_entry` that lacks `init`, `deinit` or `get_factory`), `start_processing` |
+//! | [`Incompatible`](ErrorKind::Incompatible) | the library's or descriptor's `clap_version` is not compatible ([`Error::plugin_version`] has it) | skip the plugin | `Entry::open`, descriptors |
+//! | [`NotFound`](ErrorKind::NotFound) | the library has no `clap_entry` symbol (it is not a CLAP library) | skip the file | `Entry::open` only |
+//! | [`Io`](ErrorKind::Io) | the library path cannot be resolved, the library cannot be loaded (the source is the loader's error), or a state stream's `Write` or `Read` failed (an `io::Error`) | report | `Entry::open`, the state calls |
+//! | [`Panicked`](ErrorKind::Panicked) | a panic was caught in app code the call runs: the `Write` or `Read` of a state stream, or a preset-discovery receiver | fix the app code | the state calls, preset discovery |
+//! | [`Busy`](ErrorKind::Busy) | the audio-thread role is held, by another thread or by this one, or a background job holds the slot | retry later | `deactivate`, `close`, `Processor::enter`, the state calls (only with drafts, while a background job holds the slot) |
+//! | [`Gone`](ErrorKind::Gone) | the activation this [`Processor`](plugin::Processor) belongs to has ended | stop calling it | `Processor::enter` |
+//! | [`NotProcessing`](ErrorKind::NotProcessing), [`AlreadyProcessing`](ErrorKind::AlreadyProcessing) | the call is out of order | fix the call | `stop_processing`, `process`; `start_processing` |
+//! | [`Unsupported`](ErrorKind::Unsupported) | the plugin lacks an optional extension a call builds on (an accessor itself answers `None`) | do without | `ext::surround`, the draft background jobs |
+//!
+//! **Malformed against Refused.** A `Refused` plugin is working and said no; a `Malformed` one answered
+//! something CLAP's header says it must never answer. A host retries or reports the first and may stop
+//! using a plugin after the second.
+//!
+//! A call that consumes a plugin and fails gives it back: [`ActivateError`], [`DeactivateError`] and
+//! [`CloseError`] hold the plugin and the cause, and are `!Send` for it. `into_inner` returns the plugin,
+//! `into_error` drops it and keeps the [`Error`] (which is `Send + Sync`, so it goes into an
+//! `anyhow::Error`). Their `Display` says what did not happen and the cause is the `source`, so a chain
+//! printer shows each once.
+//!
+//! ```
+//! # use tutti_clap::{ErrorKind, ActivateError};
+//! # use tutti_clap::plugin::{Active, Inactive, Plugin, Processor};
+//! # use tutti_clap::events::EventCapacity;
+//! # use tutti_clap::tutti_buffers::MaxBlock;
+//! # use tutti_clap::tutti_units::{SampleRate, Samples};
+//! /// Retries an activation that the plugin refused, with a smaller block.
+//! fn activate(mut plugin: Plugin<Inactive>) -> Option<(Plugin<Active>, Processor)> {
+//!     for block in [4096, 1024, 256] {
+//!         match plugin.activate(
+//!             SampleRate::new(48_000.0)?,
+//!             Samples::new(1),
+//!             MaxBlock::new(Samples::new(block))?,
+//!             EventCapacity::new(64, 4096),
+//!         ) {
+//!             Ok(active) => return Some(active),
+//!             Err(error) if error.error().kind() == ErrorKind::Refused => plugin = error.into_inner(),
+//!             Err(_) => return None,
+//!         }
+//!     }
+//!     None
+//! }
+//! # let _: fn(Plugin<Inactive>) -> Option<(Plugin<Active>, Processor)> = activate;
+//! # fn _unused(_: ActivateError) {}
+//! ```
+//!
+//! # Trust and what is checked
+//!
+//! A plugin library is native code. [`Entry::open`](entry::Entry::open) loads it, which runs its
+//! initializers, and every call into it runs its code. Opening a library trusts it to follow CLAP, as
+//! running any program does, and `Entry::open` is a safe function on that understanding (clack makes its
+//! `PluginEntry::load` `unsafe`; here a library is a program the app chose to run).
+//!
+//! What the binding makes checkable from safe Rust, so a plugin that *mishandles* the API is an error and
+//! not undefined behaviour:
+//!
+//! - every argument of `activate` and `process` against what the plugin declared (frame range, port and
+//!   channel counts, buffer lengths, `f64` support, in-place pairs, event ranges and order, a steady time
+//!   that never goes backward), **before** the plugin is called;
+//! - every string, count and pointer a plugin hands back: strings are never repaired (a descriptor that is not
+//!   UTF-8 is an error), a C string read from a fixed array is bounded by the array, a missing function an
+//!   extension needs is [`ErrorKind::Malformed`], and a plugin's events outside CLAP's ranges are refused
+//!   and counted;
+//! - the thread of every host callback, with a panic guard around each (a panic never unwinds into C).
+//!
+//! What it cannot do:
+//!
+//! - make the plugin's own code safe. A plugin that crashes, corrupts memory, writes a byte other than 0 or
+//!   1 where it returns a `bool` (the binding reads `bool`s as `clap-sys` types them, so that is undefined
+//!   behaviour before the binding can look), or never returns from a call, takes the host down or hangs it.
+//!   Hosting a plugin in another process is the app's remedy, and this crate has no part in it;
+//! - make the pointer of a [`raw_extension`](plugin::Plugin::raw_extension) or
+//!   [`raw_factory`](entry::Entry::raw_factory) safe: using it is the caller's `unsafe`;
+//! - guarantee that the *app* follows the poll loop: a command that is not read is lost when the queue
+//!   fills, and an offered extension that the app does not serve is a broken promise to the plugin.
+//!
+//! # Dependencies in the public API
+//!
+//! Every dependency crate whose types the API names is re-exported at the root, so an app writes
+//! `tutti_clap::tutti_units::Samples` and gets the revision this crate was built against, never "expected
+//! `Samples`, found `Samples`": [`tutti_units`] (quantities and ids), [`tutti_buffers`] (audio views and
+//! `Float`), [`tutti_events`] (`Events`, `Timed`), [`tutti_midi1`] and [`tutti_ump`] (MIDI messages),
+//! [`tutti_rt_main_thread`] (`MainThreadMarker`), [`rgb`] (the colors of [`color`]) and
+//! [`raw_window_handle`] (the parent window of the [`gui`](ext::gui)). `bitflags` is not re-exported: the
+//! flag types it generates are used through their own inherent methods and the standard traits, and no
+//! signature names a `bitflags` item.
+//!
+//! The types an app makes to call the API:
+//!
+//! | Type | Crate | Made with |
+//! |---|---|---|
+//! | `SampleRate`, `Samples`, `Frame`, `ParamId`, `Seconds` | [`tutti_units`] | `SampleRate::new(48_000.0)` (an `Option`), `Samples::new(64)` |
+//! | `MaxBlock`, `ChannelCount`, `Planes`, `PlanesMut` | [`tutti_buffers`] | `MaxBlock::new(Samples::new(512))`, `PlanesMut::new(&mut data, ChannelCount::STEREO)` (planar: one plane per channel, back to back) |
+//! | `Events`, `Timed` | [`tutti_events`] | an event stream over a block's length ([`Process::in_events`](process::Process::in_events)) |
+//! | `MainThreadMarker` | [`tutti_rt_main_thread`] | `MainThreadMarker::new()` on the main thread |
+//!
+//! These crates are **pre-1.0**: `rgb` 0.8, `raw-window-handle` 0.6 and the `tutti_*` crates (which this
+//! crate pins by git revision) may break in a minor release, and so may this crate's API where it exposes
+//! them. A semver-breaking change of one of them is a breaking release of `tutti-clap`.
+//!
+//! # Conventions
+//!
+//! - **Typed values.** A quantity that has a `tutti_units` unit uses it (`Samples`, `Beat`, `Seconds`,
+//!   `ParamId`, ...). A field with no unit stays a bare number: a [`Transport`](events::Transport)'s `tempo`,
+//!   `tempo_inc` and `tsig_num`, a channel count.
+//! - **Ids.** Only a parameter's id has its own type (`tutti_units::ParamId`); every other CLAP id (ports,
+//!   configurations, pages, triggers) is an [`Id`](id::Id), a `u32` that is never `CLAP_INVALID_ID`.
+//! - **`new` and `from_raw`.** `new` checks a range and returns `Option` (or `Result`); `from_raw` takes the
+//!   value CLAP's ABI carries and cannot fail, as [`BeatTime`](fixedpoint::BeatTime) does.
+//! - **Records.** A public record whose fields CLAP may extend is `#[non_exhaustive]`, so a new field is not
+//!   a breaking change. One a plugin produces (`ParamInfo`, `Descriptor`, `AudioPortInfo`, `VoiceInfo`, ...)
+//!   is read through its fields and never built by the app. One the app builds has a constructor: `new`
+//!   takes the required fields and `with_x` sets an optional one (`ParamValue::new(id, value)
+//!   .with_cookie(..)`); when every field is optional the type is `Default` and takes `with_x`
+//!   (`Transport`, `TrackInfo`, `NoteAddress`). The closed records are those CLAP's header fixes:
+//!   [`Version`](version::Version) and [`UniversalPluginId`](universal_plugin_id::UniversalPluginId).
+//! - **Names.** A setter is `with_x` on a builder (consuming) and the getter of the same value is `x()`.
+//!   Draft items are offered or named like the stable ones.
+//! - **Iterators.** A list a plugin reports (descriptors, ports, parameters) is a named iterator that is
+//!   `ExactSizeIterator + FusedIterator`; each item is a round trip to the plugin.
+//!
+//! # Feature flags
+//!
+//! Neither flag is on by default.
+//!
+//! - **`unstable-drafts`**: CLAP's draft extensions and factories (`ext/draft`, `factory/draft` of CLAP 1.2.10):
+//!   the plugin side of each draft extension, the host side the app serves, the two draft factories, the
+//!   `Activating` and `Deactivating` states and the background
+//!   state jobs (which the app runs on a thread of its own; the binding starts none). A draft header can change
+//!   before it is final, so a draft item is **outside this crate's semver promise**. Items it adds are marked
+//!   "Available on crate feature `unstable-drafts` only" on docs.rs.
+//! - **`serde`**: `Serialize` and `Deserialize` for the plain data types: ids, units, versions, timestamps,
+//!   flags, closed enums, the records a plugin describes itself with ([`Descriptor`](plugin::Descriptor),
+//!   `AudioPortInfo`, `VoiceInfo`, ...) and the ones an app declares (`TrackInfo`, `Transport`, the
+//!   preset-discovery declarations). A range-checked value deserializes through its `new`, so a document
+//!   cannot carry one the type refuses. A parameter's or trigger's cookie is a pointer the plugin issued for
+//!   one activation: `ParamInfo` and `TriggerInfo` do not write it and read it back as `None`, and no type
+//!   that otherwise holds a cookie (`ParamValue`, `ParamMod`, `TriggerEvent`, [`HostEvent`](host::HostEvent))
+//!   is serializable. A `PortType` or `WindowApi` is written as its name. A path serializes only when it is
+//!   UTF-8.
+//!
+//! # Modules
+//!
+//! The modules are CLAP's header tree; every item has one path, its header's module. The crate root holds
+//! the errors ([`Error`], [`ErrorKind`], [`Operation`], and [`ActivateError`], [`DeactivateError`] and
+//! [`CloseError`] that hand a plugin back) and the re-exports named above.
+//!
+//! | Module | CLAP header | Holds |
+//! |---|---|---|
+//! | [`entry`] | `entry.h` | [`Entry`](entry::Entry): load and initialize a library |
+//! | [`factory`] | `factory/` | [`plugin_factory`](factory::plugin_factory), [`preset_discovery`](factory::preset_discovery) and, with `unstable-drafts`, `plugin_invalidation` and `plugin_state_converter` |
+//! | [`host`] | `host.h` | [`Host`](host::Host), [`HostInfo`](host::HostInfo), [`Notices`](host::Notices), [`HostEvent`](host::HostEvent) and the host extension flags |
+//! | [`plugin`] | `plugin.h` | [`Plugin`](plugin::Plugin), [`Processor`](plugin::Processor), [`AudioThread`](plugin::AudioThread), [`Descriptor`](plugin::Descriptor) |
+//! | [`process`] | `process.h` | [`Process`](process::Process), [`OutEvents`](process::OutEvents), [`ProcessStatus`](process::ProcessStatus) |
+//! | [`audio_buffer`] | `audio-buffer.h` | one port's planar buffer for one block |
+//! | [`events`] | `events.h` | the events of a block and the [`Transport`](events::Transport) |
+//! | [`ext`] | `ext/*.h` | one module per extension: params, state, gui, audio and note ports, latency, tail, ... |
+//! | [`plugin_features`] | `plugin-features.h` | the 39 feature strings of a [`Descriptor`](plugin::Descriptor) |
+//! | [`fixedpoint`], [`id`], [`version`], [`string_sizes`], [`timestamp`], [`universal_plugin_id`], [`color`] | the small headers | the value types the rest names |
 //!
 //! # The typestate's edges
 //!
@@ -141,48 +599,6 @@
 //! }
 //! ```
 //!
-//! # Dependencies in the public API
-//!
-//! Every dependency crate whose types the API names is re-exported at the root, so an app writes
-//! `tutti_clap::tutti_units::Samples` and gets the revision this crate was built against, never "expected
-//! `Samples`, found `Samples`": [`tutti_units`] (quantities and ids), [`tutti_buffers`] (audio views and
-//! `Float`), [`tutti_events`] (`Events`, `Timed`), [`tutti_midi1`] and [`tutti_ump`] (MIDI messages),
-//! [`tutti_rt_main_thread`] (`MainThreadMarker`), [`rgb`] and [`raw_window_handle`]. `bitflags` is not
-//! re-exported: the flag types it generates are used through their own inherent methods and the standard
-//! traits, and no signature names a `bitflags` item.
-//!
-//! These crates are **pre-1.0**: `rgb` 0.8, `raw-window-handle` 0.6 and the `tutti_*` crates (which this
-//! crate pins by git revision) may break in a minor release, and so may this crate's API where it exposes
-//! them. A semver-breaking change of one of them is a breaking release of `tutti-clap`.
-//!
-//! # Conventions
-//!
-//! - **Typed values.** A quantity that has a `tutti_units` unit uses it (`Samples`, `Beat`, `Seconds`,
-//!   `ParamId`, ...). A field with no unit stays a bare number: a [`Transport`](events::Transport)'s `tempo`,
-//!   `tempo_inc` and `tsig_num`, a channel count.
-//! - **Ids.** Only a parameter's id has its own type (`tutti_units::ParamId`); every other CLAP id (ports,
-//!   configurations, pages, triggers) is an [`Id`](id::Id), a `u32` that is never `CLAP_INVALID_ID`.
-//! - **`new` and `from_raw`.** `new` checks a range and returns `Option` (or `Result`); `from_raw` takes the
-//!   value CLAP's ABI carries and cannot fail, as [`BeatTime`](fixedpoint::BeatTime) does.
-//! - **Records.** A public record whose fields CLAP may extend is `#[non_exhaustive]`, so a new field is not
-//!   a breaking change. One a plugin produces (`ParamInfo`, `Descriptor`, `AudioPortInfo`, `VoiceInfo`, ...)
-//!   is read through its fields and never built by the app. One the app builds has a constructor: `new`
-//!   takes the required fields and `with_x` sets an optional one (`ParamValue::new(id, value)
-//!   .with_cookie(..)`); when every field is optional the type is `Default` and takes `with_x`
-//!   (`Transport`, `TrackInfo`, `NoteAddress`). The closed records are those CLAP's header fixes:
-//!   [`Version`](version::Version) and [`UniversalPluginId`](universal_plugin_id::UniversalPluginId).
-//! - **Names.** A setter is `with_x` on a builder (consuming) and the getter of the same value is `x()`.
-//!   Draft items are offered or named like the stable ones.
-//!
-//! # Trust
-//!
-//! A plugin library is native code. Loading one with [`entry::Entry::open`] and calling it trusts it to
-//! follow CLAP, as running any program does; the binding makes every call a plugin can mishandle checkable
-//! from safe Rust, but it cannot make a plugin's own code safe.
-//!
-//! The binding reads a plugin's `bool` fields and `bool` returns as Rust `bool`s, as `clap-sys` types them. A
-//! plugin's C code that stores a byte other than 0 or 1 there makes the read undefined behaviour before the
-//! binding can look at it, so that is part of what loading a plugin trusts it not to do.
 
 #[cfg(feature = "unstable-drafts")]
 mod call_scope;

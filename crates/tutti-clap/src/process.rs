@@ -1,4 +1,45 @@
 //! `clap_process` (process.h): one block of audio and events.
+//!
+//! A block is a [`Process`] value: the frame count, the audio buffers of each port, the input events, a place
+//! for the plugin's output events and the transport. [`AudioThread::process`](crate::plugin::AudioThread::process)
+//! checks it against what the plugin declared, calls the plugin and returns a [`ProcessStatus`].
+//!
+//! - **Frames.** `frames` is within the `[min, max]` of the activation. Every buffer holds exactly `frames`
+//!   frames per channel.
+//! - **Ports are positional.** Input slot `i` is input port `i` of the plugin, output slot `j` is output port
+//!   `j`. A plugin that declares audio ports refuses a block without them (`InvalidInput`): a block built with
+//!   [`Process::new`] alone is for a plugin with none.
+//! - **Audio** is planar: a port's channels are one plane each, back to back
+//!   ([`PlanesMut::new`](tutti_buffers::PlanesMut::new) over one slice and a `ChannelCount`). An
+//!   [`AudioInput::InPlace`] input shares the buffer of the output
+//!   its `in_place_pair` names. `f32` blocks take `f32` buffers and `f64` blocks need `SUPPORTS_64BITS` ports.
+//! - **Input events** are [`Events`] over a slice of
+//!   [`Timed<Event>`](tutti_events::Timed): sorted, each offset inside the block, made for this block's length
+//!   (`Events::new(&items, frames)`). At most the activation's [`EventCapacity`].
+//! - **Output events** go to an [`OutEvents`] built before the stream starts; `process` empties it when it
+//!   starts, so read it between blocks.
+//! - **Steady time** is monotonic: a set time may not go backward except after
+//!   [`reset`](crate::plugin::AudioThread::reset) and at a new activation.
+//!
+//! What is refused before the plugin is called is listed in the `# Errors` of
+//! [`AudioThread::process`](crate::plugin::AudioThread::process).
+//!
+//! ```
+//! use tutti_clap::events::{Event, EventBody, ParamValue};
+//! use tutti_clap::process::Process;
+//! use tutti_clap::tutti_events::{Events, Timed};
+//! use tutti_clap::tutti_units::{ParamId, Samples};
+//!
+//! let frames = Samples::new(64);
+//! // One parameter change, 16 frames into the block.
+//! let items = [Timed::new(
+//!     Samples::new(16),
+//!     Event::new(EventBody::ParamValue(ParamValue::new(ParamId::new(1), 0.5))),
+//! )];
+//! let events = Events::new(&items, frames).expect("sorted and inside the block");
+//! let block = Process::<f32>::new(frames).in_events(events);
+//! assert_eq!(format!("{block:?}").contains("frames"), true);
+//! ```
 
 use std::collections::TryReserveError;
 use std::ffi::c_void;
@@ -29,17 +70,20 @@ use crate::plugin::{PluginPtr, PortDecl, PortLayout, Role, RoleState};
 use crate::shared::Shared;
 
 /// What `process` returned (`CLAP_PROCESS_*`); `CLAP_PROCESS_ERROR` is an `Err`.
+///
+/// A host uses it to decide whether to keep calling `process`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ProcessStatus {
-    /// The plugin has more to do.
+    /// The plugin has more to do: call `process` again.
     Continue,
-    /// The plugin has more to do unless its input is quiet.
+    /// The plugin has more to do unless its input is quiet: keep calling while the input is not silent.
     ContinueIfNotQuiet,
-    /// The plugin is producing its tail.
+    /// The plugin is producing its tail: keep calling until the tail is over (see [`PluginTail`](crate::ext::tail::PluginTail)).
     Tail,
-    /// The plugin has nothing to do until it gets input.
+    /// The plugin has nothing to do until it gets input: the host may stop calling until there is input, an
+    /// event or a [`Requests::PROCESS`](crate::host::Requests::PROCESS) notice.
     Sleep,
 }
 
@@ -64,13 +108,24 @@ impl fmt::Display for ProcessStatus {
 ///
 /// # Examples
 ///
-/// ```
-/// use tutti_clap::process::Process;
-/// use tutti_units::Frame;
-/// use tutti_units::Samples;
+/// A block with one stereo output port, a steady time and a list for the plugin's events:
 ///
-/// let process = Process::<f32>::new(Samples::new(64)).steady_time(Frame::new(0));
-/// # let _ = process;
+/// ```
+/// use tutti_clap::audio_buffer::AudioBufferMut;
+/// use tutti_clap::process::{OutEvents, Process};
+/// use tutti_clap::tutti_buffers::{ChannelCount, PlanesMut};
+/// use tutti_clap::tutti_units::{Frame, Samples};
+///
+/// let mut data = [0.0f32; 2 * 64];
+/// let mut out = [AudioBufferMut::from(PlanesMut::new(&mut data, ChannelCount::STEREO)?)];
+/// let mut events = OutEvents::with_capacity(16, 0);
+/// let block = Process::<f32>::new(Samples::new(64))
+///     .steady_time(Frame::new(0))
+///     .audio_outputs(&mut out)
+///     .out_events(&mut events);
+/// // `AudioThread::process(block)` is what runs it; the `Debug` form names the frame count.
+/// assert!(format!("{block:?}").contains("64"));
+/// # Ok::<(), tutti_clap::tutti_buffers::BufferError>(())
 /// ```
 pub struct Process<'a, 'b, 'c, F: Float> {
     pub(crate) frames: Samples,
@@ -92,7 +147,9 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
 }
 
 impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
-    /// A block of `frames` frames (`frames_count`) with no audio ports, no events and no transport.
+    /// A block of `frames` frames (`frames_count`) with no audio ports, no events and no transport. A plugin
+    /// that declares audio ports refuses such a block (`InvalidInput`): add the ports with
+    /// [`audio_inputs`](Self::audio_inputs) and [`audio_outputs`](Self::audio_outputs).
     #[must_use]
     pub fn new(frames: Samples) -> Self {
         Self {
@@ -136,7 +193,9 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
         self
     }
 
-    /// The input events: sorted, each inside the block, and the view made for this block's length.
+    /// The input events: sorted, each inside the block, and the view made for this block's length. Build it
+    /// with `Events::new(&items, frames)` over a slice of `Timed<Event>`; a view made for another length is
+    /// refused (`InvalidInput`).
     #[must_use]
     pub fn in_events(mut self, events: Events<'a, Event<'a>>) -> Self {
         self.in_events = Some(events);
@@ -194,9 +253,14 @@ struct Stored {
 /// ```
 /// use tutti_clap::process::OutEvents;
 ///
-/// let mut out = OutEvents::with_capacity(8, 256);
-/// assert!(out.is_empty());
-/// assert_eq!(out.iter().count(), 0);
+/// // Built once, before the stream: room for 32 events and 1 KiB of SysEx payload.
+/// let mut out = OutEvents::with_capacity(32, 1024);
+/// assert_eq!(out.len(), 0);
+/// // After each `process`, read what the plugin sent (its offsets are inside that block) ...
+/// for event in &out {
+///     let _ = (event.offset, event.value);
+/// }
+/// // ... the next `process` empties it by itself; `clear` does it early.
 /// out.clear();
 /// ```
 pub struct OutEvents {
@@ -301,6 +365,10 @@ impl fmt::Debug for OutEvents {
 impl OutEvents {
     /// A list of up to `events` events whose SysEx and raw payloads total up to `bytes` bytes. Allocates
     /// here, never in `process`.
+    ///
+    /// # Panics
+    ///
+    /// When the capacity overflows `isize::MAX` bytes or the allocator fails, as [`Vec::with_capacity`] does.
     #[must_use]
     pub fn with_capacity(events: usize, bytes: usize) -> Self {
         Self {
