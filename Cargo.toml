@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/tutti-clap",
     "crates/tutti-vst3",
+    "testing/tutti-ara-test-plugin",
     "testing/tutti-clap-test-plugin",
     "testing/tutti-vst3-test-plugin",
 ]
@@ -56,6 +57,8 @@ known-folders = "1"
 clap-sys = "0.6"
 # VST 3's C++ ABI: raw bindings generated from the SDK 3.8.0 headers, pinned by revision of their repository.
 tutti-vst3-sys = { git = "https://github.com/tutti-audio/tutti-vst3-sys", rev = "3f3a24bea6405b7ff3a4dc191d1a3847b2b6cafa", version = "0.1.0" }
+# ARA's C ABI: raw bindings generated from the SDK 2.3 headers, pinned by revision of their repository.
+tutti-ara-sys = { git = "https://github.com/tutti-audio/tutti-ara-sys", rev = "15d097e52682b0a409e72f76342e312158780cf5", version = "0.1.0" }
 raw-window-handle = { version = "0.6", features = ["std"] }
 # The keys a view is sent: `keyboard-types`, the W3C event shapes every windowing crate speaks.
 keyboard-types = { version = "0.8.3", default-features = false, features = ["std"] }

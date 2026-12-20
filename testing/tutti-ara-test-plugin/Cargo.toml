@@ -1,0 +1,18 @@
+[package]
+name = "tutti-ara-test-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "An independent C99 ARA plug-in (the document controller side) that records what its host did, for tutti-ara's tests"
+
+[lints]
+workspace = true
+
+[dependencies]
+tutti-ara-sys.workspace = true
+
+[build-dependencies]
+cc = "1"
