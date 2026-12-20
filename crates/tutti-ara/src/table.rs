@@ -198,6 +198,22 @@ impl<T> Slab<T> {
         Some(value)
     }
 
+    /// Removes (bumping each generation) and returns the entries `test` accepts.
+    pub(crate) fn drain_where(&mut self, mut test: impl FnMut(&T) -> bool) -> Vec<T> {
+        let mut taken = Vec::new();
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            if slot.value.as_ref().is_some_and(&mut test) {
+                taken.extend(slot.value.take());
+                slot.generation += 1;
+                if slot.generation <= self.max_generation {
+                    self.free
+                        .push(u32::try_from(index).expect("a table holds fewer than 2^32 entries"));
+                }
+            }
+        }
+        taken
+    }
+
     /// The entries that are in the table now.
     pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
         self.slots.iter().filter_map(|slot| slot.value.as_ref())

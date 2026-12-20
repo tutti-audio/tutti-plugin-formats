@@ -141,3 +141,101 @@ pub(crate) fn configure(controller: &mut DocumentController, script: &str) {
     let mut edit = controller.edit().unwrap();
     edit.restore(&mut archive, pid(ARCHIVE_ID), None).unwrap();
 }
+
+/// An audio access over a ramp: sample `i` of channel `c` is `1000 * c + i` inside the source and silence
+/// outside it, so what a read must contain is computed by the test. `fail` makes reads fail and `panic` makes
+/// them panic.
+#[derive(Clone, Default)]
+pub(crate) struct Ramp {
+    pub(crate) fail: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) panic: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The readers opened: the source and the format.
+    pub(crate) opened:
+        std::sync::Arc<Mutex<Vec<(tutti_ara::AudioSourceId, tutti_ara::ReaderFormat)>>>,
+    /// A barrier every read waits at twice, on entering and before returning: it passes only when that many reads
+    /// are inside at once.
+    pub(crate) gate: std::sync::Arc<Mutex<Option<std::sync::Arc<std::sync::Barrier>>>>,
+    /// The readers' own trace: the last read's position, to tell a reader from another.
+    pub(crate) reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+struct RampReader {
+    ramp: Ramp,
+    format: tutti_ara::ReaderFormat,
+}
+
+impl tutti_ara::AudioAccess for Ramp {
+    fn open(
+        &self,
+        source: tutti_ara::AudioSourceId,
+        format: tutti_ara::ReaderFormat,
+    ) -> Result<Box<dyn tutti_ara::AudioReader>, tutti_ara::ReadError> {
+        self.opened.lock().unwrap().push((source, format));
+        Ok(Box::new(RampReader {
+            ramp: self.clone(),
+            format,
+        }))
+    }
+}
+
+impl tutti_ara::AudioReader for RampReader {
+    fn read(
+        &mut self,
+        position: i64,
+        buffers: &mut tutti_ara::AudioBuffers<'_>,
+    ) -> Result<(), tutti_ara::ReadError> {
+        use std::sync::atomic::Ordering;
+        self.ramp.reads.fetch_add(1, Ordering::Relaxed);
+        let gate = self.ramp.gate.lock().unwrap().clone();
+        if let Some(gate) = &gate {
+            gate.wait();
+        }
+        assert!(
+            !self.ramp.panic.load(Ordering::Relaxed),
+            "the app's read panicked"
+        );
+        if self.ramp.fail.load(Ordering::Relaxed) {
+            // Writes before failing: the binding makes the buffers silence all the same.
+            if let Some(channel) = buffers.channel_f32(0) {
+                channel.fill(9.0);
+            }
+            return Err(tutti_ara::ReadError::new("the network went away"));
+        }
+        let frames = i64::try_from(self.format.frames.get()).unwrap();
+        for channel in 0..buffers.channels() {
+            let value = |i: usize| {
+                let frame = position + i64::try_from(i).unwrap();
+                if (0..frames).contains(&frame) {
+                    (1000 * channel) as f64 + frame as f64
+                } else {
+                    0.0
+                }
+            };
+            if buffers.is_64_bit() {
+                for (i, sample) in buffers.channel_f64(channel).unwrap().iter_mut().enumerate() {
+                    *sample = value(i);
+                }
+            } else {
+                for (i, sample) in buffers.channel_f32(channel).unwrap().iter_mut().enumerate() {
+                    *sample = value(i) as f32;
+                }
+            }
+        }
+        // The second wait: the reader is still in use while the others pass the first.
+        if let Some(gate) = &gate {
+            gate.wait();
+        }
+        Ok(())
+    }
+}
+
+/// The builder every test starts from: the ramp audio access.
+pub(crate) fn builder() -> tutti_ara::HostServicesBuilder {
+    HostServices::builder(Ramp::default())
+}
+
+/// The host ref the plug-in recorded for the `serial`th object of `kind`.
+pub(crate) fn host_ref(kind: &str, serial: u32) -> usize {
+    // SAFETY: the plug-in's recorded host refs are read under `plug`'s lock.
+    unsafe { ara_test_host_ref(c(kind).as_ptr(), serial) }
+}

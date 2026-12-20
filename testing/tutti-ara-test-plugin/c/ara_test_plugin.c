@@ -201,7 +201,7 @@ static void hold_create(const void *source)
         if (!held[i].reader) {
             held[i].source = (uintptr_t)source;
             held[i].reader = (uintptr_t)H.audio.createAudioReaderForSource(
-                H.instance.audioAccessControllerHostRef, (ARAAudioSourceHostRef)host_refs[3][serial], kARAFalse);
+                H.instance.audioAccessControllerHostRef, (ARAAudioSourceHostRef)host_refs[3][serial], cfg.hold_readers == 2 ? kARATrue : kARAFalse);
             return;
         }
 }

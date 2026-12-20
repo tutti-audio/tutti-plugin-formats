@@ -1,0 +1,367 @@
+//! Audio access: the app gives the plug-in the samples of its audio sources.
+//!
+//! The app implements [`AudioAccess`] and gives it to [`HostServices::builder`](crate::HostServices::builder).
+//! When the plug-in asks for a reader of a source, the binding asks the app for an [`AudioReader`]; each read
+//! of the plug-in becomes a call of that reader's [`read`](AudioReader::read).
+//!
+//! # Threads
+//!
+//! The header lets the plug-in read "from any non-realtime thread (including threads for offline rendering),
+//! but not from more than one thread per reader at the same time". So:
+//!
+//! - reads of different readers run concurrently, each on the plug-in's thread; the binding holds no lock
+//!   across an app call except the one reader's own, taken with `try_lock`;
+//! - a second thread inside one reader is refused (the read answers `kARAFalse` with silence) and counted in
+//!   [`concurrent_reads`](crate::Counts::concurrent_reads);
+//! - a read on a thread inside a realtime scope is answered silence before any lookup, and counted in
+//!   [`rt_reads`](crate::Counts::rt_reads) (process-wide: a controller cannot be looked up without a lock);
+//! - a reader is created only inside a plug-in call of the model thread (the header's "audio source
+//!   management" calls and `endEditing`); a creation anywhere else is refused and counted in
+//!   [`outside_model_call`](crate::Counts::outside_model_call).
+//!
+//! # Failure
+//!
+//! A read that fails answers `kARAFalse` and leaves silence in the buffers (the header: "in case of failing in
+//! this call, the buffers must be filled with silence"); the binding zeroes the buffers before the app's read
+//! and again after a failure, so an app that writes only the samples it has gets silence for the rest, which is
+//! also what the header asks of a read past either end of the source. The app's [`ReadError`] reaches the app
+//! again as a [`ReadFailure`] in [`Notices`](crate::Notices): the header makes the host responsible for
+//! telling the user. A panic in the app's read is caught and counted; the reader answers every later read
+//! `kARAFalse`.
+
+use std::error::Error as StdError;
+use std::ffi::c_void;
+use std::fmt;
+use std::sync::Arc;
+
+use tutti_rt_lock::Mutex;
+use tutti_units::SampleRate;
+
+use crate::value::{AudioSourceId, SampleCount};
+
+/// Why a read or the creation of a reader failed, as the app says it.
+#[derive(Debug)]
+pub struct ReadError {
+    source: Box<dyn StdError + Send + Sync>,
+}
+
+impl ReadError {
+    /// An error from any error value or message.
+    pub fn new(error: impl Into<Box<dyn StdError + Send + Sync>>) -> Self {
+        Self {
+            source: error.into(),
+        }
+    }
+}
+
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.source.fmt(f)
+    }
+}
+
+impl StdError for ReadError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        Some(&*self.source)
+    }
+}
+
+/// A failed read or reader creation the app reported, left in [`Notices`](crate::Notices).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ReadFailure {
+    /// The source that could not be read.
+    pub source: AudioSourceId,
+    /// What the app said.
+    pub reason: String,
+}
+
+/// What a reader reads: the source's format and the width the plug-in asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ReaderFormat {
+    /// The channels of the source, and of every read.
+    pub channels: u32,
+    /// The source's sample rate.
+    pub sample_rate: SampleRate,
+    /// The length of the source.
+    pub frames: SampleCount,
+    /// Whether the plug-in reads 64-bit samples: [`AudioBuffers::channel_f64`] then answers, not
+    /// [`channel_f32`](AudioBuffers::channel_f32).
+    pub is_64_bit: bool,
+}
+
+/// The app's samples. Shared by every reader of the controller and called from any thread.
+pub trait AudioAccess: Send + Sync + 'static {
+    /// A reader of `source`'s samples in `format`, made in a call of the model thread; `Err` refuses it (the
+    /// plug-in gets a null reader and the error reaches the app as a [`ReadFailure`]).
+    ///
+    /// # Errors
+    ///
+    /// The app's reason for having no samples for the source.
+    fn open(
+        &self,
+        source: AudioSourceId,
+        format: ReaderFormat,
+    ) -> Result<Box<dyn AudioReader>, ReadError>;
+}
+
+/// One reader of one source, called by one thread at a time but any thread.
+pub trait AudioReader: Send {
+    /// Writes `buffers.frames()` samples of every channel, starting at `position` (a frame of the source;
+    /// negative before its start). The buffers are zeroed on entry; a frame outside the source stays silence,
+    /// and is not an error.
+    ///
+    /// # Errors
+    ///
+    /// A failure to get the samples ("a network failure while the file is being read from a server"); the
+    /// buffers are made silence.
+    fn read(&mut self, position: i64, buffers: &mut AudioBuffers<'_>) -> Result<(), ReadError>;
+}
+
+/// The channels of one read: `frames()` samples of each, at the width the reader was made with.
+pub struct AudioBuffers<'a> {
+    channels: &'a [*mut c_void],
+    frames: usize,
+    is_64_bit: bool,
+}
+
+impl AudioBuffers<'_> {
+    /// The samples of each channel.
+    #[must_use]
+    pub fn frames(&self) -> usize {
+        self.frames
+    }
+
+    /// The number of channels.
+    #[must_use]
+    pub fn channels(&self) -> usize {
+        self.channels.len()
+    }
+
+    /// Whether the samples are 64-bit.
+    #[must_use]
+    pub fn is_64_bit(&self) -> bool {
+        self.is_64_bit
+    }
+
+    /// Channel `index` as 32-bit samples; `None` for a reader of 64-bit samples, an index past the channels, or
+    /// a channel the plug-in gave no buffer for.
+    pub fn channel_f32(&mut self, index: usize) -> Option<&mut [f32]> {
+        if self.is_64_bit {
+            return None;
+        }
+        let pointer = self.pointer(index)?.cast::<f32>();
+        // SAFETY: the pointer is non-null and aligned (see `pointer`), has room for `frames` samples (the
+        // contract of `readAudioSamples`, checked against the length by the callback), and is borrowed from
+        // `self` mutably: one channel at a time.
+        Some(unsafe { std::slice::from_raw_parts_mut(pointer, self.frames) })
+    }
+
+    /// Channel `index` as 64-bit samples; `None` as for [`channel_f32`](Self::channel_f32) with the widths
+    /// swapped.
+    pub fn channel_f64(&mut self, index: usize) -> Option<&mut [f64]> {
+        if !self.is_64_bit {
+            return None;
+        }
+        let pointer = self.pointer(index)?.cast::<f64>();
+        // SAFETY: as in `channel_f32`.
+        Some(unsafe { std::slice::from_raw_parts_mut(pointer, self.frames) })
+    }
+
+    fn pointer(&self, index: usize) -> Option<*mut c_void> {
+        let pointer = *self.channels.get(index)?;
+        let align = if self.is_64_bit { 8 } else { 4 };
+        (!pointer.is_null() && pointer.addr() % align == 0).then_some(pointer)
+    }
+}
+
+impl fmt::Debug for AudioBuffers<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AudioBuffers")
+            .field("channels", &self.channels.len())
+            .field("frames", &self.frames)
+            .field("is_64_bit", &self.is_64_bit)
+            .finish()
+    }
+}
+
+/// The binding's side of one reader of the plug-in.
+pub(crate) struct ReaderSlot {
+    pub(crate) source: AudioSourceId,
+    state: Mutex<State>,
+}
+
+struct State {
+    reader: Box<dyn AudioReader>,
+    /// The app's read panicked: every later read fails.
+    broken: bool,
+}
+
+impl ReaderSlot {
+    pub(crate) fn new(source: AudioSourceId, reader: Box<dyn AudioReader>) -> Arc<Self> {
+        Arc::new(Self {
+            source,
+            // Taken from the plug-in's threads, so built initialized.
+            state: Mutex::new_initialized(State {
+                reader,
+                broken: false,
+            }),
+        })
+    }
+}
+
+/// What a read of one slot came to.
+pub(crate) enum Read {
+    Done,
+    /// Another thread is inside the reader.
+    Busy,
+    /// The reader panicked before, or in this read (counted by the guard).
+    Broken,
+    Failed(ReadError),
+}
+
+impl ReaderSlot {
+    /// Reads into `buffers` under the controller's panic guard; a panic leaves the reader broken.
+    pub(crate) fn read(
+        &self,
+        record: &crate::record::Record,
+        position: i64,
+        buffers: &mut AudioBuffers<'_>,
+    ) -> Read {
+        let Some(mut state) = self.state.try_lock() else {
+            return Read::Busy;
+        };
+        if state.broken {
+            return Read::Broken;
+        }
+        state.broken = true;
+        let outcome = record.try_guarded(|| state.reader.read(position, buffers));
+        match outcome {
+            Some(result) => {
+                state.broken = false;
+                match result {
+                    Ok(()) => Read::Done,
+                    Err(error) => Read::Failed(error),
+                }
+            }
+            None => Read::Broken,
+        }
+    }
+}
+
+impl fmt::Debug for ReaderSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReaderSlot")
+            .field("source", &self.source)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The channel buffers of a read as the app sees them: the plug-in's own when every one is aligned for the
+/// width, otherwise a private copy that is written back bytewise.
+pub(crate) struct Staged {
+    pointers: Vec<*mut c_void>,
+    scratch: Option<Scratch>,
+}
+
+enum Scratch {
+    F32(Vec<f32>),
+    F64(Vec<f64>),
+}
+
+impl Staged {
+    /// # Safety
+    ///
+    /// `buffers` has `channels` pointers, each null or with room for `frames` samples of the width.
+    pub(crate) unsafe fn new(
+        buffers: *const *mut c_void,
+        channels: usize,
+        frames: usize,
+        is_64_bit: bool,
+    ) -> Self {
+        let width = if is_64_bit { 8 } else { 4 };
+        let mut pointers = Vec::with_capacity(channels);
+        for channel in 0..channels {
+            pointers.push(if buffers.is_null() {
+                std::ptr::null_mut()
+            } else {
+                // SAFETY: one pointer per channel, per the contract.
+                unsafe { buffers.add(channel).read() }
+            });
+        }
+        let aligned = pointers
+            .iter()
+            .all(|pointer| pointer.is_null() || pointer.addr() % width == 0);
+        let mut staged = Self {
+            pointers,
+            scratch: None,
+        };
+        if !aligned {
+            let total = channels * frames;
+            let mut scratch = if is_64_bit {
+                Scratch::F64(vec![0.0; total])
+            } else {
+                Scratch::F32(vec![0.0; total])
+            };
+            for (channel, pointer) in staged.pointers.iter_mut().enumerate() {
+                if !pointer.is_null() {
+                    let offset = channel * frames;
+                    *pointer = match &mut scratch {
+                        // SAFETY: `offset + frames <= total`.
+                        Scratch::F32(v) => unsafe { v.as_mut_ptr().add(offset).cast() },
+                        // SAFETY: as above.
+                        Scratch::F64(v) => unsafe { v.as_mut_ptr().add(offset).cast() },
+                    };
+                }
+            }
+            staged.scratch = Some(scratch);
+        }
+        staged
+    }
+
+    pub(crate) fn buffers(&self, frames: usize, is_64_bit: bool) -> AudioBuffers<'_> {
+        AudioBuffers {
+            channels: &self.pointers,
+            frames,
+            is_64_bit,
+        }
+    }
+
+    /// Copies a private copy back to the plug-in's buffers.
+    ///
+    /// # Safety
+    ///
+    /// The contract of [`new`](Self::new) still holds for `buffers`.
+    pub(crate) unsafe fn write_back(
+        &self,
+        buffers: *const *mut c_void,
+        frames: usize,
+        is_64_bit: bool,
+    ) {
+        let Some(scratch) = &self.scratch else {
+            return;
+        };
+        let width = if is_64_bit { 8 } else { 4 };
+        let base: *const u8 = match scratch {
+            Scratch::F32(v) => v.as_ptr().cast(),
+            Scratch::F64(v) => v.as_ptr().cast(),
+        };
+        for (channel, staged) in self.pointers.iter().enumerate() {
+            if staged.is_null() {
+                continue;
+            }
+            // SAFETY: one pointer per channel, per the contract; a non-null staged pointer came from a
+            // non-null original.
+            let target = unsafe { buffers.add(channel).read() };
+            // SAFETY: both ranges are `frames * width` bytes; a byte copy has no alignment need.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    base.add(channel * frames * width),
+                    target.cast::<u8>(),
+                    frames * width,
+                );
+            }
+        }
+    }
+}

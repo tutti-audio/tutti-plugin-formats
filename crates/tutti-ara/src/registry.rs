@@ -5,14 +5,16 @@
 //! dereferencing freed memory. A lookup clones the `Arc` under the lock and releases the lock before anything
 //! else happens, so no lock is held across a call into the plug-in or the app.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use tutti_rt_lock::Mutex;
 
 use crate::record::Record;
 use crate::table::{Handle, Kind, Slab};
 
-static REGISTRY: Mutex<Slab<Option<Arc<Record>>>> = Mutex::new(Slab::new());
+/// Built initialized: the plug-in's threads take it (never a realtime thread, which is refused first).
+static REGISTRY: LazyLock<Mutex<Slab<Option<Arc<Record>>>>> =
+    LazyLock::new(|| Mutex::new_initialized(Slab::new()));
 
 /// Takes a slot for a controller whose record is not built yet (its host refs name the slot).
 pub(crate) fn reserve() -> Handle {

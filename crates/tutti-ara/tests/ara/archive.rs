@@ -14,7 +14,7 @@ const SOURCE: AudioSourceId = AudioSourceId::new(1);
 const MODIFICATION: AudioModificationId = AudioModificationId::new(1);
 
 fn services() -> HostServices {
-    HostServices::builder().with_model_updates().build()
+    builder().with_model_updates().build()
 }
 
 /// A controller with one source `src` and one modification `mod`.

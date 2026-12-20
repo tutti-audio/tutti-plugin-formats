@@ -10,7 +10,7 @@
 //! | Interface | This piece |
 //! |---|---|
 //! | model updates | complete: notifications become [`Event`](crate::Event)s and [`Notices`](crate::Notices), offered with [`HostServicesBuilder::with_model_updates`] |
-//! | audio access | **default**: every source has a reader, and every read answers `kARAFalse` with silence in the buffers (the header's "critical, nonrecoverable I/O error": "the buffers must be filled with silence"), also a read of a stale reader or of a controller that is gone, since a reader's ref holds its channel count and sample width; counted in `read_failures`. The app, not the binding, is the one to "notify the user" of the failure |
+//! | audio access | complete: the app's [`AudioAccess`] opens a reader per plug-in reader; reads run concurrently on the plug-in's threads, a read on a realtime thread answers silence before any lookup |
 //! | archiving | complete: the app's stream is lent to the callbacks for the length of a [`store`](crate::DocumentController::store) or [`restore`](crate::Edit::restore); progress is a level in [`Notices`](crate::Notices) |
 //! | content access | **absent**: a null interface, which the header allows ("plug-in must check") |
 //! | playback controller | **absent**: a null interface; the host "may ignore" the requests |
@@ -21,35 +21,60 @@
 
 use std::ffi::c_void;
 use std::ptr::{null, null_mut, without_provenance_mut};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use tutti_ara_sys as sys;
+use tutti_units::SampleRate;
 
+use crate::audio::{AudioAccess, Read, ReaderFormat, ReaderSlot, Staged};
 use crate::events::{AnalysisNotice, Target, span_of};
 use crate::record::Record;
 use crate::registry;
 use crate::table::{Handle, Kind, ReaderRef, decode_reader, reader_ref};
-use crate::value::{AnalysisState, ContentUpdateFlags, Generation, Progress};
+use crate::value::{AnalysisState, ContentUpdateFlags, Generation, Progress, SampleCount};
 
 /// What the app offers the plug-in to call back. Built with [`HostServices::builder`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct HostServices {
     pub(crate) model_updates: bool,
+    pub(crate) audio: Arc<dyn AudioAccess>,
 }
 
 impl HostServices {
-    /// A builder with nothing optional offered.
+    /// A builder: the audio access is the one thing every host gives, the rest is optional.
     #[must_use]
-    pub fn builder() -> HostServicesBuilder {
-        HostServicesBuilder::default()
+    pub fn builder(audio: impl AudioAccess) -> HostServicesBuilder {
+        HostServicesBuilder {
+            model_updates: false,
+            audio: Arc::new(audio),
+        }
+    }
+}
+
+impl std::fmt::Debug for HostServices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostServices")
+            .field("model_updates", &self.model_updates)
+            .finish_non_exhaustive()
     }
 }
 
 /// Builds [`HostServices`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct HostServicesBuilder {
     model_updates: bool,
+    audio: Arc<dyn AudioAccess>,
+}
+
+impl std::fmt::Debug for HostServicesBuilder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostServicesBuilder")
+            .field("model_updates", &self.model_updates)
+            .finish_non_exhaustive()
+    }
 }
 
 impl HostServicesBuilder {
@@ -67,6 +92,7 @@ impl HostServicesBuilder {
     pub fn build(self) -> HostServices {
         HostServices {
             model_updates: self.model_updates,
+            audio: self.audio,
         }
     }
 }
@@ -86,7 +112,7 @@ pub(crate) fn with_record<R>(
     body: impl FnOnce(&Record) -> R,
 ) -> R {
     if tutti_rt_scope::RealtimeScope::is_inside() {
-        crate::counts::rt_call();
+        crate::counts::misthreaded();
         return fallback;
     }
     match registry::lookup(raw, kind) {
@@ -102,7 +128,7 @@ fn stale(record: &Record) {
     record.counters.stale_refs.add(1);
 }
 
-// ---- audio access (default) ----
+// ---- audio access ----
 
 unsafe extern "C" fn create_audio_reader(
     controller: sys::ARAAudioAccessControllerHostRef,
@@ -114,20 +140,50 @@ unsafe extern "C" fn create_audio_reader(
         Kind::ControllerAudio,
         null_mut(),
         |record| {
+            if record.in_call.load(Ordering::Acquire) == 0 {
+                record.counters.outside_model_call.add(1);
+                return null_mut();
+            }
             let source = Handle::decode_kind(source.addr(), Kind::AudioSource);
-            let mut tables = record.tables.lock();
-            // The header names where the plug-in may create a reader, not the access state of the source, so a
-            // reader is made for any live source; every read of it answers the default's I/O failure.
-            let channels = source
-                .and_then(|handle| tables.sources.get(handle))
-                .and_then(|entry| u8::try_from(entry.meta.channel_count).ok());
-            let Some(channels) = channels else {
+            let found = {
+                let tables = record.tables.lock();
+                source
+                    .and_then(|handle| tables.sources.get(handle))
+                    .and_then(|entry| {
+                        Some((
+                            entry.id,
+                            u8::try_from(entry.meta.channel_count).ok()?,
+                            SampleRate::new(entry.meta.sample_rate)?,
+                            SampleCount::new(entry.meta.sample_count)?,
+                        ))
+                    })
+            };
+            let Some((id, channels, sample_rate, frames)) = found else {
                 // An unknown source, or one with more channels than a reader's ref can say (255).
                 stale(record);
                 return null_mut();
             };
-            let reader = tables.readers.insert(());
-            ptr(reader_ref(reader, channels, use_64_bit != 0))
+            let is_64_bit = use_64_bit != 0;
+            let format = ReaderFormat {
+                channels: u32::from(channels),
+                sample_rate,
+                frames,
+                is_64_bit,
+            };
+            // The app's call runs with no lock held.
+            let opened = record.try_guarded(|| record.services.audio.open(id, format));
+            let reader = match opened {
+                Some(Ok(reader)) => reader,
+                Some(Err(error)) => {
+                    record.counters.read_failures.add(1);
+                    record.pending.lock().push_read_failure(id, &error);
+                    return null_mut();
+                }
+                None => return null_mut(),
+            };
+            let slot = ReaderSlot::new(id, reader);
+            let handle = record.tables.lock().readers.insert(slot);
+            ptr(reader_ref(handle, channels, is_64_bit))
         },
     )
 }
@@ -135,7 +191,7 @@ unsafe extern "C" fn create_audio_reader(
 /// Fills the channel buffers of a read with silence. The reader's ref says the channel count and the sample
 /// width, so this needs no lookup and serves a stale reader or a controller that is gone alike.
 ///
-/// Returns `false` when the ref names no reader, or the length cannot be a buffer's: nothing is touched.
+/// Returns `false` when the length cannot be a buffer's: nothing is touched.
 ///
 /// # Safety
 ///
@@ -170,31 +226,85 @@ unsafe fn fill_silence(
 unsafe extern "C" fn read_audio_samples(
     controller: sys::ARAAudioAccessControllerHostRef,
     reader: sys::ARAAudioReaderHostRef,
-    _position: sys::ARASamplePosition,
+    position: sys::ARASamplePosition,
     count: sys::ARASampleCount,
     buffers: *const *mut c_void,
 ) -> sys::ARABool {
-    // Every answer of this default is a failure, and "in case of failing in this call, the buffers must be
-    // filled with silence": the buffers are filled first, before anything can refuse or panic.
+    // "In case of failing in this call, the buffers must be filled with silence": they are, first, before
+    // anything can refuse, panic or be read.
     let named = decode_reader(reader.addr());
     let filled = named.is_some_and(|named| {
         // SAFETY: the contract of `readAudioSamples`, which is `fill_silence`'s.
         unsafe { fill_silence(&named, count, buffers) }
     });
-    with_record(
+    // A render thread never reaches the registry or a table: this is checked before any lookup.
+    if tutti_rt_scope::RealtimeScope::is_inside() {
+        crate::counts::rt_read();
+        return sys::kARAFalse;
+    }
+    let answer = with_record(
         controller.addr(),
         Kind::ControllerAudio,
         sys::kARAFalse,
         |record| {
-            if named.is_none_or(|named| record.tables.lock().readers.get(named.handle).is_none()) {
+            let Some(named) = named else {
                 stale(record);
-            } else if !filled {
+                record.counters.read_failures.add(1);
+                return sys::kARAFalse;
+            };
+            let slot = record.tables.lock().readers.get(named.handle).cloned();
+            let Some(slot) = slot else {
+                stale(record);
+                record.counters.read_failures.add(1);
+                return sys::kARAFalse;
+            };
+            let frames = usize::try_from(count).unwrap_or(0);
+            if !filled {
                 record.counters.bad_read_lengths.add(1);
+                record.counters.read_failures.add(1);
+                return sys::kARAFalse;
             }
-            record.counters.read_failures.add(1);
-            sys::kARAFalse
+            // SAFETY: the contract of `readAudioSamples`, with the length `fill_silence` accepted.
+            let staged = unsafe {
+                Staged::new(
+                    buffers,
+                    usize::from(named.channels),
+                    frames,
+                    named.use_64_bit,
+                )
+            };
+            let mut view = staged.buffers(frames, named.use_64_bit);
+            match slot.read(record, position, &mut view) {
+                Read::Done => {
+                    // SAFETY: as above.
+                    unsafe { staged.write_back(buffers, frames, named.use_64_bit) };
+                    sys::kARATrue
+                }
+                Read::Busy => {
+                    record.counters.concurrent_reads.add(1);
+                    record.counters.read_failures.add(1);
+                    sys::kARAFalse
+                }
+                Read::Broken => {
+                    record.counters.read_failures.add(1);
+                    sys::kARAFalse
+                }
+                Read::Failed(error) => {
+                    record.counters.read_failures.add(1);
+                    record.pending.lock().push_read_failure(slot.source, &error);
+                    sys::kARAFalse
+                }
+            }
         },
-    )
+    );
+    if answer != sys::kARATrue
+        && let Some(named) = named
+    {
+        // A failed read leaves silence, whatever the app wrote before it failed.
+        // SAFETY: as above.
+        unsafe { fill_silence(&named, count, buffers) };
+    }
+    answer
 }
 
 unsafe extern "C" fn destroy_audio_reader(
@@ -207,6 +317,8 @@ unsafe extern "C" fn destroy_audio_reader(
         if removed.is_none() {
             stale(record);
         }
+        // The app's reader is dropped here, with no lock held.
+        drop(removed);
     });
 }
 

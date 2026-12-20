@@ -16,8 +16,15 @@ pub struct Counts {
     pub stale_refs: u64,
     /// Panics caught in a plug-in call or an app callback.
     pub panicked: u64,
-    /// Audio reads the default audio access answered `kARAFalse` to (it has no audio to give).
+    /// Audio reads answered `kARAFalse` (with silence): the app's read failed or panicked, the reader was
+    /// stale, busy or broken, or the length was bad.
     pub read_failures: u64,
+    /// Audio reads refused because another thread was inside the same reader (the header allows one thread
+    /// per reader).
+    pub concurrent_reads: u64,
+    /// Audio readers the plug-in asked for outside a call of the model thread, which the header does not
+    /// allow; refused (null).
+    pub outside_model_call: u64,
     /// Model-update notifications that arrived outside `notifyModelUpdates`. They are recorded all the
     /// same: a dirty mark is never lost.
     pub model_updates_outside: u64,
@@ -34,6 +41,12 @@ pub struct Counts {
     /// Archive callbacks that arrived while another callback was using the app's stream (answered
     /// `kARAFalse`).
     pub concurrent_archive_calls: u64,
+    /// Audio reads that arrived on a thread inside a realtime scope: answered silence before any lookup
+    /// (process-wide: finding the controller takes a lock).
+    pub rt_reads: u64,
+    /// Callbacks other than reads and playback requests that arrived on a thread inside a realtime scope, or
+    /// on a thread the header does not allow: refused before any lookup (process-wide).
+    pub misthreaded: u64,
     /// Calls the plug-in made with a controller ref that no controller holds any more (process-wide).
     pub late_calls: u64,
     /// Controllers whose last holder was dropped off the thread they were made on: they are leaked
@@ -44,11 +57,17 @@ pub struct Counts {
 pub(crate) static LATE_CALLS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static LEAKED_CONTROLLERS: AtomicU64 = AtomicU64::new(0);
 
-/// Callbacks that arrived on a thread inside a realtime scope and were refused before any lookup.
-pub(crate) static RT_CALLS: AtomicU64 = AtomicU64::new(0);
+/// Callbacks that arrived on a thread the header does not allow and were refused before any lookup.
+pub(crate) static MISTHREADED: AtomicU64 = AtomicU64::new(0);
+/// Audio reads on a thread inside a realtime scope.
+pub(crate) static RT_READS: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn rt_call() {
-    RT_CALLS.fetch_add(1, Ordering::Relaxed);
+pub(crate) fn misthreaded() {
+    MISTHREADED.fetch_add(1, Ordering::Relaxed);
+}
+
+pub(crate) fn rt_read() {
+    RT_READS.fetch_add(1, Ordering::Relaxed);
 }
 
 pub(crate) fn late_call() {
@@ -61,6 +80,8 @@ pub(crate) struct Counters {
     pub(crate) stale_refs: SharedCounter<u64>,
     pub(crate) panicked: SharedCounter<u64>,
     pub(crate) read_failures: SharedCounter<u64>,
+    pub(crate) concurrent_reads: SharedCounter<u64>,
+    pub(crate) outside_model_call: SharedCounter<u64>,
     pub(crate) model_updates_outside: SharedCounter<u64>,
     pub(crate) bad_arguments: SharedCounter<u64>,
     pub(crate) bad_read_lengths: SharedCounter<u64>,
@@ -74,6 +95,8 @@ impl Counters {
             stale_refs: SharedCounter::new(),
             panicked: SharedCounter::new(),
             read_failures: SharedCounter::new(),
+            concurrent_reads: SharedCounter::new(),
+            outside_model_call: SharedCounter::new(),
             model_updates_outside: SharedCounter::new(),
             bad_arguments: SharedCounter::new(),
             bad_read_lengths: SharedCounter::new(),
@@ -87,11 +110,15 @@ impl Counters {
             stale_refs: self.stale_refs.get(),
             panicked: self.panicked.get(),
             read_failures: self.read_failures.get(),
+            concurrent_reads: self.concurrent_reads.get(),
+            outside_model_call: self.outside_model_call.get(),
             model_updates_outside: self.model_updates_outside.get(),
             bad_arguments: self.bad_arguments.get(),
             bad_read_lengths: self.bad_read_lengths.get(),
             late_archive_calls: self.late_archive_calls.get(),
             concurrent_archive_calls: self.concurrent_archive_calls.get(),
+            rt_reads: RT_READS.load(Ordering::Relaxed),
+            misthreaded: MISTHREADED.load(Ordering::Relaxed),
             late_calls: LATE_CALLS.load(Ordering::Relaxed),
             leaked_controllers: LEAKED_CONTROLLERS.load(Ordering::Relaxed),
         }

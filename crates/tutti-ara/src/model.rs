@@ -767,6 +767,14 @@ impl Edit<'_> {
             },
         )?;
         record.pending.lock().forget(Target::Source(id));
+        // The plug-in destroys its readers before the source; one it forgot goes with the source (dropped with
+        // no lock held).
+        let leftover = record
+            .tables
+            .lock()
+            .readers
+            .drain_where(|slot| slot.source == id);
+        drop(leftover);
         Ok(())
     }
 

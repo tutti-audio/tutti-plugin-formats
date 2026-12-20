@@ -5,7 +5,9 @@
 //! is gone. No lock in it is held across a plug-in call: a callback the plug-in makes from inside a call takes
 //! the same locks, and `tutti_rt_lock::Mutex` is not re-entrant.
 
+use crate::HostServices;
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -130,8 +132,8 @@ pub(crate) struct Tables {
     pub(crate) sources: ObjectTable<AudioSourceId, SourceMeta>,
     pub(crate) modifications: ObjectTable<AudioModificationId, ModificationMeta>,
     pub(crate) regions: ObjectTable<PlaybackRegionId, RegionMeta>,
-    /// The readers the default audio access handed out: a reader's ref holds its format, the entry its life.
-    pub(crate) readers: Slab<()>,
+    /// The readers the app's audio access made: a reader's ref holds its format, the entry its life.
+    pub(crate) readers: Slab<Arc<crate::audio::ReaderSlot>>,
     /// The persistent ids of the audio sources and of the audio modifications: each unique within its kind.
     pub(crate) source_persistent_ids: HashSet<PersistentIdBuf>,
     pub(crate) modification_persistent_ids: HashSet<PersistentIdBuf>,
@@ -181,6 +183,10 @@ pub(crate) struct Record {
     pub(crate) cycle: Mutex<RestoreCycle>,
     /// Content readers the app holds open (`mem::forget` leaves them counted).
     pub(crate) open_readers: AtomicU32,
+    /// Plug-in calls the model thread is inside (the audio readers may be made only then).
+    pub(crate) in_call: AtomicU32,
+    /// What the app gave: the audio access.
+    pub(crate) services: HostServices,
     guard: PanicCounter<u64>,
     /// An edit cycle is open (or was left open by a forgotten guard).
     pub(crate) editing: AtomicBool,
@@ -208,6 +214,7 @@ impl Record {
         supported_transformations: TransformationFlags,
         thread: MainThreadId,
         host_instance: Box<sys::ARADocumentControllerHostInstance>,
+        services: HostServices,
     ) -> Self {
         let counters = Counters::new();
         let guard = PanicCounter::new(counters.panicked.clone());
@@ -221,12 +228,15 @@ impl Record {
             thread,
             host_instance,
             instance: OnceLock::new(),
-            tables: Mutex::new(Tables::new()),
-            pending: Mutex::new(Pending::default()),
+            // Both are taken from the plug-in's threads, so built initialized.
+            tables: Mutex::new_initialized(Tables::new()),
+            pending: Mutex::new_initialized(Pending::default()),
             counters,
             archive: Guarded::new(),
             cycle: Mutex::new_initialized(RestoreCycle::default()),
             open_readers: AtomicU32::new(0),
+            in_call: AtomicU32::new(0),
+            services,
             guard,
             editing: AtomicBool::new(false),
             in_notify: AtomicBool::new(false),
@@ -239,6 +249,7 @@ impl Record {
     /// plug-in written in Rust can, and the app's callbacks run inside these calls.
     pub(crate) fn call<R>(&self, call: &'static str, body: impl FnOnce() -> R) -> Result<R, Error> {
         let _operation = Operation::enter(call);
+        let _inside = InCall::enter(&self.in_call);
         self.guard.run(body).map_err(|payload| {
             let reason = payload.message().to_owned();
             dispose(payload);
@@ -301,6 +312,22 @@ impl Record {
 
     pub(crate) fn editing(&self) -> bool {
         self.editing.load(Ordering::Acquire)
+    }
+}
+
+/// Counts a plug-in call of the model thread while it runs.
+struct InCall<'a>(&'a AtomicU32);
+
+impl<'a> InCall<'a> {
+    fn enter(count: &'a AtomicU32) -> Self {
+        count.fetch_add(1, Ordering::AcqRel);
+        Self(count)
+    }
+}
+
+impl Drop for InCall<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 

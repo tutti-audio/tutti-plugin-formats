@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::audio::ReadFailure;
 use crate::value::{
     AnalysisState, AudioModificationId, AudioSourceId, ContentUpdateFlags, ModificationTime,
     PlaybackRegionId, PlaybackTime, Progress, TimeRange,
@@ -42,15 +43,24 @@ pub struct Notices {
     pub archiving: Option<Progress>,
     /// The latest progress of restoring an archive.
     pub unarchiving: Option<Progress>,
+    /// The reads and reader creations the app's audio access failed, oldest first (the newest
+    /// [`MAX_READ_FAILURES`] are kept; [`Counts::read_failures`](crate::Counts::read_failures) counts all).
+    pub read_failures: Vec<ReadFailure>,
 }
 
 impl Notices {
     /// Whether nothing changed.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.analysis.is_empty() && self.archiving.is_none() && self.unarchiving.is_none()
+        self.analysis.is_empty()
+            && self.archiving.is_none()
+            && self.unarchiving.is_none()
+            && self.read_failures.is_empty()
     }
 }
+
+/// The most failures of the audio access [`Notices`] keeps.
+pub const MAX_READ_FAILURES: usize = 32;
 
 /// The content of an object the plug-in reads changed: the host should treat it as modified (and saved
 /// state as dirty).
@@ -155,6 +165,7 @@ pub(crate) struct Pending {
     analysis: Vec<AnalysisNotice>,
     archiving: Option<Progress>,
     unarchiving: Option<Progress>,
+    read_failures: Vec<ReadFailure>,
 }
 
 impl Pending {
@@ -200,6 +211,21 @@ impl Pending {
         self.archiving = Some(progress);
     }
 
+    /// Records a failure of the app's audio access, keeping the newest [`MAX_READ_FAILURES`].
+    pub(crate) fn push_read_failure(
+        &mut self,
+        source: AudioSourceId,
+        error: &crate::audio::ReadError,
+    ) {
+        if self.read_failures.len() == MAX_READ_FAILURES {
+            self.read_failures.remove(0);
+        }
+        self.read_failures.push(ReadFailure {
+            source,
+            reason: error.to_string(),
+        });
+    }
+
     pub(crate) fn set_unarchiving(&mut self, progress: Progress) {
         self.unarchiving = Some(progress);
     }
@@ -218,6 +244,7 @@ impl Pending {
             analysis: std::mem::take(&mut self.analysis),
             archiving: self.archiving.take(),
             unarchiving: self.unarchiving.take(),
+            read_failures: std::mem::take(&mut self.read_failures),
         }
     }
 
@@ -228,6 +255,7 @@ impl Pending {
         }
         if let Target::Source(id) = target {
             self.analysis.retain(|n| n.source != id);
+            self.read_failures.retain(|f| f.source != id);
         }
     }
 }

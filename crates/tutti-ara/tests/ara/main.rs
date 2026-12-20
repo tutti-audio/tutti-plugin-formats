@@ -9,6 +9,7 @@
 )]
 
 mod archive;
+mod audio;
 mod edit;
 mod host_side;
 mod init;

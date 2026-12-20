@@ -1,9 +1,9 @@
 //! Edit cycles, the model calls and the lifetime rules.
 
 use tutti_ara::{
-    AudioModificationId, AudioModificationProperties, AudioSourceId, ErrorKind, HostServices,
-    ModificationTime, MusicalContextId, MusicalContextProperties, PlaybackRegionId,
-    PlaybackRegionProperties, PlaybackTime, RegionSequenceId, RegionSequenceProperties, TimeRange,
+    AudioModificationId, AudioModificationProperties, AudioSourceId, ErrorKind, ModificationTime,
+    MusicalContextId, MusicalContextProperties, PlaybackRegionId, PlaybackRegionProperties,
+    PlaybackTime, RegionSequenceId, RegionSequenceProperties, TimeRange,
 };
 use tutti_units::Seconds;
 
@@ -22,7 +22,7 @@ const REGION: PlaybackRegionId = PlaybackRegionId::new(1);
 /// A controller with one object of each kind, wired, and the log cleared.
 fn graph(plug: &Plug) -> (tutti_ara::Initialized, tutti_ara::DocumentController) {
     let init = plug.initialize();
-    let mut controller = plug.controller(&init, HostServices::builder().build());
+    let mut controller = plug.controller(&init, builder().build());
     {
         let mut edit = controller.edit().unwrap();
         edit.create_musical_context(CONTEXT, &MusicalContextProperties::new().with_name("ctx"))
@@ -59,7 +59,7 @@ fn graph(plug: &Plug) -> (tutti_ara::Initialized, tutti_ara::DocumentController)
 fn the_edit_cycle_is_begin_calls_end_and_finish_notifies_after_it() {
     let plug = plug();
     let init = plug.initialize();
-    let mut controller = plug.controller(&init, HostServices::builder().build());
+    let mut controller = plug.controller(&init, builder().build());
     unsafe { ara_test_log_clear() };
     {
         let mut edit = controller.edit().unwrap();
@@ -99,7 +99,7 @@ fn the_edit_cycle_is_begin_calls_end_and_finish_notifies_after_it() {
 fn an_object_that_does_not_exist_is_refused_before_the_plug_in_is_reached() {
     let plug = plug();
     let init = plug.initialize();
-    let mut controller = plug.controller(&init, HostServices::builder().build());
+    let mut controller = plug.controller(&init, builder().build());
     unsafe { ara_test_log_clear() };
     let mut edit = controller.edit().unwrap();
     let error = edit
@@ -269,7 +269,7 @@ fn a_create_the_plug_in_answers_with_null_or_minus_one_is_malformed_and_leaves_n
         unsafe { ara_test_reset() };
         unsafe { ara_test_set_create_result(c"audio_source".as_ptr(), mode) };
         let init = plug.initialize();
-        let mut controller = plug.controller(&init, HostServices::builder().build());
+        let mut controller = plug.controller(&init, builder().build());
         let mut edit = controller.edit().unwrap();
         let error = edit
             .create_audio_source(SOURCE, &source_properties("src"))
@@ -287,7 +287,7 @@ fn a_controller_the_plug_in_refuses_gives_the_services_back() {
     let plug = plug();
     let init = plug.initialize();
     unsafe { ara_test_set_create_result(c"controller".as_ptr(), 1) };
-    let services = HostServices::builder().with_model_updates().build();
+    let services = builder().with_model_updates().build();
     let failed = init
         .create_controller(plug.main, services, &tutti_ara::DocumentProperties::new())
         .unwrap_err();
@@ -306,7 +306,7 @@ fn a_controller_interface_cut_inside_the_mandatory_calls_is_malformed() {
     let failed = init
         .create_controller(
             plug.main,
-            HostServices::builder().build(),
+            builder().build(),
             &tutti_ara::DocumentProperties::new(),
         )
         .unwrap_err();
@@ -429,7 +429,7 @@ fn the_structs_the_host_fills_carry_the_size_of_the_fields_the_binding_writes() 
     use tutti_ara_sys as sys;
     let plug = plug();
     let init = plug.initialize();
-    let mut controller = plug.controller(&init, HostServices::builder().build());
+    let mut controller = plug.controller(&init, builder().build());
     let created = &lines("createDocumentController")[0];
     assert_eq!(
         field(created, "props_struct_size"),
@@ -523,8 +523,7 @@ fn a_pending_dirty_record_of_an_object_the_host_destroys_is_dropped_and_a_live_o
 
     let plug = plug();
     let init = plug.initialize();
-    let mut controller =
-        plug.controller(&init, HostServices::builder().with_model_updates().build());
+    let mut controller = plug.controller(&init, builder().with_model_updates().build());
     {
         let mut edit = controller.edit().unwrap();
         edit.create_musical_context(CONTEXT, &MusicalContextProperties::new())
@@ -598,6 +597,6 @@ fn the_last_hold_dropped_off_the_model_thread_leaks_the_controller_and_counts_it
     assert_eq!(unsafe { ara_test_uninit_count() }, 0);
     // A controller made later reads the process-wide count.
     let init = plug.initialize();
-    let later = plug.controller(&init, HostServices::builder().build());
+    let later = plug.controller(&init, builder().build());
     assert_eq!(later.counts().leaked_controllers, 1);
 }

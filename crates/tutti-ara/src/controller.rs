@@ -96,6 +96,7 @@ impl Initialized {
             factory.supported_transformations(),
             main.thread(),
             host_instance,
+            services.clone(),
         ));
         let _ = record.key.set(key);
         registry::publish(key, Arc::clone(&record));
@@ -597,6 +598,18 @@ mod tests {
     use super::*;
     use crate::{AssertMode, Companion, Factory, Generation};
 
+    struct Silent;
+
+    impl crate::AudioAccess for Silent {
+        fn open(
+            &self,
+            _: crate::AudioSourceId,
+            _: crate::ReaderFormat,
+        ) -> Result<Box<dyn crate::AudioReader>, crate::ReadError> {
+            Err(crate::ReadError::new("no audio"))
+        }
+    }
+
     /// A controller over the C test plug-in. The plug-in's state is global: nextest runs one test per process.
     fn controller() -> (Initialized, DocumentController, MainThreadMarker) {
         // SAFETY: the test thread is the model thread of the controller it makes.
@@ -611,7 +624,7 @@ mod tests {
         let controller = init
             .create_controller(
                 main,
-                HostServices::builder().build(),
+                HostServices::builder(Silent).build(),
                 &DocumentProperties::new(),
             )
             .unwrap();

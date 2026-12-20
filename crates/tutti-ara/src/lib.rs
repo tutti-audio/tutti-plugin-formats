@@ -27,14 +27,18 @@
 //!
 //! ```no_run
 //! use tutti_ara::{
-//!     AssertMode, DocumentProperties, Factory, Generation, HostServices, MusicalContextId,
-//!     MusicalContextProperties,
+//!     AssertMode, AudioAccess, DocumentProperties, Factory, Generation, HostServices,
+//!     MusicalContextId, MusicalContextProperties,
 //! };
 //! use tutti_rt_main_thread::MainThreadMarker;
 //!
-//! fn build(factory: &Factory, main: MainThreadMarker) -> Result<(), tutti_ara::Error> {
+//! fn build(
+//!     factory: &Factory,
+//!     main: MainThreadMarker,
+//!     audio: impl AudioAccess,
+//! ) -> Result<(), tutti_ara::Error> {
 //!     let init = factory.initialize(main, Generation::V2_3Final, AssertMode::Count)?;
-//!     let services = HostServices::builder().with_model_updates().build();
+//!     let services = HostServices::builder(audio).with_model_updates().build();
 //!     let mut controller = init
 //!         .create_controller(main, services, &DocumentProperties::new().with_name("song"))
 //!         .map_err(tutti_ara::Error::from)?;
@@ -63,12 +67,11 @@
 //!
 //! # Not in this piece
 //!
-//! Audio access and archiving have default answers (see [`host`](mod@host)); content readers and analysis,
-//! `store` and `restore`, plug-in instance roles, the head and tail time and the playback requests come with
-//! later pieces.
+//! Plug-in instance roles and the head and tail time come with a later piece.
 
 mod archive;
 mod assertion;
+mod audio;
 mod controller;
 mod counts;
 pub mod error;
@@ -85,10 +88,11 @@ mod value;
 
 pub use archive::{ArchiveInfo, RestoreFilter, StoreFilter};
 pub use assertion::{AssertCounts, AssertMode, Assertion};
+pub use audio::{AudioAccess, AudioBuffers, AudioReader, ReadError, ReadFailure, ReaderFormat};
 pub use controller::{BoundValue, DocumentController, Edit};
 pub use counts::Counts;
 pub use error::{CloseError, CreateError, Error, ErrorKind};
-pub use events::{AnalysisNotice, Event, Events, ModelUpdate, Notices};
+pub use events::{AnalysisNotice, Event, Events, MAX_READ_FAILURES, ModelUpdate, Notices};
 pub use factory::{Companion, Factory, Initialized, Keep};
 pub use host::{HostServices, HostServicesBuilder};
 pub use properties::{
