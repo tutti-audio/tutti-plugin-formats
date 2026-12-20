@@ -49,6 +49,10 @@ pub mod dx_ext {
     pub const PROCESS_HOLD: u32 = 1 << 8;
     /// The receiver calls `closeQueue` (the last opened queue) from inside `onDataExchangeBlocksReceived`.
     pub const CLOSE_IN_RECEIVER: u32 = 1 << 9;
+    /// The gain effect's separate controller is a minimal one that answers `IDataExchangeReceiver` itself (the
+    /// way the SDK's sample does): the receiver is not the component, and `queueOpened`, the blocks and
+    /// `queueClosed` reach it. The instrument and the other classes are unchanged.
+    pub const RECEIVER_ON_GAIN_CONTROLLER: u32 = 1 << 10;
 }
 
 /// The bits of [`tutti_test_set_dx`](crate::tutti_test_set_dx)'s `fault`: calls that break the header.
@@ -81,6 +85,9 @@ pub mod dx_fault {
     pub const FREE_UNKNOWN_QUEUE: u64 = 1 << 12;
     /// `process` frees block 0 without having locked it.
     pub const FREE_NOT_LOCKED: u64 = 1 << 13;
+    /// `openQueue` passes the component's `IComponent` face as the processor: the same object as its
+    /// `IAudioProcessor`, at another address. Not a mistake: the host takes it.
+    pub const PROCESSOR_OTHER_FACE: u64 = 1 << 14;
 }
 
 /// The kinds of [`tutti_test_dx_call`](crate::tutti_test_dx_call). Each makes a [`kind::DX_CALL`] record
@@ -126,6 +133,7 @@ static CONFIG: [AtomicU32; 5] = [
 static QUEUE: AtomicU32 = AtomicU32::new(INVALID);
 static BLOCK_SEQ: AtomicU64 = AtomicU64::new(0);
 static PROCESSOR: AtomicPtr<IAudioProcessor> = AtomicPtr::new(std::ptr::null_mut());
+static COMPONENT_FACE: AtomicPtr<IAudioProcessor> = AtomicPtr::new(std::ptr::null_mut());
 static HANDLER: Mutex<Option<Held<IDataExchangeHandler>>> = Mutex::new(None);
 static HANDLER_PTR: AtomicPtr<IDataExchangeHandler> = AtomicPtr::new(std::ptr::null_mut());
 /// The size of a block of the last opened queue (what `queueOpened` was told).
@@ -192,8 +200,9 @@ pub(crate) fn receiver_denied(gain: bool, iid: &Guid) -> bool {
 }
 
 /// Keeps the processor face of the component just initialized: what `openQueue` is given.
-pub(crate) fn remember_processor(processor: *mut IAudioProcessor) {
+pub(crate) fn remember_processor(processor: *mut IAudioProcessor, component: *mut IAudioProcessor) {
     PROCESSOR.store(processor, Ordering::SeqCst);
+    COMPONENT_FACE.store(component, Ordering::SeqCst);
 }
 
 /// Forgets it if it is the one kept (the component is gone).
@@ -255,6 +264,8 @@ unsafe fn open() -> Option<(tresult, i64)> {
     }
     let processor = if fault(dx_fault::PROCESSOR_NULL) {
         std::ptr::null_mut()
+    } else if fault(dx_fault::PROCESSOR_OTHER_FACE) {
+        COMPONENT_FACE.load(Ordering::SeqCst)
     } else {
         PROCESSOR.load(Ordering::SeqCst)
     };
@@ -528,7 +539,7 @@ pub(crate) unsafe fn on_message(message: &ComRef<'_, IMessage>) {
 }
 
 /// The receiver half, called by the host on the component that is its own controller.
-pub(crate) unsafe fn on_queue_opened(context: u32, size: u32, background: *mut TBool) {
+pub(crate) unsafe fn on_queue_opened(role: u32, context: u32, size: u32, background: *mut TBool) {
     OPENED_SIZE.store(size, Ordering::SeqCst);
     let want = ext(dx_ext::BACKGROUND);
     if !background.is_null() {
@@ -539,13 +550,20 @@ pub(crate) unsafe fn on_queue_opened(context: u32, size: u32, background: *mut T
         i64::from(context),
         i64::from(size),
         i64::from(want),
-        0.0,
+        f64::from(role),
         0.0,
     );
 }
 
-pub(crate) unsafe fn on_queue_closed(context: u32) {
-    push(kind::DX_CLOSED, i64::from(context), 0, 0, 0.0, 0.0);
+pub(crate) unsafe fn on_queue_closed(role: u32, context: u32) {
+    push(
+        kind::DX_CLOSED,
+        i64::from(context),
+        0,
+        0,
+        f64::from(role),
+        0.0,
+    );
 }
 
 pub(crate) unsafe fn on_blocks(
@@ -603,11 +621,110 @@ impl IDataExchangeReceiverTrait for crate::component::Comp {
         block_size: u32,
         dispatch_on_background: *mut TBool,
     ) {
-        on_queue_opened(user_context_id, block_size, dispatch_on_background);
+        on_queue_opened(
+            self.info.role,
+            user_context_id,
+            block_size,
+            dispatch_on_background,
+        );
     }
 
     unsafe fn queueClosed(&self, user_context_id: u32) {
-        on_queue_closed(user_context_id);
+        on_queue_closed(self.info.role, user_context_id);
+    }
+
+    unsafe fn onDataExchangeBlocksReceived(
+        &self,
+        user_context_id: u32,
+        num_blocks: u32,
+        blocks: *mut DataExchangeBlock,
+        on_background_thread: TBool,
+    ) {
+        on_blocks(user_context_id, num_blocks, blocks, on_background_thread);
+    }
+}
+
+/// The gain effect's controller under [`dx_ext::RECEIVER_ON_GAIN_CONTROLLER`]: an edit controller with the
+/// connection point and the receiver, and nothing else.
+pub(crate) struct RecvCtrl {
+    pub(crate) info: crate::object::Info,
+}
+
+impl RecvCtrl {
+    pub(crate) fn new() -> Self {
+        Self {
+            info: crate::object::Info::new(crate::record::role::CONTROLLER),
+        }
+    }
+}
+
+impl Drop for RecvCtrl {
+    fn drop(&mut self) {
+        self.info.destroyed();
+    }
+}
+
+impl tutti_vst3_sys::Class for RecvCtrl {
+    type Interfaces = (
+        tutti_vst3_sys::Steinberg::Vst::IEditController,
+        tutti_vst3_sys::Steinberg::Vst::IConnectionPoint,
+        tutti_vst3_sys::Steinberg::Vst::IDataExchangeReceiver,
+    );
+}
+
+impl crate::com::Obj for RecvCtrl {}
+
+/// Whether the gain controller the factory makes is the receiving one.
+pub(crate) fn controller_receives() -> bool {
+    ext(dx_ext::RECEIVER_ON_GAIN_CONTROLLER)
+}
+
+impl tutti_vst3_sys::Steinberg::IPluginBaseTrait for RecvCtrl {
+    unsafe fn initialize(&self, context: *mut tutti_vst3_sys::Steinberg::FUnknown) -> tresult {
+        crate::controller::on_initialize(&self.info, context, 2)
+    }
+    unsafe fn terminate(&self) -> tresult {
+        crate::controller::on_terminate(&self.info)
+    }
+}
+
+crate::controller::edit_controller!(RecvCtrl);
+
+impl IConnectionPointTrait for RecvCtrl {
+    unsafe fn connect(
+        &self,
+        other: *mut tutti_vst3_sys::Steinberg::Vst::IConnectionPoint,
+    ) -> tresult {
+        crate::conn::connect(&self.info, other)
+    }
+    unsafe fn disconnect(
+        &self,
+        other: *mut tutti_vst3_sys::Steinberg::Vst::IConnectionPoint,
+    ) -> tresult {
+        crate::conn::disconnect(&self.info, other)
+    }
+    unsafe fn notify(&self, message: *mut IMessage) -> tresult {
+        crate::conn::notify(&self.info, message)
+    }
+}
+
+impl IDataExchangeReceiverTrait for RecvCtrl {
+    unsafe fn queueOpened(
+        &self,
+        user_context_id: u32,
+        block_size: u32,
+        dispatch_on_background: *mut TBool,
+    ) {
+        on_queue_opened(
+            crate::record::role::CONTROLLER,
+            user_context_id,
+            block_size,
+            dispatch_on_background,
+        );
+    }
+
+    unsafe fn queueClosed(&self, user_context_id: u32) {
+        on_queue_closed(crate::record::role::CONTROLLER, user_context_id);
     }
 
     unsafe fn onDataExchangeBlocksReceived(

@@ -251,7 +251,7 @@ bitflags! {
         const FDS = 1 << 4;
         /// A plugin sent a data-exchange block (`freeBlock` with `sendToController`): deliver it with
         /// [`Plugin::dispatch_data`](crate::plugin::Plugin::dispatch_data) or
-        /// [`Plugin::take_data_job`](crate::plugin::Plugin::take_data_job).
+        /// [`Plugin::data_job`](crate::plugin::Plugin::data_job).
         const DATA_BLOCKS = 1 << 5;
     }
 }

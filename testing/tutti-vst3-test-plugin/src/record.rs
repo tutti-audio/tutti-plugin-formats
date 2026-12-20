@@ -401,9 +401,9 @@ pub mod kind {
     /// answer of the extra `freeBlock` a fault made (-1 if none).
     pub const DX_LOCK: u32 = 141;
     /// The receiver's `queueOpened`: `a` the user context, `b` the block size, `c` 1 if it asked for a
-    /// background thread.
+    /// background thread, `x` the role of the object that was called ([`role`](crate::record::role)).
     pub const DX_OPENED: u32 = 142;
-    /// The receiver's `queueClosed`: `a` the user context.
+    /// The receiver's `queueClosed`: `a` the user context, `x` the role of the object that was called.
     pub const DX_CLOSED: u32 = 143;
     /// The receiver's `onDataExchangeBlocksReceived`: `a` the user context, `b` the block count, `c` its
     /// `onBackgroundThread` argument, `x` the first block's sequence number, `y` the last's. The record's

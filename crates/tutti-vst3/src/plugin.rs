@@ -564,7 +564,7 @@ impl Inner {
         {
             // The receiver of a two-component plugin is its controller's, and of a single-component one the
             // component's own: known before the plugin can ask for a queue (it may in `connect`).
-            self.exchange.arm(self.processor().as_ptr(), receiver);
+            self.exchange.arm(receiver);
         }
         if let Some(controller) = &self.controller {
             let ids = read_param_ids(&controller.ptr)?;
@@ -867,7 +867,9 @@ impl<S: State> Plugin<S> {
 
     /// How many data-exchange calls the binding declined though they were well formed: an `openQueue` or
     /// `closeQueue` while the plugin is active, one over the host's
-    /// [limit](crate::ext::data_exchange::DataExchangeLimit), or one the plugin's controller cannot receive.
+    /// [limit](crate::ext::data_exchange::DataExchangeLimit), one the plugin's controller cannot receive, and a
+    /// `closeQueue` of a queue from inside its own receiver's delivery (answered `kResultFalse`: the delivery
+    /// is on the stack, and closing under it would wait for itself).
     /// Cumulative, never reset. See [`ext::data_exchange`](crate::ext::data_exchange).
     #[must_use]
     pub fn data_refused(&self) -> u64 {
@@ -2064,7 +2066,7 @@ impl<S: Main> Plugin<S> {
     /// thread: the number of blocks and queues. Call it when [`Notices::changed`] holds
     /// [`Changed::DATA_BLOCKS`](crate::host::Changed::DATA_BLOCKS), or whenever convenient: with nothing
     /// waiting it does nothing. The receivers run on this thread, inside this call. A queue whose receiver
-    /// asked for a background thread is delivered by a [`DataJob`] ([`take_data_job`](Self::take_data_job)).
+    /// asked for a background thread is delivered by a [`DataJob`] ([`data_job`](Self::data_job)).
     /// See [`ext::data_exchange`](crate::ext::data_exchange).
     pub fn dispatch_data(&mut self) -> DataDispatch {
         self.inner.exchange.dispatch()
@@ -2072,11 +2074,11 @@ impl<S: Main> Plugin<S> {
 
     /// The delivery of the blocks the queues whose receivers asked for a background thread have waiting, as an
     /// inert value the app runs on a thread of its choice ([`DataJob::run`]); `None` when no such queue has a
-    /// block waiting. The binding starts no thread.
+    /// block waiting. The binding starts no thread. It makes a job and takes nothing from the plugin.
     ///
-    /// A second job taken before the first ran covers the same blocks: whichever runs first delivers them
+    /// A second job made before the first ran covers the same blocks: whichever runs first delivers them
     /// and the other finds none. See [`ext::data_exchange`](crate::ext::data_exchange).
-    pub fn take_data_job(&mut self) -> Option<DataJob> {
+    pub fn data_job(&mut self) -> Option<DataJob> {
         let queues = self.inner.exchange.background_pending();
         (!queues.is_empty()).then(|| DataJob::new(queues, self.inner.module.clone()))
     }

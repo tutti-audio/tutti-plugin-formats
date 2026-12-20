@@ -179,7 +179,10 @@ crate::extras::extras_component!(Comp);
 
 impl IPluginBaseTrait for Comp {
     unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {
-        crate::exchange::remember_processor(crate::com::face::<Comp, IAudioProcessor>(self));
+        crate::exchange::remember_processor(
+            crate::com::face::<Comp, IAudioProcessor>(self),
+            crate::com::face::<Comp, tutti_vst3_sys::Steinberg::Vst::IComponent>(self).cast(),
+        );
         on_initialize(&self.info, context, 1)
     }
     unsafe fn terminate(&self) -> tresult {

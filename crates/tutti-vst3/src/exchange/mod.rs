@@ -78,8 +78,7 @@ unsafe impl Sync for Memory {}
 impl Memory {
     /// `None` when the size does not fit or the allocator has none.
     fn new(block_size: u32, blocks: u32, alignment: u32) -> Option<Self> {
-        let stride = (block_size as usize).checked_next_multiple_of(alignment as usize)?;
-        let total = stride.checked_mul(blocks as usize)?;
+        let (stride, total) = Self::sizes(block_size, blocks, alignment)?;
         let layout = Layout::from_size_align(total, alignment as usize).ok()?;
         // SAFETY: the size is not 0 (the block size and the count are validated to be at least 1).
         let base = NonNull::new(unsafe { alloc_zeroed(layout) })?;
@@ -89,6 +88,13 @@ impl Memory {
             stride,
             blocks,
         })
+    }
+
+    /// The distance between two blocks and the bytes of all of them: what the allocation holds, padding
+    /// to the alignment included. `None` when it does not fit.
+    fn sizes(block_size: u32, blocks: u32, alignment: u32) -> Option<(usize, usize)> {
+        let stride = (block_size as usize).checked_next_multiple_of(alignment as usize)?;
+        Some((stride, stride.checked_mul(blocks as usize)?))
     }
 
     /// The first byte of block `id`; a pointer past the memory for an id the queue does not have (never
@@ -216,21 +222,15 @@ impl Queue {
     }
 
     fn info(&self) -> DataQueueInfo {
-        DataQueueInfo::from_parts(
-            self.user_context,
-            self.block_size,
-            self.flow.blocks(),
-            self.alignment,
-            self.background,
-            self.flow.pending(),
-        )
+        DataQueueInfo {
+            user_context: self.user_context,
+            block_size: self.block_size,
+            blocks: self.flow.blocks(),
+            alignment: self.alignment,
+            background: self.background,
+            pending: self.flow.pending(),
+        }
     }
-}
-
-/// What `openQueue` needs of the plugin: its processor's identity and its receiver.
-struct Target {
-    processor: usize,
-    receiver: Receiver,
 }
 
 /// One plugin instance's data-exchange host: the table of its open queues and the rules of its four calls.
@@ -240,7 +240,10 @@ pub(crate) struct Exchange {
     table: Table<Arc<Queue>>,
     /// The plugin is activated: it may not open or close a queue.
     active: AtomicBool,
-    target: MainCell<Option<Target>>,
+    /// Whether the app offered the exchange: the context answers `IDataExchangeHandler`.
+    offered: bool,
+    /// The plugin's receiver (its controller's), known once the controller is.
+    target: MainCell<Option<Receiver>>,
 }
 
 impl Exchange {
@@ -260,6 +263,7 @@ impl Exchange {
             shared,
             limit,
             table: Table::new(slots),
+            offered: offered.is_some(),
             active: AtomicBool::new(false),
             target: MainCell::new(main, None),
         }
@@ -267,20 +271,12 @@ impl Exchange {
 
     /// Whether the app offered the exchange.
     pub(crate) fn is_offered(&self) -> bool {
-        self.table.len() > 0
+        self.offered
     }
 
-    /// Records the plugin's processor and receiver, once the controller is known: `openQueue` is answered
-    /// from here on.
-    pub(crate) fn arm(
-        &self,
-        processor: *mut IAudioProcessor,
-        receiver: ComPtr<IDataExchangeReceiver>,
-    ) {
-        let target = Target {
-            processor: processor as usize,
-            receiver: Receiver(receiver),
-        };
+    /// Records the plugin's receiver, once the controller is known: `openQueue` is answered from here on.
+    pub(crate) fn arm(&self, receiver: ComPtr<IDataExchangeReceiver>) {
+        let target = Receiver(receiver);
         let _ = self.target.with(&self.shared, |slot| *slot = Some(target));
     }
 
@@ -303,7 +299,7 @@ impl Exchange {
     ///
     /// # Safety
     ///
-    /// `out_id` is null or writable; `processor` is only compared.
+    /// `out_id` is null or writable.
     pub(crate) unsafe fn open(
         &self,
         processor: *mut IAudioProcessor,
@@ -323,17 +319,16 @@ impl Exchange {
         if self.active.load(Ordering::SeqCst) {
             return self.refused(kResultFalse);
         }
-        let Some(Some((expected, receiver))) = self.target.with(&self.shared, |target| {
-            target
-                .as_ref()
-                .map(|t| (t.processor, Receiver(t.receiver.0.clone())))
+        let Some(Some(receiver)) = self.target.with(&self.shared, |target| {
+            target.as_ref().map(|t| Receiver(t.0.clone()))
         }) else {
             return self.refused(kInvalidArgument);
         };
-        if processor as usize != expected {
-            return self.malformed(kInvalidArgument);
-        }
-        if block_size == 0
+        // The processor is the plugin's way of saying who asks: this host has one plugin per context, so
+        // the pointer is not compared with anything (a face other than the one `queryInterface` gave out is
+        // as good); a null one is the one mistake the header lets the host see.
+        if processor.is_null()
+            || block_size == 0
             || blocks == 0
             || blocks > MAX_BLOCKS
             || alignment > MAX_ALIGNMENT
@@ -349,8 +344,10 @@ impl Exchange {
         let open = (0..self.table.len() as u32)
             .filter(|&id| self.table.is_open(id))
             .count();
-        let total = u64::from(block_size).saturating_mul(u64::from(blocks));
-        if total > self.limit.bytes as u64 || open >= self.table.len() {
+        // The limit is on what is allocated: blocks of a stride, padded to the alignment.
+        let fits = Memory::sizes(block_size, blocks, alignment)
+            .is_some_and(|(_, total)| total <= self.limit.bytes);
+        if !fits || open >= self.table.len() {
             return self.refused(kOutOfMemory);
         }
         let Some(memory) = Memory::new(block_size, blocks, alignment) else {
@@ -414,8 +411,7 @@ impl Exchange {
             None => return self.malformed(kResultFalse),
             Some(true) => {
                 // The receiver of this queue is on the stack: closing under it would wait for itself.
-                self.shared.refuse_borrowed();
-                return kResultFalse;
+                return self.refused(kResultFalse);
             }
             Some(false) => {}
         }
@@ -467,10 +463,14 @@ impl Exchange {
             self.shared.refuse_thread();
             return kResultFalse;
         }
-        let Some(queue) = self.table.get(queue_id) else {
-            return self.malformed(kInvalidArgument);
+        let released = {
+            let Some(queue) = self.table.get(queue_id) else {
+                return self.malformed(kInvalidArgument);
+            };
+            queue.flow.release(block_id, send)
+            // The guard drops here: the app's wake below runs with no reader inside the table.
         };
-        if queue.flow.release(block_id, send).is_err() {
+        if released.is_err() {
             return self.malformed(kResultFalse);
         }
         if send

@@ -193,6 +193,11 @@ impl IPluginFactoryTrait for Factory {
                 let s = i64::from(c.info.id >> 8);
                 (create(c), s)
             }
+            1 if crate::exchange::controller_receives() => {
+                let c = crate::exchange::RecvCtrl::new();
+                let s = i64::from(c.info.id >> 8);
+                (create(c), s)
+            }
             1 => {
                 let c = Ctrl::new();
                 let s = i64::from(c.info.id >> 8);
