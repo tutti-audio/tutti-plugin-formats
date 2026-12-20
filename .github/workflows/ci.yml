@@ -25,7 +25,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked
       # The tests open the test plugin's library, which cargo does not build for a dev-dependency (it builds the
       # rlib only): build it first. A missing library fails the tests, never skips them.
-      - run: cargo build -p tutti-clap-test-plugin --locked
+      - run: cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --locked
       - run: cargo nextest run --workspace --all-features --locked --no-tests=pass
       - run: cargo test --workspace --all-features --doc --locked
       # The examples are the crate's first read: they must keep building.
@@ -57,7 +57,7 @@ jobs:
           tool: nextest@0.9.145
       # The tests open the test plugin's library, which cargo does not build for a dev-dependency (it builds the
       # rlib only): build it first. A missing library fails the tests, never skips them.
-      - run: cargo build -p tutti-clap-test-plugin --locked
+      - run: cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --locked
       - run: cargo nextest run --workspace --all-features --locked --no-tests=pass
       - run: cargo test --workspace --all-features --doc --locked
 
@@ -71,8 +71,8 @@ jobs:
         with:
           command: check
 
-  # The notice words' wake protocol in tutti-clap's `notifier.rs`: its loom model checks every interleaving
-  # of a raise with a take.
+  # The notice words' wake protocol in tutti-clap's and tutti-vst3's `notifier.rs`, and tutti-vst3's role holder
+  # token: their loom models check every interleaving of a raise with a take.
   loom:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -85,6 +85,7 @@ jobs:
         with:
           key: loom
       - run: cargo test -p tutti-clap --release --lib loom_ --locked
+      - run: cargo test -p tutti-vst3 --release --lib loom_ --locked
 
   # The one job a branch rule requires: it fails when any job above did not succeed.
   result:

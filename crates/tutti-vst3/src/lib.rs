@@ -42,3 +42,7 @@ pub mod plugin;
 pub mod process;
 
 pub use error::{ActivateError, ConfigureError, DeactivateError, Error, ErrorKind, Operation};
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
