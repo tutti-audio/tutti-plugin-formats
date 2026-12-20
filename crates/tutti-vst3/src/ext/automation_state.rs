@@ -15,7 +15,7 @@ use bitflags::bitflags;
 use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::Vst::{IAutomationState, IAutomationStateTrait};
 
-use crate::error::{Error, Operation};
+use crate::error::{Error, ErrorKind, Operation};
 use crate::plugin::{Main, Parts};
 use crate::tresult::only_ok;
 
