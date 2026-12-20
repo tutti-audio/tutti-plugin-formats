@@ -136,7 +136,7 @@ fn the_plugin_is_told_the_block_it_is_given() {
 }
 
 #[test]
-fn the_aux_bus_is_added_only_when_it_is_active_though_its_buffer_is_always_passed() {
+fn the_aux_bus_is_added_only_when_it_is_active_and_an_inactive_one_is_given_a_silent_buffer() {
     for active in [false, true] {
         let lib = Lib::new();
         let plugin = make(&lib, GAIN_CLASS);
@@ -153,7 +153,15 @@ fn the_aux_bus_is_added_only_when_it_is_active_though_its_buffer_is_always_passe
             lib,
         };
         let mut io = Io::<f32>::new(FRAMES);
-        gain_block(&mut rig, &mut io, Opts::default());
+        let _ = rig.lib.records();
+        gain_block(
+            &mut rig,
+            &mut io,
+            Opts {
+                aux: active,
+                ..Opts::default()
+            },
+        );
         for c in 0..2 {
             for i in 0..FRAMES {
                 let aux = if active { aux_in(i) } else { 0.0 };
@@ -164,29 +172,59 @@ fn the_aux_bus_is_added_only_when_it_is_active_though_its_buffer_is_always_passe
                 );
             }
         }
+        // The plugin saw the aux bus either way: with the app's buffer, or the binding's silent one.
+        let aux_bus = rig
+            .lib
+            .of_kind(kind::PROCESS_BUS)
+            .into_iter()
+            .find(|r| r.a == 1 << 8)
+            .expect("the aux input bus");
+        assert_eq!(aux_bus.b & 0xFFFF, 1, "one channel");
+        assert_eq!(aux_bus.b >> 16, 1, "its pointer is set");
+        assert_eq!(
+            aux_bus.c,
+            if active { 0 } else { 1 },
+            "an inactive bus is flagged silent"
+        );
     }
 }
 
 #[test]
-fn a_block_without_a_buffer_for_every_audio_bus_is_refused() {
-    let mut rig = rig::<f32>(GAIN_CLASS);
-    let mut io = Io::<f32>::new(FRAMES);
-    let _ = rig.lib.records();
-    let mut audio = rig.processor.enter().unwrap();
-    audio.start_processing().unwrap();
-    let error = blocks::gain(
-        &mut audio,
-        &mut io,
-        Opts {
-            main_only: true,
-            ..Opts::default()
-        },
-    )
-    .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::InvalidInput);
-    assert_eq!(error.operation(), Operation::Process);
-    drop(audio);
-    assert!(rig.lib.of_kind(kind::PROCESS).is_empty());
+fn a_block_must_carry_a_buffer_for_each_active_bus_and_none_for_an_inactive_one() {
+    for (aux_active, pass_aux) in [(true, false), (false, true)] {
+        let lib = Lib::new();
+        let plugin = make(&lib, GAIN_CLASS);
+        let mut plugin = plugin.configure::<f32>(setup()).unwrap();
+        plugin.activate_default_buses().unwrap();
+        plugin
+            .activate_bus(MediaType::Audio, Direction::Input, 1, aux_active)
+            .unwrap();
+        let (events, changes) = capacities();
+        let (plugin, processor) = plugin.activate(events, changes).unwrap();
+        let mut rig = Rig {
+            processor,
+            plugin,
+            lib,
+        };
+        let mut io = Io::<f32>::new(FRAMES);
+        let _ = rig.lib.records();
+        let mut audio = rig.processor.enter().unwrap();
+        audio.start_processing().unwrap();
+        let error = blocks::gain(
+            &mut audio,
+            &mut io,
+            Opts {
+                aux: pass_aux,
+                ..Opts::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert_eq!(error.operation(), Operation::Process);
+        drop(audio);
+        assert!(rig.lib.of_kind(kind::PROCESS).is_empty());
+        assert_eq!(rig.processor.refused_blocks().total(), 1);
+    }
 }
 
 #[test]

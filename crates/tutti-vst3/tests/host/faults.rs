@@ -154,7 +154,8 @@ fn a_library_without_the_factory_symbol_is_incompatible() {
 }
 
 #[test]
-fn a_library_without_a_hook_the_os_requires_is_incompatible_and_one_without_an_optional_hook_loads() {
+fn a_library_without_a_hook_the_os_requires_is_incompatible_and_one_without_an_optional_hook_loads()
+{
     let (entry, exit, mandatory) = HOOKS;
     for name in [&entry[..], &exit[..]] {
         let lib = Lib::with_bytes(|bytes| rename_symbol(bytes, name, &broken(name)));

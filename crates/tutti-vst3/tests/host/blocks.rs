@@ -70,7 +70,7 @@ impl<F: Float> Io<F> {
     }
 }
 
-/// What a gain-effect block adds to the plain "main in, aux in, main out" block.
+/// What a gain-effect block adds to the plain "main in, main out" block.
 pub(crate) struct Opts<'a> {
     pub(crate) changes: &'a [ParamQueue<'a>],
     pub(crate) out_changes: Option<&'a mut OutChanges>,
@@ -79,8 +79,9 @@ pub(crate) struct Opts<'a> {
     pub(crate) main_silence: SilenceFlags,
     pub(crate) aux_silence: SilenceFlags,
     pub(crate) in_place: bool,
-    /// Pass the main input bus only: a block carries a buffer for every bus, so this is refused.
-    pub(crate) main_only: bool,
+    /// Also pass the aux input bus's buffer: the block carries a buffer for each active bus, and the aux bus
+    /// is active only when the test activated it.
+    pub(crate) aux: bool,
 }
 
 impl Default for Opts<'_> {
@@ -93,7 +94,7 @@ impl Default for Opts<'_> {
             main_silence: SilenceFlags::NONE,
             aux_silence: SilenceFlags::NONE,
             in_place: false,
-            main_only: false,
+            aux: false,
         }
     }
 }
@@ -116,7 +117,7 @@ pub(crate) fn gain<F: Float>(
         },
         AudioInput::Buffer(aux),
     ];
-    let inputs = &both[..if opts.main_only { 1 } else { 2 }];
+    let inputs = &both[..if opts.aux { 2 } else { 1 }];
     let mut outs = [AudioBufferMut::from(
         PlanesMut::new(&mut io.out, ChannelCount::STEREO).unwrap(),
     )];

@@ -24,8 +24,6 @@ use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_units::Normalized;
 
-use crate::text;
-
 /// An event channel: a bus's `channelCount` is not capped at 16, so the channel is a bus channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -621,8 +619,6 @@ impl Transport {
 pub(crate) mod codec {
     //! The conversion between [`Event`] and the C `Event`, and `Transport` and `ProcessContext`.
 
-    use std::ffi::c_void;
-
     use tutti_vst3_sys::Steinberg::Vst::Event_::EventTypes_::{
         kChordEvent, kDataEvent, kLegacyMIDICCOutEvent, kNoteExpressionIntValueEvent,
         kNoteExpressionTextEvent, kNoteExpressionValueEvent, kNoteOffEvent, kNoteOnEvent,
@@ -699,17 +695,27 @@ pub(crate) mod codec {
             Some((self.bytes[at..].as_ptr(), at))
         }
 
-        /// Copies `units` into the text arena, NUL-terminated.
-        pub(crate) fn push_units(&mut self, units: &[u16]) -> Option<(*const u16, usize)> {
-            let at = self.text_used;
-            let end = at.checked_add(units.len())?.checked_add(1)?;
-            if end > self.text.len() {
-                return None;
+        /// Validates `units` as UTF-16 and stores them as UTF-8 in the byte arena: the offset and the length in
+        /// bytes. Nothing is allocated.
+        pub(crate) fn push_utf16_as_utf8(
+            &mut self,
+            units: &[u16],
+        ) -> Result<(usize, usize), Refusal> {
+            let mut size = 0usize;
+            for c in char::decode_utf16(units.iter().copied()) {
+                size += c.map_err(|_| Refusal::Range)?.len_utf8();
             }
-            self.text[at..at + units.len()].copy_from_slice(units);
-            self.text[end - 1] = 0;
-            self.text_used = end;
-            Some((self.text[at..].as_ptr(), at))
+            let at = self.bytes_used;
+            let end = at.checked_add(size).ok_or(Refusal::Arena)?;
+            if end > self.bytes.len() {
+                return Err(Refusal::Arena);
+            }
+            let mut to = at;
+            for c in char::decode_utf16(units.iter().copied()).flatten() {
+                to += c.encode_utf8(&mut self.bytes[to..end]).len();
+            }
+            self.bytes_used = end;
+            Ok((at, size))
         }
 
         /// Encodes `text` as UTF-16 into the text arena.
@@ -781,7 +787,7 @@ pub(crate) mod codec {
                 raw.r#type = kNoteOnEvent as u16;
                 raw.__field0 = Event__type0 {
                     noteOn: NoteOnEvent {
-                        channel: n.channel.get() as i16,
+                        channel: i16::try_from(n.channel.get()).map_err(|_| Refusal::Channel)?,
                         pitch: pitch(n.pitch),
                         tuning: n.tuning,
                         velocity: n.velocity,
@@ -800,7 +806,7 @@ pub(crate) mod codec {
                 raw.r#type = kNoteOffEvent as u16;
                 raw.__field0 = Event__type0 {
                     noteOff: NoteOffEvent {
-                        channel: n.channel.get() as i16,
+                        channel: i16::try_from(n.channel.get()).map_err(|_| Refusal::Channel)?,
                         pitch: pitch(n.pitch),
                         velocity: n.velocity,
                         noteId: id(n.note_id)?,
@@ -818,7 +824,7 @@ pub(crate) mod codec {
                 raw.r#type = kPolyPressureEvent as u16;
                 raw.__field0 = Event__type0 {
                     polyPressure: PolyPressureEvent {
-                        channel: n.channel.get() as i16,
+                        channel: i16::try_from(n.channel.get()).map_err(|_| Refusal::Channel)?,
                         pitch: pitch(n.pitch),
                         pressure: n.pressure,
                         noteId: id(n.note_id)?,
@@ -919,6 +925,14 @@ pub(crate) mod codec {
         Ok(raw)
     }
 
+    /// A C event held by value. Its pointer fields are null (a stored output event) or point into the arena of
+    /// the object that holds it (an input event): data owned alongside, never another thread's.
+    #[derive(Clone, Copy)]
+    pub(crate) struct PlainEvent(pub(crate) RawEvent);
+
+    // SAFETY: see above: the pointers are followed only through the owning object, under its gate.
+    unsafe impl Send for PlainEvent {}
+
     /// What a plugin's event owns beyond the C struct: its payload, copied into the arenas.
     #[derive(Clone, Copy, Debug, Default)]
     pub(crate) struct Payload {
@@ -927,12 +941,15 @@ pub(crate) mod codec {
     }
 
     /// Validates a plugin's event and copies its payload into `arena`: the stored event has its pointers
-    /// zeroed and the offsets in `Payload` say where the copies are.
+    /// zeroed and the offsets in `Payload` say where the copies are (text is stored as UTF-8 in the byte
+    /// arena).
+    ///
+    /// Every check [`view`] relies on is made here, so a stored event always views.
     ///
     /// # Safety
     ///
-    /// `raw`'s pointer fields are the plugin's: valid for the lengths they state (checked here against null
-    /// and the arena).
+    /// `raw`'s pointer fields are the plugin's: valid for the lengths they state (the length is checked here
+    /// against the arena before any read, and the pointer against null).
     pub(crate) unsafe fn decode_into(
         raw: &RawEvent,
         arena: &mut Arena,
@@ -946,65 +963,94 @@ pub(crate) mod codec {
         let mut out = *raw;
         let mut payload = Payload::default();
         let ty = u32::from(raw.r#type);
-        // SAFETY: every union read below reads the member is the one the event's `type` names.
+        let type_id = |id: u32| {
+            NoteExpressionTypeId::new(id)
+                .map(|_| ())
+                .ok_or(Refusal::Range)
+        };
+        // SAFETY: every union read below reads the member the event's `type` names.
         unsafe {
             if ty == kNoteOnEvent as u32 {
                 let n = raw.__field0.noteOn;
                 check_note(n.channel, n.pitch, channel_count)?;
                 check_unit(n.velocity)?;
+                check_finite(n.tuning)?;
             } else if ty == kNoteOffEvent as u32 {
                 let n = raw.__field0.noteOff;
                 check_note(n.channel, n.pitch, channel_count)?;
                 check_unit(n.velocity)?;
+                check_finite(n.tuning)?;
             } else if ty == kPolyPressureEvent as u32 {
                 let n = raw.__field0.polyPressure;
                 check_note(n.channel, n.pitch, channel_count)?;
                 check_unit(n.pressure)?;
             } else if ty == kDataEvent as u32 {
                 let d = raw.__field0.data;
-                if d.size > 0 {
+                let size = d.size as usize;
+                if size > arena.bytes.len() {
+                    return Err(Refusal::Arena);
+                }
+                if size > 0 {
                     if d.bytes.is_null() {
                         return Err(Refusal::Range);
                     }
-                    let src = std::slice::from_raw_parts(d.bytes, d.size as usize);
+                    let src = std::slice::from_raw_parts(d.bytes, size);
                     let (_, at) = arena.push_bytes(src).ok_or(Refusal::Arena)?;
-                    payload.bytes = Some((at, d.size as usize));
+                    payload.bytes = Some((at, size));
                 }
                 out.__field0.data.bytes = std::ptr::null();
             } else if ty == kNoteExpressionValueEvent as u32 {
-                let v = raw.__field0.noteExpressionValue.value;
-                if !(0.0..=1.0).contains(&v) {
+                let e = raw.__field0.noteExpressionValue;
+                type_id(e.typeId)?;
+                if Normalized::new(e.value).is_none() {
                     return Err(Refusal::Range);
                 }
             } else if ty == kNoteExpressionTextEvent as u32 {
                 let t = raw.__field0.noteExpressionText;
+                type_id(t.typeId)?;
                 payload.text = Some(copy_text(arena, t.text, t.textLen as usize)?);
                 out.__field0.noteExpressionText.text = std::ptr::null();
+            } else if ty == kNoteExpressionIntValueEvent as u32 {
+                type_id(raw.__field0.noteExpressionIntValue.typeId)?;
             } else if ty == kChordEvent as u32 {
                 let c = raw.__field0.chord;
+                check_note_number(c.root)?;
+                check_note_number(c.bassNote)?;
                 payload.text = Some(copy_text(arena, c.text, usize::from(c.textLen))?);
                 out.__field0.chord.text = std::ptr::null();
             } else if ty == kScaleEvent as u32 {
                 let s = raw.__field0.scale;
+                check_note_number(s.root)?;
                 payload.text = Some(copy_text(arena, s.text, usize::from(s.textLen))?);
                 out.__field0.scale.text = std::ptr::null();
-            } else if ty != kNoteExpressionIntValueEvent as u32
-                && ty != kLegacyMIDICCOutEvent as u32
-            {
+            } else if ty != kLegacyMIDICCOutEvent as u32 {
                 return Err(Refusal::Range);
             }
         }
         Ok((out, payload))
     }
 
+    fn check_note_number(note: i16) -> Result<(), Refusal> {
+        if (0..=127).contains(&note) {
+            Ok(())
+        } else {
+            Err(Refusal::Range)
+        }
+    }
+
+    fn check_finite(x: f32) -> Result<(), Refusal> {
+        if x.is_finite() {
+            Ok(())
+        } else {
+            Err(Refusal::Range)
+        }
+    }
+
     fn check_note(channel: i16, pitch: i16, channels: u32) -> Result<(), Refusal> {
         if channel < 0 || channel as u32 >= channels {
             return Err(Refusal::Channel);
         }
-        if !(0..=127).contains(&pitch) {
-            return Err(Refusal::Range);
-        }
-        Ok(())
+        check_note_number(pitch)
     }
 
     fn check_unit(x: f32) -> Result<(), Refusal> {
@@ -1015,7 +1061,8 @@ pub(crate) mod codec {
         }
     }
 
-    /// Reads `len` units from `text` (never to a terminator), validates them and stores them.
+    /// Reads `len` UTF-16 units from `text` (never to a terminator), validates them and stores them as UTF-8
+    /// in the byte arena: the offset and the length in bytes.
     ///
     /// # Safety
     ///
@@ -1028,32 +1075,33 @@ pub(crate) mod codec {
         if len == 0 {
             return Ok((0, 0));
         }
+        // A text of `len` units has at most `3 * len` UTF-8 bytes; one that cannot fit the arena is refused
+        // before a slice of the plugin's memory is formed.
+        if len > arena.bytes.len() {
+            return Err(Refusal::Arena);
+        }
         if text.is_null() {
             return Err(Refusal::Range);
         }
-        // SAFETY: the caller's contract.
+        // SAFETY: the caller's contract; the length is bounded by the arena's.
         let units = unsafe { std::slice::from_raw_parts(text, len) };
-        if char::decode_utf16(units.iter().copied()).any(|c| c.is_err()) {
-            return Err(Refusal::Range);
-        }
-        let (_, at) = arena.push_units(units).ok_or(Refusal::Arena)?;
-        Ok((at, len))
+        arena.push_utf16_as_utf8(units)
     }
 
-    /// The public event of a stored one, borrowing the arenas. `None` for text that is not text (it was
-    /// checked when stored, so this does not happen).
+    /// The public event of a stored one, borrowing the byte arena. `None` for an event type `decode_into`
+    /// does not store (it refuses those, so this does not happen).
     pub(crate) fn view<'a>(
         raw: &RawEvent,
         payload: Payload,
         arena: &'a Arena,
-        text_buf: &'a mut String,
     ) -> Option<Event<'a>> {
         let ty = u32::from(raw.r#type);
         let note = |id: i32| NoteId::new(id);
-        let units = |p: Option<(usize, usize)>| {
-            p.map_or(&arena.text[..0], |(at, n)| &arena.text[at..at + n])
+        let stored = |p: Option<(usize, usize)>| {
+            p.map_or(&arena.bytes[..0], |(at, n)| &arena.bytes[at..at + n])
         };
-        // SAFETY: every union read below reads the member is the one the event's `type` names.
+        let text = |p: Option<(usize, usize)>| std::str::from_utf8(stored(p)).ok();
+        // SAFETY: every union read below reads the member the event's `type` names.
         let body = unsafe {
             if ty == kNoteOnEvent as u32 {
                 let n = raw.__field0.noteOn;
@@ -1084,16 +1132,13 @@ pub(crate) mod codec {
                 })
             } else if ty == kDataEvent as u32 {
                 let d = raw.__field0.data;
-                let bytes = payload
-                    .bytes
-                    .map_or(&arena.bytes[..0], |(at, n)| &arena.bytes[at..at + n]);
                 EventBody::Data {
                     kind: if d.r#type == 0 {
                         DataKind::SysEx
                     } else {
                         DataKind::Other(d.r#type)
                     },
-                    bytes,
+                    bytes: stored(payload.bytes),
                 }
             } else if ty == kNoteExpressionValueEvent as u32 {
                 let e = raw.__field0.noteExpressionValue;
@@ -1104,11 +1149,10 @@ pub(crate) mod codec {
                 })
             } else if ty == kNoteExpressionTextEvent as u32 {
                 let e = raw.__field0.noteExpressionText;
-                *text_buf = text::utf16(units(payload.text))?;
                 EventBody::NoteExpressionText {
                     type_id: NoteExpressionTypeId::new(e.typeId)?,
                     note: note(e.noteId),
-                    text: text_buf.as_str(),
+                    text: text(payload.text)?,
                 }
             } else if ty == kNoteExpressionIntValueEvent as u32 {
                 let e = raw.__field0.noteExpressionIntValue;
@@ -1119,20 +1163,18 @@ pub(crate) mod codec {
                 }
             } else if ty == kChordEvent as u32 {
                 let c = raw.__field0.chord;
-                *text_buf = text::utf16(units(payload.text))?;
                 EventBody::Chord(ChordEvent {
                     root: NoteNumber::new(c.root as u8)?,
                     bass: NoteNumber::new(c.bassNote as u8)?,
                     mask: c.mask as u16,
-                    name: text_buf.as_str(),
+                    name: text(payload.text)?,
                 })
             } else if ty == kScaleEvent as u32 {
                 let s = raw.__field0.scale;
-                *text_buf = text::utf16(units(payload.text))?;
                 EventBody::Scale(ScaleEvent {
                     root: NoteNumber::new(s.root as u8)?,
                     mask: s.mask as u16,
-                    name: text_buf.as_str(),
+                    name: text(payload.text)?,
                 })
             } else if ty == kLegacyMIDICCOutEvent as u32 {
                 let m = raw.__field0.midiCCOut;
@@ -1214,11 +1256,5 @@ pub(crate) mod codec {
             },
             samplesToNextClock: t.clock.unwrap_or(0),
         }
-    }
-
-    /// The `c_void` of a pointer, for the arenas' stable addresses.
-    #[allow(dead_code)]
-    pub(crate) fn erase<T>(p: *const T) -> *const c_void {
-        p.cast()
     }
 }

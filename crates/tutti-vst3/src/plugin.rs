@@ -42,7 +42,6 @@ use std::sync::MutexGuard;
 use tutti_buffers::{Float, FloatWidth};
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadMarker;
-use tutti_rt_metrics::CounterWriter;
 use tutti_rt_scope::ControlDrop;
 use tutti_units::{Latency, Losses, Normalized, ParamId, Samples};
 use tutti_vst3_sys::Steinberg::Vst::{
@@ -162,6 +161,12 @@ unsafe impl Send for PluginPtr {}
 // SAFETY: as above.
 unsafe impl Sync for PluginPtr {}
 
+/// The most buses of one media type and direction the binding reads from a plugin.
+const MAX_BUSES: usize = 4096;
+
+/// The most parameters the binding reads from a plugin.
+const MAX_PARAMS: usize = 1 << 20;
+
 /// What `activate` reads once: the buses of the plugin.
 #[derive(Clone, Debug)]
 struct Layout {
@@ -169,6 +174,12 @@ struct Layout {
     audio_out: Vec<u32>,
     event_in: Vec<u32>,
     event_out: Vec<u32>,
+    /// Whether each audio bus is active, and the bus indexes of the active ones in order: the blocks carry
+    /// buffers for those only.
+    active_in: Vec<bool>,
+    active_out: Vec<bool>,
+    idx_in: Vec<usize>,
+    idx_out: Vec<usize>,
     public: BusLayout,
 }
 
@@ -177,6 +188,10 @@ struct Tables {
     outputs: Box<[AudioBusBuffers]>,
     in_ptrs: Box<[Box<[*mut std::ffi::c_void]>]>,
     out_ptrs: Box<[Box<[*mut std::ffi::c_void]>]>,
+    /// What an inactive bus is given: one zeroed channel shared by every inactive input, and zeroed channels of
+    /// their own for each inactive output (a plugin may write to what it is given).
+    silent_in: Box<[u64]>,
+    silent_out: Box<[Box<[Box<[u64]>]>]>,
 }
 
 pub(crate) struct RoleState {
@@ -185,7 +200,7 @@ pub(crate) struct RoleState {
     last_system_time: Option<i64>,
     scratch: Scratch,
     tables: Tables,
-    refused: CounterWriter<Losses>,
+    refused: tutti_rt_metrics::SharedCounter<Losses>,
 }
 
 // SAFETY: the raw pointers of `Tables` point into the tables' own boxes; the state is touched only under the
@@ -202,6 +217,7 @@ pub(crate) struct Role {
     change_capacity: ChangeCapacity,
     refused_events: tutti_rt_metrics::SharedCounter<Losses>,
     refused_changes: tutti_rt_metrics::SharedCounter<Losses>,
+    refused_blocks: tutti_rt_metrics::SharedCounter<Losses>,
     state: Mutex<RoleState>,
 }
 
@@ -237,6 +253,8 @@ struct Inner {
     role: Option<Arc<Role>>,
     configured: Option<Configured>,
     layout: Option<BusLayout>,
+    /// The audio buses the app activated: `(is_output, index)`.
+    bus_active: std::collections::BTreeSet<(bool, usize)>,
     // Dropped after `destroy`: the plugin may call the host until then.
     _context: ComWrapper<HostContext>,
     _handler: ComWrapper<Handler>,
@@ -276,7 +294,13 @@ fn read_param_ids(controller: &ComPtr<IEditController>) -> Result<Vec<u32>, Erro
             "the controller counted a negative number of parameters",
         ));
     };
-    let mut ids = Vec::with_capacity(count);
+    if count > MAX_PARAMS {
+        return Err(Error::malformed(
+            Operation::ParamsInfo,
+            "the controller counted more parameters than any host supports",
+        ));
+    }
+    let mut ids = Vec::new();
     for index in 0..count {
         // SAFETY: an all-zero `ParameterInfo` is valid plain data.
         let mut info: ParameterInfo = unsafe { std::mem::zeroed() };
@@ -388,6 +412,7 @@ pub(crate) fn create(
         role: None,
         configured: None,
         layout: None,
+        bus_active: std::collections::BTreeSet::new(),
         _context: context,
         _handler: handler,
         module: factory.module.clone(),
@@ -853,6 +878,17 @@ impl fmt::Debug for RawInterface<'_> {
 
 // ---- reading the buses ----
 
+/// A bus index as the C ABI's `int32`.
+fn bus_index(operation: Operation, index: usize) -> Result<int32, Error> {
+    int32::try_from(index).map_err(|_| {
+        Error::new(
+            operation,
+            ErrorKind::InvalidInput,
+            "the bus index does not fit an int32",
+        )
+    })
+}
+
 fn media_raw(media: MediaType) -> i32 {
     match media {
         MediaType::Audio => 0,
@@ -925,11 +961,12 @@ impl Inner {
     }
 
     fn arrangement(&self, direction: Direction, index: usize) -> Result<SpeakerMask, Error> {
+        let index = bus_index(Operation::SetBusArrangements, index)?;
         let mut raw = 0u64;
         // SAFETY: `raw` is the plugin's out-parameter.
         let r = unsafe {
             self.processor()
-                .getBusArrangement(direction_raw(direction), index as int32, &mut raw)
+                .getBusArrangement(direction_raw(direction), index, &mut raw)
         };
         only_ok(
             Operation::SetBusArrangements,
@@ -942,7 +979,14 @@ impl Inner {
     /// Everything `activate` needs to know of the buses, read once.
     fn read_layout(&self) -> Result<Layout, Error> {
         let read = |media, direction| -> Result<Vec<BusInfo>, Error> {
-            (0..self.bus_count(media, direction)?)
+            let count = self.bus_count(media, direction)?;
+            if count > MAX_BUSES {
+                return Err(Error::malformed(
+                    Operation::BusInfo,
+                    "the component counted more buses than any host supports",
+                ));
+            }
+            (0..count)
                 .map(|i| self.bus_info(media, direction, i))
                 .collect()
         };
@@ -959,11 +1003,24 @@ impl Inner {
             event_inputs: event_in.iter().map(|b| b.channels).collect(),
             event_outputs: event_out.iter().map(|b| b.channels).collect(),
         };
+        let active = |output: bool, n: usize| -> Vec<bool> {
+            (0..n)
+                .map(|i| self.bus_active.contains(&(output, i)))
+                .collect()
+        };
+        let active_in = active(false, audio_in.len());
+        let active_out = active(true, audio_out.len());
+        let indexes =
+            |flags: &[bool]| -> Vec<usize> { (0..flags.len()).filter(|&i| flags[i]).collect() };
         Ok(Layout {
             audio_in: audio_in.iter().map(|b| b.channels).collect(),
             audio_out: audio_out.iter().map(|b| b.channels).collect(),
             event_in: public.event_inputs.clone(),
             event_out: public.event_outputs.clone(),
+            idx_in: indexes(&active_in),
+            idx_out: indexes(&active_out),
+            active_in,
+            active_out,
             public,
         })
     }
@@ -1092,7 +1149,21 @@ impl Inner {
         };
         let (inputs, in_ptrs) = table(&layout.audio_in);
         let (outputs, out_ptrs) = table(&layout.audio_out);
-        let (writer, _counter) = tutti_rt_metrics::counter::<Losses>();
+        // The buffers of the inactive buses: zeroed, sized for the largest block of either sample type.
+        let block = configured.setup.max_block.get();
+        let any_inactive_in = layout.active_in.iter().any(|a| !a);
+        let silent_in = vec![0u64; if any_inactive_in { block } else { 0 }].into_boxed_slice();
+        let silent_out = layout
+            .audio_out
+            .iter()
+            .zip(&layout.active_out)
+            .map(|(&channels, &active)| {
+                (0..if active { 0 } else { channels })
+                    .map(|_| vec![0u64; block].into_boxed_slice())
+                    .collect::<Box<[_]>>()
+            })
+            .collect::<Box<[_]>>();
+        let refused_blocks = tutti_rt_metrics::SharedCounter::<Losses>::new();
         // SAFETY: `[UI-thread & Setup Done]`.
         let r = unsafe { self.component().setActive(1) };
         only_ok(op, r, "the plugin refused setActive(true)")?;
@@ -1107,6 +1178,7 @@ impl Inner {
             change_capacity: changes,
             refused_events: (*scratch.refused_events).clone(),
             refused_changes: (*scratch.refused_changes).clone(),
+            refused_blocks: refused_blocks.clone(),
             state: Mutex::new_initialized(RoleState {
                 gone: false,
                 processing: false,
@@ -1117,8 +1189,10 @@ impl Inner {
                     outputs,
                     in_ptrs,
                     out_ptrs,
+                    silent_in,
+                    silent_out,
                 },
-                refused: writer,
+                refused: refused_blocks,
             }),
             layout: layout.clone(),
         });
@@ -1219,7 +1293,7 @@ impl<S: Pre> Plugin<S> {
     pub fn routing_info(&self, routing: &RoutingInfo) -> Result<Option<RoutingInfo>, Error> {
         let mut input = RawRouting {
             mediaType: media_raw(routing.media),
-            busIndex: i32::try_from(routing.bus).unwrap_or(i32::MAX),
+            busIndex: bus_index(Operation::BusInfo, routing.bus as usize)?,
             channel: routing
                 .channel
                 .and_then(|c| i32::try_from(c).ok())
@@ -1329,12 +1403,13 @@ impl<S: Pre> Plugin<S> {
         index: usize,
         active: bool,
     ) -> Result<(), Error> {
+        let index_raw = bus_index(Operation::ActivateBus, index)?;
         // SAFETY: `[UI-thread]`.
         let r = unsafe {
             self.inner.component().activateBus(
                 media_raw(media),
                 direction_raw(direction),
-                index as int32,
+                index_raw,
                 u8::from(active),
             )
         };
@@ -1342,7 +1417,16 @@ impl<S: Pre> Plugin<S> {
             Operation::ActivateBus,
             r,
             "the plugin refused to (de)activate the bus",
-        )
+        )?;
+        if media == MediaType::Audio {
+            let key = (direction == Direction::Output, index);
+            if active {
+                self.inner.bus_active.insert(key);
+            } else {
+                self.inner.bus_active.remove(&key);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1568,11 +1652,12 @@ impl Plugin<Active> {
                 "the plugin has no IAudioPresentationLatency",
             ));
         };
+        let bus = bus_index(op, bus)?;
         // SAFETY: `[UI-thread & Activated]`.
         let r = unsafe {
             p.setAudioPresentationLatencySamples(
                 direction_raw(direction),
-                bus as int32,
+                bus,
                 latency.get().get() as u32,
             )
         };
@@ -1666,6 +1751,12 @@ impl Processor {
     #[must_use]
     pub fn refused_events(&self) -> Losses {
         self.role.refused_events.get()
+    }
+
+    /// The blocks the binding refused before calling the plugin (`InvalidInput`): cumulative.
+    #[must_use]
+    pub fn refused_blocks(&self) -> Losses {
+        self.role.refused_blocks.get()
     }
 
     /// The parameter points the plugin wrote that the process lists refused: cumulative.
@@ -1862,13 +1953,6 @@ fn run_checked<F: Float>(
                 "the input events were made for another block length",
             ));
         }
-        let mut last = f64::NEG_INFINITY;
-        for timed in events.iter() {
-            if timed.value.ppq_position < last {
-                return Err(invalid("input events are not sorted by project position"));
-            }
-            last = timed.value.ppq_position;
-        }
     }
     if in_changes.len() > role.change_capacity.queues {
         return Err(invalid(
@@ -1906,11 +1990,15 @@ fn run_checked<F: Float>(
     }
     let layout = &role.layout;
     if !flush {
-        if audio_inputs.len() != layout.audio_in.len() {
-            return Err(invalid("the block's input buses differ from the plugin's"));
+        if audio_inputs.len() != layout.idx_in.len() {
+            return Err(invalid(
+                "the block's input buffers differ from the plugin's active input buses",
+            ));
         }
-        if audio_outputs.as_ref().map_or(0, |o| o.len()) != layout.audio_out.len() {
-            return Err(invalid("the block's output buses differ from the plugin's"));
+        if audio_outputs.as_ref().map_or(0, |o| o.len()) != layout.idx_out.len() {
+            return Err(invalid(
+                "the block's output buffers differ from the plugin's active output buses",
+            ));
         }
     }
     let tables = &mut state.tables;
@@ -1926,17 +2014,38 @@ fn run_checked<F: Float>(
             buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
         }
     } else {
+        // An inactive bus is given the binding's own zeroed buffers: a shared one for inputs (marked silent),
+        // channels of its own for outputs.
+        for (i, _) in layout.active_out.iter().enumerate().filter(|(_, a)| !**a) {
+            let channels = layout.audio_out[i] as usize;
+            let ptrs = &mut tables.out_ptrs[i];
+            for (c, slot) in ptrs.iter_mut().enumerate().take(channels) {
+                *slot = tables.silent_out[i][c].as_mut_ptr().cast();
+            }
+            let buf = &mut tables.outputs[i];
+            buf.numChannels = channels as i32;
+            buf.silenceFlags = 0;
+            buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
+        }
+        for (i, _) in layout.active_in.iter().enumerate().filter(|(_, a)| !**a) {
+            let channels = layout.audio_in[i] as usize;
+            let ptrs = &mut tables.in_ptrs[i];
+            for slot in ptrs.iter_mut().take(channels) {
+                *slot = tables.silent_in.as_ptr().cast_mut().cast();
+            }
+            let buf = &mut tables.inputs[i];
+            buf.numChannels = channels as i32;
+            buf.silenceFlags = SilenceFlags::first(channels).raw();
+            buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
+        }
         let mut empty: [crate::audio_buffer::AudioBufferMut<'_, F>; 0] = [];
         let outputs: &mut [crate::audio_buffer::AudioBufferMut<'_, F>] =
             match audio_outputs.as_deref_mut() {
                 Some(o) => o,
                 None => &mut empty,
             };
-        for (i, (output, ptrs)) in outputs
-            .iter_mut()
-            .zip(tables.out_ptrs.iter_mut())
-            .enumerate()
-        {
+        for (output, &i) in outputs.iter_mut().zip(&layout.idx_out) {
+            let ptrs = &mut tables.out_ptrs[i];
             let channels = output.planes.channels().count();
             if channels != layout.audio_out[i] as usize || output.planes.frames().get() != n {
                 return Err(invalid(
@@ -1951,13 +2060,10 @@ fn run_checked<F: Float>(
             buf.silenceFlags = 0;
             buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
         }
-        for (i, (input, ptrs)) in audio_inputs
-            .iter()
-            .zip(tables.in_ptrs.iter_mut())
-            .enumerate()
-        {
+        for (input, &i) in audio_inputs.iter().zip(&layout.idx_in) {
             let (channels, silence) = match input {
                 AudioInput::Buffer(b) => {
+                    let ptrs = &mut tables.in_ptrs[i];
                     let channels = b.planes.channels().count();
                     if channels != layout.audio_in[i] as usize || b.planes.frames().get() != n {
                         return Err(invalid(
@@ -1971,22 +2077,22 @@ fn run_checked<F: Float>(
                 }
                 AudioInput::InPlace => {
                     let channels = layout.audio_in[i] as usize;
-                    let Some(out) = tables.out_ptrs.get(i) else {
+                    if !layout.active_out.get(i).copied().unwrap_or(false)
+                        || layout.audio_out.get(i).copied() != Some(channels as u32)
+                    {
                         return Err(invalid(
-                            "an in-place input has no output bus of the same index",
+                            "an in-place input needs an active output bus of the same index and width",
                         ));
-                    };
-                    if layout.audio_out.get(i).copied() != Some(channels as u32) {
-                        return Err(invalid("an in-place pair differs in channels"));
                     }
-                    ptrs[..channels].copy_from_slice(&out[..channels]);
+                    let out = &tables.out_ptrs[i];
+                    tables.in_ptrs[i][..channels].copy_from_slice(&out[..channels]);
                     (channels, 0)
                 }
             };
             let buf = &mut tables.inputs[i];
             buf.numChannels = channels as i32;
             buf.silenceFlags = silence;
-            buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
+            buf.__field0.channelBuffers32 = tables.in_ptrs[i].as_mut_ptr().cast();
         }
     }
     state
@@ -2040,8 +2146,8 @@ fn run_checked<F: Float>(
     }
     // Read back the silence flags the plugin left on the outputs.
     if !flush && let Some(outputs) = audio_outputs.as_mut() {
-        for (output, buf) in outputs.iter_mut().zip(state.tables.outputs.iter()) {
-            output.silence = SilenceFlags::from_raw(buf.silenceFlags);
+        for (output, &i) in outputs.iter_mut().zip(&role.layout.idx_out) {
+            output.silence = SilenceFlags::from_raw(state.tables.outputs[i].silenceFlags);
         }
     }
     match (out_events.as_mut(), out_changes.as_mut()) {

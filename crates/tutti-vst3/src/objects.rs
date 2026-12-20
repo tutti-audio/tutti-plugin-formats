@@ -23,7 +23,7 @@ use tutti_vst3_sys::{Class, PinnedWrapper};
 
 use crate::events::Event as PubEvent;
 use crate::events::EventCapacity;
-use crate::events::codec::{self, Arena, Payload, Refusal};
+use crate::events::codec::{self, Arena, Payload, PlainEvent, Refusal};
 use crate::param_changes::{ChangeCapacity, ParamPoint, ParamQueue};
 use crate::process::{OutChanges, OutEvents};
 use crate::shared::Shared;
@@ -73,9 +73,9 @@ struct Guarded<T>(UnsafeCell<T>);
 // SAFETY: the value is touched only (a) by the role holder's thread outside a block, through `Scratch`
 // (which holds the role's lock), and (b) by a method of an object that `Gate::admit` let in, which is the same
 // thread inside a block. A plugin's call from another thread, or from outside a block, never reaches it.
-unsafe impl<T> Sync for Guarded<T> {}
+unsafe impl<T: Send> Sync for Guarded<T> {}
 // SAFETY: as above; the value moves with its owner only.
-unsafe impl<T> Send for Guarded<T> {}
+unsafe impl<T: Send> Send for Guarded<T> {}
 
 impl<T> Guarded<T> {
     fn new(value: T) -> Self {
@@ -97,7 +97,7 @@ impl<T> Guarded<T> {
 
 struct InEvents {
     gate: Arc<Gate>,
-    items: Guarded<Vec<Event>>,
+    items: Guarded<Vec<PlainEvent>>,
 }
 
 impl Class for InEvents {
@@ -122,7 +122,7 @@ impl IEventListTrait for InEvents {
         match usize::try_from(index).ok().and_then(|i| items.get(i)) {
             Some(item) => {
                 // SAFETY: `e` is non-null and the plugin's buffer for one `Event`.
-                unsafe { e.write(*item) };
+                unsafe { e.write(item.0) };
                 kResultOk
             }
             None => kResultFalse,
@@ -138,7 +138,7 @@ impl IEventListTrait for InEvents {
 
 #[derive(Clone, Copy)]
 struct Stored {
-    raw: Event,
+    raw: PlainEvent,
     payload: Payload,
 }
 
@@ -188,9 +188,10 @@ impl IEventListTrait for OutEventsObject {
         if state.items.len() >= state.capacity
             || raw.sampleOffset < 0
             || raw.sampleOffset >= frames.max(1)
-            || state.items.last().is_some_and(|last| {
-                raw.sampleOffset < last.raw.sampleOffset || raw.ppqPosition < last.raw.ppqPosition
-            })
+            || state
+                .items
+                .last()
+                .is_some_and(|last| raw.sampleOffset < last.raw.0.sampleOffset)
         {
             return refuse();
         }
@@ -199,7 +200,7 @@ impl IEventListTrait for OutEventsObject {
         match unsafe { codec::decode_into(&raw, &mut state.arena, self.buses, &self.channels) } {
             Ok((stored, payload)) => {
                 state.items.push(Stored {
-                    raw: stored,
+                    raw: PlainEvent(stored),
                     payload,
                 });
                 kResultOk
@@ -429,6 +430,11 @@ impl IParameterChangesTrait for ChangesOut {
         index: *mut int32,
     ) -> *mut IParamValueQueue {
         if !self.gate.admit() || id.is_null() {
+            return std::ptr::null_mut();
+        }
+        if !self.gate.want_changes.load(Ordering::Relaxed) {
+            // The app gave no list for the plugin's output: the refusal is counted, not hidden.
+            self.refused.add(Losses::refused(1));
             return std::ptr::null_mut();
         }
         // SAFETY: non-null and the plugin's.
@@ -667,7 +673,7 @@ impl Scratch {
                     items.clear();
                     Fit::Event(r)
                 })?;
-                items.push(raw);
+                items.push(PlainEvent(raw));
             }
         }
         // SAFETY: as above.
@@ -724,16 +730,13 @@ impl Scratch {
         // SAFETY: the gate is closed and the caller holds the role.
         let state = unsafe { self.out_events.state.get() };
         events.items.clear();
-        let room = events.capacity().saturating_sub(events.items.len());
-        let take = state.items.len().min(room);
-        events
-            .items
-            .extend(state.items[..take].iter().map(|s| (s.raw, s.payload)));
-        if take < state.items.len() {
+        if events.arena.copy_from(&state.arena) {
+            let take = state.items.len().min(events.capacity());
+            events
+                .items
+                .extend(state.items[..take].iter().map(|s| (s.raw, s.payload)));
             events.lost += Losses::refused((state.items.len() - take) as u64);
-        }
-        if !events.arena.copy_from(&state.arena) {
-            events.items.clear();
+        } else {
             events.lost += Losses::refused(state.items.len() as u64);
         }
         // SAFETY: as above.

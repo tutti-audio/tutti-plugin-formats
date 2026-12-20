@@ -34,10 +34,9 @@ use tutti_events::Events;
 use tutti_units::{Losses, SampleRate, Samples};
 
 use crate::audio_buffer::{AudioBufferMut, AudioInput};
-use crate::events::codec::{Arena, Payload};
+use crate::events::codec::{Arena, Payload, PlainEvent};
 use crate::events::{Event, EventCapacity, Transport};
 use crate::param_changes::{ChangeCapacity, ParamPoint, ParamQueue};
-use tutti_vst3_sys::Steinberg::Vst::Event as RawEvent;
 
 pub use tutti_units::Tail;
 
@@ -184,7 +183,7 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
 
 /// The events a plugin wrote in a block: storage built before the stream starts.
 pub struct OutEvents {
-    pub(crate) items: Vec<(RawEvent, Payload)>,
+    pub(crate) items: Vec<(PlainEvent, Payload)>,
     pub(crate) arena: Arena,
     capacity: usize,
     pub(crate) lost: Losses,
@@ -227,14 +226,9 @@ impl OutEvents {
         self.lost
     }
 
-    /// The events, in order. An event whose text does not decode is not yielded (the binding stored only
-    /// text it had checked).
-    pub fn iter(&self) -> OutEventIter<'_> {
-        OutEventIter {
-            list: self,
-            at: 0,
-            text: String::new(),
-        }
+    /// The events, in order. The binding stored only events it had checked, so every one is yielded.
+    pub fn iter(&self) -> OutEventsIter<'_> {
+        OutEventsIter { list: self, at: 0 }
     }
 
     pub(crate) fn capacity(&self) -> usize {
@@ -250,31 +244,46 @@ impl fmt::Debug for OutEvents {
     }
 }
 
-impl std::fmt::Debug for OutEventIter<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OutEventIter").finish_non_exhaustive()
+impl<'a> IntoIterator for &'a OutEvents {
+    type Item = Event<'a>;
+    type IntoIter = OutEventsIter<'a>;
+
+    fn into_iter(self) -> OutEventsIter<'a> {
+        self.iter()
     }
 }
 
-/// A lending iterator over [`OutEvents`]: each event borrows the iterator until the next call.
-///
-/// An event with text borrows a buffer the iterator owns, so the items cannot outlive the next `next`.
-pub struct OutEventIter<'a> {
+/// The events of an [`OutEvents`], in order: an `ExactSizeIterator`. An event's data and text borrow the list.
+pub struct OutEventsIter<'a> {
     list: &'a OutEvents,
     at: usize,
-    text: String,
 }
 
-impl OutEventIter<'_> {
-    /// The next event; the list ends at the first event that does not decode (the binding stored only
-    /// events it had checked).
-    #[allow(clippy::should_implement_trait)]
-    pub fn next(&mut self) -> Option<Event<'_>> {
-        let (raw, payload) = self.list.items.get(self.at)?;
-        self.at += 1;
-        crate::events::codec::view(raw, *payload, &self.list.arena, &mut self.text)
+impl std::fmt::Debug for OutEventsIter<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OutEventsIter")
+            .field("left", &(self.list.items.len() - self.at))
+            .finish_non_exhaustive()
     }
 }
+
+impl<'a> Iterator for OutEventsIter<'a> {
+    type Item = Event<'a>;
+
+    fn next(&mut self) -> Option<Event<'a>> {
+        let (raw, payload) = self.list.items.get(self.at)?;
+        self.at += 1;
+        crate::events::codec::view(&raw.0, *payload, &self.list.arena)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = self.list.items.len() - self.at;
+        (left, Some(left))
+    }
+}
+
+impl ExactSizeIterator for OutEventsIter<'_> {}
+impl std::iter::FusedIterator for OutEventsIter<'_> {}
 
 /// The parameter changes a plugin wrote in a block.
 pub struct OutChanges {
