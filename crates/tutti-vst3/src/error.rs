@@ -155,6 +155,7 @@ pub(crate) enum Call {
     /// Asking the view which parameter is at a point (`findParameter`).
     ViewFindParameter,
     /// Reading a bundle's `moduleinfo.json`.
+    #[cfg(feature = "moduleinfo")]
     ModuleInfo,
     /// Reading or selecting a unit (`getUnitCount`, `getUnitInfo`, `getSelectedUnit`, `selectUnit`,
     /// `getUnitByBus`).
@@ -237,6 +238,7 @@ impl fmt::Display for Call {
             Self::ViewWheel => "send the view the mouse wheel",
             Self::ViewScale => "set the view's scale",
             Self::ViewFindParameter => "find the parameter at a point",
+            #[cfg(feature = "moduleinfo")]
             Self::ModuleInfo => "read the module info",
             Self::Units => "read or select a unit",
             Self::Programs => "read a program list or a program",
