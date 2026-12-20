@@ -337,8 +337,10 @@
 //! `[UI-thread]` callbacks only on the plugin's main thread, outside a block: a call from another thread, or
 //! from inside `process` on the offline path where the main thread also holds the audio role, is refused with
 //! the interface's own refusal (`kResultFalse`, or a null object) and counted in
-//! [`Plugin::misthreaded`](plugin::Plugin::misthreaded). A plugin that makes such a call has a bug, and the
-//! count is how an app sees it. The exceptions are the calls VST 3 puts on the audio thread (the data-exchange
+//! [`Plugin::misthreaded`](plugin::Plugin::misthreaded). A plugin that makes such a call has a bug (the header
+//! puts these on the UI thread), and the count is how an app sees it. The app's own calls
+//! ([`next_host_event`](plugin::Plugin::next_host_event), [`edits`](plugin::Plugin::edits)) are main-thread
+//! calls whatever role their thread also holds, and are never counted. The exceptions are the calls VST 3 puts on the audio thread (the data-exchange
 //! `lockBlock` and `freeBlock`, answered on the thread that holds the role) and a view's `resizeView`, which
 //! is recorded in [`GuiNotices`](ext::gui::GuiNotices) when it comes off the main thread. A callback's panic is
 //! caught and counted in [`Plugin::panicked`](plugin::Plugin::panicked).

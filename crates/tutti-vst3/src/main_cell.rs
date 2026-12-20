@@ -46,12 +46,29 @@ impl<T> MainCell<T> {
             shared.refuse_thread();
             return None;
         }
+        self.borrow(shared, f)
+    }
+
+    /// As [`with`](Self::with), for the app's own call: the marker proves the main thread, so a thread that
+    /// also holds the audio-thread role through `enter` (the offline path runs both on one thread) is not
+    /// refused. A re-entrant call is still counted in `refused_while_borrowed`.
+    pub(crate) fn with_main<R>(
+        &self,
+        shared: &Shared,
+        _main: MainThreadMarker,
+        f: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
+        self.borrow(shared, f)
+    }
+
+    /// Runs `f` on the value; the caller has proved the main thread.
+    fn borrow<R>(&self, shared: &Shared, f: impl FnOnce(&mut T) -> R) -> Option<R> {
         if self.busy.get() {
             shared.refuse_borrowed();
             return None;
         }
-        // SAFETY: the calling thread is the main thread (checked), the only thread that touches the cell,
-        // and `busy` rules out a second borrow from a re-entrant call.
+        // SAFETY: the caller is the main thread, the only thread that touches the cell, and `busy` rules out
+        // a second borrow from a re-entrant call.
         let value = unsafe { &mut *self.value.get() };
         let value = value.as_mut()?;
         self.busy.set(true);

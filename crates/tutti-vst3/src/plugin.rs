@@ -1010,7 +1010,7 @@ impl<S: State> Plugin<S> {
         self.inner.shared.begin_drain();
         self.inner
             .state
-            .with(&self.inner.shared, MainState::pop_command)
+            .with_main(&self.inner.shared, self.inner.main, MainState::pop_command)
             .flatten()
     }
 
@@ -1034,7 +1034,7 @@ impl<S: State> Plugin<S> {
         let items = self
             .inner
             .state
-            .with(&self.inner.shared, MainState::take_edits)
+            .with_main(&self.inner.shared, self.inner.main, MainState::take_edits)
             .unwrap_or_default();
         Edits {
             items: items.into_iter(),

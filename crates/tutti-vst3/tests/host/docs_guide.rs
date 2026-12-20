@@ -4,12 +4,13 @@ use std::error::Error as _;
 use std::sync::mpsc;
 
 use tutti_units::ParamId;
+use tutti_vst3::host::{HostEvent, HostExtensions};
 use tutti_vst3::module::Module;
 use tutti_vst3::{ErrorKind, Operation};
-use tutti_vst3_test_plugin::{GAIN_CLASS, call, fault, kind};
+use tutti_vst3_test_plugin::{GAIN_CLASS, call, fault, host_call, kind};
 
 use crate::blocks::{Io, Opts, gain};
-use crate::fixture::{Bare, Lib, Rig, capacities, make, marker, rig, setup};
+use crate::fixture::{Bare, Lib, Rig, capacities, host, make, make_with, marker, rig, setup};
 
 #[test]
 fn the_handback_errors_print_a_fixed_text_and_the_cause_is_their_source() {
@@ -131,4 +132,56 @@ fn a_block_the_binding_or_the_plugin_refuses_is_counted_and_one_before_start_is_
     assert_eq!(refused.kind(), ErrorKind::Refused);
     drop(audio);
     assert_eq!(processor.refused_blocks().total(), 1);
+}
+
+#[test]
+fn the_app_drains_while_its_thread_holds_the_audio_role_and_a_plugin_callback_there_is_counted() {
+    // The offline path: one thread is the main thread and holds the `AudioThread`. The app's own calls are
+    // main-thread calls and are not counted; a host callback the plugin makes inside `process` is not
+    // allowed during processing (`[UI-thread]` in the header), so it is refused and counted.
+    let lib = Lib::new();
+    let mut plugin = make_with(
+        &lib,
+        GAIN_CLASS,
+        &host().offer(HostExtensions::COMPONENT_HANDLER_2),
+    )
+    .configure::<f32>(setup())
+    .unwrap();
+    plugin.activate_default_buses().unwrap();
+    let (events, changes) = capacities();
+    let (mut plugin, mut processor) = plugin.activate(events, changes).unwrap();
+    // A command and an edit queued before the block, on the main thread.
+    assert_eq!(
+        lib.host_call(host_call::REQUEST_OPEN_EDITOR, 0, 0.0).0,
+        tutti_vst3_sys::Steinberg::kResultOk
+    );
+    assert_eq!(
+        lib.host_call(host_call::PERFORM_EDIT, i64::from(crate::blocks::GAIN), 0.5)
+            .0,
+        tutti_vst3_sys::Steinberg::kResultOk
+    );
+    let mut audio = processor.enter().unwrap();
+    audio.start_processing().unwrap();
+    assert_eq!(
+        plugin.next_host_event(),
+        Some(HostEvent::OpenEditor {
+            name: "editor".to_owned()
+        })
+    );
+    assert_eq!(plugin.edits().len(), 1);
+    assert_eq!(
+        plugin.misthreaded(),
+        0,
+        "the app's own drain is not counted"
+    );
+    // The plugin's callback on the thread that is processing: refused, counted, not acted on.
+    assert_eq!(
+        lib.host_call(host_call::REQUEST_OPEN_EDITOR, 0, 0.0).0,
+        tutti_vst3_sys::Steinberg::kResultFalse
+    );
+    assert_eq!(plugin.misthreaded(), 1);
+    assert_eq!(plugin.next_host_event(), None);
+    audio.stop_processing().unwrap();
+    drop(audio);
+    plugin.deactivate().unwrap();
 }
