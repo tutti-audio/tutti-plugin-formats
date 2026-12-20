@@ -118,7 +118,7 @@ pub mod clap;
 #[cfg(feature = "vst3")]
 pub mod vst3;
 
-pub use archive::{ArchiveInfo, RestoreFilter, StoreFilter};
+pub use archive::{ArchiveInfo, ChunkInfo, RestoreFilter, StoreFilter};
 pub use assertion::{AssertCounts, AssertMode, Assertion};
 pub use audio::{AudioAccess, AudioBuffers, AudioReader, ReadError, ReadFailure, ReaderFormat};
 pub use content::{

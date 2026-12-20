@@ -743,6 +743,38 @@ impl DocumentController {
         Ok(answer != 0)
     }
 
+    /// `isAudioModificationPreservingAudioSourceSignal`: whether the plug-in's current settings leave the audio
+    /// source's signal as it is, so that bypassing or removing the plug-in would not change what is heard (a
+    /// playback region may still stretch or shift the unaltered output). Hosts such as Pro Tools show it as an
+    /// indicator.
+    ///
+    /// A change of the answer arrives as a content change of the modification whose `remains_unchanged` lacks
+    /// [`SIGNAL_REMAINS_UNCHANGED`](crate::ContentUpdateFlags::SIGNAL_REMAINS_UNCHANGED), so read it from there. `false` may be a false negative ("it is valid
+    /// for plug-in implementations to deliver false negatives" to limit the cost of keeping the state): it
+    /// does not prove the signal is altered. The header names no rule for the call beyond the model thread
+    /// every controller call is made on (the handle is `!Send`); an [`Edit`](crate::Edit) borrows the controller,
+    /// so the call is made between edit cycles.
+    ///
+    /// # Errors
+    ///
+    /// [`NotFound`](ErrorKind::NotFound) for an unknown modification, [`Busy`](ErrorKind::Busy) while a
+    /// content reader is open, [`Gone`](ErrorKind::Gone) while the controller closes,
+    /// [`Malformed`](ErrorKind::Malformed) when the plug-in's interface lacks the call.
+    pub fn preserves_source_signal(
+        &self,
+        modification: AudioModificationId,
+    ) -> Result<bool, Error> {
+        const CALL: &str = "query whether the modification preserves the source signal";
+        let record = &*self.record;
+        record.ensure_open(CALL)?;
+        record.ensure_no_readers(CALL)?;
+        let plugin_ref = record.content_ref(CALL, modification)?;
+        let (c, f) = callback!(record, CALL, isAudioModificationPreservingAudioSourceSignal)?;
+        // SAFETY: the plug-in's function with its own controller ref and the ref it gave.
+        let answer = record.call(CALL, || unsafe { f(c, from_raw(plugin_ref)) })?;
+        Ok(answer != 0)
+    }
+
     /// `requestAudioSourceContentAnalysis`: asks the plug-in to analyse the source for `types`, all in one
     /// call as the header prefers. Progress arrives in [`Notices`](crate::Notices) and the result as a content
     /// change of the source.

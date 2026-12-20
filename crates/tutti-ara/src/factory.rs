@@ -104,7 +104,11 @@ fn read_display_text(ptr: *const c_char, call: &'static str, what: &str) -> Resu
     }
 }
 
-fn read_text(ptr: *const c_char, call: &'static str, what: &str) -> Result<String, Error> {
+pub(crate) fn read_text(
+    ptr: *const c_char,
+    call: &'static str,
+    what: &str,
+) -> Result<String, Error> {
     if ptr.is_null() {
         return Err(Error::malformed(call, format_args!("{what} is null")));
     }

@@ -116,6 +116,14 @@ typedef struct {
     int bind_mode;
     /* What `getPlaybackRegionHeadAndTailTime` answers. */
     double head, tail;
+    /* `supportsStoringAudioFileChunks` is false when set (the factory says no). */
+    int chunks_off;
+    /* The audio file chunk: the `documentArchiveID` it answers (empty: the first compatible id), its
+       `openAutomatically`, and whether it answers false. */
+    char chunk_id[96];
+    int chunk_open, chunk_fail;
+    /* `isAudioModificationPreservingAudioSourceSignal`, by the modification's serial. */
+    unsigned char preserving[MAX_REFS];
 } Config;
 static Config cfg;
 
@@ -500,6 +508,10 @@ static void ARA_CALL dc_getPlaybackRegionHeadAndTailTime(ARADocumentControllerRe
      content <source|modification|region> <serial> <type> <available> <grade> <events> <bad index> <incomplete>
      overread <n>        after decoding, read n bytes at the end of the archive (a read past the end)
      stash               remember the archive ref (a late call uses it)
+     chunk_id <id>       the documentArchiveID `storeAudioSourceToAudioFileChunk` answers
+     chunk_open <0|1>    its openAutomatically
+     chunk_fail <0|1>    it answers false
+     preserving <modification serial> <0|1>   what isAudioModificationPreservingAudioSourceSignal answers
 
    `restore` applies the lines (and keeps the text); `store` writes the kept text back. */
 #define SCRIPT_MAX 8192
@@ -525,6 +537,17 @@ static void apply_line(char *line)
     if (!strcmp(word, "hold_readers")) {
         int on = 0;
         if (sscanf(rest, "%d", &on) == 1) cfg.hold_readers = on;
+    } else if (!strcmp(word, "chunk_id")) {
+        if (sscanf(rest, "%95s", cfg.chunk_id) != 1) cfg.chunk_id[0] = 0;
+    } else if (!strcmp(word, "chunk_open")) {
+        int on = 0;
+        if (sscanf(rest, "%d", &on) == 1) cfg.chunk_open = on;
+    } else if (!strcmp(word, "chunk_fail")) {
+        int on = 0;
+        if (sscanf(rest, "%d", &on) == 1) cfg.chunk_fail = on;
+    } else if (!strcmp(word, "preserving")) {
+        unsigned serial = 0; int on = 0;
+        if (sscanf(rest, "%u %d", &serial, &on) == 2 && serial < MAX_REFS) cfg.preserving[serial] = on != 0;
     } else if (!strcmp(word, "notify")) {
         if (sscanf(rest, "%31s%n", kind, &n) < 1) return;
         rest += n;
@@ -907,9 +930,34 @@ static void ARA_CALL dc_requestProcessingAlgorithmForAudioSource(ARADocumentCont
 static ARABool ARA_CALL dc_isLicensedForCapabilities(ARADocumentControllerRef c, ARABool modal, ARASize n, const ARAContentType t[], ARAPlaybackTransformationFlags f)
 { (void)c; (void)modal; (void)n; (void)t; (void)f; just("isLicensedForCapabilities"); return kARAFalse; }
 static ARABool ARA_CALL dc_storeAudioSourceToAudioFileChunk(ARADocumentControllerRef c, ARAArchiveWriterHostRef w, ARAAudioSourceRef s, ARAPersistentID *id, ARABool *open)
-{ (void)c; (void)w; (void)s; (void)id; (void)open; just("storeAudioSourceToAudioFileChunk"); return kARAFalse; }
+{
+    (void)c;
+    static const char first_compatible[] = "org.example.ara-test.archive.v1";
+    Line l = begin("storeAudioSourceToAudioFileChunk");
+    f_r(&l, "ref", 1, s);
+    f_i(&l, "id_out", 1, id != 0); f_i(&l, "open_out", 1, open != 0);
+    emit(&l);
+    stashed_archive_ref = (uintptr_t)w;
+    if (cfg.chunk_fail) return kARAFalse;
+    const ARAArchivingControllerHostRef aref = H.instance.archivingControllerHostRef;
+    if (!H.present[T_ARCHIVING] || !H.archiving.writeBytesToArchive) return kARAFalse;
+    /* The same archive as `store`: the kept script, so a restore of the chunk decodes. */
+    if (script_len && H.archiving.writeBytesToArchive(aref, w, HEADER_ROOM, script_len, (const ARAByte *)script) != kARATrue)
+        return kARAFalse;
+    char header[HEADER_ROOM];
+    int n = snprintf(header, sizeof header, "TARA1 %zu\n", script_len);
+    if (H.archiving.writeBytesToArchive(aref, w, 0, (ARASize)n, (const ARAByte *)header) != kARATrue) return kARAFalse;
+    if (id) *id = cfg.chunk_id[0] ? cfg.chunk_id : first_compatible;
+    if (open) *open = cfg.chunk_open ? kARATrue : kARAFalse;
+    return kARATrue;
+}
 static ARABool ARA_CALL dc_isAudioModificationPreservingAudioSourceSignal(ARADocumentControllerRef c, ARAAudioModificationRef m)
-{ (void)c; (void)m; just("isAudioModificationPreservingAudioSourceSignal"); return kARAFalse; }
+{
+    (void)c;
+    Line l = begin("isAudioModificationPreservingAudioSourceSignal"); f_r(&l, "ref", 1, m); emit(&l);
+    unsigned serial = (unsigned)((uintptr_t)m & 0xFFFF);
+    return serial < MAX_REFS && cfg.preserving[serial] ? kARATrue : kARAFalse;
+}
 
 /* Every slot of the interface, once, for the fill and for `ara_test_set_missing`. */
 #define DC_SLOTS(X) \
@@ -1146,7 +1194,7 @@ static const ARAFactory *the_factory(void)
     factory.analyzeableContentTypesCount = 2;
     factory.analyzeableContentTypes = analyzeable;
     factory.supportedPlaybackTransformationFlags = cfg.flags;
-    factory.supportsStoringAudioFileChunks = kARATrue;
+    factory.supportsStoringAudioFileChunks = cfg.chunks_off ? kARAFalse : kARATrue;
     return &factory;
 }
 
@@ -1156,6 +1204,7 @@ const ARAFactory *ara_test_factory(void) { return the_factory(); }
 void ara_test_set_generation_range(ARAAPIGeneration low, ARAAPIGeneration high) { ensure(); cfg.low = low; cfg.high = high; }
 void ara_test_set_transformation_flags(ARAPlaybackTransformationFlags flags) { ensure(); cfg.flags = flags; }
 void ara_test_set_factory_struct_size(ARASize size) { ensure(); cfg.factory_size = size; }
+void ara_test_set_supports_chunks(int supported) { ensure(); cfg.chunks_off = !supported; }
 int ara_test_held_readers(void)
 {
     int n = 0;
