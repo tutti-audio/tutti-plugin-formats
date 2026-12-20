@@ -1,0 +1,251 @@
+//! The plugin's global script: which interfaces answer, which answers are faulty, which results are
+//! overridden, and the counts the test reads.
+
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
+
+/// Bits of `tutti_test_set_exts`: the optional interfaces and modes. Read when `queryInterface` is asked (an
+/// interface whose bit is clear answers `kNoInterface`), except `QUIET` and `RETAIN`, which `process` reads.
+///
+/// The default is [`ext::CONNECTION_POINT`] only.
+pub mod ext {
+    /// The components and the controller answer `IProcessContextRequirements` (components only); its
+    /// requirements are `kNeedSystemTime | kNeedTempo | kNeedTransportState`.
+    pub const PROCESS_CONTEXT_REQUIREMENTS: u32 = 1;
+    /// The components answer `IAudioPresentationLatency`.
+    pub const PRESENTATION_LATENCY: u32 = 2;
+    /// The components and the controller answer `IConnectionPoint`.
+    pub const CONNECTION_POINT: u32 = 4;
+    /// The controllers (the gain controller and the instrument's controller face) answer
+    /// `IEditController2`.
+    pub const EDIT_CONTROLLER2: u32 = 8;
+    /// `process` keeps (`addRef`s) the four process-time objects and the first input queue (see
+    /// `tutti_test_retained_call`).
+    pub const RETAIN: u32 = 16;
+    /// `process` takes no lock that can wait and allocates nothing: its records go to a fixed ring (dropped
+    /// when the ring's lock is contended or it is full, counted in `Counts::ring_dropped`), and it records no
+    /// text.
+    pub const QUIET: u32 = 32;
+    /// Every bit.
+    pub const ALL: u32 = 63;
+}
+
+/// Bits of `tutti_test_set_fault`: answers that break a rule. All are off by default.
+pub mod fault {
+    /// `countClasses` answers -1.
+    pub const NEGATIVE_COUNT: u32 = 1;
+    /// `getClassInfo`, `getClassInfo2` and `getClassInfoUnicode` of the last counted index (3) answer
+    /// `kResultFalse`.
+    pub const LAST_CLASS_FALSE: u32 = 1 << 1;
+    /// `getClassInfoUnicode` of class 0 writes a name with an unpaired surrogate (0xD800) after "Tutti".
+    pub const CLASS_NAME_SURROGATE: u32 = 1 << 2;
+    /// `GetPluginFactory` returns null.
+    pub const FACTORY_NULL: u32 = 1 << 3;
+    /// `getBusCount` answers -1 for the audio and event buses of every direction.
+    pub const BUS_COUNT_NEGATIVE: u32 = 1 << 4;
+    /// Audio output bus 0's name has an unpaired surrogate (0xD800) after "Main".
+    pub const BUS_NAME_SURROGATE: u32 = 1 << 5;
+    /// `getBusInfo` of audio output bus 0 writes a channel count one above what `getBusArrangement` reports.
+    pub const BUS_CHANNEL_DISAGREES: u32 = 1 << 6;
+    /// `setupProcessing` answers `super::BAD_TRESULT`, a value that is no result code of any OS.
+    pub const BAD_SETUP_RESULT: u32 = 1 << 7;
+    /// The instrument answers `queryInterface(IEditController)` with `kResultOk` and a null pointer.
+    pub const QUERY_NULL_OK: u32 = 1 << 8;
+    /// `getParameterCount` answers -3.
+    pub const PARAM_COUNT_NEGATIVE: u32 = 1 << 9;
+    /// The last parameter (index 2) has the id 0x8000000B (above `0x7FFFFFFF`) in `getParameterInfo`.
+    pub const PARAM_ID_HIGH: u32 = 1 << 10;
+    /// `getParamNormalized` answers 1.5 for every id.
+    pub const PARAM_NORMALIZED_OUT_OF_RANGE: u32 = 1 << 11;
+    /// `getParamNormalized` answers NaN for every id.
+    pub const PARAM_NORMALIZED_NAN: u32 = 1 << 12;
+    /// `process` adds an output event with busIndex 7.
+    pub const OUT_EVENT_BAD_BUS: u32 = 1 << 13;
+    /// `process` adds an output note on at sampleOffset `numSamples + 5`.
+    pub const OUT_EVENT_BAD_OFFSET: u32 = 1 << 14;
+    /// `process` adds an output note on with channel 99.
+    pub const OUT_EVENT_BAD_CHANNEL: u32 = 1 << 15;
+    /// `process` adds an output sysex (data event) with null bytes and size 4.
+    pub const OUT_EVENT_SYSEX_NULL: u32 = 1 << 16;
+    /// `process` adds an output chord event and a note expression text event whose text is null and
+    /// textLen 3.
+    pub const OUT_EVENT_TEXT_NULL: u32 = 1 << 17;
+    /// `process` adds a point of value 1.5 to the queue of the meter (id 9).
+    pub const OUT_PARAM_TOO_BIG: u32 = 1 << 18;
+    /// `process` adds a point of value NaN to the queue of the meter.
+    pub const OUT_PARAM_NAN: u32 = 1 << 19;
+    /// `process` adds a point at offset `numSamples + 5` to the queue of the meter.
+    pub const OUT_PARAM_BAD_OFFSET: u32 = 1 << 20;
+    /// Each `process` releases the four process-time objects once more than it holds.
+    pub const OVER_RELEASE_IN_PROCESS: u32 = 1 << 21;
+    /// The module entry returns false.
+    pub const ENTRY_FAILS: u32 = 1 << 22;
+    /// The module exit returns false.
+    pub const EXIT_FAILS: u32 = 1 << 23;
+    /// `canProcessSampleSize` answers `kResultFalse` for 64-bit samples.
+    pub const NO_64_BIT: u32 = 1 << 24;
+    /// `canProcessSampleSize` answers `kResultFalse` for 32-bit samples.
+    pub const NO_32_BIT: u32 = 1 << 25;
+}
+
+/// A `tresult` that is none of `kResultOk`, `kResultFalse`, `kInvalidArgument`, `kNotImplemented`,
+/// `kInternalError`, `kNotInitialized`, `kOutOfMemory` or `kNoInterface` of any OS.
+pub const BAD_TRESULT: i32 = 0x0123_4567;
+
+/// The "no override" value of `tutti_test_set_result`.
+pub const NO_OVERRIDE: i32 = i32::MIN;
+
+/// The calls of `tutti_test_set_result` (the `tresult` they answer can be overridden) and the `a` of an
+/// `ILLEGAL` record. The overriding value is the running OS's `tresult`, as the generated `kResultOk` and
+/// its siblings are.
+pub mod call {
+    /// `IPluginBase::initialize` (both the component's and the controller's).
+    pub const INITIALIZE: u32 = 1;
+    /// `IComponent::setIoMode`.
+    pub const SET_IO_MODE: u32 = 2;
+    /// `IComponent::getControllerClassId`.
+    pub const GET_CONTROLLER_CLASS_ID: u32 = 3;
+    /// `IComponent::setActive`.
+    pub const SET_ACTIVE: u32 = 4;
+    /// `IComponent::activateBus`.
+    pub const ACTIVATE_BUS: u32 = 5;
+    /// `IAudioProcessor::setupProcessing`.
+    pub const SETUP_PROCESSING: u32 = 6;
+    /// `IAudioProcessor::setProcessing`.
+    pub const SET_PROCESSING: u32 = 7;
+    /// `IAudioProcessor::process`.
+    pub const PROCESS: u32 = 8;
+    /// `IAudioProcessor::setBusArrangements`: the answer for an arrangement it accepts (it answers
+    /// `kResultFalse` for the others whatever the override).
+    pub const SET_BUS_ARRANGEMENTS: u32 = 9;
+    /// `IAudioProcessor::canProcessSampleSize`.
+    pub const CAN_PROCESS_SAMPLE_SIZE: u32 = 10;
+    /// `IComponent::getRoutingInfo`.
+    pub const GET_ROUTING_INFO: u32 = 11;
+    /// `IComponent::getState`.
+    pub const COMP_GET_STATE: u32 = 12;
+    /// `IComponent::setState`.
+    pub const COMP_SET_STATE: u32 = 13;
+    /// `IEditController::setComponentState`.
+    pub const CTRL_SET_COMPONENT_STATE: u32 = 14;
+    /// `IEditController::getState`.
+    pub const CTRL_GET_STATE: u32 = 15;
+    /// `IEditController::setState`.
+    pub const CTRL_SET_STATE: u32 = 16;
+    /// `IAudioPresentationLatency::setAudioPresentationLatencySamples`.
+    pub const SET_PRESENTATION_LATENCY: u32 = 17;
+    /// `IConnectionPoint::connect`.
+    pub const CONNECT: u32 = 18;
+    /// `IConnectionPoint::disconnect`.
+    pub const DISCONNECT: u32 = 19;
+    /// `IConnectionPoint::notify`.
+    pub const NOTIFY: u32 = 20;
+    /// `IPluginBase::terminate`.
+    pub const TERMINATE: u32 = 21;
+    /// `IEditController::setComponentHandler`.
+    pub const SET_COMPONENT_HANDLER: u32 = 22;
+    /// `IEditController::setParamNormalized`.
+    pub const SET_PARAM_NORMALIZED: u32 = 23;
+    /// `IComponent::getBusInfo` (only as an `ILLEGAL` call id: its answer is not overridable).
+    pub const GET_BUS_INFO: u32 = 24;
+    /// `IComponent::getBusCount` (only as an `ILLEGAL` call id).
+    pub const GET_BUS_COUNT: u32 = 25;
+    /// `IAudioProcessor::getBusArrangement` (only as an `ILLEGAL` call id).
+    pub const GET_BUS_ARRANGEMENT: u32 = 26;
+    /// `IAudioProcessor::getLatencySamples` (only as an `ILLEGAL` call id).
+    pub const GET_LATENCY: u32 = 27;
+    /// `IAudioProcessor::getTailSamples` (only as an `ILLEGAL` call id).
+    pub const GET_TAIL: u32 = 28;
+    /// `IProcessContextRequirements::getProcessContextRequirements` (only as an `ILLEGAL` call id).
+    pub const GET_PROCESS_CONTEXT_REQUIREMENTS: u32 = 29;
+    /// A controller call that needs an initialized controller (only as an `ILLEGAL` call id).
+    pub const CONTROLLER_CALL: u32 = 30;
+    /// The number of overridable call ids (exclusive upper bound).
+    pub const COUNT: u32 = 32;
+}
+
+pub(crate) static EXTS: AtomicU32 = AtomicU32::new(ext::CONNECTION_POINT);
+pub(crate) static FAULTS: AtomicU32 = AtomicU32::new(0);
+pub(crate) static LATENCY: AtomicU32 = AtomicU32::new(0);
+pub(crate) static TAIL: AtomicU32 = AtomicU32::new(0);
+pub(crate) static SEQ: AtomicU64 = AtomicU64::new(0);
+static RESULTS: [AtomicI32; call::COUNT as usize] =
+    [const { AtomicI32::new(NO_OVERRIDE) }; call::COUNT as usize];
+
+pub(crate) static MODULE_ENTRY: AtomicU32 = AtomicU32::new(0);
+pub(crate) static MODULE_EXIT: AtomicU32 = AtomicU32::new(0);
+pub(crate) static FACTORY_CREATED: AtomicU32 = AtomicU32::new(0);
+pub(crate) static FACTORIES_ALIVE: AtomicU32 = AtomicU32::new(0);
+pub(crate) static INSTANCES_CREATED: AtomicU32 = AtomicU32::new(0);
+pub(crate) static INSTANCES_ALIVE: AtomicU32 = AtomicU32::new(0);
+pub(crate) static RELEASE_CALLS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static ADD_REF_CALLS: AtomicU64 = AtomicU64::new(0);
+
+/// What the test reads with `tutti_test_counts`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Counts {
+    /// How often the module entry ran.
+    pub module_entry: u32,
+    /// How often the module exit ran.
+    pub module_exit: u32,
+    /// How many times `GetPluginFactory` ran (returned a factory or not).
+    pub factory_created: u32,
+    /// How many factories are alive (not released to zero).
+    pub factories_alive: u32,
+    /// How many objects the factory has created (components, controllers, compatibility objects).
+    pub instances_created: u32,
+    /// How many of them are alive (their destructor has not run).
+    pub instances_alive: u32,
+    /// How many `release` calls the plugin's objects (the factory's included) received.
+    pub release_calls: u64,
+    /// How many `addRef` calls (and successful `queryInterface`s) they received.
+    pub add_ref_calls: u64,
+    /// How many records the full queue dropped (it keeps the newest 100000).
+    pub records_dropped: u64,
+    /// How many records `process` dropped under `QUIET` (ring full or lock contended).
+    pub ring_dropped: u64,
+}
+
+pub(crate) fn counts() -> Counts {
+    Counts {
+        module_entry: MODULE_ENTRY.load(Ordering::SeqCst),
+        module_exit: MODULE_EXIT.load(Ordering::SeqCst),
+        factory_created: FACTORY_CREATED.load(Ordering::SeqCst),
+        factories_alive: FACTORIES_ALIVE.load(Ordering::SeqCst),
+        instances_created: INSTANCES_CREATED.load(Ordering::SeqCst),
+        instances_alive: INSTANCES_ALIVE.load(Ordering::SeqCst),
+        release_calls: RELEASE_CALLS.load(Ordering::SeqCst),
+        add_ref_calls: ADD_REF_CALLS.load(Ordering::SeqCst),
+        records_dropped: crate::record::DROPPED.load(Ordering::SeqCst),
+        ring_dropped: crate::record::RING_DROPPED.load(Ordering::SeqCst),
+    }
+}
+
+pub(crate) fn set_result(call: u32, tresult: i32) {
+    if let Some(slot) = RESULTS.get(call as usize) {
+        slot.store(tresult, Ordering::SeqCst);
+    }
+}
+
+/// The `tresult` a call answers: the script's override, or `default`.
+pub(crate) fn res(call: u32, default: i32) -> i32 {
+    match RESULTS
+        .get(call as usize)
+        .map(|s| s.load(Ordering::Relaxed))
+    {
+        Some(v) if v != NO_OVERRIDE => v,
+        _ => default,
+    }
+}
+
+pub(crate) fn fault(bit: u32) -> bool {
+    FAULTS.load(Ordering::Relaxed) & bit != 0
+}
+
+pub(crate) fn ext_on(bit: u32) -> bool {
+    EXTS.load(Ordering::Relaxed) & bit != 0
+}
+
+pub(crate) fn next_seq() -> f64 {
+    (SEQ.fetch_add(1, Ordering::SeqCst) + 1) as f64
+}

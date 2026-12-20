@@ -1,0 +1,377 @@
+//! A small VST 3 plugin that records what its host sent, as an independent witness for `tutti-vst3`'s tests.
+//!
+//! It depends on `tutti-vst3-sys` and std only, and implements the plugin side of the interfaces directly
+//! (no SDK, no helper framework). The library exports the module's entry points (`ModuleEntry` and
+//! `ModuleExit` on Linux, `bundleEntry` and `bundleExit` on macOS, `InitDll` and `ExitDll` on Windows; each
+//! counted), `GetPluginFactory`, and a handful of C functions the test calls on the same image the host
+//! loaded:
+//!
+//! - [`tutti_test_take_record`] pops the oldest [`Record`] of what the host did; [`tutti_test_take_text`]
+//!   pops the oldest text a [`kind::TEXT`] record announced;
+//! - [`tutti_test_counts`] reads the [`Counts`] (module entry and exit, factories and objects created and
+//!   alive, `addRef` and `release` calls, dropped records); [`tutti_test_current_thread`] the id the
+//!   records' `thread` uses;
+//! - [`tutti_test_set_exts`] and [`tutti_test_set_fault`] choose which optional interfaces answer
+//!   ([`ext`]) and which answers are malformed ([`fault`]); [`tutti_test_set_result`] overrides the
+//!   `tresult` of a named call ([`call`]); [`tutti_test_set_latency`] and [`tutti_test_set_tail`] set what
+//!   `getLatencySamples` and `getTailSamples` answer; [`tutti_test_reset`] undoes all of these;
+//! - [`tutti_test_host_call`] makes the plugin call the host ([`host_call`]) from the calling thread;
+//! - [`tutti_test_retained_call`] and [`tutti_test_over_release`] call the process-time objects the
+//!   plugin kept under [`ext::RETAIN`], after `process` returned ([`retained`]);
+//! - [`tutti_test_class_tuid`] writes a class id.
+//!
+//! # The classes
+//!
+//! The factory (`IPluginFactory3`, so `IPluginFactory2` and `IPluginFactory`) lists four classes, in this
+//! order ([`class`]): 0 "Tutti Test Gain" (`kVstAudioEffectClass`, sub categories "Fx"; a two-component
+//! plugin: its controller is class 1), 1 "Tutti Test Gain Controller" (`kVstComponentControllerClass`), 2
+//! "Tutti Test Instrument" (`kVstAudioEffectClass`, "Instrument|Synth"; a single-component plugin: the
+//! component object is its own `IEditController`) and 3 "Tutti Test Compatibility"
+//! (`kPluginCompatibilityClass`; its `IPluginCompatibility::getCompatibilityJSON` writes
+//! [`factory::COMPAT_JSON`]). The class ids are [`GAIN_CLASS`], [`GAIN_CONTROLLER_CLASS`],
+//! [`INSTRUMENT_CLASS`] and [`COMPAT_CLASS`] (bytes of a `TUID` in the running OS's order; the functions
+//! [`gain_class_tuid`] and its siblings return the same). The factory's vendor, url and email are fixed and
+//! its flags are `kUnicode`; `setHostContext` records the context ([`kind::SET_HOST_CONTEXT`]).
+//!
+//! # The components
+//!
+//! The gain effect has audio input 0 "Main In" (stereo, main, default active), audio input 1 "Aux In" (mono,
+//! aux, not default active) and audio output 0 "Main Out" (stereo, main, default active). The instrument has
+//! no audio input, audio output 0 (stereo), event input 0 "Notes" (16 channels, default active) and event
+//! output 0 "Notes Out" (16 channels). Both implement `IComponent`, `IAudioProcessor`,
+//! `IProcessContextRequirements` ([`ext::PROCESS_CONTEXT_REQUIREMENTS`]; it asks for the system time, the
+//! tempo and the transport state), `IAudioPresentationLatency` ([`ext::PRESENTATION_LATENCY`]) and
+//! `IConnectionPoint` ([`ext::CONNECTION_POINT`], on by default). `setBusArrangements` accepts mono and
+//! stereo for each bus and answers `kResultFalse` and keeps its own arrangement for anything else.
+//! `process` records everything it was given before it does anything ([`kind::PROCESS`] and its
+//! siblings); the gain effect writes `input * gain` (plus the aux input when its bus is active) where the
+//! gain follows parameter 7 sample-accurately, and the block's peak to parameter 9 at offset 0; the instrument
+//! plays a sine at the pitch of the held note (A3 = 440 Hz is note 69) and copies each input event to its
+//! output list. Both render 32 and 64-bit samples.
+//!
+//! The plugin tracks the lifecycle of each object (Created, Initialized, SetupDone, Active, Processing,
+//! Terminated: [`lifecycle`]) and records [`kind::ILLEGAL`] when the host calls out of the order the header
+//! states. The legal states of each call are in `component.rs`.
+//!
+//! # The controllers
+//!
+//! The gain controller and the instrument's own controller face implement `IEditController`,
+//! `IEditController2` ([`ext::EDIT_CONTROLLER2`]) and `IConnectionPoint`. They have three parameters: id 7
+//! "Gain" (can automate; plain = normalized * 2; default 0.5), id 9 "Meter" (read-only) and id 11 "Hidden"
+//! (hidden). The parameters' values do not follow what the host sets: `getParamNormalized` answers a
+//! constant per parameter (Gain 0.25, Meter 0.5, Hidden 0.75), whatever `setParamNormalized` or a state load
+//! said. A test that checks a value arrived reads what the plugin recorded or the state it saved. The
+//! component's state is the four bytes of its gain as an `f32` (little-endian; the default is 1.0); the
+//! controller's state is the four bytes of [`CONTROLLER_STATE`]. `createView` answers null.
+//!
+//! # The script
+//!
+//! Everything the plugin does beyond the above is chosen through its exported functions: the optional
+//! interfaces ([`ext`]), the faults ([`fault`]), the `tresult` of each call ([`call`]) and the calls it makes
+//! to the host ([`host_call`]). It calls the host on its own only where VST 3 requires it (to keep the host
+//! context and the component handler, and to ask the host context for the interfaces it implements: those
+//! are recorded as [`kind::HOST_QUERY`]).
+//!
+//! Each test copies the library to a path of its own and loads the copy, so every test has an image, and so
+//! the globals below, to itself.
+#![allow(
+    missing_docs,
+    reason = "a test witness: the records and kinds are named for what they hold"
+)]
+#![allow(
+    clippy::undocumented_unsafe_blocks,
+    clippy::missing_safety_doc,
+    clippy::missing_panics_doc,
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "the plugin stands in for a third party's: every function is the C ABI of VST 3, which is its contract"
+)]
+#![allow(
+    clippy::unnecessary_cast,
+    reason = "the SDK's enum constants are `c_uint` on unix and `c_int` on Windows: the casts are no-ops on one of them"
+)]
+#![allow(
+    unsafe_op_in_unsafe_fn,
+    non_snake_case,
+    reason = "the interface methods keep the SDK's names; their bodies are one big unsafe context"
+)]
+
+pub mod component;
+pub mod controller;
+pub mod factory;
+pub mod host_calls;
+pub mod ids;
+pub mod record;
+pub mod retain;
+pub mod state;
+
+mod com;
+mod conn;
+mod object;
+mod process;
+mod streams;
+mod text;
+
+#[cfg(not(windows))]
+use std::ffi::c_void;
+use std::sync::atomic::Ordering;
+
+use tutti_vst3_sys::Steinberg::IPluginFactory;
+
+pub use controller::{CONTROLLER_STATE, param};
+pub use host_calls::host_call;
+pub use ids::{
+    COMPAT_CLASS, GAIN_CLASS, GAIN_CONTROLLER_CLASS, INSTRUMENT_CLASS, UNKNOWN_CLASS, class,
+    compat_class_tuid, gain_class_tuid, gain_controller_class_tuid, instrument_class_tuid,
+};
+pub use record::{Record, kind, lifecycle, role};
+pub use retain::retained;
+pub use state::{BAD_TRESULT, Counts, NO_OVERRIDE, call, ext, fault};
+
+/// The path of the built test plugin library, for a program that does not sit beside it in the target
+/// directory (a doctest, which cargo runs from a temporary directory).
+///
+/// It looks above the running executable first (a test or an example is built under the library's profile
+/// directory), then above the directory this crate was built in, which is the profile directory too. Build
+/// the library first (`cargo build -p tutti-vst3-test-plugin`).
+///
+/// # Panics
+///
+/// When the library is in neither place.
+pub fn library_path() -> std::path::PathBuf {
+    let name = format!(
+        "{}tutti_vst3_test_plugin{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    let exe = std::env::current_exe().expect("the running executable's path");
+    let built_in = std::path::Path::new(env!("OUT_DIR"));
+    exe.ancestors()
+        .skip(1)
+        .chain(built_in.ancestors())
+        .map(|dir| dir.join(&name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| {
+            panic!("{name} was not found: build the workspace (`cargo build -p tutti-vst3-test-plugin`) first")
+        })
+}
+
+fn module_entry() -> bool {
+    state::MODULE_ENTRY.fetch_add(1, Ordering::SeqCst);
+    let ok = !state::fault(fault::ENTRY_FAILS);
+    record::push(
+        kind::MODULE_ENTRY,
+        i64::from(ok),
+        0,
+        0,
+        state::next_seq(),
+        0.0,
+    );
+    ok
+}
+
+fn module_exit() -> bool {
+    state::MODULE_EXIT.fetch_add(1, Ordering::SeqCst);
+    let ok = !state::fault(fault::EXIT_FAILS);
+    record::push(
+        kind::MODULE_EXIT,
+        i64::from(ok),
+        0,
+        0,
+        state::next_seq(),
+        0.0,
+    );
+    ok
+}
+
+/// The module entry on Linux (and the other unix systems that are not macOS): `bool ModuleEntry(void*)`.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[unsafe(no_mangle)]
+pub extern "C" fn ModuleEntry(_library_handle: *mut c_void) -> bool {
+    module_entry()
+}
+
+/// The module exit on Linux: `bool ModuleExit()`.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[unsafe(no_mangle)]
+pub extern "C" fn ModuleExit() -> bool {
+    module_exit()
+}
+
+/// The bundle entry on macOS: `bool bundleEntry(CFBundleRef)`.
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bundleEntry(_bundle: *mut c_void) -> bool {
+    module_entry()
+}
+
+/// The bundle exit on macOS: `bool bundleExit()`.
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bundleExit() -> bool {
+    module_exit()
+}
+
+/// The module entry on Windows: `bool InitDll()`.
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub extern "system" fn InitDll() -> bool {
+    module_entry()
+}
+
+/// The module exit on Windows: `bool ExitDll()`.
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub extern "system" fn ExitDll() -> bool {
+    module_exit()
+}
+
+/// The module's factory: one reference, the caller's. Null under [`fault::FACTORY_NULL`].
+#[unsafe(no_mangle)]
+pub extern "system" fn GetPluginFactory() -> *mut IPluginFactory {
+    state::FACTORY_CREATED.fetch_add(1, Ordering::SeqCst);
+    let null = state::fault(fault::FACTORY_NULL);
+    record::push(
+        kind::GET_FACTORY,
+        i64::from(!null),
+        0,
+        0,
+        state::next_seq(),
+        0.0,
+    );
+    if null {
+        return std::ptr::null_mut();
+    }
+    com::create(factory::Factory::new()) as *mut IPluginFactory
+}
+
+/// Pops the oldest record into `out`; false if there is none (or `out` is null).
+///
+/// A record the plugin made while `process` ran under [`ext::QUIET`] is taken after the queue's.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_take_record(out: *mut Record) -> bool {
+    if out.is_null() {
+        return false;
+    }
+    match record::take() {
+        Some(r) => {
+            out.write(r);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Pops the oldest text a [`kind::TEXT`] record announced: copies at most `cap` UTF-16 units to `buf` and
+/// answers its full length in units (an unpaired surrogate is kept as it was); -1 if there is none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_take_text(buf: *mut u16, cap: u32) -> i32 {
+    match record::take_text() {
+        Some(t) => {
+            if !buf.is_null() {
+                let n = t.len().min(cap as usize);
+                std::ptr::copy_nonoverlapping(t.as_ptr(), buf, n);
+            }
+            t.len() as i32
+        }
+        None => -1,
+    }
+}
+
+/// Writes the [`Counts`] to `out`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_counts(out: *mut Counts) {
+    if !out.is_null() {
+        out.write(state::counts());
+    }
+}
+
+/// The id of the calling thread, the number the records' `thread` holds for records made on it.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_current_thread() -> u64 {
+    record::current_thread()
+}
+
+/// Chooses the optional interfaces and modes ([`ext`]). The default is [`ext::CONNECTION_POINT`].
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_exts(bits: u32) {
+    state::EXTS.store(bits, Ordering::SeqCst);
+}
+
+/// Chooses the malformed answers ([`fault`]). The default is none.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_fault(bits: u32) {
+    state::FAULTS.store(bits, Ordering::SeqCst);
+}
+
+/// Overrides the `tresult` the call `call` ([`call`]) answers with `tresult`, which is the running OS's
+/// value (`kResultOk`, `kNotImplemented`, ... of the bindings). [`NO_OVERRIDE`] (`i32::MIN`) undoes it.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_result(call: u32, tresult: i32) {
+    state::set_result(call, tresult);
+}
+
+/// What `getLatencySamples` answers.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_latency(samples: u32) {
+    state::LATENCY.store(samples, Ordering::SeqCst);
+}
+
+/// What `getTailSamples` answers.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_tail(samples: u32) {
+    state::TAIL.store(samples, Ordering::SeqCst);
+}
+
+/// Restores the default script: the default exts, no fault, no override, latency and tail 0. Records and
+/// counts are kept.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_reset() {
+    state::EXTS.store(ext::CONNECTION_POINT, Ordering::SeqCst);
+    state::FAULTS.store(0, Ordering::SeqCst);
+    for c in 0..call::COUNT {
+        state::set_result(c, NO_OVERRIDE);
+    }
+    state::LATENCY.store(0, Ordering::SeqCst);
+    state::TAIL.store(0, Ordering::SeqCst);
+}
+
+/// Writes the 16 bytes of the class id of [`class`] `index` to `out`; false for another index.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_class_tuid(index: u32, out: *mut u8) -> bool {
+    let id = match i64::from(index) {
+        class::GAIN => GAIN_CLASS,
+        class::GAIN_CONTROLLER => GAIN_CONTROLLER_CLASS,
+        class::INSTRUMENT => INSTRUMENT_CLASS,
+        class::COMPAT => COMPAT_CLASS,
+        _ => return false,
+    };
+    if out.is_null() {
+        return false;
+    }
+    std::ptr::copy_nonoverlapping(id.as_ptr(), out, 16);
+    true
+}
+
+/// Makes the plugin call the host from the calling thread ([`host_call`]): `kind` which call, `a` and `b`
+/// its arguments, `out` (may be null) receives the [`kind::HOST_CALL`] record, which is also queued.
+/// Answers the `tresult` the host gave, or one of the codes of [`host_call`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_host_call(kind: u32, a: i64, b: f64, out: *mut Record) -> i32 {
+    host_calls::host_call(kind, a, b, out)
+}
+
+/// Calls the process-time object the plugin kept under [`ext::RETAIN`] ([`retained`]): `kind` which call, `a`
+/// its argument, `out` (may be null) receives the [`kind::RETAINED_CALL`] record. Answers the count, the
+/// `tresult`, or 1 or 0 for a pointer that is or is not non-null; [`retained::NO_RETAINED`] if the object was
+/// not kept.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_retained_call(kind: u32, a: i64, out: *mut Record) -> i32 {
+    retain::call(kind, a, out)
+}
+
+/// Releases each kept process-time object `n + 1` times in all: the reference the plugin owns and `n` it does
+/// not. The plugin forgets them. The host must survive another block.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_over_release(n: u32) {
+    retain::over_release(n);
+}

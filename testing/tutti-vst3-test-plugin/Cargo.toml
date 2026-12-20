@@ -1,0 +1,18 @@
+[package]
+name = "tutti-vst3-test-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "An independent VST 3 plugin that records what its host did, for tutti-vst3's tests"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+tutti-vst3-sys.workspace = true

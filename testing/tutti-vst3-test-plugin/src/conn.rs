@@ -1,0 +1,103 @@
+//! `IConnectionPoint` of the plugin's objects: keep the peer, record the messages.
+
+use std::ffi::c_char;
+
+use tutti_vst3_sys::ComRef;
+use tutti_vst3_sys::Steinberg::Vst::{
+    IAttributeListTrait, IConnectionPoint, IMessage, IMessageTrait,
+};
+use tutti_vst3_sys::Steinberg::{kInvalidArgument, kResultOk, tresult};
+
+use crate::object::{Info, peer_clear, peer_set};
+use crate::record::{kind, push, push_text};
+use crate::state::{call, res};
+use crate::text::read_cz;
+
+pub(crate) unsafe fn connect(info: &Info, other: *mut IConnectionPoint) -> tresult {
+    info.check(call::CONNECT, &Info::LIVE);
+    let r = res(call::CONNECT, kResultOk);
+    info.rec(
+        kind::CONNECT,
+        i64::from(!other.is_null()),
+        i64::from(r),
+        0.0,
+    );
+    if r == kResultOk
+        && let Some(o) = ComRef::from_raw(other)
+    {
+        peer_set(info.id, info.role, o.to_com_ptr());
+    }
+    r
+}
+
+pub(crate) unsafe fn disconnect(info: &Info, other: *mut IConnectionPoint) -> tresult {
+    info.check(call::DISCONNECT, &Info::LIVE);
+    let r = res(call::DISCONNECT, kResultOk);
+    info.rec(
+        kind::DISCONNECT,
+        i64::from(!other.is_null()),
+        i64::from(r),
+        0.0,
+    );
+    peer_clear(info.id);
+    r
+}
+
+pub(crate) unsafe fn notify(info: &Info, message: *mut IMessage) -> tresult {
+    info.check(call::NOTIFY, &Info::LIVE);
+    let r = res(call::NOTIFY, kResultOk);
+    let Some(m) = ComRef::from_raw(message) else {
+        info.rec(kind::NOTIFY, 0, -1, f64::from(r));
+        return if r == kResultOk { kInvalidArgument } else { r };
+    };
+    let id = read_cz(m.getMessageID(), 256);
+    let has_id = !m.getMessageID().is_null();
+    info.rec(
+        kind::NOTIFY,
+        1,
+        if has_id { id.len() as i64 } else { -1 },
+        f64::from(r),
+    );
+    let units: Vec<u16> = id.iter().map(|&b| u16::from(b)).collect();
+    push_text(kind::NOTIFY, &units);
+    if let Some(attrs) = ComRef::from_raw(m.getAttributes()) {
+        let key = |s: &'static [u8]| s.as_ptr() as *const c_char;
+        let mut int = 0i64;
+        let rr = attrs.getInt(key(b"int\0"), &mut int);
+        push(kind::MESSAGE_ATTRIBUTE, 0, i64::from(rr), int, 0.0, 0.0);
+        let mut float = 0f64;
+        let rr = attrs.getFloat(key(b"float\0"), &mut float);
+        push(kind::MESSAGE_ATTRIBUTE, 1, i64::from(rr), 0, float, 0.0);
+        let mut text = [0u16; 128];
+        let rr = attrs.getString(key(b"string\0"), text.as_mut_ptr(), 256);
+        let n = text.iter().position(|&u| u == 0).unwrap_or(128);
+        push(
+            kind::MESSAGE_ATTRIBUTE,
+            2,
+            i64::from(rr),
+            n as i64,
+            0.0,
+            0.0,
+        );
+        if rr == kResultOk {
+            push_text(kind::MESSAGE_ATTRIBUTE, &text[..n]);
+        }
+        let mut data: *const std::ffi::c_void = std::ptr::null();
+        let mut size = 0u32;
+        let rr = attrs.getBinary(key(b"binary\0"), &mut data, &mut size);
+        let first = if rr == kResultOk && !data.is_null() && size > 0 {
+            f64::from(*(data as *const u8))
+        } else {
+            -1.0
+        };
+        push(
+            kind::MESSAGE_ATTRIBUTE,
+            3,
+            i64::from(rr),
+            i64::from(size),
+            0.0,
+            first,
+        );
+    }
+    r
+}
