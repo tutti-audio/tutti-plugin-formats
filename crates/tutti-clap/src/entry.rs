@@ -33,7 +33,7 @@ use crate::version::Version;
 
 /// The slot of each library path ever opened. The table's lock is held only to find or make a slot; a
 /// plugin's `init` and `deinit` run under the slot's own lock, so one library's entry points never block
-/// another's. A slot stays for the life of the process: it is a path and an empty lock.
+/// another's. A slot leaves the table when its last `Entry` has run `deinit`.
 static TABLE: Mutex<BTreeMap<PathBuf, Arc<PathSlot>>> = Mutex::new(BTreeMap::new());
 
 /// One library path: `init` ran once for `data`, and runs again only after `deinit`. Its lock serialises
@@ -105,15 +105,55 @@ fn io_error(
 }
 
 /// The file `dlopen` takes for a plugin path: a bundle directory on macOS holds its binary in
-/// `Contents/MacOS`; elsewhere the path is the library.
+/// `Contents/MacOS`, named by the `CFBundleExecutable` of its `Contents/Info.plist` (the bundle's stem when
+/// the plist is missing, binary or does not name one); elsewhere the path is the library.
 fn library_file(path: &Path) -> PathBuf {
-    if cfg!(target_os = "macos")
-        && path.is_dir()
-        && let Some(stem) = path.file_stem()
-    {
-        return path.join("Contents").join("MacOS").join(stem);
+    if cfg!(target_os = "macos") && path.is_dir() {
+        let named = std::fs::read_to_string(path.join("Contents").join("Info.plist"))
+            .ok()
+            .and_then(|plist| bundle_executable(&plist));
+        if let Some(name) =
+            named.or_else(|| path.file_stem().and_then(|s| s.to_str().map(str::to_owned)))
+        {
+            return path.join("Contents").join("MacOS").join(name);
+        }
     }
     path.to_path_buf()
+}
+
+/// The `CFBundleExecutable` string of an XML `Info.plist`: the `<string>` that follows that `<key>`. `None`
+/// for a plist that has none (or is not XML), and for a name that is empty or holds a path separator, which
+/// cannot name a file of `Contents/MacOS`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn bundle_executable(plist: &str) -> Option<String> {
+    let after_key = plist.split_once("<key>CFBundleExecutable</key>")?.1;
+    let value = after_key
+        .split_once("<string>")?
+        .1
+        .split_once("</string>")?
+        .0;
+    let name = value
+        .trim()
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&");
+    (!name.is_empty() && !name.contains(['/', '\\', '\0'])).then_some(name)
+}
+
+/// Drops `path`'s slot from `table` once `slot` (the last `Entry`'s handle) and the table are its only
+/// holders. A caller that opens the path takes its handle under the table's lock, so a count of two is exact:
+/// nobody else holds the slot or can get it.
+fn release_slot(
+    table: &Mutex<BTreeMap<PathBuf, Arc<PathSlot>>>,
+    path: &Path,
+    slot: &Arc<PathSlot>,
+) {
+    let mut table = table.lock();
+    if Arc::strong_count(slot) == 2 && table.get(path).is_some_and(|held| Arc::ptr_eq(held, slot)) {
+        table.remove(path);
+    }
 }
 
 impl Entry {
@@ -290,5 +330,59 @@ impl Drop for Entry {
             unsafe { deinit() };
         }
         drop(data);
+        drop(state);
+        release_slot(&TABLE, &self.data.path, &self.slot);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bundle_executable_is_the_string_after_its_key() {
+        let plist = "<?xml version=\"1.0\"?>\n<plist version=\"1.0\"><dict>\n\
+            <key>CFBundleName</key>\n<string>Other</string>\n\
+            <key>CFBundleExecutable</key>\n\t<string> Real &amp; Name </string>\n</dict></plist>";
+        assert_eq!(bundle_executable(plist).as_deref(), Some("Real & Name"));
+    }
+
+    #[test]
+    fn a_plist_without_a_usable_executable_name_gives_none() {
+        for plist in [
+            "<dict><key>CFBundleName</key><string>x</string></dict>",
+            "<dict><key>CFBundleExecutable</key></dict>",
+            "<dict><key>CFBundleExecutable</key><string></string></dict>",
+            "<dict><key>CFBundleExecutable</key><string>../up</string></dict>",
+            "bplist00\u{0}\u{1}",
+        ] {
+            assert_eq!(bundle_executable(plist), None, "{plist}");
+        }
+    }
+
+    fn slot() -> Arc<PathSlot> {
+        Arc::new(PathSlot {
+            state: Mutex::new(SlotState {
+                data: None,
+                holders: 0,
+            }),
+        })
+    }
+
+    #[test]
+    fn a_slot_leaves_the_table_only_when_the_last_holder_releases_it() {
+        let table = Mutex::new(BTreeMap::new());
+        let path = PathBuf::from("/a.clap");
+        let last = slot();
+        table.lock().insert(path.clone(), Arc::clone(&last));
+        let other = Arc::clone(&last);
+        release_slot(&table, &path, &last);
+        assert!(
+            table.lock().contains_key(&path),
+            "another holder keeps the slot"
+        );
+        drop(other);
+        release_slot(&table, &path, &last);
+        assert!(table.lock().is_empty(), "the last holder drops it");
     }
 }
