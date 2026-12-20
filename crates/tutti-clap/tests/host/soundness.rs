@@ -76,22 +76,27 @@ fn a_callback_on_the_wrong_thread_is_counted_apart_from_the_lost_commands() {
     assert_eq!(plugin.misthreaded(), 0, "a call on the main thread is none");
     assert_eq!(lib.host_call_elsewhere(op::TIMER_REGISTER, 10), -2);
     assert_eq!(plugin.misthreaded(), 1);
-    assert_eq!(lib.host_call_elsewhere(op::FD_REGISTER, (5 << 8) | 1), 0);
-    assert_eq!(plugin.misthreaded(), 2);
+    // posix-fd-support exists only on unix; elsewhere the plugin finds no extension to call.
+    let fd = u64::from(cfg!(unix));
+    #[cfg(unix)]
+    {
+        assert_eq!(lib.host_call_elsewhere(op::FD_REGISTER, (5 << 8) | 1), 0);
+        assert_eq!(plugin.misthreaded(), 2);
+    }
     {
         let audio = processor.enter().unwrap();
-        assert_eq!(audio.misthreaded(), 2);
+        assert_eq!(audio.misthreaded(), 1 + fd);
         assert_eq!(
             lib.host_call(1, op::TIMER_REGISTER, 10),
             -2,
             "the main thread holding the audio-thread role"
         );
-        assert_eq!(audio.misthreaded(), 3, "the audio thread reads it too");
+        assert_eq!(audio.misthreaded(), 2 + fd, "the audio thread reads it too");
     }
-    assert_eq!(plugin.misthreaded(), 3);
+    assert_eq!(plugin.misthreaded(), 2 + fd);
     assert_eq!(
         plugin.host_events_lost(),
-        Losses::lost(3),
+        Losses::lost(2 + fd),
         "the registrations refused for their thread are lost commands as well"
     );
 }
