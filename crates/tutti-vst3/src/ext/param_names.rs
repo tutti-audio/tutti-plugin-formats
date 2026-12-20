@@ -7,10 +7,37 @@
 //!
 //! # Errors
 //!
-//! [`ErrorKind::InvalidInput`], without calling the plugin, for a function name with a NUL (`param_for_function`
-//! only); [`ErrorKind::Refused`] for an answer other than `kResultOk` and `kResultFalse`;
-//! [`ErrorKind::Malformed`] for a `kResultOk` answer whose parameter id is above `0x7FFFFFFF` or `kNoParamId`:
-//! `kResultOk` means a parameter was found. `kResultFalse` is `Ok(None)`.
+//! Calls fail with [`Operation::ParamFunction`] or [`Operation::RemapParam`]. `kResultFalse` is `Ok(None)`.
+//!
+//! - [`ErrorKind::InvalidInput`], without calling the plugin, for a function name with a NUL
+//!   (`param_for_function` only);
+//! - the kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`)
+//!   for an answer other than `kResultOk` and `kResultFalse`;
+//! - [`ErrorKind::Malformed`] for a `kResultOk` answer whose parameter id is above `0x7FFFFFFF` or
+//!   `kNoParamId`: `kResultOk` means a parameter was found.
+//!
+//! # Examples
+//!
+//! The parameter that is a compressor's gain reduction, in the plugin's first unit:
+//!
+//! ```no_run
+//! use tutti_vst3::ext::param_names::function_name;
+//! use tutti_vst3::id::UnitId;
+//! use tutti_vst3::plugin::{Inactive, Plugin};
+//! use tutti_vst3::tutti_units::ParamId;
+//!
+//! fn gain_reduction(plugin: &mut Plugin<Inactive>) -> Result<Option<ParamId>, tutti_vst3::Error> {
+//!     let Some(view) = plugin.param_function() else { return Ok(None) };
+//!     view.param_for_function(UnitId::new(0).unwrap(), function_name::COMP_GAIN_REDUCTION)
+//! }
+//! # let _ = gain_reduction;
+//! ```
+//!
+//! [`Operation::ParamFunction`]: crate::Operation::ParamFunction
+//! [`Operation::RemapParam`]: crate::Operation::RemapParam
+//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
+//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
+//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
 
 use std::ffi::CString;
 use std::fmt;
@@ -107,8 +134,9 @@ impl<'a, C: Main> PluginParamFunction<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] for a `function` with a NUL (the plugin is not called);
-    /// [`ErrorKind::Refused`] for an answer other than `kResultOk` and `kResultFalse`;
+    /// [`ErrorKind::InvalidInput`] for a `function` with a NUL (the plugin is not called); the kind the plugin's
+    /// `tresult` names ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`) for an answer other
+    /// than `kResultOk` and `kResultFalse`;
     /// [`ErrorKind::Malformed`] for a `kResultOk` answer with a parameter id above `0x7FFFFFFF` or `kNoParamId`.
     pub fn param_for_function(
         &self,
@@ -166,7 +194,8 @@ impl<'a, C: Main> PluginRemapParam<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] for an answer other than `kResultOk` and `kResultFalse`;
+    /// The kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kInvalidArgument` and
+    /// `kInternalError`) for an answer other than `kResultOk` and `kResultFalse`;
     /// [`ErrorKind::Malformed`] for a `kResultOk` answer with a parameter id above `0x7FFFFFFF` or `kNoParamId`.
     pub fn compatible_param(
         &self,

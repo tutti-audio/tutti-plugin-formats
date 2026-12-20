@@ -6,8 +6,28 @@
 //!
 //! # Errors
 //!
-//! [`ErrorKind::Refused`] for an answer other than `kResultOk`;
-//! [`ErrorKind::Malformed`] for a prefetch support the header does not define.
+//! The kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) for an answer other than
+//! `kResultOk`; [`ErrorKind::Malformed`] for a prefetch support the header does not define. Every error is
+//! [`Operation::Prefetchable`].
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use tutti_vst3::ext::prefetch::Prefetchable;
+//! use tutti_vst3::plugin::{Inactive, Plugin};
+//!
+//! fn can_render_ahead(plugin: &mut Plugin<Inactive>) -> Result<bool, tutti_vst3::Error> {
+//!     Ok(match plugin.prefetchable() {
+//!         Some(support) => support.get()? == Prefetchable::Yes,
+//!         None => false,
+//!     })
+//! }
+//! # let _ = can_render_ahead;
+//! ```
+//!
+//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
+//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
+//! [`Operation::Prefetchable`]: crate::Operation::Prefetchable
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -62,8 +82,9 @@ impl<'a, C: Main> PluginPrefetchable<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin answers other than `kResultOk`;
-    /// [`ErrorKind::Malformed`] for a value above `kIsNotYetPrefetchable`.
+    /// The kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) when it answers other
+    /// than `kResultOk`; [`ErrorKind::Malformed`] for a value above `kIsNotYetPrefetchable`. Every error is
+    /// [`Operation::Prefetchable`].
     pub fn get(&self) -> Result<Prefetchable, Error> {
         let mut raw = 0;
         // SAFETY: `[UI-thread & ...]`; `raw` is the plugin's out-parameter.

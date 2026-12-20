@@ -6,9 +6,26 @@
 //!
 //! # Errors
 //!
-//! [`ErrorKind::Refused`] for an answer other than `kResultOk`.
+//! The kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) for an answer other than
+//! `kResultOk`; the error is [`Operation::AutomationState`].
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use tutti_vst3::ext::automation_state::AutomationState;
+//! use tutti_vst3::plugin::{Inactive, Plugin};
+//!
+//! fn recording(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_vst3::Error> {
+//!     if let Some(mut state) = plugin.automation_state() {
+//!         state.set(AutomationState::READ | AutomationState::WRITE)?;
+//!     }
+//!     Ok(())
+//! }
+//! # let _ = recording;
+//! ```
 //!
 //! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
+//! [`Operation::AutomationState`]: crate::Operation::AutomationState
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -64,7 +81,8 @@ impl<'a, C: Main> PluginAutomationState<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`](crate::ErrorKind::Refused) when the plugin answers other than `kResultOk`.
+    /// The kind the plugin's `tresult` names ([`ErrorKind::Refused`](crate::ErrorKind::Refused) for
+    /// `kResultFalse`) when it answers other than `kResultOk`. The error is [`Operation::AutomationState`].
     pub fn set(&mut self, state: AutomationState) -> Result<(), Error> {
         // SAFETY: `[UI-thread & Connected]`, on the main thread.
         let r = unsafe { self.controller.setAutomationState(i32::from(state.bits())) };

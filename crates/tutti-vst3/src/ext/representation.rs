@@ -5,7 +5,13 @@
 //! display), each layer bound to a parameter id. The binding does not read it: [`PluginXmlRepresentation::write`]
 //! gives the app the plugin's bytes, through a writer, for the remote to read.
 //!
+//! # Errors
+//!
+//! Calls fail with [`Operation::XmlRepresentation`]. See [`PluginXmlRepresentation::write`].
+//!
 //! # Examples
+//!
+//! The representation for a remote, in memory:
 //!
 //! ```no_run
 //! use std::io::Cursor;
@@ -20,6 +26,8 @@
 //! }
 //! # let _ = xml_for;
 //! ```
+//!
+//! [`Operation::XmlRepresentation`]: crate::Operation::XmlRepresentation
 
 use std::fmt;
 use std::io::{Seek, Write};
@@ -154,8 +162,10 @@ impl<'a, C: Main> PluginXmlRepresentation<'a, C> {
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, for a field of `info` that has
     /// a NUL or is longer than [`MAX_FIELD_LEN`] bytes; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for `out`;
-    /// [`ErrorKind::Malformed`] when the plugin misuses the stream; [`ErrorKind::Refused`] for any other answer
-    /// but `kResultOk` and `kResultFalse`.
+    /// [`ErrorKind::Malformed`] when the plugin misuses the stream (or answers a `tresult` outside the set); for
+    /// any other answer but `kResultOk` and `kResultFalse` the kind the plugin's `tresult` names
+    /// ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`). Every error is
+    /// [`Operation::XmlRepresentation`].
     pub fn write(
         &self,
         info: &RepresentationInfo,

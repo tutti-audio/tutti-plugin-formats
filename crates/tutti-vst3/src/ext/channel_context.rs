@@ -29,9 +29,13 @@
 //!
 //! # Errors
 //!
-//! [`ErrorKind::InvalidInput`], without calling the plugin, for a text with a NUL;
-//! [`ErrorKind::Refused`] for an answer other than `kResultOk`. Every error is
-//! [`Operation::ChannelContext`].
+//! [`ErrorKind::InvalidInput`], without calling the plugin, for a text with a NUL; for an answer other than
+//! `kResultOk` the kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`; see
+//! [`Error`]). Every error is [`Operation::ChannelContext`].
+//!
+//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
+//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
+//! [`Operation::ChannelContext`]: crate::Operation::ChannelContext
 
 use std::ffi::CString;
 use std::fmt;
@@ -250,8 +254,9 @@ impl<'a, C: Main> PluginChannelContext<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`], without calling the plugin, for a text with a NUL;
-    /// [`ErrorKind::Refused`] when the plugin answers other than `kResultOk`.
+    /// [`ErrorKind::InvalidInput`], without calling the plugin, for a text with a NUL; the kind the plugin's
+    /// `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) when it answers other than `kResultOk`.
+    /// Every error is [`Operation::ChannelContext`].
     pub fn set(&mut self, context: &ChannelContext) -> Result<(), Error> {
         let list = LentList::new(self.shared, context.items()?);
         // SAFETY: `[UI-thread & (Initialized | Connected | Setup Done | Activated | Processing)]`, on the
