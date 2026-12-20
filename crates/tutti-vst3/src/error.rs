@@ -76,6 +76,10 @@ pub(crate) enum Call {
     ClassInfo,
     /// Creating a plugin: `createInstance`, `initialize`, the controller, `connect`.
     CreatePlugin,
+    /// Creating an object of a class without making a plugin of it (`createInstance`).
+    CreateInstance,
+    /// Storing the app's value in a plugin.
+    SetBoundValue,
     /// `setupProcessing` (and `canProcessSampleSize`).
     Configure,
     /// `setActive(true)`.
@@ -199,6 +203,8 @@ impl fmt::Display for Call {
             Self::FactoryInfo => "read the factory's information",
             Self::ClassInfo => "read a class",
             Self::CreatePlugin => "create the plugin",
+            Self::CreateInstance => "create an instance",
+            Self::SetBoundValue => "set the bound value",
             Self::Configure => "configure the plugin",
             Self::Activate => "activate",
             Self::Deactivate => "deactivate",

@@ -1,0 +1,12 @@
+error[E0505]: cannot move out of `plugin` because it is borrowed
+ --> tests/ui_raw/raw_plugin_outlives_the_plugin.rs:6:10
+  |
+3 | fn raw_plugin_outlives_the_plugin(plugin: Plugin<Inactive>) {
+  |                                   ------ binding `plugin` declared here
+4 |     // SAFETY: the compile error below is the point of this program.
+5 |     let raw = unsafe { plugin.raw_plugin() };
+  |                        ------ borrow of `plugin` occurs here
+6 |     drop(plugin);
+  |          ^^^^^^ move out of `plugin` occurs here
+7 |     let _ = raw.as_ptr();
+  |             --- borrow later used here

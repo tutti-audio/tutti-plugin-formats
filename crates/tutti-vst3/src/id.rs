@@ -178,7 +178,7 @@ impl TryFrom<String> for ClassId {
 
 /// The id of an interface: 16 bytes (a `TUID`) in the platform's byte order. The generated bindings carry
 /// every interface's id; this type names one to ask a plugin for, as
-/// [`Plugin::raw_interface`](crate::plugin::Plugin::raw_interface) does.
+/// [`Plugin::raw_component_interface`](crate::plugin::Plugin::raw_component_interface) does.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InterfaceId([u8; 16]);
 

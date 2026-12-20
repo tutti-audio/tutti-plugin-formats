@@ -585,6 +585,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
         if self.slot.view.is_some() {
             return Err(invalid(op, "a view exists already"));
         }
+        self.parts.shared.close_bind_point();
         // SAFETY: `[UI-thread & (Initialized | Connected)]`; the name is NUL-terminated and lives for the call.
         let raw = unsafe { self.controller.createView(c"editor".as_ptr()) };
         // SAFETY: the controller gives a reference the caller releases; null is "no view".

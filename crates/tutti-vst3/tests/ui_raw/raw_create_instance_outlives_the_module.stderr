@@ -1,0 +1,18 @@
+error[E0505]: cannot move out of `module` because it is borrowed
+  --> tests/ui_raw/raw_create_instance_outlives_the_module.rs:13:10
+   |
+ 6 |     module: Module,
+   |     ------ binding `module` declared here
+...
+11 |     let factory = module.factory(main);
+   |                   ------ borrow of `module` occurs here
+12 |     let raw = factory.raw_create_instance(&class, &iid).unwrap();
+13 |     drop(module);
+   |          ^^^^^^ move out of `module` occurs here
+14 |     let _ = raw.as_ptr();
+   |             --- borrow later used here
+   |
+help: consider cloning the value if the performance cost is acceptable
+   |
+11 |     let factory = module.clone().factory(main);
+   |                         ++++++++

@@ -46,6 +46,7 @@
 //! | read what the binding refused or lost | [The counters](#the-counters) |
 //! | handle an error, or keep the plugin a failed call consumed | [Errors](#errors), [`Error`] |
 //! | know which thread may call what | [Threads](#threads), [`plugin`] |
+//! | keep an app's value with a plugin, set before the plugin's first state-changing call | [`Plugin::set_bound_value`](plugin::Plugin::set_bound_value) (the bind point and the drop order), [`Plugin::raw_plugin`](plugin::Plugin::raw_plugin), [`Plugin::raw_component_interface`](plugin::Plugin::raw_component_interface), [`Factory::raw_create_instance`](factory::Factory::raw_create_instance) |
 //! | know what a hostile plugin can do | [Trust and what is checked](#trust-and-what-is-checked), [The lent-object rule](#the-lent-object-rule) |
 //! | depend on this crate | the repository README ("Installing") |
 //!
@@ -833,8 +834,11 @@
 //! - make the plugin's own code safe. A plugin that crashes, corrupts memory, or never returns from a call,
 //!   takes the host down or hangs it. Hosting a plugin in another process is the app's remedy, and this crate
 //!   has no part in it;
-//! - make the pointer of [`Plugin::raw_interface`](plugin::Plugin::raw_interface) safe: it is an opaque
-//!   reference-counted pointer with no safe method on it, and using it is the caller's `unsafe`;
+//! - make the pointer of [`Plugin::raw_component_interface`](plugin::Plugin::raw_component_interface) or
+//!   [`Factory::raw_create_instance`](factory::Factory::raw_create_instance) safe: it is an opaque
+//!   reference-counted pointer with no safe method on it, and using it is the caller's `unsafe`.
+//!   [`Plugin::raw_plugin`](plugin::Plugin::raw_plugin), the plugin's own component, is an `unsafe fn`
+//!   because a call through it can change the plugin's state behind the binding's back;
 //! - guarantee that the *app* follows the poll loop: a command that is not read is lost when the queue fills,
 //!   and an offered interface that the app does not serve is a broken promise to the plugin.
 //!

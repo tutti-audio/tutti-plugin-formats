@@ -60,17 +60,17 @@ use bitflags::bitflags;
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::{
-    IPluginFactory, IPluginFactory2, IPluginFactory2Trait, IPluginFactory3, IPluginFactory3Trait,
-    IPluginFactoryTrait, PClassInfo, PClassInfo2, PClassInfoW, PFactoryInfo,
+    FUnknown, IPluginFactory, IPluginFactory2, IPluginFactory2Trait, IPluginFactory3,
+    IPluginFactory3Trait, IPluginFactoryTrait, PClassInfo, PClassInfo2, PClassInfoW, PFactoryInfo,
 };
 
 use crate::bus::IoMode;
 use crate::error::{Call, Error, ErrorKind};
 use crate::ext::walk::{Source, walk_type};
 use crate::host::Host;
-use crate::id::ClassId;
+use crate::id::{ClassId, InterfaceId};
 use crate::module::Module;
-use crate::plugin::{Inactive, Plugin};
+use crate::plugin::{Inactive, Plugin, RawInterface};
 use crate::text;
 use crate::tresult::{Reading, read};
 
@@ -687,26 +687,56 @@ impl<'m> Factory<'m> {
         &self,
         class: &ClassId,
     ) -> Result<ComPtr<I>, Error> {
+        self.create_object(Call::CreatePlugin, class, I::IID.as_ptr().cast())
+    }
+
+    /// `createInstance` of `class` asking for the interface `iid` names, as an opaque ref-counted pointer
+    /// with no safe method on it: the object is created on its own, with no host context, no `initialize` and
+    /// no connection, so what it needs of the host before use is the caller's. The caller's value releases the
+    /// reference (on the main thread, which this factory is on, as `Release` runs plugin code).
+    ///
+    /// The [`RawInterface`] borrows the factory and so the module: the object's code stays loaded while it
+    /// lives. Using the pointer is the caller's `unsafe`: cast it to the C type `iid` names and call it under
+    /// the header's thread rules.
+    ///
+    /// # Errors
+    ///
+    /// "create an instance": [`ErrorKind::NotFound`] when the factory has no such class (`kResultFalse`);
+    /// [`ErrorKind::Unsupported`] when the class does not offer the interface (`kNoInterface`);
+    /// [`ErrorKind::Refused`] (or the kind the plugin's answer names) for any other answer but `kResultOk`;
+    /// [`ErrorKind::Malformed`] when it answers `kResultOk` with a null object.
+    pub fn raw_create_instance(
+        &self,
+        class: &ClassId,
+        iid: &InterfaceId,
+    ) -> Result<RawInterface<'_>, Error> {
+        let bytes: [std::ffi::c_char; 16] = iid.to_bytes().map(|b| b as std::ffi::c_char);
+        let object = self.create_object::<FUnknown>(Call::CreateInstance, class, bytes.as_ptr())?;
+        Ok(RawInterface::new(object))
+    }
+
+    /// `createInstance` of `class` for the 16-byte interface id at `iid`, named `call` in an error.
+    fn create_object<I: tutti_vst3_sys::Interface>(
+        &self,
+        call: Call,
+        class: &ClassId,
+        iid: *const std::ffi::c_char,
+    ) -> Result<ComPtr<I>, Error> {
         let mut cid = class.to_tuid();
         let mut obj: *mut std::ffi::c_void = std::ptr::null_mut();
-        // SAFETY: `cid` is a 16-byte TUID; `I::IID` is 16 bytes; `obj` is the out-pointer.
-        let r = unsafe {
-            self.factory
-                .createInstance(cid.as_mut_ptr(), I::IID.as_ptr().cast(), &mut obj)
-        };
+        // SAFETY: `cid` is a 16-byte TUID; `iid` points at 16 bytes; `obj` is the out-pointer.
+        let r = unsafe { self.factory.createInstance(cid.as_mut_ptr(), iid, &mut obj) };
         match read(r) {
             Reading::Ok => {}
             Reading::False => {
-                return Err(Error::new(
-                    Call::CreatePlugin,
-                    ErrorKind::NotFound,
-                    "the factory has no such class",
-                )
-                .with_tresult(r));
+                return Err(
+                    Error::new(call, ErrorKind::NotFound, "the factory has no such class")
+                        .with_tresult(r),
+                );
             }
             Reading::NoInterface => {
                 return Err(Error::new(
-                    Call::CreatePlugin,
+                    call,
                     ErrorKind::Unsupported,
                     "the class does not offer the interface asked for",
                 )
@@ -714,18 +744,15 @@ impl<'m> Factory<'m> {
             }
             _ => {
                 return Err(crate::tresult::refusal(
-                    Call::CreatePlugin,
+                    call,
                     r,
                     "the factory could not create the class",
                 ));
             }
         }
-        // SAFETY: `kResultOk` with a non-null pointer is an owned reference to an `I`.
+        // SAFETY: `kResultOk` with a non-null pointer is an owned reference to the interface asked for.
         unsafe { ComPtr::from_raw(obj.cast()) }.ok_or_else(|| {
-            Error::malformed(
-                Call::CreatePlugin,
-                "createInstance answered kResultOk with a null object",
-            )
+            Error::malformed(call, "createInstance answered kResultOk with a null object")
         })
     }
 }

@@ -9,6 +9,7 @@
 mod alloc_count;
 mod auto_traits;
 mod blocks;
+mod bound;
 mod buses;
 mod context_menu;
 mod controller_extras;
