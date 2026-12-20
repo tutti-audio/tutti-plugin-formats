@@ -188,7 +188,7 @@ pub(crate) unsafe fn menu_call(kind_: u32, a: i64, b: i64) -> Out {
                     name.push(0xD800);
                     item(&name, a as i32, 0)
                 }
-                _ => plugin_item(a),
+                _ => item(&utf16(&format!("Plugin {a}")), a as i32, b as i32),
             };
             let t = if kind_ == k::MENU_ADD_ITEM_NULL_TARGET {
                 std::ptr::null_mut()

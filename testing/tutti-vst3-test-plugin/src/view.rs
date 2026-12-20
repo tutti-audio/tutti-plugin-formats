@@ -162,7 +162,7 @@ pub mod view_call {
     pub const MENU_ADD_ITEM: u32 = 24;
     /// As [`MENU_ADD_ITEM`] (flags 0) with the name "Bad" and an unpaired surrogate (0xD800).
     pub const MENU_ADD_ITEM_BAD_NAME: u32 = 25;
-    /// As [`MENU_ADD_ITEM`] (flags 0) with a null target.
+    /// As [`MENU_ADD_ITEM`] (flags `b`) with a null target.
     pub const MENU_ADD_ITEM_NULL_TARGET: u32 = 26;
     /// `removeItem({name "Plugin <a>", tag a, flags 0}, the plugin's target)`; answers its `tresult`.
     pub const MENU_REMOVE_ITEM: u32 = 27;
