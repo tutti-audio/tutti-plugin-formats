@@ -1,0 +1,1224 @@
+//! `ivstevents.h`, `ivstnoteexpression.h` (event half) and `ivstprocesscontext.h`: the events of a block and
+//! the transport.
+//!
+//! An [`Event`] is the event's bus, its position in the project, its flags and an [`EventBody`]. Input events
+//! are a borrowed, sorted [`Events`](tutti_events::Events) view; the binding copies them, with every payload
+//! they point to, into the plugin-facing list during the call. Output events come back through
+//! [`OutEvents`](crate::process::OutEvents).
+//!
+//! Note pitches are MIDI note numbers (`0..=127`); VST3 names note 69 A3 where MIDI names it A4, and the
+//! number is converted, never the name. A note id of `-1` is none; ids in `-10000..=-1000` are the plugin's own
+//! and an input event may not carry one.
+//!
+//! ```
+//! use tutti_vst3::events::{Event, EventBody, NoteOn, BusChannel};
+//! use tutti_vst3::tutti_midi1::channel_voice::NoteNumber;
+//!
+//! let on = NoteOn::new(BusChannel::new(0), NoteNumber::new(60).unwrap(), 0.8);
+//! let event = Event::new(EventBody::NoteOn(on));
+//! assert_eq!(event.bus, 0);
+//! ```
+
+use bitflags::bitflags;
+use tutti_midi1::MidiChannel;
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_units::Normalized;
+
+use crate::text;
+
+/// An event channel: a bus's `channelCount` is not capped at 16, so the channel is a bus channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct BusChannel(u16);
+
+impl BusChannel {
+    /// The channel `n` of a bus.
+    #[must_use]
+    pub const fn new(n: u16) -> Self {
+        Self(n)
+    }
+
+    /// The channel number.
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+
+    /// The channel as a MIDI channel, for a channel below 16.
+    #[must_use]
+    pub fn midi(self) -> Option<MidiChannel> {
+        u8::try_from(self.0).ok().and_then(MidiChannel::new)
+    }
+}
+
+/// A note's id (`NoteId`): the plugin refers to a sounding note by it.
+///
+/// `-1` is no id. The range `-10000..=-1000` is the plugin's own: an output event may carry one, an input
+/// event may not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct NoteId(i32);
+
+impl NoteId {
+    /// An id, or `None` for `-1` (no id).
+    #[must_use]
+    pub const fn new(id: i32) -> Option<Self> {
+        if id == -1 { None } else { Some(Self(id)) }
+    }
+
+    /// The number the plugin uses.
+    #[must_use]
+    pub const fn get(self) -> i32 {
+        self.0
+    }
+
+    /// Whether the id is in the range the plugin keeps for itself.
+    #[must_use]
+    pub const fn is_plugin_range(self) -> bool {
+        self.0 >= -10000 && self.0 <= -1000
+    }
+}
+
+pub(crate) fn note_id_raw(id: Option<NoteId>) -> i32 {
+    id.map_or(-1, NoteId::get)
+}
+
+/// The id of a note expression type (`NoteExpressionTypeID`); `kInvalidTypeID` is `None`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct NoteExpressionTypeId(u32);
+
+impl NoteExpressionTypeId {
+    /// A type id, or `None` for `kInvalidTypeID` (`0xFFFFFFFF`).
+    #[must_use]
+    pub const fn new(id: u32) -> Option<Self> {
+        if id == u32::MAX { None } else { Some(Self(id)) }
+    }
+
+    /// The number the plugin uses.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+bitflags! {
+    /// `Event::flags`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    pub struct EventFlags: u16 {
+        /// The event is live input (`kIsLive`).
+        const IS_LIVE = 1;
+        /// Reserved for the plugin's own use (`kUserReserved1`).
+        const USER_RESERVED_1 = 1 << 14;
+        /// Reserved for the plugin's own use (`kUserReserved2`).
+        const USER_RESERVED_2 = 1 << 15;
+    }
+}
+
+/// A note starts (`NoteOnEvent`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct NoteOn {
+    /// The channel of the event bus.
+    pub channel: BusChannel,
+    /// The pitch, as a MIDI note number.
+    pub pitch: NoteNumber,
+    /// The tuning in cents, `-120.0..=120.0`.
+    pub tuning: f32,
+    /// The velocity, `0.0..=1.0`.
+    pub velocity: f32,
+    /// The note's length in samples, `0` when unknown.
+    pub length: i32,
+    /// The id the note-off and the expressions name.
+    pub note_id: Option<NoteId>,
+}
+
+impl NoteOn {
+    /// A note on at `velocity`, no tuning, unknown length, no id.
+    #[must_use]
+    pub const fn new(channel: BusChannel, pitch: NoteNumber, velocity: f32) -> Self {
+        Self {
+            channel,
+            pitch,
+            tuning: 0.0,
+            velocity,
+            length: 0,
+            note_id: None,
+        }
+    }
+
+    /// The note's id.
+    #[must_use]
+    pub const fn with_note_id(mut self, id: NoteId) -> Self {
+        self.note_id = Some(id);
+        self
+    }
+
+    /// The note's tuning in cents.
+    #[must_use]
+    pub const fn with_tuning(mut self, cents: f32) -> Self {
+        self.tuning = cents;
+        self
+    }
+
+    /// The note's length in samples.
+    #[must_use]
+    pub const fn with_length(mut self, length: i32) -> Self {
+        self.length = length;
+        self
+    }
+}
+
+/// A note ends (`NoteOffEvent`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct NoteOff {
+    /// The channel of the event bus.
+    pub channel: BusChannel,
+    /// The pitch, as a MIDI note number.
+    pub pitch: NoteNumber,
+    /// The release velocity, `0.0..=1.0`.
+    pub velocity: f32,
+    /// The id of the note the event ends.
+    pub note_id: Option<NoteId>,
+    /// The tuning in cents.
+    pub tuning: f32,
+}
+
+impl NoteOff {
+    /// A note off at `velocity`.
+    #[must_use]
+    pub const fn new(channel: BusChannel, pitch: NoteNumber, velocity: f32) -> Self {
+        Self {
+            channel,
+            pitch,
+            velocity,
+            note_id: None,
+            tuning: 0.0,
+        }
+    }
+
+    /// The id of the note.
+    #[must_use]
+    pub const fn with_note_id(mut self, id: NoteId) -> Self {
+        self.note_id = Some(id);
+        self
+    }
+}
+
+/// Pressure on one note (`PolyPressureEvent`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PolyPressure {
+    /// The channel of the event bus.
+    pub channel: BusChannel,
+    /// The pitch, as a MIDI note number.
+    pub pitch: NoteNumber,
+    /// The pressure, `0.0..=1.0`.
+    pub pressure: f32,
+    /// The id of the note.
+    pub note_id: Option<NoteId>,
+}
+
+impl PolyPressure {
+    /// Pressure on a note.
+    #[must_use]
+    pub const fn new(channel: BusChannel, pitch: NoteNumber, pressure: f32) -> Self {
+        Self {
+            channel,
+            pitch,
+            pressure,
+            note_id: None,
+        }
+    }
+}
+
+/// What a data event carries (`DataEvent::DataTypes`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum DataKind {
+    /// A MIDI system exclusive message (`kMidiSysEx`).
+    SysEx,
+    /// A kind this binding does not know; the raw number.
+    Other(u32),
+}
+
+/// A note expression's value (`NoteExpressionValueEvent`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct NoteExpression {
+    /// Which expression.
+    pub type_id: NoteExpressionTypeId,
+    /// The note it applies to.
+    pub note: Option<NoteId>,
+    /// The value, normalized.
+    pub value: Normalized,
+}
+
+impl NoteExpression {
+    /// An expression value for a note.
+    #[must_use]
+    pub const fn new(
+        type_id: NoteExpressionTypeId,
+        note: Option<NoteId>,
+        value: Normalized,
+    ) -> Self {
+        Self {
+            type_id,
+            note,
+            value,
+        }
+    }
+}
+
+/// A chord the host plays (`ChordEvent`); not the transport's chord.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ChordEvent<'a> {
+    /// The chord's root note.
+    pub root: NoteNumber,
+    /// The bass note.
+    pub bass: NoteNumber,
+    /// The notes of the chord: bit 0 is the root.
+    pub mask: u16,
+    /// The chord's name.
+    pub name: &'a str,
+}
+
+impl<'a> ChordEvent<'a> {
+    /// A chord.
+    #[must_use]
+    pub const fn new(root: NoteNumber, bass: NoteNumber, mask: u16, name: &'a str) -> Self {
+        Self {
+            root,
+            bass,
+            mask,
+            name,
+        }
+    }
+}
+
+/// A scale the host plays in (`ScaleEvent`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ScaleEvent<'a> {
+    /// The scale's root note.
+    pub root: NoteNumber,
+    /// The notes of the scale: bit 0 is C, bit 1 C#, and so on.
+    pub mask: u16,
+    /// The scale's name.
+    pub name: &'a str,
+}
+
+impl<'a> ScaleEvent<'a> {
+    /// A scale.
+    #[must_use]
+    pub const fn new(root: NoteNumber, mask: u16, name: &'a str) -> Self {
+        Self { root, mask, name }
+    }
+}
+
+/// An old-style MIDI controller output (`LegacyMIDICCOutEvent`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct LegacyMidiCcOut {
+    /// The controller number (`ControllerNumbers`).
+    pub control: u8,
+    /// The channel, `0..=15`.
+    pub channel: i8,
+    /// The value.
+    pub value: i8,
+    /// The second value, the high byte of a song position pointer.
+    pub value2: i8,
+}
+
+impl LegacyMidiCcOut {
+    /// A controller output.
+    #[must_use]
+    pub const fn new(control: u8, channel: i8, value: i8, value2: i8) -> Self {
+        Self {
+            control,
+            channel,
+            value,
+            value2,
+        }
+    }
+}
+
+/// What an event is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum EventBody<'a> {
+    /// A note starts.
+    NoteOn(NoteOn),
+    /// A note ends.
+    NoteOff(NoteOff),
+    /// Bytes: a system exclusive message.
+    Data {
+        /// What the bytes are.
+        kind: DataKind,
+        /// The bytes.
+        bytes: &'a [u8],
+    },
+    /// Pressure on one note.
+    PolyPressure(PolyPressure),
+    /// A note expression's value.
+    NoteExpression(NoteExpression),
+    /// A note expression's text.
+    NoteExpressionText {
+        /// Which expression.
+        type_id: NoteExpressionTypeId,
+        /// The note it applies to.
+        note: Option<NoteId>,
+        /// The text.
+        text: &'a str,
+    },
+    /// A note expression's integer value.
+    NoteExpressionInt {
+        /// Which expression.
+        type_id: NoteExpressionTypeId,
+        /// The note it applies to.
+        note: Option<NoteId>,
+        /// The value; the header does not state its scale.
+        value: u64,
+    },
+    /// A chord.
+    Chord(ChordEvent<'a>),
+    /// A scale.
+    Scale(ScaleEvent<'a>),
+    /// A legacy MIDI controller output.
+    LegacyMidiCcOut(LegacyMidiCcOut),
+}
+
+/// One event of a block (`Event`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Event<'a> {
+    /// The index of the event bus.
+    pub bus: u32,
+    /// The project position in quarter notes; events are ordered by it too.
+    pub ppq_position: f64,
+    /// The event's flags.
+    pub flags: EventFlags,
+    /// What the event is.
+    pub body: EventBody<'a>,
+}
+
+impl<'a> Event<'a> {
+    /// An event on bus 0, at project position 0, with no flags.
+    #[must_use]
+    pub const fn new(body: EventBody<'a>) -> Self {
+        Self {
+            bus: 0,
+            ppq_position: 0.0,
+            flags: EventFlags::empty(),
+            body,
+        }
+    }
+
+    /// The event's bus.
+    #[must_use]
+    pub const fn with_bus(mut self, bus: u32) -> Self {
+        self.bus = bus;
+        self
+    }
+
+    /// The event's project position in quarter notes.
+    #[must_use]
+    pub const fn with_ppq_position(mut self, ppq: f64) -> Self {
+        self.ppq_position = ppq;
+        self
+    }
+
+    /// The event's flags.
+    #[must_use]
+    pub const fn with_flags(mut self, flags: EventFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+}
+
+/// What a block's event lists can hold, reserved at activation so the audio thread allocates nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct EventCapacity {
+    /// The events one block carries, in each direction.
+    pub count: usize,
+    /// The bytes of payload (system exclusive data, chord and scale names, text) one block carries, in each
+    /// direction; text is kept as UTF-16 and takes two bytes a unit.
+    pub raw_bytes: usize,
+}
+
+impl EventCapacity {
+    /// A capacity of `count` events and `raw_bytes` bytes of payload.
+    #[must_use]
+    pub const fn new(count: usize, raw_bytes: usize) -> Self {
+        Self { count, raw_bytes }
+    }
+}
+
+impl Default for EventCapacity {
+    /// 2048 events (the hostchecker's limit) and 64 KiB of payload.
+    fn default() -> Self {
+        Self::new(2048, 64 * 1024)
+    }
+}
+
+bitflags! {
+    /// What the app tells the plugin about the clock.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    pub struct ContextRequirements: u32 {
+        /// `kNeedSystemTime`.
+        const SYSTEM_TIME = 1 << 0;
+        /// `kNeedContinousTimeSamples`.
+        const CONTINUOUS_TIME_SAMPLES = 1 << 1;
+        /// `kNeedProjectTimeMusic`.
+        const PROJECT_TIME_MUSIC = 1 << 2;
+        /// `kNeedBarPositionMusic`.
+        const BAR_POSITION_MUSIC = 1 << 3;
+        /// `kNeedCycleMusic`.
+        const CYCLE_MUSIC = 1 << 4;
+        /// `kNeedSamplesToNextClock`.
+        const SAMPLES_TO_NEXT_CLOCK = 1 << 5;
+        /// `kNeedTempo`.
+        const TEMPO = 1 << 6;
+        /// `kNeedTimeSignature`.
+        const TIME_SIGNATURE = 1 << 7;
+        /// `kNeedChord`.
+        const CHORD = 1 << 8;
+        /// `kNeedFrameRate`.
+        const FRAME_RATE = 1 << 9;
+        /// `kNeedTransportState`.
+        const TRANSPORT_STATE = 1 << 10;
+    }
+}
+
+/// A chord in the transport (`ProcessContext::Chord`): not the [`ChordEvent`] of an event list.
+///
+/// Its mask has no bit for the key note, which is always present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TransportChord {
+    /// The key note.
+    pub key_note: NoteNumber,
+    /// The chord's root note.
+    pub root_note: NoteNumber,
+    /// The chord's intervals, the lower 12 bits (`kChordMask`).
+    pub mask: u16,
+}
+
+impl TransportChord {
+    /// A chord.
+    #[must_use]
+    pub const fn new(key_note: NoteNumber, root_note: NoteNumber, mask: u16) -> Self {
+        Self {
+            key_note,
+            root_note,
+            mask,
+        }
+    }
+}
+
+/// A SMPTE frame rate (`FrameRate`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct FrameRate {
+    /// Frames per second.
+    pub frames_per_second: u32,
+    /// The rate is a pull-down rate (`kPullDownRate`).
+    pub pull_down: bool,
+    /// The rate is a drop rate (`kDropRate`).
+    pub drop_frame: bool,
+}
+
+impl FrameRate {
+    /// A rate of `frames_per_second`, not pull-down, not drop.
+    #[must_use]
+    pub const fn new(frames_per_second: u32) -> Self {
+        Self {
+            frames_per_second,
+            pull_down: false,
+            drop_frame: false,
+        }
+    }
+}
+
+/// The transport of a block (`ProcessContext`): every field is `Some` when its validity flag is set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Transport {
+    /// The sample rate; the setup's.
+    pub sample_rate: f64,
+    /// The project time in samples.
+    pub project_time_samples: i64,
+    /// The transport is playing.
+    pub playing: bool,
+    /// The cycle (loop) is active.
+    pub cycle_active: bool,
+    /// The transport is recording.
+    pub recording: bool,
+    /// The system time in nanoseconds; strictly increasing across blocks.
+    pub system_time: Option<i64>,
+    /// The continuous time in samples.
+    pub continuous_time: Option<i64>,
+    /// The project time in quarter notes.
+    pub project_time_music: Option<f64>,
+    /// The position of the last bar start in quarter notes.
+    pub bar_position: Option<f64>,
+    /// The cycle's start and end in quarter notes.
+    pub cycle: Option<(f64, f64)>,
+    /// The tempo in beats per minute.
+    pub tempo: Option<f64>,
+    /// The time signature, numerator and denominator.
+    pub time_signature: Option<(i32, i32)>,
+    /// The SMPTE offset in subframes and the rate.
+    pub smpte: Option<(i32, FrameRate)>,
+    /// The samples to the next MIDI clock (24 per quarter note); signed.
+    pub clock: Option<i32>,
+    /// The chord.
+    pub chord: Option<TransportChord>,
+}
+
+impl Transport {
+    /// A stopped transport at project time 0, with every optional field absent.
+    #[must_use]
+    pub const fn new(sample_rate: f64) -> Self {
+        Self {
+            sample_rate,
+            project_time_samples: 0,
+            playing: false,
+            cycle_active: false,
+            recording: false,
+            system_time: None,
+            continuous_time: None,
+            project_time_music: None,
+            bar_position: None,
+            cycle: None,
+            tempo: None,
+            time_signature: None,
+            smpte: None,
+            clock: None,
+            chord: None,
+        }
+    }
+}
+
+#[allow(clippy::unnecessary_cast)] // the SDK's enum constants are `c_uint` on unix and `c_int` on Windows
+pub(crate) mod codec {
+    //! The conversion between [`Event`] and the C `Event`, and `Transport` and `ProcessContext`.
+
+    use std::ffi::c_void;
+
+    use tutti_vst3_sys::Steinberg::Vst::Event_::EventTypes_::{
+        kChordEvent, kDataEvent, kLegacyMIDICCOutEvent, kNoteExpressionIntValueEvent,
+        kNoteExpressionTextEvent, kNoteExpressionValueEvent, kNoteOffEvent, kNoteOnEvent,
+        kPolyPressureEvent, kScaleEvent,
+    };
+    use tutti_vst3_sys::Steinberg::Vst::ProcessContext_::StatesAndFlags_ as sf;
+    use tutti_vst3_sys::Steinberg::Vst::{
+        ChordEvent as RawChord, DataEvent, Event as RawEvent, Event__type0,
+        FrameRate as RawFrameRate, LegacyMIDICCOutEvent, NoteExpressionIntValueEvent,
+        NoteExpressionTextEvent, NoteExpressionValueEvent, NoteOffEvent, NoteOnEvent,
+        PolyPressureEvent, ProcessContext, ScaleEvent as RawScale,
+    };
+
+    use super::*;
+
+    /// How an event does not fit the plugin-facing C layout, or the bus it names.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Refusal {
+        /// A field outside its range (`0..=1` velocity, a note id in the plugin's range, a NaN).
+        Range,
+        /// A bus the plugin does not have.
+        Bus,
+        /// A channel the bus does not have.
+        Channel,
+        /// The payload does not fit the arena.
+        Arena,
+    }
+
+    /// The arenas of an event list: bytes and UTF-16 text, both fixed in size and never reallocated.
+    pub(crate) struct Arena {
+        pub(crate) bytes: Box<[u8]>,
+        pub(crate) text: Box<[u16]>,
+        bytes_used: usize,
+        text_used: usize,
+    }
+
+    impl Arena {
+        pub(crate) fn new(raw_bytes: usize) -> Self {
+            Self {
+                bytes: vec![0u8; raw_bytes].into_boxed_slice(),
+                text: vec![0u16; raw_bytes / 2].into_boxed_slice(),
+                bytes_used: 0,
+                text_used: 0,
+            }
+        }
+
+        pub(crate) fn clear(&mut self) {
+            self.bytes_used = 0;
+            self.text_used = 0;
+        }
+
+        /// Copies what `other` holds into `self`, which has the same capacity or more. `false` when it
+        /// does not fit; nothing is allocated.
+        pub(crate) fn copy_from(&mut self, other: &Arena) -> bool {
+            if other.bytes_used > self.bytes.len() || other.text_used > self.text.len() {
+                return false;
+            }
+            self.bytes[..other.bytes_used].copy_from_slice(&other.bytes[..other.bytes_used]);
+            self.text[..other.text_used].copy_from_slice(&other.text[..other.text_used]);
+            self.bytes_used = other.bytes_used;
+            self.text_used = other.text_used;
+            true
+        }
+
+        /// Copies `src` into the byte arena; the pointer is stable until `clear`.
+        pub(crate) fn push_bytes(&mut self, src: &[u8]) -> Option<(*const u8, usize)> {
+            let at = self.bytes_used;
+            let end = at.checked_add(src.len())?;
+            if end > self.bytes.len() {
+                return None;
+            }
+            self.bytes[at..end].copy_from_slice(src);
+            self.bytes_used = end;
+            Some((self.bytes[at..].as_ptr(), at))
+        }
+
+        /// Copies `units` into the text arena, NUL-terminated.
+        pub(crate) fn push_units(&mut self, units: &[u16]) -> Option<(*const u16, usize)> {
+            let at = self.text_used;
+            let end = at.checked_add(units.len())?.checked_add(1)?;
+            if end > self.text.len() {
+                return None;
+            }
+            self.text[at..at + units.len()].copy_from_slice(units);
+            self.text[end - 1] = 0;
+            self.text_used = end;
+            Some((self.text[at..].as_ptr(), at))
+        }
+
+        /// Encodes `text` as UTF-16 into the text arena.
+        pub(crate) fn push_text(&mut self, text: &str) -> Option<(*const u16, u32)> {
+            let at = self.text_used;
+            let mut n = 0usize;
+            for unit in text.encode_utf16() {
+                let slot = at.checked_add(n)?;
+                if slot + 1 >= self.text.len() {
+                    return None;
+                }
+                self.text[slot] = unit;
+                n += 1;
+            }
+            let end = at + n + 1;
+            if end > self.text.len() {
+                return None;
+            }
+            self.text[end - 1] = 0;
+            self.text_used = end;
+            Some((self.text[at..].as_ptr(), u32::try_from(n).ok()?))
+        }
+    }
+
+    fn pitch(note: NoteNumber) -> i16 {
+        i16::from(note.get())
+    }
+
+    /// The C event of `event`, its payloads copied into `arena`. `bus_ok` and `channels` say what the plugin has.
+    pub(crate) fn encode(
+        event: &Event<'_>,
+        sample_offset: i32,
+        arena: &mut Arena,
+        buses: u32,
+        channels: &[u32],
+    ) -> Result<RawEvent, Refusal> {
+        if event.bus >= buses || !event.ppq_position.is_finite() {
+            return Err(if event.ppq_position.is_finite() {
+                Refusal::Bus
+            } else {
+                Refusal::Range
+            });
+        }
+        let channel_count = channels.get(event.bus as usize).copied().unwrap_or(0);
+        let channel_ok = |c: BusChannel| u32::from(c.get()) < channel_count;
+        let unit = |x: f32| x.is_finite() && (0.0..=1.0).contains(&x);
+        let id = |n: Option<NoteId>| match n {
+            Some(n) if n.is_plugin_range() => Err(Refusal::Range),
+            n => Ok(note_id_raw(n)),
+        };
+        let mut raw = RawEvent {
+            busIndex: i32::try_from(event.bus).map_err(|_| Refusal::Bus)?,
+            sampleOffset: sample_offset,
+            ppqPosition: event.ppq_position,
+            flags: event.flags.bits(),
+            r#type: 0,
+            // SAFETY: an all-zero union is a valid (if meaningless) `Event__type0`: every member is
+            // plain data and a null pointer.
+            __field0: unsafe { std::mem::zeroed() },
+        };
+        match event.body {
+            EventBody::NoteOn(n) => {
+                if !channel_ok(n.channel) {
+                    return Err(Refusal::Channel);
+                }
+                if !unit(n.velocity) || !n.tuning.is_finite() {
+                    return Err(Refusal::Range);
+                }
+                raw.r#type = kNoteOnEvent as u16;
+                raw.__field0 = Event__type0 {
+                    noteOn: NoteOnEvent {
+                        channel: n.channel.get() as i16,
+                        pitch: pitch(n.pitch),
+                        tuning: n.tuning,
+                        velocity: n.velocity,
+                        length: n.length,
+                        noteId: id(n.note_id)?,
+                    },
+                };
+            }
+            EventBody::NoteOff(n) => {
+                if !channel_ok(n.channel) {
+                    return Err(Refusal::Channel);
+                }
+                if !unit(n.velocity) || !n.tuning.is_finite() {
+                    return Err(Refusal::Range);
+                }
+                raw.r#type = kNoteOffEvent as u16;
+                raw.__field0 = Event__type0 {
+                    noteOff: NoteOffEvent {
+                        channel: n.channel.get() as i16,
+                        pitch: pitch(n.pitch),
+                        velocity: n.velocity,
+                        noteId: id(n.note_id)?,
+                        tuning: n.tuning,
+                    },
+                };
+            }
+            EventBody::PolyPressure(n) => {
+                if !channel_ok(n.channel) {
+                    return Err(Refusal::Channel);
+                }
+                if !unit(n.pressure) {
+                    return Err(Refusal::Range);
+                }
+                raw.r#type = kPolyPressureEvent as u16;
+                raw.__field0 = Event__type0 {
+                    polyPressure: PolyPressureEvent {
+                        channel: n.channel.get() as i16,
+                        pitch: pitch(n.pitch),
+                        pressure: n.pressure,
+                        noteId: id(n.note_id)?,
+                    },
+                };
+            }
+            EventBody::Data { kind, bytes } => {
+                let (ptr, _) = arena.push_bytes(bytes).ok_or(Refusal::Arena)?;
+                raw.r#type = kDataEvent as u16;
+                raw.__field0 = Event__type0 {
+                    data: DataEvent {
+                        size: u32::try_from(bytes.len()).map_err(|_| Refusal::Arena)?,
+                        r#type: match kind {
+                            DataKind::SysEx => 0,
+                            DataKind::Other(n) => n,
+                        },
+                        bytes: ptr,
+                    },
+                };
+            }
+            EventBody::NoteExpression(e) => {
+                raw.r#type = kNoteExpressionValueEvent as u16;
+                raw.__field0 = Event__type0 {
+                    noteExpressionValue: NoteExpressionValueEvent {
+                        typeId: e.type_id.get(),
+                        noteId: id(e.note)?,
+                        value: e.value.get(),
+                    },
+                };
+            }
+            EventBody::NoteExpressionText {
+                type_id,
+                note,
+                text,
+            } => {
+                let (ptr, len) = arena.push_text(text).ok_or(Refusal::Arena)?;
+                raw.r#type = kNoteExpressionTextEvent as u16;
+                raw.__field0 = Event__type0 {
+                    noteExpressionText: NoteExpressionTextEvent {
+                        typeId: type_id.get(),
+                        noteId: id(note)?,
+                        textLen: len,
+                        text: ptr,
+                    },
+                };
+            }
+            EventBody::NoteExpressionInt {
+                type_id,
+                note,
+                value,
+            } => {
+                raw.r#type = kNoteExpressionIntValueEvent as u16;
+                raw.__field0 = Event__type0 {
+                    noteExpressionIntValue: NoteExpressionIntValueEvent {
+                        typeId: type_id.get(),
+                        noteId: id(note)?,
+                        value,
+                    },
+                };
+            }
+            EventBody::Chord(c) => {
+                let (ptr, len) = arena.push_text(c.name).ok_or(Refusal::Arena)?;
+                raw.r#type = kChordEvent as u16;
+                raw.__field0 = Event__type0 {
+                    chord: RawChord {
+                        root: pitch(c.root),
+                        bassNote: pitch(c.bass),
+                        mask: c.mask as i16,
+                        textLen: u16::try_from(len).map_err(|_| Refusal::Arena)?,
+                        text: ptr,
+                    },
+                };
+            }
+            EventBody::Scale(s) => {
+                let (ptr, len) = arena.push_text(s.name).ok_or(Refusal::Arena)?;
+                raw.r#type = kScaleEvent as u16;
+                raw.__field0 = Event__type0 {
+                    scale: RawScale {
+                        root: pitch(s.root),
+                        mask: s.mask as i16,
+                        textLen: u16::try_from(len).map_err(|_| Refusal::Arena)?,
+                        text: ptr,
+                    },
+                };
+            }
+            EventBody::LegacyMidiCcOut(m) => {
+                raw.r#type = kLegacyMIDICCOutEvent as u16;
+                raw.__field0 = Event__type0 {
+                    midiCCOut: LegacyMIDICCOutEvent {
+                        controlNumber: m.control,
+                        channel: m.channel,
+                        value: m.value,
+                        value2: m.value2,
+                    },
+                };
+            }
+        }
+        Ok(raw)
+    }
+
+    /// What a plugin's event owns beyond the C struct: its payload, copied into the arenas.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub(crate) struct Payload {
+        pub(crate) bytes: Option<(usize, usize)>,
+        pub(crate) text: Option<(usize, usize)>,
+    }
+
+    /// Validates a plugin's event and copies its payload into `arena`: the stored event has its pointers
+    /// zeroed and the offsets in `Payload` say where the copies are.
+    ///
+    /// # Safety
+    ///
+    /// `raw`'s pointer fields are the plugin's: valid for the lengths they state (checked here against null
+    /// and the arena).
+    pub(crate) unsafe fn decode_into(
+        raw: &RawEvent,
+        arena: &mut Arena,
+        buses: u32,
+        channels: &[u32],
+    ) -> Result<(RawEvent, Payload), Refusal> {
+        if raw.busIndex < 0 || raw.busIndex as u32 >= buses || !raw.ppqPosition.is_finite() {
+            return Err(Refusal::Bus);
+        }
+        let channel_count = channels.get(raw.busIndex as usize).copied().unwrap_or(0);
+        let mut out = *raw;
+        let mut payload = Payload::default();
+        let ty = u32::from(raw.r#type);
+        // SAFETY: every union read below reads the member is the one the event's `type` names.
+        unsafe {
+            if ty == kNoteOnEvent as u32 {
+                let n = raw.__field0.noteOn;
+                check_note(n.channel, n.pitch, channel_count)?;
+                check_unit(n.velocity)?;
+            } else if ty == kNoteOffEvent as u32 {
+                let n = raw.__field0.noteOff;
+                check_note(n.channel, n.pitch, channel_count)?;
+                check_unit(n.velocity)?;
+            } else if ty == kPolyPressureEvent as u32 {
+                let n = raw.__field0.polyPressure;
+                check_note(n.channel, n.pitch, channel_count)?;
+                check_unit(n.pressure)?;
+            } else if ty == kDataEvent as u32 {
+                let d = raw.__field0.data;
+                if d.size > 0 {
+                    if d.bytes.is_null() {
+                        return Err(Refusal::Range);
+                    }
+                    let src = std::slice::from_raw_parts(d.bytes, d.size as usize);
+                    let (_, at) = arena.push_bytes(src).ok_or(Refusal::Arena)?;
+                    payload.bytes = Some((at, d.size as usize));
+                }
+                out.__field0.data.bytes = std::ptr::null();
+            } else if ty == kNoteExpressionValueEvent as u32 {
+                let v = raw.__field0.noteExpressionValue.value;
+                if !(0.0..=1.0).contains(&v) {
+                    return Err(Refusal::Range);
+                }
+            } else if ty == kNoteExpressionTextEvent as u32 {
+                let t = raw.__field0.noteExpressionText;
+                payload.text = Some(copy_text(arena, t.text, t.textLen as usize)?);
+                out.__field0.noteExpressionText.text = std::ptr::null();
+            } else if ty == kChordEvent as u32 {
+                let c = raw.__field0.chord;
+                payload.text = Some(copy_text(arena, c.text, usize::from(c.textLen))?);
+                out.__field0.chord.text = std::ptr::null();
+            } else if ty == kScaleEvent as u32 {
+                let s = raw.__field0.scale;
+                payload.text = Some(copy_text(arena, s.text, usize::from(s.textLen))?);
+                out.__field0.scale.text = std::ptr::null();
+            } else if ty != kNoteExpressionIntValueEvent as u32
+                && ty != kLegacyMIDICCOutEvent as u32
+            {
+                return Err(Refusal::Range);
+            }
+        }
+        Ok((out, payload))
+    }
+
+    fn check_note(channel: i16, pitch: i16, channels: u32) -> Result<(), Refusal> {
+        if channel < 0 || channel as u32 >= channels {
+            return Err(Refusal::Channel);
+        }
+        if !(0..=127).contains(&pitch) {
+            return Err(Refusal::Range);
+        }
+        Ok(())
+    }
+
+    fn check_unit(x: f32) -> Result<(), Refusal> {
+        if x.is_finite() && (0.0..=1.0).contains(&x) {
+            Ok(())
+        } else {
+            Err(Refusal::Range)
+        }
+    }
+
+    /// Reads `len` units from `text` (never to a terminator), validates them and stores them.
+    ///
+    /// # Safety
+    ///
+    /// `text` is null or points to `len` readable units.
+    unsafe fn copy_text(
+        arena: &mut Arena,
+        text: *const u16,
+        len: usize,
+    ) -> Result<(usize, usize), Refusal> {
+        if len == 0 {
+            return Ok((0, 0));
+        }
+        if text.is_null() {
+            return Err(Refusal::Range);
+        }
+        // SAFETY: the caller's contract.
+        let units = unsafe { std::slice::from_raw_parts(text, len) };
+        if char::decode_utf16(units.iter().copied()).any(|c| c.is_err()) {
+            return Err(Refusal::Range);
+        }
+        let (_, at) = arena.push_units(units).ok_or(Refusal::Arena)?;
+        Ok((at, len))
+    }
+
+    /// The public event of a stored one, borrowing the arenas. `None` for text that is not text (it was
+    /// checked when stored, so this does not happen).
+    pub(crate) fn view<'a>(
+        raw: &RawEvent,
+        payload: Payload,
+        arena: &'a Arena,
+        text_buf: &'a mut String,
+    ) -> Option<Event<'a>> {
+        let ty = u32::from(raw.r#type);
+        let note = |id: i32| NoteId::new(id);
+        let units = |p: Option<(usize, usize)>| {
+            p.map_or(&arena.text[..0], |(at, n)| &arena.text[at..at + n])
+        };
+        // SAFETY: every union read below reads the member is the one the event's `type` names.
+        let body = unsafe {
+            if ty == kNoteOnEvent as u32 {
+                let n = raw.__field0.noteOn;
+                EventBody::NoteOn(NoteOn {
+                    channel: BusChannel::new(n.channel as u16),
+                    pitch: NoteNumber::new(n.pitch as u8)?,
+                    tuning: n.tuning,
+                    velocity: n.velocity,
+                    length: n.length,
+                    note_id: note(n.noteId),
+                })
+            } else if ty == kNoteOffEvent as u32 {
+                let n = raw.__field0.noteOff;
+                EventBody::NoteOff(NoteOff {
+                    channel: BusChannel::new(n.channel as u16),
+                    pitch: NoteNumber::new(n.pitch as u8)?,
+                    velocity: n.velocity,
+                    note_id: note(n.noteId),
+                    tuning: n.tuning,
+                })
+            } else if ty == kPolyPressureEvent as u32 {
+                let n = raw.__field0.polyPressure;
+                EventBody::PolyPressure(PolyPressure {
+                    channel: BusChannel::new(n.channel as u16),
+                    pitch: NoteNumber::new(n.pitch as u8)?,
+                    pressure: n.pressure,
+                    note_id: note(n.noteId),
+                })
+            } else if ty == kDataEvent as u32 {
+                let d = raw.__field0.data;
+                let bytes = payload
+                    .bytes
+                    .map_or(&arena.bytes[..0], |(at, n)| &arena.bytes[at..at + n]);
+                EventBody::Data {
+                    kind: if d.r#type == 0 {
+                        DataKind::SysEx
+                    } else {
+                        DataKind::Other(d.r#type)
+                    },
+                    bytes,
+                }
+            } else if ty == kNoteExpressionValueEvent as u32 {
+                let e = raw.__field0.noteExpressionValue;
+                EventBody::NoteExpression(NoteExpression {
+                    type_id: NoteExpressionTypeId::new(e.typeId)?,
+                    note: note(e.noteId),
+                    value: Normalized::new(e.value)?,
+                })
+            } else if ty == kNoteExpressionTextEvent as u32 {
+                let e = raw.__field0.noteExpressionText;
+                *text_buf = text::utf16(units(payload.text))?;
+                EventBody::NoteExpressionText {
+                    type_id: NoteExpressionTypeId::new(e.typeId)?,
+                    note: note(e.noteId),
+                    text: text_buf.as_str(),
+                }
+            } else if ty == kNoteExpressionIntValueEvent as u32 {
+                let e = raw.__field0.noteExpressionIntValue;
+                EventBody::NoteExpressionInt {
+                    type_id: NoteExpressionTypeId::new(e.typeId)?,
+                    note: note(e.noteId),
+                    value: e.value,
+                }
+            } else if ty == kChordEvent as u32 {
+                let c = raw.__field0.chord;
+                *text_buf = text::utf16(units(payload.text))?;
+                EventBody::Chord(ChordEvent {
+                    root: NoteNumber::new(c.root as u8)?,
+                    bass: NoteNumber::new(c.bassNote as u8)?,
+                    mask: c.mask as u16,
+                    name: text_buf.as_str(),
+                })
+            } else if ty == kScaleEvent as u32 {
+                let s = raw.__field0.scale;
+                *text_buf = text::utf16(units(payload.text))?;
+                EventBody::Scale(ScaleEvent {
+                    root: NoteNumber::new(s.root as u8)?,
+                    mask: s.mask as u16,
+                    name: text_buf.as_str(),
+                })
+            } else if ty == kLegacyMIDICCOutEvent as u32 {
+                let m = raw.__field0.midiCCOut;
+                EventBody::LegacyMidiCcOut(LegacyMidiCcOut {
+                    control: m.controlNumber,
+                    channel: m.channel,
+                    value: m.value,
+                    value2: m.value2,
+                })
+            } else {
+                return None;
+            }
+        };
+        Some(Event {
+            bus: raw.busIndex as u32,
+            ppq_position: raw.ppqPosition,
+            flags: EventFlags::from_bits_retain(raw.flags),
+            body,
+        })
+    }
+
+    /// The `ProcessContext` of `transport`.
+    pub(crate) fn context(t: &Transport) -> ProcessContext {
+        let mut state = 0u32;
+        let mut flag = |on: bool, bit: u32| {
+            if on {
+                state |= bit;
+            }
+        };
+        flag(t.playing, sf::kPlaying as u32);
+        flag(t.cycle_active, sf::kCycleActive as u32);
+        flag(t.recording, sf::kRecording as u32);
+        flag(t.system_time.is_some(), sf::kSystemTimeValid as u32);
+        flag(t.continuous_time.is_some(), sf::kContTimeValid as u32);
+        flag(
+            t.project_time_music.is_some(),
+            sf::kProjectTimeMusicValid as u32,
+        );
+        flag(t.bar_position.is_some(), sf::kBarPositionValid as u32);
+        flag(t.cycle.is_some(), sf::kCycleValid as u32);
+        flag(t.tempo.is_some(), sf::kTempoValid as u32);
+        flag(t.time_signature.is_some(), sf::kTimeSigValid as u32);
+        flag(t.smpte.is_some(), sf::kSmpteValid as u32);
+        flag(t.clock.is_some(), sf::kClockValid as u32);
+        flag(t.chord.is_some(), sf::kChordValid as u32);
+        let (cycle_start, cycle_end) = t.cycle.unwrap_or((0.0, 0.0));
+        let (num, den) = t.time_signature.unwrap_or((4, 4));
+        let (subframes, rate) = t.smpte.unwrap_or((0, FrameRate::new(0)));
+        let chord = t.chord.map_or(
+            tutti_vst3_sys::Steinberg::Vst::Chord {
+                keyNote: 0xFF,
+                rootNote: 0,
+                chordMask: 0,
+            },
+            |c| tutti_vst3_sys::Steinberg::Vst::Chord {
+                keyNote: c.key_note.get(),
+                rootNote: c.root_note.get(),
+                chordMask: (c.mask & 0x0FFF) as i16,
+            },
+        );
+        ProcessContext {
+            state,
+            sampleRate: t.sample_rate,
+            projectTimeSamples: t.project_time_samples,
+            systemTime: t.system_time.unwrap_or(0),
+            continousTimeSamples: t.continuous_time.unwrap_or(0),
+            projectTimeMusic: t.project_time_music.unwrap_or(0.0),
+            barPositionMusic: t.bar_position.unwrap_or(0.0),
+            cycleStartMusic: cycle_start,
+            cycleEndMusic: cycle_end,
+            tempo: t.tempo.unwrap_or(120.0),
+            timeSigNumerator: num,
+            timeSigDenominator: den,
+            chord,
+            smpteOffsetSubframes: subframes,
+            frameRate: RawFrameRate {
+                framesPerSecond: rate.frames_per_second,
+                flags: u32::from(rate.pull_down) | (u32::from(rate.drop_frame) << 1),
+            },
+            samplesToNextClock: t.clock.unwrap_or(0),
+        }
+    }
+
+    /// The `c_void` of a pointer, for the arenas' stable addresses.
+    #[allow(dead_code)]
+    pub(crate) fn erase<T>(p: *const T) -> *const c_void {
+        p.cast()
+    }
+}
