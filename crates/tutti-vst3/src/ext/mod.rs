@@ -24,6 +24,7 @@ pub mod controller;
 pub mod gui;
 mod io;
 pub mod messaging;
+pub mod note_expression;
 #[cfg(target_os = "linux")]
 #[cfg_attr(docsrs, doc(cfg(target_os = "linux")))]
 pub mod run_loop;

@@ -101,6 +101,30 @@ impl NoteExpressionTypeId {
     pub const fn get(self) -> u32 {
         self.0
     }
+
+    /// Whether the id is one the plugin made up (`kCustomStart` to `kCustomEnd`, 100000 to 200000), not one
+    /// of the SDK's types.
+    #[must_use]
+    pub const fn is_custom(self) -> bool {
+        self.0 >= 100_000 && self.0 <= 200_000
+    }
+
+    /// Volume (`kVolumeTypeID`).
+    pub const VOLUME: Self = Self(0);
+    /// Pan (`kPanTypeID`).
+    pub const PAN: Self = Self(1);
+    /// Tuning (`kTuningTypeID`).
+    pub const TUNING: Self = Self(2);
+    /// Vibrato (`kVibratoTypeID`).
+    pub const VIBRATO: Self = Self(3);
+    /// Expression (`kExpressionTypeID`).
+    pub const EXPRESSION: Self = Self(4);
+    /// Brightness (`kBrightnessTypeID`).
+    pub const BRIGHTNESS: Self = Self(5);
+    /// Text (`kTextTypeID`).
+    pub const TEXT: Self = Self(6);
+    /// Phoneme (`kPhonemeTypeID`).
+    pub const PHONEME: Self = Self(7);
 }
 
 bitflags! {

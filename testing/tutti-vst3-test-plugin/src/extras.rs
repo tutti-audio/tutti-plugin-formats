@@ -32,8 +32,9 @@ use tutti_vst3_sys::ComRef;
 use tutti_vst3_sys::Guid;
 use tutti_vst3_sys::Interface;
 use tutti_vst3_sys::Steinberg::Vst::{
-    IProgramListData, IUnitData, IUnitInfo, ProgramListID, ProgramListInfo, String128, UnitID,
-    UnitInfo,
+    IKeyswitchController, INoteExpressionController, INoteExpressionPhysicalUIMapping,
+    IProgramListData, IUnitData, IUnitInfo, KeyswitchInfo, NoteExpressionTypeInfo,
+    PhysicalUIMapList, ProgramListID, ProgramListInfo, String128, TChar, UnitID, UnitInfo,
 };
 use tutti_vst3_sys::Steinberg::{
     FIDString, IBStream, IBStreamTrait, kInvalidArgument, kResultFalse, kResultOk, tresult,
@@ -51,6 +52,12 @@ pub mod extra_ext {
     pub const PROGRAM_DATA: u32 = 1 << 1;
     /// The components answer `IUnitData`.
     pub const UNIT_DATA: u32 = 1 << 2;
+    /// The gain controller answers `INoteExpressionController`.
+    pub const NOTE_EXPRESSION: u32 = 1 << 3;
+    /// The gain controller answers `IKeyswitchController`.
+    pub const KEYSWITCH: u32 = 1 << 4;
+    /// The gain controller answers `INoteExpressionPhysicalUIMapping`.
+    pub const PHYSICAL_UI: u32 = 1 << 5;
 }
 
 /// Bits of `tutti_test_set_extra_fault`: answers that break a rule. All are off by default.
@@ -99,6 +106,36 @@ pub mod extra_fault {
     pub const BY_BUS_NEGATIVE: u64 = 1 << 20;
     /// Program 2 of list 1 has a name with an unpaired surrogate.
     pub const PROGRAM_NAME_SURROGATE: u64 = 1 << 21;
+    /// `getNoteExpressionCount` answers -1.
+    pub const NE_COUNT_NEGATIVE: u64 = 1 << 22;
+    /// Expression 1 of the channel has the id `kInvalidTypeID`.
+    pub const NE_INVALID_ID: u64 = 1 << 23;
+    /// Expression 2 of the channel has the id 0, which expression 0 has.
+    pub const NE_DUPLICATE_ID: u64 = 1 << 24;
+    /// Expression 1 has the unit -4.
+    pub const NE_UNIT_BELOW: u64 = 1 << 25;
+    /// Expression 1 has the default value 1.5.
+    pub const NE_VALUE_OUT_OF_RANGE: u64 = 1 << 26;
+    /// Expression 1 has the step count -2.
+    pub const NE_STEP_NEGATIVE: u64 = 1 << 27;
+    /// Expression 1's associated parameter id is 0x80000001.
+    pub const NE_ASSOCIATED_ID_HIGH: u64 = 1 << 28;
+    /// `getNoteExpressionInfo` of the last index answers `kResultFalse`.
+    pub const NE_LAST_FALSE: u64 = 1 << 29;
+    /// Expression 0's title has an unpaired surrogate.
+    pub const NE_TITLE_SURROGATE: u64 = 1 << 30;
+    /// `getNoteExpressionValueByString` writes 2.5 and answers `kResultOk`.
+    pub const NE_VALUE_BY_STRING_OUT_OF_RANGE: u64 = 1 << 31;
+    /// `getKeyswitchCount` answers -1.
+    pub const KS_COUNT_NEGATIVE: u64 = 1 << 32;
+    /// Key switch 1 has the type 9.
+    pub const KS_BAD_TYPE: u64 = 1 << 33;
+    /// Key switch 1 has the highest key 200.
+    pub const KS_KEY_OUT_OF_RANGE: u64 = 1 << 34;
+    /// Key switch 1 has the remapped key -5.
+    pub const KS_REMAP_BELOW: u64 = 1 << 35;
+    /// `getKeyswitchInfo` of the last index answers `kResultFalse`.
+    pub const KS_LAST_FALSE: u64 = 1 << 36;
 }
 
 /// The values of the `a` of an [`kind::EXTRA_CALL`] record.
@@ -148,6 +185,17 @@ pub(crate) fn denied(iid: &Guid) -> bool {
     off(iid, &IUnitInfo::IID, extra_ext::UNIT_INFO)
         || off(iid, &IProgramListData::IID, extra_ext::PROGRAM_DATA)
         || off(iid, &IUnitData::IID, extra_ext::UNIT_DATA)
+        || off(
+            iid,
+            &INoteExpressionController::IID,
+            extra_ext::NOTE_EXPRESSION,
+        )
+        || off(iid, &IKeyswitchController::IID, extra_ext::KEYSWITCH)
+        || off(
+            iid,
+            &INoteExpressionPhysicalUIMapping::IID,
+            extra_ext::PHYSICAL_UI,
+        )
 }
 
 fn call(info: &Info, which: i64, b: i64, y: f64) {
@@ -519,6 +567,219 @@ pub(crate) mod data {
     }
 }
 
+/// The data of the note expressions, key switches and physical UI mapping: on
+/// bus 0, channel 0, the expressions 0 "Volume" (default 0.5), 100001 "Bright" (bipolar, one shot,
+/// absolute, unit 1, associated parameter 7) and 100002 "Toggle" (one step); the key switches "Staccato"
+/// (note on, key 24), "Legato" (on the fly, keys 25 to 26, remapped to 100, unit 1) and "Mute" (key range,
+/// keys 0 to 127); the physical UI mapping X to 100001, Y to nothing and pressure to 0. Other channels and
+/// buses have none, and the mapping answers `kResultFalse` for them. `getNoteExpressionStringByValue` of
+/// expression 0 writes the value in percent ("50%") and `getNoteExpressionValueByString` reads it back;
+/// other expressions answer `kResultFalse`.
+pub(crate) mod notes {
+    use super::*;
+
+    const INVALID: u32 = u32::MAX;
+
+    pub(crate) fn expression_count(bus: i32, channel: i16) -> i32 {
+        if fault(extra_fault::NE_COUNT_NEGATIVE) {
+            -1
+        } else if bus == 0 && channel == 0 {
+            3
+        } else {
+            0
+        }
+    }
+
+    pub(crate) unsafe fn expression_info(
+        bus: i32,
+        channel: i16,
+        index: i32,
+        out: *mut NoteExpressionTypeInfo,
+    ) -> tresult {
+        if bus != 0 || channel != 0 || !(0..3).contains(&index) {
+            return kInvalidArgument;
+        }
+        if fault(extra_fault::NE_LAST_FALSE) && index == 2 {
+            return kResultFalse;
+        }
+        let out = &mut *out;
+        out.valueDesc.minimum = 0.0;
+        out.valueDesc.maximum = 1.0;
+        out.valueDesc.defaultValue = 0.5;
+        out.valueDesc.stepCount = 0;
+        out.unitId = -1;
+        out.flags = 0;
+        out.associatedParameterId = 0;
+        let mut title = text("Volume");
+        match index {
+            0 => {
+                out.typeId = 0;
+                if fault(extra_fault::NE_TITLE_SURROGATE) {
+                    title = vec![u16::from(b'V'), 0xD800];
+                }
+                name(&mut out.shortTitle, &text("Vol"));
+                name(&mut out.units, &text("%"));
+            }
+            1 => {
+                title = text("Bright");
+                out.typeId = if fault(extra_fault::NE_INVALID_ID) {
+                    INVALID
+                } else {
+                    100_001
+                };
+                out.unitId = if fault(extra_fault::NE_UNIT_BELOW) {
+                    -4
+                } else {
+                    1
+                };
+                out.flags = 1 | 2 | 4 | 8;
+                out.associatedParameterId = if fault(extra_fault::NE_ASSOCIATED_ID_HIGH) {
+                    0x8000_0001
+                } else {
+                    7
+                };
+                if fault(extra_fault::NE_VALUE_OUT_OF_RANGE) {
+                    out.valueDesc.defaultValue = 1.5;
+                }
+                if fault(extra_fault::NE_STEP_NEGATIVE) {
+                    out.valueDesc.stepCount = -2;
+                }
+                name(&mut out.shortTitle, &text("Br"));
+                name(&mut out.units, &[]);
+            }
+            _ => {
+                title = text("Toggle");
+                out.typeId = if fault(extra_fault::NE_DUPLICATE_ID) {
+                    0
+                } else {
+                    100_002
+                };
+                out.valueDesc.stepCount = 1;
+                name(&mut out.shortTitle, &text("Tg"));
+                name(&mut out.units, &[]);
+            }
+        }
+        name(&mut out.title, &title);
+        kResultOk
+    }
+
+    pub(crate) unsafe fn string_by_value(id: u32, value: f64, out: *mut String128) -> tresult {
+        if id != 0 {
+            return kResultFalse;
+        }
+        name(&mut *out, &text(&format!("{:.0}%", value * 100.0)));
+        kResultOk
+    }
+
+    pub(crate) unsafe fn value_by_string(id: u32, string: *const TChar, out: *mut f64) -> tresult {
+        if id != 0 {
+            return kResultFalse;
+        }
+        let units = crate::text::read_z(string, 128);
+        let Ok(s) = String::from_utf16(&units) else {
+            return kResultFalse;
+        };
+        let Some(number) = s
+            .strip_suffix('%')
+            .and_then(|n| n.trim().parse::<f64>().ok())
+        else {
+            return kResultFalse;
+        };
+        *out = if fault(extra_fault::NE_VALUE_BY_STRING_OUT_OF_RANGE) {
+            2.5
+        } else {
+            number / 100.0
+        };
+        kResultOk
+    }
+
+    pub(crate) fn keyswitch_count(bus: i32, channel: i16) -> i32 {
+        if fault(extra_fault::KS_COUNT_NEGATIVE) {
+            -1
+        } else if bus == 0 && channel == 0 {
+            3
+        } else {
+            0
+        }
+    }
+
+    pub(crate) unsafe fn keyswitch_info(
+        bus: i32,
+        channel: i16,
+        index: i32,
+        out: *mut KeyswitchInfo,
+    ) -> tresult {
+        if bus != 0 || channel != 0 || !(0..3).contains(&index) {
+            return kInvalidArgument;
+        }
+        if fault(extra_fault::KS_LAST_FALSE) && index == 2 {
+            return kResultFalse;
+        }
+        let out = &mut *out;
+        out.flags = 0;
+        out.unitId = -1;
+        out.keyRemapped = -1;
+        match index {
+            0 => {
+                out.typeId = 0;
+                out.keyswitchMin = 24;
+                out.keyswitchMax = 24;
+                name(&mut out.title, &text("Staccato"));
+                name(&mut out.shortTitle, &text("Stac"));
+            }
+            1 => {
+                out.typeId = if fault(extra_fault::KS_BAD_TYPE) {
+                    9
+                } else {
+                    1
+                };
+                out.keyswitchMin = 25;
+                out.keyswitchMax = if fault(extra_fault::KS_KEY_OUT_OF_RANGE) {
+                    200
+                } else {
+                    26
+                };
+                out.keyRemapped = if fault(extra_fault::KS_REMAP_BELOW) {
+                    -5
+                } else {
+                    100
+                };
+                out.unitId = 1;
+                name(&mut out.title, &text("Legato"));
+                name(&mut out.shortTitle, &text("Leg"));
+            }
+            _ => {
+                out.typeId = 3;
+                out.keyswitchMin = 0;
+                out.keyswitchMax = 127;
+                name(&mut out.title, &text("Mute"));
+                name(&mut out.shortTitle, &text("Mu"));
+            }
+        }
+        kResultOk
+    }
+
+    pub(crate) unsafe fn physical_ui(
+        bus: i32,
+        channel: i16,
+        list: *mut PhysicalUIMapList,
+    ) -> tresult {
+        if bus != 0 || channel != 0 {
+            return kResultFalse;
+        }
+        let list = &*list;
+        for i in 0..list.count as usize {
+            let entry = &mut *list.map.add(i);
+            entry.noteExpressionTypeID = match entry.physicalUITypeID {
+                0 => 100_001,
+                2 => 0,
+                _ => INVALID,
+            };
+        }
+        kResultOk
+    }
+}
+
 /// Implements the interfaces of this module that sit on a controller, for a type with an `info: Info` field.
 macro_rules! extras_controller {
     ($t:ty) => {
@@ -612,6 +873,69 @@ macro_rules! extras_controller {
                     data: *mut IBStream,
                 ) -> tresult {
                     u::set_program_data(&self.info, listOrUnitId, programIndex, data)
+                }
+            }
+            impl INoteExpressionControllerTrait for $t {
+                unsafe fn getNoteExpressionCount(&self, busIndex: i32, channel: i16) -> i32 {
+                    $crate::extras::notes::expression_count(busIndex, channel)
+                }
+                unsafe fn getNoteExpressionInfo(
+                    &self,
+                    busIndex: i32,
+                    channel: i16,
+                    noteExpressionIndex: i32,
+                    info: *mut NoteExpressionTypeInfo,
+                ) -> tresult {
+                    $crate::extras::notes::expression_info(
+                        busIndex,
+                        channel,
+                        noteExpressionIndex,
+                        info,
+                    )
+                }
+                unsafe fn getNoteExpressionStringByValue(
+                    &self,
+                    _busIndex: i32,
+                    _channel: i16,
+                    id: NoteExpressionTypeID,
+                    valueNormalized: NoteExpressionValue,
+                    string: *mut String128,
+                ) -> tresult {
+                    $crate::extras::notes::string_by_value(id, valueNormalized, string)
+                }
+                unsafe fn getNoteExpressionValueByString(
+                    &self,
+                    _busIndex: i32,
+                    _channel: i16,
+                    id: NoteExpressionTypeID,
+                    string: *const TChar,
+                    valueNormalized: *mut NoteExpressionValue,
+                ) -> tresult {
+                    $crate::extras::notes::value_by_string(id, string, valueNormalized)
+                }
+            }
+            impl IKeyswitchControllerTrait for $t {
+                unsafe fn getKeyswitchCount(&self, busIndex: i32, channel: i16) -> i32 {
+                    $crate::extras::notes::keyswitch_count(busIndex, channel)
+                }
+                unsafe fn getKeyswitchInfo(
+                    &self,
+                    busIndex: i32,
+                    channel: i16,
+                    keySwitchIndex: i32,
+                    info: *mut KeyswitchInfo,
+                ) -> tresult {
+                    $crate::extras::notes::keyswitch_info(busIndex, channel, keySwitchIndex, info)
+                }
+            }
+            impl INoteExpressionPhysicalUIMappingTrait for $t {
+                unsafe fn getPhysicalUIMapping(
+                    &self,
+                    busIndex: i32,
+                    channel: i16,
+                    list: *mut PhysicalUIMapList,
+                ) -> tresult {
+                    $crate::extras::notes::physical_ui(busIndex, channel, list)
                 }
             }
         };

@@ -66,6 +66,7 @@ use crate::events::{ContextRequirements, EventCapacity};
 use crate::ext::controller::PluginParams;
 use crate::ext::gui::{GuiEnv, GuiSlot, PluginGui};
 use crate::ext::messaging::PluginMessaging;
+use crate::ext::note_expression::{PluginKeyswitches, PluginNoteExpressions, PluginPhysicalUi};
 use crate::ext::state::PluginState;
 use crate::ext::unit::{PluginProgramData, PluginUnitData, PluginUnits};
 use crate::factory::Factory;
@@ -1879,6 +1880,24 @@ impl<S: Main> Plugin<S> {
     /// [`ext::unit`](crate::ext::unit).
     pub fn units(&mut self) -> Option<PluginUnits<'_, S>> {
         PluginUnits::new(self.inner.parts())
+    }
+
+    /// The plugin's note expressions, `None` when its controller has no `INoteExpressionController`. See
+    /// [`ext::note_expression`](crate::ext::note_expression).
+    pub fn note_expressions(&mut self) -> Option<PluginNoteExpressions<'_, S>> {
+        PluginNoteExpressions::new(self.inner.parts())
+    }
+
+    /// The plugin's key switches, `None` when its controller has no `IKeyswitchController`. See
+    /// [`ext::note_expression`](crate::ext::note_expression).
+    pub fn keyswitches(&mut self) -> Option<PluginKeyswitches<'_, S>> {
+        PluginKeyswitches::new(self.inner.parts())
+    }
+
+    /// The plugin's physical UI mapping, `None` when its controller has no
+    /// `INoteExpressionPhysicalUIMapping`. See [`ext::note_expression`](crate::ext::note_expression).
+    pub fn physical_ui(&mut self) -> Option<PluginPhysicalUi<'_, S>> {
+        PluginPhysicalUi::new(self.inner.parts())
     }
 
     /// The data of the plugin's programs, `None` when its component has no `IProgramListData`. See

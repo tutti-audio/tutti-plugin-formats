@@ -19,6 +19,7 @@ mod host_calls;
 mod lifecycle;
 mod messaging;
 mod not_implemented;
+mod note_expression;
 mod over_release;
 mod params;
 mod process;

@@ -13,6 +13,7 @@ use std::fmt;
 use std::iter::FusedIterator;
 
 use crate::error::{Error, ErrorKind, Operation};
+use crate::events::BusChannel;
 
 /// The most items of one table a host lists, whatever count a plugin gives.
 pub(crate) const MAX_ITEMS: usize = 1 << 20;
@@ -28,6 +29,28 @@ pub(crate) fn checked_count(
         Ok(_) => Err(what),
         Err(_) => Err("the plugin counted a negative number"),
     }
+}
+
+/// An index or a bus number as the `int32` the header takes: `InvalidInput` when it does not fit.
+pub(crate) fn index_raw(operation: Operation, index: u32) -> Result<i32, Error> {
+    i32::try_from(index).map_err(|_| {
+        Error::new(
+            operation,
+            ErrorKind::InvalidInput,
+            "the index does not fit an int32",
+        )
+    })
+}
+
+/// A bus channel as the `int16` the header takes: `InvalidInput` when it does not fit.
+pub(crate) fn channel_raw(operation: Operation, channel: BusChannel) -> Result<i16, Error> {
+    i16::try_from(channel.get()).map_err(|_| {
+        Error::new(
+            operation,
+            ErrorKind::InvalidInput,
+            "the channel does not fit an int16",
+        )
+    })
 }
 
 /// The items of one table. See the module docs.

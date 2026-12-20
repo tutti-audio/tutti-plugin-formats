@@ -124,6 +124,12 @@ pub enum Operation {
     /// Reading a program list or a program (`getProgramListCount`, `getProgramListInfo`, `getProgramName`,
     /// `getProgramInfo`, `getProgramPitchName`).
     Programs,
+    /// Reading the note expressions of a bus channel or converting their values to text and back.
+    NoteExpression,
+    /// Reading the key switches of a bus channel.
+    Keyswitch,
+    /// Reading the physical UI mapping of a bus channel.
+    PhysicalUi,
     /// Saving the data of a program or a unit (`getProgramData`, `getUnitData`).
     ProgramDataSave,
     /// Loading the data of a program or a unit (`setProgramData`, `setUnitData`, `setUnitProgramData`).
@@ -176,6 +182,9 @@ impl fmt::Display for Operation {
             Self::ModuleInfo => "read the module info",
             Self::Units => "read or select a unit",
             Self::Programs => "read a program list or a program",
+            Self::NoteExpression => "read the note expressions",
+            Self::Keyswitch => "read the key switches",
+            Self::PhysicalUi => "read the physical UI mapping",
             Self::ProgramDataSave => "save the data of a program or a unit",
             Self::ProgramDataLoad => "load the data of a program or a unit",
         })

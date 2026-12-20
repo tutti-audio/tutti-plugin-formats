@@ -99,7 +99,7 @@ use tutti_vst3_sys::Steinberg::tresult;
 use crate::bus::{Direction, MediaType};
 use crate::error::{Error, ErrorKind, Operation};
 use crate::ext::io::{self, Reasons};
-use crate::ext::walk::{MAX_ITEMS, Walk, checked_count};
+use crate::ext::walk::{MAX_ITEMS, Walk, checked_count, index_raw};
 use crate::id::{ProgramListId, UnitId};
 use crate::plugin::{Main, Parts, direction_raw, media_raw};
 use crate::text::field;
@@ -258,16 +258,6 @@ fn decode_list(raw: &RawList) -> Result<ProgramListInfo, Error> {
         id,
         name,
         program_count,
-    })
-}
-
-fn index_raw(operation: Operation, index: u32) -> Result<i32, Error> {
-    i32::try_from(index).map_err(|_| {
-        Error::new(
-            operation,
-            ErrorKind::InvalidInput,
-            "the index does not fit an int32",
-        )
     })
 }
 
