@@ -371,7 +371,7 @@ impl<'m> Factory<'m> {
     }
 
     /// The classes, in the factory's order. `len` is `countClasses` read once; an item the factory
-    /// refuses is an `Err`, after which the iterator ends.
+    /// refuses or finds malformed is that item's `Err` and the walk goes on.
     ///
     /// # Errors
     ///
@@ -408,7 +408,6 @@ impl<'m> Factory<'m> {
             at: 0,
             len,
             vendor,
-            ended: false,
         })
     }
 
@@ -599,27 +598,22 @@ pub struct ClassInfos<'f, 'm> {
     at: usize,
     len: usize,
     vendor: String,
-    ended: bool,
 }
 
 impl Iterator for ClassInfos<'_, '_> {
     type Item = Result<ClassInfo, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.ended || self.at >= self.len {
+        if self.at >= self.len {
             return None;
         }
         let index = i32::try_from(self.at).ok()?;
         self.at += 1;
-        let item = self.factory.read_class(index, &self.vendor);
-        if item.is_err() {
-            self.ended = true;
-        }
-        Some(item)
+        Some(self.factory.read_class(index, &self.vendor))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = if self.ended { 0 } else { self.len - self.at };
+        let left = self.len - self.at;
         (left, Some(left))
     }
 }

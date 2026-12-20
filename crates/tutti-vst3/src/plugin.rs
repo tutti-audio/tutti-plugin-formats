@@ -1318,26 +1318,22 @@ pub struct Buses<'a> {
     direction: Direction,
     at: usize,
     len: usize,
-    ended: bool,
 }
 
 impl Iterator for Buses<'_> {
     type Item = Result<BusInfo, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.ended || self.at >= self.len {
+        if self.at >= self.len {
             return None;
         }
         let item = self.inner.bus_info(self.media, self.direction, self.at);
         self.at += 1;
-        if item.is_err() {
-            self.ended = true;
-        }
         Some(item)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = if self.ended { 0 } else { self.len - self.at };
+        let left = self.len - self.at;
         (left, Some(left))
     }
 }
@@ -1347,7 +1343,7 @@ impl std::iter::FusedIterator for Buses<'_> {}
 
 impl<S: Pre> Plugin<S> {
     /// The buses of `media` and `direction`: `len` is `getBusCount` read once; an item the plugin refuses
-    /// is an `Err`, after which the iterator ends.
+    /// is that item's `Err` and the walk goes on.
     ///
     /// The header annotates the bus calls "Initialized"; every state before activation offers them.
     ///
@@ -1361,7 +1357,6 @@ impl<S: Pre> Plugin<S> {
             direction,
             at: 0,
             len: self.inner.bus_count(media, direction)?,
-            ended: false,
         })
     }
 
