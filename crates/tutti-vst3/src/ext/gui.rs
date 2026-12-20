@@ -63,23 +63,42 @@
 //!
 //! `getSize` before `onSize` answers the old size, and a plugin that wants a new one calls
 //! `IPlugFrame::resizeView`, whose answer the app gives with [`HostGui::resize_view`]: the binding compares
-//! the size with `getSize`, calls the trait, and calls `onSize` itself when the view is still not at the
-//! size, in the same call stack, as the header orders it (`iplugview.h:113-120`). As in the SDK's host
-//! (`editorhost.cpp:408-415`) only the app's own resize is guarded: a `resizeView` from inside `onSize` or
-//! `attached` is answered like any other (one for the size the view has answers `kResultTrue`), and one that
+//! the size with `getSize` (the same size answers `kResultTrue` without asking the app), calls the trait, and
+//! calls `onSize` itself when the view is still not at the size, in the same call stack, as the header orders it
+//! (`iplugview.h:113-120`). As in the SDK's host (`editorhost.cpp:408-415`) only the app's own resize is
+//! guarded: a `resizeView` from inside `onSize` or `attached` is answered like any other, and one that
 //! arrives while [`HostGui::resize_view`] runs cannot re-enter it and answers `kResultFalse`, counted in
-//! [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed). A `resizeView` before
-//! the view is attached goes to the app too. A `resizeView` from another thread is refused,
-//! counted in [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded), and its size recorded in
-//! [`Notices::gui`](crate::host::Notices::gui).
+//! [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed). A `resizeView` that names
+//! no view, another view or no rect answers `kInvalidArgument`. A `resizeView` from another thread is refused
+//! (`kResultFalse`), counted in [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded), and its size
+//! recorded in [`Notices::gui`](crate::host::Notices::gui).
 //!
 //! # Errors
 //!
-//! [`ErrorKind::InvalidInput`] is a call the binding refuses without calling the plugin: a view that does
-//! not exist or exists already, size, focus, wheel and key calls before the view is attached, a window of the wrong kind, a rect of negative size, a key the `char16` of
-//! VST 3 cannot hold. [`ErrorKind::Refused`] is the plugin declining, and [`ErrorKind::Malformed`] the plugin
-//! breaking the spec: a `tresult` outside the set, a rect of negative size, a parameter id above
-//! `0x7FFFFFFF`.
+//! Every error of this module is [`Operation::ViewCreate`], `ViewAttach`, `ViewSize`, `ViewSetSize`,
+//! `ViewAdjustSize`, `ViewKey` or `ViewFindParameter`, by the call.
+//!
+//! - [`ErrorKind::InvalidInput`] is a call the binding refuses without calling the plugin: a view that does not
+//!   exist or exists already, a size, focus, wheel or key call before the view is attached, a window whose
+//!   handle is of the wrong kind for this OS, a rect of the app's with a negative side, a key a `char16` cannot
+//!   hold.
+//! - [`ErrorKind::Unsupported`] is a Wayland window, a platform type the plugin does not support, or a plugin
+//!   answering `kNotImplemented` or `kNoInterface`.
+//! - [`ErrorKind::Refused`] is the plugin declining (`kResultFalse`, `kInvalidArgument`, `kInternalError`);
+//!   `kNotInitialized` is [`ErrorKind::WrongState`] and `kOutOfMemory` is [`ErrorKind::OutOfMemory`].
+//! - [`ErrorKind::Malformed`] is the plugin breaking the spec: a `tresult` outside the set, a rect of
+//!   negative size, a parameter id above `0x7FFFFFFF`.
+//!
+//! The answer's raw `tresult` is [`Error::tresult`].
+//!
+//! # What the host must do
+//!
+//! - Register a [`HostGui`] with [`Host::offer_gui`](crate::host::Host::offer_gui) before the plugin is made, to
+//!   answer `resizeView`. A plugin made with a host that registered none has its `resizeView` answered
+//!   `kResultFalse`.
+//! - Apply what the plugin asked for off the main thread: read [`Notices::gui`](crate::host::Notices::gui)
+//!   after [`take_notices`](crate::plugin::Plugin::take_notices) and resize the window on the app's own thread.
+//! - On Linux, offer [`HostExtensions::RUN_LOOP`](crate::host::HostExtensions::RUN_LOOP) and drive the run loop.
 //!
 //! # Wayland
 //!
@@ -121,6 +140,9 @@
 //! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
 //! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
 //! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
+//! [`ErrorKind::WrongState`]: crate::ErrorKind::WrongState
+//! [`ErrorKind::OutOfMemory`]: crate::ErrorKind::OutOfMemory
+//! [`Operation::ViewCreate`]: crate::Operation::ViewCreate
 
 use std::ffi::{CStr, c_void};
 use std::fmt;
@@ -206,13 +228,13 @@ impl ViewRect {
         ))
     }
 
-    /// The width, `right - left`; negative for a rect that is not [valid](Self::is_valid).
+    /// The width, `right - left`; negative when `right` is below `left`.
     #[must_use]
     pub fn width(&self) -> i64 {
         i64::from(self.right) - i64::from(self.left)
     }
 
-    /// The height, `bottom - top`; negative for a rect that is not [valid](Self::is_valid).
+    /// The height, `bottom - top`; negative when `bottom` is below `top`.
     #[must_use]
     pub fn height(&self) -> i64 {
         i64::from(self.bottom) - i64::from(self.top)
@@ -380,6 +402,38 @@ impl GuiNotices {
 /// carries the [`InstanceId`] of the plugin that made it. A call made on another thread does not reach the
 /// trait (see [`GuiNotices`]), and a call made while the trait is running answers `kResultFalse` without
 /// calling it. The trait must not call the plugin that is calling it.
+///
+/// # Examples
+///
+/// Grow the app's editor window to what the plugin asks for, and refuse a size the window cannot have:
+///
+/// ```no_run
+/// use tutti_vst3::ext::gui::{HostGui, ViewRect};
+/// use tutti_vst3::host::Host;
+/// use tutti_vst3::plugin::InstanceId;
+///
+/// struct EditorWindow {
+///     width: i64,
+///     height: i64,
+/// }
+///
+/// impl HostGui for EditorWindow {
+///     fn resize_view(&mut self, _plugin: InstanceId, size: ViewRect) -> bool {
+///         if size.width() > 4096 || size.height() > 4096 {
+///             return false; // the plugin is answered `kResultFalse` and keeps its size
+///         }
+///         // Resize the app's window here; the binding then calls `onSize` if the view is not at the size.
+///         self.width = size.width();
+///         self.height = size.height();
+///         true
+///     }
+/// }
+///
+/// # fn demo(main: tutti_vst3::tutti_rt_main_thread::MainThreadMarker) -> Result<(), tutti_vst3::Error> {
+/// let host = Host::new(main, "my host")?.offer_gui(EditorWindow { width: 0, height: 0 });
+/// # let _ = host;
+/// # Ok(()) }
+/// ```
 pub trait HostGui {
     /// The plugin asks the host to resize the view's window to `size` (`IPlugFrame::resizeView`). True when
     /// the host resized its window: the binding then calls `onSize` if the view is not at the size yet. False
@@ -710,9 +764,8 @@ impl<'a, C: Main> PluginGui<'a, C> {
     /// the window gives no handle or its handle is not of the kind this OS embeds;
     /// [`ErrorKind::Unsupported`] for a Wayland window, and when the plugin does not support the platform
     /// type of the window (`isPlatformTypeSupported` is asked first, as the SDK's host does,
-    /// `editorhost.cpp:353-358`); the plugin's refusal of `attached` (the kinds of
-    /// [`refusal`](crate::Error): [`ErrorKind::Refused`], [`ErrorKind::Malformed`] for a `tresult` outside
-    /// the set, and the ones a `tresult` such as `kNotImplemented` maps to).
+    /// `editorhost.cpp:353-358`); the plugin's refusal of `attached`, of the kind its `tresult` names
+    /// ([`ErrorKind::Refused`], [`ErrorKind::Malformed`] for a `tresult` outside the set, and so on).
     pub fn set_parent(&mut self, window: impl HasWindowHandle + 'static) -> Result<(), Error> {
         let op = Operation::ViewAttach;
         let view = self.view(op)?.clone();
@@ -880,9 +933,11 @@ impl<'a, C: Main> PluginGui<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] before [`create`](Self::create), before the view is attached, or for a
-    /// character outside the Basic Multilingual Plane or several characters (a `char16` is one unit), with [`Operation::ViewKey`];
-    /// [`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`; [`ErrorKind::Malformed`] for a
-    /// `tresult` outside the set.
+    /// character outside the Basic Multilingual Plane or several characters (a `char16` is one unit), all
+    /// with [`Operation::ViewKey`]; for an answer other than `kResultOk`, `kResultFalse` and `kNotImplemented`
+    /// (which are `Ok(true)` and `Ok(false)`), the kind the plugin's `tresult` names
+    /// ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`, [`ErrorKind::Malformed`] for a
+    /// `tresult` outside the set).
     pub fn key_down(&mut self, event: &KeyboardEvent) -> Result<bool, Error> {
         self.key(event, true)
     }

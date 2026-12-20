@@ -14,6 +14,7 @@ mod controller_extras;
 mod controller_lifecycle;
 mod data_exchange;
 mod docs_guide;
+mod docs_callbacks;
 mod factory;
 mod faults;
 mod fixture;
