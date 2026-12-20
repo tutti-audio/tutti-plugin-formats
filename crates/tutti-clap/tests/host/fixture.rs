@@ -88,7 +88,8 @@ fn find_built_library() -> PathBuf {
 }
 
 impl Lib {
-    /// A copy named `name` (the plugin refuses `init` when the name holds `refuse-init`).
+    /// A copy named `name` (the plugin refuses `init` when the name holds `refuse-init`, and lists a third
+    /// descriptor whose name is not UTF-8 when it holds `bad-name`).
     pub(crate) fn named(name: &str) -> Lib {
         let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
             "tutti-clap-test-{}-{}",

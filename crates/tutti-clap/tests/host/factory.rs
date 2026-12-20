@@ -54,13 +54,30 @@ fn the_descriptors_end_at_the_count_and_stay_ended() {
 
 #[test]
 fn a_descriptor_that_is_not_utf8_is_an_error_never_repaired() {
-    let lib = Lib::plain();
+    let lib = Lib::named("bad-name");
     let entry = lib.entry();
     let factory = entry.plugin_factory().unwrap();
     let mut descriptors = factory.descriptors().skip(2);
     let error = descriptors.next().unwrap().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
     assert!(descriptors.next().is_none());
+}
+
+#[test]
+fn only_the_descriptor_the_path_breaks_is_an_error() {
+    let lib = Lib::named("bad-name");
+    let entry = lib.entry();
+    let factory = entry.plugin_factory().unwrap();
+    let results: Vec<bool> = factory.descriptors().map(|d| d.is_ok()).collect();
+    assert_eq!(results, [true, true, false]);
+}
+
+#[test]
+fn every_descriptor_is_valid_unless_the_path_asks_otherwise() {
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    let factory = entry.plugin_factory().unwrap();
+    assert!(factory.descriptors().all(|d| d.is_ok()));
 }
 
 #[test]

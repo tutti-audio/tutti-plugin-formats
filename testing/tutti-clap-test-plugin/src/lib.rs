@@ -1,12 +1,15 @@
 //! A small CLAP plugin that records what its host sent, as an independent witness for `tutti-clap`'s tests.
 //!
 //! It depends on `clap-sys` and std only. The plugin exports `clap_entry` with three descriptors (an
-//! instrument with one stereo output, an effect with stereo in and out, and one whose name is not UTF-8), and
+//! instrument with one stereo output, an effect with stereo in and out, and a third, valid unless the path asks
+//! otherwise), and
 //! a handful of C functions the test calls on the same image the host loaded:
 //!
 //! - [`tutti_test_take_record`] pops the oldest [`Record`] of what the host did;
 //! - [`tutti_test_counts`] reads how often the entry's `init` and `deinit` ran;
 //! - [`tutti_test_init_path`] reads the path `init` was given;
+//! - a library whose path holds `refuse-init` refuses `init`; one whose path holds `bad-name` lists a third
+//!   descriptor whose name is not UTF-8 (with neither, the third is valid);
 //! - [`tutti_test_set_mode`], [`tutti_test_set_status`] and [`tutti_test_set_fail_activate`] script the plugin;
 //! - [`tutti_test_set_exts`] and [`tutti_test_set_fault`] choose which extensions it exposes (and under which
 //!   id) and which of its answers are malformed;
@@ -576,6 +579,8 @@ static HOSTS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
 static INITS: AtomicU32 = AtomicU32::new(0);
 /// The path the entry's `init` was last given, as bytes.
 static INIT_PATH: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+/// Set by `init` when the path names "bad-name": the third descriptor then carries a name that is not UTF-8.
+static BAD_NAME: AtomicBool = AtomicBool::new(false);
 static DEINITS: AtomicU32 = AtomicU32::new(0);
 static SERIAL: AtomicU32 = AtomicU32::new(0);
 static MODE: AtomicU32 = AtomicU32::new(0);
@@ -979,9 +984,8 @@ static DESCRIPTORS: [clap_plugin_descriptor; 3] = [
     },
     clap_plugin_descriptor {
         clap_version: CLAP_VERSION,
-        id: c"tutti.test.bad-name".as_ptr(),
-        // 0xFF is never UTF-8.
-        name: c"bad\xFFname".as_ptr(),
+        id: c"tutti.test.third".as_ptr(),
+        name: c"Test Third".as_ptr(),
         vendor: ptr::null(),
         url: ptr::null(),
         manual_url: ptr::null(),
@@ -1022,6 +1026,9 @@ const fn broken(
     }
 }
 
+/// The third descriptor when the library's path names "bad-name": 0xFF is never UTF-8.
+static NOT_UTF8_NAME: clap_plugin_descriptor =
+    broken(CLAP_VERSION, c"tutti.test.bad-name", c"bad\xFFname");
 static BLANK_NAME: clap_plugin_descriptor = broken(CLAP_VERSION, INSTRUMENT_ID, c"   ");
 static BLANK_ID: clap_plugin_descriptor = broken(CLAP_VERSION, c"", c"Blank id");
 static OLD_VERSION: clap_plugin_descriptor = broken(
@@ -1049,6 +1056,9 @@ unsafe extern "C" fn factory_descriptor(
             }
         }
     }
+    if index == 2 && BAD_NAME.load(Ordering::SeqCst) {
+        return &NOT_UTF8_NAME;
+    }
     DESCRIPTORS
         .get(index as usize)
         .map_or(ptr::null(), |d| d as *const _)
@@ -1064,10 +1074,15 @@ pub static clap_entry: clap_plugin_entry = clap_plugin_entry {
 };
 
 unsafe extern "C" fn entry_init(path: *const c_char) -> bool {
-    // A path that names "refuse-init" makes the entry refuse, so a test can ask for that.
+    // The path names what the plugin does, so a test asks for it by the library's name (a copy with its
+    // bytes patched would break a macOS code signature):
+    // - "refuse-init": the entry refuses;
+    // - "bad-name": the third descriptor's name is not UTF-8.
     let given = unsafe { CStr::from_ptr(path) };
     *INIT_PATH.lock().unwrap() = given.to_bytes().to_vec();
-    let refuse = given.to_string_lossy().contains("refuse-init");
+    let text = given.to_string_lossy();
+    let refuse = text.contains("refuse-init");
+    BAD_NAME.store(text.contains("bad-name"), Ordering::SeqCst);
     let mut r = rec(kind::ENTRY_INIT, 0);
     r.i[0] = i64::from(!refuse);
     record(r);
