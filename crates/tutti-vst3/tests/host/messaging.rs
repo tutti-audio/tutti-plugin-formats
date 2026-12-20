@@ -216,6 +216,27 @@ fn a_message_the_plugin_keeps_is_inert_after_send_and_parked_not_freed() {
     assert_eq!(kept[0].b, 0, "and so does the attribute list");
     lib.kept_message_release();
     assert_eq!(plugin.parked_objects(), 1);
+    for round in 0..20u64 {
+        plugin.messaging().send(Side::Controller, &full()).unwrap();
+        assert_eq!(
+            plugin.parked_objects(),
+            2 + round,
+            "a message the plugin holds is never taken back: a new one each time"
+        );
+    }
+    let _ = lib.records();
+    assert!(lib.kept_message_read());
+    let kept = of(&lib.records(), kind::KEPT_MESSAGE);
+    assert_eq!(kept[0].a, -1, "and it refuses between calls");
+}
+
+/// The count is evidence, not proof: an `addRef` and a stray `release` leave the count at the owner's, and the
+/// message is armed again (never freed, so the plugin's stale reference stays memory-safe).
+#[test]
+fn a_message_whose_count_is_back_at_the_owners_is_reused() {
+    let lib = connected();
+    let mut plugin = make(&lib, GAIN_CLASS);
+    lib.set_fault(fault::MESSAGE_KEEP | fault::MESSAGE_OVER_RELEASE);
     for _ in 0..1000 {
         plugin.messaging().send(Side::Controller, &full()).unwrap();
     }
@@ -224,10 +245,6 @@ fn a_message_the_plugin_keeps_is_inert_after_send_and_parked_not_freed() {
         1,
         "one message, taken back each time"
     );
-    let _ = lib.records();
-    assert!(lib.kept_message_read());
-    let kept = of(&lib.records(), kind::KEPT_MESSAGE);
-    assert_eq!(kept[0].a, -1, "and it refuses between calls");
 }
 
 #[test]

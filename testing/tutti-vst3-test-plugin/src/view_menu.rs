@@ -20,6 +20,8 @@ use crate::view::{Alive, Out, out, view_call};
 /// The menu `MENU_CREATE` kept.
 static MENU: Mutex<Option<Held<IContextMenu>>> = Mutex::new(None);
 /// The plugin's one target object, made by the first add and kept until `MENU_RELEASE`.
+/// The menus `MENU_CREATE_KEEP` kept.
+static KEPT_ALL: Mutex<Vec<Held<IContextMenu>>> = Mutex::new(Vec::new());
 static TARGET: Mutex<Option<Held<IContextMenuTarget>>> = Mutex::new(None);
 
 /// The plugin's `IContextMenuTarget`.
@@ -94,10 +96,29 @@ unsafe fn get_item(
     (r, it.tag, it.flags, target)
 }
 
+/// `terminate` under [`view_fault::MENU_COUNT_ON_TERMINATE`](crate::view::view_fault::MENU_COUNT_ON_TERMINATE):
+/// records the kept menu's item count.
+pub(crate) unsafe fn count_on_terminate() {
+    if !crate::view::fault(crate::view::view_fault::MENU_COUNT_ON_TERMINATE) {
+        return;
+    }
+    if let Some(m) = menu() {
+        let n = m.getItemCount();
+        crate::record::push(
+            crate::record::kind::VIEW_CALL,
+            1000,
+            i64::from(n),
+            0,
+            0.0,
+            0.0,
+        );
+    }
+}
+
 /// The calls on the context menu; see [`view_call`].
 pub(crate) unsafe fn menu_call(kind_: u32, a: i64, b: i64) -> Out {
     use view_call as k;
-    if kind_ == k::MENU_CREATE {
+    if kind_ == k::MENU_CREATE || kind_ == k::MENU_CREATE_KEEP {
         let Some(handler) = handler_get() else {
             return out(k::NO_HANDLER);
         };
@@ -113,6 +134,20 @@ pub(crate) unsafe fn menu_call(kind_: u32, a: i64, b: i64) -> Out {
         let view = crate::view::last_view_ptr() as *mut IPlugView;
         let made = h3.createContextMenu(view, id_ptr);
         let held = !made.is_null();
+        if kind_ == k::MENU_CREATE_KEEP {
+            if let Some(menu) = ComPtr::from_raw(made) {
+                KEPT_ALL
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(Held(menu));
+            }
+            return Out {
+                r: kResultOk,
+                c: i64::from(held),
+                x: a as f64,
+                y: 0.0,
+            };
+        }
         let old = {
             let mut g = MENU.lock().unwrap_or_else(PoisonError::into_inner);
             std::mem::replace(&mut *g, ComPtr::from_raw(made).map(Held))
@@ -129,6 +164,9 @@ pub(crate) unsafe fn menu_call(kind_: u32, a: i64, b: i64) -> Out {
         let old = MENU.lock().unwrap_or_else(PoisonError::into_inner).take();
         let had = old.is_some();
         drop(old);
+        drop(std::mem::take(
+            &mut *KEPT_ALL.lock().unwrap_or_else(PoisonError::into_inner),
+        ));
         drop(TARGET.lock().unwrap_or_else(PoisonError::into_inner).take());
         return Out {
             r: kResultOk,

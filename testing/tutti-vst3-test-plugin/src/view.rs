@@ -91,6 +91,9 @@ pub mod view_fault {
     /// context's run loop and records the answer as a `VIEW_RUN_LOOP` record (`a` 1, `c` the source 1, `y`
     /// the `tresult`). A registration the host took is unregistered at once.
     pub const RL_REGISTER_ON_RELEASE: u64 = 1 << 17;
+    /// `terminate` reads `getItemCount()` of the menu `MENU_CREATE` kept and records it as a `VIEW_CALL` record
+    /// of the kind 1000 (`b` the count; 0 when the host has ended the menu).
+    pub const MENU_COUNT_ON_TERMINATE: u64 = 1 << 18;
 }
 
 /// The kinds of `tutti_test_view_call`, which run on the calling thread. Every call answers its `tresult`
@@ -175,6 +178,10 @@ pub mod view_call {
     /// Releases the kept menu and the plugin's reference to its target; answers `kResultOk`. Record: `c` 1 if a
     /// menu was kept.
     pub const MENU_RELEASE: u32 = 29;
+    /// As `MENU_CREATE`, but the menu is kept besides the others instead of replacing the one kept (a plugin
+    /// that holds every menu it was given); `MENU_RELEASE` lets all of them go. The calls on "the menu" act
+    /// on the last one made by `MENU_CREATE`.
+    pub const MENU_CREATE_KEEP: u32 = 30;
 
     /// The plugin holds no view (none was created).
     pub const NO_VIEW: i32 = i32::MIN + 6;
@@ -773,7 +780,7 @@ pub(crate) unsafe fn call_view(kind_: u32, a: i64, b: i64, c: i64, out_rec: *mut
     let o = match kind_ {
         k::RESIZE_VIEW..=k::QUERY_FRAME => frame_call(kind_, a, b, c),
         k::RL_QUERY..=k::RL_FD_WRITE => run_loop_call(kind_, a, b, c),
-        k::MENU_CREATE..=k::MENU_RELEASE => crate::view_menu::menu_call(kind_, a, b),
+        k::MENU_CREATE..=k::MENU_CREATE_KEEP => crate::view_menu::menu_call(kind_, a, b),
         _ => out(k::BAD_KIND),
     };
     let r = make(

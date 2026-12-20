@@ -148,7 +148,7 @@ use crate::host::GuiHost;
 use crate::id::param_id;
 use crate::keys;
 use crate::main_cell::MainCell;
-use crate::parking::retire;
+use crate::parking::{retire, standing};
 use crate::plugin::{InstanceId, Main, Parts};
 use crate::shared::Shared;
 use crate::tresult::{Reading, read, refusal};
@@ -461,9 +461,10 @@ impl GuiSlot {
         } = state;
         drop(view);
         drop(window);
-        // A plugin thread may be inside `resizeView` as the view ends, and a plugin that never `addRef`ed
-        // the frame has left no trace of it: the frame is always parked, never freed before the module.
-        retire(Some(shared.lot()), frame, true);
+        // The frame's count says what the plugin did with it: never touched, freed; touched and released
+        // again, parked for the next view; still held (`setFrame(nullptr)` did not release it), parked for good.
+        let fate = standing(&frame);
+        retire(Some(shared.lot()), frame, fate);
     }
 }
 
@@ -639,7 +640,8 @@ impl<'a, C: Main> PluginGui<'a, C> {
                 ) {
                     Ok(()) => frame,
                     Err(_) => {
-                        retire(Some(shared.lot()), frame, true);
+                        let fate = standing(&frame);
+                        retire(Some(shared.lot()), frame, fate);
                         return Err(Error::malformed(op, "a parked frame was busy"));
                     }
                 }
@@ -660,7 +662,8 @@ impl<'a, C: Main> PluginGui<'a, C> {
         let r = unsafe { view.setFrame(face) };
         if read(r) != Reading::Ok {
             frame.end(main);
-            retire(Some(shared.lot()), frame, true);
+            let fate = standing(&frame);
+            retire(Some(shared.lot()), frame, fate);
             return Err(refusal(op, r, "the plugin refused the view's frame"));
         }
         let address = view.as_ptr() as usize;

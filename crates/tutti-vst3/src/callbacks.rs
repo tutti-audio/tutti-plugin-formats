@@ -39,7 +39,7 @@ use crate::host::{
 };
 use crate::id::{InterfaceId, ProgramListId, UnitId, param_id};
 use crate::main_cell::MainCell;
-use crate::parking::retire;
+use crate::parking::{Fate, retire, standing};
 use crate::shared::{Shared, Word};
 use crate::text;
 use crate::tresult::{Reading, read};
@@ -363,10 +363,10 @@ impl Held {
         .unwrap_or(std::ptr::null_mut())
     }
 
-    fn touched(&self) -> bool {
+    fn fate(&self) -> Fate {
         match self {
-            Held::Counted(_) => false,
-            Held::Pinned(a) => a.count_touched(),
+            Held::Counted(_) => Fate::Free,
+            Held::Pinned(a) => standing(a),
         }
     }
 }
@@ -445,8 +445,8 @@ impl Drop for LentMessage {
     fn drop(&mut self) {
         self.ended.store(true, Ordering::Release);
         if let Some(object) = self.object.take() {
-            let touched = object.count_touched() || object.attributes.touched();
-            retire(Some(self.shared.lot()), object, touched);
+            let fate = standing(&object).and(object.attributes.fate());
+            retire(Some(self.shared.lot()), object, fate);
         }
     }
 }

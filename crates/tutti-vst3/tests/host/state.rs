@@ -905,6 +905,17 @@ fn a_stream_the_plugin_keeps_is_inert_and_parked_not_freed() {
     assert_ne!(lib.state_late_write(), kResultOk, "and the stream refuses");
     lib.state_release();
     assert_eq!(plugin.parked_objects(), 1);
+    for round in 0..10u64 {
+        plugin
+            .state()
+            .save_component(&mut Cursor::new(Vec::new()))
+            .unwrap();
+        assert_eq!(
+            plugin.parked_objects(),
+            2 + round,
+            "a stream the plugin holds is never taken back"
+        );
+    }
 }
 
 #[test]

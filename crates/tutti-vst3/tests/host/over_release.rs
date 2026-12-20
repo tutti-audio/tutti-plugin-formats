@@ -297,7 +297,7 @@ fn an_add_ref_and_a_stray_release_that_bring_the_count_back_to_one_still_park() 
 }
 
 #[test]
-fn a_parked_set_is_taken_back_by_the_next_activation_of_the_same_shape() {
+fn a_set_the_plugin_still_holds_is_never_reused_and_stays_inert() {
     let Rig {
         processor,
         plugin,
@@ -307,7 +307,7 @@ fn a_parked_set_is_taken_back_by_the_next_activation_of_the_same_shape() {
     drop(processor);
     assert_eq!(plugin.parked_objects(), 1);
     let mut plugin = plugin;
-    for _ in 0..20 {
+    for round in 0..20u64 {
         let (events, changes) = crate::fixture::capacities();
         let (active, mut processor) = plugin.activate(events, changes).unwrap();
         {
@@ -329,11 +329,31 @@ fn a_parked_set_is_taken_back_by_the_next_activation_of_the_same_shape() {
         let (back, _) = active.deactivate().unwrap();
         drop(processor);
         plugin = back;
-        assert_eq!(plugin.parked_objects(), 1, "the same set, again");
+        assert_eq!(plugin.parked_objects(), 2 + round, "a new set each time");
     }
     // The kept pointers still answer a refusal between blocks.
     let (answer, _) = lib.retained_call(retained::IN_CHANGES_COUNT, 0);
     assert_eq!(answer, 0);
+}
+
+/// The count is evidence: a plugin that took a counted reference and gave it back leaves the set at the
+/// owner's count, and the next activation of the same shape arms it again.
+#[test]
+fn a_set_the_plugin_gave_every_reference_back_is_reused_by_the_next_activation() {
+    let Rig {
+        processor, plugin, ..
+    } = run_one_block(0, fault::QUERY_IN_PROCESS);
+    let (mut plugin, _) = plugin.deactivate().unwrap();
+    drop(processor);
+    assert_eq!(plugin.parked_objects(), 1);
+    for _ in 0..20 {
+        let (events, changes) = crate::fixture::capacities();
+        let (active, processor) = plugin.activate(events, changes).unwrap();
+        let (back, _) = active.deactivate().unwrap();
+        drop(processor);
+        plugin = back;
+        assert_eq!(plugin.parked_objects(), 1, "the same set, again");
+    }
 }
 
 #[test]

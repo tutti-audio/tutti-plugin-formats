@@ -19,9 +19,10 @@
 //!
 //! A plugin is native code in the host's process: loading a module runs its initializers, and a plugin that
 //! over-releases or keeps a host object past its life can corrupt the host. The binding contains what it can:
-//! every object a plugin holds during a block is pinned and, when the plugin's own reference counting looks
-//! wrong, parked ([`Plugin::parked_objects`](plugin::Plugin::parked_objects)) instead of freed: inert, reused by
-//! the next call of its kind, and freed when the module is unloaded,
+//! every object a plugin is lent is pinned and, when the plugin touched its reference count, parked
+//! ([`Plugin::parked_objects`](plugin::Plugin::parked_objects)) instead of freed: inert, reused by the next
+//! request of its kind when the plugin's references look balanced and kept until the module is unloaded when it
+//! still holds one,
 //! and every callback runs under a panic guard. The host-owned objects that live as long as the plugin
 //! (the host context, the component handler, the connection proxies, the messages and attribute lists) are
 //! ordinary reference-counted objects: a plugin that releases one more than it took frees the host's own

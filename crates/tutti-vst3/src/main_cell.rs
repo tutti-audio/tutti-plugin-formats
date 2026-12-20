@@ -111,6 +111,22 @@ impl<T> MainCell<T> {
         Ok(())
     }
 
+    /// As [`put`](Self::put), from a host callback: the caller must be in the main-thread context (else counted
+    /// in `misthreaded`, and `value` comes back).
+    pub(crate) fn put_here(&self, shared: &Shared, value: T) -> Result<(), T> {
+        if !(self.main.is_current() && !shared.holds_via_enter()) {
+            shared.refuse_thread();
+            return Err(value);
+        }
+        if self.busy.get() {
+            return Err(value);
+        }
+        // SAFETY: the main thread (checked), and `busy` says no `with` holds a borrow of the value.
+        unsafe { *self.value.get() = Some(value) };
+        self.dead.set(false);
+        Ok(())
+    }
+
     /// Moves the value out, unless a `with` is running on it: then nothing moves and `None` answers.
     /// The marker is the proof of the main thread.
     pub(crate) fn take(&self, main: MainThreadMarker) -> Option<T> {

@@ -24,7 +24,7 @@ use crate::events::Event as PubEvent;
 use crate::events::EventCapacity;
 use crate::events::codec::{self, Arena, Payload, PlainEvent, Refusal};
 use crate::param_changes::{ChangeCapacity, ParamPoint, ParamQueue};
-use crate::parking::retire;
+use crate::parking::{Fate, retire, standing};
 use crate::process::{OutChanges, OutEvents};
 use crate::shared::Shared;
 use tutti_units::Normalized;
@@ -511,11 +511,11 @@ pub(crate) struct Bundle {
 
 /// The role's process-time objects: a [`Bundle`] it owns while it lives.
 ///
-/// A plugin may keep a pointer to an object past its block. The count cannot say who holds a reference (one
-/// stray `release` cancels another part's `addRef`), so it decides nothing: a set with any object whose count
-/// was ever touched (a successful `queryInterface` or an `addRef`, or a `release` past zero), or any queue's,
-/// is parked, inert (outside a block every method answers a refusal), in the plugin's lot, and the next
-/// activation of the same shape takes it back. A set the plugin only called is freed.
+/// A plugin may keep a pointer to an object past its block. A set with any object whose count was ever touched
+/// (a successful `queryInterface` or an `addRef`, or a `release` past zero), or any queue's, is parked, inert
+/// (outside a block every method answers a refusal), in the plugin's lot. If every touched object's count is
+/// back at the owner's the next activation of the same shape takes the set back; if one is above it the set is
+/// kept until the module unloads and never reused. A set the plugin only called is freed.
 pub(crate) struct Scratch {
     bundle: Option<Bundle>,
     shared: Arc<Shared>,
@@ -532,8 +532,8 @@ impl std::ops::Deref for Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         if let Some(bundle) = self.bundle.take() {
-            let touched = bundle.touched();
-            retire(Some(self.shared.lot()), bundle, touched);
+            let fate = bundle.fate();
+            retire(Some(self.shared.lot()), bundle, fate);
         }
     }
 }
@@ -564,13 +564,20 @@ impl Scratch {
 }
 
 impl Bundle {
-    fn touched(&self) -> bool {
-        self.in_events.count_touched()
-            || self.out_events.count_touched()
-            || self.in_changes.count_touched()
-            || self.in_changes.queues.iter().any(|q| q.count_touched())
-            || self.out_changes.count_touched()
-            || self.out_changes.queues.iter().any(|q| q.count_touched())
+    /// The worst fate of the set's objects: one held part keeps the whole set.
+    fn fate(&self) -> Fate {
+        let queues_in = self.in_changes.queues.iter().map(standing);
+        let queues_out = self.out_changes.queues.iter().map(standing);
+        [
+            standing(&self.in_events),
+            standing(&self.out_events),
+            standing(&self.in_changes),
+            standing(&self.out_changes),
+        ]
+        .into_iter()
+        .chain(queues_in)
+        .chain(queues_out)
+        .fold(Fate::Free, Fate::and)
     }
 
     fn build(shared: &Arc<Shared>, shape: Shape) -> Self {

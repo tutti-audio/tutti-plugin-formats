@@ -200,6 +200,7 @@ pub(crate) unsafe fn on_terminate(info: &Info) -> tresult {
     );
     info.rec(kind::TERMINATE, 0, i64::from(r), 0.0);
     info.set_state(lifecycle::TERMINATED);
+    crate::view_menu::count_on_terminate();
     #[cfg(target_os = "linux")]
     crate::view_loop::keep_host_for_release();
     crate::object::slots_clear(info.id);

@@ -14,8 +14,9 @@
 //! (dropped) value. When the handle drops the object is freed if its count was never touched (the plugin only
 //! called it); a plugin that did touch it (`addRef`, a successful `queryInterface`, a `release` it did not
 //! own) may hold a reference, so the small inert object is parked in the plugin's lot (see
-//! [`Plugin::parked_objects`](crate::plugin::Plugin::parked_objects)): the next stream of its kind takes it back
-//! and re-arms it, so a plugin keeps at most one, and the module frees it after its library is unloaded.
+//! [`Plugin::parked_objects`](crate::plugin::Plugin::parked_objects)). When its count is back at the host's own
+//! the next stream of its kind takes it back and re-arms it; when the plugin still holds it, it is never
+//! reused. The module frees what is parked after its library is unloaded.
 //!
 //! A Rust I/O error of the app's `read`, `write` or `seek` becomes `kResultFalse` and is kept, as the first
 //! failure of the stream, as the source of the operation's [`Error`]; `Interrupted` is retried; a panic in the
@@ -64,7 +65,7 @@ use tutti_vst3_sys::{Class, PinnedWrapper};
 use crate::callbacks::{Attributes, Own};
 use crate::error::{Error, ErrorKind, Operation};
 use crate::ext::state::StateContext;
-use crate::parking::retire;
+use crate::parking::{retire, standing};
 use crate::shared::Shared;
 use crate::text;
 
@@ -660,12 +661,12 @@ impl Drop for StreamHandle {
         let lot = self.core.shared.as_ref().map(|s| Arc::clone(s.lot()));
         match self.object.take() {
             Some(Object::Plain(o)) => {
-                let touched = o.count_touched();
-                retire(lot.as_deref(), o, touched);
+                let fate = standing(&o);
+                retire(lot.as_deref(), o, fate);
             }
             Some(Object::Contextual(o)) => {
-                let touched = o.count_touched() || o.context.attributes.count_touched();
-                retire(lot.as_deref(), o, touched);
+                let fate = standing(&o).and(standing(&o.context.attributes));
+                retire(lot.as_deref(), o, fate);
             }
             None => {}
         }

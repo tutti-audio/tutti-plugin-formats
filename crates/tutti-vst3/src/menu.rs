@@ -1,13 +1,15 @@
 //! Private: the `IContextMenu` a plugin is lent by `createContextMenu` (`ivstcontextmenu.h`).
 //!
 //! The menu is a [`PinnedWrapper`]: the plugin may keep it past the call that made it, so a count never frees
-//! it. The instance keeps at most [`MAX_MENUS`] in a registry on its main-only state; a menu the plugin seems to
-//! have released (the registry holds the only count, which is a diagnostic and decides nothing but whether
-//! there is room) is ended and parked when the next request needs room, and every menu is ended, before the
-//! plugin is terminated, when the plugin is dropped. Ending takes the builder, the host's items and the
-//! plugin's targets out of the menu on the main thread (when a call runs inside the menu, as it returns), so
-//! they drop there; an ended menu answers `kResultFalse` and touches nothing. An ended menu is parked, never
-//! freed and never armed again: a holder that outlives the end addresses an inert object, not another menu.
+//! it. The instance keeps at most [`MAX_MENUS`] in a registry on its main-only state; a menu whose count is
+//! back at the registry's own (the plugin released the one it was given) is ended and parked when the next
+//! request needs room, and every menu is ended, before the plugin is terminated, when the plugin is dropped.
+//! Ending takes the builder, the host's items and the plugin's targets out of the menu on the main thread (when
+//! a call runs inside the menu, as it returns), so they drop there; an ended menu answers `kResultFalse` and
+//! touches nothing. An ended menu is never freed before the module unloads. One whose count is at the
+//! registry's own is armed again for the next request (the count is evidence, not proof: a stale reference
+//! then reaches a live menu, never freed memory); one the plugin still holds stays registered, and is parked
+//! for good when the plugin ends.
 //! The menu is also the target of the host's items: `getItem` hands it out for them, and
 //! `executeMenuItem(tag)` runs the menu's [`run_host_item`](HostMenu).
 //!
@@ -28,7 +30,7 @@ use tutti_units::Losses;
 
 use crate::ext::context_menu::{ContextMenuItem, HostMenu, ItemFlags, MAX_ITEMS, MAX_MENUS};
 use crate::main_cell::MainCell;
-use crate::parking::retire;
+use crate::parking::{retire, standing};
 use crate::shared::Shared;
 use crate::text::{to_string128, utf16};
 
@@ -107,6 +109,15 @@ impl Menu {
                 .store(face.as_ptr() as usize, Ordering::Release);
         }
         wrapper
+    }
+
+    /// Arms an ended menu again with `state`, for the next request: the plugin's references are balanced (the
+    /// caller checked the count). False, with the menu left as it was, when the caller is not in the
+    /// main-thread context or a call is still running inside the menu.
+    fn rearm(&self, state: MenuState) -> Result<(), MenuState> {
+        self.state.put_here(&self.shared, state)?;
+        self.ended.store(false, Ordering::Release);
+        Ok(())
     }
 
     /// Ends the menu: inert from here, the state dropped on the main thread (when a call runs inside the
@@ -328,7 +339,7 @@ pub(crate) struct Registry {
 
 impl Registry {
     /// A menu over `state` for the plugin, with the count the plugin owns; null when there is no room (the
-    /// loss is counted). A new menu every time: an ended menu is parked and never armed again.
+    /// loss is counted). A menu the plugin released is armed again; one it still holds is never reused.
     pub(crate) fn make(
         &mut self,
         shared: &Arc<Shared>,
@@ -341,7 +352,8 @@ impl Registry {
         while at < self.menus.len() {
             if self.menus[at].ref_count() <= 1 && self.menus[at].end_here() {
                 let menu = self.menus.swap_remove(at);
-                retire(Some(shared.lot()), menu, true);
+                let fate = standing(&menu);
+                retire(Some(shared.lot()), menu, fate);
             } else {
                 at += 1;
             }
@@ -350,7 +362,17 @@ impl Registry {
             shared.menus_lost.add(Losses::lost(1));
             return std::ptr::null_mut();
         }
-        let menu = Menu::new(shared, main, state);
+        let menu = match shared.lot().take::<PinnedWrapper<Menu>>() {
+            Some(parked) => match parked.rearm(state) {
+                Ok(()) => parked,
+                Err(state) => {
+                    let fate = standing(&parked);
+                    retire(Some(shared.lot()), parked, fate);
+                    Menu::new(shared, main, state)
+                }
+            },
+            None => Menu::new(shared, main, state),
+        };
         let given = menu
             .to_com_ptr::<IContextMenu>()
             .map_or(std::ptr::null_mut(), ComPtr::into_raw);
@@ -363,7 +385,8 @@ impl Registry {
     pub(crate) fn end_all(&mut self, shared: &Arc<Shared>, main: MainThreadMarker) {
         for menu in self.menus.drain(..) {
             menu.end(main);
-            retire(Some(shared.lot()), menu, true);
+            let fate = standing(&menu);
+            retire(Some(shared.lot()), menu, fate);
         }
     }
 }

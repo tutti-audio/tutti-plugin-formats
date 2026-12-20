@@ -846,3 +846,67 @@ fn a_wayland_window_is_refused_on_every_os() {
         ErrorKind::Unsupported
     );
 }
+
+/// A plugin that took the frame with `setFrame` and let it go with `setFrame(nullptr)` leaves it at the
+/// owner's count: the next view arms it again, so a long session parks one frame.
+#[test]
+fn frames_the_plugin_released_are_reused_by_the_next_view() {
+    let lib = lib_with_view(0);
+    let (host, _calls) = gui_host(true);
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    for _ in 0..200 {
+        let mut gui = plugin.gui().unwrap();
+        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.set_parent(native().0).unwrap();
+        gui.destroy();
+    }
+    assert_eq!(plugin.parked_objects(), 1);
+}
+
+/// A frame the plugin still holds after `setFrame(nullptr)` is never reused: each view makes its own, the held
+/// ones are parked inert (the plugin may call them from any thread) and freed when the module unloads.
+#[test]
+fn frames_the_plugin_keeps_are_parked_inert_and_freed_at_unload() {
+    use std::sync::Arc;
+    let lib = lib_with_view(0);
+    lib.set_view_fault(view_fault::KEEP_FRAME);
+    let guard = Arc::new(());
+    let watch = Arc::downgrade(&guard);
+    let (host, calls) = gui_host(true);
+    let host = host.with_notify({
+        let held = Arc::clone(&guard);
+        move |_| {
+            let _ = &held;
+        }
+    });
+    drop(guard);
+    let module = lib.open();
+    let factory = module.factory(marker());
+    let mut plugin = factory
+        .create_plugin(&crate::fixture::class(GAIN_CLASS), &host, None)
+        .expect("create the plugin");
+    drop(host);
+    for round in 1..=5u64 {
+        let mut gui = plugin.gui().unwrap();
+        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.set_parent(native().0).unwrap();
+        gui.destroy();
+        assert_eq!(plugin.parked_objects(), round, "a new frame for each view");
+        assert_eq!(
+            lib.view_call(view_call::RESIZE_VIEW, 300, 200, 0).0,
+            FALSE,
+            "the frame the plugin kept refuses"
+        );
+    }
+    assert!(calls.borrow().sizes.is_empty());
+    drop(plugin);
+    assert!(watch.upgrade().is_some(), "parked, alive");
+    assert_eq!(
+        lib.view_call(view_call::RESIZE_VIEW, 300, 200, 0).0,
+        FALSE,
+        "and inert after the plugin ended"
+    );
+    drop(factory);
+    drop(module);
+    assert!(watch.upgrade().is_none(), "freed with the module");
+}

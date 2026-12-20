@@ -2,8 +2,9 @@
 //!
 //! The frame is lent to the plugin with `setFrame`; a plugin may keep it (most `addRef` it) and call it from
 //! any thread, for as long as it likes. It is a [`PinnedWrapper`]: a count never frees it, the view's end
-//! makes it inert (every call answers `kResultFalse` and touches nothing) and retires it, and a plugin that
-//! touched its count leaves it parked in the plugin's lot for the next view to take back (`parking.rs`).
+//! makes it inert (every call answers `kResultFalse` and touches nothing) and retires it by its count
+//! (`parking.rs`): never touched, freed; touched and back at the owner's count (`setFrame(nullptr)` released it),
+//! parked for the next view to take back; still held, parked until the module unloads and never reused.
 //!
 //! `resizeView` runs on the main thread inside the plugin's call (from `attached`, from `onSize`, or from the
 //! plugin's own UI event). Its order is the SDK's `editorhost.cpp:396-419`: the view and the rect are checked,

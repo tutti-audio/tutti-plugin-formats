@@ -819,13 +819,19 @@ impl<S: State> Plugin<S> {
     /// How many objects lent to this plugin are parked now: a state stream or its attribute list, a message,
     /// or the event and parameter-change lists of a block.
     ///
-    /// A plugin may `addRef` or query an object it is lent for one call and keep the pointer. The count
-    /// cannot say who holds a reference, so such an object is never freed under the plugin: it is parked,
-    /// inert (every call answers a refusal) until the next call of its kind takes it back, so a plugin holds at
-    /// most one parked object per kind (the block's lists, one set per distinct capacity). The parked
-    /// objects are freed when the plugin's [`Module`] has no holder left, after its exit
-    /// hook has run and the library is unloaded. An object the plugin only called is freed at the end of the
-    /// call and never counted.
+    /// A plugin may `addRef` or query an object it is lent for one call and keep the pointer. An object the
+    /// plugin only called is freed at the end of the call and never counted. One whose count the plugin
+    /// touched is never freed under it: it is parked, inert (every call answers a refusal), and then
+    /// - if the count is back at the host's own (the plugin's references look balanced) the next request of
+    ///   its kind takes it back and arms it again, so such objects count once per kind (the block's lists, one
+    ///   set per distinct capacity). The count is evidence, not proof: a stray `release` that cancelled a real
+    ///   reference makes a held object look balanced, and that stays memory-safe, because the object is never
+    ///   freed, only armed again;
+    /// - if the count is above it (the plugin still holds the object) it is never reused: one is parked per
+    ///   object the plugin keeps, so what this adds up to is bounded by what the plugin itself keeps.
+    ///
+    /// The parked objects are freed when the plugin's [`Module`] has no holder left, after its exit hook has
+    /// run and the library is unloaded.
     #[must_use]
     pub fn parked_objects(&self) -> u64 {
         self.inner.shared.parked_objects()

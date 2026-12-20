@@ -8,7 +8,7 @@ use tutti_vst3::ext::context_menu::{ContextMenuItem, HostContextMenu, HostMenu, 
 use tutti_vst3::ext::gui::ViewType;
 use tutti_vst3::host::Host;
 use tutti_vst3::plugin::InstanceId;
-use tutti_vst3_test_plugin::{GAIN_CLASS, kind, view_call, view_ext};
+use tutti_vst3_test_plugin::{GAIN_CLASS, kind, view_call, view_ext, view_fault};
 
 use crate::fixture::{Lib, class, host, make_with, marker};
 use tutti_vst3_sys::Steinberg::{
@@ -307,8 +307,7 @@ fn many_menus_in_a_row_are_served_and_the_registry_is_bounded() {
         log.borrow().dropped >= 30,
         "a released menu's builder is dropped when the next is made"
     );
-    // An ended menu is parked, never armed for another request.
-    assert!(plugin.parked_objects() >= 30);
+    assert!(plugin.parked_objects() <= 2);
     assert_eq!(plugin.menus_lost().lost, 0);
 }
 
@@ -560,5 +559,105 @@ fn a_plugin_dropped_inside_popup_releases_the_menu_as_the_call_returns() {
     let _ = lib.view_call(view_call::MENU_POPUP, 0, 0, 0);
     assert!(slot.borrow().is_none());
     assert_eq!(log.borrow().dropped, 1, "released on the main thread");
+    drop(module);
+}
+
+/// A plugin that `addRef`s and releases each menu in balance leaves it at the owner's count: the menu is
+/// armed again for the next request, so the lot holds a small fixed number however many are made.
+#[test]
+fn a_thousand_menus_the_plugin_releases_park_a_fixed_number() {
+    let lib = lib();
+    let (host, log) = setup(None);
+    let plugin = make_with(&lib, GAIN_CLASS, &host);
+    for _ in 0..1000 {
+        assert_eq!(create(&lib, 7), 1);
+        assert_eq!(lib.view_call(view_call::MENU_RELEASE, 0, 0, 0).0, OK);
+    }
+    assert_eq!(log.borrow().requests.len(), 1000);
+    assert!(
+        plugin.parked_objects() <= 1,
+        "one menu, armed again each time"
+    );
+    assert_eq!(plugin.menus_lost().lost, 0);
+}
+
+/// A menu the plugin still holds is never reused: it stays registered (so the registry's cap is what bounds
+/// them) and is parked, inert, when the plugin ends; it is freed when the module unloads.
+#[test]
+fn menus_the_plugin_keeps_are_bounded_inert_and_freed_at_unload() {
+    use std::sync::Arc;
+    let lib = lib();
+    let guard = Arc::new(());
+    let watch = Arc::downgrade(&guard);
+    let log = Rc::new(RefCell::new(Log::default()));
+    let host = host()
+        .offer_context_menu(Menus {
+            log: Rc::clone(&log),
+            items: Vec::new(),
+            choose: None,
+            refuse: false,
+        })
+        .with_notify({
+            let held = Arc::clone(&guard);
+            move |_| {
+                let _ = &held;
+            }
+        });
+    drop(guard);
+    let module = lib.open();
+    let factory = module.factory(marker());
+    let plugin = factory
+        .create_plugin(&class(GAIN_CLASS), &host, None)
+        .expect("create the plugin");
+    drop(host);
+    let kept = |lib: &Lib| lib.view_call(view_call::MENU_CREATE_KEEP, 7, 0, 0).1.c;
+    let served: i64 = (0..20).map(|_| kept(&lib)).sum();
+    assert_eq!(
+        served, 8,
+        "the registry's cap bounds what a plugin may hold"
+    );
+    assert_eq!(plugin.menus_lost().lost, 12);
+    assert_eq!(plugin.parked_objects(), 0, "held menus stay registered");
+    drop(plugin);
+    assert_eq!(
+        log.borrow().dropped,
+        20,
+        "the refused requests' builders at once, the others' with the plugin"
+    );
+    assert!(watch.upgrade().is_some(), "the menus are parked, alive");
+    // Each kept menu refuses between calls: the plugin may still call it.
+    assert_eq!(lib.view_call(view_call::MENU_ITEM_COUNT, 0, 0, 0).1.c, 0);
+    drop(factory);
+    drop(module);
+    assert!(watch.upgrade().is_none(), "freed with the module");
+}
+
+/// The menus end right after the view, before the plugin is terminated: what the plugin reads of its own
+/// menu in `terminate` is already inert.
+#[test]
+fn menus_end_before_the_plugin_is_terminated() {
+    let lib = lib();
+    lib.set_view_fault(view_fault::MENU_COUNT_ON_TERMINATE);
+    let (host, log) = setup(None);
+    let module = lib.open();
+    let plugin = module
+        .factory(marker())
+        .create_plugin(&class(GAIN_CLASS), &host, None)
+        .expect("create the plugin");
+    assert_eq!(create(&lib, 7), 1);
+    assert_eq!(lib.view_call(view_call::MENU_ADD_ITEM, 5, 0, 0).0, OK);
+    assert_eq!(lib.view_call(view_call::MENU_ITEM_COUNT, 0, 0, 0).1.c, 3);
+    let _ = lib.records();
+    drop(plugin);
+    let reads: Vec<i64> = lib
+        .records()
+        .iter()
+        .filter(|r| r.kind == kind::VIEW_CALL && r.a == 1000)
+        .map(|r| r.b)
+        .collect();
+    assert!(!reads.is_empty());
+    assert!(reads.iter().all(|&n| n == 0), "{reads:?}");
+    assert_eq!(log.borrow().dropped, 1);
+    assert_eq!(lib.view_call(view_call::MENU_RELEASE, 0, 0, 0).0, OK);
     drop(module);
 }
