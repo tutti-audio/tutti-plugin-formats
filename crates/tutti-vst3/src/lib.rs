@@ -41,7 +41,9 @@ pub mod param_changes;
 pub mod plugin;
 pub mod process;
 
-pub use error::{ActivateError, ConfigureError, DeactivateError, Error, ErrorKind, Operation};
+pub use error::{
+    ActivateError, CloseError, ConfigureError, DeactivateError, Error, ErrorKind, Operation,
+};
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

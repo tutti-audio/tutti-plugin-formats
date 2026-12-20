@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc;
 
 use tutti_vst3::process::ProcessMode;
-use tutti_vst3::{ErrorKind, Operation};
+use tutti_vst3::{Error, ErrorKind, Operation};
 use tutti_vst3_sys::Steinberg::{
     kInternalError, kInvalidArgument, kNotImplemented, kNotInitialized, kOutOfMemory, kResultFalse,
     kResultOk,
@@ -386,7 +386,8 @@ fn close_while_this_thread_holds_the_role_returns_the_plugin_and_dropping_it_pan
         lib,
     } = rig::<f32>(GAIN_CLASS);
     std::mem::forget(processor.enter().unwrap());
-    let plugin = plugin.close().unwrap_err();
+    let failed = plugin.close().unwrap_err();
+    let plugin = failed.into_inner();
     let _ = lib.records();
     let dropped = catch_unwind(AssertUnwindSafe(move || drop(plugin)));
     assert!(
@@ -420,7 +421,8 @@ fn close_while_another_thread_holds_the_role_returns_the_plugin_until_it_lets_go
         processor
     });
     entered_rx.recv().unwrap();
-    let plugin = plugin.close().unwrap_err();
+    let failed = plugin.close().unwrap_err();
+    let plugin = failed.into_inner();
     release.send(()).unwrap();
     let mut processor = audio_thread.join().unwrap();
     plugin.close().unwrap();
@@ -664,4 +666,33 @@ fn the_connection_is_wired_component_first_and_the_controller_follows() {
     // getControllerClassId and setIoMode come after createInstance and before initialize.
     let init = seq_of(&records, kind::INITIALIZE, role::GAIN);
     assert!(seq_of(&records, kind::GET_CONTROLLER_CLASS_ID, role::GAIN) < init);
+}
+
+#[test]
+fn a_close_that_did_not_happen_names_its_cause_once_and_gives_the_plugin_back() {
+    use std::error::Error as _;
+    let Rig {
+        mut processor,
+        plugin,
+        lib: _lib,
+    } = rig::<f32>(GAIN_CLASS);
+    let audio = processor.enter().unwrap();
+    let failed = plugin.close().unwrap_err();
+    assert_eq!(failed.to_string(), "the plugin was not closed");
+    let cause = failed.source().expect("the cause is the source");
+    assert_eq!(
+        cause.to_string(),
+        "close the plugin: the plugin's audio-thread role is held"
+    );
+    assert_eq!(failed.error().kind(), ErrorKind::Busy);
+    assert_eq!(failed.error().operation(), Operation::Close);
+    let (plugin, error) = failed.into_parts();
+    assert_eq!(error.kind(), ErrorKind::Busy);
+    drop(audio);
+    plugin.close().unwrap();
+    // `?` in a function returning `Error` converts it (dropping the plugin).
+    fn convert<S: tutti_vst3::plugin::State>(failed: tutti_vst3::CloseError<S>) -> Error {
+        failed.into()
+    }
+    let _ = convert::<tutti_vst3::plugin::Active>;
 }

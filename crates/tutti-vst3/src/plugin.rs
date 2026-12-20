@@ -59,7 +59,9 @@ use crate::bus::{
     Arrangement, BusFlags, BusInfo, BusLayout, BusType, Direction, IoMode, MediaType, RoutingInfo,
 };
 use crate::callbacks::{ConnectionProxy, Handler, HostContext, MainState};
-use crate::error::{ActivateError, ConfigureError, DeactivateError, Error, ErrorKind, Operation};
+use crate::error::{
+    ActivateError, CloseError, ConfigureError, DeactivateError, Error, ErrorKind, Operation,
+};
 use crate::events::{ContextRequirements, EventCapacity};
 use crate::factory::Factory;
 use crate::host::{Host, HostEvent, Notices};
@@ -1690,8 +1692,11 @@ impl<S: Main> Plugin<S> {
     ///
     /// # Errors
     ///
-    /// The plugin comes back when another thread holds the audio-thread role, or this one does.
-    pub fn close(self) -> Result<(), Self> {
+    /// A [`CloseError`] (`Operation::Close`, [`ErrorKind::Busy`]) giving the plugin back while another thread
+    /// holds the [`AudioThread`], or this one does: retry later. `CloseError` is `!Send`; `?` converts it to
+    /// an [`Error`] in a function that returns one (the plugin is then dropped), and
+    /// [`into_inner`](CloseError::into_inner) keeps it to retry.
+    pub fn close(self) -> Result<(), CloseError<S>> {
         let inner = self.into_inner();
         let main = inner.main;
         match inner.finish(false) {
@@ -1699,7 +1704,14 @@ impl<S: Main> Plugin<S> {
                 drain_pending(main);
                 Ok(())
             }
-            Err(inner) => Err(Plugin::wrap(inner)),
+            Err(inner) => Err(CloseError {
+                plugin: Plugin::wrap(inner),
+                error: Error::new(
+                    Operation::Close,
+                    ErrorKind::Busy,
+                    "the plugin's audio-thread role is held",
+                ),
+            }),
         }
     }
 }

@@ -414,3 +414,72 @@ move_error! {
     /// refusal, as a success.
     DeactivateError<>, Active, "the plugin was not deactivated"
 }
+
+/// A close that did not happen: the plugin, and why.
+///
+/// [`Plugin::close`] consumes the plugin and never waits, so while another thread holds its
+/// [`AudioThread`](crate::plugin::AudioThread) (or this one does) it gives the plugin back here: retry later.
+/// The cause is an [`ErrorKind::Busy`] error with [`Operation::Close`].
+///
+/// `Display` says what did not happen and the cause is the [source](StdError::source). It holds a
+/// [`Plugin`], so it is `!Send`: [`into_error`](Self::into_error) drops the plugin and keeps the cause, an
+/// [`Error`], which is `Send + Sync`.
+pub struct CloseError<S: State> {
+    pub(crate) plugin: Plugin<S>,
+    pub(crate) error: Error,
+}
+
+impl<S: State> fmt::Debug for CloseError<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CloseError")
+            .field("plugin", &self.plugin)
+            .field("error", &self.error)
+            .finish()
+    }
+}
+
+impl<S: State> CloseError<S> {
+    /// The plugin, still open.
+    #[must_use]
+    pub fn into_inner(self) -> Plugin<S> {
+        self.plugin
+    }
+
+    /// The plugin and the cause.
+    #[must_use]
+    pub fn into_parts(self) -> (Plugin<S>, Error) {
+        (self.plugin, self.error)
+    }
+
+    /// The cause, dropping the plugin.
+    #[must_use]
+    pub fn into_error(self) -> Error {
+        self.error
+    }
+
+    /// The cause.
+    #[must_use]
+    pub fn error(&self) -> &Error {
+        &self.error
+    }
+}
+
+/// Drops the plugin and keeps the cause, as [`CloseError::into_error`]; use [`CloseError::into_parts`] to
+/// keep the plugin. It makes `?` work in a function that returns [`Error`].
+impl<S: State> From<CloseError<S>> for Error {
+    fn from(failed: CloseError<S>) -> Self {
+        failed.into_error()
+    }
+}
+
+impl<S: State> fmt::Display for CloseError<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the plugin was not closed")
+    }
+}
+
+impl<S: State> StdError for CloseError<S> {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        Some(&self.error)
+    }
+}
