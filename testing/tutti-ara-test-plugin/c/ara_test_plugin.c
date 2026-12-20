@@ -101,6 +101,7 @@ enum { K_CONTROLLER = 0, K_MC = 1, K_RS = 2, K_AS = 3, K_AM = 4, K_PR = 5, K_COU
 #define MAX_REFS 1024
 #define MAX_MISSING 64
 #define MAX_QUEUE 256
+#define MAX_ALGORITHMS 8
 
 typedef struct {
     ARAAPIGeneration low, high;
@@ -124,6 +125,14 @@ typedef struct {
     int chunk_open, chunk_fail;
     /* `isAudioModificationPreservingAudioSourceSignal`, by the modification's serial. */
     unsigned char preserving[MAX_REFS];
+    /* The processing algorithms: the count `getProcessingAlgorithmsCount` answers, each one's id and name and
+       how its properties are answered (0 well formed, 1 NULL, 2 a `structSize` below the first revision's, 3 a
+       NULL name), and the algorithm each audio source uses by its serial (a request sets it). */
+    int alg_count;
+    struct { char id[64]; char name[64]; int mode; } alg[MAX_ALGORITHMS];
+    int alg_of[MAX_REFS];
+    /* What `isLicensedForCapabilities` answers. */
+    int licensed;
 } Config;
 static Config cfg;
 
@@ -133,6 +142,8 @@ static Queued queue[MAX_QUEUE];
 static size_t queue_count;
 
 static unsigned init_count, uninit_count;
+/* Whether the plug-in is between `beginEditing` and `endEditing`. */
+static int in_edit;
 static ARASize seen_config_size;
 static ARAAPIGeneration seen_generation;
 static ARAAssertFunction *assert_cell;
@@ -184,7 +195,7 @@ static void reset_state(void)
     cfg.flags = kARAPlaybackTransformationTimestretch | kARAPlaybackTransformationTimestretchReflectingTempo
                 | kARAPlaybackTransformationContentBasedFades;
     memset(queue, 0, sizeof queue); queue_count = 0;
-    init_count = uninit_count = 0;
+    init_count = uninit_count = 0; in_edit = 0;
     seen_config_size = 0; seen_generation = 0; assert_cell = 0;
     memset(serials, 0, sizeof serials);
     memset(held, 0, sizeof held);
@@ -276,8 +287,8 @@ static const ARAFactory *the_factory(void);
 static void ARA_CALL dc_destroyDocumentController(ARADocumentControllerRef c) { (void)c; just("destroyDocumentController"); }
 static const ARAFactory *ARA_CALL dc_getFactory(ARADocumentControllerRef c) { (void)c; return the_factory(); }
 static void run_host_reads(void);
-static void ARA_CALL dc_beginEditing(ARADocumentControllerRef c) { (void)c; just("beginEditing"); }
-static void ARA_CALL dc_endEditing(ARADocumentControllerRef c) { (void)c; run_host_reads(); just("endEditing"); }
+static void ARA_CALL dc_beginEditing(ARADocumentControllerRef c) { (void)c; in_edit = 1; just("beginEditing"); }
+static void ARA_CALL dc_endEditing(ARADocumentControllerRef c) { (void)c; run_host_reads(); in_edit = 0; just("endEditing"); }
 static void ARA_CALL dc_notifyModelUpdates(ARADocumentControllerRef c)
 {
     (void)c;
@@ -512,6 +523,11 @@ static void ARA_CALL dc_getPlaybackRegionHeadAndTailTime(ARADocumentControllerRe
      chunk_open <0|1>    its openAutomatically
      chunk_fail <0|1>    it answers false
      preserving <modification serial> <0|1>   what isAudioModificationPreservingAudioSourceSignal answers
+     algorithms <n>      the count getProcessingAlgorithmsCount answers (the default is 0)
+     algorithm <index> <id> <name>   that algorithm's persistent id and name
+     algorithm_mode <index> <0|1|2|3>   its properties: 0 well formed, 1 NULL, 2 a short structSize, 3 a NULL name
+     algorithm_of <source serial> <index>   what getProcessingAlgorithmForAudioSource answers for the source
+     licensed <0|1>      what isLicensedForCapabilities answers
 
    `restore` applies the lines (and keeps the text); `store` writes the kept text back. */
 #define SCRIPT_MAX 8192
@@ -548,6 +564,24 @@ static void apply_line(char *line)
     } else if (!strcmp(word, "preserving")) {
         unsigned serial = 0; int on = 0;
         if (sscanf(rest, "%u %d", &serial, &on) == 2 && serial < MAX_REFS) cfg.preserving[serial] = on != 0;
+    } else if (!strcmp(word, "algorithms")) {
+        int count = 0;
+        if (sscanf(rest, "%d", &count) == 1) cfg.alg_count = count;
+    } else if (!strcmp(word, "algorithm")) {
+        unsigned index = 0;
+        char id[64], name[64];
+        if (sscanf(rest, "%u %63s %63s", &index, id, name) == 3 && index < MAX_ALGORITHMS) {
+            memcpy(cfg.alg[index].id, id, sizeof id); memcpy(cfg.alg[index].name, name, sizeof name);
+        }
+    } else if (!strcmp(word, "algorithm_mode")) {
+        unsigned index = 0; int mode = 0;
+        if (sscanf(rest, "%u %d", &index, &mode) == 2 && index < MAX_ALGORITHMS) cfg.alg[index].mode = mode;
+    } else if (!strcmp(word, "algorithm_of")) {
+        unsigned serial = 0; int index = 0;
+        if (sscanf(rest, "%u %d", &serial, &index) == 2 && serial < MAX_REFS) cfg.alg_of[serial] = index;
+    } else if (!strcmp(word, "licensed")) {
+        int on = 0;
+        if (sscanf(rest, "%d", &on) == 1) cfg.licensed = on != 0;
     } else if (!strcmp(word, "notify")) {
         if (sscanf(rest, "%31s%n", kind, &n) < 1) return;
         rest += n;
@@ -920,15 +954,48 @@ static void ARA_CALL dc_destroyContentReader(ARADocumentControllerRef c, ARACont
     if (i >= 0) content_readers[i].live = 0;
 }
 static ARAInt32 ARA_CALL dc_getProcessingAlgorithmsCount(ARADocumentControllerRef c)
-{ (void)c; just("getProcessingAlgorithmsCount"); return 0; }
+{ (void)c; just("getProcessingAlgorithmsCount"); return cfg.alg_count; }
+static ARAProcessingAlgorithmProperties alg_props[MAX_ALGORITHMS];
 static const ARAProcessingAlgorithmProperties *ARA_CALL dc_getProcessingAlgorithmProperties(ARADocumentControllerRef c, ARAInt32 i)
-{ (void)c; (void)i; just("getProcessingAlgorithmProperties"); return 0; }
+{
+    (void)c;
+    Line l = begin("getProcessingAlgorithmProperties"); f_i(&l, "index", 1, i); emit(&l);
+    if (i < 0 || i >= MAX_ALGORITHMS || cfg.alg[i].mode == 1) return 0;
+    ARAProcessingAlgorithmProperties *p = &alg_props[i];
+    memset(p, 0, sizeof *p);
+    p->structSize = cfg.alg[i].mode == 2 ? sizeof(ARASize) : sizeof *p;
+    p->persistentID = cfg.alg[i].id;
+    p->name = cfg.alg[i].mode == 3 ? 0 : cfg.alg[i].name;
+    return p;
+}
 static ARAInt32 ARA_CALL dc_getProcessingAlgorithmForAudioSource(ARADocumentControllerRef c, ARAAudioSourceRef s)
-{ (void)c; (void)s; just("getProcessingAlgorithmForAudioSource"); return 0; }
+{
+    (void)c;
+    Line l = begin("getProcessingAlgorithmForAudioSource"); f_r(&l, "ref", 1, s); emit(&l);
+    unsigned serial = (unsigned)((uintptr_t)s & 0xFFFF);
+    return serial < MAX_REFS ? cfg.alg_of[serial] : 0;
+}
 static void ARA_CALL dc_requestProcessingAlgorithmForAudioSource(ARADocumentControllerRef c, ARAAudioSourceRef s, ARAInt32 i)
-{ (void)c; (void)s; (void)i; just("requestProcessingAlgorithmForAudioSource"); }
+{
+    (void)c;
+    Line l = begin("requestProcessingAlgorithmForAudioSource"); f_r(&l, "ref", 1, s); f_i(&l, "index", 1, i);
+    f_i(&l, "editing", 1, in_edit); emit(&l);
+    unsigned serial = (unsigned)((uintptr_t)s & 0xFFFF);
+    if (serial < MAX_REFS) cfg.alg_of[serial] = i;
+}
 static ARABool ARA_CALL dc_isLicensedForCapabilities(ARADocumentControllerRef c, ARABool modal, ARASize n, const ARAContentType t[], ARAPlaybackTransformationFlags f)
-{ (void)c; (void)modal; (void)n; (void)t; (void)f; just("isLicensedForCapabilities"); return kARAFalse; }
+{
+    (void)c;
+    Line l = begin("isLicensedForCapabilities");
+    f_i(&l, "modal", 1, modal != 0); f_i(&l, "count", 1, (long long)n); f_i(&l, "null", 1, t == 0);
+    app(&l, " types=");
+    for (ARASize i = 0; i < n; ++i) app(&l, "%s%d", i ? "," : "", (int)t[i]);
+    if (!n) app(&l, "-");
+    f_i(&l, "flags", 1, (long long)f);
+    emit(&l);
+    return cfg.licensed ? kARATrue : kARAFalse;
+}
+
 static ARABool ARA_CALL dc_storeAudioSourceToAudioFileChunk(ARADocumentControllerRef c, ARAArchiveWriterHostRef w, ARAAudioSourceRef s, ARAPersistentID *id, ARABool *open)
 {
     (void)c;

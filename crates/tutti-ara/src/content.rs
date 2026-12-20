@@ -523,7 +523,11 @@ pub(crate) fn is_chord_interval(byte: u8) -> bool {
 }
 
 impl Record {
-    fn content_ref<T: ContentTarget>(&self, call: &'static str, target: T) -> Result<usize, Error> {
+    pub(crate) fn content_ref<T: ContentTarget>(
+        &self,
+        call: &'static str,
+        target: T,
+    ) -> Result<usize, Error> {
         target.plugin_ref(&self.tables.lock()).ok_or_else(|| {
             let (what, id) = target.describe();
             Error::new(

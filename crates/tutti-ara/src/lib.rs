@@ -84,6 +84,7 @@ compile_error!(
     "tutti-ara needs a 64-bit target: a host ref carries its kind in the top byte of a pointer-sized integer"
 );
 
+mod algorithms;
 mod archive;
 mod assertion;
 mod audio;
@@ -96,6 +97,7 @@ mod factory;
 mod head_tail;
 pub mod host;
 mod host_content;
+mod license;
 mod model;
 mod playback;
 mod properties;
@@ -118,6 +120,7 @@ pub mod clap;
 #[cfg(feature = "vst3")]
 pub mod vst3;
 
+pub use algorithms::{AlgorithmIndex, AlgorithmProperties, ProcessingAlgorithms};
 pub use archive::{ArchiveInfo, ChunkInfo, RestoreFilter, StoreFilter};
 pub use assertion::{AssertCounts, AssertMode, Assertion};
 pub use audio::{AudioAccess, AudioBuffers, AudioReader, ReadError, ReadFailure, ReaderFormat};
