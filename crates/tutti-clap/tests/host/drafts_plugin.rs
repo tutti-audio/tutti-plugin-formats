@@ -2,6 +2,7 @@
 //! binding's argument checks refuse before the plugin is called.
 
 use tutti_clap::ErrorKind;
+use tutti_clap::color::Rgba8;
 use tutti_clap::events::EventCapacity;
 use tutti_clap::events::{EventBody, NoteAddress, NoteId, PortIndex, RawEvent, space};
 use tutti_clap::ext::audio_ports::{Direction, PortType};
@@ -16,7 +17,6 @@ use tutti_clap::ext::tuning::TuningEvent;
 use tutti_clap::host::{Host, HostExtensions};
 use tutti_clap::id::Id;
 use tutti_clap::process::OutEvents;
-use tutti_clap::rgb::RGBA8;
 use tutti_clap_test_plugin::drafts::{TRIGGER_COOKIE, ext, fault, kind, mode, op};
 use tutti_clap_test_plugin::kind as base_kind;
 use tutti_events::Events;
@@ -205,7 +205,12 @@ fn the_project_location_is_the_path_the_app_gave_and_a_track_needs_its_kind() {
     let track = ProjectLocationElement::new(LocationKind::Track, "t4", "Bass")
         .with_track_kind(TrackKind::AudioTrack)
         .with_index(4)
-        .with_color(RGBA8::new(1, 2, 3, 255));
+        .with_color(Rgba8 {
+            r: 1,
+            g: 2,
+            b: 3,
+            a: 255,
+        });
     let mut location = plugin.project_location().unwrap();
     location.set(&[project.clone(), track.clone()]).unwrap();
     let records = lib.records();

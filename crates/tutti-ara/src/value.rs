@@ -57,68 +57,6 @@ object_id! {
     PlaybackRegionId
 }
 
-/// A [`Color`] with a component outside `0..=1` (NaN included): the three components it was given.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct InvalidColor([f32; 3]);
-
-impl InvalidColor {
-    /// The components that were refused.
-    #[must_use]
-    pub fn components(self) -> [f32; 3] {
-        self.0
-    }
-}
-
-impl fmt::Display for InvalidColor {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the color {:?} has a component outside 0..=1", self.0)
-    }
-}
-
-impl std::error::Error for InvalidColor {}
-
-/// A color: three `f32` in `0..=1` (`ARAColor`).
-///
-/// There is no `tutti_units` type for a color; `new` returns `None` for a component outside the range and never
-/// clamps, as every range-checked type of the units crate does.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "[f32; 3]", into = "[f32; 3]"))]
-pub struct Color {
-    r: f32,
-    g: f32,
-    b: f32,
-}
-
-impl Color {
-    /// The color, or `None` when a component is not in `0..=1` (NaN included).
-    #[must_use]
-    pub fn new(r: f32, g: f32, b: f32) -> Option<Self> {
-        let ok = |c: f32| (0.0..=1.0).contains(&c);
-        (ok(r) && ok(g) && ok(b)).then_some(Self { r, g, b })
-    }
-
-    /// The red, green and blue components.
-    #[must_use]
-    pub fn get(self) -> [f32; 3] {
-        [self.r, self.g, self.b]
-    }
-}
-
-impl From<Color> for [f32; 3] {
-    fn from(color: Color) -> Self {
-        color.get()
-    }
-}
-
-impl TryFrom<[f32; 3]> for Color {
-    type Error = InvalidColor;
-
-    fn try_from([r, g, b]: [f32; 3]) -> Result<Self, InvalidColor> {
-        Self::new(r, g, b).ok_or(InvalidColor([r, g, b]))
-    }
-}
-
 /// Why a string is not a [`PersistentId`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PersistentIdError(());

@@ -660,7 +660,7 @@
 //! `tutti_clap::tutti_units::Samples` and gets the revision this crate was built against, never "expected
 //! `Samples`, found `Samples`": [`tutti_units`] (quantities and ids), [`tutti_buffers`] (audio views and
 //! `Float`), [`tutti_events`] (`Events`, `Timed`), [`tutti_midi1`] and [`tutti_ump`] (MIDI messages),
-//! [`tutti_rt_main_thread`] (`MainThreadMarker`), [`rgb`] (the colors of [`color`]) and
+//! [`tutti_rt_main_thread`] (`MainThreadMarker`), [`color`] (the colors of [`clap_color`]) and
 //! [`raw_window_handle`] (the parent window of the [`gui`](ext::gui)). `bitflags` is not re-exported: the
 //! flag types it generates are used through their own inherent methods and the standard traits, and no
 //! signature names a `bitflags` item.
@@ -674,7 +674,7 @@
 //! | `Events`, `Timed` | [`tutti_events`] | an event stream over a block's length ([`Process::in_events`](process::Process::in_events)) |
 //! | `MainThreadMarker` | [`tutti_rt_main_thread`] | `MainThreadMarker::new()` on the main thread |
 //!
-//! These crates are **pre-1.0**: `rgb` 0.8, `raw-window-handle` 0.6 and the `tutti_*` crates (which this
+//! These crates are **pre-1.0**: `color` 0.3, `raw-window-handle` 0.6 and the `tutti_*` crates (which this
 //! crate pins by git revision) may break in a minor release, and so may this crate's API where it exposes
 //! them. A semver-breaking change of one of them is a breaking release of `tutti-clap`.
 //!
@@ -837,7 +837,7 @@ mod stream;
 mod thread_id;
 
 pub mod audio_buffer;
-pub mod color;
+pub mod clap_color;
 pub mod entry;
 pub mod events;
 pub mod ext;
@@ -854,8 +854,8 @@ pub mod timestamp;
 pub mod universal_plugin_id;
 pub mod version;
 
+pub use color;
 pub use raw_window_handle;
-pub use rgb;
 pub use tutti_buffers;
 pub use tutti_events;
 pub use tutti_midi1;

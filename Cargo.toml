@@ -70,7 +70,8 @@ keyboard-types = { version = "0.8.3", default-features = false, features = ["std
 web-time = "1"
 libloading = "0.8"
 bitflags = "2"
-rgb = { version = "0.8", default-features = false }
+# Colors: `Rgba8` for the 8-bit ARGB of CLAP and VST 3, `OpaqueColor<Srgb>` for ARA's float RGB. `no_std`; `std` supplies its float functions.
+color = { version = "0.3.3", default-features = false, features = ["std"] }
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 serde_json = "1"
 thiserror = "2"

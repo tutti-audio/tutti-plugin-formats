@@ -42,7 +42,7 @@ use std::marker::PhantomData;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use rgb::RGBA8;
+use color::Rgba8;
 use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::Vst::ChannelContext::{IInfoListener, IInfoListenerTrait};
 
@@ -53,7 +53,7 @@ use crate::shared::Shared;
 use crate::tresult::only_ok;
 
 /// The color as the `0xAARRGGBB` the header stores in an `int64` (`ColorSpec`: `GetAlpha`, `GetRed`, ...).
-fn argb(color: RGBA8) -> i64 {
+fn argb(color: Rgba8) -> i64 {
     i64::from(u32::from_be_bytes([color.a, color.r, color.g, color.b]))
 }
 
@@ -81,9 +81,9 @@ pub struct ChannelContext {
     pub runtime_id: Option<i64>,
     /// The channel's name as the mixer shows it (`kChannelNameKey`).
     pub name: Option<String>,
-    /// The channel's color (`kChannelColorKey`), the one color type of the bindings ([`rgb::RGBA8`], as
+    /// The channel's color (`kChannelColorKey`), the one color type of the bindings ([`color::Rgba8`], as
     /// `tutti-clap` has it); the binding writes it as the `0xAARRGGBB` the header stores.
-    pub color: Option<RGBA8>,
+    pub color: Option<Rgba8>,
     /// The channel's number in its index namespace, starting at 1 (`kChannelIndexKey`).
     pub index: Option<NonZeroU32>,
     /// The order of the index namespace, starting at 1 (`kChannelIndexNamespaceOrderKey`).
@@ -126,7 +126,7 @@ impl ChannelContext {
 
     /// The context with the channel color `color`.
     #[must_use]
-    pub fn with_color(mut self, color: RGBA8) -> Self {
+    pub fn with_color(mut self, color: Rgba8) -> Self {
         self.color = Some(color);
         self
     }

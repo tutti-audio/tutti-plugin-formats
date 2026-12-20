@@ -6,6 +6,7 @@ use std::num::NonZeroU32;
 
 use tutti_param::ParamId;
 use tutti_vst3::ErrorKind;
+use tutti_vst3::color::Rgba8;
 use tutti_vst3::ext::automation_state::AutomationState;
 use tutti_vst3::ext::channel_context::{ChannelContext, ChannelPluginLocation};
 use tutti_vst3::ext::param_names::function_name;
@@ -13,7 +14,6 @@ use tutti_vst3::ext::prefetch::Prefetchable;
 use tutti_vst3::ext::representation::RepresentationInfo;
 use tutti_vst3::id::UnitId;
 use tutti_vst3::plugin::{Inactive, Plugin};
-use tutti_vst3::rgb::RGBA8;
 use tutti_vst3_sys::Steinberg::kResultOk;
 use tutti_vst3_test_plugin::{
     GAIN_CLASS, INSTRUMENT_CLASS, Record, extra_call, extra_ext, extra_fault, kind,
@@ -62,7 +62,12 @@ fn full() -> ChannelContext {
         .with_uid("uid-é")
         .with_runtime_id(-5)
         .with_name("Lead Vocal")
-        .with_color(RGBA8::new(0x10, 0x20, 0x30, 0xFF))
+        .with_color(Rgba8 {
+            r: 0x10,
+            g: 0x20,
+            b: 0x30,
+            a: 0xFF,
+        })
         .with_index(nz(2), "Input", nz(1))
         .with_image(vec![0x89, b'P', b'N', b'G'])
         .with_location(ChannelPluginLocation::Panner)

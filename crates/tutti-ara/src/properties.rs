@@ -12,12 +12,13 @@
 
 use std::ffi::CString;
 
+use color::{OpaqueColor, Srgb};
 use tutti_ara_sys as sys;
 use tutti_units::{SampleRate, Samples};
 
 use crate::error::Error;
 use crate::value::{
-    ChannelArrangement, Color, ModificationTime, MusicalContextId, PersistentId, PlaybackTime,
+    ChannelArrangement, ModificationTime, MusicalContextId, PersistentId, PlaybackTime,
     RegionSequenceId, TimeRange, TransformationFlags,
 };
 
@@ -32,11 +33,25 @@ fn ptr_or_null(name: &Option<CString>) -> sys::ARAUtf8String {
     name.as_ref().map_or(std::ptr::null(), |c| c.as_ptr())
 }
 
-fn color_c(color: Option<Color>) -> Option<sys::ARAColor> {
-    color.map(|color| {
-        let [r, g, b] = color.get();
-        sys::ARAColor { r, g, b }
-    })
+/// The `ARAColor` of the app's color: `ARAInterface.h` says "values range from 0.0f to 1.0f" and names no color
+/// space, which the bindings read as sRGB. A component outside that range or NaN is refused before the plug-in is
+/// reached.
+fn color_c(
+    call: &'static str,
+    color: Option<OpaqueColor<Srgb>>,
+) -> Result<Option<sys::ARAColor>, Error> {
+    color
+        .map(|color| {
+            let [r, g, b] = color.components;
+            if ![r, g, b].iter().all(|c| (0.0..=1.0).contains(c)) {
+                return Err(Error::invalid(
+                    call,
+                    format_args!("the color {:?} has a component outside 0..=1", [r, g, b]),
+                ));
+            }
+            Ok(sys::ARAColor { r, g, b })
+        })
+        .transpose()
 }
 
 fn color_ptr(color: &Option<sys::ARAColor>) -> *const sys::ARAColor {
@@ -84,7 +99,7 @@ impl<'a> DocumentProperties<'a> {
 pub struct MusicalContextProperties<'a> {
     pub(crate) name: Option<&'a str>,
     pub(crate) order_index: i32,
-    pub(crate) color: Option<Color>,
+    pub(crate) color: Option<OpaqueColor<Srgb>>,
 }
 
 impl<'a> MusicalContextProperties<'a> {
@@ -112,7 +127,7 @@ impl<'a> MusicalContextProperties<'a> {
 
     /// The context's color.
     #[must_use]
-    pub fn with_color(mut self, color: Color) -> Self {
+    pub fn with_color(mut self, color: OpaqueColor<Srgb>) -> Self {
         self.color = Some(color);
         self
     }
@@ -123,7 +138,7 @@ impl<'a> MusicalContextProperties<'a> {
         f: impl FnOnce(&sys::ARAMusicalContextProperties) -> R,
     ) -> Result<R, Error> {
         let name = c_name(call, self.name)?;
-        let color = color_c(self.color);
+        let color = color_c(call, self.color)?;
         let raw = sys::ARAMusicalContextProperties {
             structSize: sys::implemented_size::<sys::ARAMusicalContextProperties>("color"),
             name: ptr_or_null(&name),
@@ -141,7 +156,7 @@ pub struct RegionSequenceProperties<'a> {
     pub(crate) name: Option<&'a str>,
     pub(crate) order_index: i32,
     pub(crate) musical_context: MusicalContextId,
-    pub(crate) color: Option<Color>,
+    pub(crate) color: Option<OpaqueColor<Srgb>>,
 }
 
 impl<'a> RegionSequenceProperties<'a> {
@@ -173,7 +188,7 @@ impl<'a> RegionSequenceProperties<'a> {
 
     /// The sequence's color.
     #[must_use]
-    pub fn with_color(mut self, color: Color) -> Self {
+    pub fn with_color(mut self, color: OpaqueColor<Srgb>) -> Self {
         self.color = Some(color);
         self
     }
@@ -185,7 +200,7 @@ impl<'a> RegionSequenceProperties<'a> {
         f: impl FnOnce(&sys::ARARegionSequenceProperties) -> R,
     ) -> Result<R, Error> {
         let name = c_name(call, self.name)?;
-        let color = color_c(self.color);
+        let color = color_c(call, self.color)?;
         let raw = sys::ARARegionSequenceProperties {
             structSize: sys::implemented_size::<sys::ARARegionSequenceProperties>("color"),
             name: ptr_or_null(&name),
@@ -383,7 +398,7 @@ pub struct PlaybackRegionProperties<'a> {
     pub(crate) playback_time: TimeRange<PlaybackTime>,
     pub(crate) region_sequence: RegionSequenceId,
     pub(crate) name: Option<&'a str>,
-    pub(crate) color: Option<Color>,
+    pub(crate) color: Option<OpaqueColor<Srgb>>,
 }
 
 impl<'a> PlaybackRegionProperties<'a> {
@@ -421,7 +436,7 @@ impl<'a> PlaybackRegionProperties<'a> {
 
     /// The region's color.
     #[must_use]
-    pub fn with_color(mut self, color: Color) -> Self {
+    pub fn with_color(mut self, color: OpaqueColor<Srgb>) -> Self {
         self.color = Some(color);
         self
     }
@@ -472,7 +487,7 @@ impl<'a> PlaybackRegionProperties<'a> {
         f: impl FnOnce(&sys::ARAPlaybackRegionProperties) -> R,
     ) -> Result<R, Error> {
         let name = c_name(call, self.name)?;
-        let color = color_c(self.color);
+        let color = color_c(call, self.color)?;
         let raw = sys::ARAPlaybackRegionProperties {
             structSize: sys::implemented_size::<sys::ARAPlaybackRegionProperties>("color"),
             transformationFlags: self.transformation.bits(),

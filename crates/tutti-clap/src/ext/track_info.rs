@@ -41,12 +41,12 @@
 //! use tutti_clap::ext::audio_ports::PortType;
 //! use tutti_clap::ext::track_info::{TrackFlags, TrackInfo};
 //! use tutti_clap::plugin::{Inactive, Plugin};
-//! use tutti_clap::rgb::RGBA8;
+//! use tutti_clap::color::Rgba8;
 //!
 //! fn move_to_bus(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
 //!     let bus = TrackInfo::default()
 //!         .with_name("Drum bus")
-//!         .with_color(RGBA8::new(200, 80, 40, 255))
+//!         .with_color(Rgba8 { r: 200, g: 80, b: 40, a: 255 })
 //!         .with_audio(2, Some(PortType::Stereo))
 //!         .with_flags(TrackFlags::BUS);
 //!     plugin.update_track_info(Some(bus))
@@ -67,9 +67,9 @@ use clap_sys::ext::track_info::{
     clap_track_info,
 };
 
-use rgb::RGBA8;
+use color::Rgba8;
 
-use crate::color;
+use crate::clap_color;
 use crate::error::{Error, ErrorKind};
 use crate::ext::audio_ports::PortType;
 use crate::ext::{View, write_field};
@@ -111,14 +111,14 @@ bitflags! {
 /// than the plugin's `get` call, so the pointer is valid during that call only: a plugin that keeps it
 /// reads freed or replaced storage ([`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info)
 /// replaces it).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TrackInfo {
     /// The track's name (`HAS_TRACK_NAME`), under 256 bytes and without a NUL.
     pub name: Option<String>,
     /// The track's colour (`HAS_TRACK_COLOR`).
-    pub color: Option<RGBA8>,
+    pub color: Option<Rgba8>,
     /// The track's audio channel count, up to `i32::MAX`, and port type (`HAS_AUDIO_CHANNEL`; see
     /// [`AudioPortInfo`](crate::ext::audio_ports::AudioPortInfo)).
     pub audio: Option<(u32, Option<PortType>)>,
@@ -136,7 +136,7 @@ impl TrackInfo {
 
     /// The info with the track's `color`.
     #[must_use]
-    pub fn with_color(mut self, color: RGBA8) -> Self {
+    pub fn with_color(mut self, color: Rgba8) -> Self {
         self.color = Some(color);
         self
     }
@@ -182,7 +182,7 @@ impl TrackInfo {
         let mut info = clap_track_info {
             flags: 0,
             name: [0; 256],
-            color: color::to_c(color::TRANSPARENT),
+            color: clap_color::to_c(clap_color::TRANSPARENT),
             audio_channel_count: 0,
             audio_port_type: ptr::null(),
         };
@@ -212,7 +212,7 @@ impl TrackInfo {
             flags |= CLAP_TRACK_INFO_HAS_TRACK_NAME;
         }
         if let Some(color) = self.color {
-            info.color = color::to_c(color);
+            info.color = clap_color::to_c(color);
             flags |= CLAP_TRACK_INFO_HAS_TRACK_COLOR;
         }
         let mut owned = None;

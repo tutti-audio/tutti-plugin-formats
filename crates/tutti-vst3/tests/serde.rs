@@ -145,6 +145,7 @@ fn the_unit_and_note_records_round_trip() {
 
 #[test]
 fn the_mapping_the_context_and_the_small_records_round_trip() {
+    use tutti_vst3::color::Rgba8;
     use tutti_vst3::ext::automation_state::AutomationState;
     use tutti_vst3::ext::channel_context::{ChannelContext, ChannelPluginLocation};
     use tutti_vst3::ext::midi_mapping::{
@@ -152,7 +153,6 @@ fn the_mapping_the_context_and_the_small_records_round_trip() {
     };
     use tutti_vst3::ext::prefetch::Prefetchable;
     use tutti_vst3::ext::representation::RepresentationInfo;
-    use tutti_vst3::rgb::RGBA8;
 
     let channel = tutti_midi1::MidiChannel::new(3).unwrap();
     let param = tutti_param::ParamId::new(9);
@@ -173,7 +173,12 @@ fn the_mapping_the_context_and_the_small_records_round_trip() {
             .with_name("Lead Vocal")
             .with_uid("uid-\u{e9}")
             .with_runtime_id(-5)
-            .with_color(RGBA8::new(1, 2, 3, 255))
+            .with_color(Rgba8 {
+                r: 1,
+                g: 2,
+                b: 3,
+                a: 255,
+            })
             .with_image(vec![1, 2, 3])
             .with_location(ChannelPluginLocation::Panner),
     );

@@ -4,13 +4,13 @@
 use std::path::Path;
 
 use tutti_clap::ErrorKind;
+use tutti_clap::color::Rgba8;
 use tutti_clap::events::PortIndex;
 use tutti_clap::ext::param_indication::AutomationState;
 use tutti_clap::ext::preset_load::PresetLocation;
 use tutti_clap::ext::render::RenderMode;
 use tutti_clap::ext::voice_info::VoiceInfoFlags;
 use tutti_clap::id::Id;
-use tutti_clap::rgb::RGBA8;
 use tutti_clap_test_plugin::{ext, fault, kind};
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
@@ -327,7 +327,12 @@ fn a_path_that_is_not_utf8_reaches_the_plugin_byte_for_byte_on_unix() {
 #[test]
 fn a_mapping_indication_carries_its_colour_label_and_description() {
     let (lib, mut plugin) = plain();
-    let color = RGBA8::new(1, 2, 3, 255);
+    let color = Rgba8 {
+        r: 1,
+        g: 2,
+        b: 3,
+        a: 255,
+    };
     let indication = plugin.param_indication().unwrap();
     indication
         .set_mapping(
@@ -369,7 +374,12 @@ fn a_mapping_indication_carries_its_colour_label_and_description() {
 fn an_automation_indication_carries_its_state_and_colour() {
     let (lib, mut plugin) = plain();
     let indication = plugin.param_indication().unwrap();
-    let color = RGBA8::new(255, 0, 7, 128);
+    let color = Rgba8 {
+        r: 255,
+        g: 0,
+        b: 7,
+        a: 128,
+    };
     for (state, raw) in [
         (AutomationState::None, 0),
         (AutomationState::Present, 1),

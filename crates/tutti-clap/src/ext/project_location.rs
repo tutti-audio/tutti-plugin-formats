@@ -27,7 +27,7 @@
 //!     LocationKind, ProjectLocationElement, TrackKind,
 //! };
 //! use tutti_clap::plugin::{Inactive, Plugin};
-//! use tutti_clap::rgb::RGBA8;
+//! use tutti_clap::color::Rgba8;
 //!
 //! fn place(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
 //!     let path = [
@@ -35,7 +35,7 @@
 //!         ProjectLocationElement::new(LocationKind::Track, "t3", "Lead")
 //!             .with_track_kind(TrackKind::InstrumentTrack)
 //!             .with_index(2)
-//!             .with_color(RGBA8::new(200, 60, 40, 255)),
+//!             .with_color(Rgba8 { r: 200, g: 60, b: 40, a: 255 }),
 //!         ProjectLocationElement::new(LocationKind::Device, "d1", "Synth").with_index(0),
 //!     ];
 //!     if let Some(mut location) = plugin.project_location() {
@@ -55,9 +55,9 @@ use clap_sys::ext::draft::project_location::{
     CLAP_PROJECT_LOCATION_PROJECT, CLAP_PROJECT_LOCATION_RETURN_TRACK, CLAP_PROJECT_LOCATION_TRACK,
     CLAP_PROJECT_LOCATION_TRACK_GROUP, clap_plugin_project_location, clap_project_location_element,
 };
-use rgb::RGBA8;
+use color::Rgba8;
 
-use crate::color;
+use crate::clap_color;
 use crate::error::{Error, ErrorKind};
 use crate::ext::{View, write_field};
 use crate::plugin::{Main, PluginPtr};
@@ -171,7 +171,7 @@ pub struct ProjectLocationElement {
     /// The name shown to the user; under [`NAME_SIZE`] bytes.
     pub name: String,
     /// The element's colour.
-    pub color: Option<RGBA8>,
+    pub color: Option<Rgba8>,
 }
 
 impl ProjectLocationElement {
@@ -204,7 +204,7 @@ impl ProjectLocationElement {
 
     /// The element with its `color`.
     #[must_use]
-    pub fn with_color(mut self, color: RGBA8) -> Self {
+    pub fn with_color(mut self, color: Rgba8) -> Self {
         self.color = Some(color);
         self
     }
@@ -226,14 +226,14 @@ impl ProjectLocationElement {
             index: self.index.unwrap_or(0),
             id: [0; PATH_SIZE],
             name: [0; NAME_SIZE],
-            color: color::to_c(crate::color::TRANSPARENT),
+            color: clap_color::to_c(crate::clap_color::TRANSPARENT),
         };
         if self.index.is_some() {
             raw.flags |= CLAP_PROJECT_LOCATION_HAS_INDEX;
         }
         if let Some(c) = self.color {
             raw.flags |= CLAP_PROJECT_LOCATION_HAS_COLOR;
-            raw.color = color::to_c(c);
+            raw.color = clap_color::to_c(c);
         }
         if !write_field(&mut raw.id, &self.id) {
             return Err(invalid("an id holds a NUL or does not fit"));

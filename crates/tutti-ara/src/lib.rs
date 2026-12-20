@@ -130,6 +130,7 @@ pub use algorithms::{AlgorithmIndex, AlgorithmProperties, ProcessingAlgorithms};
 pub use archive::{ArchiveInfo, ChunkInfo, RestoreFilter, StoreFilter};
 pub use assertion::{AssertCounts, AssertMode, Assertion};
 pub use audio::{AudioAccess, AudioBuffers, AudioReader, ReadError, ReadFailure, ReaderFormat};
+pub use color;
 pub use content::{
     Availability, BarSignature, Chord, ContentEvent, ContentGrade, ContentReader, ContentTarget,
     KeySignature, Note, TempoEntry, Tuning,
@@ -151,8 +152,8 @@ pub use roles::{
     Bound, EditorRenderer, EditorView, Format, PlaybackRenderer, Roles, ViewSelection,
 };
 pub use value::{
-    AnalysisState, AudioModificationId, AudioSourceId, ChannelArrangement, ClapAmbisonic, Color,
-    ContentTypeId, ContentUpdateFlags, Generation, InvalidAmbisonic, InvalidColor,
-    ModificationTime, MusicalContextId, PersistentId, PersistentIdBuf, PersistentIdError,
-    PlaybackRegionId, PlaybackTime, RegionSequenceId, TimeRange, TransformationFlags,
+    AnalysisState, AudioModificationId, AudioSourceId, ChannelArrangement, ClapAmbisonic,
+    ContentTypeId, ContentUpdateFlags, Generation, InvalidAmbisonic, ModificationTime,
+    MusicalContextId, PersistentId, PersistentIdBuf, PersistentIdError, PlaybackRegionId,
+    PlaybackTime, RegionSequenceId, TimeRange, TransformationFlags,
 };

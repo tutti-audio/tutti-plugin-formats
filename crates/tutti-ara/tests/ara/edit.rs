@@ -698,3 +698,42 @@ fn a_controller_whose_get_factory_answers_nothing_is_malformed() {
 fn a_controller_whose_get_factory_answers_another_factory_is_malformed() {
     get_factory_refused(2);
 }
+
+#[test]
+fn a_color_outside_zero_to_one_or_nan_is_refused_before_the_plug_in_and_one_inside_is_sent_as_it_is()
+ {
+    use tutti_ara::color::{OpaqueColor, Srgb};
+
+    let plug = plug();
+    let init = plug.initialize();
+    let mut controller = plug.controller(&init, builder().build());
+    unsafe { ara_test_log_clear() };
+    let mut edit = controller.edit().unwrap();
+    for components in [
+        [-0.1, 0.0, 0.0],
+        [0.0, 1.1, 0.0],
+        [0.0, 0.0, f32::NAN],
+        [f32::INFINITY, 0.0, 0.0],
+    ] {
+        let color = OpaqueColor::<Srgb>::new(components);
+        let error = edit
+            .create_musical_context(CONTEXT, &MusicalContextProperties::new().with_color(color))
+            .unwrap_err();
+        assert_eq!(
+            error.kind(),
+            ErrorKind::InvalidInput,
+            "{components:?}: {error}"
+        );
+    }
+    assert_eq!(names(), ["beginEditing"]);
+    edit.create_musical_context(
+        CONTEXT,
+        &MusicalContextProperties::new().with_color(OpaqueColor::<Srgb>::new([0.25, 0.5, 1.0])),
+    )
+    .unwrap();
+    drop(edit);
+    assert_eq!(
+        field(&lines("createMusicalContext")[0], "color"),
+        "0.25,0.5,1"
+    );
+}

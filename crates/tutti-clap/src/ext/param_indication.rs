@@ -26,12 +26,12 @@
 //! ```no_run
 //! use tutti_clap::ext::param_indication::AutomationState;
 //! use tutti_clap::plugin::{Inactive, Plugin};
-//! use tutti_clap::rgb::RGBA8;
+//! use tutti_clap::color::Rgba8;
 //! use tutti_clap::tutti_param::ParamId;
 //!
 //! fn indicate(plugin: &mut Plugin<Inactive>, id: ParamId) -> Result<(), tutti_clap::Error> {
 //!     let Some(indication) = plugin.param_indication() else { return Ok(()) };
-//!     let red = RGBA8::new(255, 0, 0, 255);
+//!     let red = Rgba8 { r: 255, g: 0, b: 0, a: 255 };
 //!     indication.set_mapping(id, true, Some(red), Some("CC 7"), Some("Mapped to the volume knob"))?;
 //!     indication.set_automation(id, AutomationState::Recording, Some(red))
 //! }
@@ -49,9 +49,9 @@ use clap_sys::ext::param_indication::{
 };
 use tutti_param::ParamId;
 
-use rgb::RGBA8;
+use color::Rgba8;
 
-use crate::color;
+use crate::clap_color;
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
 use crate::plugin::{Main, PluginPtr};
@@ -155,7 +155,7 @@ impl<C: Main> PluginParamIndication<'_, C> {
         &self,
         id: ParamId,
         has_mapping: bool,
-        color: Option<RGBA8>,
+        color: Option<Rgba8>,
         label: Option<&str>,
         description: Option<&str>,
     ) -> Result<(), Error> {
@@ -172,7 +172,7 @@ impl<C: Main> PluginParamIndication<'_, C> {
                 "the plugin has no set_mapping",
             ));
         };
-        let color = color.map(color::to_c);
+        let color = color.map(clap_color::to_c);
         // SAFETY: the plugin's own function, on the main thread; the colour and the strings, when given,
         // outlive the call.
         unsafe {
@@ -197,7 +197,7 @@ impl<C: Main> PluginParamIndication<'_, C> {
         &self,
         id: ParamId,
         state: AutomationState,
-        color: Option<RGBA8>,
+        color: Option<Rgba8>,
     ) -> Result<(), Error> {
         let Some(set) = self.view.ext().set_automation else {
             return Err(Error::new(
@@ -206,7 +206,7 @@ impl<C: Main> PluginParamIndication<'_, C> {
                 "the plugin has no set_automation",
             ));
         };
-        let color = color.map(color::to_c);
+        let color = color.map(clap_color::to_c);
         // SAFETY: the plugin's own function, on the main thread; the colour, when given, outlives the call.
         unsafe {
             set(
