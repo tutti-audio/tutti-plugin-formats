@@ -4,8 +4,7 @@
 use std::sync::atomic::Ordering;
 
 use tutti_ara::{
-    ErrorKind, HeadTailTimes, PlaybackRegionId, PlaybackRegionProperties, RegionSequenceId,
-    TimeRange,
+    ErrorKind, PlaybackRegionId, PlaybackRegionProperties, RegionSequenceId, TimeRange,
 };
 use tutti_units::Seconds;
 
@@ -164,28 +163,95 @@ fn a_render_thread_asks_without_allocating_locking_or_looking_up() {
 }
 
 #[test]
-fn a_destroy_waits_for_the_asks_in_flight_and_no_ask_follows_it() {
+fn a_destroy_waits_for_the_ask_inside_the_plug_in_and_no_ask_follows_it() {
+    use std::sync::atomic::AtomicBool;
     let plug = plug();
     let (_init, mut controller) = graph(&plug, builder().build());
     let _hang = hang_guard("head and tail time");
-    let times: Vec<HeadTailTimes> = (0..3)
-        .map(|_| controller.head_tail_times(REGION).unwrap())
-        .collect();
+    let times = controller.head_tail_times(REGION).unwrap();
+    let started = AtomicBool::new(false);
+    let released = AtomicBool::new(false);
+    // The plug-in's call waits inside it until the latch is cleared.
+    // SAFETY: the door sets a flag the plug-in's call reads.
+    unsafe { ara_test_head_tail_hold(1) };
     std::thread::scope(|scope| {
-        for times in &times {
-            // Asks until the region is gone.
-            scope.spawn(move || while times.get().is_some() {});
+        let asker = scope.spawn(|| times.get());
+        // The releaser lets the ask out only after the destroy has begun and has had every chance to return.
+        scope.spawn(|| {
+            while !started.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            for _ in 0..200_000 {
+                std::thread::yield_now();
+            }
+            released.store(true, Ordering::Release);
+            // SAFETY: as above.
+            unsafe { ara_test_head_tail_hold(0) };
+        });
+        // The ask is inside the plug-in before the destroy begins.
+        // SAFETY: a read of the plug-in's counter.
+        while unsafe { ara_test_head_tail_inside() } == 0 {
+            std::thread::yield_now();
         }
+        started.store(true, Ordering::Release);
         controller
             .edit()
             .unwrap()
             .destroy_playback_region(REGION)
             .unwrap();
+        // A destroy that does not wait for the ask returns while the plug-in's call is still held.
+        assert!(
+            released.load(Ordering::Acquire),
+            "the destroy returned while an ask was still inside the plug-in"
+        );
+        assert!(
+            asker.join().unwrap().is_some(),
+            "the ask already inside completes"
+        );
     });
-    // No thread was inside the plug-in when the destroy returned, and none asked after: the count is final.
-    let seen = calls();
-    assert!(times.iter().all(|times| times.get().is_none()));
-    assert_eq!(calls(), seen);
+    assert!(times.get().is_none());
+    assert_eq!(calls(), 1, "no ask reached the plug-in after the destroy");
+}
+
+#[test]
+fn a_plug_in_without_the_head_and_tail_call_gives_no_handle() {
+    let plug = plug();
+    let init = plug.initialize();
+    // SAFETY: the door names a slot of the plug-in's controller interface to leave empty, before the controller.
+    unsafe { ara_test_set_missing(c"getPlaybackRegionHeadAndTailTime".as_ptr()) };
+    let controller = plug.controller(&init, builder().build());
+    let error = controller.head_tail_times(REGION).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
+}
+
+#[test]
+fn a_handle_outlives_its_controller_and_answers_none() {
+    let plug = plug();
+    let (_init, controller) = graph(&plug, builder().build());
+    let times = controller.head_tail_times(REGION).unwrap();
+    let _counts = controller.close(plug.main).unwrap();
+    // The handle outlives the controller and answers `None`; asking the controller is no longer possible.
+    assert!(times.get().is_none());
+}
+
+#[test]
+#[should_panic(expected = "a controller holds at most")]
+fn more_regions_than_the_cap_is_refused_when_the_services_are_built() {
+    let _ = builder().with_max_regions(tutti_ara::HostServicesBuilder::MAX_REGIONS + 1);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_handle_dropped_inside_a_realtime_scope_panics_in_a_debug_build() {
+    let plug = plug();
+    let (_init, controller) = graph(&plug, builder().build());
+    let times = controller.head_tail_times(REGION).unwrap();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let scope = tutti_rt_scope::RealtimeScope::enter();
+        drop(times);
+        drop(scope);
+    }));
+    assert!(outcome.is_err(), "a drop on a render thread is refused");
 }
 
 #[test]

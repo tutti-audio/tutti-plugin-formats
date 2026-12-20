@@ -379,7 +379,7 @@ pub(crate) use operation::Operation;
 
 /// Frees a caught panic's payload on a thread where freeing is allowed; a thread inside a realtime scope
 /// leaks it instead of panicking in a debug build.
-pub(crate) fn dispose(payload: tutti_rt_panic::Payload) {
+fn dispose(payload: tutti_rt_panic::Payload) {
     if tutti_rt_scope::RealtimeScope::is_inside() {
         std::mem::forget(payload);
     }

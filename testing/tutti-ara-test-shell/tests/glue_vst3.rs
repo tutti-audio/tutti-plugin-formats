@@ -332,3 +332,68 @@ fn a_playback_renderer_over_a_plug_in_that_is_not_active_adds_and_removes_region
     );
     drop((bound, plugin));
 }
+
+#[test]
+fn a_bound_value_of_the_clap_glue_is_refused_for_a_vst3_plug_in_though_the_ids_collide() {
+    use tutti_clap::{entry::Entry, host::Host as ClapHost};
+    // A CLAP side in a private copy of the shell, with its own first plug-in (id 1, as the VST 3 one's).
+    let scratch = Scratch::new("cross");
+    let copy = scratch
+        .0
+        .join(built_library().file_name().expect("a file name"));
+    std::fs::copy(built_library(), &copy).expect("copy the shell");
+    let entry = Entry::open(&copy).expect("open the entry");
+    let host = ClapHost::new(main(), "tests", "0.0.1").expect("a host");
+    let mut clap_plugin = entry
+        .plugin_factory()
+        .expect("a plugin factory")
+        .create_plugin(&host, "org.example.ara-test.clap", None)
+        .expect("create the plugin");
+    let clap_init = initialize(
+        &tutti_ara::clap::factories(&entry)
+            .expect("the ARA factories")
+            .for_plugin("org.example.ara-test.clap")
+            .expect("the plug-in's factory"),
+    );
+    let clap_controller = controller_with_model(&clap_init);
+    let mut bound = tutti_ara::clap::bind(
+        &mut clap_plugin,
+        &clap_controller,
+        Roles::all(),
+        Roles::PLAYBACK_RENDERER,
+    )
+    .expect("bind");
+
+    let rig = Rig::new();
+    let module = rig.module();
+    let mut vst3_plugin = rig.plugin(&module, &rig.class(&module));
+    assert_eq!(
+        clap_plugin.id().get(),
+        vst3_plugin.id().get(),
+        "the two crates number their plug-ins alike, which is what the check must not rely on"
+    );
+    let error = playback_renderer(&mut bound, &mut vst3_plugin).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    drop(bound);
+}
+
+#[test]
+fn a_factory_dropped_off_the_main_thread_leaks_its_object_and_never_releases_it_there() {
+    let rig = Rig::new();
+    let module = rig.module();
+    let class = rig.class(&module);
+    let factory = ara_factory(&module, main(), &class).expect("the factory");
+    rig.doors.clear_log();
+    std::thread::spawn(move || drop(factory))
+        .join()
+        .expect("the drop does not panic");
+    assert!(
+        rig.doors.lines("note").is_empty(),
+        "the main factory object is released on the main thread only: {:?}",
+        rig.doors.log()
+    );
+    // On the main thread the same drop releases it first.
+    let factory = ara_factory(&module, main(), &class).expect("the factory");
+    drop(factory);
+    assert_eq!(rig.doors.lines("note"), ["note vst3 main factory released"]);
+}

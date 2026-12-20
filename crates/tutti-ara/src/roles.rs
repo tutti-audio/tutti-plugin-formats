@@ -138,6 +138,7 @@ impl Instance {
 /// the extension instance it answered to [`finish`](Self::finish).
 pub(crate) struct Bind {
     instance: Arc<Instance>,
+    companion: Companion,
     plugin: u64,
     assigned: Roles,
 }
@@ -178,6 +179,7 @@ impl Bind {
             .holders
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         Ok(Self {
+            companion,
             plugin,
             assigned,
             instance: Arc::new(Instance {
@@ -225,6 +227,7 @@ impl Bind {
                 Ok(Bound {
                     instance: Arc::downgrade(&self.instance),
                     assigned: self.assigned,
+                    companion: self.companion,
                     plugin: self.plugin,
                     _not_send: std::ptr::null(),
                 })
@@ -375,6 +378,9 @@ fn read_extension(
 pub struct Bound {
     instance: Weak<Instance>,
     assigned: Roles,
+    /// The format glue that bound the instance: its plug-in ids are that format crate's own, which collide
+    /// with the other's.
+    companion: Companion,
     plugin: u64,
     _not_send: *const (),
 }
@@ -444,13 +450,24 @@ impl<'a> PlaybackRenderer<'a> {
     /// # Errors
     ///
     /// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for or
-    /// the role was not assigned, [`Gone`](ErrorKind::Gone) for a destroyed instance.
+    /// the role was not assigned or the plug-in is of the other format than the one `bound` was bound through,
+    /// [`Gone`](ErrorKind::Gone) for a destroyed instance.
     pub(crate) fn new(
         bound: &'a mut Bound,
+        companion: Companion,
         plugin: u64,
         borrow: PhantomData<&'a mut ()>,
     ) -> Result<Self, Error> {
         const CALL: &str = "make a playback renderer view";
+        if bound.companion != companion {
+            return Err(Error::invalid(
+                CALL,
+                format_args!(
+                    "the instance was bound through the {:?} glue and the plug-in is of the other format",
+                    bound.companion
+                ),
+            ));
+        }
         if bound.plugin != plugin {
             return Err(Error::invalid(
                 CALL,

@@ -1175,7 +1175,8 @@ impl Edit<'_> {
         Ok(())
     }
 
-    /// `destroyPlaybackRegion`.
+    /// `destroyPlaybackRegion`. Waits for the [`HeadTailTimes`](crate::HeadTailTimes) asks already inside the
+    /// plug-in for the region (unbounded only by the plug-in's own call); none follows.
     ///
     /// # Errors
     ///

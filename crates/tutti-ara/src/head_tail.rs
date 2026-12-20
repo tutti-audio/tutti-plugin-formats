@@ -16,8 +16,8 @@
 //! * **Clone and drop a `HeadTailTimes` on the control side.** A clone bumps an `Arc`, and the last drop frees
 //!   the shared words; a drop inside a realtime scope panics in a debug build ([`ControlDrop`]). Hand the render
 //!   thread a `&HeadTailTimes`.
-//! * The plug-in's own call runs under the controller's panic guard; a payload it caught on a render thread is
-//!   leaked, not freed there.
+//! * The plug-in's call is an `extern "C"` function: a panic of a plug-in written in Rust aborts at its boundary
+//!   and no guard here could catch it, so none is built.
 //!
 //! # The protocol
 //!
@@ -70,7 +70,6 @@ use std::sync::Arc;
 
 use tutti_ara_sys as sys;
 use tutti_rt_metrics::SharedCounter;
-use tutti_rt_panic::PanicCounter;
 use tutti_rt_scope::ControlDrop;
 use tutti_units::Seconds;
 
@@ -131,7 +130,6 @@ pub(crate) struct HeadTailShared {
     /// The plug-in's controller ref, as the pointer-sized value the tables keep.
     controller: usize,
     cells: Box<[Cell]>,
-    panics: PanicCounter<u64>,
     bad: SharedCounter<u64>,
 }
 
@@ -141,7 +139,6 @@ impl HeadTailShared {
         call: Call,
         controller: usize,
         capacity: usize,
-        panics: SharedCounter<u64>,
         bad: SharedCounter<u64>,
     ) -> Self {
         Self {
@@ -155,7 +152,6 @@ impl HeadTailShared {
                     plugin_ref: AtomicUsize::new(0),
                 })
                 .collect(),
-            panics: PanicCounter::new(panics),
             bad,
         }
     }
@@ -216,27 +212,21 @@ impl HeadTailShared {
         answer
     }
 
-    /// Calls the plug-in for the region it gave `plugin_ref`, under the panic guard.
+    /// Calls the plug-in for the region it gave `plugin_ref`.
     fn ask(&self, plugin_ref: usize) -> Option<(f64, f64)> {
         let mut head = 0.0;
         let mut tail = 0.0;
-        let called = self.panics.run(|| {
-            // SAFETY: the plug-in's own function with its own controller ref and a ref it gave for a live
-            // region, both valid because `get` holds `inflight`, which `retire` and `close` wait for before
-            // the region, the controller or the library goes. The out-pointers are locals.
-            unsafe {
-                (self.call)(
-                    crate::record::from_raw(self.controller),
-                    crate::record::from_raw(plugin_ref),
-                    &raw mut head,
-                    &raw mut tail,
-                );
-            }
-        });
-        if let Err(payload) = called {
-            // A render thread must not free it.
-            crate::record::dispose(payload);
-            return None;
+        // SAFETY: the plug-in's own function with its own controller ref and a ref it gave for a live region,
+        // both valid because `get` holds `inflight`, which `retire` and `close` wait for before the region, the
+        // controller or the library goes. The out-pointers are locals. The function is `extern "C"`: a Rust
+        // panic in a plug-in written in Rust aborts at its boundary and never unwinds into this call.
+        unsafe {
+            (self.call)(
+                crate::record::from_raw(self.controller),
+                crate::record::from_raw(plugin_ref),
+                &raw mut head,
+                &raw mut tail,
+            );
         }
         if head.is_finite() && tail.is_finite() && head >= 0.0 && tail >= 0.0 {
             Some((head, tail))
@@ -286,9 +276,10 @@ impl HeadTail {
 /// before it destroys a region or the controller, marks the cell (or the controller) dead, fences, and
 /// waits until no call is in flight, so the plug-in is never called for a region or a controller that is
 /// gone; a stale handle of a reused slot compares its generation with the cell's and answers `None`. The
-/// plug-in's own call runs under the controller's panic guard, and a payload it caught on a render thread is
-/// leaked, not freed there. A destroy therefore waits for the calls already inside the plug-in (the header
-/// makes the call short and non-blocking), on the control side.
+/// plug-in's own call is an `extern "C"` function, so a panic in it aborts at its boundary and is not caught.
+/// A destroy of a region and the close of the controller wait for the calls already inside the plug-in (on
+/// the control side; unbounded only by the plug-in's own call, which the header makes short and
+/// non-blocking).
 ///
 /// The values can change with any edit; the plug-in sends `notifyPlaybackRegionContentChanged` when they do.
 /// "The new values can only be reliably queried on the model thread once `endEditing()` has returned. On
@@ -329,7 +320,7 @@ impl HeadTailTimes {
     /// The region's head and tail time, asked of the plug-in.
     ///
     /// `None` for a region that has been destroyed (also when its slot has a new region), after the
-    /// controller has closed, when the plug-in panicked, and for an answer the header does not allow
+    /// controller has closed, and for an answer the header does not allow
     /// (not finite, or negative): the last is counted in
     /// [`bad_head_tail_times`](crate::Counts::bad_head_tail_times). No error is built, so nothing is allocated.
     #[must_use]
@@ -397,19 +388,14 @@ mod loom_tests {
         }
     }
 
-    /// The shared words over `plugin`, and the count of panics the plug-in's call made: `get` contains a panic
-    /// of the call (a race loom reported in the plug-in's cells, a broken assertion of `model_call`), so each
-    /// model checks that count after the threads have joined.
-    fn shared(plugin: &std::sync::Arc<Plugin>) -> (Arc<HeadTailShared>, SharedCounter<u64>) {
-        let panics = SharedCounter::new();
-        let shared = Arc::new(HeadTailShared::new(
+    /// The shared words over `plugin`.
+    fn shared(plugin: &std::sync::Arc<Plugin>) -> Arc<HeadTailShared> {
+        Arc::new(HeadTailShared::new(
             model_call,
             std::sync::Arc::as_ptr(plugin).expose_provenance(),
             2,
-            panics.clone(),
             SharedCounter::new(),
-        ));
-        (shared, panics)
+        ))
     }
 
     fn plugin() -> std::sync::Arc<Plugin> {
@@ -425,7 +411,7 @@ mod loom_tests {
     fn loom_head_tail_times_publish() {
         loom::model(|| {
             let plugin = plugin();
-            let (shared, panics) = shared(&plugin);
+            let shared = shared(&plugin);
             let reader = {
                 let shared = Arc::clone(&shared);
                 thread::spawn(move || shared.get(0, 1))
@@ -441,7 +427,6 @@ mod loom_tests {
                 got.is_none() || got == Some((1.0, 1.0)),
                 "a published region answers its own value: {got:?}"
             );
-            assert_eq!(panics.get(), 0, "the plug-in's call panicked");
         });
     }
 
@@ -453,7 +438,7 @@ mod loom_tests {
     fn loom_head_tail_times_retire_and_reuse() {
         loom::model(|| {
             let plugin = plugin();
-            let (shared, panics) = shared(&plugin);
+            let shared = shared(&plugin);
             plugin.region.with_mut(|value| {
                 // SAFETY: nothing else exists yet.
                 unsafe { *value = 1.0 };
@@ -481,7 +466,6 @@ mod loom_tests {
             );
             assert_eq!(shared.get(0, 2), Some((2.0, 2.0)));
             assert_eq!(shared.get(0, 1), None);
-            assert_eq!(panics.get(), 0, "the plug-in's call panicked");
         });
     }
 
@@ -490,7 +474,7 @@ mod loom_tests {
     fn loom_head_tail_times_close() {
         loom::model(|| {
             let plugin = plugin();
-            let (shared, panics) = shared(&plugin);
+            let shared = shared(&plugin);
             plugin.region.with_mut(|value| {
                 // SAFETY: nothing else exists yet.
                 unsafe { *value = 1.0 };
@@ -513,7 +497,6 @@ mod loom_tests {
                 None,
                 "a closed controller answers nothing"
             );
-            assert_eq!(panics.get(), 0, "the plug-in's call panicked");
         });
     }
 }

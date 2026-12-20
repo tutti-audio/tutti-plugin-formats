@@ -165,6 +165,8 @@ static size_t host_read_count;
 
 static unsigned inst_count;
 static volatile long head_tail_calls;
+static volatile long head_tail_hold;   /* nonzero: a head/tail call waits until it is cleared */
+static volatile long head_tail_inside; /* calls between their entry and their exit */
 static int ready;
 static void reset_state(void)
 {
@@ -184,7 +186,7 @@ static void reset_state(void)
     memset(script, 0, sizeof script); script_len = 0; stashed_archive_ref = 0; overread_length = 0;
     memset(rows, 0, sizeof rows); row_count = 0; host_read_count = 0;
     memset(content_readers, 0, sizeof content_readers);
-    inst_count = 0; head_tail_calls = 0;
+    inst_count = 0; head_tail_calls = 0; head_tail_hold = 0; head_tail_inside = 0;
     ready = 1;
 }
 static void ensure(void) { if (!ready) reset_state(); }
@@ -464,16 +466,25 @@ static void ARA_CALL dc_destroyPlaybackRegion(ARADocumentControllerRef c, ARAPla
 #if defined(_MSC_VER)
 #include <intrin.h>
 #define COUNT_UP(p) _InterlockedIncrement((volatile long *)(p))
+#define COUNT_DOWN(p) _InterlockedDecrement((volatile long *)(p))
+#define LOAD(p) _InterlockedOr((volatile long *)(p), 0)
+#define STORE(p, v) _InterlockedExchange((volatile long *)(p), (v))
 #else
 #define COUNT_UP(p) __atomic_fetch_add((p), 1, __ATOMIC_RELAXED)
+#define COUNT_DOWN(p) __atomic_fetch_sub((p), 1, __ATOMIC_RELEASE)
+#define LOAD(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#define STORE(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
 #endif
 static void ARA_CALL dc_getPlaybackRegionHeadAndTailTime(ARADocumentControllerRef c, ARAPlaybackRegionRef r,
                                                          ARATimeDuration *head, ARATimeDuration *tail)
 {
     (void)c; (void)r;
     COUNT_UP(&head_tail_calls);
+    COUNT_UP(&head_tail_inside);
+    while (LOAD(&head_tail_hold)) { /* held by the test: it is "inside" the plug-in's code */ }
     if (head) *head = cfg.head;
     if (tail) *tail = cfg.tail;
+    COUNT_DOWN(&head_tail_inside);
 }
 
 /* ---- the archive: the plug-in's state, and the only way to configure it once a controller exists ----
@@ -1043,6 +1054,8 @@ void ara_test_note(const char *text)
 }
 void ara_test_set_head_tail(double head, double tail) { ensure(); cfg.head = head; cfg.tail = tail; }
 long ara_test_head_tail_calls(void) { ensure(); return head_tail_calls; }
+void ara_test_head_tail_hold(int hold) { ensure(); STORE(&head_tail_hold, hold ? 1 : 0); }
+long ara_test_head_tail_inside(void) { ensure(); return LOAD(&head_tail_inside); }
 
 /* ---- the factory ---- */
 static void ARA_CALL f_initialize(const ARAInterfaceConfiguration *config)

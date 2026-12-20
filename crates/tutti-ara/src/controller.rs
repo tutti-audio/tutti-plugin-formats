@@ -136,7 +136,6 @@ impl Initialized {
                         call,
                         to_raw(plugin.controller),
                         max_regions,
-                        record.counters.panicked.clone(),
                         record.counters.bad_head_tail_times.clone(),
                     )));
                 }
@@ -326,8 +325,7 @@ impl DocumentController {
     /// # Errors
     ///
     /// [`NotFound`](ErrorKind::NotFound) for a region the controller does not hold,
-    /// [`Malformed`](ErrorKind::Malformed) when the plug-in has no `getPlaybackRegionHeadAndTailTime`,
-    /// [`Gone`](ErrorKind::Gone) for a controller that is closing.
+    /// [`Malformed`](ErrorKind::Malformed) when the plug-in has no `getPlaybackRegionHeadAndTailTime`.
     pub fn head_tail_times(
         &self,
         id: crate::value::PlaybackRegionId,
@@ -369,6 +367,9 @@ impl DocumentController {
     ///
     /// The app must stop rendering a bound instance before it closes: the binding cannot gate the format's
     /// `process`.
+    ///
+    /// Waits for the [`HeadTailTimes`] asks already inside the plug-in (unbounded only by the plug-in's own
+    /// call); none follows.
     ///
     /// Gives the controller's final [`Counts`], including what the shutdown itself counted.
     ///

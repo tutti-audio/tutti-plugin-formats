@@ -208,4 +208,8 @@ unsafe extern "C" {
     pub unsafe fn ara_test_set_head_tail(head: f64, tail: f64);
     /// How many times `getPlaybackRegionHeadAndTailTime` ran (it logs nothing: a render thread may call it).
     pub unsafe fn ara_test_head_tail_calls() -> core::ffi::c_long;
+    /// While set, every `getPlaybackRegionHeadAndTailTime` call waits inside the plug-in until it is cleared.
+    pub unsafe fn ara_test_head_tail_hold(hold: i32);
+    /// How many `getPlaybackRegionHeadAndTailTime` calls are inside the plug-in now.
+    pub unsafe fn ara_test_head_tail_inside() -> core::ffi::c_long;
 }

@@ -267,6 +267,13 @@ pub fn ara_factory(
 /// with its `bindToDocumentController`, which "is equivalent to the new call with no known roles set": it gets
 /// all three roles (`known` and `assigned` are not sent), and a warning is logged.
 ///
+/// The plug-in's bind point is used up as soon as the value is stored, which is before the factory check and
+/// the plug-in's bind: a bind that fails after that (a factory that is not the controller's, a null answer)
+/// leaves the plug-in holding a bound value that never bound, and the plug-in cannot be bound again; drop it
+/// and load another. The instance's factory is matched by its `factoryID`, which the header requires to equal
+/// the controller's; its `plugInName` is not compared again here (it is part of the factory the controller
+/// was made from, whose name `ara_factory` checks against the class).
+///
 /// The controller outlives the plug-in: the plug-in keeps a hold on it until it is destroyed, and
 /// [`DocumentController::close`] answers `Busy` meanwhile. Read the plug-in's latency after this call.
 ///
@@ -391,7 +398,7 @@ pub fn playback_renderer<'a>(
     bound: &'a mut Bound,
     plugin: &'a mut Plugin<Inactive>,
 ) -> Result<PlaybackRenderer<'a>, Error> {
-    PlaybackRenderer::new(bound, plugin.id().get(), PhantomData)
+    PlaybackRenderer::new(bound, Companion::Vst3, plugin.id().get(), PhantomData)
 }
 
 /// As [`playback_renderer`], over a plug-in that is set up and not active.
@@ -403,5 +410,5 @@ pub fn playback_renderer_set_up<'a>(
     bound: &'a mut Bound,
     plugin: &'a mut Plugin<SetUp>,
 ) -> Result<PlaybackRenderer<'a>, Error> {
-    PlaybackRenderer::new(bound, plugin.id().get(), PhantomData)
+    PlaybackRenderer::new(bound, Companion::Vst3, plugin.id().get(), PhantomData)
 }

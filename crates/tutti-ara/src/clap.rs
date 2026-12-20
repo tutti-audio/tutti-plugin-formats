@@ -188,6 +188,11 @@ impl AraFactories {
 /// plug-in. The plug-in's own `bind_to_document_controller` is the plug-in call: even when it answers
 /// null the plug-in has been called and the bind point is closed.
 ///
+/// The plug-in's bind point is used up as soon as the value is stored, which is before the factory check and
+/// the plug-in's bind: a bind that fails after that (a factory that is not the controller's, a null answer)
+/// leaves the plug-in holding a [`Bound`] value that never bound, and the plug-in cannot be bound again; drop
+/// it and load another.
+///
 /// The controller outlives the plug-in: the plug-in keeps a hold on it until it is destroyed, and
 /// [`DocumentController::close`] answers `Busy` meanwhile. Read the plug-in's latency after this call.
 ///
@@ -290,5 +295,5 @@ pub fn playback_renderer<'a>(
     bound: &'a mut Bound,
     plugin: &'a mut Plugin<Inactive>,
 ) -> Result<PlaybackRenderer<'a>, Error> {
-    PlaybackRenderer::new(bound, plugin.id().get(), PhantomData)
+    PlaybackRenderer::new(bound, Companion::Clap, plugin.id().get(), PhantomData)
 }
