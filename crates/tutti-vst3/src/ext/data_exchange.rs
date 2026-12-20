@@ -79,10 +79,6 @@
 //! last reference to a queue, and then frees its blocks when it drops, on the thread that drops it: never
 //! drop one on the audio thread.
 //!
-//! A receiver called on a background thread must not wait for the main thread: `closeQueue`, `deactivate`
-//! and the end of the plugin wait for the delivery in flight, so a main thread that waits for the receiver
-//! while the receiver waits for it deadlocks.
-//!
 //! # When the host does not offer it
 //!
 //! A plugin whose host context has no `IDataExchangeHandler` (the SDK's `DataExchangeHandler` helper checks

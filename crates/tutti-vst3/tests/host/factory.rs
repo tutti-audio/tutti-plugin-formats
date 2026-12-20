@@ -272,6 +272,25 @@ fn the_compatibility_class_writes_its_json() {
 }
 
 #[test]
+fn the_compatibility_class_is_found_by_its_category_among_the_class_infos() {
+    let lib = Lib::new();
+    let module = lib.open();
+    let factory = module.factory(marker());
+    let found: Vec<_> = factory
+        .class_infos()
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|c| c.category == Category::PluginCompatibility)
+        .collect();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, class(COMPAT_CLASS));
+    let mut compat = PluginCompatibility::new(&factory, &found[0].id, marker()).unwrap();
+    let mut out = Cursor::new(Vec::new());
+    compat.json(&mut out).unwrap();
+    assert_eq!(String::from_utf8(out.into_inner()).unwrap(), COMPAT_JSON);
+}
+
+#[test]
 fn the_compatibility_class_is_not_a_plugin_class_and_a_plugin_class_is_not_compatibility() {
     let lib = Lib::new();
     let module = lib.open();

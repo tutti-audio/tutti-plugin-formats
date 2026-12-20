@@ -91,6 +91,10 @@ pub mod host_call {
     /// `beginEdit(a)`, `performEdit(a, b / 2)`, `performEdit(a, b)`, `endEdit(a)`. The answer is the first
     /// that is not `kResultOk`, else `kResultOk`; `c` how many of the four answered `kResultOk`.
     pub const UI_GESTURE: u32 = 25;
+    /// `IConnectionPoint::notify(null)` on a peer (`a` as in `CTX_CREATE_MESSAGE`), as a plugin half that
+    /// answers from a thread of its own would: only for a call the host must refuse before it reads the
+    /// message. The answer is the `notify` answer.
+    pub const PEER_NOTIFY_NULL: u32 = 26;
 
     /// The host context is not kept.
     pub const NO_HOST: i32 = i32::MIN + 1;
@@ -326,6 +330,13 @@ pub(crate) unsafe fn host_call(kind_: u32, a: i64, b: f64, out_rec: *mut Record)
         }),
         k::CTX_GET_NAME => with_host::<IHostApplication>(|h| out(record_host_name(h.as_ptr(), 3))),
         k::CTX_CREATE_MESSAGE => create_message(a),
+        k::PEER_NOTIFY_NULL => match peer_get(a) {
+            Some(p) => {
+                use tutti_vst3_sys::Steinberg::Vst::IConnectionPointTrait;
+                out(p.notify(std::ptr::null_mut()))
+            }
+            None => out(host_call::NO_PEER),
+        },
         k::CTX_CREATE_ATTRIBUTE_LIST => with_host::<IHostApplication>(|h| {
             let mut cid = bytes_tuid(IAttributeList::IID);
             let mut iid = cid;
