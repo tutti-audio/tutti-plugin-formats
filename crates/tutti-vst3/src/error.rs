@@ -396,8 +396,8 @@ impl StdError for Error {
 /// A call that consumed a [`Plugin`] and failed: the plugin, in the state it was in before the call, and why.
 ///
 /// [`configure`](Plugin::configure) and [`close`](Plugin::close) give back the state they were called on,
-/// [`activate`](Plugin::activate) gives back [`SetUp`] and [`deactivate`](Plugin::deactivate) gives back
-/// [`Active`]. [`close`](Plugin::close) never waits, so while another thread holds the plugin's
+/// [`activate`](Plugin::activate) gives back [`SetUp`](crate::plugin::SetUp) and [`deactivate`](Plugin::deactivate) gives back
+/// [`Active`](crate::plugin::Active). [`close`](Plugin::close) never waits, so while another thread holds the plugin's
 /// [`AudioThread`](crate::plugin::AudioThread) (or this one forgot it) it fails with [`ErrorKind::Busy`]:
 /// retry later.
 ///
