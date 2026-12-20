@@ -21,7 +21,7 @@ const RAW_BYTES: usize = 1024;
 
 fn run(events: &[Event<'_>]) -> Result<(), tutti_vst3::Error> {
     let mut rig = rig::<f32>(INSTRUMENT_CLASS);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
     audio.start_processing().unwrap();
     let timed: Vec<_> = events.iter().map(|e| at(0, *e)).collect();
     let mut out: Vec<f32> = Vec::new();

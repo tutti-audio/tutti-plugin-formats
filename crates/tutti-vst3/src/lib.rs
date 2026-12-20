@@ -108,8 +108,8 @@
 //!
 //! // 6. Take the audio-thread role for the run, start processing, and process blocks. This thread is both
 //! //    the main thread and the audio thread, so the role is taken with `enter_here`: the `AudioThread`
-//! //    borrows the plugin and the processor.
-//! let mut audio = plugin.enter_here(&mut processor)?;
+//! //    keeps the plugin borrowed and gives it back beside it (as `split_at_mut` gives two halves).
+//! let (mut audio, active) = plugin.enter_here(&mut processor)?;
 //! audio.start_processing()?;
 //! let sine: Vec<f32> = (0..2 * BLOCK).map(|i| ((i % BLOCK) as f32 * 0.05).sin()).collect();
 //! let mut out = vec![0.0f32; 2 * BLOCK];
@@ -131,9 +131,9 @@
 //!     )?;
 //!
 //!     // 7. After a call into the plugin, read what it told the host: the main-thread calls go through
-//!     //    the `AudioThread`'s borrow of the plugin.
-//!     let _notices = audio.plugin().take_notices();
-//!     while audio.plugin().next_host_event().is_some() {}
+//!     //    the `&mut Plugin` that `enter_here` returned.
+//!     let _notices = active.take_notices();
+//!     while active.next_host_event().is_some() {}
 //!
 //!     let expected = peak_of(&sine) * if block == 1 { 0.5 } else { 1.0 };
 //!     println!("block {block}: peak {}", peak_of(&out));
@@ -204,7 +204,7 @@
 //! back as `SetUp` and the refusal comes beside it (`Ok((plugin, Some(error)))`), so no arm loses the
 //! plugin. It fails (and gives the `Active` plugin back) only with [`ErrorKind::Busy`], when the calling
 //! thread forgot (`mem::forget`) an [`AudioThread`](plugin::AudioThread) (the wait could never end); one
-//! of [`enter_here`](plugin::Plugin::enter_here) borrows the plugin, so the call does not compile while it lives.
+//! of [`enter_here`](plugin::Plugin::enter_here) keeps the plugin borrowed, so the call does not compile while it lives.
 //!
 //! **Closing.** [`Plugin::close`](plugin::Plugin::close) deactivates (if active) and destroys the plugin
 //! *without waiting*, and gives the plugin back in a [`CloseError`] (kind [`ErrorKind::Busy`]) while another
@@ -218,7 +218,7 @@
 //!
 //! **Panics.** Dropping a `Plugin` never panics for its own thread's role: a thread that is both the plugin's
 //! main thread and its audio thread takes the role with [`Plugin::enter_here`](plugin::Plugin::enter_here),
-//! whose [`AudioThread`](plugin::AudioThread) borrows the plugin, so the plugin cannot be dropped, closed or
+//! whose [`AudioThread`](plugin::AudioThread) keeps the plugin borrowed, so the plugin cannot be dropped, closed or
 //! moved while the role is held (the one state left is an `AudioThread` forgotten with `mem::forget` on that
 //! thread: the drop leaks the plugin and a debug build asserts). A `Plugin` dropped from inside one of its own
 //! host callbacks panics, unless the thread is already panicking, and the instance is **leaked** instead of
@@ -335,7 +335,7 @@
 //! |---|---|
 //! | the methods of the extension views (`params()` reads and writes, `state()` save and load, `gui()`, `messaging()`, ...) and [`bus_layout`](plugin::Plugin::bus_layout), [`latency`](plugin::Plugin::latency), [`tail`](plugin::Plugin::tail) | run at once: VST 3 allows every `[UI-thread]` call during `process`, and the binding adds no lock. What the plugin makes of a state save beside its own `process` is the plugin's rule |
 //! | [`take_notices`](plugin::Plugin::take_notices), [`next_host_event`](plugin::Plugin::next_host_event), [`take_edits`](plugin::Plugin::take_edits), [`dispatch_data`](plugin::Plugin::dispatch_data), the counters | run at once: they read what the callbacks recorded |
-//! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. A thread that holds an [`AudioThread`](plugin::AudioThread) of [`enter_here`](plugin::Plugin::enter_here) cannot call them: the `AudioThread` borrows the plugin |
+//! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. A thread that holds an [`AudioThread`](plugin::AudioThread) of [`enter_here`](plugin::Plugin::enter_here) cannot call them: the `AudioThread` keeps the plugin borrowed |
 //! | [`close`](plugin::Plugin::close) | **never waits**: gives the plugin back in a [`CloseError`] (`Busy`) while the role is held |
 //! | the calls of an inactive plugin (`configure`, bus activation, `activate`) | do not exist on a `Plugin<Active>`: the types remove them |
 //!
@@ -343,7 +343,7 @@
 //! main thread is deactivating, and `Gone` after. On the plugin's own main thread it answers
 //! [`MainThread`](ErrorKind::MainThread): a thread that is both main and audio thread (an offline bounce)
 //! takes the role with [`Plugin::enter_here`](plugin::Plugin::enter_here), and calls the plugin's main-thread
-//! methods through [`AudioThread::plugin`](plugin::AudioThread::plugin) while it holds the role.
+//! methods through the `&mut Plugin` that `enter_here` returns beside the `AudioThread`.
 //!
 //! The plugin is C++ code, and plugins commonly break VST 3's annotations. A plugin may call a host callback on
 //! any thread; the binding **records** what it can from any thread (a notice raised is a wait-free atomic

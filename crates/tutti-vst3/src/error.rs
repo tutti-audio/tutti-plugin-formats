@@ -476,7 +476,7 @@ move_error! {
     /// A close that did not happen: the plugin, and why.
     ///
     /// [`Plugin::close`] consumes the plugin and never waits, so while another thread holds its
-    /// [`AudioThread`](crate::plugin::AudioThread) (or this one does) it gives the plugin back here: retry later.
+    /// [`AudioThread`](crate::plugin::AudioThread) (or this one forgot it) it gives the plugin back here: retry later.
     /// The cause is an [`ErrorKind::Busy`] error with [`Operation::Close`].
     ///
     /// `Display` says what did not happen and the cause is the [source](StdError::source). It holds a

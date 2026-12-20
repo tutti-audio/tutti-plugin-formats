@@ -55,15 +55,15 @@ fn process(processor: &mut Processor, blocks: usize) {
 
 /// As [`process`], on the plugin's own thread.
 fn process_here(plugin: &mut Plugin<Active>, processor: &mut Processor, blocks: usize) {
-    let mut audio = plugin.enter_here(processor).expect("the audio thread");
+    let mut audio = plugin.enter_here(processor).expect("the audio thread").0;
     run_blocks(&mut audio, blocks);
 }
 
-fn run_blocks<P>(audio: &mut AudioThread<'_, P>, blocks: usize) {
+fn run_blocks(audio: &mut AudioThread<'_>, blocks: usize) {
     let mut out = Vec::<f32>::new();
     audio.start_processing().expect("start");
     for _ in 0..blocks {
-        blocks::synth::<f32, _>(audio, FRAMES, &[], &mut out).expect("a block");
+        blocks::synth::<f32>(audio, FRAMES, &[], &mut out).expect("a block");
     }
     audio.stop_processing().expect("stop");
 }
@@ -531,9 +531,9 @@ fn a_call_from_the_wrong_thread_is_misthreaded_not_malformed() {
     assert_eq!(plugin.data_queues().count(), 1, "still open");
 
     let (mut plugin, mut processor) = activate(plugin);
-    let mut audio = plugin.enter_here(&mut processor).expect("the audio thread");
+    let (audio, half) = plugin.enter_here(&mut processor).expect("the audio thread");
     assert_eq!(lib.dx_call_elsewhere(dx_call::LOCK, 0), kResultFalse);
-    assert_eq!(audio.plugin().misthreaded(), 3);
+    assert_eq!(half.misthreaded(), 3);
     let (locked, record) = lib.dx_call(dx_call::LOCK, 0);
     assert_eq!(locked, kResultOk, "the audio thread may lock");
     assert_eq!(
@@ -541,15 +541,9 @@ fn a_call_from_the_wrong_thread_is_misthreaded_not_malformed() {
         kResultFalse,
         "and only it may free"
     );
-    assert_eq!(audio.plugin().misthreaded(), 4);
+    assert_eq!(half.misthreaded(), 4);
     assert_eq!(lib.dx_call(dx_call::FREE, record.c).0, kResultOk);
-    assert_eq!(
-        (
-            audio.plugin().malformed_data(),
-            audio.plugin().refused_data()
-        ),
-        (0, 0)
-    );
+    assert_eq!((half.malformed_data(), half.refused_data()), (0, 0));
     drop(audio);
 }
 
@@ -719,11 +713,11 @@ fn the_exchange_offered_is_the_one_answer_that_changes() {
 }
 
 /// Runs `n` instrument blocks on the audio thread inside a realtime scope: what the allocator counted.
-fn counted<P>(audio: &mut AudioThread<'_, P>, out: &mut Vec<f32>, n: usize) -> (u64, u64) {
+fn counted(audio: &mut AudioThread<'_>, out: &mut Vec<f32>, n: usize) -> (u64, u64) {
     let ((), counts) = count(|| {
         let _scope = RealtimeScope::enter();
         for _ in 0..n {
-            blocks::synth::<f32, _>(audio, FRAMES, &[], out).expect("a block");
+            blocks::synth::<f32>(audio, FRAMES, &[], out).expect("a block");
         }
     });
     (counts.allocs, counts.frees)
@@ -744,18 +738,18 @@ fn every_path_of_the_audio_thread_allocates_nothing() {
     assert_eq!(open(&lib).0, kResultOk);
     let (mut plugin, mut processor) = activate(plugin);
     let mut out = Vec::<f32>::new();
-    let mut audio = plugin.enter_here(&mut processor).expect("the audio thread");
+    let (mut audio, half) = plugin.enter_here(&mut processor).expect("the audio thread");
     audio.start_processing().expect("start");
     // The first block warms what a block may build lazily.
-    blocks::synth::<f32, _>(&mut audio, FRAMES, &[], &mut out).expect("a block");
-    assert_eq!(audio.plugin().dispatch_data().blocks, 1);
-    let _ = audio.plugin().take_notices();
+    blocks::synth::<f32>(&mut audio, FRAMES, &[], &mut out).expect("a block");
+    assert_eq!(half.dispatch_data().blocks, 1);
+    let _ = half.take_notices();
 
     // A send that wakes the app (its closure runs on this thread), and a second before the drain.
     let woken = wakes.load(Ordering::SeqCst);
     assert_eq!(counted(&mut audio, &mut out, 2), (0, 0), "send and wake");
     assert_eq!(wakes.load(Ordering::SeqCst), woken + 1, "the closure ran");
-    assert_eq!(audio.plugin().dispatch_data().blocks, 2);
+    assert_eq!(half.dispatch_data().blocks, 2);
 
     // A discard.
     lib.dx_script(dx_ext::RECEIVER | dx_ext::PROCESS_DISCARD, 0);
@@ -767,8 +761,8 @@ fn every_path_of_the_audio_thread_allocates_nothing() {
         dx_fault::FREE_TWICE,
     );
     assert_eq!(counted(&mut audio, &mut out, 1), (0, 0), "double free");
-    assert_eq!(audio.plugin().malformed_data(), 1);
-    let _ = audio.plugin().dispatch_data();
+    assert_eq!(half.malformed_data(), 1);
+    let _ = half.dispatch_data();
 
     // A lock and a free on a queue that is not open.
     lib.dx_script(
@@ -789,12 +783,12 @@ fn every_path_of_the_audio_thread_allocates_nothing() {
         (0, 0),
         "unknown queue, free"
     );
-    assert_eq!(audio.plugin().malformed_data(), 3);
+    assert_eq!(half.malformed_data(), 3);
 
     // A queue with every block taken (one block stays locked from the free above).
     lib.dx_script(dx_ext::RECEIVER | dx_ext::PROCESS_HOLD, 0);
     assert_eq!(counted(&mut audio, &mut out, 3), (0, 0), "full queue");
-    assert_eq!(audio.plugin().data_blocks_lost().lost, 2);
+    assert_eq!(half.data_blocks_lost().lost, 2);
 
     audio.stop_processing().expect("stop");
     drop(audio);
@@ -906,7 +900,10 @@ fn a_separate_controller_that_answers_the_receiver_gets_the_queue_and_its_blocks
     let (mut plugin, mut processor) = activate(plugin);
     let mut io = blocks::Io::<f32>::new(FRAMES);
     {
-        let mut audio = plugin.enter_here(&mut processor).expect("the audio thread");
+        let mut audio = plugin
+            .enter_here(&mut processor)
+            .expect("the audio thread")
+            .0;
         audio.start_processing().expect("start");
         for _ in 0..2 {
             blocks::plain(&mut audio, &mut io).expect("a block");
@@ -935,10 +932,10 @@ fn the_audio_thread_counts_the_calls_refused_for_their_thread_as_the_plugin_does
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kResultOk);
     let (mut plugin, mut processor) = activate(plugin);
-    let mut audio = plugin.enter_here(&mut processor).expect("the audio thread");
+    let (audio, half) = plugin.enter_here(&mut processor).expect("the audio thread");
     assert_eq!(audio.misthreaded(), 0);
     // `lockBlock` is an audio-thread call: from another thread it is refused and counted.
     assert_eq!(lib.dx_call_elsewhere(dx_call::LOCK, 0), kResultFalse);
     assert_eq!(audio.misthreaded(), 1);
-    assert_eq!(audio.plugin().misthreaded(), audio.misthreaded());
+    assert_eq!(half.misthreaded(), audio.misthreaded());
 }

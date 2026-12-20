@@ -24,8 +24,8 @@ use tutti_vst3::module::Module;
 use tutti_vst3::moduleinfo::ModuleInfo;
 use tutti_vst3::param_changes::{ParamPoint, ParamQueue};
 use tutti_vst3::plugin::{
-    Active, AudioThread, Deactivated, Edits, Here, Inactive, InstanceId, Plugin, Processor,
-    RawInterface, SetUp,
+    Active, AudioThread, Deactivated, Edits, Inactive, InstanceId, Plugin, Processor, RawInterface,
+    SetUp,
 };
 use tutti_vst3::process::{OutChanges, OutChangesIter, OutEvents, OutEventsIter, Process};
 use tutti_vst3::search::SearchEnv;
@@ -72,7 +72,6 @@ fn check(rows: Vec<(&'static str, bool, bool, bool, bool)>) {
 fn the_main_thread_handles_are_neither_send_nor_sync() {
     check(rows! {
         AudioThread<'static> => (false, false);
-        AudioThread<'static, Here<'static>> => (false, false);
         Plugin<Inactive> => (false, false);
         Plugin<SetUp> => (false, false);
         Plugin<Active> => (false, false);

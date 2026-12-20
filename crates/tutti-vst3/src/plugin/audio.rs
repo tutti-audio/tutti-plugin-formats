@@ -39,13 +39,12 @@ impl Processor {
     /// [`ErrorKind::Gone`] when the activation has ended, [`ErrorKind::Busy`] when the role is held,
     /// [`ErrorKind::MainThread`] when this is the plugin's own main thread: a thread that is both main and
     /// audio thread (an offline bounce) takes the role with [`Plugin::enter_here`], whose [`AudioThread`] also
-    /// borrows the plugin.
+    /// keeps the plugin borrowed.
     pub fn enter(&mut self) -> Result<AudioThread<'_>, Error> {
         let guard = self.take(false)?;
         Ok(AudioThread {
             role: &self.role,
             guard,
-            here: Detached(()),
         })
     }
 
@@ -103,33 +102,12 @@ impl Processor {
 /// Made by [`Processor::enter`] (on another thread than the plugin's) or [`Plugin::enter_here`] (on the
 /// plugin's own, borrowing it), released when dropped. Forgetting it leaves the role held for good (a
 /// deadlock, not undefined behaviour). It is `!Send`.
-pub struct AudioThread<'a, P = Detached> {
+pub struct AudioThread<'a> {
     pub(super) role: &'a Role,
     pub(super) guard: MutexGuard<'a, RoleState>,
-    pub(super) here: P,
 }
 
-/// What an [`AudioThread`] of [`Processor::enter`] holds beside the role: nothing. The plugin is on another
-/// thread.
-#[derive(Debug)]
-pub struct Detached(());
-
-/// What an [`AudioThread`] of [`Plugin::enter_here`] holds beside the role: the active plugin, borrowed.
-#[derive(Debug)]
-pub struct Here<'a>(pub(super) &'a mut Plugin<Active>);
-
-impl<'a> AudioThread<'a, Here<'a>> {
-    /// The plugin, for the main-thread calls the app makes while this thread holds the role: draining
-    /// [`next_host_event`](Plugin::next_host_event) and [`take_edits`](Plugin::take_edits), state, the counters.
-    ///
-    /// The borrow lasts as long as this call's result: the plugin cannot be dropped, closed, deactivated or
-    /// moved while the [`AudioThread`] lives.
-    pub fn plugin(&mut self) -> &mut Plugin<Active> {
-        self.here.0
-    }
-}
-
-impl<P> fmt::Debug for AudioThread<'_, P> {
+impl fmt::Debug for AudioThread<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AudioThread")
             .field("processing", &self.guard.processing)
@@ -137,13 +115,13 @@ impl<P> fmt::Debug for AudioThread<'_, P> {
     }
 }
 
-impl<P> Drop for AudioThread<'_, P> {
+impl Drop for AudioThread<'_> {
     fn drop(&mut self) {
         self.role.shared.release();
     }
 }
 
-impl<P> AudioThread<'_, P> {
+impl AudioThread<'_> {
     /// Whether `start_processing` has run.
     #[must_use]
     pub fn is_processing(&self) -> bool {

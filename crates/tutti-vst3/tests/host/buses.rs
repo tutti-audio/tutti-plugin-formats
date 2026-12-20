@@ -308,7 +308,7 @@ fn latency_and_tail_are_read_when_asked() {
         "the active plugin reads it too"
     );
     assert_eq!(activated.tail(), Tail::Finite(Samples::new(1)));
-    let audio = activated.enter_here(&mut processor).unwrap();
+    let audio = activated.enter_here(&mut processor).unwrap().0;
     assert_eq!(audio.tail(), Tail::Finite(Samples::new(1)));
     lib.set_tail(0);
     assert_eq!(audio.tail(), Tail::None, "the audio thread reads it afresh");

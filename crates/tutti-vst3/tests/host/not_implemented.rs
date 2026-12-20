@@ -185,7 +185,7 @@ fn a_restart_is_stop_deactivate_setup_activate_start_in_that_order() {
         lib,
     } = rig::<f32>(GAIN_CLASS);
     {
-        let mut audio = plugin.enter_here(&mut processor).unwrap();
+        let mut audio = plugin.enter_here(&mut processor).unwrap().0;
         audio.start_processing().unwrap();
     }
     let _ = lib.records();
@@ -197,6 +197,7 @@ fn a_restart_is_stop_deactivate_setup_activate_start_in_that_order() {
     plugin
         .enter_here(&mut processor)
         .unwrap()
+        .0
         .start_processing()
         .unwrap();
     let steps: Vec<(u32, i64)> = lib
@@ -239,7 +240,7 @@ fn set_processing_not_implemented_counts_as_done() {
         lib,
     } = rig::<f32>(GAIN_CLASS);
     lib.set_result(call::SET_PROCESSING, kNotImplemented);
-    let mut audio = plugin.enter_here(&mut processor).unwrap();
+    let mut audio = plugin.enter_here(&mut processor).unwrap().0;
     audio.start_processing().unwrap();
     assert!(audio.is_processing());
     audio.stop_processing().unwrap();
@@ -254,7 +255,7 @@ fn a_process_call_may_come_from_another_thread_than_set_processing() {
         lib,
     } = rig::<f32>(GAIN_CLASS);
     {
-        let mut audio = plugin.enter_here(&mut processor).unwrap();
+        let mut audio = plugin.enter_here(&mut processor).unwrap().0;
         audio.start_processing().unwrap();
     }
     let thread = std::thread::spawn(move || {
@@ -284,6 +285,7 @@ fn a_process_call_may_come_from_another_thread_than_set_processing() {
     plugin
         .enter_here(&mut processor)
         .unwrap()
+        .0
         .stop_processing()
         .unwrap();
 }
@@ -291,7 +293,7 @@ fn a_process_call_may_come_from_another_thread_than_set_processing() {
 #[test]
 fn a_block_may_have_no_frames_or_the_largest_the_setup_allows() {
     let mut rig = rig::<f32>(GAIN_CLASS);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
     audio.start_processing().unwrap();
     let mut empty = Io::<f32>::new(0);
     blocks::plain(&mut audio, &mut empty).unwrap();
@@ -307,7 +309,7 @@ fn a_block_may_have_no_frames_or_the_largest_the_setup_allows() {
 fn output_silence_flags_are_zero_when_the_plugin_is_called() {
     let mut rig = rig::<f32>(GAIN_CLASS);
     let mut io = Io::<f32>::new(FRAMES);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
     audio.start_processing().unwrap();
     // The first block ends flagged silent: the next block must not hand that flag back in.
     let silent = blocks::gain(
