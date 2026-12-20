@@ -11,6 +11,12 @@ use tutti_units::ParamId;
 
 use crate::fixture::Lib;
 
+/// The test plugin's invalidation directories, absolute on the target OS.
+#[cfg(not(windows))]
+const SOURCE_DIRS: [&str; 2] = ["/usr/lib/clap", "/opt/plugins"];
+#[cfg(windows)]
+const SOURCE_DIRS: [&str; 2] = [r"C:\Program Files\Common Files\CLAP", r"D:\plugins"];
+
 #[test]
 fn the_invalidation_sources_are_one_iterator_that_knows_its_length() {
     let lib = Lib::plain();
@@ -19,12 +25,12 @@ fn the_invalidation_sources_are_one_iterator_that_knows_its_length() {
     let sources = factory.sources();
     assert_eq!(sources.len(), 2);
     let all: Vec<_> = sources.collect::<Result<_, _>>().unwrap();
-    assert_eq!(all[0].directory, PathBuf::from("/usr/lib/clap"));
+    assert_eq!(all[0].directory, PathBuf::from(SOURCE_DIRS[0]));
     assert_eq!(
         (all[0].filename_glob.as_str(), all[0].recursive_scan),
         ("*.clap", true)
     );
-    assert_eq!(all[1].directory, PathBuf::from("/opt/plugins"));
+    assert_eq!(all[1].directory, PathBuf::from(SOURCE_DIRS[1]));
     assert_eq!(
         (all[1].filename_glob.as_str(), all[1].recursive_scan),
         ("x?.so", false)

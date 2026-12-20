@@ -1560,14 +1560,20 @@ static INVALIDATION: clap_plugin_invalidation_factory = clap_plugin_invalidation
     refresh: Some(source_refresh),
 };
 
+/// Absolute on the target OS: a drive-less "/usr" is relative on Windows.
+#[cfg(not(windows))]
+const SOURCE_DIRS: [&CStr; 2] = [c"/usr/lib/clap", c"/opt/plugins"];
+#[cfg(windows)]
+const SOURCE_DIRS: [&CStr; 2] = [c"C:\\Program Files\\Common Files\\CLAP", c"D:\\plugins"];
+
 static SOURCES: [clap_plugin_invalidation_source; 2] = [
     clap_plugin_invalidation_source {
-        directory: c"/usr/lib/clap".as_ptr(),
+        directory: SOURCE_DIRS[0].as_ptr(),
         filename_glob: c"*.clap".as_ptr(),
         recursive_scan: true,
     },
     clap_plugin_invalidation_source {
-        directory: c"/opt/plugins".as_ptr(),
+        directory: SOURCE_DIRS[1].as_ptr(),
         filename_glob: c"x?.so".as_ptr(),
         recursive_scan: false,
     },
