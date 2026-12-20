@@ -110,6 +110,12 @@ typedef struct {
     char missing[MAX_MISSING][64];
     size_t missing_count;
     int hold_readers;
+    /* The companion shells' bind: 0 normal, 1 NULL, 2 an interface for a known, unassigned role, 3 no playback
+       renderer interface though assigned, 4 a `structSize` below the first revision's, 5 a `structSize`
+       that ends before the roles. */
+    int bind_mode;
+    /* What `getPlaybackRegionHeadAndTailTime` answers. */
+    double head, tail;
 } Config;
 static Config cfg;
 
@@ -157,6 +163,8 @@ typedef struct { int kind; unsigned serial; int type, has_range; double start, d
 static HostRead host_reads[MAX_HOST_READS];
 static size_t host_read_count;
 
+static unsigned inst_count;
+static volatile long head_tail_calls;
 static int ready;
 static void reset_state(void)
 {
@@ -176,6 +184,7 @@ static void reset_state(void)
     memset(script, 0, sizeof script); script_len = 0; stashed_archive_ref = 0; overread_length = 0;
     memset(rows, 0, sizeof rows); row_count = 0; host_read_count = 0;
     memset(content_readers, 0, sizeof content_readers);
+    inst_count = 0; head_tail_calls = 0;
     ready = 1;
 }
 static void ensure(void) { if (!ready) reset_state(); }
@@ -451,13 +460,20 @@ static void ARA_CALL dc_updatePlaybackRegionProperties(ARADocumentControllerRef 
 static void ARA_CALL dc_destroyPlaybackRegion(ARADocumentControllerRef c, ARAPlaybackRegionRef r)
 { (void)c; Line l = begin("destroyPlaybackRegion"); f_r(&l, "ref", 1, r); emit(&l); }
 
+/* A plug-in may be asked this from a render thread, so it logs nothing, takes no lock and only counts. */
+#if defined(_MSC_VER)
+#include <intrin.h>
+#define COUNT_UP(p) _InterlockedIncrement((volatile long *)(p))
+#else
+#define COUNT_UP(p) __atomic_fetch_add((p), 1, __ATOMIC_RELAXED)
+#endif
 static void ARA_CALL dc_getPlaybackRegionHeadAndTailTime(ARADocumentControllerRef c, ARAPlaybackRegionRef r,
                                                          ARATimeDuration *head, ARATimeDuration *tail)
 {
     (void)c; (void)r;
-    just("getPlaybackRegionHeadAndTailTime");
-    if (head) *head = 0.0;
-    if (tail) *tail = 0.0;
+    COUNT_UP(&head_tail_calls);
+    if (head) *head = cfg.head;
+    if (tail) *tail = cfg.tail;
 }
 
 /* ---- the archive: the plug-in's state, and the only way to configure it once a controller exists ----
@@ -931,6 +947,102 @@ static void build_dc(void)
     controller.documentControllerRef = (ARADocumentControllerRef)(void *)(uintptr_t)0xD0C;
     controller.documentControllerInterface = &dc;
 }
+
+/* ---- the plug-in extension: what a companion shell's bind answers ----
+
+   Each bind makes an instance with serial s from 1. Its refs are `0xA0000 | s << 4 | role` (0 extension,
+   1 playback renderer, 2 editor renderer, 3 editor view). An interface exists when the host did not name the
+   role known or assigned it (the header's rule), unless `bind_mode` bends that. Every interface call logs
+   `<role>.<call> instance=<s> ...`. */
+#define MAX_INSTANCES 16
+static ARAPlugInExtensionInstance insts[MAX_INSTANCES];
+static ARAPlaybackRendererInterface pb_if;
+static ARAEditorRendererInterface er_if;
+static ARAEditorViewInterface ev_if;
+
+static unsigned inst_of(const void *ref) { return (unsigned)(((uintptr_t)ref >> 4) & 0xFFF); }
+static void *inst_ref(unsigned s, unsigned role) { return (void *)(uintptr_t)(0xA0000u | (s << 4) | role); }
+
+static void ARA_CALL pb_add(ARAPlaybackRendererRef r, ARAPlaybackRegionRef p)
+{ Line l = begin("playbackRenderer.addPlaybackRegion"); app(&l, " instance=%u", inst_of(r)); f_r(&l, "region", 1, p); emit(&l); }
+static void ARA_CALL pb_remove(ARAPlaybackRendererRef r, ARAPlaybackRegionRef p)
+{ Line l = begin("playbackRenderer.removePlaybackRegion"); app(&l, " instance=%u", inst_of(r)); f_r(&l, "region", 1, p); emit(&l); }
+static void ARA_CALL er_add(ARAEditorRendererRef r, ARAPlaybackRegionRef p)
+{ Line l = begin("editorRenderer.addPlaybackRegion"); app(&l, " instance=%u", inst_of(r)); f_r(&l, "region", 1, p); emit(&l); }
+static void ARA_CALL er_remove(ARAEditorRendererRef r, ARAPlaybackRegionRef p)
+{ Line l = begin("editorRenderer.removePlaybackRegion"); app(&l, " instance=%u", inst_of(r)); f_r(&l, "region", 1, p); emit(&l); }
+static void ARA_CALL er_add_seq(ARAEditorRendererRef r, ARARegionSequenceRef p)
+{ Line l = begin("editorRenderer.addRegionSequence"); app(&l, " instance=%u", inst_of(r)); f_r(&l, "sequence", 1, p); emit(&l); }
+static void ARA_CALL er_remove_seq(ARAEditorRendererRef r, ARARegionSequenceRef p)
+{ Line l = begin("editorRenderer.removeRegionSequence"); app(&l, " instance=%u", inst_of(r)); f_r(&l, "sequence", 1, p); emit(&l); }
+static void ARA_CALL ev_select(ARAEditorViewRef r, const ARAViewSelection *sel)
+{
+    Line l = begin("editorView.notifySelection");
+    app(&l, " instance=%u", inst_of(r));
+    app(&l, " struct_size=%zu", sel ? (size_t)sel->structSize : (size_t)0);
+    if (sel) {
+        app(&l, " regions=[");
+        for (ARASize i = 0; i < sel->playbackRegionRefsCount; ++i) app(&l, i ? ",0x%zx" : "0x%zx", (size_t)(uintptr_t)sel->playbackRegionRefs[i]);
+        app(&l, "] sequences=[");
+        for (ARASize i = 0; i < sel->regionSequenceRefsCount; ++i) app(&l, i ? ",0x%zx" : "0x%zx", (size_t)(uintptr_t)sel->regionSequenceRefs[i]);
+        app(&l, "]");
+        f_range(&l, sel->timeRange);
+    }
+    emit(&l);
+}
+static void ARA_CALL ev_hide(ARAEditorViewRef r, ARASize n, const ARARegionSequenceRef refs[])
+{
+    Line l = begin("editorView.notifyHideRegionSequences");
+    app(&l, " instance=%u sequences=[", inst_of(r));
+    for (ARASize i = 0; i < n; ++i) app(&l, i ? ",0x%zx" : "0x%zx", (size_t)(uintptr_t)refs[i]);
+    app(&l, "]");
+    emit(&l);
+}
+
+const ARAPlugInExtensionInstance *ara_test_bind(ARADocumentControllerRef c, ARAPlugInInstanceRoleFlags known,
+                                                ARAPlugInInstanceRoleFlags assigned)
+{
+    ensure();
+    Line l = begin("bind");
+    f_r(&l, "controller", 1, c);
+    app(&l, " known=%d assigned=%d", (int)known, (int)assigned);
+    emit(&l);
+    if (cfg.bind_mode == 1 || inst_count >= MAX_INSTANCES) return 0;
+    pb_if.structSize = sizeof pb_if; pb_if.addPlaybackRegion = pb_add; pb_if.removePlaybackRegion = pb_remove;
+    er_if.structSize = sizeof er_if; er_if.addPlaybackRegion = er_add; er_if.removePlaybackRegion = er_remove;
+    er_if.addRegionSequence = er_add_seq; er_if.removeRegionSequence = er_remove_seq;
+    ev_if.structSize = sizeof ev_if; ev_if.notifySelection = ev_select; ev_if.notifyHideRegionSequences = ev_hide;
+    unsigned s = ++inst_count;
+    ARAPlugInExtensionInstance *i = &insts[s - 1];
+    memset(i, 0, sizeof *i);
+    i->structSize = cfg.bind_mode == 4 ? 8
+                    : cfg.bind_mode == 5 ? offsetof(ARAPlugInExtensionInstance, plugInExtensionInterface) + sizeof i->plugInExtensionInterface
+                    : sizeof *i;
+    i->plugInExtensionRef = inst_ref(s, 0);
+#define ENABLED(role) (!(known & (role)) || (assigned & (role)))
+    if (ENABLED(kARAPlaybackRendererRole) && cfg.bind_mode != 3) {
+        i->playbackRendererRef = inst_ref(s, 1); i->playbackRendererInterface = &pb_if;
+    }
+    if (ENABLED(kARAEditorRendererRole) || (cfg.bind_mode == 2 && (known & kARAEditorRendererRole))) {
+        i->editorRendererRef = inst_ref(s, 2); i->editorRendererInterface = &er_if;
+    }
+    if (ENABLED(kARAEditorViewRole)) {
+        i->editorViewRef = inst_ref(s, 3); i->editorViewInterface = &ev_if;
+    }
+#undef ENABLED
+    return i;
+}
+void ara_test_set_bind_mode(int mode) { ensure(); cfg.bind_mode = mode; }
+unsigned ara_test_instance_count(void) { ensure(); return inst_count; }
+void ara_test_note(const char *text)
+{
+    ensure();
+    Line l = begin("note");
+    app(&l, " %s", text ? text : "");
+    emit(&l);
+}
+void ara_test_set_head_tail(double head, double tail) { ensure(); cfg.head = head; cfg.tail = tail; }
+long ara_test_head_tail_calls(void) { ensure(); return head_tail_calls; }
 
 /* ---- the factory ---- */
 static void ARA_CALL f_initialize(const ARAInterfaceConfiguration *config)

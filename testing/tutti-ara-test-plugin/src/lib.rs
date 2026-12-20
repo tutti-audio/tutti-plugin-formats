@@ -23,7 +23,9 @@
 use core::ffi::{c_char, c_void};
 
 use tutti_ara_sys::{
-    ARAAPIGeneration, ARAAssertCategory, ARAFactory, ARAPlaybackTransformationFlags, ARASize,
+    ARAAPIGeneration, ARAAssertCategory, ARADocumentControllerRef, ARAFactory,
+    ARAPlaybackTransformationFlags, ARAPlugInExtensionInstance, ARAPlugInInstanceRoleFlags,
+    ARASize,
 };
 
 // SAFETY: every declaration matches `c/ara_test_plugin.c`, which is compiled in by `build.rs`.
@@ -185,4 +187,25 @@ unsafe extern "C" {
     pub unsafe fn ara_test_content_present() -> i32;
     /// Whether the host gave a playback controller.
     pub unsafe fn ara_test_playback_present() -> i32;
+
+    // ---- the companion shells' side: the plug-in extension, head and tail time ----
+    /// What a companion shell's `bind` answers: logs `bind`, makes an instance and returns its
+    /// `ARAPlugInExtensionInstance` (NULL for bind mode 1).
+    pub unsafe fn ara_test_bind(
+        controller: ARADocumentControllerRef,
+        known: ARAPlugInInstanceRoleFlags,
+        assigned: ARAPlugInInstanceRoleFlags,
+    ) -> *const ARAPlugInExtensionInstance;
+    /// How the next binds answer: 0 normal, 1 NULL, 2 an interface for a known, unassigned role, 3 no playback
+    /// renderer interface though assigned, 4 a `structSize` below the first revision's, 5 a `structSize` that ends
+    /// before the roles.
+    pub unsafe fn ara_test_set_bind_mode(mode: i32);
+    /// How many binds made an instance.
+    pub unsafe fn ara_test_instance_count() -> u32;
+    /// Logs `note <text>`: a shell marks its own events (its plug-in's destroy) in the plug-in's log.
+    pub unsafe fn ara_test_note(text: *const c_char);
+    /// What `getPlaybackRegionHeadAndTailTime` answers.
+    pub unsafe fn ara_test_set_head_tail(head: f64, tail: f64);
+    /// How many times `getPlaybackRegionHeadAndTailTime` ran (it logs nothing: a render thread may call it).
+    pub unsafe fn ara_test_head_tail_calls() -> core::ffi::c_long;
 }

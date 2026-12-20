@@ -438,6 +438,8 @@ fn a_model_round_logs_the_exact_lines() {
         let mut tail = 9.0;
         read_field!(dc, getPlaybackRegionHeadAndTailTime).unwrap()(cref, pr, &mut head, &mut tail);
         assert_eq!((head, tail), (0.0, 0.0));
+        // It logs nothing (a render thread may call it): it only counts.
+        assert_eq!(ara_test_head_tail_calls(), 1);
         assert_eq!(
             read_field!(dc, isAudioSourceContentAvailable).unwrap()(cref, a_s, 10),
             0
@@ -507,7 +509,6 @@ fn a_model_round_logs_the_exact_lines() {
         "endEditing".to_owned(),
         "notifyModelUpdates".to_owned(),
         "destroyDocumentController".to_owned(),
-        "getPlaybackRegionHeadAndTailTime".to_owned(),
         "isAudioSourceContentAvailable ref=0x30001 type=10".to_owned(),
     ];
     assert_eq!(log(), expected);
@@ -875,6 +876,58 @@ fn calls_into_the_host_reach_its_table_with_the_given_or_the_real_ref() {
         vec![
             "create cref=0xa0d10 source=0x51 use64=1".to_owned(),
             "read cref=0x99 reader=0x7e4 position=1234567890123 count=3".to_owned(),
+        ]
+    );
+}
+
+/// What `ara_test_bind` made: the interfaces the header's rule gives for the roles, the refs of the
+/// instance, and the lines its interface calls log.
+#[test]
+fn a_bind_gives_the_interfaces_the_roles_allow_and_its_calls_log() {
+    use tutti_ara_sys::{
+        ARAPlugInExtensionInstance, kARAEditorRendererRole, kARAEditorViewRole,
+        kARAPlaybackRendererRole,
+    };
+    let _guard = plug_in();
+    let controller = 0xD0C as tutti_ara_sys::ARADocumentControllerRef;
+    let all = kARAPlaybackRendererRole | kARAEditorRendererRole | kARAEditorViewRole;
+    // SAFETY: the plug-in returns a pointer into its own static table, valid until the next reset.
+    let bind = |known, assigned| unsafe {
+        let p = ara_test_bind(controller, known, assigned);
+        (!p.is_null()).then(|| *(p as *const ARAPlugInExtensionInstance))
+    };
+    // Known and assigned: the interface exists. Known and unassigned: it does not. Unknown: it does, as the
+    // header's rule leaves a role the host never named enabled.
+    let one = bind(all, kARAPlaybackRendererRole).unwrap();
+    assert!(!{ one.playbackRendererInterface }.is_null());
+    assert!({ one.editorRendererInterface }.is_null());
+    assert!({ one.editorViewInterface }.is_null());
+    let two = bind(kARAEditorViewRole, kARAEditorViewRole).unwrap();
+    assert!(!{ two.playbackRendererInterface }.is_null());
+    assert!(!{ two.editorViewInterface }.is_null());
+    assert_eq!({ one.playbackRendererRef } as usize, 0xA0011);
+    assert_eq!({ two.editorViewRef } as usize, 0xA0023);
+    // SAFETY: the doors take the refs the plug-in made.
+    unsafe {
+        let pb = *one.playbackRendererInterface;
+        (read_field!(pb, addPlaybackRegion).unwrap())(
+            one.playbackRendererRef,
+            0x5_0001 as tutti_ara_sys::ARAPlaybackRegionRef,
+        );
+        assert_eq!(ara_test_instance_count(), 2);
+        ara_test_set_bind_mode(1);
+        assert!(bind(all, all).is_none());
+        ara_test_set_bind_mode(4);
+        assert_eq!({ bind(all, all).unwrap().structSize }, 8);
+    }
+    assert_eq!(
+        log(),
+        [
+            "bind controller=0xd0c known=7 assigned=1",
+            "bind controller=0xd0c known=4 assigned=4",
+            "playbackRenderer.addPlaybackRegion instance=1 region=0x50001",
+            "bind controller=0xd0c known=7 assigned=7",
+            "bind controller=0xd0c known=7 assigned=7",
         ]
     );
 }
