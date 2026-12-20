@@ -245,7 +245,8 @@ impl<C: Main> PluginAmbisonic<'_, C> {
         let supported = self.view.ext().is_config_supported.ok_or_else(|| {
             Error::new(
                 ErrorKind::Malformed,
-                "ask whether an ambisonic config is supported: the plugin has no is_config_supported",
+                "ask whether an ambisonic config is supported",
+                "the plugin has no is_config_supported",
             )
         })?;
         let raw = config.to_c();

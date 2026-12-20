@@ -389,7 +389,7 @@ impl AudioPortInfo {
     /// Reads what the plugin wrote; [`ErrorKind::Malformed`] when the id is
     /// `CLAP_INVALID_ID` or a string is not UTF-8.
     pub(crate) fn read(raw: &clap_audio_port_info) -> Result<AudioPortInfo, Error> {
-        let malformed = |reason| Error::malformed(reason);
+        let malformed = |what| Error::malformed("read an audio port", what);
         // SAFETY: a plugin's `port_type` is null or a NUL-terminated string it keeps for the call.
         let port_type = unsafe { PortType::read(raw.port_type) }
             .map_err(|_| malformed("a port type is not UTF-8"))?;
@@ -499,7 +499,8 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
         let not_found = || {
             Error::new(
                 ErrorKind::NotFound,
-                "read an audio port: the plugin has no such port",
+                "read an audio port",
+                "the plugin has no such port",
             )
         };
         let get = self.view.ext().get.ok_or_else(not_found)?;
@@ -551,7 +552,10 @@ impl<C> fmt::Debug for AudioPortInfos<'_, '_, C> {
 /// A port missing below the plugin's own count is the plugin's fault, not an absent index.
 fn below_count(error: Error) -> Error {
     if error.kind() == ErrorKind::NotFound {
-        Error::malformed("read an audio port: the plugin has no port for an index below its count")
+        Error::malformed(
+            "read an audio port",
+            "the plugin has no port for an index below its count",
+        )
     } else {
         error
     }
@@ -563,17 +567,22 @@ impl<C: Main> Iterator for AudioPortInfos<'_, '_, C> {
     fn next(&mut self) -> Option<Self::Item> {
         let (view, index) = self.walk.step()?;
         let main_seen = &mut self.main_seen;
-        Some(view.port(index, self.direction).map_err(below_count).and_then(|port| {
-            if port.flags.contains(AudioPortFlags::IS_MAIN) {
-                if *main_seen {
-                    return Err(Error::malformed(
-                        "read an audio port: the plugin flags a second main port in one direction",
-                    ));
-                }
-                *main_seen = true;
-            }
-            Ok(port)
-        }))
+        Some(
+            view.port(index, self.direction)
+                .map_err(below_count)
+                .and_then(|port| {
+                    if port.flags.contains(AudioPortFlags::IS_MAIN) {
+                        if *main_seen {
+                            return Err(Error::malformed(
+                                "read an audio port",
+                                "the plugin flags a second main port in one direction",
+                            ));
+                        }
+                        *main_seen = true;
+                    }
+                    Ok(port)
+                }),
+        )
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {

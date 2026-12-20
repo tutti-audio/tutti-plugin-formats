@@ -147,7 +147,8 @@ impl<C> PluginAudioPortsActivation<'_, C> {
         let set = self.view.ext().set_active.ok_or_else(|| {
             Error::new(
                 ErrorKind::Malformed,
-                "set an audio port active: the plugin has no set_active",
+                "set an audio port active",
+                "the plugin has no set_active",
             )
         })?;
         // SAFETY: the plugin's own function: the caller is the main thread of a deactivated plugin, or
@@ -166,7 +167,8 @@ impl<C> PluginAudioPortsActivation<'_, C> {
         } else {
             Err(Error::new(
                 ErrorKind::Refused,
-                "set an audio port active: the plugin refused to change the port",
+                "set an audio port active",
+                "the plugin refused to change the port",
             ))
         }
     }
@@ -231,7 +233,8 @@ impl PluginAudioPortsActivation<'_, Audio> {
         if !self.while_processing {
             return Err(Error::new(
                 ErrorKind::Refused,
-                "set an audio port active: the plugin cannot activate ports while it is active",
+                "set an audio port active",
+                "the plugin cannot activate ports while it is active",
             ));
         }
         self.call(direction, port_index, is_active, sample_size)

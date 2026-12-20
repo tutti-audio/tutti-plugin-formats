@@ -253,7 +253,8 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
         if !self.shared.mini_curve_observed.load(Ordering::Acquire) {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
-                "render the mini curve: the curve is not observed",
+                "render the mini curve",
+                "the curve is not observed",
             ));
         }
         let Some(render) = self.view.ext().render else {
@@ -361,7 +362,7 @@ impl fmt::Debug for AxisNames<'_> {
 
 impl AxisNames<'_> {
     fn read(&self, index: u32) -> Result<AxisName, Error> {
-        let refused = |kind, reason| Error::new(kind, reason);
+        let refused = |kind, what| Error::new(kind, "read an axis name", what);
         let get = self
             .get
             .ok_or_else(|| refused(ErrorKind::Malformed, "the plugin has no get_axis_name"))?;
@@ -386,7 +387,12 @@ impl AxisNames<'_> {
             let text = |buffer: &[u8]| {
                 let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
                 String::from_utf8(buffer[..end].to_vec()).map_err(|e| {
-                    Error::with_source(ErrorKind::Malformed, "an axis name is not UTF-8", e)
+                    Error::with_source(
+                        ErrorKind::Malformed,
+                        "read an axis name",
+                        "an axis name is not UTF-8",
+                        e,
+                    )
                 })
             };
             return Ok(AxisName {

@@ -159,7 +159,8 @@ fn c_string(text: &str) -> Result<CString, Error> {
     CString::new(text).map_err(|e| {
         Error::with_source(
             ErrorKind::InvalidInput,
-            "create the host: a host string holds a NUL byte",
+            "create the host",
+            "a host string holds a NUL byte",
             e,
         )
     })

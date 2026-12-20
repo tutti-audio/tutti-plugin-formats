@@ -171,7 +171,7 @@ impl TuningInfo {
     /// [`NAME_SIZE`](crate::string_sizes::NAME_SIZE) bytes with its NUL.
     pub fn new(tuning_id: Id, name: impl Into<String>) -> Result<Self, Error> {
         let name = name.into();
-        let invalid = |reason| Error::new(ErrorKind::InvalidInput, reason);
+        let invalid = |what| Error::new(ErrorKind::InvalidInput, "create a tuning", what);
         if name.contains('\0') {
             return Err(invalid("the tuning's name holds a NUL"));
         }

@@ -45,9 +45,12 @@ fn into_parts_keeps_a_send_sync_error() {
     let (_plugin, error) = refused_activation().into_parts();
     is_send_sync(&error);
     assert_eq!(error.kind(), ErrorKind::Refused);
-    assert!(error.reason().starts_with("activate: "), "{}", error);
+    assert_eq!(error.reason(), "activate: the plugin refused to activate");
     let boxed: Box<dyn StdError + Send + Sync> = error.into();
-    assert!(boxed.to_string().starts_with("activate: "));
+    assert_eq!(
+        boxed.to_string(),
+        "activate: the plugin refused to activate"
+    );
 }
 
 #[test]
@@ -73,10 +76,9 @@ fn a_refused_close_names_busy_and_hands_the_plugin_back() {
     assert_eq!(closed.error().kind(), ErrorKind::Busy);
     let _processor = holder.release();
     let (plugin, error) = closed.into_parts();
-    assert!(
-        error.reason().starts_with("close the plugin: "),
-        "{}",
-        error
+    assert_eq!(
+        error.reason(),
+        "close the plugin: the plugin's audio-thread role or a background job is held"
     );
     plugin.close().unwrap();
 }
@@ -125,4 +127,36 @@ fn error_kinds_read_as_words() {
     assert_eq!(ErrorKind::Malformed.to_string(), "malformed");
     assert_eq!(ErrorKind::Refused.to_string(), "refused");
     let _: fn(&Error) -> &str = Error::reason;
+}
+
+fn through_question_mark(
+    failed: tutti_clap::Failed<tutti_clap::plugin::Inactive>,
+) -> Result<(), Error> {
+    Err(failed)?
+}
+
+#[test]
+fn a_handback_error_converts_into_error_and_still_names_its_call() {
+    let error = through_question_mark(refused_activation()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Refused);
+    assert_eq!(error.reason(), "activate: the plugin refused to activate");
+    assert_eq!(error.to_string(), error.reason());
+}
+
+#[test]
+fn a_reason_is_the_call_and_what_happened_with_one_colon() {
+    let lib = Lib::plain();
+    let (_plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
+    let reasons = [
+        refused_activation().into_parts().1,
+        processor.enter().unwrap_err(),
+        tutti_clap::entry::Entry::open("/no/such/library.clap").unwrap_err(),
+    ];
+    for error in reasons {
+        let reason = error.reason();
+        let (call, what) = reason.split_once(": ").expect("a call, then what happened");
+        assert!(!call.is_empty() && !what.is_empty(), "{reason}");
+        assert!(!what.contains(": "), "a second colon in: {reason}");
+        assert_eq!(error.to_string(), reason);
+    }
 }

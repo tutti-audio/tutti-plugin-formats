@@ -101,10 +101,9 @@ fn render_mode_is_set_and_its_refusal_is_an_error() {
         .set(RenderMode::Offline)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
-    assert!(
-        error.reason().starts_with("set the render mode: "),
-        "{}",
-        error
+    assert_eq!(
+        error.reason(),
+        "set the render mode: the plugin could not apply the render mode"
     );
 }
 
@@ -244,19 +243,17 @@ fn a_param_indication_with_no_functions_is_refused_not_ignored() {
         .set_mapping(ParamId::new(7), true, None, None, None)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert!(
-        error.reason().starts_with("set a parameter mapping: "),
-        "{}",
-        error
+    assert_eq!(
+        error.reason(),
+        "set a parameter mapping: the plugin has no set_mapping"
     );
     let error = indication
         .set_automation(ParamId::new(7), AutomationState::None, None)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert!(
-        error.reason().starts_with("set a parameter automation: "),
-        "{}",
-        error
+    assert_eq!(
+        error.reason(),
+        "set a parameter automation: the plugin has no set_automation"
     );
 }
 

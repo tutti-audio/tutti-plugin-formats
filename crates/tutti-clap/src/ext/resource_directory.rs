@@ -191,23 +191,28 @@ impl<C: Main> PluginResourceDirectory<'_, C> {
         path: Option<&Path>,
         access: DirectoryAccess,
     ) -> Result<(), Error> {
+        const CALL: &str = "set the resource directory";
         let c_path = path
             .map(|p| {
                 if !p.is_absolute() {
                     return Err(Error::new(
                         ErrorKind::InvalidInput,
+                        CALL,
                         "the path must be absolute",
                     ));
                 }
                 CString::new(p.as_os_str().as_encoded_bytes()).map_err(|e| {
-                    Error::with_source(ErrorKind::InvalidInput, "the path holds a NUL", e)
+                    Error::with_source(ErrorKind::InvalidInput, CALL, "the path holds a NUL", e)
                 })
             })
             .transpose()?;
-        let set =
-            self.view.ext().set_directory.ok_or_else(|| {
-                Error::new(ErrorKind::Malformed, "the plugin has no set_directory")
-            })?;
+        let set = self.view.ext().set_directory.ok_or_else(|| {
+            Error::new(
+                ErrorKind::Malformed,
+                CALL,
+                "the plugin has no set_directory",
+            )
+        })?;
         // SAFETY: the plugin's own function; the path is null or NUL-terminated and lives until it returns.
         unsafe {
             set(
@@ -288,7 +293,8 @@ impl fmt::Debug for Files<'_> {
 
 impl Files<'_> {
     fn read(&mut self, index: u32) -> Result<PathBuf, Error> {
-        let malformed = |reason| Error::new(ErrorKind::Malformed, reason);
+        const CALL: &str = "read a resource file path";
+        let malformed = |what| Error::new(ErrorKind::Malformed, CALL, what);
         let get = self
             .get
             .ok_or_else(|| malformed("the plugin has no get_file_path"))?;
@@ -314,6 +320,7 @@ impl Files<'_> {
                 if n >= MAX_PATH {
                     return Err(Error::new(
                         ErrorKind::Malformed,
+                        CALL,
                         "the plugin's path is longer than the binding reads",
                     ));
                 }
@@ -323,7 +330,12 @@ impl Files<'_> {
             let bytes = &self.buffer[..n];
             let end = bytes.iter().position(|&b| b == 0).unwrap_or(n);
             let text = std::str::from_utf8(&bytes[..end]).map_err(|e| {
-                Error::with_source(ErrorKind::Malformed, "a resource path is not UTF-8", e)
+                Error::with_source(
+                    ErrorKind::Malformed,
+                    CALL,
+                    "a resource path is not UTF-8",
+                    e,
+                )
             })?;
             let path = Path::new(text);
             if path.is_absolute()
@@ -337,6 +349,7 @@ impl Files<'_> {
             {
                 return Err(Error::new(
                     ErrorKind::Malformed,
+                    CALL,
                     "a resource path must be relative and stay inside the directory",
                 ));
             }

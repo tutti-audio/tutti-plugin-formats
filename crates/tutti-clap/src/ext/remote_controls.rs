@@ -128,7 +128,7 @@ impl<'a, C: Main> PluginRemoteControls<'a, C> {
     }
 
     fn read(&self, page_index: u32) -> Result<RemoteControlsPage, Error> {
-        let malformed = |reason| Error::malformed(reason);
+        let malformed = |what| Error::malformed("read a remote controls page", what);
         let get = self
             .view
             .ext()

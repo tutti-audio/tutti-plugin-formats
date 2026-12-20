@@ -242,11 +242,12 @@ impl<'a, C: Main> PluginNotePorts<'a, C> {
         let not_found = || {
             Error::new(
                 ErrorKind::NotFound,
-                "read a note port: the plugin has no such port",
+                "read a note port",
+                "the plugin has no such port",
             )
         };
         let get = self.view.ext().get.ok_or_else(not_found)?;
-        let malformed = |reason| Error::malformed(reason);
+        let malformed = |what| Error::malformed("read a note port", what);
         let mut raw = clap_note_port_info {
             id: 0,
             supported_dialects: 0,
@@ -300,7 +301,8 @@ impl<C: Main> Iterator for NotePortInfos<'_, '_, C> {
         Some(view.port(index, self.1).map_err(|error| {
             if error.kind() == ErrorKind::NotFound {
                 Error::malformed(
-                    "read a note port: the plugin has no port for an index below its count",
+                    "read a note port",
+                    "the plugin has no port for an index below its count",
                 )
             } else {
                 error

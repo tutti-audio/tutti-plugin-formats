@@ -152,8 +152,11 @@ pub(crate) struct Built {
     _ambisonic: Vec<clap_ambisonic_config>,
 }
 
-pub(crate) fn build(requests: &[ConfigurationRequest<'_>]) -> Result<Built, Error> {
-    let invalid = |reason| Error::new(ErrorKind::InvalidInput, reason);
+pub(crate) fn build(
+    call: &'static str,
+    requests: &[ConfigurationRequest<'_>],
+) -> Result<Built, Error> {
+    let invalid = |what| Error::new(ErrorKind::InvalidInput, call, what);
     let mut port_types = Vec::with_capacity(requests.len());
     let mut ambisonic = Vec::with_capacity(requests.len());
     let mut kinds = Vec::with_capacity(requests.len());
@@ -274,12 +277,14 @@ impl PluginConfigurableAudioPorts<'_, Inactive> {
         &self,
         requests: &[ConfigurationRequest<'_>],
     ) -> Result<bool, Error> {
-        let built = build(requests)?;
+        const CALL: &str = "check a port configuration";
+        let built = build(CALL, requests)?;
         let count = u32::try_from(built.requests.len())
-            .map_err(|_| Error::new(ErrorKind::InvalidInput, "too many requests"))?;
+            .map_err(|_| Error::new(ErrorKind::InvalidInput, CALL, "too many requests"))?;
         let can = self.view.ext().can_apply_configuration.ok_or_else(|| {
             Error::new(
                 ErrorKind::Malformed,
+                CALL,
                 "the plugin has no can_apply_configuration",
             )
         })?;
@@ -298,13 +303,21 @@ impl PluginConfigurableAudioPorts<'_, Inactive> {
     /// [`ErrorKind::Refused`] when the plugin does not apply them (its `apply_configuration` returned false);
     /// [`ErrorKind::Malformed`] when it has no `apply_configuration`.
     pub fn apply_configuration(&self, requests: &[ConfigurationRequest<'_>]) -> Result<(), Error> {
-        let built = build(requests)?;
+        const CALL: &str = "apply a port configuration";
+        let built = build(CALL, requests)?;
         let count = u32::try_from(built.requests.len())
-            .map_err(|_| Error::new(ErrorKind::InvalidInput, "too many requests"))?;
-        let refused = || Error::new(ErrorKind::Refused, "the plugin refused the configuration");
+            .map_err(|_| Error::new(ErrorKind::InvalidInput, CALL, "too many requests"))?;
+        let refused = || {
+            Error::new(
+                ErrorKind::Refused,
+                CALL,
+                "the plugin refused the configuration",
+            )
+        };
         let apply = self.view.ext().apply_configuration.ok_or_else(|| {
             Error::new(
                 ErrorKind::Malformed,
+                CALL,
                 "the plugin has no apply_configuration",
             )
         })?;

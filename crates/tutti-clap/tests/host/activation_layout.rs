@@ -43,10 +43,9 @@ fn a_port_with_more_channels_than_a_buffer_holds_is_refused_at_activate_as_malfo
             (true, Ok(())) => {}
             (false, Err(error)) => {
                 assert_eq!(error.error().kind(), ErrorKind::Malformed, "{channels}");
-                assert!(
-                    error.error().reason().starts_with("activate: "),
-                    "{}",
-                    error.error()
+                assert_eq!(
+                    error.error().reason(),
+                    "activate: a port declares more channels than a buffer holds"
                 );
                 assert!(
                     lib.of_kind(kind::ACTIVATE).is_empty(),

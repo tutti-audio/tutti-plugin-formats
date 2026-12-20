@@ -249,10 +249,9 @@ fn descriptors_are_an_exact_size_fused_iterator_of_owned_copies() {
         ErrorKind::Malformed,
         "never repaired: {error}"
     );
-    assert!(
-        error.reason().starts_with("read a descriptor: "),
-        "{}",
-        error
+    assert_eq!(
+        error.reason(),
+        "read a descriptor: a provider descriptor string is not UTF-8"
     );
     for what in ["no id", "no name"] {
         let error = all.next().unwrap().unwrap_err();
@@ -413,10 +412,9 @@ fn a_provider_whose_init_returns_false_is_an_error_and_is_destroyed() {
         .unwrap();
     let error = created.init().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
-    assert!(
-        error.reason().starts_with("initialize a preset provider: "),
-        "{}",
-        error
+    assert_eq!(
+        error.reason(),
+        "initialize a preset provider: the provider's init returned false"
     );
     let destroyed = lib.of_kind(kind::DISCOVERY_DESTROY);
     assert_eq!(destroyed.len(), 1);
@@ -469,19 +467,25 @@ fn a_nul_in_an_input_is_refused_before_the_plugin_is_called() {
     let entry = lib.entry();
     let factory = entry.preset_discovery_factory().unwrap();
     lib.records();
-    for (info, provider_id) in [
-        (indexer(), "tutti.test\0presets"),
+    let indexer_nul = "create a preset provider: an indexer string holds a NUL";
+    for (info, provider_id, reason) in [
+        (
+            indexer(),
+            "tutti.test\0presets",
+            "create a preset provider: the provider id holds a NUL",
+        ),
         (
             IndexerInfo::new("my\0host")
                 .with_vendor("tutti")
                 .with_version("1.0"),
             "tutti.test.presets",
+            indexer_nul,
         ),
-        (indexer().with_url("\0"), "tutti.test.presets"),
+        (indexer().with_url("\0"), "tutti.test.presets", indexer_nul),
     ] {
         let error = factory.create(&info, provider_id).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
-        assert!(error.reason().contains("holds a NUL"), "{}", error);
+        assert_eq!(error.reason(), reason);
     }
     assert!(lib.of_kind(kind::DISCOVERY_CREATE).is_empty());
 
@@ -594,10 +598,9 @@ fn a_provider_that_cannot_read_a_file_reports_the_error_and_the_call_is_refused(
         .metadata(PresetLocation::File(&file("gone.missing")), &mut log)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
-    assert!(
-        error.reason() == "the provider could not read the metadata",
-        "{}",
-        error
+    assert_eq!(
+        error.reason(),
+        "read preset metadata: the provider could not read the metadata"
     );
     assert_eq!(log.told, [Told::Error(2, "no such file".into())]);
 }
@@ -684,10 +687,9 @@ fn a_string_that_is_not_utf8_is_dropped_never_repaired_and_the_call_ends_in_an_e
         .metadata(PresetLocation::File(&file("bank.tbank")), &mut log)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert!(
-        error.reason().starts_with("read preset metadata: "),
-        "{}",
-        error
+    assert_eq!(
+        error.reason(),
+        "read preset metadata: the provider sent a string that is not UTF-8"
     );
     let creators: Vec<&Told> = log
         .told
@@ -855,10 +857,9 @@ fn a_provider_without_init_or_get_metadata_is_destroyed_and_refused_at_create() 
             .create(&indexer(), id(PROVIDER))
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Malformed);
-        assert!(
-            error.reason() == "the provider lacks init, destroy or get_metadata",
-            "{}",
-            error
+        assert_eq!(
+            error.reason(),
+            "create a preset provider: the provider lacks init, destroy or get_metadata"
         );
         assert_eq!(
             lib.of_kind(kind::DISCOVERY_DESTROY).len(),

@@ -124,13 +124,19 @@ impl PluginExtensibleAudioPorts<'_, Inactive> {
             port_type,
             details,
         };
-        let built = build(std::slice::from_ref(&request))?;
-        let refused = || Error::new(ErrorKind::Refused, "the plugin refused to add the port");
-        let add = self
-            .view
-            .ext()
-            .add_port
-            .ok_or_else(|| Error::new(ErrorKind::Malformed, "the plugin has no add_port"))?;
+        const CALL: &str = "add an audio port";
+        let built = build(CALL, std::slice::from_ref(&request))?;
+        let refused = || {
+            Error::new(
+                ErrorKind::Refused,
+                CALL,
+                "the plugin refused to add the port",
+            )
+        };
+        let add =
+            self.view.ext().add_port.ok_or_else(|| {
+                Error::new(ErrorKind::Malformed, CALL, "the plugin has no add_port")
+            })?;
         let c = built.requests.first().ok_or_else(refused)?;
         // SAFETY: the plugin's own function; the type and details pointers live in `built` until it returns.
         let done = unsafe {
@@ -156,13 +162,15 @@ impl PluginExtensibleAudioPorts<'_, Inactive> {
         let refused = || {
             Error::new(
                 ErrorKind::Refused,
-                "remove an audio port: the plugin refused to remove the port",
+                "remove an audio port",
+                "the plugin refused to remove the port",
             )
         };
         let remove = self.view.ext().remove_port.ok_or_else(|| {
             Error::new(
                 ErrorKind::Malformed,
-                "remove an audio port: the plugin has no remove_port",
+                "remove an audio port",
+                "the plugin has no remove_port",
             )
         })?;
         // SAFETY: the plugin's own function, on the main thread of an inactive plugin.

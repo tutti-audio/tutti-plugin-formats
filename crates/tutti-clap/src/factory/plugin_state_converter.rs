@@ -139,7 +139,12 @@ unsafe fn optional(s: *const c_char) -> Result<Option<String>, Error> {
         .to_str()
         .map(|t| Some(t.to_owned()))
         .map_err(|e| {
-            Error::with_source(ErrorKind::Malformed, "a descriptor's text is not UTF-8", e)
+            Error::with_source(
+                ErrorKind::Malformed,
+                "read a converter descriptor",
+                "a descriptor's text is not UTF-8",
+                e,
+            )
         })
 }
 
@@ -175,16 +180,30 @@ impl<'a> PluginStateConverterFactory<'a> {
     /// [`ErrorKind::InvalidInput`] when the id holds a NUL; [`ErrorKind::Refused`] when the factory has no
     /// converter of that id (it returns null); [`ErrorKind::Malformed`] when the factory has no `create`.
     pub fn create(&self, converter_id: &str) -> Result<StateConverter, Error> {
-        let id = CString::new(converter_id)
-            .map_err(|e| Error::with_source(ErrorKind::InvalidInput, "the id holds a NUL", e))?;
-        let create = self
-            .vtable()
-            .create
-            .ok_or_else(|| Error::new(ErrorKind::Malformed, "the factory has no create"))?;
+        let id = CString::new(converter_id).map_err(|e| {
+            Error::with_source(
+                ErrorKind::InvalidInput,
+                "create a converter",
+                "the id holds a NUL",
+                e,
+            )
+        })?;
+        let create = self.vtable().create.ok_or_else(|| {
+            Error::new(
+                ErrorKind::Malformed,
+                "create a converter",
+                "the factory has no create",
+            )
+        })?;
         // SAFETY: the factory's own function with its own pointer and a NUL-terminated id.
         let raw = unsafe { create(self.raw.as_ptr(), id.as_ptr()) };
-        let raw = NonNull::new(raw)
-            .ok_or_else(|| Error::new(ErrorKind::Refused, "the factory has no such converter"))?;
+        let raw = NonNull::new(raw).ok_or_else(|| {
+            Error::new(
+                ErrorKind::Refused,
+                "create a converter",
+                "the factory has no such converter",
+            )
+        })?;
         Ok(StateConverter {
             raw,
             _entry: self.entry.clone(),
@@ -224,7 +243,8 @@ impl Iterator for ConverterDescriptors<'_> {
         }
         let index = self.next;
         self.next += 1;
-        let malformed = |reason| Error::new(ErrorKind::Malformed, reason);
+        let malformed =
+            |what| Error::new(ErrorKind::Malformed, "read a converter descriptor", what);
         let Some(get) = self.get else {
             return Some(Err(malformed("the factory has no get_descriptor")));
         };
@@ -236,14 +256,26 @@ impl Iterator for ConverterDescriptors<'_> {
                 "the factory refused a descriptor it counted",
             )));
         };
-        let missing = || Error::new(ErrorKind::Malformed, "a descriptor has no id or name");
+        let missing = || {
+            Error::new(
+                ErrorKind::Malformed,
+                "read a converter descriptor",
+                "a descriptor has no id or name",
+            )
+        };
         // SAFETY: as above, for every string of the descriptor.
         Some(unsafe {
             (|| {
                 Ok(StateConverterDescriptor {
                     clap_version: Version::from_raw(d.clap_version),
-                    src_plugin_id: UniversalPluginId::read(&d.src_plugin_id)?,
-                    dst_plugin_id: UniversalPluginId::read(&d.dst_plugin_id)?,
+                    src_plugin_id: UniversalPluginId::read(
+                        "read a converter descriptor",
+                        &d.src_plugin_id,
+                    )?,
+                    dst_plugin_id: UniversalPluginId::read(
+                        "read a converter descriptor",
+                        &d.dst_plugin_id,
+                    )?,
                     id: optional(d.id)?.ok_or_else(missing)?,
                     name: optional(d.name)?.ok_or_else(missing)?,
                     vendor: optional(d.vendor)?,
@@ -301,9 +333,11 @@ impl StateConverter {
     /// failure; the converter's answer does not matter then); [`ErrorKind::Malformed`] when the converter has
     /// no `convert_state`.
     pub fn convert_state(&self, src: &mut dyn Read, dst: &mut dyn Write) -> Result<(), Error> {
+        const CALL: &str = "convert the state";
         let Some(convert) = self.vtable().convert_state else {
             return Err(Error::new(
                 ErrorKind::Malformed,
+                CALL,
                 "the converter has no convert_state",
             ));
         };
@@ -323,8 +357,8 @@ impl StateConverter {
         };
         // The streams' failure comes first: the converter's answer is moot after it. The streams are asked
         // only whether they failed; the converter's refusal is its own text below.
-        input.finish(true)?;
-        output.finish(true)?;
+        input.finish(CALL, true)?;
+        output.finish(CALL, true)?;
         if accepted {
             return Ok(());
         }
@@ -335,12 +369,12 @@ impl StateConverter {
             .collect();
         // The converter's text is for people, and a refusal stays a refusal when it is not UTF-8.
         let text = String::from_utf8_lossy(&bytes);
-        let reason = if text.is_empty() {
+        let what = if text.is_empty() {
             Cow::Borrowed("the converter refused the state")
         } else {
-            Cow::Owned(format!("the converter refused the state: {text}"))
+            Cow::Owned(format!("the converter refused the state, saying {text:?}"))
         };
-        Err(Error::new(ErrorKind::Refused, reason))
+        Err(Error::new(ErrorKind::Refused, CALL, what))
     }
 
     /// The parameter and normalized value in the destination plugin for a source parameter's normalized

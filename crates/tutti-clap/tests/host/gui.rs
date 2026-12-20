@@ -190,10 +190,9 @@ fn an_embedded_gui_forwards_each_call_with_its_arguments() {
     for scale in [f64::NAN, 0.0, -1.0, f64::INFINITY] {
         let error = gui.set_scale(scale).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{scale}");
-        assert!(
-            error.reason() == "the scale is not a positive finite number",
-            "{}",
-            error
+        assert_eq!(
+            error.reason(),
+            "set the gui scale: the scale is not a positive finite number"
         );
     }
     assert!(gui.can_resize().unwrap());

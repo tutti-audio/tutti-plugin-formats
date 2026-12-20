@@ -64,7 +64,7 @@ use tutti_units::{Frame, Losses};
 
 use crate::audio_buffer::{AudioBufferMut, AudioInput, ConstantMask};
 use crate::codec::{self, CookieKey, Decoded, Fault, InScratch};
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, static_error};
 use crate::events::{Event, EventBody, EventCapacity, EventFlags, PortIndex, Transport};
 use crate::plugin::{PluginPtr, PortDecl, PortLayout, Role, RoleState};
 use crate::shared::Shared;
@@ -590,28 +590,47 @@ unsafe extern "C" fn out_try_push(
     })
 }
 
-/// The refusal of an input event the scratch could not build.
-fn fault_error(fault: Fault) -> Error {
-    let reason = match fault {
-        Fault::TooManyEvents => "more input events than the capacity reserved",
-        Fault::OutOfRange => "an input event is outside CLAP's range",
-        Fault::RawCore => "a raw event may not be of the core space",
-        #[cfg(feature = "unstable-drafts")]
-        Fault::RawDraft => "a draft event is built from its own type, never as a raw event",
+/// An error of `process`, which allocates nothing.
+macro_rules! process_error {
+    ($kind:expr, $what:literal) => {
+        static_error!($kind, "process a block", $what)
     };
-    Error::new(ErrorKind::InvalidInput, reason)
 }
 
-fn refuse(kind: ErrorKind, reason: &'static str) -> Error {
-    Error::new(kind, reason)
-}
-
-fn invalid(reason: &'static str) -> Error {
-    refuse(ErrorKind::InvalidInput, reason)
+/// The refusal of an input event the scratch could not build, for the call `$call`.
+macro_rules! fault_error {
+    ($call:literal, $fault:expr) => {
+        match $fault {
+            Fault::TooManyEvents => static_error!(
+                ErrorKind::InvalidInput,
+                $call,
+                "more input events than the capacity reserved"
+            ),
+            Fault::OutOfRange => static_error!(
+                ErrorKind::InvalidInput,
+                $call,
+                "an input event is outside CLAP's range"
+            ),
+            Fault::RawCore => static_error!(
+                ErrorKind::InvalidInput,
+                $call,
+                "a raw event may not be of the core space"
+            ),
+            #[cfg(feature = "unstable-drafts")]
+            Fault::RawDraft => static_error!(
+                ErrorKind::InvalidInput,
+                $call,
+                "a draft event is built from its own type, never as a raw event"
+            ),
+        }
+    };
 }
 
 fn not_pair() -> Error {
-    invalid("an in-place input is not a declared pair of an output")
+    process_error!(
+        ErrorKind::InvalidInput,
+        "an in-place input is not a declared pair of an output"
+    )
 }
 
 /// The output an in-place input shares: the one it names, which names it back.
@@ -634,8 +653,12 @@ fn write_buffer<F: Float>(
     latency: Samples,
     mask: u64,
 ) -> Result<(), Error> {
-    let latency =
-        u32::try_from(latency.get()).map_err(|_| invalid("a buffer's latency does not fit u32"))?;
+    let latency = u32::try_from(latency.get()).map_err(|_| {
+        process_error!(
+            ErrorKind::InvalidInput,
+            "a buffer's latency does not fit u32"
+        )
+    })?;
     // SAFETY: `offset + channels` is within the table, which `Scratch::new` sized from the same layout.
     let at = unsafe { table.add(offset) };
     let (data32, data64) = match F::WIDTH {
@@ -660,9 +683,9 @@ pub(crate) fn run_process<F: Float>(
 ) -> Result<ProcessStatus, Error> {
     let state: &mut RoleState = guard;
     if !state.processing {
-        return Err(refuse(
+        return Err(process_error!(
             ErrorKind::NotProcessing,
-            "the plugin is not processing",
+            "the plugin is not processing"
         ));
     }
     let Process {
@@ -676,13 +699,17 @@ pub(crate) fn run_process<F: Float>(
     } = process;
     let n = frames.get();
     if n < role.min_frames as usize || n > role.max_frames as usize {
-        return Err(invalid("frames is outside the activated range"));
+        return Err(process_error!(
+            ErrorKind::InvalidInput,
+            "frames is outside the activated range"
+        ));
     }
     let layout = &role.layout;
     let outputs: &mut [AudioBufferMut<'_, F>] = outputs.unwrap_or_default();
     if inputs.len() != layout.inputs.len() || outputs.len() != layout.outputs.len() {
-        return Err(invalid(
-            "the audio port count differs from the declared ports",
+        return Err(process_error!(
+            ErrorKind::InvalidInput,
+            "the audio port count differs from the declared ports"
         ));
     }
     if F::WIDTH == FloatWidth::F64
@@ -692,14 +719,21 @@ pub(crate) fn run_process<F: Float>(
             .chain(&layout.outputs)
             .all(|p| p.supports_64)
     {
-        return Err(invalid("a port does not support 64-bit audio"));
+        return Err(process_error!(
+            ErrorKind::InvalidInput,
+            "a port does not support 64-bit audio"
+        ));
     }
     let steady = match steady_time {
         Some(time) => {
-            let raw = i64::try_from(time.get())
-                .map_err(|_| invalid("the steady time does not fit i64"))?;
+            let raw = i64::try_from(time.get()).map_err(|_| {
+                process_error!(ErrorKind::InvalidInput, "the steady time does not fit i64")
+            })?;
             if state.next_steady.is_some_and(|least| time.get() < least) {
-                return Err(invalid("steady time goes backward"));
+                return Err(process_error!(
+                    ErrorKind::InvalidInput,
+                    "steady time goes backward"
+                ));
             }
             Some((raw, time.get()))
         }
@@ -707,26 +741,33 @@ pub(crate) fn run_process<F: Float>(
     };
     let events = in_events.unwrap_or_default();
     if in_events.is_some() && events.frames() != frames {
-        return Err(invalid("the input events are for another block length"));
+        return Err(process_error!(
+            ErrorKind::InvalidInput,
+            "the input events are for another block length"
+        ));
     }
     let key = role.shared.cookie_key();
     let scratch = &mut state.scratch;
     scratch
         .events
         .fill(&events, role.capacity, key)
-        .map_err(fault_error)?;
+        .map_err(|fault| fault_error!("process a block", fault))?;
 
     // Pass one checks every buffer and fills the channel-pointer table; pass two builds the C buffers from
     // one pointer to that table, so no write to the table comes after a pointer into it was taken.
     scratch.paired.iter_mut().for_each(|p| *p = false);
     for (buffer, decl) in outputs.iter_mut().zip(&layout.outputs) {
         if buffer.planes.channels().count() != decl.channels as usize {
-            return Err(invalid(
-                "an output's channel count differs from the declared one",
+            return Err(process_error!(
+                ErrorKind::InvalidInput,
+                "an output's channel count differs from the declared one"
             ));
         }
         if buffer.planes.frames() != frames {
-            return Err(invalid("an output buffer does not hold the block's frames"));
+            return Err(process_error!(
+                ErrorKind::InvalidInput,
+                "an output buffer does not hold the block's frames"
+            ));
         }
         for c in 0..decl.channels as usize {
             scratch.pointers[decl.offset + c] = buffer.planes.plane_mut(c).as_mut_ptr().cast();
@@ -736,12 +777,16 @@ pub(crate) fn run_process<F: Float>(
         match input {
             AudioInput::Buffer(buffer) => {
                 if buffer.planes.channels().count() != decl.channels as usize {
-                    return Err(invalid(
-                        "an input's channel count differs from the declared one",
+                    return Err(process_error!(
+                        ErrorKind::InvalidInput,
+                        "an input's channel count differs from the declared one"
                     ));
                 }
                 if buffer.planes.frames() != frames {
-                    return Err(invalid("an input buffer does not hold the block's frames"));
+                    return Err(process_error!(
+                        ErrorKind::InvalidInput,
+                        "an input buffer does not hold the block's frames"
+                    ));
                 }
                 for c in 0..decl.channels as usize {
                     // The plugin must not write an input that is not in place; the pointer type is CLAP's.
@@ -840,7 +885,10 @@ pub(crate) fn run_process<F: Float>(
     }
     let plugin = role.plugin;
     let Some(call) = plugin.get().process else {
-        return Err(refuse(ErrorKind::Malformed, "the plugin has no process"));
+        return Err(process_error!(
+            ErrorKind::Malformed,
+            "the plugin has no process"
+        ));
     };
     role.shared.enter_process(plugin.0.as_ptr());
     #[cfg(feature = "unstable-drafts")]
@@ -857,17 +905,17 @@ pub(crate) fn run_process<F: Float>(
         buffer.constant_mask = ConstantMask::from_raw(c.constant_mask);
     }
     match status {
-        CLAP_PROCESS_ERROR => Err(refuse(
+        CLAP_PROCESS_ERROR => Err(process_error!(
             ErrorKind::Refused,
-            "the plugin returned CLAP_PROCESS_ERROR",
+            "the plugin returned CLAP_PROCESS_ERROR"
         )),
         CLAP_PROCESS_CONTINUE => Ok(ProcessStatus::Continue),
         CLAP_PROCESS_CONTINUE_IF_NOT_QUIET => Ok(ProcessStatus::ContinueIfNotQuiet),
         CLAP_PROCESS_TAIL => Ok(ProcessStatus::Tail),
         CLAP_PROCESS_SLEEP => Ok(ProcessStatus::Sleep),
-        _ => Err(refuse(
+        _ => Err(process_error!(
             ErrorKind::Malformed,
-            "the plugin returned an unknown process status",
+            "the plugin returned an unknown process status"
         )),
     }
 }
@@ -922,13 +970,16 @@ fn flush_with(
         refused,
     } = adapters;
     let frames = u32::try_from(input.frames().get()).map_err(|_| {
-        Error::new(
+        static_error!(
             ErrorKind::InvalidInput,
-            "the input events' block does not fit u32",
+            "flush the events",
+            "the input events' block does not fit u32"
         )
     })?;
     let key = shared.cookie_key();
-    scratch.fill(&input, capacity, key).map_err(fault_error)?;
+    scratch
+        .fill(&input, capacity, key)
+        .map_err(|fault| fault_error!("flush the events", fault))?;
     let in_list = InList {
         shared: ptr::from_ref(shared),
         pointers: scratch.pointers().as_ptr(),

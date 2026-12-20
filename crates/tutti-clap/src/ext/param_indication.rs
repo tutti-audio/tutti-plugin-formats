@@ -121,9 +121,13 @@ pub struct PluginParamIndication<'a, C> {
     _context: PhantomData<C>,
 }
 
-fn optional_text(text: Option<&str>, reason: &'static str) -> Result<Option<CString>, Error> {
+fn optional_text(
+    call: &'static str,
+    text: Option<&str>,
+    what: &'static str,
+) -> Result<Option<CString>, Error> {
     text.map(|t| {
-        CString::new(t).map_err(|e| Error::with_source(ErrorKind::InvalidInput, reason, e))
+        CString::new(t).map_err(|e| Error::with_source(ErrorKind::InvalidInput, call, what, e))
     })
     .transpose()
 }
@@ -155,12 +159,17 @@ impl<C: Main> PluginParamIndication<'_, C> {
         label: Option<&str>,
         description: Option<&str>,
     ) -> Result<(), Error> {
-        let label = optional_text(label, "the label holds a NUL")?;
-        let description = optional_text(description, "the description holds a NUL")?;
+        let label = optional_text("set a parameter mapping", label, "the label holds a NUL")?;
+        let description = optional_text(
+            "set a parameter mapping",
+            description,
+            "the description holds a NUL",
+        )?;
         let Some(set) = self.view.ext().set_mapping else {
             return Err(Error::new(
                 ErrorKind::Malformed,
-                "set a parameter mapping: the plugin has no set_mapping",
+                "set a parameter mapping",
+                "the plugin has no set_mapping",
             ));
         };
         let color = color.map(color::to_c);
@@ -193,7 +202,8 @@ impl<C: Main> PluginParamIndication<'_, C> {
         let Some(set) = self.view.ext().set_automation else {
             return Err(Error::new(
                 ErrorKind::Malformed,
-                "set a parameter automation: the plugin has no set_automation",
+                "set a parameter automation",
+                "the plugin has no set_automation",
             ));
         };
         let color = color.map(color::to_c);

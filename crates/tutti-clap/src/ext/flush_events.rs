@@ -103,8 +103,8 @@ impl<'a, C> PluginFlushEvents<'a, C> {
     }
 }
 
-fn no_flush(kind: ErrorKind, reason: &'static str) -> Error {
-    Error::new(kind, reason)
+fn no_flush(kind: ErrorKind, what: &'static str) -> Error {
+    Error::new(kind, "flush the events", what)
 }
 
 impl PluginFlushEvents<'_, Inactive> {

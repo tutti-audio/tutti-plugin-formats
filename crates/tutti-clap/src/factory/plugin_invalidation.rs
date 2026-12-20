@@ -166,10 +166,13 @@ impl fmt::Debug for Sources<'_> {
     }
 }
 
+const READ: &str = "read an invalidation source";
+
 fn text(s: *const c_char) -> Result<String, Error> {
     if s.is_null() {
         return Err(Error::new(
             ErrorKind::Malformed,
+            READ,
             "a source has no directory or glob",
         ));
     }
@@ -177,7 +180,14 @@ fn text(s: *const c_char) -> Result<String, Error> {
     unsafe { CStr::from_ptr(s) }
         .to_str()
         .map(str::to_owned)
-        .map_err(|e| Error::with_source(ErrorKind::Malformed, "a source's text is not UTF-8", e))
+        .map_err(|e| {
+            Error::with_source(
+                ErrorKind::Malformed,
+                READ,
+                "a source's text is not UTF-8",
+                e,
+            )
+        })
 }
 
 impl Iterator for Sources<'_> {
@@ -189,7 +199,7 @@ impl Iterator for Sources<'_> {
         }
         let index = self.next;
         self.next += 1;
-        let malformed = |reason| Error::new(ErrorKind::Malformed, reason);
+        let malformed = |what| Error::new(ErrorKind::Malformed, READ, what);
         let Some(get) = self.get else {
             return Some(Err(malformed("the factory has no get")));
         };
@@ -205,6 +215,7 @@ impl Iterator for Sources<'_> {
                 // plugin-invalidation.h: "the directory must be absolute".
                 return Err(Error::new(
                     ErrorKind::Malformed,
+                    READ,
                     "a source's directory is not absolute",
                 ));
             }

@@ -115,7 +115,8 @@ impl Iterator for PluginDescriptors<'_, '_> {
         self.next += 1;
         let missing = || {
             Error::malformed(
-                "read a descriptor: the factory has no descriptor for an index below its count",
+                "read a descriptor",
+                "the factory has no descriptor for an index below its count",
             )
         };
         let Some(get) = self.factory.vtable().get_plugin_descriptor else {

@@ -199,12 +199,19 @@ impl std::fmt::Debug for CoreBox {
     }
 }
 
-fn c_string(text: &str, reason: &'static str) -> Result<CString, Error> {
-    CString::new(text).map_err(|e| Error::with_source(ErrorKind::InvalidInput, reason, e))
+fn c_string(text: &str) -> Result<CString, Error> {
+    CString::new(text).map_err(|e| {
+        Error::with_source(
+            ErrorKind::InvalidInput,
+            "create a preset provider",
+            "an indexer string holds a NUL",
+            e,
+        )
+    })
 }
 
-fn optional_c(text: Option<&str>, reason: &'static str) -> Result<Option<CString>, Error> {
-    text.map(|t| c_string(t, reason)).transpose()
+fn optional_c(text: Option<&str>) -> Result<Option<CString>, Error> {
+    text.map(c_string).transpose()
 }
 
 fn ptr_of(text: &Option<CString>) -> *const c_char {
@@ -213,11 +220,10 @@ fn ptr_of(text: &Option<CString>) -> *const c_char {
 
 impl CoreBox {
     pub(crate) fn new(info: &IndexerInfo) -> Result<CoreBox, Error> {
-        let nul = "an indexer string holds a NUL";
-        let name = c_string(&info.name, nul)?;
-        let vendor = optional_c(info.vendor.as_deref(), nul)?;
-        let url = optional_c(info.url.as_deref(), nul)?;
-        let version = optional_c(info.version.as_deref(), nul)?;
+        let name = c_string(&info.name)?;
+        let vendor = optional_c(info.vendor.as_deref())?;
+        let url = optional_c(info.url.as_deref())?;
+        let version = optional_c(info.version.as_deref())?;
         let core = Box::new(Core {
             indexer: clap_preset_discovery_indexer {
                 clap_version: CLAP_VERSION,

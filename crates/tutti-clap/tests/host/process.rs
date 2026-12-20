@@ -550,10 +550,9 @@ fn a_plugin_without_start_processing_is_malformed_not_refused() {
     let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
     let error = audio.start_processing().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert!(
-        error.reason() == "the plugin has no start_processing",
-        "{}",
-        error
+    assert_eq!(
+        error.reason(),
+        "start processing: the plugin has no start_processing"
     );
     assert!(!audio.is_processing());
 }
@@ -573,5 +572,5 @@ fn a_plugin_without_process_is_malformed_not_refused() {
         .process(Process::<f32>::new(frames()).audio_outputs(&mut out))
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert!(error.reason() == "the plugin has no process", "{}", error);
+    assert_eq!(error.reason(), "process a block: the plugin has no process");
 }

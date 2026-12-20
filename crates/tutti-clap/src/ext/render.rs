@@ -143,7 +143,8 @@ impl<C: Main> PluginRender<'_, C> {
         let set = self.view.ext().set.ok_or_else(|| {
             Error::new(
                 ErrorKind::Malformed,
-                "set the render mode: the plugin has no set",
+                "set the render mode",
+                "the plugin has no set",
             )
         })?;
         // SAFETY: the plugin's own function, on the main thread.
@@ -152,7 +153,8 @@ impl<C: Main> PluginRender<'_, C> {
         } else {
             Err(Error::new(
                 ErrorKind::Refused,
-                "set the render mode: the plugin could not apply the render mode",
+                "set the render mode",
+                "the plugin could not apply the render mode",
             ))
         }
     }

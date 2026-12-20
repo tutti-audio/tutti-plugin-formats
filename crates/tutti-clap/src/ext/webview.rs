@@ -177,7 +177,7 @@ impl<'a, C: Main> PluginWebview<'a, C> {
                 &raw const raw,
             )
         };
-        stream.finish(accepted).ok()?;
+        stream.finish("read a webview resource", accepted).ok()?;
         let written: &'o [u8] = mime;
         let end = written.iter().position(|&b| b == 0)?;
         std::str::from_utf8(&written[..end]).ok()
@@ -191,14 +191,14 @@ impl<'a, C: Main> PluginWebview<'a, C> {
     /// [`ErrorKind::InvalidInput`], without calling the plugin, for a message over `u32::MAX` bytes;
     /// [`ErrorKind::Refused`] when the plugin returns false; [`ErrorKind::Malformed`] when it has no `receive`.
     pub fn receive(&mut self, message: &[u8]) -> Result<(), Error> {
+        const CALL: &str = "send a message to the plugin";
         let size = u32::try_from(message.len())
-            .map_err(|_| Error::new(ErrorKind::InvalidInput, "the message is too long"))?;
-        let refused = || Error::new(ErrorKind::Refused, "the plugin refused the message");
-        let receive = self
-            .view
-            .ext()
-            .receive
-            .ok_or_else(|| Error::new(ErrorKind::Malformed, "the plugin has no receive"))?;
+            .map_err(|_| Error::new(ErrorKind::InvalidInput, CALL, "the message is too long"))?;
+        let refused = || Error::new(ErrorKind::Refused, CALL, "the plugin refused the message");
+        let receive =
+            self.view.ext().receive.ok_or_else(|| {
+                Error::new(ErrorKind::Malformed, CALL, "the plugin has no receive")
+            })?;
         // SAFETY: the plugin's own function; `message` is readable for `size` bytes.
         if unsafe { receive(self.view.plugin(), message.as_ptr().cast(), size) } {
             Ok(())

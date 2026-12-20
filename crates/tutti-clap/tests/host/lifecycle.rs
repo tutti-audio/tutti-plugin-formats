@@ -156,10 +156,9 @@ fn close_gives_the_plugin_back_while_another_thread_holds_the_role() {
         .close()
         .expect_err("the role is held on another thread");
     assert_eq!(plugin.error().kind(), ErrorKind::Busy);
-    assert!(
-        plugin.error().reason().starts_with("close the plugin: "),
-        "{}",
-        plugin.error()
+    assert_eq!(
+        plugin.error().reason(),
+        "close the plugin: the plugin's audio-thread role or a background job is held"
     );
     let plugin = plugin.into_inner();
     assert!(
@@ -246,10 +245,9 @@ fn enter_on_the_plugins_own_thread_is_the_named_main_thread_error() {
     let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
     let error = processor.enter().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::MainThread);
-    assert!(
-        error.reason().starts_with("take the audio-thread role: "),
-        "{}",
-        error
+    assert_eq!(
+        error.reason(),
+        "take the audio-thread role: this is the plugin's own thread; take the role here with Plugin::enter_on_main_thread(&mut processor), or run the audio callback on another thread"
     );
     // Nothing was taken: `enter_on_main_thread` gets the role at once.
     drop(plugin.enter_on_main_thread(&mut processor).unwrap().0);
@@ -273,10 +271,9 @@ fn enter_on_main_thread_refuses_the_processor_of_another_plugin_and_of_an_ended_
         .enter_on_main_thread(&mut second_processor)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
-    assert!(
-        error.reason().starts_with("take the audio-thread role: "),
-        "{}",
-        error
+    assert_eq!(
+        error.reason(),
+        "take the audio-thread role: the processor belongs to another plugin or activation"
     );
     assert!(
         second.enter_on_main_thread(&mut second_processor).is_ok(),

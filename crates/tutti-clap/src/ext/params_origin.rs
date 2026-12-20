@@ -83,12 +83,12 @@ impl<C: Main> PluginParamsOrigin<'_, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, for an `IS_ENUM` parameter (params-origin.h:
-    /// the host must not ask for one); [`ErrorKind::Refused`] when the parameter has no origin (the plugin
-    /// returns false); [`ErrorKind::Unsupported`] when the plugin has no `get`;
-    /// [`ErrorKind::Malformed`] when the plugin answers a value that is not finite, outside
+    /// the host must not ask for one); [`ErrorKind::Refused`] when the plugin gives no origin for the
+    /// parameter (it returns false: a normal answer, not a fault);
+    /// [`ErrorKind::Malformed`] when the plugin has no `get`, or answers a value that is not finite, outside
     /// `[min_value, max_value]`, or not an integer for an `IS_STEPPED` parameter.
     pub fn get(&mut self, param: &ParamInfo) -> Result<f64, Error> {
-        let error = |kind, reason| Error::new(kind, reason);
+        let error = |kind, what| Error::new(kind, "read a parameter origin", what);
         if param.flags.contains(ParamInfoFlags::IS_ENUM) {
             return Err(error(
                 ErrorKind::InvalidInput,
@@ -96,18 +96,12 @@ impl<C: Main> PluginParamsOrigin<'_, C> {
             ));
         }
         let Some(get) = self.view.ext().get else {
-            return Err(error(
-                ErrorKind::Unsupported,
-                "read a parameter origin: the plugin has no get",
-            ));
+            return Err(error(ErrorKind::Malformed, "the plugin has no get"));
         };
         let mut value = 0.0;
         // SAFETY: the plugin's own function; `value` is a writable `f64`.
         if !unsafe { get(self.view.plugin(), param.id.get(), &raw mut value) } {
-            return Err(error(
-                ErrorKind::Refused,
-                "read a parameter origin: the parameter has no origin",
-            ));
+            return Err(error(ErrorKind::Refused, "the plugin gives no origin"));
         }
         let stepped = param.flags.contains(ParamInfoFlags::IS_STEPPED);
         if !value.is_finite()

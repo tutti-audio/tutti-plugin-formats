@@ -173,36 +173,54 @@ pub struct Error {
 }
 
 impl Error {
-    pub(crate) fn new(kind: ErrorKind, reason: impl Into<Cow<'static, str>>) -> Self {
+    /// An error of `kind` from the call `call`, whose reason reads `"<call>: <what>"`. The call is a required
+    /// argument, so a reason that does not name its call cannot be written.
+    pub(crate) fn new(kind: ErrorKind, call: &'static str, what: impl fmt::Display) -> Self {
         Self {
             kind,
-            reason: reason.into(),
+            reason: Cow::Owned(format!("{call}: {what}")),
             source: None,
         }
     }
 
+    /// An error whose whole reason is a literal, so that making it allocates nothing: for the audio thread.
+    /// Written through [`static_error!`], which joins the call and the text at compile time.
+    pub(crate) const fn borrowed(kind: ErrorKind, reason: &'static str) -> Self {
+        Self {
+            kind,
+            reason: Cow::Borrowed(reason),
+            source: None,
+        }
+    }
+
+    /// As [`new`](Self::new), with the error that caused it.
     pub(crate) fn with_source(
         kind: ErrorKind,
-        reason: impl Into<Cow<'static, str>>,
+        call: &'static str,
+        what: impl fmt::Display,
         source: impl StdError + Send + Sync + 'static,
     ) -> Self {
         Self {
-            kind,
-            reason: reason.into(),
             source: Some(Box::new(source)),
+            ..Self::new(kind, call, what)
         }
     }
 
     /// A plugin that broke a rule of CLAP's ABI or of a header.
-    pub(crate) fn malformed(reason: &'static str) -> Self {
-        Self::new(ErrorKind::Malformed, reason)
+    pub(crate) fn malformed(call: &'static str, what: impl fmt::Display) -> Self {
+        Self::new(ErrorKind::Malformed, call, what)
     }
 
     /// The error of a plugin or library whose `clap_version` is not compatible.
-    pub(crate) fn incompatible(reason: &'static str, found: Version) -> Self {
+    pub(crate) fn incompatible(
+        call: &'static str,
+        what: impl fmt::Display,
+        found: Version,
+    ) -> Self {
         Self::with_source(
             ErrorKind::Incompatible,
-            reason,
+            call,
+            what,
             IncompatibleVersion::new(found),
         )
     }
@@ -254,6 +272,15 @@ impl StdError for Error {
             .map(|e| e as &(dyn StdError + 'static))
     }
 }
+
+/// An [`Error`] of `kind` from the call `call` with the text `what`, both literals, joined at compile time into
+/// `"<call>: <what>"`: it allocates nothing, so the audio thread may make it.
+macro_rules! static_error {
+    ($kind:expr, $call:literal, $what:literal) => {
+        $crate::error::Error::borrowed($kind, concat!($call, ": ", $what))
+    };
+}
+pub(crate) use static_error;
 
 /// A call that consumed a plugin and did not happen: the plugin, and why.
 ///

@@ -382,7 +382,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     }
 
     fn read(&self, index: u32) -> Result<ParamInfo, Error> {
-        let malformed = |reason| Error::malformed(reason);
+        let malformed = |what| Error::malformed("read a parameter", what);
         let get =
             self.view.ext().get_info.ok_or_else(|| {
                 malformed("the plugin has no get_info for an index below its count")
@@ -471,21 +471,26 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, when `text` holds a NUL (CLAP's text is a C
-    /// string); [`ErrorKind::Refused`] when the plugin cannot read the text (or has no `text_to_value`).
+    /// string); [`ErrorKind::Refused`] when the plugin cannot read the text (it answers false);
+    /// [`ErrorKind::Malformed`] when it has no `text_to_value`.
     pub fn text_to_value(&self, id: ParamId, text: &str) -> Result<f64, Error> {
         let text = CString::new(text).map_err(|_| {
             Error::new(
                 ErrorKind::InvalidInput,
-                "convert parameter text: the text holds a NUL",
+                "convert parameter text",
+                "the text holds a NUL",
             )
         })?;
         let refused = || {
             Error::new(
                 ErrorKind::Refused,
-                "convert parameter text: the plugin cannot read the text",
+                "convert parameter text",
+                "the plugin cannot read the text",
             )
         };
-        let convert = self.view.ext().text_to_value.ok_or_else(refused)?;
+        let convert = self.view.ext().text_to_value.ok_or_else(|| {
+            Error::malformed("convert parameter text", "the plugin has no text_to_value")
+        })?;
         let mut value = 0.0;
         // SAFETY: the plugin's own function; `text` is NUL-terminated and `value` is writable.
         unsafe { convert(self.view.plugin(), id.get(), text.as_ptr(), &raw mut value) }
@@ -494,8 +499,8 @@ impl<'a, C: Main> PluginParams<'a, C> {
     }
 }
 
-fn no_flush(kind: ErrorKind, reason: &'static str) -> Error {
-    Error::new(kind, reason)
+fn no_flush(kind: ErrorKind, what: &'static str) -> Error {
+    Error::new(kind, "flush the parameters", what)
 }
 
 impl PluginParams<'_, Inactive> {

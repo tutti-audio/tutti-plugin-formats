@@ -119,12 +119,8 @@ impl ScratchPool {
     /// [`ErrorKind::InvalidInput`] when `bytes` is 0 or above `u32::MAX` (CLAP's `reserve` takes a `u32`),
     /// `slots` is 0, or the memory cannot be allocated.
     pub fn new(bytes: usize, slots: usize) -> Result<ScratchPool, Error> {
-        let invalid = |reason: &str| {
-            Error::new(
-                ErrorKind::InvalidInput,
-                format!("create a scratch pool: {reason}"),
-            )
-        };
+        let invalid =
+            |what: &str| Error::new(ErrorKind::InvalidInput, "create a scratch pool", what);
         if bytes == 0 || u32::try_from(bytes).is_err() {
             return Err(invalid("the size is outside 1..=u32::MAX"));
         }
@@ -139,7 +135,8 @@ impl ScratchPool {
         memory.try_reserve_exact(total).map_err(|e| {
             Error::with_source(
                 ErrorKind::InvalidInput,
-                "create a scratch pool: the pool needs more memory than there is",
+                "create a scratch pool",
+                "the pool needs more memory than there is",
                 e,
             )
         })?;

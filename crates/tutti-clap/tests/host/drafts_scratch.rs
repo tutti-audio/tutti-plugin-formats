@@ -380,28 +380,36 @@ fn a_task_on_another_thread_is_a_call_of_its_own_with_its_own_slot() {
 #[test]
 fn a_scratch_pool_refuses_what_cannot_be_made_with_a_named_error() {
     let max = u32::MAX as usize;
-    // (bytes, slots, whether the error has a source)
+    let size = "create a scratch pool: the size is outside 1..=u32::MAX";
+    let no_slot = "create a scratch pool: the pool needs a slot";
+    // (bytes, slots, whether the error has a source, the reason)
     let mut cases = vec![
-        (0, 4, false),
-        (1, 0, false),
-        (0, 0, false),
+        (0, 4, false, size),
+        (1, 0, false, no_slot),
+        (0, 0, false, size),
         // `stride * slots` overflows.
-        (max, usize::MAX, false),
+        (
+            max,
+            usize::MAX,
+            false,
+            "create a scratch pool: the pool is too large",
+        ),
     ];
     #[cfg(target_pointer_width = "64")]
     {
-        cases.push((max + 1, 1, false));
+        cases.push((max + 1, 1, false, size));
         // 2^28 chunks of 16 bytes a slot, 2^30 slots: 2^62 bytes, which no allocator has.
-        cases.push((max, 1 << 30, true));
+        cases.push((
+            max,
+            1 << 30,
+            true,
+            "create a scratch pool: the pool needs more memory than there is",
+        ));
     }
-    for (bytes, slots, source) in cases {
+    for (bytes, slots, source, reason) in cases {
         let error = ScratchPool::new(bytes, slots).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{bytes} x {slots}");
-        assert!(
-            error.reason().starts_with("create a scratch pool: "),
-            "{}",
-            error
-        );
+        assert_eq!(error.reason(), reason, "{bytes} x {slots}");
         assert_eq!(
             error.source().is_some(),
             source,

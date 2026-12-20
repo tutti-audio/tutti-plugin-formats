@@ -54,11 +54,15 @@ impl UniversalPluginId {
     /// # Safety
     ///
     /// `raw`'s strings are null or NUL-terminated and live for the call.
-    pub(crate) unsafe fn read(raw: &clap_universal_plugin_id) -> Result<Self, Error> {
+    pub(crate) unsafe fn read(
+        call: &'static str,
+        raw: &clap_universal_plugin_id,
+    ) -> Result<Self, Error> {
         let text = |s: *const c_char| -> Result<String, Error> {
             if s.is_null() {
                 return Err(Error::new(
                     ErrorKind::Malformed,
+                    call,
                     "a universal plugin id has no abi or id",
                 ));
             }
@@ -69,6 +73,7 @@ impl UniversalPluginId {
                 .map_err(|e| {
                     Error::with_source(
                         ErrorKind::Malformed,
+                        call,
                         "a universal plugin id is not UTF-8",
                         e,
                     )

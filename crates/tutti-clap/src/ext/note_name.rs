@@ -123,7 +123,7 @@ impl<'a, C: Main> PluginNoteName<'a, C> {
     }
 
     fn read(&self, index: u32) -> Result<NoteName, Error> {
-        let malformed = |reason| Error::malformed(reason);
+        let malformed = |what| Error::malformed("read a note name", what);
         let get = self
             .view
             .ext()

@@ -132,7 +132,10 @@ fn main_port(
     }
     // SAFETY: the plugin's `port_type` is null or a NUL-terminated string it keeps for the call.
     let port_type = unsafe { PortType::read(raw) }.map_err(|_| {
-        Error::malformed("read an audio ports configuration: a main port's type is not UTF-8")
+        Error::malformed(
+            "read an audio ports configuration",
+            "a main port's type is not UTF-8",
+        )
     })?;
     Ok(Some(MainPort {
         channel_count: channels,
@@ -163,7 +166,7 @@ impl<'a> PluginAudioPortsConfig<'a, Inactive> {
     }
 
     fn read(&self, index: u32) -> Result<AudioPortsConfig, Error> {
-        let malformed = |reason| Error::malformed(reason);
+        let malformed = |what| Error::malformed("read an audio ports config", what);
         let get = self
             .view
             .ext()
@@ -217,13 +220,15 @@ impl<'a> PluginAudioPortsConfig<'a, Inactive> {
         let refused = || {
             Error::new(
                 ErrorKind::Refused,
-                "select an audio ports configuration: the plugin refused to select the configuration",
+                "select an audio ports configuration",
+                "the plugin refused to select the configuration",
             )
         };
         let select = self.view.ext().select.ok_or_else(|| {
             Error::new(
                 ErrorKind::Malformed,
-                "select an audio ports configuration: the plugin has no select",
+                "select an audio ports configuration",
+                "the plugin has no select",
             )
         })?;
         // SAFETY: the plugin's own function, on the main thread with the plugin deactivated (the view
@@ -336,7 +341,8 @@ impl<C: Main> PluginAudioPortsConfigInfo<'_, C> {
         let Some(get) = self.view.ext().get else {
             return Err(Error::new(
                 ErrorKind::Malformed,
-                "read an audio port of a configuration: the plugin has no get",
+                "read an audio port of a configuration",
+                "the plugin has no get",
             ));
         };
         let mut info = EMPTY_INFO;
@@ -353,7 +359,8 @@ impl<C: Main> PluginAudioPortsConfigInfo<'_, C> {
         if !found {
             return Err(Error::new(
                 ErrorKind::NotFound,
-                "read an audio port of a configuration: the plugin has no such port",
+                "read an audio port of a configuration",
+                "the plugin has no such port",
             ));
         }
         AudioPortInfo::read(&info)

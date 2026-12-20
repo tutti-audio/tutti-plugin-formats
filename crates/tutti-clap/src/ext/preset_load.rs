@@ -153,13 +153,9 @@ pub(crate) unsafe fn optional_c_text(text: *const c_char) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn invalid(reason: &'static str) -> Error {
-    Error::new(ErrorKind::InvalidInput, reason)
-}
-
-/// A path as a C string; `InvalidInput` of `operation` when it holds a NUL (or, off unix, is not UTF-8).
-pub(crate) fn path_to_c(path: &Path) -> Result<CString, Error> {
-    let invalid = |reason| Error::new(ErrorKind::InvalidInput, reason);
+/// A path as a C string; `InvalidInput` of `call` when it holds a NUL (or, off unix, is not UTF-8).
+pub(crate) fn path_to_c(call: &'static str, path: &Path) -> Result<CString, Error> {
+    let invalid = |what| Error::new(ErrorKind::InvalidInput, call, what);
     #[cfg(unix)]
     let bytes = {
         use std::os::unix::ffi::OsStrExt;
@@ -210,18 +206,28 @@ impl<C: Main> PluginPresetLoad<'_, C> {
         load_key: Option<&str>,
     ) -> Result<(), Error> {
         let (kind, path) = match location {
-            PresetLocation::File(path) => {
-                (CLAP_PRESET_DISCOVERY_LOCATION_FILE, Some(path_to_c(path)?))
-            }
+            PresetLocation::File(path) => (
+                CLAP_PRESET_DISCOVERY_LOCATION_FILE,
+                Some(path_to_c("load a preset", path)?),
+            ),
             PresetLocation::Plugin => (CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, None),
         };
         let key = load_key
-            .map(|k| CString::new(k).map_err(|_| invalid("the load key holds a NUL")))
+            .map(|k| {
+                CString::new(k).map_err(|_| {
+                    Error::new(
+                        ErrorKind::InvalidInput,
+                        "load a preset",
+                        "the load key holds a NUL",
+                    )
+                })
+            })
             .transpose()?;
         let Some(from_location) = self.view.ext().from_location else {
             return Err(Error::new(
                 ErrorKind::Malformed,
-                "load a preset: the plugin has no from_location",
+                "load a preset",
+                "the plugin has no from_location",
             ));
         };
         // SAFETY: the plugin's own function, on the main thread; the strings, when given, outlive the call.
@@ -238,7 +244,8 @@ impl<C: Main> PluginPresetLoad<'_, C> {
         } else {
             Err(Error::new(
                 ErrorKind::Refused,
-                "load a preset: the plugin could not load the preset",
+                "load a preset",
+                "the plugin could not load the preset",
             ))
         }
     }

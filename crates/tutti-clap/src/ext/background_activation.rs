@@ -191,12 +191,14 @@ impl ActivateJob {
         let outcome = if shared.is_audio_thread() {
             Err(Error::new(
                 ErrorKind::Busy,
-                "activate: the job ran on a thread that holds the plugin's audio-thread role",
+                "activate",
+                "the job ran on a thread that holds the plugin's audio-thread role",
             ))
         } else if state.closed {
             Err(Error::new(
                 ErrorKind::Gone,
-                "activate: the plugin was closed before the job ran",
+                "activate",
+                "the plugin was closed before the job ran",
             ))
         } else {
             job.begin();
@@ -213,7 +215,8 @@ impl ActivateJob {
                 shared.release_scratch();
                 Err(Error::new(
                     ErrorKind::Refused,
-                    "activate: the plugin refused to activate",
+                    "activate",
+                    "the plugin refused to activate",
                 ))
             }
         };
@@ -280,12 +283,14 @@ impl DeactivateJob {
         let outcome = if shared.is_audio_thread() {
             Err(Error::new(
                 ErrorKind::Busy,
-                "deactivate: the job ran on a thread that holds the plugin's audio-thread role",
+                "deactivate",
+                "the job ran on a thread that holds the plugin's audio-thread role",
             ))
         } else if state.closed {
             Err(Error::new(
                 ErrorKind::Gone,
-                "deactivate: the plugin was closed before the job ran",
+                "deactivate",
+                "the plugin was closed before the job ran",
             ))
         } else {
             job.begin();

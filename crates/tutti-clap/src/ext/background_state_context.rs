@@ -96,8 +96,12 @@ impl Drop for StateSlot {
     }
 }
 
-fn gone() -> Error {
-    Error::new(ErrorKind::Gone, "the plugin was closed before the job ran")
+fn gone(call: &'static str) -> Error {
+    Error::new(
+        ErrorKind::Gone,
+        call,
+        "the plugin was closed before the job ran",
+    )
 }
 
 /// A state save to run on a background thread, writing to a `W`: made by
@@ -153,7 +157,7 @@ impl<W: Write + Send> SaveJob<W> {
         } = self;
         let state = job.call.lock();
         if state.closed {
-            return (writer, Err(gone()));
+            return (writer, Err(gone("save the state in the background")));
         }
         job.begin();
         let result = {
@@ -162,7 +166,7 @@ impl<W: Write + Send> SaveJob<W> {
             // SAFETY: the plugin's own function, `[background-thread]`; `raw` and the stream it points at
             // outlive the call, and the lease keeps the instance alive.
             let accepted = unsafe { call(plugin.0.as_ptr(), &raw const raw, context.into()) };
-            stream.finish(accepted)
+            stream.finish("save the state in the background", accepted)
         };
         job.end();
         drop(state);
@@ -212,7 +216,7 @@ impl<R: Read + Send> LoadJob<R> {
         } = self;
         let state = job.call.lock();
         if state.closed {
-            return (reader, Err(gone()));
+            return (reader, Err(gone("load the state in the background")));
         }
         job.begin();
         let result = {
@@ -220,7 +224,7 @@ impl<R: Read + Send> LoadJob<R> {
             let raw = stream.c_stream();
             // SAFETY: as in `SaveJob::run`.
             let accepted = unsafe { call(plugin.0.as_ptr(), &raw const raw, context.into()) };
-            stream.finish(accepted)
+            stream.finish("load the state in the background", accepted)
         };
         job.end();
         drop(state);

@@ -178,7 +178,8 @@ impl MainState {
                 None => {
                     return Err(Error::new(
                         ErrorKind::InvalidInput,
-                        "update track info: the plugin has seen the most distinct port types it can keep",
+                        "update track info",
+                        "the plugin has seen the most distinct port types it can keep",
                     ));
                 }
             };

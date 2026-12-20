@@ -211,8 +211,8 @@ impl ProjectLocationElement {
 }
 
 impl ProjectLocationElement {
-    fn to_c(&self) -> Result<clap_project_location_element, Error> {
-        let invalid = |reason| Error::new(ErrorKind::InvalidInput, reason);
+    fn to_c(&self, call: &'static str) -> Result<clap_project_location_element, Error> {
+        let invalid = |what| Error::new(ErrorKind::InvalidInput, call, what);
         let track_kind = match (self.kind, self.track_kind) {
             (LocationKind::Track, Some(kind)) => kind.into(),
             (LocationKind::Track, None) => return Err(invalid("a track needs its track kind")),
@@ -289,15 +289,22 @@ impl<C: Main> PluginProjectLocation<'_, C> {
     pub fn set(&mut self, path: &[ProjectLocationElement]) -> Result<(), Error> {
         let elements = path
             .iter()
-            .map(ProjectLocationElement::to_c)
+            .map(|element| element.to_c("set the project location"))
             .collect::<Result<Vec<_>, _>>()?;
-        let count = u32::try_from(elements.len())
-            .map_err(|_| Error::new(ErrorKind::InvalidInput, "too many elements"))?;
-        let set = self
-            .view
-            .ext()
-            .set
-            .ok_or_else(|| Error::new(ErrorKind::Malformed, "the plugin has no set"))?;
+        let count = u32::try_from(elements.len()).map_err(|_| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                "set the project location",
+                "too many elements",
+            )
+        })?;
+        let set = self.view.ext().set.ok_or_else(|| {
+            Error::new(
+                ErrorKind::Malformed,
+                "set the project location",
+                "the plugin has no set",
+            )
+        })?;
         // SAFETY: the plugin's own function; `elements` is readable for `count` and lives until it returns.
         unsafe { set(self.view.plugin(), elements.as_ptr(), count) };
         Ok(())

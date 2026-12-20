@@ -277,7 +277,7 @@ impl Iterator for Triggers<'_> {
         }
         let index = self.next;
         self.next += 1;
-        let refused = |kind, reason| Error::new(kind, reason);
+        let refused = |kind, what| Error::new(kind, "read a trigger", what);
         let Some(get) = self.ext.get_info else {
             return Some(Err(refused(
                 ErrorKind::Malformed,
@@ -301,7 +301,7 @@ impl Iterator for Triggers<'_> {
                 "the plugin refused a trigger it counted",
             )));
         }
-        let invalid = |reason| Error::new(ErrorKind::Malformed, reason);
+        let invalid = |what| Error::new(ErrorKind::Malformed, "read a trigger", what);
         let info = (|| {
             Some(TriggerInfo {
                 id: Id::new(raw.id)?,

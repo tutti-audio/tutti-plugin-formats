@@ -140,13 +140,15 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
         if self.shared.state_busy.is_held() {
             return Err(Error::new(
                 ErrorKind::Busy,
-                "save the state for a context: a background save or load holds the plugin's state",
+                "save the state for a context",
+                "a background save or load holds the plugin's state",
             ));
         }
         let Some(save) = self.view.ext().save else {
             return Err(Error::new(
                 ErrorKind::Malformed,
-                "save the state for a context: the plugin has no save",
+                "save the state for a context",
+                "the plugin has no save",
             ));
         };
         let stream = OutStream::new(out, self.shared);
@@ -154,7 +156,7 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
         // SAFETY: the plugin's own function, on the main thread; `raw` and the `stream` it points at outlive
         // the call.
         let accepted = unsafe { save(self.view.plugin(), &raw const raw, context.into()) };
-        stream.finish(accepted)
+        stream.finish("save the state for a context", accepted)
     }
 
     /// Loads the plugin state from `input` for `context` (`[main-thread]`); the state may have been saved
@@ -168,19 +170,21 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
         if self.shared.state_busy.is_held() {
             return Err(Error::new(
                 ErrorKind::Busy,
-                "load the state for a context: a background save or load holds the plugin's state",
+                "load the state for a context",
+                "a background save or load holds the plugin's state",
             ));
         }
         let Some(load) = self.view.ext().load else {
             return Err(Error::new(
                 ErrorKind::Malformed,
-                "load the state for a context: the plugin has no load",
+                "load the state for a context",
+                "the plugin has no load",
             ));
         };
         let stream = InStream::new(input, self.shared);
         let raw = stream.c_stream();
         // SAFETY: as `save`.
         let accepted = unsafe { load(self.view.plugin(), &raw const raw, context.into()) };
-        stream.finish(accepted)
+        stream.finish("load the state for a context", accepted)
     }
 }

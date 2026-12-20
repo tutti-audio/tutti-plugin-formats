@@ -150,6 +150,7 @@ impl<'a> Core<'a> {
     /// The end of the operation: the first failure is its error, else `accepted` decides.
     fn finish(
         self,
+        call: &'static str,
         accepted: bool,
         reasons: (&'static str, &'static str, &'static str),
     ) -> Result<(), Error> {
@@ -157,19 +158,23 @@ impl<'a> Core<'a> {
         if self.foreign.load(Ordering::Acquire) {
             return Err(Error::new(
                 ErrorKind::Malformed,
+                call,
                 "the plugin used the stream from another thread",
             ));
         }
         match self.failure.into_inner() {
-            Some(Failure::Io(error)) => Err(Error::with_source(ErrorKind::Io, io_reason, error)),
-            Some(Failure::Misused(what)) => Err(Error::new(ErrorKind::Malformed, what)),
+            Some(Failure::Io(error)) => {
+                Err(Error::with_source(ErrorKind::Io, call, io_reason, error))
+            }
+            Some(Failure::Misused(what)) => Err(Error::new(ErrorKind::Malformed, call, what)),
             Some(Failure::Panicked(message)) => Err(Error::with_source(
                 ErrorKind::Panicked,
+                call,
                 panic_reason,
                 message,
             )),
             None if accepted => Ok(()),
-            None => Err(Error::new(ErrorKind::Refused, refused_reason)),
+            None => Err(Error::new(ErrorKind::Refused, call, refused_reason)),
         }
     }
 }
@@ -214,14 +219,15 @@ impl<'a> OutStream<'a> {
         }
     }
 
-    /// Ends the operation the plugin answered `accepted` to.
-    pub(crate) fn finish(self, accepted: bool) -> Result<(), Error> {
+    /// Ends `call`, which the plugin answered `accepted` to.
+    pub(crate) fn finish(self, call: &'static str, accepted: bool) -> Result<(), Error> {
         self.core.finish(
+            call,
             accepted,
             (
                 "the writer failed",
                 "the writer panicked",
-                "the plugin refused to save",
+                "the plugin refused it",
             ),
         )
     }
@@ -311,14 +317,15 @@ impl<'a> InStream<'a> {
         }
     }
 
-    /// Ends the operation the plugin answered `accepted` to.
-    pub(crate) fn finish(self, accepted: bool) -> Result<(), Error> {
+    /// Ends `call`, which the plugin answered `accepted` to.
+    pub(crate) fn finish(self, call: &'static str, accepted: bool) -> Result<(), Error> {
         self.core.finish(
+            call,
             accepted,
             (
                 "the reader failed",
                 "the reader panicked",
-                "the plugin refused to load",
+                "the plugin refused it",
             ),
         )
     }

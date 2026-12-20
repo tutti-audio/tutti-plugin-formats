@@ -614,6 +614,7 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
         let Some(call) = self.view.ext().populate else {
             return Err(Error::new(
                 ErrorKind::Malformed,
+                "populate a context menu",
                 "the plugin has no populate",
             ));
         };
@@ -636,8 +637,13 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
                 &raw const c_builder,
             )
         };
-        done.then_some(())
-            .ok_or_else(|| Error::new(ErrorKind::Refused, "the plugin refused to populate"))
+        done.then_some(()).ok_or_else(|| {
+            Error::new(
+                ErrorKind::Refused,
+                "populate a context menu",
+                "the plugin returned false",
+            )
+        })
     }
 
     /// Performs the plugin's action `action_id`, which an earlier [`populate`](Self::populate) gave the app
@@ -652,11 +658,13 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
         action_id: Id,
     ) -> Result<(), Error> {
         let c_target = target_to_c(target);
-        let call = self
-            .view
-            .ext()
-            .perform
-            .ok_or_else(|| Error::new(ErrorKind::Malformed, "the plugin has no perform"))?;
+        let call = self.view.ext().perform.ok_or_else(|| {
+            Error::new(
+                ErrorKind::Malformed,
+                "perform a context menu action",
+                "the plugin has no perform",
+            )
+        })?;
         // SAFETY: the plugin's own function, on the main thread; the target is null or `c_target`.
         let done = unsafe {
             call(
@@ -665,8 +673,13 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
                 action_id.get(),
             )
         };
-        done.then_some(())
-            .ok_or_else(|| Error::new(ErrorKind::Refused, "the plugin refused to perform"))
+        done.then_some(()).ok_or_else(|| {
+            Error::new(
+                ErrorKind::Refused,
+                "perform a context menu action",
+                "the plugin returned false",
+            )
+        })
     }
 }
 
