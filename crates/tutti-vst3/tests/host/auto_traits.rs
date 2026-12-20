@@ -19,6 +19,7 @@ use tutti_vst3::factory::{ClassInfo, Factory, FactoryInfo};
 use tutti_vst3::host::{Host, HostEvent, Notices};
 use tutti_vst3::id::{ClassId, InterfaceId, SpeakerMask};
 use tutti_vst3::module::Module;
+#[cfg(feature = "moduleinfo")]
 use tutti_vst3::moduleinfo::ModuleInfo;
 use tutti_vst3::param_changes::{ParamPoint, ParamQueue};
 use tutti_vst3::plugin::{
@@ -134,7 +135,6 @@ fn the_processor_the_errors_and_the_plain_data_cross_threads() {
         SpeakerMask => (true, true);
         ClassId => (true, true);
         InterfaceId => (true, true);
-        ModuleInfo => (true, true);
         SearchEnv => (true, true);
         GuiNotices => (true, true);
     });
@@ -146,5 +146,13 @@ fn a_block_and_its_lists_move_to_the_audio_thread_but_are_not_shared() {
         OutEvents => (true, false);
         Process<'static, 'static, 'static, f32> => (true, false);
         DataJob => (true, false);
+    });
+}
+
+#[cfg(feature = "moduleinfo")]
+#[test]
+fn a_parsed_module_info_crosses_threads() {
+    check(rows! {
+        ModuleInfo => (true, true);
     });
 }
