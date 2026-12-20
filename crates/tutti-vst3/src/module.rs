@@ -1,0 +1,531 @@
+//! Loading a VST 3 module: the SDK's `public.sdk/source/vst/hosting/module*.{cpp,h}`.
+//!
+//! [`Module::open`] loads a library (a `.vst3` bundle directory or a plain library file), runs the platform's
+//! entry hook once and takes the plugin factory; [`Module::factory`] reads it. The entry hook is
+//! `ModuleEntry` on Linux, `bundleEntry` on macOS (both mandatory) and `InitDll` on Windows (optional); the
+//! exit hook runs once when the last holder drops. A second `open` of the same path shares the first
+//! one's library and factory. Scanning for plugins is the app's: the binding names where a bundle's binary
+//! lives ([`bundle::module_binary`]) and nothing else.
+//!
+//! **Threads.** A `Module` is `Send + Sync`: it is a holder count and a path. The entry hook runs in `open`,
+//! which takes a [`MainThreadMarker`]. The SDK states no thread for the exit hook, so the binding runs it
+//! on the main thread: when the last holder drops on any other thread the library stays loaded, parked on a
+//! list, until the next main-thread call that holds a marker ([`Module::open`], [`Module::factory`] or the
+//! drop of a `Plugin` on the main thread) finishes it.
+//!
+//! # Trust
+//!
+//! Loading a library runs its initializers, and a plugin is native code that can do anything the process
+//! can: the app decides which libraries to open.
+
+use std::collections::BTreeMap;
+use std::ffi::c_void;
+use std::mem::ManuallyDrop;
+use std::path::{Path, PathBuf};
+use std::ptr::NonNull;
+use std::sync::{Arc, OnceLock};
+
+use libloading::Library;
+use tutti_rt_lock::Mutex;
+use tutti_rt_main_thread::MainThreadMarker;
+use tutti_vst3_sys::ComWrapper;
+use tutti_vst3_sys::Steinberg::IPluginFactory;
+
+use crate::callbacks::FactoryContext;
+use crate::error::{Error, ErrorKind, Operation};
+use crate::factory::Factory;
+
+static TABLE: Mutex<BTreeMap<PathBuf, Arc<PathSlot>>> = Mutex::new(BTreeMap::new());
+static PENDING: Mutex<Vec<Arc<ModuleData>>> = Mutex::new(Vec::new());
+
+impl std::fmt::Debug for PathSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PathSlot").finish_non_exhaustive()
+    }
+}
+
+struct PathSlot {
+    state: Mutex<SlotState>,
+}
+
+struct SlotState {
+    data: Option<Arc<ModuleData>>,
+    holders: usize,
+}
+
+type ExitFn = unsafe extern "C" fn() -> bool;
+
+/// The loaded library, its factory and its exit hook.
+pub(crate) struct ModuleData {
+    path: PathBuf,
+    factory: NonNull<IPluginFactory>,
+    exit: Option<ExitFn>,
+    context: OnceLock<ComWrapper<FactoryContext>>,
+    library: Option<Library>,
+}
+
+// SAFETY: `factory` is an owned reference to the plugin's factory, which VST 3 makes callable from any thread
+// (a factory is thread-safe by the SDK's contract); `exit` is a function of the loaded library, which
+// `library` keeps loaded; both are touched only under the slot's lock or after the last holder is gone.
+unsafe impl Send for ModuleData {}
+// SAFETY: as above; the struct is read-only after it is made.
+unsafe impl Sync for ModuleData {}
+
+impl std::fmt::Debug for ModuleData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModuleData")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ModuleData {
+    pub(crate) fn factory_ptr(&self) -> *mut IPluginFactory {
+        self.factory.as_ptr()
+    }
+
+    pub(crate) fn host_context(&self) -> &ComWrapper<FactoryContext> {
+        self.context.get_or_init(|| ComWrapper::new(FactoryContext))
+    }
+
+    /// Releases the factory, runs the exit hook and unloads: on the main thread.
+    fn finish(mut self: Arc<Self>) {
+        let Some(data) = Arc::get_mut(&mut self) else {
+            // A `Factory` still borrows it: leave it for the next drain.
+            PENDING.lock().push(self);
+            return;
+        };
+        // SAFETY: the factory pointer is an owned reference from `GetPluginFactory`, released once.
+        unsafe {
+            let ptr = data.factory.as_ptr();
+            ((*(*ptr).vtbl).base.release)(ptr.cast());
+        }
+        data.context.take();
+        if let Some(exit) = data.exit {
+            // SAFETY: the exit hook of the loaded library, called once after the factory is released.
+            unsafe { exit() };
+        }
+        drop(data.library.take());
+    }
+}
+
+/// Finishes the modules whose last holder dropped off the main thread.
+pub(crate) fn drain_pending(_main: MainThreadMarker) {
+    let parked = std::mem::take(&mut *PENDING.lock());
+    for data in parked {
+        data.finish();
+    }
+}
+
+/// A loaded VST 3 module.
+///
+/// `Clone` adds a holder; every plugin holds one, so the library outlives its instances.
+#[derive(Debug)]
+pub struct Module {
+    pub(crate) data: ManuallyDrop<Arc<ModuleData>>,
+    slot: Arc<PathSlot>,
+}
+
+fn io_error(
+    kind: ErrorKind,
+    reason: &'static str,
+    source: impl std::error::Error + Send + Sync + 'static,
+) -> Error {
+    Error::with_source(Operation::Open, kind, reason, source)
+}
+
+impl Module {
+    /// Opens the module at `path`: a `.vst3` bundle directory or a library file.
+    ///
+    /// The entry hook (`ModuleEntry`, `bundleEntry` or `InitDll`) runs once when the first `Module` of a
+    /// path opens, under that path's own lock; a second `open` of the path waits for it and shares the
+    /// result. A module whose entry hook fails is unloaded.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::Io`]: the path cannot be resolved or the library cannot be loaded.
+    /// - [`ErrorKind::Incompatible`]: the library has no mandatory entry or exit hook, or no
+    ///   `GetPluginFactory`: it is not a VST 3 module.
+    /// - [`ErrorKind::Refused`]: the entry hook answered `false`.
+    /// - [`ErrorKind::Malformed`]: `GetPluginFactory` answered null.
+    /// - [`ErrorKind::InvalidInput`]: the path is not UTF-8 or holds a NUL.
+    pub fn open(main: MainThreadMarker, path: impl AsRef<Path>) -> Result<Module, Error> {
+        drain_pending(main);
+        let path = std::fs::canonicalize(path.as_ref())
+            .map_err(|e| io_error(ErrorKind::Io, "the module path cannot be resolved", e))?;
+        let slot = Arc::clone(TABLE.lock().entry(path.clone()).or_insert_with(|| {
+            Arc::new(PathSlot {
+                state: Mutex::new(SlotState {
+                    data: None,
+                    holders: 0,
+                }),
+            })
+        }));
+        // From here the path's own lock is held, across the entry hook.
+        let mut state = slot.state.lock();
+        if let Some(data) = state.data.clone() {
+            state.holders += 1;
+            return Ok(Module {
+                data: ManuallyDrop::new(data),
+                slot: Arc::clone(&slot),
+            });
+        }
+        let data = match load(&path) {
+            Ok(data) => data,
+            Err(error) => {
+                drop(state);
+                release_slot(&path, &slot);
+                return Err(error);
+            }
+        };
+        let data = Arc::new(data);
+        state.data = Some(Arc::clone(&data));
+        state.holders = 1;
+        drop(state);
+        Ok(Module {
+            data: ManuallyDrop::new(data),
+            slot,
+        })
+    }
+
+    /// The module's canonical path.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.data.path
+    }
+
+    /// The module's factory. The first use of a module's factory calls `setHostContext` with a static
+    /// context that answers `IHostApplication` only and carries no per-host state: a plugin that asks it
+    /// for `IRunLoop` gets `kNoInterface` (the run loop reaches a plugin through its per-instance context).
+    #[must_use]
+    pub fn factory(&self, main: MainThreadMarker) -> Factory<'_> {
+        drain_pending(main);
+        Factory::new(self, main)
+    }
+
+    /// The module's `IPluginFactory` as an opaque pointer, for a plugin interface the binding has no safe
+    /// method for. The reference is the module's: it is valid while the module lives, and the caller adds a
+    /// reference of its own to keep it.
+    #[must_use]
+    pub fn raw_factory(&self, main: MainThreadMarker) -> NonNull<c_void> {
+        drain_pending(main);
+        self.data.factory.cast()
+    }
+}
+
+impl Clone for Module {
+    fn clone(&self) -> Self {
+        self.slot.state.lock().holders += 1;
+        Module {
+            data: ManuallyDrop::new(Arc::clone(&self.data)),
+            slot: Arc::clone(&self.slot),
+        }
+    }
+}
+
+impl Drop for Module {
+    fn drop(&mut self) {
+        let mut state = self.slot.state.lock();
+        state.holders -= 1;
+        let last = state.holders == 0;
+        let held = if last { state.data.take() } else { None };
+        drop(state);
+        if !last {
+            // SAFETY: `data` is dropped once, here, and never used again.
+            unsafe { ManuallyDrop::drop(&mut self.data) };
+            return;
+        }
+        release_slot(&self.data.path, &self.slot);
+        drop(held);
+        // SAFETY: `data` is taken once, here, and never used again.
+        let data = unsafe { ManuallyDrop::take(&mut self.data) };
+        // Last holder: the exit hook runs on the main thread, here or at the next main-thread call.
+        if MainThreadMarker::new().is_some() {
+            data.finish();
+        } else {
+            PENDING.lock().push(data);
+        }
+    }
+}
+
+/// The names of the entry and exit hooks of this OS.
+#[cfg(target_os = "linux")]
+const HOOKS: (&[u8], &[u8], bool) = (b"ModuleEntry\0", b"ModuleExit\0", true);
+#[cfg(target_os = "macos")]
+const HOOKS: (&[u8], &[u8], bool) = (b"bundleEntry\0", b"bundleExit\0", true);
+#[cfg(windows)]
+const HOOKS: (&[u8], &[u8], bool) = (b"InitDll\0", b"ExitDll\0", false);
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+const HOOKS: (&[u8], &[u8], bool) = (b"ModuleEntry\0", b"ModuleExit\0", true);
+
+/// The file to load for `path`: the binary of a bundle directory, else the path itself.
+fn library_file(path: &Path) -> Result<PathBuf, Error> {
+    if path.is_dir() {
+        bundle::module_binary(path)
+    } else {
+        Ok(path.to_path_buf())
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod cf {
+    //! The `CFBundleRef` `bundleEntry` is given.
+
+    use std::ffi::c_void;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFURLCreateFromFileSystemRepresentation(
+            allocator: *const c_void,
+            buffer: *const u8,
+            len: isize,
+            is_directory: u8,
+        ) -> *const c_void;
+        fn CFBundleCreate(allocator: *const c_void, url: *const c_void) -> *const c_void;
+        fn CFRelease(object: *const c_void);
+    }
+
+    /// An owned `CFBundleRef` of the bundle at `path` (null when it is not a bundle).
+    pub(super) struct Bundle(pub(super) *const c_void);
+
+    impl Bundle {
+        pub(super) fn new(path: &Path) -> Bundle {
+            let bytes = path.as_os_str().as_bytes();
+            // SAFETY: the buffer is `bytes.len()` readable bytes; the URL is released below.
+            let url = unsafe {
+                CFURLCreateFromFileSystemRepresentation(
+                    std::ptr::null(),
+                    bytes.as_ptr(),
+                    bytes.len() as isize,
+                    1,
+                )
+            };
+            if url.is_null() {
+                return Bundle(std::ptr::null());
+            }
+            // SAFETY: `url` is a live CFURL.
+            let bundle = unsafe { CFBundleCreate(std::ptr::null(), url) };
+            // SAFETY: `url` was created above and is released once.
+            unsafe { CFRelease(url) };
+            Bundle(bundle)
+        }
+    }
+
+    impl Drop for Bundle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: created by `CFBundleCreate`, released once.
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+}
+
+/// Loads the library at `path`, runs its entry hook and takes its factory.
+fn load(path: &Path) -> Result<ModuleData, Error> {
+    let file = library_file(path)?;
+    let (entry_name, exit_name, mandatory) = HOOKS;
+    let _ = mandatory;
+    #[cfg(unix)]
+    let (library, handle) = {
+        // `RTLD_LAZY`, as the SDK's own host does.
+        // SAFETY: loading a library runs its initializers, which a plugin library is trusted to make safe.
+        let lib = unsafe {
+            libloading::os::unix::Library::open(Some(&file), libloading::os::unix::RTLD_LAZY)
+        }
+        .map_err(|e| io_error(ErrorKind::Io, "the library could not be loaded", e))?;
+        let handle = lib.into_raw();
+        // SAFETY: `handle` came from `into_raw` just now and is turned back into the one owner.
+        (
+            Library::from(unsafe { libloading::os::unix::Library::from_raw(handle) }),
+            handle,
+        )
+    };
+    #[cfg(not(unix))]
+    let (library, handle): (Library, *mut c_void) = (
+        // SAFETY: as above.
+        unsafe { Library::new(&file) }
+            .map_err(|e| io_error(ErrorKind::Io, "the library could not be loaded", e))?,
+        std::ptr::null_mut(),
+    );
+    let _ = handle;
+    // The exit hook is resolved before the entry hook runs, so a module that lacks one never runs its entry.
+    // SAFETY: the symbol's type is the SDK's `bool (*)()`.
+    let exit = unsafe { library.get::<ExitFn>(exit_name) }.ok().map(|s| *s);
+    // SAFETY: as above; the argument is the handle (Linux), the bundle (macOS) or none (Windows).
+    #[cfg(target_os = "linux")]
+    let entry_result =
+        unsafe { library.get::<unsafe extern "C" fn(*mut c_void) -> bool>(entry_name) }
+            .ok()
+            .map(|entry| unsafe { entry(handle) });
+    #[cfg(target_os = "macos")]
+    let (_bundle, entry_result) = {
+        let bundle = cf::Bundle::new(path);
+        // SAFETY: the symbol's type is the SDK's `bool (*)(CFBundleRef)`.
+        let r = unsafe { library.get::<unsafe extern "C" fn(*const c_void) -> bool>(entry_name) }
+            .ok()
+            .map(|entry| unsafe { entry(bundle.0) });
+        (bundle, r)
+    };
+    #[cfg(windows)]
+    let entry_result = unsafe { library.get::<unsafe extern "C" fn() -> bool>(entry_name) }
+        .ok()
+        .map(|entry| unsafe { entry() });
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    let entry_result: Option<bool> = None;
+    if mandatory && (entry_result.is_none() || exit.is_none()) {
+        return Err(Error::new(
+            Operation::Open,
+            ErrorKind::Incompatible,
+            "the library has no module entry or exit hook: it is not a VST 3 module",
+        ));
+    }
+    if entry_result == Some(false) {
+        // The SDK's host leaks a library whose entry failed; the binding unloads it.
+        return Err(Error::new(
+            Operation::Open,
+            ErrorKind::Refused,
+            "the module's entry hook answered false",
+        ));
+    }
+    let exit = if entry_result.is_some() { exit } else { None };
+    // SAFETY: the symbol's type is the SDK's `IPluginFactory* GetPluginFactory()`.
+    let factory = unsafe {
+        library.get::<unsafe extern "C" fn() -> *mut IPluginFactory>(b"GetPluginFactory\0")
+    };
+    let factory = match factory {
+        // SAFETY: the plugin's `GetPluginFactory`, called once after the entry hook.
+        Ok(get) => unsafe { get() },
+        Err(e) => {
+            run_exit(exit);
+            return Err(io_error(
+                ErrorKind::Incompatible,
+                "the library has no GetPluginFactory",
+                e,
+            ));
+        }
+    };
+    let Some(factory) = NonNull::new(factory) else {
+        run_exit(exit);
+        return Err(Error::new(
+            Operation::Open,
+            ErrorKind::Malformed,
+            "GetPluginFactory answered null",
+        ));
+    };
+    Ok(ModuleData {
+        path: path.to_path_buf(),
+        factory,
+        exit,
+        context: OnceLock::new(),
+        library: Some(library),
+    })
+}
+
+fn run_exit(exit: Option<ExitFn>) {
+    if let Some(exit) = exit {
+        // SAFETY: the exit hook of a library whose entry hook ran, called once.
+        unsafe { exit() };
+    }
+}
+
+fn release_slot(path: &Path, slot: &Arc<PathSlot>) {
+    let mut table = TABLE.lock();
+    if Arc::strong_count(slot) == 2 && table.get(path).is_some_and(|held| Arc::ptr_eq(held, slot)) {
+        table.remove(path);
+    }
+}
+
+/// The module's binary and the bundle path helpers.
+pub mod bundle {
+    use std::path::{Path, PathBuf};
+
+    use crate::error::{Error, ErrorKind, Operation};
+
+    /// The architecture directory name of this build (`x86_64-linux`, `arm64-win`, ...), as the bundle
+    /// layout names it.
+    #[must_use]
+    pub fn architecture() -> &'static str {
+        if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            "x86_64-linux"
+        } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+            "aarch64-linux"
+        } else if cfg!(all(target_os = "linux", target_arch = "arm")) {
+            "armv7l-linux"
+        } else if cfg!(all(target_os = "linux", target_arch = "x86")) {
+            "i386-linux"
+        } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+            "x86_64-win"
+        } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+            "arm64-win"
+        } else if cfg!(all(target_os = "windows", target_arch = "x86")) {
+            "x86-win"
+        } else {
+            "unknown"
+        }
+    }
+
+    /// The path of the binary inside a `.vst3` bundle, by the layout of this OS:
+    ///
+    /// - Linux: `<name>.vst3/Contents/<arch>-linux/<name>.so`;
+    /// - Windows: `<name>.vst3/Contents/<arch>-win/<name>.vst3`;
+    /// - macOS: `<name>.vst3/Contents/MacOS/<CFBundleExecutable>`, read from `Info.plist`, else the bundle's
+    ///   name.
+    ///
+    /// The path is not checked to exist.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] when `bundle` has no file name.
+    pub fn module_binary(bundle: &Path) -> Result<PathBuf, Error> {
+        let stem = bundle.file_stem().and_then(|s| s.to_str()).ok_or_else(|| {
+            Error::new(
+                Operation::Open,
+                ErrorKind::InvalidInput,
+                "the bundle path has no file name",
+            )
+        })?;
+        let contents = bundle.join("Contents");
+        Ok(if cfg!(target_os = "macos") {
+            let named = std::fs::read_to_string(contents.join("Info.plist"))
+                .ok()
+                .and_then(|plist| bundle_executable(&plist));
+            contents
+                .join("MacOS")
+                .join(named.unwrap_or_else(|| stem.to_owned()))
+        } else if cfg!(windows) {
+            contents.join(architecture()).join(format!("{stem}.vst3"))
+        } else {
+            contents.join(architecture()).join(format!("{stem}.so"))
+        })
+    }
+
+    /// `Contents/Resources/moduleinfo.json` of a bundle.
+    #[must_use]
+    pub fn module_info_path(bundle: &Path) -> PathBuf {
+        bundle
+            .join("Contents")
+            .join("Resources")
+            .join("moduleinfo.json")
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(super) fn bundle_executable(plist: &str) -> Option<String> {
+        let after_key = plist.split_once("<key>CFBundleExecutable</key>")?.1;
+        let value = after_key
+            .split_once("<string>")?
+            .1
+            .split_once("</string>")?
+            .0;
+        let name = value
+            .trim()
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&");
+        (!name.is_empty() && !name.contains(['/', '\\', '\0'])).then_some(name)
+    }
+}

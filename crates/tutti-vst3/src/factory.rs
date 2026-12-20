@@ -1,0 +1,494 @@
+//! `ipluginbase.h`: the plugin factory: what a module can create.
+//!
+//! [`Factory::class_infos`] lists the classes (one iterator: the count is read once, each item asks the best
+//! of `IPluginFactory3`, `2` and `1` the factory has); [`Factory::create_plugin`] creates a plugin from a
+//! class id. A `ClassInfo` says what a class is; classifying it (an instrument, an effect) is the app's:
+//! [`ClassInfo::sub_categories`] splits the `'|'`-separated field, and [`plug_type`] names the strings the
+//! headers define.
+
+use std::iter::FusedIterator;
+
+use bitflags::bitflags;
+use tutti_rt_main_thread::MainThreadMarker;
+use tutti_vst3_sys::ComPtr;
+use tutti_vst3_sys::Steinberg::{
+    IPluginFactory, IPluginFactory2, IPluginFactory2Trait, IPluginFactory3, IPluginFactory3Trait,
+    IPluginFactoryTrait, PClassInfo, PClassInfo2, PClassInfoW, PFactoryInfo,
+};
+
+use crate::bus::IoMode;
+use crate::error::{Error, ErrorKind, Operation};
+use crate::host::Host;
+use crate::id::ClassId;
+use crate::module::Module;
+use crate::plugin::{Inactive, Plugin};
+use crate::text;
+use crate::tresult::{Reading, read};
+
+/// The sub-category strings the headers define (`ivstaudioprocessor.h`, `PlugType`).
+pub mod plug_type {
+    /// `kFx`.
+    pub const FX: &str = "Fx";
+    /// `kInstrument`.
+    pub const INSTRUMENT: &str = "Instrument";
+    /// `kInstrumentSynth`.
+    pub const INSTRUMENT_SYNTH: &str = "Instrument|Synth";
+    /// `kSpatial`.
+    pub const SPATIAL: &str = "Spatial";
+    /// `kAnalyzer`.
+    pub const ANALYZER: &str = "Analyzer";
+    /// `kOnlyRT`.
+    pub const ONLY_REALTIME: &str = "OnlyRT";
+    /// `kOnlyOfflineProcess`.
+    pub const ONLY_OFFLINE_PROCESS: &str = "OnlyOfflineProcess";
+    /// `kNoOfflineProcess`.
+    pub const NO_OFFLINE_PROCESS: &str = "NoOfflineProcess";
+    /// `kUpDownMix`.
+    pub const UP_DOWN_MIX: &str = "Up-Downmix";
+    /// `kSurround`.
+    pub const SURROUND: &str = "Surround";
+    /// `kStereo`.
+    pub const STEREO: &str = "Stereo";
+    /// `kMono`.
+    pub const MONO: &str = "Mono";
+}
+
+bitflags! {
+    /// What the factory says of itself (`PFactoryInfo::FactoryFlags`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    pub struct FactoryFlags: u32 {
+        /// The classes may be discarded (`kClassesDiscardable`).
+        const CLASSES_DISCARDABLE = 1;
+        /// The factory checks a licence (`kLicenseCheck`, deprecated).
+        const LICENSE_CHECK = 1 << 1;
+        /// The component may not be discarded (`kComponentNonDiscardable`).
+        const COMPONENT_NON_DISCARDABLE = 1 << 3;
+        /// The factory takes Unicode (`kUnicode`).
+        const UNICODE = 1 << 4;
+    }
+}
+
+bitflags! {
+    /// What a component class says of itself (`PClassInfo2::classFlags`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    pub struct ClassFlags: u32 {
+        /// The component can be distributed: separate controller (`kDistributable`).
+        const DISTRIBUTABLE = 1;
+        /// The component supports the simple io mode (`kSimpleModeSupported`).
+        const SIMPLE_MODE_SUPPORTED = 1 << 1;
+    }
+}
+
+/// What the factory says of itself (`PFactoryInfo`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct FactoryInfo {
+    /// The vendor's name.
+    pub vendor: String,
+    /// The vendor's web address.
+    pub url: String,
+    /// The vendor's contact address.
+    pub email: String,
+    /// The factory's flags.
+    pub flags: FactoryFlags,
+}
+
+/// How many instances of a class can exist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Cardinality {
+    /// As many as memory allows (`kManyInstances`).
+    Unlimited,
+    /// At most this many.
+    Limited(u32),
+}
+
+/// A class's category (the strings the headers define, else the text).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Category {
+    /// An audio module (`kVstAudioEffectClass`): a component.
+    AudioEffect,
+    /// A component controller (`kVstComponentControllerClass`).
+    ComponentController,
+    /// A plugin compatibility class (`kPluginCompatibilityClass`).
+    PluginCompatibility,
+    /// Any other category.
+    Other(String),
+}
+
+impl Category {
+    fn parse(text: String) -> Category {
+        if text == "Audio Module Class" {
+            Category::AudioEffect
+        } else if text == "Component Controller Class" {
+            Category::ComponentController
+        } else if text == "Plugin Compatibility Class" {
+            Category::PluginCompatibility
+        } else {
+            Category::Other(text)
+        }
+    }
+}
+
+/// Which factory call answered a [`ClassInfo`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Tier {
+    /// `getClassInfoUnicode` (`IPluginFactory3`): the richest.
+    Unicode,
+    /// `getClassInfo2` (`IPluginFactory2`).
+    Info2,
+    /// `getClassInfo` (`IPluginFactory`): the fallback.
+    Info,
+}
+
+/// One class of a factory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ClassInfo {
+    /// The class id.
+    pub id: ClassId,
+    /// How many instances may exist.
+    pub cardinality: Cardinality,
+    /// The category.
+    pub category: Category,
+    /// The class's name.
+    pub name: String,
+    /// The vendor; the factory's when the class gave none.
+    pub vendor: String,
+    /// The class's version.
+    pub version: String,
+    /// The SDK version the class was built with (`PClassInfo2::sdkVersion`).
+    pub sdk_version: String,
+    /// The class flags.
+    pub class_flags: ClassFlags,
+    sub_categories: String,
+    tier: Tier,
+}
+
+impl ClassInfo {
+    /// The `'|'`-separated sub-categories (`Fx`, `Instrument|Synth`, ...) as one text.
+    #[must_use]
+    pub fn sub_categories_text(&self) -> &str {
+        &self.sub_categories
+    }
+
+    /// The sub-categories, split at `'|'`.
+    pub fn sub_categories(&self) -> impl Iterator<Item = &str> {
+        self.sub_categories.split('|').filter(|s| !s.is_empty())
+    }
+
+    /// Which factory call answered.
+    #[must_use]
+    pub fn tier(&self) -> Tier {
+        self.tier
+    }
+}
+
+fn malformed(operation: Operation, reason: &'static str) -> Error {
+    Error::malformed(operation, reason)
+}
+
+/// A module's factory.
+pub struct Factory<'m> {
+    pub(crate) module: &'m Module,
+    pub(crate) main: MainThreadMarker,
+    pub(crate) factory: ComPtr<IPluginFactory>,
+    factory2: Option<ComPtr<IPluginFactory2>>,
+    factory3: Option<ComPtr<IPluginFactory3>>,
+}
+
+impl std::fmt::Debug for Factory<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Factory")
+            .field("module", &self.module)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'m> Factory<'m> {
+    pub(crate) fn new(module: &'m Module, main: MainThreadMarker) -> Self {
+        let raw = module.data.factory_ptr();
+        // SAFETY: the module's owned reference is valid while the module lives; the new `ComPtr` adds its own.
+        let factory = unsafe { tutti_vst3_sys::ComRef::from_raw_unchecked(raw) }.to_com_ptr();
+        let factory2 = factory.cast::<IPluginFactory2>();
+        let factory3 = factory.cast::<IPluginFactory3>();
+        if let Some(f3) = &factory3 {
+            let context = module.data.host_context();
+            if let Some(ctx) = context.as_com_ref::<tutti_vst3_sys::Steinberg::FUnknown>() {
+                // SAFETY: the context object lives as long as the module's slot.
+                unsafe { f3.setHostContext(ctx.as_ptr()) };
+            }
+        }
+        Self {
+            module,
+            main,
+            factory,
+            factory2,
+            factory3,
+        }
+    }
+
+    /// What the factory says of itself.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Refused`] when the factory declines, [`ErrorKind::Malformed`] for text that is not
+    /// text.
+    pub fn info(&self) -> Result<FactoryInfo, Error> {
+        // SAFETY: an all-zero `PFactoryInfo` is valid plain data.
+        let mut raw: PFactoryInfo = unsafe { std::mem::zeroed() };
+        // SAFETY: `raw` is the plugin's out-parameter.
+        let r = unsafe { self.factory.getFactoryInfo(&mut raw) };
+        crate::tresult::only_ok(
+            Operation::FactoryInfo,
+            r,
+            "the factory declined to give its information",
+        )?;
+        let t = |bytes: &[std::ffi::c_char]| {
+            text::utf8(bytes)
+                .ok_or_else(|| malformed(Operation::FactoryInfo, "the factory's text is not UTF-8"))
+        };
+        Ok(FactoryInfo {
+            vendor: t(&raw.vendor)?,
+            url: t(&raw.url)?,
+            email: t(&raw.email)?,
+            flags: FactoryFlags::from_bits_retain(raw.flags as u32),
+        })
+    }
+
+    /// The classes, in the factory's order. `len` is `countClasses` read once; an item the factory
+    /// refuses is an `Err`, after which the iterator ends.
+    ///
+    /// # Errors
+    ///
+    /// The call itself fails with [`ErrorKind::Malformed`] when the count is negative.
+    pub fn class_infos(&self) -> Result<ClassInfos<'_, 'm>, Error> {
+        // SAFETY: a plain query.
+        let count = unsafe { self.factory.countClasses() };
+        let Ok(len) = usize::try_from(count) else {
+            return Err(malformed(
+                Operation::ClassInfo,
+                "the factory counted a negative number of classes",
+            ));
+        };
+        let vendor = self.info().map(|i| i.vendor).unwrap_or_default();
+        Ok(ClassInfos {
+            factory: self,
+            at: 0,
+            len,
+            vendor,
+            ended: false,
+        })
+    }
+
+    /// The class named `id`, by a scan of the classes.
+    ///
+    /// # Errors
+    ///
+    /// As [`class_infos`](Self::class_infos) and the items of it.
+    pub fn class_info(&self, id: &ClassId) -> Result<Option<ClassInfo>, Error> {
+        for info in self.class_infos()? {
+            let info = info?;
+            if info.id == *id {
+                return Ok(Some(info));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Creates the plugin of class `class`: the component, its controller (a separate class or the component
+    /// itself), the connection between them and the component handler.
+    ///
+    /// When `io_mode` is `Some`, `setIoMode` runs between `createInstance` and `initialize`; its
+    /// `kNotImplemented` is success. A plugin without an edit controller is legal
+    /// ([`Plugin::has_controller`](crate::plugin::Plugin::has_controller)).
+    ///
+    /// # Errors
+    ///
+    /// `Operation::CreatePlugin`: [`ErrorKind::NotFound`] for an id the factory cannot create,
+    /// [`ErrorKind::Refused`] when a call declines (`initialize` must answer `kResultOk`),
+    /// [`ErrorKind::Malformed`] for a reply that cannot be a legal answer, and for a two-component plugin
+    /// whose parts lack `IConnectionPoint`. What was initialized is terminated before the error returns.
+    pub fn create_plugin(
+        &self,
+        class: &ClassId,
+        host: &Host,
+        io_mode: Option<IoMode>,
+    ) -> Result<Plugin<Inactive>, Error> {
+        crate::plugin::create(self, class, host, io_mode)
+    }
+
+    fn read_class(&self, index: i32, vendor: &str) -> Result<ClassInfo, Error> {
+        let op = Operation::ClassInfo;
+        let utf8 = |b: &[std::ffi::c_char]| {
+            text::utf8(b).ok_or_else(|| malformed(op, "a class's text is not UTF-8"))
+        };
+        let utf16 = |u: &[u16]| {
+            text::utf16(u).ok_or_else(|| malformed(op, "a class's text has an unpaired surrogate"))
+        };
+        let cardinality = |n: i32| {
+            if n == 0x7FFF_FFFF {
+                Cardinality::Unlimited
+            } else {
+                Cardinality::Limited(u32::try_from(n).unwrap_or(0))
+            }
+        };
+        let (info, tier) = if let Some(f3) = &self.factory3 {
+            // SAFETY: an all-zero `PClassInfoW` is valid plain data.
+            let mut raw: PClassInfoW = unsafe { std::mem::zeroed() };
+            // SAFETY: `raw` is the plugin's out-parameter.
+            let r = unsafe { f3.getClassInfoUnicode(index, &mut raw) };
+            crate::tresult::only_ok(op, r, "the factory declined to describe a class it counted")?;
+            let v = utf16(&raw.vendor)?;
+            (
+                ClassInfo {
+                    id: ClassId::from_tuid(raw.cid),
+                    cardinality: cardinality(raw.cardinality),
+                    category: Category::parse(utf8(&raw.category)?),
+                    name: utf16(&raw.name)?,
+                    vendor: v,
+                    version: utf16(&raw.version)?,
+                    sdk_version: utf16(&raw.sdkVersion)?,
+                    class_flags: ClassFlags::from_bits_retain(raw.classFlags),
+                    sub_categories: utf8(&raw.subCategories)?,
+                    tier: Tier::Unicode,
+                },
+                Tier::Unicode,
+            )
+        } else if let Some(f2) = &self.factory2 {
+            // SAFETY: an all-zero `PClassInfo2` is valid plain data.
+            let mut raw: PClassInfo2 = unsafe { std::mem::zeroed() };
+            // SAFETY: `raw` is the plugin's out-parameter.
+            let r = unsafe { f2.getClassInfo2(index, &mut raw) };
+            crate::tresult::only_ok(op, r, "the factory declined to describe a class it counted")?;
+            (
+                ClassInfo {
+                    id: ClassId::from_tuid(raw.cid),
+                    cardinality: cardinality(raw.cardinality),
+                    category: Category::parse(utf8(&raw.category)?),
+                    name: utf8(&raw.name)?,
+                    vendor: utf8(&raw.vendor)?,
+                    version: utf8(&raw.version)?,
+                    sdk_version: utf8(&raw.sdkVersion)?,
+                    class_flags: ClassFlags::from_bits_retain(raw.classFlags),
+                    sub_categories: utf8(&raw.subCategories)?,
+                    tier: Tier::Info2,
+                },
+                Tier::Info2,
+            )
+        } else {
+            // SAFETY: an all-zero `PClassInfo` is valid plain data.
+            let mut raw: PClassInfo = unsafe { std::mem::zeroed() };
+            // SAFETY: `raw` is the plugin's out-parameter.
+            let r = unsafe { self.factory.getClassInfo(index, &mut raw) };
+            crate::tresult::only_ok(op, r, "the factory declined to describe a class it counted")?;
+            (
+                ClassInfo {
+                    id: ClassId::from_tuid(raw.cid),
+                    cardinality: cardinality(raw.cardinality),
+                    category: Category::parse(utf8(&raw.category)?),
+                    name: utf8(&raw.name)?,
+                    vendor: String::new(),
+                    version: String::new(),
+                    sdk_version: String::new(),
+                    class_flags: ClassFlags::empty(),
+                    sub_categories: String::new(),
+                    tier: Tier::Info,
+                },
+                Tier::Info,
+            )
+        };
+        let mut info = info;
+        info.tier = tier;
+        if info.vendor.is_empty() {
+            info.vendor = vendor.to_owned();
+        }
+        Ok(info)
+    }
+
+    pub(crate) fn raw_create(
+        &self,
+        class: &ClassId,
+    ) -> Result<ComPtr<tutti_vst3_sys::Steinberg::FUnknown>, Error> {
+        use tutti_vst3_sys::Steinberg::FUnknown_iid;
+        let mut cid = class.to_tuid();
+        let mut obj: *mut std::ffi::c_void = std::ptr::null_mut();
+        // SAFETY: `cid` is a 16-byte TUID; `obj` is the out-pointer.
+        let r = unsafe {
+            self.factory
+                .createInstance(cid.as_mut_ptr(), FUnknown_iid.as_ptr(), &mut obj)
+        };
+        match read(r) {
+            Reading::Ok => {}
+            Reading::NoInterface | Reading::False | Reading::InvalidArgument => {
+                return Err(Error::new(
+                    Operation::CreatePlugin,
+                    ErrorKind::NotFound,
+                    "the factory cannot create that class",
+                )
+                .with_tresult(r));
+            }
+            _ => {
+                return Err(crate::tresult::refusal(
+                    Operation::CreatePlugin,
+                    r,
+                    "the factory could not create the class",
+                ));
+            }
+        }
+        // SAFETY: `kResultOk` with a non-null pointer is an owned reference.
+        unsafe { ComPtr::from_raw(obj.cast()) }.ok_or_else(|| {
+            Error::malformed(
+                Operation::CreatePlugin,
+                "createInstance answered kResultOk with a null object",
+            )
+        })
+    }
+}
+
+impl std::fmt::Debug for ClassInfos<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClassInfos").finish_non_exhaustive()
+    }
+}
+
+/// The classes of a factory: one `ExactSizeIterator`, fused.
+pub struct ClassInfos<'f, 'm> {
+    factory: &'f Factory<'m>,
+    at: usize,
+    len: usize,
+    vendor: String,
+    ended: bool,
+}
+
+impl Iterator for ClassInfos<'_, '_> {
+    type Item = Result<ClassInfo, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.ended || self.at >= self.len {
+            return None;
+        }
+        let index = i32::try_from(self.at).ok()?;
+        self.at += 1;
+        let item = self.factory.read_class(index, &self.vendor);
+        if item.is_err() {
+            self.ended = true;
+        }
+        Some(item)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = if self.ended { 0 } else { self.len - self.at };
+        (left, Some(left))
+    }
+}
+
+impl ExactSizeIterator for ClassInfos<'_, '_> {}
+impl FusedIterator for ClassInfos<'_, '_> {}
