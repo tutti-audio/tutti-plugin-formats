@@ -130,9 +130,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Everything the binding refused or lost is a count, never a silent loss: see the crate's "counters".
     // Here one thread is both the main thread and the audio thread. The app's own drain above is a main-thread
     // call and is not counted; a host callback the plugin made inside `process` would be (the header puts them
-    // on the UI thread), so a plugin that does shows up as a `misthreaded` count.
+    // on the UI thread), so a plugin that does shows up as a `wrong_thread_calls` count.
     println!(
-        "refused blocks {:?}, refused events {:?}, host events lost {:?}, misthreaded {}",
+        "blocks lost {:?}, events lost {:?}, host events lost {:?}, wrong-thread calls {}",
         processor.counts().blocks_lost.total(),
         processor.counts().events_lost.total(),
         plugin.counts().host_events_lost.total(),

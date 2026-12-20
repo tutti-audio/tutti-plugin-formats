@@ -67,7 +67,7 @@ impl std::fmt::Debug for PluginCompatibility {
 
 impl PluginCompatibility {
     /// Creates the compatibility object of the class `class`, whose [`Category`](crate::factory::Category) is
-    /// [`PluginCompatibility`](Category::PluginCompatibility).
+    /// [`PluginCompatibility`](crate::factory::Category::PluginCompatibility).
     ///
     /// # Errors
     ///
