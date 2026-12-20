@@ -13,6 +13,7 @@ use std::error::Error;
 use std::f32::consts::TAU;
 
 use tutti_vst3::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
+use tutti_vst3::bus::Direction;
 use tutti_vst3::events::EventCapacity;
 use tutti_vst3::factory::Category;
 use tutti_vst3::host::Host;
@@ -62,17 +63,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map_err(|e| e.into_error())?;
 
     // A block carries one buffer for each *active* audio bus: the layout says which, and how wide.
-    let layout = plugin.bus_layout().clone();
-    let buses = |masks: &[tutti_vst3::id::SpeakerMask], active: &[bool]| {
-        masks
-            .iter()
-            .zip(active)
-            .filter(|(_, on)| **on)
-            .map(|(mask, _)| ChannelCount::try_from(mask.channel_count() as usize))
-            .collect::<Result<Vec<_>, _>>()
-    };
-    let inputs = buses(&layout.audio_inputs, &layout.active_inputs)?;
-    let outputs = buses(&layout.audio_outputs, &layout.active_outputs)?;
+    let layout = plugin.bus_layout();
+    let inputs: Vec<ChannelCount> = layout.active_audio(Direction::Input).collect();
+    let outputs: Vec<ChannelCount> = layout.active_audio(Direction::Output).collect();
     println!(
         "{} active input bus(es), {} active output bus(es)",
         inputs.len(),

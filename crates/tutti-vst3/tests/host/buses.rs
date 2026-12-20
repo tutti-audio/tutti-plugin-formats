@@ -178,7 +178,7 @@ fn an_arrangement_the_plugin_takes_is_accepted_and_one_it_does_not_is_adapted() 
         plugin.bus_arrangement(Direction::Output, 0).unwrap(),
         SpeakerMask::MONO
     );
-    let odd = SpeakerMask::new(0b111);
+    let odd = SpeakerMask::from_bits(0b111);
     assert_eq!(
         plugin
             .propose_arrangements(&[odd, SpeakerMask::MONO], &[SpeakerMask::STEREO])
@@ -220,14 +220,32 @@ fn a_proposal_the_plugin_refuses_or_answers_badly_is_an_error() {
 fn the_active_plugin_reports_the_layout_it_read_at_activation() {
     let rig = crate::fixture::rig::<f32>(GAIN_CLASS);
     let layout = rig.plugin.bus_layout();
+    let masks = |direction| -> Vec<_> {
+        layout
+            .audio(direction)
+            .iter()
+            .map(|b| b.arrangement())
+            .collect()
+    };
     assert_eq!(
-        layout.audio(Direction::Input),
+        masks(Direction::Input),
         [SpeakerMask::STEREO, SpeakerMask::MONO]
     );
-    assert_eq!(layout.audio(Direction::Output), [SpeakerMask::STEREO]);
+    assert_eq!(masks(Direction::Output), [SpeakerMask::STEREO]);
     // The aux input is not default-active: only the main buses carry a buffer in a block.
-    assert_eq!(layout.active_inputs, [true, false]);
-    assert_eq!(layout.active_outputs, [true]);
+    let active = |direction| -> Vec<_> {
+        layout
+            .audio(direction)
+            .iter()
+            .map(|b| b.is_active())
+            .collect()
+    };
+    assert_eq!(active(Direction::Input), [true, false]);
+    assert_eq!(active(Direction::Output), [true]);
+    assert_eq!(
+        layout.active_audio(Direction::Input).collect::<Vec<_>>(),
+        [tutti_buffers::ChannelCount::STEREO]
+    );
     assert!(layout.events(Direction::Input).is_empty());
     assert!(layout.events(Direction::Output).is_empty());
     assert_eq!(

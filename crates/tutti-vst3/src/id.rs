@@ -18,6 +18,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use tutti_buffers::ChannelCount;
 use tutti_units::{ParamId, Unit};
 use tutti_vst3_sys::Steinberg::TUID;
 
@@ -207,7 +208,7 @@ impl fmt::Debug for InterfaceId {
 ///
 /// The bits in ascending order are the channels in order. The binding names only [`EMPTY`](Self::EMPTY),
 /// [`LEFT`](Self::LEFT), [`MONO`](Self::MONO) and [`STEREO`](Self::STEREO); any other arrangement is its bits,
-/// from `new`. A mask of 0 is no speaker.
+/// from `from_bits`. A mask of 0 is no speaker.
 ///
 /// # Examples
 ///
@@ -215,9 +216,9 @@ impl fmt::Debug for InterfaceId {
 /// use tutti_vst3::id::SpeakerMask;
 ///
 /// // `k30Cine`: L, R and C are bits 0, 1 and 2.
-/// let three = SpeakerMask::new(0b111);
-/// assert_eq!(three.channel_count(), 3);
-/// assert_eq!(SpeakerMask::STEREO.channel_count(), 2);
+/// let three = SpeakerMask::from_bits(0b111);
+/// assert_eq!(three.channels().count(), 3);
+/// assert_eq!(SpeakerMask::STEREO.channels(), tutti_vst3::tutti_buffers::ChannelCount::STEREO);
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -234,22 +235,23 @@ impl SpeakerMask {
     /// Stereo: left and right (`kStereo`).
     pub const STEREO: Self = Self(0b11);
 
-    /// A mask from its bits.
+    /// A mask from its bits (every `u64` is an arrangement).
     #[must_use]
-    pub const fn new(bits: u64) -> Self {
+    pub const fn from_bits(bits: u64) -> Self {
         Self(bits)
     }
 
     /// The bits.
     #[must_use]
-    pub const fn get(self) -> u64 {
+    pub const fn bits(self) -> u64 {
         self.0
     }
 
-    /// The number of channels the arrangement has: one per set bit.
+    /// The channels the arrangement has: one per set bit (at most 64).
     #[must_use]
-    pub const fn channel_count(self) -> u32 {
-        self.0.count_ones()
+    pub const fn channels(self) -> ChannelCount {
+        // `count_ones` of a `u64` is at most 64, which fits a `u16`.
+        ChannelCount::from_count(self.0.count_ones() as u16)
     }
 }
 
@@ -306,8 +308,10 @@ mod tests {
 
     #[test]
     fn speaker_masks_count_channels() {
-        assert_eq!(SpeakerMask::STEREO.channel_count(), 2);
-        assert_eq!(SpeakerMask::MONO.channel_count(), 1);
+        assert_eq!(SpeakerMask::STEREO.channels(), ChannelCount::STEREO);
+        assert_eq!(SpeakerMask::MONO.channels(), ChannelCount::MONO);
+        assert_eq!(SpeakerMask::EMPTY.channels(), ChannelCount::EMPTY);
+        assert_eq!(SpeakerMask::from_bits(u64::MAX).channels().count(), 64);
     }
 }
 

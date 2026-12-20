@@ -27,6 +27,7 @@ use std::time::Duration;
 
 use tutti_vst3::Error;
 use tutti_vst3::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
+use tutti_vst3::bus::Direction;
 use tutti_vst3::events::EventCapacity;
 use tutti_vst3::factory::Category;
 use tutti_vst3::host::{Host, HostExtensions};
@@ -67,22 +68,19 @@ impl Shape {
     /// Reads the layout the activation took.
     fn read(plugin: &Plugin<Active>) -> Result<Self, BoxError> {
         let layout = plugin.bus_layout();
-        let one = |masks: &[tutti_vst3::id::SpeakerMask], active: &[bool]| {
-            let mut found = masks.iter().zip(active).filter(|(_, on)| **on);
-            let first = found.next().map(|(mask, _)| mask.channel_count() as usize);
+        let one = |direction| {
+            let mut found = layout.active_audio(direction);
+            let first = found.next();
             if found.next().is_some() {
                 return Err(BoxError::from(
                     "this example takes at most one active bus per direction",
                 ));
             }
-            first
-                .map(|count| ChannelCount::try_from(count).map_err(|_| format!("{count} channels")))
-                .transpose()
-                .map_err(BoxError::from)
+            Ok(first)
         };
         Ok(Shape {
-            input: one(&layout.audio_inputs, &layout.active_inputs)?,
-            output: one(&layout.audio_outputs, &layout.active_outputs)?,
+            input: one(Direction::Input)?,
+            output: one(Direction::Output)?,
         })
     }
 }

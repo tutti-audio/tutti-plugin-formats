@@ -57,6 +57,7 @@
 //!
 //! ```
 //! use tutti_vst3::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
+//! use tutti_vst3::bus::Direction;
 //! use tutti_vst3::events::EventCapacity;
 //! use tutti_vst3::factory::plug_type;
 //! use tutti_vst3::host::Host;
@@ -102,8 +103,8 @@
 //! //    a mono aux input (not default-active) and a stereo main output; a host reads the layout and builds
 //! //    the buffers from what it finds (`examples/offline_render.rs` does).
 //! let layout = plugin.bus_layout();
-//! assert_eq!(layout.active_inputs, [true, false]);
-//! assert_eq!(layout.active_outputs, [true]);
+//! assert_eq!(layout.active_audio(Direction::Input).collect::<Vec<_>>(), [ChannelCount::STEREO]);
+//! assert_eq!(layout.active_audio(Direction::Output).collect::<Vec<_>>(), [ChannelCount::STEREO]);
 //!
 //! // 6. Take the audio-thread role for the run, start processing, and process blocks.
 //! let mut audio = processor.enter()?;
@@ -830,7 +831,7 @@
 //! | Type | Crate | Made with |
 //! |---|---|---|
 //! | `SampleRate`, `Samples`, `ParamId`, `Normalized`, `Latency` | [`tutti_units`] | `SampleRate::new(48_000.0)` (an `Option`), `Samples::new(64)`, `Normalized::new(0.5)` (an `Option`, `0..=1`), `ParamId::new(7)` |
-//! | `MaxBlock`, `ChannelCount`, `Planes`, `PlanesMut` | [`tutti_buffers`] | `MaxBlock::new(Samples::new(512))`; `ChannelCount::try_from(mask.channel_count() as usize)` from a bus's [`SpeakerMask`](id::SpeakerMask) (it has no `new`; `STEREO`, `from_count(u16)` and `clamped(usize)` exist too); `PlanesMut::new(&mut data, channels)` (planar: one plane per channel, back to back) |
+//! | `MaxBlock`, `ChannelCount`, `Planes`, `PlanesMut` | [`tutti_buffers`] | `MaxBlock::new(Samples::new(512))`; `SpeakerMask::channels()` gives a bus's `ChannelCount` ([`BusLayout::active_audio`](bus::BusLayout::active_audio) gives those of the active buses; `STEREO`, `from_count(u16)` and `clamped(usize)` exist too); `PlanesMut::new(&mut data, channels)` (planar: one plane per channel, back to back) |
 //! | `Events`, `Timed` | [`tutti_events`] | an event stream over a block's length ([`Process::in_events`](process::Process::in_events)) |
 //! | `NoteNumber`, `MidiChannel` | [`tutti_midi1`] | `NoteNumber::new(60)` (an `Option`) for a [`NoteOn`](events::NoteOn) |
 //! | `MainThreadMarker` | [`tutti_rt_main_thread`] | `MainThreadMarker::new()` on the main thread |

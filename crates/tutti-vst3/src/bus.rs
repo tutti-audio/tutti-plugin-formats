@@ -65,6 +65,7 @@
 //! ```
 
 use bitflags::bitflags;
+use tutti_buffers::ChannelCount;
 
 use crate::id::SpeakerMask;
 
@@ -230,30 +231,80 @@ pub enum ProposalReply {
 /// `active_*` flags say which. An inactive bus has none; the binding gives the plugin a silent buffer of its own
 /// for it.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
-#[non_exhaustive]
 pub struct BusLayout {
-    /// The speaker arrangement of each audio input bus.
-    pub audio_inputs: Vec<SpeakerMask>,
-    /// The speaker arrangement of each audio output bus.
-    pub audio_outputs: Vec<SpeakerMask>,
-    /// Whether each audio input bus was active when the plugin was activated.
-    pub active_inputs: Vec<bool>,
-    /// Whether each audio output bus was active when the plugin was activated.
-    pub active_outputs: Vec<bool>,
-    /// The channel count of each event input bus.
-    pub event_inputs: Vec<u32>,
-    /// The channel count of each event output bus.
-    pub event_outputs: Vec<u32>,
+    audio_inputs: Vec<AudioBusLayout>,
+    audio_outputs: Vec<AudioBusLayout>,
+    event_inputs: Vec<u32>,
+    event_outputs: Vec<u32>,
+}
+
+/// One audio bus of a [`BusLayout`]: its arrangement and whether it was active at activation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AudioBusLayout {
+    arrangement: SpeakerMask,
+    active: bool,
+}
+
+impl AudioBusLayout {
+    pub(crate) const fn new(arrangement: SpeakerMask, active: bool) -> Self {
+        Self {
+            arrangement,
+            active,
+        }
+    }
+
+    /// The bus's speaker arrangement.
+    #[must_use]
+    pub const fn arrangement(&self) -> SpeakerMask {
+        self.arrangement
+    }
+
+    /// Whether the bus was active when the plugin was activated: only an active bus carries a buffer in a block.
+    #[must_use]
+    pub const fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// The channels of the bus's buffer.
+    #[must_use]
+    pub const fn channels(&self) -> ChannelCount {
+        self.arrangement.channels()
+    }
 }
 
 impl BusLayout {
-    /// The arrangements of the audio buses of `direction`.
+    pub(crate) fn new(
+        audio_inputs: Vec<AudioBusLayout>,
+        audio_outputs: Vec<AudioBusLayout>,
+        event_inputs: Vec<u32>,
+        event_outputs: Vec<u32>,
+    ) -> Self {
+        Self {
+            audio_inputs,
+            audio_outputs,
+            event_inputs,
+            event_outputs,
+        }
+    }
+
+    /// The audio buses of `direction`, in the order of `getBusInfo`.
     #[must_use]
-    pub fn audio(&self, direction: Direction) -> &[SpeakerMask] {
+    pub fn audio(&self, direction: Direction) -> &[AudioBusLayout] {
         match direction {
             Direction::Input => &self.audio_inputs,
             Direction::Output => &self.audio_outputs,
         }
+    }
+
+    /// The channels of the buffer each *active* audio bus of `direction` carries in a block, in order.
+    pub fn active_audio(
+        &self,
+        direction: Direction,
+    ) -> impl Iterator<Item = ChannelCount> + Clone + '_ {
+        self.audio(direction)
+            .iter()
+            .filter(|bus| bus.active)
+            .map(AudioBusLayout::channels)
     }
 
     /// The channel counts of the event buses of `direction`.

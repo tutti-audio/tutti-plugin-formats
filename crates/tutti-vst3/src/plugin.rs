@@ -80,7 +80,8 @@ use tutti_vst3_sys::{ComPtr, ComRef, ComWrapper};
 
 use crate::audio_buffer::{AudioInput, SilenceFlags};
 use crate::bus::{
-    BusFlags, BusInfo, BusLayout, BusType, Direction, IoMode, MediaType, ProposalReply, RoutingInfo,
+    AudioBusLayout, BusFlags, BusInfo, BusLayout, BusType, Direction, IoMode, MediaType,
+    ProposalReply, RoutingInfo,
 };
 use crate::callbacks::{
     ConnectionProxy, ContextObject, Handler, HostContext, MainState, Plain, WithExchange,
@@ -1216,7 +1217,7 @@ impl Inner {
             })
             .with_flags(BusFlags::from_bits_retain(raw.flags));
         if media == MediaType::Audio
-            && self.arrangement(direction, index)?.channel_count() != channels
+            && self.arrangement(direction, index)?.channels().count() != channels as usize
         {
             return Err(Error::malformed(
                 op,
@@ -1239,7 +1240,7 @@ impl Inner {
             r,
             "the plugin declined to give a bus arrangement",
         )?;
-        Ok(SpeakerMask::new(raw))
+        Ok(SpeakerMask::from_bits(raw))
     }
 
     /// Everything `activate` needs to know of the buses, read once.
@@ -1263,23 +1264,30 @@ impl Inner {
         let masks = |n: usize, direction| -> Result<Vec<SpeakerMask>, Error> {
             (0..n).map(|i| self.arrangement(direction, i)).collect()
         };
-        let public = BusLayout {
-            audio_inputs: masks(audio_in.len(), Direction::Input)?,
-            audio_outputs: masks(audio_out.len(), Direction::Output)?,
-            active_inputs: (0..audio_in.len())
-                .map(|i| self.bus_active.contains(&(false, i)))
-                .collect(),
-            active_outputs: (0..audio_out.len())
-                .map(|i| self.bus_active.contains(&(true, i)))
-                .collect(),
-            event_inputs: event_in.iter().map(|b| b.channels).collect(),
-            event_outputs: event_out.iter().map(|b| b.channels).collect(),
-        };
         let active = |output: bool, n: usize| -> Vec<bool> {
             (0..n)
                 .map(|i| self.bus_active.contains(&(output, i)))
                 .collect()
         };
+        let records = |output: bool, n: usize| -> Result<Vec<AudioBusLayout>, Error> {
+            let direction = if output {
+                Direction::Output
+            } else {
+                Direction::Input
+            };
+            let masks = masks(n, direction)?;
+            Ok(masks
+                .into_iter()
+                .zip(active(output, n))
+                .map(|(mask, on)| AudioBusLayout::new(mask, on))
+                .collect())
+        };
+        let public = BusLayout::new(
+            records(false, audio_in.len())?,
+            records(true, audio_out.len())?,
+            event_in.iter().map(|b| b.channels).collect(),
+            event_out.iter().map(|b| b.channels).collect(),
+        );
         let active_in = active(false, audio_in.len());
         let active_out = active(true, audio_out.len());
         let indexes =
@@ -1287,8 +1295,8 @@ impl Inner {
         Ok(Layout {
             audio_in: audio_in.iter().map(|b| b.channels).collect(),
             audio_out: audio_out.iter().map(|b| b.channels).collect(),
-            event_in: public.event_inputs.clone(),
-            event_out: public.event_outputs.clone(),
+            event_in: event_in.iter().map(|b| b.channels).collect(),
+            event_out: event_out.iter().map(|b| b.channels).collect(),
             idx_in: indexes(&active_in),
             idx_out: indexes(&active_out),
             active_in,
@@ -1651,8 +1659,8 @@ impl<S: PreActive> Plugin<S> {
                 "the arrangements are not one per audio bus of the plugin",
             ));
         }
-        let mut ins: Vec<u64> = inputs.iter().map(|m| m.get()).collect();
-        let mut outs: Vec<u64> = outputs.iter().map(|m| m.get()).collect();
+        let mut ins: Vec<u64> = inputs.iter().map(|m| m.bits()).collect();
+        let mut outs: Vec<u64> = outputs.iter().map(|m| m.bits()).collect();
         // SAFETY: the arrays are valid for the counts; the plugin reads them during the call.
         let r = unsafe {
             self.inner
@@ -1911,7 +1919,7 @@ impl Plugin<Active> {
         self.bus_layout()
             .audio(direction)
             .get(index)
-            .copied()
+            .map(AudioBusLayout::arrangement)
             .ok_or_else(|| {
                 Error::new(
                     Operation::SetBusArrangements,
