@@ -912,3 +912,17 @@ fn a_separate_controller_that_answers_the_receiver_gets_the_queue_and_its_blocks
     assert_eq!(closed.len(), 1);
     assert_eq!(closed[0].x, f64::from(role::CONTROLLER));
 }
+
+#[test]
+fn the_audio_thread_counts_the_calls_refused_for_their_thread_as_the_plugin_does() {
+    let lib = lib_with(dx_ext::RECEIVER, 0);
+    let plugin = instrument(&lib, &offering());
+    assert_eq!(open(&lib).0, kResultOk);
+    let (plugin, mut processor) = activate(plugin);
+    let audio = processor.enter().expect("the audio thread");
+    assert_eq!(audio.misthreaded(), 0);
+    // `lockBlock` is an audio-thread call: from another thread it is refused and counted.
+    assert_eq!(lib.dx_call_elsewhere(dx_call::LOCK, 0), kResultFalse);
+    assert_eq!(audio.misthreaded(), 1);
+    assert_eq!(plugin.misthreaded(), audio.misthreaded());
+}

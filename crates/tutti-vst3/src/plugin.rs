@@ -2325,6 +2325,13 @@ impl AudioThread<'_> {
         self.role.shared.panicked()
     }
 
+    /// How many host callbacks of this plugin were refused for the thread they were made on: cumulative, the
+    /// count [`Plugin::misthreaded`] reads.
+    #[must_use]
+    pub fn misthreaded(&self) -> u64 {
+        self.role.shared.misthreaded()
+    }
+
     /// `setProcessing(true)`.
     ///
     /// # Errors
