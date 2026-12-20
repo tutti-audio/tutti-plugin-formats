@@ -778,7 +778,7 @@ fn a_context_string_with_a_nul_is_cut_there() {
 }
 
 #[test]
-fn a_plugin_that_releases_the_stream_once_too_often_leaves_the_host_sound_and_parks_nothing() {
+fn a_plugin_that_releases_the_stream_once_too_often_leaves_the_host_sound_and_parks_one() {
     let (lib, mut plugin) = gain();
     lib.set_fault(fault::STATE_OVER_RELEASE | fault::STATE_NO_QUERY);
     let mut out = Cursor::new(Vec::new());
@@ -792,8 +792,8 @@ fn a_plugin_that_releases_the_stream_once_too_often_leaves_the_host_sound_and_pa
         .unwrap();
     assert_eq!(
         plugin.parked_objects(),
-        0,
-        "a single stray release leaves the count untouched"
+        1,
+        "the stream is parked at the owner's count, not freed"
     );
 }
 
@@ -807,14 +807,18 @@ fn a_plugin_that_touches_the_streams_count_leaves_it_inert_and_parked() {
         .state()
         .save_component(&mut Cursor::new(Vec::new()))
         .unwrap();
-    assert_eq!(plugin.parked_objects(), 0);
+    assert_eq!(
+        plugin.parked_objects(),
+        1,
+        "a plain stream, parked and armed again"
+    );
     let context = StateContext::new(StateType::Project).with_name("x");
     plugin
         .state()
         .in_context(&context)
         .save_component(&mut Cursor::new(Vec::new()))
         .unwrap();
-    assert_eq!(plugin.parked_objects(), 1);
+    assert_eq!(plugin.parked_objects(), 2, "and a contextual one beside it");
     lib.set_fault(fault::STATE_OVER_RELEASE | fault::ATTRIBUTES_OVER_RELEASE);
     plugin
         .state()
@@ -823,7 +827,7 @@ fn a_plugin_that_touches_the_streams_count_leaves_it_inert_and_parked() {
         .unwrap();
     assert_eq!(
         plugin.parked_objects(),
-        1,
+        2,
         "the touched stream is taken back and re-armed, not replaced"
     );
 }
@@ -919,7 +923,7 @@ fn a_stream_the_plugin_keeps_is_inert_and_parked_not_freed() {
 }
 
 #[test]
-fn a_plugin_that_only_calls_its_streams_parks_nothing() {
+fn a_plugin_that_only_calls_its_streams_parks_them_for_reuse() {
     let (lib, mut plugin) = gain();
     lib.set_fault(fault::STATE_NO_QUERY);
     let mut out = Cursor::new(Vec::new());
@@ -929,5 +933,9 @@ fn a_plugin_that_only_calls_its_streams_parks_nothing() {
         .state()
         .load(&mut [1u8; 4].as_slice(), Some(&mut [2u8; 4].as_slice()))
         .unwrap();
-    assert_eq!(plugin.parked_objects(), 0);
+    assert_eq!(
+        plugin.parked_objects(),
+        1,
+        "plain streams, parked and armed again"
+    );
 }

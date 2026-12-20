@@ -336,11 +336,10 @@ impl<'a, C: Main> PluginMessaging<'a, C> {
     /// The plugin is lent the message for the call, as the header's `notify` is (a message the plugin wants
     /// later is copied out of it). The message is inert once `send` returns: a plugin that kept a pointer reads
     /// refusals (a null id, a null attribute list). A plugin that touches the message's reference count
-    /// (`addRef`, `queryInterface`, or a `release` it does not own) may hold it, so the binding parks the small
-    /// object instead of freeing it (the next message takes it back when the plugin's count is balanced and
-    /// never when the plugin still holds it; see
-    /// [`Plugin::parked_objects`](crate::plugin::Plugin::parked_objects)); a plugin that only calls it parks
-    /// nothing.
+    /// (`addRef`, `queryInterface`, or a `release` it does not own) may hold it, and a thread of the plugin may
+    /// call it at any time, so the binding parks the small object instead of freeing it (the next message takes
+    /// it back when the plugin's count is at the owner's and never when the plugin still holds it; see
+    /// [`Plugin::parked_objects`](crate::plugin::Plugin::parked_objects)).
     ///
     /// # Errors
     ///

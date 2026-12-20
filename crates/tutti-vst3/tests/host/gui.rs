@@ -910,3 +910,47 @@ fn frames_the_plugin_keeps_are_parked_inert_and_freed_at_unload() {
     drop(module);
     assert!(watch.upgrade().is_none(), "freed with the module");
 }
+
+/// A plugin thread that holds the frame by the pointer it was given, with no count of its own, calls
+/// `resizeView` while the host ends the view. Nothing lent to a plugin is freed while its module lives, so
+/// every call lands on a live, inert frame (answered or refused, never freed under the thread).
+#[test]
+fn a_plugin_thread_calling_the_frame_while_the_view_ends_never_meets_a_freed_frame() {
+    for drop_plugin_first in [false, true] {
+        let lib = lib_with_view(0);
+        let (host, _calls) = gui_host(true);
+        let module = lib.open();
+        let factory = module.factory(marker());
+        let mut plugin = factory
+            .create_plugin(&crate::fixture::class(GAIN_CLASS), &host, None)
+            .expect("create the plugin");
+        {
+            let mut gui = plugin.gui().unwrap();
+            assert!(gui.create(ViewType::Editor).unwrap());
+            gui.set_parent(native().0).unwrap();
+        }
+        assert_eq!(lib.view_call(view_call::FRAME_THREAD_START, 0, 0, 0).0, OK);
+        // The thread is released at a barrier, as the view ends.
+        let go = std::thread::scope(|s| {
+            let go = s.spawn(|| lib.view_call(view_call::FRAME_THREAD_GO, 0, 0, 0).0);
+            {
+                let mut gui = plugin.gui().unwrap();
+                gui.destroy();
+            }
+            if drop_plugin_first {
+                drop(plugin);
+            }
+            go.join().expect("the release did not panic")
+        });
+        assert_eq!(go, OK);
+        let (answer, record) = lib.view_call(view_call::FRAME_THREAD_JOIN, 0, 0, 0);
+        assert_eq!(answer, OK);
+        assert!(record.c >= 1, "the thread called the frame");
+        assert_eq!(
+            record.x as i64, 0,
+            "every answer was kResultOk or kResultFalse"
+        );
+        drop(factory);
+        drop(module);
+    }
+}

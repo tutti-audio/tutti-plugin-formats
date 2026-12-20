@@ -182,6 +182,16 @@ pub mod view_call {
     /// that holds every menu it was given); `MENU_RELEASE` lets all of them go. The calls on "the menu" act
     /// on the last one made by `MENU_CREATE`.
     pub const MENU_CREATE_KEEP: u32 = 30;
+    /// Starts a thread of the plugin that waits for `FRAME_THREAD_GO`, then calls `resizeView` on the frame
+    /// by the pointer it read now, **without a reference of its own**, over and over (at least once) until
+    /// `FRAME_THREAD_JOIN`. Answers `kResultOk`. Needs a frame and a view (else `NO_FRAME`, `NO_VIEW`).
+    pub const FRAME_THREAD_START: u32 = 31;
+    /// Releases the thread `FRAME_THREAD_START` started (the caller waits at a barrier with it). `NO_FRAME` if
+    /// none runs.
+    pub const FRAME_THREAD_GO: u32 = 32;
+    /// Stops the thread and joins it. Record: `c` the calls it made, `x` how many were answered with a
+    /// `tresult` other than `kResultOk` and `kResultFalse`. `NO_FRAME` if none runs.
+    pub const FRAME_THREAD_JOIN: u32 = 33;
 
     /// The plugin holds no view (none was created).
     pub const NO_VIEW: i32 = i32::MIN + 6;
@@ -780,6 +790,7 @@ pub(crate) unsafe fn call_view(kind_: u32, a: i64, b: i64, c: i64, out_rec: *mut
     let o = match kind_ {
         k::RESIZE_VIEW..=k::QUERY_FRAME => frame_call(kind_, a, b, c),
         k::RL_QUERY..=k::RL_FD_WRITE => run_loop_call(kind_, a, b, c),
+        k::FRAME_THREAD_START..=k::FRAME_THREAD_JOIN => frame_thread_call(kind_),
         k::MENU_CREATE..=k::MENU_CREATE_KEEP => crate::view_menu::menu_call(kind_, a, b),
         _ => out(k::BAD_KIND),
     };
@@ -806,6 +817,94 @@ unsafe fn run_loop_call(kind_: u32, a: i64, b: i64, c: i64) -> Out {
 #[cfg(not(target_os = "linux"))]
 unsafe fn run_loop_call(_kind: u32, _a: i64, _b: i64, _c: i64) -> Out {
     out(view_call::BAD_KIND)
+}
+
+struct RaceThread {
+    barrier: std::sync::Arc<std::sync::Barrier>,
+    stop: std::sync::Arc<AtomicBool>,
+    handle: std::thread::JoinHandle<(i64, i64)>,
+}
+
+static RACE: Mutex<Option<RaceThread>> = Mutex::new(None);
+
+/// The thread that calls the frame while the host ends the view: see [`view_call::FRAME_THREAD_START`].
+unsafe fn frame_thread_call(kind_: u32) -> Out {
+    use view_call as k;
+    let mut g = RACE.lock().unwrap_or_else(PoisonError::into_inner);
+    match kind_ {
+        k::FRAME_THREAD_START => {
+            let frame = FRAME
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .map(|h| h.0.as_ptr() as usize);
+            let Some(frame) = frame else {
+                return out(k::NO_FRAME);
+            };
+            let view = last_view_ptr() as usize;
+            if view == 0 {
+                return out(k::NO_VIEW);
+            }
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let stop = std::sync::Arc::new(AtomicBool::new(false));
+            let handle = std::thread::spawn({
+                let (barrier, stop) = (barrier.clone(), stop.clone());
+                move || {
+                    barrier.wait();
+                    let (mut calls, mut odd) = (0i64, 0i64);
+                    loop {
+                        // The pointer is the one `setFrame` gave, with no count of this thread's own.
+                        let rect_w = 100 + (calls % 7) as i32;
+                        let mut rect = ViewRect {
+                            left: 0,
+                            top: 0,
+                            right: rect_w,
+                            bottom: 50,
+                        };
+                        // SAFETY: the host promises the frame outlives the plugin's code; that is what is tested.
+                        let r = unsafe {
+                            ComRef::from_raw(frame as *mut IPlugFrame).map_or(kResultFalse, |f| {
+                                f.resizeView(view as *mut IPlugView, &mut rect)
+                            })
+                        };
+                        calls += 1;
+                        if r != kResultOk && r != kResultFalse {
+                            odd += 1;
+                        }
+                        if stop.load(Ordering::Acquire) {
+                            return (calls, odd);
+                        }
+                    }
+                }
+            });
+            *g = Some(RaceThread {
+                barrier,
+                stop,
+                handle,
+            });
+            out(kResultOk)
+        }
+        k::FRAME_THREAD_GO => match g.as_ref() {
+            Some(t) => {
+                t.barrier.wait();
+                out(kResultOk)
+            }
+            None => out(k::NO_FRAME),
+        },
+        _ => match g.take() {
+            Some(t) => {
+                t.stop.store(true, Ordering::Release);
+                let (calls, odd) = t.handle.join().unwrap_or((-1, -1));
+                Out {
+                    r: kResultOk,
+                    c: calls,
+                    x: odd as f64,
+                    y: 0.0,
+                }
+            }
+            None => out(k::NO_FRAME),
+        },
+    }
 }
 
 #[cfg(test)]

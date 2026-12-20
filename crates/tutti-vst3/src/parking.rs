@@ -1,18 +1,20 @@
 //! Private: the objects a plugin may still hold, parked instead of freed.
 //!
-//! A COM object lent for a call or a view (a state stream, its attribute list, a message, the process-time
-//! lists, the editor's frame, a context menu) may be kept by a plugin that `addRef`s it or queries it. The count
-//! is evidence about who holds a reference, never proof, so it only chooses among three ends ([`Fate`]):
-//! untouched, freed; touched and back at the owner's own count, parked and reusable; above it, parked for good.
-//! A parked object is inert between uses and is never freed before the plugin's code is gone: a [`Lot`]
-//! belongs to the plugin's [`Module`](crate::module::Module), and when the module's last holder drops, after the
-//! exit hook has run and the library is unloaded, no plugin code is left to reach the objects and the module
-//! frees them.
+//! A COM object lent to a plugin (a state stream, its attribute list, a message, the process-time lists, the
+//! editor's frame, a context menu) is never freed while its module lives. A plugin may call it from any thread
+//! (a refused off-thread call still runs inside the object's memory), keep its pointer without a count, or
+//! `addRef` it and keep it, and the count says none of that for certain. So at the end of its life the object is
+//! *parked* in its plugin's [`Lot`], inert, and the count only chooses between two ends ([`Fate`]): at the
+//! owner's own count (the plugin never touched it, or its references look balanced), the next request of its
+//! kind arms it again, so a plugin has at most a small fixed number per kind; above it (the plugin still holds
+//! it), it is kept, never reused. A [`Lot`] belongs to the plugin's [`Module`](crate::module::Module): when the
+//! module's last holder drops, after the exit hook has run and the library is unloaded, no plugin code is left
+//! to reach the objects and the module frees them.
 //!
-//! A reusable object is armed again by the next request of its kind. A stray `release` that cancelled a real
-//! `addRef` makes a held object look balanced: the object is never freed, only armed again, so that case stays
-//! memory-safe (the holder reaches a live object that answers for the request it was armed for). That is the
-//! accepted cost. What is kept grows only with what the plugin itself keeps.
+//! The count is evidence, not proof: a stray `release` that cancelled a real `addRef` makes a held object look
+//! balanced. The object is never freed, only armed again, so that case stays memory-safe (the holder reaches a
+//! live object that answers for the request it was armed for). That is the accepted cost. What is kept grows
+//! only with what the plugin itself keeps.
 
 use std::any::{Any, TypeId};
 
@@ -32,18 +34,14 @@ struct Parked {
     object: Box<dyn Any + Send>,
 }
 
-/// What becomes of a lent object at the end of its life.
+/// What becomes of a lent object at the end of its life. Nothing is freed: the object is parked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fate {
-    /// No plugin can hold it: freed.
-    Free,
-    /// The plugin touched its count and the count is back at the owner's own: parked, inert, and taken back by
-    /// the next request of its kind. The count is evidence, not proof (a stray `release` that cancelled a real
-    /// `addRef` makes a held object look balanced); the object is never freed, only armed again, so the
-    /// plugin's stale reference reaches an object that is alive and answers for whoever holds it now.
+    /// The count is at the owner's own (never touched, or the plugin's references look balanced): parked, inert,
+    /// and taken back by the next request of its kind.
     Reusable,
     /// The count is above the owner's own, the plugin still holds the object: parked, inert, never reused, freed
-    /// when the module unloads. What this keeps is bounded by what the plugin itself keeps.
+    /// when the module unloads.
     Kept,
 }
 
@@ -51,9 +49,8 @@ impl Fate {
     /// The fate of a set of objects: the worse of the two.
     pub(crate) fn and(self, other: Fate) -> Fate {
         match (self, other) {
-            (Fate::Kept, _) | (_, Fate::Kept) => Fate::Kept,
-            (Fate::Reusable, _) | (_, Fate::Reusable) => Fate::Reusable,
-            _ => Fate::Free,
+            (Fate::Reusable, Fate::Reusable) => Fate::Reusable,
+            _ => Fate::Kept,
         }
     }
 }
@@ -62,12 +59,9 @@ impl Fate {
 /// is this.
 const OWNER: usize = 1;
 
-/// The fate of one pinned object by its count: untouched, freed; touched and back at the owner's count,
-/// reusable; above it, kept.
+/// The fate of one pinned object by its count: at the owner's, reusable; above it, kept.
 pub(crate) fn standing<C: Class>(object: &PinnedWrapper<C>) -> Fate {
-    if !object.count_touched() {
-        Fate::Free
-    } else if object.ref_count() <= OWNER {
+    if object.ref_count() <= OWNER {
         Fate::Reusable
     } else {
         Fate::Kept
@@ -116,13 +110,13 @@ impl Lot {
     }
 }
 
-/// Ends the life of a lent object by its `fate`. With no lot to park in (an object lent outside a plugin) a
-/// touched object is never freed.
+/// Ends the life of a lent object by its `fate`: parked in `lot`. With no lot (an object lent outside a plugin)
+/// a reusable object is dropped, as no plugin can reach it, and a kept one is never freed.
 pub(crate) fn retire<T: Any + Send>(lot: Option<&Lot>, object: T, fate: Fate) {
     match (fate, lot) {
-        (Fate::Free, _) => drop(object),
         (Fate::Reusable, Some(lot)) => lot.park(object, true),
         (Fate::Kept, Some(lot)) => lot.park(object, false),
-        (_, None) => std::mem::forget(object),
+        (Fate::Reusable, None) => drop(object),
+        (Fate::Kept, None) => std::mem::forget(object),
     }
 }

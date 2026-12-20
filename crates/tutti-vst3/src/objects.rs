@@ -511,11 +511,10 @@ pub(crate) struct Bundle {
 
 /// The role's process-time objects: a [`Bundle`] it owns while it lives.
 ///
-/// A plugin may keep a pointer to an object past its block. A set with any object whose count was ever touched
-/// (a successful `queryInterface` or an `addRef`, or a `release` past zero), or any queue's, is parked, inert
-/// (outside a block every method answers a refusal), in the plugin's lot. If every touched object's count is
-/// back at the owner's the next activation of the same shape takes the set back; if one is above it the set is
-/// kept until the module unloads and never reused. A set the plugin only called is freed.
+/// A plugin may keep a pointer to an object past its block, with or without a count. The set is parked, inert
+/// (outside a block every method answers a refusal), in the plugin's lot, never freed while the module lives.
+/// If every object's count is at the owner's the next activation of the same shape takes the set back; if one is
+/// above it the set is kept until the module unloads and never reused.
 pub(crate) struct Scratch {
     bundle: Option<Bundle>,
     shared: Arc<Shared>,
@@ -577,7 +576,7 @@ impl Bundle {
         .into_iter()
         .chain(queues_in)
         .chain(queues_out)
-        .fold(Fate::Free, Fate::and)
+        .fold(Fate::Reusable, Fate::and)
     }
 
     fn build(shared: &Arc<Shared>, shape: Shape) -> Self {

@@ -276,9 +276,9 @@ fn parked_after_the_activation(rig: Rig) -> u64 {
 }
 
 #[test]
-fn a_plugin_that_only_calls_the_objects_parks_nothing() {
+fn a_plugin_that_only_calls_the_objects_parks_one_set() {
     let rig = run_one_block(0, 0);
-    assert_eq!(parked_after_the_activation(rig), 0);
+    assert_eq!(parked_after_the_activation(rig), 1, "the set, parked inert");
 }
 
 #[test]

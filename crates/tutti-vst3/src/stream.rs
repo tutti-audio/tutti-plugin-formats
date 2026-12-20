@@ -11,12 +11,11 @@
 //! count frees it under the binding (a plugin that releases the stream it was lent once too often is
 //! harmless). It is built over a borrowed reader or writer whose lifetime is erased and guarded by a live flag:
 //! when the call returns, the stream is inert and every later call answers `kResultFalse` without touching the
-//! (dropped) value. When the handle drops the object is freed if its count was never touched (the plugin only
-//! called it); a plugin that did touch it (`addRef`, a successful `queryInterface`, a `release` it did not
-//! own) may hold a reference, so the small inert object is parked in the plugin's lot (see
-//! [`Plugin::parked_objects`](crate::plugin::Plugin::parked_objects)). When its count is back at the host's own
-//! the next stream of its kind takes it back and re-arms it; when the plugin still holds it, it is never
-//! reused. The module frees what is parked after its library is unloaded.
+//! (dropped) value. When the handle drops the object is parked, never freed: a plugin may call it from any thread, or
+//! keep its pointer with or without a count, so the small inert object goes to the plugin's lot (see
+//! [`Plugin::parked_objects`](crate::plugin::Plugin::parked_objects)). When its count is at the host's own
+//! (never touched, or balanced) the next stream of its kind takes it back and re-arms it; when the plugin still
+//! holds it, it is never reused. The module frees what is parked after its library is unloaded.
 //!
 //! A Rust I/O error of the app's `read`, `write` or `seek` becomes `kResultFalse` and is kept, as the first
 //! failure of the stream, as the source of the operation's [`Error`]; `Interrupted` is retried; a panic in the
@@ -649,12 +648,11 @@ impl StreamHandle {
     }
 }
 
-/// Frees the stream if no plugin can still hold it, and parks it (inert) if one may.
+/// Parks the stream (inert) in the plugin's lot; it is never freed while the module lives.
 ///
-/// The count cannot say who holds a reference (one stray `release` cancels another part's `addRef`), so it
-/// decides nothing: an object whose count was ever touched, or whose attribute list's was, is parked in the
-/// plugin's lot and the next call of its kind takes it back. A plugin that only called the stream, as the COM
-/// rules allow for an object lent for one call, parks nothing.
+/// The count cannot say who holds a reference (one stray `release` cancels another part's `addRef`, and a
+/// thread of the plugin may be inside a call), so it only chooses: at the owner's count (also for its attribute
+/// list), the next call of its kind takes the stream back; above it, it is kept and never reused.
 impl Drop for StreamHandle {
     fn drop(&mut self) {
         self.end();

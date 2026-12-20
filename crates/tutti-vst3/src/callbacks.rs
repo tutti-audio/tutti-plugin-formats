@@ -365,7 +365,7 @@ impl Held {
 
     fn fate(&self) -> Fate {
         match self {
-            Held::Counted(_) => Fate::Free,
+            Held::Counted(_) => Fate::Reusable,
             Held::Pinned(a) => standing(a),
         }
     }
@@ -384,8 +384,8 @@ impl Message {
 
 /// The app's own message, lent to a plugin for one `notify`. A plugin that follows the COM rules for an object
 /// it was lent never touches its count; one that does (`addRef`, `queryInterface`, a stray `release`) may
-/// hold it, so it is parked, inert, in the plugin's lot (see [`crate::parking`]) and the next message takes it
-/// back; an untouched one is freed at the end of the call.
+/// hold it. Either way it is parked, inert, in the plugin's lot (see [`crate::parking`]), never freed while the
+/// module lives; the next message takes it back when the count is at the owner's.
 pub(crate) struct LentMessage {
     object: Option<PinnedWrapper<Message>>,
     ended: Arc<AtomicBool>,

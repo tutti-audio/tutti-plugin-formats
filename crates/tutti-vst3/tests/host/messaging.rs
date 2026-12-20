@@ -196,8 +196,8 @@ fn a_plugin_that_releases_the_message_once_too_often_leaves_the_host_sound() {
     }
     assert_eq!(
         plugin.parked_objects(),
-        0,
-        "a stray release alone leaves the count untouched"
+        1,
+        "the message is parked, never freed, and armed again"
     );
 }
 
@@ -248,13 +248,13 @@ fn a_message_whose_count_is_back_at_the_owners_is_reused() {
 }
 
 #[test]
-fn a_plugin_that_only_reads_the_message_parks_nothing() {
+fn a_plugin_that_only_reads_the_message_parks_one() {
     let lib = connected();
     let mut plugin = make(&lib, GAIN_CLASS);
     for side in [Side::Component, Side::Controller] {
         plugin.messaging().send(side, &full()).unwrap();
     }
-    assert_eq!(plugin.parked_objects(), 0);
+    assert_eq!(plugin.parked_objects(), 1, "one message, armed again");
 }
 
 #[test]

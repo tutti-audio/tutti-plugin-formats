@@ -461,8 +461,8 @@ impl GuiSlot {
         } = state;
         drop(view);
         drop(window);
-        // The frame's count says what the plugin did with it: never touched, freed; touched and released
-        // again, parked for the next view; still held (`setFrame(nullptr)` did not release it), parked for good.
+        // Never freed: a plugin thread may be inside `resizeView`. Released again, parked for the next view;
+        // still held (`setFrame(nullptr)` did not release it), parked for good.
         let fate = standing(&frame);
         retire(Some(shared.lot()), frame, fate);
     }

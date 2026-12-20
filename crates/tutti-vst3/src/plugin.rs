@@ -819,12 +819,12 @@ impl<S: State> Plugin<S> {
     /// How many objects lent to this plugin are parked now: a state stream or its attribute list, a message,
     /// or the event and parameter-change lists of a block.
     ///
-    /// A plugin may `addRef` or query an object it is lent for one call and keep the pointer. An object the
-    /// plugin only called is freed at the end of the call and never counted. One whose count the plugin
-    /// touched is never freed under it: it is parked, inert (every call answers a refusal), and then
-    /// - if the count is back at the host's own (the plugin's references look balanced) the next request of
-    ///   its kind takes it back and arms it again, so such objects count once per kind (the block's lists, one
-    ///   set per distinct capacity). The count is evidence, not proof: a stray `release` that cancelled a real
+    /// A plugin may call an object it is lent from any thread, keep its pointer, or `addRef` it and keep it.
+    /// Nothing lent to a plugin is freed while its module lives: at the end of its life the object is parked,
+    /// inert (every call answers a refusal), and then
+    /// - if the count is at the host's own (the plugin never touched it, or its references look balanced) the
+    ///   next request of its kind takes it back and arms it again, so such objects count once per kind (the
+    ///   block's lists, one set per distinct capacity). The count is evidence, not proof: a stray `release` that cancelled a real
     ///   reference makes a held object look balanced, and that stays memory-safe, because the object is never
     ///   freed, only armed again;
     /// - if the count is above it (the plugin still holds the object) it is never reused: one is parked per
