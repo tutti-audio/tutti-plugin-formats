@@ -1,0 +1,51 @@
+[package]
+name = "tutti-vst3"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "A safe Rust host binding to VST 3 (SDK 3.8.0) audio plugins"
+license.workspace = true
+repository.workspace = true
+keywords = ["vst3", "audio", "plugin", "host"]
+categories = ["multimedia::audio", "api-bindings"]
+readme = "README.md"
+documentation = "https://docs.rs/tutti-vst3"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true
+
+[features]
+# `Serialize` and `Deserialize` for the plain data types: ids, units, flags, closed enums and the records a
+# plugin describes itself with.
+serde = ["dep:serde", "bitflags/serde", "tutti-units/serde", "tutti-midi1/serde"]
+
+[dependencies]
+tutti-vst3-sys.workspace = true
+libloading.workspace = true
+bitflags.workspace = true
+thiserror.workspace = true
+tutti-units.workspace = true
+tutti-buffers.workspace = true
+tutti-events.workspace = true
+tutti-midi1.workspace = true
+tutti-rt-main-thread.workspace = true
+tutti-rt-panic.workspace = true
+tutti-rt-lock.workspace = true
+tutti-rt-scope.workspace = true
+tutti-rt-metrics.workspace = true
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+tutti-vst3-test-plugin = { path = "../../testing/tutti-vst3-test-plugin" }
+tutti-test-support.workspace = true
+
+# The atomics of the notice protocol (`src/notifier.rs`) and of the role's holder token (`src/role_token.rs`)
+# become loom's under the loom cfg flag, so their `loom_` tests model the shipped code. Only CI sets the flag:
+#
+#     cargo test -p tutti-vst3 --release --lib loom_
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"

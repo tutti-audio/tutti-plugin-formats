@@ -2,7 +2,9 @@
 resolver = "3"
 members = [
     "crates/tutti-clap",
+    "crates/tutti-vst3",
     "testing/tutti-clap-test-plugin",
+    "testing/tutti-vst3-test-plugin",
 ]
 
 [workspace.package]
@@ -49,6 +51,8 @@ tutti-rt-log = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761
 tutti-rt-request-flags = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c6b6761fd9803264dd31a93997e54a2eb1e291fc", version = "0.1.0" }
 # CLAP's C ABI.
 clap-sys = "0.6"
+# VST 3's C++ ABI: raw bindings generated from the SDK 3.8.0 headers, pinned by revision of their repository.
+tutti-vst3-sys = { git = "https://github.com/tutti-audio/tutti-vst3-sys", rev = "96df9ae890b7e9f511b6f3c36ab03f8b0e144ee6" }
 raw-window-handle = { version = "0.6", features = ["std"] }
 libloading = "0.8"
 bitflags = "2"
