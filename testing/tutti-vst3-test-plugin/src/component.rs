@@ -122,6 +122,10 @@ impl Comp {
 
 impl Drop for Comp {
     fn drop(&mut self) {
+        // SAFETY: the payload is still whole while it drops.
+        crate::exchange::forget_processor(unsafe {
+            crate::com::face::<Comp, IAudioProcessor>(self)
+        });
         #[cfg(target_os = "linux")]
         crate::view_loop::register_on_release();
         crate::retain::release_all();
@@ -145,6 +149,7 @@ impl Class for Comp {
         tutti_vst3_sys::Steinberg::Vst::IMidiMapping2,
         tutti_vst3_sys::Steinberg::Vst::IMidiLearn2,
         tutti_vst3_sys::Steinberg::Vst::IPrefetchableSupport,
+        tutti_vst3_sys::Steinberg::Vst::IDataExchangeReceiver,
     );
 }
 
@@ -158,6 +163,7 @@ impl Obj for Comp {
             || (*iid == IEditControllerHostEditing::IID && (gain || !ext_on(ext::HOST_EDITING)))
             || (*iid == IEditController::IID && gain)
             || crate::extras::denied(iid)
+            || crate::exchange::receiver_denied(gain, iid)
             || (gain && crate::extras::is_controller_only_of_component(iid))
         {
             return Gate::Deny;
@@ -173,6 +179,7 @@ crate::extras::extras_component!(Comp);
 
 impl IPluginBaseTrait for Comp {
     unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {
+        crate::exchange::remember_processor(crate::com::face::<Comp, IAudioProcessor>(self));
         on_initialize(&self.info, context, 1)
     }
     unsafe fn terminate(&self) -> tresult {
@@ -338,6 +345,12 @@ impl IComponentTrait for Comp {
             } else {
                 lifecycle::SETUP_DONE
             });
+            if on && crate::exchange::wants(crate::exchange::dx_ext::OPEN_IN_SET_ACTIVE) {
+                crate::exchange::open_inside();
+            }
+            if !on && crate::exchange::wants(crate::exchange::dx_ext::CLOSE_IN_SET_ACTIVE_OFF) {
+                crate::exchange::close_inside();
+            }
         }
         r
     }
@@ -503,6 +516,9 @@ impl IAudioProcessorTrait for Comp {
         if r == kResultOk {
             self.rate.store(rate.to_bits(), Ordering::SeqCst);
             self.info.set_state(lifecycle::SETUP_DONE);
+            if crate::exchange::wants(crate::exchange::dx_ext::OPEN_IN_SETUP) {
+                crate::exchange::open_inside();
+            }
         }
         r
     }

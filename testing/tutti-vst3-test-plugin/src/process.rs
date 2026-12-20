@@ -337,6 +337,8 @@ impl Comp {
             crate::retain::keep(d);
         }
 
+        // SAFETY: the audio thread, inside `process`.
+        unsafe { crate::exchange::on_process() };
         let n = d.numSamples.max(0) as usize;
         let peak = if is64 {
             self.render::<f64>(d, n, &curve[..curve_len])

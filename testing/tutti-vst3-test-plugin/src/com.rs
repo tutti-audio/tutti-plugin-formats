@@ -270,3 +270,18 @@ pub(crate) fn tuid_bytes(t: &TUID) -> [u8; 16] {
 pub(crate) fn bytes_tuid(b: [u8; 16]) -> TUID {
     b.map(|b| b as _)
 }
+
+/// The pointer of `data`'s object to its interface `I`, null if the class has none.
+///
+/// # Safety
+///
+/// `data` is the payload of an object made by [`create`].
+pub(crate) unsafe fn face<C: Obj, I: Interface>(data: &C) -> *mut I {
+    // SAFETY: `data` is a live payload of an `Inner<C>`, so its header is at a fixed offset before it.
+    let header = unsafe { Own::<C>::header_from_data(ptr::from_ref(data).cast_mut()) };
+    match C::Interfaces::query(&I::IID) {
+        // SAFETY: `query` answers an offset inside the header.
+        Some(offset) => unsafe { (header as *mut u8).offset(offset) as *mut I },
+        None => ptr::null_mut(),
+    }
+}

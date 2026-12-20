@@ -391,6 +391,30 @@ pub mod kind {
     /// A call of an interface of [`extras`](crate::extras) that changes or reads something: `a` the call
     /// ([`extra_call`](crate::extra_call)); `b` and `y` its arguments, by call. Call record.
     pub const EXTRA_CALL: u32 = 130;
+
+    /// A call the plugin made to the host's `IDataExchangeHandler` on a test's behalf, or from inside one of
+    /// its own calls ([`dx_call`](crate::dx_call)): `a` the kind, `b` the `tresult` or code, `c` and `x` by
+    /// kind (`x` 1.0 when made inside `setupProcessing` or `setActive`, 2.0 inside the receiver).
+    pub const DX_CALL: u32 = 140;
+    /// One `lockBlock` of `process`: `a` its `tresult`, `b` the block id (-1 if none), `c` the answer of the
+    /// `freeBlock` that followed (-1 if none), `x` the sequence number the block was filled with, `y` the
+    /// answer of the extra `freeBlock` a fault made (-1 if none).
+    pub const DX_LOCK: u32 = 141;
+    /// The receiver's `queueOpened`: `a` the user context, `b` the block size, `c` 1 if it asked for a
+    /// background thread.
+    pub const DX_OPENED: u32 = 142;
+    /// The receiver's `queueClosed`: `a` the user context.
+    pub const DX_CLOSED: u32 = 143;
+    /// The receiver's `onDataExchangeBlocksReceived`: `a` the user context, `b` the block count, `c` its
+    /// `onBackgroundThread` argument, `x` the first block's sequence number, `y` the last's. The record's
+    /// `thread` is the thread the call ran on.
+    pub const DX_BLOCKS: u32 = 144;
+    /// One block of a `DX_BLOCKS` call: `a` its block id, `b` its size, `c` its sequence number, `x` 1.0 if its
+    /// bytes are the pattern.
+    pub const DX_BLOCK: u32 = 145;
+    /// A `DataExchange` message a plugin half received (the SDK helper's fallback): `a` the user context, `b`
+    /// the byte count of its `Data`, `c` the sequence number, `x` 1.0 if the pattern is intact.
+    pub const DX_MESSAGE: u32 = 146;
 }
 
 /// How many records the queue keeps; past it the oldest is dropped and counted.

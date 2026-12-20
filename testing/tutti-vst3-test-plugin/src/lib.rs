@@ -24,6 +24,9 @@
 //! - [`tutti_test_set_extra_exts`] and [`tutti_test_set_extra_fault`] script the units, programs, note
 //!   expression, MIDI mapping and the other optional interfaces of [`extras`] ([`extra_ext`], [`extra_fault`],
 //!   [`extra_call`]); [`tutti_test_extra_received`] reads what their data calls were given;
+//! - [`tutti_test_set_dx`], [`tutti_test_dx_config`] and [`tutti_test_dx_call`] script the data exchange
+//!   ([`exchange`]): which receiver answers ([`dx_ext`]), which calls break the header ([`dx_fault`]), the queue it
+//!   opens, what `process` locks and frees, and the calls it makes to the host ([`dx_call`]);
 //! - [`tutti_test_class_tuid`] writes a class id;
 //! - a library loaded from a path that holds `bad-class` (a copy of it in a directory of that name: a patched
 //!   copy would break a macOS code signature) gives its third class (index 2) a negative cardinality in
@@ -107,6 +110,7 @@
 
 pub mod component;
 pub mod controller;
+pub mod exchange;
 pub mod extras;
 pub mod factory;
 pub mod host_calls;
@@ -135,6 +139,7 @@ use tutti_vst3_sys::Steinberg::IPluginFactory;
 
 pub use blob::which;
 pub use controller::{CONTROLLER_STATE, param};
+pub use exchange::{dx_call, dx_ext, dx_fault};
 pub use extras::{extra_call, extra_ext, extra_fault};
 pub use host_calls::host_call;
 pub use ids::{
@@ -354,6 +359,7 @@ pub extern "C" fn tutti_test_reset() {
     state::TAIL.store(0, Ordering::SeqCst);
     controller::reset_values();
     extras::reset();
+    exchange::reset();
     blob::set_blob(0, None);
     blob::set_blob(1, None);
     blob::set_script(Vec::new());
@@ -536,4 +542,32 @@ pub unsafe extern "C" fn tutti_test_view_call(
     out: *mut Record,
 ) -> i32 {
     view::call_view(kind, a, b, c, out)
+}
+
+/// Chooses what the plugin does with the data exchange ([`dx_ext`]) and which of its calls break the header
+/// ([`dx_fault`]). The default is nothing. [`tutti_test_reset`] restores it.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_dx(ext: u32, fault: u64) {
+    exchange::set_script(ext, fault);
+}
+
+/// Chooses the queue the plugin opens: the size of a block, the number of blocks, the alignment (0 for the
+/// default), the user context, and how many blocks each `process` locks.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_dx_config(
+    block_size: u32,
+    blocks: u32,
+    alignment: u32,
+    user_context: u32,
+    per_process: u32,
+) {
+    exchange::set_config(block_size, blocks, alignment, user_context, per_process);
+}
+
+/// Makes the plugin call the host's `IDataExchangeHandler` from the calling thread ([`dx_call`]): `kind`
+/// which call, `a` its argument, `out` (may be null) receives the [`kind::DX_CALL`] record, which is also
+/// queued. Answers the `tresult` the host gave, or one of the codes of [`dx_call`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_dx_call(kind: u32, a: i64, out: *mut Record) -> i32 {
+    exchange::call(kind, a, out)
 }

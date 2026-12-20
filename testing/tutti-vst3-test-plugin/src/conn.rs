@@ -69,6 +69,9 @@ pub(crate) unsafe fn notify(info: &Info, message: *mut IMessage) -> tresult {
     );
     let units: Vec<u16> = id.iter().map(|&b| u16::from(b)).collect();
     push_text(kind::NOTIFY, &units);
+    if id == b"DataExchange" {
+        crate::exchange::on_message(&m);
+    }
     if crate::state::fault(crate::state::fault::REPLY_IN_NOTIFY) && id == b"ping" {
         // The reply goes through the peer, from inside this call.
         let mut rec = crate::record::Record::default();
