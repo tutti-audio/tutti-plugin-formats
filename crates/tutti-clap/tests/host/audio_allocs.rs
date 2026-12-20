@@ -5,8 +5,8 @@ use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
 use tutti_clap::events::EventCapacity;
 use tutti_clap::events::{
-    Event, EventBody, Expression, NoteAddress, NoteExpression, ParamMod, ParamValue, Transport,
-    TransportFlags,
+    Event, EventBody, Expression, NoteAddress, NoteExpression, ParamMod, ParamValue, Tempo,
+    Transport,
 };
 use tutti_clap::ext::audio_ports::Direction;
 use tutti_clap::ext::audio_ports_activation::SampleSize;
@@ -77,8 +77,8 @@ fn instrument_f64(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
 
 fn instrument_with_transport(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
     let transport = Transport::default()
-        .with_flags(TransportFlags::HAS_TEMPO | TransportFlags::IS_PLAYING)
-        .with_tempo(120.0);
+        .with_playing(true)
+        .with_tempo(Tempo::new(tutti_units::Bpm::new(120.0).unwrap()));
     let mut data = [0f32; 2 * FRAMES];
     let mut out = [AudioBufferMut::from(
         PlanesMut::new(&mut data, stereo()).unwrap(),

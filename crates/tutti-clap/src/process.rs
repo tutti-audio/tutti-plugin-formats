@@ -867,8 +867,15 @@ pub(crate) fn run_process<F: Float>(
         ctx: ptr::from_ref(&out_list).cast_mut().cast(),
         try_push: Some(out_try_push),
     };
-    let transport_c: Option<clap_event_transport> =
-        transport.map(|t| codec::transport_to_c(0, EventFlags::empty(), t));
+    let transport_c: Option<clap_event_transport> = transport
+        .map(|t| codec::transport_to_c(0, EventFlags::empty(), t))
+        .transpose()
+        .map_err(|_| {
+            process_error!(
+                ErrorKind::InvalidInput,
+                "the transport is outside CLAP's range, or has a loop range while its loop is not active"
+            )
+        })?;
     let c_process = clap_process {
         steady_time: steady.map_or(-1, |(raw, _)| raw),
         frames_count: n as u32,

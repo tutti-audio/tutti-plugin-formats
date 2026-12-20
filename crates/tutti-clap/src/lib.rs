@@ -670,8 +670,9 @@
 //! # Conventions
 //!
 //! - **Typed values.** A quantity that has a `tutti_units` unit uses it (`Samples`, `Beat`, `Seconds`,
-//!   `ParamId`, ...). A field with no unit stays a bare number: a [`Transport`](events::Transport)'s `tempo`,
-//!   `tempo_inc` and `tsig_num`, a channel count (`ChannelCount::try_from` turns the `u32` of an
+//!   `ParamId`, ...). A [`Transport`](events::Transport) is made of them (`Bpm`, `Beat`, `Seconds`) and
+//!   converts CLAP's fixed-point times and its flags. A field with no unit stays a bare number: a channel
+//!   count (`ChannelCount::try_from` turns the `u32` of an
 //!   [`AudioPortInfo`](ext::audio_ports::AudioPortInfo) into the buffer types' count).
 //! - **Ids.** Only a parameter's id has its own type (`tutti_units::ParamId`); every other CLAP id (ports,
 //!   configurations, pages, triggers) is an [`Id`](id::Id), a `u32` that is never `CLAP_INVALID_ID`.

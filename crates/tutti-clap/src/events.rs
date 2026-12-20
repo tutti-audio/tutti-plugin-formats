@@ -88,9 +88,11 @@ use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::{Message, MidiChannel};
 use tutti_ump::Ump;
 use tutti_ump::ump::WordsError;
-use tutti_units::{Amplitude, Normalized, ParamId, RoundFrom, Semitones, Unit, Velocity};
+use tutti_units::{
+    Amplitude, Beat, Bpm, Normalized, ParamId, RoundFrom, Seconds, Semitones, Unit, Velocity,
+};
 
-use crate::fixedpoint::{BeatTime, SecTime};
+use crate::fixedpoint::OutOfFixedRange;
 use crate::plugin::InstanceId;
 
 /// The note id of a CLAP note event: `0..=i32::MAX`. CLAP's `-1` wildcard is `None` in a
@@ -261,30 +263,6 @@ bitflags! {
         const IS_LIVE = 1;
         /// The event should not be recorded.
         const DONT_RECORD = 2;
-    }
-}
-
-bitflags! {
-    /// `clap_transport_flags`: which fields of a [`Transport`] are valid, and the transport's state.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    pub struct TransportFlags: u32 {
-        /// `tempo` and `tempo_inc` are valid.
-        const HAS_TEMPO = 1 << 0;
-        /// The beats fields are valid.
-        const HAS_BEATS_TIMELINE = 1 << 1;
-        /// The seconds fields are valid.
-        const HAS_SECONDS_TIMELINE = 1 << 2;
-        /// `tsig_num` and `tsig_denom` are valid.
-        const HAS_TIME_SIGNATURE = 1 << 3;
-        /// The transport is playing.
-        const IS_PLAYING = 1 << 4;
-        /// The transport is recording.
-        const IS_RECORDING = 1 << 5;
-        /// The loop is active.
-        const IS_LOOP_ACTIVE = 1 << 6;
-        /// The transport is within its pre-roll.
-        const IS_WITHIN_PRE_ROLL = 1 << 7;
     }
 }
 
@@ -578,132 +556,391 @@ impl ParamMod {
     }
 }
 
-/// A transport event (`clap_event_transport`): the fields are CLAP's, and `flags` says which are valid.
+/// One number of a [`TimeSignature`]: a positive `u16` (`tsig_num`, `tsig_denom`), so no value the header
+/// cannot carry, and no zero, is writable.
 ///
-/// Beats fields hold under `HAS_BEATS_TIMELINE`, seconds fields under `HAS_SECONDS_TIMELINE`; the loop
-/// ranges also need `IS_LOOP_ACTIVE`, and `bar_start` and `bar_number` need `HAS_BEATS_TIMELINE`. A host
-/// that does not know the bar number may send 0.
+/// # Examples
+///
+/// ```
+/// use tutti_clap::events::SignatureNumber;
+///
+/// assert_eq!(SignatureNumber::new(3).map(SignatureNumber::get), Some(3));
+/// assert!(SignatureNumber::new(0).is_none());
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(min = 1, max = 65535))]
+#[unit(Serde(feature = "serde"))]
+pub struct SignatureNumber(u16);
+
+impl std::fmt::Display for SignatureNumber {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+/// A time signature: the beats in a bar over the note value of a beat.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::events::{SignatureNumber, TimeSignature};
+///
+/// let waltz = TimeSignature::new(SignatureNumber::new(3).unwrap(), SignatureNumber::new(4).unwrap());
+/// assert_eq!((waltz.numerator.get(), waltz.denominator.get()), (3, 4));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TimeSignature {
+    /// The beats in a bar (`tsig_num`).
+    pub numerator: SignatureNumber,
+    /// The note value of a beat (`tsig_denom`).
+    pub denominator: SignatureNumber,
+}
+
+impl TimeSignature {
+    /// The signature `numerator`/`denominator`.
+    #[must_use]
+    pub const fn new(numerator: SignatureNumber, denominator: SignatureNumber) -> Self {
+        Self {
+            numerator,
+            denominator,
+        }
+    }
+}
+
+/// The change of a tempo per sample (`tempo_inc`), in beats per minute: any finite number.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::events::TempoIncrement;
+///
+/// assert_eq!(TempoIncrement::new(0.001).map(TempoIncrement::get), Some(0.001));
+/// assert!(TempoIncrement::new(f64::NAN).is_none());
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Unit)]
+#[unit(range(what = "finite", valid = |raw| raw.is_finite()))]
+#[unit(Serde(feature = "serde"))]
+pub struct TempoIncrement(f64);
+
+impl TempoIncrement {
+    /// A tempo that does not change.
+    pub const ZERO: Self = Self(0.0);
+}
+
+/// The tempo of the transport (`HAS_TEMPO`): the tempo and its change per sample until the next transport
+/// event.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::events::{Tempo, TempoIncrement};
+/// use tutti_units::Bpm;
+///
+/// let tempo = Tempo::new(Bpm::new(120.0).unwrap()).with_increment(TempoIncrement::new(0.5).unwrap());
+/// assert_eq!((tempo.bpm.get(), tempo.increment.get()), (120.0, 0.5));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Tempo {
+    /// The tempo in beats per minute (`tempo`).
+    pub bpm: Bpm,
+    /// The change of `bpm` per sample (`tempo_inc`).
+    pub increment: TempoIncrement,
+}
+
+impl Tempo {
+    /// A tempo of `bpm` that does not change.
+    #[must_use]
+    pub const fn new(bpm: Bpm) -> Self {
+        Self {
+            bpm,
+            increment: TempoIncrement::ZERO,
+        }
+    }
+
+    /// The tempo with `increment` set.
+    #[must_use]
+    pub const fn with_increment(mut self, increment: TempoIncrement) -> Self {
+        self.increment = increment;
+        self
+    }
+}
+
+/// The loop of the transport: its start and its end on a timeline ([`Beat`] or [`Seconds`]), the end not
+/// before the start.
+///
+/// The header (`events.h`) gives no order, but a loop that ends before it starts is no range, so
+/// [`new`](Self::new) refuses it; a plugin's transport event that carries one is refused. An empty loop
+/// (`start == end`), which hosts send as zeros, is a range.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::events::LoopRange;
+/// use tutti_units::Beat;
+///
+/// let cycle = LoopRange::new(Beat::new(4.0), Beat::new(12.0)).unwrap();
+/// assert_eq!((cycle.start(), cycle.end()), (Beat::new(4.0), Beat::new(12.0)));
+/// assert!(LoopRange::new(Beat::new(12.0), Beat::new(4.0)).is_none());
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoopRange<T = Beat> {
+    start: T,
+    end: T,
+}
+
+impl<T: PartialOrd + Copy> LoopRange<T> {
+    /// The loop from `start` to `end`; `None` when `end` is before `start` (or either is not a number).
+    #[must_use]
+    pub fn new(start: T, end: T) -> Option<Self> {
+        (start <= end).then_some(Self { start, end })
+    }
+
+    /// Where the loop starts.
+    #[must_use]
+    pub fn start(self) -> T {
+        self.start
+    }
+
+    /// Where the loop ends.
+    #[must_use]
+    pub fn end(self) -> T {
+        self.end
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<T: serde::Serialize> serde::Serialize for LoopRange<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        (&self.start, &self.end).serialize(serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, T: serde::Deserialize<'de> + PartialOrd + Copy> serde::Deserialize<'de> for LoopRange<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (start, end) = <(T, T)>::deserialize(deserializer)?;
+        Self::new(start, end)
+            .ok_or_else(|| serde::de::Error::custom("a loop ends before it starts"))
+    }
+}
+
+/// The beats timeline of the transport (`HAS_BEATS_TIMELINE`): the song position, the start and number of
+/// the current bar and the loop.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::events::{BeatsTimeline, LoopRange};
+/// use tutti_units::Beat;
+///
+/// let timeline = BeatsTimeline::new(Beat::new(9.5), Beat::new(8.0), 2)
+///     .with_loop_range(LoopRange::new(Beat::new(4.0), Beat::new(12.0)).unwrap());
+/// assert_eq!(timeline.bar_number, 2);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct BeatsTimeline {
+    /// The song position (`song_pos_beats`).
+    pub position: Beat,
+    /// The start of the current bar (`bar_start`).
+    pub bar_start: Beat,
+    /// The number of the current bar, counted from 0 (`bar_number`). A host that does not know it sends 0.
+    pub bar_number: i32,
+    /// The loop (`loop_start_beats`, `loop_end_beats`), valid while the transport's `loop_active` is set:
+    /// a transport sent with a range and without `loop_active` is refused, and a received one has a range
+    /// only while the loop is active.
+    pub loop_range: Option<LoopRange<Beat>>,
+}
+
+impl BeatsTimeline {
+    /// A timeline at `position`, in the bar that starts at `bar_start` and is numbered `bar_number`, with no
+    /// loop range.
+    #[must_use]
+    pub const fn new(position: Beat, bar_start: Beat, bar_number: i32) -> Self {
+        Self {
+            position,
+            bar_start,
+            bar_number,
+            loop_range: None,
+        }
+    }
+
+    /// The timeline with `loop_range` set.
+    #[must_use]
+    pub const fn with_loop_range(mut self, loop_range: LoopRange<Beat>) -> Self {
+        self.loop_range = Some(loop_range);
+        self
+    }
+}
+
+/// The seconds timeline of the transport (`HAS_SECONDS_TIMELINE`): the song position and the loop.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::events::{LoopRange, SecondsTimeline};
+/// use tutti_units::Seconds;
+///
+/// let timeline = SecondsTimeline::new(Seconds::new(2.5))
+///     .with_loop_range(LoopRange::new(Seconds::new(1.0), Seconds::new(3.0)).unwrap());
+/// assert_eq!(timeline.position, Seconds::new(2.5));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SecondsTimeline {
+    /// The song position (`song_pos_seconds`).
+    pub position: Seconds,
+    /// The loop (`loop_start_seconds`, `loop_end_seconds`), valid while the transport's `loop_active` is
+    /// set, as [`BeatsTimeline::loop_range`].
+    pub loop_range: Option<LoopRange<Seconds>>,
+}
+
+impl SecondsTimeline {
+    /// A timeline at `position` with no loop range.
+    #[must_use]
+    pub const fn new(position: Seconds) -> Self {
+        Self {
+            position,
+            loop_range: None,
+        }
+    }
+
+    /// The timeline with `loop_range` set.
+    #[must_use]
+    pub const fn with_loop_range(mut self, loop_range: LoopRange<Seconds>) -> Self {
+        self.loop_range = Some(loop_range);
+        self
+    }
+}
+
+/// A transport that cannot be sent as a `clap_event_transport`.
+#[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum TransportError {
+    /// A position or a loop bound does not fit CLAP's 31-bit fixed point.
+    #[error("a transport time: {0}")]
+    Time(#[from] OutOfFixedRange),
+    /// A loop range is set while `loop_active` is not: a plugin reads the range only while the loop is
+    /// active (events.h), so it would be lost.
+    #[error("a transport has a loop range while its loop is not active")]
+    LoopRangeWhileInactive,
+}
+
+/// The transport of a block (`clap_event_transport`): a field that is `None` is not valid, and the plugin is
+/// told so by its flag (`HAS_TEMPO`, `HAS_BEATS_TIMELINE`, `HAS_SECONDS_TIMELINE`, `HAS_TIME_SIGNATURE`).
+///
+/// The playing, recording, loop and pre-roll states are flags of their own. A position is a [`Beat`] or
+/// [`Seconds`] and travels as CLAP's 31-bit fixed point ([`BeatTime`](crate::fixedpoint::BeatTime),
+/// [`SecTime`](crate::fixedpoint::SecTime)):
+///
+/// - sending rounds to the nearest `1 / 2^31` (exact for a multiple of it, which a position read from a
+///   plugin always is) and refuses, with [`TransportError::Time`], a position that is not finite or does not
+///   fit an `i64` count (about 4.29 billion beats or seconds);
+/// - receiving is exact for a count of at most 2^53, and a transport event with a count past it is refused
+///   (the plugin's `try_push` answers `false`), never rounded. A plugin's event is also refused when a
+///   flagged tempo is not a positive finite number, a flagged `tempo_inc` is not finite, a flagged time
+///   signature has a zero number or a loop ends before it starts.
+///
+/// The fields of a flag that is not set are sent as 0 and ignored when received.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::events::{BeatsTimeline, SignatureNumber, Tempo, TimeSignature, Transport};
+/// use tutti_units::{Beat, Bpm};
+///
+/// let transport = Transport::default()
+///     .with_playing(true)
+///     .with_tempo(Tempo::new(Bpm::new(120.0).unwrap()))
+///     .with_beats(BeatsTimeline::new(Beat::new(9.5), Beat::new(8.0), 2))
+///     .with_time_signature(TimeSignature::new(
+///         SignatureNumber::new(4).unwrap(),
+///         SignatureNumber::new(4).unwrap(),
+///     ));
+/// assert!(transport.seconds.is_none());
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Transport {
-    /// Which fields are valid, and the transport's state.
-    pub flags: TransportFlags,
-    /// The song position in beats.
-    pub song_pos_beats: BeatTime,
-    /// The song position in seconds.
-    pub song_pos_seconds: SecTime,
-    /// The tempo in beats per minute (`HAS_TEMPO`).
-    pub tempo: f64,
-    /// The tempo change per sample (`HAS_TEMPO`).
-    pub tempo_inc: f64,
-    /// The loop start in beats.
-    pub loop_start_beats: BeatTime,
-    /// The loop end in beats.
-    pub loop_end_beats: BeatTime,
-    /// The loop start in seconds.
-    pub loop_start_seconds: SecTime,
-    /// The loop end in seconds.
-    pub loop_end_seconds: SecTime,
-    /// The start of the current bar in beats.
-    pub bar_start: BeatTime,
-    /// The bar number, counted from 0.
-    pub bar_number: i32,
-    /// The time signature's numerator (`HAS_TIME_SIGNATURE`).
-    pub tsig_num: u16,
-    /// The time signature's denominator (`HAS_TIME_SIGNATURE`).
-    pub tsig_denom: u16,
+    /// The transport is playing (`IS_PLAYING`).
+    pub playing: bool,
+    /// The transport is recording (`IS_RECORDING`).
+    pub recording: bool,
+    /// The loop is active (`IS_LOOP_ACTIVE`).
+    pub loop_active: bool,
+    /// The transport is within its pre-roll (`IS_WITHIN_PRE_ROLL`).
+    pub within_pre_roll: bool,
+    /// The tempo.
+    pub tempo: Option<Tempo>,
+    /// The time signature.
+    pub time_signature: Option<TimeSignature>,
+    /// The beats timeline.
+    pub beats: Option<BeatsTimeline>,
+    /// The seconds timeline.
+    pub seconds: Option<SecondsTimeline>,
 }
 
 impl Transport {
-    /// The transport with `flags` set.
+    /// The transport with `playing` set.
     #[must_use]
-    pub const fn with_flags(mut self, flags: TransportFlags) -> Self {
-        self.flags = flags;
+    pub const fn with_playing(mut self, playing: bool) -> Self {
+        self.playing = playing;
         self
     }
 
-    /// The transport with `song_pos_beats` set.
+    /// The transport with `recording` set.
     #[must_use]
-    pub const fn with_song_pos_beats(mut self, song_pos_beats: BeatTime) -> Self {
-        self.song_pos_beats = song_pos_beats;
+    pub const fn with_recording(mut self, recording: bool) -> Self {
+        self.recording = recording;
         self
     }
 
-    /// The transport with `song_pos_seconds` set.
+    /// The transport with `loop_active` set.
     #[must_use]
-    pub const fn with_song_pos_seconds(mut self, song_pos_seconds: SecTime) -> Self {
-        self.song_pos_seconds = song_pos_seconds;
+    pub const fn with_loop_active(mut self, loop_active: bool) -> Self {
+        self.loop_active = loop_active;
+        self
+    }
+
+    /// The transport with `within_pre_roll` set.
+    #[must_use]
+    pub const fn with_within_pre_roll(mut self, within_pre_roll: bool) -> Self {
+        self.within_pre_roll = within_pre_roll;
         self
     }
 
     /// The transport with `tempo` set.
     #[must_use]
-    pub const fn with_tempo(mut self, tempo: f64) -> Self {
-        self.tempo = tempo;
+    pub const fn with_tempo(mut self, tempo: Tempo) -> Self {
+        self.tempo = Some(tempo);
         self
     }
 
-    /// The transport with `tempo_inc` set.
+    /// The transport with `time_signature` set.
     #[must_use]
-    pub const fn with_tempo_inc(mut self, tempo_inc: f64) -> Self {
-        self.tempo_inc = tempo_inc;
+    pub const fn with_time_signature(mut self, time_signature: TimeSignature) -> Self {
+        self.time_signature = Some(time_signature);
         self
     }
 
-    /// The transport with `loop_start_beats` set.
+    /// The transport with `beats` set.
     #[must_use]
-    pub const fn with_loop_start_beats(mut self, loop_start_beats: BeatTime) -> Self {
-        self.loop_start_beats = loop_start_beats;
+    pub const fn with_beats(mut self, beats: BeatsTimeline) -> Self {
+        self.beats = Some(beats);
         self
     }
 
-    /// The transport with `loop_end_beats` set.
+    /// The transport with `seconds` set.
     #[must_use]
-    pub const fn with_loop_end_beats(mut self, loop_end_beats: BeatTime) -> Self {
-        self.loop_end_beats = loop_end_beats;
-        self
-    }
-
-    /// The transport with `loop_start_seconds` set.
-    #[must_use]
-    pub const fn with_loop_start_seconds(mut self, loop_start_seconds: SecTime) -> Self {
-        self.loop_start_seconds = loop_start_seconds;
-        self
-    }
-
-    /// The transport with `loop_end_seconds` set.
-    #[must_use]
-    pub const fn with_loop_end_seconds(mut self, loop_end_seconds: SecTime) -> Self {
-        self.loop_end_seconds = loop_end_seconds;
-        self
-    }
-
-    /// The transport with `bar_start` set.
-    #[must_use]
-    pub const fn with_bar_start(mut self, bar_start: BeatTime) -> Self {
-        self.bar_start = bar_start;
-        self
-    }
-
-    /// The transport with `bar_number` set.
-    #[must_use]
-    pub const fn with_bar_number(mut self, bar_number: i32) -> Self {
-        self.bar_number = bar_number;
-        self
-    }
-
-    /// The transport with `tsig_num` set.
-    #[must_use]
-    pub const fn with_tsig_num(mut self, tsig_num: u16) -> Self {
-        self.tsig_num = tsig_num;
-        self
-    }
-
-    /// The transport with `tsig_denom` set.
-    #[must_use]
-    pub const fn with_tsig_denom(mut self, tsig_denom: u16) -> Self {
-        self.tsig_denom = tsig_denom;
+    pub const fn with_seconds(mut self, seconds: SecondsTimeline) -> Self {
+        self.seconds = Some(seconds);
         self
     }
 }

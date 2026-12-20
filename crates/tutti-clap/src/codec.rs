@@ -12,18 +12,26 @@ use clap_sys::events::{
     CLAP_EVENT_PARAM_MOD, CLAP_EVENT_PARAM_VALUE, CLAP_EVENT_TRANSPORT,
     CLAP_NOTE_EXPRESSION_BRIGHTNESS, CLAP_NOTE_EXPRESSION_EXPRESSION, CLAP_NOTE_EXPRESSION_PAN,
     CLAP_NOTE_EXPRESSION_PRESSURE, CLAP_NOTE_EXPRESSION_TUNING, CLAP_NOTE_EXPRESSION_VIBRATO,
-    CLAP_NOTE_EXPRESSION_VOLUME, clap_event_header, clap_event_midi, clap_event_midi_sysex,
-    clap_event_midi2, clap_event_note, clap_event_note_expression, clap_event_param_gesture,
-    clap_event_param_mod, clap_event_param_value, clap_event_transport,
+    CLAP_NOTE_EXPRESSION_VOLUME, CLAP_TRANSPORT_HAS_BEATS_TIMELINE,
+    CLAP_TRANSPORT_HAS_SECONDS_TIMELINE, CLAP_TRANSPORT_HAS_TEMPO,
+    CLAP_TRANSPORT_HAS_TIME_SIGNATURE, CLAP_TRANSPORT_IS_LOOP_ACTIVE, CLAP_TRANSPORT_IS_PLAYING,
+    CLAP_TRANSPORT_IS_RECORDING, CLAP_TRANSPORT_IS_WITHIN_PRE_ROLL, clap_event_header,
+    clap_event_midi, clap_event_midi_sysex, clap_event_midi2, clap_event_note,
+    clap_event_note_expression, clap_event_param_gesture, clap_event_param_mod,
+    clap_event_param_value, clap_event_transport,
 };
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_units::{Amplitude, Normalized, ParamId, Semitones, Velocity};
+use tutti_units::{
+    Amplitude, Beat, Bpm, Normalized, ParamId, RoundFrom, Seconds, Semitones, TryRoundFrom,
+    Velocity,
+};
 
 use crate::events::{
-    Cookie, CookieKind, Event, EventBody, EventCapacity, EventFlags, Expression, Midi, Midi2,
-    MidiSysex, Note, NoteAddress, NoteExpression, NoteId, NoteOn, NoteOnAddress, Pan, ParamMod,
-    ParamValue, PortIndex, RawEvent, Transport, TransportFlags,
+    BeatsTimeline, Cookie, CookieKind, Event, EventBody, EventCapacity, EventFlags, Expression,
+    LoopRange, Midi, Midi2, MidiSysex, Note, NoteAddress, NoteExpression, NoteId, NoteOn,
+    NoteOnAddress, Pan, ParamMod, ParamValue, PortIndex, RawEvent, SecondsTimeline,
+    SignatureNumber, Tempo, TempoIncrement, TimeSignature, Transport, TransportError,
 };
 use crate::fixedpoint::{BeatTime, SecTime};
 use crate::plugin::InstanceId;
@@ -263,7 +271,10 @@ fn encode(
                 param_id: id.get(),
             },
         ),
-        EventBody::Transport(t) => put(slot, transport_to_c(time, flags, t)),
+        EventBody::Transport(t) => put(
+            slot,
+            transport_to_c(time, flags, t).map_err(|_| Fault::OutOfRange)?,
+        ),
         EventBody::Midi(m) => put(
             slot,
             clap_event_midi {
@@ -426,29 +437,147 @@ pub(crate) fn decode_tuning(
     })
 }
 
-/// `clap_event_transport` for `t`.
-pub(crate) fn transport_to_c(time: u32, flags: EventFlags, t: &Transport) -> clap_event_transport {
-    clap_event_transport {
+/// `clap_event_transport` for `t`: a flag per `Some` field, 0 in the fields of a flag that is not set.
+pub(crate) fn transport_to_c(
+    time: u32,
+    flags: EventFlags,
+    t: &Transport,
+) -> Result<clap_event_transport, TransportError> {
+    let mut bits = 0;
+    let mut state = |on: bool, bit: u32| {
+        if on {
+            bits |= bit;
+        }
+    };
+    state(t.tempo.is_some(), CLAP_TRANSPORT_HAS_TEMPO);
+    state(t.beats.is_some(), CLAP_TRANSPORT_HAS_BEATS_TIMELINE);
+    state(t.seconds.is_some(), CLAP_TRANSPORT_HAS_SECONDS_TIMELINE);
+    state(
+        t.time_signature.is_some(),
+        CLAP_TRANSPORT_HAS_TIME_SIGNATURE,
+    );
+    state(t.playing, CLAP_TRANSPORT_IS_PLAYING);
+    state(t.recording, CLAP_TRANSPORT_IS_RECORDING);
+    state(t.loop_active, CLAP_TRANSPORT_IS_LOOP_ACTIVE);
+    state(t.within_pre_roll, CLAP_TRANSPORT_IS_WITHIN_PRE_ROLL);
+    let has_loop = t.beats.is_some_and(|b| b.loop_range.is_some())
+        || t.seconds.is_some_and(|s| s.loop_range.is_some());
+    if has_loop && !t.loop_active {
+        return Err(TransportError::LoopRangeWhileInactive);
+    }
+    let beat = |b: Beat| Ok::<_, TransportError>(BeatTime::try_round_from(b)?.raw());
+    let sec = |s: Seconds| Ok::<_, TransportError>(SecTime::try_round_from(s)?.raw());
+    let (tempo, tempo_inc) = t
+        .tempo
+        .map_or((0.0, 0.0), |t| (t.bpm.get(), t.increment.get()));
+    let (num, denom) = t
+        .time_signature
+        .map_or((0, 0), |s| (s.numerator.get(), s.denominator.get()));
+    let (mut song_pos_beats, mut loop_start_beats, mut loop_end_beats) = (0, 0, 0);
+    let (mut bar_start, mut bar_number) = (0, 0);
+    if let Some(b) = t.beats {
+        song_pos_beats = beat(b.position)?;
+        bar_start = beat(b.bar_start)?;
+        bar_number = b.bar_number;
+        if let Some(range) = b.loop_range {
+            (loop_start_beats, loop_end_beats) = (beat(range.start())?, beat(range.end())?);
+        }
+    }
+    let (mut song_pos_seconds, mut loop_start_seconds, mut loop_end_seconds) = (0, 0, 0);
+    if let Some(s) = t.seconds {
+        song_pos_seconds = sec(s.position)?;
+        if let Some(range) = s.loop_range {
+            (loop_start_seconds, loop_end_seconds) = (sec(range.start())?, sec(range.end())?);
+        }
+    }
+    Ok(clap_event_transport {
         header: header(
             size_of::<clap_event_transport>(),
             time,
             CLAP_EVENT_TRANSPORT,
             flags,
         ),
-        flags: t.flags.bits(),
-        song_pos_beats: t.song_pos_beats.raw(),
-        song_pos_seconds: t.song_pos_seconds.raw(),
-        tempo: t.tempo,
-        tempo_inc: t.tempo_inc,
-        loop_start_beats: t.loop_start_beats.raw(),
-        loop_end_beats: t.loop_end_beats.raw(),
-        loop_start_seconds: t.loop_start_seconds.raw(),
-        loop_end_seconds: t.loop_end_seconds.raw(),
-        bar_start: t.bar_start.raw(),
-        bar_number: t.bar_number,
-        tsig_num: t.tsig_num,
-        tsig_denom: t.tsig_denom,
-    }
+        flags: bits,
+        song_pos_beats,
+        song_pos_seconds,
+        tempo,
+        tempo_inc,
+        loop_start_beats,
+        loop_end_beats,
+        loop_start_seconds,
+        loop_end_seconds,
+        bar_start,
+        bar_number,
+        tsig_num: num,
+        tsig_denom: denom,
+    })
+}
+
+/// The largest count of `1 / 2^31` that an `f64` holds exactly.
+const EXACT_RAW: i64 = 1 << 53;
+
+/// The [`Transport`] of a plugin's `clap_event_transport`; `None` when a field the flags make valid is
+/// outside what the types hold: a count past 2^53 (it would round), a tempo that is not positive and finite,
+/// a `tempo_inc` that is not finite, a time signature with a zero number, or a loop that ends before it
+/// starts. A field of a flag that is not set is not read.
+pub(crate) fn transport_from_c(e: &clap_event_transport) -> Option<Transport> {
+    let has = |bit: u32| e.flags & bit != 0;
+    let beat = |raw: i64| {
+        (raw.unsigned_abs() <= EXACT_RAW as u64).then(|| Beat::round_from(BeatTime::from_raw(raw)))
+    };
+    let sec = |raw: i64| {
+        (raw.unsigned_abs() <= EXACT_RAW as u64)
+            .then(|| Seconds::round_from(SecTime::from_raw(raw)))
+    };
+    let loop_active = has(CLAP_TRANSPORT_IS_LOOP_ACTIVE);
+    let tempo = if has(CLAP_TRANSPORT_HAS_TEMPO) {
+        Some(Tempo::new(Bpm::new(e.tempo)?).with_increment(TempoIncrement::new(e.tempo_inc)?))
+    } else {
+        None
+    };
+    let time_signature = if has(CLAP_TRANSPORT_HAS_TIME_SIGNATURE) {
+        Some(TimeSignature::new(
+            SignatureNumber::new(e.tsig_num)?,
+            SignatureNumber::new(e.tsig_denom)?,
+        ))
+    } else {
+        None
+    };
+    let beats = if has(CLAP_TRANSPORT_HAS_BEATS_TIMELINE) {
+        let mut timeline =
+            BeatsTimeline::new(beat(e.song_pos_beats)?, beat(e.bar_start)?, e.bar_number);
+        if loop_active {
+            timeline.loop_range = Some(LoopRange::new(
+                beat(e.loop_start_beats)?,
+                beat(e.loop_end_beats)?,
+            )?);
+        }
+        Some(timeline)
+    } else {
+        None
+    };
+    let seconds = if has(CLAP_TRANSPORT_HAS_SECONDS_TIMELINE) {
+        let mut timeline = SecondsTimeline::new(sec(e.song_pos_seconds)?);
+        if loop_active {
+            timeline.loop_range = Some(LoopRange::new(
+                sec(e.loop_start_seconds)?,
+                sec(e.loop_end_seconds)?,
+            )?);
+        }
+        Some(timeline)
+    } else {
+        None
+    };
+    Some(Transport {
+        playing: has(CLAP_TRANSPORT_IS_PLAYING),
+        recording: has(CLAP_TRANSPORT_IS_RECORDING),
+        loop_active,
+        within_pre_roll: has(CLAP_TRANSPORT_IS_WITHIN_PRE_ROLL),
+        tempo,
+        time_signature,
+        beats,
+        seconds,
+    })
 }
 
 /// The scratch an activation reserves for one block's input events.
@@ -710,21 +839,7 @@ pub(crate) unsafe fn decode<'p>(
             }
             CLAP_EVENT_TRANSPORT => {
                 let e = read!(clap_event_transport);
-                return plain(EventBody::Transport(Transport {
-                    flags: TransportFlags::from_bits_retain(e.flags),
-                    song_pos_beats: BeatTime::from_raw(e.song_pos_beats),
-                    song_pos_seconds: SecTime::from_raw(e.song_pos_seconds),
-                    tempo: e.tempo,
-                    tempo_inc: e.tempo_inc,
-                    loop_start_beats: BeatTime::from_raw(e.loop_start_beats),
-                    loop_end_beats: BeatTime::from_raw(e.loop_end_beats),
-                    loop_start_seconds: SecTime::from_raw(e.loop_start_seconds),
-                    loop_end_seconds: SecTime::from_raw(e.loop_end_seconds),
-                    bar_start: BeatTime::from_raw(e.bar_start),
-                    bar_number: e.bar_number,
-                    tsig_num: e.tsig_num,
-                    tsig_denom: e.tsig_denom,
-                }));
+                return plain(EventBody::Transport(transport_from_c(&e)?));
             }
             CLAP_EVENT_MIDI => {
                 let e = read!(clap_event_midi);
@@ -924,5 +1039,370 @@ mod tests {
         let bytes = exact(header(HEADER_BYTES, 999, 0), HEADER_BYTES, &[]);
         let (_, _, decoded) = decode_bytes(&bytes).unwrap();
         assert!(matches!(decoded, Decoded::Raw { payload: [], .. }));
+    }
+
+    // The header's definitions: `CLAP_BEATTIME_FACTOR` and `CLAP_SECTIME_FACTOR` are `1 << 31`, and the flags
+    // are bits 0..=7 in the order of `clap_transport_flags`.
+    const FACTOR: i64 = 1 << 31;
+
+    fn c_transport(flags: u32) -> clap_event_transport {
+        clap_event_transport {
+            header: header(size_of::<clap_event_transport>(), CLAP_EVENT_TRANSPORT, 0),
+            flags,
+            song_pos_beats: 0,
+            song_pos_seconds: 0,
+            tempo: 0.0,
+            tempo_inc: 0.0,
+            loop_start_beats: 0,
+            loop_end_beats: 0,
+            loop_start_seconds: 0,
+            loop_end_seconds: 0,
+            bar_start: 0,
+            bar_number: 0,
+            tsig_num: 0,
+            tsig_denom: 0,
+        }
+    }
+
+    fn sent(t: &Transport) -> Result<clap_event_transport, TransportError> {
+        transport_to_c(7, EventFlags::empty(), t)
+    }
+
+    fn signature(n: u16, d: u16) -> TimeSignature {
+        TimeSignature::new(
+            SignatureNumber::new(n).unwrap(),
+            SignatureNumber::new(d).unwrap(),
+        )
+    }
+
+    fn range<T: PartialOrd + Copy>(start: T, end: T) -> LoopRange<T> {
+        LoopRange::new(start, end).unwrap()
+    }
+
+    /// Every field set, so each flag and each raw value is observable.
+    fn full() -> Transport {
+        Transport::default()
+            .with_playing(true)
+            .with_recording(true)
+            .with_loop_active(true)
+            .with_within_pre_roll(true)
+            .with_tempo(
+                Tempo::new(Bpm::new(133.5).unwrap())
+                    .with_increment(TempoIncrement::new(-0.25).unwrap()),
+            )
+            .with_time_signature(signature(7, 8))
+            .with_beats(
+                BeatsTimeline::new(Beat::new(9.5), Beat::new(8.0), -2)
+                    .with_loop_range(range(Beat::new(4.0), Beat::new(12.25))),
+            )
+            .with_seconds(
+                SecondsTimeline::new(Seconds::new(4.75))
+                    .with_loop_range(range(Seconds::new(2.0), Seconds::new(6.5))),
+            )
+    }
+
+    #[test]
+    fn a_transport_sends_each_field_as_the_headers_fixed_point_and_a_flag_per_valid_field() {
+        let c = sent(&full()).unwrap();
+        assert_eq!(c.flags, 0b1111_1111);
+        assert_eq!((c.header.time, c.header.type_), (7, CLAP_EVENT_TRANSPORT));
+        assert_eq!(c.header.size as usize, size_of::<clap_event_transport>());
+        // 9.5 = 19 * 2^30 units, 8 beats = 2^34, 12.25 = 49 * 2^29.
+        assert_eq!(c.song_pos_beats, 19 << 30);
+        assert_eq!((c.bar_start, c.bar_number), (8 * FACTOR, -2));
+        assert_eq!(
+            (c.loop_start_beats, c.loop_end_beats),
+            (4 * FACTOR, 49 << 29)
+        );
+        // 4.75 s = 19 * 2^29 units.
+        assert_eq!(c.song_pos_seconds, 19 << 29);
+        assert_eq!(
+            (c.loop_start_seconds, c.loop_end_seconds),
+            (2 * FACTOR, 13 << 30)
+        );
+        assert_eq!((c.tempo, c.tempo_inc), (133.5, -0.25));
+        assert_eq!((c.tsig_num, c.tsig_denom), (7, 8));
+    }
+
+    #[test]
+    fn each_state_and_validity_flag_is_its_own_bit_and_an_absent_field_is_zero() {
+        let none = sent(&Transport::default()).unwrap();
+        assert_eq!(none.flags, 0);
+        assert_eq!(
+            (
+                none.song_pos_beats,
+                none.song_pos_seconds,
+                none.tempo,
+                none.tsig_num,
+                none.tsig_denom
+            ),
+            (0, 0, 0.0, 0, 0)
+        );
+        let t = Transport::default();
+        let bit = |t: Transport| sent(&t).unwrap().flags;
+        assert_eq!(bit(t.with_tempo(Tempo::new(Bpm::new(1.0).unwrap()))), 1);
+        assert_eq!(
+            bit(t.with_beats(BeatsTimeline::new(Beat::new(0.0), Beat::new(0.0), 0))),
+            2
+        );
+        assert_eq!(
+            bit(t.with_seconds(SecondsTimeline::new(Seconds::new(0.0)))),
+            4
+        );
+        assert_eq!(bit(t.with_time_signature(signature(1, 1))), 8);
+        assert_eq!(bit(t.with_playing(true)), 16);
+        assert_eq!(bit(t.with_recording(true)), 32);
+        assert_eq!(bit(t.with_loop_active(true)), 64);
+        assert_eq!(bit(t.with_within_pre_roll(true)), 128);
+    }
+
+    #[test]
+    fn a_position_rounds_to_the_nearest_unit_and_the_smallest_unit_and_a_negative_one_are_exact() {
+        let at = |beats: f64| {
+            sent(&Transport::default().with_beats(BeatsTimeline::new(
+                Beat::new(beats),
+                Beat::new(0.0),
+                0,
+            )))
+            .unwrap()
+            .song_pos_beats
+        };
+        let unit = 1.0 / FACTOR as f64;
+        assert_eq!(at(unit), 1);
+        assert_eq!(at(0.4 * unit), 0);
+        assert_eq!(at(0.6 * unit), 1);
+        assert_eq!(at(-1.25), -5 << 29);
+        // 2^32 - 1 beats is the largest whole count that is far from the `i64` edge, and exact.
+        assert_eq!(at(f64::from(u32::MAX)), i64::from(u32::MAX) << 31);
+    }
+
+    #[test]
+    fn a_position_that_does_not_fit_or_is_not_a_number_is_refused_never_saturated() {
+        for beats in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            4_294_967_296.0,
+            -4_294_967_297.0,
+            1e300,
+        ] {
+            let t = Transport::default().with_beats(BeatsTimeline::new(
+                Beat::new(beats),
+                Beat::new(0.0),
+                0,
+            ));
+            assert!(
+                matches!(sent(&t), Err(TransportError::Time(_))),
+                "beats {beats}"
+            );
+            let t = Transport::default().with_beats(BeatsTimeline::new(
+                Beat::new(0.0),
+                Beat::new(beats),
+                0,
+            ));
+            assert!(
+                matches!(sent(&t), Err(TransportError::Time(_))),
+                "bar start {beats}"
+            );
+            let t = Transport::default().with_seconds(SecondsTimeline::new(Seconds::new(beats)));
+            assert!(
+                matches!(sent(&t), Err(TransportError::Time(_))),
+                "seconds {beats}"
+            );
+        }
+        // -2^32 beats is `i64::MIN` units, the one count the negative edge holds.
+        let t =
+            Transport::default().with_seconds(SecondsTimeline::new(Seconds::new(-4_294_967_296.0)));
+        assert_eq!(sent(&t).unwrap().song_pos_seconds, i64::MIN);
+    }
+
+    #[test]
+    fn a_loop_range_while_the_loop_is_not_active_is_refused() {
+        let timeline = BeatsTimeline::new(Beat::new(0.0), Beat::new(0.0), 0);
+        let beats = timeline.with_loop_range(range(Beat::new(1.0), Beat::new(2.0)));
+        let seconds = SecondsTimeline::new(Seconds::new(0.0))
+            .with_loop_range(range(Seconds::new(1.0), Seconds::new(2.0)));
+        for t in [
+            Transport::default().with_beats(beats),
+            Transport::default().with_seconds(seconds),
+        ] {
+            assert_eq!(sent(&t).err(), Some(TransportError::LoopRangeWhileInactive));
+            assert!(sent(&t.with_loop_active(true)).is_ok());
+        }
+        assert!(
+            sent(&Transport::default().with_beats(timeline)).is_ok(),
+            "no range, no loop needed"
+        );
+    }
+
+    #[test]
+    fn what_a_plugin_sends_is_read_exactly_and_sending_it_back_is_the_same_bytes() {
+        let mut c = c_transport(0b1111_1111);
+        c.song_pos_beats = 3 * FACTOR / 2 + 1;
+        c.song_pos_seconds = -FACTOR / 4;
+        c.tempo = 90.0;
+        c.tempo_inc = 0.125;
+        (c.loop_start_beats, c.loop_end_beats) = (FACTOR, 5 * FACTOR);
+        (c.loop_start_seconds, c.loop_end_seconds) = (0, 3 * FACTOR);
+        c.bar_start = 3 * FACTOR;
+        c.bar_number = 1;
+        (c.tsig_num, c.tsig_denom) = (6, 8);
+        let t = transport_from_c(&c).unwrap();
+        let beats = t.beats.unwrap();
+        // An `f64` holds `raw / 2^31` exactly for a count of at most 2^53.
+        assert_eq!(
+            beats.position,
+            Beat::new((3 * FACTOR / 2 + 1) as f64 / FACTOR as f64)
+        );
+        assert_eq!(beats.bar_start, Beat::new(3.0));
+        assert_eq!(
+            beats.loop_range,
+            Some(range(Beat::new(1.0), Beat::new(5.0)))
+        );
+        assert_eq!(t.seconds.unwrap().position, Seconds::new(-0.25));
+        assert_eq!(
+            t.seconds.unwrap().loop_range,
+            Some(range(Seconds::new(0.0), Seconds::new(3.0)))
+        );
+        assert_eq!(t.tempo.unwrap().bpm, Bpm::new(90.0).unwrap());
+        assert_eq!(t.tempo.unwrap().increment.get(), 0.125);
+        assert_eq!(t.time_signature, Some(signature(6, 8)));
+        assert!(t.playing && t.recording && t.loop_active && t.within_pre_roll);
+        let back = transport_to_c(c.header.time, EventFlags::empty(), &t).unwrap();
+        assert_eq!(back.flags, c.flags);
+        assert_eq!(
+            [
+                back.song_pos_beats,
+                back.song_pos_seconds,
+                back.loop_start_beats,
+                back.loop_end_beats
+            ],
+            [
+                c.song_pos_beats,
+                c.song_pos_seconds,
+                c.loop_start_beats,
+                c.loop_end_beats
+            ]
+        );
+        assert_eq!(
+            (back.tempo, back.tempo_inc, back.bar_start),
+            (c.tempo, c.tempo_inc, c.bar_start)
+        );
+        assert_eq!(transport_from_c(&back), Some(t));
+        assert_eq!(transport_from_c(&sent(&full()).unwrap()), Some(full()));
+    }
+
+    #[test]
+    fn a_count_past_two_to_the_53_is_refused_and_two_to_the_53_is_read_exactly() {
+        let edge = 1i64 << 53;
+        let mut c = c_transport(2);
+        c.song_pos_beats = edge;
+        assert_eq!(
+            transport_from_c(&c).unwrap().beats.unwrap().position,
+            Beat::new(edge as f64 / FACTOR as f64)
+        );
+        c.song_pos_beats = -edge;
+        assert!(transport_from_c(&c).is_some());
+        for raw in [edge + 1, -edge - 1, i64::MAX, i64::MIN] {
+            let mut c = c_transport(2);
+            c.song_pos_beats = raw;
+            assert!(transport_from_c(&c).is_none(), "song position {raw}");
+            let mut c = c_transport(2);
+            c.bar_start = raw;
+            assert!(transport_from_c(&c).is_none(), "bar start {raw}");
+            let mut c = c_transport(4);
+            c.song_pos_seconds = raw;
+            assert!(transport_from_c(&c).is_none(), "seconds {raw}");
+            let mut c = c_transport(2 | 64);
+            c.loop_end_beats = raw;
+            assert!(transport_from_c(&c).is_none(), "loop end {raw}");
+        }
+    }
+
+    #[test]
+    fn a_flagged_field_outside_its_type_refuses_the_event() {
+        for tempo in [0.0, -120.0, f64::NAN, f64::INFINITY] {
+            let mut c = c_transport(1);
+            c.tempo = tempo;
+            assert!(transport_from_c(&c).is_none(), "tempo {tempo}");
+        }
+        for inc in [f64::NAN, f64::INFINITY] {
+            let mut c = c_transport(1);
+            (c.tempo, c.tempo_inc) = (120.0, inc);
+            assert!(transport_from_c(&c).is_none(), "tempo_inc {inc}");
+        }
+        for (n, d) in [(0, 4), (4, 0), (0, 0)] {
+            let mut c = c_transport(8);
+            (c.tsig_num, c.tsig_denom) = (n, d);
+            assert!(transport_from_c(&c).is_none(), "{n}/{d}");
+        }
+        let mut c = c_transport(2 | 64);
+        (c.loop_start_beats, c.loop_end_beats) = (5 * FACTOR, FACTOR);
+        assert!(transport_from_c(&c).is_none());
+        let mut c = c_transport(4 | 64);
+        (c.loop_start_seconds, c.loop_end_seconds) = (5 * FACTOR, FACTOR);
+        assert!(transport_from_c(&c).is_none());
+        let mut c = c_transport(8);
+        (c.tsig_num, c.tsig_denom) = (u16::MAX, u16::MAX);
+        assert_eq!(
+            transport_from_c(&c).unwrap().time_signature,
+            Some(signature(u16::MAX, u16::MAX))
+        );
+    }
+
+    #[test]
+    fn a_field_whose_flag_is_not_set_is_not_read() {
+        let mut c = c_transport(16);
+        c.tempo = f64::NAN;
+        c.tempo_inc = f64::NAN;
+        (c.tsig_num, c.tsig_denom) = (0, 0);
+        c.song_pos_beats = i64::MAX;
+        c.song_pos_seconds = i64::MIN;
+        (c.loop_start_beats, c.loop_end_beats) = (5 * FACTOR, FACTOR);
+        let t = transport_from_c(&c).unwrap();
+        assert_eq!(t, Transport::default().with_playing(true));
+        // A loop that is not active has no range, whatever the fields hold, and the timeline is still read.
+        let mut c = c_transport(2 | 128);
+        (c.loop_start_beats, c.loop_end_beats) = (5 * FACTOR, FACTOR);
+        let t = transport_from_c(&c).unwrap();
+        assert_eq!(t.beats.unwrap().loop_range, None);
+        assert!(t.within_pre_roll && !t.loop_active);
+        // A flag the header does not define is ignored.
+        assert_eq!(
+            transport_from_c(&c_transport(1 << 20)),
+            Some(Transport::default())
+        );
+    }
+
+    #[test]
+    fn a_transport_event_is_decoded_from_its_bytes_and_a_refused_one_is_no_event() {
+        let mut c = c_transport(1 | 16);
+        c.tempo = 100.0;
+        // SAFETY: `c` is a plain C struct; its bytes are readable.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(
+                (&raw const c).cast::<u8>(),
+                size_of::<clap_event_transport>(),
+            )
+        };
+        let (_, _, decoded) = decode_bytes(bytes).unwrap();
+        let Decoded::Plain(EventBody::Transport(t)) = decoded else {
+            panic!("a transport")
+        };
+        assert_eq!(
+            t,
+            Transport::default()
+                .with_playing(true)
+                .with_tempo(Tempo::new(Bpm::new(100.0).unwrap()))
+        );
+        c.tempo = 0.0;
+        // SAFETY: as above.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(
+                (&raw const c).cast::<u8>(),
+                size_of::<clap_event_transport>(),
+            )
+        };
+        assert!(decode_bytes(bytes).is_none());
     }
 }

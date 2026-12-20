@@ -4,22 +4,22 @@
 use serde_json::{from_str, json, to_string, to_value};
 use tutti_clap::ErrorKind;
 
+use tutti_clap::events::{BeatsTimeline, LoopRange};
 use tutti_clap::events::{
-    EventCapacity, NoteAddress, NoteId, NoteOn, NoteOnAddress, Pan, PortIndex, Transport,
-    TransportFlags,
+    EventCapacity, NoteAddress, NoteId, NoteOn, NoteOnAddress, Pan, PortIndex, SecondsTimeline,
+    SignatureNumber, Tempo, TimeSignature, Transport,
 };
 use tutti_clap::ext::audio_ports::{AudioPortInfo, PortType};
 use tutti_clap::ext::gui::WindowApi;
 use tutti_clap::ext::params::{ParamInfo, ParamInfoFlags};
 use tutti_clap::ext::preset_load::PresetLocationOwned;
 use tutti_clap::ext::track_info::{TrackFlags, TrackInfo};
-use tutti_clap::fixedpoint::BeatTime;
 use tutti_clap::id::Id;
 use tutti_clap::timestamp::Timestamp;
 use tutti_clap::version::Version;
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_units::{ParamId, Velocity};
+use tutti_units::{Beat, ParamId, Velocity};
 
 use crate::fixture::{INSTRUMENT, Lib, make};
 
@@ -73,12 +73,21 @@ fn a_plugins_descriptor_and_ports_round_trip() {
 #[test]
 fn records_the_app_builds_round_trip() {
     let transport = Transport::default()
-        .with_flags(TransportFlags::HAS_TEMPO | TransportFlags::IS_PLAYING)
-        .with_tempo(121.5)
-        .with_song_pos_beats(BeatTime::from_raw(3 << 31))
-        .with_tsig_num(7)
-        .with_tsig_denom(8);
+        .with_playing(true)
+        .with_loop_active(true)
+        .with_tempo(Tempo::new(tutti_units::Bpm::new(121.5).unwrap()))
+        .with_beats(
+            BeatsTimeline::new(Beat::new(3.0), Beat::new(2.0), 1)
+                .with_loop_range(LoopRange::new(Beat::new(1.0), Beat::new(5.0)).unwrap()),
+        )
+        .with_seconds(SecondsTimeline::new(tutti_units::Seconds::new(1.5)))
+        .with_time_signature(TimeSignature::new(
+            SignatureNumber::new(7).unwrap(),
+            SignatureNumber::new(8).unwrap(),
+        ));
     assert_eq!(round_trip(&transport), transport);
+    // A loop that ends before it starts is not a range.
+    assert!(from_str::<LoopRange>("[5.0,1.0]").is_err());
 
     let address = NoteOnAddress::new(
         PortIndex::new(1).unwrap(),

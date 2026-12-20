@@ -3,13 +3,15 @@
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_clap::ErrorKind;
 use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput, ConstantMask};
-use tutti_clap::events::{Transport, TransportFlags};
-use tutti_clap::fixedpoint::{BEATTIME_FACTOR, BeatTime};
+use tutti_clap::events::{
+    BeatsTimeline, LoopRange, SecondsTimeline, SignatureNumber, Tempo, TimeSignature, Transport,
+};
+use tutti_clap::fixedpoint::{BEATTIME_FACTOR, SECTIME_FACTOR};
 use tutti_clap::plugin::{Active, AudioThread, Plugin, Processor};
 use tutti_clap::process::{Process, ProcessStatus};
 use tutti_clap_test_plugin::{fault, kind};
-use tutti_units::Frame;
 use tutti_units::Samples;
+use tutti_units::{Beat, Bpm, Frame, Seconds};
 
 use crate::fixture::{EFFECT, FRAMES, INSTRUMENT, Lib, activate, make};
 
@@ -442,18 +444,17 @@ fn steady_time_never_goes_backward_except_after_reset_or_at_a_new_activation() {
 fn the_transport_reaches_the_plugin_field_for_field() {
     let mut rig = rig(INSTRUMENT);
     let mut audio = start_here(&mut rig.plugin, &mut rig.processor, &rig.lib);
+    let signature = |n| SignatureNumber::new(n).unwrap();
     let transport = Transport::default()
-        .with_flags(
-            TransportFlags::HAS_TEMPO
-                | TransportFlags::IS_PLAYING
-                | TransportFlags::HAS_BEATS_TIMELINE
-                | TransportFlags::HAS_TIME_SIGNATURE,
+        .with_playing(true)
+        .with_loop_active(true)
+        .with_tempo(Tempo::new(Bpm::new(120.0).unwrap()))
+        .with_time_signature(TimeSignature::new(signature(3), signature(4)))
+        .with_beats(
+            BeatsTimeline::new(Beat::new(3.0), Beat::new(2.0), 2)
+                .with_loop_range(LoopRange::new(Beat::new(1.0), Beat::new(5.0)).unwrap()),
         )
-        .with_tempo(120.0)
-        .with_song_pos_beats(BeatTime::from_raw(3 * BEATTIME_FACTOR))
-        .with_bar_number(2)
-        .with_tsig_num(3)
-        .with_tsig_denom(4);
+        .with_seconds(SecondsTimeline::new(Seconds::new(1.5)));
     let mut data = [0f32; 2 * FRAMES];
     let mut out = [AudioBufferMut::from(
         PlanesMut::new(&mut data, stereo()).unwrap(),
@@ -469,12 +470,53 @@ fn the_transport_reaches_the_plugin_field_for_field() {
     let process = records.iter().find(|r| r.kind == kind::PROCESS).unwrap();
     assert_eq!(process.i[4], 1, "the transport is not null");
     let t = records.iter().find(|r| r.kind == kind::TRANSPORT).unwrap();
-    // CLAP_TRANSPORT_HAS_TEMPO (1) | HAS_BEATS_TIMELINE (2) | HAS_TIME_SIGNATURE (8) | IS_PLAYING (16).
-    assert_eq!(t.i[0], 1 | 2 | 8 | 16);
+    // CLAP_TRANSPORT_HAS_TEMPO (1) | HAS_BEATS_TIMELINE (2) | HAS_SECONDS_TIMELINE (4) | HAS_TIME_SIGNATURE (8)
+    // | IS_PLAYING (16) | IS_LOOP_ACTIVE (64).
+    assert_eq!(t.i[0], 1 | 2 | 4 | 8 | 16 | 64);
     assert_eq!(t.f[0], 120.0);
     assert_eq!(t.i[1], 3 * BEATTIME_FACTOR);
+    assert_eq!(t.i[2], 3 * SECTIME_FACTOR / 2);
+    assert_eq!(t.i[3], BEATTIME_FACTOR);
+    assert_eq!(t.i[4], 2 * BEATTIME_FACTOR);
     assert_eq!(t.i[5], 2);
     assert_eq!(t.i[6], 3 << 16 | 4);
+}
+
+#[test]
+fn a_transport_that_cannot_be_sent_is_refused_before_the_plugin_is_called() {
+    let mut rig = rig(INSTRUMENT);
+    let mut audio = start_here(&mut rig.plugin, &mut rig.processor, &rig.lib);
+    let range = LoopRange::new(Beat::new(1.0), Beat::new(5.0)).unwrap();
+    let transports = [
+        // A loop range while the loop is not active (TransportError::LoopRangeWhileInactive).
+        Transport::default().with_beats(
+            BeatsTimeline::new(Beat::new(0.0), Beat::new(0.0), 0).with_loop_range(range),
+        ),
+        // A position past CLAP's 31-bit fixed point (TransportError::Time).
+        Transport::default().with_beats(BeatsTimeline::new(Beat::new(1e10), Beat::new(0.0), 0)),
+        Transport::default().with_seconds(SecondsTimeline::new(Seconds::new(f64::NAN))),
+    ];
+    for transport in transports {
+        let mut data = [0f32; 2 * FRAMES];
+        let mut out = [AudioBufferMut::from(
+            PlanesMut::new(&mut data, stereo()).unwrap(),
+        )];
+        let error = audio
+            .process(
+                Process::<f32>::new(frames())
+                    .transport(&transport)
+                    .audio_outputs(&mut out),
+            )
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{transport:?}");
+    }
+    assert!(
+        rig.lib
+            .records()
+            .iter()
+            .all(|r| r.kind != kind::TRANSPORT && r.kind != kind::PROCESS),
+        "the plugin was never called"
+    );
 }
 
 #[test]
