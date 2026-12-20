@@ -106,8 +106,10 @@
 //! assert_eq!(layout.active_audio(Direction::Input).collect::<Vec<_>>(), [ChannelCount::STEREO]);
 //! assert_eq!(layout.active_audio(Direction::Output).collect::<Vec<_>>(), [ChannelCount::STEREO]);
 //!
-//! // 6. Take the audio-thread role for the run, start processing, and process blocks.
-//! let mut audio = processor.enter()?;
+//! // 6. Take the audio-thread role for the run, start processing, and process blocks. This thread is both
+//! //    the main thread and the audio thread, so the role is taken with `enter_here`: the `AudioThread`
+//! //    borrows the plugin and the processor.
+//! let mut audio = plugin.enter_here(&mut processor)?;
 //! audio.start_processing()?;
 //! let sine: Vec<f32> = (0..2 * BLOCK).map(|i| ((i % BLOCK) as f32 * 0.05).sin()).collect();
 //! let mut out = vec![0.0f32; 2 * BLOCK];
@@ -128,16 +130,17 @@
 //!             .in_changes(changes),
 //!     )?;
 //!
-//!     // 7. After a call into the plugin, read what it told the host.
-//!     let _notices = plugin.take_notices();
-//!     while plugin.next_host_event().is_some() {}
+//!     // 7. After a call into the plugin, read what it told the host: the main-thread calls go through
+//!     //    the `AudioThread`'s borrow of the plugin.
+//!     let _notices = audio.plugin().take_notices();
+//!     while audio.plugin().next_host_event().is_some() {}
 //!
 //!     let expected = peak_of(&sine) * if block == 1 { 0.5 } else { 1.0 };
 //!     println!("block {block}: peak {}", peak_of(&out));
 //!     # assert!((peak_of(&out) - expected).abs() < 1e-4, "the test plugin's gain is 1.0, then 0.5");
 //! }
 //!
-//! // 8. Let go of the role, then deactivate (it would wait for a block in flight). Dropping the plugin
+//! // 8. Let go of the role, then deactivate (the borrow ends when `audio` drops). Dropping the plugin
 //! //    deactivates and destroys it as well; `deactivate` and `close` say what went wrong, and hand the
 //! //    plugin back in their error, which makes it `!Send`: `?` works here because `main` returns
 //! //    `Box<dyn Error>`. Into `anyhow` or a `Box<dyn Error + Send + Sync>`, write
@@ -200,11 +203,12 @@
 //! plugin that refuses `setActive(false)` is still deactivated as far as the binding is concerned: it comes
 //! back as `SetUp` and the refusal comes beside it (`Ok((plugin, Some(error)))`), so no arm loses the
 //! plugin. It fails (and gives the `Active` plugin back) only with [`ErrorKind::Busy`], when the calling
-//! thread itself holds an [`AudioThread`](plugin::AudioThread) (the wait could never end).
+//! thread forgot (`mem::forget`) an [`AudioThread`](plugin::AudioThread) (the wait could never end); one
+//! of [`enter_here`](plugin::Plugin::enter_here) borrows the plugin, so the call does not compile while it lives.
 //!
 //! **Closing.** [`Plugin::close`](plugin::Plugin::close) deactivates (if active) and destroys the plugin
 //! *without waiting*, and gives the plugin back in a [`CloseError`] (kind [`ErrorKind::Busy`]) while another
-//! thread is in a block, this thread holds an `AudioThread`, or a host callback of this plugin is on the stack
+//! thread is in a block, this thread forgot an `AudioThread`, or a host callback of this plugin is on the stack
 //! (the app closed it from the `with_notify` wake of its own callback). Dropping a plugin does the same but
 //! *waits* for the block in flight. In both, the order is: processing stops (if it was started), `setActive(false)`
 //! runs, the editor and its context menus end, a data-exchange queue the plugin left open is closed, the
@@ -212,10 +216,13 @@
 //! component and on a separate controller, and both are released. The library's exit hook runs when the last
 //! holder of the [`Module`](module::Module) is gone: every plugin made from it and every clone of it.
 //!
-//! **Panics.** A `Plugin` panics when dropped on the thread that holds its
-//! [`AudioThread`](plugin::AudioThread) (the wait could never end) or from inside one of its own host
-//! callbacks, unless the thread is already panicking; in both the instance is **leaked** instead of destroyed
-//! under a live call. A [`Processor`](plugin::Processor) is dropped on a control thread (see the next
+//! **Panics.** Dropping a `Plugin` never panics for its own thread's role: a thread that is both the plugin's
+//! main thread and its audio thread takes the role with [`Plugin::enter_here`](plugin::Plugin::enter_here),
+//! whose [`AudioThread`](plugin::AudioThread) borrows the plugin, so the plugin cannot be dropped, closed or
+//! moved while the role is held (the one state left is an `AudioThread` forgotten with `mem::forget` on that
+//! thread: the drop leaks the plugin and a debug build asserts). A `Plugin` dropped from inside one of its own
+//! host callbacks panics, unless the thread is already panicking, and the instance is **leaked** instead of
+//! destroyed under a live call. A [`Processor`](plugin::Processor) is dropped on a control thread (see the next
 //! section). A panic in a host callback is caught and counted
 //! ([`Plugin::panicked`](plugin::Plugin::panicked)), never unwound into C.
 //!
@@ -328,12 +335,15 @@
 //! |---|---|
 //! | the methods of the extension views (`params()` reads and writes, `state()` save and load, `gui()`, `messaging()`, ...) and [`bus_layout`](plugin::Plugin::bus_layout), [`latency`](plugin::Plugin::latency), [`tail`](plugin::Plugin::tail) | run at once: VST 3 allows every `[UI-thread]` call during `process`, and the binding adds no lock. What the plugin makes of a state save beside its own `process` is the plugin's rule |
 //! | [`take_notices`](plugin::Plugin::take_notices), [`next_host_event`](plugin::Plugin::next_host_event), [`take_edits`](plugin::Plugin::take_edits), [`dispatch_data`](plugin::Plugin::dispatch_data), the counters | run at once: they read what the callbacks recorded |
-//! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. `Busy` only when the calling thread itself holds an [`AudioThread`](plugin::AudioThread) (the wait could never end) |
+//! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. A thread that holds an [`AudioThread`](plugin::AudioThread) of [`enter_here`](plugin::Plugin::enter_here) cannot call them: the `AudioThread` borrows the plugin |
 //! | [`close`](plugin::Plugin::close) | **never waits**: gives the plugin back in a [`CloseError`] (`Busy`) while the role is held |
 //! | the calls of an inactive plugin (`configure`, bus activation, `activate`) | do not exist on a `Plugin<Active>`: the types remove them |
 //!
 //! The audio thread's own [`enter`](plugin::Processor::enter) never waits either: it answers `Busy` while the
-//! main thread is deactivating, and `Gone` after.
+//! main thread is deactivating, and `Gone` after. On the plugin's own main thread it answers
+//! [`MainThread`](ErrorKind::MainThread): a thread that is both main and audio thread (an offline bounce)
+//! takes the role with [`Plugin::enter_here`](plugin::Plugin::enter_here), and calls the plugin's main-thread
+//! methods through [`AudioThread::plugin`](plugin::AudioThread::plugin) while it holds the role.
 //!
 //! The plugin is C++ code, and plugins commonly break VST 3's annotations. A plugin may call a host callback on
 //! any thread; the binding **records** what it can from any thread (a notice raised is a wait-free atomic
@@ -716,7 +726,7 @@
 //!
 //! | Kind | Whose fault | A host's policy | Returned by |
 //! |---|---|---|---|
-//! | [`InvalidInput`](ErrorKind::InvalidInput) | the caller's argument: an empty or over-long host name, a directory that names no bundle binary, an id VST 3 reserves, a text with a NUL, a capacity the memory cannot hold, buffers that do not match the plugin's buses, events or changes the plugin cannot be given, a call out of its place (a second view, a controller blob for a single-component plugin). The plugin was not called | fix the call | `Host::new`, `Module::open` (only the naming of a bundle's binary), `activate`, `process`, the extension setters and `state` |
+//! | [`InvalidInput`](ErrorKind::InvalidInput) | the caller's argument: an empty or over-long host name, a directory that names no bundle binary, an id VST 3 reserves, a text with a NUL, a capacity the memory cannot hold, buffers that do not match the plugin's buses, events or changes the plugin cannot be given, a call out of its place (a second view, a controller blob for a single-component plugin, a `Processor` of another plugin passed to `enter_here`). The plugin was not called | fix the call | `Host::new`, `Module::open` (only the naming of a bundle's binary), `activate`, `process`, the extension setters and `state` |
 //! | [`Refused`](ErrorKind::Refused) | the plugin declined a well-formed request (`kResultFalse`, `kInternalError`, `kInvalidArgument`, or an answer the call does not allow) | retry, or tell the user | `Module::open` (the entry hook said `false`), `create_plugin` (`initialize`), `configure`, `activate`, `start_processing`, `process`, `deactivate` (beside success), the extension calls |
 //! | [`Malformed`](ErrorKind::Malformed) | the plugin broke the ABI or the spec: a `tresult` outside the set, a count below zero, a value out of its range, a pointer that cannot be, text that is not text | quarantine the plugin | class, bus and parameter reads, `create_plugin`, `Module::open` (a null factory), the extension calls |
 //! | [`Unsupported`](ErrorKind::Unsupported) | the plugin does not do this: `kNotImplemented` of a call that is not optional, an interface it lacks, an editor on a window system this binding does not host (Wayland) | do without | `configure` (a sample type the plugin cannot process), `create_plugin`, `ext::gui`, the controller calls |
@@ -725,8 +735,9 @@
 //! | [`NotFound`](ErrorKind::NotFound) | the class, bus or parameter named does not exist | skip it | `create_plugin`, `Factory::class_info`, the controller and unit lookups |
 //! | [`Io`](ErrorKind::Io) | the library path cannot be resolved or the library cannot be loaded (the source is the loader's error), or a stream the app gave (`Write`, `Read`) failed (an `io::Error`) | report | `Module::open`, the state, compatibility and unit-data calls |
 //! | [`Panicked`](ErrorKind::Panicked) | a panic was caught in app code the call runs: the `Write` or `Read` of a stream | fix the app code | the state, compatibility and unit-data calls |
-//! | [`Busy`](ErrorKind::Busy) | the audio-thread role is held, by another thread or by this one | retry later | `deactivate`, `close`, `Processor::enter` |
-//! | [`Gone`](ErrorKind::Gone) | the activation this [`Processor`](plugin::Processor) belongs to has ended | stop calling it | `Processor::enter` |
+//! | [`Busy`](ErrorKind::Busy) | the audio-thread role is held, by another thread or by an `AudioThread` that was forgotten | retry later | `deactivate`, `close`, `Processor::enter` |
+//! | [`MainThread`](ErrorKind::MainThread) | `Processor::enter` on the plugin's own main thread | take the role with `Plugin::enter_here` | `Processor::enter` |
+//! | [`Gone`](ErrorKind::Gone) | the activation this [`Processor`](plugin::Processor) belongs to has ended | stop calling it | `Processor::enter`, `Plugin::enter_here` |
 //! | [`NotProcessing`](ErrorKind::NotProcessing), [`AlreadyProcessing`](ErrorKind::AlreadyProcessing) | the call is out of order | fix the call | `stop_processing`, `process`; `start_processing` |
 //!
 //! **Malformed against Refused.** A `Refused` plugin is working and said no; a `Malformed` one answered

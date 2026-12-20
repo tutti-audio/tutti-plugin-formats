@@ -1,7 +1,6 @@
 //! The typestate: every legal transition, every refusal, the audio-thread role and the order a plugin is torn
 //! down in.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc;
 
 use tutti_vst3::process::ProcessMode;
@@ -52,9 +51,9 @@ fn a_plugin_goes_through_every_state_and_back_with_only_legal_calls() {
     let plugin = plugin.configure::<f32>(setup()).unwrap();
     let plugin = plugin.configure::<f32>(setup()).unwrap();
     let (events, changes) = capacities();
-    let (plugin, mut processor) = plugin.activate(events, changes).unwrap();
+    let (mut plugin, mut processor) = plugin.activate(events, changes).unwrap();
     {
-        let mut audio = processor.enter().unwrap();
+        let mut audio = plugin.enter_here(&mut processor).unwrap();
         audio.start_processing().unwrap();
         audio.stop_processing().unwrap();
     }
@@ -291,11 +290,11 @@ fn a_refused_setactive_false_still_yields_the_plugin_set_up_and_the_refusal() {
 fn start_and_stop_processing_twice_are_refused_without_calling_the_plugin() {
     let Rig {
         mut processor,
-        plugin: _plugin,
+        mut plugin,
         lib,
     } = rig::<f32>(GAIN_CLASS);
     let _ = lib.records();
-    let mut audio = processor.enter().unwrap();
+    let mut audio = plugin.enter_here(&mut processor).unwrap();
     let not_processing = audio.stop_processing().unwrap_err();
     assert_eq!(not_processing.kind(), ErrorKind::NotProcessing);
     assert_eq!(not_processing.operation(), Operation::StopProcessing);
@@ -322,10 +321,10 @@ fn start_and_stop_processing_twice_are_refused_without_calling_the_plugin() {
 fn a_refused_setprocessing_leaves_the_role_as_it_was() {
     let Rig {
         mut processor,
-        plugin: _plugin,
+        mut plugin,
         lib,
     } = rig::<f32>(GAIN_CLASS);
-    let mut audio = processor.enter().unwrap();
+    let mut audio = plugin.enter_here(&mut processor).unwrap();
     lib.set_result(call::SET_PROCESSING, kResultFalse);
     let refused = audio.start_processing().unwrap_err();
     assert_eq!(refused.kind(), ErrorKind::Refused);
@@ -347,12 +346,12 @@ fn a_refused_setprocessing_leaves_the_role_as_it_was() {
 fn enter_while_the_role_is_held_is_busy() {
     let Rig {
         mut processor,
-        plugin,
+        mut plugin,
         lib: _lib,
     } = rig::<f32>(GAIN_CLASS);
     // Forgetting the role leaves it held, as its docs say: the borrow ends and the lock stays.
-    std::mem::forget(processor.enter().unwrap());
-    let busy = processor.enter().unwrap_err();
+    std::mem::forget(plugin.enter_here(&mut processor).unwrap());
+    let busy = plugin.enter_here(&mut processor).unwrap_err();
     assert_eq!(busy.kind(), ErrorKind::Busy);
     assert_eq!(busy.operation(), Operation::Enter);
     // The plugin is left with its role held: nothing here may end it.
@@ -360,13 +359,13 @@ fn enter_while_the_role_is_held_is_busy() {
 }
 
 #[test]
-fn deactivate_on_the_thread_that_holds_the_role_is_busy_and_returns_the_plugin() {
+fn deactivate_after_this_thread_forgot_its_role_is_busy_and_returns_the_plugin() {
     let Rig {
         mut processor,
-        plugin,
+        mut plugin,
         lib,
     } = rig::<f32>(GAIN_CLASS);
-    std::mem::forget(processor.enter().unwrap());
+    std::mem::forget(plugin.enter_here(&mut processor).unwrap());
     let _ = lib.records();
     let failed = plugin.deactivate().unwrap_err();
     assert_eq!(failed.error().kind(), ErrorKind::Busy);
@@ -379,27 +378,84 @@ fn deactivate_on_the_thread_that_holds_the_role_is_busy_and_returns_the_plugin()
 }
 
 #[test]
-fn close_while_this_thread_holds_the_role_returns_the_plugin_and_dropping_it_panics_and_leaks() {
+fn close_after_this_thread_forgot_its_role_returns_the_plugin_untouched() {
     let Rig {
         mut processor,
-        plugin,
+        mut plugin,
         lib,
     } = rig::<f32>(GAIN_CLASS);
-    std::mem::forget(processor.enter().unwrap());
-    let failed = plugin.close().unwrap_err();
-    let plugin = failed.into_inner();
+    std::mem::forget(plugin.enter_here(&mut processor).unwrap());
     let _ = lib.records();
-    let dropped = catch_unwind(AssertUnwindSafe(move || drop(plugin)));
-    assert!(
-        dropped.is_err(),
-        "destroying under a live AudioThread panics"
-    );
+    let failed = plugin.close().unwrap_err();
+    assert_eq!(failed.error().kind(), ErrorKind::Busy);
+    let plugin = failed.into_inner();
     let records = lib.records();
     assert!(
         records.iter().all(|r| r.kind != kind::SET_ACTIVE
             && r.kind != kind::TERMINATE
             && r.kind != kind::DESTROY),
-        "the plugin was leaked, not torn down: {records:?}"
+        "nothing was torn down: {records:?}"
+    );
+    // The role is held for good, and a drop here would leak (a debug build asserts): leak it explicitly.
+    std::mem::forget(plugin);
+}
+
+#[test]
+fn enter_on_the_plugins_own_thread_is_the_named_main_thread_error() {
+    let Rig {
+        mut processor,
+        mut plugin,
+        lib: _lib,
+    } = rig::<f32>(GAIN_CLASS);
+    let error = processor.enter().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::MainThread);
+    assert_eq!(error.operation(), Operation::Enter);
+    // Nothing was taken: `enter_here` gets the role at once.
+    drop(plugin.enter_here(&mut processor).unwrap());
+    // Another thread is not the plugin's: the same processor enters there.
+    let processor = std::thread::spawn(move || {
+        drop(processor.enter().unwrap());
+        processor
+    })
+    .join()
+    .unwrap();
+    drop(processor);
+}
+
+#[test]
+fn enter_here_refuses_the_processor_of_another_plugin_and_of_an_ended_activation() {
+    let Rig {
+        processor: _first_processor,
+        plugin: mut first,
+        lib: _lib,
+    } = rig::<f32>(GAIN_CLASS);
+    let Rig {
+        processor: mut second_processor,
+        plugin: mut second,
+        lib: _second_lib,
+    } = rig::<f32>(GAIN_CLASS);
+    let error = first.enter_here(&mut second_processor).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(error.operation(), Operation::Enter);
+    assert!(
+        second.enter_here(&mut second_processor).is_ok(),
+        "the refusal took nothing: the processor's own plugin enters"
+    );
+    // An earlier activation's processor is not the plugin's current one.
+    let Rig {
+        processor: mut old,
+        plugin,
+        lib: _old_lib,
+    } = rig::<f32>(GAIN_CLASS);
+    let (plugin, refusal) = plugin.deactivate().unwrap().into_parts();
+    assert!(refusal.is_none());
+    let mut plugin = plugin.configure::<f32>(setup()).unwrap();
+    plugin.activate_default_buses().unwrap();
+    let (events, changes) = capacities();
+    let (mut plugin, _new) = plugin.activate(events, changes).unwrap();
+    assert_eq!(
+        plugin.enter_here(&mut old).unwrap_err().kind(),
+        ErrorKind::InvalidInput
     );
 }
 
@@ -449,11 +505,11 @@ fn enter_after_deactivation_and_after_the_plugin_is_gone_answers_gone() {
 fn deactivating_a_processing_plugin_stops_it_first() {
     let Rig {
         mut processor,
-        plugin,
+        mut plugin,
         lib,
     } = rig::<f32>(GAIN_CLASS);
     {
-        let mut audio = processor.enter().unwrap();
+        let mut audio = plugin.enter_here(&mut processor).unwrap();
         audio.start_processing().unwrap();
     }
     let _ = lib.records();
@@ -473,11 +529,11 @@ fn deactivating_a_processing_plugin_stops_it_first() {
 fn dropping_an_active_processing_plugin_stops_deactivates_terminates_and_destroys_in_order() {
     let Rig {
         mut processor,
-        plugin,
+        mut plugin,
         lib,
     } = rig::<f32>(GAIN_CLASS);
     {
-        let mut audio = processor.enter().unwrap();
+        let mut audio = plugin.enter_here(&mut processor).unwrap();
         audio.start_processing().unwrap();
     }
     let _ = lib.records();
@@ -691,10 +747,11 @@ fn a_close_that_did_not_happen_names_its_cause_once_and_gives_the_plugin_back() 
     use std::error::Error as _;
     let Rig {
         mut processor,
-        plugin,
+        mut plugin,
         lib: _lib,
     } = rig::<f32>(GAIN_CLASS);
-    let audio = processor.enter().unwrap();
+    // The `AudioThread` of `enter_here` borrows the plugin: only a forgotten one keeps the role here.
+    std::mem::forget(plugin.enter_here(&mut processor).unwrap());
     let failed = plugin.close().unwrap_err();
     assert_eq!(failed.to_string(), "the plugin was not closed");
     let cause = failed.source().expect("the cause is the source");
@@ -706,8 +763,7 @@ fn a_close_that_did_not_happen_names_its_cause_once_and_gives_the_plugin_back() 
     assert_eq!(failed.error().operation(), Operation::Close);
     let (plugin, error) = failed.into_parts();
     assert_eq!(error.kind(), ErrorKind::Busy);
-    drop(audio);
-    plugin.close().unwrap();
+    std::mem::forget(plugin);
     // `?` in a function returning `Error` converts it (dropping the plugin).
     fn convert<S: tutti_vst3::plugin::State>(failed: tutti_vst3::CloseError<S>) -> Error {
         failed.into()

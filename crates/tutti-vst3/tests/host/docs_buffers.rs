@@ -13,7 +13,7 @@ use crate::fixture::{FRAMES, rig};
 #[test]
 fn an_outputs_silence_flags_are_not_sent_to_the_plugin() {
     let mut rig = rig::<f32>(GAIN_CLASS);
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     audio.start_processing().unwrap();
     let main = vec![0.5f32; 2 * FRAMES];
     let mut out = vec![0.0f32; 2 * FRAMES];
@@ -47,7 +47,7 @@ fn an_outputs_silence_flags_are_not_sent_to_the_plugin() {
 #[test]
 fn a_buffer_of_another_shape_than_its_bus_or_the_block_is_refused_uncalled() {
     let mut rig = rig::<f32>(GAIN_CLASS);
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     audio.start_processing().unwrap();
     let _ = rig.lib.records();
     let samples = vec![0.5f32; 2 * FRAMES];

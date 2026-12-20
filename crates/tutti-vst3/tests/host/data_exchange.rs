@@ -47,13 +47,23 @@ fn activate(plugin: Plugin<Inactive>) -> (Plugin<Active>, Processor) {
     plugin.activate(events, changes).expect("activate")
 }
 
-/// Runs `blocks` instrument blocks.
+/// Runs `blocks` instrument blocks on the audio thread (a thread that is not the plugin's own).
 fn process(processor: &mut Processor, blocks: usize) {
-    let mut out = Vec::<f32>::new();
     let mut audio = processor.enter().expect("the audio thread");
+    run_blocks(&mut audio, blocks);
+}
+
+/// As [`process`], on the plugin's own thread.
+fn process_here(plugin: &mut Plugin<Active>, processor: &mut Processor, blocks: usize) {
+    let mut audio = plugin.enter_here(processor).expect("the audio thread");
+    run_blocks(&mut audio, blocks);
+}
+
+fn run_blocks<P>(audio: &mut AudioThread<'_, P>, blocks: usize) {
+    let mut out = Vec::<f32>::new();
     audio.start_processing().expect("start");
     for _ in 0..blocks {
-        blocks::synth::<f32>(&mut audio, FRAMES, &[], &mut out).expect("a block");
+        blocks::synth::<f32, _>(audio, FRAMES, &[], &mut out).expect("a block");
     }
     audio.stop_processing().expect("stop");
 }
@@ -140,7 +150,7 @@ fn blocks_sent_from_process_reach_the_receiver_on_the_main_thread_in_order() {
         (p, q)
     };
     let _ = lib.records();
-    process(&mut processor, 2);
+    process_here(&mut plugin, &mut processor, 2);
     let (_, info) = plugin.data_queues().next().expect("the queue");
     assert_eq!(info.pending, 4);
     let notices = plugin.take_notices();
@@ -175,7 +185,7 @@ fn blocks_sent_from_process_reach_the_receiver_on_the_main_thread_in_order() {
 
     assert_eq!(plugin.dispatch_data(), DataDispatch::default());
     // The delivered blocks are free again.
-    process(&mut processor, 2);
+    process_here(&mut plugin, &mut processor, 2);
     assert_eq!(plugin.dispatch_data().blocks, 4);
     assert_eq!(plugin.data_blocks_lost().lost, 0);
     assert_eq!((plugin.malformed_data(), plugin.refused_data()), (0, 0));
@@ -187,7 +197,7 @@ fn a_discarded_block_is_not_delivered_and_is_free_at_once() {
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kResultOk);
     let (mut plugin, mut processor) = activate(plugin);
-    process(&mut processor, 12);
+    process_here(&mut plugin, &mut processor, 12);
     assert_eq!(plugin.data_queues().next().unwrap().1.pending, 0);
     assert!(plugin.take_notices().changed.is_empty());
     assert!(plugin.dispatch_data().is_empty());
@@ -205,7 +215,7 @@ fn a_receiver_that_asks_for_a_thread_of_its_own_is_delivered_by_a_job() {
     let (mut plugin, mut processor) = activate(plugin);
     assert!(plugin.data_queues().next().unwrap().1.background);
     assert!(plugin.data_job().is_none(), "nothing waits");
-    process(&mut processor, 3);
+    process_here(&mut plugin, &mut processor, 3);
     assert!(plugin.take_notices().changed.contains(Changed::DATA_BLOCKS));
     let _ = lib.records();
     assert!(
@@ -235,8 +245,8 @@ fn deactivating_delivers_what_waits_on_the_main_thread_even_for_a_background_que
     );
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kResultOk);
-    let (plugin, mut processor) = activate(plugin);
-    process(&mut processor, 2);
+    let (mut plugin, mut processor) = activate(plugin);
+    process_here(&mut plugin, &mut processor, 2);
     let job = {
         let mut plugin = plugin;
         let job = plugin.data_job().expect("blocks wait");
@@ -264,7 +274,7 @@ fn a_job_that_outlives_its_plugin_delivers_nothing() {
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kResultOk);
     let (mut plugin, mut processor) = activate(plugin);
-    process(&mut processor, 1);
+    process_here(&mut plugin, &mut processor, 1);
     let job = plugin.data_job().expect("a block waits");
     drop(processor);
     drop(plugin);
@@ -288,14 +298,14 @@ fn the_app_is_woken_once_per_drain_whatever_the_number_of_sends() {
     let (mut plugin, mut processor) = activate(plugin);
     let _ = plugin.take_notices();
     let before = wakes.load(Ordering::SeqCst);
-    process(&mut processor, 3);
+    process_here(&mut plugin, &mut processor, 3);
     assert_eq!(
         wakes.load(Ordering::SeqCst),
         before + 1,
         "three sends before a drain wake the app once"
     );
     assert!(plugin.take_notices().changed.contains(Changed::DATA_BLOCKS));
-    process(&mut processor, 1);
+    process_here(&mut plugin, &mut processor, 1);
     assert_eq!(
         wakes.load(Ordering::SeqCst),
         before + 2,
@@ -420,9 +430,9 @@ fn process_with(fault: u64) -> (Record, u64, u64) {
     let lib = lib_with(dx_ext::RECEIVER | dx_ext::PROCESS_SEND, fault);
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kResultOk);
-    let (plugin, mut processor) = activate(plugin);
+    let (mut plugin, mut processor) = activate(plugin);
     let _ = lib.records();
-    process(&mut processor, 1);
+    process_here(&mut plugin, &mut processor, 1);
     let lock = of(&lib.records(), kind::DX_LOCK)[0];
     (lock, plugin.malformed_data(), plugin.refused_data())
 }
@@ -478,7 +488,7 @@ fn a_block_freed_to_send_twice_is_delivered_once() {
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kResultOk);
     let (mut plugin, mut processor) = activate(plugin);
-    process(&mut processor, 1);
+    process_here(&mut plugin, &mut processor, 1);
     assert_eq!(plugin.dispatch_data().blocks, 1);
 }
 
@@ -487,9 +497,9 @@ fn a_lock_with_every_block_taken_is_out_of_memory_and_counted_as_lost() {
     let lib = lib_with(dx_ext::RECEIVER | dx_ext::PROCESS_HOLD, 0);
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kResultOk);
-    let (plugin, mut processor) = activate(plugin);
+    let (mut plugin, mut processor) = activate(plugin);
     let _ = lib.records();
-    process(&mut processor, 6);
+    process_here(&mut plugin, &mut processor, 6);
     let locks = of(&lib.records(), kind::DX_LOCK);
     assert_eq!(
         locks.iter().map(|r| r.a).collect::<Vec<_>>(),
@@ -520,10 +530,10 @@ fn a_call_from_the_wrong_thread_is_misthreaded_not_malformed() {
     assert_eq!(plugin.misthreaded(), 2);
     assert_eq!(plugin.data_queues().count(), 1, "still open");
 
-    let (plugin, mut processor) = activate(plugin);
-    let audio = processor.enter().expect("the audio thread");
+    let (mut plugin, mut processor) = activate(plugin);
+    let mut audio = plugin.enter_here(&mut processor).expect("the audio thread");
     assert_eq!(lib.dx_call_elsewhere(dx_call::LOCK, 0), kResultFalse);
-    assert_eq!(plugin.misthreaded(), 3);
+    assert_eq!(audio.plugin().misthreaded(), 3);
     let (locked, record) = lib.dx_call(dx_call::LOCK, 0);
     assert_eq!(locked, kResultOk, "the audio thread may lock");
     assert_eq!(
@@ -531,9 +541,15 @@ fn a_call_from_the_wrong_thread_is_misthreaded_not_malformed() {
         kResultFalse,
         "and only it may free"
     );
-    assert_eq!(plugin.misthreaded(), 4);
+    assert_eq!(audio.plugin().misthreaded(), 4);
     assert_eq!(lib.dx_call(dx_call::FREE, record.c).0, kResultOk);
-    assert_eq!((plugin.malformed_data(), plugin.refused_data()), (0, 0));
+    assert_eq!(
+        (
+            audio.plugin().malformed_data(),
+            audio.plugin().refused_data()
+        ),
+        (0, 0)
+    );
     drop(audio);
 }
 
@@ -545,7 +561,7 @@ fn a_receiver_cannot_close_its_queue_from_the_delivery_that_called_it() {
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kResultOk);
     let (mut plugin, mut processor) = activate(plugin);
-    process(&mut processor, 1);
+    process_here(&mut plugin, &mut processor, 1);
     let _ = lib.records();
     assert_eq!(plugin.dispatch_data().blocks, 1);
     let calls = of(&lib.records(), kind::DX_CALL);
@@ -559,8 +575,8 @@ fn a_receiver_cannot_close_its_queue_from_the_delivery_that_called_it() {
     let lib = lib_with(faults, 0);
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kResultOk);
-    let (plugin, mut processor) = activate(plugin);
-    process(&mut processor, 2);
+    let (mut plugin, mut processor) = activate(plugin);
+    process_here(&mut plugin, &mut processor, 2);
     let _ = lib.records();
     let (plugin, refusal) = plugin.deactivate().expect("deactivate").into_parts();
     assert!(refusal.is_none());
@@ -603,8 +619,8 @@ fn deactivate_delivers_before_set_active_off_so_a_plugin_that_closes_there_loses
     lib.dx_config(BLOCK, 4, 0, CONTEXT, 2);
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kResultOk);
-    let (plugin, mut processor) = activate(plugin);
-    process(&mut processor, 2);
+    let (mut plugin, mut processor) = activate(plugin);
+    process_here(&mut plugin, &mut processor, 2);
     let _ = lib.records();
     let (plugin, refusal) = plugin.deactivate().expect("deactivate").into_parts();
     assert!(refusal.is_none());
@@ -641,7 +657,7 @@ fn a_plugin_that_opens_in_setup_and_closes_with_set_active_off_works_as_the_sdk_
         "openQueue inside setActive(true) is taken"
     );
     assert_eq!(plugin.data_queues().count(), 1);
-    process(&mut processor, 1);
+    process_here(&mut plugin, &mut processor, 1);
     let (mut plugin2, refusal) = {
         assert_eq!(plugin.dispatch_data().blocks, 1);
         plugin.deactivate().expect("deactivate").into_parts()
@@ -703,11 +719,11 @@ fn the_exchange_offered_is_the_one_answer_that_changes() {
 }
 
 /// Runs `n` instrument blocks on the audio thread inside a realtime scope: what the allocator counted.
-fn counted(audio: &mut AudioThread<'_>, out: &mut Vec<f32>, n: usize) -> (u64, u64) {
+fn counted<P>(audio: &mut AudioThread<'_, P>, out: &mut Vec<f32>, n: usize) -> (u64, u64) {
     let ((), counts) = count(|| {
         let _scope = RealtimeScope::enter();
         for _ in 0..n {
-            blocks::synth::<f32>(audio, FRAMES, &[], out).expect("a block");
+            blocks::synth::<f32, _>(audio, FRAMES, &[], out).expect("a block");
         }
     });
     (counts.allocs, counts.frees)
@@ -728,18 +744,18 @@ fn every_path_of_the_audio_thread_allocates_nothing() {
     assert_eq!(open(&lib).0, kResultOk);
     let (mut plugin, mut processor) = activate(plugin);
     let mut out = Vec::<f32>::new();
-    let mut audio = processor.enter().expect("the audio thread");
+    let mut audio = plugin.enter_here(&mut processor).expect("the audio thread");
     audio.start_processing().expect("start");
     // The first block warms what a block may build lazily.
-    blocks::synth::<f32>(&mut audio, FRAMES, &[], &mut out).expect("a block");
-    assert_eq!(plugin.dispatch_data().blocks, 1);
-    let _ = plugin.take_notices();
+    blocks::synth::<f32, _>(&mut audio, FRAMES, &[], &mut out).expect("a block");
+    assert_eq!(audio.plugin().dispatch_data().blocks, 1);
+    let _ = audio.plugin().take_notices();
 
     // A send that wakes the app (its closure runs on this thread), and a second before the drain.
     let woken = wakes.load(Ordering::SeqCst);
     assert_eq!(counted(&mut audio, &mut out, 2), (0, 0), "send and wake");
     assert_eq!(wakes.load(Ordering::SeqCst), woken + 1, "the closure ran");
-    assert_eq!(plugin.dispatch_data().blocks, 2);
+    assert_eq!(audio.plugin().dispatch_data().blocks, 2);
 
     // A discard.
     lib.dx_script(dx_ext::RECEIVER | dx_ext::PROCESS_DISCARD, 0);
@@ -751,8 +767,8 @@ fn every_path_of_the_audio_thread_allocates_nothing() {
         dx_fault::FREE_TWICE,
     );
     assert_eq!(counted(&mut audio, &mut out, 1), (0, 0), "double free");
-    assert_eq!(plugin.malformed_data(), 1);
-    let _ = plugin.dispatch_data();
+    assert_eq!(audio.plugin().malformed_data(), 1);
+    let _ = audio.plugin().dispatch_data();
 
     // A lock and a free on a queue that is not open.
     lib.dx_script(
@@ -773,12 +789,12 @@ fn every_path_of_the_audio_thread_allocates_nothing() {
         (0, 0),
         "unknown queue, free"
     );
-    assert_eq!(plugin.malformed_data(), 3);
+    assert_eq!(audio.plugin().malformed_data(), 3);
 
     // A queue with every block taken (one block stays locked from the free above).
     lib.dx_script(dx_ext::RECEIVER | dx_ext::PROCESS_HOLD, 0);
     assert_eq!(counted(&mut audio, &mut out, 3), (0, 0), "full queue");
-    assert_eq!(plugin.data_blocks_lost().lost, 2);
+    assert_eq!(audio.plugin().data_blocks_lost().lost, 2);
 
     audio.stop_processing().expect("stop");
     drop(audio);
@@ -850,7 +866,7 @@ fn a_closed_queues_id_and_slot_are_reused_by_the_next_queue() {
         (info.user_context, info.block_size, info.blocks),
         (9, 32, 2)
     );
-    process(&mut processor, 1);
+    process_here(&mut plugin, &mut processor, 1);
     let _ = lib.records();
     assert_eq!(plugin.dispatch_data().blocks, 1);
     let blocks = of(&lib.records(), kind::DX_BLOCK);
@@ -890,7 +906,7 @@ fn a_separate_controller_that_answers_the_receiver_gets_the_queue_and_its_blocks
     let (mut plugin, mut processor) = activate(plugin);
     let mut io = blocks::Io::<f32>::new(FRAMES);
     {
-        let mut audio = processor.enter().expect("the audio thread");
+        let mut audio = plugin.enter_here(&mut processor).expect("the audio thread");
         audio.start_processing().expect("start");
         for _ in 0..2 {
             blocks::plain(&mut audio, &mut io).expect("a block");
@@ -918,11 +934,11 @@ fn the_audio_thread_counts_the_calls_refused_for_their_thread_as_the_plugin_does
     let lib = lib_with(dx_ext::RECEIVER, 0);
     let plugin = instrument(&lib, &offering());
     assert_eq!(open(&lib).0, kResultOk);
-    let (plugin, mut processor) = activate(plugin);
-    let audio = processor.enter().expect("the audio thread");
+    let (mut plugin, mut processor) = activate(plugin);
+    let mut audio = plugin.enter_here(&mut processor).expect("the audio thread");
     assert_eq!(audio.misthreaded(), 0);
     // `lockBlock` is an audio-thread call: from another thread it is refused and counted.
     assert_eq!(lib.dx_call_elsewhere(dx_call::LOCK, 0), kResultFalse);
     assert_eq!(audio.misthreaded(), 1);
-    assert_eq!(plugin.misthreaded(), audio.misthreaded());
+    assert_eq!(audio.plugin().misthreaded(), audio.misthreaded());
 }

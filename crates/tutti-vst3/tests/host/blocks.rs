@@ -103,8 +103,8 @@ impl Default for Opts<'_> {
 }
 
 /// One gain-effect block over `io`; the output buffer's silence flags after it.
-pub(crate) fn gain<F: Float>(
-    audio: &mut AudioThread<'_>,
+pub(crate) fn gain<F: Float, P>(
+    audio: &mut AudioThread<'_, P>,
     io: &mut Io<F>,
     opts: Opts<'_>,
 ) -> Result<Silence, Error> {
@@ -147,7 +147,10 @@ pub(crate) fn gain<F: Float>(
 pub(crate) type Silence = SilenceFlags;
 
 /// A gain block with no extras.
-pub(crate) fn plain<F: Float>(audio: &mut AudioThread<'_>, io: &mut Io<F>) -> Result<(), Error> {
+pub(crate) fn plain<F: Float, P>(
+    audio: &mut AudioThread<'_, P>,
+    io: &mut Io<F>,
+) -> Result<(), Error> {
     gain(audio, io, Opts::default()).map(|_| ())
 }
 
@@ -175,7 +178,7 @@ pub(crate) struct Synth<'a, 'b, F: Float> {
 
 impl<F: Float> Synth<'_, '_, F> {
     /// Runs the block; the output buffer's silence flags after it.
-    pub(crate) fn run(self, audio: &mut AudioThread<'_>) -> Result<SilenceFlags, Error> {
+    pub(crate) fn run<P>(self, audio: &mut AudioThread<'_, P>) -> Result<SilenceFlags, Error> {
         let frames = Samples::new(self.frames);
         self.out.resize(2 * self.frames, F::default());
         let events = Events::new(
@@ -201,8 +204,8 @@ impl<F: Float> Synth<'_, '_, F> {
 }
 
 /// A synth block with the events and nothing else.
-pub(crate) fn synth<F: Float>(
-    audio: &mut AudioThread<'_>,
+pub(crate) fn synth<F: Float, P>(
+    audio: &mut AudioThread<'_, P>,
     frames: usize,
     events: &[Timed<Event<'_>>],
     out: &mut Vec<F>,

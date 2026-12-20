@@ -84,7 +84,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let mut peak = 0.0f32;
     {
-        let mut audio = processor.enter()?;
+        // One thread is both main and audio thread: `enter_here` borrows the plugin with the role.
+        let mut audio = plugin.enter_here(&mut processor)?;
         audio.start_processing()?;
         for block in 0..blocks {
             let start = block * BLOCK;
@@ -118,8 +119,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 peak = peak.max(sample.abs());
             }
             // What the plugin asked of its host while it ran.
-            let _ = plugin.take_notices();
-            while plugin.next_host_event().is_some() {}
+            let _ = audio.plugin().take_notices();
+            while audio.plugin().next_host_event().is_some() {}
         }
         audio.stop_processing()?;
     }

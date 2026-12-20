@@ -181,11 +181,11 @@ fn bus_queries_are_allowed_once_set_up_and_after_activation() {
 fn a_restart_is_stop_deactivate_setup_activate_start_in_that_order() {
     let Rig {
         mut processor,
-        plugin,
+        mut plugin,
         lib,
     } = rig::<f32>(GAIN_CLASS);
     {
-        let mut audio = processor.enter().unwrap();
+        let mut audio = plugin.enter_here(&mut processor).unwrap();
         audio.start_processing().unwrap();
     }
     let _ = lib.records();
@@ -193,8 +193,12 @@ fn a_restart_is_stop_deactivate_setup_activate_start_in_that_order() {
     assert!(refusal.is_none());
     let plugin = plugin.configure::<f32>(setup()).unwrap();
     let (events, changes) = capacities();
-    let (plugin, mut processor) = plugin.activate(events, changes).unwrap();
-    processor.enter().unwrap().start_processing().unwrap();
+    let (mut plugin, mut processor) = plugin.activate(events, changes).unwrap();
+    plugin
+        .enter_here(&mut processor)
+        .unwrap()
+        .start_processing()
+        .unwrap();
     let steps: Vec<(u32, i64)> = lib
         .records()
         .iter()
@@ -231,11 +235,11 @@ fn a_restart_is_stop_deactivate_setup_activate_start_in_that_order() {
 fn set_processing_not_implemented_counts_as_done() {
     let Rig {
         mut processor,
-        plugin: _plugin,
+        mut plugin,
         lib,
     } = rig::<f32>(GAIN_CLASS);
     lib.set_result(call::SET_PROCESSING, kNotImplemented);
-    let mut audio = processor.enter().unwrap();
+    let mut audio = plugin.enter_here(&mut processor).unwrap();
     audio.start_processing().unwrap();
     assert!(audio.is_processing());
     audio.stop_processing().unwrap();
@@ -246,11 +250,11 @@ fn set_processing_not_implemented_counts_as_done() {
 fn a_process_call_may_come_from_another_thread_than_set_processing() {
     let Rig {
         mut processor,
-        plugin: _plugin,
+        mut plugin,
         lib,
     } = rig::<f32>(GAIN_CLASS);
     {
-        let mut audio = processor.enter().unwrap();
+        let mut audio = plugin.enter_here(&mut processor).unwrap();
         audio.start_processing().unwrap();
     }
     let thread = std::thread::spawn(move || {
@@ -277,13 +281,17 @@ fn a_process_call_may_come_from_another_thread_than_set_processing() {
         "setProcessing ran on this thread"
     );
     assert!(records.iter().all(|r| r.kind != kind::ILLEGAL));
-    processor.enter().unwrap().stop_processing().unwrap();
+    plugin
+        .enter_here(&mut processor)
+        .unwrap()
+        .stop_processing()
+        .unwrap();
 }
 
 #[test]
 fn a_block_may_have_no_frames_or_the_largest_the_setup_allows() {
     let mut rig = rig::<f32>(GAIN_CLASS);
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     audio.start_processing().unwrap();
     let mut empty = Io::<f32>::new(0);
     blocks::plain(&mut audio, &mut empty).unwrap();
@@ -299,7 +307,7 @@ fn a_block_may_have_no_frames_or_the_largest_the_setup_allows() {
 fn output_silence_flags_are_zero_when_the_plugin_is_called() {
     let mut rig = rig::<f32>(GAIN_CLASS);
     let mut io = Io::<f32>::new(FRAMES);
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     audio.start_processing().unwrap();
     // The first block ends flagged silent: the next block must not hand that flag back in.
     let silent = blocks::gain(

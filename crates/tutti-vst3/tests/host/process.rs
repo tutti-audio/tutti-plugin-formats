@@ -51,7 +51,7 @@ fn off(p: u8) -> Event<'static> {
 
 /// Runs a gain block of `F` and returns the output and the records the plugin made of it.
 fn gain_block<F: Float>(rig: &mut Rig, io: &mut Io<F>, opts: Opts<'_>) -> blocks::Silence {
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     if !audio.is_processing() {
         audio.start_processing().unwrap();
     }
@@ -213,7 +213,7 @@ fn a_block_must_carry_a_buffer_for_each_active_bus_and_none_for_an_inactive_one(
         };
         let mut io = Io::<f32>::new(FRAMES);
         let _ = rig.lib.records();
-        let mut audio = rig.processor.enter().unwrap();
+        let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
         audio.start_processing().unwrap();
         let error = blocks::gain(
             &mut audio,
@@ -337,7 +337,7 @@ fn the_meter_is_written_out_as_a_parameter_change_at_the_blocks_peak() {
 #[test]
 fn a_block_may_flush_parameters_without_audio() {
     let mut rig = rig::<f32>(GAIN_CLASS);
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     audio.start_processing().unwrap();
     let changes = [point(0, 0.25)];
     let queues = [queue(GAIN, &changes)];
@@ -491,7 +491,7 @@ fn a_prefetch_block_reaches_the_plugin_as_prefetch_and_not_under_an_offline_setu
     let offline = setup().with_mode(ProcessMode::Offline);
     let mut rig = rig_with::<f32>(lib, GAIN_CLASS, offline, capacities().1);
     let _ = rig.lib.records();
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     audio.start_processing().unwrap();
     let error = blocks::gain(
         &mut audio,
@@ -511,7 +511,7 @@ fn a_prefetch_block_reaches_the_plugin_as_prefetch_and_not_under_an_offline_setu
 #[test]
 fn every_refused_block_leaves_the_plugin_uncalled() {
     let mut rig = rig::<f32>(GAIN_CLASS);
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     // Before `start_processing`.
     let mut io = Io::<f32>::new(FRAMES);
     let error = blocks::gain(&mut audio, &mut io, Opts::default()).unwrap_err();
@@ -584,7 +584,7 @@ fn a_plugin_that_refuses_a_block_is_named_by_its_answer() {
     for (result, expected) in cases {
         let mut rig = rig::<f32>(GAIN_CLASS);
         let mut io = Io::<f32>::new(FRAMES);
-        let mut audio = rig.processor.enter().unwrap();
+        let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
         audio.start_processing().unwrap();
         rig.lib.set_result(call::PROCESS, result);
         let error = blocks::gain(&mut audio, &mut io, Opts::default()).unwrap_err();
@@ -600,7 +600,7 @@ fn run_synth(
     events: &[tutti_events::Timed<Event<'_>>],
     out: &mut Vec<f32>,
 ) -> Result<SilenceFlags, tutti_vst3::Error> {
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     if !audio.is_processing() {
         audio.start_processing().unwrap();
     }
@@ -663,7 +663,7 @@ fn the_instrument_hands_back_every_event_it_was_given() {
         at(2, on(60, 0.25).with_flags(EventFlags::IS_LIVE)),
         at(9, off(60)),
     ];
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     audio.start_processing().unwrap();
     Synth {
         frames: FRAMES,
@@ -696,7 +696,7 @@ fn an_out_event_list_smaller_than_the_plugins_output_counts_what_it_lost() {
         at(3, on(62, 0.25)),
         at(4, on(64, 0.25)),
     ];
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     audio.start_processing().unwrap();
     Synth {
         frames: FRAMES,
@@ -756,7 +756,7 @@ fn an_event_the_plugin_must_not_receive_is_refused_before_the_call() {
     }
     // The event list was built for another length than the block.
     let events = [at(0, on(60, 0.5))];
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     assert!(audio.is_processing());
     let error = Synth {
         frames: FRAMES,
@@ -791,7 +791,7 @@ fn an_in_place_input_without_an_output_bus_of_its_index_and_width_is_refused_unc
     };
     let mut io = Io::<f32>::new(FRAMES);
     let _ = rig.lib.records();
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     audio.start_processing().unwrap();
     // The mono aux input has no output bus of index 1.
     let error = blocks::gain(

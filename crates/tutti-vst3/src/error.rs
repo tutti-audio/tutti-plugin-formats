@@ -260,6 +260,10 @@ pub enum ErrorKind {
     AlreadyProcessing,
     /// The caller's argument is not valid, and the plugin was not called.
     InvalidInput,
+    /// The call is the audio thread's and this thread is the plugin's own main thread: a thread that is both
+    /// takes the role with [`Plugin::enter_here`](crate::plugin::Plugin::enter_here), not
+    /// [`Processor::enter`](crate::plugin::Processor::enter).
+    MainThread,
     /// The library is not a VST 3 module this binding can use (no entry or exit hook, no `GetPluginFactory`). It ends
     /// `Module::open` before any factory exists, so there is no plugin version to name.
     Incompatible,
@@ -289,6 +293,7 @@ impl fmt::Display for ErrorKind {
             Self::NotProcessing => "not processing",
             Self::AlreadyProcessing => "already processing",
             Self::InvalidInput => "invalid input",
+            Self::MainThread => "main thread",
             Self::Incompatible => "incompatible",
             Self::NotFound => "not found",
             Self::Unsupported => "unsupported",

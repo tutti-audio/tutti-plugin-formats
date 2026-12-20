@@ -635,18 +635,18 @@ fn the_views_work_on_a_plugin_that_is_set_up_and_one_that_is_active() {
     params.set_value(id(7), n(0.75)).unwrap();
     assert_eq!(params.value(id(7)).unwrap(), n(0.75));
     // `getState` is callable while processing (`ivstcomponent.h`).
-    let mut audio = active.processor.enter().unwrap();
+    let mut audio = active.plugin.enter_here(&mut active.processor).unwrap();
     audio.start_processing().unwrap();
-    active
-        .plugin
+    audio
+        .plugin()
         .state()
         .save_component(&mut Cursor::new(Vec::new()))
         .unwrap();
-    active
-        .plugin
+    audio
+        .plugin()
         .state()
         .load(&mut 1.0f32.to_le_bytes().as_slice(), None)
         .unwrap();
-    active.plugin.messaging();
+    audio.plugin().messaging();
     audio.stop_processing().unwrap();
 }

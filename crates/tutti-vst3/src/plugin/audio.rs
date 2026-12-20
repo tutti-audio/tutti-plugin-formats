@@ -12,7 +12,7 @@ use super::*;
 /// frees the activation and the app's `notify` closure on the dropping thread, so the app drops it off the
 /// audio thread.
 pub struct Processor {
-    role: Arc<Role>,
+    pub(super) role: Arc<Role>,
     _control: ControlDrop<Processor>,
 }
 
@@ -36,8 +36,21 @@ impl Processor {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Gone`] when the activation has ended, [`ErrorKind::Busy`] when the role is held.
+    /// [`ErrorKind::Gone`] when the activation has ended, [`ErrorKind::Busy`] when the role is held,
+    /// [`ErrorKind::MainThread`] when this is the plugin's own main thread: a thread that is both main and
+    /// audio thread (an offline bounce) takes the role with [`Plugin::enter_here`], whose [`AudioThread`] also
+    /// borrows the plugin.
     pub fn enter(&mut self) -> Result<AudioThread<'_>, Error> {
+        let guard = self.take(false)?;
+        Ok(AudioThread {
+            role: &self.role,
+            guard,
+            here: Detached(()),
+        })
+    }
+
+    /// Takes the role's lock and records the holder; `here` is whether the plugin's own thread may.
+    pub(super) fn take(&self, here: bool) -> Result<MutexGuard<'_, RoleState>, Error> {
         let role = &*self.role;
         let Some(guard) = role.state.try_lock() else {
             return Err(Error::new(
@@ -53,8 +66,15 @@ impl Processor {
                 "the plugin was deactivated",
             ));
         }
+        if !here && role.shared.main.is_current() {
+            return Err(Error::new(
+                Operation::Enter,
+                ErrorKind::MainThread,
+                "this is the plugin's main thread: use Plugin::enter_here",
+            ));
+        }
         role.shared.hold(true);
-        Ok(AudioThread { role, guard })
+        Ok(guard)
     }
 
     /// The events the plugin wrote that the process lists refused, over this activation: cumulative.
@@ -80,14 +100,36 @@ impl Processor {
 
 /// The audio-thread role, held: `[processing-thread]` calls.
 ///
-/// Made by [`Processor::enter`], released when dropped. Forgetting it leaves the role held for good (a
+/// Made by [`Processor::enter`] (on another thread than the plugin's) or [`Plugin::enter_here`] (on the
+/// plugin's own, borrowing it), released when dropped. Forgetting it leaves the role held for good (a
 /// deadlock, not undefined behaviour). It is `!Send`.
-pub struct AudioThread<'a> {
-    role: &'a Role,
-    guard: MutexGuard<'a, RoleState>,
+pub struct AudioThread<'a, P = Detached> {
+    pub(super) role: &'a Role,
+    pub(super) guard: MutexGuard<'a, RoleState>,
+    pub(super) here: P,
 }
 
-impl fmt::Debug for AudioThread<'_> {
+/// What an [`AudioThread`] of [`Processor::enter`] holds beside the role: nothing. The plugin is on another
+/// thread.
+#[derive(Debug)]
+pub struct Detached(());
+
+/// What an [`AudioThread`] of [`Plugin::enter_here`] holds beside the role: the active plugin, borrowed.
+#[derive(Debug)]
+pub struct Here<'a>(pub(super) &'a mut Plugin<Active>);
+
+impl<'a> AudioThread<'a, Here<'a>> {
+    /// The plugin, for the main-thread calls the app makes while this thread holds the role: draining
+    /// [`next_host_event`](Plugin::next_host_event) and [`take_edits`](Plugin::take_edits), state, the counters.
+    ///
+    /// The borrow lasts as long as this call's result: the plugin cannot be dropped, closed, deactivated or
+    /// moved while the [`AudioThread`] lives.
+    pub fn plugin(&mut self) -> &mut Plugin<Active> {
+        self.here.0
+    }
+}
+
+impl<P> fmt::Debug for AudioThread<'_, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AudioThread")
             .field("processing", &self.guard.processing)
@@ -95,13 +137,13 @@ impl fmt::Debug for AudioThread<'_> {
     }
 }
 
-impl Drop for AudioThread<'_> {
+impl<P> Drop for AudioThread<'_, P> {
     fn drop(&mut self) {
         self.role.shared.release();
     }
 }
 
-impl AudioThread<'_> {
+impl<P> AudioThread<'_, P> {
     /// Whether `start_processing` has run.
     #[must_use]
     pub fn is_processing(&self) -> bool {

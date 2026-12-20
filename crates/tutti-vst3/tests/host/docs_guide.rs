@@ -39,10 +39,11 @@ fn the_handback_errors_print_a_fixed_text_and_the_cause_is_their_source() {
 
     let Rig {
         mut processor,
-        plugin,
+        mut plugin,
         lib: _lib,
     } = rig::<f32>(GAIN_CLASS);
-    let _held = processor.enter().unwrap();
+    // The `AudioThread` of `enter_here` borrows the plugin, so only a forgotten one keeps the role here.
+    std::mem::forget(plugin.enter_here(&mut processor).unwrap());
     let failed = plugin.deactivate().unwrap_err();
     assert_eq!(failed.to_string(), "the plugin was not deactivated");
     assert_eq!(
@@ -119,11 +120,11 @@ fn a_block_the_binding_or_the_plugin_refuses_is_counted_and_one_before_start_is_
     use tutti_vst3_sys::Steinberg::kResultFalse;
     let Rig {
         mut processor,
-        plugin: _plugin,
+        mut plugin,
         lib,
     } = rig::<f32>(GAIN_CLASS);
     let mut io = Io::<f32>::new(64);
-    let mut audio = processor.enter().unwrap();
+    let mut audio = plugin.enter_here(&mut processor).unwrap();
     let before = gain(&mut audio, &mut io, Opts::default()).unwrap_err();
     assert_eq!(before.kind(), ErrorKind::NotProcessing);
     audio.start_processing().unwrap();
@@ -160,17 +161,17 @@ fn the_app_drains_while_its_thread_holds_the_audio_role_and_a_plugin_callback_th
             .0,
         tutti_vst3_sys::Steinberg::kResultOk
     );
-    let mut audio = processor.enter().unwrap();
+    let mut audio = plugin.enter_here(&mut processor).unwrap();
     audio.start_processing().unwrap();
     assert_eq!(
-        plugin.next_host_event(),
+        audio.plugin().next_host_event(),
         Some(HostEvent::OpenEditor {
             name: "editor".to_owned()
         })
     );
-    assert_eq!(plugin.take_edits().len(), 1);
+    assert_eq!(audio.plugin().take_edits().len(), 1);
     assert_eq!(
-        plugin.misthreaded(),
+        audio.plugin().misthreaded(),
         0,
         "the app's own drain is not counted"
     );
@@ -179,8 +180,8 @@ fn the_app_drains_while_its_thread_holds_the_audio_role_and_a_plugin_callback_th
         lib.host_call(host_call::REQUEST_OPEN_EDITOR, 0, 0.0).0,
         tutti_vst3_sys::Steinberg::kResultFalse
     );
-    assert_eq!(plugin.misthreaded(), 1);
-    assert_eq!(plugin.next_host_event(), None);
+    assert_eq!(audio.plugin().misthreaded(), 1);
+    assert_eq!(audio.plugin().next_host_event(), None);
     audio.stop_processing().unwrap();
     drop(audio);
     plugin.deactivate().unwrap();
@@ -220,7 +221,7 @@ fn what_the_plugin_writes_past_the_activation_capacity_is_refused_to_it_and_coun
         crate::fixture::rig_with::<f32>(Lib::new(), GAIN_CLASS, setup(), ChangeCapacity::new(0, 8));
     let mut io = Io::<f32>::new(crate::fixture::FRAMES);
     let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     audio.start_processing().unwrap();
     gain(
         &mut audio,
@@ -242,12 +243,12 @@ fn what_the_plugin_writes_past_the_activation_capacity_is_refused_to_it_and_coun
         .configure::<f32>(setup())
         .unwrap();
     plugin.activate_default_buses().unwrap();
-    let (_plugin, mut processor) = plugin
+    let (mut plugin, mut processor) = plugin
         .activate(EventCapacity::new(1, 64), ChangeCapacity::new(4, 8))
         .unwrap();
     let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 64));
     let mut samples = Vec::<f32>::new();
-    let mut audio = processor.enter().unwrap();
+    let mut audio = plugin.enter_here(&mut processor).unwrap();
     audio.start_processing().unwrap();
     crate::blocks::Synth {
         frames: crate::fixture::FRAMES,

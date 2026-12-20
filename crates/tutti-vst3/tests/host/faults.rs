@@ -322,7 +322,7 @@ fn bad_output_events(bit: u64, refused: u64) {
     rig.lib.set_fault(bit);
     let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 256));
     let mut data: Vec<f32> = Vec::new();
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     audio.start_processing().unwrap();
     Synth {
         frames: FRAMES,
@@ -367,7 +367,7 @@ fn bad_output_points(bit: u64) {
     rig.lib.set_fault(bit);
     let mut io = Io::<f32>::new(FRAMES);
     let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     audio.start_processing().unwrap();
     blocks::gain(
         &mut audio,
@@ -409,7 +409,7 @@ fn a_bad_field_in_an_output_event_is_refused_and_counted_and_the_good_event_afte
     rig.lib.set_fault(fault::OUT_EVENT_BAD_FIELDS);
     let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 256));
     let mut data: Vec<f32> = Vec::new();
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     audio.start_processing().unwrap();
     Synth {
         frames: FRAMES,
@@ -434,7 +434,7 @@ fn output_events_are_not_refused_for_the_order_of_their_ppq_positions() {
     rig.lib.set_fault(fault::OUT_EVENT_PPQ_BACKWARDS);
     let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 256));
     let mut data: Vec<f32> = Vec::new();
-    let mut audio = rig.processor.enter().unwrap();
+    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap();
     audio.start_processing().unwrap();
     Synth {
         frames: FRAMES,
