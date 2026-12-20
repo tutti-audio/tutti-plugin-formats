@@ -3,7 +3,7 @@
 use std::io::{Cursor, Seek, SeekFrom, Write};
 
 use tutti_vst3::compat::PluginCompatibility;
-use tutti_vst3::factory::{Cardinality, Category, ClassFlags, FactoryFlags, Tier};
+use tutti_vst3::factory::{Cardinality, Category, ClassFlags, FactoryFlags, InfoSource};
 use tutti_vst3::module::{Module, bundle};
 use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_test_plugin::factory::COMPAT_JSON;
@@ -50,8 +50,8 @@ fn the_classes_are_listed_in_the_factorys_order_with_everything_it_says_of_each(
             lib.class_tuid(ids.iter().position(|&i| i == id).unwrap() as u32)
         );
         assert_eq!(
-            info.tier(),
-            Tier::Unicode,
+            info.source,
+            InfoSource::ClassInfoUnicode,
             "the test plugin has IPluginFactory3 only"
         );
         assert_eq!(
@@ -374,10 +374,10 @@ fn a_sink_that_fails_or_panics_is_named_and_the_error_keeps_its_cause() {
 #[test]
 fn a_class_the_unicode_tier_cannot_describe_falls_through_to_the_older_tiers_per_index() {
     for (faults, tier) in [
-        (fault::INFO3_FAILS_AT_1, Tier::Info2),
+        (fault::INFO3_FAILS_AT_1, InfoSource::ClassInfo2),
         (
             fault::INFO3_FAILS_AT_1 | fault::INFO2_FAILS_AT_1,
-            Tier::Info,
+            InfoSource::ClassInfo,
         ),
     ] {
         let lib = Lib::new();
@@ -390,8 +390,16 @@ fn a_class_the_unicode_tier_cannot_describe_falls_through_to_the_older_tiers_per
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(infos.len(), 4);
-        let tiers: Vec<_> = infos.iter().map(|i| i.tier()).collect();
-        assert_eq!(tiers, [Tier::Unicode, tier, Tier::Unicode, Tier::Unicode]);
+        let tiers: Vec<_> = infos.iter().map(|i| i.source).collect();
+        assert_eq!(
+            tiers,
+            [
+                InfoSource::ClassInfoUnicode,
+                tier,
+                InfoSource::ClassInfoUnicode,
+                InfoSource::ClassInfoUnicode
+            ]
+        );
         assert_eq!(infos[1].id, class(GAIN_CONTROLLER_CLASS));
         assert_eq!(
             infos[1].vendor, "Tutti Test Vendor",

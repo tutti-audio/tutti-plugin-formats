@@ -154,7 +154,7 @@ fn an_arrangement_the_plugin_takes_is_accepted_and_one_it_does_not_is_adapted() 
         SpeakerMask::STEREO
     );
     let accepted = plugin
-        .propose_arrangements(
+        .set_bus_arrangements(
             &[SpeakerMask::STEREO, SpeakerMask::STEREO],
             &[SpeakerMask::MONO],
         )
@@ -170,7 +170,7 @@ fn an_arrangement_the_plugin_takes_is_accepted_and_one_it_does_not_is_adapted() 
     );
     // A count that is not the plugin's count of buses is refused before the plugin is called.
     let wrong = plugin
-        .propose_arrangements(&[SpeakerMask::STEREO], &[SpeakerMask::STEREO])
+        .set_bus_arrangements(&[SpeakerMask::STEREO], &[SpeakerMask::STEREO])
         .unwrap_err();
     assert_eq!(wrong.kind(), ErrorKind::InvalidInput);
     assert_eq!(wrong.operation(), Operation::SetBusArrangements);
@@ -181,7 +181,7 @@ fn an_arrangement_the_plugin_takes_is_accepted_and_one_it_does_not_is_adapted() 
     let odd = SpeakerMask::from_bits(0b111);
     assert_eq!(
         plugin
-            .propose_arrangements(&[odd, SpeakerMask::MONO], &[SpeakerMask::STEREO])
+            .set_bus_arrangements(&[odd, SpeakerMask::MONO], &[SpeakerMask::STEREO])
             .unwrap(),
         ProposalReply::Adapted
     );
@@ -204,14 +204,14 @@ fn a_proposal_the_plugin_refuses_or_answers_badly_is_an_error() {
         (BAD_TRESULT, ErrorKind::Malformed),
     ] {
         lib.set_result(call::SET_BUS_ARRANGEMENTS, result);
-        let error = plugin.propose_arrangements(&stereo, &out).unwrap_err();
+        let error = plugin.set_bus_arrangements(&stereo, &out).unwrap_err();
         assert_eq!(error.kind(), kind);
         assert_eq!(error.operation(), Operation::SetBusArrangements);
         assert_eq!(error.tresult(), Some(result));
     }
     lib.set_result(call::SET_BUS_ARRANGEMENTS, NO_OVERRIDE);
     assert_eq!(
-        plugin.propose_arrangements(&stereo, &out).unwrap(),
+        plugin.set_bus_arrangements(&stereo, &out).unwrap(),
         ProposalReply::Accepted
     );
 }

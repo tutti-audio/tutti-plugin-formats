@@ -182,7 +182,7 @@
 //! | create | [`Factory::create_plugin`](factory::Factory::create_plugin) | a [`Plugin<Inactive>`](plugin::Plugin): initialized and connected | main |
 //! | inspect | [`buses`](plugin::Plugin::buses), [`params`](plugin::Plugin::params), [`state`](plugin::Plugin::state) and the other [extension accessors](ext) | views | main |
 //! | set up | [`Plugin<Inactive>::configure`](plugin::Plugin::configure) (and again on a `Plugin<SetUp>`) | a `Plugin<SetUp>` | main |
-//! | choose the buses | [`activate_bus`](plugin::Plugin::activate_bus), [`activate_default_buses`](plugin::Plugin::activate_default_buses), [`propose_arrangements`](plugin::Plugin::propose_arrangements) | the layout the next activation reads | main |
+//! | choose the buses | [`activate_bus`](plugin::Plugin::activate_bus), [`activate_default_buses`](plugin::Plugin::activate_default_buses), [`set_bus_arrangements`](plugin::Plugin::set_bus_arrangements) | the layout the next activation reads | main |
 //! | activate | [`Plugin<SetUp>::activate`](plugin::Plugin::activate) | a `Plugin<Active>` and a [`Processor`](plugin::Processor) | main |
 //! | take the role | [`Processor::enter`](plugin::Processor::enter) | an [`AudioThread`](plugin::AudioThread), held for one block | audio |
 //! | process | [`start_processing`](plugin::AudioThread::start_processing), [`process`](plugin::AudioThread::process) per block, [`stop_processing`](plugin::AudioThread::stop_processing) | `()` | audio |
@@ -875,7 +875,7 @@
 //!   program list a [`ProgramListId`](id::ProgramListId); only a parameter's id is the shared
 //!   `tutti_units::ParamId`. An id VST 3 reserves is refused by a constructor that returns `Option`.
 //! - **`new`.** `new` checks a range and returns `Option` (or `Result`); a value the app builds takes `new` for
-//!   its required fields and `with_x` for an optional one (`ClassInfo::new(id, name, tier).with_vendor(..)`).
+//!   its required fields and `with_x` for an optional one (`ClassInfo::new(id, name, source).with_vendor(..)`).
 //!   A value of which every number is valid has no `new`: it is `from_raw` and `raw` ([`BusChannel`](events::BusChannel))
 //!   or `from_bits` and `bits` ([`SpeakerMask`](id::SpeakerMask), a set of bits).
 //! - **Records.** A public record whose fields VST 3 may extend is `#[non_exhaustive]`, so a new field is not

@@ -267,11 +267,11 @@ fn the_assignment_iterators_clone_and_debug() {
     let map = p.midi_mapping().unwrap();
     let iter = map.midi1_assignments(Direction::Input).unwrap();
     let copy = iter.clone();
-    assert!(format!("{copy:?}").starts_with("Assignments1"));
+    assert!(format!("{copy:?}").starts_with("Midi1Assignments"));
     assert_eq!(iter.count(), copy.count());
     assert!(
         format!("{:?}", map.midi2_assignments(Direction::Input).unwrap())
-            .starts_with("Assignments2")
+            .starts_with("Midi2Assignments")
     );
 }
 

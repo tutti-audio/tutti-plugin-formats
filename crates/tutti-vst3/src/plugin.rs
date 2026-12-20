@@ -1689,7 +1689,7 @@ impl<S: PreActive> Plugin<S> {
     /// [`ErrorKind::InvalidInput`] for more buses than an `int32` counts, or a count of arrangements that is
     /// not the plugin's count of audio buses (the plugin is not called); [`ErrorKind::Refused`] and
     /// [`ErrorKind::Malformed`] for the plugin's answer.
-    pub fn propose_arrangements(
+    pub fn set_bus_arrangements(
         &mut self,
         inputs: &[SpeakerMask],
         outputs: &[SpeakerMask],

@@ -3,8 +3,8 @@
 //! A VST 3 plugin publishes its parameters through its edit controller as a list of [`ParamInfo`]
 //! records addressed by a stable [`ParamId`]. A value is **normalized**
 //! ([`Normalized`], `0..=1`) on the wire and *plain* in the plugin's own unit (decibels,
-//! hertz): the controller converts between them ([`plain`](PluginParams::plain),
-//! [`normalized`](PluginParams::normalized)) and to and from the text it shows
+//! hertz): the controller converts between them ([`to_plain`](PluginParams::to_plain),
+//! [`to_normalized`](PluginParams::to_normalized)) and to and from the text it shows
 //! ([`value_to_text`](PluginParams::value_to_text), [`text_to_value`](PluginParams::text_to_value)).
 //!
 //! # Using it
@@ -621,7 +621,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     ///
     /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves; [`ErrorKind::Malformed`] when the answer is not
     /// finite.
-    pub fn plain(&self, id: ParamId, value: Normalized) -> Result<f64, Error> {
+    pub fn to_plain(&self, id: ParamId, value: Normalized) -> Result<f64, Error> {
         let op = Operation::ParamsConvert;
         let id = Self::id(op, id)?;
         // SAFETY: `[UI-thread & Connected]`, a plain query.
@@ -642,7 +642,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     ///
     /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves or a `plain` that is not finite;
     /// [`ErrorKind::Malformed`] when the answer is outside `0..=1` or NaN.
-    pub fn normalized(&self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
+    pub fn to_normalized(&self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
         let op = Operation::ParamsConvert;
         let id = Self::id(op, id)?;
         if !plain.is_finite() {

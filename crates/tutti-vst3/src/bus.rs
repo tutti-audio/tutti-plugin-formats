@@ -19,7 +19,7 @@
 //!
 //! # Arrangements
 //!
-//! [`propose_arrangements`](crate::plugin::Plugin::propose_arrangements) offers the plugin a
+//! [`set_bus_arrangements`](crate::plugin::Plugin::set_bus_arrangements) offers the plugin a
 //! [`SpeakerMask`] per audio bus, one for each input and output bus the plugin has. The answer is
 //! [`ProposalReply::Accepted`] (the plugin now has the proposal) or [`ProposalReply::Adapted`] (the plugin kept or
 //! chose other arrangements: read them back with
@@ -53,7 +53,7 @@
 //! # use tutti_vst3::id::SpeakerMask;
 //! # fn demo(mut plugin: Plugin<Inactive>) -> Result<(), tutti_vst3::Error> {
 //! let stereo = [SpeakerMask::STEREO];
-//! match plugin.propose_arrangements(&stereo, &stereo)? {
+//! match plugin.set_bus_arrangements(&stereo, &stereo)? {
 //!     ProposalReply::Accepted => {}
 //!     ProposalReply::Adapted => {
 //!         // The plugin kept its own: read it back.
@@ -243,7 +243,7 @@ impl fmt::Display for BusInfo {
     }
 }
 
-/// The plugin's answer to [`propose_arrangements`](crate::plugin::Plugin::propose_arrangements).
+/// The plugin's answer to [`set_bus_arrangements`](crate::plugin::Plugin::set_bus_arrangements).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ProposalReply {

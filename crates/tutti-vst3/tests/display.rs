@@ -4,7 +4,7 @@ use tutti_units::{Normalized, ParamId};
 use tutti_vst3::bus::{BusInfo, BusType, Direction, MediaType, ProposalReply};
 use tutti_vst3::events::BusChannel;
 use tutti_vst3::ext::controller::ParamInfo;
-use tutti_vst3::factory::{Category, ClassInfo, Tier};
+use tutti_vst3::factory::{Category, ClassInfo, InfoSource};
 use tutti_vst3::host::ProgressKind;
 use tutti_vst3::id::{ClassId, InterfaceId, SpeakerMask, inline_uid};
 use tutti_vst3::process::ProcessMode;
@@ -21,8 +21,11 @@ fn the_closed_enums_print_one_lowercase_word() {
     assert_eq!(ProposalReply::Adapted.to_string(), "adapted");
     assert_eq!(ProcessMode::Realtime.to_string(), "realtime");
     assert_eq!(ProcessMode::Offline.to_string(), "offline");
-    assert_eq!(Tier::Unicode.to_string(), "unicode");
-    assert_eq!(Tier::ModuleInfo.to_string(), "moduleinfo");
+    assert_eq!(
+        InfoSource::ClassInfoUnicode.to_string(),
+        "getClassInfoUnicode"
+    );
+    assert_eq!(InfoSource::ModuleInfo.to_string(), "moduleinfo.json");
 }
 
 #[test]
@@ -36,14 +39,14 @@ fn a_category_prints_the_text_the_sdk_gives_it_and_parses_back() {
         Category::Other("Test Class".into()).to_string(),
         "Test Class"
     );
-    let class = ClassInfo::new(inline_uid(1, 2, 3, 4), "Synth", Tier::Info)
+    let class = ClassInfo::new(inline_uid(1, 2, 3, 4), "Synth", InfoSource::ClassInfo)
         .with_category(Category::AudioEffect);
     assert_eq!(class.category.to_string(), "Audio Module Class");
 }
 
 #[test]
 fn a_class_prints_its_name_and_vendor() {
-    let class = ClassInfo::new(inline_uid(1, 2, 3, 4), "Synth", Tier::Info);
+    let class = ClassInfo::new(inline_uid(1, 2, 3, 4), "Synth", InfoSource::ClassInfo);
     assert_eq!(class.to_string(), "Synth");
     assert_eq!(class.with_vendor("Acme").to_string(), "Synth (Acme)");
 }
@@ -51,7 +54,8 @@ fn a_class_prints_its_name_and_vendor() {
 #[test]
 fn a_class_names_its_kind_by_its_sub_categories() {
     let class = |subs: &str| {
-        ClassInfo::new(inline_uid(1, 2, 3, 4), "X", Tier::Unicode).with_sub_categories(subs)
+        ClassInfo::new(inline_uid(1, 2, 3, 4), "X", InfoSource::ClassInfoUnicode)
+            .with_sub_categories(subs)
     };
     assert!(class("Fx|Reverb").is_effect());
     assert!(!class("Fx|Reverb").is_instrument());

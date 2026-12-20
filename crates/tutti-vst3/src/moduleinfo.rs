@@ -13,7 +13,7 @@
 //!    real file).
 //! 2. [`parse`] gives a [`ModuleInfo`]: the module's name and version, the factory's information, its
 //!    [`classes`](ModuleInfo::classes) and the [`compatibility`](ModuleInfo::compatibility) entries. A
-//!    [`ModuleClass::class`] is a [`ClassInfo`] with [`Tier::ModuleInfo`], the record the factory would give
+//!    [`ModuleClass::class`] is a [`ClassInfo`] with [`InfoSource::ModuleInfo`], the record the factory would give
 //!    ([`Factory::class_infos`](crate::factory::Factory::class_infos)) without loading the module.
 //! 3. A file that is not valid is a [`ModuleInfoError`] naming the first fault, its key and its line and column.
 //!
@@ -74,7 +74,7 @@
 //! # Examples
 //!
 //! ```
-//! use tutti_vst3::factory::Tier;
+//! use tutti_vst3::factory::InfoSource;
 //! use tutti_vst3::moduleinfo;
 //!
 //! let text = r#"{
@@ -105,7 +105,7 @@
 //! assert_eq!(info.name, "Synth");
 //! let class = &info.classes[0].class;
 //! assert_eq!(class.name, "Synth");
-//! assert_eq!(class.tier(), Tier::ModuleInfo);
+//! assert_eq!(class.source, InfoSource::ModuleInfo);
 //! assert!(class.sub_categories().eq(["Instrument", "Synth"]));
 //! # Ok::<(), moduleinfo::ModuleInfoError>(())
 //! ```
@@ -115,7 +115,7 @@ mod reader;
 use std::fmt;
 
 use crate::factory::{
-    Cardinality, Category, ClassFlags, ClassInfo, FactoryFlags, FactoryInfo, Tier,
+    Cardinality, Category, ClassFlags, ClassInfo, FactoryFlags, FactoryInfo, InfoSource,
 };
 use crate::id::ClassId;
 use reader::{Member, Node, Number, Value};
@@ -170,7 +170,7 @@ impl ModuleInfo {
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ModuleClass {
-    /// The class, with [`Tier::ModuleInfo`].
+    /// The class, with [`InfoSource::ModuleInfo`].
     pub class: ClassInfo,
     /// The class's snapshot images (`Snapshots`); empty when the key is absent.
     pub snapshots: Vec<Snapshot>,
@@ -788,14 +788,18 @@ impl Builder<'_> {
                 )
             })?),
         };
-        let info = ClassInfo::new(id.expect("`CID` is required above"), name, Tier::ModuleInfo)
-            .with_category(Category::parse(category))
-            .with_cardinality(cardinality)
-            .with_vendor(vendor)
-            .with_version(version)
-            .with_sdk_version(sdk_version)
-            .with_class_flags(ClassFlags::from_bits_retain(class_flags))
-            .with_sub_categories(sub_categories.join("|"));
+        let info = ClassInfo::new(
+            id.expect("`CID` is required above"),
+            name,
+            InfoSource::ModuleInfo,
+        )
+        .with_category(Category::parse(category))
+        .with_cardinality(cardinality)
+        .with_vendor(vendor)
+        .with_version(version)
+        .with_sdk_version(sdk_version)
+        .with_class_flags(ClassFlags::from_bits_retain(class_flags))
+        .with_sub_categories(sub_categories.join("|"));
         Ok(ModuleClass {
             class: info,
             snapshots,

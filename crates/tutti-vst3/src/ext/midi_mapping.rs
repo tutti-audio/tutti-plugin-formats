@@ -469,7 +469,7 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
     /// [`ErrorKind::Malformed`] when the count is above 1,048,576 (2^20). An item is [`ErrorKind::Malformed`] when
     /// its parameter id is above `0x7FFFFFFF`, its bus index is negative, its channel above 15 or its
     /// controller number outside `0..130`.
-    pub fn midi1_assignments(&self, direction: Direction) -> Result<Assignments1, Error> {
+    pub fn midi1_assignments(&self, direction: Direction) -> Result<Midi1Assignments, Error> {
         let op = Operation::MidiMapping;
         let current = self
             .current
@@ -502,7 +502,7 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
             let r = unsafe { current.getMidi1ControllerAssignments(direction, &list) };
             only_ok(op, r, "the plugin refused to fill the MIDI 1.0 assignments")?;
         }
-        Ok(Assignments1(map.into_iter()))
+        Ok(Midi1Assignments(map.into_iter()))
     }
 
     /// Every MIDI 2.0 controller assignment of the plugin for `direction` (`getMidi2ControllerAssignments`);
@@ -511,7 +511,7 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
     /// # Errors
     ///
     /// As [`midi1_assignments`](Self::midi1_assignments), but an item cannot have a controller out of range.
-    pub fn midi2_assignments(&self, direction: Direction) -> Result<Assignments2, Error> {
+    pub fn midi2_assignments(&self, direction: Direction) -> Result<Midi2Assignments, Error> {
         let op = Operation::MidiMapping;
         let current = self
             .current
@@ -543,23 +543,23 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
             let r = unsafe { current.getMidi2ControllerAssignments(direction, &list) };
             only_ok(op, r, "the plugin refused to fill the MIDI 2.0 assignments")?;
         }
-        Ok(Assignments2(map.into_iter()))
+        Ok(Midi2Assignments(map.into_iter()))
     }
 }
 
 /// The MIDI 1.0 assignments of a plugin: see [`PluginMidiMapping::midi1_assignments`]. Owned: it borrows nothing.
 #[derive(Clone)]
-pub struct Assignments1(std::vec::IntoIter<Midi1ControllerParamIDAssignment>);
+pub struct Midi1Assignments(std::vec::IntoIter<Midi1ControllerParamIDAssignment>);
 
-impl fmt::Debug for Assignments1 {
+impl fmt::Debug for Midi1Assignments {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Assignments1")
+        f.debug_struct("Midi1Assignments")
             .field("left", &self.0.len())
             .finish()
     }
 }
 
-impl Iterator for Assignments1 {
+impl Iterator for Midi1Assignments {
     type Item = Result<Midi1Assignment, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -581,22 +581,22 @@ impl Iterator for Assignments1 {
     }
 }
 
-impl ExactSizeIterator for Assignments1 {}
-impl FusedIterator for Assignments1 {}
+impl ExactSizeIterator for Midi1Assignments {}
+impl FusedIterator for Midi1Assignments {}
 
 /// The MIDI 2.0 assignments of a plugin: see [`PluginMidiMapping::midi2_assignments`]. Owned: it borrows nothing.
 #[derive(Clone)]
-pub struct Assignments2(std::vec::IntoIter<Midi2ControllerParamIDAssignment>);
+pub struct Midi2Assignments(std::vec::IntoIter<Midi2ControllerParamIDAssignment>);
 
-impl fmt::Debug for Assignments2 {
+impl fmt::Debug for Midi2Assignments {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Assignments2")
+        f.debug_struct("Midi2Assignments")
             .field("left", &self.0.len())
             .finish()
     }
 }
 
-impl Iterator for Assignments2 {
+impl Iterator for Midi2Assignments {
     type Item = Result<Midi2Assignment, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -616,8 +616,8 @@ impl Iterator for Assignments2 {
     }
 }
 
-impl ExactSizeIterator for Assignments2 {}
-impl FusedIterator for Assignments2 {}
+impl ExactSizeIterator for Midi2Assignments {}
+impl FusedIterator for Midi2Assignments {}
 
 /// The MIDI learn of the plugin (`IMidiLearn` and `IMidiLearn2`): the view
 /// [`Plugin::midi_learn`](crate::plugin::Plugin::midi_learn) gives.

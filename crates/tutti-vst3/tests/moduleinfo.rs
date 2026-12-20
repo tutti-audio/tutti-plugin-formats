@@ -2,7 +2,7 @@
 //! (`public.sdk/source/vst/moduleinfo/moduleinfoparser.cpp`).
 #![cfg(feature = "moduleinfo")]
 
-use tutti_vst3::factory::{Cardinality, Category, ClassFlags, FactoryFlags, Tier};
+use tutti_vst3::factory::{Cardinality, Category, ClassFlags, FactoryFlags, InfoSource};
 use tutti_vst3::id::ClassId;
 use tutti_vst3::moduleinfo::{self, ModuleInfo, ModuleInfoErrorKind, ScaleFactor, Snapshot};
 
@@ -121,7 +121,7 @@ fn steinbergs_beautified_output_is_read_into_its_records() {
     assert_eq!(synth.class.sub_categories_text(), "Instrument|Synth");
     assert_eq!(synth.class.class_flags, ClassFlags::DISTRIBUTABLE);
     assert_eq!(synth.class.cardinality, Cardinality::Unlimited);
-    assert_eq!(synth.class.tier(), Tier::ModuleInfo);
+    assert_eq!(synth.class.source, InfoSource::ModuleInfo);
     let scales: Vec<_> = synth
         .snapshots
         .iter()

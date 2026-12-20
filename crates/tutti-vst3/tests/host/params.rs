@@ -361,25 +361,25 @@ fn text_the_plugin_gets_wrong_is_malformed_and_text_the_host_cannot_send_is_refu
 }
 
 #[test]
-fn plain_and_normalized_convert_by_the_plugins_figures() {
+fn to_plain_and_to_normalized_convert_by_the_plugins_figures() {
     let (lib, mut plugin) = gain();
     let params = plugin.params().unwrap();
-    assert_eq!(params.plain(id(7), n(0.25)).unwrap(), 0.5);
-    assert_eq!(params.plain(id(19), n(0.5)).unwrap(), 180.0);
-    assert_eq!(params.normalized(id(19), 90.0).unwrap(), n(0.25));
+    assert_eq!(params.to_plain(id(7), n(0.25)).unwrap(), 0.5);
+    assert_eq!(params.to_plain(id(19), n(0.5)).unwrap(), 180.0);
+    assert_eq!(params.to_normalized(id(19), 90.0).unwrap(), n(0.25));
     lib.set_fault(fault::PLAIN_NOT_FINITE);
-    let e = params.plain(id(7), n(0.25)).unwrap_err();
+    let e = params.to_plain(id(7), n(0.25)).unwrap_err();
     assert_eq!(
         (e.kind(), e.operation()),
         (ErrorKind::Malformed, Operation::ParamsConvert)
     );
     lib.set_fault(fault::NORMALIZED_OUT_OF_RANGE);
     assert_eq!(
-        params.normalized(id(7), 1.0).unwrap_err().kind(),
+        params.to_normalized(id(7), 1.0).unwrap_err().kind(),
         ErrorKind::Malformed
     );
     assert_eq!(
-        params.plain(id(7), n(0.5)).unwrap(),
+        params.to_plain(id(7), n(0.5)).unwrap(),
         1.0,
         "the figure is the plugin's"
     );
@@ -521,7 +521,7 @@ fn a_plain_value_that_is_not_finite_is_refused_before_the_call() {
     let (lib, mut plugin) = gain();
     let params = plugin.params().unwrap();
     for plain in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let e = params.normalized(id(7), plain).unwrap_err();
+        let e = params.to_normalized(id(7), plain).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::InvalidInput);
     }
     assert!(lib.of_kind(kind::PLAIN_TO_NORMALIZED).is_empty());

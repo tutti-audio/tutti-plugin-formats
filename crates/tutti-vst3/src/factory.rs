@@ -8,7 +8,7 @@
 //! 1. [`Module::factory`] gives the [`Factory`] of a loaded module. It borrows the module and is read on the main
 //!    thread.
 //! 2. [`class_infos`](Factory::class_infos) walks the classes in the factory's order. The count is read once;
-//!    each item asks the best of `IPluginFactory3`, `2` and `1` the factory has (the item's [`tier`](ClassInfo::tier)
+//!    each item asks the best of `IPluginFactory3`, `2` and `1` the factory has (the item's [`source`](ClassInfo::source)
 //!    says which answered), and falls back to the next older one for a class the newer call does not answer
 //!    `kResultOk` for. An item the factory refuses or finds malformed is that item's `Err`, and the walk goes on
 //!    with the next class.
@@ -17,7 +17,7 @@
 //!    headers define. A [`Category::AudioEffect`] class is a component; the others are its controller and
 //!    compatibility classes.
 //! 4. [`create_plugin`](Factory::create_plugin) makes the plugin of a component class for a
-//!    [`Host`]. A class read from a bundle's `moduleinfo.json` has [`Tier::ModuleInfo`] and
+//!    [`Host`]. A class read from a bundle's `moduleinfo.json` has [`InfoSource::ModuleInfo`] and
 //!    needs no module at all.
 //!
 //! # Errors
@@ -202,13 +202,13 @@ impl fmt::Display for Category {
     }
 }
 
-impl fmt::Display for Tier {
+impl fmt::Display for InfoSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Unicode => "unicode",
-            Self::Info2 => "info2",
-            Self::Info => "info",
-            Self::ModuleInfo => "moduleinfo",
+            Self::ClassInfoUnicode => "getClassInfoUnicode",
+            Self::ClassInfo2 => "getClassInfo2",
+            Self::ClassInfo => "getClassInfo",
+            Self::ModuleInfo => "moduleinfo.json",
         })
     }
 }
@@ -242,13 +242,13 @@ impl Category {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Tier {
+pub enum InfoSource {
     /// `getClassInfoUnicode` (`IPluginFactory3`): the richest.
-    Unicode,
+    ClassInfoUnicode,
     /// `getClassInfo2` (`IPluginFactory2`).
-    Info2,
+    ClassInfo2,
     /// `getClassInfo` (`IPluginFactory`): the fallback.
-    Info,
+    ClassInfo,
     /// The bundle's `moduleinfo.json`: no factory call was made, and the module was not loaded.
     ModuleInfo,
 }
@@ -256,21 +256,21 @@ pub enum Tier {
 /// One class of a factory.
 ///
 /// A class a factory answered is read with [`Factory::class_infos`]; one read from a bundle's
-/// `moduleinfo.json` (the opt-in `moduleinfo` feature) has [`Tier::ModuleInfo`]. [`new`](Self::new) and
+/// `moduleinfo.json` (the opt-in `moduleinfo` feature) has [`InfoSource::ModuleInfo`]. [`new`](Self::new) and
 /// the `with_` methods build one from parts; the other fields are public.
 ///
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::factory::{Cardinality, ClassInfo, Tier};
+/// use tutti_vst3::factory::{Cardinality, ClassInfo, InfoSource};
 /// use tutti_vst3::id::inline_uid;
 ///
-/// let class = ClassInfo::new(inline_uid(1, 2, 3, 4), "Synth", Tier::Info)
+/// let class = ClassInfo::new(inline_uid(1, 2, 3, 4), "Synth", InfoSource::ClassInfo)
 ///     .with_cardinality(Cardinality::Limited(1))
 ///     .with_sub_categories("Instrument|Synth");
 /// assert_eq!(class.name, "Synth");
 /// assert_eq!(class.sub_categories().collect::<Vec<_>>(), ["Instrument", "Synth"]);
-/// assert_eq!(class.tier(), Tier::Info);
+/// assert_eq!(class.source, InfoSource::ClassInfo);
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -284,17 +284,18 @@ pub struct ClassInfo {
     pub category: Category,
     /// The class's name.
     pub name: String,
-    /// The vendor; the factory's when the class gave none (and always the factory's at [`Tier::Info`], which
+    /// The vendor; the factory's when the class gave none (and always the factory's at [`InfoSource::ClassInfo`], which
     /// carries none).
     pub vendor: String,
-    /// The class's version; empty at [`Tier::Info`].
+    /// The class's version; empty at [`InfoSource::ClassInfo`].
     pub version: String,
-    /// The SDK version the class was built with (`PClassInfo2::sdkVersion`); empty at [`Tier::Info`].
+    /// The SDK version the class was built with (`PClassInfo2::sdkVersion`); empty at [`InfoSource::ClassInfo`].
     pub sdk_version: String,
-    /// The class flags; empty at [`Tier::Info`].
+    /// The class flags; empty at [`InfoSource::ClassInfo`].
     pub class_flags: ClassFlags,
+    /// Where the class came from: which factory call answered, or the bundle's `moduleinfo.json`.
+    pub source: InfoSource,
     sub_categories: String,
-    tier: Tier,
 }
 
 impl ClassInfo {
@@ -316,10 +317,10 @@ impl ClassInfo {
         self.has_sub_category("Instrument")
     }
 
-    /// A class of this `id` and `name`, as `tier` reports it: every other field is empty and the cardinality
+    /// A class of this `id` and `name`, as `source` reports it: every other field is empty and the cardinality
     /// is [`Cardinality::Unlimited`].
     #[must_use]
-    pub fn new(id: ClassId, name: impl Into<String>, tier: Tier) -> Self {
+    pub fn new(id: ClassId, name: impl Into<String>, source: InfoSource) -> Self {
         Self {
             id,
             cardinality: Cardinality::Unlimited,
@@ -330,7 +331,7 @@ impl ClassInfo {
             sdk_version: String::new(),
             class_flags: ClassFlags::empty(),
             sub_categories: String::new(),
-            tier,
+            source,
         }
     }
 
@@ -383,7 +384,7 @@ impl ClassInfo {
         self
     }
 
-    /// The `'|'`-separated sub-categories (`Fx`, `Instrument|Synth`, ...) as one text; empty at [`Tier::Info`].
+    /// The `'|'`-separated sub-categories (`Fx`, `Instrument|Synth`, ...) as one text; empty at [`InfoSource::ClassInfo`].
     #[must_use]
     pub fn sub_categories_text(&self) -> &str {
         &self.sub_categories
@@ -392,12 +393,6 @@ impl ClassInfo {
     /// The sub-categories, split at `'|'`; an empty part is left out.
     pub fn sub_categories(&self) -> impl Iterator<Item = &str> {
         self.sub_categories.split('|').filter(|s| !s.is_empty())
-    }
-
-    /// Where the class came from: which factory call answered, or the bundle's `moduleinfo.json`.
-    #[must_use]
-    pub fn tier(&self) -> Tier {
-        self.tier
     }
 }
 
@@ -644,7 +639,7 @@ impl<'m> Factory<'m> {
                     sdk_version: utf16(&raw.sdkVersion)?,
                     class_flags: ClassFlags::from_bits_retain(raw.classFlags),
                     sub_categories: utf8(&raw.subCategories)?,
-                    tier: Tier::Unicode,
+                    source: InfoSource::ClassInfoUnicode,
                 });
             }
         }
@@ -664,7 +659,7 @@ impl<'m> Factory<'m> {
                     sdk_version: utf8(&raw.sdkVersion)?,
                     class_flags: ClassFlags::from_bits_retain(raw.classFlags),
                     sub_categories: utf8(&raw.subCategories)?,
-                    tier: Tier::Info2,
+                    source: InfoSource::ClassInfo2,
                 });
             }
         }
@@ -683,7 +678,7 @@ impl<'m> Factory<'m> {
             sdk_version: String::new(),
             class_flags: ClassFlags::empty(),
             sub_categories: String::new(),
-            tier: Tier::Info,
+            source: InfoSource::ClassInfo,
         })
     }
 
