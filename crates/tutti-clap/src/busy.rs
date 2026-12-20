@@ -35,7 +35,7 @@ impl Busy {
 
     /// Ends the claim.
     pub(crate) fn release(&self) {
-        self.0.store(false, Ordering::Release);
+        self.0.store(false, Ordering::Relaxed);
     }
 }
 

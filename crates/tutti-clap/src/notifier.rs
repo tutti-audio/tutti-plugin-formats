@@ -41,7 +41,7 @@ impl<const N: usize> Notifier<N> {
 
     /// ORs `bits` into word `index`.
     pub(crate) fn or_bits(&self, index: usize, bits: u32) {
-        self.words[index].fetch_or(bits, Ordering::Release);
+        self.words[index].fetch_or(bits, Ordering::Relaxed);
     }
 
     /// Replaces word `index` with `value`: a latest value, read by the same take as the ORed bits.

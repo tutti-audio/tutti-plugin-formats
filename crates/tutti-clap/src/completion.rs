@@ -24,7 +24,7 @@ impl Completion {
 
     /// One task completed.
     pub(crate) fn done(&self) {
-        self.0.fetch_add(1, Ordering::AcqRel);
+        self.0.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Whether `tasks` tasks have completed.
