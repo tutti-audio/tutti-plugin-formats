@@ -25,7 +25,7 @@
 //!
 //! [`process`](crate::plugin::AudioThread::process) refuses a block that does not match what the plugin
 //! declared before it calls the plugin, with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) and
-//! [`Operation::Process`](crate::Operation::Process); the plugin's own
+//! a reason that starts with "process a block"; the plugin's own
 //! refusal is [`ErrorKind::Refused`](crate::ErrorKind::Refused). Both are counted in
 //! [`ProcessorCounts::blocks_lost`](crate::plugin::ProcessorCounts::blocks_lost).
 //!

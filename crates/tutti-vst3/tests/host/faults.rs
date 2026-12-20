@@ -2,17 +2,17 @@
 //! nothing the host built is left behind.
 
 use tutti_units::Losses;
+use tutti_vst3::ErrorKind;
 use tutti_vst3::bus::{Direction, MediaType};
 use tutti_vst3::events::EventCapacity;
 use tutti_vst3::module::Module;
 use tutti_vst3::param_changes::ChangeCapacity;
 use tutti_vst3::process::{OutChanges, OutEvents};
-use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, UNKNOWN_CLASS, fault, kind};
 
 use crate::blocks::{self, Io, METER, Opts, Synth};
 use crate::fixture::{
-    Bare, FRAMES, Lib, capacities, class, host, make, make_with, marker, rig, setup,
+    Bare, FRAMES, Lib, call_of, capacities, class, host, make, make_with, marker, rig, setup,
 };
 
 #[test]
@@ -23,7 +23,7 @@ fn a_negative_class_count_is_malformed() {
     let factory = module.factory(marker());
     let error = factory.class_infos().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert_eq!(error.operation(), Operation::ClassInfo);
+    assert_eq!(call_of(&error), "read a class");
     assert_eq!(
         factory.class_info(&class(GAIN_CLASS)).unwrap_err().kind(),
         ErrorKind::Malformed
@@ -43,7 +43,7 @@ fn a_class_the_factory_counts_and_then_refuses_ends_the_list_there() {
     }
     let error = classes.next().unwrap().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
-    assert_eq!(error.operation(), Operation::ClassInfo);
+    assert_eq!(call_of(&error), "read a class");
     assert_eq!(classes.len(), 0, "the refused class was the last one");
     assert!(classes.next().is_none());
     assert!(classes.next().is_none(), "fused");
@@ -85,8 +85,11 @@ fn a_class_the_path_breaks_is_the_one_malformed_item_and_the_others_are_ok() {
     assert_eq!(items[2].as_ref().unwrap_err().kind(), ErrorKind::Malformed);
     assert_eq!(
         items[2].as_ref().unwrap_err().reason(),
-        "a class's cardinality is negative"
+        "read a class: a class's cardinality is negative"
     );
+    // The reason is the whole text `Display` prints: the call, a colon and what happened.
+    let error = items[2].as_ref().unwrap_err();
+    assert_eq!(error.to_string(), error.reason());
     let mut walk = factory.class_infos().unwrap();
     assert_eq!(walk.len(), 4);
     walk.by_ref().take(3).for_each(drop);
@@ -111,7 +114,7 @@ fn a_null_factory_is_malformed_and_the_module_is_exited() {
     lib.set_fault(fault::FACTORY_NULL);
     let error = Module::open(marker(), &lib.bundle).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert_eq!(error.operation(), Operation::Open);
+    assert_eq!(call_of(&error), "open the module");
     let counts = lib.counts();
     assert_eq!(counts.module_entry, 1);
     assert_eq!(counts.module_exit, 1, "what was entered is exited");
@@ -123,7 +126,7 @@ fn a_failing_module_entry_refuses_the_open_and_is_not_exited() {
     lib.set_fault(fault::ENTRY_FAILS);
     let error = Module::open(marker(), &lib.bundle).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
-    assert_eq!(error.operation(), Operation::Open);
+    assert_eq!(call_of(&error), "open the module");
     let counts = lib.counts();
     assert_eq!((counts.module_entry, counts.module_exit), (1, 0));
     // The slot is free again: with the fault gone the same path opens.
@@ -156,7 +159,7 @@ fn a_library_without_the_factory_symbol_is_incompatible() {
     let bare = Bare::new(true, true, false);
     let error = Module::open(marker(), &bare.bundle).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Incompatible);
-    assert_eq!(error.operation(), Operation::Open);
+    assert_eq!(call_of(&error), "open the module");
     assert_eq!(
         bare.hooks_run(),
         ["entry", "exit"],
@@ -172,7 +175,7 @@ fn a_library_without_a_hook_the_os_requires_is_incompatible_and_one_without_an_o
     for (entry, exit) in [(false, true), (true, false), (false, false)] {
         let bare = Bare::new(entry, exit, true);
         let error = Module::open(marker(), &bare.bundle).unwrap_err();
-        assert_eq!(error.operation(), Operation::Open);
+        assert_eq!(call_of(&error), "open the module");
         let expected = if HOOKS_MANDATORY {
             ErrorKind::Incompatible
         } else {
@@ -229,8 +232,8 @@ fn a_negative_bus_count_is_malformed_and_ends_every_walk_of_the_buses() {
     let failed = configured.activate(events, changes).unwrap_err();
     assert_eq!(failed.error().kind(), ErrorKind::Malformed);
     assert_eq!(
-        failed.error().operation(),
-        Operation::BusInfo,
+        call_of(failed.error()),
+        "read a bus",
         "the failing read names itself"
     );
     lib.set_fault(0);
@@ -245,7 +248,7 @@ fn a_bus_name_that_is_not_text_is_malformed_for_that_bus_only() {
     let mut outputs = plugin.buses(MediaType::Audio, Direction::Output).unwrap();
     let error = outputs.next().unwrap().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert_eq!(error.operation(), Operation::BusInfo);
+    assert_eq!(call_of(&error), "read a bus");
     assert!(outputs.next().is_none());
     assert!(
         plugin
@@ -262,7 +265,7 @@ fn a_bus_whose_channel_count_disagrees_with_its_arrangement_cannot_be_activated(
     let (events, changes) = capacities();
     let failed = plugin.activate(events, changes).unwrap_err();
     assert_eq!(failed.error().kind(), ErrorKind::Malformed);
-    assert_eq!(failed.error().operation(), Operation::BusInfo);
+    assert_eq!(call_of(failed.error()), "read a bus");
     assert!(
         lib.of_kind(kind::SET_ACTIVE).is_empty(),
         "the plugin was never activated"
@@ -279,7 +282,7 @@ fn a_negative_parameter_count_fails_the_create() {
         .create_plugin(&class(GAIN_CLASS), &host(), None)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert_eq!(error.operation(), Operation::ParamsInfo);
+    assert_eq!(call_of(&error), "read a parameter");
     assert_eq!(lib.counts().instances_alive, 0, "what was built is gone");
     let terminated = lib.of_kind(kind::TERMINATE).len();
     assert_eq!(
@@ -322,7 +325,11 @@ fn bad_output_events(bit: u64, refused: u64) {
     rig.lib.set_fault(bit);
     let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 256));
     let mut data: Vec<f32> = Vec::new();
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     Synth {
         frames: FRAMES,
@@ -367,7 +374,11 @@ fn bad_output_points(bit: u64) {
     rig.lib.set_fault(bit);
     let mut io = Io::<f32>::new(FRAMES);
     let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     blocks::gain(
         &mut audio,
@@ -409,7 +420,11 @@ fn a_bad_field_in_an_output_event_is_refused_and_counted_and_the_good_event_afte
     rig.lib.set_fault(fault::OUT_EVENT_BAD_FIELDS);
     let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 256));
     let mut data: Vec<f32> = Vec::new();
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     Synth {
         frames: FRAMES,
@@ -434,7 +449,11 @@ fn output_events_are_not_refused_for_the_order_of_their_ppq_positions() {
     rig.lib.set_fault(fault::OUT_EVENT_PPQ_BACKWARDS);
     let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 256));
     let mut data: Vec<f32> = Vec::new();
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     Synth {
         frames: FRAMES,

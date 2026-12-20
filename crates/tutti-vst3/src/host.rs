@@ -38,7 +38,7 @@ use tutti_units::{Normalized, ParamId};
 use web_time::Instant;
 
 use crate::bus::{Direction, MediaType};
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::ext::context_menu::HostContextMenu;
 use crate::ext::data_exchange::DataExchangeLimit;
 use crate::ext::gui::HostGui;
@@ -105,7 +105,7 @@ impl Host {
         let units = name.encode_utf16().count();
         if name.is_empty() || units > 127 {
             return Err(Error::new(
-                Operation::CreateHost,
+                Call::CreateHost,
                 ErrorKind::InvalidInput,
                 "the host's name is empty or longer than 127 UTF-16 units",
             ));

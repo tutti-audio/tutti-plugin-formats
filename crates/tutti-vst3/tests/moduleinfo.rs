@@ -702,7 +702,7 @@ fn the_crate_error_carries_the_parsers_with_its_position() {
     let error = str::parse::<ModuleInfo>("{\n  \"Colour\": 1,\n}").unwrap_err();
     let crate_error = tutti_vst3::Error::from(error.clone());
     assert_eq!(crate_error.kind(), tutti_vst3::ErrorKind::Malformed);
-    assert_eq!(crate_error.operation(), tutti_vst3::Operation::ModuleInfo);
+    assert_eq!(call_of(&crate_error), "read the module info");
     let source = crate_error
         .source()
         .unwrap()
@@ -712,4 +712,13 @@ fn the_crate_error_carries_the_parsers_with_its_position() {
     // `reason` is the fixed text, which `Display` carries before the key and the position.
     assert!(!error.reason().is_empty());
     assert!(error.to_string().starts_with(error.reason()), "{error}");
+}
+
+/// The call an error names: the text before the first colon of its reason.
+fn call_of(error: &tutti_vst3::Error) -> &str {
+    error
+        .reason()
+        .split_once(": ")
+        .expect("a reason names its call")
+        .0
 }

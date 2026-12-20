@@ -8,12 +8,12 @@ use tutti_vst3::events::BusChannel;
 use tutti_vst3::ext::unit::{ProgramInfo, ProgramListInfo, UnitInfo, attributes};
 use tutti_vst3::id::{ProgramListId, UnitId};
 use tutti_vst3::plugin::{Inactive, Plugin};
-use tutti_vst3::{Error, ErrorKind, Operation};
+use tutti_vst3::{Error, ErrorKind};
 use tutti_vst3_test_plugin::{
     GAIN_CLASS, INSTRUMENT_CLASS, extra_call, extra_ext, extra_fault, kind,
 };
 
-use crate::fixture::{Lib, make};
+use crate::fixture::{Lib, call_of, make};
 
 fn unit(raw: i32) -> UnitId {
     UnitId::new(raw).unwrap()
@@ -111,8 +111,8 @@ fn the_program_lists_and_their_programs_are_listed() {
     );
     let e = view.programs(list(7)).err().unwrap();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::Programs, ErrorKind::NotFound)
+        (call_of(&e), e.kind()),
+        ("read a program list or a program", ErrorKind::NotFound)
     );
 }
 
@@ -160,8 +160,8 @@ fn a_unit_is_selected_and_the_plugin_may_refuse() {
     assert_eq!(view.selected().unwrap(), unit(2));
     let e = view.select(unit(9)).unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::Units, ErrorKind::Refused)
+        (call_of(&e), e.kind()),
+        ("read or select a unit", ErrorKind::Refused)
     );
     assert_eq!(view.selected().unwrap(), unit(2));
     let selects: Vec<i64> = lib
@@ -210,15 +210,15 @@ fn program_data_is_saved_and_loaded_through_the_component() {
         .save(list(2), 0, &mut Cursor::new(Vec::new()))
         .unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::ProgramDataSave, ErrorKind::Refused)
+        (call_of(&e), e.kind()),
+        ("save the data of a program or a unit", ErrorKind::Refused)
     );
     data.load(list(1), 1, &mut [9u8, 8, 7].as_slice()).unwrap();
     assert_eq!(lib.extra_received().unwrap(), [9, 8, 7]);
     let e = data.load(list(2), 0, &mut [1u8].as_slice()).unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::ProgramDataLoad, ErrorKind::Refused)
+        (call_of(&e), e.kind()),
+        ("load the data of a program or a unit", ErrorKind::Refused)
     );
     let e = data
         .load(list(1), u32::MAX, &mut [1u8].as_slice())
@@ -299,8 +299,8 @@ fn a_failing_reader_is_the_error_and_the_plugin_is_not_called() {
     }
     let e = view.set_unit_data(unit(1), &mut Broken).unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::ProgramDataLoad, ErrorKind::Io)
+        (call_of(&e), e.kind()),
+        ("load the data of a program or a unit", ErrorKind::Io)
     );
     assert!(lib.of_kind(kind::EXTRA_CALL).is_empty());
 }
@@ -325,7 +325,10 @@ fn a_unit_count_that_is_not_a_count_is_one_malformed_item() {
             [Some(ErrorKind::Malformed)],
             "fault {bits:#x}"
         );
-        assert_eq!(items[0].as_ref().unwrap_err().operation(), Operation::Units);
+        assert_eq!(
+            call_of(items[0].as_ref().unwrap_err()),
+            "read or select a unit"
+        );
     }
 }
 
@@ -397,8 +400,8 @@ fn a_program_list_that_breaks_a_rule_is_malformed() {
             "fault {bits:#x}"
         );
         assert_eq!(
-            items[1].as_ref().unwrap_err().operation(),
-            Operation::Programs
+            call_of(items[1].as_ref().unwrap_err()),
+            "read a program list or a program"
         );
     }
 }
@@ -423,8 +426,8 @@ fn a_negative_unit_id_in_an_answer_is_malformed() {
     let (_lib, mut plugin) = with_fault(extra_fault::SELECTED_NEGATIVE);
     let e = plugin.units().unwrap().selected().unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::Units, ErrorKind::Malformed)
+        (call_of(&e), e.kind()),
+        ("read or select a unit", ErrorKind::Malformed)
     );
     let (_lib, mut plugin) = with_fault(extra_fault::BY_BUS_NEGATIVE);
     let e = plugin

@@ -1,14 +1,14 @@
 //! The readings the headers leave open (design §12), one test each: what `kNotImplemented` means for a call
 //! the SDK's own base classes answer it for, and where a call is allowed.
 
+use tutti_vst3::ErrorKind;
 use tutti_vst3::bus::{Direction, IoMode, MediaType};
-use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_sys::Steinberg::{kNotImplemented, kResultFalse, kResultOk};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, Record, call, fault, kind};
 
 use crate::blocks::{self, Io, Opts, main_in};
 use crate::fixture::{
-    FRAMES, Lib, MAX_BLOCK, Rig, capacities, class, host, make, marker, rig, setup,
+    FRAMES, Lib, MAX_BLOCK, Rig, call_of, capacities, class, host, make, marker, rig, setup,
 };
 
 fn create(lib: &Lib, class_bytes: [u8; 16], mode: Option<IoMode>) -> Result<(), tutti_vst3::Error> {
@@ -51,7 +51,7 @@ fn set_io_mode_is_sent_only_when_asked_and_not_implemented_is_success() {
     lib.set_result(call::SET_IO_MODE, kResultFalse);
     let error = create(&lib, GAIN_CLASS, Some(IoMode::Advanced)).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
-    assert_eq!(error.operation(), Operation::CreatePlugin);
+    assert_eq!(call_of(&error), "create the plugin");
     assert_eq!(
         lib.counts().instances_alive,
         0,
@@ -188,7 +188,7 @@ fn a_restart_is_stop_deactivate_setup_activate_start_in_that_order() {
         lib,
     } = rig::<f32>(GAIN_CLASS);
     {
-        let mut audio = plugin.enter_here(&mut processor).unwrap().0;
+        let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
         audio.start_processing().unwrap();
     }
     let _ = lib.records();
@@ -198,7 +198,7 @@ fn a_restart_is_stop_deactivate_setup_activate_start_in_that_order() {
     let (events, changes) = capacities();
     let (mut plugin, mut processor) = plugin.activate(events, changes).unwrap();
     plugin
-        .enter_here(&mut processor)
+        .enter_on_main_thread(&mut processor)
         .unwrap()
         .0
         .start_processing()
@@ -243,7 +243,7 @@ fn set_processing_not_implemented_counts_as_done() {
         lib,
     } = rig::<f32>(GAIN_CLASS);
     lib.set_result(call::SET_PROCESSING, kNotImplemented);
-    let mut audio = plugin.enter_here(&mut processor).unwrap().0;
+    let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
     audio.start_processing().unwrap();
     assert!(audio.is_processing());
     audio.stop_processing().unwrap();
@@ -258,7 +258,7 @@ fn a_process_call_may_come_from_another_thread_than_set_processing() {
         lib,
     } = rig::<f32>(GAIN_CLASS);
     {
-        let mut audio = plugin.enter_here(&mut processor).unwrap().0;
+        let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
         audio.start_processing().unwrap();
     }
     let thread = std::thread::spawn(move || {
@@ -286,7 +286,7 @@ fn a_process_call_may_come_from_another_thread_than_set_processing() {
     );
     assert!(records.iter().all(|r| r.kind != kind::ILLEGAL));
     plugin
-        .enter_here(&mut processor)
+        .enter_on_main_thread(&mut processor)
         .unwrap()
         .0
         .stop_processing()
@@ -296,7 +296,11 @@ fn a_process_call_may_come_from_another_thread_than_set_processing() {
 #[test]
 fn a_block_may_have_no_frames_or_the_largest_the_setup_allows() {
     let mut rig = rig::<f32>(GAIN_CLASS);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     let mut empty = Io::<f32>::new(0);
     blocks::plain(&mut audio, &mut empty).unwrap();
@@ -312,7 +316,11 @@ fn a_block_may_have_no_frames_or_the_largest_the_setup_allows() {
 fn output_silence_flags_are_zero_when_the_plugin_is_called() {
     let mut rig = rig::<f32>(GAIN_CLASS);
     let mut io = Io::<f32>::new(FRAMES);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     // The first block ends flagged silent: the next block must not hand that flag back in.
     let silent = blocks::gain(

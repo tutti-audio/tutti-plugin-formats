@@ -9,10 +9,10 @@ use tutti_vst3::ext::note_expression::{
 };
 use tutti_vst3::id::UnitId;
 use tutti_vst3::plugin::{Inactive, Plugin};
-use tutti_vst3::{Error, ErrorKind, Operation};
+use tutti_vst3::{Error, ErrorKind};
 use tutti_vst3_test_plugin::{GAIN_CLASS, extra_ext, extra_fault};
 
-use crate::fixture::{Lib, make};
+use crate::fixture::{Lib, call_of, make};
 
 const CH0: BusChannel = BusChannel::new(0);
 
@@ -99,8 +99,8 @@ fn a_bus_or_channel_that_does_not_fit_is_the_apps_error() {
     let view = p.note_expressions().unwrap();
     let e = view.list(u32::MAX, CH0).err().unwrap();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::NoteExpression, ErrorKind::InvalidInput)
+        (call_of(&e), e.kind()),
+        ("read the note expressions", ErrorKind::InvalidInput)
     );
     let e = view.list(0, BusChannel::new(40_000)).err().unwrap();
     assert_eq!(e.kind(), ErrorKind::InvalidInput);
@@ -143,8 +143,8 @@ fn a_value_out_of_range_for_a_text_is_malformed() {
         .text_to_value(0, CH0, NoteExpressionTypeId::VOLUME, "50%")
         .unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::NoteExpression, ErrorKind::Malformed)
+        (call_of(&e), e.kind()),
+        ("read the note expressions", ErrorKind::Malformed)
     );
 }
 
@@ -268,8 +268,8 @@ fn a_channel_without_a_mapping_is_refused_and_another_refusal_is_an_error() {
     let (_lib, mut p) = plugin(extra_fault::PHYSICAL_REFUSES);
     let e = p.physical_ui().unwrap().mapping(0, CH0).unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::PhysicalUi, ErrorKind::Refused)
+        (call_of(&e), e.kind()),
+        ("read the physical UI mapping", ErrorKind::Refused)
     );
 }
 

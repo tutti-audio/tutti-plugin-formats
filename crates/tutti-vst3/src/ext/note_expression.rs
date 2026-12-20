@@ -40,7 +40,7 @@
 //!
 //! # Errors
 //!
-//! Calls fail with [`Operation::NoteExpression`], [`Operation::Keyswitch`] or [`Operation::PhysicalUi`].
+//! Calls fail with "read the note expressions", "read the key switches" or "read the physical UI mapping".
 //! [`ErrorKind::InvalidInput`] is the app's argument (a bus that does not fit an `int32`, a channel that does
 //! not fit an `int16`, a text with a NUL), [`ErrorKind::Malformed`] the plugin breaking a rule, and the
 //! plugin's own refusal carries the kind its `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`,
@@ -72,9 +72,6 @@
 //! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
 //! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
 //! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
-//! [`Operation::NoteExpression`]: crate::Operation::NoteExpression
-//! [`Operation::Keyswitch`]: crate::Operation::Keyswitch
-//! [`Operation::PhysicalUi`]: crate::Operation::PhysicalUi
 
 use std::collections::HashSet;
 use std::fmt;
@@ -93,7 +90,7 @@ use tutti_vst3_sys::Steinberg::Vst::{
     NoteExpressionTypeInfo as RawInfo, PhysicalUIMap, PhysicalUIMapList, String128,
 };
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::events::{BusChannel, NoteExpressionTypeId};
 use crate::ext::walk::{
     MAX_ITEMS, Reader, Source, channel_raw, checked_count, index_raw, walk_type,
@@ -343,11 +340,11 @@ fn literal(x: f64) -> Normalized {
     Normalized::new(x).unwrap()
 }
 
-fn malformed(op: Operation, reason: &'static str) -> Error {
+fn malformed(op: Call, reason: &'static str) -> Error {
     Error::malformed(op, reason)
 }
 
-fn unit_of(op: Operation, raw: i32) -> Result<Option<UnitId>, Error> {
+fn unit_of(op: Call, raw: i32) -> Result<Option<UnitId>, Error> {
     match raw {
         -1 => Ok(None),
         n => UnitId::new(n)
@@ -361,7 +358,7 @@ fn unit_of(op: Operation, raw: i32) -> Result<Option<UnitId>, Error> {
 const ASSOCIATED_VALID: u32 = kAssociatedParameterIDValid as u32;
 
 fn decode_expression(raw: &RawInfo) -> Result<NoteExpressionInfo, Error> {
-    let op = Operation::NoteExpression;
+    let op = Call::NoteExpression;
     let type_id = NoteExpressionTypeId::new(raw.typeId)
         .ok_or_else(|| malformed(op, "a note expression has the invalid type id"))?;
     let title = field(&raw.title, op, "a note expression's title is not text")?;
@@ -409,7 +406,7 @@ fn decode_expression(raw: &RawInfo) -> Result<NoteExpressionInfo, Error> {
 }
 
 fn decode_keyswitch(raw: &RawKeyswitch) -> Result<KeyswitchInfo, Error> {
-    let op = Operation::Keyswitch;
+    let op = Call::Keyswitch;
     let kind = match raw.typeId {
         0 => KeyswitchType::NoteOn,
         1 => KeyswitchType::OnTheFly,
@@ -490,7 +487,7 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
     /// `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) when it answers other than `kResultOk` for
     /// an index below its count.
     pub fn list(&self, bus: u32, channel: BusChannel) -> Result<Expressions<'_, 'a, C>, Error> {
-        let op = Operation::NoteExpression;
+        let op = Call::NoteExpression;
         let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
         // SAFETY: `[UI-thread & Connected]`, a plain query.
         let count = unsafe { self.controller.getNoteExpressionCount(bus, channel) };
@@ -522,7 +519,7 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
         id: NoteExpressionTypeId,
         value: Normalized,
     ) -> Result<String, Error> {
-        let op = Operation::NoteExpression;
+        let op = Call::NoteExpression;
         let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
         let mut text: String128 = [0; 128];
         // SAFETY: `[UI-thread & Connected]`; `text` is the plugin's out-parameter.
@@ -563,7 +560,7 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
         id: NoteExpressionTypeId,
         text: &str,
     ) -> Result<Normalized, Error> {
-        let op = Operation::NoteExpression;
+        let op = Call::NoteExpression;
         let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
         let mut units: Vec<u16> = text.encode_utf16().collect();
         if units.contains(&0) {
@@ -638,7 +635,7 @@ impl<'a, C: Main> PluginKeyswitches<'a, C> {
     /// names ([`ErrorKind::Refused`] for `kResultFalse`) when it answers other than `kResultOk` for an index
     /// below its count.
     pub fn list(&self, bus: u32, channel: BusChannel) -> Result<Keyswitches<'_, 'a, C>, Error> {
-        let op = Operation::Keyswitch;
+        let op = Call::Keyswitch;
         let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
         // SAFETY: `[UI-thread & Connected]`, a plain query.
         let count = unsafe { self.controller.getKeyswitchCount(bus, channel) };
@@ -662,7 +659,7 @@ impl<C: Main> Source
     type Item = NoteExpressionInfo;
 
     fn read(&mut self, index: usize) -> Result<NoteExpressionInfo, Error> {
-        let op = Operation::NoteExpression;
+        let op = Call::NoteExpression;
         let (bus, channel, seen) = &mut self.state;
         // SAFETY: an all-zero `NoteExpressionTypeInfo` is valid plain data.
         let mut raw: RawInfo = unsafe { std::mem::zeroed() };
@@ -716,7 +713,7 @@ impl<C: Main> Source for Reader<'_, PluginKeyswitches<'_, C>, (i32, i16)> {
         };
         if read(r) != Reading::Ok {
             return Err(refusal(
-                Operation::Keyswitch,
+                Call::Keyswitch,
                 r,
                 "the plugin has no key switch for an index below its count",
             ));
@@ -768,7 +765,7 @@ impl<'a, C: Main> PluginPhysicalUi<'a, C> {
     /// names ([`ErrorKind::Unsupported`] for `kNotImplemented`, [`ErrorKind::Refused`] for `kInvalidArgument`)
     /// ([`ErrorKind::Refused`] for `kResultFalse`: no mapping) when it answers other than `kResultOk`.
     pub fn mapping(&self, bus: u32, channel: BusChannel) -> Result<PhysicalUiMapping, Error> {
-        let op = Operation::PhysicalUi;
+        let op = Call::PhysicalUi;
         let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
         let mut map: Vec<PhysicalUIMap> = PhysicalUiType::ALL
             .iter()

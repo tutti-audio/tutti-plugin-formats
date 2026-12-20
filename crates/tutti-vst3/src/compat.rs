@@ -46,7 +46,7 @@ use tutti_vst3_sys::Steinberg::{IPluginCompatibility, IPluginCompatibilityTrait}
 
 #[cfg(doc)]
 use crate::error::ErrorKind;
-use crate::error::{Error, Operation};
+use crate::error::{Call, Error};
 use crate::factory::Factory;
 use crate::id::ClassId;
 use crate::stream::StreamHandle;
@@ -71,7 +71,7 @@ impl PluginCompatibility {
     ///
     /// # Errors
     ///
-    /// `Operation::Compatibility`: [`ErrorKind::NotFound`] when the factory has no such class,
+    /// "read the compatibility information": [`ErrorKind::NotFound`] when the factory has no such class,
     /// [`ErrorKind::Unsupported`] when the class is no `IPluginCompatibility`; for any other failure of
     /// `createInstance` the kind its answer names (as [`Factory::create_plugin`] lists).
     pub fn new(
@@ -81,7 +81,7 @@ impl PluginCompatibility {
     ) -> Result<Self, Error> {
         let object = factory
             .raw_create::<IPluginCompatibility>(class)
-            .map_err(|e| e.in_operation(Operation::Compatibility))?;
+            .map_err(|e| e.in_call(Call::Compatibility))?;
         Ok(Self {
             object,
             main: main.thread(),
@@ -92,7 +92,7 @@ impl PluginCompatibility {
     ///
     /// # Errors
     ///
-    /// `Operation::Compatibility`: [`ErrorKind::Io`] when `out` fails (the error is the source),
+    /// "read the compatibility information": [`ErrorKind::Io`] when `out` fails (the error is the source),
     /// [`ErrorKind::Panicked`] when it panics, [`ErrorKind::Malformed`] when the plugin uses the stream from
     /// another thread, [`ErrorKind::Refused`] when the plugin does not answer `kResultOk`.
     pub fn json(&mut self, out: &mut (impl Write + Seek)) -> Result<(), Error> {
@@ -100,7 +100,7 @@ impl PluginCompatibility {
         // SAFETY: the stream's `IBStream` is valid while `stream` lives.
         let r = unsafe { self.object.getCompatibilityJSON(stream.as_ptr()) };
         stream.finish(
-            Operation::Compatibility,
+            Call::Compatibility,
             crate::tresult::read(r) == crate::tresult::Reading::Ok,
             (
                 "the output stream failed",

@@ -281,7 +281,7 @@ pub enum ModuleInfoErrorKind {
 /// source and no handle. It is the parser's own error, as `serde_json::Error` is the JSON reader's: it carries
 /// a position the crate's [`Error`](crate::Error) has no room for, and its kinds are those of a text, not of a
 /// plugin call. `From<ModuleInfoError> for crate::Error` gives the crate's error ([`ErrorKind::Malformed`](crate::ErrorKind::Malformed) of
-/// [`Operation::ModuleInfo`](crate::Operation::ModuleInfo)) with this one as its source.
+/// "read the module info") with this one as its source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ModuleInfoError {
@@ -346,7 +346,7 @@ impl std::error::Error for ModuleInfoError {}
 impl From<ModuleInfoError> for crate::Error {
     fn from(error: ModuleInfoError) -> crate::Error {
         crate::Error::with_source(
-            crate::Operation::ModuleInfo,
+            crate::error::Call::ModuleInfo,
             crate::ErrorKind::Malformed,
             "the module info is not a valid moduleinfo.json",
             error,

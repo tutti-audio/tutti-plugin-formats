@@ -19,7 +19,11 @@ fn a_plugin_that_releases_the_blocks_objects_every_block_does_not_free_them() {
     let mut io = Io::<f32>::new(FRAMES);
     let changes = [point(0, 0.25)];
     let queues = [queue(GAIN, &changes)];
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     for _ in 0..50 {
         let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
@@ -48,7 +52,11 @@ fn the_objects_a_plugin_kept_answer_as_empty_and_refusing_after_their_block() {
     let queues = [queue(GAIN, &changes)];
     let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
     {
-        let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+        let mut audio = rig
+            .plugin
+            .enter_on_main_thread(&mut rig.processor)
+            .unwrap()
+            .0;
         audio.start_processing().unwrap();
         blocks::gain(
             &mut audio,
@@ -112,7 +120,11 @@ fn stale_event_lists_hold_nothing_and_refuse_every_add() {
     )];
     let mut data: Vec<f32> = Vec::new();
     {
-        let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+        let mut audio = rig
+            .plugin
+            .enter_on_main_thread(&mut rig.processor)
+            .unwrap()
+            .0;
         audio.start_processing().unwrap();
         Synth {
             frames: FRAMES,
@@ -154,7 +166,11 @@ fn releasing_a_kept_object_more_often_than_it_was_kept_is_harmless_while_the_plu
     let mut io = Io::<f32>::new(FRAMES);
     let changes = [point(0, 0.25)];
     let queues = [queue(GAIN, &changes)];
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
     blocks::gain(
@@ -190,7 +206,11 @@ fn retaining_rig() -> Rig {
     let changes = [point(0, 0.25)];
     let queues = [queue(GAIN, &changes)];
     let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     blocks::gain(
         &mut audio,
@@ -249,7 +269,11 @@ fn run_one_block(exts: u32, faults: u64) -> Rig {
     let changes = [point(0, 0.25)];
     let queues = [queue(GAIN, &changes)];
     let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     blocks::gain(
         &mut audio,
@@ -314,7 +338,7 @@ fn a_set_the_plugin_still_holds_is_never_reused_and_stays_inert() {
             let mut io = Io::<f32>::new(FRAMES);
             let changes = [point(0, 0.25)];
             let queues = [queue(GAIN, &changes)];
-            let mut audio = active.enter_here(&mut processor).unwrap().0;
+            let mut audio = active.enter_on_main_thread(&mut processor).unwrap().0;
             audio.start_processing().unwrap();
             blocks::gain(
                 &mut audio,

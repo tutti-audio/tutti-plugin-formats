@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tutti_vst3_sys::Steinberg::{IBStream, tresult};
 
-use crate::error::{Error, Operation};
+use crate::error::{Call, Error};
 use crate::ext::unit::MAX_PROGRAM_DATA_LEN;
 use crate::plugin::Parts;
 use crate::stream::{StreamHandle, WriteSeek, read_all};
@@ -18,7 +18,7 @@ pub(crate) type Reasons = (&'static str, &'static str, &'static str);
 /// the plugin's answer is the value: the caller reads it.
 pub(crate) fn save_answer(
     parts: &Parts<'_>,
-    operation: Operation,
+    operation: Call,
     reasons: Reasons,
     out: &mut dyn WriteSeek,
     call: impl FnOnce(*mut IBStream) -> tresult,
@@ -37,7 +37,7 @@ pub(crate) fn save_answer(
 /// [`save_answer`], where only `kResultOk` is success.
 pub(crate) fn save(
     parts: &Parts<'_>,
-    operation: Operation,
+    operation: Call,
     reasons: Reasons,
     out: &mut dyn WriteSeek,
     call: impl FnOnce(*mut IBStream) -> tresult,
@@ -51,7 +51,7 @@ pub(crate) fn save(
 /// was. A blob over `MAX_PROGRAM_DATA_LEN` is `InvalidInput` with `too_long`. Only `kResultOk` is success.
 pub(crate) fn load(
     parts: &Parts<'_>,
-    operation: Operation,
+    operation: Call,
     reasons: Reasons,
     too_long: &'static str,
     reader: &mut dyn Read,

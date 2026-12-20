@@ -6,6 +6,7 @@ use tutti_buffers::Float;
 use tutti_midi1::channel_voice::NoteNumber;
 
 use tutti_units::{Bpm, Velocity};
+use tutti_vst3::ErrorKind;
 use tutti_vst3::audio_buffer::SilenceFlags;
 use tutti_vst3::bus::{Direction, MediaType};
 use tutti_vst3::events::{
@@ -14,14 +15,13 @@ use tutti_vst3::events::{
 };
 use tutti_vst3::param_changes::ChangeCapacity;
 use tutti_vst3::process::{OutChanges, OutEvents, ProcessMode};
-use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_sys::Steinberg::{kNotImplemented, kResultFalse};
 use tutti_vst3_test_plugin::{BAD_TRESULT, GAIN_CLASS, INSTRUMENT_CLASS, call, ext, kind};
 
 use crate::blocks::{
     self, GAIN, Io, METER, Opts, Synth, at, aux_in, main_in, point, queue, stored,
 };
-use crate::fixture::{FRAMES, Lib, Rig, capacities, make, rig, rig_with, setup};
+use crate::fixture::{FRAMES, Lib, Rig, call_of, capacities, make, rig, rig_with, setup};
 
 fn rate() -> f64 {
     crate::fixture::RATE
@@ -53,7 +53,11 @@ fn off(p: u8) -> Event<'static> {
 
 /// Runs a gain block of `F` and returns the output and the records the plugin made of it.
 fn gain_block<F: Float>(rig: &mut Rig, io: &mut Io<F>, opts: Opts<'_>) -> blocks::Silence {
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     if !audio.is_processing() {
         audio.start_processing().unwrap();
     }
@@ -221,7 +225,11 @@ fn a_block_must_carry_a_buffer_for_each_active_bus_and_none_for_an_inactive_one(
         };
         let mut io = Io::<f32>::new(FRAMES);
         let _ = rig.lib.records();
-        let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+        let mut audio = rig
+            .plugin
+            .enter_on_main_thread(&mut rig.processor)
+            .unwrap()
+            .0;
         audio.start_processing().unwrap();
         let error = blocks::gain(
             &mut audio,
@@ -233,7 +241,7 @@ fn a_block_must_carry_a_buffer_for_each_active_bus_and_none_for_an_inactive_one(
         )
         .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
-        assert_eq!(error.operation(), Operation::Process);
+        assert_eq!(call_of(&error), "process a block");
         drop(audio);
         assert!(rig.lib.of_kind(kind::PROCESS).is_empty());
         assert_eq!(rig.processor.counts().blocks_lost.total(), 1);
@@ -345,7 +353,11 @@ fn the_meter_is_written_out_as_a_parameter_change_at_the_blocks_peak() {
 #[test]
 fn a_block_may_flush_parameters_without_audio() {
     let mut rig = rig::<f32>(GAIN_CLASS);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     let changes = [point(0, 0.25)];
     let queues = [queue(GAIN, &changes)];
@@ -502,7 +514,11 @@ fn a_prefetch_block_reaches_the_plugin_as_prefetch_and_not_under_an_offline_setu
     let offline = setup().with_mode(ProcessMode::Offline);
     let mut rig = rig_with::<f32>(lib, GAIN_CLASS, offline, capacities().1);
     let _ = rig.lib.records();
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     let error = blocks::gain(
         &mut audio,
@@ -522,7 +538,11 @@ fn a_prefetch_block_reaches_the_plugin_as_prefetch_and_not_under_an_offline_setu
 #[test]
 fn every_refused_block_leaves_the_plugin_uncalled() {
     let mut rig = rig::<f32>(GAIN_CLASS);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     // Before `start_processing`.
     let mut io = Io::<f32>::new(FRAMES);
     let error = blocks::gain(&mut audio, &mut io, Opts::default()).unwrap_err();
@@ -576,7 +596,7 @@ fn every_refused_block_leaves_the_plugin_uncalled() {
         )
         .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{name}");
-        assert_eq!(error.operation(), Operation::Process, "{name}");
+        assert_eq!(call_of(&error), "process a block", "{name}");
     }
     drop(audio);
     assert!(
@@ -595,13 +615,17 @@ fn a_plugin_that_refuses_a_block_is_named_by_its_answer() {
     for (result, expected) in cases {
         let mut rig = rig::<f32>(GAIN_CLASS);
         let mut io = Io::<f32>::new(FRAMES);
-        let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+        let mut audio = rig
+            .plugin
+            .enter_on_main_thread(&mut rig.processor)
+            .unwrap()
+            .0;
         audio.start_processing().unwrap();
         rig.lib.set_result(call::PROCESS, result);
         let error = blocks::gain(&mut audio, &mut io, Opts::default()).unwrap_err();
         assert_eq!(error.kind(), expected, "tresult {result}");
         assert_eq!(error.tresult(), Some(result));
-        assert_eq!(error.operation(), Operation::Process);
+        assert_eq!(call_of(&error), "process a block");
     }
 }
 
@@ -611,7 +635,11 @@ fn run_synth(
     events: &[tutti_events::Timed<Event<'_>>],
     out: &mut Vec<f32>,
 ) -> Result<SilenceFlags, tutti_vst3::Error> {
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     if !audio.is_processing() {
         audio.start_processing().unwrap();
     }
@@ -674,7 +702,11 @@ fn the_instrument_hands_back_every_event_it_was_given() {
         at(2, on(60, 0.25).with_flags(EventFlags::IS_LIVE)),
         at(9, off(60)),
     ];
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     Synth {
         frames: FRAMES,
@@ -707,7 +739,11 @@ fn an_out_event_list_smaller_than_the_plugins_output_counts_what_it_lost() {
         at(3, on(62, 0.25)),
         at(4, on(64, 0.25)),
     ];
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     Synth {
         frames: FRAMES,
@@ -763,11 +799,15 @@ fn an_event_the_plugin_must_not_receive_is_refused_before_the_call() {
         let events = [at(0, event)];
         let error = run_synth(&mut rig, FRAMES, &events, &mut out).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{name}");
-        assert_eq!(error.operation(), Operation::Process, "{name}");
+        assert_eq!(call_of(&error), "process a block", "{name}");
     }
     // The event list was built for another length than the block.
     let events = [at(0, on(60, 0.5))];
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     assert!(audio.is_processing());
     let error = Synth {
         frames: FRAMES,
@@ -802,7 +842,11 @@ fn an_in_place_input_without_an_output_bus_of_its_index_and_width_is_refused_unc
     };
     let mut io = Io::<f32>::new(FRAMES);
     let _ = rig.lib.records();
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     // The mono aux input has no output bus of index 1.
     let error = blocks::gain(
@@ -816,7 +860,7 @@ fn an_in_place_input_without_an_output_bus_of_its_index_and_width_is_refused_unc
     )
     .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
-    assert_eq!(error.operation(), Operation::Process);
+    assert_eq!(call_of(&error), "process a block");
     drop(audio);
     assert!(rig.lib.of_kind(kind::PROCESS).is_empty());
     assert_eq!(rig.processor.counts().blocks_lost.total(), 1);

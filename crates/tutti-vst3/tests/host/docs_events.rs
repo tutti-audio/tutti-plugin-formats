@@ -3,14 +3,14 @@
 
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_units::{Samples, Velocity};
+use tutti_vst3::ErrorKind;
 use tutti_vst3::events::{
     BusChannel, DataKind, Event, EventBody, NoteExpressionTypeId, NoteOn, Tuning,
 };
-use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_test_plugin::{INSTRUMENT_CLASS, kind};
 
 use crate::blocks::{self, at};
-use crate::fixture::{FRAMES, rig};
+use crate::fixture::{FRAMES, call_of, rig};
 
 fn pitch() -> NoteNumber {
     NoteNumber::new(60).unwrap()
@@ -21,7 +21,11 @@ const RAW_BYTES: usize = 1024;
 
 fn run(events: &[Event<'_>]) -> Result<(), tutti_vst3::Error> {
     let mut rig = rig::<f32>(INSTRUMENT_CLASS);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     let timed: Vec<_> = events.iter().map(|e| at(0, *e)).collect();
     let mut out: Vec<f32> = Vec::new();
@@ -89,5 +93,5 @@ fn a_note_length_over_i32_max_is_refused_and_the_largest_is_passed() {
     run(&[note(i32::MAX as usize)]).unwrap();
     let error = run(&[note(i32::MAX as usize + 1)]).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
-    assert_eq!(error.operation(), Operation::Process);
+    assert_eq!(call_of(&error), "process a block");
 }

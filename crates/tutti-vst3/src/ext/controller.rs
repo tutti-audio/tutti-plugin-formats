@@ -44,9 +44,9 @@
 //!
 //! # Errors
 //!
-//! Every call fails with one of [`Operation::ParamsInfo`], [`Operation::ParamsValue`],
-//! [`Operation::ParamsSetValue`], [`Operation::ParamsValueToText`], [`Operation::ParamsTextToValue`],
-//! [`Operation::ParamsConvert`] or [`Operation::ParamsEdit`]. [`ErrorKind::InvalidInput`] is the app's
+//! Every call fails with one of "read a parameter", "read a parameter's value",
+//! "set a parameter's value", "show a parameter's value as text", "read a parameter's value from text",
+//! "convert a parameter's value" or "edit a parameter from the host". [`ErrorKind::InvalidInput`] is the app's
 //! argument, [`ErrorKind::Malformed`] the plugin breaking a rule. Where a call lists [`ErrorKind::Refused`]
 //! for "an answer but `kResultOk`", the kind follows the answer (the `tresult` stays on the error):
 //! `Refused` for `kResultFalse`, `kInvalidArgument` and `kInternalError`, [`ErrorKind::Unsupported`] for
@@ -116,13 +116,6 @@
 //! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
 //! [`ErrorKind::WrongState`]: crate::ErrorKind::WrongState
 //! [`ErrorKind::OutOfMemory`]: crate::ErrorKind::OutOfMemory
-//! [`Operation::ParamsInfo`]: crate::Operation::ParamsInfo
-//! [`Operation::ParamsValue`]: crate::Operation::ParamsValue
-//! [`Operation::ParamsSetValue`]: crate::Operation::ParamsSetValue
-//! [`Operation::ParamsValueToText`]: crate::Operation::ParamsValueToText
-//! [`Operation::ParamsTextToValue`]: crate::Operation::ParamsTextToValue
-//! [`Operation::ParamsConvert`]: crate::Operation::ParamsConvert
-//! [`Operation::ParamsEdit`]: crate::Operation::ParamsEdit
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -135,7 +128,7 @@ use tutti_vst3_sys::Steinberg::Vst::{
     IEditControllerHostEditingTrait, IEditControllerTrait, ParameterInfo as RawInfo, String128,
 };
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::ext::walk::{Reader, Source, walk_type};
 use crate::id::{MAX_PARAM_ID, UnitId, param_id};
 use crate::plugin::{MAX_PARAMS, Main, Parts};
@@ -337,7 +330,7 @@ impl<C: Main> Source for Reader<'_, PluginParams<'_, C>, Vec<u32>> {
         let raw = self.view.read(index)?;
         if self.state.contains(&raw.id) {
             return Err(Error::malformed(
-                Operation::ParamsInfo,
+                Call::ParamsInfo,
                 "two parameters have the same id (scanparameters.cpp:134-142)",
             ));
         }
@@ -348,12 +341,12 @@ impl<C: Main> Source for Reader<'_, PluginParams<'_, C>, Vec<u32>> {
 
 /// The text of a `String128` field, or the parameter's malformation.
 fn field(units: &[u16], reason: &'static str) -> Result<String, Error> {
-    text::utf16(units).ok_or_else(|| Error::malformed(Operation::ParamsInfo, reason))
+    text::utf16(units).ok_or_else(|| Error::malformed(Call::ParamsInfo, reason))
 }
 
 /// A raw record, checked.
 fn decode(raw: RawInfo) -> Result<ParamInfo, Error> {
-    let malformed = |reason| Error::malformed(Operation::ParamsInfo, reason);
+    let malformed = |reason| Error::malformed(Call::ParamsInfo, reason);
     let id = param_id(raw.id)
         .ok_or_else(|| malformed("a parameter's id is above 0x7FFFFFFF, which VST 3 reserves"))?;
     let step_count = u32::try_from(raw.stepCount)
@@ -395,7 +388,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     }
 
     /// The reserved ids and the other inputs the plugin is not asked about.
-    fn id(operation: Operation, id: ParamId) -> Result<u32, Error> {
+    fn id(operation: Call, id: ParamId) -> Result<u32, Error> {
         if id.get() > MAX_PARAM_ID {
             return Err(Error::new(
                 operation,
@@ -420,14 +413,14 @@ impl<'a, C: Main> PluginParams<'a, C> {
 
     fn checked_count(&self) -> Result<usize, Error> {
         self.count()
-            .map_err(|reason| Error::malformed(Operation::ParamsInfo, reason))
+            .map_err(|reason| Error::malformed(Call::ParamsInfo, reason))
     }
 
     /// The raw record at `index`, as the plugin wrote it.
     fn read(&self, index: usize) -> Result<RawInfo, Error> {
         let index = i32::try_from(index).map_err(|_| {
             Error::new(
-                Operation::ParamsInfo,
+                Call::ParamsInfo,
                 ErrorKind::InvalidInput,
                 "the parameter index does not fit an int32",
             )
@@ -438,7 +431,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
         let r = unsafe { self.controller.getParameterInfo(index, &mut raw) };
         if read(r) != Reading::Ok {
             return Err(Error::malformed(
-                Operation::ParamsInfo,
+                Call::ParamsInfo,
                 "the controller has no parameter for an index below its count",
             )
             .with_tresult(r));
@@ -454,13 +447,13 @@ impl<'a, C: Main> PluginParams<'a, C> {
     ///
     /// # Errors
     ///
-    /// An item is an [`ErrorKind::Malformed`] error ([`Operation::ParamsInfo`]) when the controller does not
+    /// An item is an [`ErrorKind::Malformed`] error ("read a parameter") when the controller does not
     /// describe an index below its count, the id is above `0x7FFFFFFF` or an earlier parameter's, a text is
     /// not text, the step count is negative, the default is neither a normalized value nor `-1`, or the unit
     /// id is below `-1`.
     #[must_use]
     pub fn iter(&self) -> ParamInfos<'_, 'a, C> {
-        ParamInfos::new(Operation::ParamsInfo, self.count(), self, Vec::new())
+        ParamInfos::new(Call::ParamsInfo, self.count(), self, Vec::new())
     }
 
     /// The parameter `id`, found by a scan of the controller's list (the identity of a parameter is its id,
@@ -471,11 +464,11 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::NotFound`] when the controller has no parameter with `id`;
-    /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves ([`Operation::ParamsInfo`]);
+    /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves ("read a parameter");
     /// [`ErrorKind::Malformed`] when the count is negative or above 1,048,576 (2^20), or the record with `id` breaks
     /// a rule of [`iter`](Self::iter).
     pub fn info(&self, id: ParamId) -> Result<ParamInfo, Error> {
-        let wanted = Self::id(Operation::ParamsInfo, id)?;
+        let wanted = Self::id(Call::ParamsInfo, id)?;
         for index in 0..self.checked_count()? {
             if let Ok(raw) = self.read(index)
                 && raw.id == wanted
@@ -484,7 +477,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
             }
         }
         Err(Error::new(
-            Operation::ParamsInfo,
+            Call::ParamsInfo,
             ErrorKind::NotFound,
             "the controller has no parameter with this id",
         ))
@@ -500,12 +493,12 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves; [`ErrorKind::Malformed`] when the plugin's value
     /// is outside `0..=1` or NaN.
     pub fn value(&self, id: ParamId) -> Result<Normalized, Error> {
-        let id = Self::id(Operation::ParamsValue, id)?;
+        let id = Self::id(Call::ParamsValue, id)?;
         // SAFETY: `[UI-thread & Connected]`, a plain query.
         let value = unsafe { self.controller.getParamNormalized(id) };
         Normalized::new(value).ok_or_else(|| {
             Error::malformed(
-                Operation::ParamsValue,
+                Call::ParamsValue,
                 "the controller's value is outside 0..=1 or not a number",
             )
         })
@@ -524,9 +517,9 @@ impl<'a, C: Main> PluginParams<'a, C> {
     ///
     /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves; [`ErrorKind::Refused`] when the controller does
     /// not answer `kResultOk` (an id it does not have is `kInvalidArgument`), the kind following the answer as
-    /// the [module docs](self#errors) say. Every error is [`Operation::ParamsSetValue`].
+    /// the [module docs](self#errors) say. Every error is "set a parameter's value".
     pub fn set_value(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
-        let op = Operation::ParamsSetValue;
+        let op = Call::ParamsSetValue;
         let id = Self::id(op, id)?;
         // A `performEdit` during the call is the controller echoing it. A cell that cannot be reached
         // (a role held on this thread) leaves the flag as it was.
@@ -552,7 +545,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves; [`ErrorKind::Refused`] for any answer but
     /// `kResultOk` (`kResultFalse`: the controller has no text for the value); [`ErrorKind::Malformed`] for text that is not text.
     pub fn value_to_text(&self, id: ParamId, value: Normalized) -> Result<String, Error> {
-        let op = Operation::ParamsValueToText;
+        let op = Call::ParamsValueToText;
         let id = Self::id(op, id)?;
         let mut units: String128 = [0; 128];
         // SAFETY: `[UI-thread & Connected]`; `units` is the plugin's out-parameter.
@@ -578,7 +571,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// anyway); [`ErrorKind::Refused`] for any answer but `kResultOk`; [`ErrorKind::Malformed`] when the value
     /// is outside `0..=1` or NaN.
     pub fn text_to_value(&self, id: ParamId, text: &str) -> Result<Normalized, Error> {
-        let op = Operation::ParamsTextToValue;
+        let op = Call::ParamsTextToValue;
         let id = Self::id(op, id)?;
         let mut units: Vec<u16> = text.encode_utf16().collect();
         if units.contains(&0) {
@@ -622,7 +615,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves; [`ErrorKind::Malformed`] when the answer is not
     /// finite.
     pub fn to_plain(&self, id: ParamId, value: Normalized) -> Result<f64, Error> {
-        let op = Operation::ParamsConvert;
+        let op = Call::ParamsConvert;
         let id = Self::id(op, id)?;
         // SAFETY: `[UI-thread & Connected]`, a plain query.
         let plain = unsafe { self.controller.normalizedParamToPlain(id, value.get()) };
@@ -643,7 +636,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves or a `plain` that is not finite;
     /// [`ErrorKind::Malformed`] when the answer is outside `0..=1` or NaN.
     pub fn to_normalized(&self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
-        let op = Operation::ParamsConvert;
+        let op = Call::ParamsConvert;
         let id = Self::id(op, id)?;
         if !plain.is_finite() {
             return Err(Error::new(
@@ -662,7 +655,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
         })
     }
 
-    fn controller2(&self, op: Operation) -> Result<ComPtr<IEditController2>, Error> {
+    fn controller2(&self, op: Call) -> Result<ComPtr<IEditController2>, Error> {
         self.controller.cast::<IEditController2>().ok_or_else(|| {
             Error::new(
                 op,
@@ -678,9 +671,9 @@ impl<'a, C: Main> PluginParams<'a, C> {
     ///
     /// [`ErrorKind::Unsupported`] when the plugin has no `IEditController2`; the kind the plugin's `tresult`
     /// names ([`ErrorKind::Refused`] for `kResultFalse`) for any answer but `kResultOk`. Every error is
-    /// [`Operation::ParamsKnobMode`].
+    /// "set the knob mode".
     pub fn set_knob_mode(&mut self, mode: KnobMode) -> Result<(), Error> {
-        let op = Operation::ParamsKnobMode;
+        let op = Call::ParamsKnobMode;
         let c = self.controller2(op)?;
         // SAFETY: `[UI-thread]`, on the main thread.
         let r = unsafe { c.setKnobMode(mode.raw()) };
@@ -699,13 +692,13 @@ impl<'a, C: Main> PluginParams<'a, C> {
     ///
     /// [`ErrorKind::Unsupported`] when the plugin has no `IEditController2`; the kind the plugin's `tresult`
     /// names ([`ErrorKind::Refused`] for `kResultFalse`: no help page) for any answer but `kResultOk`. Every
-    /// error is [`Operation::ParamsOpenHelp`].
+    /// error is "open the plugin's help page".
     pub fn open_help(&mut self) -> Result<(), Error> {
         self.help_call(false)
     }
 
     fn help_call(&self, only_check: bool) -> Result<(), Error> {
-        let op = Operation::ParamsOpenHelp;
+        let op = Call::ParamsOpenHelp;
         let c = self.controller2(op)?;
         // SAFETY: `[UI-thread]`, on the main thread.
         let r = unsafe { c.openHelp(u8::from(only_check)) };
@@ -724,13 +717,13 @@ impl<'a, C: Main> PluginParams<'a, C> {
     ///
     /// [`ErrorKind::Unsupported`] when the plugin has no `IEditController2`; the kind the plugin's `tresult`
     /// names ([`ErrorKind::Refused`] for `kResultFalse`: no about box) for any answer but `kResultOk`. Every
-    /// error is [`Operation::ParamsOpenAbout`].
+    /// error is "open the plugin's about box".
     pub fn open_about(&mut self) -> Result<(), Error> {
         self.about_call(false)
     }
 
     fn about_call(&self, only_check: bool) -> Result<(), Error> {
-        let op = Operation::ParamsOpenAbout;
+        let op = Call::ParamsOpenAbout;
         let c = self.controller2(op)?;
         // SAFETY: `[UI-thread]`, on the main thread.
         let r = unsafe { c.openAboutBox(u8::from(only_check)) };
@@ -740,7 +733,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// The parameter `id` as the host edits it from outside: not automatable, not read-only, not hidden.
     /// `ending` skips the flag check: an edit the plugin let begin is ended even if its flags changed since.
     fn host_edit_target(&self, id: ParamId, ending: bool) -> Result<u32, Error> {
-        let op = Operation::ParamsEdit;
+        let op = Call::ParamsEdit;
         let raw = Self::id(op, id)?;
         if ending {
             return Ok(raw);
@@ -771,7 +764,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
             .cast::<IEditControllerHostEditing>()
             .ok_or_else(|| {
                 Error::new(
-                    Operation::ParamsEdit,
+                    Call::ParamsEdit,
                     ErrorKind::Unsupported,
                     "the controller has no IEditControllerHostEditing",
                 )
@@ -795,7 +788,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
         // SAFETY: `[UI-thread & Connected]`, on the main thread.
         let r = unsafe { editing.beginEditFromHost(target) };
         only_ok(
-            Operation::ParamsEdit,
+            Call::ParamsEdit,
             r,
             "the controller refused to begin the edit",
         )
@@ -814,7 +807,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
         // SAFETY: `[UI-thread & Connected]`, on the main thread.
         let r = unsafe { editing.endEditFromHost(target) };
         only_ok(
-            Operation::ParamsEdit,
+            Call::ParamsEdit,
             r,
             "the controller refused to end the edit",
         )

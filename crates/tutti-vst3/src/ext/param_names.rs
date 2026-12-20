@@ -7,7 +7,7 @@
 //!
 //! # Errors
 //!
-//! Calls fail with [`Operation::ParamFunction`] or [`Operation::RemapParam`]. `kResultFalse` is a refusal.
+//! Calls fail with "find a parameter by its function" or "find the compatible parameter". `kResultFalse` is a refusal.
 //!
 //! - [`ErrorKind::InvalidInput`], without calling the plugin, for a function name with a NUL
 //!   (`param_for_function` only);
@@ -33,8 +33,6 @@
 //! # let _ = gain_reduction;
 //! ```
 //!
-//! [`Operation::ParamFunction`]: crate::Operation::ParamFunction
-//! [`Operation::RemapParam`]: crate::Operation::RemapParam
 //! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
 //! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
 //! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
@@ -50,7 +48,7 @@ use tutti_vst3_sys::Steinberg::Vst::{
 };
 use tutti_vst3_sys::Steinberg::tresult;
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::id::{ClassId, UnitId, param_id};
 use crate::plugin::{Main, Parts};
 use crate::tresult::{Reading, read, refusal};
@@ -85,7 +83,7 @@ const NO_PARAM_ID: u32 = u32::MAX;
 /// The answer of a call that finds a parameter: `kResultOk` with the id, `kResultFalse` with none. The id of an
 /// `kResultOk` answer is a parameter's, so `kNoParamId` there contradicts the answer (the header's example
 /// answers `kResultOk` only for `paramID != kNoParamId`), as does any id above `0x7FFFFFFF`.
-fn answered(op: Operation, r: tresult, id: u32, reason: &'static str) -> Result<ParamId, Error> {
+fn answered(op: Call, r: tresult, id: u32, reason: &'static str) -> Result<ParamId, Error> {
     match read(r) {
         Reading::Ok => param_id(id).ok_or_else(|| {
             Error::malformed(
@@ -134,7 +132,7 @@ impl<'a, C: Main> PluginParamFunction<'a, C> {
     /// than `kResultOk`, and [`ErrorKind::Refused`] for `kResultFalse`;
     /// [`ErrorKind::Malformed`] for a `kResultOk` answer with a parameter id above `0x7FFFFFFF` or `kNoParamId`.
     pub fn param_for_function(&self, unit: UnitId, function: &str) -> Result<ParamId, Error> {
-        let op = Operation::ParamFunction;
+        let op = Call::ParamFunction;
         let name = CString::new(function).map_err(|_| {
             Error::new(op, ErrorKind::InvalidInput, "the function name holds a NUL")
         })?;
@@ -191,7 +189,7 @@ impl<'a, C: Main> PluginRemapParam<'a, C> {
     /// `kInternalError`) for an answer other than `kResultOk`, and [`ErrorKind::Refused`] for `kResultFalse`;
     /// [`ErrorKind::Malformed`] for a `kResultOk` answer with a parameter id above `0x7FFFFFFF` or `kNoParamId`.
     pub fn compatible_param(&self, replaced: &ClassId, old: ParamId) -> Result<ParamId, Error> {
-        let op = Operation::RemapParam;
+        let op = Call::RemapParam;
         let tuid = replaced.to_tuid();
         let mut id = NO_PARAM_ID;
         // SAFETY: `[UI-thread & Initialized]`; `tuid` is a 16-byte id and `id` is the plugin's out-parameter.

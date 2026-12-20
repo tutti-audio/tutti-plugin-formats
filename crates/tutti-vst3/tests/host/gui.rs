@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
+use tutti_vst3::ErrorKind;
 use tutti_vst3::ext::gui::{HostGui, PlatformType, ViewRect};
 use tutti_vst3::host::Host;
 use tutti_vst3::keyboard_types::{
@@ -11,10 +12,9 @@ use tutti_vst3::keyboard_types::{
 };
 use tutti_vst3::plugin::InstanceId;
 use tutti_vst3::raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
-use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_test_plugin::{GAIN_CLASS, Record, kind, view_call, view_ext, view_fault};
 
-use crate::fixture::{Lib, capacities, host, make_with, marker, setup};
+use crate::fixture::{Lib, call_of, capacities, host, make_with, marker, setup};
 use tutti_vst3_sys::Steinberg::{
     kInvalidArgument as INVALID_ARGUMENT, kResultFalse as FALSE, kResultOk as OK,
 };
@@ -131,8 +131,8 @@ fn no_view_without_one_and_calls_before_create_are_refused() {
     assert_eq!(gui.wheel(1.0).unwrap_err().kind(), ErrorKind::InvalidInput);
     let e = gui.size().unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::InvalidInput, Operation::ViewSize)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::InvalidInput, "read the view's size")
     );
     assert_eq!(
         gui.set_parent(native().0).unwrap_err().kind(),
@@ -220,8 +220,8 @@ fn a_window_of_another_kind_or_wayland_is_refused_without_calling_the_plugin() {
     ));
     let e = gui.set_parent(web).unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::InvalidInput, Operation::ViewAttach)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::InvalidInput, "attach the editor's view")
     );
     let wayland = Window(RawWindowHandle::Wayland(
         tutti_vst3::raw_window_handle::WaylandWindowHandle::new(NonNull::dangling()),
@@ -246,7 +246,10 @@ fn the_plugin_refusing_attached_is_a_refusal_and_a_bad_answer_is_malformed() {
         let mut gui = plugin.gui().unwrap();
         gui.create_editor().unwrap();
         let e = gui.set_parent(native().0).unwrap_err();
-        assert_eq!((e.kind(), e.operation()), (expected, Operation::ViewAttach));
+        assert_eq!(
+            (e.kind(), call_of(&e)),
+            (expected, "attach the editor's view")
+        );
         assert!(!gui.is_attached());
     }
     let lib = lib_with_view(0);
@@ -278,10 +281,10 @@ fn resize_view_from_attached_is_answered_and_the_view_is_told_the_size() {
     assert_eq!(gui.size().unwrap(), ViewRect::new(0, 0, 640, 480));
 }
 
-/// The plugin's own thread holds the role through `enter_here` while the app opens a view: the view's
+/// The plugin's own thread holds the role through `enter_on_main_thread` while the app opens a view: the view's
 /// calls to the host are the main thread's.
 #[test]
-fn a_view_opened_on_a_thread_that_holds_the_role_through_enter_here_is_not_misthreaded() {
+fn a_view_opened_on_a_thread_that_holds_the_role_through_enter_on_main_thread_is_not_misthreaded() {
     let lib = lib_with_view(0);
     lib.set_view_fault(view_fault::RESIZE_IN_ATTACHED);
     let (host, calls) = gui_host(true);
@@ -291,7 +294,7 @@ fn a_view_opened_on_a_thread_that_holds_the_role_through_enter_here_is_not_misth
     let (events, changes) = capacities();
     let (mut plugin, mut processor) = plugin.activate(events, changes).unwrap();
     let id = plugin.id();
-    let (audio, half) = plugin.enter_here(&mut processor).unwrap();
+    let (audio, half) = plugin.enter_on_main_thread(&mut processor).unwrap();
     {
         let mut gui = half.gui().unwrap();
         gui.create_editor().unwrap();
@@ -527,8 +530,11 @@ fn size_constraints_come_from_the_plugin_and_are_checked() {
     );
     let e = gui.adjust_size(ViewRect::new(5, 0, 1, 1)).unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::InvalidInput, Operation::ViewAdjustSize)
+        (e.kind(), call_of(&e)),
+        (
+            ErrorKind::InvalidInput,
+            "fit a size to the view's constraints"
+        )
     );
     let e = gui.set_size(ViewRect::new(5, 0, 1, 1)).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::InvalidInput);
@@ -555,13 +561,13 @@ fn a_plugin_breaking_the_size_rules_is_malformed() {
     gui.create_editor().unwrap();
     let e = gui.size().unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Malformed, Operation::ViewSize)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Malformed, "read the view's size")
     );
     let e = gui.adjust_size(ViewRect::new(0, 0, 300, 300)).unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Malformed, Operation::ViewAdjustSize)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Malformed, "fit a size to the view's constraints")
     );
 
     for (fault, expected) in [
@@ -575,10 +581,7 @@ fn a_plugin_breaking_the_size_rules_is_malformed() {
         gui.create_editor().unwrap();
         gui.set_parent(native().0).unwrap();
         let e = gui.set_size(ViewRect::new(0, 0, 10, 10)).unwrap_err();
-        assert_eq!(
-            (e.kind(), e.operation()),
-            (expected, Operation::ViewSetSize)
-        );
+        assert_eq!((e.kind(), call_of(&e)), (expected, "set the view's size"));
     }
 }
 
@@ -618,8 +621,8 @@ fn keys_carry_the_unit_the_code_and_the_modifiers() {
     );
     let e = gui.key_down(&character("ab")).unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::InvalidInput, Operation::ViewKey)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::InvalidInput, "send the view a key")
     );
     let e = gui.key_down(&character("\u{1F600}")).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::InvalidInput);
@@ -714,8 +717,8 @@ fn the_parameter_finder_answers_an_id_or_not_found_and_a_bad_id_is_malformed() {
     let gui = plugin.gui().unwrap();
     let e = gui.param_at(10, 10).unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Malformed, Operation::ViewFindParameter)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Malformed, "find the parameter at a point")
     );
 
     let lib = lib_with_view(0);
@@ -761,8 +764,8 @@ fn size_focus_wheel_and_keys_are_not_sent_to_a_view_that_is_not_attached() {
     let _ = lib.records();
     let e = gui.set_size(ViewRect::new(0, 0, 10, 10)).unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::InvalidInput, Operation::ViewSetSize)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::InvalidInput, "set the view's size")
     );
     assert_eq!(
         gui.key_down(&character("a")).unwrap_err().kind(),
@@ -840,8 +843,8 @@ fn a_platform_the_plugin_does_not_support_is_refused_before_attached() {
     let _ = lib.records();
     let e = gui.set_parent(native().0).unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Unsupported, Operation::ViewAttach)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Unsupported, "attach the editor's view")
     );
     assert!(of(&lib.records(), kind::VIEW_ATTACHED).is_empty());
 }

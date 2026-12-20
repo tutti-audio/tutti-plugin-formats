@@ -7,7 +7,7 @@
 //!
 //! # Errors
 //!
-//! Calls fail with [`Operation::XmlRepresentation`]. See [`PluginXmlRepresentation::write`].
+//! Calls fail with "get the XML representation". See [`PluginXmlRepresentation::write`].
 //!
 //! # Examples
 //!
@@ -28,7 +28,6 @@
 //! # let _ = xml_for;
 //! ```
 //!
-//! [`Operation::XmlRepresentation`]: crate::Operation::XmlRepresentation
 
 use std::fmt;
 use std::io::{Seek, Write};
@@ -39,7 +38,7 @@ use tutti_vst3_sys::Steinberg::Vst::{
     IXmlRepresentationController, IXmlRepresentationControllerTrait, RepresentationInfo as Raw,
 };
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::ext::io::{self, Reasons};
 use crate::plugin::{Main, Parts};
 use crate::tresult::{Reading, read, refusal};
@@ -110,7 +109,7 @@ impl RepresentationInfo {
         ] {
             if text.len() > MAX_FIELD_LEN || text.contains('\0') {
                 return Err(Error::new(
-                    Operation::XmlRepresentation,
+                    Call::XmlRepresentation,
                     ErrorKind::InvalidInput,
                     "a representation field holds a NUL or is longer than 63 bytes",
                 ));
@@ -167,7 +166,7 @@ impl<'a, C: Main> PluginXmlRepresentation<'a, C> {
     /// [`ErrorKind::Malformed`] when the plugin misuses the stream (or answers a `tresult` outside the set); for
     /// any other answer but `kResultOk` the kind the plugin's `tresult` names
     /// ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`). Every error is
-    /// [`Operation::XmlRepresentation`].
+    /// "get the XML representation".
     pub fn write(
         &self,
         info: &RepresentationInfo,
@@ -177,7 +176,7 @@ impl<'a, C: Main> PluginXmlRepresentation<'a, C> {
         let controller = &self.controller;
         let answer = io::save_answer(
             &self.parts,
-            Operation::XmlRepresentation,
+            Call::XmlRepresentation,
             REASONS,
             out,
             |stream| {
@@ -188,7 +187,7 @@ impl<'a, C: Main> PluginXmlRepresentation<'a, C> {
         )?;
         match read(answer) {
             Reading::Ok => Ok(()),
-            _ => Err(refusal(Operation::XmlRepresentation, answer, REASONS.2)),
+            _ => Err(refusal(Call::XmlRepresentation, answer, REASONS.2)),
         }
     }
 }

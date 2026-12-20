@@ -659,3 +659,12 @@ pub(crate) fn rig_with_exts<F: Float>(class_bytes: [u8; 16], exts: u32) -> Rig {
     lib.set_exts(ext::CONNECTION_POINT | exts);
     rig_with::<F>(lib, class_bytes, setup(), capacities().1)
 }
+
+/// The call an error names: the text before the first colon of its reason.
+pub(crate) fn call_of(error: &tutti_vst3::Error) -> &str {
+    error
+        .reason()
+        .split_once(": ")
+        .expect("a reason names its call")
+        .0
+}

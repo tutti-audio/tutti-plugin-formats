@@ -75,8 +75,8 @@
 //!
 //! # Errors
 //!
-//! Every error of this module is [`Operation::ViewCreate`], `ViewAttach`, `ViewSize`, `ViewSetSize`,
-//! `ViewAdjustSize`, `ViewKey`, `ViewWheel`, `ViewScale` or `ViewFindParameter`, by the call.
+//! Every error of this module names its call at the start of its reason ("create the editor's view: ...",
+//! "attach the editor's view: ...", "send the view a key: ...").
 //!
 //! - [`ErrorKind::InvalidInput`] is a call the binding refuses without calling the plugin: a view that does not
 //!   exist or exists already, a size, focus, wheel or key call before the view is attached, a window whose
@@ -140,7 +140,6 @@
 //! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
 //! [`ErrorKind::WrongState`]: crate::ErrorKind::WrongState
 //! [`ErrorKind::OutOfMemory`]: crate::ErrorKind::OutOfMemory
-//! [`Operation::ViewCreate`]: crate::Operation::ViewCreate
 
 use std::ffi::{CStr, c_void};
 use std::fmt;
@@ -162,7 +161,7 @@ use tutti_vst3_sys::Steinberg::{
 use tutti_vst3_sys::{ComPtr, PinnedWrapper};
 
 use crate::callbacks::MainState;
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::frame::{Core, Frame};
 use crate::host::GuiHost;
 use crate::id::param_id;
@@ -467,12 +466,12 @@ impl<C> fmt::Debug for PluginGui<'_, C> {
     }
 }
 
-fn invalid(operation: Operation, reason: &'static str) -> Error {
+fn invalid(operation: Call, reason: &'static str) -> Error {
     Error::new(operation, ErrorKind::InvalidInput, reason)
 }
 
 /// A plugin's rect, checked.
-fn checked(operation: Operation, raw: &RawRect, reason: &'static str) -> Result<ViewRect, Error> {
+fn checked(operation: Call, raw: &RawRect, reason: &'static str) -> Result<ViewRect, Error> {
     let rect = ViewRect::from_raw(raw);
     if rect.is_valid() {
         Ok(rect)
@@ -482,10 +481,7 @@ fn checked(operation: Operation, raw: &RawRect, reason: &'static str) -> Result<
 }
 
 /// The platform type and the parent pointer of a window handle.
-fn parent_of(
-    operation: Operation,
-    raw: RawWindowHandle,
-) -> Result<(PlatformType, *mut c_void), Error> {
+fn parent_of(operation: Call, raw: RawWindowHandle) -> Result<(PlatformType, *mut c_void), Error> {
     let (platform, parent) = match raw {
         RawWindowHandle::Win32(handle) => (PlatformType::Hwnd, handle.hwnd.get() as *mut c_void),
         RawWindowHandle::AppKit(handle) => (PlatformType::NsView, handle.ns_view.as_ptr()),
@@ -539,7 +535,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
         }
     }
 
-    fn view(&self, operation: Operation) -> Result<&ComPtr<IPlugView>, Error> {
+    fn view(&self, operation: Call) -> Result<&ComPtr<IPlugView>, Error> {
         self.slot
             .view
             .as_ref()
@@ -549,7 +545,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
 
     /// The view, once it is attached: the SDK's host sends size, focus, wheel and key calls only to an
     /// attached view, and a view may use the window it has not been given.
-    fn attached_view(&self, operation: Operation) -> Result<&ComPtr<IPlugView>, Error> {
+    fn attached_view(&self, operation: Call) -> Result<&ComPtr<IPlugView>, Error> {
         match &self.slot.view {
             Some(state) if state.attached => Ok(&state.view),
             Some(_) => Err(invalid(operation, "the view is not attached")),
@@ -583,7 +579,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     /// ([`ErrorKind::Refused`], [`ErrorKind::Malformed`] for a `tresult` outside the set), in which case the
     /// view is released.
     pub fn create_editor(&mut self) -> Result<(), Error> {
-        let op = Operation::ViewCreate;
+        let op = Call::ViewCreate;
         if self.slot.view.is_some() {
             return Err(invalid(op, "a view exists already"));
         }
@@ -674,7 +670,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     /// there is no view.
     #[must_use]
     pub fn is_platform_supported(&self, platform: PlatformType) -> bool {
-        let Ok(view) = self.view(Operation::ViewAttach) else {
+        let Ok(view) = self.view(Call::ViewAttach) else {
             return false;
         };
         // SAFETY: `[UI-thread]`; the string is NUL-terminated and static.
@@ -698,7 +694,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     /// `editorhost.cpp:353-358`); the plugin's refusal of `attached`, of the kind its `tresult` names
     /// ([`ErrorKind::Refused`], [`ErrorKind::Malformed`] for a `tresult` outside the set, and so on).
     pub fn set_parent(&mut self, window: impl HasWindowHandle + 'static) -> Result<(), Error> {
-        let op = Operation::ViewAttach;
+        let op = Call::ViewAttach;
         let view = self.view(op)?.clone();
         if self.is_attached() {
             return Err(invalid(op, "the view is attached already"));
@@ -741,7 +737,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     /// ([`ErrorKind::Refused`]); [`ErrorKind::Malformed`] for a rect of negative size or a `tresult` outside
     /// the set.
     pub fn size(&self) -> Result<ViewRect, Error> {
-        let op = Operation::ViewSize;
+        let op = Call::ViewSize;
         let view = self.view(op)?;
         // SAFETY: an all-zero `ViewRect` is valid plain data.
         let mut rect: RawRect = unsafe { std::mem::zeroed() };
@@ -761,7 +757,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     /// of negative size; the plugin's refusal ([`ErrorKind::Refused`], [`ErrorKind::Malformed`] for a `tresult`
     /// outside the set).
     pub fn set_size(&mut self, size: ViewRect) -> Result<(), Error> {
-        let op = Operation::ViewSetSize;
+        let op = Call::ViewSetSize;
         let view = self.attached_view(op)?;
         if !size.is_valid() {
             return Err(invalid(op, "the rect has a negative side"));
@@ -779,7 +775,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     /// Whether the user may resize the window (`canResize`); false when there is no view.
     #[must_use]
     pub fn can_resize(&self) -> bool {
-        let Ok(view) = self.view(Operation::ViewSize) else {
+        let Ok(view) = self.view(Call::ViewSize) else {
             return false;
         };
         // SAFETY: `[UI-thread]`, a plain query.
@@ -796,7 +792,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     /// [`ErrorKind::Refused`] for `kInvalidArgument` or `kInternalError`; [`ErrorKind::Malformed`] for a rect
     /// of negative size or a `tresult` outside the set.
     pub fn adjust_size(&self, size: ViewRect) -> Result<ViewRect, Error> {
-        let op = Operation::ViewAdjustSize;
+        let op = Call::ViewAdjustSize;
         let view = self.view(op)?;
         if !size.is_valid() {
             return Err(invalid(op, "the rect has a negative side"));
@@ -818,7 +814,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     /// Tells the view it has the keyboard focus, or has lost it (`onFocus`). Nothing is sent to a view that is
     /// not attached.
     pub fn focus(&mut self, state: bool) {
-        if let Ok(view) = self.attached_view(Operation::ViewSize) {
+        if let Ok(view) = self.attached_view(Call::ViewSize) {
             // SAFETY: `[UI-thread]`.
             unsafe { view.onFocus(u8::from(state)) };
         }
@@ -831,9 +827,9 @@ impl<'a, C: Main> PluginGui<'a, C> {
     ///
     /// [`ErrorKind::InvalidInput`] before the view is attached or for a `distance` that is not finite (the
     /// plugin is not called); for any other answer but `kResultOk`, `kResultFalse` and `kNotImplemented` the
-    /// kind the plugin's `tresult` names. Every error is [`Operation::ViewWheel`].
+    /// kind the plugin's `tresult` names. Every error is "send the view the mouse wheel".
     pub fn wheel(&mut self, distance: f32) -> Result<bool, Error> {
-        let op = Operation::ViewWheel;
+        let op = Call::ViewWheel;
         let view = self.attached_view(op)?;
         if !distance.is_finite() {
             return Err(invalid(op, "the wheel distance is not finite"));
@@ -848,7 +844,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     }
 
     fn key(&mut self, event: &KeyboardEvent, down: bool) -> Result<bool, Error> {
-        let op = Operation::ViewKey;
+        let op = Call::ViewKey;
         let view = self.attached_view(op)?;
         let raw = keys::raw(event)?;
         // SAFETY: `[UI-thread]`; the three numbers are plain values.
@@ -875,7 +871,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     ///
     /// [`ErrorKind::InvalidInput`] before [`create_editor`](Self::create_editor), before the view is attached, or for a
     /// character outside the Basic Multilingual Plane or several characters (a `char16` is one unit), all
-    /// with [`Operation::ViewKey`]; for an answer other than `kResultOk`, `kResultFalse` and `kNotImplemented`
+    /// with "send the view a key"; for an answer other than `kResultOk`, `kResultFalse` and `kNotImplemented`
     /// (which are `Ok(true)` and `Ok(false)`), the kind the plugin's `tresult` names
     /// ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`, [`ErrorKind::Malformed`] for a
     /// `tresult` outside the set).
@@ -901,9 +897,9 @@ impl<'a, C: Main> PluginGui<'a, C> {
     /// [`ErrorKind::InvalidInput`] when no view exists or `scale` is not a positive finite number (the plugin
     /// is not called); [`ErrorKind::Unsupported`] when the plugin has no `IPlugViewContentScaleSupport`; the
     /// kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) for any answer but
-    /// `kResultOk`. Every error is [`Operation::ViewScale`].
+    /// `kResultOk`. Every error is "set the view's scale".
     pub fn set_scale(&mut self, scale: f32) -> Result<(), Error> {
-        let op = Operation::ViewScale;
+        let op = Call::ViewScale;
         let view = self.view(op)?;
         if !(scale.is_finite() && scale > 0.0) {
             return Err(invalid(op, "the scale is not a positive finite number"));
@@ -929,7 +925,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     /// no finder; [`ErrorKind::InvalidInput`] before [`create_editor`](Self::create_editor); [`ErrorKind::Malformed`] for an id above
     /// `0x7FFFFFFF` or a `tresult` outside the set.
     pub fn param_at(&self, x: i32, y: i32) -> Result<ParamId, Error> {
-        let op = Operation::ViewFindParameter;
+        let op = Call::ViewFindParameter;
         let view = self.view(op)?;
         let Some(finder) = view.cast::<IParameterFinder>() else {
             return Err(Error::new(

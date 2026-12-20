@@ -4,13 +4,15 @@ use std::error::Error as _;
 use std::sync::mpsc;
 
 use tutti_units::ParamId;
+use tutti_vst3::ErrorKind;
 use tutti_vst3::host::{HostEvent, HostExtensions};
 use tutti_vst3::module::Module;
-use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_test_plugin::{GAIN_CLASS, call, ext, fault, host_call, kind};
 
 use crate::blocks::{Io, Opts, gain};
-use crate::fixture::{Bare, Lib, Rig, capacities, host, make, make_with, marker, rig, setup};
+use crate::fixture::{
+    Bare, Lib, Rig, call_of, capacities, host, make, make_with, marker, rig, setup,
+};
 
 #[test]
 fn the_handback_errors_print_a_fixed_text_and_the_cause_is_their_source() {
@@ -42,8 +44,8 @@ fn the_handback_errors_print_a_fixed_text_and_the_cause_is_their_source() {
         mut plugin,
         lib: _lib,
     } = rig::<f32>(GAIN_CLASS);
-    // The `AudioThread` of `enter_here` borrows the plugin, so only a forgotten one keeps the role here.
-    std::mem::forget(plugin.enter_here(&mut processor).unwrap().0);
+    // The `AudioThread` of `enter_on_main_thread` borrows the plugin, so only a forgotten one keeps the role here.
+    std::mem::forget(plugin.enter_on_main_thread(&mut processor).unwrap().0);
     let failed = plugin.deactivate().unwrap_err();
     assert_eq!(failed.to_string(), "the plugin was not deactivated");
     assert_eq!(
@@ -61,7 +63,7 @@ fn an_incompatible_module_ends_open_before_any_factory_exists() {
     let bare = Bare::new(true, true, false);
     let error = Module::open(marker(), &bare.bundle).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Incompatible);
-    assert_eq!(error.operation(), Operation::Open);
+    assert_eq!(call_of(&error), "open the module");
 }
 
 #[test]
@@ -124,7 +126,7 @@ fn a_block_the_binding_or_the_plugin_refuses_is_counted_and_one_before_start_is_
         lib,
     } = rig::<f32>(GAIN_CLASS);
     let mut io = Io::<f32>::new(64);
-    let mut audio = plugin.enter_here(&mut processor).unwrap().0;
+    let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
     let before = gain(&mut audio, &mut io, Opts::default()).unwrap_err();
     assert_eq!(before.kind(), ErrorKind::NotProcessing);
     audio.start_processing().unwrap();
@@ -161,7 +163,7 @@ fn the_app_drains_while_its_thread_holds_the_audio_role_and_a_plugin_callback_th
             .0,
         tutti_vst3_sys::Steinberg::kResultOk
     );
-    let (mut audio, half) = plugin.enter_here(&mut processor).unwrap();
+    let (mut audio, half) = plugin.enter_on_main_thread(&mut processor).unwrap();
     audio.start_processing().unwrap();
     assert_eq!(
         half.host_events().collect::<Vec<_>>(),
@@ -226,7 +228,11 @@ fn what_the_plugin_writes_past_the_activation_capacity_is_refused_to_it_and_coun
         crate::fixture::rig_with::<f32>(Lib::new(), GAIN_CLASS, setup(), ChangeCapacity::new(0, 8));
     let mut io = Io::<f32>::new(crate::fixture::FRAMES);
     let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     gain(
         &mut audio,
@@ -253,7 +259,7 @@ fn what_the_plugin_writes_past_the_activation_capacity_is_refused_to_it_and_coun
         .unwrap();
     let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 64));
     let mut samples = Vec::<f32>::new();
-    let mut audio = plugin.enter_here(&mut processor).unwrap().0;
+    let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
     audio.start_processing().unwrap();
     crate::blocks::Synth {
         frames: crate::fixture::FRAMES,
@@ -276,7 +282,7 @@ fn a_host_name_that_is_empty_or_over_127_units_is_invalid_input() {
     for name in [String::new(), "x".repeat(128)] {
         let error = Host::new(marker(), &name).expect_err("refused");
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
-        assert_eq!(error.operation(), Operation::CreateHost);
+        assert_eq!(call_of(&error), "create the host");
     }
     assert!(Host::new(marker(), &"x".repeat(127)).is_ok());
     // Units, not bytes: 127 two-byte characters fit.

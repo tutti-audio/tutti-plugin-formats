@@ -5,6 +5,7 @@ use std::io::Cursor;
 use std::num::NonZeroU32;
 
 use tutti_units::ParamId;
+use tutti_vst3::ErrorKind;
 use tutti_vst3::ext::automation_state::AutomationState;
 use tutti_vst3::ext::channel_context::{ChannelContext, ChannelPluginLocation};
 use tutti_vst3::ext::param_names::function_name;
@@ -13,13 +14,12 @@ use tutti_vst3::ext::representation::RepresentationInfo;
 use tutti_vst3::id::UnitId;
 use tutti_vst3::plugin::{Inactive, Plugin};
 use tutti_vst3::rgb::RGBA8;
-use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_sys::Steinberg::kResultOk;
 use tutti_vst3_test_plugin::{
     GAIN_CLASS, INSTRUMENT_CLASS, Record, extra_call, extra_ext, extra_fault, kind,
 };
 
-use crate::fixture::{Lib, class, make};
+use crate::fixture::{Lib, call_of, class, make};
 
 fn with(exts: u32, fault: u64) -> (Lib, Plugin<Inactive>) {
     let lib = Lib::new();
@@ -151,8 +151,8 @@ fn a_text_with_a_nul_is_the_apps_error_and_the_plugin_is_not_called() {
         .set(&ChannelContext::new().with_name("a\0b"))
         .unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::ChannelContext, ErrorKind::InvalidInput)
+        (call_of(&e), e.kind()),
+        ("give the channel context", ErrorKind::InvalidInput)
     );
     assert!(lib.of_kind(kind::EXTRA_CALL).is_empty());
 }
@@ -224,8 +224,8 @@ fn a_plugin_without_a_representation_for_the_remote_refuses() {
         .write(&RepresentationInfo::new("Nobody"), &mut out)
         .unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::XmlRepresentation, ErrorKind::Refused)
+        (call_of(&e), e.kind()),
+        ("get the XML representation", ErrorKind::Refused)
     );
     assert!(out.into_inner().is_empty());
     let (_lib, mut p) = with(extra_ext::XML, extra_fault::XML_FALSE);
@@ -246,8 +246,8 @@ fn another_refusal_is_its_own_kind() {
         .write(&RepresentationInfo::new("x"), &mut Cursor::new(Vec::new()))
         .unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::XmlRepresentation, ErrorKind::Refused)
+        (call_of(&e), e.kind()),
+        ("get the XML representation", ErrorKind::Refused)
     );
 }
 
@@ -296,8 +296,8 @@ fn a_plugin_that_refuses_the_automation_state_is_refused() {
         .set(AutomationState::READ)
         .unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::AutomationState, ErrorKind::Refused)
+        (call_of(&e), e.kind()),
+        ("set the automation state", ErrorKind::Refused)
     );
 }
 
@@ -319,8 +319,8 @@ fn a_prefetch_support_the_header_does_not_define_is_malformed() {
     let (_lib, mut p) = with(extra_ext::PREFETCHABLE, extra_fault::PREFETCH_BAD);
     let e = p.prefetchable().unwrap().get().unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::Prefetchable, ErrorKind::Malformed)
+        (call_of(&e), e.kind()),
+        ("read the prefetch support", ErrorKind::Malformed)
     );
     let (_lib, mut p) = with(extra_ext::PREFETCHABLE, extra_fault::PREFETCH_REFUSES);
     assert_eq!(
@@ -365,8 +365,8 @@ fn a_parameter_is_found_by_its_function_in_its_unit() {
         .param_for_function(UnitId::ROOT, function_name::RANDOMIZE)
         .unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::ParamFunction, ErrorKind::Malformed),
+        (call_of(&e), e.kind()),
+        ("find a parameter by its function", ErrorKind::Malformed),
         "kResultOk with kNoParamId contradicts itself"
     );
     assert_eq!(calls(&lib, extra_call::FUNCTION_NAME).len(), 4);
@@ -382,8 +382,8 @@ fn a_function_name_with_a_nul_is_the_apps_error() {
         .param_for_function(UnitId::ROOT, "a\0b")
         .unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::ParamFunction, ErrorKind::InvalidInput)
+        (call_of(&e), e.kind()),
+        ("find a parameter by its function", ErrorKind::InvalidInput)
     );
     assert!(lib.of_kind(kind::EXTRA_CALL).is_empty());
 }
@@ -404,8 +404,8 @@ fn a_parameter_id_the_host_owns_is_malformed_in_both() {
         .compatible_param(&class(GAIN_CLASS), ParamId::new(3))
         .unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::RemapParam, ErrorKind::Malformed)
+        (call_of(&e), e.kind()),
+        ("find the compatible parameter", ErrorKind::Malformed)
     );
 }
 

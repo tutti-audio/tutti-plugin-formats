@@ -14,7 +14,7 @@ use tutti_vst3_sys::Steinberg::{
 use tutti_vst3_test_plugin::{GAIN_CLASS, fault, host_call, kind};
 
 use crate::blocks::GAIN;
-use crate::fixture::{Lib, host, make_with, marker};
+use crate::fixture::{Lib, call_of, host, make_with, marker};
 
 fn with(extensions: HostExtensions) -> (Lib, Plugin<Inactive>) {
     let lib = Lib::new();
@@ -708,7 +708,7 @@ fn a_plugin_dropped_or_closed_from_the_wake_of_its_own_callback_is_not_torn_down
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-    use tutti_vst3::{ErrorKind, Operation};
+    use tutti_vst3::ErrorKind;
 
     let closed = Arc::new(AtomicU64::new(0));
     let busy_seen = Arc::new(AtomicBool::new(false));
@@ -726,7 +726,7 @@ fn a_plugin_dropped_or_closed_from_the_wake_of_its_own_callback_is_not_torn_down
                 let failed = plugin.close().unwrap_err();
                 busy_seen.store(
                     failed.error().kind() == ErrorKind::Busy
-                        && failed.error().operation() == Operation::Close,
+                        && call_of(failed.error()) == "close the plugin",
                     Ordering::SeqCst,
                 );
                 closed.fetch_add(1, Ordering::SeqCst);

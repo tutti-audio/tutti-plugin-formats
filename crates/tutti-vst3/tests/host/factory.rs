@@ -2,16 +2,16 @@
 
 use std::io::{Cursor, Seek, SeekFrom, Write};
 
+use tutti_vst3::ErrorKind;
 use tutti_vst3::compat::PluginCompatibility;
 use tutti_vst3::factory::{Cardinality, Category, ClassFlags, FactoryFlags, InfoSource};
 use tutti_vst3::module::{Module, bundle};
-use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_test_plugin::factory::COMPAT_JSON;
 use tutti_vst3_test_plugin::{
     COMPAT_CLASS, GAIN_CLASS, GAIN_CONTROLLER_CLASS, INSTRUMENT_CLASS, UNKNOWN_CLASS, fault, kind,
 };
 
-use crate::fixture::{BUNDLE, Lib, binary_in, class, host, marker};
+use crate::fixture::{BUNDLE, Lib, binary_in, call_of, class, host, marker};
 
 #[test]
 fn the_factory_says_who_made_it() {
@@ -117,7 +117,7 @@ fn creating_an_unknown_class_is_not_found_and_leaves_nothing_behind() {
         .create_plugin(&class(UNKNOWN_CLASS), &host(), None)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::NotFound);
-    assert_eq!(error.operation(), Operation::CreatePlugin);
+    assert_eq!(call_of(&error), "create the plugin");
     assert_eq!(lib.counts().instances_alive, 0);
 }
 
@@ -130,7 +130,7 @@ fn a_class_that_is_not_a_component_cannot_become_a_plugin() {
             .factory(marker())
             .create_plugin(&class(id), &host(), None)
             .unwrap_err();
-        assert_eq!(error.operation(), Operation::CreatePlugin);
+        assert_eq!(call_of(&error), "create the plugin");
         assert!(
             matches!(
                 error.kind(),
@@ -304,10 +304,10 @@ fn the_compatibility_class_is_not_a_plugin_class_and_a_plugin_class_is_not_compa
     let factory = module.factory(marker());
     let error = PluginCompatibility::new(&factory, &class(GAIN_CLASS), marker()).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Unsupported);
-    assert_eq!(error.operation(), Operation::Compatibility);
+    assert_eq!(call_of(&error), "read the compatibility information");
     let error = PluginCompatibility::new(&factory, &class(UNKNOWN_CLASS), marker()).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::NotFound);
-    assert_eq!(error.operation(), Operation::Compatibility);
+    assert_eq!(call_of(&error), "read the compatibility information");
     assert_eq!(
         lib.counts().instances_alive,
         0,
@@ -357,7 +357,7 @@ fn a_sink_that_fails_or_panics_is_named_and_the_error_keeps_its_cause() {
     let mut compat = PluginCompatibility::new(&factory, &class(COMPAT_CLASS), marker()).unwrap();
     let error = compat.json(&mut Failing).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Io);
-    assert_eq!(error.operation(), Operation::Compatibility);
+    assert_eq!(call_of(&error), "read the compatibility information");
     let source = std::error::Error::source(&error).expect("the io error is the source");
     assert!(source.to_string().contains("the disk is full"), "{source}");
     let error = compat.json(&mut Panicking).unwrap_err();
@@ -474,7 +474,7 @@ fn a_plugin_thread_that_writes_into_the_compatibility_stream_is_refused_and_the_
     let mut out = Cursor::new(Vec::new());
     let error = compat.json(&mut out).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert_eq!(error.operation(), Operation::Compatibility);
+    assert_eq!(call_of(&error), "read the compatibility information");
     assert!(
         out.into_inner().is_empty(),
         "the app's writer was never called"

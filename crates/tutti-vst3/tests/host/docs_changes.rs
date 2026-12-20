@@ -12,7 +12,11 @@ use crate::fixture::{FRAMES, rig};
 #[test]
 fn two_points_at_one_offset_are_a_jump_and_not_refused() {
     let mut rig = rig::<f32>(GAIN_CLASS);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     let mut io = Io::<f32>::new(FRAMES);
     let jump = [point(5, 0.25), point(5, 0.75)];
@@ -32,7 +36,11 @@ fn two_points_at_one_offset_are_a_jump_and_not_refused() {
 #[test]
 fn a_flush_takes_offset_zero_and_refuses_a_later_offset() {
     let mut rig = rig::<f32>(GAIN_CLASS);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
     let at_zero = [point(0, 0.25)];

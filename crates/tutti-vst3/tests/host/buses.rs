@@ -1,16 +1,16 @@
 //! Bus discovery, arrangements, activation, routing, latency, tail and the presentation latency.
 
 use tutti_units::{Latency, Samples};
+use tutti_vst3::ErrorKind;
 use tutti_vst3::bus::{BusFlags, BusType, Direction, MediaType, ProposalReply, RoutingInfo};
 use tutti_vst3::id::SpeakerMask;
 use tutti_vst3::process::Tail;
-use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_sys::Steinberg::{kInvalidArgument, kResultFalse};
 use tutti_vst3_test_plugin::{
     BAD_TRESULT, GAIN_CLASS, INSTRUMENT_CLASS, NO_OVERRIDE, call, ext, kind,
 };
 
-use crate::fixture::{Lib, capacities, make, rig_with, setup};
+use crate::fixture::{Lib, call_of, capacities, make, rig_with, setup};
 
 fn latency(frames: usize) -> Latency {
     Latency::new(Samples::new(frames)).unwrap()
@@ -64,7 +64,7 @@ fn the_gain_effects_buses_are_what_the_plugin_declares() {
     ] {
         let error = plugin.bus_info(media, direction, index).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::NotFound);
-        assert_eq!(error.operation(), Operation::BusInfo);
+        assert_eq!(call_of(&error), "read a bus");
     }
 }
 
@@ -127,7 +127,7 @@ fn the_default_buses_are_the_ones_the_plugin_flags_and_activation_is_exact() {
         .activate_bus(MediaType::Audio, Direction::Input, 5)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
-    assert_eq!(error.operation(), Operation::ActivateBus);
+    assert_eq!(call_of(&error), "activate a bus");
     assert_eq!(error.tresult(), Some(kInvalidArgument));
     lib.set_result(call::ACTIVATE_BUS, kResultFalse);
     assert_eq!(
@@ -173,7 +173,7 @@ fn an_arrangement_the_plugin_takes_is_accepted_and_one_it_does_not_is_adapted() 
         .set_bus_arrangements(&[SpeakerMask::STEREO], &[SpeakerMask::STEREO])
         .unwrap_err();
     assert_eq!(wrong.kind(), ErrorKind::InvalidInput);
-    assert_eq!(wrong.operation(), Operation::SetBusArrangements);
+    assert_eq!(call_of(&wrong), "set the bus arrangements");
     assert_eq!(
         plugin.bus_arrangement(Direction::Output, 0).unwrap(),
         SpeakerMask::MONO
@@ -206,7 +206,7 @@ fn a_proposal_the_plugin_refuses_or_answers_badly_is_an_error() {
         lib.set_result(call::SET_BUS_ARRANGEMENTS, result);
         let error = plugin.set_bus_arrangements(&stereo, &out).unwrap_err();
         assert_eq!(error.kind(), kind);
-        assert_eq!(error.operation(), Operation::SetBusArrangements);
+        assert_eq!(call_of(&error), "set the bus arrangements");
         assert_eq!(error.tresult(), Some(result));
     }
     lib.set_result(call::SET_BUS_ARRANGEMENTS, NO_OVERRIDE);
@@ -314,7 +314,7 @@ fn latency_and_tail_are_read_when_asked() {
         "the active plugin reads it too"
     );
     assert_eq!(activated.tail(), Tail::Finite(Samples::new(1)));
-    let audio = activated.enter_here(&mut processor).unwrap().0;
+    let audio = activated.enter_on_main_thread(&mut processor).unwrap().0;
     assert_eq!(audio.tail(), Tail::Finite(Samples::new(1)));
     lib.set_tail(0);
     assert_eq!(audio.tail(), Tail::None, "the audio thread reads it afresh");
@@ -349,7 +349,7 @@ fn the_presentation_latency_reaches_the_plugin_only_when_it_has_the_interface() 
         .set_presentation_latency(Direction::Output, 0, latency(1))
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
-    assert_eq!(error.operation(), Operation::SetPresentationLatency);
+    assert_eq!(call_of(&error), "set the presentation latency");
     rig.lib.set_result(
         call::SET_PRESENTATION_LATENCY,
         tutti_vst3_sys::Steinberg::kNotImplemented,
@@ -388,7 +388,7 @@ fn a_bus_index_that_no_int32_holds_is_refused_before_the_plugin_is_called() {
         .activate_bus(MediaType::Audio, Direction::Input, usize::MAX)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
-    assert_eq!(error.operation(), Operation::ActivateBus);
+    assert_eq!(call_of(&error), "activate a bus");
     let error = plugin
         .bus_arrangement(Direction::Input, i32::MAX as usize + 1)
         .unwrap_err();

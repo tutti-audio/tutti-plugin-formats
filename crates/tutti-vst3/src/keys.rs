@@ -16,7 +16,7 @@ use keyboard_types::{Key, KeyboardEvent, Location, Modifiers, NamedKey};
 use tutti_vst3_sys::Steinberg::KeyModifier_::{kAlternateKey, kCommandKey, kControlKey, kShiftKey};
 use tutti_vst3_sys::Steinberg::VirtualKeyCodes_ as code;
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 
 /// `VKEY_FIRST_ASCII` (`keycodes.h:117`): the code of `'0'` is `'0' - 0x30 + 128`.
 const FIRST_ASCII: i16 = 128;
@@ -183,16 +183,16 @@ pub(crate) fn raw(event: &KeyboardEvent) -> Result<Raw, Error> {
             let mut chars = text.chars();
             let (Some(ch), None) = (chars.next(), chars.next()) else {
                 return Err(Error::new(
-                    Operation::ViewKey,
+                    Call::ViewKey,
                     ErrorKind::InvalidInput,
                     "a key of VST 3 is one character, or a named key",
                 ));
             };
             let Ok(unit) = u16::try_from(u32::from(ch)) else {
                 return Err(Error::new(
-                    Operation::ViewKey,
+                    Call::ViewKey,
                     ErrorKind::InvalidInput,
-                    "the character is outside the Basic Multilingual Plane: a char16 cannot hold it",
+                    "the character is outside the Basic Multilingual Plane, which a char16 cannot hold",
                 ));
             };
             (unit, character(ch, event.location))
@@ -243,7 +243,7 @@ mod tests {
         for text in ["\u{1F600}", "ab", ""] {
             let error = raw(&down(Key::Character(text.into()))).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::InvalidInput, "{text:?}");
-            assert_eq!(error.operation(), Operation::ViewKey);
+            assert!(error.reason().starts_with("send the view a key: "));
         }
     }
 

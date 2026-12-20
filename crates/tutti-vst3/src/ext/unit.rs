@@ -49,8 +49,8 @@
 //!
 //! # Errors
 //!
-//! Every call fails with [`Operation::Units`], [`Operation::Programs`], [`Operation::ProgramDataSave`] or
-//! [`Operation::ProgramDataLoad`]. [`ErrorKind::Refused`] is the plugin's answer `kResultFalse`,
+//! Every call fails with "read or select a unit", "read a program list or a program", "save the data of a program or a unit" or
+//! "load the data of a program or a unit". [`ErrorKind::Refused`] is the plugin's answer `kResultFalse`,
 //! `kInvalidArgument` or `kInternalError` where the call expects `kResultOk`; the kind follows the answer
 //! ([`ErrorKind::Unsupported`] for `kNoInterface` and `kNotImplemented`, [`ErrorKind::WrongState`] for
 //! `kNotInitialized`, [`ErrorKind::OutOfMemory`] for `kOutOfMemory`, `Malformed` for a code no header
@@ -101,10 +101,6 @@
 //! [`ErrorKind::OutOfMemory`]: crate::ErrorKind::OutOfMemory
 //! [`ErrorKind::Io`]: crate::ErrorKind::Io
 //! [`ErrorKind::Panicked`]: crate::ErrorKind::Panicked
-//! [`Operation::Units`]: crate::Operation::Units
-//! [`Operation::Programs`]: crate::Operation::Programs
-//! [`Operation::ProgramDataSave`]: crate::Operation::ProgramDataSave
-//! [`Operation::ProgramDataLoad`]: crate::Operation::ProgramDataLoad
 
 use std::collections::HashSet;
 use std::ffi::CString;
@@ -121,7 +117,7 @@ use tutti_vst3_sys::Steinberg::Vst::{
 use tutti_vst3_sys::Steinberg::tresult;
 
 use crate::bus::{Direction, MediaType};
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::events::BusChannel;
 use crate::ext::io::{self, Reasons};
 use crate::ext::walk::{MAX_ITEMS, Reader, Source, checked_count, index_raw, walk_type};
@@ -232,15 +228,15 @@ const LIST_REASON: &str = "the plugin has no program list for an index below its
 const PROGRAM_REASON: &str = "the plugin has no name for a program below its list's count";
 
 fn units_malformed(reason: &'static str) -> Error {
-    Error::malformed(Operation::Units, reason)
+    Error::malformed(Call::Units, reason)
 }
 
 fn programs_malformed(reason: &'static str) -> Error {
-    Error::malformed(Operation::Programs, reason)
+    Error::malformed(Call::Programs, reason)
 }
 
 fn decode_unit(raw: &RawUnit) -> Result<UnitInfo, Error> {
-    let op = Operation::Units;
+    let op = Call::Units;
     let id = UnitId::new(raw.id).ok_or_else(|| units_malformed("a unit's id is negative"))?;
     let parent = match raw.parentUnitId {
         -1 => None,
@@ -274,7 +270,7 @@ fn decode_unit(raw: &RawUnit) -> Result<UnitInfo, Error> {
 }
 
 fn decode_list(raw: &RawList) -> Result<ProgramListInfo, Error> {
-    let op = Operation::Programs;
+    let op = Call::Programs;
     let id = ProgramListId::new(raw.id)
         .ok_or_else(|| programs_malformed("a program list's id is negative"))?;
     let name = field(&raw.name, op, "a program list's name is not text")?;
@@ -385,14 +381,14 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     }
 
     fn unit_raw(&self, index: usize) -> Result<RawUnit, Error> {
-        let index = index_raw(Operation::Units, u32::try_from(index).unwrap_or(u32::MAX))?;
+        let index = index_raw(Call::Units, u32::try_from(index).unwrap_or(u32::MAX))?;
         // SAFETY: an all-zero `UnitInfo` is valid plain data.
         let mut raw: RawUnit = unsafe { std::mem::zeroed() };
         // SAFETY: `[UI-thread & (Initialized | Connected)]`; `raw` is the plugin's out-parameter.
         let r = unsafe { self.info.getUnitInfo(index, &mut raw) };
         match read(r) {
             Reading::Ok => Ok(raw),
-            _ => Err(refusal(Operation::Units, r, UNIT_REASON)),
+            _ => Err(refusal(Call::Units, r, UNIT_REASON)),
         }
     }
 
@@ -412,7 +408,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     /// for an index below its count.
     #[must_use]
     pub fn units(&self) -> Units<'_, 'a, C> {
-        Units::new(Operation::Units, self.unit_count(), self, HashSet::new())
+        Units::new(Call::Units, self.unit_count(), self, HashSet::new())
     }
 
     /// The unit `id`, found by a scan; a unit whose record cannot be read is
@@ -432,7 +428,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
             }
         }
         Err(Error::new(
-            Operation::Units,
+            Call::Units,
             ErrorKind::NotFound,
             "the plugin has no unit with this id",
         ))
@@ -449,17 +445,14 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     }
 
     fn list_raw(&self, index: usize) -> Result<RawList, Error> {
-        let index = index_raw(
-            Operation::Programs,
-            u32::try_from(index).unwrap_or(u32::MAX),
-        )?;
+        let index = index_raw(Call::Programs, u32::try_from(index).unwrap_or(u32::MAX))?;
         // SAFETY: an all-zero `ProgramListInfo` is valid plain data.
         let mut raw: RawList = unsafe { std::mem::zeroed() };
         // SAFETY: `[UI-thread & (Initialized | Connected)]`; `raw` is the plugin's out-parameter.
         let r = unsafe { self.info.getProgramListInfo(index, &mut raw) };
         match read(r) {
             Reading::Ok => Ok(raw),
-            _ => Err(refusal(Operation::Programs, r, LIST_REASON)),
+            _ => Err(refusal(Call::Programs, r, LIST_REASON)),
         }
     }
 
@@ -474,7 +467,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     /// below its count.
     #[must_use]
     pub fn program_lists(&self) -> ProgramLists<'_, 'a, C> {
-        ProgramLists::new(Operation::Programs, self.list_count(), self, HashSet::new())
+        ProgramLists::new(Call::Programs, self.list_count(), self, HashSet::new())
     }
 
     /// The program list `id`, found by a scan.
@@ -493,7 +486,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
             }
         }
         Err(Error::new(
-            Operation::Programs,
+            Call::Programs,
             ErrorKind::NotFound,
             "the plugin has no program list with this id",
         ))
@@ -518,12 +511,12 @@ impl<'a, C: Main> PluginUnits<'a, C> {
             MAX_ITEMS,
             "a program list counted more programs than a host lists",
         );
-        Ok(Programs::new(Operation::Programs, count, self, list))
+        Ok(Programs::new(Call::Programs, count, self, list))
     }
 
     /// `getProgramName`: the plugin's answer and the text it wrote.
     fn name_call(&self, list: ProgramListId, index: u32) -> Result<(tresult, String128), Error> {
-        let index = index_raw(Operation::Programs, index)?;
+        let index = index_raw(Call::Programs, index)?;
         let mut name: String128 = [0; 128];
         // SAFETY: `[UI-thread & (Initialized | Connected)]`; `name` is the plugin's out-parameter.
         let r = unsafe { self.info.getProgramName(list.get(), index, &mut name) };
@@ -532,7 +525,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
 
     /// The name of a program of a table the plugin counted: any answer but `kResultOk` is its refusal.
     fn name_raw(&self, list: ProgramListId, index: u32) -> Result<String, Error> {
-        let op = Operation::Programs;
+        let op = Call::Programs;
         let (r, name) = self.name_call(list, index)?;
         match read(r) {
             Reading::Ok => field(&name, op, "a program's name is not text"),
@@ -548,7 +541,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     /// [`ErrorKind::InvalidInput`] for an index that does not fit an `int32`; [`ErrorKind::Refused`] for any
     /// other answer but `kResultOk`; [`ErrorKind::Malformed`] for text that is not text.
     pub fn program_name(&self, list: ProgramListId, index: u32) -> Result<String, Error> {
-        let op = Operation::Programs;
+        let op = Call::Programs;
         let (r, name) = self.name_call(list, index)?;
         match read(r) {
             Reading::Ok => field(&name, op, "a program's name is not text"),
@@ -575,7 +568,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         index: u32,
         attribute: &str,
     ) -> Result<String, Error> {
-        let op = Operation::Programs;
+        let op = Call::Programs;
         let index = index_raw(op, index)?;
         let attribute = CString::new(attribute)
             .map_err(|_| Error::new(op, ErrorKind::InvalidInput, "the attribute holds a NUL"))?;
@@ -598,7 +591,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     ///
     /// [`ErrorKind::InvalidInput`] for an index that does not fit an `int32`.
     pub fn has_pitch_names(&self, list: ProgramListId, index: u32) -> Result<bool, Error> {
-        let index = index_raw(Operation::Programs, index)?;
+        let index = index_raw(Call::Programs, index)?;
         // SAFETY: `[UI-thread & (Initialized | Connected)]`, a plain query.
         let r = unsafe { self.info.hasProgramPitchNames(list.get(), index) };
         Ok(read(r) == Reading::Ok)
@@ -617,7 +610,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         index: u32,
         pitch: NoteNumber,
     ) -> Result<String, Error> {
-        let op = Operation::Programs;
+        let op = Call::Programs;
         let index = index_raw(op, index)?;
         let mut name: String128 = [0; 128];
         // SAFETY: `[UI-thread & (Initialized | Connected)]`; `name` is the plugin's out-parameter.
@@ -651,7 +644,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     pub fn select(&mut self, unit: UnitId) -> Result<(), Error> {
         // SAFETY: `[UI-thread & (Initialized | Connected)]`, on the main thread.
         let r = unsafe { self.info.selectUnit(unit.get()) };
-        only_ok(Operation::Units, r, "the plugin refused to select the unit")
+        only_ok(Call::Units, r, "the plugin refused to select the unit")
     }
 
     /// The unit a channel of a bus belongs to (`getUnitByBus`), where the relation is unambiguous (an error when
@@ -669,7 +662,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         bus: u32,
         channel: BusChannel,
     ) -> Result<UnitId, Error> {
-        let op = Operation::Units;
+        let op = Call::Units;
         let bus = index_raw(op, bus)?;
 
         let mut unit = 0;
@@ -696,7 +689,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     ///
     /// # Errors
     ///
-    /// With [`Operation::ProgramDataLoad`], [`ErrorKind::InvalidInput`] for an index that does not fit an `int32` or a
+    /// With "load the data of a program or a unit", [`ErrorKind::InvalidInput`] for an index that does not fit an `int32` or a
     /// blob over [`MAX_PROGRAM_DATA_LEN`]; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for the reader (the
     /// plugin is not called); [`ErrorKind::Malformed`] when the plugin misuses the stream;
     /// [`ErrorKind::Refused`] (or the kind the answer names) for any answer but `kResultOk`.
@@ -706,7 +699,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         index: u32,
         data: &mut dyn Read,
     ) -> Result<(), Error> {
-        let index = index_raw(Operation::ProgramDataLoad, index)?;
+        let index = index_raw(Call::ProgramDataLoad, index)?;
         self.send_data(list.get(), index, data)
     }
 
@@ -723,7 +716,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     fn send_data(&self, destination: i32, index: i32, data: &mut dyn Read) -> Result<(), Error> {
         io::load(
             &self.parts,
-            Operation::ProgramDataLoad,
+            Call::ProgramDataLoad,
             LOAD_REASONS,
             TOO_LONG,
             data,
@@ -787,7 +780,7 @@ impl<'a, C: Main> PluginProgramData<'a, C> {
     ///
     /// # Errors
     ///
-    /// With [`Operation::ProgramDataSave`], [`ErrorKind::InvalidInput`] for an index that does not fit an
+    /// With "save the data of a program or a unit", [`ErrorKind::InvalidInput`] for an index that does not fit an
     /// `int32`; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for `out`; [`ErrorKind::Malformed`] when the plugin
     /// misuses the stream (a negative count, a null buffer, a call from another thread);
     /// [`ErrorKind::Refused`] (or the kind the answer names) for any answer but `kResultOk`.
@@ -797,10 +790,10 @@ impl<'a, C: Main> PluginProgramData<'a, C> {
         index: u32,
         out: &mut (impl Write + Seek),
     ) -> Result<(), Error> {
-        let index = index_raw(Operation::ProgramDataSave, index)?;
+        let index = index_raw(Call::ProgramDataSave, index)?;
         io::save(
             &self.parts,
-            Operation::ProgramDataSave,
+            Call::ProgramDataSave,
             SAVE_REASONS,
             out,
             |raw| {
@@ -816,7 +809,7 @@ impl<'a, C: Main> PluginProgramData<'a, C> {
     ///
     /// # Errors
     ///
-    /// With [`Operation::ProgramDataLoad`], [`ErrorKind::InvalidInput`] for an index that does not fit an
+    /// With "load the data of a program or a unit", [`ErrorKind::InvalidInput`] for an index that does not fit an
     /// `int32` or a blob over [`MAX_PROGRAM_DATA_LEN`]; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for the
     /// reader (the plugin is not called); [`ErrorKind::Malformed`] when the plugin misuses the stream;
     /// [`ErrorKind::Refused`] (or the kind the answer names) for any answer but `kResultOk`.
@@ -826,10 +819,10 @@ impl<'a, C: Main> PluginProgramData<'a, C> {
         index: u32,
         data: &mut dyn Read,
     ) -> Result<(), Error> {
-        let index = index_raw(Operation::ProgramDataLoad, index)?;
+        let index = index_raw(Call::ProgramDataLoad, index)?;
         io::load(
             &self.parts,
-            Operation::ProgramDataLoad,
+            Call::ProgramDataLoad,
             LOAD_REASONS,
             TOO_LONG,
             data,
@@ -883,7 +876,7 @@ impl<'a, C: Main> PluginUnitData<'a, C> {
     pub fn save(&self, unit: UnitId, out: &mut (impl Write + Seek)) -> Result<(), Error> {
         io::save(
             &self.parts,
-            Operation::ProgramDataSave,
+            Call::ProgramDataSave,
             SAVE_REASONS,
             out,
             |raw| {
@@ -902,7 +895,7 @@ impl<'a, C: Main> PluginUnitData<'a, C> {
     pub fn load(&mut self, unit: UnitId, data: &mut dyn Read) -> Result<(), Error> {
         io::load(
             &self.parts,
-            Operation::ProgramDataLoad,
+            Call::ProgramDataLoad,
             LOAD_REASONS,
             TOO_LONG,
             data,

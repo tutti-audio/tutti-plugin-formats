@@ -1,10 +1,10 @@
 //! Messages the app sends to a plugin's halves, and replies a half sends from inside the call.
 
+use tutti_vst3::ErrorKind;
 use tutti_vst3::ext::messaging::{Attributes, Message, Side, Value};
-use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, Record, ext, fault, kind, role};
 
-use crate::fixture::{Lib, make};
+use crate::fixture::{Lib, call_of, make};
 
 fn connected() -> Lib {
     let lib = Lib::new();
@@ -91,8 +91,8 @@ fn a_half_without_the_connection_interface_is_unsupported() {
         .send(Side::Component, &full())
         .unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Unsupported, Operation::SendMessage)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Unsupported, "send a message")
     );
 }
 
@@ -109,10 +109,10 @@ fn a_half_that_does_not_take_the_message_refuses_it() {
         .send(Side::Controller, &full())
         .unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation(), e.tresult()),
+        (e.kind(), call_of(&e), e.tresult()),
         (
             ErrorKind::Refused,
-            Operation::SendMessage,
+            "send a message",
             Some(tutti_vst3_sys::Steinberg::kResultFalse)
         )
     );

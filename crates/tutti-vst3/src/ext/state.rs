@@ -58,7 +58,7 @@
 //!
 //! # Errors
 //!
-//! Every call fails with [`Operation::StateSave`] or [`Operation::StateLoad`]: [`ErrorKind::Io`] (with the
+//! Every call fails with "save the state" or "load the state": [`ErrorKind::Io`] (with the
 //! `io::Error` as its source) and [`ErrorKind::Panicked`] are the app's reader or writer, [`ErrorKind::Refused`]
 //! is the plugin's answer `kResultFalse`, `kInvalidArgument` or `kInternalError` ([`ErrorKind::Unsupported`] for
 //! `kNoInterface`, [`ErrorKind::WrongState`] for `kNotInitialized`, [`ErrorKind::OutOfMemory`] for
@@ -108,8 +108,6 @@
 //! [`ErrorKind::Io`]: crate::ErrorKind::Io
 //! [`ErrorKind::Panicked`]: crate::ErrorKind::Panicked
 //! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
-//! [`Operation::StateSave`]: crate::Operation::StateSave
-//! [`Operation::StateLoad`]: crate::Operation::StateLoad
 
 use std::ffi::CString;
 use std::fmt;
@@ -121,7 +119,7 @@ use tutti_vst3_sys::Steinberg::IBStream;
 use tutti_vst3_sys::Steinberg::Vst::{IComponentTrait, IEditControllerTrait};
 
 use crate::callbacks::Item;
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::plugin::{Main, Parts};
 use crate::stream::{StreamHandle, WriteSeek, read_all};
 use crate::tresult::ok_or_not_implemented;
@@ -315,7 +313,7 @@ impl<'a, C: Main> PluginState<'a, C> {
     ///
     /// # Errors
     ///
-    /// With [`Operation::StateSave`]; see the [module docs](self#errors): [`ErrorKind::Io`] or
+    /// With "save the state"; see the [module docs](self#errors): [`ErrorKind::Io`] or
     /// [`ErrorKind::Panicked`] for `out`, [`ErrorKind::Malformed`] when the plugin misuses the stream,
     /// [`ErrorKind::Refused`] (or the kind the answer names) when the plugin answers anything but `kResultOk`
     /// and `kNotImplemented`.
@@ -336,7 +334,7 @@ impl<'a, C: Main> PluginState<'a, C> {
     }
 
     fn save(&self, which: Blob, out: &mut dyn WriteSeek) -> Result<(), Error> {
-        let op = Operation::StateSave;
+        let op = Call::StateSave;
         let controller = match which {
             Blob::Component => None,
             Blob::Controller => Some(self.separate_controller(op)?),
@@ -363,7 +361,7 @@ impl<'a, C: Main> PluginState<'a, C> {
     /// The controller, when it is an object of its own.
     fn separate_controller(
         &self,
-        op: Operation,
+        op: Call,
     ) -> Result<&'a tutti_vst3_sys::ComPtr<tutti_vst3_sys::Steinberg::Vst::IEditController>, Error>
     {
         match self.parts.controller {
@@ -371,7 +369,7 @@ impl<'a, C: Main> PluginState<'a, C> {
             _ => Err(Error::new(
                 op,
                 ErrorKind::InvalidInput,
-                "the plugin has no separate controller: its one object has one state",
+                "the plugin has no separate controller; its one object has one state",
             )),
         }
     }
@@ -388,7 +386,7 @@ impl<'a, C: Main> PluginState<'a, C> {
     ///
     /// # Errors
     ///
-    /// With [`Operation::StateLoad`]; see the [module docs](self#errors): [`ErrorKind::InvalidInput`] without calling
+    /// With "load the state"; see the [module docs](self#errors): [`ErrorKind::InvalidInput`] without calling
     /// the plugin when `controller` is given and the plugin has no separate controller, or a blob is over
     /// [`MAX_BLOB_LEN`]; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for a reader (the plugin is not called);
     /// [`ErrorKind::Malformed`] when the plugin misuses the stream; [`ErrorKind::Refused`] (or the kind the
@@ -399,7 +397,7 @@ impl<'a, C: Main> PluginState<'a, C> {
         component: &mut dyn Read,
         controller: Option<&mut dyn Read>,
     ) -> Result<(), Error> {
-        let op = Operation::StateLoad;
+        let op = Call::StateLoad;
         let context = self.context.as_ref();
         let own_controller = match controller {
             Some(_) => Some(self.separate_controller(op)?),
@@ -439,7 +437,7 @@ impl<'a, C: Main> PluginState<'a, C> {
         context: Option<&StateContext>,
         call: impl FnOnce(*mut IBStream) -> tutti_vst3_sys::Steinberg::tresult,
     ) -> Result<(), Error> {
-        let op = Operation::StateLoad;
+        let op = Call::StateLoad;
         let mut cursor = Cursor::new(bytes);
         let stream = StreamHandle::reader(
             &mut cursor,

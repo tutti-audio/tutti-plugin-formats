@@ -33,7 +33,11 @@ fn a_gain_block_with_changes_in_and_out_and_a_transport_allocates_nothing() {
     let mut transport = tutti_vst3::events::Transport::new();
     transport.playing = true;
     transport.tempo = Some(tutti_units::Bpm::new(120.0).unwrap());
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     // The first block warms what a block may build lazily, outside the count.
     audio.start_processing().unwrap();
     blocks::gain(&mut audio, &mut io, Opts::default()).unwrap();
@@ -89,7 +93,11 @@ fn an_instrument_block_with_events_in_and_out_allocates_nothing() {
         ),
     ];
     let mut data: Vec<f32> = Vec::new();
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     Synth {
         frames: FRAMES,

@@ -62,7 +62,7 @@ use tutti_vst3_sys::Steinberg::{
 use tutti_vst3_sys::{Class, PinnedWrapper};
 
 use crate::callbacks::{Attributes, Own};
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::ext::state::StateContext;
 use crate::parking::{retire, standing};
 use crate::shared::Shared;
@@ -615,7 +615,7 @@ impl StreamHandle {
     /// `accepted` decides.
     pub(crate) fn finish(
         self,
-        operation: Operation,
+        operation: Call,
         accepted: bool,
         reasons: (&'static str, &'static str, &'static str),
     ) -> Result<(), Error> {
@@ -677,7 +677,7 @@ impl Drop for StreamHandle {
 pub(crate) fn read_all(
     reader: &mut dyn Read,
     limit: usize,
-    operation: Operation,
+    operation: Call,
     reasons: (&'static str, &'static str, &'static str),
 ) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();

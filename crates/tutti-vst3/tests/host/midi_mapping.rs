@@ -5,18 +5,18 @@ use tutti_midi1::MidiChannel;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_test_support::range_contract::{RangeContract, check_range_contract};
 use tutti_units::ParamId;
+use tutti_vst3::ErrorKind;
 use tutti_vst3::bus::Direction;
 use tutti_vst3::events::BusChannel;
 use tutti_vst3::ext::midi_mapping::{
     CtrlNumber, MappingKind, Midi1Assignment, Midi2Assignment, Midi2Controller,
 };
 use tutti_vst3::plugin::{Inactive, Plugin};
-use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_test_plugin::{
     GAIN_CLASS, INSTRUMENT_CLASS, extra_call, extra_ext, extra_fault, kind,
 };
 
-use crate::fixture::{Lib, make};
+use crate::fixture::{Lib, call_of, make};
 
 fn ch(n: u8) -> MidiChannel {
     MidiChannel::new(n).unwrap()
@@ -74,8 +74,8 @@ fn a_parameter_id_the_host_owns_is_malformed() {
         .assignment(0, BusChannel::new(0), CtrlNumber::new(1).unwrap())
         .unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::MidiMapping, ErrorKind::Malformed)
+        (call_of(&e), e.kind()),
+        ("read the MIDI mapping", ErrorKind::Malformed)
     );
 }
 
@@ -144,8 +144,8 @@ fn a_plugin_with_the_old_interface_has_no_lists() {
     let map = p.midi_mapping().unwrap();
     let e = map.midi1_assignments(Direction::Input).err().unwrap();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::MidiMapping, ErrorKind::Unsupported)
+        (call_of(&e), e.kind()),
+        ("read the MIDI mapping", ErrorKind::Unsupported)
     );
     assert_eq!(
         map.midi2_assignments(Direction::Input)
@@ -212,8 +212,8 @@ fn an_entry_that_breaks_a_rule_is_that_items_error_and_the_others_are_read() {
         assert!(items[0].is_ok(), "fault {bits:#x}");
         let e = items[1].as_ref().unwrap_err();
         assert_eq!(
-            (e.operation(), e.kind()),
-            (Operation::MidiMapping, ErrorKind::Malformed),
+            (call_of(e), e.kind()),
+            ("read the MIDI mapping", ErrorKind::Malformed),
             "fault {bits:#x}"
         );
     }
@@ -253,8 +253,8 @@ fn a_count_above_what_a_host_lists_is_malformed_for_the_whole_call() {
         .midi2_assignments(Direction::Input)
         .unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::MidiMapping, ErrorKind::Malformed)
+        (call_of(&e), e.kind()),
+        ("read the MIDI mapping", ErrorKind::Malformed)
     );
 }
 
@@ -342,8 +342,8 @@ fn live_input_reaches_the_old_interface() {
         .live_midi1(0, ch(0), CtrlNumber::new(1).unwrap())
         .unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::MidiLearn, ErrorKind::Unsupported)
+        (call_of(&e), e.kind()),
+        ("send live MIDI input to the plugin", ErrorKind::Unsupported)
     );
     assert_eq!(
         learn
@@ -418,8 +418,8 @@ fn a_plugin_that_is_not_learning_answers_false_and_another_refusal_is_an_error()
         .live_input(0, BusChannel::new(0), c)
         .unwrap_err();
     assert_eq!(
-        (e.operation(), e.kind()),
-        (Operation::MidiLearn, ErrorKind::Refused)
+        (call_of(&e), e.kind()),
+        ("send live MIDI input to the plugin", ErrorKind::Refused)
     );
 }
 

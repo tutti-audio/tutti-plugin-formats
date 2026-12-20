@@ -31,11 +31,10 @@
 //!
 //! [`ErrorKind::InvalidInput`], without calling the plugin, for a text with a NUL; for an answer other than
 //! `kResultOk` the kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`; see
-//! [`Error`]). Every error is [`Operation::ChannelContext`].
+//! [`Error`]). Every error is "give the channel context".
 //!
 //! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
 //! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-//! [`Operation::ChannelContext`]: crate::Operation::ChannelContext
 
 use std::ffi::CString;
 use std::fmt;
@@ -48,7 +47,7 @@ use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::Vst::ChannelContext::{IInfoListener, IInfoListenerTrait};
 
 use crate::callbacks::{Item, LentList};
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::plugin::{Main, Parts};
 use crate::shared::Shared;
 use crate::tresult::only_ok;
@@ -169,7 +168,7 @@ impl ChannelContext {
         let text = |put: &mut dyn FnMut(&str, Item), key: &str, length: &str, value: &String| {
             if value.contains('\0') {
                 return Err(Error::new(
-                    Operation::ChannelContext,
+                    Call::ChannelContext,
                     ErrorKind::InvalidInput,
                     "a text of the channel context holds a NUL",
                 ));
@@ -257,14 +256,14 @@ impl<'a, C: Main> PluginChannelContext<'a, C> {
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, for a text with a NUL; the kind the plugin's
     /// `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) when it answers other than `kResultOk`.
-    /// Every error is [`Operation::ChannelContext`].
+    /// Every error is "give the channel context".
     pub fn set(&mut self, context: &ChannelContext) -> Result<(), Error> {
         let list = LentList::new(self.shared, context.items()?);
         // SAFETY: `[UI-thread & (Initialized | Connected | Setup Done | Activated | Processing)]`, on the
         // main thread; `list` is a live attribute list for the length of the call and parked after it.
         let r = unsafe { self.listener.setChannelContextInfos(list.as_ptr()) };
         only_ok(
-            Operation::ChannelContext,
+            Call::ChannelContext,
             r,
             "the plugin refused the channel context",
         )

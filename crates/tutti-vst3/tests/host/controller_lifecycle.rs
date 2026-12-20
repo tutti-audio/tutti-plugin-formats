@@ -4,7 +4,7 @@
 use tutti_vst3::plugin::Plugin;
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, fault, kind, role};
 
-use crate::fixture::{Lib, host, marker};
+use crate::fixture::{Lib, call_of, host, marker};
 
 #[test]
 fn a_controller_that_refuses_to_initialize_fails_the_create_and_nothing_is_left_initialized() {
@@ -16,7 +16,7 @@ fn a_controller_that_refuses_to_initialize_fails_the_create_and_nothing_is_left_
     let Err(e) = result else {
         panic!("the controller refused to initialize");
     };
-    assert_eq!(e.operation(), tutti_vst3::Operation::CreatePlugin);
+    assert_eq!(call_of(&e), "create the plugin");
     let records = lib.records();
     let terminated = |r: u32| {
         records

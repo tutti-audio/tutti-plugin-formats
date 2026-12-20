@@ -17,7 +17,7 @@
 //!
 //! [`activate`](Plugin::activate) splits the plugin into the `Plugin<Active>` (main thread) and a
 //! [`Processor`] (any thread, `Send`). The audio thread takes the role with [`Processor::enter`] for one block;
-//! a thread that is both (an offline bounce) takes it with [`Plugin::enter_here`], which gives the
+//! a thread that is both (an offline bounce) takes it with [`Plugin::enter_on_main_thread`], which gives the
 //! [`AudioThread`] and the plugin back together, as `split_at_mut` gives two halves: the plugin stays borrowed
 //! while the [`AudioThread`] is used, and the main-thread calls go through the `&mut Plugin` that came with it.
 //! [`deactivate`](Plugin::deactivate) takes the role itself, so no block is running when `setActive(false)` is
@@ -49,7 +49,7 @@
 //! # Panics
 //!
 //! Dropping a `Plugin` never panics for its own thread's role: a thread that is both the plugin's main thread
-//! and its audio thread takes the role with [`Plugin::enter_here`], whose [`AudioThread`] keeps the plugin
+//! and its audio thread takes the role with [`Plugin::enter_on_main_thread`], whose [`AudioThread`] keeps the plugin
 //! borrowed, so the borrow keeps the plugin from being dropped or moved by name. A plugin swapped out of the
 //! returned `&mut Plugin` (`mem::replace`, `mem::swap`) and dropped while the role is held is torn down when
 //! the role ends: the [`AudioThread`]'s drop, on that thread, stops processing if it was started, deactivates
@@ -62,7 +62,7 @@
 //! use tutti_vst3::plugin::{Active, Plugin, Processor};
 //!
 //! fn drop_while_held(mut plugin: Plugin<Active>, mut processor: Processor) {
-//!     let (audio, _plugin) = plugin.enter_here(&mut processor).unwrap();
+//!     let (audio, _plugin) = plugin.enter_on_main_thread(&mut processor).unwrap();
 //!     drop(plugin); // error[E0505]: the `AudioThread` keeps the plugin borrowed
 //!     drop(audio);
 //! }
@@ -74,7 +74,7 @@
 //! use tutti_vst3::plugin::{Active, Plugin, Processor};
 //!
 //! fn drop_after_the_half_is_dropped(mut plugin: Plugin<Active>, mut processor: Processor) {
-//!     let (audio, half) = plugin.enter_here(&mut processor).unwrap();
+//!     let (audio, half) = plugin.enter_on_main_thread(&mut processor).unwrap();
 //!     let _ = half;
 //!     drop(plugin); // error[E0505]: the `AudioThread` still lives
 //!     drop(audio);
@@ -85,7 +85,7 @@
 //! use tutti_vst3::plugin::{Active, Plugin, Processor};
 //!
 //! fn close_while_held(mut plugin: Plugin<Active>, mut processor: Processor) {
-//!     let (audio, _plugin) = plugin.enter_here(&mut processor).unwrap();
+//!     let (audio, _plugin) = plugin.enter_on_main_thread(&mut processor).unwrap();
 //!     let _ = plugin.close(); // error[E0505]
 //!     drop(audio);
 //! }
@@ -95,7 +95,7 @@
 //! use tutti_vst3::plugin::{Active, Plugin, Processor};
 //!
 //! fn move_while_held(mut plugin: Plugin<Active>, mut processor: Processor) {
-//!     let (audio, _plugin) = plugin.enter_here(&mut processor).unwrap();
+//!     let (audio, _plugin) = plugin.enter_on_main_thread(&mut processor).unwrap();
 //!     let moved = plugin; // error[E0505]
 //!     drop(audio);
 //!     drop(moved);
@@ -143,7 +143,7 @@ use crate::bus::{
 use crate::callbacks::{
     ConnectionProxy, ContextObject, Handler, HostContext, MainState, Plain, WithExchange,
 };
-use crate::error::{Error, ErrorKind, Failed, Operation};
+use crate::error::{Call, Error, ErrorKind, Failed};
 use crate::events::{ContextRequirements, EventCapacity};
 use crate::exchange::Exchange;
 use crate::ext::automation_state::PluginAutomationState;
@@ -330,7 +330,7 @@ pub(crate) struct Role {
     refused_changes: tutti_rt_metrics::SharedCounter<Losses>,
     refused_blocks: tutti_rt_metrics::SharedCounter<Losses>,
     state: Mutex<RoleState>,
-    /// A plugin dropped on its own thread while that thread holds the role through `enter_here`, until the
+    /// A plugin dropped on its own thread while that thread holds the role through `enter_on_main_thread`, until the
     /// `AudioThread` that holds it ends.
     parked: crate::parked::Parked<Box<Inner>>,
 }
@@ -400,7 +400,7 @@ impl<S: State> fmt::Debug for Plugin<S> {
 }
 
 fn creating(kind: ErrorKind, reason: &'static str) -> Error {
-    Error::new(Operation::CreatePlugin, kind, reason)
+    Error::new(Call::CreatePlugin, kind, reason)
 }
 
 /// Reads the plugin's parameter ids from `controller`; sorted and without repeats. An item that is not a
@@ -410,13 +410,13 @@ fn read_param_ids(controller: &ComPtr<IEditController>) -> Result<Vec<u32>, Erro
     let count = unsafe { controller.getParameterCount() };
     let Ok(count) = usize::try_from(count) else {
         return Err(Error::malformed(
-            Operation::ParamsInfo,
+            Call::ParamsInfo,
             "the controller counted a negative number of parameters",
         ));
     };
     if count > MAX_PARAMS {
         return Err(Error::malformed(
-            Operation::ParamsInfo,
+            Call::ParamsInfo,
             "the controller counted more parameters than any host supports",
         ));
     }
@@ -450,7 +450,7 @@ pub(crate) fn create(
         .class_info(class)
         .map_err(|error| match error.kind() {
             ErrorKind::NotFound => Error::new(
-                Operation::CreatePlugin,
+                Call::CreatePlugin,
                 ErrorKind::NotFound,
                 "the factory lists no such class",
             ),
@@ -480,12 +480,8 @@ pub(crate) fn create(
         };
         // SAFETY: `[UI-thread & Created]`.
         let r = unsafe { component.setIoMode(raw) };
-        crate::tresult::ok_or_not_implemented(
-            Operation::SetIoMode,
-            r,
-            "the plugin refused the io mode",
-        )
-        .map_err(|e| e.in_operation(Operation::CreatePlugin).with_tresult(r))?;
+        crate::tresult::ok_or_not_implemented(Call::SetIoMode, r, "the plugin refused the io mode")
+            .map_err(|e| e.in_call(Call::CreatePlugin).with_tresult(r))?;
     }
 
     // `getControllerClassId` is `[UI-thread & Created]`: after `setIoMode`, before `initialize`. Only
@@ -553,7 +549,7 @@ pub(crate) fn create(
     if read(r) != Reading::Ok {
         // "If the method does NOT return kResultOk, the object is released": no `terminate`.
         return Err(refusal(
-            Operation::CreatePlugin,
+            Call::CreatePlugin,
             r,
             "the component's initialize did not answer kResultOk",
         ));
@@ -635,7 +631,7 @@ impl Inner {
             let r = unsafe { base.initialize(context) };
             if read(r) != Reading::Ok {
                 return Err(refusal(
-                    Operation::CreatePlugin,
+                    Call::CreatePlugin,
                     r,
                     "the controller's initialize did not answer kResultOk",
                 ));
@@ -673,7 +669,7 @@ impl Inner {
                 // (`destroy` clears it).
                 let r = unsafe { controller.ptr.setComponentHandler(handler.as_ptr()) };
                 only_ok(
-                    Operation::CreatePlugin,
+                    Call::CreatePlugin,
                     r,
                     "the controller refused the component handler",
                 )?;
@@ -723,7 +719,7 @@ impl Inner {
         });
         if !ok1 {
             return Err(refusal(
-                Operation::Connect,
+                Call::Connect,
                 r,
                 "the component's connect did not answer kResultTrue",
             ));
@@ -733,7 +729,7 @@ impl Inner {
             .controller
             .link(face(&proxies.controller), component_cp, self.main);
         only_ok(
-            Operation::Connect,
+            Call::Connect,
             r,
             "the controller's connect did not answer kResultTrue",
         )?;
@@ -808,7 +804,7 @@ impl Inner {
         };
         let busy = || {
             Error::new(
-                Operation::Deactivate,
+                Call::Deactivate,
                 ErrorKind::Busy,
                 "the audio-thread role is held",
             )
@@ -844,7 +840,7 @@ impl Inner {
         self.layout = None;
         Ok((read(result) != Reading::Ok).then(|| {
             refusal(
-                Operation::Deactivate,
+                Call::Deactivate,
                 result,
                 "the plugin refused setActive(false)",
             )
@@ -879,7 +875,7 @@ impl Inner {
             }
         }
         if wait && self.role.is_some() && self.shared.holds_via_enter() {
-            // This thread holds the role through `enter_here` and the plugin was taken out of the `&mut Plugin`
+            // This thread holds the role through `enter_on_main_thread` and the plugin was taken out of the `&mut Plugin`
             // that came with it (`mem::replace`, `mem::swap`): waiting for the role could never end, and
             // destroying the instance under a live `AudioThread` would be a use after free. The teardown is
             // deferred to the end of that `AudioThread`, which runs on this thread. An `AudioThread` that
@@ -1213,7 +1209,7 @@ impl fmt::Debug for RawInterface<'_> {
 // ---- reading the buses ----
 
 /// A bus index as the C ABI's `int32`.
-fn bus_index(operation: Operation, index: usize) -> Result<int32, Error> {
+fn bus_index(operation: Call, index: usize) -> Result<int32, Error> {
     int32::try_from(index).map_err(|_| {
         Error::new(
             operation,
@@ -1246,7 +1242,7 @@ impl Inner {
         };
         usize::try_from(n).map_err(|_| {
             Error::malformed(
-                Operation::BusInfo,
+                Call::BusInfo,
                 "the component counted a negative number of buses",
             )
         })
@@ -1258,7 +1254,7 @@ impl Inner {
         direction: Direction,
         index: usize,
     ) -> Result<BusInfo, Error> {
-        let op = Operation::BusInfo;
+        let op = Call::BusInfo;
         // SAFETY: an all-zero `BusInfo` is valid plain data.
         let mut raw: RawBusInfo = unsafe { std::mem::zeroed() };
         // SAFETY: `raw` is the plugin's out-parameter.
@@ -1295,7 +1291,7 @@ impl Inner {
     }
 
     fn arrangement(&self, direction: Direction, index: usize) -> Result<SpeakerMask, Error> {
-        let index = bus_index(Operation::SetBusArrangements, index)?;
+        let index = bus_index(Call::SetBusArrangements, index)?;
         let mut raw = 0u64;
         // SAFETY: `raw` is the plugin's out-parameter.
         let r = unsafe {
@@ -1303,7 +1299,7 @@ impl Inner {
                 .getBusArrangement(direction_raw(direction), index, &mut raw)
         };
         only_ok(
-            Operation::SetBusArrangements,
+            Call::SetBusArrangements,
             r,
             "the plugin declined to give a bus arrangement",
         )?;
@@ -1316,7 +1312,7 @@ impl Inner {
             let count = self.bus_count(media, direction)?;
             if count > MAX_BUSES {
                 return Err(Error::malformed(
-                    Operation::BusInfo,
+                    Call::BusInfo,
                     "the component counted more buses than any host supports",
                 ));
             }
@@ -1394,7 +1390,7 @@ impl Inner {
         };
         if !supported {
             return Err(Error::new(
-                Operation::Configure,
+                Call::Configure,
                 ErrorKind::Unsupported,
                 "the plugin does not process samples of this type",
             ));
@@ -1410,7 +1406,7 @@ impl Inner {
             },
             maxSamplesPerBlock: i32::try_from(setup.max_block.get()).map_err(|_| {
                 Error::new(
-                    Operation::Configure,
+                    Call::Configure,
                     ErrorKind::InvalidInput,
                     "the largest block is above i32::MAX",
                 )
@@ -1419,11 +1415,7 @@ impl Inner {
         };
         // SAFETY: `raw` is valid for the call.
         let r = unsafe { self.processor().setupProcessing(&mut raw) };
-        only_ok(
-            Operation::Configure,
-            r,
-            "the plugin refused setupProcessing",
-        )?;
+        only_ok(Call::Configure, r, "the plugin refused setupProcessing")?;
         self.configured = Some(Configured {
             setup,
             f32_ok,
@@ -1437,7 +1429,7 @@ impl Inner {
         // SAFETY: `[UI-thread & Setup Done]`.
         let n = unsafe { self.processor().getLatencySamples() };
         Latency::new(Samples::new(n as usize))
-            .ok_or_else(|| Error::malformed(Operation::Latency, "the latency is not a latency"))
+            .ok_or_else(|| Error::malformed(Call::Latency, "the latency is not a latency"))
     }
 
     fn activate(
@@ -1445,7 +1437,7 @@ impl Inner {
         events: EventCapacity,
         changes: ChangeCapacity,
     ) -> Result<Arc<Role>, Error> {
-        let op = Operation::Activate;
+        let op = Call::Activate;
         let Some(configured) = self.configured else {
             return Err(Error::new(
                 op,
@@ -1584,7 +1576,7 @@ impl<S: PreActive> Plugin<S> {
     /// [`ErrorKind::Malformed`] when the count is negative.
     pub fn buses(&self, media: MediaType, direction: Direction) -> Result<Buses<'_>, Error> {
         Ok(Buses::new(
-            Operation::BusInfo,
+            Call::BusInfo,
             Ok(self.inner.bus_count(media, direction)?),
             BusSource {
                 inner: &self.inner,
@@ -1608,7 +1600,7 @@ impl<S: PreActive> Plugin<S> {
     ) -> Result<BusInfo, Error> {
         if index >= self.inner.bus_count(media, direction)? {
             return Err(Error::new(
-                Operation::BusInfo,
+                Call::BusInfo,
                 ErrorKind::NotFound,
                 "the plugin has no such bus",
             ));
@@ -1625,7 +1617,7 @@ impl<S: PreActive> Plugin<S> {
     pub fn routing_info(&self, routing: &RoutingInfo) -> Result<RoutingInfo, Error> {
         let mut input = RawRouting {
             mediaType: media_raw(routing.media),
-            busIndex: bus_index(Operation::BusInfo, routing.bus as usize)?,
+            busIndex: bus_index(Call::BusInfo, routing.bus as usize)?,
             channel: routing
                 .channel
                 .and_then(|c| i32::try_from(c).ok())
@@ -1645,13 +1637,13 @@ impl<S: PreActive> Plugin<S> {
                     1 => MediaType::Event,
                     _ => {
                         return Err(Error::malformed(
-                            Operation::BusInfo,
+                            Call::BusInfo,
                             "a routing names a media type that does not exist",
                         ));
                     }
                 };
                 let bus = u32::try_from(output.busIndex).map_err(|_| {
-                    Error::malformed(Operation::BusInfo, "a routing names a negative bus")
+                    Error::malformed(Call::BusInfo, "a routing names a negative bus")
                 })?;
                 let mut out = RoutingInfo::new(media, bus);
                 if output.channel >= 0 {
@@ -1660,11 +1652,11 @@ impl<S: PreActive> Plugin<S> {
                 Ok(out)
             }
             Reading::Other => Err(refusal(
-                Operation::BusInfo,
+                Call::BusInfo,
                 r,
                 "the plugin answered a tresult outside the set",
             )),
-            _ => Err(refusal(Operation::BusInfo, r, "the plugin gave no route")),
+            _ => Err(refusal(Call::BusInfo, r, "the plugin gave no route")),
         }
     }
 
@@ -1699,7 +1691,7 @@ impl<S: PreActive> Plugin<S> {
             int32::try_from(outputs.len()),
         ) else {
             return Err(Error::new(
-                Operation::SetBusArrangements,
+                Call::SetBusArrangements,
                 ErrorKind::InvalidInput,
                 "too many buses",
             ));
@@ -1709,7 +1701,7 @@ impl<S: PreActive> Plugin<S> {
             || self.inner.bus_count(MediaType::Audio, Direction::Output)? != outputs.len()
         {
             return Err(Error::new(
-                Operation::SetBusArrangements,
+                Call::SetBusArrangements,
                 ErrorKind::InvalidInput,
                 "the arrangements are not one per audio bus of the plugin",
             ));
@@ -1726,7 +1718,7 @@ impl<S: PreActive> Plugin<S> {
             Reading::Ok => Ok(ProposalReply::Accepted),
             Reading::False => Ok(ProposalReply::Adapted),
             _ => Err(refusal(
-                Operation::SetBusArrangements,
+                Call::SetBusArrangements,
                 r,
                 "the plugin refused the bus arrangements",
             )),
@@ -1769,7 +1761,7 @@ impl<S: PreActive> Plugin<S> {
         index: usize,
         active: bool,
     ) -> Result<(), Error> {
-        let index_raw = bus_index(Operation::ActivateBus, index)?;
+        let index_raw = bus_index(Call::ActivateBus, index)?;
         // SAFETY: `[UI-thread]`.
         let r = unsafe {
             self.inner.component().activateBus(
@@ -1780,7 +1772,7 @@ impl<S: PreActive> Plugin<S> {
             )
         };
         only_ok(
-            Operation::ActivateBus,
+            Call::ActivateBus,
             r,
             "the plugin refused to (de)activate the bus",
         )?;
@@ -1808,7 +1800,7 @@ impl Plugin<Inactive> {
     ///
     /// # Errors
     ///
-    /// `Operation::Configure`: [`ErrorKind::Unsupported`] when the plugin cannot process `F`;
+    /// "configure the plugin": [`ErrorKind::Unsupported`] when the plugin cannot process `F`;
     /// [`ErrorKind::Refused`] when `setupProcessing` does not answer `kResultOk`. The plugin comes back in
     /// the [`Failed`].
     pub fn configure<F: Float>(
@@ -1910,7 +1902,7 @@ impl Plugin<SetUp> {
     ///
     /// # Errors
     ///
-    /// `Operation::Activate`: [`ErrorKind::InvalidInput`] for a capacity the memory cannot hold,
+    /// "activate": [`ErrorKind::InvalidInput`] for a capacity the memory cannot hold,
     /// [`ErrorKind::Refused`] when `setActive(true)` does not answer `kResultOk`, [`ErrorKind::Malformed`]
     /// for a bus or parameter the plugin described badly. The plugin comes back as [`SetUp`].
     pub fn activate(
@@ -1953,7 +1945,7 @@ impl Plugin<Active> {
     /// use tutti_vst3::plugin::{Active, Plugin, Processor};
     ///
     /// fn block(plugin: &mut Plugin<Active>, processor: &mut Processor) -> Result<(), tutti_vst3::Error> {
-    ///     let (mut audio, plugin) = plugin.enter_here(processor)?;
+    ///     let (mut audio, plugin) = plugin.enter_on_main_thread(processor)?;
     ///     if !audio.is_processing() {
     ///         audio.start_processing()?;
     ///     }
@@ -1963,14 +1955,14 @@ impl Plugin<Active> {
     /// }
     /// # let _ = block;
     /// ```
-    pub fn enter_here<'a>(
+    pub fn enter_on_main_thread<'a>(
         &'a mut self,
         processor: &'a mut Processor,
     ) -> Result<(AudioThread<'a>, &'a mut Plugin<Active>), Error> {
         let own = matches!(&self.inner.role, Some(role) if Arc::ptr_eq(role, &processor.role));
         if !own {
             return Err(Error::new(
-                Operation::Enter,
+                Call::Enter,
                 ErrorKind::InvalidInput,
                 "the processor belongs to another plugin or activation",
             ));
@@ -1995,7 +1987,7 @@ impl Plugin<Active> {
     /// # Errors
     ///
     /// [`ErrorKind::Busy`] when the calling thread forgot (`mem::forget`) an [`AudioThread`] of this plugin: one of
-    /// [`enter_here`](Self::enter_here) keeps the plugin borrowed, so the call does not compile while it lives.
+    /// [`enter_on_main_thread`](Self::enter_on_main_thread) keeps the plugin borrowed, so the call does not compile while it lives.
     pub fn deactivate(self) -> Result<Plugin<SetUp>, Failed<Active>> {
         let mut this = self;
         match this.inner.deactivate(true, None) {
@@ -2059,7 +2051,7 @@ impl Plugin<Active> {
             .map(AudioBusLayout::arrangement)
             .ok_or_else(|| {
                 Error::new(
-                    Operation::SetBusArrangements,
+                    Call::SetBusArrangements,
                     ErrorKind::NotFound,
                     "the plugin has no such bus",
                 )
@@ -2078,7 +2070,7 @@ impl Plugin<Active> {
         bus: usize,
         latency: Latency,
     ) -> Result<(), Error> {
-        let op = Operation::SetPresentationLatency;
+        let op = Call::SetPresentationLatency;
         let Some(p) = self.inner.component().cast::<IAudioPresentationLatency>() else {
             return Err(Error::new(
                 op,
@@ -2117,7 +2109,7 @@ impl<S: Main> Plugin<S> {
     ///
     /// # Errors
     ///
-    /// A [`Failed`] (`Operation::Close`, [`ErrorKind::Busy`]) giving the plugin back while another thread
+    /// A [`Failed`] ("close the plugin", [`ErrorKind::Busy`]) giving the plugin back while another thread
     /// holds the [`AudioThread`], or this one forgot it: retry later. `Failed` is `!Send`; `?` converts it to
     /// an [`Error`] in a function that returns one (the plugin is then dropped), and
     /// [`into_inner`](Failed::into_inner) keeps it to retry.
@@ -2148,7 +2140,7 @@ impl<S: Main> Plugin<S> {
                 plugin: Plugin::wrap(inner),
                 text: "the plugin was not closed",
                 error: Error::new(
-                    Operation::Close,
+                    Call::Close,
                     ErrorKind::Busy,
                     "the plugin's audio-thread role is held or one of its host callbacks is running",
                 ),

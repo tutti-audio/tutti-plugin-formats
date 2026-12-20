@@ -2,18 +2,22 @@
 
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_units::Samples;
+use tutti_vst3::ErrorKind;
 use tutti_vst3::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput, SilenceFlags};
 use tutti_vst3::process::Process;
-use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_test_plugin::{GAIN_CLASS, kind};
 
-use crate::fixture::{FRAMES, rig};
+use crate::fixture::{FRAMES, call_of, rig};
 
 /// An output buffer's silence flags are the app's to read after the block: the plugin is sent none.
 #[test]
 fn an_outputs_silence_flags_are_not_sent_to_the_plugin() {
     let mut rig = rig::<f32>(GAIN_CLASS);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     let main = vec![0.5f32; 2 * FRAMES];
     let mut out = vec![0.0f32; 2 * FRAMES];
@@ -47,7 +51,11 @@ fn an_outputs_silence_flags_are_not_sent_to_the_plugin() {
 #[test]
 fn a_buffer_of_another_shape_than_its_bus_or_the_block_is_refused_uncalled() {
     let mut rig = rig::<f32>(GAIN_CLASS);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
     let _ = rig.lib.records();
     let samples = vec![0.5f32; 2 * FRAMES];
@@ -73,7 +81,7 @@ fn a_buffer_of_another_shape_than_its_bus_or_the_block_is_refused_uncalled() {
             )
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{name}");
-        assert_eq!(error.operation(), Operation::Process, "{name}");
+        assert_eq!(call_of(&error), "process a block", "{name}");
     };
     let (stereo, mono) = (ChannelCount::STEREO, ChannelCount::MONO);
     refused(

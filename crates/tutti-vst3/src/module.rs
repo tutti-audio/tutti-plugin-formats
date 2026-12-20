@@ -51,7 +51,7 @@
 //!
 //! # Errors
 //!
-//! Every error of this module has [`Operation::Open`]: [`ErrorKind::Io`] when the library cannot be found or
+//! Every error of this module has "open the module": [`ErrorKind::Io`] when the library cannot be found or
 //! loaded, [`ErrorKind::Incompatible`] when it is not a VST 3 module, [`ErrorKind::Refused`] when its entry hook
 //! answers `false`, [`ErrorKind::Malformed`] when `GetPluginFactory` answers null. The list is at
 //! [`Module::open`].
@@ -91,7 +91,7 @@ use tutti_vst3_sys::ComWrapper;
 use tutti_vst3_sys::Steinberg::IPluginFactory;
 
 use crate::callbacks::FactoryContext;
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::factory::Factory;
 use crate::parking::Lot;
 
@@ -244,7 +244,7 @@ fn io_error(
     reason: &'static str,
     source: impl std::error::Error + Send + Sync + 'static,
 ) -> Error {
-    Error::with_source(Operation::Open, kind, reason, source)
+    Error::with_source(Call::Open, kind, reason, source)
 }
 
 impl Module {
@@ -257,7 +257,7 @@ impl Module {
     ///
     /// # Errors
     ///
-    /// All have [`Operation::Open`]:
+    /// All have "open the module":
     ///
     /// - [`ErrorKind::Io`]: the path cannot be made absolute or resolved (it does not exist, or it holds a NUL, which no file name does), or the library
     ///   cannot be loaded (the file is not a library of this platform).
@@ -514,9 +514,9 @@ fn load(given: &Path, file: &Path, main: MainThreadMarker) -> Result<ModuleData,
     let has_entry = unsafe { library.get::<unsafe extern "C" fn()>(entry_name) }.is_ok();
     if mandatory && (!has_entry || exit.is_none()) {
         return Err(Error::new(
-            Operation::Open,
+            Call::Open,
             ErrorKind::Incompatible,
-            "the library has no module entry or exit hook: it is not a VST 3 module",
+            "the library has no module entry or exit hook, so it is not a VST 3 module",
         ));
     }
     // SAFETY: as above; the argument is the handle (Linux), the bundle (macOS) or none (Windows).
@@ -549,7 +549,7 @@ fn load(given: &Path, file: &Path, main: MainThreadMarker) -> Result<ModuleData,
     if entry_result == Some(false) {
         // The SDK's host leaks a library whose entry failed; the binding unloads it.
         return Err(Error::new(
-            Operation::Open,
+            Call::Open,
             ErrorKind::Refused,
             "the module's entry hook answered false",
         ));
@@ -573,7 +573,7 @@ fn load(given: &Path, file: &Path, main: MainThreadMarker) -> Result<ModuleData,
     let Some(factory) = NonNull::new(factory) else {
         run_exit(exit);
         return Err(Error::new(
-            Operation::Open,
+            Call::Open,
             ErrorKind::Malformed,
             "GetPluginFactory answered null",
         ));
@@ -626,7 +626,7 @@ fn release_slot(key: &SlotKey, slot: &Arc<PathSlot>) {
 pub mod bundle {
     use std::path::{Path, PathBuf};
 
-    use crate::error::{Error, ErrorKind, Operation};
+    use crate::error::{Call, Error, ErrorKind};
 
     use crate::search::{Os, join_in, stem_in};
 
@@ -715,7 +715,7 @@ pub mod bundle {
     ///
     /// # Errors
     ///
-    /// `Operation::Open`: [`ErrorKind::InvalidInput`] when `bundle` has no file name;
+    /// "open the module": [`ErrorKind::InvalidInput`] when `bundle` has no file name;
     /// [`ErrorKind::Unsupported`] on an architecture the layout does not name.
     pub fn module_binary(bundle: &Path) -> Result<PathBuf, Error> {
         let os = Os::current();
@@ -743,7 +743,7 @@ pub mod bundle {
     ///
     /// # Errors
     ///
-    /// `Operation::Open`: [`ErrorKind::InvalidInput`] when `bundle` has no file name;
+    /// "open the module": [`ErrorKind::InvalidInput`] when `bundle` has no file name;
     /// [`ErrorKind::Unsupported`] when `os` is not macOS and [`architectures`] names none.
     ///
     /// # Examples
@@ -790,7 +790,7 @@ pub mod bundle {
     ///
     /// # Errors
     ///
-    /// `Operation::Open`: [`ErrorKind::InvalidInput`] when `bundle` has no file name;
+    /// "open the module": [`ErrorKind::InvalidInput`] when `bundle` has no file name;
     /// [`ErrorKind::Unsupported`] when `os` is not macOS and `architecture` is `None`.
     ///
     /// # Examples
@@ -812,14 +812,14 @@ pub mod bundle {
     ) -> Result<PathBuf, Error> {
         let stem = stem_in(os, bundle).ok_or_else(|| {
             Error::new(
-                Operation::Open,
+                Call::Open,
                 ErrorKind::InvalidInput,
                 "the bundle path has no file name",
             )
         })?;
         let unsupported = || {
             Error::new(
-                Operation::Open,
+                Call::Open,
                 ErrorKind::Unsupported,
                 "the bundle layout names no directory for this architecture",
             )

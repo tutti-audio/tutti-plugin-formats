@@ -2,9 +2,9 @@
 
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 
+use tutti_vst3::ErrorKind;
 use tutti_vst3::ext::state::{MAX_BLOB_LEN, StateContext, StateType};
 use tutti_vst3::plugin::{Inactive, Plugin};
-use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_sys::Steinberg::{
     kInternalError, kInvalidArgument, kNotImplemented, kResultFalse, kResultOk,
 };
@@ -12,7 +12,7 @@ use tutti_vst3_test_plugin::{
     CONTROLLER_STATE, GAIN_CLASS, INSTRUMENT_CLASS, call, fault, kind, which,
 };
 
-use crate::fixture::{Lib, make};
+use crate::fixture::{Lib, call_of, make};
 
 fn gain() -> (Lib, Plugin<Inactive>) {
     let lib = Lib::new();
@@ -148,8 +148,8 @@ fn not_implemented_from_set_state_is_not_a_failure_and_a_refusal_is() {
         .load(&mut [1u8; 4].as_slice(), None)
         .unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation(), e.tresult()),
-        (ErrorKind::Refused, Operation::StateLoad, Some(kResultFalse))
+        (e.kind(), call_of(&e), e.tresult()),
+        (ErrorKind::Refused, "load the state", Some(kResultFalse))
     );
     lib.set_result(call::COMP_SET_STATE, 0);
     lib.set_result(call::CTRL_SET_STATE, kInternalError);
@@ -166,8 +166,8 @@ fn not_implemented_from_set_state_is_not_a_failure_and_a_refusal_is() {
             .unwrap_err()
     };
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Refused, Operation::StateSave)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Refused, "save the state")
     );
 }
 
@@ -258,10 +258,7 @@ fn a_writer_that_fails_is_the_cause_whatever_the_plugin_answered() {
         .state()
         .save_component(&mut FailingWriter)
         .unwrap_err();
-    assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Io, Operation::StateSave)
-    );
+    assert_eq!((e.kind(), call_of(&e)), (ErrorKind::Io, "save the state"));
 }
 
 #[test]
@@ -275,8 +272,8 @@ fn a_negative_or_null_read_is_named_and_the_stream_reads_nothing_more() {
         let blob = [7u8, 8, 9, 10];
         let e = plugin.state().load(&mut blob.as_slice(), None).unwrap_err();
         assert_eq!(
-            (e.kind(), e.operation()),
-            (kind, Operation::StateLoad),
+            (e.kind(), call_of(&e)),
+            (kind, "load the state"),
             "{bit:#x}: {e}"
         );
         // A refused stream reads nothing more.
@@ -295,8 +292,8 @@ fn a_stream_used_from_a_thread_of_the_plugins_own_is_refused_and_malformed() {
     let mut out = Cursor::new(Vec::new());
     let e = plugin.state().save_component(&mut out).unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Malformed, Operation::StateSave)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Malformed, "save the state")
     );
     assert!(
         out.get_ref().is_empty(),
@@ -307,8 +304,8 @@ fn a_stream_used_from_a_thread_of_the_plugins_own_is_refused_and_malformed() {
         .load(&mut [5u8; 4].as_slice(), None)
         .unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Malformed, Operation::StateLoad)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Malformed, "load the state")
     );
     assert_eq!(lib.received_state(which::COMPONENT).unwrap(), [] as [u8; 0]);
 }
@@ -529,8 +526,8 @@ fn a_plugin_that_reads_a_save_stream_or_writes_a_load_stream_is_malformed() {
         .save_component(&mut Cursor::new(Vec::new()))
         .unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Malformed, Operation::StateSave)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Malformed, "save the state")
     );
     assert_eq!(ops(&lib), [(READ, kNotImplemented, 0)]);
     lib.state_script(&[[0, WRITE, 4, 7]]);
@@ -539,8 +536,8 @@ fn a_plugin_that_reads_a_save_stream_or_writes_a_load_stream_is_malformed() {
         .load(&mut [1u8; 4].as_slice(), None)
         .unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Malformed, Operation::StateLoad)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Malformed, "load the state")
     );
 }
 
@@ -645,8 +642,8 @@ fn a_blob_over_the_bound_is_invalid_input_and_the_plugin_is_not_called() {
     let mut endless = std::io::repeat(7);
     let e = plugin.state().load(&mut endless, None).unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::InvalidInput, Operation::StateLoad)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::InvalidInput, "load the state")
     );
     assert!(lib.of_kind(kind::COMP_SET_STATE).is_empty());
     assert_eq!(MAX_BLOB_LEN, 256 << 20);

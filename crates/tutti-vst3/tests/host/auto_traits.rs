@@ -28,7 +28,7 @@ use tutti_vst3::plugin::{
 };
 use tutti_vst3::process::{OutChanges, OutChangesIter, OutEvents, OutEventsIter, Process};
 use tutti_vst3::search::SearchEnv;
-use tutti_vst3::{Error, ErrorKind, Failed, Operation};
+use tutti_vst3::{Error, ErrorKind, Failed};
 
 struct Probe<T>(PhantomData<T>);
 
@@ -103,7 +103,6 @@ fn the_processor_the_errors_and_the_plain_data_cross_threads() {
         FactoryInfo => (true, true);
         Error => (true, true);
         ErrorKind => (true, true);
-        Operation => (true, true);
         InstanceId => (true, true);
         HostEvent => (true, true);
         Notices => (true, true);

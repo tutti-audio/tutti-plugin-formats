@@ -7,7 +7,7 @@
 //! # Errors
 //!
 //! The kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) for an answer other than
-//! `kResultOk`; the error is [`Operation::AutomationState`].
+//! `kResultOk`; the error is "set the automation state".
 //!
 //! # Examples
 //!
@@ -25,7 +25,6 @@
 //! ```
 //!
 //! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-//! [`Operation::AutomationState`]: crate::Operation::AutomationState
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -34,7 +33,7 @@ use bitflags::bitflags;
 use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::Vst::{IAutomationState, IAutomationStateTrait};
 
-use crate::error::{Error, Operation};
+use crate::error::{Call, Error};
 use crate::plugin::{Main, Parts};
 use crate::tresult::only_ok;
 
@@ -83,12 +82,12 @@ impl<'a, C: Main> PluginAutomationState<'a, C> {
     /// # Errors
     ///
     /// The kind the plugin's `tresult` names ([`ErrorKind::Refused`](crate::ErrorKind::Refused) for
-    /// `kResultFalse`) when it answers other than `kResultOk`. The error is [`Operation::AutomationState`].
+    /// `kResultFalse`) when it answers other than `kResultOk`. The error is "set the automation state".
     pub fn set(&mut self, state: AutomationState) -> Result<(), Error> {
         // SAFETY: `[UI-thread & Connected]`, on the main thread.
         let r = unsafe { self.controller.setAutomationState(i32::from(state.bits())) };
         only_ok(
-            Operation::AutomationState,
+            Call::AutomationState,
             r,
             "the plugin refused the automation state",
         )

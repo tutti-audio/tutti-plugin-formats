@@ -8,7 +8,7 @@
 //!
 //! The kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) for an answer other than
 //! `kResultOk`; [`ErrorKind::Malformed`] for a prefetch support the header does not define. Every error is
-//! [`Operation::Prefetchable`].
+//! "read the prefetch support".
 //!
 //! # Examples
 //!
@@ -27,7 +27,6 @@
 //!
 //! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
 //! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
-//! [`Operation::Prefetchable`]: crate::Operation::Prefetchable
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -35,7 +34,7 @@ use std::marker::PhantomData;
 use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::Vst::{IPrefetchableSupport, IPrefetchableSupportTrait};
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::plugin::{Main, Parts};
 use crate::tresult::only_ok;
 
@@ -86,13 +85,13 @@ impl<'a, C: Main> PluginPrefetchable<'a, C> {
     ///
     /// The kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) when it answers other
     /// than `kResultOk`; [`ErrorKind::Malformed`] for a value above `kIsNotYetPrefetchable`. Every error is
-    /// [`Operation::Prefetchable`].
+    /// "read the prefetch support".
     pub fn get(&self) -> Result<Prefetchable, Error> {
         let mut raw = 0;
         // SAFETY: `[UI-thread & ...]`; `raw` is the plugin's out-parameter.
         let r = unsafe { self.component.getPrefetchableSupport(&mut raw) };
         only_ok(
-            Operation::Prefetchable,
+            Call::Prefetchable,
             r,
             "the plugin refused to say whether it can be prefetched",
         )?;
@@ -101,7 +100,7 @@ impl<'a, C: Main> PluginPrefetchable<'a, C> {
             1 => Ok(Prefetchable::Yes),
             2 => Ok(Prefetchable::NotYet),
             _ => Err(Error::new(
-                Operation::Prefetchable,
+                Call::Prefetchable,
                 ErrorKind::Malformed,
                 "the plugin gave a prefetch support the header does not define",
             )),

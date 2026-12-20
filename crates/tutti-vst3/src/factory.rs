@@ -22,8 +22,8 @@
 //!
 //! # Errors
 //!
-//! Reading a class list fails with [`Operation::ClassInfo`], the factory's own description with
-//! [`Operation::FactoryInfo`] and creating a plugin with [`Operation::CreatePlugin`]. The plugin side that breaks
+//! Reading a class list fails with "read a class", the factory's own description with
+//! "read the factory's information" and creating a plugin with "create the plugin". The plugin side that breaks
 //! the header is [`ErrorKind::Malformed`] (a negative count, text that is not text), a call it declines is
 //! [`ErrorKind::Refused`], and a class it cannot make is [`ErrorKind::NotFound`] or [`ErrorKind::Unsupported`].
 //! Each call lists its own.
@@ -65,7 +65,7 @@ use tutti_vst3_sys::Steinberg::{
 };
 
 use crate::bus::IoMode;
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::ext::walk::{Source, walk_type};
 use crate::host::Host;
 use crate::id::ClassId;
@@ -396,7 +396,7 @@ impl ClassInfo {
     }
 }
 
-fn malformed(operation: Operation, reason: &'static str) -> Error {
+fn malformed(operation: Call, reason: &'static str) -> Error {
     Error::malformed(operation, reason)
 }
 
@@ -447,7 +447,7 @@ impl<'m> Factory<'m> {
     ///
     /// # Errors
     ///
-    /// `Operation::FactoryInfo`: [`ErrorKind::Refused`] (or the kind the plugin's answer names) when the factory
+    /// "read the factory's information": [`ErrorKind::Refused`] (or the kind the plugin's answer names) when the factory
     /// does not answer `kResultOk`, [`ErrorKind::Malformed`] for text that is not UTF-8.
     ///
     /// # Examples
@@ -466,13 +466,13 @@ impl<'m> Factory<'m> {
         // SAFETY: `raw` is the plugin's out-parameter.
         let r = unsafe { self.factory.getFactoryInfo(&mut raw) };
         crate::tresult::only_ok(
-            Operation::FactoryInfo,
+            Call::FactoryInfo,
             r,
             "the factory declined to give its information",
         )?;
         let t = |bytes: &[std::ffi::c_char]| {
             text::utf8(bytes)
-                .ok_or_else(|| malformed(Operation::FactoryInfo, "the factory's text is not UTF-8"))
+                .ok_or_else(|| malformed(Call::FactoryInfo, "the factory's text is not UTF-8"))
         };
         Ok(FactoryInfo {
             vendor: t(&raw.vendor)?,
@@ -491,11 +491,11 @@ impl<'m> Factory<'m> {
     ///
     /// # Errors
     ///
-    /// The call itself fails with `Operation::ClassInfo` and [`ErrorKind::Malformed`] when the count is
-    /// negative, and with `Operation::FactoryInfo` as [`info`](Self::info) when the factory's own information
+    /// The call itself fails with "read a class" and [`ErrorKind::Malformed`] when the count is
+    /// negative, and with "read the factory's information" as [`info`](Self::info) when the factory's own information
     /// (whose vendor a class without one takes) cannot be read.
     ///
-    /// Each item fails with `Operation::ClassInfo`: [`ErrorKind::Refused`] (or the kind the plugin's answer
+    /// Each item fails with "read a class": [`ErrorKind::Refused`] (or the kind the plugin's answer
     /// names) when no call answers `kResultOk` for the index, [`ErrorKind::Malformed`] for text that is not
     /// UTF-8 (UTF-16 with an unpaired surrogate at the unicode tier) or a negative cardinality.
     ///
@@ -520,13 +520,13 @@ impl<'m> Factory<'m> {
         let count = unsafe { self.factory.countClasses() };
         let Ok(len) = usize::try_from(count) else {
             return Err(malformed(
-                Operation::ClassInfo,
+                Call::ClassInfo,
                 "the factory counted a negative number of classes",
             ));
         };
         let vendor = self.info()?.vendor;
         Ok(ClassInfos::new(
-            Operation::ClassInfo,
+            Call::ClassInfo,
             Ok(len),
             ClassSource {
                 factory: self,
@@ -549,7 +549,7 @@ impl<'m> Factory<'m> {
             }
         }
         Err(Error::new(
-            Operation::ClassInfo,
+            Call::ClassInfo,
             ErrorKind::NotFound,
             "the factory lists no class with this id",
         ))
@@ -564,9 +564,9 @@ impl<'m> Factory<'m> {
     ///
     /// # Errors
     ///
-    /// `Operation::CreatePlugin`, except that a refused `connect` (either of the two
-    /// connections of a two-component plugin) is `Operation::Connect`, and a controller whose parameters
-    /// cannot be listed has `Operation::ParamsInfo`:
+    /// "create the plugin", except that a refused `connect` (either of the two
+    /// connections of a two-component plugin) is "connect the components", and a controller whose parameters
+    /// cannot be listed has "read a parameter":
     ///
     /// - [`ErrorKind::NotFound`] for an id the factory does not list or cannot create (also for the controller's class
     ///   of a two-component plugin). The class's [`ClassInfo`] is read first, as [`class_info`](Self::class_info)
@@ -610,7 +610,7 @@ impl<'m> Factory<'m> {
     /// One class, as the SDK reads it: `getClassInfoUnicode`, and where the factory does not answer
     /// `kResultOk` for that index, `getClassInfo2`, and then `getClassInfo`.
     fn read_class(&self, index: i32, vendor: &str) -> Result<ClassInfo, Error> {
-        let op = Operation::ClassInfo;
+        let op = Call::ClassInfo;
         let utf8 = |b: &[std::ffi::c_char]| {
             text::utf8(b).ok_or_else(|| malformed(op, "a class's text is not UTF-8"))
         };
@@ -698,7 +698,7 @@ impl<'m> Factory<'m> {
             Reading::Ok => {}
             Reading::False => {
                 return Err(Error::new(
-                    Operation::CreatePlugin,
+                    Call::CreatePlugin,
                     ErrorKind::NotFound,
                     "the factory has no such class",
                 )
@@ -706,7 +706,7 @@ impl<'m> Factory<'m> {
             }
             Reading::NoInterface => {
                 return Err(Error::new(
-                    Operation::CreatePlugin,
+                    Call::CreatePlugin,
                     ErrorKind::Unsupported,
                     "the class does not offer the interface asked for",
                 )
@@ -714,7 +714,7 @@ impl<'m> Factory<'m> {
             }
             _ => {
                 return Err(crate::tresult::refusal(
-                    Operation::CreatePlugin,
+                    Call::CreatePlugin,
                     r,
                     "the factory could not create the class",
                 ));
@@ -723,7 +723,7 @@ impl<'m> Factory<'m> {
         // SAFETY: `kResultOk` with a non-null pointer is an owned reference to an `I`.
         unsafe { ComPtr::from_raw(obj.cast()) }.ok_or_else(|| {
             Error::malformed(
-                Operation::CreatePlugin,
+                Call::CreatePlugin,
                 "createInstance answered kResultOk with a null object",
             )
         })
@@ -748,7 +748,7 @@ impl Source for ClassSource<'_, '_> {
 
     fn read(&mut self, index: usize) -> Result<ClassInfo, Error> {
         let index = i32::try_from(index)
-            .map_err(|_| malformed(Operation::ClassInfo, "a class index does not fit an int32"))?;
+            .map_err(|_| malformed(Call::ClassInfo, "a class index does not fit an int32"))?;
         self.factory.read_class(index, &self.vendor)
     }
 }

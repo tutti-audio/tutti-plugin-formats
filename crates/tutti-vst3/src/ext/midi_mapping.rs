@@ -24,7 +24,7 @@
 //!
 //! # Errors
 //!
-//! Calls fail with [`Operation::MidiMapping`] or [`Operation::MidiLearn`]. [`ErrorKind::Unsupported`] is a
+//! Calls fail with "read the MIDI mapping" or "send live MIDI input to the plugin". [`ErrorKind::Unsupported`] is a
 //! call whose interface the plugin does not have (it has the other generation), [`ErrorKind::InvalidInput`]
 //! the app's argument (a bus or channel that does not fit the header's `int32` and `int16`), and a plugin's
 //! answer other than `kResultOk` is the kind its `tresult` names ([`ErrorKind::Refused`] for `kInvalidArgument`
@@ -61,8 +61,6 @@
 //! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
 //! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
 //! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-//! [`Operation::MidiMapping`]: crate::Operation::MidiMapping
-//! [`Operation::MidiLearn`]: crate::Operation::MidiLearn
 
 use std::fmt;
 use std::iter::FusedIterator;
@@ -81,7 +79,7 @@ use tutti_vst3_sys::Steinberg::Vst::{
 use tutti_vst3_sys::Steinberg::tresult;
 
 use crate::bus::Direction;
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::events::BusChannel;
 use crate::ext::walk::{MAX_ITEMS, channel_raw, index_raw};
 use crate::id::param_id;
@@ -251,7 +249,7 @@ pub enum MappingKind {
 }
 
 /// The answer of a live input call: `kResultOk` took it, `kResultFalse` did not.
-fn learned(op: Operation, r: tresult, reason: &'static str) -> Result<bool, Error> {
+fn learned(op: Call, r: tresult, reason: &'static str) -> Result<bool, Error> {
     match read(r) {
         Reading::Ok => Ok(true),
         Reading::False => Ok(false),
@@ -260,10 +258,10 @@ fn learned(op: Operation, r: tresult, reason: &'static str) -> Result<bool, Erro
 }
 
 fn malformed(reason: &'static str) -> Error {
-    Error::malformed(Operation::MidiMapping, reason)
+    Error::malformed(Call::MidiMapping, reason)
 }
 
-fn no_interface(op: Operation, reason: &'static str) -> Error {
+fn no_interface(op: Call, reason: &'static str) -> Error {
     Error::new(op, ErrorKind::Unsupported, reason)
 }
 
@@ -338,7 +336,7 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
         channel: BusChannel,
         controller: CtrlNumber,
     ) -> Result<ParamId, Error> {
-        let op = Operation::MidiMapping;
+        let op = Call::MidiMapping;
         let legacy = self
             .legacy
             .as_ref()
@@ -372,7 +370,7 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
     /// its parameter id is above `0x7FFFFFFF`, its bus index is negative, its channel above 15 or its
     /// controller number outside `0..130`.
     pub fn midi1_assignments(&self, direction: Direction) -> Result<Midi1Assignments, Error> {
-        let op = Operation::MidiMapping;
+        let op = Call::MidiMapping;
         let current = self
             .current
             .as_ref()
@@ -414,7 +412,7 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
     ///
     /// As [`midi1_assignments`](Self::midi1_assignments), but an item cannot have a controller out of range.
     pub fn midi2_assignments(&self, direction: Direction) -> Result<Midi2Assignments, Error> {
-        let op = Operation::MidiMapping;
+        let op = Call::MidiMapping;
         let current = self
             .current
             .as_ref()
@@ -577,7 +575,7 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
         channel: BusChannel,
         controller: CtrlNumber,
     ) -> Result<bool, Error> {
-        let op = Operation::MidiLearn;
+        let op = Call::MidiLearn;
         let legacy = self
             .legacy
             .as_ref()
@@ -600,7 +598,7 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
         channel: MidiChannel,
         controller: CtrlNumber,
     ) -> Result<bool, Error> {
-        let op = Operation::MidiLearn;
+        let op = Call::MidiLearn;
         let current = self
             .current
             .as_ref()
@@ -627,7 +625,7 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
         channel: MidiChannel,
         controller: Midi2Controller,
     ) -> Result<bool, Error> {
-        let op = Operation::MidiLearn;
+        let op = Call::MidiLearn;
         let current = self
             .current
             .as_ref()

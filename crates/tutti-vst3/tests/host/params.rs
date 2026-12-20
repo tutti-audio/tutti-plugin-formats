@@ -5,10 +5,10 @@ use tutti_vst3::ext::controller::{KnobMode, ParamFlags, ParamInfo};
 use tutti_vst3::host::HostEvent;
 use tutti_vst3::id::UnitId;
 use tutti_vst3::plugin::{Inactive, Plugin};
-use tutti_vst3::{Error, ErrorKind, Operation};
+use tutti_vst3::{Error, ErrorKind};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, ext, fault, host_call, kind, param};
 
-use crate::fixture::{Lib, Rig, make, rig_with_exts};
+use crate::fixture::{Lib, Rig, call_of, make, rig_with_exts};
 
 fn id(raw: u32) -> ParamId {
     ParamId::new(raw)
@@ -106,7 +106,7 @@ fn a_bad_item_is_that_items_error_and_the_walk_continues() {
         for (i, item) in items.iter().enumerate() {
             if i == index {
                 let e = item.as_ref().unwrap_err();
-                assert_eq!(e.operation(), Operation::ParamsInfo, "{bit:#x}");
+                assert_eq!(call_of(e), "read a parameter", "{bit:#x}");
                 assert_eq!(e.kind(), ErrorKind::Malformed, "{bit:#x}: {e}");
             } else {
                 assert!(item.is_ok(), "{bit:#x}: item {i} is good");
@@ -124,8 +124,8 @@ fn a_negative_count_is_one_malformed_item_and_the_end() {
     assert_eq!(walk.len(), 1);
     let e = walk.next().unwrap().unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Malformed, Operation::ParamsInfo)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Malformed, "read a parameter")
     );
     assert!(walk.next().is_none());
     assert_eq!(walk.len(), 0);
@@ -234,11 +234,11 @@ fn a_value_the_plugin_refuses_is_refused_and_one_out_of_range_is_malformed() {
     let mut params = plugin.params().unwrap();
     let e = params.set_value(id(1234), n(0.5)).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Refused);
-    assert_eq!(e.operation(), Operation::ParamsSetValue);
+    assert_eq!(call_of(&e), "set a parameter's value");
     lib.set_fault(fault::PARAM_NORMALIZED_NAN);
     let e = params.value(id(7)).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Malformed);
-    assert_eq!(e.operation(), Operation::ParamsValue);
+    assert_eq!(call_of(&e), "read a parameter's value");
     lib.set_fault(fault::PARAM_NORMALIZED_OUT_OF_RANGE);
     assert_eq!(
         params.value(id(7)).unwrap_err().kind(),
@@ -276,17 +276,17 @@ fn a_controller_that_echoes_the_hosts_value_is_not_an_edit() {
     assert_eq!(plugin.take_edits().len(), 1);
 }
 
-/// The plugin's own thread holds the role through `enter_here` while the app makes main-thread calls: they
+/// The plugin's own thread holds the role through `enter_on_main_thread` while the app makes main-thread calls: they
 /// are the main thread's, so the echo guard is on and nothing counts as misthreaded.
 #[test]
-fn the_echo_guard_holds_on_a_thread_that_holds_the_role_through_enter_here() {
+fn the_echo_guard_holds_on_a_thread_that_holds_the_role_through_enter_on_main_thread() {
     let Rig {
         mut processor,
         mut plugin,
         lib,
     } = rig_with_exts::<f32>(GAIN_CLASS, ext::EDIT_CONTROLLER2 | ext::HOST_EDITING);
     lib.set_fault(fault::ECHO_EDIT_IN_SET);
-    let (audio, half) = plugin.enter_here(&mut processor).unwrap();
+    let (audio, half) = plugin.enter_on_main_thread(&mut processor).unwrap();
     half.params().unwrap().set_value(id(7), n(0.5)).unwrap();
     assert_eq!(half.take_edits().len(), 0, "the echo is dropped");
     assert_eq!(half.counts().edits_lost.refused, 1, "and counted");
@@ -335,14 +335,14 @@ fn text_the_plugin_gets_wrong_is_malformed_and_text_the_host_cannot_send_is_refu
     lib.set_fault(fault::PARAM_TEXT_SURROGATE);
     let e = params.value_to_text(id(7), n(0.5)).unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Malformed, Operation::ParamsValueToText)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Malformed, "show a parameter's value as text")
     );
     lib.set_fault(fault::VALUE_BY_STRING_OUT_OF_RANGE);
     let e = params.text_to_value(id(7), "1").unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Malformed, Operation::ParamsTextToValue)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Malformed, "read a parameter's value from text")
     );
     lib.set_fault(0);
     let _ = lib.records();
@@ -370,8 +370,8 @@ fn to_plain_and_to_normalized_convert_by_the_plugins_figures() {
     lib.set_fault(fault::PLAIN_NOT_FINITE);
     let e = params.to_plain(id(7), n(0.25)).unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Malformed, Operation::ParamsConvert)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Malformed, "convert a parameter's value")
     );
     lib.set_fault(fault::NORMALIZED_OUT_OF_RANGE);
     assert_eq!(
@@ -462,8 +462,8 @@ fn a_controller_without_the_second_interface_is_unsupported() {
     let mut params = plugin.params().unwrap();
     let e = params.set_knob_mode(KnobMode::Circular).unwrap_err();
     assert_eq!(
-        (e.kind(), e.operation()),
-        (ErrorKind::Unsupported, Operation::ParamsKnobMode)
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Unsupported, "set the knob mode")
     );
     assert_eq!(
         params.open_help().unwrap_err().kind(),
@@ -552,8 +552,12 @@ fn a_controller_that_refuses_a_host_edit_is_refused_and_the_edit_is_not_begun_tw
         let mut params = plugin.params().unwrap();
         let e = params.begin_edit(id(13)).unwrap_err();
         assert_eq!(
-            (e.kind(), e.operation(), e.tresult()),
-            (ErrorKind::Refused, Operation::ParamsEdit, Some(answer))
+            (e.kind(), call_of(&e), e.tresult()),
+            (
+                ErrorKind::Refused,
+                "edit a parameter from the host",
+                Some(answer)
+            )
         );
         let e = params.end_edit(id(13)).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::Refused);
@@ -671,7 +675,10 @@ fn the_views_work_on_a_plugin_that_is_set_up_and_one_that_is_active() {
     params.set_value(id(7), n(0.75)).unwrap();
     assert_eq!(params.value(id(7)).unwrap(), n(0.75));
     // `getState` is callable while processing (`ivstcomponent.h`).
-    let (mut audio, half) = active.plugin.enter_here(&mut active.processor).unwrap();
+    let (mut audio, half) = active
+        .plugin
+        .enter_on_main_thread(&mut active.processor)
+        .unwrap();
     audio.start_processing().unwrap();
     half.state()
         .save_component(&mut Cursor::new(Vec::new()))

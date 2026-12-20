@@ -38,7 +38,7 @@ impl Processor {
     /// [`ErrorKind::Gone`] when the activation has ended, [`ErrorKind::Busy`] when the role is held,
     /// [`ErrorKind::MainThread`] when this is the plugin's own main thread: not transient, so a caller that
     /// gets it never gets anything else on that thread. A thread that is both main and audio thread (an offline
-    /// bounce) takes the role there with `Plugin::enter_here(&mut processor)`, whose [`AudioThread`] also keeps
+    /// bounce) takes the role there with `Plugin::enter_on_main_thread(&mut processor)`, whose [`AudioThread`] also keeps
     /// the plugin borrowed; an app whose audio callback runs on the plugin's own thread has the other remedy,
     /// to run the callback on another thread.
     pub fn enter(&mut self) -> Result<AudioThread<'_>, Error> {
@@ -55,23 +55,23 @@ impl Processor {
         let role = &*self.role;
         let Some(guard) = role.state.try_lock() else {
             return Err(Error::new(
-                Operation::Enter,
+                Call::Enter,
                 ErrorKind::Busy,
                 "the audio-thread role is held",
             ));
         };
         if guard.gone {
             return Err(Error::new(
-                Operation::Enter,
+                Call::Enter,
                 ErrorKind::Gone,
                 "the plugin was deactivated",
             ));
         }
         if thread == Thread::Audio && role.shared.main.is_current() {
             return Err(Error::new(
-                Operation::Enter,
+                Call::Enter,
                 ErrorKind::MainThread,
-                "this is the plugin's own thread: take the role here with Plugin::enter_here(&mut processor), or run the audio callback on another thread",
+                "this is the plugin's own thread, so take the role here with Plugin::enter_on_main_thread(&mut processor) or run the audio callback on another thread",
             ));
         }
         role.shared.hold(true);
@@ -112,13 +112,13 @@ impl Role {
 
 /// The audio-thread role, held: `[processing-thread]` calls.
 ///
-/// Made by [`Processor::enter`] (on another thread than the plugin's) or [`Plugin::enter_here`] (on the
+/// Made by [`Processor::enter`] (on another thread than the plugin's) or [`Plugin::enter_on_main_thread`] (on the
 /// plugin's own, borrowing it), released when dropped. Forgetting it leaves the role held for good (a
 /// deadlock, not undefined behaviour). It is `!Send`.
 pub struct AudioThread<'a> {
     pub(super) role: &'a Role,
     pub(super) guard: ManuallyDrop<MutexGuard<'a, RoleState>>,
-    /// Made by `enter_here`, on the plugin's own thread.
+    /// Made by `enter_on_main_thread`, on the plugin's own thread.
     pub(super) here: bool,
 }
 
@@ -129,7 +129,7 @@ pub(super) enum Thread {
     Plugin,
 }
 
-/// Marks the plugin's own thread as inside a call of its `enter_here` `AudioThread` into the plugin: a host
+/// Marks the plugin's own thread as inside a call of its `enter_on_main_thread` `AudioThread` into the plugin: a host
 /// callback the plugin makes there is the audio thread's, not the main thread's.
 struct AudioCall<'a>(Option<&'a Shared>);
 
@@ -164,7 +164,7 @@ impl Drop for AudioThread<'_> {
         // SAFETY: dropped once, here, and `self.guard` is not used again.
         unsafe { ManuallyDrop::drop(&mut self.guard) };
         // A plugin dropped on this thread while it held the role (one taken out of the `&mut Plugin` that
-        // `enter_here` returned) waits here: the role is free, and this is the plugin's own thread, so its
+        // `enter_on_main_thread` returned) waits here: the role is free, and this is the plugin's own thread, so its
         // teardown runs now, in the order a drop runs it.
         if self.here
             && let Some(inner) = self.role.parked.take()
@@ -197,7 +197,7 @@ impl AudioThread<'_> {
         let _call = AudioCall::begin(&self.role.shared, self.here);
         if self.guard.processing {
             return Err(Error::new(
-                Operation::StartProcessing,
+                Call::StartProcessing,
                 ErrorKind::AlreadyProcessing,
                 "the plugin is processing already",
             ));
@@ -205,7 +205,7 @@ impl AudioThread<'_> {
         // SAFETY: the role is held and not gone: the pointer is valid.
         let r = unsafe { self.role.plugin.com().setProcessing(1) };
         crate::tresult::ok_or_not_implemented(
-            Operation::StartProcessing,
+            Call::StartProcessing,
             r,
             "the plugin refused setProcessing(true)",
         )?;
@@ -222,7 +222,7 @@ impl AudioThread<'_> {
         let _call = AudioCall::begin(&self.role.shared, self.here);
         if !self.guard.processing {
             return Err(Error::new(
-                Operation::StopProcessing,
+                Call::StopProcessing,
                 ErrorKind::NotProcessing,
                 "the plugin is not processing",
             ));
@@ -230,7 +230,7 @@ impl AudioThread<'_> {
         // SAFETY: as in `start_processing`.
         let r = unsafe { self.role.plugin.com().setProcessing(0) };
         crate::tresult::ok_or_not_implemented(
-            Operation::StopProcessing,
+            Call::StopProcessing,
             r,
             "the plugin refused setProcessing(false)",
         )?;
@@ -251,7 +251,7 @@ impl AudioThread<'_> {
     ///
     /// # Errors
     ///
-    /// `Operation::Process`. [`ErrorKind::NotProcessing`] before `start_processing`.
+    /// "process a block". [`ErrorKind::NotProcessing`] before `start_processing`.
     /// [`ErrorKind::InvalidInput`], the plugin not called: a frame count above the largest block; a number
     /// of buffers that is not the number of active audio buses (an inactive bus is given the binding's own
     /// silent buffer), or channel counts that differ from `getBusInfo`; a buffer that does not hold `frames`; a sample type other
@@ -285,7 +285,7 @@ impl AudioThread<'_> {
 }
 
 fn invalid(reason: &'static str) -> Error {
-    Error::new(Operation::Process, ErrorKind::InvalidInput, reason)
+    Error::new(Call::Process, ErrorKind::InvalidInput, reason)
 }
 
 fn fit_error(fit: Fit) -> Error {
@@ -307,7 +307,7 @@ fn run_process<F: Float>(
 ) -> Result<(), Error> {
     if !guard.processing {
         return Err(Error::new(
-            Operation::Process,
+            Call::Process,
             ErrorKind::NotProcessing,
             "the plugin is not processing",
         ));
@@ -553,7 +553,7 @@ fn run_checked<F: Float>(
     }
     if read(r) != Reading::Ok {
         return Err(refusal(
-            Operation::Process,
+            Call::Process,
             r,
             "the plugin's process did not answer kResultOk",
         ));

@@ -3,7 +3,7 @@ error[E0505]: cannot move out of `plugin` because it is borrowed
   |
 3 | fn drop_while_held(mut plugin: Plugin<Active>, mut processor: Processor) {
   |                    ---------- binding `plugin` declared here
-4 |     let (audio, _plugin) = plugin.enter_here(&mut processor).unwrap();
+4 |     let (audio, _plugin) = plugin.enter_on_main_thread(&mut processor).unwrap();
   |                            ------ borrow of `plugin` occurs here
 5 |     drop(plugin);
   |          ^^^^^^ move out of `plugin` occurs here

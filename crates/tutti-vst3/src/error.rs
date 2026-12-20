@@ -1,10 +1,11 @@
-//! The crate's error: which operation was refused, and why.
+//! The crate's error: which call was refused, and why.
 //!
-//! [`Error`] carries an [`Operation`] (which VST 3 call or group of calls), an [`ErrorKind`] (what sort of
-//! failure: match on it to decide what to do), a fixed reason, the plugin's raw `tresult` when a call
-//! answered one and, when there is one, a source. `Display` is `"{operation}: {reason}"` and omits the
-//! source; walk [`source()`](std::error::Error::source) to print the cause (the loader's error for a library
-//! that would not load, an `io::Error` from a stream, a `Utf8Error`).
+//! [`Error`] carries an [`ErrorKind`] (what sort of failure: match on it to decide what to do), a reason, the
+//! plugin's raw `tresult` when a call answered one and, when there is one, a source. The reason is the whole
+//! text `Display` prints, `"<call>: <what happened>"` ("show the editor: the plugin refused"), so an error that
+//! passed through `?` still says which call failed; it omits the source. Walk
+//! [`source()`](std::error::Error::source) to print the cause (the loader's error for a library that would
+//! not load, an `io::Error` from a stream, a `Utf8Error`).
 //!
 //! The kinds name who is at fault:
 //!
@@ -53,18 +54,18 @@
 
 use std::error::Error as StdError;
 use std::fmt;
+use std::sync::OnceLock;
 
 use crate::plugin::{Plugin, State};
 
-/// The VST 3 call, or the group of calls, an [`Error`] is about.
+/// The VST 3 call, or the group of calls, an [`Error`] is about. Its `Display` is the start of the error's
+/// reason: every error says which call failed, so one that passes through `?` still names it.
 ///
 /// A variant is named for what it does, verb first for an action on the plugin (`Activate`, `SetIoMode`,
 /// `ActivateBus`) and by its subject first for a group of reads or writes of one thing (`ViewCreate`,
-/// `StateSave`, `ParamsInfo`); `Display` always says the action in words.
+/// `StateSave`, `ParamsInfo`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Operation {
+pub(crate) enum Call {
     /// Opening a module (`ModuleEntry`, `bundleEntry`, `InitDll`, `GetPluginFactory`).
     Open,
     /// Building a [`Host`](crate::host::Host).
@@ -189,7 +190,7 @@ pub enum Operation {
     ProgramDataLoad,
 }
 
-impl fmt::Display for Operation {
+impl fmt::Display for Call {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Open => "open the module",
@@ -278,7 +279,7 @@ pub enum ErrorKind {
     InvalidInput,
     /// [`Processor::enter`](crate::plugin::Processor::enter) on the plugin's own main thread. It is a setup
     /// error, not a transient one: take the role on this thread with
-    /// [`Plugin::enter_here`](crate::plugin::Plugin::enter_here)`(&mut processor)`, or run the audio callback on
+    /// [`Plugin::enter_on_main_thread`](crate::plugin::Plugin::enter_on_main_thread)`(&mut processor)`, or run the audio callback on
     /// another thread.
     MainThread,
     /// The library is not a VST 3 module this binding can use (no entry or exit hook, no `GetPluginFactory`). It ends
@@ -323,49 +324,58 @@ impl fmt::Display for ErrorKind {
     }
 }
 
-/// An operation the binding or the plugin refused.
+/// A call the binding or the plugin refused.
 ///
-/// See the crate-level error table for how to read it.
+/// An error is a [`kind`](Error::kind) (what to do about it), a [`reason`](Error::reason) (the whole text
+/// `Display` prints, `"<call>: <what happened>"`, for example `"show the editor: the plugin refused"`), the
+/// plugin's raw [`tresult`](Error::tresult) when a call answered one and, when there is one, a
+/// [`source`](std::error::Error::source). See the crate-level error table for how to read the kinds.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Error {
-    operation: Operation,
     kind: ErrorKind,
-    reason: &'static str,
+    call: Call,
+    what: &'static str,
+    /// `"{call}: {what}"`, built when first read: an error made on the audio thread allocates nothing.
+    reason: OnceLock<Box<str>>,
     tresult: Option<i32>,
     source: Option<Box<dyn StdError + Send + Sync>>,
 }
 
 impl Error {
-    pub(crate) fn new(operation: Operation, kind: ErrorKind, reason: &'static str) -> Self {
+    /// An error of `call`, whose reason is `"{call}: {what}"`: the call is a required argument, so a reason
+    /// without it cannot be written.
+    pub(crate) fn new(call: Call, kind: ErrorKind, what: &'static str) -> Self {
         Self {
-            operation,
             kind,
-            reason,
+            call,
+            what,
+            reason: OnceLock::new(),
             tresult: None,
             source: None,
         }
     }
 
     pub(crate) fn with_source(
-        operation: Operation,
+        call: Call,
         kind: ErrorKind,
-        reason: &'static str,
+        what: &'static str,
         source: impl StdError + Send + Sync + 'static,
     ) -> Self {
         Self {
             source: Some(Box::new(source)),
-            ..Self::new(operation, kind, reason)
+            ..Self::new(call, kind, what)
         }
     }
 
-    pub(crate) fn malformed(operation: Operation, reason: &'static str) -> Self {
-        Self::new(operation, ErrorKind::Malformed, reason)
+    pub(crate) fn malformed(call: Call, what: &'static str) -> Self {
+        Self::new(call, ErrorKind::Malformed, what)
     }
 
-    /// The same error named for `operation`.
-    pub(crate) fn in_operation(mut self, operation: Operation) -> Self {
-        self.operation = operation;
+    /// The same error for `call`.
+    pub(crate) fn in_call(mut self, call: Call) -> Self {
+        self.call = call;
+        self.reason = OnceLock::new();
         self
     }
 
@@ -374,22 +384,18 @@ impl Error {
         self
     }
 
-    /// The call the error is about.
-    #[must_use]
-    pub fn operation(&self) -> Operation {
-        self.operation
-    }
-
     /// The sort of failure.
     #[must_use]
     pub fn kind(&self) -> ErrorKind {
         self.kind
     }
 
-    /// The fixed text that says what went wrong: what `Display` prints after the operation.
+    /// The text that says which call failed and what went wrong, `"<call>: <what happened>"`: all of what
+    /// `Display` prints.
     #[must_use]
     pub fn reason(&self) -> &str {
         self.reason
+            .get_or_init(|| format!("{}: {}", self.call, self.what).into_boxed_str())
     }
 
     /// The raw `tresult` the plugin answered, for diagnosis, when the error is a plugin's answer. The value
@@ -402,7 +408,7 @@ impl Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.operation, self.reason)
+        write!(f, "{}: {}", self.call, self.what)
     }
 }
 
@@ -422,7 +428,7 @@ impl StdError for Error {
 /// [`AudioThread`](crate::plugin::AudioThread) (or this one forgot it) it fails with [`ErrorKind::Busy`]:
 /// retry later.
 ///
-/// `Display` prints the fixed text of the operation ("the plugin was not configured", "... activated",
+/// `Display` prints the fixed text of the call ("the plugin was not configured", "... activated",
 /// "... deactivated", "... closed") and the [source](StdError::source) is the [`Error`], so a printed chain
 /// shows the cause once. It holds a [`Plugin`], so it is `!Send`; `From<Failed<S>> for Error` drops the plugin
 /// and keeps the cause, which is `Send + Sync`.
@@ -477,5 +483,26 @@ impl<S: State> StdError for Failed<S> {
     // The cause is reported once, here: `Display` is the fixed text.
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         Some(&self.error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_reason_is_the_call_a_colon_and_what_happened_and_display_prints_it() {
+        let error = Error::new(Call::ViewCreate, ErrorKind::Refused, "the plugin refused");
+        assert_eq!(
+            error.reason(),
+            "create the editor's view: the plugin refused"
+        );
+        assert_eq!(error.to_string(), error.reason());
+        // Naming another call rewrites the reason, even after it was read.
+        let renamed = error.in_call(Call::ViewAttach);
+        assert_eq!(
+            renamed.reason(),
+            "attach the editor's view: the plugin refused"
+        );
     }
 }

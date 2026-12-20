@@ -12,7 +12,7 @@
 use std::fmt;
 use std::iter::FusedIterator;
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::events::BusChannel;
 
 /// The most items of one table a host lists, whatever count a plugin gives.
@@ -32,7 +32,7 @@ pub(crate) fn checked_count(
 }
 
 /// An index or a bus number as the `int32` the header takes: `InvalidInput` when it does not fit.
-pub(crate) fn index_raw(operation: Operation, index: u32) -> Result<i32, Error> {
+pub(crate) fn index_raw(operation: Call, index: u32) -> Result<i32, Error> {
     i32::try_from(index).map_err(|_| {
         Error::new(
             operation,
@@ -43,7 +43,7 @@ pub(crate) fn index_raw(operation: Operation, index: u32) -> Result<i32, Error> 
 }
 
 /// A bus channel as the `int16` the header takes: `InvalidInput` when it does not fit.
-pub(crate) fn channel_raw(operation: Operation, channel: BusChannel) -> Result<i16, Error> {
+pub(crate) fn channel_raw(operation: Call, channel: BusChannel) -> Result<i16, Error> {
     i16::try_from(channel.get()).map_err(|_| {
         Error::new(
             operation,
@@ -80,14 +80,14 @@ impl<V, S: Clone> Clone for Reader<'_, V, S> {
 /// The cursor over a [`Source`]. See the module docs.
 pub(crate) struct Walk<S> {
     source: S,
-    operation: Operation,
+    operation: Call,
     next: usize,
     len: usize,
     bad_count: Option<&'static str>,
 }
 
 impl<S> Walk<S> {
-    pub(crate) fn new(operation: Operation, count: Result<usize, &'static str>, source: S) -> Self {
+    pub(crate) fn new(operation: Call, count: Result<usize, &'static str>, source: S) -> Self {
         let (len, bad_count) = match count {
             Ok(len) => (len, None),
             Err(reason) => (0, Some(reason)),
@@ -158,7 +158,7 @@ macro_rules! walk_type {
 
         impl<$($lt),+> $name<$($lt),+> {
             pub(crate) fn new(
-                operation: $crate::error::Operation,
+                operation: $crate::error::Call,
                 count: ::std::result::Result<usize, &'static str>,
                 source: $source,
             ) -> Self {
@@ -201,7 +201,7 @@ macro_rules! walk_type {
 
         impl<'v, 'a, C> $name<'v, 'a, C> {
             pub(crate) fn new(
-                operation: $crate::error::Operation,
+                operation: $crate::error::Call,
                 count: ::std::result::Result<usize, &'static str>,
                 view: &'v $view<'a, C>,
                 state: $state,

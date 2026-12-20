@@ -22,9 +22,9 @@
 //!
 //! # Errors
 //!
-//! Building a message or an attribute list fails with [`Operation::Message`] and [`ErrorKind::InvalidInput`]
+//! Building a message or an attribute list fails with "build a message" and [`ErrorKind::InvalidInput`]
 //! (an empty or NUL-holding id or key, a string with a NUL). [`send`](PluginMessaging::send) fails with
-//! [`Operation::SendMessage`]: [`ErrorKind::Unsupported`] when the half has no `IConnectionPoint`, and the kind
+//! "send a message": [`ErrorKind::Unsupported`] when the half has no `IConnectionPoint`, and the kind
 //! the plugin's answer names when it does not answer `kResultOk` ([`ErrorKind::Refused`] for `kResultFalse`,
 //! `kInvalidArgument` and `kInternalError`; [`ErrorKind::WrongState`] for `kNotInitialized`;
 //! [`ErrorKind::OutOfMemory`] for `kOutOfMemory`; [`ErrorKind::Malformed`] for a code no header defines).
@@ -44,8 +44,6 @@
 //! # let _ = ping;
 //! ```
 //!
-//! [`Operation::Message`]: crate::Operation::Message
-//! [`Operation::SendMessage`]: crate::Operation::SendMessage
 //! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
 //! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
 //! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
@@ -60,7 +58,7 @@ use std::marker::PhantomData;
 use tutti_vst3_sys::Steinberg::Vst::{IConnectionPoint, IConnectionPointTrait};
 
 use crate::callbacks::{Item, LentMessage};
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Call, Error, ErrorKind};
 use crate::plugin::{Main, Parts};
 use crate::tresult::only_ok;
 
@@ -110,7 +108,7 @@ impl From<Vec<u8>> for Value {
 }
 
 fn invalid(reason: &'static str) -> Error {
-    Error::new(Operation::Message, ErrorKind::InvalidInput, reason)
+    Error::new(Call::Message, ErrorKind::InvalidInput, reason)
 }
 
 /// A name the C interface takes as a NUL-terminated string: not empty, no NUL.
@@ -164,7 +162,7 @@ impl Attributes {
     ///
     /// # Errors
     ///
-    /// With [`Operation::Message`], [`ErrorKind::InvalidInput`] when `key` is empty or has a NUL, or a
+    /// With "build a message", [`ErrorKind::InvalidInput`] when `key` is empty or has a NUL, or a
     /// [`Value::String`] has a NUL: the C interface cannot carry them. A float is carried as it is, NaN and
     /// infinities included (`setFloat` takes
     /// any `double`); a serde format that cannot write one fails on it.
@@ -264,7 +262,7 @@ impl Message {
     ///
     /// # Errors
     ///
-    /// With [`Operation::Message`], [`ErrorKind::InvalidInput`] when `id` is empty or has a NUL.
+    /// With "build a message", [`ErrorKind::InvalidInput`] when `id` is empty or has a NUL.
     pub fn new(id: &str) -> Result<Self, Error> {
         name(id, "a message's id is empty or has a NUL")?;
         Ok(Self {
@@ -283,7 +281,7 @@ impl Message {
     ///
     /// # Errors
     ///
-    /// With [`Operation::Message`], [`ErrorKind::InvalidInput`] when `id` is empty or has a NUL; the id is kept.
+    /// With "build a message", [`ErrorKind::InvalidInput`] when `id` is empty or has a NUL; the id is kept.
     pub fn set_id(&mut self, id: &str) -> Result<(), Error> {
         name(id, "a message's id is empty or has a NUL")?;
         id.clone_into(&mut self.id);
@@ -369,13 +367,13 @@ impl<'a, C: Main> PluginMessaging<'a, C> {
     ///
     /// # Errors
     ///
-    /// With [`Operation::SendMessage`], [`ErrorKind::Unsupported`] when the half has no `IConnectionPoint`, or no
+    /// With "send a message", [`ErrorKind::Unsupported`] when the half has no `IConnectionPoint`, or no
     /// such half exists (a plugin with no controller); [`ErrorKind::Refused`] (or the kind the answer names,
     /// see the module docs) when it does not answer `kResultOk`; [`ErrorKind::InvalidInput`] when the message
     /// cannot be turned into an `IMessage` (a message built by `Message::new` and the setters cannot fail
     /// here).
     pub fn send(&mut self, to: Side, message: &Message) -> Result<(), Error> {
-        let op = Operation::SendMessage;
+        let op = Call::SendMessage;
         let unsupported = || {
             Error::new(
                 op,
