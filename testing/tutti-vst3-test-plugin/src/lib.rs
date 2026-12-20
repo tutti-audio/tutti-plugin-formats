@@ -337,6 +337,7 @@ pub extern "C" fn tutti_test_reset() {
     controller::reset_values();
     blob::set_blob(0, None);
     blob::set_blob(1, None);
+    blob::set_script(Vec::new());
 }
 
 /// Copies the blob the last state call of `which` ([`which`]) read into `buf` (at most `cap` bytes) and
@@ -378,6 +379,32 @@ pub unsafe extern "C" fn tutti_test_state_late_write() -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn tutti_test_state_release() {
     blob::release_kept();
+}
+
+/// Sets the state script: `count` steps of four `i64`s `[phase, op, a, b]` each, run on the stream of every
+/// state call (phase 0 before the blob is read or written, 1 after). Ops: 0 `seek(a, mode b)`, 1 `tell`, 2
+/// `getStreamSize`, 3 `setStreamSize(a)`, 4 write `a` bytes of the value `b`, 5 read `a` bytes, 6
+/// `tell(nullptr)`. Each answer is a [`kind::STATE_OP`] record. [`tutti_test_reset`] clears it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_state_script(steps: *const i64, count: u32) {
+    let steps = if steps.is_null() || count == 0 {
+        Vec::new()
+    } else {
+        std::slice::from_raw_parts(steps as *const [i64; 4], count as usize).to_vec()
+    };
+    blob::set_script(steps);
+}
+
+/// Reads the message [`fault::MESSAGE_KEEP`] kept and records a [`kind::KEPT_MESSAGE`]; false if none is kept.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_kept_message_read() -> bool {
+    conn::read_kept()
+}
+
+/// Lets the kept message go.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_kept_message_release() {
+    conn::release_kept();
 }
 
 /// Writes the 16 bytes of the class id of [`class`] `index` to `out`; false for another index.

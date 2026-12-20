@@ -298,6 +298,13 @@ pub mod kind {
     /// One attribute of the stream's list: `a` the key (0 `StateType`, 1 `Name`, 2 `FileName`, 3
     /// `FilePathString`); `b` the `tresult` of `getString`; a text follows when it answered `kResultOk`.
     pub const STREAM_CONTEXT_ATTR: u32 = 91;
+    /// One operation of the state script (`tutti_test_state_script`): `a` the operation, `b` the `tresult`,
+    /// `c` the value it gave (a position, a size, or the bytes read), `x` the phase, `y` the argument.
+    pub const STATE_OP: u32 = 92;
+    /// A read of the message `MESSAGE_KEEP` kept: `a` the length of its id (-1 if `getMessageID` answered
+    /// null); `b` 1 if `getAttributes` answered non-null; `c` the attribute `int` (0 if unread); `y` the
+    /// `tresult` of `getInt`.
+    pub const KEPT_MESSAGE: u32 = 93;
 
     /// The result of a `tutti_test_host_call`: `a` the call kind (`host_call::*`); `b` the `tresult` (or
     /// one of the codes of the `host_call` module); `c` and `x`, `y` by call kind, see there.

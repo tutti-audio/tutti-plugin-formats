@@ -133,6 +133,9 @@ const SPECS: [Spec; COUNT] = [
     },
 ];
 
+/// Set by `beginEditFromHost` under `FLIP_FLAGS_ON_BEGIN`: "Mode" is automatable from then on.
+static FLIPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 const MODES: [&str; 4] = ["Off", "Low", "Mid", "High"];
 
 static VALUES: [AtomicU64; COUNT] = [
@@ -161,6 +164,7 @@ fn store(id: ParamID, v: f64) {
 
 /// Puts the parameters back to their defaults.
 pub(crate) fn reset_values() {
+    FLIPPED.store(false, Ordering::SeqCst);
     for (spec, v) in SPECS.iter().zip(&VALUES) {
         v.store(spec.default.to_bits(), Ordering::SeqCst);
     }
@@ -243,6 +247,10 @@ pub(crate) fn parameter_count(info: &Info) -> i32 {
     live(info);
     let n = if fault(crate::state::fault::PARAM_COUNT_NEGATIVE) {
         -3
+    } else if fault(crate::state::fault::PARAM_COUNT_HUGE) {
+        i32::MAX
+    } else if fault(crate::state::fault::PARAM_COUNT_ABOVE_CAP) {
+        (1 << 20) + 1
     } else {
         COUNT as i32
     };
@@ -261,9 +269,15 @@ pub(crate) unsafe fn parameter_info(info: &Info, index: i32, out: *mut Parameter
             if index == 2 && fault(crate::state::fault::PARAM_ID_HIGH) {
                 id = 0x8000_0000 + param::HIDDEN;
             }
+            if index == 4 && fault(crate::state::fault::PARAM_DUPLICATE_ID) {
+                id = param::MODE;
+            }
             let o = &mut *out;
             o.id = id;
             let mut title = utf16(spec.title);
+            if index == 3 && fault(crate::state::fault::PARAM_TITLE_EMPTY) {
+                title.clear();
+            }
             if index == 1 && fault(crate::state::fault::PARAM_TITLE_SURROGATE) {
                 title = utf16("Me");
                 title.push(0xD800);
@@ -279,11 +293,23 @@ pub(crate) unsafe fn parameter_info(info: &Info, index: i32, out: *mut Parameter
             o.defaultNormalizedValue =
                 if index == 4 && fault(crate::state::fault::PARAM_DEFAULT_OUT_OF_RANGE) {
                     1.5
+                } else if index == 4 && fault(crate::state::fault::PARAM_DEFAULT_MINUS_ONE) {
+                    -1.0
                 } else {
                     spec.default
                 };
-            o.unitId = spec.unit;
+            o.unitId = if index == 3 && fault(crate::state::fault::PARAM_UNIT_BELOW_MINUS_ONE) {
+                -5
+            } else {
+                spec.unit
+            };
             o.flags = spec.flags;
+            if index == 3 && fault(crate::state::fault::PARAM_FLAGS_UNDEFINED) {
+                o.flags |= 1 << 9;
+            }
+            if index == 3 && FLIPPED.load(Ordering::SeqCst) {
+                o.flags |= kCanAutomate;
+            }
             kResultOk
         }
         Some(_) if failing => kResultFalse,
@@ -359,6 +385,8 @@ pub(crate) unsafe fn string_by_value(
     live(info);
     let r = if out.is_null() || slot(id).is_none() {
         kInvalidArgument
+    } else if res(call::PARAM_STRING_BY_VALUE, kResultOk) != kResultOk {
+        res(call::PARAM_STRING_BY_VALUE, kResultOk)
     } else {
         let mut text = utf16(&shown(id, v));
         if fault(crate::state::fault::PARAM_TEXT_SURROGATE) {
@@ -390,7 +418,9 @@ pub(crate) unsafe fn value_by_string(
     } else {
         None
     };
+    let overridden = res(call::PARAM_VALUE_BY_STRING, kResultOk);
     let (r, v) = match (parsed, out.is_null()) {
+        _ if overridden != kResultOk => (overridden, 0.0),
         (Some(v), false) => {
             let v = if fault(crate::state::fault::VALUE_BY_STRING_OUT_OF_RANGE) {
                 1.5
@@ -458,6 +488,11 @@ pub(crate) unsafe fn set_param_normalized(info: &Info, id: ParamID, v: ParamValu
     {
         h.performEdit(id, v);
     }
+    if fault(crate::state::fault::ECHO_OTHER_EDIT_IN_SET)
+        && let Some(h) = handler_get()
+    {
+        h.performEdit(param::METER, 0.5);
+    }
     r
 }
 
@@ -495,7 +530,10 @@ pub(crate) fn ctrl2(info: &Info, which: i64, arg: i64) -> tresult {
 pub(crate) fn host_edit(info: &Info, which: i64, id: ParamID) -> tresult {
     live(info);
     info.rec(kind::HOST_EDIT, which, i64::from(id), 0.0);
-    kResultOk
+    if which == 0 && fault(crate::state::fault::FLIP_FLAGS_ON_BEGIN) {
+        FLIPPED.store(true, Ordering::SeqCst);
+    }
+    res(call::HOST_EDIT, kResultOk)
 }
 
 /// What the `edit_controller!` expansion names.

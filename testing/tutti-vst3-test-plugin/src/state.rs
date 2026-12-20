@@ -145,6 +145,37 @@ pub mod fault {
     /// plugin's own made as [`host_call::CTX_CREATE_MESSAGE`](crate::host_call::CTX_CREATE_MESSAGE) makes it,
     /// sent through the peer.
     pub const REPLY_IN_NOTIFY: u64 = 1 << 49;
+    /// `getParameterCount` answers `i32::MAX`.
+    pub const PARAM_COUNT_HUGE: u64 = 1 << 50;
+    /// `getParameterCount` answers 1048577 (one above the most a host lists).
+    pub const PARAM_COUNT_ABOVE_CAP: u64 = 1 << 51;
+    /// The default of the parameter at index 4 ("Program") is -1.
+    pub const PARAM_DEFAULT_MINUS_ONE: u64 = 1 << 52;
+    /// The unit of the parameter at index 3 ("Mode") is -5.
+    pub const PARAM_UNIT_BELOW_MINUS_ONE: u64 = 1 << 53;
+    /// The parameter at index 4 has the id of the one at index 3.
+    pub const PARAM_DUPLICATE_ID: u64 = 1 << 54;
+    /// A state call releases the stream once more than it owns, after its last use.
+    pub const STATE_OVER_RELEASE: u64 = 1 << 55;
+    /// `notify` releases the message once more than it owns, and the message's attribute list once.
+    pub const MESSAGE_OVER_RELEASE: u64 = 1 << 56;
+    /// A state call releases the stream's attribute list (`getAttributes`) once, though it was not given a
+    /// reference.
+    pub const ATTRIBUTES_OVER_RELEASE: u64 = 1 << 57;
+    /// A state call does not ask its stream for `IStreamAttributes`: it only reads and writes, as a plugin that
+    /// never touches the stream's count.
+    pub const STATE_NO_QUERY: u64 = 1 << 58;
+    /// `notify` keeps the message (`addRef`); [`tutti_test_kept_message_read`](crate::tutti_test_kept_message_read)
+    /// reads it later.
+    pub const MESSAGE_KEEP: u64 = 1 << 59;
+    /// `beginEditFromHost` makes the parameter at index 3 ("Mode") automatable from then on.
+    pub const FLIP_FLAGS_ON_BEGIN: u64 = 1 << 60;
+    /// `setParamNormalized` calls the handler's `performEdit` for the parameter "Meter", not the one set.
+    pub const ECHO_OTHER_EDIT_IN_SET: u64 = 1 << 61;
+    /// The flags of the parameter at index 3 ("Mode") carry bit 9, which the header leaves undefined.
+    pub const PARAM_FLAGS_UNDEFINED: u64 = 1 << 62;
+    /// The title of the parameter at index 3 ("Mode") is empty.
+    pub const PARAM_TITLE_EMPTY: u64 = 1 << 63;
 }
 
 /// A `tresult` that is none of `kResultOk`, `kResultFalse`, `kInvalidArgument`, `kNotImplemented`,
@@ -219,8 +250,14 @@ pub mod call {
     pub const GET_PROCESS_CONTEXT_REQUIREMENTS: u32 = 29;
     /// A controller call that needs an initialized controller (only as an `ILLEGAL` call id).
     pub const CONTROLLER_CALL: u32 = 30;
+    /// `IEditController::getParamStringByValue`.
+    pub const PARAM_STRING_BY_VALUE: u32 = 31;
+    /// `IEditController::getParamValueByString`.
+    pub const PARAM_VALUE_BY_STRING: u32 = 32;
+    /// `IEditControllerHostEditing::beginEditFromHost` and `endEditFromHost`.
+    pub const HOST_EDIT: u32 = 33;
     /// The number of overridable call ids (exclusive upper bound).
-    pub const COUNT: u32 = 32;
+    pub const COUNT: u32 = 34;
 }
 
 pub(crate) static EXTS: AtomicU32 = AtomicU32::new(ext::CONNECTION_POINT);

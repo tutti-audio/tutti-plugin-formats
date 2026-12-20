@@ -7,7 +7,9 @@ use tutti_vst3_sys::ComRef;
 use tutti_vst3_sys::Steinberg::Vst::{
     IAttributeListTrait, IStreamAttributes, IStreamAttributesTrait,
 };
-use tutti_vst3_sys::Steinberg::{IBStream, IBStreamTrait, kResultOk};
+use tutti_vst3_sys::Steinberg::{
+    IBStream, IBStreamTrait, ISizeableStream, ISizeableStreamTrait, kResultOk,
+};
 
 use crate::com::Held;
 use crate::object::Info;
@@ -27,6 +29,9 @@ pub mod which {
 
 static RECEIVED: Mutex<[Option<Vec<u8>>; 3]> = Mutex::new([None, None, None]);
 static WRITE: Mutex<[Option<Vec<u8>>; 2]> = Mutex::new([None, None]);
+/// The state script: `[phase, op, a, b]` per step. Phase 0 runs before a state call reads or writes its blob,
+/// phase 1 after.
+static SCRIPT: Mutex<Vec<[i64; 4]>> = Mutex::new(Vec::new());
 static KEPT: Mutex<Option<Held<IBStream>>> = Mutex::new(None);
 
 fn received() -> std::sync::MutexGuard<'static, [Option<Vec<u8>>; 3]> {
@@ -35,6 +40,72 @@ fn received() -> std::sync::MutexGuard<'static, [Option<Vec<u8>>; 3]> {
 
 fn written() -> std::sync::MutexGuard<'static, [Option<Vec<u8>>; 2]> {
     WRITE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Sets the state script.
+pub(crate) fn set_script(steps: Vec<[i64; 4]>) {
+    *SCRIPT.lock().unwrap_or_else(PoisonError::into_inner) = steps;
+}
+
+/// Runs the steps of `phase` on the stream.
+unsafe fn run_script(phase: i64, s: *mut IBStream) {
+    let steps: Vec<[i64; 4]> = SCRIPT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let Some(stream) = ComRef::from_raw(s) else {
+        return;
+    };
+    let sizeable = stream.cast::<ISizeableStream>();
+    for [ph, op, a, b] in steps {
+        if ph != phase {
+            continue;
+        }
+        let mut value = 0i64;
+        let r = match op {
+            0 => stream.seek(a, b as i32, &mut value),
+            1 => stream.tell(&mut value),
+            2 => sizeable
+                .as_ref()
+                .map_or(-1, |z| z.getStreamSize(&mut value)),
+            3 => sizeable.as_ref().map_or(-1, |z| z.setStreamSize(a)),
+            4 => {
+                let bytes = vec![b as u8; a.max(0) as usize];
+                let mut wrote = 0i32;
+                let r = stream.write(bytes.as_ptr() as *mut c_void, a as i32, &mut wrote);
+                value = i64::from(wrote);
+                r
+            }
+            5 => {
+                let mut buf = vec![0u8; a.max(0) as usize];
+                let mut got = 0i32;
+                let r = stream.read(buf.as_mut_ptr() as *mut c_void, a as i32, &mut got);
+                value = i64::from(got);
+                if let Some(first) = buf.first() {
+                    push(
+                        kind::STATE_OP,
+                        op,
+                        i64::from(r),
+                        value,
+                        phase as f64,
+                        f64::from(*first),
+                    );
+                    continue;
+                }
+                r
+            }
+            6 => stream.tell(std::ptr::null_mut()),
+            _ => -1,
+        };
+        push(
+            kind::STATE_OP,
+            op,
+            i64::from(r),
+            value,
+            phase as f64,
+            a as f64,
+        );
+    }
 }
 
 /// The bytes of the last blob of `which` a state call read; `None` if there was none.
@@ -89,6 +160,7 @@ unsafe fn read_loop(s: *mut IBStream) -> Vec<u8> {
 /// number of bytes and the first eight, little-endian.
 pub(crate) unsafe fn read_blob(info: &Info, which: u32, s: *mut IBStream) -> (usize, i64) {
     inspect_context(info, s);
+    run_script(0, s);
     let bytes = if fault(f::STATE_FROM_THREAD) {
         let p = s as usize;
         std::thread::spawn(move || unsafe { read_loop(p as *mut IBStream) })
@@ -97,6 +169,8 @@ pub(crate) unsafe fn read_blob(info: &Info, which: u32, s: *mut IBStream) -> (us
     } else {
         read_loop(s)
     };
+    run_script(1, s);
+    over_release(s);
     let mut first = [0u8; 8];
     let n = bytes.len().min(8);
     first[..n].copy_from_slice(&bytes[..n]);
@@ -130,12 +204,13 @@ unsafe fn write_loop(s: *mut IBStream, bytes: &[u8]) -> usize {
 /// Writes `bytes` to the stream, as the script says; how many it took.
 pub(crate) unsafe fn write_blob(info: &Info, s: *mut IBStream, bytes: &[u8]) -> usize {
     inspect_context(info, s);
+    run_script(0, s);
     if fault(f::STATE_KEEP_STREAM)
         && let Some(c) = ComRef::from_raw(s)
     {
         *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Held(c.to_com_ptr()));
     }
-    if fault(f::STATE_FROM_THREAD) {
+    let n = if fault(f::STATE_FROM_THREAD) {
         let p = s as usize;
         let owned = bytes.to_vec();
         std::thread::spawn(move || unsafe { write_loop(p as *mut IBStream, &owned) })
@@ -143,6 +218,16 @@ pub(crate) unsafe fn write_blob(info: &Info, s: *mut IBStream, bytes: &[u8]) -> 
             .unwrap_or(0)
     } else {
         write_loop(s, bytes)
+    };
+    run_script(1, s);
+    over_release(s);
+    n
+}
+
+/// Releases the stream once more than the plugin owns.
+unsafe fn over_release(s: *mut IBStream) {
+    if fault(f::STATE_OVER_RELEASE) {
+        crate::com::raw_release(s as *mut c_void);
     }
 }
 
@@ -168,6 +253,9 @@ unsafe fn inspect_context(info: &Info, s: *mut IBStream) {
     let Some(stream) = ComRef::from_raw(s) else {
         return;
     };
+    if fault(f::STATE_NO_QUERY) {
+        return;
+    }
     let Some(attrs) = stream.cast::<IStreamAttributes>() else {
         push(kind::STREAM_CONTEXT, 0, 0, i64::from(info.id), 0.0, 0.0);
         return;
@@ -187,6 +275,7 @@ unsafe fn inspect_context(info: &Info, s: *mut IBStream) {
         let n = name.iter().position(|&u| u == 0).unwrap_or(128);
         push_text(kind::STREAM_CONTEXT, &name[..n]);
     }
+    let over = fault(f::ATTRIBUTES_OVER_RELEASE);
     let Some(list) = ComRef::from_raw(list) else {
         return;
     };
@@ -206,5 +295,8 @@ unsafe fn inspect_context(info: &Info, s: *mut IBStream) {
             let n = text.iter().position(|&u| u == 0).unwrap_or(text.len());
             push_text(kind::STREAM_CONTEXT_ATTR, &text[..n]);
         }
+    }
+    if over {
+        crate::com::raw_release(list.as_ptr() as *mut c_void);
     }
 }
