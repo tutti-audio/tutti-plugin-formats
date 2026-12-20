@@ -83,7 +83,7 @@ impl HostGui for Gui {
 
 fn gui_host(answer: bool) -> (Host, Rc<RefCell<Calls>>) {
     let calls = Rc::new(RefCell::new(Calls::default()));
-    let host = host().offer_gui(Gui {
+    let host = host().with_gui(Gui {
         calls: Rc::clone(&calls),
         answer,
     });
@@ -350,7 +350,7 @@ fn a_resize_that_arrives_while_the_app_resizes_is_refused_and_counted() {
     }
     let lib = Rc::new(lib_with_view(0));
     let answers = Rc::new(RefCell::new(Vec::new()));
-    let host = host().offer_gui(Reenter {
+    let host = host().with_gui(Reenter {
         lib: Rc::clone(&lib),
         answers: Rc::clone(&answers),
     });

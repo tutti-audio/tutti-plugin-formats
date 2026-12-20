@@ -116,7 +116,7 @@
 //! # fn demo(main: tutti_vst3::tutti_rt_main_thread::MainThreadMarker) -> Result<(), tutti_vst3::Error> {
 //! // Offer the exchange, with room for 4 queues of 1 MiB each.
 //! let host = Host::new(main, "my host")?
-//!     .offer(HostExtensions::DATA_EXCHANGE)
+//!     .with_extensions(HostExtensions::DATA_EXCHANGE)
 //!     .with_data_exchange_limit(DataExchangeLimit::new(1 << 20, 4));
 //! # let _ = host;
 //! # Ok(()) }

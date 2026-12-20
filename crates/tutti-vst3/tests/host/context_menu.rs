@@ -86,7 +86,7 @@ fn setup(choose: Option<usize>) -> (Host, Rc<RefCell<Log>>) {
         choose,
         refuse: false,
     };
-    (host().offer_context_menu(menus), log)
+    (host().with_context_menu(menus), log)
 }
 
 fn lib() -> Lib {
@@ -245,7 +245,7 @@ fn a_host_that_declines_or_is_absent_answers_no_menu() {
         choose: None,
         refuse: true,
     };
-    let _plugin = make_with(&lib, GAIN_CLASS, &host().offer_context_menu(menus));
+    let _plugin = make_with(&lib, GAIN_CLASS, &host().with_context_menu(menus));
     assert_eq!(create(&lib, 7), 0);
     assert_eq!(log.borrow().requests.len(), 1);
 
@@ -465,7 +465,7 @@ fn a_menu_asked_for_inside_popup_is_refused_and_counted() {
     }
     let lib = Rc::new(lib());
     let answers = Rc::new(RefCell::new(Vec::new()));
-    let host = host().offer_context_menu(Make {
+    let host = host().with_context_menu(Make {
         lib: Rc::clone(&lib),
         answers: Rc::clone(&answers),
     });
@@ -486,7 +486,7 @@ fn host_items_past_the_cap_are_cut_and_counted() {
         choose: None,
         refuse: false,
     };
-    let plugin = make_with(&lib, GAIN_CLASS, &host().offer_context_menu(menus));
+    let plugin = make_with(&lib, GAIN_CLASS, &host().with_context_menu(menus));
     assert_eq!(create(&lib, 7), 1);
     assert_eq!(lib.view_call(view_call::MENU_ITEM_COUNT, 0, 0, 0).1.c, 64);
     assert_eq!(plugin.counts().menus_lost.lost, 36);
@@ -548,7 +548,7 @@ fn a_plugin_dropped_inside_popup_releases_the_menu_as_the_call_returns() {
     let lib = lib();
     let log = Rc::new(RefCell::new(Log::default()));
     let slot: Slot = Rc::new(RefCell::new(None));
-    let host = host().offer_context_menu(Make {
+    let host = host().with_context_menu(Make {
         slot: Rc::clone(&slot),
         log: Rc::clone(&log),
     });
@@ -594,7 +594,7 @@ fn menus_the_plugin_keeps_are_bounded_inert_and_freed_at_unload() {
     let watch = Arc::downgrade(&guard);
     let log = Rc::new(RefCell::new(Log::default()));
     let host = host()
-        .offer_context_menu(Menus {
+        .with_context_menu(Menus {
             log: Rc::clone(&log),
             items: Vec::new(),
             choose: None,

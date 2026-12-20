@@ -144,7 +144,7 @@ fn the_app_drains_while_its_thread_holds_the_audio_role_and_a_plugin_callback_th
     let mut plugin = make_with(
         &lib,
         GAIN_CLASS,
-        &host().offer(HostExtensions::COMPONENT_HANDLER_2),
+        &host().with_extensions(HostExtensions::COMPONENT_HANDLER_2),
     )
     .configure::<f32>(setup())
     .unwrap();

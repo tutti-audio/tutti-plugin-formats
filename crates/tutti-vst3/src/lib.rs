@@ -524,9 +524,9 @@
 //! # let _ = poll::<tutti_vst3::plugin::Inactive>;
 //! ```
 //!
-//! **Offering is a promise.** [`Host::offer`](host::Host::offer) (with a [`HostExtensions`](host::HostExtensions)
-//! flag) and the `offer_*` builders ([`offer_gui`](host::Host::offer_gui),
-//! [`offer_context_menu`](host::Host::offer_context_menu)) tell a plugin which host interfaces exist; a plugin
+//! **Offering is a promise.** [`Host::with_extensions`](host::Host::with_extensions) (with a [`HostExtensions`](host::HostExtensions)
+//! flag) and the `offer_*` builders ([`with_gui`](host::Host::with_gui),
+//! [`with_context_menu`](host::Host::with_context_menu)) tell a plugin which host interfaces exist; a plugin
 //! told that a run loop exists registers timers and waits for them to fire. Each flag's rustdoc names the
 //! notice, change or event the app then reads and what it does. A face the app does not offer answers every call
 //! as VST 3's header allows (`kNotImplemented`) and records nothing. The component handler's own calls
@@ -885,7 +885,7 @@
 //! - **Names.** A setter is `with_x` on a builder (consuming) and the getter of the same value is `x()` where the
 //!   builder is a value the app keeps ([`Host`](host::Host)'s `command_capacity()`); a [`Process`](process::Process)
 //!   is built for one block and read by nobody, so its `audio_inputs(..)` and `audio_outputs(..)` take no `with_`; a
-//!   host interface the app offers is `offer_x` (`offer`, `offer_gui`, `offer_context_menu`).
+//!   host interface the app offers is `offer_x` (`offer`, `with_gui`, `with_context_menu`).
 //! - **Iterators.** A list a plugin reports (classes, buses, parameters, units) is a named iterator that is
 //!   `ExactSizeIterator + FusedIterator`; each item is a round trip to the plugin, and an item may be an
 //!   `Err`: the walk continues after it (see [Errors](#errors)). The one list of unknown length, the open

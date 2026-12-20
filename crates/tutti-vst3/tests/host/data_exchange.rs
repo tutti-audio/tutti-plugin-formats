@@ -23,7 +23,7 @@ const CONTEXT: u32 = 7;
 const BLOCK: u32 = 64;
 
 fn offering() -> Host {
-    host().offer(HostExtensions::DATA_EXCHANGE)
+    host().with_extensions(HostExtensions::DATA_EXCHANGE)
 }
 
 /// A library whose plugin answers the receiver as the script says, with the default queue (7, 4 blocks of 64

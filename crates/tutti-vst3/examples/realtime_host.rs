@@ -254,7 +254,7 @@ fn main() -> Result<(), BoxError> {
         .with_notify(move |instance| match wake.try_send(instance) {
             Ok(()) | Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {}
         })
-        .offer(HostExtensions::COMPONENT_HANDLER_2 | HostExtensions::PROGRESS);
+        .with_extensions(HostExtensions::COMPONENT_HANDLER_2 | HostExtensions::PROGRESS);
     println!("{} ({})", class.name, class.vendor);
     let plugin = factory.create_plugin(&class.id, &host, None)?;
     let setup = ProcessSetup::new(

@@ -18,7 +18,7 @@ use crate::fixture::{Lib, host, make_with, marker};
 
 fn with(extensions: HostExtensions) -> (Lib, Plugin<Inactive>) {
     let lib = Lib::new();
-    let plugin = make_with(&lib, GAIN_CLASS, &host().offer(extensions));
+    let plugin = make_with(&lib, GAIN_CLASS, &host().with_extensions(extensions));
     let _ = lib.records();
     while lib.take_text().is_some() {}
     (lib, plugin)
@@ -555,7 +555,7 @@ fn the_editor_interfaces_are_supported_and_the_menu_target_only_when_menus_are_o
         }
     }
     let lib = Lib::new();
-    let _plugin = make_with(&lib, GAIN_CLASS, &host().offer_context_menu(Menus));
+    let _plugin = make_with(&lib, GAIN_CLASS, &host().with_context_menu(Menus));
     assert_eq!(ask(&lib, 12), kResultOk, "IContextMenuTarget");
 }
 

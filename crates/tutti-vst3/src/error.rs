@@ -363,6 +363,12 @@ impl Error {
         Self::new(operation, ErrorKind::Malformed, reason)
     }
 
+    /// The same error named for `operation`.
+    pub(crate) fn in_operation(mut self, operation: Operation) -> Self {
+        self.operation = operation;
+        self
+    }
+
     pub(crate) fn with_tresult(mut self, tresult: i32) -> Self {
         self.tresult = Some(tresult);
         self
@@ -382,7 +388,7 @@ impl Error {
 
     /// The fixed text that says what went wrong: what `Display` prints after the operation.
     #[must_use]
-    pub fn reason(&self) -> &'static str {
+    pub fn reason(&self) -> &str {
         self.reason
     }
 

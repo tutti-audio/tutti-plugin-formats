@@ -18,7 +18,7 @@
 //! # Using it
 //!
 //! 1. Offer [`HostExtensions::RUN_LOOP`](crate::host::HostExtensions::RUN_LOOP) with
-//!    [`Host::offer`](crate::host::Host::offer).
+//!    [`Host::with_extensions`](crate::host::Host::with_extensions).
 //! 2. After [`Changed::TIMERS`](crate::host::Changed::TIMERS) or [`Changed::FDS`](crate::host::Changed::FDS)
 //!    shows in [`Notices::changed`](crate::host::Notices::changed), read the [`deadline`](RunLoop::deadline)
 //!    and the [`fds`](RunLoop::fds) of [`Plugin::run_loop`](crate::plugin::Plugin::run_loop) and set the
@@ -75,7 +75,7 @@
 //! use web_time::Instant;
 //!
 //! # fn demo(main: tutti_vst3::tutti_rt_main_thread::MainThreadMarker) -> Result<(), tutti_vst3::Error> {
-//! let host = Host::new(main, "my host")?.offer(HostExtensions::RUN_LOOP);
+//! let host = Host::new(main, "my host")?.with_extensions(HostExtensions::RUN_LOOP);
 //! # let _ = host;
 //! # Ok(()) }
 //!

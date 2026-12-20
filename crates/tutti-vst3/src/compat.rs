@@ -81,7 +81,7 @@ impl PluginCompatibility {
     ) -> Result<Self, Error> {
         let object = factory
             .raw_create::<IPluginCompatibility>(class)
-            .map_err(|e| Error::new(Operation::Compatibility, e.kind(), e.reason()))?;
+            .map_err(|e| e.in_operation(Operation::Compatibility))?;
         Ok(Self {
             object,
             main: main.thread(),

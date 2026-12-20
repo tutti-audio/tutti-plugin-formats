@@ -34,7 +34,7 @@ fn window() -> impl tutti_vst3::raw_window_handle::HasWindowHandle + 'static {
 }
 
 fn offered() -> Host {
-    host().offer(HostExtensions::RUN_LOOP)
+    host().with_extensions(HostExtensions::RUN_LOOP)
 }
 
 fn lib() -> Lib {

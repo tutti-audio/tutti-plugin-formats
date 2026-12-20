@@ -22,7 +22,7 @@
 //! # fn demo(main: tutti_vst3::tutti_rt_main_thread::MainThreadMarker) -> Result<(), tutti_vst3::Error> {
 //! let host = Host::new(main, "my host")?
 //!     .with_command_capacity(64)
-//!     .offer(HostExtensions::COMPONENT_HANDLER_2 | HostExtensions::UNIT_HANDLER);
+//!     .with_extensions(HostExtensions::COMPONENT_HANDLER_2 | HostExtensions::UNIT_HANDLER);
 //! # let _ = host;
 //! # Ok(()) }
 //! ```
@@ -76,7 +76,7 @@ pub const DEFAULT_EDIT_CAPACITY: usize = 16;
 ///         let _ = wake.try_send(instance);
 ///     })
 ///     .with_command_capacity(64)
-///     .offer(HostExtensions::COMPONENT_HANDLER_2 | HostExtensions::UNIT_HANDLER);
+///     .with_extensions(HostExtensions::COMPONENT_HANDLER_2 | HostExtensions::UNIT_HANDLER);
 /// # let _ = (host, woken);
 /// # Ok(()) }
 /// ```
@@ -95,8 +95,8 @@ impl Host {
     /// A host named `name`, made on the main thread `main` proves. The name goes to
     /// `IHostApplication::getName` as at most 127 UTF-16 units.
     ///
-    /// The builder methods follow one scheme: `with_x` sets a value, `x()` reads it back, `offer` offers
-    /// host interfaces.
+    /// The builder methods follow one scheme: `with_x` sets a value (`with_extensions`, `with_gui` and
+    /// `with_context_menu` offer host interfaces) and `x()` reads it back.
     ///
     /// # Errors
     ///
@@ -163,7 +163,7 @@ impl Host {
     /// Every face answers `queryInterface` whatever is offered; a face not offered answers each call as its
     /// header allows (`kNotImplemented`) and records nothing.
     #[must_use]
-    pub fn offer(mut self, extensions: HostExtensions) -> Host {
+    pub fn with_extensions(mut self, extensions: HostExtensions) -> Host {
         self.extensions |= extensions;
         self
     }
@@ -174,7 +174,7 @@ impl Host {
     ///
     /// The host, and so the plugins made with it, are `!Send`: the trait object lives on the main thread.
     #[must_use]
-    pub fn offer_gui(mut self, gui: impl HostGui + 'static) -> Host {
+    pub fn with_gui(mut self, gui: impl HostGui + 'static) -> Host {
         self.gui = Some(Rc::new(RefCell::new(gui)));
         self
     }
@@ -182,7 +182,7 @@ impl Host {
     /// Registers the app's context menus: the [`HostContextMenu`] `IComponentHandler3::createContextMenu`
     /// calls. It offers [`HostExtensions::COMPONENT_HANDLER_3`].
     #[must_use]
-    pub fn offer_context_menu(mut self, menu: impl HostContextMenu + 'static) -> Host {
+    pub fn with_context_menu(mut self, menu: impl HostContextMenu + 'static) -> Host {
         self.context_menu = Some(Rc::new(RefCell::new(menu)));
         self.extensions |= HostExtensions::COMPONENT_HANDLER_3;
         self
@@ -226,14 +226,14 @@ impl fmt::Debug for Host {
 }
 
 bitflags! {
-    /// The host interfaces [`Host::offer`] offers to plugins.
+    /// The host interfaces [`Host::with_extensions`] offers to plugins.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct HostExtensions: u32 {
         /// `IComponentHandler2`: read [`Changed::STATE_DIRTY`], [`HostEvent::OpenEditor`] and the group-edit
         /// events.
         const COMPONENT_HANDLER_2 = 1;
-        /// `IComponentHandler3`: the plugin may ask for a context menu. [`Host::offer_context_menu`] sets it.
+        /// `IComponentHandler3`: the plugin may ask for a context menu. [`Host::with_context_menu`] sets it.
         const COMPONENT_HANDLER_3 = 1 << 1;
         /// `IComponentHandlerBusActivation`: read [`HostEvent::RequestBusActivation`].
         const BUS_ACTIVATION = 1 << 2;

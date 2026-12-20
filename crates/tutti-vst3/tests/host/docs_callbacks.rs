@@ -39,7 +39,7 @@ fn lib() -> Lib {
 #[test]
 fn a_panic_in_the_apps_resize_is_caught_answered_false_and_counted() {
     let lib = lib();
-    let host = host().offer_gui(PanickingGui);
+    let host = host().with_gui(PanickingGui);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host);
     {
         let mut gui = plugin.gui().unwrap();
@@ -53,7 +53,7 @@ fn a_panic_in_the_apps_resize_is_caught_answered_false_and_counted() {
 #[test]
 fn a_panic_in_the_apps_menu_request_is_caught_answered_null_and_counted() {
     let lib = lib();
-    let host = host().offer_context_menu(PanickingMenus);
+    let host = host().with_context_menu(PanickingMenus);
     let plugin = make_with(&lib, GAIN_CLASS, &host);
     assert_eq!(plugin.counts().panics, 0);
     let (answer, record) = lib.view_call(view_call::MENU_CREATE, 7, 0, 0);
@@ -72,7 +72,11 @@ mod run_loop {
     #[test]
     fn timers_and_descriptors_are_listed_one_for_each_registration_with_ids_never_reused() {
         let lib = lib();
-        let mut plugin = make_with(&lib, GAIN_CLASS, &host().offer(HostExtensions::RUN_LOOP));
+        let mut plugin = make_with(
+            &lib,
+            GAIN_CLASS,
+            &host().with_extensions(HostExtensions::RUN_LOOP),
+        );
         let register = |slot: i64| {
             assert_eq!(
                 lib.view_call(view_call::RL_REGISTER_TIMER, 50, CONTEXT, slot)

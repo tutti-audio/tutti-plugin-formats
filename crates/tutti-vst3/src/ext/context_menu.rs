@@ -10,7 +10,7 @@
 //! # Using it
 //!
 //! 1. Implement [`HostContextMenu`] and register it with
-//!    [`Host::offer_context_menu`](crate::host::Host::offer_context_menu), which also offers
+//!    [`Host::with_context_menu`](crate::host::Host::with_context_menu), which also offers
 //!    [`HostExtensions::COMPONENT_HANDLER_3`].
 //! 2. [`create_menu`](HostContextMenu::create_menu) runs when the plugin calls `createContextMenu`, with the
 //!    plugin's [`InstanceId`] and the parameter the menu is for (`None` for the view as a whole). It answers a
@@ -104,7 +104,7 @@
 //! }
 //!
 //! # fn demo(main: tutti_vst3::tutti_rt_main_thread::MainThreadMarker) -> Result<(), tutti_vst3::Error> {
-//! let host = Host::new(main, "my host")?.offer_context_menu(Menus);
+//! let host = Host::new(main, "my host")?.with_context_menu(Menus);
 //! # let _ = host;
 //! # Ok(()) }
 //! ```
@@ -189,7 +189,7 @@ impl ContextMenuItem {
 }
 
 /// The app's answer to a plugin's request for a context menu, called on the instance's main thread inside
-/// the plugin's call. Register it with [`Host::offer_context_menu`](crate::host::Host::offer_context_menu).
+/// the plugin's call. Register it with [`Host::with_context_menu`](crate::host::Host::with_context_menu).
 pub trait HostContextMenu {
     /// The plugin asks for a menu for `param`, or for the whole view when `param` is `None`. `None` answers
     /// the plugin with null (no menu).

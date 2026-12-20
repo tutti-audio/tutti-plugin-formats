@@ -485,7 +485,7 @@ pub(crate) fn create(
             r,
             "the plugin refused the io mode",
         )
-        .map_err(|e| Error::new(Operation::CreatePlugin, e.kind(), e.reason()).with_tresult(r))?;
+        .map_err(|e| e.in_operation(Operation::CreatePlugin).with_tresult(r))?;
     }
 
     // `getControllerClassId` is `[UI-thread & Created]`: after `setIoMode`, before `initialize`. Only

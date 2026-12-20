@@ -4,7 +4,7 @@
 //! The plugin draws its own view and the host gives it a parent window to draw into (`attached`). The plugin
 //! side is [`PluginGui`]; the host side is the `IPlugFrame` the binding gives the view, whose one call,
 //! `resizeView`, answers through the app's [`HostGui`], registered with
-//! [`Host::offer_gui`](crate::host::Host::offer_gui).
+//! [`Host::with_gui`](crate::host::Host::with_gui).
 //!
 //! # Using it
 //!
@@ -93,7 +93,7 @@
 //!
 //! # What the host must do
 //!
-//! - Register a [`HostGui`] with [`Host::offer_gui`](crate::host::Host::offer_gui) before the plugin is made, to
+//! - Register a [`HostGui`] with [`Host::with_gui`](crate::host::Host::with_gui) before the plugin is made, to
 //!   answer `resizeView`. A plugin made with a host that registered none has its `resizeView` answered
 //!   `kResultFalse`.
 //! - On Linux, offer [`HostExtensions::RUN_LOOP`](crate::host::HostExtensions::RUN_LOOP) and drive the run loop.
@@ -324,7 +324,7 @@ impl fmt::Display for PlatformType {
 /// The app's answer to a plugin's request to resize its view, called on the instance's main thread inside
 /// the plugin's call.
 ///
-/// Register it with [`Host::offer_gui`](crate::host::Host::offer_gui) before the plugin is made. Every call
+/// Register it with [`Host::with_gui`](crate::host::Host::with_gui) before the plugin is made. Every call
 /// carries the [`InstanceId`] of the plugin that made it. A call made on another thread does not reach the
 /// trait , and a call made while the trait is running answers `kResultFalse` without
 /// calling it. The trait must not call the plugin that is calling it.
@@ -356,7 +356,7 @@ impl fmt::Display for PlatformType {
 /// }
 ///
 /// # fn demo(main: tutti_vst3::tutti_rt_main_thread::MainThreadMarker) -> Result<(), tutti_vst3::Error> {
-/// let host = Host::new(main, "my host")?.offer_gui(EditorWindow { width: 0, height: 0 });
+/// let host = Host::new(main, "my host")?.with_gui(EditorWindow { width: 0, height: 0 });
 /// # let _ = host;
 /// # Ok(()) }
 /// ```
