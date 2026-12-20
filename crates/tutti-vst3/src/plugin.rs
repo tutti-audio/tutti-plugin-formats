@@ -178,7 +178,8 @@ fn tail_of(raw: u32) -> Tail {
 const MAX_BUSES: usize = 4096;
 
 /// The most parameters the binding reads from a plugin.
-const MAX_PARAMS: usize = 1 << 20;
+/// The most parameters a host lists: a count above it is a plugin fault, wherever it is read.
+pub(crate) const MAX_PARAMS: usize = 1 << 20;
 
 /// What `activate` reads once: the buses of the plugin.
 #[derive(Clone, Debug)]

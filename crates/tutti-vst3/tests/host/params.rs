@@ -27,7 +27,7 @@ fn gain() -> (Lib, Plugin<Inactive>) {
 }
 
 fn all(plugin: &mut Plugin<Inactive>) -> Vec<Result<ParameterInfo, Error>> {
-    plugin.params().unwrap().iter().unwrap().collect()
+    plugin.params().unwrap().iter().collect()
 }
 
 #[test]
@@ -42,7 +42,7 @@ fn every_parameter_is_listed_with_what_the_plugin_describes() {
     assert_eq!(gain.short_title, "Gn");
     assert_eq!(gain.units, "x");
     assert_eq!(gain.step_count, 0);
-    assert_eq!(gain.default, n(0.5));
+    assert_eq!(gain.default, Some(n(0.5)));
     assert_eq!(gain.flags, ParameterFlags::CAN_AUTOMATE);
     let mode = &infos[3];
     assert_eq!(mode.step_count, 3);
@@ -63,7 +63,7 @@ fn every_parameter_is_listed_with_what_the_plugin_describes() {
         ParameterFlags::CAN_AUTOMATE | ParameterFlags::IS_WRAP_AROUND
     );
     assert_eq!(infos[6].units, "deg");
-    assert_eq!(plugin.params().unwrap().iter().unwrap().len(), 7);
+    assert_eq!(plugin.params().unwrap().iter().len(), 7);
 }
 
 #[test]
@@ -108,11 +108,84 @@ fn a_bad_item_is_that_items_error_and_the_walk_continues() {
 }
 
 #[test]
-fn a_negative_count_is_malformed() {
+fn a_negative_count_is_one_malformed_item_and_the_end() {
     let (lib, mut plugin) = gain();
     lib.set_fault(fault::PARAM_COUNT_NEGATIVE);
-    let e = plugin.params().unwrap().iter().unwrap_err();
-    assert_eq!(e.kind(), ErrorKind::Malformed);
+    let params = plugin.params().unwrap();
+    let mut walk = params.iter();
+    assert_eq!(walk.len(), 1);
+    let e = walk.next().unwrap().unwrap_err();
+    assert_eq!(
+        (e.kind(), e.operation()),
+        (ErrorKind::Malformed, Operation::ParamsInfo)
+    );
+    assert!(walk.next().is_none());
+    assert_eq!(walk.len(), 0);
+    assert_eq!(params.info(id(7)).unwrap_err().kind(), ErrorKind::Malformed);
+}
+
+#[test]
+fn a_count_that_grows_after_creation_is_capped_wherever_it_is_read() {
+    for bit in [fault::PARAM_COUNT_HUGE, fault::PARAM_COUNT_ABOVE_CAP] {
+        let (lib, mut plugin) = gain();
+        lib.set_fault(bit);
+        let _ = lib.records();
+        let mut params = plugin.params().unwrap();
+        // `iter`: one Err item, no allocation sized by the count, no walk of it.
+        let items: Vec<_> = params.iter().collect();
+        assert_eq!(items.len(), 1, "{bit:#x}");
+        assert_eq!(items[0].as_ref().unwrap_err().kind(), ErrorKind::Malformed);
+        // `info` and the edit lookups read the count too.
+        assert_eq!(
+            params.info(id(13)).unwrap_err().kind(),
+            ErrorKind::Malformed
+        );
+        assert_eq!(
+            params.begin_edit(id(13)).unwrap_err().kind(),
+            ErrorKind::Malformed
+        );
+        assert!(
+            lib.of_kind(kind::GET_PARAMETER_INFO).is_empty(),
+            "{bit:#x}: no index is asked for"
+        );
+        // `end_edit` does not look the parameter up.
+        assert!(params.end_edit(id(13)).is_ok());
+    }
+}
+
+#[test]
+fn a_default_of_minus_one_is_no_default_and_a_unit_below_minus_one_is_malformed() {
+    let (lib, mut plugin) = gain();
+    lib.set_fault(fault::PARAM_DEFAULT_MINUS_ONE);
+    let items = all(&mut plugin);
+    assert_eq!(items[4].as_ref().unwrap().default, None);
+    assert_eq!(items[3].as_ref().unwrap().default, Some(n(1.0 / 3.0)));
+    let (lib, mut plugin) = gain();
+    lib.set_fault(fault::PARAM_UNIT_BELOW_MINUS_ONE);
+    let items = all(&mut plugin);
+    assert_eq!(items[3].as_ref().unwrap_err().kind(), ErrorKind::Malformed);
+    assert!(items[4].is_ok());
+}
+
+#[test]
+fn a_second_parameter_with_an_id_is_an_item_error_and_the_walk_continues() {
+    let (lib, mut plugin) = gain();
+    lib.set_fault(fault::PARAM_DUPLICATE_ID);
+    let items = all(&mut plugin);
+    assert_eq!(items.len(), 7);
+    assert_eq!(items[3].as_ref().unwrap().id, id(13));
+    assert_eq!(items[4].as_ref().unwrap_err().kind(), ErrorKind::Malformed);
+    assert_eq!(items[5].as_ref().unwrap().id, id(17));
+}
+
+#[test]
+fn an_empty_title_and_undefined_flag_bits_are_passed_through() {
+    let (lib, mut plugin) = gain();
+    lib.set_fault(fault::PARAM_TITLE_EMPTY | fault::PARAM_FLAGS_UNDEFINED);
+    let items = all(&mut plugin);
+    let mode = items[3].as_ref().unwrap();
+    assert_eq!(mode.title, "");
+    assert_eq!(mode.flags.bits(), ParameterFlags::IS_LIST.bits() | 1 << 9);
 }
 
 #[test]
@@ -193,7 +266,7 @@ fn a_controller_that_echoes_the_hosts_value_is_not_an_edit() {
 
 #[test]
 fn text_goes_both_ways() {
-    let (_lib, mut plugin) = gain();
+    let (lib, mut plugin) = gain();
     let params = plugin.params().unwrap();
     assert_eq!(
         params
@@ -208,6 +281,10 @@ fn text_goes_both_ways() {
     );
     assert_eq!(params.text_to_value(id(13), "High").unwrap(), Some(n(1.0)));
     assert_eq!(params.text_to_value(id(13), "Loud").unwrap(), None);
+    // More than a `String128` holds: nothing could read it, and the plugin is not asked.
+    let _ = lib.records();
+    assert_eq!(params.text_to_value(id(7), &"1".repeat(128)).unwrap(), None);
+    assert!(lib.of_kind(kind::GET_PARAM_VALUE_BY_STRING).is_empty());
     assert_eq!(params.text_to_value(id(17), "on").unwrap(), Some(n(1.0)));
     // A parameter the plugin does not know: it refuses.
     assert_eq!(
@@ -235,10 +312,8 @@ fn text_the_plugin_gets_wrong_is_malformed_and_text_the_host_cannot_send_is_refu
     );
     lib.set_fault(0);
     let _ = lib.records();
-    for text in ["a\0b".to_owned(), "x".repeat(128)] {
-        let e = params.text_to_value(id(7), &text).unwrap_err();
-        assert_eq!(e.kind(), ErrorKind::InvalidInput);
-    }
+    let e = params.text_to_value(id(7), "a\0b").unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::InvalidInput);
     assert!(lib.of_kind(kind::GET_PARAM_VALUE_BY_STRING).is_empty());
     assert!(params.text_to_value(id(7), &"x".repeat(127)).is_ok());
 }
@@ -311,10 +386,6 @@ fn a_host_edit_of_an_automatable_read_only_or_hidden_parameter_is_refused_before
     for raw in [7, 9, 11] {
         let e = params.begin_edit(id(raw)).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::InvalidInput, "{raw}");
-        assert_eq!(
-            params.end_edit(id(raw)).unwrap_err().kind(),
-            ErrorKind::InvalidInput
-        );
     }
     assert_eq!(
         params.begin_edit(id(1234)).unwrap_err().kind(),
@@ -356,6 +427,205 @@ fn a_controller_without_the_second_interface_answers_false() {
 }
 
 #[test]
-fn param_constants_are_the_ids_of_the_plugin() {
+fn param_constants_are_the_ids_of_the_plugin_listed_here() {
     assert_eq!([param::GAIN, param::MODE, param::PHASE], [7, 13, 19]);
+}
+
+#[test]
+fn a_controller_that_has_no_text_answers_none_and_any_other_refusal_is_refused() {
+    use tutti_vst3_sys::Steinberg::{kInternalError, kNotImplemented, kResultFalse};
+    use tutti_vst3_test_plugin::call;
+    let (lib, mut plugin) = gain();
+    let params = plugin.params().unwrap();
+    for answer in [kResultFalse, kNotImplemented] {
+        lib.set_result(call::PARAM_STRING_BY_VALUE, answer);
+        lib.set_result(call::PARAM_VALUE_BY_STRING, answer);
+        assert_eq!(
+            params.value_to_text(id(7), n(0.5)).unwrap(),
+            None,
+            "{answer}"
+        );
+        assert_eq!(params.text_to_value(id(7), "1").unwrap(), None, "{answer}");
+    }
+    lib.set_result(call::PARAM_STRING_BY_VALUE, kInternalError);
+    lib.set_result(call::PARAM_VALUE_BY_STRING, kInternalError);
+    let e = params.value_to_text(id(7), n(0.5)).unwrap_err();
+    assert_eq!(
+        (e.kind(), e.tresult()),
+        (ErrorKind::Refused, Some(kInternalError))
+    );
+    let e = params.text_to_value(id(7), "1").unwrap_err();
+    assert_eq!(
+        (e.kind(), e.tresult()),
+        (ErrorKind::Refused, Some(kInternalError))
+    );
+}
+
+#[test]
+fn a_plain_value_that_is_not_finite_is_refused_before_the_call() {
+    let (lib, mut plugin) = gain();
+    let params = plugin.params().unwrap();
+    for plain in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let e = params.normalized(id(7), plain).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidInput);
+    }
+    assert!(lib.of_kind(kind::PLAIN_TO_NORMALIZED).is_empty());
+}
+
+#[test]
+fn the_value_of_an_id_the_controller_does_not_have_is_what_it_answers() {
+    let (_lib, mut plugin) = gain();
+    let params = plugin.params().unwrap();
+    assert_eq!(params.info(id(1234)).unwrap(), None);
+    assert_eq!(
+        params.value(id(1234)).unwrap(),
+        n(0.0),
+        "the test plugin answers 0"
+    );
+}
+
+#[test]
+fn a_controller_that_refuses_a_host_edit_is_refused_and_the_edit_is_not_begun_twice() {
+    use tutti_vst3_sys::Steinberg::{kInternalError, kResultFalse};
+    use tutti_vst3_test_plugin::call;
+    for answer in [kResultFalse, kInternalError] {
+        let (lib, mut plugin) = gain();
+        lib.set_result(call::HOST_EDIT, answer);
+        let mut params = plugin.params().unwrap();
+        let e = params.begin_edit(id(13)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.operation(), e.tresult()),
+            (ErrorKind::Refused, Operation::ParamsEdit, Some(answer))
+        );
+        let e = params.end_edit(id(13)).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Refused);
+    }
+}
+
+#[test]
+fn an_edit_that_began_ends_even_if_the_flags_changed_in_between() {
+    let (lib, mut plugin) = gain();
+    lib.set_fault(fault::FLIP_FLAGS_ON_BEGIN);
+    let mut params = plugin.params().unwrap();
+    params.begin_edit(id(13)).unwrap();
+    assert!(
+        params
+            .info(id(13))
+            .unwrap()
+            .unwrap()
+            .flags
+            .contains(ParameterFlags::CAN_AUTOMATE),
+        "the plugin made it automatable"
+    );
+    params.end_edit(id(13)).unwrap();
+    assert_eq!(
+        lib.of_kind(kind::HOST_EDIT)
+            .iter()
+            .map(|r| r.a)
+            .collect::<Vec<_>>(),
+        [0, 1]
+    );
+    assert_eq!(
+        params.begin_edit(id(13)).unwrap_err().kind(),
+        ErrorKind::InvalidInput,
+        "a new edit is checked against the flags it has now"
+    );
+}
+
+#[test]
+fn an_edit_of_another_parameter_during_set_value_is_the_plugins_own() {
+    let (lib, mut plugin) = gain();
+    lib.set_fault(fault::ECHO_OTHER_EDIT_IN_SET);
+    plugin.params().unwrap().set_value(id(7), n(0.5)).unwrap();
+    let edits: Vec<_> = plugin.edits().collect();
+    assert_eq!(edits, [(id(9), n(0.5))], "the Meter edit is recorded");
+    assert_eq!(plugin.edits_lost().refused, 0);
+}
+
+#[test]
+fn the_echo_flag_is_back_after_set_value_even_when_it_is_refused() {
+    let (lib, mut plugin) = gain();
+    let mut params = plugin.params().unwrap();
+    assert!(params.set_value(id(1234), n(0.5)).is_err());
+    lib.host_call(host_call::PERFORM_EDIT, 1234, 0.5);
+    assert_eq!(
+        plugin.edits().len(),
+        1,
+        "an edit outside `set_value` is recorded"
+    );
+    lib.set_fault(fault::ECHO_EDIT_IN_SET);
+    let mut params = plugin.params().unwrap();
+    params.set_value(id(7), n(0.25)).unwrap();
+    params.set_value(id(7), n(0.75)).unwrap();
+    assert_eq!(
+        plugin.edits_lost().refused,
+        2,
+        "each call dropped its own echo"
+    );
+}
+
+#[test]
+fn the_knob_mode_and_the_only_check_flag_reach_the_plugin() {
+    let (lib, mut plugin) = gain();
+    let mut params = plugin.params().unwrap();
+    for (mode, number) in [
+        (KnobMode::Circular, 0),
+        (KnobMode::RelativeCircular, 1),
+        (KnobMode::Linear, 2),
+    ] {
+        assert!(params.set_knob_mode(mode));
+        let calls = lib.of_kind(kind::CTRL2_CALL);
+        assert_eq!((calls[0].a, calls[0].b), (0, number));
+    }
+    assert!(params.can_open_help());
+    assert!(params.open_help());
+    assert!(!params.can_open_about());
+    assert!(!params.open_about());
+    let calls: Vec<_> = lib
+        .of_kind(kind::CTRL2_CALL)
+        .iter()
+        .map(|r| (r.a, r.b))
+        .collect();
+    assert_eq!(
+        calls,
+        [(1, 1), (1, 0), (2, 1), (2, 0)],
+        "onlyCheck is 1 for can_*, 0 for open_*"
+    );
+}
+
+#[test]
+fn the_views_work_on_a_plugin_that_is_set_up_and_one_that_is_active() {
+    use crate::fixture::{rig, setup};
+    use std::io::Cursor;
+    use tutti_vst3_test_plugin::GAIN_CLASS as GAIN;
+    let lib = Lib::new();
+    let plugin = make(&lib, GAIN);
+    let mut plugin = plugin.configure::<f32>(setup()).unwrap();
+    assert_eq!(plugin.params().unwrap().iter().len(), 7);
+    plugin.params().unwrap().set_value(id(7), n(0.75)).unwrap();
+    assert_eq!(plugin.params().unwrap().value(id(7)).unwrap(), n(0.75));
+    plugin
+        .state()
+        .save_component(&mut Cursor::new(Vec::new()))
+        .unwrap();
+    let mut active = rig::<f32>(GAIN);
+    let mut params = active.plugin.params().unwrap();
+    assert_eq!(params.iter().len(), 7);
+    params.set_value(id(7), n(0.75)).unwrap();
+    assert_eq!(params.value(id(7)).unwrap(), n(0.75));
+    // `getState` is callable while processing (`ivstcomponent.h`).
+    let mut audio = active.processor.enter().unwrap();
+    audio.start_processing().unwrap();
+    active
+        .plugin
+        .state()
+        .save_component(&mut Cursor::new(Vec::new()))
+        .unwrap();
+    active
+        .plugin
+        .state()
+        .load(&mut 1.0f32.to_le_bytes().as_slice(), None)
+        .unwrap();
+    active.plugin.messaging();
+    audio.stop_processing().unwrap();
 }

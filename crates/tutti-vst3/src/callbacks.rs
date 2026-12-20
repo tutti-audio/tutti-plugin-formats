@@ -506,8 +506,10 @@ pub(crate) struct MainState {
     edit_ids: Vec<u32>,
     edit_values: Vec<Option<f64>>,
     edit_limit: usize,
-    /// Set while the app's own `set_value` runs: a `performEdit` then is the controller echoing it.
-    pub(crate) setting: Cell<bool>,
+    /// The parameter the app's own `set_value` is setting, while it runs: a `performEdit` of that parameter then
+    /// is the controller echoing it. An edit of another parameter (a dependent one the controller moved) is
+    /// the plugin's own and is recorded.
+    pub(crate) setting: Cell<Option<u32>>,
     next_progress: u64,
 }
 
@@ -526,7 +528,7 @@ impl MainState {
             edit_ids: ids_vec,
             edit_values: values,
             edit_limit,
-            setting: Cell::new(false),
+            setting: Cell::new(None),
             next_progress: 1,
         }
     }
@@ -658,7 +660,7 @@ impl IComponentHandlerTrait for Handler {
 
     unsafe fn performEdit(&self, id: ParamID, value: ParamValue) -> tresult {
         self.on_main(kResultFalse, |st| {
-            if st.setting.get() {
+            if st.setting.get() == Some(id) {
                 // The controller echoing the app's own `set_value`: not an edit.
                 self.shared.edits_lost.add(Losses::refused(1));
                 return kResultOk;

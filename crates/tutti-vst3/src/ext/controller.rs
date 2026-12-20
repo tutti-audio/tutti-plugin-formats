@@ -10,7 +10,8 @@
 //! # Using it
 //!
 //! 1. [`Plugin::params`](crate::plugin::Plugin::params) gives the view, `None` when the plugin has no edit
-//!    controller. It exists in every state a plugin has after creation.
+//!    controller. It exists in every state a plugin has after creation ([`Inactive`](crate::plugin::Inactive),
+//!    [`SetUp`](crate::plugin::SetUp) and [`Active`](crate::plugin::Active)).
 //! 2. [`iter`](PluginParams::iter) lists the parameters in the controller's order; a parameter that breaks a
 //!    rule is an `Err` item and the walk goes on. [`info`](PluginParams::info) looks one up by its id.
 //! 3. [`value`](PluginParams::value) reads the controller's current value and
@@ -51,7 +52,7 @@
 //! fn describe(plugin: &mut Plugin<Inactive>) -> Result<Vec<String>, tutti_vst3::Error> {
 //!     let Some(params) = plugin.params() else { return Ok(Vec::new()) };
 //!     let mut lines = Vec::new();
-//!     for info in params.iter()? {
+//!     for info in params.iter() {
 //!         let info = info?;
 //!         let value = params.value(info.id)?;
 //!         let text = params.value_to_text(info.id, value)?.unwrap_or_default();
@@ -81,7 +82,7 @@ use tutti_vst3_sys::Steinberg::Vst::{
 
 use crate::error::{Error, ErrorKind, Operation};
 use crate::id::{MAX_PARAM_ID, UnitId, param_id};
-use crate::plugin::{Main, Parts};
+use crate::plugin::{MAX_PARAMS, Main, Parts};
 use crate::text;
 use crate::tresult::{Reading, only_ok, read, refusal};
 
@@ -132,10 +133,12 @@ impl KnobMode {
 
 /// One parameter a controller describes (`ParameterInfo`).
 ///
-/// The binding checks what it needs to be safe: the id is one a plugin may use, the texts are text, the step
-/// count is not negative and the default is a normalized value. The rest of what the header says (a
-/// read-only parameter is not automatable, a program change names a unit with a list) is passed through as the
-/// plugin declared it.
+/// The binding checks what the SDK's validator (`testsuite/general/scanparameters.cpp`) rejects and a host
+/// needs to read the record: the id is one a plugin may use (lines 126-132) and no other parameter has it
+/// (134-142), the texts are text, the step count is not negative (146-152), the default is a normalized value
+/// or `-1` (194-201), and the unit id is not below `-1` (205-210). An empty title (170-175) is passed through.
+/// The rest of what the header says (a read-only parameter is not automatable, a program change names a unit
+/// with a list) is passed as the plugin declared it.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -150,9 +153,10 @@ pub struct ParameterInfo {
     pub units: String,
     /// The number of steps: `0` continuous, `1` a toggle, otherwise the number of values minus one.
     pub step_count: u32,
-    /// The default, normalized.
-    pub default: Normalized,
-    /// The unit the parameter belongs to: `None` when the plugin gave a negative unit id ("no unit").
+    /// The default, normalized; `None` when the plugin answers `-1`, which the SDK's validator accepts as "no
+    /// default" (`scanparameters.cpp:194-195`).
+    pub default: Option<Normalized>,
+    /// The unit the parameter belongs to: `None` when the plugin gave `-1` (`kNoParentUnitId`, "no unit").
     pub unit: Option<UnitId>,
     /// The parameter's flags.
     pub flags: ParameterFlags,
@@ -169,7 +173,7 @@ impl ParameterInfo {
             short_title: String::new(),
             units: String::new(),
             step_count: 0,
-            default,
+            default: Some(default),
             unit: Some(UnitId::ROOT),
             flags: ParameterFlags::empty(),
         }
@@ -179,6 +183,13 @@ impl ParameterInfo {
     #[must_use]
     pub fn with_short_title(mut self, short_title: impl Into<String>) -> Self {
         self.short_title = short_title.into();
+        self
+    }
+
+    /// The parameter with no default (the plugin's `-1`).
+    #[must_use]
+    pub fn without_default(mut self) -> Self {
+        self.default = None;
         self
     }
 
@@ -222,8 +233,7 @@ impl ParameterInfo {
 /// # use tutti_vst3::plugin::{Inactive, Plugin};
 /// fn titles(plugin: &mut Plugin<Inactive>) -> Vec<String> {
 ///     let Some(params) = plugin.params() else { return Vec::new() };
-///     let Ok(list) = params.iter() else { return Vec::new() };
-///     list.filter_map(Result::ok).map(|p| p.title).collect()
+///     params.iter().filter_map(Result::ok).map(|p| p.title).collect()
 /// }
 /// # let _ = titles;
 /// ```
@@ -244,6 +254,10 @@ pub struct ParameterInfos<'v, 'a, C> {
     view: &'v PluginParams<'a, C>,
     next: usize,
     len: usize,
+    /// The count was wrong: the one `Err` item the walk yields before it ends.
+    bad_count: Option<&'static str>,
+    /// The ids already listed, to refuse a second parameter with one.
+    seen: Vec<u32>,
 }
 
 impl<C> Clone for ParameterInfos<'_, '_, C> {
@@ -252,6 +266,8 @@ impl<C> Clone for ParameterInfos<'_, '_, C> {
             view: self.view,
             next: self.next,
             len: self.len,
+            bad_count: self.bad_count,
+            seen: self.seen.clone(),
         }
     }
 }
@@ -269,16 +285,29 @@ impl<C: Main> Iterator for ParameterInfos<'_, '_, C> {
     type Item = Result<ParameterInfo, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if let Some(reason) = self.bad_count.take() {
+            self.len = self.next;
+            return Some(Err(Error::malformed(Operation::ParamsInfo, reason)));
+        }
         if self.next >= self.len {
             return None;
         }
         let index = self.next;
         self.next += 1;
-        Some(self.view.read(index).and_then(decode))
+        Some(self.view.read(index).and_then(|raw| {
+            if self.seen.contains(&raw.id) {
+                return Err(Error::malformed(
+                    Operation::ParamsInfo,
+                    "two parameters have the same id (scanparameters.cpp:134-142)",
+                ));
+            }
+            self.seen.push(raw.id);
+            decode(raw)
+        }))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = self.len - self.next;
+        let left = self.len - self.next + usize::from(self.bad_count.is_some());
         (left, Some(left))
     }
 }
@@ -298,8 +327,17 @@ fn decode(raw: RawInfo) -> Result<ParameterInfo, Error> {
         .ok_or_else(|| malformed("a parameter's id is above 0x7FFFFFFF, which VST 3 reserves"))?;
     let step_count = u32::try_from(raw.stepCount)
         .map_err(|_| malformed("a parameter has a negative step count"))?;
-    let default = Normalized::new(raw.defaultNormalizedValue)
-        .ok_or_else(|| malformed("a parameter's default is not a normalized value"))?;
+    let default = if raw.defaultNormalizedValue == -1.0 {
+        None
+    } else {
+        Some(
+            Normalized::new(raw.defaultNormalizedValue)
+                .ok_or_else(|| malformed("a parameter's default is not a normalized value"))?,
+        )
+    };
+    if raw.unitId < -1 {
+        return Err(malformed("a parameter's unit id is below -1"));
+    }
     Ok(ParameterInfo {
         id,
         title: field(&raw.title, "a parameter's title is not text")?,
@@ -333,15 +371,21 @@ impl<'a, C: Main> PluginParams<'a, C> {
         Ok(id.get())
     }
 
-    fn count(&self) -> Result<usize, Error> {
+    /// `getParameterCount`, checked wherever it is read: the controller may answer another count than it did
+    /// at creation, and a hostile one anything.
+    fn count(&self) -> Result<usize, &'static str> {
         // SAFETY: `[UI-thread & Connected]`, a plain query.
         let count = unsafe { self.controller.getParameterCount() };
-        usize::try_from(count).map_err(|_| {
-            Error::malformed(
-                Operation::ParamsInfo,
-                "the controller counted a negative number of parameters",
-            )
-        })
+        match usize::try_from(count) {
+            Ok(count) if count <= MAX_PARAMS => Ok(count),
+            Ok(_) => Err("the controller counted more parameters than a host lists"),
+            Err(_) => Err("the controller counted a negative number of parameters"),
+        }
+    }
+
+    fn checked_count(&self) -> Result<usize, Error> {
+        self.count()
+            .map_err(|reason| Error::malformed(Operation::ParamsInfo, reason))
     }
 
     /// The raw record at `index`, as the plugin wrote it.
@@ -370,19 +414,27 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// The parameters, in the controller's order, as owned copies.
     ///
     /// The iterator knows its length (`getParameterCount`, read once), is fused and clones. A parameter that
-    /// breaks a rule is an `Err` item and the walk goes on to the next index.
+    /// breaks a rule is an `Err` item and the walk goes on to the next index; a count that is negative or above
+    /// one million is one `Err` item and the end of the walk.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Malformed`] when the count is negative. An item is an [`ErrorKind::Malformed`] error
-    /// when the controller does not describe an index below its count, the id is above `0x7FFFFFFF`, a text
-    /// is not text, the step count is negative or the default is not a normalized value.
-    pub fn iter(&self) -> Result<ParameterInfos<'_, 'a, C>, Error> {
-        Ok(ParameterInfos {
+    /// Every item is an [`ErrorKind::Malformed`] error when the controller does not describe an index below
+    /// its count, the id is above `0x7FFFFFFF` or an earlier parameter's, a text is not text, the step count
+    /// is negative, the default is neither a normalized value nor `-1`, or the unit id is below `-1`.
+    #[must_use]
+    pub fn iter(&self) -> ParameterInfos<'_, 'a, C> {
+        let (len, bad_count) = match self.count() {
+            Ok(len) => (len, None),
+            Err(reason) => (0, Some(reason)),
+        };
+        ParameterInfos {
             view: self,
             next: 0,
-            len: self.count()?,
-        })
+            len,
+            bad_count,
+            seen: Vec::new(),
+        }
     }
 
     /// The parameter `id`, found by a scan of the controller's list (the identity of a parameter is its id,
@@ -392,10 +444,10 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves; [`ErrorKind::Malformed`] when the count is
-    /// negative, or the parameter found is malformed.
+    /// negative or above one million, or the parameter found is malformed.
     pub fn info(&self, id: ParamId) -> Result<Option<ParameterInfo>, Error> {
         let wanted = self.id(Operation::ParamsInfo, id)?;
-        for index in 0..self.count()? {
+        for index in 0..self.checked_count()? {
             if let Ok(raw) = self.read(index)
                 && raw.id == wanted
             {
@@ -428,9 +480,10 @@ impl<'a, C: Main> PluginParams<'a, C> {
 
     /// Sets the parameter's normalized value (`setParamNormalized`).
     ///
-    /// The controller must not echo the change to the host through the component handler: a `performEdit`
-    /// that arrives during this call is dropped and counted in
-    /// [`edits_lost`](crate::plugin::Plugin::edits_lost). The host brackets the values of a parameter that is
+    /// The controller must not echo the change to the host through the component handler: a `performEdit` of
+    /// this parameter that arrives during this call is dropped and counted in
+    /// [`edits_lost`](crate::plugin::Plugin::edits_lost). A `performEdit` of another parameter (one the
+    /// controller moved as a consequence) is the plugin's own edit and is recorded. The host brackets the values of a parameter that is
     /// not automatable with [`begin_edit`](Self::begin_edit) and [`end_edit`](Self::end_edit).
     ///
     /// # Errors
@@ -445,7 +498,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
         let was = self
             .parts
             .edits
-            .with(self.parts.shared, |s| s.setting.replace(true));
+            .with(self.parts.shared, |s| s.setting.replace(Some(id)));
         // SAFETY: `[UI-thread & Connected]`, on the main thread.
         let r = unsafe { self.controller.setParamNormalized(id, value.get()) };
         if let Some(was) = was {
@@ -488,20 +541,24 @@ impl<'a, C: Main> PluginParams<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`], without calling the plugin, for an id VST 3 reserves or a text with a NUL
-    /// or of more than 127 UTF-16 units (the size of a `String128`, which a controller may copy it into);
-    /// [`ErrorKind::Refused`] for any other answer but `kResultOk`; [`ErrorKind::Malformed`] when the value
+    /// [`ErrorKind::InvalidInput`], without calling the plugin, for an id VST 3 reserves or a text with a NUL;
+    /// `Ok(None)`, without calling it, for a text of more than 127 UTF-16 units (the size of a `String128`,
+    /// which a controller may copy it into: no parameter's text is longer, so the controller could not read it
+    /// anyway); [`ErrorKind::Refused`] for any other answer but `kResultOk`; [`ErrorKind::Malformed`] when the value
     /// is outside `0..=1` or NaN.
     pub fn text_to_value(&self, id: ParamId, text: &str) -> Result<Option<Normalized>, Error> {
         let op = Operation::ParamsTextToValue;
         let id = self.id(op, id)?;
         let mut units: Vec<u16> = text.encode_utf16().collect();
-        if units.contains(&0) || units.len() > 127 {
+        if units.contains(&0) {
             return Err(Error::new(
                 op,
                 ErrorKind::InvalidInput,
-                "the text holds a NUL or is longer than 127 UTF-16 units",
+                "the text holds a NUL",
             ));
+        }
+        if units.len() > 127 {
+            return Ok(None);
         }
         units.push(0);
         let mut value = 0.0;
@@ -624,9 +681,13 @@ impl<'a, C: Main> PluginParams<'a, C> {
     }
 
     /// The parameter `id` as the host edits it from outside: not automatable, not read-only, not hidden.
-    fn host_edit_target(&self, id: ParamId) -> Result<u32, Error> {
+    /// `ending` skips the flag check: an edit the plugin let begin is ended even if its flags changed since.
+    fn host_edit_target(&self, id: ParamId, ending: bool) -> Result<u32, Error> {
         let op = Operation::ParamsEdit;
         let raw = self.id(op, id)?;
+        if ending {
+            return Ok(raw);
+        }
         let Some(info) = self.info(id)? else {
             return Err(Error::new(
                 op,
@@ -669,7 +730,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// [`ErrorKind::Unsupported`] when the controller has no `IEditControllerHostEditing`;
     /// [`ErrorKind::Refused`] when it does not answer `kResultOk`.
     pub fn begin_edit(&mut self, id: ParamId) -> Result<(), Error> {
-        let target = self.host_edit_target(id)?;
+        let target = self.host_edit_target(id, false)?;
         let editing = self.host_editing()?;
         // SAFETY: `[UI-thread & Connected]`, on the main thread.
         let r = unsafe { editing.beginEditFromHost(target) };
@@ -680,13 +741,15 @@ impl<'a, C: Main> PluginParams<'a, C> {
         )
     }
 
-    /// Ends an edit of the parameter by the host (`endEditFromHost`).
+    /// Ends an edit of the parameter by the host (`endEditFromHost`). It does not check the parameter's flags
+    /// again: an edit that began is ended, even if the plugin changed the parameter's flags in between.
     ///
     /// # Errors
     ///
-    /// As [`begin_edit`](Self::begin_edit).
+    /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves; [`ErrorKind::Unsupported`] when the controller has
+    /// no `IEditControllerHostEditing`; [`ErrorKind::Refused`] when it does not answer `kResultOk`.
     pub fn end_edit(&mut self, id: ParamId) -> Result<(), Error> {
-        let target = self.host_edit_target(id)?;
+        let target = self.host_edit_target(id, true)?;
         let editing = self.host_editing()?;
         // SAFETY: `[UI-thread & Connected]`, on the main thread.
         let r = unsafe { editing.endEditFromHost(target) };
