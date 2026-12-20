@@ -87,6 +87,10 @@ pub mod host_call {
     /// `queryInterface` on the host context for the interface `a` of [`CONTEXT_TABLE`]; as
     /// `QUERY_HANDLER`, origin 3.
     pub const QUERY_CONTEXT: u32 = 24;
+    /// The editor's gesture on parameter `a`, as a UI event on the calling thread would make it:
+    /// `beginEdit(a)`, `performEdit(a, b / 2)`, `performEdit(a, b)`, `endEdit(a)`. The answer is the first
+    /// that is not `kResultOk`, else `kResultOk`; `c` how many of the four answered `kResultOk`.
+    pub const UI_GESTURE: u32 = 25;
 
     /// The host context is not kept.
     pub const NO_HOST: i32 = i32::MIN + 1;
@@ -298,6 +302,24 @@ pub(crate) unsafe fn host_call(kind_: u32, a: i64, b: f64, out_rec: *mut Record)
             Out {
                 r: kResultOk,
                 c: i64::from(got),
+                x: 0.0,
+                y: 0.0,
+            }
+        }),
+        k::UI_GESTURE => with_handler::<tutti_vst3_sys::Steinberg::Vst::IComponentHandler>(|h| {
+            let id = a as u32;
+            let answers = [
+                h.beginEdit(id),
+                h.performEdit(id, b / 2.0),
+                h.performEdit(id, b),
+                h.endEdit(id),
+            ];
+            Out {
+                r: answers
+                    .into_iter()
+                    .find(|&r| r != kResultOk)
+                    .unwrap_or(kResultOk),
+                c: answers.iter().filter(|&&r| r == kResultOk).count() as i64,
                 x: 0.0,
                 y: 0.0,
             }

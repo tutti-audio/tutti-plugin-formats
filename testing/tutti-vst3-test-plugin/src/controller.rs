@@ -1,49 +1,176 @@
-//! The edit controller: three parameters whose normalized values are fixed, and the state bytes.
+//! The edit controller: seven parameters with ranges, steps, flags and a unit, their text both ways, and the
+//! state bytes.
+
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tutti_vst3_sys::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{
-    kCanAutomate, kIsHidden, kIsReadOnly,
+    kCanAutomate, kIsBypass, kIsHidden, kIsList, kIsProgramChange, kIsReadOnly, kIsWrapAround,
 };
 use tutti_vst3_sys::Steinberg::Vst::{
-    IComponentHandler, IConnectionPoint, IConnectionPointTrait, IEditController, IEditController2,
-    IMessage, ParamID, ParamValue, ParameterInfo, String128, TChar,
+    IComponentHandler, IComponentHandlerTrait, IConnectionPoint, IConnectionPointTrait,
+    IEditController, IEditController2, IEditControllerHostEditing, IMessage, ParamID, ParamValue,
+    ParameterInfo, String128, TChar,
 };
 use tutti_vst3_sys::Steinberg::{
-    FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, kInvalidArgument, kNotImplemented,
+    FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, kInvalidArgument, kResultFalse,
     kResultOk, tresult,
 };
 use tutti_vst3_sys::{Class, ComRef, Guid, Interface};
 
+use crate::blob::{blob_or, read_blob, which, write_blob};
 use crate::com::{Gate, Obj};
-use crate::object::{Info, handler_set, host_set};
+use crate::object::{Info, handler_get, handler_set, host_set};
 use crate::record::{kind, lifecycle, role};
 use crate::state::{call, ext, ext_on, fault, res};
-use crate::streams::{read_stream, write_stream};
 use crate::text::{fill_w, read_z, utf16};
 
 /// The parameter ids.
 pub mod param {
-    /// "Gain": normalized 0..1, plain = normalized * 2, default 0.5; can automate.
+    /// "Gain": continuous, plain = normalized * 2, default 0.5, unit "x"; can automate.
     pub const GAIN: u32 = 7;
     /// "Meter": read-only; the block peak is written to it in `process`.
     pub const METER: u32 = 9;
     /// "Hidden": hidden.
     pub const HIDDEN: u32 = 11;
+    /// "Mode": a list of four values (step count 3: "Off", "Low", "Mid", "High"; plain = the index),
+    /// default 1/3, in unit 1; not automatable.
+    pub const MODE: u32 = 13;
+    /// "Program": a program change of unit 1 with five values (step count 4), default 0; can automate.
+    pub const PROGRAM: u32 = 15;
+    /// "Bypass": the bypass toggle (step count 1), default 0; can automate.
+    pub const BYPASS: u32 = 17;
+    /// "Phase": wraps around, plain = normalized * 360 degrees, default 0.25; can automate.
+    pub const PHASE: u32 = 19;
 }
 
-/// The controller state: four bytes, this `u32` little-endian.
+/// The controller state: four bytes, this `u32` little-endian (what `getState` writes unless the script
+/// chose a blob).
 pub const CONTROLLER_STATE: u32 = 0xC0FF_EE01;
 
-fn fixed(id: ParamID) -> f64 {
-    match id {
-        param::GAIN => 0.25,
-        param::METER => 0.5,
-        param::HIDDEN => 0.75,
-        _ => 0.0,
+struct Spec {
+    id: ParamID,
+    title: &'static str,
+    short: &'static str,
+    units: &'static str,
+    steps: i32,
+    default: f64,
+    unit: i32,
+    flags: i32,
+}
+
+const COUNT: usize = 7;
+
+const SPECS: [Spec; COUNT] = [
+    Spec {
+        id: param::GAIN,
+        title: "Gain",
+        short: "Gn",
+        units: "x",
+        steps: 0,
+        default: 0.5,
+        unit: 0,
+        flags: kCanAutomate,
+    },
+    Spec {
+        id: param::METER,
+        title: "Meter",
+        short: "Mt",
+        units: "",
+        steps: 0,
+        default: 0.0,
+        unit: 0,
+        flags: kIsReadOnly,
+    },
+    Spec {
+        id: param::HIDDEN,
+        title: "Hidden",
+        short: "Hd",
+        units: "",
+        steps: 0,
+        default: 0.0,
+        unit: 0,
+        flags: kIsHidden,
+    },
+    Spec {
+        id: param::MODE,
+        title: "Mode",
+        short: "Md",
+        units: "",
+        steps: 3,
+        default: 1.0 / 3.0,
+        unit: 1,
+        flags: kIsList,
+    },
+    Spec {
+        id: param::PROGRAM,
+        title: "Program",
+        short: "Pg",
+        units: "",
+        steps: 4,
+        default: 0.0,
+        unit: 1,
+        flags: kIsProgramChange | kCanAutomate,
+    },
+    Spec {
+        id: param::BYPASS,
+        title: "Bypass",
+        short: "By",
+        units: "",
+        steps: 1,
+        default: 0.0,
+        unit: 0,
+        flags: kIsBypass | kCanAutomate,
+    },
+    Spec {
+        id: param::PHASE,
+        title: "Phase",
+        short: "Ph",
+        units: "deg",
+        steps: 0,
+        default: 0.25,
+        unit: 0,
+        flags: kCanAutomate | kIsWrapAround,
+    },
+];
+
+const MODES: [&str; 4] = ["Off", "Low", "Mid", "High"];
+
+static VALUES: [AtomicU64; COUNT] = [
+    AtomicU64::new(0.5f64.to_bits()),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new((1.0f64 / 3.0).to_bits()),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0.25f64.to_bits()),
+];
+
+fn slot(id: ParamID) -> Option<usize> {
+    SPECS.iter().position(|s| s.id == id)
+}
+
+fn value_of(id: ParamID) -> f64 {
+    slot(id).map_or(0.0, |i| f64::from_bits(VALUES[i].load(Ordering::SeqCst)))
+}
+
+fn store(id: ParamID, v: f64) {
+    if let Some(i) = slot(id) {
+        VALUES[i].store(v.to_bits(), Ordering::SeqCst);
+    }
+}
+
+/// Puts the parameters back to their defaults.
+pub(crate) fn reset_values() {
+    for (spec, v) in SPECS.iter().zip(&VALUES) {
+        v.store(spec.default.to_bits(), Ordering::SeqCst);
     }
 }
 
 pub(crate) unsafe fn on_initialize(info: &Info, ctx: *mut FUnknown, origin: u32) -> tresult {
-    let r = res(call::INITIALIZE, kResultOk);
+    let mut r = res(call::INITIALIZE, kResultOk);
+    if info.role == role::CONTROLLER && fault(crate::state::fault::CONTROLLER_INITIALIZE_FAILS) {
+        r = kResultFalse;
+    }
     info.check(call::INITIALIZE, &[lifecycle::CREATED]);
     info.rec(
         kind::INITIALIZE,
@@ -79,8 +206,13 @@ fn live(info: &Info) {
 
 pub(crate) unsafe fn set_component_state(info: &Info, s: *mut IBStream) -> tresult {
     live(info);
-    let (n, first) = read_stream(s);
+    let (n, first) = read_blob(info, which::CONTROLLER_COMPONENT, s);
     let r = res(call::CTRL_SET_COMPONENT_STATE, kResultOk);
+    if n >= 4 {
+        // The controller follows the component: its gain is the blob's (plain) gain, normalized.
+        let plain = f32::from_le_bytes(first.to_le_bytes()[..4].try_into().unwrap_or([0; 4]));
+        store(param::GAIN, (f64::from(plain) / 2.0).clamp(0.0, 1.0));
+    }
     info.rec(
         kind::CTRL_SET_COMPONENT_STATE,
         n as i64,
@@ -92,7 +224,7 @@ pub(crate) unsafe fn set_component_state(info: &Info, s: *mut IBStream) -> tresu
 
 pub(crate) unsafe fn set_state(info: &Info, s: *mut IBStream) -> tresult {
     live(info);
-    let (n, first) = read_stream(s);
+    let (n, first) = read_blob(info, which::CONTROLLER, s);
     let r = res(call::CTRL_SET_STATE, kResultOk);
     info.rec(kind::CTRL_SET_STATE, n as i64, first, f64::from(r));
     r
@@ -100,7 +232,8 @@ pub(crate) unsafe fn set_state(info: &Info, s: *mut IBStream) -> tresult {
 
 pub(crate) unsafe fn get_state(info: &Info, s: *mut IBStream) -> tresult {
     live(info);
-    let n = write_stream(s, &CONTROLLER_STATE.to_le_bytes());
+    let bytes = blob_or(1, &CONTROLLER_STATE.to_le_bytes());
+    let n = write_blob(info, s, &bytes);
     let r = res(call::CTRL_GET_STATE, kResultOk);
     info.rec(kind::CTRL_GET_STATE, n as i64, 0, f64::from(r));
     r
@@ -111,7 +244,7 @@ pub(crate) fn parameter_count(info: &Info) -> i32 {
     let n = if fault(crate::state::fault::PARAM_COUNT_NEGATIVE) {
         -3
     } else {
-        3
+        COUNT as i32
     };
     info.rec(kind::GET_PARAMETER_COUNT, 0, 0, f64::from(n));
     n
@@ -119,33 +252,42 @@ pub(crate) fn parameter_count(info: &Info) -> i32 {
 
 pub(crate) unsafe fn parameter_info(info: &Info, index: i32, out: *mut ParameterInfo) -> tresult {
     live(info);
-    let mut id = match index {
-        0 => param::GAIN,
-        1 => param::METER,
-        2 => param::HIDDEN,
-        _ => 0,
-    };
-    let r = if out.is_null() || !(0..3).contains(&index) {
-        kInvalidArgument
-    } else {
-        if index == 2 && fault(crate::state::fault::PARAM_ID_HIGH) {
-            id = 0x8000_0000 + param::HIDDEN;
+    let spec = usize::try_from(index).ok().and_then(|i| SPECS.get(i));
+    let mut id = spec.map_or(0, |s| s.id);
+    let failing =
+        index as usize == COUNT - 1 && fault(crate::state::fault::PARAM_INFO_FAILS_AT_LAST);
+    let r = match spec {
+        Some(spec) if !out.is_null() && !failing => {
+            if index == 2 && fault(crate::state::fault::PARAM_ID_HIGH) {
+                id = 0x8000_0000 + param::HIDDEN;
+            }
+            let o = &mut *out;
+            o.id = id;
+            let mut title = utf16(spec.title);
+            if index == 1 && fault(crate::state::fault::PARAM_TITLE_SURROGATE) {
+                title = utf16("Me");
+                title.push(0xD800);
+            }
+            fill_w(&mut o.title, &title);
+            fill_w(&mut o.shortTitle, &utf16(spec.short));
+            fill_w(&mut o.units, &utf16(spec.units));
+            o.stepCount = if index == 3 && fault(crate::state::fault::PARAM_STEP_NEGATIVE) {
+                -1
+            } else {
+                spec.steps
+            };
+            o.defaultNormalizedValue =
+                if index == 4 && fault(crate::state::fault::PARAM_DEFAULT_OUT_OF_RANGE) {
+                    1.5
+                } else {
+                    spec.default
+                };
+            o.unitId = spec.unit;
+            o.flags = spec.flags;
+            kResultOk
         }
-        let o = &mut *out;
-        o.id = id;
-        let (title, default, flags) = match index {
-            0 => ("Gain", 0.5, kCanAutomate),
-            1 => ("Meter", 0.0, kIsReadOnly),
-            _ => ("Hidden", 0.0, kIsHidden),
-        };
-        fill_w(&mut o.title, &utf16(title));
-        fill_w(&mut o.shortTitle, &utf16(title));
-        fill_w(&mut o.units, &utf16(if index == 0 { "x" } else { "" }));
-        o.stepCount = 0;
-        o.defaultNormalizedValue = default;
-        o.unitId = 0;
-        o.flags = flags;
-        kResultOk
+        Some(_) if failing => kResultFalse,
+        _ => kInvalidArgument,
     };
     info.rec(
         kind::GET_PARAMETER_INFO,
@@ -157,14 +299,54 @@ pub(crate) unsafe fn parameter_info(info: &Info, index: i32, out: *mut Parameter
 }
 
 fn plain(id: ParamID, norm: f64) -> f64 {
-    if id == param::GAIN { norm * 2.0 } else { norm }
+    match id {
+        param::GAIN => norm * 2.0,
+        param::MODE => (norm * 3.0).round(),
+        param::PROGRAM => (norm * 4.0).round(),
+        param::BYPASS => norm.round(),
+        param::PHASE => norm * 360.0,
+        _ => norm,
+    }
 }
 
 fn normalized(id: ParamID, plain: f64) -> f64 {
-    if id == param::GAIN {
-        plain / 2.0
-    } else {
-        plain
+    match id {
+        param::GAIN => plain / 2.0,
+        param::MODE => plain / 3.0,
+        param::PROGRAM => plain / 4.0,
+        param::PHASE => plain / 360.0,
+        _ => plain,
+    }
+}
+
+fn shown(id: ParamID, norm: f64) -> String {
+    let p = plain(id, norm);
+    match id {
+        param::MODE => MODES[(p as usize).min(3)].to_owned(),
+        param::PROGRAM => format!("P{}", p as i64),
+        param::BYPASS => if p >= 0.5 { "on" } else { "off" }.to_owned(),
+        param::PHASE => format!("{p:.0}"),
+        _ => format!("{p:.2}"),
+    }
+}
+
+fn parsed(id: ParamID, text: &str) -> Option<f64> {
+    let text = text.trim();
+    match id {
+        param::MODE => MODES
+            .iter()
+            .position(|m| m.eq_ignore_ascii_case(text))
+            .map(|i| normalized(id, i as f64)),
+        param::BYPASS => match text {
+            "on" => Some(1.0),
+            "off" => Some(0.0),
+            _ => None,
+        },
+        param::PROGRAM => text
+            .strip_prefix('P')
+            .and_then(|n| n.parse::<f64>().ok())
+            .map(|n| normalized(id, n)),
+        _ => text.parse::<f64>().ok().map(|p| normalized(id, p)),
     }
 }
 
@@ -175,11 +357,15 @@ pub(crate) unsafe fn string_by_value(
     out: *mut String128,
 ) -> tresult {
     live(info);
-    let known = matches!(id, param::GAIN | param::METER | param::HIDDEN);
-    let r = if out.is_null() || !known {
+    let r = if out.is_null() || slot(id).is_none() {
         kInvalidArgument
     } else {
-        fill_w(&mut *out, &utf16(&format!("{:.2}", plain(id, v))));
+        let mut text = utf16(&shown(id, v));
+        if fault(crate::state::fault::PARAM_TEXT_SURROGATE) {
+            text = utf16("x");
+            text.push(0xD800);
+        }
+        fill_w(&mut *out, &text);
         kResultOk
     };
     info.rec(
@@ -198,16 +384,23 @@ pub(crate) unsafe fn value_by_string(
     out: *mut ParamValue,
 ) -> tresult {
     live(info);
-    let known = matches!(id, param::GAIN | param::METER | param::HIDDEN);
     let text = String::from_utf16_lossy(&read_z(s, 128));
-    let parsed = text.trim().parse::<f64>().ok();
-    let (r, v) = match (known, parsed, out.is_null()) {
-        (true, Some(p), false) => {
-            let v = normalized(id, p);
+    let parsed = if slot(id).is_some() {
+        parsed(id, &text)
+    } else {
+        None
+    };
+    let (r, v) = match (parsed, out.is_null()) {
+        (Some(v), false) => {
+            let v = if fault(crate::state::fault::VALUE_BY_STRING_OUT_OF_RANGE) {
+                1.5
+            } else {
+                v
+            };
             *out = v;
             (kResultOk, v)
         }
-        _ => (kInvalidArgument, 0.0),
+        _ => (kResultFalse, 0.0),
     };
     info.rec(
         kind::GET_PARAM_VALUE_BY_STRING,
@@ -221,12 +414,18 @@ pub(crate) unsafe fn value_by_string(
 pub(crate) fn normalized_to_plain(info: &Info, id: ParamID, v: ParamValue) -> ParamValue {
     live(info);
     info.rec(kind::NORMALIZED_TO_PLAIN, i64::from(id), 0, v);
+    if fault(crate::state::fault::PLAIN_NOT_FINITE) {
+        return f64::NAN;
+    }
     plain(id, v)
 }
 
 pub(crate) fn plain_to_normalized(info: &Info, id: ParamID, v: ParamValue) -> ParamValue {
     live(info);
     info.rec(kind::PLAIN_TO_NORMALIZED, i64::from(id), 0, v);
+    if fault(crate::state::fault::NORMALIZED_OUT_OF_RANGE) {
+        return 2.0;
+    }
     normalized(id, v)
 }
 
@@ -237,20 +436,28 @@ pub(crate) fn param_normalized(info: &Info, id: ParamID) -> ParamValue {
     } else if fault(crate::state::fault::PARAM_NORMALIZED_OUT_OF_RANGE) {
         1.5
     } else {
-        fixed(id)
+        value_of(id)
     };
     info.rec(kind::GET_PARAM_NORMALIZED, i64::from(id), 0, v);
     v
 }
 
-pub(crate) fn set_param_normalized(info: &Info, id: ParamID, v: ParamValue) -> tresult {
+pub(crate) unsafe fn set_param_normalized(info: &Info, id: ParamID, v: ParamValue) -> tresult {
     live(info);
-    let known = matches!(id, param::GAIN | param::METER | param::HIDDEN);
+    let known = slot(id).is_some();
     let r = res(
         call::SET_PARAM_NORMALIZED,
         if known { kResultOk } else { kInvalidArgument },
     );
+    if known && r == kResultOk {
+        store(id, v);
+    }
     info.rec(kind::SET_PARAM_NORMALIZED, i64::from(id), i64::from(r), v);
+    if fault(crate::state::fault::ECHO_EDIT_IN_SET)
+        && let Some(h) = handler_get()
+    {
+        h.performEdit(id, v);
+    }
     r
 }
 
@@ -277,10 +484,18 @@ pub(crate) unsafe fn create_view(info: &Info, name: FIDString) -> *mut IPlugView
     std::ptr::null_mut()
 }
 
+/// `IEditController2`: `setKnobMode` and `openHelp` answer `kResultOk`, `openAboutBox` `kResultFalse`.
 pub(crate) fn ctrl2(info: &Info, which: i64, arg: i64) -> tresult {
     live(info);
     info.rec(kind::CTRL2_CALL, which, arg, 0.0);
-    kNotImplemented
+    if which == 2 { kResultFalse } else { kResultOk }
+}
+
+/// `IEditControllerHostEditing`: records the call.
+pub(crate) fn host_edit(info: &Info, which: i64, id: ParamID) -> tresult {
+    live(info);
+    info.rec(kind::HOST_EDIT, which, i64::from(id), 0.0);
+    kResultOk
 }
 
 /// What the `edit_controller!` expansion names.
@@ -291,8 +506,8 @@ pub(crate) mod imports {
         set_param_normalized, set_state, string_by_value, value_by_string,
     };
     pub(crate) use tutti_vst3_sys::Steinberg::Vst::{
-        IComponentHandler, IEditController2Trait, IEditControllerTrait, KnobMode, ParamID,
-        ParamValue, ParameterInfo, String128, TChar,
+        IComponentHandler, IEditController2Trait, IEditControllerHostEditingTrait,
+        IEditControllerTrait, KnobMode, ParamID, ParamValue, ParameterInfo, String128, TChar,
     };
     pub(crate) use tutti_vst3_sys::Steinberg::{FIDString, IBStream, IPlugView, tresult};
 }
@@ -365,6 +580,14 @@ macro_rules! edit_controller {
                     create_view(&self.info, name)
                 }
             }
+            impl IEditControllerHostEditingTrait for $t {
+                unsafe fn beginEditFromHost(&self, id: ParamID) -> tresult {
+                    $crate::controller::host_edit(&self.info, 0, id)
+                }
+                unsafe fn endEditFromHost(&self, id: ParamID) -> tresult {
+                    $crate::controller::host_edit(&self.info, 1, id)
+                }
+            }
             impl IEditController2Trait for $t {
                 unsafe fn setKnobMode(&self, mode: KnobMode) -> tresult {
                     ctrl2(&self.info, 0, i64::from(mode))
@@ -401,12 +624,18 @@ impl Drop for Ctrl {
 }
 
 impl Class for Ctrl {
-    type Interfaces = (IEditController, IEditController2, IConnectionPoint);
+    type Interfaces = (
+        IEditController,
+        IEditController2,
+        IEditControllerHostEditing,
+        IConnectionPoint,
+    );
 }
 
 impl Obj for Ctrl {
     fn gate(&self, iid: &Guid) -> Gate {
         if (*iid == IEditController2::IID && !ext_on(ext::EDIT_CONTROLLER2))
+            || (*iid == IEditControllerHostEditing::IID && !ext_on(ext::HOST_EDITING))
             || (*iid == IConnectionPoint::IID && !ext_on(ext::CONNECTION_POINT))
         {
             return Gate::Deny;

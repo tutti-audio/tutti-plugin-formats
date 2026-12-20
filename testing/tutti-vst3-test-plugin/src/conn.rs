@@ -69,6 +69,16 @@ pub(crate) unsafe fn notify(info: &Info, message: *mut IMessage) -> tresult {
     );
     let units: Vec<u16> = id.iter().map(|&b| u16::from(b)).collect();
     push_text(kind::NOTIFY, &units);
+    if crate::state::fault(crate::state::fault::REPLY_IN_NOTIFY) && id == b"ping" {
+        // The reply goes through the peer, from inside this call.
+        let mut rec = crate::record::Record::default();
+        crate::host_calls::host_call(
+            crate::host_calls::host_call::CTX_CREATE_MESSAGE,
+            0,
+            0.0,
+            &mut rec,
+        );
+    }
     if let Some(attrs) = ComRef::from_raw(m.getAttributes()) {
         let key = |s: &'static [u8]| s.as_ptr() as *const c_char;
         let mut int = 0i64;

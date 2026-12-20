@@ -286,6 +286,18 @@ pub mod kind {
     /// `IEditController2` call: `a` 0 `setKnobMode`, 1 `openHelp`, 2 `openAboutBox`; `b` the argument.
     /// Call record.
     pub const CTRL2_CALL: u32 = 73;
+    /// `IEditControllerHostEditing`: `a` 0 `beginEditFromHost`, 1 `endEditFromHost`; `b` the parameter id.
+    /// Call record.
+    pub const HOST_EDIT: u32 = 74;
+
+    /// What a state call saw of its stream (`IStreamAttributes`): `a` 1 if the stream answered it; `b` the
+    /// `tresult` of `getFileName`; `y` the `tresult` of `getAttributes` being non-null (1) or null (0). A
+    /// text follows when `getFileName` answered `kResultOk`. Made once per state call, by the object whose
+    /// call it was (`c`).
+    pub const STREAM_CONTEXT: u32 = 90;
+    /// One attribute of the stream's list: `a` the key (0 `StateType`, 1 `Name`, 2 `FileName`, 3
+    /// `FilePathString`); `b` the `tresult` of `getString`; a text follows when it answered `kResultOk`.
+    pub const STREAM_CONTEXT_ATTR: u32 = 91;
 
     /// The result of a `tutti_test_host_call`: `a` the call kind (`host_call::*`); `b` the `tresult` (or
     /// one of the codes of the `host_call` module); `c` and `x`, `y` by call kind, see there.

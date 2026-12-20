@@ -104,11 +104,11 @@ pub mod record;
 pub mod retain;
 pub mod state;
 
+mod blob;
 mod com;
 mod conn;
 mod object;
 mod process;
-mod streams;
 mod text;
 
 #[cfg(not(windows))]
@@ -117,6 +117,7 @@ use std::sync::atomic::Ordering;
 
 use tutti_vst3_sys::Steinberg::IPluginFactory;
 
+pub use blob::which;
 pub use controller::{CONTROLLER_STATE, param};
 pub use host_calls::host_call;
 pub use ids::{
@@ -333,6 +334,50 @@ pub extern "C" fn tutti_test_reset() {
     }
     state::LATENCY.store(0, Ordering::SeqCst);
     state::TAIL.store(0, Ordering::SeqCst);
+    controller::reset_values();
+    blob::set_blob(0, None);
+    blob::set_blob(1, None);
+}
+
+/// Copies the blob the last state call of `which` ([`which`]) read into `buf` (at most `cap` bytes) and
+/// answers its length; -1 if there was none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_received_state(which: u32, buf: *mut u8, cap: u32) -> i64 {
+    match blob::received_blob(which) {
+        Some(bytes) => {
+            if !buf.is_null() {
+                let n = bytes.len().min(cap as usize);
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, n);
+            }
+            bytes.len() as i64
+        }
+        None => -1,
+    }
+}
+
+/// Chooses what `getState` writes: `which` 0 the component's, 1 the controller's; `len` bytes at `bytes`
+/// (`len` 0 is an empty blob). [`tutti_test_reset`] restores the defaults.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_set_state(which: u32, bytes: *const u8, len: u32) {
+    let blob = if len == 0 || bytes.is_null() {
+        Vec::new()
+    } else {
+        std::slice::from_raw_parts(bytes, len as usize).to_vec()
+    };
+    blob::set_blob(which, Some(blob));
+}
+
+/// Writes four more bytes to the stream [`fault::STATE_KEEP_STREAM`] kept, after its call: the `tresult`
+/// the host gave, or -1 if none is kept.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_state_late_write() -> i32 {
+    blob::late_write()
+}
+
+/// Releases the stream [`fault::STATE_KEEP_STREAM`] kept.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_state_release() {
+    blob::release_kept();
 }
 
 /// Writes the 16 bytes of the class id of [`class`] `index` to `out`; false for another index.

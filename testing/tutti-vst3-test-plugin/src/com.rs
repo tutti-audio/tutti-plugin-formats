@@ -185,6 +185,7 @@ patch_tuple!(I0 0, I1 1, I2 2, I3 3);
 patch_tuple!(I0 0, I1 1, I2 2, I3 3, I4 4);
 patch_tuple!(I0 0, I1 1, I2 2, I3 3, I4 4, I5 5);
 patch_tuple!(I0 0, I1 1, I2 2, I3 3, I4 4, I5 5, I6 6);
+patch_tuple!(I0 0, I1 1, I2 2, I3 3, I4 4, I5 5, I6 6, I7 7);
 
 /// Allocates an object with one reference and returns its first interface's pointer (its `FUnknown`
 /// identity).

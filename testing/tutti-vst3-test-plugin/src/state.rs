@@ -25,8 +25,11 @@ pub mod ext {
     /// when the ring's lock is contended or it is full, counted in `Counts::ring_dropped`), and it records no
     /// text.
     pub const QUIET: u32 = 32;
+    /// The controllers (the gain controller and the instrument's controller face) answer
+    /// `IEditControllerHostEditing`.
+    pub const HOST_EDITING: u32 = 64;
     /// Every bit.
-    pub const ALL: u32 = 63;
+    pub const ALL: u32 = 127;
 }
 
 /// Bits of `tutti_test_set_fault`: answers that break a rule. All are off by default.
@@ -106,6 +109,42 @@ pub mod fault {
     pub const MESSAGE_IN_CONNECT: u64 = 1 << 33;
     /// Inside `setActive(true)`, the component calls the handler's `restartComponent(kLatencyChanged)`.
     pub const RESTART_IN_SET_ACTIVE: u64 = 1 << 34;
+    /// `getParameterInfo` of the last index (6) answers `kResultFalse`: the count is more than the plugin
+    /// describes.
+    pub const PARAM_INFO_FAILS_AT_LAST: u64 = 1 << 35;
+    /// The title of the parameter at index 1 has an unpaired surrogate (0xD800) after "Me".
+    pub const PARAM_TITLE_SURROGATE: u64 = 1 << 36;
+    /// The step count of the parameter at index 3 ("Mode") is -1.
+    pub const PARAM_STEP_NEGATIVE: u64 = 1 << 37;
+    /// The default of the parameter at index 4 ("Program") is 1.5.
+    pub const PARAM_DEFAULT_OUT_OF_RANGE: u64 = 1 << 38;
+    /// `getParamStringByValue` writes text with an unpaired surrogate (0xD800) after "x".
+    pub const PARAM_TEXT_SURROGATE: u64 = 1 << 39;
+    /// `normalizedParamToPlain` answers NaN.
+    pub const PLAIN_NOT_FINITE: u64 = 1 << 40;
+    /// `plainParamToNormalized` answers 2.0.
+    pub const NORMALIZED_OUT_OF_RANGE: u64 = 1 << 41;
+    /// `getParamValueByString` answers `kResultOk` with the value 1.5.
+    pub const VALUE_BY_STRING_OUT_OF_RANGE: u64 = 1 << 42;
+    /// The separate controller's `initialize` answers `kResultFalse` (the component's is the script's
+    /// [`call::INITIALIZE`](super::call::INITIALIZE)).
+    pub const CONTROLLER_INITIALIZE_FAILS: u64 = 1 << 43;
+    /// `setParamNormalized` calls the handler's `performEdit(id, value)`, as a controller that echoes the
+    /// host's change.
+    pub const ECHO_EDIT_IN_SET: u64 = 1 << 44;
+    /// A state read (`setState`, `setComponentState`) first reads with a negative byte count.
+    pub const STATE_READ_NEGATIVE: u64 = 1 << 45;
+    /// A state read first reads into a null buffer.
+    pub const STATE_READ_NULL: u64 = 1 << 46;
+    /// A state read or write is made from a thread of the plugin's own, which the call waits for.
+    pub const STATE_FROM_THREAD: u64 = 1 << 47;
+    /// A state write (`getState`) keeps the stream (`addRef`); `tutti_test_state_late_write` writes to it after
+    /// the call and `tutti_test_state_release` lets it go.
+    pub const STATE_KEEP_STREAM: u64 = 1 << 48;
+    /// A `notify` of a message with the id `ping` is answered, from inside the call, with a message of the
+    /// plugin's own made as [`host_call::CTX_CREATE_MESSAGE`](crate::host_call::CTX_CREATE_MESSAGE) makes it,
+    /// sent through the peer.
+    pub const REPLY_IN_NOTIFY: u64 = 1 << 49;
 }
 
 /// A `tresult` that is none of `kResultOk`, `kResultFalse`, `kInvalidArgument`, `kNotImplemented`,

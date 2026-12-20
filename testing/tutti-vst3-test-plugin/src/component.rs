@@ -14,8 +14,9 @@ use tutti_vst3_sys::Steinberg::Vst::SpeakerArr::{kMono, kStereo};
 use tutti_vst3_sys::Steinberg::Vst::{
     BusInfo, IAudioPresentationLatency, IAudioPresentationLatencyTrait, IAudioProcessor,
     IAudioProcessorTrait, IComponent, IComponentTrait, IConnectionPoint, IConnectionPointTrait,
-    IEditController, IEditController2, IMessage, IProcessContextRequirements,
-    IProcessContextRequirementsTrait, ProcessData, ProcessSetup, RoutingInfo, SpeakerArrangement,
+    IEditController, IEditController2, IEditControllerHostEditing, IMessage,
+    IProcessContextRequirements, IProcessContextRequirementsTrait, ProcessData, ProcessSetup,
+    RoutingInfo, SpeakerArrangement,
 };
 use tutti_vst3_sys::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TUID, kInvalidArgument, kNotImplemented, kResultFalse,
@@ -23,13 +24,13 @@ use tutti_vst3_sys::Steinberg::{
 };
 use tutti_vst3_sys::{Class, Guid, Interface};
 
+use crate::blob::{blob_or, read_blob, which, write_blob};
 use crate::com::{Gate, Obj, bytes_tuid};
 use crate::controller::{edit_controller, on_initialize, on_terminate};
 use crate::ids::GAIN_CONTROLLER_CLASS;
 use crate::object::Info;
 use crate::record::{kind, lifecycle, role};
 use crate::state::{LATENCY, TAIL, call, ext, ext_on, fault, res};
-use crate::streams::{read_stream, write_stream};
 use crate::text::{fill_w, utf16};
 
 /// The gain a restored state or the parameter sets, in plain units (default 1.0 = normalized 0.5).
@@ -135,6 +136,7 @@ impl Class for Comp {
         IConnectionPoint,
         IEditController,
         IEditController2,
+        IEditControllerHostEditing,
     );
 }
 
@@ -145,6 +147,7 @@ impl Obj for Comp {
             || (*iid == IAudioPresentationLatency::IID && !ext_on(ext::PRESENTATION_LATENCY))
             || (*iid == IConnectionPoint::IID && !ext_on(ext::CONNECTION_POINT))
             || (*iid == IEditController2::IID && (gain || !ext_on(ext::EDIT_CONTROLLER2)))
+            || (*iid == IEditControllerHostEditing::IID && (gain || !ext_on(ext::HOST_EDITING)))
             || (*iid == IEditController::IID && gain)
         {
             return Gate::Deny;
@@ -330,7 +333,7 @@ impl IComponentTrait for Comp {
     unsafe fn setState(&self, state: *mut IBStream) -> tresult {
         self.info.check(call::COMP_SET_STATE, &Info::LIVE);
         let mut bytes = [0u8; 4];
-        let (n, first) = read_stream(state);
+        let (n, first) = read_blob(&self.info, which::COMPONENT, state);
         bytes.copy_from_slice(&first.to_le_bytes()[..4]);
         let mut r = res(call::COMP_SET_STATE, kResultOk);
         if n >= 4 {
@@ -346,7 +349,8 @@ impl IComponentTrait for Comp {
 
     unsafe fn getState(&self, state: *mut IBStream) -> tresult {
         self.info.check(call::COMP_GET_STATE, &Info::LIVE);
-        let n = write_stream(state, &self.gain_plain().to_le_bytes());
+        let bytes = blob_or(0, &self.gain_plain().to_le_bytes());
+        let n = write_blob(&self.info, state, &bytes);
         let r = res(call::COMP_GET_STATE, kResultOk);
         self.info
             .rec(kind::COMP_GET_STATE, n as i64, 0, f64::from(r));
