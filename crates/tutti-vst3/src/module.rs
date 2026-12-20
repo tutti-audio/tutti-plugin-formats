@@ -217,14 +217,16 @@ impl Module {
     /// # Ok::<(), tutti_vst3::Error>(())
     /// ```
     pub fn open(main: MainThreadMarker, path: impl AsRef<Path>) -> Result<Module, Error> {
-        let resolve = |path: &Path| {
-            std::fs::canonicalize(path)
-                .map_err(|e| io_error(ErrorKind::Io, "the module path cannot be resolved", e))
-        };
-        let given = resolve(path.as_ref())?;
+        // The library's name comes from the bundle's path as given, as the SDK derives it (the stem of the
+        // path for `Contents/<arch>-linux/<stem>.so`, module_linux.cpp `getSOPath`; the filename for
+        // `Contents/<arch>-win/<filename>`, module_win32.cpp): a bundle that is a symlink to a versioned
+        // bundle (`Foo.vst3 -> Foo-1.2.vst3`) holds `Foo.so`. Only the slot's identity is canonical.
+        let given = std::path::absolute(path.as_ref())
+            .map_err(|e| io_error(ErrorKind::Io, "the module path cannot be made absolute", e))?;
         // The slot is keyed by the library file, so a bundle's path and its binary's path share one load and
         // one entry hook.
-        let path = resolve(&library_file(&given)?)?;
+        let path = std::fs::canonicalize(library_file(&given)?)
+            .map_err(|e| io_error(ErrorKind::Io, "the module path cannot be resolved", e))?;
         let key = SlotKey::of(&path);
         let slot = Arc::clone(TABLE.lock().entry(key.clone()).or_insert_with(|| {
             Arc::new(PathSlot {

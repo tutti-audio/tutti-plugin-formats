@@ -195,6 +195,24 @@ fn a_path_is_a_bundle_or_the_library_itself() {
     );
 }
 
+// A directory symlink on Windows needs privileges, so this runs on unix only. On macOS the library's name
+// comes from `Info.plist`, so the test passes there with or without the fix.
+#[cfg(unix)]
+#[test]
+fn a_bundle_that_is_a_symlink_to_a_versioned_bundle_names_its_library_by_its_own_name() {
+    let lib = Lib::new();
+    // `TuttiTest.vst3 -> TuttiTest-1.2.vst3`, whose binary is still `TuttiTest`'s.
+    let versioned = lib.dir.join(format!("{BUNDLE}-1.2.vst3"));
+    std::fs::rename(&lib.bundle, &versioned).unwrap();
+    std::os::unix::fs::symlink(&versioned, &lib.bundle).unwrap();
+    let module = lib.open();
+    assert_eq!(
+        module.path(),
+        std::fs::canonicalize(binary_in(&versioned, BUNDLE)).unwrap()
+    );
+    assert_eq!(module.factory(marker()).class_infos().unwrap().len(), 4);
+}
+
 #[test]
 fn the_exit_hook_runs_when_the_last_holder_drops_on_the_hosts_main_thread() {
     // The host's main thread is the one its marker names, not the OS's main thread.
