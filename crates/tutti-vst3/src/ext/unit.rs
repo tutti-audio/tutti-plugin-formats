@@ -3,7 +3,7 @@
 //! A plugin with more than one voice, part or section describes its structure as **units**: a tree whose root
 //! is the component itself (id 0). A unit may use a **program list**, a named list of programs, and each
 //! program has a name and optionally attributes and pitch names (a drum kit names its keys). Parameters belong
-//! to units ([`ParameterInfo::unit`](crate::ext::controller::ParameterInfo::unit)), and a parameter flagged as
+//! to units ([`ParamInfo::unit`](crate::ext::controller::ParamInfo::unit)), and a parameter flagged as
 //! a program change selects the program of its unit's list.
 //!
 //! # Using it

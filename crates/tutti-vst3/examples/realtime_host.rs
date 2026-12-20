@@ -270,7 +270,7 @@ fn main() -> Result<(), BoxError> {
     let target = match plugin.params() {
         Some(params) => params.iter().filter_map(Result::ok).find(|info| {
             info.flags
-                .contains(tutti_vst3::ext::controller::ParameterFlags::CAN_AUTOMATE)
+                .contains(tutti_vst3::ext::controller::ParamFlags::CAN_AUTOMATE)
         }),
         None => None,
     };

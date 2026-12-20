@@ -1,6 +1,6 @@
 //! `ivsteditcontroller.h`: the edit controller's parameters, and what the host does to them.
 //!
-//! A VST 3 plugin publishes its parameters through its edit controller as a list of [`ParameterInfo`]
+//! A VST 3 plugin publishes its parameters through its edit controller as a list of [`ParamInfo`]
 //! records addressed by a stable [`ParamId`]. A value is **normalized**
 //! ([`Normalized`], `0..=1`) on the wire and *plain* in the plugin's own unit (decibels,
 //! hertz): the controller converts between them ([`plain`](PluginParams::plain),
@@ -146,7 +146,7 @@ bitflags! {
     /// A parameter's flags (`ParameterInfo::ParameterFlags`). Bits the header leaves undefined are kept.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    pub struct ParameterFlags: u32 {
+    pub struct ParamFlags: u32 {
         /// The host can automate the parameter (`kCanAutomate`).
         const CAN_AUTOMATE = 1;
         /// The parameter cannot be changed from outside the plugin (`kIsReadOnly`).
@@ -199,7 +199,7 @@ impl KnobMode {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct ParameterInfo {
+pub struct ParamInfo {
     /// The parameter's stable id.
     pub id: ParamId,
     /// The parameter's title ("Volume").
@@ -216,10 +216,10 @@ pub struct ParameterInfo {
     /// The unit the parameter belongs to: `None` when the plugin gave `-1` (`kNoParentUnitId`, "no unit").
     pub unit: Option<UnitId>,
     /// The parameter's flags.
-    pub flags: ParameterFlags,
+    pub flags: ParamFlags,
 }
 
-impl ParameterInfo {
+impl ParamInfo {
     /// A continuous parameter `id` called `title`, starting at `default`, in the root unit with no flags,
     /// short title or units.
     #[must_use]
@@ -232,7 +232,7 @@ impl ParameterInfo {
             step_count: 0,
             default: Some(default),
             unit: Some(UnitId::ROOT),
-            flags: ParameterFlags::empty(),
+            flags: ParamFlags::empty(),
         }
     }
 
@@ -273,7 +273,7 @@ impl ParameterInfo {
 
     /// The parameter with `flags`.
     #[must_use]
-    pub fn with_flags(mut self, flags: ParameterFlags) -> Self {
+    pub fn with_flags(mut self, flags: ParamFlags) -> Self {
         self.flags = flags;
         self
     }
@@ -307,7 +307,7 @@ impl<C> fmt::Debug for PluginParams<'_, C> {
 }
 
 /// The parameters of a [`PluginParams`] view: see [`PluginParams::iter`].
-pub struct ParameterInfos<'v, 'a, C> {
+pub struct ParamInfos<'v, 'a, C> {
     view: &'v PluginParams<'a, C>,
     next: usize,
     len: usize,
@@ -317,7 +317,7 @@ pub struct ParameterInfos<'v, 'a, C> {
     seen: Vec<u32>,
 }
 
-impl<C> Clone for ParameterInfos<'_, '_, C> {
+impl<C> Clone for ParamInfos<'_, '_, C> {
     fn clone(&self) -> Self {
         Self {
             view: self.view,
@@ -329,17 +329,17 @@ impl<C> Clone for ParameterInfos<'_, '_, C> {
     }
 }
 
-impl<C> fmt::Debug for ParameterInfos<'_, '_, C> {
+impl<C> fmt::Debug for ParamInfos<'_, '_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ParameterInfos")
+        f.debug_struct("ParamInfos")
             .field("next", &self.next)
             .field("len", &self.len)
             .finish()
     }
 }
 
-impl<C: Main> Iterator for ParameterInfos<'_, '_, C> {
-    type Item = Result<ParameterInfo, Error>;
+impl<C: Main> Iterator for ParamInfos<'_, '_, C> {
+    type Item = Result<ParamInfo, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
         if let Some(reason) = self.bad_count.take() {
@@ -369,8 +369,8 @@ impl<C: Main> Iterator for ParameterInfos<'_, '_, C> {
     }
 }
 
-impl<C: Main> ExactSizeIterator for ParameterInfos<'_, '_, C> {}
-impl<C: Main> FusedIterator for ParameterInfos<'_, '_, C> {}
+impl<C: Main> ExactSizeIterator for ParamInfos<'_, '_, C> {}
+impl<C: Main> FusedIterator for ParamInfos<'_, '_, C> {}
 
 /// The text of a `String128` field, or the parameter's malformation.
 fn field(units: &[u16], reason: &'static str) -> Result<String, Error> {
@@ -378,7 +378,7 @@ fn field(units: &[u16], reason: &'static str) -> Result<String, Error> {
 }
 
 /// A raw record, checked.
-fn decode(raw: RawInfo) -> Result<ParameterInfo, Error> {
+fn decode(raw: RawInfo) -> Result<ParamInfo, Error> {
     let malformed = |reason| Error::malformed(Operation::ParamsInfo, reason);
     let id = param_id(raw.id)
         .ok_or_else(|| malformed("a parameter's id is above 0x7FFFFFFF, which VST 3 reserves"))?;
@@ -399,7 +399,7 @@ fn decode(raw: RawInfo) -> Result<ParameterInfo, Error> {
     if title.is_empty() {
         return Err(malformed("a parameter has no title"));
     }
-    Ok(ParameterInfo {
+    Ok(ParamInfo {
         id,
         title,
         short_title: field(&raw.shortTitle, "a parameter's short title is not text")?,
@@ -407,7 +407,7 @@ fn decode(raw: RawInfo) -> Result<ParameterInfo, Error> {
         step_count,
         default,
         unit: UnitId::new(raw.unitId),
-        flags: ParameterFlags::from_bits_retain(raw.flags as u32),
+        flags: ParamFlags::from_bits_retain(raw.flags as u32),
     })
 }
 
@@ -485,12 +485,12 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// not text, the step count is negative, the default is neither a normalized value nor `-1`, or the unit
     /// id is below `-1`.
     #[must_use]
-    pub fn iter(&self) -> ParameterInfos<'_, 'a, C> {
+    pub fn iter(&self) -> ParamInfos<'_, 'a, C> {
         let (len, bad_count) = match self.count() {
             Ok(len) => (len, None),
             Err(reason) => (0, Some(reason)),
         };
-        ParameterInfos {
+        ParamInfos {
             view: self,
             next: 0,
             len,
@@ -509,7 +509,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves ([`Operation::ParamsInfo`]);
     /// [`ErrorKind::Malformed`] when the count is negative or above 1,048,576 (2^20), or the record with `id` breaks
     /// a rule of [`iter`](Self::iter).
-    pub fn info(&self, id: ParamId) -> Result<Option<ParameterInfo>, Error> {
+    pub fn info(&self, id: ParamId) -> Result<Option<ParamInfo>, Error> {
         let wanted = self.id(Operation::ParamsInfo, id)?;
         for index in 0..self.checked_count()? {
             if let Ok(raw) = self.read(index)
@@ -761,9 +761,10 @@ impl<'a, C: Main> PluginParams<'a, C> {
                 "the controller has no such parameter",
             ));
         };
-        if info.flags.intersects(
-            ParameterFlags::CAN_AUTOMATE | ParameterFlags::IS_READ_ONLY | ParameterFlags::IS_HIDDEN,
-        ) {
+        if info
+            .flags
+            .intersects(ParamFlags::CAN_AUTOMATE | ParamFlags::IS_READ_ONLY | ParamFlags::IS_HIDDEN)
+        {
             return Err(Error::new(
                 op,
                 ErrorKind::InvalidInput,

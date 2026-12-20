@@ -1,7 +1,7 @@
 //! The controller's parameters: the list, values, text, conversions, the edit flow and the knob calls.
 
 use tutti_units::{Normalized, ParamId};
-use tutti_vst3::ext::controller::{KnobMode, ParameterFlags, ParameterInfo};
+use tutti_vst3::ext::controller::{KnobMode, ParamFlags, ParamInfo};
 use tutti_vst3::host::HostEvent;
 use tutti_vst3::id::UnitId;
 use tutti_vst3::plugin::{Inactive, Plugin};
@@ -26,7 +26,7 @@ fn gain() -> (Lib, Plugin<Inactive>) {
     (lib, plugin)
 }
 
-fn all(plugin: &mut Plugin<Inactive>) -> Vec<Result<ParameterInfo, Error>> {
+fn all(plugin: &mut Plugin<Inactive>) -> Vec<Result<ParamInfo, Error>> {
     plugin.params().unwrap().iter().collect()
 }
 
@@ -43,24 +43,24 @@ fn every_parameter_is_listed_with_what_the_plugin_describes() {
     assert_eq!(gain.units, "x");
     assert_eq!(gain.step_count, 0);
     assert_eq!(gain.default, Some(n(0.5)));
-    assert_eq!(gain.flags, ParameterFlags::CAN_AUTOMATE);
+    assert_eq!(gain.flags, ParamFlags::CAN_AUTOMATE);
     let mode = &infos[3];
     assert_eq!(mode.step_count, 3);
     assert_eq!(mode.unit, UnitId::new(1));
-    assert_eq!(mode.flags, ParameterFlags::IS_LIST);
-    assert_eq!(infos[1].flags, ParameterFlags::IS_READ_ONLY);
-    assert_eq!(infos[2].flags, ParameterFlags::IS_HIDDEN);
+    assert_eq!(mode.flags, ParamFlags::IS_LIST);
+    assert_eq!(infos[1].flags, ParamFlags::IS_READ_ONLY);
+    assert_eq!(infos[2].flags, ParamFlags::IS_HIDDEN);
     assert_eq!(
         infos[4].flags,
-        ParameterFlags::IS_PROGRAM_CHANGE | ParameterFlags::CAN_AUTOMATE
+        ParamFlags::IS_PROGRAM_CHANGE | ParamFlags::CAN_AUTOMATE
     );
     assert_eq!(
         infos[5].flags,
-        ParameterFlags::IS_BYPASS | ParameterFlags::CAN_AUTOMATE
+        ParamFlags::IS_BYPASS | ParamFlags::CAN_AUTOMATE
     );
     assert_eq!(
         infos[6].flags,
-        ParameterFlags::CAN_AUTOMATE | ParameterFlags::IS_WRAP_AROUND
+        ParamFlags::CAN_AUTOMATE | ParamFlags::IS_WRAP_AROUND
     );
     assert_eq!(infos[6].units, "deg");
     assert_eq!(plugin.params().unwrap().iter().len(), 7);
@@ -184,7 +184,7 @@ fn undefined_flag_bits_are_passed_through() {
     lib.set_fault(fault::PARAM_FLAGS_UNDEFINED);
     let items = all(&mut plugin);
     let mode = items[3].as_ref().unwrap();
-    assert_eq!(mode.flags.bits(), ParameterFlags::IS_LIST.bits() | 1 << 9);
+    assert_eq!(mode.flags.bits(), ParamFlags::IS_LIST.bits() | 1 << 9);
 }
 
 #[test]
@@ -527,7 +527,7 @@ fn an_edit_that_began_ends_even_if_the_flags_changed_in_between() {
             .unwrap()
             .unwrap()
             .flags
-            .contains(ParameterFlags::CAN_AUTOMATE),
+            .contains(ParamFlags::CAN_AUTOMATE),
         "the plugin made it automatable"
     );
     params.end_edit(id(13)).unwrap();

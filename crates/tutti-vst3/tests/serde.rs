@@ -48,13 +48,13 @@ fn the_records_round_trip() {
 
 #[test]
 fn the_controller_and_state_records_round_trip() {
-    use tutti_vst3::ext::controller::{KnobMode, ParameterFlags, ParameterInfo};
+    use tutti_vst3::ext::controller::{KnobMode, ParamFlags, ParamInfo};
     use tutti_vst3::ext::messaging::{Side, Value};
     use tutti_vst3::ext::state::{StateContext, StateType};
     use tutti_vst3::id::UnitId;
 
     round_trip(
-        &ParameterInfo::new(
+        &ParamInfo::new(
             tutti_units::ParamId::new(7),
             "Gain",
             Normalized::new(0.5).unwrap(),
@@ -63,7 +63,7 @@ fn the_controller_and_state_records_round_trip() {
         .with_units("dB")
         .with_step_count(3)
         .with_unit(UnitId::new(1))
-        .with_flags(ParameterFlags::CAN_AUTOMATE | ParameterFlags::IS_LIST),
+        .with_flags(ParamFlags::CAN_AUTOMATE | ParamFlags::IS_LIST),
     );
     round_trip(&KnobMode::Linear);
     round_trip(&Side::Controller);

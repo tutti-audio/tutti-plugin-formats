@@ -852,7 +852,7 @@
 //! - **`new`.** `new` checks a range and returns `Option` (or `Result`); a value the app builds takes `new` for
 //!   its required fields and `with_x` for an optional one (`ClassInfo::new(id, name, tier).with_vendor(..)`).
 //! - **Records.** A public record whose fields VST 3 may extend is `#[non_exhaustive]`, so a new field is not
-//!   a breaking change. One a plugin produces (`BusInfo`, `ParameterInfo`, `ClassInfo`, ...) is read through
+//!   a breaking change. One a plugin produces (`BusInfo`, `ParamInfo`, `ClassInfo`, ...) is read through
 //!   its fields and made by the binding.
 //! - **Names.** A setter is `with_x` on a builder (consuming) and the getter of the same value is `x()`; a
 //!   host interface the app offers is `offer_x` (`offer`, `offer_gui`, `offer_context_menu`).
