@@ -226,7 +226,7 @@ impl Bind {
                     instance: Arc::downgrade(&self.instance),
                     assigned: self.assigned,
                     plugin: self.plugin,
-                    _not_send: PhantomData,
+                    _not_send: std::ptr::null(),
                 })
             }
             Err(error) => {
@@ -376,7 +376,7 @@ pub struct Bound {
     instance: Weak<Instance>,
     assigned: Roles,
     plugin: u64,
-    _not_send: PhantomData<*const ()>,
+    _not_send: *const (),
 }
 
 impl std::fmt::Debug for Bound {
