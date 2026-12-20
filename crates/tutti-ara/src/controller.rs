@@ -27,7 +27,6 @@
 //! is never put into an illegal state; [`close`](DocumentController::close) and `Drop` end the pending cycle
 //! before they destroy anything.
 
-use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -134,7 +133,7 @@ impl Initialized {
                     record,
                     main,
                     released: false,
-                    _not_send: PhantomData,
+                    _not_send: std::ptr::null(),
                 })
             }
             Err(error) => {
@@ -205,7 +204,9 @@ pub struct DocumentController {
     )]
     main: MainThreadMarker,
     released: bool,
-    _not_send: PhantomData<*const ()>,
+    /// A raw pointer: what makes the handle `!Send`, held as a field and not as `PhantomData` so that the
+    /// compiler's error names this crate's type and not a std source file.
+    _not_send: *const (),
 }
 
 impl std::fmt::Debug for DocumentController {

@@ -8,14 +8,14 @@
 //! plug-in's later assert never calls into a library that is unloaded.
 //!
 //! The handler may run on a render thread: it counts with atomics, keeps the first diagnosis in a fixed
-//! buffer under a `try_lock`, and logs only when the thread is not inside a realtime scope. A panic inside it
+//! buffer of atomic words (no lock: a `Mutex` allocates its OS lock on first use on macOS), and logs only when the thread is not inside a realtime scope. A panic inside it
 //! is caught and counted; nothing unwinds into C. The assert is a **debug facility, never a failure
 //! channel**: "it must never be used for flow control in a shipping product", and a release plug-in does not
 //! call it. This binding never asserts to the plug-in.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 use tutti_ara_sys as sys;
 use tutti_rt_lock::Mutex;
@@ -60,8 +60,9 @@ pub struct Assertion {
     pub category: i32,
     /// The plug-in's diagnosis, cut to 256 bytes.
     pub diagnosis: String,
-    /// The binding call the thread was in, when the plug-in raised it from inside one (else empty).
-    pub operation: &'static str,
+    /// The binding call the thread was in, when the plug-in raised it from inside one (else empty), cut to 64
+    /// bytes.
+    pub operation: String,
 }
 
 const DIAGNOSIS_CAPACITY: usize = 256;
@@ -71,27 +72,98 @@ pub(crate) struct Cell {
     cell: AtomicUsize,
     counts: [AtomicU64; 5],
     failed: AtomicBool,
-    first: Mutex<First>,
+    first: First,
 }
 
-/// The first assertion, in a fixed buffer: the handler never allocates or frees.
+const OPERATION_CAPACITY: usize = 64;
+
+/// A byte buffer of atomic words: written once by the thread that claimed it, read after it was published.
+/// No lock and no allocation: a `Mutex` allocates its OS lock on first use on some platforms (macOS), which a
+/// handler on a render thread must not do.
+struct Bytes<const WORDS: usize>([AtomicU64; WORDS]);
+
+impl<const WORDS: usize> Bytes<WORDS> {
+    const fn new() -> Self {
+        Self([const { AtomicU64::new(0) }; WORDS])
+    }
+
+    fn store(&self, bytes: &[u8]) {
+        for (word, chunk) in self.0.iter().zip(bytes.chunks(8)) {
+            let mut raw = [0; 8];
+            raw[..chunk.len()].copy_from_slice(chunk);
+            word.store(u64::from_le_bytes(raw), Ordering::Relaxed);
+        }
+    }
+
+    fn load(&self, length: usize) -> Vec<u8> {
+        let mut bytes: Vec<u8> = self
+            .0
+            .iter()
+            .flat_map(|word| word.load(Ordering::Relaxed).to_le_bytes())
+            .collect();
+        bytes.truncate(length);
+        bytes
+    }
+}
+
+/// The first assertion: claimed by the first thread to raise one (`state` 0 to 1), filled, then published
+/// (`state` 2, release). The handler never allocates, frees or locks.
 struct First {
-    set: bool,
-    category: i32,
-    operation: &'static str,
-    length: usize,
-    diagnosis: [u8; DIAGNOSIS_CAPACITY],
+    state: AtomicU8,
+    category: AtomicI32,
+    operation_length: AtomicUsize,
+    diagnosis_length: AtomicUsize,
+    operation: Bytes<{ OPERATION_CAPACITY / 8 }>,
+    diagnosis: Bytes<{ DIAGNOSIS_CAPACITY / 8 }>,
 }
 
 impl First {
     const fn new() -> Self {
         Self {
-            set: false,
-            category: 0,
-            operation: "",
-            length: 0,
-            diagnosis: [0; DIAGNOSIS_CAPACITY],
+            state: AtomicU8::new(0),
+            category: AtomicI32::new(0),
+            operation_length: AtomicUsize::new(0),
+            diagnosis_length: AtomicUsize::new(0),
+            operation: Bytes::new(),
+            diagnosis: Bytes::new(),
         }
+    }
+
+    fn record(&self, category: i32, operation: &str, diagnosis: &[u8]) {
+        if self
+            .state
+            .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        let operation = &operation.as_bytes()[..operation.len().min(OPERATION_CAPACITY)];
+        self.category.store(category, Ordering::Relaxed);
+        self.operation_length
+            .store(operation.len(), Ordering::Relaxed);
+        self.diagnosis_length
+            .store(diagnosis.len(), Ordering::Relaxed);
+        self.operation.store(operation);
+        self.diagnosis.store(diagnosis);
+        self.state.store(2, Ordering::Release);
+    }
+
+    fn get(&self) -> Option<Assertion> {
+        (self.state.load(Ordering::Acquire) == 2).then(|| Assertion {
+            category: self.category.load(Ordering::Relaxed),
+            diagnosis: String::from_utf8_lossy(
+                &self
+                    .diagnosis
+                    .load(self.diagnosis_length.load(Ordering::Relaxed)),
+            )
+            .into_owned(),
+            operation: String::from_utf8_lossy(
+                &self
+                    .operation
+                    .load(self.operation_length.load(Ordering::Relaxed)),
+            )
+            .into_owned(),
+        })
     }
 }
 
@@ -107,7 +179,7 @@ impl Cell {
                 AtomicU64::new(0),
             ],
             failed: AtomicBool::new(false),
-            first: Mutex::new(First::new()),
+            first: First::new(),
         }
     }
 
@@ -180,12 +252,7 @@ pub(crate) fn failed(generation: Generation) -> bool {
 }
 
 pub(crate) fn first(generation: Generation) -> Option<Assertion> {
-    let first = CELLS[index(generation)].first.lock();
-    first.set.then(|| Assertion {
-        category: first.category,
-        diagnosis: String::from_utf8_lossy(&first.diagnosis[..first.length]).into_owned(),
-        operation: first.operation,
-    })
+    CELLS[index(generation)].first.get()
 }
 
 unsafe extern "C" fn handler<const GENERATION: usize>(
@@ -221,14 +288,6 @@ unsafe extern "C" fn handler<const GENERATION: usize>(
                 String::from_utf8_lossy(bytes)
             );
         }
-        if let Some(mut first) = cell.first.try_lock()
-            && !first.set
-        {
-            first.set = true;
-            first.category = category;
-            first.operation = operation;
-            first.length = bytes.len();
-            first.diagnosis[..bytes.len()].copy_from_slice(bytes);
-        }
+        cell.first.record(category, operation, bytes);
     });
 }

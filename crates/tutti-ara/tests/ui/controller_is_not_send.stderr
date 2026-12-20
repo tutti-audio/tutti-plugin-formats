@@ -5,11 +5,6 @@ error[E0277]: `*const ()` cannot be sent between threads safely
   |                   ^^^^^^^^^^^^^^^^^^ `*const ()` cannot be sent between threads safely
   |
   = help: within `DocumentController`, the trait `Send` is not implemented for `*const ()`
-note: required because it appears within the type `PhantomData<*const ()>`
- --> $RUST/core/src/marker.rs
-  |
-  | pub struct PhantomData<T: PointeeSized>;
-  |            ^^^^^^^^^^^
 note: required because it appears within the type `DocumentController`
  --> src/controller.rs
   |
