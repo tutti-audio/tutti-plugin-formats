@@ -7,6 +7,8 @@
 //! # Errors
 //!
 //! [`ErrorKind::Refused`] for an answer other than `kResultOk`.
+//!
+//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -15,7 +17,7 @@ use bitflags::bitflags;
 use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::Vst::{IAutomationState, IAutomationStateTrait};
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, Operation};
 use crate::plugin::{Main, Parts};
 use crate::tresult::only_ok;
 
@@ -62,7 +64,7 @@ impl<'a, C: Main> PluginAutomationState<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin answers other than `kResultOk`.
+    /// [`ErrorKind::Refused`](crate::ErrorKind::Refused) when the plugin answers other than `kResultOk`.
     pub fn set(&mut self, state: AutomationState) -> Result<(), Error> {
         // SAFETY: `[UI-thread & Connected]`, on the main thread.
         let r = unsafe { self.controller.setAutomationState(i32::from(state.bits())) };
