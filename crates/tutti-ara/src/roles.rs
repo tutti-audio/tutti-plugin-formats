@@ -138,7 +138,6 @@ impl Instance {
 /// the extension instance it answered to [`finish`](Self::finish).
 pub(crate) struct Bind {
     instance: Arc<Instance>,
-    companion: Companion,
     plugin: u64,
     assigned: Roles,
 }
@@ -179,7 +178,6 @@ impl Bind {
             .holders
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         Ok(Self {
-            companion,
             plugin,
             assigned,
             instance: Arc::new(Instance {
@@ -216,20 +214,22 @@ impl Bind {
 
     /// Reads the plug-in's answer and gives the handle. On an error the hold on the controller is given back
     /// at once (the value the plug-in keeps then holds nothing).
-    pub(crate) fn finish(
+    pub(crate) fn finish<F: Format>(
         self,
         known: Roles,
         extension: *const sys::ARAPlugInExtensionInstance,
-    ) -> Result<Bound, Error> {
+    ) -> Result<Bound<F>, Error> {
         match read_extension(extension, known, self.assigned) {
             Ok(read) => {
                 let _ = self.instance.extension.set(read);
                 Ok(Bound {
-                    instance: Arc::downgrade(&self.instance),
-                    assigned: self.assigned,
-                    companion: self.companion,
-                    plugin: self.plugin,
-                    _not_send: std::ptr::null(),
+                    held: Held {
+                        instance: Arc::downgrade(&self.instance),
+                        assigned: self.assigned,
+                        plugin: self.plugin,
+                        _not_send: std::ptr::null(),
+                    },
+                    _format: PhantomData,
                 })
             }
             Err(error) => {
@@ -368,52 +368,79 @@ fn read_extension(
     })
 }
 
-/// The role interfaces of a plug-in instance bound to a [`DocumentController`].
+/// A plug-in format's binding glue: `tutti_ara::clap::Clap` or `tutti_ara::vst3::Vst3` (each behind its feature).
+///
+/// It marks a [`Bound`] with the format that bound it, so a value made by one format's glue cannot be given to the
+/// other's `playback_renderer`: the plug-in ids of the two format crates are numbered alike and would collide.
+/// The trait is sealed: only this crate's glue implements it, and it has no items.
+pub trait Format: sealed::Sealed + 'static {}
+
+pub(crate) mod sealed {
+    /// Keeps [`Format`](super::Format) to this crate's glue.
+    pub trait Sealed {}
+}
+
+/// The role interfaces of a plug-in instance bound to a [`DocumentController`], made by the glue of the format
+/// `F`.
 ///
 /// It is `!Send` (the views call the plug-in on the controller's thread) and holds the instance weakly: once the
 /// plug-in instance is destroyed (its format crate drops the bound value) every role call answers
 /// [`Gone`](ErrorKind::Gone). The controller cannot be closed while the instance lives.
 ///
-/// Made by the glue's `bind` (`tutti_ara::clap::bind`, `tutti_ara::vst3::bind`).
-pub struct Bound {
+/// Made by the glue's `bind` (`tutti_ara::clap::bind` gives a `Bound<Clap>`, `tutti_ara::vst3::bind` a
+/// `Bound<Vst3>`); each glue's `playback_renderer` takes only its own. The views ([`PlaybackRenderer`],
+/// [`EditorRenderer`], [`EditorView`]) borrow the value without `F`: once they exist the format no longer
+/// matters for soundness.
+pub struct Bound<F: Format> {
+    held: Held,
+    _format: PhantomData<fn() -> F>,
+}
+
+/// What a [`Bound`] holds, whatever its format.
+struct Held {
     instance: Weak<Instance>,
     assigned: Roles,
-    /// The format glue that bound the instance: its plug-in ids are that format crate's own, which collide
-    /// with the other's.
-    companion: Companion,
     plugin: u64,
     _not_send: *const (),
 }
 
-impl std::fmt::Debug for Bound {
+impl<F: Format> std::fmt::Debug for Bound<F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Bound")
-            .field("assigned", &self.assigned)
+            .field("assigned", &self.held.assigned)
             .finish_non_exhaustive()
     }
 }
 
-impl Bound {
+impl<F: Format> Bound<F> {
     /// The roles this instance was assigned.
     #[must_use]
     pub fn assigned(&self) -> Roles {
-        self.assigned
+        self.held.assigned
     }
 
     /// The editor renderer, `None` when the role was not assigned. May be used while the plug-in is active.
     pub fn editor_renderer(&mut self) -> Option<EditorRenderer<'_>> {
-        self.assigned
+        self.held
+            .assigned
             .contains(Roles::EDITOR_RENDERER)
-            .then_some(EditorRenderer { bound: self })
+            .then_some(EditorRenderer {
+                bound: &mut self.held,
+            })
     }
 
     /// The editor view, `None` when the role was not assigned.
     pub fn editor_view(&mut self) -> Option<EditorView<'_>> {
-        self.assigned
+        self.held
+            .assigned
             .contains(Roles::EDITOR_VIEW)
-            .then_some(EditorView { bound: self })
+            .then_some(EditorView {
+                bound: &mut self.held,
+            })
     }
+}
 
+impl Held {
     fn live(&self, call: &'static str) -> Result<Arc<Instance>, Error> {
         let instance = self.instance.upgrade().ok_or_else(|| {
             Error::new(
@@ -433,7 +460,7 @@ impl Bound {
 /// the plug-in cannot be activated while it does. Made by `clap::playback_renderer` and `vst3::playback_renderer`.
 ///
 pub struct PlaybackRenderer<'a> {
-    bound: &'a mut Bound,
+    bound: &'a mut Held,
     _plugin: PhantomData<&'a mut ()>,
 }
 
@@ -450,24 +477,14 @@ impl<'a> PlaybackRenderer<'a> {
     /// # Errors
     ///
     /// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for or
-    /// the role was not assigned or the plug-in is of the other format than the one `bound` was bound through,
-    /// [`Gone`](ErrorKind::Gone) for a destroyed instance.
-    pub(crate) fn new(
-        bound: &'a mut Bound,
-        companion: Companion,
+    /// the role was not assigned, [`Gone`](ErrorKind::Gone) for a destroyed instance.
+    pub(crate) fn new<F: Format>(
+        bound: &'a mut Bound<F>,
         plugin: u64,
         borrow: PhantomData<&'a mut ()>,
     ) -> Result<Self, Error> {
         const CALL: &str = "make a playback renderer view";
-        if bound.companion != companion {
-            return Err(Error::invalid(
-                CALL,
-                format_args!(
-                    "the instance was bound through the {:?} glue and the plug-in is of the other format",
-                    bound.companion
-                ),
-            ));
-        }
+        let bound = &mut bound.held;
         if bound.plugin != plugin {
             return Err(Error::invalid(
                 CALL,
@@ -551,7 +568,7 @@ fn playback_of(
 
 /// The regions or sequences an editor renderer holds: `regions` and `sequences` are never both in use.
 pub struct EditorRenderer<'a> {
-    bound: &'a mut Bound,
+    bound: &'a mut Held,
 }
 
 impl std::fmt::Debug for EditorRenderer<'_> {
@@ -769,7 +786,7 @@ impl ViewSelection {
 /// "The calls should only be made while the plug-in is showing its UI, or before" (`ARAInterface.h`
 /// line 3585): the app sends the selection when the editor is opened (or reopened) and when it changes.
 pub struct EditorView<'a> {
-    bound: &'a mut Bound,
+    bound: &'a mut Held,
 }
 
 impl std::fmt::Debug for EditorView<'_> {

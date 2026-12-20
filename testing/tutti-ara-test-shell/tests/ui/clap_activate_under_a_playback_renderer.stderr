@@ -1,7 +1,7 @@
 error[E0505]: cannot move out of `plugin` because it is borrowed
   --> tests/ui/clap_activate_under_a_playback_renderer.rs:10:13
    |
- 8 | fn activate_under_a_view(mut plugin: Plugin<Inactive>, mut bound: Bound, rate: SampleRate) {
+ 8 | fn activate_under_a_view(mut plugin: Plugin<Inactive>, mut bound: Bound<tutti_ara::clap::Clap>, rate: SampleRate) {
    |                          ---------- binding `plugin` declared here
  9 |     let view = tutti_ara::clap::playback_renderer(&mut bound, &mut plugin).unwrap();
    |                                                               ----------- borrow of `plugin` occurs here

@@ -138,7 +138,9 @@ pub use properties::{
     AudioModificationProperties, AudioSourceProperties, DocumentProperties,
     MusicalContextProperties, PlaybackRegionProperties, RegionSequenceProperties,
 };
-pub use roles::{Bound, EditorRenderer, EditorView, PlaybackRenderer, Roles, ViewSelection};
+pub use roles::{
+    Bound, EditorRenderer, EditorView, Format, PlaybackRenderer, Roles, ViewSelection,
+};
 pub use value::{
     AnalysisState, AudioModificationId, AudioSourceId, ChannelArrangement, Color, ContentTypeId,
     ContentUpdateFlags, Generation, ModificationTime, MusicalContextId, OutOfRange, PersistentId,

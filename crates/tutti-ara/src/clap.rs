@@ -30,7 +30,14 @@ use tutti_clap::plugin::{Inactive, Plugin};
 use crate::controller::DocumentController;
 use crate::error::{Error, ErrorKind};
 use crate::factory::{Companion, Factory};
-use crate::roles::{Bind, Bound, PlaybackRenderer, Roles, check_factory};
+use crate::roles::{Bind, Bound, Format, PlaybackRenderer, Roles, check_factory, sealed};
+
+/// The marker of a [`Bound`] made by this module's [`bind`]: only this module's `playback_renderer` takes it.
+#[derive(Debug, Clone, Copy)]
+pub struct Clap;
+
+impl sealed::Sealed for Clap {}
+impl Format for Clap {}
 
 /// The feature string of a plug-in that supports ARA (`"ara:supported"`), in its descriptor's features.
 pub const FEATURE_SUPPORTED: &str = "ara:supported";
@@ -208,7 +215,7 @@ pub fn bind(
     document: &DocumentController,
     known: Roles,
     assigned: Roles,
-) -> Result<Bound, Error> {
+) -> Result<Bound<Clap>, Error> {
     const CALL: &str = "bind a CLAP plug-in to a document controller";
     let bind = Bind::new(
         document,
@@ -292,8 +299,8 @@ pub fn bind(
 /// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for or the role
 /// was not assigned, [`Gone`](ErrorKind::Gone) when the instance was destroyed.
 pub fn playback_renderer<'a>(
-    bound: &'a mut Bound,
+    bound: &'a mut Bound<Clap>,
     plugin: &'a mut Plugin<Inactive>,
 ) -> Result<PlaybackRenderer<'a>, Error> {
-    PlaybackRenderer::new(bound, Companion::Clap, plugin.id().get(), PhantomData)
+    PlaybackRenderer::new(bound, plugin.id().get(), PhantomData)
 }

@@ -3,7 +3,7 @@
 
 mod support;
 
-use tutti_ara::clap::{AraFactories, bind, factories, playback_renderer};
+use tutti_ara::clap::{AraFactories, Clap, bind, factories, playback_renderer};
 use tutti_ara::{
     Bound, DocumentController, ErrorKind, HostServices, Initialized, Roles, TimeRange,
     ViewSelection,
@@ -257,7 +257,7 @@ fn bound(
     rig: &Rig,
     init: &Initialized,
     roles: Roles,
-) -> (DocumentController, Plugin<Inactive>, Bound) {
+) -> (DocumentController, Plugin<Inactive>, Bound<Clap>) {
     let controller = rig.controller(init);
     let mut plugin = rig.plugin();
     let bound = bind(&mut plugin, &controller, Roles::all(), roles).expect("bind");
@@ -330,7 +330,7 @@ fn bound_pair(
     rig: &Rig,
     init: &Initialized,
     roles: Roles,
-) -> (DocumentController, Plugin<Inactive>, Bound) {
+) -> (DocumentController, Plugin<Inactive>, Bound<Clap>) {
     bound(rig, init, roles)
 }
 

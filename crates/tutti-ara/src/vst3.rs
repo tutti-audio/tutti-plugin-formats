@@ -42,7 +42,14 @@ use tutti_vst3::plugin::{Inactive, Plugin, RawInterface, SetUp};
 use crate::controller::DocumentController;
 use crate::error::{Error, ErrorKind};
 use crate::factory::{Companion, Factory};
-use crate::roles::{Bind, Bound, PlaybackRenderer, Roles, check_factory};
+use crate::roles::{Bind, Bound, Format, PlaybackRenderer, Roles, check_factory, sealed};
+
+/// The marker of a [`Bound`] made by this module's [`bind`]: only this module's `playback_renderer` takes it.
+#[derive(Debug, Clone, Copy)]
+pub struct Vst3;
+
+impl sealed::Sealed for Vst3 {}
+impl Format for Vst3 {}
 
 /// `FUnknown`'s three methods, which every interface's table starts with.
 #[repr(C)]
@@ -289,7 +296,7 @@ pub fn bind(
     document: &DocumentController,
     known: Roles,
     assigned: Roles,
-) -> Result<Bound, Error> {
+) -> Result<Bound<Vst3>, Error> {
     const CALL: &str = "bind a VST 3 plug-in to a document controller";
     let entry2 = iid(sys::IPlugInEntryPoint2_iid);
     let entry1 = iid(sys::IPlugInEntryPoint_iid);
@@ -395,10 +402,10 @@ pub fn bind(
 /// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for or the role
 /// was not assigned, [`Gone`](ErrorKind::Gone) when the instance was destroyed.
 pub fn playback_renderer<'a>(
-    bound: &'a mut Bound,
+    bound: &'a mut Bound<Vst3>,
     plugin: &'a mut Plugin<Inactive>,
 ) -> Result<PlaybackRenderer<'a>, Error> {
-    PlaybackRenderer::new(bound, Companion::Vst3, plugin.id().get(), PhantomData)
+    PlaybackRenderer::new(bound, plugin.id().get(), PhantomData)
 }
 
 /// As [`playback_renderer`], over a plug-in that is set up and not active.
@@ -407,8 +414,8 @@ pub fn playback_renderer<'a>(
 ///
 /// As [`playback_renderer`].
 pub fn playback_renderer_set_up<'a>(
-    bound: &'a mut Bound,
+    bound: &'a mut Bound<Vst3>,
     plugin: &'a mut Plugin<SetUp>,
 ) -> Result<PlaybackRenderer<'a>, Error> {
-    PlaybackRenderer::new(bound, Companion::Vst3, plugin.id().get(), PhantomData)
+    PlaybackRenderer::new(bound, plugin.id().get(), PhantomData)
 }

@@ -4,5 +4,5 @@ use tutti_ara::Bound;
 fn needs_send<T: Send>() {}
 
 fn main() {
-    needs_send::<Bound>();
+    needs_send::<Bound<tutti_ara::clap::Clap>>();
 }
