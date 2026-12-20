@@ -494,28 +494,40 @@ impl Bare {
         } else {
             ("ModuleEntry", "ModuleExit", "C", "_handle: *mut u8")
         };
-        let mut source = String::new();
-        for (wanted, name, args, result) in [
-            (entry, entry_name, entry_args, "bool"),
-            (exit, exit_name, "", "bool"),
-            (factory, "GetPluginFactory", "", "*mut u8"),
-        ] {
-            if wanted {
-                let value = if result == "bool" {
-                    "true"
-                } else {
-                    "std::ptr::null_mut()"
-                };
-                source += &format!(
-                    "#[unsafe(no_mangle)] pub extern \"{abi}\" fn {name}({args}) -> {result} {{ {value} }}\n"
-                );
-            }
-        }
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
             "tutti-vst3-bare-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
+        // Each hook appends its name to `hooks.log`, so a test sees which ran.
+        let log = dir.join("hooks.log");
+        let mut source = format!(
+            "fn log(what: &str) {{ use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open({:?}) {{ let _ = writeln!(f, \"{{what}}\"); }} }}\n",
+            log.to_str().expect("a UTF-8 path")
+        );
+        for (wanted, name, args, result, value) in [
+            (
+                entry,
+                entry_name,
+                entry_args,
+                "bool",
+                "log(\"entry\"); true",
+            ),
+            (exit, exit_name, "", "bool", "log(\"exit\"); true"),
+            (
+                factory,
+                "GetPluginFactory",
+                "",
+                "*mut u8",
+                "std::ptr::null_mut()",
+            ),
+        ] {
+            if wanted {
+                source += &format!(
+                    "#[unsafe(no_mangle)] pub extern \"{abi}\" fn {name}({args}) -> {result} {{ {value} }}\n"
+                );
+            }
+        }
         let bundle = dir.join(format!("{BUNDLE}.vst3"));
         let binary = binary_in(&bundle, BUNDLE);
         std::fs::create_dir_all(binary.parent().expect("the binary has a directory"))
@@ -550,6 +562,13 @@ impl Bare {
             .expect("rustc runs");
         assert!(status.success(), "rustc built the bare library");
         Bare { dir, bundle }
+    }
+
+    /// The hooks that ran, in order (`"entry"`, `"exit"`).
+    pub(crate) fn hooks_run(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join("hooks.log"))
+            .map(|log| log.lines().map(str::to_owned).collect())
+            .unwrap_or_default()
     }
 }
 

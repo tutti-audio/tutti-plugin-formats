@@ -83,6 +83,10 @@ fn a_class_the_path_breaks_is_the_one_malformed_item_and_the_others_are_ok() {
     assert_eq!(items.len(), 4);
     assert!(items[0].is_ok() && items[1].is_ok() && items[3].is_ok());
     assert_eq!(items[2].as_ref().unwrap_err().kind(), ErrorKind::Malformed);
+    assert_eq!(
+        items[2].as_ref().unwrap_err().reason(),
+        "a class's cardinality is negative"
+    );
     let mut walk = factory.class_infos().unwrap();
     assert_eq!(walk.len(), 4);
     walk.by_ref().take(3).for_each(drop);
@@ -153,6 +157,11 @@ fn a_library_without_the_factory_symbol_is_incompatible() {
     let error = Module::open(marker(), &bare.bundle).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Incompatible);
     assert_eq!(error.operation(), Operation::Open);
+    assert_eq!(
+        bare.hooks_run(),
+        ["entry", "exit"],
+        "the entry hook ran, and the exit hook ran when no factory followed"
+    );
 }
 
 #[test]

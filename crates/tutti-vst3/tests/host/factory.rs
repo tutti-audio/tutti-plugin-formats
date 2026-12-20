@@ -453,3 +453,31 @@ fn a_plugin_thread_that_writes_into_the_compatibility_stream_is_refused_and_the_
         "the plugin's thread was refused"
     );
 }
+
+#[test]
+fn the_host_context_of_the_factory_answers_the_host_application_and_no_other_interface() {
+    let lib = Lib::new();
+    let module = lib.open();
+    let _ = lib.records();
+    let _ = module.factory(marker());
+    // The plugin asked the factory's context (origin 0) for `IHostApplication` (1), `IPlugInterfaceSupport`
+    // (2), `IDataExchangeHandler` (3), `IRunLoop` (4) and `IWaylandHost` (5).
+    let answers: Vec<_> = lib
+        .of_kind(kind::HOST_QUERY)
+        .into_iter()
+        .filter(|r| r.a == 0)
+        .map(|r| (r.b, r.c as i32, r.x == 1.0, r.y == 1.0))
+        .collect();
+    let ok = tutti_vst3_sys::Steinberg::kResultOk;
+    assert_eq!(answers.len(), 5);
+    for (index, result, non_null, left_null) in answers {
+        if index == 1 {
+            assert!(result == ok && non_null, "IHostApplication answers");
+        } else {
+            assert!(
+                result != ok && !non_null && left_null,
+                "interface {index} is refused and *obj is left null"
+            );
+        }
+    }
+}
