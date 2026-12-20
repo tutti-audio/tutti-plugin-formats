@@ -1,0 +1,2055 @@
+//! `ivstcomponent.h` and the lifecycle half of `ivstaudioprocessor.h`: the plugin, its states and the audio
+//! thread.
+//!
+//! A [`Plugin<S>`] owns the component and, when separate, the edit controller. `S` is the state:
+//!
+//! ```text
+//! create_plugin ─► Plugin<Inactive> ──configure──► Plugin<SetUp> ──activate──► (Plugin<Active>, Processor)
+//!                        (terminate only)             ▲  │ configure                    │
+//!                                                     │  ▼                              │ deactivate(self)
+//!                                                     └── Plugin<SetUp> ◄───────────────┘
+//! ```
+//!
+//! `Inactive` is the state after creation: initialized and connected. `SetUp` is Setup Done (after
+//! `setupProcessing`); `Active` is Activated. Processing is not a typestate: it is the audio role's flag
+//! ([`AudioThread::start_processing`]). Each call is where its header annotation puts it; where the binding
+//! allows more, the method's doc says so.
+//!
+//! [`activate`](Plugin::activate) splits the plugin into the `Plugin<Active>` (main thread) and a
+//! [`Processor`] (any thread, `Send`). The audio thread takes the role with [`Processor::enter`] for one block.
+//! [`deactivate`](Plugin::deactivate) takes the role itself, so no block is running when `setActive(false)` is
+//! called.
+//!
+//! # Panics
+//!
+//! Dropping a `Plugin` on the thread that holds its [`AudioThread`] leaks the plugin and panics (unless the
+//! thread is already unwinding): destroying the instance under a live `AudioThread` would be a use after
+//! free.
+//!
+//! # Threads
+//!
+//! `Plugin<S>` is `!Send`: every controller and component call is `[UI-thread]`, and `!Send` keeps `terminate`
+//! on the creating thread.
+
+use std::fmt;
+use std::marker::PhantomData;
+use std::mem::ManuallyDrop;
+use std::ptr::NonNull;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use std::sync::MutexGuard;
+use tutti_buffers::{Float, FloatWidth};
+use tutti_rt_lock::Mutex;
+use tutti_rt_main_thread::MainThreadMarker;
+use tutti_rt_metrics::CounterWriter;
+use tutti_rt_scope::ControlDrop;
+use tutti_units::{Latency, Losses, Normalized, ParamId, Samples};
+use tutti_vst3_sys::Steinberg::Vst::{
+    AudioBusBuffers, AudioBusBuffers__type0, BusInfo as RawBusInfo, IAudioPresentationLatency,
+    IAudioPresentationLatencyTrait, IAudioProcessor, IAudioProcessorTrait, IComponent,
+    IComponentTrait, IConnectionPoint, IEditController, IEditControllerTrait,
+    IProcessContextRequirements, IProcessContextRequirementsTrait, ParameterInfo, ProcessContext,
+    ProcessData, ProcessSetup as RawSetup, RoutingInfo as RawRouting,
+};
+use tutti_vst3_sys::Steinberg::{FUnknown, IPluginBase, IPluginBaseTrait, int32};
+use tutti_vst3_sys::{ComPtr, ComRef, ComWrapper};
+
+use crate::audio_buffer::{AudioInput, SilenceFlags};
+use crate::bus::{
+    Arrangement, BusFlags, BusInfo, BusLayout, BusType, Direction, IoMode, MediaType, RoutingInfo,
+};
+use crate::callbacks::{ConnectionProxy, Handler, HostContext, MainState};
+use crate::error::{ActivateError, ConfigureError, DeactivateError, Error, ErrorKind, Operation};
+use crate::events::{ContextRequirements, EventCapacity};
+use crate::factory::Factory;
+use crate::host::{Host, HostEvent, Notices};
+use crate::id::{ClassId, InterfaceId, MAX_PARAM_ID, SpeakerMask};
+use crate::main_cell::MainCell;
+use crate::module::{Module, drain_pending};
+use crate::objects::{Fit, Scratch};
+use crate::param_changes::ChangeCapacity;
+use crate::process::{OutChanges, OutEvents, Process, ProcessMode, ProcessSetup, Tail};
+use crate::shared::Shared;
+use crate::text;
+use crate::tresult::{Reading, only_ok, read, refusal};
+
+/// The id of a plugin instance, unique in the process; the wake [`Host::with_notify`] gets names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct InstanceId(u64);
+
+impl fmt::Display for InstanceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl InstanceId {
+    pub(crate) fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// The number.
+    #[must_use]
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// A state of a [`Plugin`]: [`Inactive`], [`SetUp`], [`Active`]. Sealed.
+pub trait State: sealed::Sealed {}
+
+/// A state of a plugin on the main thread. Sealed.
+pub trait Main: State {}
+
+/// The states before activation: bus queries are allowed. Sealed.
+pub trait Pre: Main {}
+
+/// The state after creation: initialized and connected; `setupProcessing` has not run.
+#[derive(Clone, Copy, Debug)]
+pub struct Inactive;
+/// The state after `setupProcessing` (Setup Done): the plugin can be activated.
+#[derive(Clone, Copy, Debug)]
+pub struct SetUp;
+/// The state after `setActive(true)`.
+#[derive(Clone, Copy, Debug)]
+pub struct Active;
+/// The audio-thread context of a view of the plugin (the audio thread holds the role).
+#[derive(Clone, Copy, Debug)]
+pub struct Audio;
+
+impl sealed::Sealed for Inactive {}
+impl sealed::Sealed for SetUp {}
+impl sealed::Sealed for Active {}
+impl sealed::Sealed for Audio {}
+impl State for Inactive {}
+impl State for SetUp {}
+impl State for Active {}
+impl State for Audio {}
+impl Main for Inactive {}
+impl Main for SetUp {}
+impl Main for Active {}
+impl Pre for Inactive {}
+impl Pre for SetUp {}
+
+/// A borrowed pointer to the plugin's `IAudioProcessor`, owned by the `Inner` that outlives the role's use of
+/// it.
+#[derive(Clone, Copy)]
+struct PluginPtr(NonNull<IAudioProcessor>);
+
+// SAFETY: the pointer is dereferenced only under the role's lock after seeing `!gone`, and `Inner::deactivate`
+// sets `gone` under that lock before the plugin's object is released. The plugin's `process` is the one call
+// made from the audio thread; VST 3 makes the processor callable from any one thread at a time.
+impl PluginPtr {
+    /// The processor as a borrowed interface pointer.
+    ///
+    /// # Safety
+    ///
+    /// The plugin object must be alive (its role not gone).
+    unsafe fn com(&self) -> ComRef<'_, IAudioProcessor> {
+        // SAFETY: the pointer is non-null by construction; the caller keeps the object alive.
+        unsafe { ComRef::from_raw_unchecked(self.0.as_ptr()) }
+    }
+}
+
+// SAFETY: see the comment above.
+unsafe impl Send for PluginPtr {}
+// SAFETY: as above.
+unsafe impl Sync for PluginPtr {}
+
+/// What `activate` reads once: the buses of the plugin.
+#[derive(Clone, Debug)]
+struct Layout {
+    audio_in: Vec<u32>,
+    audio_out: Vec<u32>,
+    event_in: Vec<u32>,
+    event_out: Vec<u32>,
+    public: BusLayout,
+}
+
+struct Tables {
+    inputs: Box<[AudioBusBuffers]>,
+    outputs: Box<[AudioBusBuffers]>,
+    in_ptrs: Box<[Box<[*mut std::ffi::c_void]>]>,
+    out_ptrs: Box<[Box<[*mut std::ffi::c_void]>]>,
+}
+
+pub(crate) struct RoleState {
+    gone: bool,
+    processing: bool,
+    last_system_time: Option<i64>,
+    scratch: Scratch,
+    tables: Tables,
+    refused: CounterWriter<Losses>,
+}
+
+// SAFETY: the raw pointers of `Tables` point into the tables' own boxes; the state is touched only under the
+// role's lock.
+unsafe impl Send for RoleState {}
+
+pub(crate) struct Role {
+    plugin: PluginPtr,
+    shared: Arc<Shared>,
+    layout: Layout,
+    setup: ProcessSetup,
+    width: FloatWidth,
+    params: Box<[u32]>,
+    change_capacity: ChangeCapacity,
+    refused_events: tutti_rt_metrics::SharedCounter<Losses>,
+    refused_changes: tutti_rt_metrics::SharedCounter<Losses>,
+    state: Mutex<RoleState>,
+}
+
+#[derive(Clone, Copy)]
+struct Configured {
+    setup: ProcessSetup,
+    f32_ok: bool,
+    f64_ok: bool,
+    width: FloatWidth,
+}
+
+struct Controller {
+    ptr: ComPtr<IEditController>,
+    /// The controller is the component itself (a single-component plugin).
+    single: bool,
+    initialized: bool,
+}
+
+struct Proxies {
+    component: ComWrapper<ConnectionProxy>,
+    controller: ComWrapper<ConnectionProxy>,
+}
+
+struct Inner {
+    shared: Arc<Shared>,
+    main: MainThreadMarker,
+    component: Option<ComPtr<IComponent>>,
+    processor: Option<ComPtr<IAudioProcessor>>,
+    controller: Option<Controller>,
+    proxies: Option<Proxies>,
+    component_initialized: bool,
+    state: Arc<MainCell<MainState>>,
+    role: Option<Arc<Role>>,
+    configured: Option<Configured>,
+    layout: Option<BusLayout>,
+    // Dropped after `destroy`: the plugin may call the host until then.
+    _context: ComWrapper<HostContext>,
+    _handler: ComWrapper<Handler>,
+    // Last: the library stays loaded until the plugin is gone.
+    module: Module,
+}
+
+/// A plugin: the component and its controller, in state `S`.
+///
+/// See the [module docs](self) for the states and the threads.
+pub struct Plugin<S: State = Inactive> {
+    inner: ManuallyDrop<Box<Inner>>,
+    _state: PhantomData<(S, *const ())>,
+}
+
+impl<S: State> fmt::Debug for Plugin<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Plugin")
+            .field("id", &self.inner.shared.id)
+            .field("active", &self.inner.role.is_some())
+            .finish()
+    }
+}
+
+fn creating(kind: ErrorKind, reason: &'static str) -> Error {
+    Error::new(Operation::CreatePlugin, kind, reason)
+}
+
+/// Reads the plugin's parameter ids from `controller`; sorted and without repeats.
+fn read_param_ids(controller: &ComPtr<IEditController>) -> Result<Vec<u32>, Error> {
+    // SAFETY: a plain query.
+    let count = unsafe { controller.getParameterCount() };
+    let Ok(count) = usize::try_from(count) else {
+        return Err(Error::malformed(
+            Operation::ParamsInfo,
+            "the controller counted a negative number of parameters",
+        ));
+    };
+    let mut ids = Vec::with_capacity(count);
+    for index in 0..count {
+        // SAFETY: an all-zero `ParameterInfo` is valid plain data.
+        let mut info: ParameterInfo = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` is the plugin's out-parameter.
+        let r = unsafe { controller.getParameterInfo(index as int32, &mut info) };
+        only_ok(
+            Operation::ParamsInfo,
+            r,
+            "the controller declined to describe a parameter it counted",
+        )?;
+        if info.id > MAX_PARAM_ID {
+            return Err(Error::malformed(
+                Operation::ParamsInfo,
+                "a parameter id is above 0x7FFFFFFF",
+            ));
+        }
+        ids.push(info.id);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
+/// Creates the plugin of `class`: see [`Factory::create_plugin`].
+pub(crate) fn create(
+    factory: &Factory<'_>,
+    class: &ClassId,
+    host: &Host,
+    io_mode: Option<IoMode>,
+) -> Result<Plugin<Inactive>, Error> {
+    use tutti_vst3_sys::Steinberg::Vst::IEditController_iid;
+    drain_pending(factory.main);
+    let shared = Arc::new(Shared::new(
+        InstanceId::next(),
+        factory.main.thread(),
+        host.notify.clone(),
+    ));
+    let unknown = factory.raw_create(class)?;
+    let component = unknown
+        .cast::<IComponent>()
+        .ok_or_else(|| creating(ErrorKind::Unsupported, "the class has no IComponent"))?;
+    let processor = component.cast::<IAudioProcessor>().ok_or_else(|| {
+        creating(
+            ErrorKind::Unsupported,
+            "the component has no IAudioProcessor",
+        )
+    })?;
+    drop(unknown);
+    let base = component
+        .cast::<IPluginBase>()
+        .ok_or_else(|| creating(ErrorKind::Unsupported, "the component has no IPluginBase"))?;
+    // `getControllerClassId` is `[UI-thread & Created]`: before `initialize`. Only `kResultTrue` names a
+    // separate controller.
+    let mut controller_class = [0 as std::ffi::c_char; 16];
+    // SAFETY: `controller_class` is a TUID out-parameter.
+    let separate =
+        read(unsafe { component.getControllerClassId(&mut controller_class) }) == Reading::Ok;
+    if let Some(mode) = io_mode {
+        let raw = match mode {
+            IoMode::Simple => 0,
+            IoMode::Advanced => 1,
+            IoMode::OfflineProcessing => 2,
+        };
+        // SAFETY: `[UI-thread & Created]`.
+        let r = unsafe { component.setIoMode(raw) };
+        crate::tresult::ok_or_not_implemented(
+            Operation::SetIoMode,
+            r,
+            "the plugin refused the io mode",
+        )
+        .map_err(|e| Error::new(Operation::CreatePlugin, e.kind(), e.reason()).with_tresult(r))?;
+    }
+
+    let main_cell_ids = Vec::<u32>::new();
+    let state = Arc::new(MainCell::new(
+        factory.main.thread(),
+        MainState::new(host.command_capacity, main_cell_ids, host.edit_capacity),
+    ));
+    let context = ComWrapper::new(HostContext::new(
+        Arc::clone(&shared),
+        host.name.clone(),
+        host.extensions,
+    ));
+    let handler = ComWrapper::new(Handler::new(
+        Arc::clone(&shared),
+        host.extensions,
+        Arc::clone(&state),
+    ));
+    let context_unknown = context
+        .as_com_ref::<FUnknown>()
+        .map(|r| r.as_ptr())
+        .ok_or_else(|| creating(ErrorKind::Malformed, "the host context has no FUnknown"))?;
+    // SAFETY: `initialize` is `[UI-thread & Created]`; the context outlives the plugin object.
+    let r = unsafe { base.initialize(context_unknown) };
+    if read(r) != Reading::Ok {
+        // "If the method does NOT return kResultOk, the object is released": no `terminate`.
+        return Err(refusal(
+            Operation::CreatePlugin,
+            r,
+            "the component's initialize did not answer kResultOk",
+        ));
+    }
+    drop(base);
+
+    let mut inner = Box::new(Inner {
+        shared: Arc::clone(&shared),
+        main: factory.main,
+        component: Some(component),
+        processor: Some(processor),
+        controller: None,
+        proxies: None,
+        component_initialized: true,
+        state,
+        role: None,
+        configured: None,
+        layout: None,
+        _context: context,
+        _handler: handler,
+        module: factory.module.clone(),
+    });
+    if let Err(error) = inner.finish_creation(factory, separate, &controller_class, host) {
+        // Terminate what was initialized, in the reverse of the creation order.
+        inner.destroy();
+        let _ = IEditController_iid;
+        return Err(error);
+    }
+    Ok(Plugin::wrap(inner))
+}
+
+impl Inner {
+    fn component(&self) -> &ComPtr<IComponent> {
+        self.component
+            .as_ref()
+            .expect("the component lives until destroy")
+    }
+
+    fn processor(&self) -> &ComPtr<IAudioProcessor> {
+        self.processor
+            .as_ref()
+            .expect("the processor lives until destroy")
+    }
+
+    /// The controller, the connection and the handler.
+    fn finish_creation(
+        &mut self,
+        factory: &Factory<'_>,
+        separate: bool,
+        controller_class: &[std::ffi::c_char; 16],
+        host: &Host,
+    ) -> Result<(), Error> {
+        let component = self.component().clone();
+        if separate {
+            let class = ClassId::from_bytes(controller_class.map(|b| b as u8));
+            let unknown = factory.raw_create(&class)?;
+            let controller = unknown.cast::<IEditController>().ok_or_else(|| {
+                creating(
+                    ErrorKind::Unsupported,
+                    "the controller class has no IEditController",
+                )
+            })?;
+            let base = controller.cast::<IPluginBase>().ok_or_else(|| {
+                creating(ErrorKind::Unsupported, "the controller has no IPluginBase")
+            })?;
+            let context = self
+                ._context
+                .as_com_ref::<FUnknown>()
+                .map(|r| r.as_ptr())
+                .ok_or_else(|| {
+                    creating(ErrorKind::Malformed, "the host context has no FUnknown")
+                })?;
+            // SAFETY: `[UI-thread & Created]`.
+            let r = unsafe { base.initialize(context) };
+            if read(r) != Reading::Ok {
+                return Err(refusal(
+                    Operation::CreatePlugin,
+                    r,
+                    "the controller's initialize did not answer kResultOk",
+                ));
+            }
+            self.controller = Some(Controller {
+                ptr: controller,
+                single: false,
+                initialized: true,
+            });
+        } else if let Some(single) = component.cast::<IEditController>() {
+            // The single-component probe, after `initialize` (the SDK's own order).
+            self.controller = Some(Controller {
+                ptr: single,
+                single: true,
+                initialized: false,
+            });
+        }
+        if let Some(controller) = &self.controller {
+            let ids = read_param_ids(&controller.ptr)?;
+            self.state
+                .with(&self.shared, |s| s.reset_edit_ids(ids, host.edit_capacity));
+            if let Some(handler) = self
+                ._handler
+                .as_com_ref::<tutti_vst3_sys::Steinberg::Vst::IComponentHandler>()
+            {
+                // SAFETY: `[UI-thread & Initialized]`; the handler outlives the controller's use of it
+                // (`destroy` clears it).
+                let r = unsafe { controller.ptr.setComponentHandler(handler.as_ptr()) };
+                only_ok(
+                    Operation::CreatePlugin,
+                    r,
+                    "the controller refused the component handler",
+                )?;
+            }
+        }
+        if let (false, Some(controller)) = (
+            self.controller.as_ref().is_none_or(|c| c.single),
+            self.controller.as_ref(),
+        ) {
+            self.connect(&component, &controller.ptr.clone())?;
+        }
+        Ok(())
+    }
+
+    /// The SDK's `connectComponents`: each side behind a proxy, the destination stored before `connect`.
+    fn connect(
+        &mut self,
+        component: &ComPtr<IComponent>,
+        controller: &ComPtr<IEditController>,
+    ) -> Result<(), Error> {
+        let component_cp = component.cast::<IConnectionPoint>().ok_or_else(|| {
+            creating(
+                ErrorKind::Malformed,
+                "the component of a two-component plugin has no IConnectionPoint",
+            )
+        })?;
+        let controller_cp = controller.cast::<IConnectionPoint>().ok_or_else(|| {
+            creating(
+                ErrorKind::Malformed,
+                "the controller of a two-component plugin has no IConnectionPoint",
+            )
+        })?;
+        let main = self.main.thread();
+        let proxy_c = ConnectionProxy::new(main, Arc::clone(&self.shared), component_cp.clone());
+        let proxy_k = ConnectionProxy::new(main, Arc::clone(&self.shared), controller_cp.clone());
+        let face = |w: &ComWrapper<ConnectionProxy>| {
+            w.as_com_ref::<IConnectionPoint>()
+                .map(|r| r.as_ptr())
+                .unwrap_or(std::ptr::null_mut())
+        };
+        // componentCP->connect(controllerICP), then controllerCP->connect(componentICP).
+        let r = proxy_c.link(face(&proxy_c), controller_cp, self.main);
+        let ok1 = read(r) == Reading::Ok;
+        self.proxies = Some(Proxies {
+            component: proxy_c,
+            controller: proxy_k,
+        });
+        if !ok1 {
+            return Err(refusal(
+                Operation::Connect,
+                r,
+                "the component's connect did not answer kResultTrue",
+            ));
+        }
+        let proxies = self.proxies.as_ref().expect("just set");
+        let r = proxies
+            .controller
+            .link(face(&proxies.controller), component_cp, self.main);
+        only_ok(
+            Operation::Connect,
+            r,
+            "the controller's connect did not answer kResultTrue",
+        )
+        .map_err(|e| Error::new(Operation::CreatePlugin, e.kind(), e.reason()))?;
+        Ok(())
+    }
+
+    /// Ends the plugin objects: the handler cleared, the proxies disconnected, `terminate` on the component and
+    /// on a separate controller, both released, the main-only payloads taken.
+    fn destroy(&mut self) {
+        if let Some(controller) = &self.controller {
+            // SAFETY: the plugin's own call, on the main thread; null clears the handler.
+            unsafe { controller.ptr.setComponentHandler(std::ptr::null_mut()) };
+        }
+        if let Some(proxies) = self.proxies.take() {
+            for proxy in [&proxies.component, &proxies.controller] {
+                if let Some(face) = proxy.as_com_ref::<IConnectionPoint>() {
+                    proxy.unlink(face.as_ptr());
+                }
+            }
+            proxies.component.release_main(self.main);
+            proxies.controller.release_main(self.main);
+        }
+        if let Some(component) = &self.component
+            && self.component_initialized
+            && let Some(base) = component.cast::<IPluginBase>()
+        {
+            // SAFETY: `terminate`, once, on the main thread.
+            unsafe { base.terminate() };
+        }
+        if let Some(controller) = self.controller.take()
+            && controller.initialized
+            && !controller.single
+            && let Some(base) = controller.ptr.cast::<IPluginBase>()
+        {
+            // SAFETY: as above.
+            unsafe { base.terminate() };
+        }
+        self.processor = None;
+        self.component = None;
+        drop(self.state.take(self.main));
+        self.shared.drain_panics();
+    }
+
+    fn deactivate(
+        &mut self,
+        wait: bool,
+        held: Option<MutexGuard<'_, RoleState>>,
+    ) -> Result<Option<Error>, Error> {
+        let Some(role) = self.role.clone() else {
+            return Ok(None);
+        };
+        let busy = || {
+            Error::new(
+                Operation::Deactivate,
+                ErrorKind::Busy,
+                "the audio-thread role is held",
+            )
+        };
+        if self.shared.holds_via_enter() {
+            // This thread holds an `AudioThread`: waiting for it could never end.
+            return Err(busy());
+        }
+        let mut state = match held {
+            Some(held) => held,
+            None if wait => role.state.lock(),
+            None => role.state.try_lock().ok_or_else(busy)?,
+        };
+        // `gone` first: no `enter` gets in from here on. The role is held only to stop processing, which is
+        // `[processing-thread]`; `setActive(false)` is `[UI-thread]` and runs with none held.
+        state.gone = true;
+        if state.processing {
+            self.shared.hold(false);
+            // SAFETY: the plugin's own call; this thread holds the role, so it is the processing thread.
+            unsafe { role.plugin.com().setProcessing(0) };
+            state.processing = false;
+            self.shared.release();
+        }
+        drop(state);
+        // SAFETY: `[UI-thread & Setup Done]` with the role released.
+        let result = unsafe { self.component().setActive(0) };
+        self.role = None;
+        self.layout = None;
+        Ok((read(result) != Reading::Ok).then(|| {
+            refusal(
+                Operation::Deactivate,
+                result,
+                "the plugin refused setActive(false)",
+            )
+        }))
+    }
+
+    fn finish(mut self: Box<Self>, wait: bool) -> Result<(), Box<Inner>> {
+        // Without waiting, the role's lock is taken here and kept until the plugin is deactivated, so no
+        // other thread can enter between the probe and the deactivation.
+        let role = self.role.clone();
+        let mut held = None;
+        if !wait && let Some(role) = &role {
+            if self.shared.holds_via_enter() {
+                return Err(self);
+            }
+            match role.state.try_lock() {
+                Some(guard) => held = Some(guard),
+                None => return Err(self),
+            }
+        }
+        if wait && self.role.is_some() && self.shared.holds_via_enter() {
+            // Leak: destroying the instance under a live `AudioThread` would be a use after free.
+            std::mem::forget(self);
+            assert!(
+                std::thread::panicking(),
+                "a Plugin was dropped on the thread that holds its AudioThread"
+            );
+            return Ok(());
+        }
+        if self.role.is_some() && self.deactivate(wait, held.take()).is_err() {
+            return Err(self);
+        }
+        drop(held);
+        self.destroy();
+        Ok(())
+    }
+}
+
+impl<S: State> Drop for Plugin<S> {
+    fn drop(&mut self) {
+        // SAFETY: `inner` is taken once: here, or by `into_inner`, which never runs this drop.
+        let inner = unsafe { ManuallyDrop::take(&mut self.inner) };
+        let main = inner.main;
+        // `wait` is true, so `finish` only fails if it is not waiting.
+        let _ = inner.finish(true);
+        drain_pending(main);
+    }
+}
+
+impl<S: State> Plugin<S> {
+    fn wrap(inner: Box<Inner>) -> Self {
+        Self {
+            inner: ManuallyDrop::new(inner),
+            _state: PhantomData,
+        }
+    }
+
+    fn into_inner(self) -> Box<Inner> {
+        let mut this = ManuallyDrop::new(self);
+        // SAFETY: `this` is never dropped, so `inner` is taken once.
+        unsafe { ManuallyDrop::take(&mut this.inner) }
+    }
+
+    fn cast<T: State>(self) -> Plugin<T> {
+        Plugin::wrap(self.into_inner())
+    }
+
+    /// The instance's id.
+    #[must_use]
+    pub fn id(&self) -> InstanceId {
+        self.inner.shared.id
+    }
+
+    /// The module the plugin came from.
+    #[must_use]
+    pub fn module(&self) -> &Module {
+        &self.inner.module
+    }
+
+    /// Whether the plugin has an edit controller (a plugin without one is legal).
+    #[must_use]
+    pub fn has_controller(&self) -> bool {
+        self.inner.controller.is_some()
+    }
+
+    /// How many host callbacks were refused for the thread they came from: cumulative, never reset.
+    #[must_use]
+    pub fn misthreaded(&self) -> u64 {
+        self.inner.shared.misthreaded()
+    }
+
+    /// How many host callbacks panicked: cumulative.
+    #[must_use]
+    pub fn panicked(&self) -> u64 {
+        self.inner.shared.panicked()
+    }
+
+    /// How many calls were refused because the app held the state they need: cumulative.
+    #[must_use]
+    pub fn refused_while_borrowed(&self) -> u64 {
+        self.inner.shared.refused_while_borrowed()
+    }
+
+    /// The commands the queue could not take: cumulative.
+    #[must_use]
+    pub fn host_events_lost(&self) -> Losses {
+        self.inner.shared.commands_lost.get()
+    }
+
+    /// The edits the carrier could not take, or the plugin sent out of range: cumulative.
+    #[must_use]
+    pub fn edits_lost(&self) -> Losses {
+        self.inner.shared.edits_lost.get()
+    }
+
+    /// What the plugin raised since the last take, cleared: wait-free, callable from any thread that has the
+    /// plugin (it is `!Send`, so the thread that made it).
+    pub fn take_notices(&self) -> Notices {
+        self.inner.shared.take_notices()
+    }
+
+    /// The next ordered command, oldest first; read these before [`edits`](Self::edits).
+    pub fn next_host_event(&mut self) -> Option<HostEvent> {
+        self.inner
+            .state
+            .with(&self.inner.shared, MainState::pop_command)
+            .flatten()
+    }
+
+    /// The parameters the plugin edited since the last take, with their latest value; intermediate values of
+    /// one id collapse to the last.
+    pub fn edits(&mut self) -> Edits<'_> {
+        let items = self
+            .inner
+            .state
+            .with(&self.inner.shared, MainState::take_edits)
+            .unwrap_or_default();
+        Edits {
+            items: items.into_iter(),
+            _plugin: PhantomData,
+        }
+    }
+
+    /// Asks the component for an interface by id, as an opaque ref-counted pointer with no safe method on it.
+    pub fn raw_interface(&mut self, iid: &InterfaceId) -> Option<RawInterface<'_>> {
+        let component = self.inner.component.as_ref()?;
+        let bytes: [std::ffi::c_char; 16] = iid.to_bytes().map(|b| b as std::ffi::c_char);
+        let mut obj: *mut std::ffi::c_void = std::ptr::null_mut();
+        let unknown = component.cast::<FUnknown>()?;
+        // SAFETY: `bytes` is a TUID; `obj` the out-pointer.
+        let r = unsafe {
+            let ptr = unknown.as_ptr();
+            ((*(*ptr).vtbl).queryInterface)(ptr, &bytes, &mut obj)
+        };
+        if read(r) != Reading::Ok {
+            return None;
+        }
+        // SAFETY: `kResultOk` with a non-null pointer is an owned reference.
+        let ptr = unsafe { ComPtr::<FUnknown>::from_raw(obj.cast()) }?;
+        Some(RawInterface {
+            ptr,
+            _plugin: PhantomData,
+        })
+    }
+}
+
+impl std::fmt::Debug for Edits<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Edits").finish_non_exhaustive()
+    }
+}
+
+/// The edited parameters: `(id, latest value)`.
+pub struct Edits<'a> {
+    items: std::vec::IntoIter<(u32, f64)>,
+    _plugin: PhantomData<&'a mut ()>,
+}
+
+impl Iterator for Edits<'_> {
+    type Item = (ParamId, Normalized);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (id, value) = self.items.next()?;
+        Some((ParamId::new(id), Normalized::new(value)?))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.items.size_hint()
+    }
+}
+
+impl ExactSizeIterator for Edits<'_> {}
+impl std::iter::FusedIterator for Edits<'_> {}
+
+/// A `queryInterface` result: an opaque ref-counted pointer. `!Send`.
+pub struct RawInterface<'a> {
+    ptr: ComPtr<FUnknown>,
+    _plugin: PhantomData<&'a mut ()>,
+}
+
+impl RawInterface<'_> {
+    /// The pointer. The reference is the `RawInterface`'s: it is valid until this value drops.
+    #[must_use]
+    pub fn as_ptr(&self) -> *mut std::ffi::c_void {
+        self.ptr.as_ptr().cast()
+    }
+}
+
+impl fmt::Debug for RawInterface<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RawInterface").finish_non_exhaustive()
+    }
+}
+
+// ---- reading the buses ----
+
+fn media_raw(media: MediaType) -> i32 {
+    match media {
+        MediaType::Audio => 0,
+        MediaType::Event => 1,
+    }
+}
+
+fn direction_raw(direction: Direction) -> i32 {
+    match direction {
+        Direction::Input => 0,
+        Direction::Output => 1,
+    }
+}
+
+impl Inner {
+    fn bus_count(&self, media: MediaType, direction: Direction) -> Result<usize, Error> {
+        // SAFETY: `[UI-thread & Initialized]`.
+        let n = unsafe {
+            self.component()
+                .getBusCount(media_raw(media), direction_raw(direction))
+        };
+        usize::try_from(n).map_err(|_| {
+            Error::malformed(
+                Operation::BusInfo,
+                "the component counted a negative number of buses",
+            )
+        })
+    }
+
+    fn bus_info(
+        &self,
+        media: MediaType,
+        direction: Direction,
+        index: usize,
+    ) -> Result<BusInfo, Error> {
+        let op = Operation::BusInfo;
+        // SAFETY: an all-zero `BusInfo` is valid plain data.
+        let mut raw: RawBusInfo = unsafe { std::mem::zeroed() };
+        // SAFETY: `raw` is the plugin's out-parameter.
+        let r = unsafe {
+            self.component().getBusInfo(
+                media_raw(media),
+                direction_raw(direction),
+                index as int32,
+                &mut raw,
+            )
+        };
+        only_ok(op, r, "the component declined to describe a bus it counted")?;
+        let Ok(channels) = u32::try_from(raw.channelCount) else {
+            return Err(Error::malformed(op, "a bus has a negative channel count"));
+        };
+        let name = text::utf16(&raw.name)
+            .ok_or_else(|| Error::malformed(op, "a bus's name has an unpaired surrogate"))?;
+        let info = BusInfo::new(media, direction, channels, name)
+            .with_kind(if raw.busType == 1 {
+                BusType::Aux
+            } else {
+                BusType::Main
+            })
+            .with_flags(BusFlags::from_bits_retain(raw.flags));
+        if media == MediaType::Audio
+            && self.arrangement(direction, index)?.channel_count() != channels
+        {
+            return Err(Error::malformed(
+                op,
+                "a bus's channel count disagrees with its arrangement",
+            ));
+        }
+        Ok(info)
+    }
+
+    fn arrangement(&self, direction: Direction, index: usize) -> Result<SpeakerMask, Error> {
+        let mut raw = 0u64;
+        // SAFETY: `raw` is the plugin's out-parameter.
+        let r = unsafe {
+            self.processor()
+                .getBusArrangement(direction_raw(direction), index as int32, &mut raw)
+        };
+        only_ok(
+            Operation::SetBusArrangements,
+            r,
+            "the plugin declined to give a bus arrangement",
+        )?;
+        Ok(SpeakerMask::new(raw))
+    }
+
+    /// Everything `activate` needs to know of the buses, read once.
+    fn read_layout(&self) -> Result<Layout, Error> {
+        let read = |media, direction| -> Result<Vec<BusInfo>, Error> {
+            (0..self.bus_count(media, direction)?)
+                .map(|i| self.bus_info(media, direction, i))
+                .collect()
+        };
+        let audio_in = read(MediaType::Audio, Direction::Input)?;
+        let audio_out = read(MediaType::Audio, Direction::Output)?;
+        let event_in = read(MediaType::Event, Direction::Input)?;
+        let event_out = read(MediaType::Event, Direction::Output)?;
+        let masks = |n: usize, direction| -> Result<Vec<SpeakerMask>, Error> {
+            (0..n).map(|i| self.arrangement(direction, i)).collect()
+        };
+        let public = BusLayout {
+            audio_inputs: masks(audio_in.len(), Direction::Input)?,
+            audio_outputs: masks(audio_out.len(), Direction::Output)?,
+            event_inputs: event_in.iter().map(|b| b.channels).collect(),
+            event_outputs: event_out.iter().map(|b| b.channels).collect(),
+        };
+        Ok(Layout {
+            audio_in: audio_in.iter().map(|b| b.channels).collect(),
+            audio_out: audio_out.iter().map(|b| b.channels).collect(),
+            event_in: public.event_inputs.clone(),
+            event_out: public.event_outputs.clone(),
+            public,
+        })
+    }
+
+    fn can_process(&self, width: FloatWidth) -> bool {
+        let size = match width {
+            FloatWidth::F32 => 0,
+            FloatWidth::F64 => 1,
+        };
+        // SAFETY: `(Initialized | Connected)`.
+        read(unsafe { self.processor().canProcessSampleSize(size) }) == Reading::Ok
+    }
+
+    fn setup(
+        &mut self,
+        setup: ProcessSetup,
+        width: FloatWidth,
+        f32_ok: bool,
+        f64_ok: bool,
+    ) -> Result<(), Error> {
+        let supported = match width {
+            FloatWidth::F32 => f32_ok,
+            FloatWidth::F64 => f64_ok,
+        };
+        if !supported {
+            return Err(Error::new(
+                Operation::Configure,
+                ErrorKind::Unsupported,
+                "the plugin does not process samples of this type",
+            ));
+        }
+        let mut raw = RawSetup {
+            processMode: match setup.mode {
+                ProcessMode::Realtime => 0,
+                ProcessMode::Offline => 2,
+            },
+            symbolicSampleSize: match width {
+                FloatWidth::F32 => 0,
+                FloatWidth::F64 => 1,
+            },
+            maxSamplesPerBlock: i32::try_from(setup.max_block.get()).map_err(|_| {
+                Error::new(
+                    Operation::Configure,
+                    ErrorKind::InvalidInput,
+                    "the largest block is above i32::MAX",
+                )
+            })?,
+            sampleRate: setup.sample_rate.get(),
+        };
+        // SAFETY: `raw` is valid for the call.
+        let r = unsafe { self.processor().setupProcessing(&mut raw) };
+        only_ok(
+            Operation::Configure,
+            r,
+            "the plugin refused setupProcessing",
+        )?;
+        self.configured = Some(Configured {
+            setup,
+            f32_ok,
+            f64_ok,
+            width,
+        });
+        Ok(())
+    }
+
+    fn latency(&self) -> Result<Latency, Error> {
+        // SAFETY: `[UI-thread & Setup Done]`.
+        let n = unsafe { self.processor().getLatencySamples() };
+        Latency::new(Samples::new(n as usize))
+            .ok_or_else(|| Error::malformed(Operation::Latency, "the latency is not a latency"))
+    }
+
+    fn activate(
+        &mut self,
+        events: EventCapacity,
+        changes: ChangeCapacity,
+    ) -> Result<Arc<Role>, Error> {
+        let op = Operation::Activate;
+        let Some(configured) = self.configured else {
+            return Err(Error::new(
+                op,
+                ErrorKind::WrongState,
+                "the plugin is not set up",
+            ));
+        };
+        if events.count > (1 << 20)
+            || events.raw_bytes > (1 << 30)
+            || changes.queues > (1 << 16)
+            || changes.points > (1 << 20)
+        {
+            return Err(Error::new(
+                op,
+                ErrorKind::InvalidInput,
+                "a capacity is beyond what the binding reserves",
+            ));
+        }
+        let layout = self.read_layout()?;
+        let params = match &self.controller {
+            Some(c) => read_param_ids(&c.ptr)?,
+            None => Vec::new(),
+        };
+        let scratch = Scratch::new(
+            Arc::clone(&self.shared),
+            events,
+            changes,
+            &layout.event_in,
+            &layout.event_out,
+        );
+        type Ptrs = Box<[Box<[*mut std::ffi::c_void]>]>;
+        let table = |channels: &[u32]| -> (Box<[AudioBusBuffers]>, Ptrs) {
+            let ptrs: Ptrs = channels
+                .iter()
+                .map(|&c| vec![std::ptr::null_mut(); (c as usize).max(1)].into_boxed_slice())
+                .collect();
+            let buffers = ptrs
+                .iter()
+                .map(|p| AudioBusBuffers {
+                    numChannels: 0,
+                    silenceFlags: 0,
+                    __field0: AudioBusBuffers__type0 {
+                        channelBuffers32: p.as_ptr().cast_mut().cast(),
+                    },
+                })
+                .collect();
+            (buffers, ptrs)
+        };
+        let (inputs, in_ptrs) = table(&layout.audio_in);
+        let (outputs, out_ptrs) = table(&layout.audio_out);
+        let (writer, _counter) = tutti_rt_metrics::counter::<Losses>();
+        // SAFETY: `[UI-thread & Setup Done]`.
+        let r = unsafe { self.component().setActive(1) };
+        only_ok(op, r, "the plugin refused setActive(true)")?;
+        let role = Arc::new(Role {
+            plugin: PluginPtr(
+                NonNull::new(self.processor().as_ptr()).expect("a ComPtr is non-null"),
+            ),
+            shared: Arc::clone(&self.shared),
+            setup: configured.setup,
+            width: configured.width,
+            params: params.into_boxed_slice(),
+            change_capacity: changes,
+            refused_events: (*scratch.refused_events).clone(),
+            refused_changes: (*scratch.refused_changes).clone(),
+            state: Mutex::new_initialized(RoleState {
+                gone: false,
+                processing: false,
+                last_system_time: None,
+                scratch,
+                tables: Tables {
+                    inputs,
+                    outputs,
+                    in_ptrs,
+                    out_ptrs,
+                },
+                refused: writer,
+            }),
+            layout: layout.clone(),
+        });
+        self.layout = Some(layout.public);
+        self.role = Some(Arc::clone(&role));
+        Ok(role)
+    }
+}
+
+impl std::fmt::Debug for Buses<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Buses").finish_non_exhaustive()
+    }
+}
+
+/// The buses of one media type and direction: one `ExactSizeIterator`, fused.
+pub struct Buses<'a> {
+    inner: &'a Inner,
+    media: MediaType,
+    direction: Direction,
+    at: usize,
+    len: usize,
+    ended: bool,
+}
+
+impl Iterator for Buses<'_> {
+    type Item = Result<BusInfo, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.ended || self.at >= self.len {
+            return None;
+        }
+        let item = self.inner.bus_info(self.media, self.direction, self.at);
+        self.at += 1;
+        if item.is_err() {
+            self.ended = true;
+        }
+        Some(item)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = if self.ended { 0 } else { self.len - self.at };
+        (left, Some(left))
+    }
+}
+
+impl ExactSizeIterator for Buses<'_> {}
+impl std::iter::FusedIterator for Buses<'_> {}
+
+impl<S: Pre> Plugin<S> {
+    /// The buses of `media` and `direction`: `len` is `getBusCount` read once; an item the plugin refuses
+    /// is an `Err`, after which the iterator ends.
+    ///
+    /// The header annotates the bus calls "Initialized"; every state before activation offers them.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Malformed`] when the count is negative.
+    pub fn buses(&self, media: MediaType, direction: Direction) -> Result<Buses<'_>, Error> {
+        Ok(Buses {
+            inner: &self.inner,
+            media,
+            direction,
+            at: 0,
+            len: self.inner.bus_count(media, direction)?,
+            ended: false,
+        })
+    }
+
+    /// One bus, by its index: its identity (`activate_bus` and the order of a block's buffers name it).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::NotFound`] for an index the plugin does not have; [`ErrorKind::Malformed`] for a bad
+    /// reply.
+    pub fn bus_info(
+        &self,
+        media: MediaType,
+        direction: Direction,
+        index: usize,
+    ) -> Result<BusInfo, Error> {
+        if index >= self.inner.bus_count(media, direction)? {
+            return Err(Error::new(
+                Operation::BusInfo,
+                ErrorKind::NotFound,
+                "the plugin has no such bus",
+            ));
+        }
+        self.inner.bus_info(media, direction, index)
+    }
+
+    /// The route `routing` takes, when the plugin answers one (`getRoutingInfo`): `None` for `kResultFalse`
+    /// and for `kNotImplemented`.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Malformed`] for a reply that cannot be legal.
+    pub fn routing_info(&self, routing: &RoutingInfo) -> Result<Option<RoutingInfo>, Error> {
+        let mut input = RawRouting {
+            mediaType: media_raw(routing.media),
+            busIndex: i32::try_from(routing.bus).unwrap_or(i32::MAX),
+            channel: routing
+                .channel
+                .and_then(|c| i32::try_from(c).ok())
+                .unwrap_or(-1),
+        };
+        let mut output = input;
+        // SAFETY: both are the plugin's in- and out-parameters.
+        let r = unsafe {
+            self.inner
+                .component()
+                .getRoutingInfo(&mut input, &mut output)
+        };
+        match read(r) {
+            Reading::Ok => {
+                let media = match output.mediaType {
+                    0 => MediaType::Audio,
+                    1 => MediaType::Event,
+                    _ => {
+                        return Err(Error::malformed(
+                            Operation::BusInfo,
+                            "a routing names a media type that does not exist",
+                        ));
+                    }
+                };
+                let bus = u32::try_from(output.busIndex).map_err(|_| {
+                    Error::malformed(Operation::BusInfo, "a routing names a negative bus")
+                })?;
+                let mut out = RoutingInfo::new(media, bus);
+                if output.channel >= 0 {
+                    out = out.with_channel(output.channel as u32);
+                }
+                Ok(Some(out))
+            }
+            Reading::Other => Err(refusal(
+                Operation::BusInfo,
+                r,
+                "the plugin answered a tresult outside the set",
+            )),
+            _ => Ok(None),
+        }
+    }
+
+    /// The arrangement of an audio bus.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Refused`] when the plugin declines.
+    pub fn bus_arrangement(
+        &self,
+        direction: Direction,
+        index: usize,
+    ) -> Result<SpeakerMask, Error> {
+        self.inner.arrangement(direction, index)
+    }
+
+    /// Offers the plugin an arrangement per audio bus (`setBusArrangements`): [`Arrangement::Accepted`] when
+    /// it took them, [`Arrangement::Adapted`] when it kept or chose others.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] for more buses than an `int32` counts; [`ErrorKind::Refused`] and
+    /// [`ErrorKind::Malformed`] for the plugin's answer.
+    pub fn propose_arrangements(
+        &mut self,
+        inputs: &[SpeakerMask],
+        outputs: &[SpeakerMask],
+    ) -> Result<Arrangement, Error> {
+        let (Ok(ni), Ok(no)) = (
+            int32::try_from(inputs.len()),
+            int32::try_from(outputs.len()),
+        ) else {
+            return Err(Error::new(
+                Operation::SetBusArrangements,
+                ErrorKind::InvalidInput,
+                "too many buses",
+            ));
+        };
+        let mut ins: Vec<u64> = inputs.iter().map(|m| m.get()).collect();
+        let mut outs: Vec<u64> = outputs.iter().map(|m| m.get()).collect();
+        // SAFETY: the arrays are valid for the counts; the plugin reads them during the call.
+        let r = unsafe {
+            self.inner
+                .processor()
+                .setBusArrangements(ins.as_mut_ptr(), ni, outs.as_mut_ptr(), no)
+        };
+        match read(r) {
+            Reading::Ok => Ok(Arrangement::Accepted),
+            Reading::False => Ok(Arrangement::Adapted),
+            _ => Err(refusal(
+                Operation::SetBusArrangements,
+                r,
+                "the plugin refused the bus arrangements",
+            )),
+        }
+    }
+
+    /// Activates or deactivates a bus (`activateBus`); all buses start inactive. Allowed before
+    /// `setupProcessing` as a widening of the header's "Setup Done".
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Refused`] when the plugin declines.
+    pub fn activate_bus(
+        &mut self,
+        media: MediaType,
+        direction: Direction,
+        index: usize,
+        active: bool,
+    ) -> Result<(), Error> {
+        // SAFETY: `[UI-thread]`.
+        let r = unsafe {
+            self.inner.component().activateBus(
+                media_raw(media),
+                direction_raw(direction),
+                index as int32,
+                u8::from(active),
+            )
+        };
+        only_ok(
+            Operation::ActivateBus,
+            r,
+            "the plugin refused to (de)activate the bus",
+        )
+    }
+}
+
+impl Plugin<Inactive> {
+    /// Whether the plugin processes samples of type `F` (`canProcessSampleSize`): only here.
+    #[must_use]
+    pub fn can_process<F: Float>(&self) -> bool {
+        self.inner.can_process(F::WIDTH)
+    }
+
+    /// Sets the plugin up (`setupProcessing`) for samples of type `F`; asks `canProcessSampleSize` for both
+    /// sample types and keeps the answers.
+    ///
+    /// # Errors
+    ///
+    /// `Operation::Configure`: [`ErrorKind::Unsupported`] when the plugin cannot process `F`;
+    /// [`ErrorKind::Refused`] when `setupProcessing` does not answer `kResultOk`. The plugin comes back in
+    /// the [`ConfigureError`].
+    pub fn configure<F: Float>(
+        self,
+        setup: ProcessSetup,
+    ) -> Result<Plugin<SetUp>, ConfigureError<Inactive>> {
+        let mut this = self;
+        let f32_ok = this.inner.can_process(FloatWidth::F32);
+        let f64_ok = this.inner.can_process(FloatWidth::F64);
+        match this.inner.setup(setup, F::WIDTH, f32_ok, f64_ok) {
+            Ok(()) => Ok(this.cast()),
+            Err(error) => Err(ConfigureError {
+                plugin: this,
+                error,
+            }),
+        }
+    }
+}
+
+impl Plugin<SetUp> {
+    /// Sets the plugin up again (`setupProcessing`): the SDK's own host calls it after `setActive(false)`.
+    ///
+    /// # Errors
+    ///
+    /// As for `Plugin<Inactive>::configure`, with the answers `canProcessSampleSize` gave then.
+    pub fn configure<F: Float>(
+        self,
+        setup: ProcessSetup,
+    ) -> Result<Plugin<SetUp>, ConfigureError<SetUp>> {
+        let mut this = self;
+        let (f32_ok, f64_ok) = this
+            .inner
+            .configured
+            .map_or((true, true), |c| (c.f32_ok, c.f64_ok));
+        match this.inner.setup(setup, F::WIDTH, f32_ok, f64_ok) {
+            Ok(()) => Ok(this),
+            Err(error) => Err(ConfigureError {
+                plugin: this,
+                error,
+            }),
+        }
+    }
+
+    /// The plugin's latency in samples (`getLatencySamples`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Malformed`] for a latency no `Latency` holds.
+    pub fn latency(&self) -> Result<Latency, Error> {
+        self.inner.latency()
+    }
+
+    /// The plugin's tail (`getTailSamples`): `0` is none, `u32::MAX` is unbounded.
+    #[must_use]
+    pub fn tail(&self) -> Tail {
+        // SAFETY: `[UI-thread & Setup Done]`.
+        match unsafe { self.inner.processor().getTailSamples() } {
+            0 => Tail::None,
+            u32::MAX => Tail::Unbounded,
+            n => Tail::Finite(Samples::new(n as usize)),
+        }
+    }
+
+    /// What the plugin needs of the process context, `None` when it has no `IProcessContextRequirements`.
+    #[must_use]
+    pub fn context_requirements(&self) -> Option<ContextRequirements> {
+        let p = self
+            .inner
+            .component()
+            .cast::<IProcessContextRequirements>()?;
+        // SAFETY: `[UI-thread & Setup Done]`.
+        Some(ContextRequirements::from_bits_retain(unsafe {
+            p.getProcessContextRequirements()
+        }))
+    }
+
+    /// Activates every bus the plugin flags `kDefaultActive`: policy the app opts into.
+    ///
+    /// # Errors
+    ///
+    /// The first bus that cannot be read or activated.
+    pub fn activate_default_buses(&mut self) -> Result<(), Error> {
+        for media in [MediaType::Audio, MediaType::Event] {
+            for direction in [Direction::Input, Direction::Output] {
+                let infos: Vec<BusInfo> =
+                    self.buses(media, direction)?.collect::<Result<_, _>>()?;
+                for (index, info) in infos.iter().enumerate() {
+                    if info.flags.contains(BusFlags::DEFAULT_ACTIVE) {
+                        self.activate_bus(media, direction, index, true)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Activates the plugin (`setActive(true)`) and splits it into the main-thread `Plugin<Active>` and the
+    /// [`Processor`].
+    ///
+    /// Reserves, before `setActive(true)`, everything `process` needs, so the audio thread allocates
+    /// nothing. No bus is activated here ([`activate_default_buses`](Self::activate_default_buses) does).
+    ///
+    /// # Errors
+    ///
+    /// `Operation::Activate`: [`ErrorKind::InvalidInput`] for a capacity the memory cannot hold,
+    /// [`ErrorKind::Refused`] when `setActive(true)` does not answer `kResultOk`, [`ErrorKind::Malformed`]
+    /// for a bus or parameter the plugin described badly. The plugin comes back as [`SetUp`].
+    pub fn activate(
+        self,
+        events: EventCapacity,
+        changes: ChangeCapacity,
+    ) -> Result<(Plugin<Active>, Processor), ActivateError> {
+        let mut this = self;
+        match this.inner.activate(events, changes) {
+            Ok(role) => Ok((this.cast(), Processor::new(role))),
+            Err(error) => Err(ActivateError {
+                plugin: this,
+                error,
+            }),
+        }
+    }
+}
+
+impl Plugin<Active> {
+    /// Deactivates the plugin: takes the role itself, so no block is running, stops processing if it is on
+    /// and calls `setActive(false)`.
+    ///
+    /// A refused `setActive(false)` still yields the plugin: it comes back as [`SetUp`] and the refusal
+    /// ([`ErrorKind::Refused`], `Operation::Deactivate`) comes beside it.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Busy`] when the calling thread holds an [`AudioThread`] of this plugin.
+    pub fn deactivate(self) -> Result<(Plugin<SetUp>, Option<Error>), DeactivateError> {
+        let mut this = self;
+        match this.inner.deactivate(true, None) {
+            Ok(refusal) => Ok((this.cast(), refusal)),
+            Err(error) => Err(DeactivateError {
+                plugin: this,
+                error,
+            }),
+        }
+    }
+
+    /// The buses read at activation: no call into the plugin.
+    ///
+    /// # Panics
+    ///
+    /// Never: an active plugin has read its layout.
+    #[must_use]
+    pub fn bus_layout(&self) -> &BusLayout {
+        self.inner
+            .layout
+            .as_ref()
+            .expect("an active plugin has a layout")
+    }
+
+    /// The latency, to read after each activation.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Malformed`] for a latency no `Latency` holds.
+    pub fn latency(&self) -> Result<Latency, Error> {
+        self.inner.latency()
+    }
+
+    /// The arrangement of an audio bus, from the layout read at activation.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::NotFound`] for a bus the plugin does not have.
+    pub fn bus_arrangement(
+        &self,
+        direction: Direction,
+        index: usize,
+    ) -> Result<SpeakerMask, Error> {
+        self.bus_layout()
+            .audio(direction)
+            .get(index)
+            .copied()
+            .ok_or_else(|| {
+                Error::new(
+                    Operation::SetBusArrangements,
+                    ErrorKind::NotFound,
+                    "the plugin has no such bus",
+                )
+            })
+    }
+
+    /// Tells the plugin the latency from the bus to the interface; `0` is none or unknown.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Unsupported`] when the plugin has no `IAudioPresentationLatency`;
+    /// [`ErrorKind::Refused`] otherwise.
+    pub fn set_presentation_latency(
+        &mut self,
+        direction: Direction,
+        bus: usize,
+        latency: Latency,
+    ) -> Result<(), Error> {
+        let op = Operation::SetPresentationLatency;
+        let Some(p) = self.inner.component().cast::<IAudioPresentationLatency>() else {
+            return Err(Error::new(
+                op,
+                ErrorKind::Unsupported,
+                "the plugin has no IAudioPresentationLatency",
+            ));
+        };
+        // SAFETY: `[UI-thread & Activated]`.
+        let r = unsafe {
+            p.setAudioPresentationLatencySamples(
+                direction_raw(direction),
+                bus as int32,
+                latency.get().get() as u32,
+            )
+        };
+        match read(r) {
+            Reading::Ok => Ok(()),
+            Reading::NotImplemented => Err(Error::new(
+                op,
+                ErrorKind::Unsupported,
+                "the plugin does not take a presentation latency",
+            )
+            .with_tresult(r)),
+            _ => Err(refusal(
+                op,
+                r,
+                "the plugin refused the presentation latency",
+            )),
+        }
+    }
+}
+
+impl<S: Main> Plugin<S> {
+    /// Ends the plugin without waiting: deactivates if needed, terminates and releases.
+    ///
+    /// # Errors
+    ///
+    /// The plugin comes back when another thread holds the audio-thread role, or this one does.
+    pub fn close(self) -> Result<(), Self> {
+        let inner = self.into_inner();
+        let main = inner.main;
+        match inner.finish(false) {
+            Ok(()) => {
+                drain_pending(main);
+                Ok(())
+            }
+            Err(inner) => Err(Plugin::wrap(inner)),
+        }
+    }
+}
+
+// ---- the audio thread ----
+
+/// The audio-thread half of an activated plugin: `Send`, holds nothing of the app's and nothing main-thread.
+///
+/// A `Processor` that outlives its [`Plugin`] answers [`ErrorKind::Gone`]. Dropping it never runs app code and
+/// frees nothing on the audio thread.
+pub struct Processor {
+    role: Arc<Role>,
+    _control: ControlDrop<Processor>,
+}
+
+impl fmt::Debug for Processor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Processor").finish_non_exhaustive()
+    }
+}
+
+impl Processor {
+    fn new(role: Arc<Role>) -> Self {
+        Self {
+            _control: ControlDrop::new(),
+            role,
+        }
+    }
+
+    /// Takes the audio-thread role for one block, without waiting.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Gone`] when the activation has ended, [`ErrorKind::Busy`] when the role is held.
+    pub fn enter(&mut self) -> Result<AudioThread<'_>, Error> {
+        let role = &*self.role;
+        let Some(guard) = role.state.try_lock() else {
+            return Err(Error::new(
+                Operation::Enter,
+                ErrorKind::Busy,
+                "the audio-thread role is held",
+            ));
+        };
+        if guard.gone {
+            return Err(Error::new(
+                Operation::Enter,
+                ErrorKind::Gone,
+                "the plugin was deactivated",
+            ));
+        }
+        role.shared.hold(true);
+        Ok(AudioThread { role, guard })
+    }
+
+    /// The events the plugin wrote that the process lists refused, over this activation: cumulative.
+    #[must_use]
+    pub fn refused_events(&self) -> Losses {
+        self.role.refused_events.get()
+    }
+
+    /// The parameter points the plugin wrote that the process lists refused: cumulative.
+    #[must_use]
+    pub fn refused_changes(&self) -> Losses {
+        self.role.refused_changes.get()
+    }
+}
+
+/// The audio-thread role, held: `[processing-thread]` calls.
+///
+/// Made by [`Processor::enter`], released when dropped. Forgetting it leaves the role held for good (a
+/// deadlock, not undefined behaviour). It is `!Send`.
+pub struct AudioThread<'a> {
+    role: &'a Role,
+    guard: MutexGuard<'a, RoleState>,
+}
+
+impl fmt::Debug for AudioThread<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AudioThread")
+            .field("processing", &self.guard.processing)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for AudioThread<'_> {
+    fn drop(&mut self) {
+        self.role.shared.release();
+    }
+}
+
+impl AudioThread<'_> {
+    /// Whether `start_processing` has run.
+    #[must_use]
+    pub fn is_processing(&self) -> bool {
+        self.guard.processing
+    }
+
+    /// How many host callbacks panicked: cumulative.
+    #[must_use]
+    pub fn panicked(&self) -> u64 {
+        self.role.shared.panicked()
+    }
+
+    /// `setProcessing(true)`.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::AlreadyProcessing`]; [`ErrorKind::Refused`] when the plugin answers anything but
+    /// `kResultOk` or `kNotImplemented`.
+    pub fn start_processing(&mut self) -> Result<(), Error> {
+        if self.guard.processing {
+            return Err(Error::new(
+                Operation::StartProcessing,
+                ErrorKind::AlreadyProcessing,
+                "the plugin is processing already",
+            ));
+        }
+        // SAFETY: the role is held and not gone: the pointer is valid.
+        let r = unsafe { self.role.plugin.com().setProcessing(1) };
+        crate::tresult::ok_or_not_implemented(
+            Operation::StartProcessing,
+            r,
+            "the plugin refused setProcessing(true)",
+        )?;
+        self.guard.processing = true;
+        Ok(())
+    }
+
+    /// `setProcessing(false)`. Allowed without a `process` between the two.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::NotProcessing`]; [`ErrorKind::Refused`] as for `start_processing`.
+    pub fn stop_processing(&mut self) -> Result<(), Error> {
+        if !self.guard.processing {
+            return Err(Error::new(
+                Operation::StopProcessing,
+                ErrorKind::NotProcessing,
+                "the plugin is not processing",
+            ));
+        }
+        // SAFETY: as in `start_processing`.
+        let r = unsafe { self.role.plugin.com().setProcessing(0) };
+        crate::tresult::ok_or_not_implemented(
+            Operation::StopProcessing,
+            r,
+            "the plugin refused setProcessing(false)",
+        )?;
+        self.guard.processing = false;
+        Ok(())
+    }
+
+    /// Processes one block.
+    ///
+    /// # Errors
+    ///
+    /// `Operation::Process`. [`ErrorKind::NotProcessing`] before `start_processing`.
+    /// [`ErrorKind::InvalidInput`], the plugin not called: a frame count above the largest block; bus or
+    /// channel counts that differ from `getBusInfo`; a buffer that does not hold `frames`; a sample type other
+    /// than the configured one; input events for another block length, more than the activation's capacity,
+    /// unsorted, or with a bus, channel, note id or value the plugin cannot be given; queues unsorted,
+    /// repeated by id, with an id the plugin does not export, an offset at or past `frames` or more points
+    /// than the capacity; a transport whose sample rate differs from the setup's or whose system time does not
+    /// increase; prefetch under an offline setup. [`ErrorKind::Refused`] when `process` answers anything but
+    /// `kResultOk`.
+    pub fn process<F: Float>(&mut self, block: Process<'_, '_, '_, F>) -> Result<(), Error> {
+        run_process(self.role, &mut self.guard, block, false)
+    }
+
+    /// Flushes parameters without audio (`numChannels` 0 on every bus). Needs `start_processing`.
+    ///
+    /// # Errors
+    ///
+    /// As [`process`](Self::process).
+    pub fn flush(
+        &mut self,
+        in_changes: &[crate::param_changes::ParamQueue<'_>],
+        out_changes: &mut OutChanges,
+    ) -> Result<(), Error> {
+        let block = Process::<f32>::new(Samples::ZERO)
+            .in_changes(in_changes)
+            .out_changes(out_changes);
+        run_process(self.role, &mut self.guard, block, true)
+    }
+}
+
+fn invalid(reason: &'static str) -> Error {
+    Error::new(Operation::Process, ErrorKind::InvalidInput, reason)
+}
+
+fn fit_error(fit: Fit) -> Error {
+    match fit {
+        Fit::Events => invalid("more input events than the activation's capacity"),
+        Fit::Event(_) => invalid(
+            "an input event names a bus, a channel, a note id or a value the plugin cannot be given",
+        ),
+        Fit::Changes => invalid("more parameter queues or points than the activation's capacity"),
+    }
+}
+
+/// One `process` call.
+fn run_process<F: Float>(
+    role: &Role,
+    guard: &mut MutexGuard<'_, RoleState>,
+    process: Process<'_, '_, '_, F>,
+    flush: bool,
+) -> Result<(), Error> {
+    if !guard.processing {
+        return Err(Error::new(
+            Operation::Process,
+            ErrorKind::NotProcessing,
+            "the plugin is not processing",
+        ));
+    }
+    let result = run_checked(role, guard, process, flush);
+    if result.is_err() {
+        guard.refused.add(Losses::refused(1));
+    }
+    result
+}
+
+fn run_checked<F: Float>(
+    role: &Role,
+    state: &mut RoleState,
+    process: Process<'_, '_, '_, F>,
+    flush: bool,
+) -> Result<(), Error> {
+    let Process {
+        frames,
+        audio_inputs,
+        mut audio_outputs,
+        in_events,
+        mut out_events,
+        in_changes,
+        mut out_changes,
+        transport,
+        prefetch,
+    } = process;
+    if F::WIDTH != role.width {
+        return Err(invalid("the block's sample type is not the configured one"));
+    }
+    let n = frames.get();
+    if n > role.setup.max_block.get() {
+        return Err(invalid("the block is longer than the largest block"));
+    }
+    if prefetch && role.setup.mode == ProcessMode::Offline {
+        return Err(invalid("a prefetch block under an offline setup"));
+    }
+    if let Some(events) = &in_events {
+        if events.frames() != frames {
+            return Err(invalid(
+                "the input events were made for another block length",
+            ));
+        }
+        let mut last = f64::NEG_INFINITY;
+        for timed in events.iter() {
+            if timed.value.ppq_position < last {
+                return Err(invalid("input events are not sorted by project position"));
+            }
+            last = timed.value.ppq_position;
+        }
+    }
+    if in_changes.len() > role.change_capacity.queues {
+        return Err(invalid(
+            "more parameter queues than the activation's capacity",
+        ));
+    }
+    for (i, queue) in in_changes.iter().enumerate() {
+        if role.params.binary_search(&queue.id.get()).is_err() {
+            return Err(invalid(
+                "a parameter queue names an id the plugin does not export",
+            ));
+        }
+        if in_changes[..i].iter().any(|q| q.id == queue.id) {
+            return Err(invalid("a parameter id has more than one queue"));
+        }
+        if queue.points.len() > role.change_capacity.points
+            || queue.points.windows(2).any(|w| w[0].offset > w[1].offset)
+            || queue.points.iter().any(|p| p.offset as usize >= n.max(1))
+        {
+            return Err(invalid(
+                "a parameter queue is unsorted, outside the block or over capacity",
+            ));
+        }
+    }
+    let sample_rate = role.setup.sample_rate.get();
+    if let Some(t) = transport {
+        if t.sample_rate != sample_rate {
+            return Err(invalid("the transport's sample rate is not the setup's"));
+        }
+        if let (Some(now), Some(before)) = (t.system_time, state.last_system_time)
+            && now <= before
+        {
+            return Err(invalid("the transport's system time does not increase"));
+        }
+    }
+    let layout = &role.layout;
+    if !flush {
+        if audio_inputs.len() != layout.audio_in.len() {
+            return Err(invalid("the block's input buses differ from the plugin's"));
+        }
+        if audio_outputs.as_ref().map_or(0, |o| o.len()) != layout.audio_out.len() {
+            return Err(invalid("the block's output buses differ from the plugin's"));
+        }
+    }
+    let tables = &mut state.tables;
+    if flush {
+        for (buf, ptrs) in tables.inputs.iter_mut().zip(tables.in_ptrs.iter_mut()) {
+            buf.numChannels = 0;
+            buf.silenceFlags = 0;
+            buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
+        }
+        for (buf, ptrs) in tables.outputs.iter_mut().zip(tables.out_ptrs.iter_mut()) {
+            buf.numChannels = 0;
+            buf.silenceFlags = 0;
+            buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
+        }
+    } else {
+        let mut empty: [crate::audio_buffer::AudioBufferMut<'_, F>; 0] = [];
+        let outputs: &mut [crate::audio_buffer::AudioBufferMut<'_, F>] =
+            match audio_outputs.as_deref_mut() {
+                Some(o) => o,
+                None => &mut empty,
+            };
+        for (i, (output, ptrs)) in outputs
+            .iter_mut()
+            .zip(tables.out_ptrs.iter_mut())
+            .enumerate()
+        {
+            let channels = output.planes.channels().count();
+            if channels != layout.audio_out[i] as usize || output.planes.frames().get() != n {
+                return Err(invalid(
+                    "an output buffer differs from its bus in channels or frames",
+                ));
+            }
+            for (c, slot) in ptrs.iter_mut().enumerate().take(channels) {
+                *slot = output.planes.plane_mut(c).as_mut_ptr().cast();
+            }
+            let buf = &mut tables.outputs[i];
+            buf.numChannels = channels as i32;
+            buf.silenceFlags = 0;
+            buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
+        }
+        for (i, (input, ptrs)) in audio_inputs
+            .iter()
+            .zip(tables.in_ptrs.iter_mut())
+            .enumerate()
+        {
+            let (channels, silence) = match input {
+                AudioInput::Buffer(b) => {
+                    let channels = b.planes.channels().count();
+                    if channels != layout.audio_in[i] as usize || b.planes.frames().get() != n {
+                        return Err(invalid(
+                            "an input buffer differs from its bus in channels or frames",
+                        ));
+                    }
+                    for (c, slot) in ptrs.iter_mut().enumerate().take(channels) {
+                        *slot = b.planes.plane(c).as_ptr().cast_mut().cast();
+                    }
+                    (channels, b.silence.raw())
+                }
+                AudioInput::InPlace => {
+                    let channels = layout.audio_in[i] as usize;
+                    let Some(out) = tables.out_ptrs.get(i) else {
+                        return Err(invalid(
+                            "an in-place input has no output bus of the same index",
+                        ));
+                    };
+                    if layout.audio_out.get(i).copied() != Some(channels as u32) {
+                        return Err(invalid("an in-place pair differs in channels"));
+                    }
+                    ptrs[..channels].copy_from_slice(&out[..channels]);
+                    (channels, 0)
+                }
+            };
+            let buf = &mut tables.inputs[i];
+            buf.numChannels = channels as i32;
+            buf.silenceFlags = silence;
+            buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
+        }
+    }
+    state
+        .scratch
+        .fill(
+            in_events.as_ref(),
+            in_changes,
+            u32::try_from(n).unwrap_or(u32::MAX),
+            out_events.is_some(),
+            out_changes.is_some(),
+        )
+        .map_err(fit_error)?;
+    if let Some(e) = out_events.as_deref_mut() {
+        e.clear();
+    }
+    if let Some(c) = out_changes.as_deref_mut() {
+        c.clear();
+    }
+    let mut context: ProcessContext = match transport {
+        Some(t) => crate::events::codec::context(t),
+        None => crate::events::codec::context(&crate::events::Transport::new(sample_rate)),
+    };
+    let mut data = ProcessData {
+        processMode: if role.setup.mode == ProcessMode::Offline {
+            2
+        } else {
+            i32::from(prefetch)
+        },
+        symbolicSampleSize: match role.width {
+            FloatWidth::F32 => 0,
+            FloatWidth::F64 => 1,
+        },
+        numSamples: n as i32,
+        numInputs: tables.inputs.len() as i32,
+        numOutputs: tables.outputs.len() as i32,
+        inputs: tables.inputs.as_mut_ptr(),
+        outputs: tables.outputs.as_mut_ptr(),
+        inputParameterChanges: state.scratch.in_changes_ptr(),
+        outputParameterChanges: state.scratch.out_changes_ptr(),
+        inputEvents: state.scratch.in_events_ptr(),
+        outputEvents: state.scratch.out_events_ptr(),
+        processContext: &mut context,
+    };
+    state.scratch.begin();
+    // SAFETY: the role is held and the plugin not gone; every pointer of `data` is valid for the call and
+    // owned by `state`, the app's buffers (borrowed for the call) or the local context.
+    let r = unsafe { role.plugin.com().process(&mut data) };
+    state.scratch.end();
+    if let Some(now) = transport.and_then(|t| t.system_time) {
+        state.last_system_time = Some(now);
+    }
+    // Read back the silence flags the plugin left on the outputs.
+    if !flush && let Some(outputs) = audio_outputs.as_mut() {
+        for (output, buf) in outputs.iter_mut().zip(state.tables.outputs.iter()) {
+            output.silence = SilenceFlags::from_raw(buf.silenceFlags);
+        }
+    }
+    match (out_events.as_mut(), out_changes.as_mut()) {
+        (Some(e), Some(c)) => state.scratch.copy_out(e, c),
+        (Some(e), None) => state
+            .scratch
+            .copy_out(e, &mut OutChanges::with_capacity(ChangeCapacity::new(0, 0))),
+        (None, Some(c)) => state
+            .scratch
+            .copy_out(&mut OutEvents::with_capacity(EventCapacity::new(0, 0)), c),
+        (None, None) => {}
+    }
+    if read(r) != Reading::Ok {
+        return Err(refusal(
+            Operation::Process,
+            r,
+            "the plugin's process did not answer kResultOk",
+        ));
+    }
+    Ok(())
+}
