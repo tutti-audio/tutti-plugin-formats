@@ -1348,22 +1348,61 @@ impl<S: Main> Plugin<S> {
     ///
     /// - cast it to the extension's C vtable type (the one the id names), and call its functions with this
     ///   plugin's `clap_plugin` pointer, on the thread the extension's header names;
-    /// - it stays valid until the plugin is destroyed, not only until the `&mut self` borrow ends: do not use
-    ///   it after the [`Plugin`] drops or is deactivated where the header forbids;
+    /// - the [`RawInterface`] borrows the plugin, so the pointer is valid while it lives; the plugin keeps
+    ///   the vtable until it is destroyed, but do not use a copy of the pointer after the [`Plugin`] drops or
+    ///   is deactivated where the header forbids;
     /// - the binding does not serialize such a call with its own: do not call it while an
     ///   [`AudioThread`] of this plugin is running on another thread unless the header makes it
     ///   `[thread-safe]`.
     ///
     /// `get_extension` is `[thread-safe]`, but it runs plugin code, so it takes `&mut self`.
-    pub fn raw_extension(&mut self, id: &CStr) -> Option<NonNull<c_void>> {
+    pub fn raw_extension(&mut self, id: &CStr) -> Option<RawInterface<'_>> {
         raw_extension(self.inner.plugin, id)
     }
 }
 
-fn raw_extension(plugin: PluginPtr, id: &CStr) -> Option<NonNull<c_void>> {
+fn raw_extension<'a>(plugin: PluginPtr, id: &CStr) -> Option<RawInterface<'a>> {
     let get = plugin.get().get_extension?;
     // SAFETY: the plugin's own function with its pointer and a NUL-terminated id.
-    NonNull::new(unsafe { get(plugin.0.as_ptr(), id.as_ptr()) }.cast_mut())
+    NonNull::new(unsafe { get(plugin.0.as_ptr(), id.as_ptr()) }.cast_mut()).map(RawInterface::new)
+}
+
+/// A pointer to a vtable the plugin, the library or a provider gave out (`get_extension`, `get_factory`),
+/// which the binding does not know: opaque, with no safe method on it. It borrows what it came from, so it
+/// does not outlive it. `!Send`.
+///
+/// Using the pointer is the caller's `unsafe`: cast it to the C type the id names and call it under the
+/// header's thread rules.
+pub struct RawInterface<'a> {
+    ptr: NonNull<c_void>,
+    _owner: PhantomData<&'a mut *const ()>,
+}
+
+impl RawInterface<'_> {
+    pub(crate) fn new(ptr: NonNull<c_void>) -> Self {
+        Self {
+            ptr,
+            _owner: PhantomData,
+        }
+    }
+
+    pub(crate) fn non_null(&self) -> NonNull<c_void> {
+        self.ptr
+    }
+
+    /// The pointer. It is valid while the value it was asked of lives (this borrow's owner).
+    #[must_use]
+    pub fn as_ptr(&self) -> *mut c_void {
+        self.ptr.as_ptr()
+    }
+}
+
+impl fmt::Debug for RawInterface<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RawInterface")
+            .field("interface", &self.ptr)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Plugin<Inactive> {
@@ -2555,7 +2594,7 @@ impl AudioThread<'_> {
 
     /// What `get_extension` gives for `id`, with the contract of [`Plugin::raw_extension`]; the extension's
     /// `[audio-thread]` functions may be called while this thread holds the role.
-    pub fn raw_extension(&mut self, id: &CStr) -> Option<NonNull<c_void>> {
+    pub fn raw_extension(&mut self, id: &CStr) -> Option<RawInterface<'_>> {
         raw_extension(self.role.plugin, id)
     }
 

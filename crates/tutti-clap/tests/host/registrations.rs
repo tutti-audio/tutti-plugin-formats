@@ -38,7 +38,7 @@ fn timers_are_kept_with_their_periods_and_each_change_raises_the_bit() {
 
     assert_eq!(lib.host_call(1, op::TIMER_UNREGISTER, a), 1);
     assert_eq!(plugin.timers().len(), 1);
-    assert_eq!(plugin.timers()[0].id.get(), b as u32);
+    assert_eq!(plugin.timers().as_slice()[0].id.get(), b as u32);
     assert_eq!(plugin.take_notices().changed, Changed::TIMERS);
     assert_eq!(
         lib.host_call(1, op::TIMER_UNREGISTER, a),
@@ -60,7 +60,7 @@ fn the_app_calls_on_timer_with_the_id_it_read() {
     let lib = Lib::plain();
     let mut plugin = make_with(&lib, &timers_host(), INSTRUMENT, None);
     lib.host_call(1, op::TIMER_REGISTER, 20);
-    let id = plugin.timers()[0].id;
+    let id = plugin.timers().as_slice()[0].id;
     let _ = lib.records();
     plugin.timer_support().unwrap().on_timer(id);
     let fired = lib.of_kind(kind::TIMER);
@@ -121,7 +121,7 @@ mod fds {
         assert_eq!(lib.host_call(1, op::FD_REGISTER, fd(5, READ | WRITE)), 1);
         assert_eq!(lib.host_call(1, op::FD_REGISTER, fd(9, READ)), 1);
         assert_eq!(
-            plugin.fds().to_vec(),
+            plugin.fds().as_slice().to_vec(),
             [
                 (5, PosixFdFlags::READ | PosixFdFlags::WRITE),
                 (9, PosixFdFlags::READ)
@@ -137,12 +137,15 @@ mod fds {
         assert_eq!(plugin.take_notices().changed, Changed::empty());
 
         assert_eq!(lib.host_call(1, op::FD_MODIFY, fd(5, READ)), 1);
-        assert_eq!(plugin.fds().first().copied(), Some((5, PosixFdFlags::READ)));
+        assert_eq!(
+            plugin.fds().as_slice().first().copied(),
+            Some((5, PosixFdFlags::READ))
+        );
         assert_eq!(lib.host_call(1, op::FD_MODIFY, fd(7, READ)), 0, "unknown");
         assert_eq!(plugin.take_notices().changed, Changed::FDS);
         assert_eq!(lib.host_call(1, op::FD_UNREGISTER, fd(5, 0)), 1);
         assert_eq!(lib.host_call(1, op::FD_UNREGISTER, fd(5, 0)), 0, "unknown");
-        assert_eq!(plugin.fds().to_vec(), [(9, PosixFdFlags::READ)]);
+        assert_eq!(plugin.fds().as_slice().to_vec(), [(9, PosixFdFlags::READ)]);
         assert_eq!(plugin.take_notices().changed, Changed::FDS);
 
         let _ = lib.records();

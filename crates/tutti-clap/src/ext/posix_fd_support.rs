@@ -58,7 +58,6 @@
 use std::cell::Ref;
 use std::fmt;
 use std::marker::PhantomData;
-use std::ops::Deref;
 use std::os::fd::RawFd;
 
 use bitflags::bitflags;
@@ -88,7 +87,7 @@ bitflags! {
 }
 
 /// The descriptors a plugin registered with the events it wants, read through
-/// [`Plugin::fds`](crate::plugin::Plugin::fds): a guard that dereferences to the slice, in registration order.
+/// [`Plugin::fds`](crate::plugin::Plugin::fds): a guard that reads them in registration order ([`iter`](Fds::iter), [`as_slice`](Fds::as_slice)).
 ///
 /// While the guard is alive the plugin's `register_fd`, `modify_fd` and `unregister_fd` are refused (they
 /// answer false), and so is every other main-thread host call that needs the instance's main-thread state
@@ -100,11 +99,37 @@ bitflags! {
 /// It is not `Send`: a plugin's main-thread tables stay on the main thread.
 pub struct Fds<'a>(pub(crate) Ref<'a, [(RawFd, PosixFdFlags)]>);
 
-impl Deref for Fds<'_> {
-    type Target = [(RawFd, PosixFdFlags)];
-
-    fn deref(&self) -> &[(RawFd, PosixFdFlags)] {
+impl Fds<'_> {
+    /// The descriptors, in registration order.
+    #[must_use]
+    pub fn as_slice(&self) -> &[(RawFd, PosixFdFlags)] {
         &self.0
+    }
+
+    /// An iterator over the descriptors, in registration order.
+    pub fn iter(&self) -> std::slice::Iter<'_, (RawFd, PosixFdFlags)> {
+        self.0.iter()
+    }
+
+    /// How many descriptors there are.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl<'g> IntoIterator for &'g Fds<'_> {
+    type Item = &'g (RawFd, PosixFdFlags);
+    type IntoIter = std::slice::Iter<'g, (RawFd, PosixFdFlags)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
     }
 }
 

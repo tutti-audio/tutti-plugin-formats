@@ -54,7 +54,6 @@
 use std::cell::Ref;
 use std::fmt;
 use std::marker::PhantomData;
-use std::ops::Deref;
 use std::time::Duration;
 
 use clap_sys::ext::timer_support::{CLAP_EXT_TIMER_SUPPORT, clap_plugin_timer_support};
@@ -77,7 +76,7 @@ pub struct Timer {
 }
 
 /// The timers a plugin registered, read through [`Plugin::timers`](crate::plugin::Plugin::timers): a guard
-/// that dereferences to the slice, in registration order.
+/// that reads the timers in registration order ([`iter`](Timers::iter), [`as_slice`](Timers::as_slice)).
 ///
 /// While the guard is alive the plugin's `register_timer` and `unregister_timer` are refused (they answer
 /// false), and so is every other main-thread host call that needs the instance's main-thread state
@@ -89,11 +88,37 @@ pub struct Timer {
 /// It is not `Send`: a plugin's main-thread tables stay on the main thread.
 pub struct Timers<'a>(pub(crate) Ref<'a, [Timer]>);
 
-impl Deref for Timers<'_> {
-    type Target = [Timer];
-
-    fn deref(&self) -> &[Timer] {
+impl Timers<'_> {
+    /// The timers, in registration order.
+    #[must_use]
+    pub fn as_slice(&self) -> &[Timer] {
         &self.0
+    }
+
+    /// An iterator over the timers, in registration order.
+    pub fn iter(&self) -> std::slice::Iter<'_, Timer> {
+        self.0.iter()
+    }
+
+    /// How many timers there are.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl<'g> IntoIterator for &'g Timers<'_> {
+    type Item = &'g Timer;
+    type IntoIter = std::slice::Iter<'g, Timer>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
     }
 }
 

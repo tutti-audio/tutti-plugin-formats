@@ -100,7 +100,7 @@ impl Entry {
             clap_sys::factory::draft::plugin_invalidation::CLAP_PLUGIN_INVALIDATION_FACTORY_ID,
         )?;
         Some(PluginInvalidationFactory {
-            raw: raw.cast(),
+            raw: raw.non_null().cast(),
             _entry: PhantomData,
         })
     }

@@ -13,7 +13,7 @@
 //! [`Host`](crate::host::Host): see the [crate docs](crate#quick-start) for the whole path.
 
 use std::collections::BTreeMap;
-use std::ffi::{CStr, CString, c_void};
+use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::sync::Arc;
@@ -29,6 +29,7 @@ use tutti_rt_lock::Mutex;
 use crate::error::{Error, ErrorKind};
 use crate::factory::plugin_factory::PluginFactory;
 use crate::factory::preset_discovery::PresetDiscoveryFactory;
+use crate::plugin::RawInterface;
 use crate::search::{Os, join_in, stem_in};
 use crate::version::Version;
 
@@ -324,7 +325,7 @@ impl Entry {
     #[must_use]
     pub fn plugin_factory(&self) -> Option<PluginFactory<'_>> {
         let raw = self.raw_factory(CLAP_PLUGIN_FACTORY_ID)?;
-        Some(PluginFactory::new(self, raw.cast()))
+        Some(PluginFactory::new(self, raw.non_null().cast()))
     }
 
     /// The library's preset discovery factory, `None` when it has none. `get_factory` is `[thread-safe]`.
@@ -336,7 +337,7 @@ impl Entry {
         let raw = self
             .raw_factory(CLAP_PRESET_DISCOVERY_FACTORY_ID)
             .or_else(|| self.raw_factory(CLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT))?;
-        Some(PresetDiscoveryFactory::new(self, raw.cast()))
+        Some(PresetDiscoveryFactory::new(self, raw.non_null().cast()))
     }
 
     /// What `get_factory` gives for `id`, for a factory this crate does not know: the pointer to the
@@ -345,16 +346,17 @@ impl Entry {
     ///
     /// - cast it to the C type the id names (`clap_plugin_factory` for `CLAP_PLUGIN_FACTORY_ID`, ...), and
     ///   call its functions on the thread its header allows;
-    /// - it is valid while the library stays loaded, which is while this `Entry` (or a clone, or a plugin made
-    ///   from it) lives: do not keep it past that. The `&self` borrow does not bound it.
+    /// - the [`RawInterface`] borrows this `Entry`, and the pointer is valid while the library stays loaded,
+    ///   which is while this `Entry` (or a clone, or a plugin made from it) lives: do not keep a copy of the
+    ///   pointer past that.
     ///
     /// `get_factory` is `[thread-safe]`.
     #[must_use]
-    pub fn raw_factory(&self, id: &CStr) -> Option<NonNull<c_void>> {
+    pub fn raw_factory(&self, id: &CStr) -> Option<RawInterface<'_>> {
         // SAFETY: the entry is live and `get_factory` was checked present in `open`.
         let get = unsafe { self.data.entry.as_ref() }.get_factory?;
         // SAFETY: `id` is NUL-terminated; CLAP makes `get_factory` thread-safe.
-        NonNull::new(unsafe { get(id.as_ptr()) }.cast_mut())
+        NonNull::new(unsafe { get(id.as_ptr()) }.cast_mut()).map(RawInterface::new)
     }
 }
 

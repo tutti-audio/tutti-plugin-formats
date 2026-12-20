@@ -124,7 +124,7 @@ impl Entry {
     pub fn plugin_state_converter_factory(&self) -> Option<PluginStateConverterFactory<'_>> {
         let raw = self.raw_factory(CLAP_PLUGIN_STATE_CONVERTER_FACTORY_ID)?;
         Some(PluginStateConverterFactory {
-            raw: raw.cast(),
+            raw: raw.non_null().cast(),
             entry: self,
         })
     }

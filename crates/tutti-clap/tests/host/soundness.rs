@@ -31,7 +31,7 @@ fn while_the_app_holds_the_timers_the_plugins_registrations_are_refused_and_coun
         assert_eq!(lib.host_call(1, op::TIMER_REGISTER, 10), -2, "refused");
         assert_eq!(lib.host_call(1, op::TIMER_UNREGISTER, kept), 0, "refused");
         assert_eq!(timers.len(), 1, "the table did not change under the guard");
-        assert_eq!(i64::from(timers[0].id.get()), kept);
+        assert_eq!(i64::from(timers.as_slice()[0].id.get()), kept);
     }
     assert_eq!(plugin.counts().busy_calls, 2);
     assert_eq!(plugin.counts().commands_lost, Losses::ZERO);
@@ -61,7 +61,7 @@ fn while_the_app_holds_the_descriptors_the_plugins_changes_are_refused_and_count
         assert_eq!(lib.host_call(1, op::FD_REGISTER, (9 << 8) | 1), 0);
         assert_eq!(lib.host_call(1, op::FD_MODIFY, (5 << 8) | 2), 0);
         assert_eq!(lib.host_call(1, op::FD_UNREGISTER, 5 << 8), 0);
-        assert_eq!(&*fds, [(5, PosixFdFlags::READ)]);
+        assert_eq!(fds.as_slice(), [(5, PosixFdFlags::READ)]);
     }
     assert_eq!(plugin.counts().busy_calls, 3);
     assert_eq!(plugin.counts().commands_lost, Losses::default());

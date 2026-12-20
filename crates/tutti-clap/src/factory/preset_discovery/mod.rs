@@ -48,7 +48,7 @@ mod indexer;
 mod metadata;
 
 use std::cell::Cell;
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CStr, CString, c_char};
 use std::fmt;
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
@@ -64,6 +64,7 @@ use clap_sys::factory::preset_discovery::{
 use crate::entry::Entry;
 use crate::error::{Error, ErrorKind};
 use crate::ext::preset_load::{PresetLocation, path_to_c};
+use crate::plugin::RawInterface;
 use crate::version::Version;
 
 pub use indexer::{Declarations, Filetype, IndexerInfo, Location, PresetFlags, Soundpack};
@@ -539,9 +540,10 @@ impl Provider<Ready> {
     /// # Ok::<(), tutti_clap::Error>(())
     /// ```
     #[must_use]
-    pub fn raw_extension(&mut self, id: &CStr) -> Option<NonNull<c_void>> {
+    pub fn raw_extension(&mut self, id: &CStr) -> Option<RawInterface<'_>> {
         let get = self.inner.vtable().get_extension?;
         // SAFETY: the provider's own function with its pointer and a NUL-terminated id; `init` has run.
         NonNull::new(unsafe { get(self.inner.raw.as_ptr(), id.as_ptr()) }.cast_mut())
+            .map(RawInterface::new)
     }
 }
