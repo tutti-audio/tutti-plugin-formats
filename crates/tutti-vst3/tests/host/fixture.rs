@@ -292,6 +292,39 @@ impl Lib {
         (t, r)
     }
 
+    /// The bytes the last state call of `which` read (`tutti_vst3_test_plugin::which`); `None` if none did.
+    pub(crate) fn received_state(&self, which: u32) -> Option<Vec<u8>> {
+        let f: unsafe extern "C" fn(u32, *mut u8, u32) -> i64 =
+            self.symbol(b"tutti_test_received_state\0");
+        // SAFETY: a null buffer asks for the length only; the second call gives room for it.
+        unsafe {
+            let len = f(which, std::ptr::null_mut(), 0);
+            let len = usize::try_from(len).ok()?;
+            let mut bytes = vec![0u8; len];
+            f(which, bytes.as_mut_ptr(), len as u32);
+            Some(bytes)
+        }
+    }
+
+    /// Chooses what `getState` writes: `which` 0 the component's, 1 the controller's.
+    pub(crate) fn set_state(&self, which: u32, bytes: &[u8]) {
+        let f: unsafe extern "C" fn(u32, *const u8, u32) = self.symbol(b"tutti_test_set_state\0");
+        // SAFETY: `bytes` is readable for its length.
+        unsafe { f(which, bytes.as_ptr(), bytes.len() as u32) }
+    }
+
+    /// Writes to the stream `STATE_KEEP_STREAM` kept, after its call: the host's answer, -1 if none is kept.
+    pub(crate) fn state_late_write(&self) -> i32 {
+        let f: extern "C" fn() -> i32 = self.symbol(b"tutti_test_state_late_write\0");
+        f()
+    }
+
+    /// Releases the stream `STATE_KEEP_STREAM` kept.
+    pub(crate) fn state_release(&self) {
+        let f: extern "C" fn() = self.symbol(b"tutti_test_state_release\0");
+        f();
+    }
+
     /// Takes one more reference to each kept process-time object, never given back; how many it held.
     pub(crate) fn hold_kept(&self) -> u32 {
         let f: extern "C" fn() -> u32 = self.symbol(b"tutti_test_hold_kept\0");

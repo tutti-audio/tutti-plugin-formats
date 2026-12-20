@@ -60,7 +60,7 @@ impl PluginCompatibility {
     /// `Operation::Compatibility`: [`ErrorKind::Io`] when `out` fails, [`ErrorKind::Panicked`] when it
     /// panics, [`ErrorKind::Refused`] when the plugin declines.
     pub fn json(&mut self, out: &mut (impl Write + Seek)) -> Result<(), Error> {
-        let stream = StreamHandle::writer(out, self.main, None);
+        let stream = StreamHandle::writer(out, self.main, None, None);
         // SAFETY: the stream's `IBStream` is valid while `stream` lives.
         let r = unsafe { self.object.getCompatibilityJSON(stream.as_ptr()) };
         stream.finish(

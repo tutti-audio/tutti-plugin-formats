@@ -1,12 +1,38 @@
-//! Private: `IBStream` over Rust's `Write + Seek` and `Read + Seek`.
+//! `ibstream.h`, `ivstattributes.h` (`IStreamAttributes`) and `vstpresetkeys.h`: the stream a plugin saves its
+//! state into and loads it from, and the context that says what the state is for.
 //!
-//! The plugin calls the stream from inside a save or a load, on the main thread, one call at a time. The
-//! stream is a heap COM object (the plugin may keep a reference), built per call over a borrowed reader or
-//! writer whose lifetime is erased and guarded by a live flag: when the call returns the stream is inert and
-//! every later call answers `kResultFalse` without touching the (dropped) value. A Rust I/O error becomes
-//! `kResultFalse` and is kept, as the first failure of the stream, as the source of the operation's
-//! [`Error`]; a panic in the app's `Write` or `Read` is caught in a [`Fuse`], answers `kResultFalse` and ends
-//! the stream; after a failure every later call fails without reaching the app's value.
+//! The streams themselves are private: [`PluginState`](crate::ext::state::PluginState) builds an `IBStream`
+//! over the caller's value for the length of one call. What is public here is the [`StateContext`], which
+//! makes the stream answer `IStreamAttributes` (a plugin may save a different state for a project than for a
+//! preset, or name a preset file after it).
+//!
+//! # The stream
+//!
+//! An `IBStream` is a heap COM object, because a plugin may keep a reference. It is built over a borrowed
+//! reader or writer whose lifetime is erased and guarded by a live flag: when the call returns, the stream is
+//! inert and every later call answers `kResultFalse` without touching the (dropped) value. A Rust I/O error
+//! becomes `kResultFalse` and is kept, as the first failure of the stream, as the source of the operation's
+//! [`Error`]; a panic in the app's `Write` or `Read` is caught, answers `kResultFalse` and ends the stream;
+//! after a failure every later call fails without reaching the app's value. A plugin that uses the stream from
+//! another thread, passes it a negative count or a null buffer, or calls it from inside the writer breaks the
+//! contract: the operation fails ([`ErrorKind::InvalidInput`] for another thread, [`ErrorKind::Malformed`]
+//! for the rest). `setStreamSize` answers `kResultFalse`: a `Write + Seek` cannot resize. The app's `Read` is
+//! given zeroed buffers, never the plugin's memory.
+//!
+//! # Examples
+//!
+//! ```
+//! use tutti_vst3::stream::{StateContext, StateType};
+//!
+//! let context = StateContext::new(StateType::TrackPreset)
+//!     .with_name("Warm pad")
+//!     .with_file_name("warm-pad");
+//! assert_eq!(context.kind, StateType::TrackPreset);
+//! ```
+//!
+//! [`Error`]: crate::Error
+//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
+//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
 
 use std::error::Error as StdError;
 use std::ffi::c_void;
@@ -18,14 +44,121 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadId;
 use tutti_rt_panic::{Fuse, Fused};
+use tutti_vst3_sys::Steinberg::Vst::{
+    IAttributeList, IStreamAttributes, IStreamAttributesTrait, String128,
+};
 use tutti_vst3_sys::Steinberg::{
     IBStream, IBStreamTrait, ISizeableStream, ISizeableStreamTrait, int32, int64, kInvalidArgument,
     kResultFalse, kResultOk, tresult,
 };
 use tutti_vst3_sys::{Class, ComPtr, ComWrapper};
 
+use crate::callbacks::{Attributes, Item, Own};
 use crate::error::{Error, ErrorKind, Operation};
 use crate::shared::Shared;
+use crate::text;
+
+/// What a state is for (`PresetAttributes::kStateType`, `vstpresetkeys.h`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum StateType {
+    /// The state of a plugin in a project (`kProject`, "Project").
+    Project,
+    /// The state a plugin starts with (`kDefault`, "Default").
+    Default,
+    /// A preset of one track (`kTrackPreset`, "TrackPreset").
+    TrackPreset,
+}
+
+impl StateType {
+    fn key_text(self) -> &'static str {
+        match self {
+            Self::Project => "Project",
+            Self::Default => "Default",
+            Self::TrackPreset => "TrackPreset",
+        }
+    }
+}
+
+/// The context of a state a plugin saves or loads: it makes the stream answer `IStreamAttributes`.
+///
+/// The stream's attribute list holds `StateType` and, when given, `Name`, `FileName` and `FilePathString`
+/// (`vstpresetkeys.h`); `getFileName` answers the file name (without its extension) or `kResultFalse` when
+/// none was given. A plugin asks for it with `queryInterface` on the stream; without a context the stream
+/// answers `kNoInterface`.
+///
+/// Build one with [`new`](Self::new) and the `with_` methods; the fields are public to read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct StateContext {
+    /// What the state is for.
+    pub kind: StateType,
+    /// The preset's or project's name (`PresetAttributes::kName`).
+    pub name: Option<String>,
+    /// The file's name without its extension (`getFileName`, `kFileName`).
+    pub file_name: Option<String>,
+    /// The file's path (`kFilePathStringType`).
+    pub file_path: Option<String>,
+}
+
+impl StateContext {
+    /// A context of `kind` with no name and no file.
+    #[must_use]
+    pub fn new(kind: StateType) -> Self {
+        Self {
+            kind,
+            name: None,
+            file_name: None,
+            file_path: None,
+        }
+    }
+
+    /// The context with the name `name`.
+    #[must_use]
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// The context with the file name `file_name`, without its extension.
+    #[must_use]
+    pub fn with_file_name(mut self, file_name: impl Into<String>) -> Self {
+        self.file_name = Some(file_name.into());
+        self
+    }
+
+    /// The context with the file path `file_path`.
+    #[must_use]
+    pub fn with_file_path(mut self, file_path: impl Into<String>) -> Self {
+        self.file_path = Some(file_path.into());
+        self
+    }
+
+    /// The attribute list the stream hands out. A string with a NUL cannot be one `TChar` string: it is
+    /// cut at the NUL, as the plugin would read it.
+    fn attribute_list(&self, own: Own) -> ComWrapper<Attributes> {
+        let list = ComWrapper::new(Attributes::new(own));
+        let put = |key: &str, value: &str| {
+            let units: Vec<u16> = value.encode_utf16().take_while(|&u| u != 0).collect();
+            if let Ok(key) = std::ffi::CString::new(key) {
+                list.insert(key, Item::Text(units));
+            }
+        };
+        put("StateType", self.kind.key_text());
+        if let Some(name) = &self.name {
+            put("Name", name);
+        }
+        if let Some(file_name) = &self.file_name {
+            put("FileName", file_name);
+        }
+        if let Some(file_path) = &self.file_path {
+            put("FilePathString", file_path);
+        }
+        list
+    }
+}
 
 /// A reader or writer the stream was built over.
 pub(crate) trait WriteSeek: Write + Seek {}
@@ -35,7 +168,6 @@ impl<T: Read + Seek + ?Sized> ReadSeek for T {}
 
 enum Target {
     Write(*mut (dyn WriteSeek + 'static)),
-    #[allow(dead_code, reason = "state restore reads through it")]
     Read(*mut (dyn ReadSeek + 'static)),
     Ended,
 }
@@ -45,7 +177,7 @@ enum Target {
 unsafe impl Send for Target {}
 
 #[derive(Debug)]
-struct PanicMessage(String);
+pub(crate) struct PanicMessage(pub(crate) String);
 
 impl fmt::Display for PanicMessage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -128,19 +260,60 @@ impl Core {
     }
 }
 
-struct Stream {
+/// The stream object. `X` is what a context adds: nothing, or the `IStreamAttributes` answers.
+struct Stream<X> {
     core: Arc<Core>,
+    context: X,
 }
 
-impl Class for Stream {
+/// A stream with no context: it does not answer `IStreamAttributes`.
+struct Plain;
+
+/// A stream with a context: its `IStreamAttributes` answers.
+struct Contextual {
+    file_name: Option<String128>,
+    attributes: ComWrapper<Attributes>,
+}
+
+impl Class for Stream<Plain> {
     type Interfaces = (IBStream, ISizeableStream);
+}
+
+impl Class for Stream<Contextual> {
+    type Interfaces = (IBStream, ISizeableStream, IStreamAttributes);
+}
+
+impl IStreamAttributesTrait for Stream<Contextual> {
+    unsafe fn getFileName(&self, name: *mut String128) -> tresult {
+        if self.core.refused() || name.is_null() {
+            return kResultFalse;
+        }
+        match self.context.file_name {
+            Some(file_name) => {
+                // SAFETY: non-null, the plugin's `String128`.
+                unsafe { name.write(file_name) };
+                kResultOk
+            }
+            None => kResultFalse,
+        }
+    }
+
+    unsafe fn getAttributes(&self) -> *mut IAttributeList {
+        if self.core.refused() {
+            return std::ptr::null_mut();
+        }
+        self.context
+            .attributes
+            .as_com_ref::<IAttributeList>()
+            .map_or(std::ptr::null_mut(), |r| r.as_ptr())
+    }
 }
 
 fn count(n: usize) -> int32 {
     int32::try_from(n).unwrap_or(int32::MAX)
 }
 
-impl IBStreamTrait for Stream {
+impl<X: Send + Sync + 'static> IBStreamTrait for Stream<X> {
     unsafe fn read(&self, buffer: *mut c_void, num_bytes: int32, num_read: *mut int32) -> tresult {
         if !num_read.is_null() {
             // SAFETY: non-null, the plugin's.
@@ -279,7 +452,7 @@ impl IBStreamTrait for Stream {
     }
 }
 
-impl ISizeableStreamTrait for Stream {
+impl<X: Send + Sync + 'static> ISizeableStreamTrait for Stream<X> {
     unsafe fn getStreamSize(&self, size: *mut int64) -> tresult {
         if self.core.refused() || size.is_null() {
             return kResultFalse;
@@ -327,11 +500,18 @@ impl ISizeableStreamTrait for Stream {
 /// A stream the binding owns for the length of one call.
 pub(crate) struct StreamHandle {
     core: Arc<Core>,
-    wrapper: ComWrapper<Stream>,
+    /// The one reference the handle holds; the object lives while the plugin holds more.
+    ptr: ComPtr<IBStream>,
 }
 
 impl StreamHandle {
-    fn new(target: Target, main: MainThreadId, shared: Option<Arc<Shared>>) -> Self {
+    fn new(
+        target: Target,
+        main: MainThreadId,
+        shared: Option<Arc<Shared>>,
+        context: Option<&StateContext>,
+    ) -> Self {
+        let own = shared.as_ref().map_or_else(Own::default, Own::of);
         let core = Arc::new(Core {
             fuse: Fuse::new(),
             live: AtomicBool::new(true),
@@ -341,10 +521,23 @@ impl StreamHandle {
             main,
             shared,
         });
-        Self {
-            wrapper: ComWrapper::new(Stream {
+        let ptr = match context {
+            None => ComWrapper::new(Stream {
                 core: Arc::clone(&core),
-            }),
+                context: Plain,
+            })
+            .to_com_ptr::<IBStream>(),
+            Some(context) => ComWrapper::new(Stream {
+                core: Arc::clone(&core),
+                context: Contextual {
+                    file_name: context.file_name.as_deref().map(text::to_string128),
+                    attributes: context.attribute_list(own),
+                },
+            })
+            .to_com_ptr::<IBStream>(),
+        };
+        Self {
+            ptr: ptr.expect("a stream object answers IBStream"),
             core,
         }
     }
@@ -354,38 +547,31 @@ impl StreamHandle {
         writer: &mut (dyn WriteSeek + '_),
         main: MainThreadId,
         shared: Option<Arc<Shared>>,
+        context: Option<&StateContext>,
     ) -> Self {
         let ptr: *mut (dyn WriteSeek + '_) = writer;
         // SAFETY: the lifetime is erased; the pointer is used only while `live` is set, and `finish` (or
         // drop) clears it before `writer`'s borrow ends.
         let ptr: *mut (dyn WriteSeek + 'static) = unsafe { std::mem::transmute(ptr) };
-        Self::new(Target::Write(ptr), main, shared)
+        Self::new(Target::Write(ptr), main, shared, context)
     }
 
     /// A stream the plugin reads from.
-    #[allow(dead_code, reason = "state restore reads through it")]
     pub(crate) fn reader(
         reader: &mut (dyn ReadSeek + '_),
         main: MainThreadId,
         shared: Option<Arc<Shared>>,
+        context: Option<&StateContext>,
     ) -> Self {
         let ptr: *mut (dyn ReadSeek + '_) = reader;
         // SAFETY: as in `writer`.
         let ptr: *mut (dyn ReadSeek + 'static) = unsafe { std::mem::transmute(ptr) };
-        Self::new(Target::Read(ptr), main, shared)
+        Self::new(Target::Read(ptr), main, shared, context)
     }
 
     /// The `IBStream` the plugin is given; valid while the handle lives.
     pub(crate) fn as_ptr(&self) -> *mut IBStream {
-        self.wrapper
-            .as_com_ref::<IBStream>()
-            .map_or(std::ptr::null_mut(), |r| r.as_ptr())
-    }
-
-    /// A counted reference to the stream, for a plugin that keeps it.
-    #[allow(dead_code)]
-    pub(crate) fn to_com_ptr(&self) -> Option<ComPtr<IBStream>> {
-        self.wrapper.to_com_ptr::<IBStream>()
+        self.ptr.as_ptr()
     }
 
     /// Ends the stream (it becomes inert) and reads its verdict: the first failure is the error, else
@@ -433,5 +619,31 @@ impl Drop for StreamHandle {
         // thread has in flight, so the borrow the stream was built over ends only after the last of them
         // (`with_io` never waits on the handle, so this cannot deadlock).
         *self.core.io.lock() = Target::Ended;
+    }
+}
+
+/// Reads `reader` to its end, under a panic guard: an I/O error is [`ErrorKind::Io`] with the error as its
+/// source, a panic is [`ErrorKind::Panicked`].
+pub(crate) fn read_all(
+    reader: &mut dyn Read,
+    operation: Operation,
+    reasons: (&'static str, &'static str),
+) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    match Fuse::new().run(|| reader.read_to_end(&mut bytes)) {
+        Fused::Ran(Ok(_)) => Ok(bytes),
+        Fused::Ran(Err(error)) => Err(Error::with_source(
+            operation,
+            ErrorKind::Io,
+            reasons.0,
+            error,
+        )),
+        Fused::Panicked(payload) | Fused::AlsoPanicked(payload) => Err(Error::with_source(
+            operation,
+            ErrorKind::Panicked,
+            reasons.1,
+            PanicMessage(payload.message().to_owned()),
+        )),
+        Fused::Skipped => Err(Error::new(operation, ErrorKind::Panicked, reasons.1)),
     }
 }
