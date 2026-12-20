@@ -37,6 +37,29 @@ fn utf16(text: &str) -> Vec<u16> {
 }
 
 #[test]
+fn host_events_is_lazy_and_a_command_not_read_stays_queued_when_the_iterator_is_dropped() {
+    let (lib, mut plugin) = plain();
+    assert_eq!(
+        lib.host_call(host_call::BEGIN_EDIT, i64::from(GAIN), 0.0).0,
+        kResultOk
+    );
+    assert_eq!(
+        lib.host_call(host_call::END_EDIT, i64::from(GAIN), 0.0).0,
+        kResultOk
+    );
+    let mut first = plugin.host_events();
+    assert_eq!(first.next(), Some(HostEvent::BeginEdit(ParamId::new(GAIN))));
+    drop(first);
+    // The command the app did not read is still there, and is not counted as lost.
+    assert!(matches!(
+        events(&mut plugin).as_slice(),
+        [HostEvent::EndEdit { .. }]
+    ));
+    assert_eq!(plugin.counts().host_events_lost, Losses::default());
+    assert!(events(&mut plugin).is_empty());
+}
+
+#[test]
 fn a_gesture_is_begin_edit_the_edits_and_end_edit_in_order() {
     let (lib, mut plugin) = plain();
     assert_eq!(
