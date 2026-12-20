@@ -392,7 +392,10 @@ pub struct PluginMidiMapping<'a, C> {
 
 impl<C> fmt::Debug for PluginMidiMapping<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginMidiMapping").finish_non_exhaustive()
+        f.debug_struct("PluginMidiMapping")
+            .field("legacy", &self.legacy.is_some())
+            .field("current", &self.current.is_some())
+            .finish_non_exhaustive()
     }
 }
 
@@ -632,7 +635,10 @@ pub struct PluginMidiLearn<'a, C> {
 
 impl<C> fmt::Debug for PluginMidiLearn<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginMidiLearn").finish_non_exhaustive()
+        f.debug_struct("PluginMidiLearn")
+            .field("legacy", &self.legacy.is_some())
+            .field("current", &self.current.is_some())
+            .finish_non_exhaustive()
     }
 }
 

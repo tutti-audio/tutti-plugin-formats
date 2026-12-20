@@ -515,7 +515,13 @@ pub struct RunLoop<'a, C> {
 
 impl<C> fmt::Debug for RunLoop<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RunLoop").finish_non_exhaustive()
+        f.debug_struct("RunLoop")
+            .field(
+                "timers",
+                &self.tables.try_borrow().map(|t| t.timers.len()).ok(),
+            )
+            .field("fds", &self.tables.try_borrow().map(|t| t.fds.len()).ok())
+            .finish_non_exhaustive()
     }
 }
 

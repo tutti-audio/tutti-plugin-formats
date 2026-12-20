@@ -64,6 +64,7 @@ pub struct PluginAutomationState<'a, C> {
 impl<C> fmt::Debug for PluginAutomationState<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PluginAutomationState")
+            .field("interface", &self.controller.as_ptr())
             .finish_non_exhaustive()
     }
 }

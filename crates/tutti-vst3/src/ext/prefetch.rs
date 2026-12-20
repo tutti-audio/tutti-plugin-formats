@@ -65,7 +65,9 @@ pub struct PluginPrefetchable<'a, C> {
 
 impl<C> fmt::Debug for PluginPrefetchable<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginPrefetchable").finish_non_exhaustive()
+        f.debug_struct("PluginPrefetchable")
+            .field("interface", &self.component.as_ptr())
+            .finish_non_exhaustive()
     }
 }
 

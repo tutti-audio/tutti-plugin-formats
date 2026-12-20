@@ -795,3 +795,25 @@ fn a_plugin_names_the_class_it_was_created_from_in_every_state() {
     let (plugin, _processor) = plugin.activate(events, changes).unwrap();
     assert_eq!(plugin.class_id(), &class(INSTRUMENT_CLASS));
 }
+
+#[test]
+fn the_debug_text_of_a_view_names_the_plugin_it_belongs_to() {
+    let mut rig = rig::<f32>(GAIN_CLASS);
+    let id = format!("{:?}", rig.plugin.id());
+    let shows = |text: String, what: &str| {
+        assert!(text.contains(&id), "{what} shows its plugin ({id}): {text}");
+    };
+    shows(format!("{:?}", rig.plugin.params().unwrap()), "params");
+    shows(format!("{:?}", rig.plugin.state()), "state");
+    shows(format!("{:?}", rig.plugin.messaging()), "messaging");
+    shows(format!("{:?}", rig.processor), "the processor");
+    assert!(
+        format!("{:?}", rig.plugin.take_edits()).contains("left"),
+        "the edits show how many are left"
+    );
+    #[cfg(target_os = "linux")]
+    {
+        let run_loop = rig.plugin.run_loop();
+        assert!(format!("{run_loop:?}").contains("timers"));
+    }
+}

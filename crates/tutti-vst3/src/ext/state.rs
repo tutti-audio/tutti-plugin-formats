@@ -262,7 +262,10 @@ pub struct PluginState<'a, C> {
 
 impl<C> fmt::Debug for PluginState<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginState").finish_non_exhaustive()
+        f.debug_struct("PluginState")
+            .field("plugin", &self.parts.shared.id)
+            .field("context", &self.context)
+            .finish_non_exhaustive()
     }
 }
 

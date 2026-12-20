@@ -237,6 +237,7 @@ pub struct PluginChannelContext<'a, C> {
 impl<C> fmt::Debug for PluginChannelContext<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PluginChannelContext")
+            .field("plugin", &self.shared.id)
             .finish_non_exhaustive()
     }
 }

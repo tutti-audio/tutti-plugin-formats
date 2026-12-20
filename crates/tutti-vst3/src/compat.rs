@@ -60,6 +60,7 @@ pub struct PluginCompatibility {
 impl std::fmt::Debug for PluginCompatibility {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PluginCompatibility")
+            .field("object", &self.object.as_ptr())
             .finish_non_exhaustive()
     }
 }

@@ -116,6 +116,7 @@ pub struct PluginParamFunction<'a, C> {
 impl<C> fmt::Debug for PluginParamFunction<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PluginParamFunction")
+            .field("interface", &self.controller.as_ptr())
             .finish_non_exhaustive()
     }
 }
@@ -175,7 +176,9 @@ pub struct PluginRemapParam<'a, C> {
 
 impl<C> fmt::Debug for PluginRemapParam<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginRemapParam").finish_non_exhaustive()
+        f.debug_struct("PluginRemapParam")
+            .field("interface", &self.controller.as_ptr())
+            .finish_non_exhaustive()
     }
 }
 

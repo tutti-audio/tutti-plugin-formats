@@ -460,6 +460,7 @@ pub struct PluginNoteExpressions<'a, C> {
 impl<C> fmt::Debug for PluginNoteExpressions<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PluginNoteExpressions")
+            .field("interface", &self.controller.as_ptr())
             .finish_non_exhaustive()
     }
 }
@@ -612,7 +613,9 @@ pub struct PluginKeyswitches<'a, C> {
 
 impl<C> fmt::Debug for PluginKeyswitches<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginKeyswitches").finish_non_exhaustive()
+        f.debug_struct("PluginKeyswitches")
+            .field("interface", &self.controller.as_ptr())
+            .finish_non_exhaustive()
     }
 }
 
@@ -736,7 +739,9 @@ pub struct PluginPhysicalUi<'a, C> {
 
 impl<C> fmt::Debug for PluginPhysicalUi<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginPhysicalUi").finish_non_exhaustive()
+        f.debug_struct("PluginPhysicalUi")
+            .field("interface", &self.controller.as_ptr())
+            .finish_non_exhaustive()
     }
 }
 

@@ -342,7 +342,9 @@ pub struct PluginMessaging<'a, C> {
 
 impl<C> fmt::Debug for PluginMessaging<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginMessaging").finish_non_exhaustive()
+        f.debug_struct("PluginMessaging")
+            .field("plugin", &self.parts.shared.id)
+            .finish_non_exhaustive()
     }
 }
 

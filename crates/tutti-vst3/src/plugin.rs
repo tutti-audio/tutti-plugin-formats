@@ -1119,7 +1119,9 @@ impl<S: State> Plugin<S> {
 
 impl std::fmt::Debug for Edits<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Edits").finish_non_exhaustive()
+        f.debug_struct("Edits")
+            .field("left", &self.items.len())
+            .finish_non_exhaustive()
     }
 }
 
@@ -1162,7 +1164,9 @@ impl RawInterface<'_> {
 
 impl fmt::Debug for RawInterface<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RawInterface").finish_non_exhaustive()
+        f.debug_struct("RawInterface")
+            .field("interface", &self.ptr.as_ptr())
+            .finish_non_exhaustive()
     }
 }
 
@@ -2224,7 +2228,9 @@ pub struct Processor {
 
 impl fmt::Debug for Processor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Processor").finish_non_exhaustive()
+        f.debug_struct("Processor")
+            .field("plugin", &self.role.shared.id)
+            .finish_non_exhaustive()
     }
 }
 

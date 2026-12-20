@@ -309,7 +309,9 @@ pub struct PluginParams<'a, C> {
 
 impl<C> fmt::Debug for PluginParams<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginParams").finish_non_exhaustive()
+        f.debug_struct("PluginParams")
+            .field("plugin", &self.parts.shared.id)
+            .finish_non_exhaustive()
     }
 }
 

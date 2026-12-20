@@ -289,6 +289,7 @@ impl fmt::Debug for DataQueues<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DataQueues")
             .field("next", &self.next)
+            .field("slots", &self.exchange.slots())
             .finish_non_exhaustive()
     }
 }
