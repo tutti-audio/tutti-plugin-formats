@@ -533,6 +533,37 @@ impl Comp {
                 }
             }
         }
+        if fault(fault::OUT_EVENT_BAD_FIELDS) {
+            let mut e: Event = std::mem::zeroed();
+            e.r#type = kChordEvent as u16;
+            e.__field0.chord = ChordEvent {
+                root: 200,
+                bassNote: 0,
+                mask: 0,
+                textLen: 0,
+                text: std::ptr::null(),
+            };
+            send(e);
+            let mut e: Event = std::mem::zeroed();
+            e.r#type = kNoteExpressionValueEvent as u16;
+            e.__field0.noteExpressionValue = tutti_vst3_sys::Steinberg::Vst::NoteExpressionValueEvent {
+                typeId: u32::MAX,
+                noteId: -1,
+                value: 0.5,
+            };
+            send(e);
+            let mut e = bad_note_on(0, 0, 0);
+            e.__field0.noteOn.tuning = f32::NAN;
+            send(e);
+            send(bad_note_on(0, 0, 0));
+        }
+        if fault(fault::OUT_EVENT_PPQ_BACKWARDS) {
+            let mut e = bad_note_on(0, 0, 0);
+            e.ppqPosition = 10.0;
+            send(e);
+            e.ppqPosition = 1.0;
+            send(e);
+        }
         if fault(fault::OUT_EVENT_BAD_BUS) {
             send(bad_note_on(7, 0, 0));
         }

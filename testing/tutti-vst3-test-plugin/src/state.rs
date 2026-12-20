@@ -88,6 +88,12 @@ pub mod fault {
     /// Each `process` asks the input event list for `IEventList` with `queryInterface` and releases the answer:
     /// the count moves and comes back.
     pub const QUERY_IN_PROCESS: u32 = 1 << 26;
+    /// Each `process` writes, after the input events, a chord with a root of 200, a note-expression value with
+    /// the invalid type id, a note-on with a NaN tuning, and then one good note-on (pitch 60, bus 0).
+    pub const OUT_EVENT_BAD_FIELDS: u32 = 1 << 27;
+    /// Each `process` writes two good note-ons whose `ppqPosition` goes backwards (10.0, then 1.0) at the same
+    /// sample offset.
+    pub const OUT_EVENT_PPQ_BACKWARDS: u32 = 1 << 28;
 }
 
 /// A `tresult` that is none of `kResultOk`, `kResultFalse`, `kInvalidArgument`, `kNotImplemented`,

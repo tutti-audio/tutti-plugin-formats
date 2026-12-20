@@ -395,3 +395,51 @@ fn an_output_point_the_plugin_adds_wrongly_is_refused_to_the_plugin_and_counted(
     bad_output_points(fault::OUT_PARAM_NAN);
     bad_output_points(fault::OUT_PARAM_BAD_OFFSET);
 }
+
+#[test]
+fn a_bad_field_in_an_output_event_is_refused_and_counted_and_the_good_event_after_it_is_kept() {
+    let mut rig = rig::<f32>(INSTRUMENT_CLASS);
+    rig.lib.set_fault(fault::OUT_EVENT_BAD_FIELDS);
+    let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 256));
+    let mut data: Vec<f32> = Vec::new();
+    let mut audio = rig.processor.enter().unwrap();
+    audio.start_processing().unwrap();
+    Synth {
+        frames: FRAMES,
+        events: &[],
+        events_frames: None,
+        out_events: Some(&mut out_events),
+        out_changes: None,
+        out: &mut data,
+    }
+    .run(&mut audio)
+    .unwrap();
+    drop(audio);
+    // A chord root of 200, an invalid note-expression type id and a NaN tuning are refused; the note-on stays.
+    assert_eq!(rig.processor.refused_events(), Losses::refused(3));
+    assert_eq!(out_events.len(), 1);
+    assert_eq!(out_events.iter().count(), 1, "iteration never ends early");
+}
+
+#[test]
+fn output_events_are_not_refused_for_the_order_of_their_ppq_positions() {
+    let mut rig = rig::<f32>(INSTRUMENT_CLASS);
+    rig.lib.set_fault(fault::OUT_EVENT_PPQ_BACKWARDS);
+    let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 256));
+    let mut data: Vec<f32> = Vec::new();
+    let mut audio = rig.processor.enter().unwrap();
+    audio.start_processing().unwrap();
+    Synth {
+        frames: FRAMES,
+        events: &[],
+        events_frames: None,
+        out_events: Some(&mut out_events),
+        out_changes: None,
+        out: &mut data,
+    }
+    .run(&mut audio)
+    .unwrap();
+    drop(audio);
+    assert_eq!(rig.processor.refused_events(), Losses::default());
+    assert_eq!(out_events.len(), 2);
+}
