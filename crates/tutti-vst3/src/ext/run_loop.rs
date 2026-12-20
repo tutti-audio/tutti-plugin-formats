@@ -4,8 +4,9 @@
 //! Linux has no global event loop a plugin's editor can join, so the host gives it one: a plugin registers an
 //! `ITimerHandler` with a period (`registerTimer`) or an `IEventHandler` with a descriptor
 //! (`registerEventHandler`), and the host calls them on the main thread. The binding keeps the registrations
-//! and never runs them: the app drives them from its own loop with [`RunLoop`], as the CLAP binding's timers
-//! and descriptors are driven.
+//! and starts no thread and no timer: the app drives them from its own loop with [`RunLoop`], which tells it
+//! when the next timer is due and which descriptors to watch, and which the app calls when the time has come
+//! or a descriptor is readable.
 //!
 //! The run loop is reached from two objects of the plugin's instance: the host context passed to
 //! `initialize` (so a plugin without an editor has one, `iplugview.h:270-271`) and the `IPlugFrame` of a view.
@@ -24,16 +25,23 @@
 //!    app's own timer and descriptor watches to match.
 //! 3. When the deadline has passed, call [`poll`](RunLoop::poll) with the time; when a descriptor is
 //!    readable, call [`fd_ready`](RunLoop::fd_ready) with it. Both are `[main-thread]` and run the
-//!    plugin's handlers inside the call.
+//!    plugin's handlers inside the call. [`RunLoop`] is `!Send`, so the loop is the thread that made the plugin.
 //!
 //! # What the host must do
 //!
 //! Offering the flag promises the plugin its timers run until it unregisters them and its descriptors are
-//! watched for readability. A timer fires at most once per [`poll`](RunLoop::poll), so a loop that falls
-//! behind is not answered with a burst; the next due time is `now` plus the period. The binding `addRef`s
+//! watched for readability. A timer is first due one period after the plugin registered it (by the clock, not by
+//! the `now` of [`poll`](RunLoop::poll)). It fires at most once per `poll`, so a loop that falls behind is not
+//! answered with a burst; the next due time is `now` plus the period. The binding `addRef`s
 //! each handler it stores and releases it when the plugin unregisters it, when the view that registered it
-//! ends, or when the plugin is dropped, on the main thread; it never closes a descriptor, which is the
-//! plugin's.
+//! ends (a handler registered through the host context ends with the plugin instead), or when the plugin is
+//! dropped, on the main thread; it never closes a descriptor, which is the plugin's.
+//!
+//! The registration calls answer as the header allows: a handler registered again replaces its timer's period
+//! (a descriptor registered again for the same handler is one registration), a period of 0 or a negative
+//! descriptor is `kInvalidArgument`, and unregistering a handler that is not registered answers `kResultFalse`.
+//! A registration or unregistration raises [`Changed::TIMERS`](crate::host::Changed::TIMERS) or
+//! [`Changed::FDS`](crate::host::Changed::FDS).
 //!
 //! A handler may register or unregister handlers (its own, or another's) from inside its callback. Each pass
 //! of [`poll`](RunLoop::poll) and [`fd_ready`](RunLoop::fd_ready) works on a snapshot that holds its own
@@ -46,24 +54,50 @@
 //! [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed). Drop a guard before the
 //! app's event loop runs.
 //!
+//! # Errors
+//!
+//! No call of this module returns an error: a registration the plugin makes is answered with its `tresult`
+//! (`kNotImplemented` when the run loop is not offered, `kInvalidArgument` for a null handler, a period of 0 or
+//! a negative descriptor, `kResultFalse` while a guard holds the tables, off the main thread and for a handler
+//! that is not registered), and a call made off the main thread is counted in
+//! [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded).
+//!
 //! # Examples
 //!
-//! One turn of an app's loop:
+//! The app's own poll loop: offer the run loop, then each turn wait until the plugin's next deadline or until
+//! one of its descriptors is readable, and hand both to the plugin:
 //!
 //! ```no_run
+//! use std::os::fd::RawFd;
+//! use std::time::Duration;
+//! use tutti_vst3::host::{Host, HostExtensions};
 //! use tutti_vst3::plugin::{Inactive, Plugin};
 //! use web_time::Instant;
 //!
-//! fn turn(plugin: &mut Plugin<Inactive>, ready: &[std::os::fd::RawFd]) {
+//! # fn demo(main: tutti_vst3::tutti_rt_main_thread::MainThreadMarker) -> Result<(), tutti_vst3::Error> {
+//! let host = Host::new(main, "my host")?.offer(HostExtensions::RUN_LOOP);
+//! # let _ = host;
+//! # Ok(()) }
+//!
+//! /// What the app's poller waits on: the descriptors, and how long at most.
+//! fn to_watch(plugin: &mut Plugin<Inactive>) -> (Vec<RawFd>, Option<Duration>) {
+//!     let run_loop = plugin.run_loop();
+//!     let timeout = run_loop
+//!         .deadline()
+//!         .map(|due| due.saturating_duration_since(Instant::now()));
+//!     (run_loop.fds().iter().collect(), timeout)
+//! }
+//!
+//! /// One turn after the poller woke: `ready` are the descriptors it found readable.
+//! fn turn(plugin: &mut Plugin<Inactive>, ready: &[RawFd]) {
 //!     let mut run_loop = plugin.run_loop();
 //!     for fd in ready {
 //!         run_loop.fd_ready(*fd);
 //!     }
-//!     run_loop.poll(Instant::now());
-//!     let next = run_loop.deadline();
-//!     let watched: Vec<_> = run_loop.fds().iter().collect();
-//!     # let _ = (next, watched);
+//!     let called = run_loop.poll(Instant::now());
+//!     # let _ = called;
 //! }
+//! # let _ = (to_watch, turn);
 //! ```
 
 use std::cell::{Ref, RefCell};
@@ -440,8 +474,8 @@ impl fmt::Debug for Timers<'_> {
 
 /// The descriptors a plugin registered, in registration order: a guard over the tables.
 ///
-/// A descriptor watched by two handlers appears twice. While the guard lives, the plugin's registration calls
-/// are refused and counted in
+/// One item for each registration, so a descriptor registered for two handlers appears twice. While the guard
+/// lives, the plugin's registration calls are refused and counted in
 /// [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed). It is `!Send`.
 pub struct Fds<'a>(Ref<'a, Tables>);
 
