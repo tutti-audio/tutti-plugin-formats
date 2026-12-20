@@ -163,8 +163,9 @@ impl Attributes {
     /// # Errors
     ///
     /// With [`Operation::Message`], [`ErrorKind::InvalidInput`] when `key` is empty or has a NUL, or a
-    /// [`Value::String`] has a NUL: the C interface cannot carry them. A float is carried as it is, NaN and infinities included (`setFloat`
-    /// takes any `double`); a serde format that cannot write one fails on it.
+    /// [`Value::String`] has a NUL: the C interface cannot carry them. A float is carried as it is, NaN and
+    /// infinities included (`setFloat` takes
+    /// any `double`); a serde format that cannot write one fails on it.
     pub fn set(&mut self, key: &str, value: impl Into<Value>) -> Result<Option<Value>, Error> {
         name(key, "an attribute's key is empty or has a NUL")?;
         let value = value.into();

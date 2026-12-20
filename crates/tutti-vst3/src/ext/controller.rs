@@ -481,8 +481,9 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// # Errors
     ///
     /// An item is an [`ErrorKind::Malformed`] error ([`Operation::ParamsInfo`]) when the controller does not
-    /// describe an index below its count, the id is above `0x7FFFFFFF` or an earlier parameter's, a text is not text, the step count
-    /// is negative, the default is neither a normalized value nor `-1`, or the unit id is below `-1`.
+    /// describe an index below its count, the id is above `0x7FFFFFFF` or an earlier parameter's, a text is
+    /// not text, the step count is negative, the default is neither a normalized value nor `-1`, or the unit
+    /// id is below `-1`.
     #[must_use]
     pub fn iter(&self) -> ParameterInfos<'_, 'a, C> {
         let (len, bad_count) = match self.count() {
@@ -547,7 +548,8 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// this parameter that arrives during this call is dropped and counted in
     /// [`edits_lost`](crate::plugin::Plugin::edits_lost). A `performEdit` of another parameter (one the
     /// controller moved as a consequence) is the plugin's own edit and is recorded. The host brackets the
-    /// values of a parameter that is not automatable with [`begin_edit`](Self::begin_edit) and [`end_edit`](Self::end_edit).
+    /// values of a parameter that is not automatable with [`begin_edit`](Self::begin_edit) and
+    /// [`end_edit`](Self::end_edit).
     ///
     /// # Errors
     ///
