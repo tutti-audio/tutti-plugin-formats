@@ -168,11 +168,12 @@ fn an_arrangement_the_plugin_takes_is_accepted_and_one_it_does_not_is_adapted() 
         plugin.bus_arrangement(Direction::Output, 0).unwrap(),
         SpeakerMask::MONO
     );
-    // Too few buses for this plugin: it keeps what it has.
-    let adapted = plugin
+    // A count that is not the plugin's count of buses is refused before the plugin is called.
+    let wrong = plugin
         .propose_arrangements(&[SpeakerMask::STEREO], &[SpeakerMask::STEREO])
-        .unwrap();
-    assert_eq!(adapted, Arrangement::Adapted);
+        .unwrap_err();
+    assert_eq!(wrong.kind(), ErrorKind::InvalidInput);
+    assert_eq!(wrong.operation(), Operation::SetBusArrangements);
     assert_eq!(
         plugin.bus_arrangement(Direction::Output, 0).unwrap(),
         SpeakerMask::MONO
@@ -188,7 +189,7 @@ fn an_arrangement_the_plugin_takes_is_accepted_and_one_it_does_not_is_adapted() 
     // The buses counted: inputs | outputs << 16.
     assert_eq!(
         records.iter().map(|r| r.a).collect::<Vec<_>>(),
-        [2 | 1 << 16, 1 | 1 << 16, 2 | 1 << 16]
+        [2 | 1 << 16, 2 | 1 << 16]
     );
 }
 
@@ -348,5 +349,26 @@ fn the_presentation_latency_reaches_the_plugin_only_when_it_has_the_interface() 
             .lib
             .of_kind(kind::SET_PRESENTATION_LATENCY)
             .is_empty()
+    );
+}
+
+#[test]
+fn a_bus_index_that_no_int32_holds_is_refused_before_the_plugin_is_called() {
+    let lib = Lib::new();
+    let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let _ = lib.records();
+    let error = plugin
+        .activate_bus(MediaType::Audio, Direction::Input, usize::MAX, true)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(error.operation(), Operation::ActivateBus);
+    let error = plugin
+        .bus_arrangement(Direction::Input, i32::MAX as usize + 1)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert!(
+        lib.of_kind(kind::ACTIVATE_BUS).is_empty()
+            && lib.of_kind(kind::GET_BUS_ARRANGEMENT).is_empty(),
+        "the plugin was not asked"
     );
 }

@@ -1372,7 +1372,8 @@ impl<S: Pre> Plugin<S> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] for more buses than an `int32` counts; [`ErrorKind::Refused`] and
+    /// [`ErrorKind::InvalidInput`] for more buses than an `int32` counts, or a count of arrangements that is
+    /// not the plugin's count of audio buses (the plugin is not called); [`ErrorKind::Refused`] and
     /// [`ErrorKind::Malformed`] for the plugin's answer.
     pub fn propose_arrangements(
         &mut self,
@@ -1389,6 +1390,16 @@ impl<S: Pre> Plugin<S> {
                 "too many buses",
             ));
         };
+        // The header: the host delivers as many arrangements as the plugin has buses.
+        if self.inner.bus_count(MediaType::Audio, Direction::Input)? != inputs.len()
+            || self.inner.bus_count(MediaType::Audio, Direction::Output)? != outputs.len()
+        {
+            return Err(Error::new(
+                Operation::SetBusArrangements,
+                ErrorKind::InvalidInput,
+                "the arrangements are not one per audio bus of the plugin",
+            ));
+        }
         let mut ins: Vec<u64> = inputs.iter().map(|m| m.get()).collect();
         let mut outs: Vec<u64> = outputs.iter().map(|m| m.get()).collect();
         // SAFETY: the arrays are valid for the counts; the plugin reads them during the call.
