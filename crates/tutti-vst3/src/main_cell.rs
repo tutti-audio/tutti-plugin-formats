@@ -39,7 +39,7 @@ impl<T> MainCell<T> {
     /// borrowed. Otherwise runs nothing: a wrong thread is counted in `misthreaded`, a re-entrant call in
     /// `refused_while_borrowed`, and an emptied cell answers nothing and counts nothing (the plugin ended).
     pub(crate) fn with<R>(&self, shared: &Shared, f: impl FnOnce(&mut T) -> R) -> Option<R> {
-        if !shared.is_main_context() {
+        if !(self.main.is_current() && !shared.holds_via_enter()) {
             shared.refuse_thread();
             return None;
         }
@@ -56,10 +56,20 @@ impl<T> MainCell<T> {
         Some(f(value))
     }
 
-    /// Moves the value out. The marker is the proof of the main thread.
-    pub(crate) fn take(&self, _main: MainThreadMarker) -> Option<T> {
-        // SAFETY: a marker exists only on the main thread, where nothing else touches the cell (a `with`
-        // that is running would be on this thread, and `take` is not called from inside one).
+    /// Whether a `with` of this cell is running: a host callback of the instance is on the stack. Only the
+    /// main thread's answer is meaningful, and only the main thread asks.
+    pub(crate) fn is_busy(&self, _main: MainThreadMarker) -> bool {
+        self.busy.get()
+    }
+
+    /// Moves the value out, unless a `with` is running on it: then nothing moves and `None` answers.
+    /// The marker is the proof of the main thread.
+    pub(crate) fn take(&self, main: MainThreadMarker) -> Option<T> {
+        if self.is_busy(main) {
+            return None;
+        }
+        // SAFETY: a marker exists only on the main thread, where nothing else touches the cell, and `busy`
+        // says no `with` holds a borrow of the value.
         unsafe { (*self.value.get()).take() }
     }
 }

@@ -682,7 +682,7 @@ fn a_close_that_did_not_happen_names_its_cause_once_and_gives_the_plugin_back() 
     let cause = failed.source().expect("the cause is the source");
     assert_eq!(
         cause.to_string(),
-        "close the plugin: the plugin's audio-thread role is held"
+        "close the plugin: the plugin's audio-thread role is held or one of its host callbacks is running"
     );
     assert_eq!(failed.error().kind(), ErrorKind::Busy);
     assert_eq!(failed.error().operation(), Operation::Close);

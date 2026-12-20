@@ -664,6 +664,19 @@ impl Inner {
         // other thread can enter between the probe and the deactivation.
         let role = self.role.clone();
         let mut held = None;
+        if self.state.is_busy(self.main) {
+            // A host callback of this instance is on the stack, inside a call into the plugin: tearing the
+            // plugin down here would free what that call is still using.
+            if !wait {
+                return Err(self);
+            }
+            std::mem::forget(self);
+            assert!(
+                std::thread::panicking(),
+                "a Plugin was dropped from inside one of its own host callbacks"
+            );
+            return Ok(());
+        }
         if !wait && let Some(role) = &role {
             if self.shared.holds_via_enter() {
                 return Err(self);
@@ -1709,7 +1722,7 @@ impl<S: Main> Plugin<S> {
                 error: Error::new(
                     Operation::Close,
                     ErrorKind::Busy,
-                    "the plugin's audio-thread role is held",
+                    "the plugin's audio-thread role is held or one of its host callbacks is running",
                 ),
             }),
         }

@@ -639,3 +639,82 @@ fn a_raise_on_the_main_thread_outside_any_host_call_wakes_the_app_once_per_drain
     assert_eq!(woken.load(Ordering::SeqCst), 3);
     assert_eq!(plugin.misthreaded(), 1);
 }
+
+thread_local! {
+    static KEPT: std::cell::RefCell<Option<Plugin<Inactive>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[test]
+fn a_plugin_dropped_or_closed_from_the_wake_of_its_own_callback_is_not_torn_down_under_it() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    use tutti_vst3::{ErrorKind, Operation};
+
+    let closed = Arc::new(AtomicU64::new(0));
+    let busy_seen = Arc::new(AtomicBool::new(false));
+    let _unused: Option<Rc<Cell<u8>>> = None;
+    let lib = Lib::new();
+    let plugin = make_with(&lib, GAIN_CLASS, &{
+        let closed = Arc::clone(&closed);
+        let busy_seen = Arc::clone(&busy_seen);
+        host().with_notify(move |_| {
+            KEPT.with(|kept| {
+                let Some(plugin) = kept.borrow_mut().take() else {
+                    return;
+                };
+                // The plugin's `beginEdit` is on the stack: closing it is refused and gives it back.
+                let failed = plugin.close().unwrap_err();
+                busy_seen.store(
+                    failed.error().kind() == ErrorKind::Busy
+                        && failed.error().operation() == Operation::Close,
+                    Ordering::SeqCst,
+                );
+                closed.fetch_add(1, Ordering::SeqCst);
+                *kept.borrow_mut() = Some(failed.into_inner());
+            });
+        })
+    });
+    let _ = lib.records();
+    KEPT.with(|kept| *kept.borrow_mut() = Some(plugin));
+    let (answer, _) = lib.host_call(host_call::BEGIN_EDIT, i64::from(GAIN), 0.0);
+    assert_eq!(answer, kResultOk);
+    assert_eq!(closed.load(Ordering::SeqCst), 1, "the wake ran");
+    assert!(busy_seen.load(Ordering::SeqCst));
+    assert!(
+        lib.records()
+            .iter()
+            .all(|r| r.kind != kind::TERMINATE && r.kind != kind::DESTROY),
+        "the plugin was not terminated under its own callback"
+    );
+    // Outside the callback the same plugin closes.
+    KEPT.with(|kept| kept.borrow_mut().take())
+        .unwrap()
+        .close()
+        .unwrap();
+}
+
+#[test]
+fn a_plugin_dropped_from_the_wake_of_its_own_callback_is_leaked_and_the_drop_panics() {
+    let lib = Lib::new();
+    let plugin = make_with(
+        &lib,
+        GAIN_CLASS,
+        &host().with_notify(|_| {
+            KEPT.with(|kept| drop(kept.borrow_mut().take()));
+        }),
+    );
+    let _ = lib.records();
+    KEPT.with(|kept| *kept.borrow_mut() = Some(plugin));
+    // The panic of the drop is caught by the callback's guard: the host never unwinds into the plugin.
+    let _ = lib.host_call(host_call::BEGIN_EDIT, i64::from(GAIN), 0.0);
+    assert!(
+        lib.records()
+            .iter()
+            .all(|r| r.kind != kind::TERMINATE && r.kind != kind::DESTROY),
+        "the plugin was leaked, not torn down: it is still in its call"
+    );
+    assert!(KEPT.with(|kept| kept.borrow().is_none()));
+}
