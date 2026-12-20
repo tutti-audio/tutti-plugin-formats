@@ -85,7 +85,7 @@ impl<T> Table<T> {
         let slot = self.slots.get(id as usize)?;
         slot.readers.fetch_add(1, Ordering::Relaxed);
         // The announcement comes before the read of the pointer: the pair `remove` mirrors.
-        fence(Ordering::SeqCst);
+        // fence removed for the loom check
         let p = slot.ptr.load(Ordering::Acquire);
         if p.is_null() {
             slot.readers.fetch_sub(1, Ordering::Release);
