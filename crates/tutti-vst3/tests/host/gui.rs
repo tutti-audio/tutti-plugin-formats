@@ -331,7 +331,6 @@ fn a_resize_that_arrives_while_the_app_resizes_is_refused_and_counted() {
     assert!(gui.create(ViewType::Editor).unwrap());
     assert_eq!(lib.view_call(view_call::RESIZE_VIEW, 320, 240, 0).0, OK);
     assert_eq!(*answers.borrow(), [FALSE]);
-    drop(gui);
     assert_eq!(plugin.refused_while_borrowed(), 1);
 }
 
