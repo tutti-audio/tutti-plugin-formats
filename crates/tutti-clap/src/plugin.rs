@@ -924,18 +924,19 @@ impl<S: Main> Plugin<S> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`], and nothing stored, when the name holds a NUL or is 256 bytes or more, the
-    /// channel count is above `i32::MAX`, or the port type holds a NUL.
+    /// channel count is above `i32::MAX`, the port type holds a NUL, or the port type is not one this plugin
+    /// has seen and it has seen `MAX_PORT_TYPES` (64) distinct ones already: each is kept until the plugin is
+    /// destroyed, as the header gives the plugin's pointer no lifetime.
     pub fn update_track_info(&mut self, info: Option<TrackInfo>) -> Result<(), Error> {
         let stored = info.as_ref().map(TrackInfo::to_c).transpose()?;
-        {
-            let mut main = self.inner.host.block().main.borrow_mut();
-            // The header gives a plugin's copy of `audio_port_type` no lifetime: the string of the info it
-            // replaces stays alive until the plugin is destroyed.
-            if let Some(old) = main.track_info.take().and_then(|old| old.into_port_type()) {
-                main.retired_port_types.push(old);
-            }
-            main.track_info = stored;
-        }
+        // The header gives a plugin's copy of `audio_port_type` no lifetime: the strings stay alive until the
+        // plugin is destroyed, and an equal string is kept once.
+        self.inner
+            .host
+            .block()
+            .main
+            .borrow_mut()
+            .store_track_info(stored)?;
         if let Some(track) = PluginTrackInfo::<S>::new(self.inner.plugin) {
             track.changed();
         }

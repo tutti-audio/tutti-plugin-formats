@@ -7,6 +7,7 @@ mod menu;
 mod pool;
 mod registrations;
 
+use crate::error::{Error, ErrorKind, Operation};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -103,15 +104,21 @@ impl TuningHost {
     }
 }
 
+/// The most distinct custom `audio_port_type` strings a plugin's track infos may have used: the header gives a
+/// plugin's copy of the pointer no lifetime, so none is freed before the plugin is destroyed, and this bounds
+/// what they hold.
+pub(crate) const MAX_PORT_TYPES: usize = 64;
+
 /// The state only the main thread touches: the callbacks reach it behind the thread check, so it takes no
 /// lock.
 pub(crate) struct MainState {
     queue: VecDeque<HostEvent>,
     capacity: usize,
     pub(crate) track_info: Option<StoredTrackInfo>,
-    /// The `audio_port_type` strings of the track infos that were replaced: a plugin may have kept a pointer
-    /// into one, so they live as long as the host block.
-    pub(crate) retired_port_types: Vec<CString>,
+    /// The distinct `audio_port_type` strings of every track info stored: a plugin may have kept a pointer
+    /// into one, so they live as long as the host block. An equal string is stored once, and there are at most
+    /// [`MAX_PORT_TYPES`].
+    port_types: Vec<CString>,
     /// The timers the plugin registered, in registration order.
     pub(crate) timers: Vec<Timer>,
     /// The id the next timer gets.
@@ -129,18 +136,58 @@ pub(crate) struct MainState {
 
 impl MainState {
     pub(crate) fn new(capacity: usize, track_info: Option<StoredTrackInfo>) -> Self {
-        Self {
+        let mut state = Self {
             queue: VecDeque::with_capacity(capacity),
             capacity,
-            track_info,
-            retired_port_types: Vec::new(),
+            track_info: None,
+            port_types: Vec::new(),
             timers: Vec::new(),
             next_timer: 0,
             #[cfg(feature = "unstable-drafts")]
             curve_hints: [None; 6],
             #[cfg(unix)]
             fds: Vec::new(),
+        };
+        let stored = state.store_track_info(track_info);
+        debug_assert!(stored.is_ok(), "an empty table has room for a string");
+        state
+    }
+
+    /// Replaces the stored track with `stored`, keeping its port-type string in the table: an equal string
+    /// already there is pointed at instead, so the table grows by distinct strings only.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`], with the stored track unchanged, when the string is new and the table
+    /// holds [`MAX_PORT_TYPES`] already.
+    pub(crate) fn store_track_info(
+        &mut self,
+        stored: Option<StoredTrackInfo>,
+    ) -> Result<(), Error> {
+        let Some(mut stored) = stored else {
+            self.track_info = None;
+            return Ok(());
+        };
+        if let Some(text) = stored.take_port_type() {
+            let known = self.port_types.iter().position(|kept| *kept == text);
+            let at = match known {
+                Some(at) => at,
+                None if self.port_types.len() < MAX_PORT_TYPES => {
+                    self.port_types.push(text);
+                    self.port_types.len() - 1
+                }
+                None => {
+                    return Err(Error::new(
+                        Operation::TrackInfo,
+                        ErrorKind::InvalidInput,
+                        "the plugin has seen the most distinct port types it can keep",
+                    ));
+                }
+            };
+            stored.info.audio_port_type = self.port_types[at].as_ptr();
         }
+        self.track_info = Some(stored);
+        Ok(())
     }
 
     /// Queues a command; `false` when the queue is full (the caller counts the loss; nothing waits).

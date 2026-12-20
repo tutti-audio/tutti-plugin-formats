@@ -160,6 +160,38 @@ fn a_port_type_pointer_the_plugin_kept_outlives_the_info_that_replaced_it() {
     );
 }
 
+#[test]
+fn the_port_type_strings_a_plugin_may_hold_are_the_distinct_ones_and_capped() {
+    let lib = Lib::plain();
+    let track = |port_type: String| {
+        TrackInfo::default().with_audio(2, Some(PortType::from(port_type.as_str())))
+    };
+    let mut plugin = make_with(
+        &lib,
+        &everything(),
+        INSTRUMENT,
+        Some(track("vendor-0".into())),
+    );
+    for _ in 0..1000 {
+        plugin
+            .update_track_info(Some(track("vendor-0".into())))
+            .unwrap();
+    }
+    for n in 1..64 {
+        plugin
+            .update_track_info(Some(track(format!("vendor-{n}"))))
+            .unwrap();
+    }
+    let refused = plugin
+        .update_track_info(Some(track("vendor-64".into())))
+        .unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::InvalidInput);
+    plugin
+        .update_track_info(Some(track("vendor-3".into())))
+        .unwrap();
+    assert_eq!(lib.host_call(1, op::TRACK_INFO_GET, 0), 1);
+}
+
 static CLOSING: Mutex<Option<Processor>> = Mutex::new(None);
 static ENTER_DURING_DESTROY: AtomicU8 = AtomicU8::new(0);
 
