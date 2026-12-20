@@ -4,7 +4,18 @@
 //! The file is `Contents/Resources/moduleinfo.json` ([`bundle::module_info_path`](crate::module::bundle::module_info_path)):
 //! the same facts as the module's factory, plus the class snapshots and an optional list of compatible
 //! classes. [`parse`] reads its text; reading the file is the app's. A module with no such file has to be
-//! loaded to learn its classes.
+//! loaded to learn its classes. The module is behind the opt-in `moduleinfo` feature.
+//!
+//! # Using it
+//!
+//! 1. Read the file at [`bundle::module_info_path`](crate::module::bundle::module_info_path) into a string. The
+//!    binding does no file I/O here and does not limit the size: bound it as you read (16 MiB is far above any
+//!    real file).
+//! 2. [`parse`] gives a [`ModuleInfo`]: the module's name and version, the factory's information, its
+//!    [`classes`](ModuleInfo::classes) and the [`compatibility`](ModuleInfo::compatibility) entries. A
+//!    [`ModuleClass::class`] is a [`ClassInfo`] with [`Tier::ModuleInfo`], the record the factory would give
+//!    ([`Factory::class_infos`](crate::factory::Factory::class_infos)) without loading the module.
+//! 3. A file that is not valid is an [`Error`] naming the first fault, its key and its line and column.
 //!
 //! # The reader
 //!
@@ -22,7 +33,10 @@
 //!   an error;
 //! - a snapshot has a non-empty `Path` and a non-zero `Scale Factor` (1 when absent); any other key is an error;
 //! - a `Compatibility` entry needs a `New` class id and a non-empty `Old` list and ignores any other key;
-//! - in every object but a snapshot's and a compatibility entry's, a key may appear once: a repeat is an error.
+//! - in the top level, `Factory Info` and a class, a key the record reads may appear once: a repeat is an error.
+//!   A snapshot or a `Compatibility` entry that repeats a key is read, not refused (the last `Path`, `Scale
+//!   Factor` or `New` counts, and the `Old` lists add up); a name in `Flags` may repeat and a flag set once stays
+//!   set; a key `Factory Info` ignores may repeat.
 //!
 //! # Where the binding differs from the SDK parser
 //!
@@ -53,9 +67,9 @@
 //! # Untrusted input
 //!
 //! A bundle is untrusted. The caller bounds the size of the file it reads (16 MiB is far above any real one):
-//! [`parse`] holds the whole tree, about twenty times the text's size, and does not limit the text it is given.
-//! Nesting is bounded (64 levels) and no input takes more than linear time. A [`Snapshot::path`] is text from
-//! the file: it may hold `..` or an absolute path, and a caller that opens it joins and checks it first.
+//! [`parse`] holds the whole parsed tree in memory and does not limit the text it is given. Nesting is bounded
+//! (64 levels): deeper text is a [`ErrorKind::Syntax`] error. A [`Snapshot::path`] is text from the file: it may
+//! hold `..` or an absolute path, and a caller that opens it joins and checks it first.
 //!
 //! # Examples
 //!
@@ -374,8 +388,18 @@ impl From<Error> for crate::Error {
 ///
 /// # Errors
 ///
-/// An [`Error`] naming the first fault and where it is: [`ErrorKind::Syntax`] for text that is not JSON5, and
-/// for JSON5 that is not a `moduleinfo.json` the kinds of the other variants.
+/// An [`Error`] naming the first fault and where it is:
+///
+/// - [`ErrorKind::Syntax`]: the text is not JSON5 the reader accepts (including nesting past 64 levels).
+/// - [`ErrorKind::Type`]: a value of the wrong type (an object where a string is wanted, a flag that is not a
+///   boolean).
+/// - [`ErrorKind::Range`]: a `Class Flags` or `Cardinality` that is not an integer of its range, a negative
+///   cardinality, or a scale factor that is not finite.
+/// - [`ErrorKind::DuplicateKey`], [`ErrorKind::UnexpectedKey`], [`ErrorKind::MissingKey`] (a snapshot with no
+///   path or a zero scale factor is this too), [`ErrorKind::UnknownFlag`] and [`ErrorKind::InvalidClassId`]:
+///   what their names say.
+///
+/// A fault of a `moduleinfo.json` is never a panic and never a partial result.
 ///
 /// # Examples
 ///
