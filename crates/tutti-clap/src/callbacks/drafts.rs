@@ -520,7 +520,7 @@ unsafe extern "C" fn scratch_reserve(host: *const clap_host, bytes: u32, _hint: 
 }
 
 /// `[audio-thread]`: no allocation, no lock; null without a reservation or past the pool's slots, and, counted in
-/// `wrong_thread_calls`, outside a `process` or task call.
+/// `ProcessorCounts::wrong_thread_calls`, outside a `process` or task call.
 unsafe extern "C" fn scratch_access(host: *const clap_host) -> *mut c_void {
     // SAFETY: as above.
     let Some(block) = (unsafe { block(host) }) else {
@@ -532,7 +532,7 @@ unsafe extern "C" fn scratch_access(host: *const clap_host) -> *mut c_void {
             return ptr::null_mut();
         };
         if !crate::call_scope::inside(shared.id) {
-            shared.refuse_thread();
+            shared.refuse_audio_thread();
             return ptr::null_mut();
         }
         if shared.scratch_reserved.load(Ordering::Acquire) == 0 {
@@ -611,7 +611,7 @@ unsafe extern "C" fn tuning_get_relative(
             return 0.0;
         };
         if !crate::call_scope::inside(block.shared.id) {
-            block.shared.refuse_thread();
+            block.shared.refuse_audio_thread();
             return 0.0;
         }
         tuning.relative(
@@ -642,7 +642,7 @@ unsafe extern "C" fn tuning_should_play(
             return true;
         };
         if !crate::call_scope::inside(block.shared.id) {
-            block.shared.refuse_thread();
+            block.shared.refuse_audio_thread();
             return true;
         }
         tuning.should_play(Id::new(tuning_id), channel, key)

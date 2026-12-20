@@ -54,7 +54,7 @@
 //! # Loss
 //!
 //! Nothing the plugin calls ever blocks. What cannot be recorded is counted:
-//! [`commands_lost`](crate::plugin::Counts::commands_lost) (a full queue, an oversize or unreadable
+//! [`host_events_lost`](crate::plugin::Counts::host_events_lost) (a full queue, an oversize or unreadable
 //! command), [`wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls) (a call from the wrong thread),
 //! [`busy_calls`](crate::plugin::Counts::busy_calls) (a call refused because the app
 //! holds the state it needs, a [`Timers`](crate::ext::timer_support::Timers) or
@@ -238,7 +238,7 @@ impl Host {
     /// [`DEFAULT_COMMAND_CAPACITY`]).
     ///
     /// The queue holds [`HostEvent`]s: a command made while it is full is lost and counted in
-    /// [`commands_lost`](crate::plugin::Counts::commands_lost), and a capacity of 0 loses every command.
+    /// [`host_events_lost`](crate::plugin::Counts::host_events_lost), and a capacity of 0 loses every command.
     /// Each plugin reserves that many slots when it is made, so a larger value costs memory per plugin. Size it
     /// for the most commands (`params.clear`, preset notices) the app lets accumulate between two polls.
     #[must_use]
@@ -250,7 +250,7 @@ impl Host {
     /// Sets the most bytes of plugin data one queued command may copy (the default is
     /// [`DEFAULT_MAX_MESSAGE_BYTES`]): a webview message, an undo change's name and delta, a preset
     /// location's strings. A plugin call past it is refused (it answers false where CLAP lets it) and counted
-    /// in [`commands_lost`](crate::plugin::Counts::commands_lost); nothing is copied for it.
+    /// in [`host_events_lost`](crate::plugin::Counts::host_events_lost); nothing is copied for it.
     #[must_use]
     pub fn with_max_message_bytes(mut self, bytes: usize) -> Host {
         self.max_message_bytes = bytes;
@@ -526,7 +526,7 @@ bitflags! {
 ///
 /// The queue is bounded ([`Host::with_command_capacity`], each plugin reserves that many slots when it is
 /// made): a command made while it is full is lost, and counted in
-/// [`Counts::commands_lost`](crate::plugin::Counts::commands_lost). A capacity of 0 loses every
+/// [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost). A capacity of 0 loses every
 /// command.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]

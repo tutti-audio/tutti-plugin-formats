@@ -284,7 +284,12 @@ fn a_panic_in_the_pool_answers_false_and_is_counted() {
     block_asking(&lib, &mut plugin, &mut processor, 4, 0);
     let _ = std::panic::take_hook();
     assert_eq!(lib.exec_answer(0), 0);
-    assert_eq!(plugin.counts().panics, 1);
+    assert_eq!(processor.counts().panics, 1);
+    assert_eq!(
+        plugin.counts().panics,
+        0,
+        "an audio-side panic is not counted twice"
+    );
 }
 
 #[test]

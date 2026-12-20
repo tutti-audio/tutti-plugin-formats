@@ -112,8 +112,9 @@
 //! // 7. Let go of the role, then deactivate (the borrow ends when `audio` drops). Dropping the
 //! //    plugin deactivates and destroys it as well; `deactivate` and `close` say what went wrong. They
 //! //    hand the plugin back in their error, which makes it `!Send`: `?` works here because `main`
-//! //    returns `Box<dyn Error>`. Into `anyhow` or a `Box<dyn Error + Send + Sync>`, write
-//! //    `.map_err(|failed| failed.into_parts().1)?` (see "Errors" below).
+//! //    returns `Box<dyn Error>`, and in a function that returns `tutti_clap::Error` (`From<Failed>`). Into
+//! //    `anyhow` or a `Box<dyn Error + Send + Sync>`, write `.map_err(|failed| failed.into_parts().1)?`
+//! //    (see "Errors" below).
 //! audio.stop_processing()?;
 //! drop(audio);
 //! let plugin = plugin.deactivate()?;
@@ -351,7 +352,7 @@
 //!   matter (`params.clear`, preset load results, and with the drafts undo and transport requests). They go
 //!   in a bounded queue of [`Host::with_command_capacity`](host::Host::with_command_capacity) slots; a command made
 //!   while it is full is **lost**, counted in
-//!   [`Counts::commands_lost`](plugin::Counts::commands_lost), never waited on.
+//!   [`Counts::host_events_lost`](plugin::Counts::host_events_lost), never waited on.
 //!
 //! A [`Host::with_notify`](host::Host::with_notify) wake tells the app that a notice was raised off the main
 //! thread (`request_process` and `request_callback` come from `process`, so the wake may run on the audio
@@ -390,7 +391,7 @@
 //!         }
 //!     }
 //!     // What else a plugin lost is a count, not an event.
-//!     let _lost = plugin.counts().commands_lost;
+//!     let _lost = plugin.counts().host_events_lost;
 //!     notices
 //! }
 //! # let _ = poll::<tutti_clap::plugin::Inactive>;
@@ -547,13 +548,42 @@
 //! `Send + Sync`, so it goes into an `anyhow::Error`). Its `Display` says what did not happen and the cause
 //! is the `source`, so a chain printer shows each once, as [`std::io::IntoInnerError`] does.
 //!
-//! **`?` and the handback error.** `Failed` does not convert into [`Error`]:
+//! **`?` and the handback error.** `Failed` converts into [`Error`] (`From`, dropping the plugin, as
+//! `io::IntoInnerError` converts into `io::Error`):
 //!
-//! - in a function that returns `Box<dyn std::error::Error>`, `?` works on the handback error itself;
-//! - in one that returns [`Error`], `anyhow::Result` or `Box<dyn Error + Send + Sync>`, write
-//!   `.map_err(|failed| failed.into_parts().1)?` to drop the plugin and keep the cause.
+//! - in a function that returns [`Error`] or `Box<dyn std::error::Error>`, `?` works on the handback error
+//!   itself;
+//! - in one that returns `anyhow::Result` or `Box<dyn Error + Send + Sync>`, `?` cannot convert a `!Send`
+//!   error: write `.map_err(Error::from)?` (or `.map_err(|failed| failed.into_parts().1)?`).
 //!
 //! To keep the plugin (to retry a refused activation, say), take it with `into_inner` or `into_parts` first.
+//!
+//! An error that passes through `?` still names the call that failed, because every reason is
+//! "call: what happened":
+//!
+//! ```
+//! use tutti_clap::entry::Entry;
+//! use tutti_clap::events::EventCapacity;
+//! use tutti_clap::plugin::{Active, Inactive, Plugin, Processor};
+//! use tutti_clap::tutti_buffers::MaxBlock;
+//! use tutti_clap::tutti_units::{SampleRate, Samples};
+//! use tutti_clap::Error;
+//!
+//! fn open(path: &str) -> Result<Entry, Error> {
+//!     let entry = Entry::open(path)?;
+//!     Ok(entry)
+//! }
+//!
+//! // The handback error of `activate` converts too, and says which call it was.
+//! fn start(plugin: Plugin<Inactive>) -> Result<(Plugin<Active>, Processor), Error> {
+//!     let max = MaxBlock::new(Samples::new(256)).unwrap();
+//!     Ok(plugin.activate(SampleRate::new(48_000.0).unwrap(), Samples::new(1), max, EventCapacity::new(16, 0))?)
+//! }
+//! # let _ = start;
+//!
+//! let error = open("/no/such/library.clap").unwrap_err();
+//! assert!(error.reason().starts_with("open the library: "));
+//! ```
 //!
 //! ```
 //! # use tutti_clap::ErrorKind;

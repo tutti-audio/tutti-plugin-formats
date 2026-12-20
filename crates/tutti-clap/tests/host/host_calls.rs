@@ -78,7 +78,7 @@ fn a_change_is_a_level_from_any_thread_and_the_levels_or_together_with_one_wake(
     assert_eq!(notices.requests, Requests::empty());
     assert_eq!(plugin.take_notices(), Notices::default());
     assert_eq!(
-        plugin.counts().commands_lost,
+        plugin.counts().host_events_lost,
         Losses::ZERO,
         "a level is never a lost command"
     );
@@ -174,7 +174,7 @@ fn preset_errors_and_loads_are_commands_with_owned_data_in_order() {
             },
         ]
     );
-    assert_eq!(plugin.counts().commands_lost, Losses::ZERO);
+    assert_eq!(plugin.counts().host_events_lost, Losses::ZERO);
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn a_preset_call_from_another_thread_is_refused_and_counted_as_misthreaded() {
     );
     assert_eq!(plugin.counts().wrong_thread_calls, 2);
     assert_eq!(
-        plugin.counts().commands_lost,
+        plugin.counts().host_events_lost,
         Losses::ZERO,
         "counted in one reading"
     );
@@ -210,7 +210,7 @@ fn a_preset_location_the_binding_cannot_read_is_counted_lost() {
         lib.host_call(1, op::PRESET_ON_ERROR, scenario);
     }
     assert_eq!(plugin.host_events().next(), None);
-    assert_eq!(plugin.counts().commands_lost, Losses::lost(4));
+    assert_eq!(plugin.counts().host_events_lost, Losses::lost(4));
 }
 
 #[test]
@@ -227,7 +227,7 @@ fn preset_commands_past_the_queues_capacity_are_counted_lost() {
     }
     assert!(plugin.host_events().next().is_some());
     assert_eq!(plugin.host_events().next(), None);
-    assert_eq!(plugin.counts().commands_lost, Losses::lost(2));
+    assert_eq!(plugin.counts().host_events_lost, Losses::lost(2));
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn preset_text_that_is_not_utf8_is_none_and_the_event_is_kept() {
             load_key: None,
         })
     );
-    assert_eq!(plugin.counts().commands_lost, Losses::ZERO);
+    assert_eq!(plugin.counts().host_events_lost, Losses::ZERO);
 }
 
 #[test]

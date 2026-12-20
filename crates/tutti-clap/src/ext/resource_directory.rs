@@ -33,7 +33,7 @@
 //!
 //! The host-event queue is bounded
 //! ([`Host::with_command_capacity`](crate::host::Host::with_command_capacity)); what it refuses is counted
-//! in [`Counts::commands_lost`](crate::plugin::Counts::commands_lost).
+//! in [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost).
 //!
 //! # Errors
 //!

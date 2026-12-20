@@ -264,7 +264,7 @@ impl StdError for Error {
 ///
 /// `Display` says what did not happen and the cause is the [source](StdError::source), so a chain printer shows
 /// each once. It holds a [`Plugin`], so it is `!Send`: [`into_parts`](Self::into_parts) keeps the cause, an
-/// [`Error`], which is `Send + Sync`.
+/// [`Error`], which is `Send + Sync`, and so does `From<Failed<S>> for Error` (so `?` converts it).
 pub struct Failed<S: State> {
     pub(crate) plugin: Plugin<S>,
     pub(crate) error: Error,
@@ -296,6 +296,15 @@ impl<S: State> Failed<S> {
     #[must_use]
     pub fn error(&self) -> &Error {
         &self.error
+    }
+}
+
+/// Drops the plugin and keeps the cause, as [`Failed::into_parts`] does; use `into_parts` to keep the plugin. It
+/// makes `?` work in a function that returns [`Error`] (as `io::IntoInnerError<W>` converts into `io::Error`),
+/// and from there into `anyhow` or a `Box<dyn Error + Send + Sync>`.
+impl<S: State> From<Failed<S>> for Error {
+    fn from(failed: Failed<S>) -> Self {
+        failed.error
     }
 }
 

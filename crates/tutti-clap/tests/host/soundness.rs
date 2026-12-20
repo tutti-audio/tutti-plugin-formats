@@ -34,7 +34,7 @@ fn while_the_app_holds_the_timers_the_plugins_registrations_are_refused_and_coun
         assert_eq!(i64::from(timers.as_slice()[0].id.get()), kept);
     }
     assert_eq!(plugin.counts().busy_calls, 2);
-    assert_eq!(plugin.counts().commands_lost, Losses::ZERO);
+    assert_eq!(plugin.counts().host_events_lost, Losses::ZERO);
     assert_eq!(
         plugin.take_notices().changed,
         tutti_clap::host::Changed::empty(),
@@ -45,7 +45,7 @@ fn while_the_app_holds_the_timers_the_plugins_registrations_are_refused_and_coun
     assert_eq!(lib.host_call(1, op::TIMER_UNREGISTER, kept), 1);
     assert_eq!(plugin.timers().len(), 1);
     assert_eq!(plugin.counts().busy_calls, 2);
-    assert_eq!(plugin.counts().commands_lost, Losses::default());
+    assert_eq!(plugin.counts().host_events_lost, Losses::default());
 }
 
 #[cfg(unix)]
@@ -64,7 +64,7 @@ fn while_the_app_holds_the_descriptors_the_plugins_changes_are_refused_and_count
         assert_eq!(fds.as_slice(), [(5, PosixFdFlags::READ)]);
     }
     assert_eq!(plugin.counts().busy_calls, 3);
-    assert_eq!(plugin.counts().commands_lost, Losses::default());
+    assert_eq!(plugin.counts().host_events_lost, Losses::default());
     assert_eq!(lib.host_call(1, op::FD_MODIFY, (5 << 8) | 2), 1);
     assert_eq!(lib.host_call(1, op::FD_REGISTER, (9 << 8) | 1), 1);
     assert_eq!(plugin.fds().len(), 2);
@@ -92,20 +92,24 @@ fn a_callback_on_the_wrong_thread_is_counted_apart_from_the_lost_commands() {
     }
     {
         let audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
-        assert_eq!(audio.counts().wrong_thread_calls, 1 + fd);
+        assert_eq!(
+            audio.counts().wrong_thread_calls,
+            0,
+            "the main-thread refusals are not the audio side's"
+        );
         assert!(
             lib.host_call(1, op::TIMER_REGISTER, 10) >= 0,
             "the main thread holding the audio-thread role between calls is the main thread"
         );
         assert_eq!(
             audio.counts().wrong_thread_calls,
-            1 + fd,
-            "and is no misuse"
+            0,
+            "the audio side counts none: the main-thread refusals are in the plugin's counts"
         );
     }
     assert_eq!(plugin.counts().wrong_thread_calls, 1 + fd);
     assert_eq!(
-        plugin.counts().commands_lost,
+        plugin.counts().host_events_lost,
         Losses::default(),
         "a refusal for the thread is counted in `wrong_thread_calls` only"
     );
@@ -138,7 +142,7 @@ fn while_the_app_holds_a_guard_the_other_main_thread_calls_are_refused_and_count
     }
     assert_eq!(plugin.counts().busy_calls, 1);
     assert_eq!(plugin.counts().wrong_thread_calls, 0);
-    assert_eq!(plugin.counts().commands_lost, Losses::default());
+    assert_eq!(plugin.counts().host_events_lost, Losses::default());
     assert_eq!(lib.host_call(1, op::TRACK_INFO_GET, 0), 1);
 }
 

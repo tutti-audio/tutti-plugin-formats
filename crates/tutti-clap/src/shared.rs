@@ -137,11 +137,15 @@ pub(crate) struct Shared {
     exec_busy: ExecGate,
     guard: PanicCounter<u64>,
     panics: SharedCounter<u64>,
+    /// The panics among `panics` caught on the audio side: inside a realtime path or on a pool thread.
+    audio_panics: SharedCounter<u64>,
     /// Main-thread commands lost: queue full, oversize or unreadable. A call refused for its thread or for a
     /// borrowed state is counted in the two readings below, never here.
     pub(crate) commands_lost: SharedCounter<Losses>,
     /// Host callbacks refused for the thread they were made on.
     misthreaded: SharedCounter<u64>,
+    /// `[audio-thread]` host callbacks refused for the thread they were made on.
+    audio_misthreaded: SharedCounter<u64>,
     /// Main-thread callbacks refused because the app (or a re-entrant call) held the state they need.
     borrowed: SharedCounter<u64>,
     /// Payloads caught on a realtime thread, which must not free them there.
@@ -182,6 +186,8 @@ impl Shared {
             exec_busy: ExecGate::new(),
             commands_lost: SharedCounter::new(),
             misthreaded: SharedCounter::new(),
+            audio_misthreaded: SharedCounter::new(),
+            audio_panics: SharedCounter::new(),
             borrowed: SharedCounter::new(),
             guard: PanicCounter::new(panics.clone()),
             panics,
@@ -243,6 +249,9 @@ impl Shared {
         match self.guard.run(body) {
             Ok(r) => r,
             Err(payload) => {
+                if park || self.is_realtime() {
+                    self.audio_panics.add(1);
+                }
                 self.dispose(payload, park);
                 refusal
             }
@@ -275,11 +284,29 @@ impl Shared {
         }
     }
 
+    /// Panics caught on the audio side (inside a realtime path or on a pool thread).
+    pub(crate) fn audio_panicked(&self) -> u64 {
+        self.audio_panics.get()
+    }
+
+    /// Panics caught everywhere else: the main side.
+    pub(crate) fn main_panicked(&self) -> u64 {
+        // The audio count is read first: a panic increments `panics` before `audio_panics`.
+        let audio = self.audio_panics.get();
+        self.panics.get().saturating_sub(audio)
+    }
+
+    #[cfg(test)]
     pub(crate) fn panicked(&self) -> u64 {
         self.panics.get()
     }
 
-    /// How many callbacks were refused for the thread they came from.
+    /// How many `[audio-thread]` callbacks were refused for the thread they came from.
+    pub(crate) fn audio_misthreaded(&self) -> u64 {
+        self.audio_misthreaded.get()
+    }
+
+    /// How many `[main-thread]` callbacks were refused for the thread they came from.
     pub(crate) fn misthreaded(&self) -> u64 {
         self.misthreaded.get()
     }
@@ -295,9 +322,16 @@ impl Shared {
         false
     }
 
-    /// Counts one callback refused for its thread; answers `false` so a check reads `ok || refuse`.
+    /// Counts one `[main-thread]` callback refused for its thread; answers `false` so a check reads
+    /// `ok || refuse`.
     pub(crate) fn refuse_thread(&self) -> bool {
         self.misthreaded.add(1);
+        false
+    }
+
+    /// Counts one `[audio-thread]` callback refused for its thread; answers `false`.
+    pub(crate) fn refuse_audio_thread(&self) -> bool {
+        self.audio_misthreaded.add(1);
         false
     }
 

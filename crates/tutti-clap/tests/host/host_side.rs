@@ -163,7 +163,7 @@ fn params_clear_is_a_command_queued_in_order() {
         })
     );
     assert_eq!(plugin.host_events().next(), None);
-    assert_eq!(plugin.counts().commands_lost, Losses::ZERO);
+    assert_eq!(plugin.counts().host_events_lost, Losses::ZERO);
 }
 
 #[test]
@@ -174,9 +174,9 @@ fn a_command_past_the_queues_capacity_is_counted_as_lost_and_never_waited_on() {
     for id in 0..5 {
         lib.host_call(1, op::PARAMS_CLEAR, clear(id, ParamClear::ALL));
     }
-    assert_eq!(plugin.counts().commands_lost, Losses::lost(3));
+    assert_eq!(plugin.counts().host_events_lost, Losses::lost(3));
     assert_eq!(
-        plugin.counts().commands_lost,
+        plugin.counts().host_events_lost,
         Losses::lost(3),
         "a read does not reset it"
     );
@@ -189,7 +189,7 @@ fn a_command_past_the_queues_capacity_is_counted_as_lost_and_never_waited_on() {
     // Room again once the app has read.
     lib.host_call(1, op::PARAMS_CLEAR, clear(8, ParamClear::ALL));
     assert!(plugin.host_events().next().is_some());
-    assert_eq!(plugin.counts().commands_lost, Losses::lost(3));
+    assert_eq!(plugin.counts().host_events_lost, Losses::lost(3));
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn a_main_thread_command_from_another_thread_is_refused_and_counted_as_misthread
     );
     assert_eq!(plugin.counts().wrong_thread_calls, 1);
     assert_eq!(
-        plugin.counts().commands_lost,
+        plugin.counts().host_events_lost,
         Losses::ZERO,
         "counted in one reading"
     );
@@ -221,7 +221,7 @@ fn a_main_thread_host_callback_during_an_app_call_under_enter_on_main_thread_is_
     lib.host_call(1, op::PARAMS_CLEAR, clear(7, ParamClear::ALL));
     assert!(half.host_events().next().is_some(), "the command was taken");
     assert_eq!(half.counts().wrong_thread_calls, 0);
-    assert_eq!(half.counts().commands_lost, Losses::ZERO);
+    assert_eq!(half.counts().host_events_lost, Losses::ZERO);
     drop(audio);
 }
 

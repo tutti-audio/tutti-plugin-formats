@@ -177,19 +177,24 @@ fn without_a_reservation_access_is_null_even_inside_process() {
 fn outside_a_process_or_pool_call_access_is_null_and_without_a_pool_nothing_is_offered() {
     let lib = lib();
     let host = host().with_scratch(ScratchPool::new(POOL, 2).unwrap());
-    let plugin = make_with(&lib, &host, INSTRUMENT, None);
-    assert_eq!(plugin.counts().wrong_thread_calls, 0);
+    let (plugin, processor) = activate(make_with(&lib, &host, INSTRUMENT, None));
+    assert_eq!(processor.counts().wrong_thread_calls, 0);
     assert_eq!(
         lib.host_call(1, op::SCRATCH_ACCESS, 0),
         0,
         "the main thread, no call scope"
     );
     assert_eq!(
-        plugin.counts().wrong_thread_calls,
+        processor.counts().wrong_thread_calls,
         1,
         "an access outside any call is a wrong thread"
     );
-    assert_eq!(plugin.counts().commands_lost, Losses::default());
+    assert_eq!(
+        plugin.counts().wrong_thread_calls,
+        0,
+        "counted on the audio side only"
+    );
+    assert_eq!(plugin.counts().host_events_lost, Losses::default());
     let bare = Lib::plain();
     bare.set_draft_exts(ext::ALL);
     let _plain = make_with(&bare, &super::fixture::host(), INSTRUMENT, None);

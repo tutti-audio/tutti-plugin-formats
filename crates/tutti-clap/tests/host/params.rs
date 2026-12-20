@@ -190,7 +190,7 @@ fn flush_on_an_inactive_plugin_delivers_exactly_its_events_and_collects_its_outp
         out.iter().next().unwrap().value.body,
         EventBody::ParamValue(_)
     ));
-    assert_eq!(plugin.counts().events_lost, Losses::ZERO);
+    assert_eq!(plugin.counts().flush_events_lost, Losses::ZERO);
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn flush_sets_the_output_block_from_the_input_and_counts_what_falls_outside() {
         [1, 2, 3],
         "the events at 4 and 5 are at or past the block"
     );
-    assert_eq!(plugin.counts().events_lost, Losses::refused(2));
+    assert_eq!(plugin.counts().flush_events_lost, Losses::refused(2));
 }
 
 #[test]

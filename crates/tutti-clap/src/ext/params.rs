@@ -45,7 +45,7 @@
 //!   plugin wants to push reach the app.
 //!
 //! The events a flush produces land in the caller's [`OutEvents`]; what `output` refuses is counted in
-//! [`Counts::events_lost`](crate::plugin::Counts::events_lost) (inactive) or
+//! [`Counts::flush_events_lost`](crate::plugin::Counts::flush_events_lost) (inactive) or
 //! [`ProcessorCounts::events_lost`](crate::plugin::ProcessorCounts::events_lost) (audio).
 //!
 //! # Errors
@@ -505,7 +505,7 @@ impl PluginParams<'_, Inactive> {
     /// The block is `input`'s: `output` takes events before its frames, in order. The input's C events are
     /// built in adapters reserved when the plugin was made, of the size
     /// [`Host::with_flush_capacity`](crate::host::Host::with_flush_capacity) gave. What `output` refuses is counted in
-    /// [`Counts::events_lost`](crate::plugin::Counts::events_lost).
+    /// [`Counts::flush_events_lost`](crate::plugin::Counts::flush_events_lost).
     ///
     /// # Errors
     ///
