@@ -196,11 +196,11 @@ impl InterfaceId {
     /// ```
     /// use tutti_vst3::id::{InterfaceId, inline_uid};
     ///
-    /// let id = InterfaceId::inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
+    /// let id = InterfaceId::from_inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
     /// assert_eq!(id.to_bytes(), inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802).to_bytes());
     /// ```
     #[must_use]
-    pub const fn inline_uid(a: u32, b: u32, c: u32, d: u32) -> Self {
+    pub const fn from_inline_uid(a: u32, b: u32, c: u32, d: u32) -> Self {
         Self(tuid_bytes(tutti_vst3_sys::uid(a, b, c, d)))
     }
 

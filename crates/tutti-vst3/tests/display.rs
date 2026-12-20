@@ -82,7 +82,7 @@ fn a_bus_a_channel_a_mask_and_a_parameter_print_what_names_them() {
 #[test]
 fn an_interface_id_prints_and_parses_as_a_class_id_does() {
     let words = (0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
-    let id = InterfaceId::inline_uid(words.0, words.1, words.2, words.3);
+    let id = InterfaceId::from_inline_uid(words.0, words.1, words.2, words.3);
     assert_eq!(id.to_string(), "E831FF31F2D54301928EBBEE25697802");
     assert_eq!(id.to_string().parse::<InterfaceId>(), Ok(id));
     assert_eq!(

@@ -917,7 +917,7 @@ fn an_interface_asked_for_by_id_is_a_counted_pointer_and_an_unknown_one_is_none(
     }
     assert!(
         plugin
-            .raw_interface(&InterfaceId::inline_uid(1, 2, 3, 4))
+            .raw_interface(&InterfaceId::from_inline_uid(1, 2, 3, 4))
             .is_none()
     );
     drop(plugin);

@@ -89,7 +89,7 @@ use crate::tresult::{Reading, only_ok, read, refusal};
 /// A MIDI 1.0 controller number as a mapping carries it (`CtrlNumber`, an `int16`): `0..kCountCtrlNumber`, the
 /// 128 controllers and past them the channel pressure and the pitch bend (`ivstmidicontrollers.h`).
 ///
-/// The numbers from `kCtrlProgramChange` (130) on are "extra for kLegacyMIDICCOut Event": a mapping never
+/// The numbers from `kCtrlProgramChange` (130) on are "extra for kLegacyMIDICCOutEvent": a mapping never
 /// carries them, so they are the constants of [`LegacyMidiCcOut`](crate::events::LegacyMidiCcOut), and the
 /// validator calls a plugin's answer for one "a wrong ControllerNumbers value (bigger than the max)".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
@@ -115,8 +115,11 @@ impl From<ControllerNumber> for CtrlNumber {
 /// A MIDI 2.0 registered or assignable controller (`Midi2Controller`): a bank and an index, 7 bits each, and
 /// whether it is a registered one.
 ///
-/// The value is the 15 bits `bank << 8 | registered << 7 | index`: [`new`](Self::new) and [`get`](Self::get)
-/// take and give them, and [`from_parts`](Self::from_parts) builds one from the three parts.
+/// The value is the crate's own packing of the 15 bits, `bank << 8 | registered << 7 | index`: [`new`](Self::new)
+/// and [`get`](Self::get) take and give it, and [`from_parts`](Self::from_parts) builds one from the three parts.
+/// It is **not** the SDK's memory layout. The C struct (`ivstmidimapping2.h`) is the bit-fields `bank` (bits 0 to
+/// 6), `registered` (bit 7), `index` (bits 8 to 14) and a reserved bit 15; the binding converts to it and
+/// back, so never send `get()` to the plugin or compare it with the C bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
 #[unit(range(bits = 15))]
 #[unit(Serde(feature = "serde"))]

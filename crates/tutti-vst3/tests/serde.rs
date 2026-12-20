@@ -37,10 +37,13 @@ fn the_records_round_trip() {
     round_trip(&Notices::default());
     let mut transport = Transport::new();
     transport.playing = true;
-    transport.cycle = Some(LoopRange::new(
-        QuarterNotes::new(1.0).unwrap(),
-        QuarterNotes::new(2.0).unwrap(),
-    ));
+    transport.cycle = Some(
+        LoopRange::new(
+            QuarterNotes::new(1.0).unwrap(),
+            QuarterNotes::new(2.0).unwrap(),
+        )
+        .unwrap(),
+    );
     transport.time_signature = Some(TimeSignature::new(
         SignatureNumber::new(6).unwrap(),
         SignatureNumber::new(8).unwrap(),
@@ -260,4 +263,20 @@ fn the_event_values_deserialize_through_their_range() {
         valid: &[0.0, 2.5],
         invalid: &[f64::NAN, f64::INFINITY],
     });
+}
+
+#[test]
+fn a_loop_range_that_ends_before_it_starts_does_not_deserialize() {
+    let range = LoopRange::new(
+        QuarterNotes::new(1.0).unwrap(),
+        QuarterNotes::new(2.0).unwrap(),
+    )
+    .unwrap();
+    let json = serde_json::to_string(&range).unwrap();
+    assert_eq!(serde_json::from_str::<LoopRange>(&json).unwrap(), range);
+    let backwards = json.replace("1.0", "5.0");
+    assert!(
+        serde_json::from_str::<LoopRange>(&backwards).is_err(),
+        "{backwards}"
+    );
 }

@@ -737,22 +737,73 @@ impl TimeSignature {
     }
 }
 
-/// The cycle (loop) of the transport: its start and its end in quarter notes.
+/// The cycle (loop) of the transport: its start and its end in quarter notes, the end not before the start.
+///
+/// The header (`ivstprocesscontext.h`) gives no order, but a cycle that ends before it starts is no range, so
+/// [`new`](Self::new) refuses it.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::events::{LoopRange, QuarterNotes};
+///
+/// let q = |x| QuarterNotes::new(x).unwrap();
+/// let cycle = LoopRange::new(q(4.0), q(12.0)).unwrap();
+/// assert_eq!((cycle.start().get(), cycle.end().get()), (4.0, 12.0));
+/// assert!(LoopRange::new(q(12.0), q(4.0)).is_none());
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "LoopWire", into = "LoopWire"))]
 pub struct LoopRange {
-    /// Where the cycle starts.
-    pub start: QuarterNotes,
-    /// Where the cycle ends.
-    pub end: QuarterNotes,
+    start: QuarterNotes,
+    end: QuarterNotes,
 }
 
 impl LoopRange {
-    /// The cycle from `start` to `end`.
+    /// The cycle from `start` to `end`; `None` when `end` is before `start`.
     #[must_use]
-    pub const fn new(start: QuarterNotes, end: QuarterNotes) -> Self {
-        Self { start, end }
+    pub fn new(start: QuarterNotes, end: QuarterNotes) -> Option<Self> {
+        (start <= end).then_some(Self { start, end })
+    }
+
+    /// Where the cycle starts.
+    #[must_use]
+    pub const fn start(self) -> QuarterNotes {
+        self.start
+    }
+
+    /// Where the cycle ends.
+    #[must_use]
+    pub const fn end(self) -> QuarterNotes {
+        self.end
+    }
+}
+
+/// What a [`LoopRange`] is written as: the two ends.
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LoopWire {
+    start: QuarterNotes,
+    end: QuarterNotes,
+}
+
+#[cfg(feature = "serde")]
+impl From<LoopRange> for LoopWire {
+    fn from(range: LoopRange) -> Self {
+        Self {
+            start: range.start,
+            end: range.end,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<LoopWire> for LoopRange {
+    type Error = &'static str;
+
+    fn try_from(wire: LoopWire) -> Result<Self, Self::Error> {
+        Self::new(wire.start, wire.end).ok_or("a cycle ends before it starts")
     }
 }
 
@@ -1453,7 +1504,9 @@ pub(crate) mod codec {
         flag(t.smpte.is_some(), sf::kSmpteValid as u32);
         flag(t.clock.is_some(), sf::kClockValid as u32);
         flag(t.chord.is_some(), sf::kChordValid as u32);
-        let (cycle_start, cycle_end) = t.cycle.map_or((0.0, 0.0), |c| (c.start.get(), c.end.get()));
+        let (cycle_start, cycle_end) = t
+            .cycle
+            .map_or((0.0, 0.0), |c| (c.start().get(), c.end().get()));
         let (num, den) = t
             .time_signature
             .map_or((4, 4), |s| (s.numerator.get(), s.denominator.get()));
@@ -1686,10 +1739,13 @@ mod tests {
         t.continuous_time = Some(54_321);
         t.project_time_music = Some(QuarterNotes::new(8.5).unwrap());
         t.bar_position = Some(QuarterNotes::new(8.0).unwrap());
-        t.cycle = Some(LoopRange::new(
-            QuarterNotes::new(4.0).unwrap(),
-            QuarterNotes::new(12.0).unwrap(),
-        ));
+        t.cycle = Some(
+            LoopRange::new(
+                QuarterNotes::new(4.0).unwrap(),
+                QuarterNotes::new(12.0).unwrap(),
+            )
+            .unwrap(),
+        );
         t.tempo = Some(Bpm::new(133.0).unwrap());
         t.time_signature = Some(TimeSignature::new(
             SignatureNumber::new(7).unwrap(),
