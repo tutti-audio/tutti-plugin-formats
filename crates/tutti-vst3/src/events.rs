@@ -43,7 +43,6 @@
 //! ```
 
 use std::fmt;
-use std::num::NonZeroU32;
 
 use bitflags::bitflags;
 use tutti_midi1::channel_voice::NoteNumber;
@@ -691,15 +690,30 @@ impl FrameRate {
     }
 }
 
-/// A time signature (`timeSigNumerator`, `timeSigDenominator`): both numbers are at least 1.
+/// One number of a [`TimeSignature`]: a positive `int32` (`timeSigNumerator`, `timeSigDenominator`), so no
+/// value the header cannot carry is writable.
 ///
 /// # Examples
 ///
 /// ```
-/// use std::num::NonZeroU32;
-/// use tutti_vst3::events::TimeSignature;
+/// use tutti_vst3::events::SignatureNumber;
 ///
-/// let waltz = TimeSignature::new(NonZeroU32::new(3).unwrap(), NonZeroU32::new(4).unwrap());
+/// assert_eq!(SignatureNumber::new(3).map(SignatureNumber::get), Some(3));
+/// assert!(SignatureNumber::new(0).is_none() && SignatureNumber::new(-4).is_none());
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(min = 1, max = 2147483647))]
+#[unit(Serde(feature = "serde"))]
+pub struct SignatureNumber(i32);
+
+/// A time signature: the beats in a bar over the note value of a beat.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::events::{SignatureNumber, TimeSignature};
+///
+/// let waltz = TimeSignature::new(SignatureNumber::new(3).unwrap(), SignatureNumber::new(4).unwrap());
 /// assert_eq!((waltz.numerator.get(), waltz.denominator.get()), (3, 4));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -707,15 +721,15 @@ impl FrameRate {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TimeSignature {
     /// The beats in a bar.
-    pub numerator: NonZeroU32,
+    pub numerator: SignatureNumber,
     /// The note value of a beat.
-    pub denominator: NonZeroU32,
+    pub denominator: SignatureNumber,
 }
 
 impl TimeSignature {
     /// The signature `numerator`/`denominator`.
     #[must_use]
-    pub const fn new(numerator: NonZeroU32, denominator: NonZeroU32) -> Self {
+    pub const fn new(numerator: SignatureNumber, denominator: SignatureNumber) -> Self {
         Self {
             numerator,
             denominator,
@@ -1440,12 +1454,9 @@ pub(crate) mod codec {
         flag(t.clock.is_some(), sf::kClockValid as u32);
         flag(t.chord.is_some(), sf::kChordValid as u32);
         let (cycle_start, cycle_end) = t.cycle.map_or((0.0, 0.0), |c| (c.start.get(), c.end.get()));
-        let (num, den) = t.time_signature.map_or((4, 4), |s| {
-            (
-                i32::try_from(s.numerator.get()).unwrap_or(i32::MAX),
-                i32::try_from(s.denominator.get()).unwrap_or(i32::MAX),
-            )
-        });
+        let (num, den) = t
+            .time_signature
+            .map_or((4, 4), |s| (s.numerator.get(), s.denominator.get()));
         let Smpte {
             offset_subframes: subframes,
             rate,
@@ -1681,8 +1692,8 @@ mod tests {
         ));
         t.tempo = Some(Bpm::new(133.0).unwrap());
         t.time_signature = Some(TimeSignature::new(
-            NonZeroU32::new(7).unwrap(),
-            NonZeroU32::new(8).unwrap(),
+            SignatureNumber::new(7).unwrap(),
+            SignatureNumber::new(8).unwrap(),
         ));
         t.smpte = Some(Smpte::new(90, FrameRate::new(29)));
         t.clock = Some(-17);
@@ -1726,6 +1737,19 @@ mod tests {
             (60, 62, 0x0FFF),
             "the chord mask is its 12 bits"
         );
+    }
+
+    #[test]
+    fn a_time_signature_reaches_the_context_whole_and_an_absent_one_is_four_four_without_its_flag()
+    {
+        let big = SignatureNumber::new(i32::MAX).unwrap();
+        let mut t = Transport::new();
+        t.time_signature = Some(TimeSignature::new(big, SignatureNumber::new(1).unwrap()));
+        let c = context(&t, 48_000.0, 1);
+        assert_eq!((c.timeSigNumerator, c.timeSigDenominator), (i32::MAX, 1));
+        let c = context(&Transport::new(), 48_000.0, 1);
+        assert_eq!((c.timeSigNumerator, c.timeSigDenominator), (4, 4));
+        assert_eq!(c.state & sf::kTimeSigValid as u32, 0);
     }
 
     #[test]

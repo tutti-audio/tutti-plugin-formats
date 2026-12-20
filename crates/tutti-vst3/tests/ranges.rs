@@ -2,7 +2,9 @@
 //! `From` and `TryFrom` agree, and the error carries the number it refused.
 
 use tutti_test_support::range_contract::{RangeContract, check_range_contract};
-use tutti_vst3::events::{ChordMask, NoteExpressionTypeId, NoteId, QuarterNotes, Tuning};
+use tutti_vst3::events::{
+    ChordMask, NoteExpressionTypeId, NoteId, QuarterNotes, SignatureNumber, Tuning,
+};
 use tutti_vst3::ext::data_exchange::DataQueueId;
 use tutti_vst3::ext::midi_mapping::{CtrlNumber, Midi2Controller};
 use tutti_vst3::id::{ProgramListId, UnitId};
@@ -88,5 +90,15 @@ fn a_chord_mask_is_twelve_bits() {
         get: ChordMask::get,
         valid: &[0, 0x91, 0x0FFF],
         invalid: &[0x1000, u16::MAX],
+    });
+}
+
+#[test]
+fn a_time_signature_number_is_a_positive_int32() {
+    check_range_contract(&RangeContract {
+        new: SignatureNumber::new,
+        get: SignatureNumber::get,
+        valid: &[1, 4, 8, i32::MAX],
+        invalid: &[0, -1, i32::MIN],
     });
 }

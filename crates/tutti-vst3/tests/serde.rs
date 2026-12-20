@@ -1,12 +1,10 @@
 //! The plain-data records round-trip through a serde format.
 #![cfg(feature = "serde")]
 
-use std::num::NonZeroU32;
-
 use tutti_units::{Bpm, Normalized, Velocity};
 use tutti_vst3::events::{
     BusChannel, ChordMask, EventCapacity, FrameRate, LoopRange, NoteId, NoteOff, PolyPressure,
-    QuarterNotes, Smpte, TimeSignature, Transport, TransportChord, Tuning,
+    QuarterNotes, SignatureNumber, Smpte, TimeSignature, Transport, TransportChord, Tuning,
 };
 use tutti_vst3::host::Notices;
 use tutti_vst3::param_changes::{ChangeCapacity, ParamPoint};
@@ -44,8 +42,8 @@ fn the_records_round_trip() {
         QuarterNotes::new(2.0).unwrap(),
     ));
     transport.time_signature = Some(TimeSignature::new(
-        NonZeroU32::new(6).unwrap(),
-        NonZeroU32::new(8).unwrap(),
+        SignatureNumber::new(6).unwrap(),
+        SignatureNumber::new(8).unwrap(),
     ));
     transport.tempo = Some(Bpm::new(90.0).unwrap());
     transport.clock = Some(-3);
