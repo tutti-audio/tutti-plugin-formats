@@ -37,7 +37,7 @@
 //!     };
 //!     let requests = [Direction::Input, Direction::Output]
 //!         .map(|direction| ConfigurationRequest::new(direction, 0, 2).with_port_type(PortType::Stereo));
-//!     if !ports.can_apply_configuration(&requests) {
+//!     if !ports.can_apply_configuration(&requests)? {
 //!         return Ok(false);
 //!     }
 //!     ports.apply_configuration(&requests)?;
@@ -267,23 +267,29 @@ impl<C: Main> PluginConfigurableAudioPorts<'_, C> {
 impl PluginConfigurableAudioPorts<'_, Inactive> {
     /// Whether the plugin can apply the requests together (`[main-thread & !active]`), without applying them.
     ///
-    /// `false` also when a request is invalid (its details do not match its port type, a surround map has the
-    /// wrong length, a port type holds a NUL), when there are more requests than a `u32` counts, or when the
-    /// plugin has no `can_apply_configuration`: nothing says why, so call
-    /// [`apply_configuration`](Self::apply_configuration) for the error.
-    #[must_use]
-    pub fn can_apply_configuration(&self, requests: &[ConfigurationRequest<'_>]) -> bool {
-        let (Some(can), Ok(built)) = (
-            self.view.ext().can_apply_configuration,
-            build(requests, Operation::ConfigurableAudioPortsApply),
-        ) else {
-            return false;
-        };
-        let Ok(count) = u32::try_from(built.requests.len()) else {
-            return false;
-        };
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] before the plugin is called when a request is invalid (its details do not
+    /// match its port type, a surround map has the wrong length, a port type holds a NUL) or there are more
+    /// requests than a `u32` counts; [`ErrorKind::Malformed`] when the plugin has no
+    /// `can_apply_configuration`.
+    pub fn can_apply_configuration(
+        &self,
+        requests: &[ConfigurationRequest<'_>],
+    ) -> Result<bool, Error> {
+        let operation = Operation::ConfigurableAudioPortsCanApply;
+        let built = build(requests, operation)?;
+        let count = u32::try_from(built.requests.len())
+            .map_err(|_| Error::new(operation, ErrorKind::InvalidInput, "too many requests"))?;
+        let can = self.view.ext().can_apply_configuration.ok_or_else(|| {
+            Error::new(
+                operation,
+                ErrorKind::Malformed,
+                "the plugin has no can_apply_configuration",
+            )
+        })?;
         // SAFETY: the plugin's own function; the requests and what they point at live until it returns.
-        unsafe { can(self.view.plugin(), built.requests.as_ptr(), count) }
+        Ok(unsafe { can(self.view.plugin(), built.requests.as_ptr(), count) })
     }
 
     /// Applies the requests together, or none (`[main-thread & !active]`).

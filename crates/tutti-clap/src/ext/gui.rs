@@ -72,7 +72,7 @@
 //!     window: impl HasWindowHandle + 'static,
 //! ) -> Result<(), tutti_clap::Error> {
 //!     let Some(mut gui) = plugin.gui() else { return Ok(()) };
-//!     if !gui.is_api_supported(WindowApi::X11, Embedding::Embedded) {
+//!     if !gui.is_api_supported(WindowApi::X11, Embedding::Embedded)? {
 //!         return Ok(());
 //!     }
 //!     gui.create(Some(WindowApi::X11), Embedding::Embedded)?;
@@ -551,13 +551,23 @@ impl<'a, C> PluginGui<'a, C> {
 
 impl<C: Main> PluginGui<'_, C> {
     /// Whether the plugin supports `api`, in a floating or an embedded window (`is_api_supported`).
-    #[must_use]
-    pub fn is_api_supported(&self, api: WindowApi, embedding: Embedding) -> bool {
-        let (Some(call), Some(name)) = (self.view.ext().is_api_supported, api.to_c()) else {
-            return false;
-        };
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] when the api's name holds a NUL; [`ErrorKind::Malformed`] when the plugin
+    /// has no `is_api_supported`.
+    pub fn is_api_supported(&self, api: WindowApi, embedding: Embedding) -> Result<bool, Error> {
+        let op = Operation::GuiIsApiSupported;
+        let call = self
+            .view
+            .ext()
+            .is_api_supported
+            .ok_or_else(|| malformed(op, "the plugin has no is_api_supported"))?;
+        let name = api
+            .to_c()
+            .ok_or_else(|| invalid(op, "the api's name holds a NUL"))?;
         // SAFETY: the plugin's own function, on the main thread, with a NUL-terminated name.
-        unsafe { call(self.view.plugin(), name.as_ptr(), embedding.is_floating()) }
+        Ok(unsafe { call(self.view.plugin(), name.as_ptr(), embedding.is_floating()) })
     }
 
     /// The api and embedding the plugin prefers (`get_preferred_api`): a hint, which the host does not have

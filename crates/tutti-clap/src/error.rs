@@ -63,6 +63,8 @@ pub enum Operation {
     AudioPortsConfigSelect,
     /// `clap_plugin_configurable_audio_ports::apply_configuration`.
     ConfigurableAudioPortsApply,
+    /// `clap_plugin_configurable_audio_ports::can_apply_configuration`.
+    ConfigurableAudioPortsCanApply,
     /// `clap_plugin_surround::get_channel_map`.
     SurroundChannelMap,
     /// `clap_plugin_surround::is_channel_mask_supported`.
@@ -114,6 +116,8 @@ pub enum Operation {
     ParamIndicationSetMapping,
     /// `clap_plugin_param_indication::set_automation`.
     ParamIndicationSetAutomation,
+    /// `clap_plugin_gui::is_api_supported`.
+    GuiIsApiSupported,
     /// `clap_plugin_gui::create`.
     GuiCreate,
     /// `clap_plugin_gui::can_resize`.
@@ -222,6 +226,7 @@ impl fmt::Display for Operation {
             Self::AudioPortsActivationSetActive => "set an audio port active",
             Self::AudioPortsConfigSelect => "select an audio ports configuration",
             Self::ConfigurableAudioPortsApply => "apply an audio ports configuration",
+            Self::ConfigurableAudioPortsCanApply => "test an audio ports configuration",
             Self::SurroundChannelMap => "read the surround channel map",
             Self::SurroundMaskSupported => "ask whether a surround channel mask is supported",
             Self::AmbisonicConfigSupported => "ask whether an ambisonic config is supported",
@@ -247,6 +252,7 @@ impl fmt::Display for Operation {
             Self::ParamsOriginGet => "read a parameter origin",
             Self::ParamIndicationSetMapping => "set a parameter mapping",
             Self::ParamIndicationSetAutomation => "set a parameter automation",
+            Self::GuiIsApiSupported => "ask whether the gui supports a window api",
             Self::GuiCreate => "create the gui",
             Self::GuiCanResize => "ask whether the gui resizes",
             Self::GuiResizeHints => "read the gui resize hints",

@@ -265,7 +265,7 @@ fn a_configuration_reaches_the_plugin_request_by_request() {
             ))),
     ];
     let _ = lib.records();
-    assert!(ports.can_apply_configuration(&requests));
+    assert!(ports.can_apply_configuration(&requests).unwrap());
     ports.apply_configuration(&requests).unwrap();
     let seen = lib.of_kind(kind::CONFIG_REQUEST);
     assert_eq!(
@@ -296,7 +296,7 @@ fn a_request_the_plugin_cannot_take_is_refused_by_it() {
     let ports = plugin.configurable_audio_ports().unwrap();
     let wide = [ConfigurationRequest::new(Direction::Output, 0, 3)
         .with_port_type(PortType::from("vendor.wide"))];
-    assert!(!ports.can_apply_configuration(&wide));
+    assert!(!ports.can_apply_configuration(&wide).unwrap());
     assert_eq!(
         ports.apply_configuration(&wide).unwrap_err().kind(),
         ErrorKind::Refused
@@ -335,7 +335,10 @@ fn details_that_do_not_match_the_port_type_never_reach_the_plugin() {
         request(Some(PortType::from("a\0b")), 2, PortDetails::None),
     ];
     for requests in &bad {
-        assert!(!ports.can_apply_configuration(requests));
+        assert_eq!(
+            ports.can_apply_configuration(requests).unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
         assert_eq!(
             ports.apply_configuration(requests).unwrap_err().kind(),
             ErrorKind::InvalidInput
@@ -546,7 +549,10 @@ fn a_port_type_name_clap_defines_is_the_same_type_however_it_is_spelled() {
         request("ambisonic", 4, PortDetails::None),
         request("mono", 2, PortDetails::None),
     ] {
-        assert!(!ports.can_apply_configuration(&requests));
+        assert_eq!(
+            ports.can_apply_configuration(&requests).unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
         assert_eq!(
             ports.apply_configuration(&requests).unwrap_err().kind(),
             ErrorKind::InvalidInput
@@ -554,7 +560,11 @@ fn a_port_type_name_clap_defines_is_the_same_type_however_it_is_spelled() {
     }
     assert!(lib.of_kind(kind::CONFIG_REQUEST).is_empty());
     // With its details it is the known type: sent as "surround".
-    assert!(ports.can_apply_configuration(&request("surround", 2, PortDetails::Surround(&[0, 1]))));
+    assert!(
+        ports
+            .can_apply_configuration(&request("surround", 2, PortDetails::Surround(&[0, 1])))
+            .unwrap()
+    );
     assert_eq!(lib.of_kind(kind::CONFIG_REQUEST)[0].i[3], pack(b"surround"));
 }
 
@@ -585,13 +595,25 @@ fn a_request_that_breaks_the_headers_channel_rules_never_reaches_the_plugin() {
         );
     }
     assert!(lib.of_kind(kind::CONFIG_REQUEST).is_empty());
-    assert!(ports.can_apply_configuration(&request(PortType::Mono, 1, PortDetails::None)));
-    assert!(ports.can_apply_configuration(&request(PortType::Stereo, 2, PortDetails::None)));
-    assert!(ports.can_apply_configuration(&request(
-        PortType::Surround,
-        2,
-        PortDetails::Surround(&[19, 0])
-    )));
+    assert!(
+        ports
+            .can_apply_configuration(&request(PortType::Mono, 1, PortDetails::None))
+            .unwrap()
+    );
+    assert!(
+        ports
+            .can_apply_configuration(&request(PortType::Stereo, 2, PortDetails::None))
+            .unwrap()
+    );
+    assert!(
+        ports
+            .can_apply_configuration(&request(
+                PortType::Surround,
+                2,
+                PortDetails::Surround(&[19, 0])
+            ))
+            .unwrap()
+    );
 }
 
 #[test]

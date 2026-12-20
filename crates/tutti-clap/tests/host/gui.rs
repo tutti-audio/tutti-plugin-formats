@@ -156,10 +156,24 @@ fn an_embedded_gui_forwards_each_call_with_its_arguments() {
     let lib = Lib::plain();
     let mut plugin = make_with(&lib, &host(), INSTRUMENT, None);
     let mut gui = plugin.gui().unwrap();
-    assert!(gui.is_api_supported(WindowApi::X11, Embedding::Embedded));
-    assert!(!gui.is_api_supported(WindowApi::Wayland, Embedding::Embedded));
-    assert!(gui.is_api_supported(WindowApi::Wayland, Embedding::Floating));
-    assert!(!gui.is_api_supported(WindowApi::from("a\0b"), Embedding::Floating));
+    assert!(
+        gui.is_api_supported(WindowApi::X11, Embedding::Embedded)
+            .unwrap()
+    );
+    assert!(
+        !gui.is_api_supported(WindowApi::Wayland, Embedding::Embedded)
+            .unwrap()
+    );
+    assert!(
+        gui.is_api_supported(WindowApi::Wayland, Embedding::Floating)
+            .unwrap()
+    );
+    assert_eq!(
+        gui.is_api_supported(WindowApi::from("a\0b"), Embedding::Floating)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
     assert_eq!(
         gui.preferred_api(),
         Some((WindowApi::X11, Embedding::Embedded))
