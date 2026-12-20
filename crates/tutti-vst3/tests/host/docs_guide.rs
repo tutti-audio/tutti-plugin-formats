@@ -185,3 +185,81 @@ fn the_app_drains_while_its_thread_holds_the_audio_role_and_a_plugin_callback_th
     drop(audio);
     plugin.deactivate().unwrap();
 }
+
+#[test]
+fn a_lost_command_and_a_refused_edit_move_their_own_counters_only() {
+    let lib = Lib::new();
+    let host = tutti_vst3::host::Host::new(marker(), "tests")
+        .unwrap()
+        .with_command_capacity(1)
+        .with_edit_capacity(0);
+    let plugin = make_with(&lib, GAIN_CLASS, &host);
+    for id in 0..3 {
+        lib.host_call(host_call::BEGIN_EDIT, id, 0.0);
+    }
+    assert_eq!(plugin.host_events_lost().lost, 2);
+    assert_eq!(plugin.host_events_lost().refused, 0);
+    assert_eq!(plugin.edits_lost(), tutti_units::Losses::default());
+    // An id the controller does not list has no slot (no slack): refused, a different counter.
+    lib.host_call(host_call::PERFORM_EDIT, 4000, 0.5);
+    assert_eq!(plugin.edits_lost().refused, 1);
+    assert_eq!(plugin.edits_lost().lost, 0);
+    assert_eq!(plugin.host_events_lost().lost, 2, "unchanged");
+}
+
+#[test]
+fn what_the_plugin_writes_past_the_activation_capacity_is_refused_to_it_and_counted() {
+    use tutti_units::Losses;
+    use tutti_vst3::events::EventCapacity;
+    use tutti_vst3::param_changes::ChangeCapacity;
+    use tutti_vst3::process::{OutChanges, OutEvents};
+    use tutti_vst3_test_plugin::INSTRUMENT_CLASS;
+
+    // Parameter points: no queue is reserved, so the meter's point is refused to the plugin.
+    let mut rig =
+        crate::fixture::rig_with::<f32>(Lib::new(), GAIN_CLASS, setup(), ChangeCapacity::new(0, 8));
+    let mut io = Io::<f32>::new(crate::fixture::FRAMES);
+    let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
+    let mut audio = rig.processor.enter().unwrap();
+    audio.start_processing().unwrap();
+    gain(
+        &mut audio,
+        &mut io,
+        Opts {
+            out_changes: Some(&mut out),
+            ..Opts::default()
+        },
+    )
+    .unwrap();
+    drop(audio);
+    assert_eq!(rig.processor.refused_changes(), Losses::refused(1));
+    assert_eq!(out.iter().count(), 0, "nothing the plugin wrote is kept");
+
+    // Events: room for one, and the plugin writes two good note-ons.
+    let lib = Lib::new();
+    lib.set_fault(fault::OUT_EVENT_PPQ_BACKWARDS);
+    let mut plugin = make(&lib, INSTRUMENT_CLASS)
+        .configure::<f32>(setup())
+        .unwrap();
+    plugin.activate_default_buses().unwrap();
+    let (_plugin, mut processor) = plugin
+        .activate(EventCapacity::new(1, 64), ChangeCapacity::new(4, 8))
+        .unwrap();
+    let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 64));
+    let mut samples = Vec::<f32>::new();
+    let mut audio = processor.enter().unwrap();
+    audio.start_processing().unwrap();
+    crate::blocks::Synth {
+        frames: crate::fixture::FRAMES,
+        events: &[],
+        events_frames: None,
+        out_events: Some(&mut out_events),
+        out_changes: None,
+        out: &mut samples,
+    }
+    .run(&mut audio)
+    .unwrap();
+    drop(audio);
+    assert_eq!(out_events.len(), 1);
+    assert_eq!(processor.refused_events(), Losses::refused(1));
+}

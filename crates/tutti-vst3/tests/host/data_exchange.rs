@@ -305,6 +305,33 @@ fn the_app_is_woken_once_per_drain_whatever_the_number_of_sends() {
 }
 
 #[test]
+fn the_wake_of_a_sent_block_runs_on_the_thread_that_called_free_block() {
+    let woken_on = Arc::new(std::sync::OnceLock::new());
+    let record = Arc::clone(&woken_on);
+    let lib = lib_with(dx_ext::RECEIVER | dx_ext::PROCESS_SEND, 0);
+    let plugin = instrument(
+        &lib,
+        &offering().with_notify(move |_| {
+            let _ = record.set(std::thread::current().id());
+        }),
+    );
+    assert_eq!(open(&lib).0, kResultOk);
+    let (mut plugin, mut processor) = activate(plugin);
+    let audio_thread = std::thread::spawn(move || {
+        process(&mut processor, 1);
+        (std::thread::current().id(), processor)
+    });
+    let (audio_id, _processor) = audio_thread.join().unwrap();
+    assert_ne!(audio_id, std::thread::current().id());
+    assert_eq!(
+        woken_on.get(),
+        Some(&audio_id),
+        "the wake ran on the thread the plugin's freeBlock came from, not on the main thread"
+    );
+    assert_eq!(plugin.dispatch_data().blocks, 1);
+}
+
+#[test]
 fn a_queue_refused_for_its_state_or_size_says_so_and_counts() {
     // Active.
     let lib = lib_with(dx_ext::RECEIVER, 0);
