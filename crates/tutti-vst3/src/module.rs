@@ -57,6 +57,10 @@ impl SlotKey {
 
 static TABLE: Mutex<BTreeMap<SlotKey, Arc<PathSlot>>> = Mutex::new(BTreeMap::new());
 static PENDING: Mutex<Vec<Arc<ModuleData>>> = Mutex::new(Vec::new());
+/// Held for a whole drain, so a caller that finds the list empty because another caller took it waits for that
+/// caller's exit hooks to finish: the entry hook of a reopened image never runs before the exit hook of the
+/// image it replaces, whichever thread the marker's holder is.
+static DRAIN: Mutex<()> = Mutex::new(());
 
 impl std::fmt::Debug for PathSlot {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -144,6 +148,7 @@ impl ModuleData {
 
 /// Finishes the modules whose last holder dropped off the main thread.
 pub(crate) fn drain_pending(_main: MainThreadMarker) {
+    let _draining = DRAIN.lock();
     let parked = std::mem::take(&mut *PENDING.lock());
     for data in parked {
         data.finish();
