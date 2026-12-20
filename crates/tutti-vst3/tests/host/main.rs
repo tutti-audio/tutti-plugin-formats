@@ -12,6 +12,7 @@ mod buses;
 mod fixture;
 mod host_calls;
 mod lifecycle;
+mod not_implemented;
 mod over_release;
 mod process;
 mod realtime;
