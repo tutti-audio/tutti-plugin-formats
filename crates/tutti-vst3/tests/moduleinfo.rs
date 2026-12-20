@@ -494,6 +494,35 @@ fn a_snapshot_has_a_path_and_a_nonzero_scale_and_no_other_key() {
 }
 
 #[test]
+fn a_snapshot_with_a_negative_scale_is_skipped_and_counted_not_refused() {
+    // The SDK accepts a negative `Scale Factor` (`:290-318` refuses only zero); a `ScaleFactor` cannot hold
+    // it, so that snapshot is left out and the rest of the file is read.
+    let snaps = |body: &str| module("", "", &format!(r#", "Snapshots": [ {body} ]"#));
+    let got = read(&snaps(
+        r#"{ "Path": "a.png", "Scale Factor": -2 }, { "Path": "b.png", "Scale Factor": 2 }, { "Path": "c.png", "Scale Factor": -0.5 }"#,
+    ));
+    let class = &got.classes[0];
+    assert_eq!(class.skipped_snapshots, 2);
+    assert_eq!(class.snapshots.len(), 1);
+    assert_eq!(class.snapshots[0].path, "b.png");
+    // A negative scale does not excuse the other rules: an unknown key and a missing path still refuse.
+    assert_eq!(
+        kind(&snaps(r#"{ "Path": "a.png", "Scale Factor": -1, "Size": 1 }"#)),
+        ErrorKind::UnexpectedKey
+    );
+    assert_eq!(
+        kind(&snaps(r#"{ "Path": "", "Scale Factor": -1 }"#)),
+        ErrorKind::MissingKey
+    );
+    // The last of a repeated key counts, so a later positive scale keeps the snapshot.
+    let got = read(&snaps(
+        r#"{ "Path": "a.png", "Scale Factor": -1, "Scale Factor": 3 }"#,
+    ));
+    assert_eq!(got.classes[0].skipped_snapshots, 0);
+    assert_eq!(got.classes[0].snapshots[0].scale_factor.get(), 3.0);
+}
+
+#[test]
 fn a_compatibility_entry_needs_new_and_old_and_ignores_other_keys() {
     // :347-381.
     let compat = |body: &str| module(&format!(r#", "Compatibility": [ {{ {body} }} ]"#), "", "");

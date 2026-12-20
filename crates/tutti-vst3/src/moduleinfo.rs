@@ -37,8 +37,10 @@
 //! - **Class ids** that are not 32 hexadecimal characters are an error ([`ErrorKind::InvalidClassId`]): the
 //!   SDK keeps the text, a [`ClassId`] cannot.
 //! - **A negative `Cardinality`** is an error: [`Cardinality`] has no negative.
-//! - **`Scale Factor`** is a [`ScaleFactor`]: finite and above zero. The SDK accepts a negative one (and `stod`
-//!   fails on `1e999`, as here).
+//! - **`Scale Factor`** is a [`ScaleFactor`]: finite and above zero. The SDK accepts a negative one, which a
+//!   [`ScaleFactor`] cannot hold: that snapshot is skipped and counted in [`ModuleClass::skipped_snapshots`],
+//!   and the rest of the file is read. Zero, a missing path, `NaN` and an infinity stay refusals (the SDK refuses
+//!   zero and a missing path, and `stod` fails on `1e999`, as here).
 //! - **A `Factory Info` that is not an object** is a type error; the SDK reports its keys as missing.
 //! - **Reader.** A lone `/`, an empty unquoted key and an unterminated `/*` comment are errors here, and the
 //!   SDK reads them; nesting deeper than 64 is an error here, and the SDK recurses without a bound.
@@ -158,6 +160,9 @@ pub struct ModuleClass {
     pub class: ClassInfo,
     /// The class's snapshot images (`Snapshots`); empty when the key is absent.
     pub snapshots: Vec<Snapshot>,
+    /// How many snapshots of the class were left out: the SDK accepts a negative `Scale Factor`, which a
+    /// [`ScaleFactor`] cannot hold.
+    pub skipped_snapshots: usize,
 }
 
 impl ModuleClass {
@@ -167,6 +172,7 @@ impl ModuleClass {
         ModuleClass {
             class,
             snapshots: Vec::new(),
+            skipped_snapshots: 0,
         }
     }
 }
@@ -626,6 +632,7 @@ impl Builder<'_> {
         let mut sub_categories = Vec::new();
         let (mut class_flags, mut cardinality) = (0u32, 0i32);
         let mut snapshots = Vec::new();
+        let mut skipped_snapshots = 0;
         for m in members {
             match m.name.as_str() {
                 "CID" => {
@@ -676,11 +683,14 @@ impl Builder<'_> {
                 }
                 "Snapshots" => {
                     self.once(&mut seen, "Snapshots", m.name_at)?;
-                    snapshots = self
-                        .array(&m.value, "`Snapshots` is an array")?
-                        .iter()
-                        .map(|s| self.snapshot(s))
-                        .collect::<Result<Vec<_>, _>>()?;
+                    snapshots.clear();
+                    skipped_snapshots = 0;
+                    for s in self.array(&m.value, "`Snapshots` is an array")? {
+                        match self.snapshot(s)? {
+                            Some(snapshot) => snapshots.push(snapshot),
+                            None => skipped_snapshots += 1,
+                        }
+                    }
                 }
                 other => {
                     return Err(self.fail_key(
@@ -721,11 +731,13 @@ impl Builder<'_> {
         Ok(ModuleClass {
             class: info,
             snapshots,
+            skipped_snapshots,
         })
     }
 
-    /// A snapshot (`:290-318`): a repeated key is not an error, the last one counts.
-    fn snapshot(&self, value: &Value) -> Result<Snapshot, Error> {
+    /// A snapshot (`:290-318`): a repeated key is not an error, the last one counts. `None` for a snapshot the
+    /// SDK accepts and a [`ScaleFactor`] cannot hold: a negative scale factor.
+    fn snapshot(&self, value: &Value) -> Result<Option<Snapshot>, Error> {
         let members = self.object(value, "a snapshot is an object")?;
         let (mut path, mut scale) = (String::new(), 1.0);
         let mut scale_at = value.at;
@@ -753,6 +765,9 @@ impl Builder<'_> {
                 value.at,
             ));
         }
+        if scale.is_finite() && scale < 0.0 {
+            return Ok(None);
+        }
         let scale = ScaleFactor::new(scale).ok_or_else(|| {
             self.fail(
                 ErrorKind::Range,
@@ -760,7 +775,7 @@ impl Builder<'_> {
                 scale_at,
             )
         })?;
-        Ok(Snapshot::new(scale, path))
+        Ok(Some(Snapshot::new(scale, path)))
     }
 
     /// `parseCompatibility` (`:347-381`): other keys are ignored, a repeated one is not an error.
