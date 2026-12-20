@@ -142,7 +142,8 @@ pub(crate) fn handler_iid(i: i64) -> Option<[u8; 16]> {
 /// The interfaces `IPlugInterfaceSupport::isPlugInterfaceSupported` is asked about: 0 `IComponent`, 1
 /// `IAudioProcessor`, 2 `IEditController`, 3 `IConnectionPoint`, 4 `IUnitInfo`, 5
 /// `IProcessContextRequirements`, 6 `IAudioPresentationLatency`, 7 `IMidiMapping`, 8
-/// `INoteExpressionController`, 9 an id no host has.
+/// `INoteExpressionController`, 9 an id no host has, 10 `IParameterFinder`, 11
+/// `IPlugViewContentScaleSupport`, 12 `IContextMenuTarget`.
 pub(crate) fn support_iid(i: i64) -> Option<[u8; 16]> {
     Some(match i {
         0 => b::<IComponent>(),
@@ -155,6 +156,9 @@ pub(crate) fn support_iid(i: i64) -> Option<[u8; 16]> {
         7 => b::<IMidiMapping>(),
         8 => b::<INoteExpressionController>(),
         9 => bytes(uid(0x0BAD_C0DE, 0x0BAD_C0DE, 0x0BAD_C0DE, 0x0BAD_C0DE)),
+        10 => b::<tutti_vst3_sys::Steinberg::Vst::IParameterFinder>(),
+        11 => b::<tutti_vst3_sys::Steinberg::IPlugViewContentScaleSupport>(),
+        12 => b::<tutti_vst3_sys::Steinberg::Vst::IContextMenuTarget>(),
         _ => return None,
     })
 }

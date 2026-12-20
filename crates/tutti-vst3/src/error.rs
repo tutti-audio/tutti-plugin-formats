@@ -116,8 +116,6 @@ pub enum Operation {
     ViewKey,
     /// Asking the view which parameter is at a point (`findParameter`).
     ViewFindParameter,
-    /// Driving the plugin's timers and descriptors (Linux).
-    RunLoop,
 }
 
 impl fmt::Display for Operation {
@@ -163,7 +161,6 @@ impl fmt::Display for Operation {
             Self::ViewAdjustSize => "fit a size to the view's constraints",
             Self::ViewKey => "send the view a key",
             Self::ViewFindParameter => "find the parameter at a point",
-            Self::RunLoop => "run the plugin's timers and descriptors",
         })
     }
 }

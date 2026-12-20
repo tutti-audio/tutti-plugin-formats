@@ -17,6 +17,8 @@ pub(crate) struct MainCell<T> {
     main: MainThreadId,
     value: UnsafeCell<Option<T>>,
     busy: Cell<bool>,
+    /// The cell was ended while a `with` ran: the value is dropped when that `with` returns.
+    dead: Cell<bool>,
 }
 
 // SAFETY: the value and the flag are touched only by `with` after it has seen the main thread (and that
@@ -32,6 +34,7 @@ impl<T> MainCell<T> {
             main,
             value: UnsafeCell::new(Some(value)),
             busy: Cell::new(false),
+            dead: Cell::new(false),
         }
     }
 
@@ -52,8 +55,41 @@ impl<T> MainCell<T> {
         let value = unsafe { &mut *self.value.get() };
         let value = value.as_mut()?;
         self.busy.set(true);
-        let _reset = ResetOnDrop(&self.busy);
-        Some(f(value))
+        let reset = ResetOnDrop(&self.busy);
+        let answer = f(value);
+        drop(reset);
+        if self.dead.get() {
+            // SAFETY: as above; the borrow `f` had has ended.
+            drop(unsafe { (*self.value.get()).take() });
+        }
+        Some(answer)
+    }
+
+    /// Ends the cell: the value is dropped now, or, when a `with` is running on it, as that `with` returns.
+    /// Nothing the value holds outlives this call's caller by more than the running `with`. The marker is the
+    /// proof of the main thread.
+    pub(crate) fn end(&self, _main: MainThreadMarker) {
+        self.finish();
+    }
+
+    /// As [`end`](Self::end), from a host callback: the caller must be in the main-thread context (else
+    /// counted in `misthreaded`, and nothing ends). Whether the cell ended.
+    pub(crate) fn end_here(&self, shared: &Shared) -> bool {
+        if !(self.main.is_current() && !shared.holds_via_enter()) {
+            shared.refuse_thread();
+            return false;
+        }
+        self.finish();
+        true
+    }
+
+    fn finish(&self) {
+        if self.busy.get() {
+            self.dead.set(true);
+        } else {
+            // SAFETY: the main thread (the callers' proof) and no `with` running.
+            drop(unsafe { (*self.value.get()).take() });
+        }
     }
 
     /// Whether a `with` of this cell is running: a host callback of the instance is on the stack. Only the
@@ -71,39 +107,8 @@ impl<T> MainCell<T> {
         // SAFETY: a marker exists only on the main thread, where nothing else touches the cell, and `busy`
         // says no `with` holds a borrow of the value.
         unsafe { *self.value.get() = Some(value) };
+        self.dead.set(false);
         Ok(())
-    }
-
-    /// Puts `value` in an emptied cell from a host callback: the caller must be in the main-thread context
-    /// (else counted in `misthreaded`, and `value` comes back) and no `with` may run on the cell.
-    pub(crate) fn arm(&self, shared: &Shared, value: T) -> Result<(), T> {
-        if !(self.main.is_current() && !shared.holds_via_enter()) {
-            shared.refuse_thread();
-            return Err(value);
-        }
-        if self.busy.get() {
-            shared.refuse_borrowed();
-            return Err(value);
-        }
-        // SAFETY: the caller is the main thread (checked), the only thread that touches the cell, and
-        // `busy` says no `with` holds a borrow of the value.
-        unsafe { *self.value.get() = Some(value) };
-        Ok(())
-    }
-
-    /// Moves the value out from a host callback: as [`arm`](Self::arm), the caller must be in the main-thread
-    /// context and no `with` may run on the cell.
-    pub(crate) fn release(&self, shared: &Shared) -> Option<T> {
-        if !(self.main.is_current() && !shared.holds_via_enter()) {
-            shared.refuse_thread();
-            return None;
-        }
-        if self.busy.get() {
-            shared.refuse_borrowed();
-            return None;
-        }
-        // SAFETY: as in `arm`.
-        unsafe { (*self.value.get()).take() }
     }
 
     /// Moves the value out, unless a `with` is running on it: then nothing moves and `None` answers.

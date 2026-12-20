@@ -48,6 +48,8 @@ pub(crate) struct Shared {
     guard: PanicCounter<u64>,
     panics: SharedCounter<u64>,
     pub(crate) commands_lost: SharedCounter<Losses>,
+    /// Menus and menu items the binding refused at its caps, and host items cut to them.
+    pub(crate) menus_lost: SharedCounter<Losses>,
     pub(crate) edits_lost: SharedCounter<Losses>,
     misthreaded: SharedCounter<u64>,
     lot: Arc<Lot>,
@@ -65,6 +67,7 @@ impl Shared {
             notifier: Notifier::new(),
             holder: HolderToken::new(),
             commands_lost: SharedCounter::new(),
+            menus_lost: SharedCounter::new(),
             edits_lost: SharedCounter::new(),
             misthreaded: SharedCounter::new(),
             lot: Arc::new(Lot::new()),

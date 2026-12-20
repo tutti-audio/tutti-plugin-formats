@@ -10,11 +10,10 @@ use tutti_vst3_test_plugin::{GAIN_CLASS, kind, view_call, view_ext, view_fault};
 use web_time::Instant;
 
 use crate::fixture::{Lib, host, make_with};
-
-const OK: i32 = 0;
-const FALSE: i32 = 1;
-const INVALID_ARGUMENT: i32 = 2;
-const NOT_IMPLEMENTED: i32 = tutti_vst3_sys::Steinberg::kNotImplemented;
+use tutti_vst3_sys::Steinberg::{
+    kInvalidArgument as INVALID_ARGUMENT, kNotImplemented as NOT_IMPLEMENTED,
+    kResultFalse as FALSE, kResultOk as OK,
+};
 
 const FRAME: i64 = 0;
 const CONTEXT: i64 = 1;
@@ -288,4 +287,22 @@ fn the_run_loop_is_not_send() {
     impl<T: ?Sized + Send> AmbiguousIfSend<u8> for T {}
     <tutti_vst3::ext::run_loop::RunLoop<'static, tutti_vst3::plugin::Inactive> as AmbiguousIfSend<_>>::check();
     let _ = ErrorKind::Refused;
+}
+
+/// A plugin that registers while its objects are released (the host's `destroy` has ended the context
+/// by then) is refused, and nothing it registered is kept.
+#[test]
+fn the_host_context_refuses_registrations_made_while_the_plugin_is_released() {
+    let lib = lib();
+    lib.set_view_fault(view_fault::RL_REGISTER_ON_RELEASE);
+    let plugin = make_with(&lib, GAIN_CLASS, &offered());
+    let _ = lib.records();
+    drop(plugin);
+    let answers: Vec<f64> = lib
+        .of_kind(kind::VIEW_RUN_LOOP)
+        .iter()
+        .filter(|r| r.a == 1)
+        .map(|r| r.y)
+        .collect();
+    assert_eq!(answers, [f64::from(NOT_IMPLEMENTED)]);
 }

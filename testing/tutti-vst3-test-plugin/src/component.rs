@@ -122,6 +122,8 @@ impl Comp {
 
 impl Drop for Comp {
     fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        crate::view_loop::register_on_release();
         crate::retain::release_all();
         self.info.destroyed();
     }

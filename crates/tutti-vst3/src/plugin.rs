@@ -610,6 +610,14 @@ impl Inner {
     fn destroy(&mut self) {
         // The view first: it never outlives its controller, and its plugin calls the frame until it ends.
         self.gui.end(&self.shared, &self.state, self.main);
+        // The menus the plugin was lent end with the view: their targets are plugin objects, released before
+        // the controller that made them is terminated.
+        let menus = self
+            .state
+            .with(&self.shared, |s| std::mem::take(&mut s.menus));
+        if let Some(mut menus) = menus {
+            menus.end_all(&self.shared, self.main);
+        }
         if let Some(controller) = &self.controller {
             // SAFETY: the plugin's own call, on the main thread; null clears the handler.
             unsafe { controller.ptr.setComponentHandler(std::ptr::null_mut()) };
@@ -641,6 +649,9 @@ impl Inner {
         // The handlers the plugin registered are released before the plugin objects are.
         #[cfg(target_os = "linux")]
         crate::ext::run_loop::end_all(&self.shared, &self.run);
+        // The context stays referenced by the plugin, which may still call it: it refuses from here, so a
+        // registration made while the plugin objects are released leaves nothing behind.
+        self._context.end();
         self.processor = None;
         self.component = None;
         if let Some(mut state) = self.state.take(self.main) {
@@ -832,10 +843,19 @@ impl<S: State> Plugin<S> {
         self.inner.shared.refused_while_borrowed()
     }
 
-    /// The commands the queue could not take: cumulative.
+    /// The commands the queue could not take: cumulative. Context menus have a counter of their own
+    /// ([`menus_lost`](Self::menus_lost)).
     #[must_use]
     pub fn host_events_lost(&self) -> Losses {
         self.inner.shared.commands_lost.get()
+    }
+
+    /// The context menus and menu items refused at the caps ([`MAX_MENUS`](crate::ext::context_menu::MAX_MENUS)
+    /// and [`MAX_ITEMS`](crate::ext::context_menu::MAX_ITEMS)), and the host's items cut to the cap:
+    /// cumulative.
+    #[must_use]
+    pub fn menus_lost(&self) -> Losses {
+        self.inner.shared.menus_lost.get()
     }
 
     /// The edits the carrier could not take, or the plugin sent out of range: cumulative. A `performEdit` the

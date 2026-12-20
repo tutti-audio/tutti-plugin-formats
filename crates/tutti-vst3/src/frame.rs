@@ -63,30 +63,32 @@ impl Frame {
         })
     }
 
-    /// Arms a frame taken back from the lot for another view.
+    /// Arms a frame taken back from the lot for another view; the cores come back when the frame is busy.
     pub(crate) fn rearm(
         &self,
         main: MainThreadMarker,
         core: Core,
         #[cfg(target_os = "linux")] run: Option<crate::ext::run_loop::Registrar>,
-    ) {
-        let _ = self.core.take(main);
-        let _ = self.core.put(main, core);
+    ) -> Result<(), Core> {
+        drop(self.core.take(main));
+        self.core.put(main, core)?;
         #[cfg(target_os = "linux")]
         {
-            let _ = self.run.take(main);
+            drop(self.run.take(main));
+            // An emptied cell takes a value unless a `with` runs on it, which `core` just showed it does not.
             let _ = self.run.put(main, run);
         }
         self.ended.store(false, Ordering::Release);
+        Ok(())
     }
 
     /// Makes the frame inert: every call answers a refusal from now on, and what it held of the app's is
-    /// dropped here, on the main thread.
+    /// dropped here, on the main thread (when a call runs inside the frame, as it returns).
     pub(crate) fn end(&self, main: MainThreadMarker) {
         self.ended.store(true, Ordering::Release);
-        drop(self.core.take(main));
+        self.core.end(main);
         #[cfg(target_os = "linux")]
-        drop(self.run.take(main));
+        self.run.end(main);
     }
 
     fn live(&self) -> bool {
@@ -97,8 +99,13 @@ impl Frame {
     fn record(&self, rect: Option<RawRect>) {
         let Some(rect) = rect else { return };
         let size = ViewRect::new(rect.left, rect.top, rect.right, rect.bottom);
-        if let (Ok(width), Ok(height)) = (u32::try_from(size.width()), u32::try_from(size.height()))
-            && self.shared.store_gui_resize(width, height)
+        // Both sides must fit an `int32`: a size the carrier cannot hold exactly is not recorded wrong.
+        if let (Ok(width), Ok(height)) = (i32::try_from(size.width()), i32::try_from(size.height()))
+            && width >= 0
+            && height >= 0
+            && self
+                .shared
+                .store_gui_resize(width.unsigned_abs(), height.unsigned_abs())
         {
             self.shared.notify();
         }
@@ -112,18 +119,39 @@ impl Class for Frame {
     type Interfaces = (IPlugFrame, tutti_vst3_sys::Steinberg::Linux::IRunLoop);
 }
 
-/// `resizeView`'s body, on the main thread, with the frame's cell borrowed.
+/// The app's answer to a resize, with the frame's cell borrowed for exactly that call: a `resizeView` that
+/// arrives while the app's trait runs cannot be answered by it and is refused (`kResultFalse`, counted in
+/// `refused_while_borrowed`), as the SDK's host refuses one from inside its own window resize
+/// (`editorhost.cpp:408-415`).
+fn ask_app(frame: &Frame, gui: &GuiHost, wanted: &RawRect) -> bool {
+    frame
+        .core
+        .with(&frame.shared, |_| match gui.try_borrow_mut() {
+            Ok(mut gui) => gui.resize_view(
+                frame.shared.id,
+                ViewRect::new(wanted.left, wanted.top, wanted.right, wanted.bottom),
+            ),
+            Err(_) => {
+                frame.shared.refuse_borrowed();
+                false
+            }
+        })
+        .unwrap_or(false)
+}
+
+/// `resizeView`'s body on the main thread, in the order of `editorhost.cpp:396-419`.
 ///
 /// # Safety
 ///
 /// `view` and `new_size` are the plugin's pointers (each null or valid for the call).
 unsafe fn resize(
-    core: &mut Core,
-    shared: &Shared,
+    frame: &Frame,
     view: *mut IPlugView,
     new_size: *mut RawRect,
+    armed: (usize, Option<GuiHost>),
 ) -> tresult {
-    if new_size.is_null() || view.is_null() || core.view == 0 || view as usize != core.view {
+    let (armed_view, gui) = armed;
+    if new_size.is_null() || view.is_null() || armed_view == 0 || view as usize != armed_view {
         return kInvalidArgument;
     }
     // SAFETY: non-null, the plugin's `ViewRect`.
@@ -150,20 +178,10 @@ unsafe fn resize(
     if same(&current) {
         return kResultOk;
     }
-    let Some(gui) = core.gui.clone() else {
+    let Some(gui) = gui else {
         return kResultFalse;
     };
-    let accepted = match gui.try_borrow_mut() {
-        Ok(mut gui) => gui.resize_view(
-            shared.id,
-            ViewRect::new(wanted.left, wanted.top, wanted.right, wanted.bottom),
-        ),
-        Err(_) => {
-            shared.refuse_borrowed();
-            false
-        }
-    };
-    if !accepted {
+    if !ask_app(frame, &gui, &wanted) {
         return kResultFalse;
     }
     let Some(now) = get() else {
@@ -172,7 +190,8 @@ unsafe fn resize(
     if !same(&now) {
         let mut rect = wanted;
         // SAFETY: the plugin's own view; `rect` is the in-parameter. The answer is not the host's to read:
-        // `resizeView` is answered by what the host did.
+        // `resizeView` is answered by what the host did. No cell is borrowed here, so the plugin may ask again
+        // from inside `onSize`.
         unsafe { this.onSize(&mut rect) };
     }
     kResultOk
@@ -184,14 +203,15 @@ impl IPlugFrameTrait for Frame {
             return kResultFalse;
         }
         self.shared.guarded(kResultFalse, || {
-            // SAFETY: the plugin's pointers; `resize` checks them.
+            // SAFETY: the plugin's pointer, null or valid for the call.
             let rect = (!new_size.is_null()).then(|| unsafe { *new_size });
-            // SAFETY: as above.
-            let answer = self.core.with(&self.shared, |core| unsafe {
-                resize(core, &self.shared, view, new_size)
-            });
-            match answer {
-                Some(answer) => answer,
+            // The cell is borrowed only to read what the frame was armed with.
+            let armed = self
+                .core
+                .with(&self.shared, |core| (core.view, core.gui.clone()));
+            match armed {
+                // SAFETY: as above.
+                Some(armed) => unsafe { resize(self, view, new_size, armed) },
                 None => {
                     // A call off the main thread was counted by the cell; the app learns of the size.
                     if !self.shared.is_main_context() {
@@ -207,7 +227,7 @@ impl IPlugFrameTrait for Frame {
 #[cfg(target_os = "linux")]
 mod linux {
     use tutti_vst3_sys::Steinberg::Linux::{
-        FileDescriptor, IEventHandler, IRunLoop, IRunLoopTrait, ITimerHandler, TimerInterval,
+        FileDescriptor, IEventHandler, IRunLoopTrait, ITimerHandler, TimerInterval,
     };
 
     use super::{Frame, kResultFalse, tresult};
@@ -262,7 +282,4 @@ mod linux {
             })
         }
     }
-
-    #[allow(dead_code)]
-    fn _face(_: *mut IRunLoop) {}
 }

@@ -46,10 +46,12 @@ use crate::tresult::{Reading, read};
 
 /// The interfaces the binding has a safe method for, per piece: what `isPlugInterfaceSupported` says
 /// `kResultTrue` to.
-fn supported_interface(iid: &TUID) -> bool {
+fn supported_interface(iid: &TUID, extensions: HostExtensions) -> bool {
+    use tutti_vst3_sys::Steinberg::IPlugViewContentScaleSupport_iid;
     use tutti_vst3_sys::Steinberg::Vst::{
         IAudioPresentationLatency_iid, IAudioProcessor_iid, IComponent_iid, IConnectionPoint_iid,
-        IEditController_iid, IProcessContextRequirements_iid,
+        IContextMenuTarget_iid, IEditController_iid, IParameterFinder_iid,
+        IProcessContextRequirements_iid,
     };
     [
         IComponent_iid,
@@ -58,8 +60,14 @@ fn supported_interface(iid: &TUID) -> bool {
         IConnectionPoint_iid,
         IAudioPresentationLatency_iid,
         IProcessContextRequirements_iid,
+        // The editor: the binding calls `IParameterFinder` and `IPlugViewContentScaleSupport` on a view.
+        IParameterFinder_iid,
+        IPlugViewContentScaleSupport_iid,
     ]
     .contains(iid)
+        // The menu's target is the host's own, handed out for the host's items, once menus are offered.
+        || (iid == &IContextMenuTarget_iid
+            && extensions.contains(HostExtensions::COMPONENT_HANDLER_3))
 }
 
 // ---- attribute lists and messages ----
@@ -547,6 +555,17 @@ impl HostContext {
     }
 }
 
+impl HostContext {
+    /// The plugin has ended: the run loop answers `kNotImplemented` from here and holds nothing.
+    pub(crate) fn end(&self) {
+        #[cfg(target_os = "linux")]
+        {
+            let released = self.run.with(&self.shared, Option::take);
+            drop(released);
+        }
+    }
+}
+
 impl Class for HostContext {
     #[cfg(not(target_os = "linux"))]
     type Interfaces = (IHostApplication, IPlugInterfaceSupport);
@@ -635,12 +654,11 @@ impl IHostApplicationTrait for HostContext {
 impl IPlugInterfaceSupportTrait for HostContext {
     unsafe fn isPlugInterfaceSupported(&self, iid: *const TUID) -> tresult {
         self.shared.guarded(kResultFalse, || {
-            let _ = self.extensions;
             if iid.is_null() {
                 return kInvalidArgument;
             }
             // SAFETY: non-null, the plugin's `TUID`.
-            if supported_interface(unsafe { &*iid }) {
+            if supported_interface(unsafe { &*iid }, self.extensions) {
                 kResultOk
             } else {
                 kResultFalse
@@ -992,8 +1010,11 @@ impl IComponentHandler3Trait for Handler {
                         return std::ptr::null_mut();
                     };
                     drop(host);
-                    s.menus
-                        .make(shared, shared.main, crate::menu::MenuState::new(builder))
+                    s.menus.make(
+                        shared,
+                        shared.main,
+                        crate::menu::MenuState::new(shared, builder),
+                    )
                 })
                 .unwrap_or(std::ptr::null_mut())
         })

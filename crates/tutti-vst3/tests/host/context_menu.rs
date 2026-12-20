@@ -4,20 +4,17 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use tutti_units::ParamId;
-use tutti_vst3::ext::context_menu::{
-    ContextMenuBuilder, ContextMenuItem, HostContextMenu, ItemFlags,
-};
+use tutti_vst3::ext::context_menu::{ContextMenuItem, HostContextMenu, HostMenu, ItemFlags};
 use tutti_vst3::ext::gui::ViewType;
 use tutti_vst3::host::Host;
 use tutti_vst3::plugin::InstanceId;
 use tutti_vst3_test_plugin::{GAIN_CLASS, kind, view_call, view_ext};
 
 use crate::fixture::{Lib, class, host, make_with, marker};
-
-const OK: i32 = 0;
-const FALSE: i32 = 1;
-const INVALID_ARGUMENT: i32 = 2;
-const OUT_OF_MEMORY: i32 = tutti_vst3_sys::Steinberg::kOutOfMemory;
+use tutti_vst3_sys::Steinberg::{
+    kInvalidArgument as INVALID_ARGUMENT, kOutOfMemory as OUT_OF_MEMORY, kResultFalse as FALSE,
+    kResultOk as OK,
+};
 
 #[derive(Default)]
 struct Log {
@@ -45,19 +42,19 @@ impl HostContextMenu for Menus {
         &mut self,
         plugin: InstanceId,
         param: Option<ParamId>,
-    ) -> Option<Box<dyn ContextMenuBuilder>> {
+    ) -> Option<Box<dyn HostMenu>> {
         self.log.borrow_mut().requests.push((plugin, param));
         (!self.refuse).then(|| {
             Box::new(Builder {
                 log: Rc::clone(&self.log),
                 items: self.items.clone(),
                 choose: self.choose,
-            }) as Box<dyn ContextMenuBuilder>
+            }) as Box<dyn HostMenu>
         })
     }
 }
 
-impl ContextMenuBuilder for Builder {
+impl HostMenu for Builder {
     fn host_items(&mut self) -> Vec<ContextMenuItem> {
         self.items.clone()
     }
@@ -90,7 +87,7 @@ fn setup(choose: Option<usize>) -> (Host, Rc<RefCell<Log>>) {
         choose,
         refuse: false,
     };
-    (host().with_context_menu(menus), log)
+    (host().offer_context_menu(menus), log)
 }
 
 fn lib() -> Lib {
@@ -203,8 +200,10 @@ fn the_plugin_adds_and_removes_items_and_bad_ones_are_refused() {
 #[test]
 fn popup_shows_the_hosts_items_then_the_plugins_and_runs_what_was_chosen() {
     for (choose, host_run, plugin_ran) in [
-        (Some(1), vec![101], vec![]),
+        (Some(0), vec![100], vec![]),
+        (Some(1), vec![], vec![]), // "Learn" is disabled: a dismissal
         (Some(2), vec![], vec![5]),
+        (Some(99), vec![], vec![]), // outside the list: a dismissal
         (None, vec![], vec![]),
     ] {
         let lib = lib();
@@ -247,7 +246,7 @@ fn a_host_that_declines_or_is_absent_answers_no_menu() {
         choose: None,
         refuse: true,
     };
-    let _plugin = make_with(&lib, GAIN_CLASS, &host().with_context_menu(menus));
+    let _plugin = make_with(&lib, GAIN_CLASS, &host().offer_context_menu(menus));
     assert_eq!(create(&lib, 7), 0);
     assert_eq!(log.borrow().requests.len(), 1);
 
@@ -308,8 +307,9 @@ fn many_menus_in_a_row_are_served_and_the_registry_is_bounded() {
         log.borrow().dropped >= 30,
         "a released menu's builder is dropped when the next is made"
     );
-    assert!(plugin.parked_objects() <= 8);
-    assert_eq!(plugin.host_events_lost().lost, 0);
+    // An ended menu is parked, never armed for another request.
+    assert!(plugin.parked_objects() >= 30);
+    assert_eq!(plugin.menus_lost().lost, 0);
 }
 
 #[test]
@@ -329,7 +329,8 @@ fn a_menu_is_capped_in_items_and_the_loss_is_counted() {
         lib.view_call(view_call::MENU_ADD_ITEM, 99, 0, 0).0,
         OUT_OF_MEMORY
     );
-    assert_eq!(plugin.host_events_lost().lost, 1);
+    assert_eq!(plugin.menus_lost().lost, 1);
+    assert_eq!(plugin.host_events_lost().lost, 0, "not the command queue's");
 }
 
 #[test]
@@ -356,5 +357,208 @@ fn a_menu_the_plugin_keeps_is_inert_after_the_plugin_is_dropped() {
     assert_eq!(lib.view_call(view_call::MENU_ADD_ITEM, 6, 0, 0).0, FALSE);
     assert_eq!(lib.view_call(view_call::MENU_RELEASE, 0, 0, 0).0, OK);
     assert!(log.borrow().popups.is_empty());
+    drop(module);
+}
+
+#[test]
+fn a_separator_or_a_group_item_may_have_no_target_and_a_selectable_one_may_not() {
+    let lib = lib();
+    let (host, _log) = setup(None);
+    let _plugin = make_with(&lib, GAIN_CLASS, &host);
+    assert_eq!(create(&lib, 7), 1);
+    let add = |tag: i64, flags: ItemFlags| {
+        lib.view_call(
+            view_call::MENU_ADD_ITEM_NULL_TARGET,
+            tag,
+            i64::from(flags.bits()),
+            0,
+        )
+        .0
+    };
+    assert_eq!(add(10, ItemFlags::empty()), INVALID_ARGUMENT);
+    assert_eq!(add(10, ItemFlags::CHECKED), INVALID_ARGUMENT);
+    assert_eq!(add(11, ItemFlags::SEPARATOR), OK);
+    assert_eq!(add(12, ItemFlags::GROUP_START), OK);
+    assert_eq!(add(13, ItemFlags::GROUP_END), OK);
+    assert_eq!(lib.view_call(view_call::MENU_ITEM_COUNT, 0, 0, 0).1.c, 5);
+    for (index, tag, flags) in [
+        (2, 11, ItemFlags::SEPARATOR),
+        (3, 12, ItemFlags::GROUP_START),
+        (4, 13, ItemFlags::GROUP_END),
+    ] {
+        let (answer, record) = lib.view_call(view_call::MENU_GET_ITEM, index, 0, 0);
+        assert_eq!(answer, OK);
+        assert_eq!(
+            (record.c, record.x as i64, record.y as i64),
+            (tag, 0, i64::from(flags.bits())),
+            "flags as given, and no target"
+        );
+    }
+}
+
+#[test]
+fn a_host_item_that_is_disabled_is_not_run_by_the_plugin_either() {
+    let lib = lib();
+    let (host, log) = setup(None);
+    let _plugin = make_with(&lib, GAIN_CLASS, &host);
+    assert_eq!(create(&lib, 7), 1);
+    assert_ne!(
+        lib.view_call(view_call::MENU_EXECUTE_HOST_ITEM, 1, 0, 0).0,
+        OK
+    );
+    assert!(log.borrow().run.is_empty());
+}
+
+#[test]
+fn popup_that_cannot_be_shown_answers_false_and_a_dismissal_answers_ok() {
+    let lib = lib();
+    let (host, log) = setup(None);
+    let plugin = make_with(&lib, GAIN_CLASS, &host);
+    assert_eq!(create(&lib, 7), 1);
+    assert_eq!(
+        lib.view_call(view_call::MENU_POPUP, 1, 2, 0).0,
+        OK,
+        "dismissed"
+    );
+    assert_eq!(log.borrow().popups.len(), 1);
+    assert_eq!(
+        lib.view_call_elsewhere(view_call::MENU_POPUP, 1, 2, 0),
+        FALSE
+    );
+    assert_eq!(plugin.misthreaded(), 1);
+    assert_eq!(
+        log.borrow().popups.len(),
+        1,
+        "never shown off the main thread"
+    );
+}
+
+#[test]
+fn a_menu_asked_for_inside_popup_is_refused_and_counted() {
+    struct Nested {
+        lib: Rc<Lib>,
+        answers: Rc<RefCell<Vec<i32>>>,
+    }
+    impl HostMenu for Nested {
+        fn run_host_item(&mut self, _: i32) -> bool {
+            true
+        }
+        fn popup(&mut self, _: &[ContextMenuItem], _: i32, _: i32) -> Option<usize> {
+            let answer = self.lib.view_call(view_call::MENU_POPUP, 0, 0, 0).0;
+            self.answers.borrow_mut().push(answer);
+            None
+        }
+    }
+    struct Make {
+        lib: Rc<Lib>,
+        answers: Rc<RefCell<Vec<i32>>>,
+    }
+    impl HostContextMenu for Make {
+        fn create_menu(&mut self, _: InstanceId, _: Option<ParamId>) -> Option<Box<dyn HostMenu>> {
+            Some(Box::new(Nested {
+                lib: Rc::clone(&self.lib),
+                answers: Rc::clone(&self.answers),
+            }))
+        }
+    }
+    let lib = Rc::new(lib());
+    let answers = Rc::new(RefCell::new(Vec::new()));
+    let host = host().offer_context_menu(Make {
+        lib: Rc::clone(&lib),
+        answers: Rc::clone(&answers),
+    });
+    let plugin = make_with(&lib, GAIN_CLASS, &host);
+    assert_eq!(create(&lib, 7), 1);
+    assert_eq!(lib.view_call(view_call::MENU_POPUP, 0, 0, 0).0, OK);
+    assert_eq!(*answers.borrow(), [FALSE]);
+    assert_eq!(plugin.refused_while_borrowed(), 1);
+}
+
+#[test]
+fn host_items_past_the_cap_are_cut_and_counted() {
+    let lib = lib();
+    let log = Rc::new(RefCell::new(Log::default()));
+    let menus = Menus {
+        log: Rc::clone(&log),
+        items: (0..100).map(|t| ContextMenuItem::new("Item", t)).collect(),
+        choose: None,
+        refuse: false,
+    };
+    let plugin = make_with(&lib, GAIN_CLASS, &host().offer_context_menu(menus));
+    assert_eq!(create(&lib, 7), 1);
+    assert_eq!(lib.view_call(view_call::MENU_ITEM_COUNT, 0, 0, 0).1.c, 64);
+    assert_eq!(plugin.menus_lost().lost, 36);
+}
+
+#[test]
+fn a_request_with_a_bad_parameter_id_is_refused_and_one_with_no_view_is_for_the_instance() {
+    let lib = lib();
+    let (host, log) = setup(None);
+    let _plugin = make_with(&lib, GAIN_CLASS, &host);
+    assert_eq!(create(&lib, 0x8000_000B), 0, "above 0x7FFFFFFF");
+    assert!(log.borrow().requests.is_empty());
+    // No view was made: the plugin passes a null one, and the request is served for the instance.
+    assert_eq!(create(&lib, 7), 1);
+    assert_eq!(log.borrow().requests.len(), 1);
+}
+
+/// An app that breaks the contract (it drops the plugin from inside `popup`) still releases the menu's
+/// payload on the main thread, as the call returns.
+#[test]
+fn a_plugin_dropped_inside_popup_releases_the_menu_as_the_call_returns() {
+    use tutti_vst3::plugin::{Inactive, Plugin};
+    type Slot = Rc<RefCell<Option<Plugin<Inactive>>>>;
+    struct Dropper {
+        slot: Slot,
+        log: Rc<RefCell<Log>>,
+    }
+    impl HostMenu for Dropper {
+        fn run_host_item(&mut self, _: i32) -> bool {
+            true
+        }
+        fn popup(&mut self, _: &[ContextMenuItem], _: i32, _: i32) -> Option<usize> {
+            drop(self.slot.borrow_mut().take());
+            assert_eq!(
+                self.log.borrow().dropped,
+                0,
+                "this builder is still running"
+            );
+            None
+        }
+    }
+    impl Drop for Dropper {
+        fn drop(&mut self) {
+            self.log.borrow_mut().dropped += 1;
+        }
+    }
+    struct Make {
+        slot: Slot,
+        log: Rc<RefCell<Log>>,
+    }
+    impl HostContextMenu for Make {
+        fn create_menu(&mut self, _: InstanceId, _: Option<ParamId>) -> Option<Box<dyn HostMenu>> {
+            Some(Box::new(Dropper {
+                slot: Rc::clone(&self.slot),
+                log: Rc::clone(&self.log),
+            }))
+        }
+    }
+    let lib = lib();
+    let log = Rc::new(RefCell::new(Log::default()));
+    let slot: Slot = Rc::new(RefCell::new(None));
+    let host = host().offer_context_menu(Make {
+        slot: Rc::clone(&slot),
+        log: Rc::clone(&log),
+    });
+    let module = lib.open();
+    let plugin = module
+        .factory(marker())
+        .create_plugin(&class(GAIN_CLASS), &host, None)
+        .expect("create the plugin");
+    *slot.borrow_mut() = Some(plugin);
+    assert_eq!(create(&lib, 7), 1);
+    let _ = lib.view_call(view_call::MENU_POPUP, 0, 0, 0);
+    assert!(slot.borrow().is_none());
+    assert_eq!(log.borrow().dropped, 1, "released on the main thread");
     drop(module);
 }

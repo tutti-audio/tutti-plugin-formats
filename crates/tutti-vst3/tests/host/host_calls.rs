@@ -513,6 +513,32 @@ fn plug_interface_support_is_the_list_the_binding_has_safe_methods_for() {
 }
 
 #[test]
+fn the_editor_interfaces_are_supported_and_the_menu_target_only_when_menus_are_offered() {
+    let (lib, _plugin) = plain();
+    let ask = |lib: &Lib, index: i64| {
+        lib.host_call(host_call::CTX_IS_PLUG_INTERFACE_SUPPORTED, index, 0.0)
+            .0
+    };
+    assert_eq!(ask(&lib, 10), kResultOk, "IParameterFinder");
+    assert_eq!(ask(&lib, 11), kResultOk, "IPlugViewContentScaleSupport");
+    assert_eq!(ask(&lib, 12), kResultFalse, "no menus offered");
+
+    struct Menus;
+    impl tutti_vst3::ext::context_menu::HostContextMenu for Menus {
+        fn create_menu(
+            &mut self,
+            _: tutti_vst3::plugin::InstanceId,
+            _: Option<tutti_vst3::tutti_units::ParamId>,
+        ) -> Option<Box<dyn tutti_vst3::ext::context_menu::HostMenu>> {
+            None
+        }
+    }
+    let lib = Lib::new();
+    let _plugin = make_with(&lib, GAIN_CLASS, &host().offer_context_menu(Menus));
+    assert_eq!(ask(&lib, 12), kResultOk, "IContextMenuTarget");
+}
+
+#[test]
 fn create_instance_makes_messages_and_attribute_lists_and_refuses_other_classes() {
     let (lib, _plugin) = plain();
     let (answer, record) = lib.host_call(host_call::CTX_CREATE_ATTRIBUTE_LIST, 0, 0.0);

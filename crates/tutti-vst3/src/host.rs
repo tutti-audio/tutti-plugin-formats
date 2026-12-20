@@ -146,7 +146,7 @@ impl Host {
     ///
     /// The host, and so the plugins made with it, are `!Send`: the trait object lives on the main thread.
     #[must_use]
-    pub fn with_gui(mut self, gui: impl HostGui + 'static) -> Host {
+    pub fn offer_gui(mut self, gui: impl HostGui + 'static) -> Host {
         self.gui = Some(Rc::new(RefCell::new(gui)));
         self
     }
@@ -154,7 +154,7 @@ impl Host {
     /// Registers the app's context menus: the [`HostContextMenu`] `IComponentHandler3::createContextMenu`
     /// calls. It offers [`HostExtensions::COMPONENT_HANDLER_3`].
     #[must_use]
-    pub fn with_context_menu(mut self, menu: impl HostContextMenu + 'static) -> Host {
+    pub fn offer_context_menu(mut self, menu: impl HostContextMenu + 'static) -> Host {
         self.context_menu = Some(Rc::new(RefCell::new(menu)));
         self.extensions |= HostExtensions::COMPONENT_HANDLER_3;
         self
@@ -204,7 +204,7 @@ bitflags! {
         /// `IComponentHandler2`: read [`Changed::STATE_DIRTY`], [`HostEvent::OpenEditor`] and the group-edit
         /// events.
         const COMPONENT_HANDLER_2 = 1;
-        /// `IComponentHandler3`: the plugin may ask for a context menu. [`Host::with_context_menu`] sets it.
+        /// `IComponentHandler3`: the plugin may ask for a context menu. [`Host::offer_context_menu`] sets it.
         const COMPONENT_HANDLER_3 = 1 << 1;
         /// `IComponentHandlerBusActivation`: read [`HostEvent::RequestBusActivation`].
         const BUS_ACTIVATION = 1 << 2;

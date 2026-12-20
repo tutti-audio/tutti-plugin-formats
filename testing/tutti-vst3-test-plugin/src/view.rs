@@ -87,6 +87,10 @@ pub mod view_fault {
     /// Linux only: `removed` does not unregister the timers and descriptors the view registered (it drops the
     /// plugin's own references to the handlers, so the host must release them at the view's end).
     pub const RL_KEEP_ON_REMOVED: u64 = 1 << 16;
+    /// Linux only: the component, while it is released, registers a timer (slot 0, 20 ms) on the host
+    /// context's run loop and records the answer as a `VIEW_RUN_LOOP` record (`a` 1, `c` the source 1, `y`
+    /// the `tresult`). A registration the host took is unregistered at once.
+    pub const RL_REGISTER_ON_RELEASE: u64 = 1 << 17;
 }
 
 /// The kinds of `tutti_test_view_call`, which run on the calling thread. Every call answers its `tresult`

@@ -4,7 +4,7 @@
 //! The plugin draws its own view and the host gives it a parent window to draw into (`attached`). The plugin
 //! side is [`PluginGui`]; the host side is the `IPlugFrame` the binding gives the view, whose one call,
 //! `resizeView`, answers through the app's [`HostGui`], registered with
-//! [`Host::with_gui`](crate::host::Host::with_gui).
+//! [`Host::offer_gui`](crate::host::Host::offer_gui).
 //!
 //! # Using it
 //!
@@ -26,9 +26,22 @@
 //!    [`focus`](PluginGui::focus), [`wheel`](PluginGui::wheel), [`key_down`](PluginGui::key_down) and
 //!    [`key_up`](PluginGui::key_up) pass the user's input on, and [`param_at`](PluginGui::param_at) asks
 //!    which parameter is under a point.
-//! 6. [`destroy`](PluginGui::destroy) ends the view; dropping the [`Plugin`](crate::plugin::Plugin) does it
+//! 6. On Linux, offer [`HostExtensions::RUN_LOOP`](crate::host::HostExtensions::RUN_LOOP) and drive
+//!    [`Plugin::run_loop`](crate::plugin::Plugin::run_loop): without it a plugin's editor timers and
+//!    descriptors (every VSTGUI and JUCE editor) do nothing (see [`Linux`](#linux)).
+//! 7. [`destroy`](PluginGui::destroy) ends the view; dropping the [`Plugin`](crate::plugin::Plugin) does it
 //!    too, before the controller is released ("life time … never exceed the life time of this controller",
 //!    `ivsteditcontroller.h:534-538`).
+//!
+//! # Linux
+//!
+//! "On Linux the host has to provide" `IRunLoop` (`iplugview.h:260-266`): the frame answers it, and so does the
+//! host context a plugin gets at `initialize`. Both need
+//! [`HostExtensions::RUN_LOOP`](crate::host::HostExtensions::RUN_LOOP) to be offered; without it every
+//! registration answers `kNotImplemented` and the editor's timers never run. The app drives the registrations
+//! with [`ext::run_loop`](crate::ext::run_loop). The run loop of the *factory's* context
+//! (`IPlugFactory3::setHostContext`, `iplugview.h:270-272`) is **missing work**, like Wayland: it is not
+//! served, so a plugin that wants timers before it has an instance finds none.
 //!
 //! # The window
 //!
@@ -51,17 +64,19 @@
 //! `getSize` before `onSize` answers the old size, and a plugin that wants a new one calls
 //! `IPlugFrame::resizeView`, whose answer the app gives with [`HostGui::resize_view`]: the binding compares
 //! the size with `getSize`, calls the trait, and calls `onSize` itself when the view is still not at the
-//! size, in the same call stack, as the header orders it (`iplugview.h:113-120`). A `resizeView` from inside
-//! `onSize` is refused (`kResultFalse`, counted in
-//! [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed)); one from `attached` is
-//! the plugin's first size and is answered as any other. A `resizeView` from another thread is refused,
+//! size, in the same call stack, as the header orders it (`iplugview.h:113-120`). As in the SDK's host
+//! (`editorhost.cpp:408-415`) only the app's own resize is guarded: a `resizeView` from inside `onSize` or
+//! `attached` is answered like any other (one for the size the view has answers `kResultTrue`), and one that
+//! arrives while [`HostGui::resize_view`] runs cannot re-enter it and answers `kResultFalse`, counted in
+//! [`Plugin::refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed). A `resizeView` before
+//! the view is attached goes to the app too. A `resizeView` from another thread is refused,
 //! counted in [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded), and its size recorded in
 //! [`Notices::gui`](crate::host::Notices::gui).
 //!
 //! # Errors
 //!
 //! [`ErrorKind::InvalidInput`] is a call the binding refuses without calling the plugin: a view that does
-//! not exist or exists already, a window of the wrong kind, a rect of negative size, a key the `char16` of
+//! not exist or exists already, size, focus, wheel and key calls before the view is attached, a window of the wrong kind, a rect of negative size, a key the `char16` of
 //! VST 3 cannot hold. [`ErrorKind::Refused`] is the plugin declining, and [`ErrorKind::Malformed`] the plugin
 //! breaking the spec: a `tresult` outside the set, a rect of negative size, a parameter id above
 //! `0x7FFFFFFF`.
@@ -141,7 +156,8 @@ use crate::tresult::{Reading, read, refusal};
 /// A rectangle in the view's own coordinates (`ViewRect`, `iplugview.h:104-113`): pixels, physical on
 /// Windows and Linux and logical on macOS (`iplugview.h:98-100`).
 ///
-/// The fields are public and the type holds no invariant: a rect the binding takes from the app or the plugin
+/// The fields are public and the type is not `non_exhaustive`: it mirrors a 16-byte C struct that cannot grow.
+/// It holds no invariant: a rect the binding takes from the app or the plugin
 /// is checked where it crosses ([`is_valid`](Self::is_valid)).
 ///
 /// # Examples
@@ -360,7 +376,7 @@ impl GuiNotices {
 /// The app's answer to a plugin's request to resize its view, called on the instance's main thread inside
 /// the plugin's call.
 ///
-/// Register it with [`Host::with_gui`](crate::host::Host::with_gui) before the plugin is made. Every call
+/// Register it with [`Host::offer_gui`](crate::host::Host::offer_gui) before the plugin is made. Every call
 /// carries the [`InstanceId`] of the plugin that made it. A call made on another thread does not reach the
 /// trait (see [`GuiNotices`]), and a call made while the trait is running answers `kResultFalse` without
 /// calling it. The trait must not call the plugin that is calling it.
@@ -437,7 +453,6 @@ impl GuiSlot {
             );
         }
         state.frame.end(main);
-        let touched = state.frame.count_touched();
         let ViewState {
             view,
             frame,
@@ -446,7 +461,9 @@ impl GuiSlot {
         } = state;
         drop(view);
         drop(window);
-        retire(Some(shared.lot()), frame, touched);
+        // A plugin thread may be inside `resizeView` as the view ends, and a plugin that never `addRef`ed
+        // the frame has left no trace of it: the frame is always parked, never freed before the module.
+        retire(Some(shared.lot()), frame, true);
     }
 }
 
@@ -549,6 +566,16 @@ impl<'a, C: Main> PluginGui<'a, C> {
             .ok_or_else(|| invalid(operation, "no view was created"))
     }
 
+    /// The view, once it is attached: the SDK's host sends size, focus, wheel and key calls only to an
+    /// attached view, and a view may use the window it has not been given.
+    fn attached_view(&self, operation: Operation) -> Result<&ComPtr<IPlugView>, Error> {
+        match &self.slot.view {
+            Some(state) if state.attached => Ok(&state.view),
+            Some(_) => Err(invalid(operation, "the view is not attached")),
+            None => Err(invalid(operation, "no view was created")),
+        }
+    }
+
     /// Whether a view exists: [`create`](Self::create) made one and [`destroy`](Self::destroy) has not
     /// ended it.
     #[must_use]
@@ -604,13 +631,18 @@ impl<'a, C: Main> PluginGui<'a, C> {
             });
         let frame = match shared.lot().take::<PinnedWrapper<Frame>>() {
             Some(frame) => {
-                frame.rearm(
+                match frame.rearm(
                     main,
                     core,
                     #[cfg(target_os = "linux")]
                     run,
-                );
-                frame
+                ) {
+                    Ok(()) => frame,
+                    Err(_) => {
+                        retire(Some(shared.lot()), frame, true);
+                        return Err(Error::malformed(op, "a parked frame was busy"));
+                    }
+                }
             }
             None => Frame::new(
                 shared,
@@ -628,8 +660,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
         let r = unsafe { view.setFrame(face) };
         if read(r) != Reading::Ok {
             frame.end(main);
-            let touched = frame.count_touched();
-            retire(Some(shared.lot()), frame, touched);
+            retire(Some(shared.lot()), frame, true);
             return Err(refusal(op, r, "the plugin refused the view's frame"));
         }
         let address = view.as_ptr() as usize;
@@ -674,14 +705,19 @@ impl<'a, C: Main> PluginGui<'a, C> {
     ///
     /// [`ErrorKind::InvalidInput`] before [`create`](Self::create), when the view is attached already, when
     /// the window gives no handle or its handle is not of the kind this OS embeds;
-    /// [`ErrorKind::Unsupported`] for a Wayland window; the plugin's refusal of `attached`
-    /// ([`ErrorKind::Refused`], [`ErrorKind::Malformed`] for a `tresult` outside the set).
+    /// [`ErrorKind::Unsupported`] for a Wayland window, and when the plugin does not support the platform
+    /// type of the window (`isPlatformTypeSupported` is asked first, as the SDK's host does,
+    /// `editorhost.cpp:353-358`); the plugin's refusal of `attached` (the kinds of
+    /// [`refusal`](crate::Error): [`ErrorKind::Refused`], [`ErrorKind::Malformed`] for a `tresult` outside
+    /// the set, and the ones a `tresult` such as `kNotImplemented` maps to).
     pub fn set_parent(&mut self, window: impl HasWindowHandle + 'static) -> Result<(), Error> {
         let op = Operation::ViewAttach;
         let view = self.view(op)?.clone();
         if self.is_attached() {
             return Err(invalid(op, "the view is attached already"));
         }
+        // The window is boxed first: the handle is read from where the window will stay.
+        let window: Box<dyn HasWindowHandle> = Box::new(window);
         let raw = window
             .window_handle()
             .map_err(|e| {
@@ -689,6 +725,14 @@ impl<'a, C: Main> PluginGui<'a, C> {
             })?
             .as_raw();
         let (platform, parent) = parent_of(op, raw)?;
+        // SAFETY: `[UI-thread]`; the string is NUL-terminated and static.
+        if read(unsafe { view.isPlatformTypeSupported(platform.c_str().as_ptr()) }) != Reading::Ok {
+            return Err(Error::new(
+                op,
+                ErrorKind::Unsupported,
+                "the plugin does not support the window's platform type",
+            ));
+        }
         // SAFETY: `[UI-thread]`; the parent is the window's own native handle, kept alive below, and the type
         // string is NUL-terminated and static.
         let r = unsafe { view.attached(parent, platform.c_str().as_ptr()) };
@@ -697,7 +741,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
         }
         if let Some(state) = &mut self.slot.view {
             state.attached = true;
-            state.window = Some(Box::new(window));
+            state.window = Some(window);
         }
         Ok(())
     }
@@ -726,11 +770,12 @@ impl<'a, C: Main> PluginGui<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] before [`create`](Self::create) or for a rect of negative size; the
-    /// plugin's refusal ([`ErrorKind::Refused`], [`ErrorKind::Malformed`] for a `tresult` outside the set).
+    /// [`ErrorKind::InvalidInput`] before [`create`](Self::create), before the view is attached, or for a rect
+    /// of negative size; the plugin's refusal ([`ErrorKind::Refused`], [`ErrorKind::Malformed`] for a `tresult`
+    /// outside the set).
     pub fn set_size(&mut self, size: ViewRect) -> Result<(), Error> {
         let op = Operation::ViewSetSize;
-        let view = self.view(op)?;
+        let view = self.attached_view(op)?;
         if !size.is_valid() {
             return Err(invalid(op, "the rect has a negative side"));
         }
@@ -783,18 +828,19 @@ impl<'a, C: Main> PluginGui<'a, C> {
         }
     }
 
-    /// Tells the view it has the keyboard focus, or has lost it (`onFocus`).
+    /// Tells the view it has the keyboard focus, or has lost it (`onFocus`). Nothing is sent to a view that is
+    /// not attached.
     pub fn focus(&mut self, state: bool) {
-        if let Ok(view) = self.view(Operation::ViewSize) {
+        if let Ok(view) = self.attached_view(Operation::ViewSize) {
             // SAFETY: `[UI-thread]`.
             unsafe { view.onFocus(u8::from(state)) };
         }
     }
 
     /// Sends the mouse wheel (`onWheel`): true when the plugin handled it. A distance that is not finite is
-    /// not sent and answers false.
+    /// not sent and answers false, as does a view that is not attached.
     pub fn wheel(&mut self, distance: f32) -> bool {
-        let Ok(view) = self.view(Operation::ViewSize) else {
+        let Ok(view) = self.attached_view(Operation::ViewSize) else {
             return false;
         };
         if !distance.is_finite() {
@@ -806,7 +852,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
 
     fn key(&mut self, event: &KeyboardEvent, down: bool) -> Result<bool, Error> {
         let op = Operation::ViewKey;
-        let view = self.view(op)?;
+        let view = self.attached_view(op)?;
         let raw = keys::raw(event)?;
         // SAFETY: `[UI-thread]`; the three numbers are plain values.
         let r = unsafe {
@@ -830,8 +876,8 @@ impl<'a, C: Main> PluginGui<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] before [`create`](Self::create) or for a character outside the Basic
-    /// Multilingual Plane or several characters (a `char16` is one unit), with [`Operation::ViewKey`];
+    /// [`ErrorKind::InvalidInput`] before [`create`](Self::create), before the view is attached, or for a
+    /// character outside the Basic Multilingual Plane or several characters (a `char16` is one unit), with [`Operation::ViewKey`];
     /// [`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`; [`ErrorKind::Malformed`] for a
     /// `tresult` outside the set.
     pub fn key_down(&mut self, event: &KeyboardEvent) -> Result<bool, Error> {

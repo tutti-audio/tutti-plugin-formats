@@ -92,6 +92,40 @@ fn rec(op: i64, slot: i64, source: i64, x: f64, r: tresult) {
     push(kind::VIEW_RUN_LOOP, op, slot, source, x, f64::from(r));
 }
 
+/// The component's release (`Comp::drop`) under [`view_fault::RL_REGISTER_ON_RELEASE`]: asks the host
+/// context's run loop for a timer, records the answer and keeps nothing.
+pub(crate) fn register_on_release() {
+    let Some(host) = RELEASE_HOST
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+    else {
+        return;
+    };
+    // SAFETY: the plugin's own reference keeps the host context alive.
+    unsafe {
+        let Some(rl) = host.0.cast::<IRunLoop>() else {
+            return;
+        };
+        let r = register_timer(0, 20, 1, &rl);
+        if r == kResultOk {
+            unregister_timer(0, &rl, 1, false);
+        }
+    }
+}
+
+/// The host context kept past `terminate` for [`register_on_release`] (the slots are cleared there).
+static RELEASE_HOST: Mutex<Option<Held<FUnknown>>> = Mutex::new(None);
+
+/// `terminate` under [`view_fault::RL_REGISTER_ON_RELEASE`]: keeps a reference to the host context.
+pub(crate) fn keep_host_for_release() {
+    if fault(view_fault::RL_REGISTER_ON_RELEASE)
+        && let Some(host) = host_get()
+    {
+        *RELEASE_HOST.lock().unwrap_or_else(PoisonError::into_inner) = Some(Held(host));
+    }
+}
+
 /// The slot's timer handler, made if it is not there.
 unsafe fn ensure_timer(slot: usize) -> *mut ITimerHandler {
     let mut g = state();

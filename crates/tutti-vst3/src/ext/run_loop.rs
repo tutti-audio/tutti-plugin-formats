@@ -10,8 +10,9 @@
 //! The run loop is reached from two objects of the plugin's instance: the host context passed to
 //! `initialize` (so a plugin without an editor has one, `iplugview.h:270-271`) and the `IPlugFrame` of a view.
 //! Both need [`HostExtensions::RUN_LOOP`](crate::host::HostExtensions::RUN_LOOP) to be offered; without it
-//! every call answers `kNotImplemented`. The factory's context has none: a run loop shared by every plugin
-//! of a path would have no instance to attribute a timer to.
+//! every call answers `kNotImplemented`. The run loop of the factory's context (`setHostContext`,
+//! `iplugview.h:270-272`) is **missing work**, like Wayland: a run loop shared by every plugin of a path has
+//! no instance to attribute a timer to, so it needs a design of its own.
 //!
 //! # Using it
 //!
@@ -235,7 +236,6 @@ pub(crate) unsafe fn register_timer(
             // The same handler again: its period is replaced, its registration stays.
             own.period = period;
             own.next_due = next_due;
-            own.owner = owner;
         } else {
             let id = tables.id();
             tables.timers.push(TimerReg {
@@ -268,6 +268,7 @@ pub(crate) unsafe fn unregister_timer(
     if handler.is_null() {
         return kInvalidArgument;
     }
+    // The handlers go out of the cell and the tables before they are released: a release may call the host.
     let removed = cell.with(shared, |registrar| {
         let Some(registrar) = registrar else {
             return Err(kNotImplemented);
@@ -276,23 +277,25 @@ pub(crate) unsafe fn unregister_timer(
             shared.refuse_borrowed();
             return Err(kResultFalse);
         };
-        // The handler is released here, on the main thread, after the table is free again.
         let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut tables.timers)
             .into_iter()
             .partition(|t| t.handler.as_ptr() != handler);
         tables.timers = kept;
-        drop(tables);
-        let found = !gone.is_empty();
-        drop(gone);
-        Ok(found)
+        Ok(gone)
     });
     match removed {
-        Some(Ok(true)) => {
-            raise(shared, Changed::TIMERS);
-            kResultOk
+        Some(Ok(gone)) => {
+            let found = !gone.is_empty();
+            drop(gone);
+            if found {
+                raise(shared, Changed::TIMERS);
+                kResultOk
+            } else {
+                kResultFalse
+            }
         }
-        Some(Ok(false)) | None => kResultFalse,
         Some(Err(refusal)) => refusal,
+        None => kResultFalse,
     }
 }
 
@@ -370,18 +373,21 @@ pub(crate) unsafe fn unregister_fd(
             .into_iter()
             .partition(|f| f.handler.as_ptr() != handler);
         tables.fds = kept;
-        drop(tables);
-        let found = !gone.is_empty();
-        drop(gone);
-        Ok(found)
+        Ok(gone)
     });
     match removed {
-        Some(Ok(true)) => {
-            raise(shared, Changed::FDS);
-            kResultOk
+        Some(Ok(gone)) => {
+            let found = !gone.is_empty();
+            drop(gone);
+            if found {
+                raise(shared, Changed::FDS);
+                kResultOk
+            } else {
+                kResultFalse
+            }
         }
-        Some(Ok(false)) | None => kResultFalse,
         Some(Err(refusal)) => refusal,
+        None => kResultFalse,
     }
 }
 
