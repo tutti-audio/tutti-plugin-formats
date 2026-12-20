@@ -1633,7 +1633,7 @@ impl Inner {
             min_frames: ready.min,
             max_frames: ready.max,
             capacity: ready.capacity,
-            state: Mutex::new(RoleState {
+            state: Mutex::new_initialized(RoleState {
                 gone: false,
                 processing: false,
                 next_steady: None,
