@@ -61,7 +61,7 @@ clap-sys = "0.6"
 # VST 3's C++ ABI: raw bindings generated from the SDK 3.8.0 headers, pinned by revision of their repository.
 tutti-vst3-sys = { git = "https://github.com/tutti-audio/tutti-vst3-sys", rev = "3f3a24bea6405b7ff3a4dc191d1a3847b2b6cafa", version = "0.1.0" }
 # ARA's C ABI: raw bindings generated from the SDK 2.3 headers, pinned by revision of their repository.
-tutti-ara-sys = { git = "https://github.com/tutti-audio/tutti-ara-sys", rev = "b961ad0247d8203207ea09ec75c71a128744ea2e", version = "0.1.0" }
+tutti-ara-sys = { git = "https://github.com/tutti-audio/tutti-ara-sys", rev = "90db7c796c09b5d20b1e95f4ff7c8b5d9357d360", version = "0.1.0" }
 raw-window-handle = { version = "0.6", features = ["std"] }
 # The keys a view is sent: `keyboard-types`, the W3C event shapes every windowing crate speaks.
 keyboard-types = { version = "0.8.3", default-features = false, features = ["std"] }
