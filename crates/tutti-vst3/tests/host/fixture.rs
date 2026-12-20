@@ -1,0 +1,381 @@
+//! A private copy of the test plugin's library inside a per-OS VST 3 bundle, what a test reads from the
+//! library, and the rigs the tests start from.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use libloading::Library;
+use tutti_buffers::{Float, MaxBlock};
+use tutti_rt_main_thread::MainThreadMarker;
+use tutti_units::{SampleRate, Samples};
+use tutti_vst3::events::EventCapacity;
+use tutti_vst3::factory::Factory;
+use tutti_vst3::host::Host;
+use tutti_vst3::id::ClassId;
+use tutti_vst3::module::Module;
+use tutti_vst3::param_changes::ChangeCapacity;
+use tutti_vst3::plugin::{Active, Inactive, Plugin, Processor};
+use tutti_vst3::process::ProcessSetup;
+use tutti_vst3_test_plugin::{Counts, Record, ext};
+
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+/// The frames of a block.
+pub(crate) const FRAMES: usize = 64;
+/// The largest block of a setup.
+pub(crate) const MAX_BLOCK: usize = 256;
+/// The rate of a setup.
+pub(crate) const RATE: f64 = 48_000.0;
+
+/// The newest modification time under `path`, files only.
+fn newest_source(path: &Path) -> std::time::SystemTime {
+    let mut newest = std::time::UNIX_EPOCH;
+    for entry in std::fs::read_dir(path).expect("read the test plugin's sources") {
+        let path = entry.expect("a directory entry").path();
+        let modified = if path.is_dir() {
+            newest_source(&path)
+        } else {
+            modified(&path)
+        };
+        newest = newest.max(modified);
+    }
+    newest
+}
+
+fn modified(path: &Path) -> std::time::SystemTime {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .expect("a modification time")
+}
+
+/// The built library, which must be newer than every source of the test plugin: a library older than its
+/// sources is an image of some earlier commit, and the tests would run against that.
+fn built_library() -> PathBuf {
+    let library = find_built_library();
+    let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testing/tutti-vst3-test-plugin");
+    let sources = newest_source(&plugin.join("src")).max(modified(&plugin.join("Cargo.toml")));
+    assert!(
+        modified(&library) >= sources,
+        "{} is older than the test plugin's sources: rebuild it with `cargo build -p tutti-vst3-test-plugin`",
+        library.display()
+    );
+    library
+}
+
+fn find_built_library() -> PathBuf {
+    let exe = std::env::current_exe().expect("the test executable's path");
+    let name = format!(
+        "{}tutti_vst3_test_plugin{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    // The library sits in the profile directory, above the directory the test executable is built in.
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join(&name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "{name} is not above {}: build it (`cargo build -p tutti-vst3-test-plugin`) before the tests",
+                exe.display()
+            )
+        })
+}
+
+/// The architecture directory of a bundle on this OS, as the VST 3 bundle layout names it.
+fn architecture() -> &'static str {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => "x86_64-linux",
+        ("linux", "aarch64") => "aarch64-linux",
+        ("windows", "x86_64") => "x86_64-win",
+        ("windows", "aarch64") => "arm64-win",
+        _ => "unused-on-this-os",
+    }
+}
+
+/// The binary of the bundle `bundle` named `name`, by the layout of this OS (spelled out here, so a test can
+/// check the library's own reading of it against it).
+pub(crate) fn binary_in(bundle: &Path, name: &str) -> PathBuf {
+    let contents = bundle.join("Contents");
+    if cfg!(target_os = "macos") {
+        contents.join("MacOS").join(name)
+    } else if cfg!(windows) {
+        contents.join(architecture()).join(format!("{name}.vst3"))
+    } else {
+        contents.join(architecture()).join(format!("{name}.so"))
+    }
+}
+
+/// The bundle's name (and the executable's, on macOS).
+pub(crate) const BUNDLE: &str = "TuttiTest";
+
+/// The test plugin's library, copied into a bundle of its own and loaded a second time by the test, so the
+/// test reads the plugin's records and sets its script on the very image the host loads (one path is one
+/// image).
+pub(crate) struct Lib {
+    pub(crate) dir: PathBuf,
+    pub(crate) bundle: PathBuf,
+    pub(crate) binary: PathBuf,
+    library: Library,
+}
+
+impl Lib {
+    /// A bundle holding a copy of the plugin.
+    pub(crate) fn new() -> Lib {
+        Lib::with_bytes(|_| {})
+    }
+
+    /// A bundle holding a copy of the plugin whose bytes `patch` rewrites.
+    pub(crate) fn with_bytes(patch: impl FnOnce(&mut Vec<u8>)) -> Lib {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "tutti-vst3-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let bundle = dir.join(format!("{BUNDLE}.vst3"));
+        let binary = binary_in(&bundle, BUNDLE);
+        std::fs::create_dir_all(binary.parent().expect("the binary has a directory"))
+            .expect("a bundle directory");
+        #[cfg(target_os = "macos")]
+        std::fs::write(
+            bundle.join("Contents").join("Info.plist"),
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n\
+                 <key>CFBundleExecutable</key><string>{BUNDLE}</string>\n\
+                 <key>CFBundleIdentifier</key><string>invalid.tutti.test</string>\n\
+                 <key>CFBundlePackageType</key><string>BNDL</string>\n</dict></plist>\n"
+            ),
+        )
+        .expect("an Info.plist");
+        let mut bytes = std::fs::read(built_library()).expect("read the test plugin");
+        patch(&mut bytes);
+        std::fs::write(&binary, bytes).expect("write the test plugin");
+        // SAFETY: loading the test plugin runs the initializers of a Rust library, which do nothing.
+        let library = unsafe { Library::new(&binary) }.expect("load the copy");
+        let lib = Lib {
+            dir,
+            bundle,
+            binary,
+            library,
+        };
+        lib.reset();
+        lib
+    }
+
+    /// Opens the bundle as the host binding does.
+    pub(crate) fn open(&self) -> Module {
+        Module::open(marker(), &self.bundle).expect("open the test plugin's bundle")
+    }
+
+    fn symbol<T: Copy>(&self, name: &[u8]) -> T {
+        // SAFETY: every caller names one of the plugin's `tutti_test_*` functions and gives its exact type.
+        unsafe { *self.library.get::<T>(name).expect("a test symbol") }
+    }
+
+    /// What the plugin recorded since the last call, oldest first.
+    pub(crate) fn records(&self) -> Vec<Record> {
+        let take: unsafe extern "C" fn(*mut Record) -> bool = self.symbol(b"tutti_test_take_record\0");
+        let mut all = Vec::new();
+        let mut r = Record::default();
+        // SAFETY: `r` is a writable `Record`.
+        while unsafe { take(&raw mut r) } {
+            all.push(r);
+        }
+        all
+    }
+
+    /// The records of one kind (the others are discarded).
+    pub(crate) fn of_kind(&self, kind: u32) -> Vec<Record> {
+        self.records()
+            .into_iter()
+            .filter(|r| r.kind == kind)
+            .collect()
+    }
+
+    /// The oldest text a `TEXT` record announced, as UTF-16 units.
+    pub(crate) fn take_text(&self) -> Option<Vec<u16>> {
+        let take: unsafe extern "C" fn(*mut u16, u32) -> i32 = self.symbol(b"tutti_test_take_text\0");
+        let mut buf = vec![0u16; 1024];
+        // SAFETY: `buf` is writable for the `cap` units given.
+        let n = unsafe { take(buf.as_mut_ptr(), 1024) };
+        let n = usize::try_from(n).ok()?;
+        buf.truncate(n.min(1024));
+        Some(buf)
+    }
+
+    pub(crate) fn counts(&self) -> Counts {
+        let counts: unsafe extern "C" fn(*mut Counts) = self.symbol(b"tutti_test_counts\0");
+        let mut c = Counts::default();
+        // SAFETY: `c` is a writable `Counts`.
+        unsafe { counts(&raw mut c) };
+        c
+    }
+
+    /// The thread id the records of the calling thread carry.
+    pub(crate) fn current_thread(&self) -> u64 {
+        let f: extern "C" fn() -> u64 = self.symbol(b"tutti_test_current_thread\0");
+        f()
+    }
+
+    /// Chooses the optional interfaces and modes (`ext` bits).
+    pub(crate) fn set_exts(&self, bits: u32) {
+        let f: extern "C" fn(u32) = self.symbol(b"tutti_test_set_exts\0");
+        f(bits);
+    }
+
+    /// Chooses the malformed answers (`fault` bits).
+    pub(crate) fn set_fault(&self, bits: u32) {
+        let f: extern "C" fn(u32) = self.symbol(b"tutti_test_set_fault\0");
+        f(bits);
+    }
+
+    /// Overrides the `tresult` of the call `call` (`NO_OVERRIDE` undoes it).
+    pub(crate) fn set_result(&self, call: u32, tresult: i32) {
+        let f: extern "C" fn(u32, i32) = self.symbol(b"tutti_test_set_result\0");
+        f(call, tresult);
+    }
+
+    pub(crate) fn set_latency(&self, samples: u32) {
+        let f: extern "C" fn(u32) = self.symbol(b"tutti_test_set_latency\0");
+        f(samples);
+    }
+
+    pub(crate) fn set_tail(&self, samples: u32) {
+        let f: extern "C" fn(u32) = self.symbol(b"tutti_test_set_tail\0");
+        f(samples);
+    }
+
+    /// Restores the default script.
+    pub(crate) fn reset(&self) {
+        let f: extern "C" fn() = self.symbol(b"tutti_test_reset\0");
+        f();
+    }
+
+    /// The class id the plugin reports for `index` (`class::*`).
+    pub(crate) fn class_tuid(&self, index: u32) -> [u8; 16] {
+        let f: unsafe extern "C" fn(u32, *mut u8) -> bool = self.symbol(b"tutti_test_class_tuid\0");
+        let mut out = [0u8; 16];
+        // SAFETY: `out` is 16 writable bytes.
+        assert!(unsafe { f(index, out.as_mut_ptr()) }, "a class index");
+        out
+    }
+
+    /// Makes the plugin call the host from the calling thread: the `tresult` and the `HOST_CALL` record.
+    pub(crate) fn host_call(&self, kind: u32, a: i64, b: f64) -> (i32, Record) {
+        let f: unsafe extern "C" fn(u32, i64, f64, *mut Record) -> i32 =
+            self.symbol(b"tutti_test_host_call\0");
+        let mut r = Record::default();
+        // SAFETY: `r` is a writable `Record`.
+        let t = unsafe { f(kind, a, b, &raw mut r) };
+        (t, r)
+    }
+
+    /// The same, on a thread of its own.
+    pub(crate) fn host_call_elsewhere(&self, kind: u32, a: i64, b: f64) -> (i32, Record) {
+        std::thread::scope(|s| {
+            s.spawn(|| self.host_call(kind, a, b))
+                .join()
+                .expect("the thread did not panic")
+        })
+    }
+
+    /// Calls the kept process-time object `kind` names: the answer and the `RETAINED_CALL` record.
+    pub(crate) fn retained_call(&self, kind: u32, a: i64) -> (i32, Record) {
+        let f: unsafe extern "C" fn(u32, i64, *mut Record) -> i32 =
+            self.symbol(b"tutti_test_retained_call\0");
+        let mut r = Record::default();
+        // SAFETY: `r` is a writable `Record`.
+        let t = unsafe { f(kind, a, &raw mut r) };
+        (t, r)
+    }
+
+    /// Releases each kept process-time object `n + 1` times in all.
+    pub(crate) fn over_release(&self, n: u32) {
+        let f: extern "C" fn(u32) = self.symbol(b"tutti_test_over_release\0");
+        f(n);
+    }
+}
+
+impl Drop for Lib {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+pub(crate) fn marker() -> MainThreadMarker {
+    // SAFETY: a test is the host's main thread: it makes every main-thread call itself.
+    unsafe { MainThreadMarker::new_unchecked() }
+}
+
+pub(crate) fn host() -> Host {
+    Host::new(marker(), "tests").expect("a host")
+}
+
+pub(crate) fn class(bytes: [u8; 16]) -> ClassId {
+    ClassId::from_bytes(bytes)
+}
+
+/// Creates the plugin of `class` of the bundle, with `host`.
+pub(crate) fn make_with(lib: &Lib, class_bytes: [u8; 16], host: &Host) -> Plugin<Inactive> {
+    let module = lib.open();
+    let factory: Factory<'_> = module.factory(marker());
+    factory
+        .create_plugin(&class(class_bytes), host, None)
+        .expect("create the plugin")
+}
+
+pub(crate) fn make(lib: &Lib, class_bytes: [u8; 16]) -> Plugin<Inactive> {
+    make_with(lib, class_bytes, &host())
+}
+
+pub(crate) fn setup() -> ProcessSetup {
+    ProcessSetup::new(
+        MaxBlock::new(Samples::new(MAX_BLOCK)).expect("a block"),
+        SampleRate::new(RATE).expect("a rate"),
+    )
+}
+
+pub(crate) fn capacities() -> (EventCapacity, ChangeCapacity) {
+    (EventCapacity::new(32, 1024), ChangeCapacity::new(4, 8))
+}
+
+/// An activated plugin and its audio side, with the plugin's script of the test.
+pub(crate) struct Rig {
+    pub(crate) processor: Processor,
+    pub(crate) plugin: Plugin<Active>,
+    pub(crate) lib: Lib,
+}
+
+/// An activated plugin of `class_bytes` for samples of type `F` in `setup`, its default buses active.
+pub(crate) fn rig_with<F: Float>(
+    lib: Lib,
+    class_bytes: [u8; 16],
+    setup: ProcessSetup,
+    change_capacity: ChangeCapacity,
+) -> Rig {
+    let plugin = make(&lib, class_bytes);
+    let mut plugin = plugin
+        .configure::<F>(setup)
+        .expect("configure the plugin");
+    plugin.activate_default_buses().expect("default buses");
+    let (events, _) = capacities();
+    let (plugin, processor) = plugin
+        .activate(events, change_capacity)
+        .expect("activate the plugin");
+    Rig {
+        processor,
+        plugin,
+        lib,
+    }
+}
+
+pub(crate) fn rig<F: Float>(class_bytes: [u8; 16]) -> Rig {
+    rig_with::<F>(Lib::new(), class_bytes, setup(), capacities().1)
+}
+
+/// The rig with the script `exts` already chosen (the bits `process` reads are read per block).
+pub(crate) fn rig_with_exts<F: Float>(class_bytes: [u8; 16], exts: u32) -> Rig {
+    let lib = Lib::new();
+    lib.set_exts(ext::CONNECTION_POINT | exts);
+    rig_with::<F>(lib, class_bytes, setup(), capacities().1)
+}

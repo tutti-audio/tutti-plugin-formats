@@ -1,0 +1,14 @@
+//! The host binding against `tutti-vst3-test-plugin`, an independent VST 3 plugin that records what the host
+//! did. Every test copies the plugin's library into a bundle of its own, so its globals are the test's alone.
+//!
+//! A few tests set the plugin's script (faults, results, interfaces) and leave it set when they fail: nextest
+//! runs each test in a process of its own, as the repository's rules require, so nothing leaks to another
+//! test; `cargo test` would share the process, and is not how this suite runs. Build the plugin first
+//! (`cargo build -p tutti-vst3-test-plugin`).
+
+mod alloc_count;
+mod fixture;
+mod lifecycle;
+
+#[global_allocator]
+static ALLOCATOR: alloc_count::Counting = alloc_count::Counting;
