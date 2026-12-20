@@ -1,4 +1,4 @@
-//! The borrow of `Plugin::enter_here` is checked by rustc: each program under `tests/ui` fails to compile
+//! The borrow of `Plugin::enter_on_main_thread` is checked by rustc: each program under `tests/ui` fails to compile
 //! with E0505 (a move out of the plugin while the `AudioThread` borrows it), pinned by its `.stderr`.
 
 #[test]

@@ -301,7 +301,7 @@ fn flush_on_the_audio_thread_uses_the_activations_scratch_and_the_processors_cou
     )];
     let mut out = OutEvents::with_capacity(EventCapacity::new(16, 64));
     {
-        let mut audio = plugin.enter_here(&mut processor).unwrap().0;
+        let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
         audio
             .params()
             .unwrap()

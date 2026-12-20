@@ -189,7 +189,7 @@ fn a_panic_in_a_host_callback_during_process_is_not_freed_there_and_is_freed_by_
     let (_, main) = count(|| plugin.take_notices());
     assert!(main.frees >= 1, "take_notices frees the payload: {main:?}");
     // The role was given back when the block ended.
-    assert!(plugin.enter_here(&mut processor).is_ok());
+    assert!(plugin.enter_on_main_thread(&mut processor).is_ok());
     assert_eq!(lib.host_call(1, op::IS_AUDIO_THREAD, 0), 0);
 }
 
@@ -209,7 +209,7 @@ fn the_role_is_given_back_when_process_returns_an_error() {
         );
     }
     assert_eq!(rig.lib.host_call(1, op::IS_AUDIO_THREAD, 0), 0);
-    assert!(rig.plugin.enter_here(&mut rig.processor).is_ok());
+    assert!(rig.plugin.enter_on_main_thread(&mut rig.processor).is_ok());
 }
 
 #[test]
@@ -217,7 +217,11 @@ fn a_plugin_that_refuses_start_processing_leaves_the_host_not_processing() {
     let mut rig = rig(INSTRUMENT);
     rig.lib.set_fail_start(true);
     {
-        let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+        let mut audio = rig
+            .plugin
+            .enter_on_main_thread(&mut rig.processor)
+            .unwrap()
+            .0;
         assert_eq!(
             audio.start_processing().unwrap_err().kind(),
             ErrorKind::Refused
@@ -230,7 +234,11 @@ fn a_plugin_that_refuses_start_processing_leaves_the_host_not_processing() {
     }
     assert_eq!(rig.lib.host_call(1, op::IS_AUDIO_THREAD, 0), 0);
     rig.lib.set_fail_start(false);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     audio.start_processing().unwrap();
 }
 

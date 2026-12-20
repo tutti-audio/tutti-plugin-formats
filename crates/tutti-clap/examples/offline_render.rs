@@ -88,8 +88,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let mut peak = 0.0f32;
     {
-        // One thread is both main and audio thread: `enter_here` returns the audio role and the plugin together.
-        let (mut audio, plugin) = plugin.enter_here(&mut processor)?;
+        // One thread is both main and audio thread: `enter_on_main_thread` returns the audio role and the plugin together.
+        let (mut audio, plugin) = plugin.enter_on_main_thread(&mut processor)?;
         audio.start_processing()?;
         for block in 0..blocks {
             let start = block * BLOCK;

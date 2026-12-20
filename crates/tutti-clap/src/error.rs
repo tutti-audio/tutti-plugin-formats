@@ -56,7 +56,7 @@ pub enum ErrorKind {
     InvalidInput,
     /// [`Processor::enter`](crate::plugin::Processor::enter) on the plugin's own main thread. It is a setup
     /// error, not a transient one: take the role on this thread with
-    /// [`Plugin::enter_here`](crate::plugin::Plugin::enter_here)`(&mut processor)`, or run the audio callback on
+    /// [`Plugin::enter_on_main_thread`](crate::plugin::Plugin::enter_on_main_thread)`(&mut processor)`, or run the audio callback on
     /// another thread.
     MainThread,
     /// The library is not one this crate can use because of its CLAP version: the entry's or a

@@ -48,7 +48,7 @@ pub(crate) fn start_here<'a>(
     processor: &'a mut Processor,
     lib: &Lib,
 ) -> AudioThread<'a> {
-    let mut audio = plugin.enter_here(processor).unwrap().0;
+    let mut audio = plugin.enter_on_main_thread(processor).unwrap().0;
     if !audio.is_processing() {
         audio.start_processing().unwrap();
     }
@@ -356,7 +356,11 @@ fn an_in_place_input_with_no_pair_is_refused_before_the_plugin_is_called() {
 #[test]
 fn processing_before_start_is_not_processing_and_the_plugin_is_not_called() {
     let mut rig = rig(INSTRUMENT);
-    let mut audio = rig.plugin.enter_here(&mut rig.processor).unwrap().0;
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
     let mut data = [0f32; 2 * FRAMES];
     let mut out = [AudioBufferMut::from(
         PlanesMut::new(&mut data, stereo()).unwrap(),
@@ -543,7 +547,7 @@ fn a_plugin_without_start_processing_is_malformed_not_refused() {
     lib.set_fault(fault::NO_START_PROCESSING);
     let entry = lib.entry();
     let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
-    let mut audio = plugin.enter_here(&mut processor).unwrap().0;
+    let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
     let error = audio.start_processing().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
     assert!(

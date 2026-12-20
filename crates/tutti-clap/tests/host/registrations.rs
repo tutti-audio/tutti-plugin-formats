@@ -78,7 +78,7 @@ fn timers_are_main_thread_only_and_never_made_inside_process() {
         "another thread is refused"
     );
     {
-        let _audio = plugin.enter_here(&mut processor).unwrap().0;
+        let _audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
         assert!(
             lib.host_call(1, op::TIMER_REGISTER, 10) >= 0,
             "the main thread holding the role between calls is the main thread"

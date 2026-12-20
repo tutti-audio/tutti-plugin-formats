@@ -91,7 +91,7 @@ fn a_callback_on_the_wrong_thread_is_counted_apart_from_the_lost_commands() {
         assert_eq!(plugin.counts().wrong_thread_calls, 2);
     }
     {
-        let audio = plugin.enter_here(&mut processor).unwrap().0;
+        let audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
         assert_eq!(audio.counts().wrong_thread_calls, 1 + fd);
         assert!(
             lib.host_call(1, op::TIMER_REGISTER, 10) >= 0,

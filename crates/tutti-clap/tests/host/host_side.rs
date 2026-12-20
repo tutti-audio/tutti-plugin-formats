@@ -210,14 +210,14 @@ fn a_main_thread_command_from_another_thread_is_refused_and_counted_as_misthread
     );
 }
 
-/// The plugin's own thread holds the role through `enter_here` while the app calls the plugin: a
+/// The plugin's own thread holds the role through `enter_on_main_thread` while the app calls the plugin: a
 /// `[main-thread]` host callback it makes then is the main thread's, and is not counted as misthreaded.
 #[test]
-fn a_main_thread_host_callback_during_an_app_call_under_enter_here_is_not_misthreaded() {
+fn a_main_thread_host_callback_during_an_app_call_under_enter_on_main_thread_is_not_misthreaded() {
     let lib = Lib::plain();
     let (mut plugin, mut processor) =
         crate::fixture::activate(make_with(&lib, &everything(), INSTRUMENT, None));
-    let (audio, half) = plugin.enter_here(&mut processor).unwrap();
+    let (audio, half) = plugin.enter_on_main_thread(&mut processor).unwrap();
     lib.host_call(1, op::PARAMS_CLEAR, clear(7, ParamClear::ALL));
     assert!(half.host_events().next().is_some(), "the command was taken");
     assert_eq!(half.counts().wrong_thread_calls, 0);

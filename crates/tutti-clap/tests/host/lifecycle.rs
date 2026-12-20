@@ -88,7 +88,7 @@ fn drop_deactivates_before_it_destroys_and_stops_processing_first() {
     let entry = lib.entry();
     let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
     plugin
-        .enter_here(&mut processor)
+        .enter_on_main_thread(&mut processor)
         .unwrap()
         .0
         .start_processing()
@@ -108,7 +108,7 @@ fn deactivate_ends_the_activation_and_the_plugin_activates_again() {
     assert_eq!(processor.enter().unwrap_err().kind(), ErrorKind::Gone);
     let (mut plugin, mut second) = activate(plugin);
     assert!(
-        plugin.enter_here(&mut second).is_ok(),
+        plugin.enter_on_main_thread(&mut second).is_ok(),
         "the new activation has its own role"
     );
     assert_eq!(
@@ -120,12 +120,12 @@ fn deactivate_ends_the_activation_and_the_plugin_activates_again() {
 
 #[test]
 fn deactivate_after_this_thread_forgot_its_audio_thread_is_busy() {
-    // `enter_here`'s `AudioThread` borrows the plugin, so `deactivate` cannot be written while it lives; a
+    // `enter_on_main_thread`'s `AudioThread` borrows the plugin, so `deactivate` cannot be written while it lives; a
     // forgotten one is how a thread keeps the role, and `deactivate` then answers `Busy` instead of waiting.
     let lib = Lib::plain();
     let entry = lib.entry();
     let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
-    std::mem::forget(plugin.enter_here(&mut processor).unwrap().0);
+    std::mem::forget(plugin.enter_on_main_thread(&mut processor).unwrap().0);
     let error = plugin.deactivate().unwrap_err();
     assert_eq!(error.error().kind(), ErrorKind::Busy);
     assert!(
@@ -179,7 +179,7 @@ fn a_plugin_taken_out_of_the_borrow_and_dropped_under_the_role_is_torn_down_when
     let (mut first, mut processor) = activate(make(&entry, INSTRUMENT));
     let (second, _second_processor) = activate(make(&entry, INSTRUMENT));
     {
-        let (mut audio, half) = first.enter_here(&mut processor).unwrap();
+        let (mut audio, half) = first.enter_on_main_thread(&mut processor).unwrap();
         audio.start_processing().unwrap();
         // The borrow guards the place, not the value: `replace` hands the plugin back by value.
         let taken = std::mem::replace(half, second);
@@ -207,7 +207,7 @@ fn the_deferred_teardown_runs_while_the_thread_unwinds() {
     let (mut first, mut processor) = activate(make(&entry, INSTRUMENT));
     let (second, _second_processor) = activate(make(&entry, INSTRUMENT));
     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let (mut audio, half) = first.enter_here(&mut processor).unwrap();
+        let (mut audio, half) = first.enter_on_main_thread(&mut processor).unwrap();
         audio.start_processing().unwrap();
         let _ = lib.records();
         let _taken = std::mem::replace(half, second);
@@ -228,7 +228,7 @@ fn a_plugin_dropped_under_a_forgotten_audio_thread_is_leaked_not_torn_down() {
     let entry = lib.entry();
     let (mut first, mut processor) = activate(make(&entry, INSTRUMENT));
     let (second, _second_processor) = activate(make(&entry, INSTRUMENT));
-    let (audio, half) = first.enter_here(&mut processor).unwrap();
+    let (audio, half) = first.enter_on_main_thread(&mut processor).unwrap();
     drop(std::mem::replace(half, second));
     std::mem::forget(audio);
     drop(processor);
@@ -251,8 +251,8 @@ fn enter_on_the_plugins_own_thread_is_the_named_main_thread_error() {
         "{}",
         error
     );
-    // Nothing was taken: `enter_here` gets the role at once.
-    drop(plugin.enter_here(&mut processor).unwrap().0);
+    // Nothing was taken: `enter_on_main_thread` gets the role at once.
+    drop(plugin.enter_on_main_thread(&mut processor).unwrap().0);
     // Another thread is not the plugin's: the same processor enters there.
     let processor = std::thread::spawn(move || {
         drop(processor.enter().unwrap());
@@ -264,12 +264,14 @@ fn enter_on_the_plugins_own_thread_is_the_named_main_thread_error() {
 }
 
 #[test]
-fn enter_here_refuses_the_processor_of_another_plugin_and_of_an_ended_activation() {
+fn enter_on_main_thread_refuses_the_processor_of_another_plugin_and_of_an_ended_activation() {
     let lib = Lib::plain();
     let entry = lib.entry();
     let (mut first, _first_processor) = activate(make(&entry, INSTRUMENT));
     let (mut second, mut second_processor) = activate(make(&entry, INSTRUMENT));
-    let error = first.enter_here(&mut second_processor).unwrap_err();
+    let error = first
+        .enter_on_main_thread(&mut second_processor)
+        .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     assert!(
         error.reason().starts_with("take the audio-thread role: "),
@@ -277,14 +279,14 @@ fn enter_here_refuses_the_processor_of_another_plugin_and_of_an_ended_activation
         error
     );
     assert!(
-        second.enter_here(&mut second_processor).is_ok(),
+        second.enter_on_main_thread(&mut second_processor).is_ok(),
         "the refusal took nothing: the processor's own plugin enters"
     );
     // An earlier activation's processor is not the plugin's current one.
     let (plugin, mut old) = activate(make(&entry, INSTRUMENT));
     let (mut plugin, _new) = activate(plugin.deactivate().unwrap());
     assert_eq!(
-        plugin.enter_here(&mut old).unwrap_err().kind(),
+        plugin.enter_on_main_thread(&mut old).unwrap_err().kind(),
         ErrorKind::InvalidInput
     );
 }
@@ -294,7 +296,7 @@ fn processing_state_is_checked_before_the_plugin_is_called() {
     let lib = Lib::plain();
     let entry = lib.entry();
     let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
-    let mut audio = plugin.enter_here(&mut processor).unwrap().0;
+    let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
     let _ = lib.records();
     assert_eq!(
         audio.stop_processing().unwrap_err().kind(),

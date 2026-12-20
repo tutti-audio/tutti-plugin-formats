@@ -128,7 +128,7 @@ pub(crate) struct Shared {
     pub(crate) jobs: crate::ext::background_progress::Jobs,
     /// The embedding of the created gui (`GUI_*`): the one fact the gui callbacks read from any thread.
     gui_embedding: AtomicU8,
-    /// Whether the thread that holds the role through `Plugin::enter_here` (the plugin's own thread) is inside
+    /// Whether the thread that holds the role through `Plugin::enter_on_main_thread` (the plugin's own thread) is inside
     /// one of the `AudioThread`'s calls into the plugin. Read only on that thread.
     audio_call: AtomicBool,
     /// The plugin whose `process` the role's holder is inside; null outside `process`.
@@ -496,24 +496,24 @@ impl Shared {
     }
 
     /// Whether the calling thread holds the audio-thread role, either way: `is_audio_thread`. The plugin's own
-    /// thread holds it through `enter_here` for as long as the `AudioThread` lives (an offline thread is both
+    /// thread holds it through `enter_on_main_thread` for as long as the `AudioThread` lives (an offline thread is both
     /// the main and the audio thread), so a main-thread call (`is_main_context`) is not an audio call.
     pub(crate) fn is_audio_thread(&self) -> bool {
         self.holder_is_here().is_some()
     }
 
-    /// Whether the calling thread holds the role through `enter` or `enter_here`.
+    /// Whether the calling thread holds the role through `enter` or `enter_on_main_thread`.
     pub(crate) fn holds_via_enter(&self) -> bool {
         self.holder_is_here() == Some(VIA_ENTER)
     }
 
-    /// Marks the plugin's own thread as inside (or done with) a call of its `enter_here` `AudioThread` into
+    /// Marks the plugin's own thread as inside (or done with) a call of its `enter_on_main_thread` `AudioThread` into
     /// the plugin.
     pub(crate) fn set_audio_call(&self, inside: bool) {
         self.audio_call.store(inside, Ordering::Relaxed);
     }
 
-    /// Whether the calling thread holds the role through `enter`/`enter_here` and is inside a call into the
+    /// Whether the calling thread holds the role through `enter`/`enter_on_main_thread` and is inside a call into the
     /// plugin as the audio thread. Another thread than the plugin's is the audio thread for as long as it
     /// holds the role; the plugin's own thread only inside the `AudioThread`'s calls, because between them
     /// the app makes main-thread calls on it.
@@ -523,13 +523,13 @@ impl Shared {
     }
 
     /// Whether the calling thread is on a realtime path: it is the audio thread through `enter` or
-    /// `enter_here`, or is inside a `RealtimeScope`.
+    /// `enter_on_main_thread`, or is inside a `RealtimeScope`.
     pub(crate) fn is_realtime(&self) -> bool {
         self.in_audio_call() || RealtimeScope::is_inside()
     }
 
     /// Whether a callback may touch main-thread state: the main thread, and not inside an audio call (the
-    /// plugin's own thread that runs `process` through `enter_here` is refused there, and accepted while the
+    /// plugin's own thread that runs `process` through `enter_on_main_thread` is refused there, and accepted while the
     /// app calls the plugin's main-thread methods).
     pub(crate) fn is_main_context(&self) -> bool {
         self.main.is_current() && !self.in_audio_call()
