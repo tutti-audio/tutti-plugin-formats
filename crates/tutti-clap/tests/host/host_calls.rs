@@ -141,6 +141,28 @@ fn file(path: &str) -> PresetLocationOwned {
 }
 
 #[test]
+fn a_dropped_host_events_iterator_leaves_what_it_did_not_read_queued() {
+    let lib = Lib::plain();
+    let mut plugin = make_with(&lib, &everything(), INSTRUMENT, None);
+    lib.host_call(1, op::PRESET_LOADED, 0);
+    lib.host_call(1, op::PRESET_LOADED, 1);
+    lib.host_call(1, op::PRESET_ON_ERROR, 0);
+    // The iterator pops one command per `next`: dropping it after one read takes no other.
+    let mut drain = plugin.host_events();
+    assert!(matches!(drain.next(), Some(HostEvent::PresetLoaded { .. })));
+    drop(drain);
+    let rest: Vec<_> = plugin.host_events().collect();
+    assert_eq!(
+        rest.len(),
+        2,
+        "the two commands it did not read are still queued"
+    );
+    assert!(matches!(rest[0], HostEvent::PresetLoaded { .. }));
+    assert!(matches!(rest[1], HostEvent::PresetError { .. }));
+    assert_eq!(plugin.host_events().next(), None);
+}
+
+#[test]
 fn preset_errors_and_loads_are_commands_with_owned_data_in_order() {
     let lib = Lib::plain();
     let mut plugin = make_with(&lib, &everything(), INSTRUMENT, None);

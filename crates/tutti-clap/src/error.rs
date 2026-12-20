@@ -235,8 +235,9 @@ impl Error {
         self.kind
     }
 
-    /// The call that was declined and the rule that was broken, as the error's text says it (what `Display`
-    /// prints). The text is for people: match on [`kind`](Self::kind) to decide what to do.
+    /// The whole text `Display` prints, in the form `"<call>: <what happened>"` (for example `"show the gui:
+    /// the plugin has no such function"`), so an error that passed through `?` still names the call that
+    /// failed. The text is for people: match on [`kind`](Self::kind) to decide what to do.
     #[must_use]
     pub fn reason(&self) -> &str {
         &self.reason

@@ -127,7 +127,8 @@ impl DirectoryAccess {
 pub enum Collect {
     /// Every resource, the plugin's factory content included.
     All,
-    /// The resources that are not factory content.
+    /// The resources the user made or changed: collecting the plugin's factory content is not necessary
+    /// (resource-directory.h).
     UserContent,
 }
 

@@ -80,11 +80,12 @@ fn a_plugin_that_refuses_comes_back_inactive_with_the_refusal() {
     let done = job.run();
     let error = plugin.finish(done).unwrap_err();
     assert_eq!(error.error().kind(), ErrorKind::Refused);
+    assert_eq!(error.to_string(), "the job did not finish");
     // The plugin is inactive again and can be activated the ordinary way.
-    let Unfinished::Failed(failed) = error else {
+    let Ok(inactive) = error.into_inner() else {
         panic!("the plugin's own job failed")
     };
-    let (_plugin, _processor) = activate(failed.into_inner());
+    let (_plugin, _processor) = activate(inactive);
 }
 
 #[test]
@@ -96,11 +97,11 @@ fn a_job_of_another_plugin_is_refused_and_the_plugin_keeps_its_own_job() {
     let foreign = second_job.run();
     let error = first.finish(foreign).unwrap_err();
     assert_eq!(error.error().kind(), ErrorKind::InvalidInput);
-    let Unfinished::WrongJob(wrong) = error else {
+    // Unchanged, still activating: its own job is valid and finishes it.
+    let (Err(first), cause) = error.into_parts() else {
         panic!("the token was another plugin's")
     };
-    // Unchanged, still activating: its own job is valid and finishes it.
-    let first = wrong.into_inner();
+    assert_eq!(cause.kind(), ErrorKind::InvalidInput);
     let _ = lib.records();
     let done = first_job.run();
     assert_eq!(

@@ -902,8 +902,9 @@ impl<S: State> Plugin<S> {
     /// A [`Failed`] giving the plugin back ([`ErrorKind::Busy`]) while another thread holds its
     /// [`AudioThread`], or this one forgot it, or a background job is in flight: retry later.
     ///
-    /// `Failed` is `!Send`: to drop the plugin and keep the cause (the plugin is then dropped here and waits
-    /// as `Drop` does) take [`into_parts`](Failed::into_parts); to retry use [`into_inner`](Failed::into_inner).
+    /// `Failed` is `!Send`. It converts into [`Error`] (`?` does it), dropping the plugin here, where it waits
+    /// as `Drop` does; [`into_inner`](Failed::into_inner) keeps the plugin to retry and
+    /// [`into_parts`](Failed::into_parts) keeps both.
     ///
     /// # Examples
     ///
@@ -1575,9 +1576,9 @@ impl Plugin<Inactive> {
     /// [`ErrorKind::Refused`] when the plugin's `activate` returns false, [`ErrorKind::Malformed`] when its
     /// ports cannot be read or one declares more channels than a buffer holds.
     ///
-    /// `Failed` is `!Send` (it holds the plugin): to drop the plugin and keep the cause take
-    /// [`into_parts`](Failed::into_parts); to keep the plugin use [`into_inner`](Failed::into_inner) or
-    /// [`into_parts`](Failed::into_parts) first.
+    /// `Failed` is `!Send` (it holds the plugin). It converts into [`Error`] (`?` does it), dropping the
+    /// plugin; [`into_inner`](Failed::into_inner) keeps the plugin and [`into_parts`](Failed::into_parts) keeps
+    /// both.
     ///
     /// # Examples
     ///
@@ -1807,8 +1808,8 @@ impl Plugin<Active> {
     /// Gives the plugin back with [`ErrorKind::Busy`] when this thread itself forgot (`mem::forget`) an [`AudioThread`] of
     /// this plugin, because the wait could never end.
     ///
-    /// `Failed<Active>` is `!Send`: to drop the plugin and keep the cause take [`into_parts`](Failed::into_parts);
-    /// to keep the plugin use [`into_inner`](Failed::into_inner) or [`into_parts`](Failed::into_parts).
+    /// `Failed<Active>` is `!Send`. It converts into [`Error`] (`?` does it), dropping the plugin;
+    /// [`into_inner`](Failed::into_inner) keeps the plugin and [`into_parts`](Failed::into_parts) keeps both.
     ///
     /// # Examples
     ///
@@ -2077,15 +2078,36 @@ impl<Back: State, Still: State> Unfinished<Back, Still> {
             Self::WrongJob(wrong) => wrong.error(),
         }
     }
+
+    /// The plugin: `Ok` in the state it went back to, `Err` unchanged in its transition (the token was
+    /// another job's). The cause is dropped.
+    ///
+    /// # Errors
+    ///
+    /// `Err` is not a failure: it holds the plugin still in its transition.
+    pub fn into_inner(self) -> Result<Plugin<Back>, Plugin<Still>> {
+        self.into_parts().0
+    }
+
+    /// The plugin, as [`into_inner`](Self::into_inner) gives it, and the cause.
+    pub fn into_parts(self) -> (Result<Plugin<Back>, Plugin<Still>>, Error) {
+        match self {
+            Self::Failed(failed) => {
+                let (plugin, error) = failed.into_parts();
+                (Ok(plugin), error)
+            }
+            Self::WrongJob(wrong) => {
+                let (plugin, error) = wrong.into_parts();
+                (Err(plugin), error)
+            }
+        }
+    }
 }
 
 #[cfg(feature = "unstable-drafts")]
 impl<Back: State, Still: State> fmt::Display for Unfinished<Back, Still> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Failed(failed) => fmt::Display::fmt(failed, f),
-            Self::WrongJob(wrong) => fmt::Display::fmt(wrong, f),
-        }
+        f.write_str("the job did not finish")
     }
 }
 
