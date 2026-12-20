@@ -54,8 +54,6 @@
 //! # Ok::<(), tutti_vst3::Error>(())
 //! ```
 
-use std::iter::FusedIterator;
-
 use bitflags::bitflags;
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_vst3_sys::ComPtr;
@@ -66,6 +64,7 @@ use tutti_vst3_sys::Steinberg::{
 
 use crate::bus::IoMode;
 use crate::error::{Error, ErrorKind, Operation};
+use crate::ext::walk::{Source, walk_type};
 use crate::host::Host;
 use crate::id::ClassId;
 use crate::module::Module;
@@ -477,12 +476,14 @@ impl<'m> Factory<'m> {
             ));
         };
         let vendor = self.info()?.vendor;
-        Ok(ClassInfos {
-            factory: self,
-            at: 0,
-            len,
-            vendor,
-        })
+        Ok(ClassInfos::new(
+            Operation::ClassInfo,
+            Ok(len),
+            ClassSource {
+                factory: self,
+                vendor,
+            },
+        ))
     }
 
     /// The class named `id`, by a scan of the classes; `None` when there is none.
@@ -676,40 +677,28 @@ impl<'m> Factory<'m> {
     }
 }
 
-impl std::fmt::Debug for ClassInfos<'_, '_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ClassInfos").finish_non_exhaustive()
-    }
+walk_type! {
+    /// The classes of a factory: see [`Factory::class_infos`]. An item the factory refuses is that item's `Err`
+    /// and the walk goes on.
+    ClassInfos<'f, 'm> over ClassSource<'f, 'm> => ClassInfo
 }
 
-/// The classes of a factory: one `ExactSizeIterator`, fused.
-pub struct ClassInfos<'f, 'm> {
+/// What [`ClassInfos`] reads an index with: the factory and the vendor its classes default to.
+#[derive(Clone)]
+pub(crate) struct ClassSource<'f, 'm> {
     factory: &'f Factory<'m>,
-    at: usize,
-    len: usize,
     vendor: String,
 }
 
-impl Iterator for ClassInfos<'_, '_> {
-    type Item = Result<ClassInfo, Error>;
+impl Source for ClassSource<'_, '_> {
+    type Item = ClassInfo;
 
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.at >= self.len {
-            return None;
-        }
-        let index = i32::try_from(self.at).ok()?;
-        self.at += 1;
-        Some(self.factory.read_class(index, &self.vendor))
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = self.len - self.at;
-        (left, Some(left))
+    fn read(&mut self, index: usize) -> Result<ClassInfo, Error> {
+        let index = i32::try_from(index)
+            .map_err(|_| malformed(Operation::ClassInfo, "a class index does not fit an int32"))?;
+        self.factory.read_class(index, &self.vendor)
     }
 }
-
-impl ExactSizeIterator for ClassInfos<'_, '_> {}
-impl FusedIterator for ClassInfos<'_, '_> {}
 
 /// `text`, or `fallback` when `text` is empty.
 fn non_empty(text: String, fallback: &str) -> String {

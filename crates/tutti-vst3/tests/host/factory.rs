@@ -31,6 +31,10 @@ fn the_classes_are_listed_in_the_factorys_order_with_everything_it_says_of_each(
     let factory = module.factory(marker());
     let classes = factory.class_infos().unwrap();
     assert_eq!(classes.len(), 4);
+    let mut resumed = classes.clone();
+    resumed.next();
+    assert_eq!(resumed.len(), 3, "a clone keeps its own position");
+    assert_eq!(classes.len(), 4);
     let classes: Vec<_> = classes.map(Result::unwrap).collect();
     let ids = [
         GAIN_CLASS,

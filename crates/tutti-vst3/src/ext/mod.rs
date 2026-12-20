@@ -58,4 +58,4 @@ pub mod representation;
 pub mod run_loop;
 pub mod state;
 pub mod unit;
-mod walk;
+pub(crate) mod walk;

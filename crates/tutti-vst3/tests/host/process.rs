@@ -319,6 +319,17 @@ fn the_meter_is_written_out_as_a_parameter_change_at_the_blocks_peak() {
         ));
     }
     assert_eq!(seen, [(METER, vec![(0, peak)])]);
+    // The named iterator knows its length, clones to the same items and `for` takes the list by reference.
+    let iter = out.iter();
+    assert_eq!(iter.len(), 1);
+    let again = iter.clone();
+    assert_eq!(iter.count(), again.count());
+    let mut by_reference = 0;
+    for (id, _) in &out {
+        assert_eq!(id.get(), METER);
+        by_reference += 1;
+    }
+    assert_eq!(by_reference, 1);
     assert_eq!(out.lost().total(), 0);
     assert_eq!(rig.processor.refused_changes().total(), 0);
 }

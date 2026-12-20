@@ -148,7 +148,6 @@
 //! [`Plugin::take_notices`]: crate::plugin::Plugin::take_notices
 
 use std::fmt;
-use std::iter::FusedIterator;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use tutti_units::Unit;
@@ -277,6 +276,10 @@ pub struct DataQueueInfo {
 }
 
 /// The open queues of a plugin, by id: [`Plugin::data_queues`](crate::plugin::Plugin::data_queues).
+///
+/// Not fused: a queue the plugin opens after the iterator ended has an id past the ones it walked, so `next`
+/// can answer `Some` after a `None`. Its length is unknown (the lower bound is 0).
+#[derive(Clone)]
 pub struct DataQueues<'a> {
     exchange: &'a Exchange,
     next: u32,
@@ -316,8 +319,6 @@ impl Iterator for DataQueues<'_> {
         (0, Some(left))
     }
 }
-
-impl FusedIterator for DataQueues<'_> {}
 
 /// What a delivery handed to the receivers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -104,6 +104,7 @@ use crate::ext::prefetch::PluginPrefetchable;
 use crate::ext::representation::PluginXmlRepresentation;
 use crate::ext::state::PluginState;
 use crate::ext::unit::{PluginProgramData, PluginUnitData, PluginUnits};
+use crate::ext::walk::{Source, walk_type};
 use crate::factory::{ClassInfo, Factory};
 use crate::host::{Host, HostEvent, Notices};
 use crate::id::{ClassId, InterfaceId, MAX_PARAM_ID, SpeakerMask};
@@ -1123,6 +1124,7 @@ impl std::fmt::Debug for Edits<'_> {
 }
 
 /// The edited parameters: `(id, latest value)`.
+#[derive(Clone)]
 pub struct Edits<'a> {
     items: std::vec::IntoIter<(u32, f64)>,
     _plugin: PhantomData<&'a mut ()>,
@@ -1505,41 +1507,26 @@ impl Inner {
     }
 }
 
-impl std::fmt::Debug for Buses<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Buses").finish_non_exhaustive()
-    }
+walk_type! {
+    /// The buses of one media type and direction: see [`Plugin::buses`].
+    Buses<'a> over BusSource<'a> => BusInfo
 }
 
-/// The buses of one media type and direction: one `ExactSizeIterator`, fused.
-pub struct Buses<'a> {
+/// What [`Buses`] reads an index with.
+#[derive(Clone, Copy)]
+pub(crate) struct BusSource<'a> {
     inner: &'a Inner,
     media: MediaType,
     direction: Direction,
-    at: usize,
-    len: usize,
 }
 
-impl Iterator for Buses<'_> {
-    type Item = Result<BusInfo, Error>;
+impl Source for BusSource<'_> {
+    type Item = BusInfo;
 
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.at >= self.len {
-            return None;
-        }
-        let item = self.inner.bus_info(self.media, self.direction, self.at);
-        self.at += 1;
-        Some(item)
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = self.len - self.at;
-        (left, Some(left))
+    fn read(&mut self, index: usize) -> Result<BusInfo, Error> {
+        self.inner.bus_info(self.media, self.direction, index)
     }
 }
-
-impl ExactSizeIterator for Buses<'_> {}
-impl std::iter::FusedIterator for Buses<'_> {}
 
 impl<S: PreActive> Plugin<S> {
     /// The buses of `media` and `direction`: `len` is `getBusCount` read once; an item the plugin refuses
@@ -1551,13 +1538,15 @@ impl<S: PreActive> Plugin<S> {
     ///
     /// [`ErrorKind::Malformed`] when the count is negative.
     pub fn buses(&self, media: MediaType, direction: Direction) -> Result<Buses<'_>, Error> {
-        Ok(Buses {
-            inner: &self.inner,
-            media,
-            direction,
-            at: 0,
-            len: self.inner.bus_count(media, direction)?,
-        })
+        Ok(Buses::new(
+            Operation::BusInfo,
+            Ok(self.inner.bus_count(media, direction)?),
+            BusSource {
+                inner: &self.inner,
+                media,
+                direction,
+            },
+        ))
     }
 
     /// One bus, by its index: its identity (`activate_bus` and the order of a block's buffers name it).

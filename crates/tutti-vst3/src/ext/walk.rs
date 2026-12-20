@@ -147,10 +147,52 @@ impl<S: Source> Iterator for Walk<S> {
 impl<S: Source> ExactSizeIterator for Walk<S> {}
 impl<S: Source> FusedIterator for Walk<S> {}
 
-/// Names a table's iterator: a public struct over a [`Walk`] of a [`Reader`] of `$view`, with `Clone`,
+/// Names a table's iterator: a public struct over a [`Walk`] (of a [`Reader`] of `$view`, or of a `$source` the
+/// table names whole), with `Clone`,
 /// `Debug`, `ExactSizeIterator` and `FusedIterator`, whose items are `Result<$item, Error>`. The table
 /// implements `Source` for the `Reader` the struct wraps.
 macro_rules! walk_type {
+    ($(#[$meta:meta])* $name:ident<$($lt:lifetime),+> over $source:ty => $item:ty) => {
+        $(#[$meta])*
+        pub struct $name<$($lt),+>($crate::ext::walk::Walk<$source>);
+
+        impl<$($lt),+> $name<$($lt),+> {
+            pub(crate) fn new(
+                operation: $crate::error::Operation,
+                count: ::std::result::Result<usize, &'static str>,
+                source: $source,
+            ) -> Self {
+                Self($crate::ext::walk::Walk::new(operation, count, source))
+            }
+        }
+
+        impl<$($lt),+> ::std::clone::Clone for $name<$($lt),+> {
+            fn clone(&self) -> Self {
+                Self(self.0.clone())
+            }
+        }
+
+        impl<$($lt),+> ::std::fmt::Debug for $name<$($lt),+> {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                f.debug_tuple(stringify!($name)).field(&self.0).finish()
+            }
+        }
+
+        impl<$($lt),+> ::std::iter::Iterator for $name<$($lt),+> {
+            type Item = ::std::result::Result<$item, $crate::error::Error>;
+
+            fn next(&mut self) -> ::std::option::Option<Self::Item> {
+                self.0.next()
+            }
+
+            fn size_hint(&self) -> (usize, ::std::option::Option<usize>) {
+                self.0.size_hint()
+            }
+        }
+
+        impl<$($lt),+> ::std::iter::ExactSizeIterator for $name<$($lt),+> {}
+        impl<$($lt),+> ::std::iter::FusedIterator for $name<$($lt),+> {}
+    };
     ($(#[$meta:meta])* $name:ident over $view:ident with $state:ty => $item:ty) => {
         $(#[$meta])*
         pub struct $name<'v, 'a, C>(

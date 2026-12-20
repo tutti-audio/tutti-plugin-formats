@@ -322,6 +322,7 @@ impl<'a> IntoIterator for &'a OutEvents {
 }
 
 /// The events of an [`OutEvents`], in order: an `ExactSizeIterator`. An event's data and text borrow the list.
+#[derive(Clone)]
 pub struct OutEventsIter<'a> {
     list: &'a OutEvents,
     at: usize,
@@ -397,14 +398,51 @@ impl OutChanges {
     }
 
     /// The written parameters: each id with its points, sorted by offset.
-    pub fn iter(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (tutti_units::ParamId, &[ParamPoint])> + '_ {
-        self.queues[..self.used]
-            .iter()
-            .map(|(id, points)| (tutti_units::ParamId::new(*id), points.as_slice()))
+    pub fn iter(&self) -> OutChangesIter<'_> {
+        OutChangesIter {
+            queues: self.queues[..self.used].iter(),
+        }
     }
 }
+
+impl<'a> IntoIterator for &'a OutChanges {
+    type Item = (tutti_units::ParamId, &'a [ParamPoint]);
+    type IntoIter = OutChangesIter<'a>;
+
+    fn into_iter(self) -> OutChangesIter<'a> {
+        self.iter()
+    }
+}
+
+/// The parameters of an [`OutChanges`]: an `ExactSizeIterator`, fused, that clones.
+#[derive(Clone)]
+pub struct OutChangesIter<'a> {
+    queues: std::slice::Iter<'a, (u32, Vec<ParamPoint>)>,
+}
+
+impl fmt::Debug for OutChangesIter<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OutChangesIter")
+            .field("left", &self.queues.len())
+            .finish()
+    }
+}
+
+impl<'a> Iterator for OutChangesIter<'a> {
+    type Item = (tutti_units::ParamId, &'a [ParamPoint]);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (id, points) = self.queues.next()?;
+        Some((tutti_units::ParamId::new(*id), points.as_slice()))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.queues.size_hint()
+    }
+}
+
+impl ExactSizeIterator for OutChangesIter<'_> {}
+impl std::iter::FusedIterator for OutChangesIter<'_> {}
 
 impl fmt::Debug for OutChanges {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

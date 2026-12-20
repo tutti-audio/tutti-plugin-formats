@@ -125,7 +125,6 @@
 //! [`Operation::ParamsEdit`]: crate::Operation::ParamsEdit
 
 use std::fmt;
-use std::iter::FusedIterator;
 use std::marker::PhantomData;
 
 use bitflags::bitflags;
@@ -137,6 +136,7 @@ use tutti_vst3_sys::Steinberg::Vst::{
 };
 
 use crate::error::{Error, ErrorKind, Operation};
+use crate::ext::walk::{Reader, Source, walk_type};
 use crate::id::{MAX_PARAM_ID, UnitId, param_id};
 use crate::plugin::{MAX_PARAMS, Main, Parts};
 use crate::text;
@@ -306,71 +306,36 @@ impl<C> fmt::Debug for PluginParams<'_, C> {
     }
 }
 
-/// The parameters of a [`PluginParams`] view: see [`PluginParams::iter`].
-pub struct ParamInfos<'v, 'a, C> {
-    view: &'v PluginParams<'a, C>,
-    next: usize,
-    len: usize,
-    /// The count was wrong: the one `Err` item the walk yields before it ends.
-    bad_count: Option<&'static str>,
-    /// The ids already listed, to refuse a second parameter with one.
-    seen: Vec<u32>,
+walk_type! {
+    /// The parameters of a [`PluginParams`] view: see [`PluginParams::iter`].
+    ParamInfos over PluginParams with Vec<u32> => ParamInfo
 }
 
-impl<C> Clone for ParamInfos<'_, '_, C> {
-    fn clone(&self) -> Self {
-        Self {
-            view: self.view,
-            next: self.next,
-            len: self.len,
-            bad_count: self.bad_count,
-            seen: self.seen.clone(),
-        }
-    }
-}
-
-impl<C> fmt::Debug for ParamInfos<'_, '_, C> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ParamInfos")
-            .field("next", &self.next)
-            .field("len", &self.len)
-            .finish()
-    }
-}
-
-impl<C: Main> Iterator for ParamInfos<'_, '_, C> {
+impl<'v, 'a, C: Main> IntoIterator for &'v PluginParams<'a, C> {
     type Item = Result<ParamInfo, Error>;
+    type IntoIter = ParamInfos<'v, 'a, C>;
 
-    fn next(&mut self) -> Option<Self::Item> {
-        if let Some(reason) = self.bad_count.take() {
-            self.len = self.next;
-            return Some(Err(Error::malformed(Operation::ParamsInfo, reason)));
-        }
-        if self.next >= self.len {
-            return None;
-        }
-        let index = self.next;
-        self.next += 1;
-        Some(self.view.read(index).and_then(|raw| {
-            if self.seen.contains(&raw.id) {
-                return Err(Error::malformed(
-                    Operation::ParamsInfo,
-                    "two parameters have the same id (scanparameters.cpp:134-142)",
-                ));
-            }
-            self.seen.push(raw.id);
-            decode(raw)
-        }))
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = self.len - self.next + usize::from(self.bad_count.is_some());
-        (left, Some(left))
+    fn into_iter(self) -> ParamInfos<'v, 'a, C> {
+        self.iter()
     }
 }
 
-impl<C: Main> ExactSizeIterator for ParamInfos<'_, '_, C> {}
-impl<C: Main> FusedIterator for ParamInfos<'_, '_, C> {}
+/// The ids already listed, to refuse a second parameter with one.
+impl<C: Main> Source for Reader<'_, PluginParams<'_, C>, Vec<u32>> {
+    type Item = ParamInfo;
+
+    fn read(&mut self, index: usize) -> Result<ParamInfo, Error> {
+        let raw = self.view.read(index)?;
+        if self.state.contains(&raw.id) {
+            return Err(Error::malformed(
+                Operation::ParamsInfo,
+                "two parameters have the same id (scanparameters.cpp:134-142)",
+            ));
+        }
+        self.state.push(raw.id);
+        decode(raw)
+    }
+}
 
 /// The text of a `String128` field, or the parameter's malformation.
 fn field(units: &[u16], reason: &'static str) -> Result<String, Error> {
@@ -486,17 +451,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// id is below `-1`.
     #[must_use]
     pub fn iter(&self) -> ParamInfos<'_, 'a, C> {
-        let (len, bad_count) = match self.count() {
-            Ok(len) => (len, None),
-            Err(reason) => (0, Some(reason)),
-        };
-        ParamInfos {
-            view: self,
-            next: 0,
-            len,
-            bad_count,
-            seen: Vec::new(),
-        }
+        ParamInfos::new(Operation::ParamsInfo, self.count(), self, Vec::new())
     }
 
     /// The parameter `id`, found by a scan of the controller's list (the identity of a parameter is its id,

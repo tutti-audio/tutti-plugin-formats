@@ -64,6 +64,14 @@ fn every_parameter_is_listed_with_what_the_plugin_describes() {
     );
     assert_eq!(infos[6].units, "deg");
     assert_eq!(plugin.params().unwrap().iter().len(), 7);
+    // A clone resumes where the original is, and `for` takes the view by reference.
+    let params = plugin.params().unwrap();
+    let mut walk = params.iter();
+    walk.next();
+    let rest = walk.clone();
+    assert_eq!(rest.len(), 6);
+    assert_eq!(walk.map(Result::unwrap).count(), 6);
+    assert_eq!((&params).into_iter().map(Result::unwrap).count(), 7);
 }
 
 #[test]
