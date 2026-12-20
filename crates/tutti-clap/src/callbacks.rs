@@ -14,7 +14,6 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use clap_sys::events::CLAP_CORE_EVENT_SPACE_ID;
 use clap_sys::ext::ambisonic::{
@@ -442,10 +441,14 @@ unsafe extern "C" fn params_rescan(host: *const clap_host, flags: u32) {
     };
     // A wait-free level, accepted from any thread. The epoch moves first, so whoever reads the notice finds
     // the cookies already invalid. It moves even while the plugin is active: a null cookie is always safe.
-    if flags & CLAP_PARAM_RESCAN_ALL != 0 {
-        block.shared.epoch.fetch_add(1, Ordering::AcqRel);
-    }
-    raise_bits(block, Word::Params, flags);
+    block.shared.guarded((), || {
+        wake(
+            block,
+            block
+                .shared
+                .rescan_params(flags & CLAP_PARAM_RESCAN_ALL != 0, flags),
+        );
+    });
 }
 
 unsafe extern "C" fn params_clear(host: *const clap_host, param_id: clap_id, flags: u32) {

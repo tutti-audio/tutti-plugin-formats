@@ -130,11 +130,7 @@ impl<'a, C: Main> PluginState<'a, C> {
     /// plugin's state.
     pub fn save(&self, out: &mut dyn Write) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
-        if self
-            .shared
-            .state_busy
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
+        if self.shared.state_busy.is_held() {
             return Err(Error::new(
                 Operation::StateSave,
                 ErrorKind::Busy,
@@ -167,11 +163,7 @@ impl<'a, C: Main> PluginState<'a, C> {
     /// the `unstable-drafts` feature, [`ErrorKind::Busy`] under the same condition.
     pub fn load(&self, input: &mut dyn Read) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
-        if self
-            .shared
-            .state_busy
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
+        if self.shared.state_busy.is_held() {
             return Err(Error::new(
                 Operation::StateLoad,
                 ErrorKind::Busy,

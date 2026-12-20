@@ -63,7 +63,6 @@
 use std::fmt;
 use std::io::{Read, Write};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use clap_sys::plugin::clap_plugin;
 use clap_sys::stream::{clap_istream, clap_ostream};
@@ -86,15 +85,14 @@ impl StateSlot {
     pub(crate) fn take(shared: &Arc<Shared>) -> Option<StateSlot> {
         shared
             .state_busy
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .ok()
-            .map(|_| StateSlot(Arc::clone(shared)))
+            .claim()
+            .then(|| StateSlot(Arc::clone(shared)))
     }
 }
 
 impl Drop for StateSlot {
     fn drop(&mut self) {
-        self.0.state_busy.store(false, Ordering::Release);
+        self.0.state_busy.release();
     }
 }
 

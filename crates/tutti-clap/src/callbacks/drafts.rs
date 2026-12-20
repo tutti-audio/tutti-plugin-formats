@@ -370,10 +370,14 @@ unsafe extern "C" fn triggers_rescan(host: *const clap_host, flags: u32) {
         return;
     };
     // The epoch moves first, so whoever reads the notice finds the cookies already invalid.
-    if flags & CLAP_TRIGGER_RESCAN_ALL != 0 {
-        block.shared.trigger_epoch.fetch_add(1, Ordering::AcqRel);
-    }
-    raise_bits(block, Word::Triggers, flags);
+    block.shared.guarded((), || {
+        wake(
+            block,
+            block
+                .shared
+                .rescan_triggers(flags & CLAP_TRIGGER_RESCAN_ALL != 0, flags),
+        );
+    });
 }
 
 unsafe extern "C" fn triggers_clear(host: *const clap_host, trigger_id: clap_id, flags: u32) {

@@ -5,7 +5,7 @@
 use std::mem;
 #[cfg(feature = "unstable-drafts")]
 use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
 
 use clap_sys::plugin::clap_plugin;
 use tutti_rt_lock::Mutex;
@@ -15,6 +15,9 @@ use tutti_rt_panic::{PanicCounter, Payload};
 use tutti_rt_request_flags::{AtomicRequestFlags, RequestFlag, RequestFlags};
 use tutti_rt_scope::RealtimeScope;
 
+#[cfg(feature = "unstable-drafts")]
+use crate::busy::Busy;
+use crate::cookie_epoch::Epoch;
 use crate::ext::audio_ports::AudioPortsRescan;
 use crate::ext::gui::{Closed, GuiNotices, GuiSize};
 use crate::ext::note_ports::NotePortsRescan;
@@ -94,10 +97,10 @@ pub(crate) struct Shared {
     holder: HolderToken,
     /// The parameter cookie epoch: bumped by `params.rescan(ALL)`, so a cookie issued before it reaches the
     /// plugin as null.
-    pub(crate) epoch: AtomicU64,
+    epoch: Epoch,
     /// The trigger cookie epoch: bumped by `triggers.rescan(ALL)`.
     #[cfg(feature = "unstable-drafts")]
-    pub(crate) trigger_epoch: AtomicU64,
+    trigger_epoch: Epoch,
     /// Whether the plugin subscribed to the host's undo context (`undo.set_wants_context_updates`).
     #[cfg(feature = "unstable-drafts")]
     pub(crate) undo_subscribed: AtomicBool,
@@ -119,7 +122,7 @@ pub(crate) struct Shared {
     pub(crate) scratch: Option<crate::ext::scratch_memory::ScratchPool>,
     /// Whether a background save or load holds the state slot.
     #[cfg(feature = "unstable-drafts")]
-    pub(crate) state_busy: AtomicBool,
+    pub(crate) state_busy: Busy,
     /// The background jobs of the instance the host's `background_progress` answers for.
     #[cfg(feature = "unstable-drafts")]
     pub(crate) jobs: crate::ext::background_progress::Jobs,
@@ -154,9 +157,9 @@ impl Shared {
             requests: AtomicRequestFlags::new(),
             notifier: Notifier::new(),
             holder: HolderToken::new(),
-            epoch: AtomicU64::new(0),
+            epoch: Epoch::new(),
             #[cfg(feature = "unstable-drafts")]
-            trigger_epoch: AtomicU64::new(0),
+            trigger_epoch: Epoch::new(),
             #[cfg(feature = "unstable-drafts")]
             undo_subscribed: AtomicBool::new(false),
             #[cfg(feature = "unstable-drafts")]
@@ -170,7 +173,7 @@ impl Shared {
             #[cfg(feature = "unstable-drafts")]
             scratch: None,
             #[cfg(feature = "unstable-drafts")]
-            state_busy: AtomicBool::new(false),
+            state_busy: Busy::new(),
             #[cfg(feature = "unstable-drafts")]
             jobs: crate::ext::background_progress::Jobs::default(),
             gui_embedding: AtomicU8::new(GUI_NONE),
@@ -219,9 +222,9 @@ impl Shared {
     pub(crate) fn cookie_key(&self) -> crate::codec::CookieKey {
         crate::codec::CookieKey {
             instance: self.id,
-            epoch: self.epoch.load(Ordering::Acquire),
+            epoch: self.epoch.now(),
             #[cfg(feature = "unstable-drafts")]
-            trigger_epoch: self.trigger_epoch.load(Ordering::Acquire),
+            trigger_epoch: self.trigger_epoch.now(),
         }
     }
 
@@ -308,6 +311,41 @@ impl Shared {
     pub(crate) fn raise(&self, flag: RequestFlag) -> bool {
         self.requests.raise(flag);
         self.wake_due()
+    }
+
+    /// The parameter cookie epoch now.
+    pub(crate) fn param_epoch(&self) -> u64 {
+        self.epoch.now()
+    }
+
+    /// The trigger cookie epoch now.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn trigger_epoch(&self) -> u64 {
+        self.trigger_epoch.now()
+    }
+
+    /// `params.rescan(flags)`: ends the parameter epoch when `ALL` is among them, then raises the flags. The
+    /// caller must wake the app if this returns true (once per take).
+    pub(crate) fn rescan_params(&self, ends: bool, flags: u32) -> bool {
+        self.epoch.rescan(
+            ends,
+            &self.notifier,
+            Word::Params as usize,
+            flags,
+            !self.main.is_current(),
+        )
+    }
+
+    /// `triggers.rescan(flags)`, as [`rescan_params`](Self::rescan_params) for the trigger epoch.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn rescan_triggers(&self, ends: bool, flags: u32) -> bool {
+        self.trigger_epoch.rescan(
+            ends,
+            &self.notifier,
+            Word::Triggers as usize,
+            flags,
+            !self.main.is_current(),
+        )
     }
 
     /// ORs `bits` into a notice word; the caller must wake the app if this returns true (once per take).

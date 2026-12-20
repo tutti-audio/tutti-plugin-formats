@@ -99,7 +99,6 @@ use std::fmt;
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
 use std::ptr;
-use std::sync::atomic::Ordering;
 
 use bitflags::bitflags;
 use clap_sys::ext::params::{
@@ -389,7 +388,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
             })?;
         // Read before the plugin is called: a rescan(ALL) that lands during the call leaves this cookie of the
         // epoch it was asked in, which the new epoch refuses.
-        let epoch = self.shared.epoch.load(Ordering::Acquire);
+        let epoch = self.shared.param_epoch();
         let mut raw = clap_param_info {
             id: 0,
             flags: 0,

@@ -57,7 +57,6 @@ use std::fmt;
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
 use std::ptr;
-use std::sync::atomic::Ordering;
 
 use bitflags::bitflags;
 use clap_sys::ext::draft::triggers::{
@@ -286,7 +285,7 @@ impl Iterator for Triggers<'_> {
             )));
         };
         // Read before the plugin is called, as for parameters.
-        let epoch = self.shared.trigger_epoch.load(Ordering::Acquire);
+        let epoch = self.shared.trigger_epoch();
         let mut raw = clap_trigger_info {
             id: 0,
             flags: 0,

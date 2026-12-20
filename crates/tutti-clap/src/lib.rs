@@ -781,9 +781,13 @@
 //!
 
 #[cfg(feature = "unstable-drafts")]
+mod busy;
+#[cfg(feature = "unstable-drafts")]
 mod call_scope;
 mod callbacks;
 mod codec;
+mod completion;
+mod cookie_epoch;
 mod error;
 mod notifier;
 mod parked;

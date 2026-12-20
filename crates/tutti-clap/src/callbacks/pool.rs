@@ -1,12 +1,12 @@
 //! `clap_host_thread_pool`: runs a plugin's `exec` tasks on the app's threads, after CLAP's conditions.
 
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use clap_sys::ext::thread_pool::clap_host_thread_pool;
 use clap_sys::host::clap_host;
 
 use super::block;
+use crate::completion::Completion;
 use crate::ext::thread_pool::PluginThreadPool;
 use crate::plugin::PluginPtr;
 use crate::shared::Shared;
@@ -54,7 +54,7 @@ unsafe extern "C" fn request_exec(host: *const clap_host, tasks: u32) -> bool {
         if tasks == 0 {
             return true;
         }
-        let completed = AtomicU32::new(0);
+        let completed = Completion::new();
         let task = |index: u32| {
             // A plugin task is audio-thread work wherever the pool runs it: its logs and panics take the
             // realtime paths (no allocation, no lock).
@@ -63,10 +63,10 @@ unsafe extern "C" fn request_exec(host: *const clap_host, tasks: u32) -> bool {
             #[cfg(feature = "unstable-drafts")]
             let _scope = crate::call_scope::CallScope::enter(shared.id);
             if index < tasks && shared.guarded_parked(false, || hook.exec(index)) {
-                completed.fetch_add(1, Ordering::AcqRel);
+                completed.done();
             }
         };
         let accepted = pool.request_exec(shared.id, tasks, &task);
-        accepted && completed.load(Ordering::Acquire) == tasks
+        accepted && completed.all(tasks)
     })
 }
