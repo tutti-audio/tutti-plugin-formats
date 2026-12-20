@@ -4,7 +4,7 @@
 use tutti_vst3::ErrorKind;
 use tutti_vst3::module::Module;
 
-use crate::fixture::{Lib, call_of, marker};
+use crate::fixture::{Lib, marker};
 
 #[test]
 fn a_module_is_send_and_sync() {
@@ -38,6 +38,7 @@ fn the_last_holder_dropping_off_the_main_thread_leaves_the_exit_to_the_next_main
 #[cfg(unix)]
 #[test]
 fn a_directory_that_names_no_bundle_is_invalid_input_of_open() {
+    use crate::fixture::call_of;
     let error = Module::open(marker(), "/").unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     assert_eq!(call_of(&error), "open the module");
@@ -48,6 +49,8 @@ fn a_directory_that_names_no_bundle_is_invalid_input_of_open() {
 #[test]
 fn a_path_with_a_nul_is_io_of_open() {
     use std::ffi::OsStr;
+
+    use crate::fixture::call_of;
     use std::os::unix::ffi::OsStrExt;
     let path = std::path::Path::new(OsStr::from_bytes(b"/nonexistent/with\0nul.so"));
     let error = Module::open(marker(), path).unwrap_err();
