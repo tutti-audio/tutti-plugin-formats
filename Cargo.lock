@@ -607,7 +607,7 @@ dependencies = [
 [[package]]
 name = "tutti-ara-sys"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-ara-sys?rev=15d097e52682b0a409e72f76342e312158780cf5#15d097e52682b0a409e72f76342e312158780cf5"
+source = "git+https://github.com/tutti-audio/tutti-ara-sys?rev=b961ad0247d8203207ea09ec75c71a128744ea2e#b961ad0247d8203207ea09ec75c71a128744ea2e"
 
 [[package]]
 name = "tutti-ara-test-plugin"
