@@ -37,7 +37,7 @@
 //! use tutti_units::Velocity;
 //!
 //! let velocity = Velocity::new(0.8).unwrap();
-//! let on = NoteOn::new(BusChannel::new(0), NoteNumber::new(60).unwrap(), velocity);
+//! let on = NoteOn::new(BusChannel::from_raw(0), NoteNumber::new(60).unwrap(), velocity);
 //! let event = Event::new(EventBody::NoteOn(on));
 //! assert_eq!(event.bus, 0);
 //! ```
@@ -56,15 +56,15 @@ use tutti_units::{Normalized, Samples, Unit, Velocity};
 pub struct BusChannel(u16);
 
 impl BusChannel {
-    /// The channel `n` of a bus.
+    /// The channel `n` of a bus: every `u16` is one (whether the bus has it is checked at `process`).
     #[must_use]
-    pub const fn new(n: u16) -> Self {
+    pub const fn from_raw(n: u16) -> Self {
         Self(n)
     }
 
     /// The channel number.
     #[must_use]
-    pub const fn get(self) -> u16 {
+    pub const fn raw(self) -> u16 {
         self.0
     }
 
@@ -873,7 +873,7 @@ pub(crate) mod codec {
             return Err(Refusal::Bus);
         }
         let channel_count = channels.get(event.bus as usize).copied().unwrap_or(0);
-        let channel_ok = |c: BusChannel| u32::from(c.get()) < channel_count;
+        let channel_ok = |c: BusChannel| u32::from(c.raw()) < channel_count;
         let id = |n: Option<NoteId>| match n {
             Some(n) if n.is_plugin_range() => Err(Refusal::Range),
             n => Ok(note_id_raw(n)),
@@ -897,7 +897,7 @@ pub(crate) mod codec {
                 raw.r#type = kNoteOnEvent as u16;
                 raw.__field0 = Event__type0 {
                     noteOn: NoteOnEvent {
-                        channel: i16::try_from(n.channel.get()).map_err(|_| Refusal::Channel)?,
+                        channel: i16::try_from(n.channel.raw()).map_err(|_| Refusal::Channel)?,
                         pitch: pitch(n.pitch),
                         tuning: n.tuning.get() as f32,
                         velocity: n.velocity.get() as f32,
@@ -913,7 +913,7 @@ pub(crate) mod codec {
                 raw.r#type = kNoteOffEvent as u16;
                 raw.__field0 = Event__type0 {
                     noteOff: NoteOffEvent {
-                        channel: i16::try_from(n.channel.get()).map_err(|_| Refusal::Channel)?,
+                        channel: i16::try_from(n.channel.raw()).map_err(|_| Refusal::Channel)?,
                         pitch: pitch(n.pitch),
                         velocity: n.velocity.get() as f32,
                         noteId: id(n.note_id)?,
@@ -928,7 +928,7 @@ pub(crate) mod codec {
                 raw.r#type = kPolyPressureEvent as u16;
                 raw.__field0 = Event__type0 {
                     polyPressure: PolyPressureEvent {
-                        channel: i16::try_from(n.channel.get()).map_err(|_| Refusal::Channel)?,
+                        channel: i16::try_from(n.channel.raw()).map_err(|_| Refusal::Channel)?,
                         pitch: pitch(n.pitch),
                         pressure: n.pressure.get() as f32,
                         noteId: id(n.note_id)?,
@@ -1229,7 +1229,7 @@ pub(crate) mod codec {
             if ty == kNoteOnEvent as u32 {
                 let n = raw.__field0.noteOn;
                 EventBody::NoteOn(NoteOn {
-                    channel: BusChannel::new(n.channel as u16),
+                    channel: BusChannel::from_raw(n.channel as u16),
                     pitch: NoteNumber::new(n.pitch as u8)?,
                     tuning: Tuning::new(f64::from(n.tuning))?,
                     velocity: Velocity::new(f64::from(n.velocity))?,
@@ -1239,7 +1239,7 @@ pub(crate) mod codec {
             } else if ty == kNoteOffEvent as u32 {
                 let n = raw.__field0.noteOff;
                 EventBody::NoteOff(NoteOff {
-                    channel: BusChannel::new(n.channel as u16),
+                    channel: BusChannel::from_raw(n.channel as u16),
                     pitch: NoteNumber::new(n.pitch as u8)?,
                     velocity: Velocity::new(f64::from(n.velocity))?,
                     note_id: note(n.noteId),
@@ -1248,7 +1248,7 @@ pub(crate) mod codec {
             } else if ty == kPolyPressureEvent as u32 {
                 let n = raw.__field0.polyPressure;
                 EventBody::PolyPressure(PolyPressure {
-                    channel: BusChannel::new(n.channel as u16),
+                    channel: BusChannel::from_raw(n.channel as u16),
                     pitch: NoteNumber::new(n.pitch as u8)?,
                     pressure: Normalized::new(f64::from(n.pressure))?,
                     note_id: note(n.noteId),
@@ -1420,7 +1420,7 @@ mod tests {
     #[test]
     fn every_kind_of_event_goes_out_and_comes_back_whole() {
         let id = NoteId::new(9);
-        let ch = BusChannel::new(3);
+        let ch = BusChannel::from_raw(3);
         round_trip(EventBody::NoteOn(
             NoteOn::new(ch, note(60), Velocity::new(0.5).unwrap())
                 .with_tuning(Tuning::new(-12.5).unwrap())
@@ -1480,7 +1480,7 @@ mod tests {
         let mut stored = Arena::new(64);
         let channels = [4];
         let good = Event::new(EventBody::NoteOn(NoteOn::new(
-            BusChannel::new(0),
+            BusChannel::from_raw(0),
             note(60),
             Velocity::new(0.5).unwrap(),
         )));

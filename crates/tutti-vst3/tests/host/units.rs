@@ -177,7 +177,10 @@ fn a_unit_is_selected_and_the_plugin_may_refuse() {
 fn the_unit_of_a_bus_channel_is_asked_where_the_plugin_knows_it() {
     let (_lib, mut plugin) = gain();
     let view = plugin.units().unwrap();
-    let by = |media, dir, bus, ch| view.by_bus(media, dir, bus, BusChannel::new(ch)).unwrap();
+    let by = |media, dir, bus, ch| {
+        view.by_bus(media, dir, bus, BusChannel::from_raw(ch))
+            .unwrap()
+    };
     assert_eq!(by(MediaType::Event, Direction::Input, 0, 3), Some(unit(1)));
     assert_eq!(by(MediaType::Event, Direction::Input, 0, 12), Some(unit(2)));
     assert_eq!(by(MediaType::Event, Direction::Input, 1, 0), None);
@@ -417,7 +420,12 @@ fn a_negative_unit_id_in_an_answer_is_malformed() {
     let e = plugin
         .units()
         .unwrap()
-        .by_bus(MediaType::Event, Direction::Input, 0, BusChannel::new(0))
+        .by_bus(
+            MediaType::Event,
+            Direction::Input,
+            0,
+            BusChannel::from_raw(0),
+        )
         .unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Malformed);
 }

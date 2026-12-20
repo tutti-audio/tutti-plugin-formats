@@ -23,13 +23,17 @@ fn round_trip<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + st
 fn the_records_round_trip() {
     let pitch = NoteNumber::new(60).unwrap();
     round_trip(
-        &NoteOff::new(BusChannel::new(2), pitch, Velocity::new(0.5).unwrap())
+        &NoteOff::new(BusChannel::from_raw(2), pitch, Velocity::new(0.5).unwrap())
             .with_tuning(Tuning::new(12.0).unwrap())
             .with_note_id(NoteId::new(7).unwrap()),
     );
     round_trip(
-        &PolyPressure::new(BusChannel::new(2), pitch, Normalized::new(0.25).unwrap())
-            .with_note_id(NoteId::new(7).unwrap()),
+        &PolyPressure::new(
+            BusChannel::from_raw(2),
+            pitch,
+            Normalized::new(0.25).unwrap(),
+        )
+        .with_note_id(NoteId::new(7).unwrap()),
     );
     round_trip(&EventCapacity::new(3, 4));
     round_trip(&ChangeCapacity::new(3, 4));

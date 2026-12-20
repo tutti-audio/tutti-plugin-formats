@@ -946,16 +946,16 @@ impl<S: State> Plugin<S> {
     /// is on the stack, and closing under it would wait for itself).
     /// Cumulative, never reset. See [`ext::data_exchange`](crate::ext::data_exchange).
     #[must_use]
-    pub fn data_refused(&self) -> u64 {
-        self.inner.shared.data_refused.get()
+    pub fn refused_data(&self) -> u64 {
+        self.inner.shared.refused_data.get()
     }
 
     /// How many data-exchange calls broke the header: a queue size or count of 0 or above the caps, a
     /// misaligned or null argument, an unknown queue or block, a block freed twice. Cumulative, never reset.
     /// (A call from the wrong thread is counted in [`misthreaded`](Self::misthreaded).)
     #[must_use]
-    pub fn data_malformed(&self) -> u64 {
-        self.inner.shared.data_malformed.get()
+    pub fn malformed_data(&self) -> u64 {
+        self.inner.shared.malformed_data.get()
     }
 
     /// How many times the plugin asked for a block (`lockBlock`) and every block of its queue was taken:
@@ -1040,7 +1040,7 @@ impl<S: State> Plugin<S> {
         self.inner.shared.take_notices()
     }
 
-    /// The next ordered command, oldest first; read these before [`edits`](Self::edits). `None` when the queue
+    /// The next ordered command, oldest first; read these before [`edits`](Self::take_edits). `None` when the queue
     /// is empty; a command made while it was full is counted in [`host_events_lost`](Self::host_events_lost).
     ///
     /// # Examples
@@ -1077,11 +1077,11 @@ impl<S: State> Plugin<S> {
     ///
     /// /// The edits as the `(id, value)` pairs a queue to the audio thread carries.
     /// fn forward<S: State>(plugin: &mut Plugin<S>, queue: &mut Vec<(ParamId, Normalized)>) {
-    ///     queue.extend(plugin.edits());
+    ///     queue.extend(plugin.take_edits());
     /// }
     /// # let _ = forward::<tutti_vst3::plugin::Inactive>;
     /// ```
-    pub fn edits(&mut self) -> Edits<'_> {
+    pub fn take_edits(&mut self) -> Edits<'_> {
         self.inner.shared.begin_drain();
         let items = self
             .inner

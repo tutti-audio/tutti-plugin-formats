@@ -43,22 +43,22 @@ fn a_controller_is_assigned_the_parameter_the_plugin_names() {
     let (_lib, mut p) = legacy(0);
     let map = p.midi_mapping().unwrap();
     assert_eq!(map.kind(), MappingKind::Midi1Legacy);
-    let at = |ctrl: i16| map.assignment(0, BusChannel::new(3), CtrlNumber::new(ctrl).unwrap());
+    let at = |ctrl: i16| map.assignment(0, BusChannel::from_raw(3), CtrlNumber::new(ctrl).unwrap());
     assert_eq!(at(1).unwrap(), Some(ParamId::new(7)));
     assert_eq!(
-        map.assignment(0, BusChannel::new(0), CtrlNumber::AFTER_TOUCH)
+        map.assignment(0, BusChannel::from_raw(0), CtrlNumber::AFTER_TOUCH)
             .unwrap(),
         Some(ParamId::new(9))
     );
     assert_eq!(
-        map.assignment(0, BusChannel::new(0), CtrlNumber::PITCH_BEND)
+        map.assignment(0, BusChannel::from_raw(0), CtrlNumber::PITCH_BEND)
             .unwrap(),
         Some(ParamId::new(11))
     );
     assert_eq!(at(127).unwrap(), Some(ParamId::new(13)));
     assert_eq!(at(2).unwrap(), None);
     assert_eq!(
-        map.assignment(1, BusChannel::new(0), CtrlNumber::PITCH_BEND)
+        map.assignment(1, BusChannel::from_raw(0), CtrlNumber::PITCH_BEND)
             .unwrap(),
         None
     );
@@ -70,7 +70,7 @@ fn a_parameter_id_the_host_owns_is_malformed() {
     let e = p
         .midi_mapping()
         .unwrap()
-        .assignment(0, BusChannel::new(0), CtrlNumber::new(1).unwrap())
+        .assignment(0, BusChannel::from_raw(0), CtrlNumber::new(1).unwrap())
         .unwrap_err();
     assert_eq!(
         (e.operation(), e.kind()),
@@ -84,13 +84,13 @@ fn an_argument_that_does_not_fit_is_the_apps_error() {
     let map = p.midi_mapping().unwrap();
     let c = CtrlNumber::new(1).unwrap();
     assert_eq!(
-        map.assignment(u32::MAX, BusChannel::new(0), c)
+        map.assignment(u32::MAX, BusChannel::from_raw(0), c)
             .unwrap_err()
             .kind(),
         ErrorKind::InvalidInput
     );
     assert_eq!(
-        map.assignment(0, BusChannel::new(40_000), c)
+        map.assignment(0, BusChannel::from_raw(40_000), c)
             .unwrap_err()
             .kind(),
         ErrorKind::InvalidInput
@@ -195,7 +195,7 @@ fn a_plugin_with_the_new_interface_lists_its_assignments_and_has_no_old_call() {
     assert_eq!(map.midi2_assignments(Direction::Output).unwrap().len(), 0);
     assert_eq!(map.midi1_assignments(Direction::Output).unwrap().len(), 0);
     let e = map
-        .assignment(0, BusChannel::new(0), CtrlNumber::new(1).unwrap())
+        .assignment(0, BusChannel::from_raw(0), CtrlNumber::new(1).unwrap())
         .unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Unsupported);
 }
@@ -282,7 +282,7 @@ fn a_plugin_with_both_generations_is_midi2_and_answers_both_calls() {
     let map = p.midi_mapping().unwrap();
     assert_eq!(map.kind(), MappingKind::Midi2);
     assert_eq!(
-        map.assignment(0, BusChannel::new(0), CtrlNumber::PITCH_BEND)
+        map.assignment(0, BusChannel::from_raw(0), CtrlNumber::PITCH_BEND)
             .unwrap(),
         Some(ParamId::new(11))
     );
@@ -332,7 +332,7 @@ fn live_input_reaches_the_old_interface() {
     let mut learn = p.midi_learn().unwrap();
     assert!(!learn.has_midi2());
     learn
-        .live_input(1, BusChannel::new(2), CtrlNumber::new(74).unwrap())
+        .live_input(1, BusChannel::from_raw(2), CtrlNumber::new(74).unwrap())
         .unwrap();
     let calls = lib.of_kind(kind::EXTRA_CALL);
     assert_eq!(calls.len(), 1);
@@ -377,7 +377,7 @@ fn live_input_reaches_the_new_interface_with_the_controller_whole() {
     );
     assert_eq!(
         learn
-            .live_input(0, BusChannel::new(0), CtrlNumber::new(1).unwrap())
+            .live_input(0, BusChannel::from_raw(0), CtrlNumber::new(1).unwrap())
             .unwrap_err()
             .kind(),
         ErrorKind::Unsupported
@@ -391,14 +391,14 @@ fn a_plugin_that_is_not_learning_answers_false_and_another_refusal_is_an_error()
     assert!(
         p.midi_learn()
             .unwrap()
-            .live_input(0, BusChannel::new(0), c)
+            .live_input(0, BusChannel::from_raw(0), c)
             .unwrap()
     );
     let (_lib, mut p) = legacy(extra_fault::LEARN_FALSE);
     assert!(
         !p.midi_learn()
             .unwrap()
-            .live_input(0, BusChannel::new(0), c)
+            .live_input(0, BusChannel::from_raw(0), c)
             .unwrap()
     );
     let (_lib, mut p) = current(extra_fault::LEARN_FALSE);
@@ -413,7 +413,7 @@ fn a_plugin_that_is_not_learning_answers_false_and_another_refusal_is_an_error()
     let e = p
         .midi_learn()
         .unwrap()
-        .live_input(0, BusChannel::new(0), c)
+        .live_input(0, BusChannel::from_raw(0), c)
         .unwrap_err();
     assert_eq!(
         (e.operation(), e.kind()),

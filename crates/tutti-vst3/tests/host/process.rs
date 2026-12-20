@@ -35,7 +35,7 @@ fn velocity(v: f64) -> Velocity {
 
 fn on(p: u8, v: f64) -> Event<'static> {
     Event::new(EventBody::NoteOn(NoteOn::new(
-        BusChannel::new(0),
+        BusChannel::from_raw(0),
         pitch(p),
         velocity(v),
     )))
@@ -43,7 +43,7 @@ fn on(p: u8, v: f64) -> Event<'static> {
 
 fn off(p: u8) -> Event<'static> {
     Event::new(EventBody::NoteOff(NoteOff::new(
-        BusChannel::new(0),
+        BusChannel::from_raw(0),
         pitch(p),
         velocity(0.0),
     )))
@@ -640,10 +640,10 @@ fn a_note_off_by_id_ends_the_note_it_names() {
     let mut out: Vec<f32> = Vec::new();
     let id = NoteId::new(7).unwrap();
     let start = Event::new(EventBody::NoteOn(
-        NoteOn::new(BusChannel::new(0), pitch(60), velocity(1.0)).with_note_id(id),
+        NoteOn::new(BusChannel::from_raw(0), pitch(60), velocity(1.0)).with_note_id(id),
     ));
     let stop = Event::new(EventBody::NoteOff(
-        NoteOff::new(BusChannel::new(0), pitch(61), velocity(0.0)).with_note_id(id),
+        NoteOff::new(BusChannel::from_raw(0), pitch(61), velocity(0.0)).with_note_id(id),
     ));
     run_synth(&mut rig, FRAMES, &[at(0, start), at(10, stop)], &mut out).unwrap();
     assert_ne!(out[5], 0.0);
@@ -735,7 +735,7 @@ fn an_event_the_plugin_must_not_receive_is_refused_before_the_call() {
         (
             "channel past the bus",
             Event::new(EventBody::NoteOn(NoteOn::new(
-                BusChannel::new(16),
+                BusChannel::from_raw(16),
                 pitch(60),
                 velocity(0.5),
             ))),
@@ -743,7 +743,7 @@ fn an_event_the_plugin_must_not_receive_is_refused_before_the_call() {
         (
             "a note id in the plugin's range",
             Event::new(EventBody::NoteOn(
-                NoteOn::new(BusChannel::new(0), pitch(60), velocity(0.5))
+                NoteOn::new(BusChannel::from_raw(0), pitch(60), velocity(0.5))
                     .with_note_id(plugin_range),
             )),
         ),

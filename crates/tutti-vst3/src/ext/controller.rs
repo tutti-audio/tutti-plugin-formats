@@ -16,7 +16,7 @@
 //!    rule is an `Err` item and the walk goes on. [`info`](PluginParams::info) looks one up by its id.
 //! 3. [`value`](PluginParams::value) reads the controller's current value and
 //!    [`set_value`](PluginParams::set_value) writes one. An app that follows the plugin's own edits reads them
-//!    with [`Plugin::edits`](crate::plugin::Plugin::edits).
+//!    with [`Plugin::take_edits`](crate::plugin::Plugin::take_edits).
 //!
 //! # What the host must do
 //!
@@ -24,7 +24,7 @@
 //! implements: a gesture is `beginEdit`, any number of `performEdit` and `endEdit`. The binding records
 //! them (see the [`host`](crate::host) module): read [`Plugin::next_host_event`] first, for
 //! [`HostEvent::BeginEdit`](crate::host::HostEvent::BeginEdit) and
-//! [`HostEvent::EndEdit`](crate::host::HostEvent::EndEdit), then [`Plugin::edits`] for the latest value of
+//! [`HostEvent::EndEdit`](crate::host::HostEvent::EndEdit), then [`Plugin::take_edits`] for the latest value of
 //! each parameter edited. `setParamNormalized` is "never passed back to the host" by the controller
 //! (`ivsteditcontroller.h`): a `performEdit` that arrives while the app's own
 //! [`set_value`](PluginParams::set_value) is running is dropped and counted in
@@ -109,7 +109,7 @@
 //! ```
 //!
 //! [`Plugin::next_host_event`]: crate::plugin::Plugin::next_host_event
-//! [`Plugin::edits`]: crate::plugin::Plugin::edits
+//! [`Plugin::take_edits`]: crate::plugin::Plugin::take_edits
 //! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
 //! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
 //! [`ErrorKind::Refused`]: crate::ErrorKind::Refused

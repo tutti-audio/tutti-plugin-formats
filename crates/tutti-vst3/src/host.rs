@@ -6,7 +6,7 @@
 //! 1. **Recorded.** What the plugin said is kept for the app to read between blocks: levels in
 //!    [`Notices`] ([`take_notices`](crate::plugin::Plugin::take_notices)), ordered commands as [`HostEvent`]s
 //!    ([`next_host_event`](crate::plugin::Plugin::next_host_event)), the latest value of each edited parameter
-//!    in [`Plugin::edits`](crate::plugin::Plugin::edits).
+//!    in [`Plugin::take_edits`](crate::plugin::Plugin::take_edits).
 //! 2. **Answered by the binding**: `IHostApplication` (the host's name and `createInstance` of messages and
 //!    attribute lists), `IPlugInterfaceSupport` and `IComponentHandlerSystemTime`.
 //! 3. **Host traits** where the plugin needs the app's answer during its call (a view's `IPlugFrame`).
@@ -127,7 +127,7 @@ impl Host {
     /// `f` is called with the plugin's id after the raise, at most once between two drains
     /// ([`take_notices`](crate::plugin::Plugin::take_notices),
     /// [`next_host_event`](crate::plugin::Plugin::next_host_event) or
-    /// [`edits`](crate::plugin::Plugin::edits)). A call from a thread the callback does not allow is refused
+    /// [`edits`](crate::plugin::Plugin::take_edits)). A call from a thread the callback does not allow is refused
     /// and counted, and raises nothing.
     ///
     /// `f` may run on any thread, so it must not allocate, lock or wait: unpark a thread, write an eventfd.

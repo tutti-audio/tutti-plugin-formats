@@ -307,7 +307,7 @@ fn main() -> Result<(), BoxError> {
             println!("host event {event:?}");
         }
         // An edit the plugin's own editor made is carried to the processor as a change of the next block.
-        let edits: Vec<_> = running.plugin.edits().collect();
+        let edits: Vec<_> = running.plugin.take_edits().collect();
         for (id, value) in edits {
             if running.changes.try_send(ParamChange { id, value }).is_ok() {
                 changes_sent += 1;

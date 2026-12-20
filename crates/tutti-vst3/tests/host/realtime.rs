@@ -74,7 +74,7 @@ fn an_instrument_block_with_events_in_and_out_allocates_nothing() {
         at(
             1,
             Event::new(EventBody::NoteOn(NoteOn::new(
-                BusChannel::new(0),
+                BusChannel::from_raw(0),
                 note(60),
                 tutti_units::Velocity::new(0.5).unwrap(),
             ))),
@@ -82,7 +82,7 @@ fn an_instrument_block_with_events_in_and_out_allocates_nothing() {
         at(
             9,
             Event::new(EventBody::NoteOff(NoteOff::new(
-                BusChannel::new(0),
+                BusChannel::from_raw(0),
                 note(60),
                 tutti_units::Velocity::new(0.0).unwrap(),
             ))),

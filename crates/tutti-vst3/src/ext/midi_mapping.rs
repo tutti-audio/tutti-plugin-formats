@@ -45,7 +45,7 @@
 //!     plugin: &mut Plugin<Inactive>,
 //! ) -> Result<Option<tutti_units::ParamId>, tutti_vst3::Error> {
 //!     let Some(map) = plugin.midi_mapping() else { return Ok(None) };
-//!     map.assignment(0, BusChannel::new(0), CtrlNumber::PITCH_BEND)
+//!     map.assignment(0, BusChannel::from_raw(0), CtrlNumber::PITCH_BEND)
 //! }
 //!
 //! fn readable(plugin: &mut Plugin<Inactive>) -> Result<usize, tutti_vst3::Error> {

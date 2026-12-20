@@ -53,9 +53,9 @@ pub(crate) struct Shared {
     pub(crate) edits_lost: SharedCounter<Losses>,
     misthreaded: SharedCounter<u64>,
     /// Data-exchange calls the binding declined though they were well formed.
-    pub(crate) data_refused: SharedCounter<u64>,
+    pub(crate) refused_data: SharedCounter<u64>,
     /// Data-exchange calls that broke the header.
-    pub(crate) data_malformed: SharedCounter<u64>,
+    pub(crate) malformed_data: SharedCounter<u64>,
     /// `lockBlock` calls that found every block taken.
     pub(crate) data_full: SharedCounter<Losses>,
     lot: Arc<Lot>,
@@ -76,8 +76,8 @@ impl Shared {
             menus_lost: SharedCounter::new(),
             edits_lost: SharedCounter::new(),
             misthreaded: SharedCounter::new(),
-            data_refused: SharedCounter::new(),
-            data_malformed: SharedCounter::new(),
+            refused_data: SharedCounter::new(),
+            malformed_data: SharedCounter::new(),
             data_full: SharedCounter::new(),
             lot: Arc::new(Lot::new()),
             borrowed: SharedCounter::new(),
@@ -167,7 +167,7 @@ impl Shared {
     }
 
     /// Whether the app should be woken after a raise, whatever thread raised it: only the first raise since
-    /// the last drain (`take_notices`, `next_host_event` or `edits`).
+    /// the last drain (`take_notices`, `next_host_event` or `take_edits`).
     pub(crate) fn wake_due(&self) -> bool {
         self.notifier.wake_due()
     }

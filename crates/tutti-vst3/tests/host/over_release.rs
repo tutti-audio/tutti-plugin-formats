@@ -105,7 +105,7 @@ fn stale_event_lists_hold_nothing_and_refuse_every_add() {
     let events = [at(
         0,
         Event::new(EventBody::NoteOn(NoteOn::new(
-            BusChannel::new(0),
+            BusChannel::from_raw(0),
             NoteNumber::new(60).unwrap(),
             tutti_units::Velocity::new(0.5).unwrap(),
         ))),

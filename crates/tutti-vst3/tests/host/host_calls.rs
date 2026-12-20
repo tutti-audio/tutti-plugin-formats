@@ -64,14 +64,14 @@ fn a_gesture_is_begin_edit_the_edits_and_end_edit_in_order() {
             },
         ]
     );
-    let edits = plugin.edits();
+    let edits = plugin.take_edits();
     assert_eq!(edits.len(), 1, "three values of one parameter are one edit");
     let edits: Vec<_> = edits.collect();
     assert_eq!(
         edits,
         [(ParamId::new(GAIN), Normalized::new(0.75).unwrap())]
     );
-    assert_eq!(plugin.edits().len(), 0, "a take clears them");
+    assert_eq!(plugin.take_edits().len(), 0, "a take clears them");
     assert_eq!(plugin.edits_lost(), Losses::default());
 }
 
@@ -82,7 +82,7 @@ fn an_edit_outside_the_unit_range_is_refused_and_counted() {
         let (answer, _) = lib.host_call(host_call::PERFORM_EDIT, i64::from(GAIN), value);
         assert_eq!(answer, kInvalidArgument, "value {value}");
     }
-    assert_eq!(plugin.edits().len(), 0);
+    assert_eq!(plugin.take_edits().len(), 0);
     assert_eq!(plugin.edits_lost().refused, 3);
 }
 
@@ -108,7 +108,10 @@ fn an_edit_of_an_unknown_parameter_has_a_slot_only_while_the_slack_lasts() {
         "an id that has a slot keeps it"
     );
     assert_eq!(plugin.edits_lost().refused, 1);
-    let edits: Vec<_> = plugin.edits().map(|(id, v)| (id.get(), v.get())).collect();
+    let edits: Vec<_> = plugin
+        .take_edits()
+        .map(|(id, v)| (id.get(), v.get()))
+        .collect();
     assert_eq!(edits, [(1000, 0.75), (1001, 0.5)]);
 }
 
@@ -426,7 +429,7 @@ fn a_call_from_another_thread_is_refused_counted_and_not_acted_on() {
     }
     assert!(events(&mut plugin).is_empty());
     assert!(plugin.take_notices().is_empty());
-    assert_eq!(plugin.edits().len(), 0);
+    assert_eq!(plugin.take_edits().len(), 0);
     assert_eq!(plugin.panicked(), 0);
     // The main thread is not affected.
     assert_eq!(lib.host_call(host_call::BEGIN_EDIT, 1, 0.0).0, kResultOk);
@@ -668,7 +671,7 @@ fn a_raise_on_the_main_thread_outside_any_host_call_wakes_the_app_once_per_drain
         3,
         "an edit wakes it after a drain"
     );
-    assert_eq!(plugin.edits().count(), 1);
+    assert_eq!(plugin.take_edits().count(), 1);
     // A raise from another thread is refused and counted, and wakes nothing.
     let (answer, _) = lib.host_call_elsewhere(host_call::HANDLER_RESTART, 1, 0.0);
     assert_ne!(answer, kResultOk);
@@ -821,7 +824,7 @@ fn an_app_call_made_from_the_wake_of_a_host_callback_is_refused_and_counted_as_b
             KEPT.with(|kept| {
                 if let Some(plugin) = kept.borrow_mut().as_mut() {
                     // The plugin's `beginEdit` holds the main-only state: this drain finds it borrowed.
-                    seen.store(plugin.edits().count(), Ordering::SeqCst);
+                    seen.store(plugin.take_edits().count(), Ordering::SeqCst);
                 }
             });
         })

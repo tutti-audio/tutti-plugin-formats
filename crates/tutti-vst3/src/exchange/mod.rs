@@ -286,12 +286,12 @@ impl Exchange {
     }
 
     fn malformed(&self, answer: tresult) -> tresult {
-        self.shared.data_malformed.add(1);
+        self.shared.malformed_data.add(1);
         answer
     }
 
     fn refused(&self, answer: tresult) -> tresult {
-        self.shared.data_refused.add(1);
+        self.shared.refused_data.add(1);
         answer
     }
 

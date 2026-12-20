@@ -168,7 +168,7 @@ fn the_app_drains_while_its_thread_holds_the_audio_role_and_a_plugin_callback_th
             name: "editor".to_owned()
         })
     );
-    assert_eq!(plugin.edits().len(), 1);
+    assert_eq!(plugin.take_edits().len(), 1);
     assert_eq!(
         plugin.misthreaded(),
         0,

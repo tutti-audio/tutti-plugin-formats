@@ -277,12 +277,12 @@ fn a_controller_that_echoes_the_hosts_value_is_not_an_edit() {
     let (lib, mut plugin) = gain();
     lib.set_fault(fault::ECHO_EDIT_IN_SET);
     plugin.params().unwrap().set_value(id(7), n(0.5)).unwrap();
-    assert_eq!(plugin.edits().len(), 0, "the echo is dropped");
+    assert_eq!(plugin.take_edits().len(), 0, "the echo is dropped");
     assert_eq!(plugin.edits_lost().refused, 1, "and counted");
     // Outside a `set_value`, the same call is an edit.
     lib.set_fault(0);
     lib.host_call(host_call::PERFORM_EDIT, 7, 0.5);
-    assert_eq!(plugin.edits().len(), 1);
+    assert_eq!(plugin.take_edits().len(), 1);
 }
 
 #[test]
@@ -382,7 +382,7 @@ fn a_gesture_the_plugin_raises_is_begin_perform_end() {
             }
         ]
     );
-    let edits: Vec<_> = plugin.edits().collect();
+    let edits: Vec<_> = plugin.take_edits().collect();
     assert_eq!(edits, [(id(7), n(0.8))], "two values collapse to the last");
 }
 
@@ -558,7 +558,7 @@ fn an_edit_of_another_parameter_during_set_value_is_the_plugins_own() {
     let (lib, mut plugin) = gain();
     lib.set_fault(fault::ECHO_OTHER_EDIT_IN_SET);
     plugin.params().unwrap().set_value(id(7), n(0.5)).unwrap();
-    let edits: Vec<_> = plugin.edits().collect();
+    let edits: Vec<_> = plugin.take_edits().collect();
     assert_eq!(edits, [(id(9), n(0.5))], "the Meter edit is recorded");
     assert_eq!(plugin.edits_lost().refused, 0);
 }
@@ -570,7 +570,7 @@ fn the_echo_flag_is_back_after_set_value_even_when_it_is_refused() {
     assert!(params.set_value(id(1234), n(0.5)).is_err());
     lib.host_call(host_call::PERFORM_EDIT, 1234, 0.5);
     assert_eq!(
-        plugin.edits().len(),
+        plugin.take_edits().len(),
         1,
         "an edit outside `set_value` is recorded"
     );

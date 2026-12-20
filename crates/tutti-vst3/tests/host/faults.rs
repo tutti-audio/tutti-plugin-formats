@@ -306,7 +306,7 @@ fn a_parameter_id_the_header_rules_out_is_that_items_problem_not_the_plugins() {
         0.5,
     );
     assert_eq!(answer, 0);
-    assert_eq!(plugin.edits().count(), 1);
+    assert_eq!(plugin.take_edits().count(), 1);
 }
 
 #[test]

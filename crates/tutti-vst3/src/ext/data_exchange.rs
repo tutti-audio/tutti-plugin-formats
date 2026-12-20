@@ -22,7 +22,7 @@
 //!
 //! | Call | Thread | What the binding does |
 //! |---|---|---|
-//! | `openQueue`, `closeQueue` | main thread, plugin not active | anywhere else: `kResultFalse`, counted in [`Plugin::misthreaded`] (a thread) or [`Plugin::data_refused`] (an active plugin) |
+//! | `openQueue`, `closeQueue` | main thread, plugin not active | anywhere else: `kResultFalse`, counted in [`Plugin::misthreaded`] (a thread) or [`Plugin::refused_data`] (an active plugin) |
 //! | `lockBlock`, `freeBlock` | the thread that holds the plugin's audio-thread role | wait-free, no allocation, no lock (a sending `freeBlock` also runs the app's wake); from another thread: `kResultFalse`, counted in [`Plugin::misthreaded`] |
 //! | `queueOpened`, `queueClosed` | main thread | called inside `openQueue` and `closeQueue` |
 //! | `onDataExchangeBlocksReceived` | main thread, or the thread that runs a [`DataJob`] when `queueOpened` asked for it | under the queue's delivery lock |
@@ -100,9 +100,9 @@
 //!
 //! # Counters
 //!
-//! All cumulative and never reset: [`Plugin::data_refused`] (a well-formed call the binding declined: an
+//! All cumulative and never reset: [`Plugin::refused_data`] (a well-formed call the binding declined: an
 //! active plugin, the limit, no receiver, or a `closeQueue` from inside its own queue's delivery),
-//! [`Plugin::data_malformed`] (a call that broke the header: an unknown queue, a block freed twice, a size of
+//! [`Plugin::malformed_data`] (a call that broke the header: an unknown queue, a block freed twice, a size of
 //! 0, a null out-parameter), [`Plugin::data_blocks_lost`] (a `lockBlock` that found no free block) and, for a
 //! call from the wrong thread, [`Plugin::misthreaded`].
 //!
@@ -141,8 +141,8 @@
 //! [`Plugin::dispatch_data`]: crate::plugin::Plugin::dispatch_data
 //! [`Plugin::data_job`]: crate::plugin::Plugin::data_job
 //! [`Plugin::data_queues`]: crate::plugin::Plugin::data_queues
-//! [`Plugin::data_refused`]: crate::plugin::Plugin::data_refused
-//! [`Plugin::data_malformed`]: crate::plugin::Plugin::data_malformed
+//! [`Plugin::refused_data`]: crate::plugin::Plugin::refused_data
+//! [`Plugin::malformed_data`]: crate::plugin::Plugin::malformed_data
 //! [`Plugin::data_blocks_lost`]: crate::plugin::Plugin::data_blocks_lost
 //! [`Plugin::misthreaded`]: crate::plugin::Plugin::misthreaded
 //! [`Plugin::take_notices`]: crate::plugin::Plugin::take_notices

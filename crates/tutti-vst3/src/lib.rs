@@ -33,7 +33,7 @@
 //! | run a plugin in real time, on two threads | [A real-time host](#a-real-time-host), [Threads](#threads), [`examples/realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-vst3/examples/realtime_host.rs) |
 //! | send a note or a parameter change to the audio thread without allocating | [Sending a block its events and changes](#sending-a-block-its-events-and-changes), [`examples/realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-vst3/examples/realtime_host.rs), [`events`], [`param_changes`] |
 //! | set, read and list parameters | [`ext::controller`] |
-//! | follow what the plugin's own editor edits | [Acting on notices](#acting-on-notices) ("Parameter edits"), [`Plugin::edits`](plugin::Plugin::edits) |
+//! | follow what the plugin's own editor edits | [Acting on notices](#acting-on-notices) ("Parameter edits"), [`Plugin::take_edits`](plugin::Plugin::take_edits) |
 //! | save and load a plugin's state | [`ext::state`] |
 //! | open the plugin's window | [`ext::gui`] |
 //! | answer a plugin's request for a context menu | [`ext::context_menu`] |
@@ -294,7 +294,7 @@
 //! them at the start of a block and pushes below the capacity, which never allocates. A block that carries more
 //! than the activation reserved is refused before the plugin is called (`InvalidInput`, counted in
 //! [`Processor::refused_blocks`](plugin::Processor::refused_blocks)). A change made on the main thread (the
-//! app's own, or an edit the plugin's editor made: [`Plugin::edits`](plugin::Plugin::edits)) travels in a
+//! app's own, or an edit the plugin's editor made: [`Plugin::take_edits`](plugin::Plugin::take_edits)) travels in a
 //! bounded queue whose `try_send` refuses when full. The example does exactly this; its audio thread merges
 //! what the queue holds into one point per parameter.
 //!
@@ -327,7 +327,7 @@
 //! | Main-thread call on a `Plugin<Active>` while another thread holds the role | Answer |
 //! |---|---|
 //! | the methods of the extension views (`params()` reads and writes, `state()` save and load, `gui()`, `messaging()`, ...) and [`bus_layout`](plugin::Plugin::bus_layout), [`latency`](plugin::Plugin::latency), [`tail`](plugin::Plugin::tail) | run at once: VST 3 allows every `[UI-thread]` call during `process`, and the binding adds no lock. What the plugin makes of a state save beside its own `process` is the plugin's rule |
-//! | [`take_notices`](plugin::Plugin::take_notices), [`next_host_event`](plugin::Plugin::next_host_event), [`edits`](plugin::Plugin::edits), [`dispatch_data`](plugin::Plugin::dispatch_data), the counters | run at once: they read what the callbacks recorded |
+//! | [`take_notices`](plugin::Plugin::take_notices), [`next_host_event`](plugin::Plugin::next_host_event), [`edits`](plugin::Plugin::take_edits), [`dispatch_data`](plugin::Plugin::dispatch_data), the counters | run at once: they read what the callbacks recorded |
 //! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. `Busy` only when the calling thread itself holds an [`AudioThread`](plugin::AudioThread) (the wait could never end) |
 //! | [`close`](plugin::Plugin::close) | **never waits**: gives the plugin back in a [`CloseError`] (`Busy`) while the role is held |
 //! | the calls of an inactive plugin (`configure`, bus activation, `activate`) | do not exist on a `Plugin<Active>`: the types remove them |
@@ -343,7 +343,7 @@
 //! the interface's own refusal (`kResultFalse`, or a null object) and counted in
 //! [`Plugin::misthreaded`](plugin::Plugin::misthreaded). A plugin that makes such a call has a bug (the header
 //! puts these on the UI thread), and the count is how an app sees it. The app's own calls
-//! ([`next_host_event`](plugin::Plugin::next_host_event), [`edits`](plugin::Plugin::edits)) are main-thread
+//! ([`next_host_event`](plugin::Plugin::next_host_event), [`edits`](plugin::Plugin::take_edits)) are main-thread
 //! calls whatever role their thread also holds, and are never counted. The exceptions are the calls VST 3 puts on the audio thread (the data-exchange
 //! `lockBlock` and `freeBlock`, answered on the thread that holds the role) and a view's `resizeView`, which
 //! is recorded in [`GuiNotices`](ext::gui::GuiNotices) when it comes off the main thread. A callback's panic is
@@ -449,14 +449,14 @@
 //!   progress, a program list change). They go in a bounded queue of
 //!   [`Host::command_capacity`](host::Host::command_capacity) slots; a command made while it is full is
 //!   **lost**, counted in [`Plugin::host_events_lost`](plugin::Plugin::host_events_lost), never waited on.
-//! - **Edits** ([`Plugin::edits`](plugin::Plugin::edits)): the latest value of each parameter the plugin's
+//! - **Edits** ([`Plugin::take_edits`](plugin::Plugin::take_edits)): the latest value of each parameter the plugin's
 //!   editor changed (`performEdit`), one per parameter id, so many intermediate values are one. They go in a
 //!   carrier with a slot per parameter of the plugin plus [`Host::edit_capacity`](host::Host::edit_capacity)
 //!   spare ones; an edit that finds no slot is counted in [`Plugin::edits_lost`](plugin::Plugin::edits_lost).
 //!
 //! A [`Host::with_notify`](host::Host::with_notify) wake tells the app that something was raised: it fires at
 //! most once between two drains ([`take_notices`](plugin::Plugin::take_notices),
-//! [`next_host_event`](plugin::Plugin::next_host_event) or [`edits`](plugin::Plugin::edits)), whatever thread
+//! [`next_host_event`](plugin::Plugin::next_host_event) or [`edits`](plugin::Plugin::take_edits)), whatever thread
 //! raised it. The component handler is `[UI-thread]`, so nearly every raise is on the main thread, from the
 //! plugin's editor or inside a call the app made; the wake may also run on the audio thread (a data-exchange
 //! block sent from `process`), so it must not allocate, lock or wait: unpark a thread, write an eventfd. A notice
@@ -468,7 +468,7 @@
 //!
 //! 1. [`take_notices`](plugin::Plugin::take_notices), and act on what it names;
 //! 2. drain [`next_host_event`](plugin::Plugin::next_host_event) until it answers `None`;
-//! 3. read [`edits`](plugin::Plugin::edits) (after the commands: a gesture's `BeginEdit` precedes its edits
+//! 3. read [`edits`](plugin::Plugin::take_edits) (after the commands: a gesture's `BeginEdit` precedes its edits
 //!    and its `EndEdit`);
 //! 4. when [`Changed::DATA_BLOCKS`](host::Changed::DATA_BLOCKS) was raised, call
 //!    [`dispatch_data`](plugin::Plugin::dispatch_data) (and run the [`data_job`](plugin::Plugin::data_job), if any);
@@ -493,7 +493,7 @@
 //!             _ => {}
 //!         }
 //!     }
-//!     for (id, value) in plugin.edits() {
+//!     for (id, value) in plugin.take_edits() {
 //!         println!("the plugin set {id} to {value}"); // forward it to the audio thread as a change
 //!     }
 //!     // What else a plugin lost is a count, not an event.
@@ -569,7 +569,7 @@
 //! | [`ProgressStart`](host::HostEvent::ProgressStart), `ProgressUpdate`, `ProgressFinish` | [`PROGRESS`](host::HostExtensions::PROGRESS) | show, advance and remove a progress indicator, keyed by the plugin's `id` |
 //! | [`ProgramListChange`](host::HostEvent::ProgramListChange) | [`UNIT_HANDLER`](host::HostExtensions::UNIT_HANDLER) | read the program list again ([`ext::unit`]) |
 //!
-//! **Parameter edits** ([`Plugin::edits`](plugin::Plugin::edits)): when the plugin's editor moves a
+//! **Parameter edits** ([`Plugin::take_edits`](plugin::Plugin::take_edits)): when the plugin's editor moves a
 //! parameter, the plugin calls `performEdit`, and the host is to carry the value to the plugin's *processor*
 //! as a parameter change of the next block (VST 3's own flow: the controller does not talk to the
 //! processor on its own in a host). The recipe: take the edits after the commands, send each
@@ -665,8 +665,8 @@
 //! | [`Plugin::host_events_lost`](plugin::Plugin::host_events_lost) | commands the queue could not take (`lost`) | the app polls too rarely, or too small a [`command_capacity`](host::Host::command_capacity) |
 //! | [`Plugin::edits_lost`](plugin::Plugin::edits_lost) | edits the carrier could not take, that were out of range, or that echoed the app's own `set_value` (`refused`) | an unknown parameter id past the slack ([`edit_capacity`](host::Host::edit_capacity)), or a plugin sending a bad value |
 //! | [`Plugin::menus_lost`](plugin::Plugin::menus_lost) | context menus and menu items refused at the caps (`lost`) | a plugin building more than [`MAX_MENUS`](ext::context_menu::MAX_MENUS) menus or [`MAX_ITEMS`](ext::context_menu::MAX_ITEMS) items |
-//! | [`Plugin::data_refused`](plugin::Plugin::data_refused) | well-formed data-exchange calls the binding declined | a queue opened while active, over the [limit](ext::data_exchange::DataExchangeLimit), or to a controller that cannot receive |
-//! | [`Plugin::data_malformed`](plugin::Plugin::data_malformed) | data-exchange calls that broke the header | a size of 0, a block freed twice, a null argument: the plugin has a bug |
+//! | [`Plugin::refused_data`](plugin::Plugin::refused_data) | well-formed data-exchange calls the binding declined | a queue opened while active, over the [limit](ext::data_exchange::DataExchangeLimit), or to a controller that cannot receive |
+//! | [`Plugin::malformed_data`](plugin::Plugin::malformed_data) | data-exchange calls that broke the header | a size of 0, a block freed twice, a null argument: the plugin has a bug |
 //! | [`Plugin::data_blocks_lost`](plugin::Plugin::data_blocks_lost) | `lockBlock` calls that found every block taken (`lost`) | the controller's receiver is slower than the processor: more blocks in the queue |
 //! | [`Plugin::parked_objects`](plugin::Plugin::parked_objects) | **not cumulative**: the objects parked now | what the plugin keeps ([the lent-object rule](#the-lent-object-rule)) |
 //! | [`Processor::refused_blocks`](plugin::Processor::refused_blocks) | `process` and `flush` calls that returned an error while processing (`refused`) | the app built a block that does not match the plugin, or the plugin refused it: read the `process` error |
@@ -847,8 +847,8 @@
 //!
 //! - **Typed values.** A quantity that has a `tutti_units` unit uses it (`Samples`, `SampleRate`, `Latency`,
 //!   `Normalized`, `ParamId`, ...). A field with no unit stays a bare number: a bus's channel count and a
-//!   [`Transport`](events::Transport)'s `tempo` (a [`SpeakerMask`](id::SpeakerMask) counts its channels with
-//!   `channel_count`).
+//!   [`Transport`](events::Transport)'s `tempo` (a [`SpeakerMask`](id::SpeakerMask) gives its
+//!   `ChannelCount` with `channels`).
 //! - **Ids.** A class is a [`ClassId`](id::ClassId) (built with [`inline_uid`](id::inline_uid) or parsed from
 //!   the text of a UID), an interface an [`InterfaceId`](id::InterfaceId), a unit a [`UnitId`](id::UnitId), a
 //!   program list a [`ProgramListId`](id::ProgramListId); only a parameter's id is the shared
