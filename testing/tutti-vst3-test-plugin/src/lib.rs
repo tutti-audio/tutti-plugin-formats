@@ -369,6 +369,13 @@ pub unsafe extern "C" fn tutti_test_retained_call(kind: u32, a: i64, out: *mut R
     retain::call(kind, a, out)
 }
 
+/// Takes one more reference to each kept process-time object and never gives it back; the objects answer
+/// [`tutti_test_retained_call`] after the plugin is gone. Answers how many it held.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_hold_kept() -> u32 {
+    retain::hold_kept()
+}
+
 /// Releases each kept process-time object `n + 1` times in all: the reference the plugin owns and `n` it does
 /// not. The plugin forgets them. The host must survive another block.
 #[unsafe(no_mangle)]

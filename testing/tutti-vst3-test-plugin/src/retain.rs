@@ -58,6 +58,26 @@ pub mod retained {
 /// The kept objects: input changes, output changes, input events, output events, the first input queue.
 static KEPT: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
 
+/// The objects `hold_kept` took an extra reference to, which nothing gives back: calls reach them after the
+/// plugin is gone.
+static HELD: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+
+/// Takes one more reference to each kept object and never releases it: a plugin that keeps a pointer past its
+/// own end. The held objects answer `tutti_test_retained_call` when nothing is kept.
+pub(crate) fn hold_kept() -> u32 {
+    let mut n = 0;
+    for (k, held) in KEPT.iter().zip(&HELD) {
+        let p = k.load(Ordering::SeqCst);
+        if p != 0 {
+            // SAFETY: `p` is a kept object: a reference of the plugin's keeps it alive.
+            unsafe { raw_add_ref(p as *mut _) };
+            held.store(p, Ordering::SeqCst);
+            n += 1;
+        }
+    }
+    n
+}
+
 /// The four process-time objects and the first queue of this block, kept (`addRef`) in place of the last
 /// block's.
 pub(crate) unsafe fn keep(d: &ProcessData) {
@@ -165,6 +185,11 @@ pub(crate) unsafe fn call(kind_: u32, a: i64, out: *mut Record) -> i32 {
         _ => 5,
     };
     let p = KEPT.get(slot).map_or(0, |k| k.load(Ordering::SeqCst));
+    let p = if p == 0 {
+        HELD.get(slot).map_or(0, |k| k.load(Ordering::SeqCst))
+    } else {
+        p
+    };
     if p == 0 {
         done(kind_, i64::from(retained::NO_RETAINED), 0, 0.0, 0.0, out);
         return retained::NO_RETAINED;

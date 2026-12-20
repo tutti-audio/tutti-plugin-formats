@@ -8,6 +8,7 @@
 //! object is released and the role is gone.
 
 use std::cell::UnsafeCell;
+use std::mem::ManuallyDrop;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -479,10 +480,10 @@ pub(crate) enum Fit {
 /// The four lists of a block and the epoch that gates them. Built at `activate`; freed with the role.
 pub(crate) struct Scratch {
     gate: Arc<Gate>,
-    in_events: PinnedWrapper<InEvents>,
-    out_events: PinnedWrapper<OutEventsObject>,
-    in_changes: PinnedWrapper<ChangesIn>,
-    out_changes: PinnedWrapper<ChangesOut>,
+    in_events: ManuallyDrop<PinnedWrapper<InEvents>>,
+    out_events: ManuallyDrop<PinnedWrapper<OutEventsObject>>,
+    in_changes: ManuallyDrop<PinnedWrapper<ChangesIn>>,
+    out_changes: ManuallyDrop<PinnedWrapper<ChangesOut>>,
     event_capacity: usize,
     /// What the app's events refused or lost counts here; the plugin's output refusals too.
     pub(crate) refused_events: Arc<SharedCounter<Losses>>,
@@ -490,6 +491,48 @@ pub(crate) struct Scratch {
     arena_in: Guarded<Arena>,
     event_buses: u32,
     event_channels: Box<[u32]>,
+}
+
+/// Frees each process-time object the plugin no longer holds and leaks the rest.
+///
+/// A plugin may keep a pointer to an object past its block. The owner's drop frees the allocation whatever
+/// the count says, so a count above the owner's own means a plugin may still reach it: that object (and the
+/// queues it owns) is leaked, inert (outside a block every method answers a refusal), and counted in
+/// [`Shared::leaked_objects`]. The leak is bounded: at most the objects of one activation.
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let mut leaked = 0u64;
+        // SAFETY: each field is dropped here at most once, and never used again.
+        unsafe {
+            if self.in_events.ref_count() > 1 {
+                leaked += 1;
+            } else {
+                ManuallyDrop::drop(&mut self.in_events);
+            }
+            if self.out_events.ref_count() > 1 {
+                leaked += 1;
+            } else {
+                ManuallyDrop::drop(&mut self.out_events);
+            }
+            let held = self.in_changes.ref_count() > 1
+                || self.in_changes.queues.iter().any(|q| q.ref_count() > 1);
+            if held {
+                leaked += 1;
+            } else {
+                ManuallyDrop::drop(&mut self.in_changes);
+            }
+            let held = self.out_changes.ref_count() > 1
+                || self.out_changes.queues.iter().any(|q| q.ref_count() > 1);
+            if held {
+                leaked += 1;
+            } else {
+                ManuallyDrop::drop(&mut self.out_changes);
+            }
+        }
+        if leaked > 0 {
+            self.gate.shared.count_leaked(leaked);
+        }
+    }
 }
 
 impl Scratch {
@@ -524,11 +567,11 @@ impl Scratch {
             })
             .collect();
         Self {
-            in_events: PinnedWrapper::new(InEvents {
+            in_events: ManuallyDrop::new(PinnedWrapper::new(InEvents {
                 gate: Arc::clone(&gate),
                 items: Guarded::new(Vec::with_capacity(events.count)),
-            }),
-            out_events: PinnedWrapper::new(OutEventsObject {
+            })),
+            out_events: ManuallyDrop::new(PinnedWrapper::new(OutEventsObject {
                 gate: Arc::clone(&gate),
                 state: Guarded::new(OutEventsState {
                     items: Vec::with_capacity(events.count),
@@ -538,18 +581,18 @@ impl Scratch {
                 buses: u32::try_from(event_out.len()).unwrap_or(u32::MAX),
                 channels: event_out.into(),
                 refused: Arc::clone(&refused_events),
-            }),
-            in_changes: PinnedWrapper::new(ChangesIn {
+            })),
+            in_changes: ManuallyDrop::new(PinnedWrapper::new(ChangesIn {
                 gate: Arc::clone(&gate),
                 queues: queues_in,
                 count: Guarded::new(0),
-            }),
-            out_changes: PinnedWrapper::new(ChangesOut {
+            })),
+            out_changes: ManuallyDrop::new(PinnedWrapper::new(ChangesOut {
                 gate: Arc::clone(&gate),
                 queues: queues_out,
                 used: Guarded::new(0),
                 refused: Arc::clone(&refused_changes),
-            }),
+            })),
             event_capacity: events.count,
             refused_events,
             refused_changes,

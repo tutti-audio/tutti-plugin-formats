@@ -291,6 +291,12 @@ impl Lib {
         (t, r)
     }
 
+    /// Takes one more reference to each kept process-time object, never given back; how many it held.
+    pub(crate) fn hold_kept(&self) -> u32 {
+        let f: extern "C" fn() -> u32 = self.symbol(b"tutti_test_hold_kept\0");
+        f()
+    }
+
     /// Releases each kept process-time object `n + 1` times in all.
     pub(crate) fn over_release(&self, n: u32) {
         let f: extern "C" fn(u32) = self.symbol(b"tutti_test_over_release\0");

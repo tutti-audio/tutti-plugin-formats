@@ -265,7 +265,8 @@ fn creating(kind: ErrorKind, reason: &'static str) -> Error {
     Error::new(Operation::CreatePlugin, kind, reason)
 }
 
-/// Reads the plugin's parameter ids from `controller`; sorted and without repeats.
+/// Reads the plugin's parameter ids from `controller`; sorted and without repeats. An item that is not a
+/// usable parameter is left out.
 fn read_param_ids(controller: &ComPtr<IEditController>) -> Result<Vec<u32>, Error> {
     // SAFETY: a plain query.
     let count = unsafe { controller.getParameterCount() };
@@ -281,16 +282,10 @@ fn read_param_ids(controller: &ComPtr<IEditController>) -> Result<Vec<u32>, Erro
         let mut info: ParameterInfo = unsafe { std::mem::zeroed() };
         // SAFETY: `info` is the plugin's out-parameter.
         let r = unsafe { controller.getParameterInfo(index as int32, &mut info) };
-        only_ok(
-            Operation::ParamsInfo,
-            r,
-            "the controller declined to describe a parameter it counted",
-        )?;
-        if info.id > MAX_PARAM_ID {
-            return Err(Error::malformed(
-                Operation::ParamsInfo,
-                "a parameter id is above 0x7FFFFFFF",
-            ));
+        // A parameter the plugin cannot describe, or whose id VST 3 reserves, is that item's error (the
+        // parameter enumeration reports it); the plugin is still made and the item takes no edits.
+        if read(r) != Reading::Ok || info.id > MAX_PARAM_ID {
+            continue;
         }
         ids.push(info.id);
     }
@@ -327,12 +322,6 @@ pub(crate) fn create(
     let base = component
         .cast::<IPluginBase>()
         .ok_or_else(|| creating(ErrorKind::Unsupported, "the component has no IPluginBase"))?;
-    // `getControllerClassId` is `[UI-thread & Created]`: before `initialize`. Only `kResultTrue` names a
-    // separate controller.
-    let mut controller_class = [0 as std::ffi::c_char; 16];
-    // SAFETY: `controller_class` is a TUID out-parameter.
-    let separate =
-        read(unsafe { component.getControllerClassId(&mut controller_class) }) == Reading::Ok;
     if let Some(mode) = io_mode {
         let raw = match mode {
             IoMode::Simple => 0,
@@ -348,6 +337,13 @@ pub(crate) fn create(
         )
         .map_err(|e| Error::new(Operation::CreatePlugin, e.kind(), e.reason()).with_tresult(r))?;
     }
+
+    // `getControllerClassId` is `[UI-thread & Created]`: after `setIoMode`, before `initialize`. Only
+    // `kResultOk` names a separate controller.
+    let mut controller_class = [0 as std::ffi::c_char; 16];
+    // SAFETY: `controller_class` is a TUID out-parameter.
+    let separate =
+        read(unsafe { component.getControllerClassId(&mut controller_class) }) == Reading::Ok;
 
     let main_cell_ids = Vec::<u32>::new();
     let state = Arc::new(MainCell::new(
@@ -718,6 +714,18 @@ impl<S: State> Plugin<S> {
         self.inner.shared.misthreaded()
     }
 
+    /// How many process-time objects (the event lists and parameter-change lists handed to `process`) were
+    /// leaked because the plugin still held a reference when its activation ended: cumulative over this plugin.
+    ///
+    /// A plugin may keep such a pointer past the block it was given in. The object is then never freed, so
+    /// the pointer stays valid memory, and it answers a refusal outside a block. The count is made when the
+    /// activation's last holder (the plugin and its [`Processor`]) is dropped. At most one object per list
+    /// and activation leaks.
+    #[must_use]
+    pub fn leaked_objects(&self) -> u64 {
+        self.inner.shared.leaked_objects()
+    }
+
     /// How many host callbacks panicked: cumulative.
     #[must_use]
     pub fn panicked(&self) -> u64 {
@@ -750,6 +758,7 @@ impl<S: State> Plugin<S> {
 
     /// The next ordered command, oldest first; read these before [`edits`](Self::edits).
     pub fn next_host_event(&mut self) -> Option<HostEvent> {
+        self.inner.shared.begin_drain();
         self.inner
             .state
             .with(&self.inner.shared, MainState::pop_command)
@@ -759,6 +768,7 @@ impl<S: State> Plugin<S> {
     /// The parameters the plugin edited since the last take, with their latest value; intermediate values of
     /// one id collapse to the last.
     pub fn edits(&mut self) -> Edits<'_> {
+        self.inner.shared.begin_drain();
         let items = self
             .inner
             .state

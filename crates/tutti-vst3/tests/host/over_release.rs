@@ -9,7 +9,7 @@ use tutti_vst3_sys::Steinberg::{kInvalidArgument, kResultFalse};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, ext, fault, kind, retained};
 
 use crate::blocks::{self, GAIN, Io, METER, Opts, Synth, at, point, queue};
-use crate::fixture::{FRAMES, rig_with_exts};
+use crate::fixture::{FRAMES, Rig, rig_with_exts};
 
 #[test]
 fn a_plugin_that_releases_the_blocks_objects_every_block_does_not_free_them() {
@@ -94,10 +94,8 @@ fn the_objects_a_plugin_kept_answer_as_empty_and_refusing_after_their_block() {
     }
     let (id, _) = rig.lib.retained_call(retained::QUEUE_ID, 0);
     assert_eq!(id as u32, u32::MAX, "the stale queue names no parameter");
-    // The objects of the kept block are not the next block's.
-    rig.lib.over_release(0);
     let (answer, _) = rig.lib.retained_call(retained::IN_CHANGES_COUNT, 0);
-    assert_eq!(answer, retained::NO_RETAINED);
+    assert_eq!(answer, 0, "the kept list is empty outside its block");
 }
 
 #[test]
@@ -148,7 +146,6 @@ fn stale_event_lists_hold_nothing_and_refuse_every_add() {
         0,
         "a stale add is not counted as this block's"
     );
-    rig.lib.over_release(0);
 }
 
 #[test]
@@ -184,5 +181,93 @@ fn releasing_a_kept_object_more_often_than_it_was_kept_is_harmless_while_the_plu
     .unwrap();
     assert_eq!(out.len(), 1);
     assert_eq!(io.out(0, 1), blocks::main_in(0, 1) * 0.5);
-    rig.lib.over_release(0);
+}
+
+/// One block with every list, under `ext::RETAIN`: the plugin keeps the four lists and the first queue.
+fn retaining_rig() -> Rig {
+    let mut rig = rig_with_exts::<f32>(GAIN_CLASS, ext::RETAIN);
+    let mut io = Io::<f32>::new(FRAMES);
+    let changes = [point(0, 0.25)];
+    let queues = [queue(GAIN, &changes)];
+    let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
+    let mut audio = rig.processor.enter().unwrap();
+    audio.start_processing().unwrap();
+    blocks::gain(
+        &mut audio,
+        &mut io,
+        Opts {
+            changes: &queues,
+            out_changes: Some(&mut out),
+            ..Opts::default()
+        },
+    )
+    .unwrap();
+    drop(audio);
+    rig
+}
+
+#[test]
+fn objects_the_plugin_still_holds_when_the_activation_ends_are_leaked_inert_and_counted() {
+    let rig = retaining_rig();
+    let Rig {
+        processor,
+        plugin,
+        lib,
+    } = rig;
+    assert_eq!(plugin.leaked_objects(), 0);
+    let (plugin, refusal) = plugin.deactivate().unwrap();
+    assert!(refusal.is_none());
+    assert_eq!(
+        plugin.leaked_objects(),
+        0,
+        "the processor still holds the role"
+    );
+    drop(processor);
+    // The plugin still holds the input and output lists of both kinds: four objects stay allocated.
+    assert_eq!(plugin.leaked_objects(), 4);
+    // They are inert: a call outside a block touches nothing and answers a refusal.
+    for call in [
+        retained::IN_CHANGES_COUNT,
+        retained::OUT_CHANGES_COUNT,
+        retained::IN_EVENTS_COUNT,
+    ] {
+        let (answer, _) = lib.retained_call(call, 0);
+        assert_eq!(answer, 0, "call {call}");
+    }
+    let (answer, _) = lib.retained_call(retained::IN_CHANGES_GET, 0);
+    assert_eq!(answer, 0, "no queue is given out");
+    let (id, _) = lib.retained_call(retained::QUEUE_ID, 0);
+    assert_eq!(id as u32, u32::MAX);
+    drop(plugin);
+}
+
+#[test]
+fn a_plugin_that_lets_go_before_its_activation_ends_leaks_nothing() {
+    let Rig {
+        processor,
+        plugin,
+        lib: _lib,
+    } = retaining_rig();
+    // Dropping the plugin ends the component first, which gives its kept references back.
+    drop(plugin);
+    drop(processor);
+}
+
+#[test]
+fn a_reference_taken_past_the_plugins_end_keeps_the_objects_valid() {
+    let Rig {
+        processor,
+        plugin,
+        lib,
+    } = retaining_rig();
+    assert_eq!(lib.hold_kept(), 5, "four lists and a queue");
+    drop(plugin);
+    drop(processor);
+    // The component is gone and released its own references; the held one is why this memory is still there.
+    for call in [retained::IN_CHANGES_COUNT, retained::OUT_EVENTS_COUNT] {
+        let (answer, _) = lib.retained_call(call, 0);
+        assert_eq!(answer, 0, "call {call}");
+    }
+    let (id, _) = lib.retained_call(retained::QUEUE_ID, 0);
+    assert_eq!(id as u32, u32::MAX);
 }
