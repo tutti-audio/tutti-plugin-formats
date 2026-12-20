@@ -236,7 +236,7 @@ impl<'a, C: Main> PluginNotePorts<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::NotFound`] when the plugin has no such port;
-    /// [`ErrorKind::Malformed`] when the port's id is `CLAP_INVALID_ID`, its
+    /// [`ErrorKind::Malformed`] when the plugin has no `get`, the port's id is `CLAP_INVALID_ID`, its
     /// preferred dialect is not one dialect, or a string is not UTF-8.
     pub fn port(&self, index: u32, direction: Direction) -> Result<NotePortInfo, Error> {
         let not_found = || {
@@ -246,7 +246,11 @@ impl<'a, C: Main> PluginNotePorts<'a, C> {
                 "the plugin has no such port",
             )
         };
-        let get = self.view.ext().get.ok_or_else(not_found)?;
+        let get = self
+            .view
+            .ext()
+            .get
+            .ok_or_else(|| Error::malformed("read a note port", "the plugin has no get"))?;
         let malformed = |what| Error::malformed("read a note port", what);
         let mut raw = clap_note_port_info {
             id: 0,

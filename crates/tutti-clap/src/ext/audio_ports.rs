@@ -477,7 +477,7 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::NotFound`] when the plugin has no such port;
-    /// [`ErrorKind::Malformed`] when the port's id is `CLAP_INVALID_ID` or a
+    /// [`ErrorKind::Malformed`] when the plugin has no `get`, the port's id is `CLAP_INVALID_ID` or a
     /// string is not UTF-8.
     ///
     /// # Examples
@@ -503,7 +503,11 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
                 "the plugin has no such port",
             )
         };
-        let get = self.view.ext().get.ok_or_else(not_found)?;
+        let get = self
+            .view
+            .ext()
+            .get
+            .ok_or_else(|| Error::malformed("read an audio port", "the plugin has no get"))?;
         let mut info = EMPTY_INFO;
         // SAFETY: the plugin's own function; `info` is a writable `clap_audio_port_info`.
         let found = unsafe {

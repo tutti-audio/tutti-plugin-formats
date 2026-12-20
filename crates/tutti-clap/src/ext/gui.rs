@@ -754,7 +754,8 @@ impl<C: Main> PluginGui<'_, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] on a floating gui or before [`create`](Self::create);
-    /// [`ErrorKind::Refused`] when the plugin has no hints (or no `get_resize_hints`).
+    /// [`ErrorKind::Refused`] when the plugin gives no hints (it returns false, which gui.h treats as "none":
+    /// a normal answer, not a fault); [`ErrorKind::Malformed`] when it has no `get_resize_hints`.
     pub fn resize_hints(&self) -> Result<ResizeHints, Error> {
         self.require("read the gui resize hints", Embedding::Embedded)?;
         let refused = || {
@@ -764,7 +765,12 @@ impl<C: Main> PluginGui<'_, C> {
                 "the plugin has none",
             )
         };
-        let call = self.view.ext().get_resize_hints.ok_or_else(refused)?;
+        let call = self.view.ext().get_resize_hints.ok_or_else(|| {
+            malformed(
+                "read the gui resize hints",
+                "the plugin has no get_resize_hints",
+            )
+        })?;
         let mut hints = clap_gui_resize_hints {
             can_resize_horizontally: false,
             can_resize_vertically: false,
@@ -791,7 +797,8 @@ impl<C: Main> PluginGui<'_, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] on a floating gui or before [`create`](Self::create);
-    /// [`ErrorKind::Refused`] when the plugin could not adjust it (or has no `adjust_size`).
+    /// [`ErrorKind::Refused`] when the plugin could not adjust it (it returns false);
+    /// [`ErrorKind::Malformed`] when it has no `adjust_size`.
     pub fn adjust_size(&self, size: GuiSize) -> Result<GuiSize, Error> {
         self.require("adjust the gui size", Embedding::Embedded)?;
         let refused = || {
@@ -801,7 +808,11 @@ impl<C: Main> PluginGui<'_, C> {
                 "the plugin could not adjust it",
             )
         };
-        let call = self.view.ext().adjust_size.ok_or_else(refused)?;
+        let call = self
+            .view
+            .ext()
+            .adjust_size
+            .ok_or_else(|| malformed("adjust the gui size", "the plugin has no adjust_size"))?;
         let mut adjusted = size;
         // SAFETY: the plugin's own function, on the main thread; both are writable.
         let done = unsafe {

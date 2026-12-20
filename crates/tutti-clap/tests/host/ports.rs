@@ -46,6 +46,26 @@ fn a_second_main_port_in_one_direction_is_malformed_and_the_walk_goes_on() {
 }
 
 #[test]
+fn a_null_get_is_malformed_never_not_found_and_an_absent_index_is_not_found() {
+    use tutti_clap_test_plugin::ports_fault;
+
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    let mut synth = make(&entry, INSTRUMENT);
+    lib.set_ports_fault(ports_fault::NO_GET);
+    let ports = synth.audio_ports().unwrap();
+    let error = ports.port(0, Direction::Output).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Malformed);
+    assert_eq!(error.reason(), "read an audio port: the plugin has no get");
+    lib.set_ports_fault(0);
+    let ports = synth.audio_ports().unwrap();
+    assert_eq!(
+        ports.port(9, Direction::Output).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+}
+
+#[test]
 fn audio_ports_are_described_as_the_plugin_declared_them() {
     let lib = Lib::plain();
     let entry = lib.entry();

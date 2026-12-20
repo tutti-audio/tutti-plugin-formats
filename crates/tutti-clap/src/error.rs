@@ -40,7 +40,9 @@ use crate::version::Version;
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ErrorKind {
-    /// CLAP's `false` or null from a request that was well formed: the plugin or the library declined.
+    /// The plugin or the library answered `false` (or null) to a request that was well formed: it declined.
+    /// A header's normal "none" (the gui's resize hints, a parameter's origin) is a `Refused` too, and the
+    /// method says so.
     Refused,
     /// The activation this handle belongs to has ended.
     Gone,
@@ -63,13 +65,15 @@ pub enum ErrorKind {
     /// descriptor's `clap_version` is not [compatible](crate::version::Version::is_compatible). The error's
     /// [`plugin_version`](Error::plugin_version) is that version.
     Incompatible,
-    /// The library has no `clap_entry` symbol.
+    /// The call names an id or an index that does not exist: a port index the plugin does not have, or the
+    /// `clap_entry` symbol a library does not export. (A plugin that answers false is [`Refused`](Self::Refused),
+    /// and one that lacks a function of an extension it offers is [`Malformed`](Self::Malformed).)
     NotFound,
-    /// The plugin does not have what the call needs and CLAP makes it optional: an extension the call builds
-    /// on (the accessors answer `None` for an extension itself).
+    /// The plugin does not offer the extension a call builds on, and CLAP makes it optional (the accessors
+    /// answer `None` for an extension itself).
     Unsupported,
-    /// The plugin or library broke CLAP's ABI or a rule of a header: a null function the extension needs, a
-    /// string that is not UTF-8, a null field the header makes mandatory, an answer that cannot be (a
+    /// The plugin or library broke CLAP's ABI or a rule of a header: a null function in an extension the
+    /// plugin offers, a string that is not UTF-8, a null field the header makes mandatory, an answer that cannot be (a
     /// count that is not met, a value out of its range, an unknown status code). It is the plugin's fault,
     /// not a refusal: a host may quarantine such a plugin. The cause is the [error's source](StdError::source)
     /// when there is one (a `Utf8Error`).
