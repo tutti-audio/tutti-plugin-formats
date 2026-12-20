@@ -12,6 +12,7 @@ use tutti_vst3::ext::gui::{GuiNotices, PluginGui};
 use tutti_vst3::ext::messaging::{Attributes, Message, PluginMessaging, Value};
 use tutti_vst3::ext::midi_mapping::PluginMidiMapping;
 use tutti_vst3::ext::note_expression::PluginNoteExpressions;
+#[cfg(target_os = "linux")]
 use tutti_vst3::ext::run_loop::{RunLoop, Timers};
 use tutti_vst3::ext::state::PluginState;
 use tutti_vst3::ext::unit::{PluginUnits, Units};
@@ -93,8 +94,6 @@ fn the_main_thread_handles_are_neither_send_nor_sync() {
         Units<'static, 'static, Active> => (false, false);
         PluginNoteExpressions<'static, Active> => (false, false);
         PluginMidiMapping<'static, Active> => (false, false);
-        RunLoop<'static, Active> => (false, false);
-        Timers<'static> => (false, false);
         OutEventsIter<'static> => (false, false);
     });
 }
@@ -154,5 +153,14 @@ fn a_block_and_its_lists_move_to_the_audio_thread_but_are_not_shared() {
 fn a_parsed_module_info_crosses_threads() {
     check(rows! {
         ModuleInfo => (true, true);
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_run_loop_stays_on_the_main_thread() {
+    check(rows! {
+        RunLoop<'static, Active> => (false, false);
+        Timers<'static> => (false, false);
     });
 }

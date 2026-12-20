@@ -45,9 +45,7 @@ raw-window-handle.workspace = true
 keyboard-types.workspace = true
 rgb.workspace = true
 serde = { workspace = true, optional = true }
-
-# The run loop (Linux only) schedules its timers on the clock the rest of tutti uses.
-[target.'cfg(target_os = "linux")'.dependencies]
+# The clock the rest of tutti uses: `getSystemTime`, and the run loop's timers (Linux only).
 web-time.workspace = true
 
 [dev-dependencies]
