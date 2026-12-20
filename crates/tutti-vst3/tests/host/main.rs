@@ -10,7 +10,9 @@ mod alloc_count;
 mod blocks;
 mod fixture;
 mod lifecycle;
+mod over_release;
 mod process;
+mod realtime;
 
 #[global_allocator]
 static ALLOCATOR: alloc_count::Counting = alloc_count::Counting;
