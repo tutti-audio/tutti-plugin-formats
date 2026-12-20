@@ -417,3 +417,124 @@ fn a_forgotten_edit_guard_refuses_store_with_busy() {
     assert_eq!(error.kind(), ErrorKind::Busy, "{error}");
     assert_eq!(lines("storeObjectsToArchive").len(), 0);
 }
+
+const CHUNK_ID: &str = "org.example.ara-test.archive.v0";
+
+#[test]
+fn a_chunk_stores_with_the_ids_the_plug_in_chose_and_restores_through_the_ordinary_path() {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug);
+    let script = format!("chunk_id {CHUNK_ID}\nchunk_open 1\nnotify document_data\n");
+    configure(&mut controller, &script);
+
+    let mut sink = Cursor::new(Vec::new());
+    let info = controller
+        .store_audio_file_chunk(&mut sink, SOURCE)
+        .unwrap();
+    let bytes = sink.into_inner();
+    assert_eq!(
+        info.document_archive_id.as_str(),
+        CHUNK_ID,
+        "the plug-in's id, not the factory's {ARCHIVE_ID}"
+    );
+    assert!(info.open_automatically);
+    assert_eq!(info.persistent_id.as_str(), "src");
+    assert_eq!(info.bytes, bytes.len() as u64);
+    assert_eq!(bytes, archive(&script));
+    assert_eq!(
+        lines("storeAudioSourceToAudioFileChunk"),
+        ["storeAudioSourceToAudioFileChunk ref=0x30001 id_out=1 open_out=1"]
+    );
+    assert!(lines("storeObjectsToArchive").is_empty());
+
+    // The app restores the bytes it kept, under the id the plug-in chose and the persistent id of the entry.
+    let (_init2, mut second) = graph(&plug);
+    unsafe { ara_test_log_clear() };
+    {
+        let mut edit = second.edit().unwrap();
+        let filter = RestoreFilter::new().with_source(pid(info.persistent_id.as_str()), SOURCE);
+        edit.restore(
+            &mut Cursor::new(bytes.clone()),
+            pid(info.document_archive_id.as_str()),
+            Some(&filter),
+        )
+        .unwrap();
+    }
+    let restored = lines("restoreObjectsFromArchive");
+    assert_eq!(restored.len(), 1);
+    assert_eq!(field(&restored[0], "archive_id"), CHUNK_ID);
+    assert_eq!(field(&restored[0], "sources"), "src>src");
+    let mut again = Cursor::new(Vec::new());
+    second.store(&mut again, None).unwrap();
+    assert_eq!(
+        again.into_inner(),
+        archive(&format!("{script}{script}")),
+        "what the chunk held reached the second plug-in state"
+    );
+}
+
+#[test]
+fn a_chunk_of_a_plug_in_that_does_not_set_open_automatically_is_not_open() {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug);
+    let info = controller
+        .store_audio_file_chunk(&mut Cursor::new(Vec::new()), SOURCE)
+        .unwrap();
+    assert!(!info.open_automatically);
+    assert_eq!(
+        info.document_archive_id.as_str(),
+        "org.example.ara-test.archive.v1"
+    );
+}
+
+#[test]
+fn a_chunk_is_refused_before_the_plug_in_when_the_factory_does_not_support_it() {
+    let plug = plug();
+    unsafe { ara_test_set_supports_chunks(0) };
+    let (_init, mut controller) = graph(&plug);
+    assert!(!controller.factory().supports_storing_audio_file_chunks());
+    let error = controller
+        .store_audio_file_chunk(&mut Cursor::new(Vec::new()), SOURCE)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+    assert!(lines("storeAudioSourceToAudioFileChunk").is_empty());
+    // Restoring a chunk is unaffected by the flag.
+    restore(&mut controller, archive(""), None).unwrap();
+}
+
+#[test]
+fn a_chunk_the_plug_in_refuses_or_asks_of_an_unknown_source_or_during_an_edit_is_an_error() {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug);
+    let error = controller
+        .store_audio_file_chunk(&mut Cursor::new(Vec::new()), AudioSourceId::new(9))
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
+    assert!(lines("storeAudioSourceToAudioFileChunk").is_empty());
+
+    configure(&mut controller, "chunk_fail 1\n");
+    let error = controller
+        .store_audio_file_chunk(&mut Cursor::new(Vec::new()), SOURCE)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
+    assert_eq!(lines("storeAudioSourceToAudioFileChunk").len(), 1);
+
+    std::mem::forget(controller.edit().unwrap());
+    let error = controller
+        .store_audio_file_chunk(&mut Cursor::new(Vec::new()), SOURCE)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Busy, "{error}");
+    assert_eq!(lines("storeAudioSourceToAudioFileChunk").len(), 1);
+}
+
+#[test]
+fn a_chunk_id_that_is_not_a_persistent_id_is_malformed() {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug);
+    // A non-ASCII byte: the script's id is read to the first space, so it is one word.
+    configure(&mut controller, "chunk_id \u{e9}\n");
+    let error = controller
+        .store_audio_file_chunk(&mut Cursor::new(Vec::new()), SOURCE)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
+}

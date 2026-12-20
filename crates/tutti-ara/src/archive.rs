@@ -40,6 +40,7 @@ use tutti_rt_lock::Mutex;
 
 use crate::controller::{DocumentController, Edit, callback};
 use crate::error::{Error, ErrorKind};
+use crate::factory::read_text;
 use crate::host::ptr;
 use crate::record::{Record, from_raw};
 use crate::table::{Handle, Kind};
@@ -158,6 +159,27 @@ pub struct ArchiveInfo {
     pub bytes: u64,
     /// The factory's `documentArchiveID` at the time: "the host must store it alongside the raw archive bytes".
     pub document_archive_id: PersistentIdBuf,
+}
+
+/// What the app keeps beside the audio file chunk it stored with
+/// [`store_audio_file_chunk`](DocumentController::store_audio_file_chunk): the values of the chunk's iXML
+/// entry that come from the plug-in or the model, and the length of its `archiveData`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ChunkInfo {
+    /// How many bytes the plug-in wrote: the high-water mark of its writes.
+    pub bytes: u64,
+    /// The `documentArchiveID` the plug-in chose: "likely one of the
+    /// [`compatible_document_archive_ids`](crate::Factory::compatible_document_archive_ids) rather than the
+    /// [`document_archive_id`](crate::Factory::document_archive_id)". The chunk's `documentArchiveID`
+    /// element, and the id [`Edit::restore`] takes back.
+    pub document_archive_id: PersistentIdBuf,
+    /// Whether the chunk's `openAutomatically` element is set: the host loads the archive into a new audio
+    /// source, audio modification and playback region when the file is added, without waiting for the user.
+    pub open_automatically: bool,
+    /// The persistent id of the audio source the archive was made from: the chunk's `persistentID` element,
+    /// the key the plug-in finds its target by when the chunk is restored.
+    pub persistent_id: PersistentIdBuf,
 }
 
 /// Which objects `store` writes (`ARAStoreObjectsFilter`). `None` for the whole graph is the call without a
@@ -420,6 +442,136 @@ impl DocumentController {
                         error,
                     )
                 })?,
+        })
+    }
+}
+
+impl DocumentController {
+    /// `storeAudioSourceToAudioFileChunk`: the plug-in writes an archive of `source` suitable for the audio
+    /// file's ARA chunk to `sink`, and says which `documentArchiveID` it chose and whether the chunk opens
+    /// automatically. "Archives may only be created from documents that are not being currently edited": as
+    /// [`store`](Self::store), the call takes the controller `&mut`, which an [`Edit`] holds.
+    ///
+    /// The binding writes no file and no XML. `sink` receives the raw archive: the bytes of the chunk's
+    /// `archiveData` element, before Base64. What the app puts in the iXML entry (`ARAAudioFileChunks.h`,
+    /// under `<ARA><audioSources><audioSource>`):
+    ///
+    /// | element | from |
+    /// |---|---|
+    /// | `documentArchiveID` | [`ChunkInfo::document_archive_id`] (the dictionary key) |
+    /// | `openAutomatically` | [`ChunkInfo::open_automatically`] |
+    /// | `persistentID` | [`ChunkInfo::persistent_id`] |
+    /// | `archiveData` | the bytes in `sink`, Base64 |
+    /// | `suggestedPlugIn` | [`Factory::plug_in_name`](crate::Factory::plug_in_name), `lowestSupportedVersion` (the app's choice, as the chunk's author; [`Factory::version`](crate::Factory::version) is the plug-in's own), [`manufacturer_name`](crate::Factory::manufacturer_name), [`information_url`](crate::Factory::information_url) |
+    /// | `createDistinctAudioModification` | the app's (the plug-in does not say) |
+    ///
+    /// # Restoring from a chunk
+    ///
+    /// Reading a chunk is the ordinary restore: the app finds the `audioSource` entry whose
+    /// `documentArchiveID` is the factory's [`document_archive_id`](crate::Factory::document_archive_id) or one
+    /// of its [`compatible_document_archive_ids`](crate::Factory::compatible_document_archive_ids) (reading
+    /// "is unaffected by" [`supports_storing_audio_file_chunks`](crate::Factory::supports_storing_audio_file_chunks)),
+    /// decodes `archiveData`, creates the audio source with its properties set first and restores the bytes
+    /// into it under the entry's `persistentID`. A modification of the source is created and restored too
+    /// when the entry says `openAutomatically`.
+    ///
+    /// ```
+    /// use std::io::Cursor;
+    /// use tutti_ara::{
+    ///     AudioSourceId, AudioSourceProperties, DocumentController, Error, PersistentId, RestoreFilter,
+    /// };
+    ///
+    /// /// `data` is a chunk's decoded `archiveData`; `archive_id` and `archived` are its
+    /// /// `documentArchiveID` and `persistentID`; `properties` describe the file the chunk came from.
+    /// fn open_chunk(
+    ///     controller: &mut DocumentController,
+    ///     data: Vec<u8>,
+    ///     archive_id: PersistentId<'_>,
+    ///     archived: PersistentId<'_>,
+    ///     properties: &AudioSourceProperties<'_>,
+    /// ) -> Result<(), Error> {
+    ///     let id = AudioSourceId::new(7);
+    ///     let mut edit = controller.edit()?;
+    ///     edit.create_audio_source(id, properties)?;
+    ///     let filter = RestoreFilter::new().with_source(archived, id);
+    ///     edit.restore(&mut Cursor::new(data), archive_id, Some(&filter))
+    /// }
+    /// # let _ = open_chunk;
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`Unsupported`](ErrorKind::Unsupported) when the factory's
+    /// [`supports_storing_audio_file_chunks`](crate::Factory::supports_storing_audio_file_chunks) is `false`
+    /// (the header: "Hosts must check" it; the plug-in is not called), [`Busy`](ErrorKind::Busy) while a
+    /// content reader or an edit cycle is open, [`NotFound`](ErrorKind::NotFound) for an unknown source,
+    /// [`Io`](ErrorKind::Io) or [`Panicked`](ErrorKind::Panicked) for the stream,
+    /// [`Refused`](ErrorKind::Refused) when the plug-in answered `false`,
+    /// [`Malformed`](ErrorKind::Malformed) when it answered `true` with a missing or invalid
+    /// `documentArchiveID`.
+    pub fn store_audio_file_chunk(
+        &mut self,
+        sink: &mut (impl Write + Seek + Send),
+        source: AudioSourceId,
+    ) -> Result<ChunkInfo, Error> {
+        const CALL: &str = "store the audio file chunk";
+        let record = &*self.record;
+        record.ensure_open(CALL)?;
+        record.ensure_idle(CALL)?;
+        if !record.factory.supports_storing_audio_file_chunks() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                CALL,
+                "the factory's supportsStoringAudioFileChunks is false",
+            ));
+        }
+        let (controller, store) = callback!(record, CALL, storeAudioSourceToAudioFileChunk)?;
+        let (plugin_ref, persistent_id) = {
+            let tables = record.tables.lock();
+            tables
+                .sources
+                .live(source)
+                .map(|(_, e)| (e.plugin_ref, e.meta.persistent_id.clone()))
+                .ok_or_else(|| not_found(CALL, "audio source", source.get()))?
+        };
+        let source_ref: sys::ARAAudioSourceRef = from_raw(plugin_ref);
+        let mut archive_id: sys::ARAPersistentID = null();
+        let mut open: sys::ARABool = sys::kARAFalse;
+        let mut io = WriteIo { sink, high: 0 };
+        let operation = Operation::new(Mode::Write, 0, None, &mut io);
+        run(record, CALL, &operation, |reference| {
+            record.call(CALL, || {
+                // SAFETY: the plug-in's function with its own controller and source refs; the archive ref is a
+                // key the callbacks check; the two out-pointers are valid locals for the call.
+                unsafe {
+                    store(
+                        controller,
+                        ptr(reference),
+                        source_ref,
+                        &raw mut archive_id,
+                        &raw mut open,
+                    )
+                }
+            })
+        })?;
+        io.sink.flush().map_err(|error| {
+            Error::with_source(ErrorKind::Io, CALL, "flushing the archive failed", error)
+        })?;
+        // The plug-in's string is read at once: the header gives it no lifetime.
+        let text = read_text(archive_id, CALL, "the documentArchiveID")?;
+        let document_archive_id = PersistentIdBuf::new(text).map_err(|error| {
+            Error::with_source(
+                ErrorKind::Malformed,
+                CALL,
+                "the plug-in's documentArchiveID is not a persistent id",
+                error,
+            )
+        })?;
+        Ok(ChunkInfo {
+            bytes: io.high,
+            document_archive_id,
+            open_automatically: open != sys::kARAFalse,
+            persistent_id,
         })
     }
 }

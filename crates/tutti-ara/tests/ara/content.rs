@@ -293,3 +293,64 @@ fn an_analysis_is_requested_in_one_call_for_types_the_plug_in_offers() {
     assert_eq!(error.kind(), ErrorKind::NotFound);
     assert_eq!(lines("requestAudioSourceContentAnalysis").len(), 1);
 }
+
+#[test]
+fn the_preserving_query_is_the_plug_ins_answer_per_modification_and_refused_outside_its_context() {
+    use tutti_ara::{AudioModificationId, AudioModificationProperties};
+
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug, services());
+    let second = AudioModificationId::new(2);
+    controller
+        .edit()
+        .unwrap()
+        .create_audio_modification(
+            second,
+            SOURCE,
+            &AudioModificationProperties::new(pid("two")),
+        )
+        .unwrap();
+    configure(&mut controller, "preserving 1 1\npreserving 2 0\n");
+    assert!(controller.preserves_source_signal(MODIFICATION).unwrap());
+    assert!(!controller.preserves_source_signal(second).unwrap());
+    assert_eq!(
+        lines("isAudioModificationPreservingAudioSourceSignal"),
+        [
+            "isAudioModificationPreservingAudioSourceSignal ref=0x40001",
+            "isAudioModificationPreservingAudioSourceSignal ref=0x40002",
+        ]
+    );
+    // The answer is the plug-in's current one, not a cached one.
+    configure(&mut controller, "preserving 1 0\n");
+    assert!(!controller.preserves_source_signal(MODIFICATION).unwrap());
+
+    // An unknown modification is refused before the plug-in is asked.
+    let asked = lines("isAudioModificationPreservingAudioSourceSignal").len();
+    let error = controller
+        .preserves_source_signal(AudioModificationId::new(9))
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
+    // So is a query while a content reader is open.
+    configure(&mut controller, "content source 1 10 1 1 1 -1 0\n");
+    let a = controller.content::<Note, _>(SOURCE).unwrap().unwrap();
+    std::mem::forget(controller.content_reader(a, None).unwrap());
+    let error = controller
+        .preserves_source_signal(MODIFICATION)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Busy, "{error}");
+    assert_eq!(
+        lines("isAudioModificationPreservingAudioSourceSignal").len(),
+        asked
+    );
+}
+
+#[test]
+fn a_plug_in_without_the_preserving_call_is_malformed() {
+    let plug = plug();
+    unsafe { ara_test_set_missing(c"isAudioModificationPreservingAudioSourceSignal".as_ptr()) };
+    let (_init, controller) = graph(&plug, services());
+    let error = controller
+        .preserves_source_signal(MODIFICATION)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
+}
