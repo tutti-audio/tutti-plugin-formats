@@ -9,6 +9,7 @@
 mod alloc_count;
 mod blocks;
 mod buses;
+mod context_menu;
 mod controller_lifecycle;
 mod factory;
 mod faults;
