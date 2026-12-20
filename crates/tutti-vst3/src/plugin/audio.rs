@@ -97,6 +97,9 @@ pub struct ProcessorCounts {
     /// Host callbacks that panicked on a realtime thread (an app trait the plugin called from `process`; the
     /// panic never reached C). [`Counts::panics`](super::Counts::panics) counts the others.
     pub panics: u64,
+    /// The sizes an editor asked for from a realtime thread that were dropped because the cell was held: the
+    /// carrier never waits. [`Counts::view_resizes_lost`](super::Counts::view_resizes_lost) counts the others.
+    pub view_resizes_lost: Losses,
     /// The events the plugin wrote that the process lists refused.
     pub events_lost: Losses,
     /// The parameter points the plugin wrote that the process lists refused.
@@ -112,6 +115,7 @@ impl Role {
         ProcessorCounts {
             wrong_thread_calls: self.shared.misthreaded_realtime(),
             panics: self.shared.panicked_realtime(),
+            view_resizes_lost: self.shared.view_resizes_lost_realtime(),
             events_lost: self.refused_events.get(),
             changes_lost: self.refused_changes.get(),
             blocks_lost: self.refused_blocks.get(),

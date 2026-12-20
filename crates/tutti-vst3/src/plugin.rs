@@ -978,6 +978,7 @@ impl<S: State> Plugin<S> {
             host_events_lost: shared.commands_lost.get(),
             menus_lost: shared.menus_lost.get(),
             edits_lost: shared.edits_lost.get(),
+            view_resizes_lost: shared.view_resizes_lost(),
             data_requests_lost: Losses::refused(shared.refused_data.get()),
             data_blocks_lost: shared.data_full.get(),
             malformed_data_calls: shared.malformed_data.get(),
@@ -1133,6 +1134,10 @@ pub struct Counts {
     /// sends while the app's own `set_value` is running (the controller echoing it) is counted here too, and
     /// is not an edit.
     pub edits_lost: Losses,
+    /// The sizes an editor asked for off the main thread ([`Notices::view_resize`](crate::host::Notices::view_resize))
+    /// that were dropped because the cell was held at that moment: the carrier never waits. Those made on a
+    /// realtime thread are [`ProcessorCounts::view_resizes_lost`].
+    pub view_resizes_lost: Losses,
     /// The data-exchange calls the binding declined though they were well formed (`refused`): an `openQueue`
     /// or `closeQueue` while the plugin is active, one over the host's
     /// [limit](crate::ext::data_exchange::DataExchangeLimit), one the plugin's controller cannot receive, and a

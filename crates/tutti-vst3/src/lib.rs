@@ -580,7 +580,8 @@
 //! [`wrong_thread_calls`](plugin::Counts::wrong_thread_calls), and the size it asked for is kept:
 //! [`Notices::view_resize`](host::Notices::view_resize) holds the latest one, and the app applies it with
 //! [`PluginGui::set_size`](ext::gui::PluginGui::set_size) on the main thread. (`PluginGui::size` is not
-//! the request: until `onSize` it still answers the old size.)
+//! the request: until `onSize` it still answers the old size.) The carrier never waits: a request that finds it
+//! held is dropped and counted in [`Counts::view_resizes_lost`](plugin::Counts::view_resizes_lost).
 //!
 //! **Commands** ([`HostEvent`](host::HostEvent)):
 //!

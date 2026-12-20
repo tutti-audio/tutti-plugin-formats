@@ -70,6 +70,9 @@ pub(crate) struct Shared {
     pub(crate) edits_lost: SharedCounter<Losses>,
     misthreaded: SharedCounter<u64>,
     misthreaded_realtime: SharedCounter<u64>,
+    /// `resizeView` requests dropped because the cell was held (off the realtime threads, and on them).
+    view_resizes_lost: SharedCounter<Losses>,
+    view_resizes_lost_realtime: SharedCounter<Losses>,
     /// `setActive(false)` calls the plugin answered with a refusal.
     deactivate_refused: SharedCounter<u64>,
     /// Data-exchange calls the binding declined though they were well formed.
@@ -101,6 +104,8 @@ impl Shared {
             edits_lost: SharedCounter::new(),
             misthreaded: SharedCounter::new(),
             misthreaded_realtime: SharedCounter::new(),
+            view_resizes_lost: SharedCounter::new(),
+            view_resizes_lost_realtime: SharedCounter::new(),
             deactivate_refused: SharedCounter::new(),
             refused_data: SharedCounter::new(),
             malformed_data: SharedCounter::new(),
@@ -207,6 +212,16 @@ impl Shared {
         self.misthreaded.get()
     }
 
+    /// The resize requests dropped because the cell was held, off the realtime threads.
+    pub(crate) fn view_resizes_lost(&self) -> Losses {
+        self.view_resizes_lost.get()
+    }
+
+    /// The resize requests dropped because the cell was held, on a realtime thread.
+    pub(crate) fn view_resizes_lost_realtime(&self) -> Losses {
+        self.view_resizes_lost_realtime.get()
+    }
+
     /// The calls refused for their thread that came from a realtime thread.
     pub(crate) fn misthreaded_realtime(&self) -> u64 {
         self.misthreaded_realtime.get()
@@ -259,9 +274,20 @@ impl Shared {
     }
 
     /// Stores the size an editor asked for off the main thread, the latest replacing an earlier one; whether a
-    /// wake is due.
+    /// wake is due. It never waits: when the cell is held (the app is taking it, or another thread is storing)
+    /// the request is dropped and counted.
     pub(crate) fn store_view_resize(&self, rect: ViewRect) -> bool {
-        *self.view_resize.lock() = Some(rect);
+        let Some(mut cell) = self.view_resize.try_lock() else {
+            let lost = if self.counts_as_realtime() {
+                &self.view_resizes_lost_realtime
+            } else {
+                &self.view_resizes_lost
+            };
+            lost.add(Losses::lost(1));
+            return false;
+        };
+        *cell = Some(rect);
+        drop(cell);
         self.notifier.store_word(Word::Resize as usize, 1);
         self.wake_due()
     }
@@ -390,5 +416,31 @@ mod tests {
         shared.refuse_thread();
         assert_eq!(shared.misthreaded(), 2);
         assert_eq!(shared.misthreaded_realtime(), 1);
+    }
+
+    #[test]
+    fn a_resize_request_while_the_cell_is_held_does_not_wait_and_is_counted() {
+        let shared = shared();
+        let rect = ViewRect::new(0, 0, 640, 480);
+        {
+            let _held = shared.view_resize.lock();
+            // Held by the app (or another thread): the request is dropped, counted, and nothing waits.
+            assert!(!shared.store_view_resize(rect));
+            assert_eq!(shared.view_resizes_lost(), Losses::lost(1));
+            // On a realtime thread of a live activation it is the processor's count, and nothing waits there either.
+            shared.set_processor_live(true);
+            let _scope = RealtimeScope::enter();
+            assert!(!shared.store_view_resize(rect));
+        }
+        assert_eq!(shared.view_resizes_lost_realtime(), Losses::lost(1));
+        assert_eq!(shared.view_resizes_lost(), Losses::lost(1), "counted once");
+        assert_eq!(
+            shared.take_notices().view_resize,
+            None,
+            "nothing was stored"
+        );
+        // Released, the next request is kept.
+        shared.store_view_resize(rect);
+        assert_eq!(shared.take_notices().view_resize, Some(rect));
     }
 }
