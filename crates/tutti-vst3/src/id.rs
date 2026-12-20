@@ -1,0 +1,309 @@
+//! `funknown.h` and `vsttypes.h`: the ids a class and an interface have, and the speaker mask of a bus.
+//!
+//! A [`ClassId`] is a `TUID`, 16 bytes, laid out as the platform lays them out (a COM `GUID` on Windows,
+//! each of the four 32-bit words big-endian elsewhere). Build one with [`inline_uid`], the SDK's
+//! `INLINE_UID`; its text form is `FUID::toString`'s 32 hexadecimal characters, the form
+//! `moduleinfo.json` and the snapshot file names carry.
+//!
+//! ```
+//! use tutti_vst3::id::{ClassId, inline_uid};
+//!
+//! let id = inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
+//! // `FUID::toString`: the same text on every platform.
+//! assert_eq!(id.to_string(), "E831FF31F2D54301928EBBEE25697802");
+//! assert_eq!("E831FF31F2D54301928EBBEE25697802".parse::<ClassId>(), Ok(id));
+//! ```
+
+use std::fmt;
+use std::str::FromStr;
+
+use tutti_units::ParamId;
+use tutti_vst3_sys::Steinberg::TUID;
+
+/// The SDK's `INLINE_UID (a, b, c, d)`: a class id from the four 32-bit words of its declaration.
+///
+/// The byte order of the result is the platform's (the SDK's `COM_COMPATIBLE`), as in the SDK.
+#[must_use]
+pub const fn inline_uid(a: u32, b: u32, c: u32, d: u32) -> ClassId {
+    ClassId::from_tuid(tutti_vst3_sys::uid(a, b, c, d))
+}
+
+// `c_char` is `i8` on some targets and `u8` on others.
+#[allow(clippy::unnecessary_cast)]
+const fn tuid_bytes(tuid: TUID) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    let mut i = 0;
+    while i < 16 {
+        out[i] = tuid[i] as u8;
+        i += 1;
+    }
+    out
+}
+
+/// The id of a class a factory creates: 16 bytes (a `TUID`) in the platform's byte order.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(into = "String", try_from = "String"))]
+pub struct ClassId([u8; 16]);
+
+impl ClassId {
+    /// A class id from the bytes of a `TUID`, as they are in memory on this platform.
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+
+    pub(crate) const fn from_tuid(tuid: TUID) -> Self {
+        Self(tuid_bytes(tuid))
+    }
+
+    /// The bytes of the `TUID`, as they are in memory on this platform.
+    #[must_use]
+    pub const fn to_bytes(self) -> [u8; 16] {
+        self.0
+    }
+
+    // `c_char` is `i8` on some targets and `u8` on others.
+    #[allow(clippy::cast_possible_wrap, clippy::unnecessary_cast)]
+    pub(crate) fn to_tuid(self) -> TUID {
+        self.0.map(|b| b as std::ffi::c_char)
+    }
+
+    /// The 16 bytes in `FUID::toString` order: on Windows the `GUID`'s three leading fields are printed as
+    /// the integers they are, elsewhere the bytes are printed as they lie.
+    fn text_order(self) -> [u8; 16] {
+        let b = self.0;
+        if cfg!(windows) {
+            [
+                b[3], b[2], b[1], b[0], b[5], b[4], b[7], b[6], b[8], b[9], b[10], b[11], b[12],
+                b[13], b[14], b[15],
+            ]
+        } else {
+            b
+        }
+    }
+}
+
+impl fmt::Debug for ClassId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ClassId({self})")
+    }
+}
+
+impl fmt::Display for ClassId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for byte in self.text_order() {
+            write!(f, "{byte:02X}")?;
+        }
+        Ok(())
+    }
+}
+
+/// The text is not 32 hexadecimal characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a class id is 32 hexadecimal characters")]
+pub struct ParseClassIdError;
+
+impl FromStr for ClassId {
+    type Err = ParseClassIdError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text.len() != 32 || !text.is_ascii() {
+            return Err(ParseClassIdError);
+        }
+        let mut printed = [0u8; 16];
+        for (i, byte) in printed.iter_mut().enumerate() {
+            *byte =
+                u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| ParseClassIdError)?;
+        }
+        let p = printed;
+        Ok(Self(if cfg!(windows) {
+            [
+                p[3], p[2], p[1], p[0], p[5], p[4], p[7], p[6], p[8], p[9], p[10], p[11], p[12],
+                p[13], p[14], p[15],
+            ]
+        } else {
+            p
+        }))
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<ClassId> for String {
+    fn from(id: ClassId) -> String {
+        id.to_string()
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<String> for ClassId {
+    type Error = ParseClassIdError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+/// The id of an interface: 16 bytes (a `TUID`) in the platform's byte order. The generated bindings carry
+/// every interface's id; this type names one to ask a plugin for, as
+/// [`Plugin::raw_interface`](crate::plugin::Plugin::raw_interface) does.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct InterfaceId([u8; 16]);
+
+impl InterfaceId {
+    /// An interface id from the bytes of a `TUID`, as they are in memory on this platform.
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+
+    /// The SDK's `INLINE_UID (a, b, c, d)` for an interface.
+    #[must_use]
+    pub const fn from_words(a: u32, b: u32, c: u32, d: u32) -> Self {
+        Self(tuid_bytes(tutti_vst3_sys::uid(a, b, c, d)))
+    }
+
+    /// The bytes of the `TUID`, as they are in memory on this platform.
+    #[must_use]
+    pub const fn to_bytes(self) -> [u8; 16] {
+        self.0
+    }
+}
+
+impl fmt::Debug for InterfaceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "InterfaceId({})", ClassId(self.0))
+    }
+}
+
+/// A speaker arrangement: one bit per speaker (`SpeakerArrangement`, `vstspeaker.h`).
+///
+/// The bits in ascending order are the channels in order. The binding does not name the arrangements; a
+/// mask of 0 is no speaker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct SpeakerMask(u64);
+
+impl SpeakerMask {
+    /// No speaker.
+    pub const EMPTY: Self = Self(0);
+    /// One speaker, the left channel of a stereo pair: bit 0.
+    pub const LEFT: Self = Self(1);
+    /// Mono: the one center speaker, bit 19 (`kSpeakerM`).
+    pub const MONO: Self = Self(1 << 19);
+    /// Stereo: left and right (`kStereo`).
+    pub const STEREO: Self = Self(0b11);
+
+    /// A mask from its bits.
+    #[must_use]
+    pub const fn new(bits: u64) -> Self {
+        Self(bits)
+    }
+
+    /// The bits.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    /// The number of channels the arrangement has: one per set bit.
+    #[must_use]
+    pub const fn channel_count(self) -> u32 {
+        self.0.count_ones()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_text_form_is_the_same_on_every_platform() {
+        let id = inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
+        assert_eq!(id.to_string(), "E831FF31F2D54301928EBBEE25697802");
+        assert_eq!(id.to_string().parse::<ClassId>(), Ok(id));
+    }
+
+    #[test]
+    fn the_byte_order_is_the_platforms() {
+        let id = inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
+        let first = id.to_bytes()[0];
+        assert_eq!(first, if cfg!(windows) { 0x31 } else { 0xE8 });
+    }
+
+    #[test]
+    fn a_bad_text_is_refused() {
+        assert_eq!("".parse::<ClassId>(), Err(ParseClassIdError));
+        assert_eq!("ZZ".repeat(16).parse::<ClassId>(), Err(ParseClassIdError));
+        assert_eq!("00".repeat(17).parse::<ClassId>(), Err(ParseClassIdError));
+    }
+
+    #[test]
+    fn plugin_ids_refuse_what_the_host_reserves() {
+        assert!(param_id(MAX_PARAM_ID).is_some());
+        assert!(param_id(MAX_PARAM_ID + 1).is_none());
+        assert!(param_id(u32::MAX).is_none(), "kNoParamId");
+        assert_eq!(UnitId::new(-1), None);
+        assert_eq!(UnitId::new(0), Some(UnitId::ROOT));
+        assert_eq!(ProgramListId::new(-1), None);
+    }
+
+    #[test]
+    fn speaker_masks_count_channels() {
+        assert_eq!(SpeakerMask::STEREO.channel_count(), 2);
+        assert_eq!(SpeakerMask::MONO.channel_count(), 1);
+    }
+}
+
+/// The largest parameter id a plugin may use: ids above it are reserved for the host (`vsttypes.h`).
+pub(crate) const MAX_PARAM_ID: u32 = 0x7FFF_FFFF;
+
+/// A plugin's parameter id as a [`ParamId`], or `None` for a value the plugin may not use (above
+/// `0x7FFFFFFF`, which includes `kNoParamId`).
+pub(crate) fn param_id(raw: u32) -> Option<ParamId> {
+    (raw <= MAX_PARAM_ID).then(|| ParamId::new(raw))
+}
+
+/// The id of a unit (`UnitID`): `0` is the root unit, which every plugin with units has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct UnitId(i32);
+
+impl UnitId {
+    /// The root unit, the component itself (`kRootUnitId`).
+    pub const ROOT: Self = Self(0);
+
+    /// A unit id, or `None` for a negative value (`kNoParentUnitId` is `-1`, "no unit").
+    #[must_use]
+    pub const fn new(id: i32) -> Option<Self> {
+        if id >= 0 { Some(Self(id)) } else { None }
+    }
+
+    /// The number the plugin uses.
+    #[must_use]
+    pub const fn get(self) -> i32 {
+        self.0
+    }
+}
+
+/// The id of a program list (`ProgramListID`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct ProgramListId(i32);
+
+impl ProgramListId {
+    /// A program list id, or `None` for a negative value (`kNoProgramListId` is `-1`, "no list").
+    #[must_use]
+    pub const fn new(id: i32) -> Option<Self> {
+        if id >= 0 { Some(Self(id)) } else { None }
+    }
+
+    /// The number the plugin uses.
+    #[must_use]
+    pub const fn get(self) -> i32 {
+        self.0
+    }
+}
