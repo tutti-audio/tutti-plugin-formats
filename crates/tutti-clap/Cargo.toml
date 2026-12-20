@@ -3,12 +3,17 @@ name = "tutti-clap"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "A safe Rust host binding to CLAP plugins: CLAP's own design, in Rust's types"
+description = "A safe Rust host binding to CLAP 1.2.10 audio plugins: CLAP's own design and threading rules, in Rust's types"
 license.workspace = true
 repository.workspace = true
 keywords = ["clap", "audio", "plugin", "host"]
 categories = ["multimedia::audio", "api-bindings"]
 readme = "README.md"
+documentation = "https://docs.rs/tutti-clap"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lints]
 workspace = true

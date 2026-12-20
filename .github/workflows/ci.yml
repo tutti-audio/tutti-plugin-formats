@@ -28,6 +28,9 @@ jobs:
       - run: cargo build -p tutti-clap-test-plugin --locked
       - run: cargo nextest run --workspace --all-features --locked --no-tests=pass
       - run: cargo test --workspace --all-features --doc --locked
+      # The examples are the crate's first read: they must keep building.
+      - run: cargo build --workspace --examples --locked
+      - run: cargo build --workspace --examples --all-features --locked
       # The default features: no draft item exists, and what is there still passes.
       - run: cargo nextest run --workspace --locked --no-tests=pass
       - run: cargo test --workspace --doc --locked
