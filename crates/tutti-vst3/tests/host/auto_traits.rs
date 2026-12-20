@@ -24,14 +24,11 @@ use tutti_vst3::module::Module;
 use tutti_vst3::moduleinfo::ModuleInfo;
 use tutti_vst3::param_changes::{ParamPoint, ParamQueue};
 use tutti_vst3::plugin::{
-    Active, AudioThread, Deactivated, Edits, Inactive, InstanceId, Plugin, Processor, RawInterface,
-    SetUp,
+    Active, AudioThread, Edits, Inactive, InstanceId, Plugin, Processor, RawInterface, SetUp,
 };
 use tutti_vst3::process::{OutChanges, OutChangesIter, OutEvents, OutEventsIter, Process};
 use tutti_vst3::search::SearchEnv;
-use tutti_vst3::{
-    ActivateError, CloseError, ConfigureError, DeactivateError, Error, ErrorKind, Operation,
-};
+use tutti_vst3::{Error, ErrorKind, Failed, Operation};
 
 struct Probe<T>(PhantomData<T>);
 
@@ -75,16 +72,14 @@ fn the_main_thread_handles_are_neither_send_nor_sync() {
         Plugin<Inactive> => (false, false);
         Plugin<SetUp> => (false, false);
         Plugin<Active> => (false, false);
-        Deactivated => (false, false);
         RawInterface<'static> => (false, false);
         Host => (false, false);
         Factory<'static> => (false, false);
         tutti_vst3::factory::ClassInfos<'static, 'static> => (false, false);
         tutti_vst3::plugin::Buses<'static> => (false, false);
-        ConfigureError<Inactive> => (false, false);
-        ActivateError => (false, false);
-        DeactivateError => (false, false);
-        CloseError<Inactive> => (false, false);
+        Failed<Inactive> => (false, false);
+        Failed<SetUp> => (false, false);
+        Failed<Active> => (false, false);
         PluginParams<'static, Active> => (false, false);
         ParamInfos<'static, 'static, Active> => (false, false);
         PluginState<'static, Active> => (false, false);

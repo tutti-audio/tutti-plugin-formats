@@ -128,14 +128,10 @@ fn stop(running: Running) -> Result<(Plugin<SetUp>, f32), BoxError> {
         .join()
         .map_err(|_| "the audio thread panicked")??;
     // `deactivate` waits for no block: the audio thread has ended, so the role is free. A plugin that
-    // refused `setActive(false)` still comes back set up, and the refusal beside it.
-    let (plugin, refusal) = running
-        .plugin
-        .deactivate()
-        .map_err(Error::from)?
-        .into_parts();
-    if let Some(refusal) = refusal {
-        eprintln!("the plugin refused to deactivate: {refusal}");
+    // refused `setActive(false)` still comes back set up, and is counted.
+    let plugin = running.plugin.deactivate().map_err(Error::from)?;
+    if plugin.counts().deactivate_refusals > 0 {
+        eprintln!("the plugin refused to deactivate");
     }
     // The processor of the ended activation is dropped here, on a control thread.
     drop(processor);

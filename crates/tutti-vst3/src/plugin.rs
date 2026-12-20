@@ -143,9 +143,7 @@ use crate::bus::{
 use crate::callbacks::{
     ConnectionProxy, ContextObject, Handler, HostContext, MainState, Plain, WithExchange,
 };
-use crate::error::{
-    ActivateError, CloseError, ConfigureError, DeactivateError, Error, ErrorKind, Operation,
-};
+use crate::error::{Error, ErrorKind, Failed, Operation};
 use crate::events::{ContextRequirements, EventCapacity};
 use crate::exchange::Exchange;
 use crate::ext::automation_state::PluginAutomationState;
@@ -213,35 +211,6 @@ pub trait PreActive: Main {}
 /// The state after creation: initialized and connected; `setupProcessing` has not run.
 #[derive(Debug)]
 pub struct Inactive;
-/// What [`Plugin::deactivate`] gives back: the plugin as [`SetUp`], and the refusal when the plugin answered
-/// `setActive(false)` with anything but `kResultOk` (the plugin is deactivated all the same).
-#[derive(Debug)]
-#[non_exhaustive]
-pub struct Deactivated {
-    plugin: Plugin<SetUp>,
-    refusal: Option<Error>,
-}
-
-impl Deactivated {
-    /// The plugin, set up and inactive.
-    #[must_use]
-    pub fn into_plugin(self) -> Plugin<SetUp> {
-        self.plugin
-    }
-
-    /// The plugin and the refusal of `setActive(false)`, if the plugin made one.
-    #[must_use]
-    pub fn into_parts(self) -> (Plugin<SetUp>, Option<Error>) {
-        (self.plugin, self.refusal)
-    }
-
-    /// The refusal of `setActive(false)`, if the plugin made one.
-    #[must_use]
-    pub fn refusal(&self) -> Option<&Error> {
-        self.refusal.as_ref()
-    }
-}
-
 /// The state after `setupProcessing` (Setup Done): the plugin can be activated.
 #[derive(Debug)]
 pub struct SetUp;
@@ -1012,6 +981,7 @@ impl<S: State> Plugin<S> {
             data_lost: Losses::refused(shared.refused_data.get()),
             data_blocks_lost: shared.data_full.get(),
             malformed_data_calls: shared.malformed_data.get(),
+            deactivate_refusals: shared.deactivate_refusals(),
             parked: shared.parked_objects(),
         }
     }
@@ -1159,6 +1129,9 @@ pub struct Counts {
     /// misaligned or null argument, an unknown queue or block, a block freed twice. (A call from the wrong
     /// thread is counted in [`wrong_thread_calls`](Self::wrong_thread_calls).)
     pub malformed_data_calls: u64,
+    /// The times the plugin answered `setActive(false)` with anything but `kResultOk`. The plugin is
+    /// deactivated all the same: [`Plugin::deactivate`] gave it back as [`SetUp`].
+    pub deactivate_refusals: u64,
     /// **Not cumulative**: the objects lent to this plugin that are parked now (a state stream or its
     /// attribute list, a message, or the event and parameter-change lists of a block).
     ///
@@ -1800,19 +1773,20 @@ impl Plugin<Inactive> {
     ///
     /// `Operation::Configure`: [`ErrorKind::Unsupported`] when the plugin cannot process `F`;
     /// [`ErrorKind::Refused`] when `setupProcessing` does not answer `kResultOk`. The plugin comes back in
-    /// the [`ConfigureError`].
+    /// the [`Failed`].
     pub fn configure<F: Float>(
         self,
         setup: ProcessSetup,
-    ) -> Result<Plugin<SetUp>, ConfigureError<Inactive>> {
+    ) -> Result<Plugin<SetUp>, Failed<Inactive>> {
         let mut this = self;
         let f32_ok = this.inner.can_process(FloatWidth::F32);
         let f64_ok = this.inner.can_process(FloatWidth::F64);
         match this.inner.setup(setup, F::WIDTH, f32_ok, f64_ok) {
             Ok(()) => Ok(this.cast()),
-            Err(error) => Err(ConfigureError {
+            Err(error) => Err(Failed {
                 plugin: this,
                 error,
+                text: "the plugin was not configured",
             }),
         }
     }
@@ -1824,10 +1798,7 @@ impl Plugin<SetUp> {
     /// # Errors
     ///
     /// As for `Plugin<Inactive>::configure`, with the answers `canProcessSampleSize` gave then.
-    pub fn configure<F: Float>(
-        self,
-        setup: ProcessSetup,
-    ) -> Result<Plugin<SetUp>, ConfigureError<SetUp>> {
+    pub fn configure<F: Float>(self, setup: ProcessSetup) -> Result<Plugin<SetUp>, Failed<SetUp>> {
         let mut this = self;
         let (f32_ok, f64_ok) = this
             .inner
@@ -1835,9 +1806,10 @@ impl Plugin<SetUp> {
             .map_or((true, true), |c| (c.f32_ok, c.f64_ok));
         match this.inner.setup(setup, F::WIDTH, f32_ok, f64_ok) {
             Ok(()) => Ok(this),
-            Err(error) => Err(ConfigureError {
+            Err(error) => Err(Failed {
                 plugin: this,
                 error,
+                text: "the plugin was not configured",
             }),
         }
     }
@@ -1908,13 +1880,14 @@ impl Plugin<SetUp> {
         self,
         events: EventCapacity,
         changes: ChangeCapacity,
-    ) -> Result<(Plugin<Active>, Processor), ActivateError> {
+    ) -> Result<(Plugin<Active>, Processor), Failed<SetUp>> {
         let mut this = self;
         match this.inner.activate(events, changes) {
             Ok(role) => Ok((this.cast(), Processor::new(role))),
-            Err(error) => Err(ActivateError {
+            Err(error) => Err(Failed {
                 plugin: this,
                 error,
+                text: "the plugin was not activated",
             }),
         }
     }
@@ -1979,23 +1952,26 @@ impl Plugin<Active> {
     /// Deactivates the plugin: takes the role itself, so no block is running, stops processing if it is on
     /// and calls `setActive(false)`.
     ///
-    /// A refused `setActive(false)` still yields the plugin: it comes back as [`SetUp`] in the [`Deactivated`]
-    /// and the refusal ([`ErrorKind::Refused`], `Operation::Deactivate`) comes beside it.
+    /// A plugin that refuses `setActive(false)` is deactivated all the same: the plugin comes back as [`SetUp`]
+    /// and the refusal is counted in [`Counts::deactivate_refusals`].
     ///
     /// # Errors
     ///
     /// [`ErrorKind::Busy`] when the calling thread forgot (`mem::forget`) an [`AudioThread`] of this plugin: one of
     /// [`enter_here`](Self::enter_here) keeps the plugin borrowed, so the call does not compile while it lives.
-    pub fn deactivate(self) -> Result<Deactivated, DeactivateError> {
+    pub fn deactivate(self) -> Result<Plugin<SetUp>, Failed<Active>> {
         let mut this = self;
         match this.inner.deactivate(true, None) {
-            Ok(refusal) => Ok(Deactivated {
-                plugin: this.cast(),
-                refusal,
-            }),
-            Err(error) => Err(DeactivateError {
+            Ok(refusal) => {
+                if refusal.is_some() {
+                    this.inner.shared.count_deactivate_refusal();
+                }
+                Ok(this.cast())
+            }
+            Err(error) => Err(Failed {
                 plugin: this,
                 error,
+                text: "the plugin was not deactivated",
             }),
         }
     }
@@ -2104,10 +2080,10 @@ impl<S: Main> Plugin<S> {
     ///
     /// # Errors
     ///
-    /// A [`CloseError`] (`Operation::Close`, [`ErrorKind::Busy`]) giving the plugin back while another thread
-    /// holds the [`AudioThread`], or this one forgot it: retry later. `CloseError` is `!Send`; `?` converts it to
+    /// A [`Failed`] (`Operation::Close`, [`ErrorKind::Busy`]) giving the plugin back while another thread
+    /// holds the [`AudioThread`], or this one forgot it: retry later. `Failed` is `!Send`; `?` converts it to
     /// an [`Error`] in a function that returns one (the plugin is then dropped), and
-    /// [`into_inner`](CloseError::into_inner) keeps it to retry.
+    /// [`into_inner`](Failed::into_inner) keeps it to retry.
     ///
     /// # Examples
     ///
@@ -2123,7 +2099,7 @@ impl<S: Main> Plugin<S> {
     /// }
     /// # let _ = shut::<tutti_vst3::plugin::Inactive>;
     /// ```
-    pub fn close(self) -> Result<(), CloseError<S>> {
+    pub fn close(self) -> Result<(), Failed<S>> {
         let inner = self.into_inner();
         let main = inner.main;
         match inner.finish(false) {
@@ -2131,8 +2107,9 @@ impl<S: Main> Plugin<S> {
                 drain_pending(main);
                 Ok(())
             }
-            Err(inner) => Err(CloseError {
+            Err(inner) => Err(Failed {
                 plugin: Plugin::wrap(inner),
+                text: "the plugin was not closed",
                 error: Error::new(
                     Operation::Close,
                     ErrorKind::Busy,

@@ -56,6 +56,8 @@ pub(crate) struct Shared {
     pub(crate) menus_lost: SharedCounter<Losses>,
     pub(crate) edits_lost: SharedCounter<Losses>,
     misthreaded: SharedCounter<u64>,
+    /// `setActive(false)` calls the plugin answered with a refusal.
+    deactivate_refused: SharedCounter<u64>,
     /// Data-exchange calls the binding declined though they were well formed.
     pub(crate) refused_data: SharedCounter<u64>,
     /// Data-exchange calls that broke the header.
@@ -81,6 +83,7 @@ impl Shared {
             menus_lost: SharedCounter::new(),
             edits_lost: SharedCounter::new(),
             misthreaded: SharedCounter::new(),
+            deactivate_refused: SharedCounter::new(),
             refused_data: SharedCounter::new(),
             malformed_data: SharedCounter::new(),
             data_full: SharedCounter::new(),
@@ -151,6 +154,14 @@ impl Shared {
 
     pub(crate) fn parked_objects(&self) -> u64 {
         self.lot.len() as u64
+    }
+
+    pub(crate) fn deactivate_refusals(&self) -> u64 {
+        self.deactivate_refused.get()
+    }
+
+    pub(crate) fn count_deactivate_refusal(&self) {
+        self.deactivate_refused.add(1);
     }
 
     pub(crate) fn misthreaded(&self) -> u64 {

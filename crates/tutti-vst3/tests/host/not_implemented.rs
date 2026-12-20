@@ -189,8 +189,8 @@ fn a_restart_is_stop_deactivate_setup_activate_start_in_that_order() {
         audio.start_processing().unwrap();
     }
     let _ = lib.records();
-    let (plugin, refusal) = plugin.deactivate().unwrap().into_parts();
-    assert!(refusal.is_none());
+    let plugin = plugin.deactivate().expect("deactivate");
+    assert_eq!(plugin.counts().deactivate_refusals, 0);
     let plugin = plugin.configure::<f32>(setup()).unwrap();
     let (events, changes) = capacities();
     let (mut plugin, mut processor) = plugin.activate(events, changes).unwrap();

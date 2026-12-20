@@ -215,8 +215,8 @@ fn objects_the_plugin_still_holds_when_the_activation_ends_are_parked_inert_and_
         lib,
     } = rig;
     assert_eq!(plugin.counts().parked, 0);
-    let (plugin, refusal) = plugin.deactivate().unwrap().into_parts();
-    assert!(refusal.is_none());
+    let plugin = plugin.deactivate().expect("deactivate");
+    assert_eq!(plugin.counts().deactivate_refusals, 0);
     assert_eq!(
         plugin.counts().parked,
         0,
@@ -270,7 +270,7 @@ fn parked_after_the_activation(rig: Rig) -> u64 {
     let Rig {
         processor, plugin, ..
     } = rig;
-    let (plugin, _) = plugin.deactivate().unwrap().into_parts();
+    let plugin = plugin.deactivate().unwrap();
     drop(processor);
     plugin.counts().parked
 }
@@ -303,7 +303,7 @@ fn a_set_the_plugin_still_holds_is_never_reused_and_stays_inert() {
         plugin,
         lib,
     } = retaining_rig();
-    let (plugin, _) = plugin.deactivate().unwrap().into_parts();
+    let plugin = plugin.deactivate().unwrap();
     drop(processor);
     assert_eq!(plugin.counts().parked, 1);
     let mut plugin = plugin;
@@ -326,7 +326,7 @@ fn a_set_the_plugin_still_holds_is_never_reused_and_stays_inert() {
             )
             .unwrap();
         }
-        let (back, _) = active.deactivate().unwrap().into_parts();
+        let back = active.deactivate().unwrap();
         drop(processor);
         plugin = back;
         assert_eq!(plugin.counts().parked, 2 + round, "a new set each time");
@@ -343,13 +343,13 @@ fn a_set_the_plugin_gave_every_reference_back_is_reused_by_the_next_activation()
     let Rig {
         processor, plugin, ..
     } = run_one_block(0, fault::QUERY_IN_PROCESS);
-    let (mut plugin, _) = plugin.deactivate().unwrap().into_parts();
+    let mut plugin = plugin.deactivate().unwrap();
     drop(processor);
     assert_eq!(plugin.counts().parked, 1);
     for _ in 0..20 {
         let (events, changes) = crate::fixture::capacities();
         let (active, processor) = plugin.activate(events, changes).unwrap();
-        let (back, _) = active.deactivate().unwrap().into_parts();
+        let back = active.deactivate().unwrap();
         drop(processor);
         plugin = back;
         assert_eq!(plugin.counts().parked, 1, "the same set, again");

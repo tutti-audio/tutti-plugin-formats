@@ -57,8 +57,8 @@ fn a_plugin_goes_through_every_state_and_back_with_only_legal_calls() {
         audio.start_processing().unwrap();
         audio.stop_processing().unwrap();
     }
-    let (plugin, refusal) = plugin.deactivate().unwrap().into_parts();
-    assert!(refusal.is_none());
+    let plugin = plugin.deactivate().expect("deactivate");
+    assert_eq!(plugin.counts().deactivate_refusals, 0);
     let plugin = plugin.configure::<f64>(setup()).unwrap();
     plugin.close().unwrap();
     let records = lib.records();
@@ -269,18 +269,16 @@ fn an_activation_capacity_beyond_what_the_binding_reserves_is_refused_before_the
 }
 
 #[test]
-fn a_refused_setactive_false_still_yields_the_plugin_set_up_and_the_refusal() {
+fn a_refused_setactive_false_still_yields_the_plugin_set_up_and_counts_the_refusal() {
     let Rig {
         mut processor,
         plugin,
         lib,
     } = rig::<f32>(GAIN_CLASS);
     lib.set_result(call::SET_ACTIVE, kResultFalse);
-    let (plugin, refusal) = plugin.deactivate().unwrap().into_parts();
-    let refusal = refusal.expect("the plugin refused");
-    assert_eq!(refusal.kind(), ErrorKind::Refused);
-    assert_eq!(refusal.operation(), Operation::Deactivate);
-    assert_eq!(refusal.tresult(), Some(kResultFalse));
+    assert_eq!(plugin.counts().deactivate_refusals, 0);
+    let plugin = plugin.deactivate().unwrap();
+    assert_eq!(plugin.counts().deactivate_refusals, 1);
     // The activation is over whatever the plugin said: the processor is gone, the plugin is `SetUp`.
     assert_eq!(processor.enter().unwrap_err().kind(), ErrorKind::Gone);
     let _: tutti_vst3::plugin::Plugin<tutti_vst3::plugin::SetUp> = plugin;
@@ -550,8 +548,8 @@ fn enter_here_refuses_the_processor_of_another_plugin_and_of_an_earlier_activati
         plugin,
         lib: _old_lib,
     } = rig::<f32>(GAIN_CLASS);
-    let (plugin, refusal) = plugin.deactivate().unwrap().into_parts();
-    assert!(refusal.is_none());
+    let plugin = plugin.deactivate().expect("deactivate");
+    assert_eq!(plugin.counts().deactivate_refusals, 0);
     let mut plugin = plugin.configure::<f32>(setup()).unwrap();
     plugin.activate_default_buses().unwrap();
     let (events, changes) = capacities();
@@ -595,8 +593,8 @@ fn enter_after_deactivation_and_after_the_plugin_is_gone_answers_gone() {
         plugin,
         lib: _lib,
     } = rig::<f32>(GAIN_CLASS);
-    let (plugin, refusal) = plugin.deactivate().unwrap().into_parts();
-    assert!(refusal.is_none());
+    let plugin = plugin.deactivate().expect("deactivate");
+    assert_eq!(plugin.counts().deactivate_refusals, 0);
     let gone = processor.enter().unwrap_err();
     assert_eq!(gone.kind(), ErrorKind::Gone);
     assert_eq!(gone.operation(), Operation::Enter);
@@ -616,8 +614,8 @@ fn deactivating_a_processing_plugin_stops_it_first() {
         audio.start_processing().unwrap();
     }
     let _ = lib.records();
-    let (_plugin, refusal) = plugin.deactivate().unwrap().into_parts();
-    assert!(refusal.is_none());
+    let _plugin = plugin.deactivate().expect("deactivate");
+    assert_eq!(_plugin.counts().deactivate_refusals, 0);
     let records = lib.records();
     let calls = calls_of(
         &records,
@@ -868,7 +866,7 @@ fn a_close_that_did_not_happen_names_its_cause_once_and_gives_the_plugin_back() 
     assert_eq!(error.kind(), ErrorKind::Busy);
     std::mem::forget(plugin);
     // `?` in a function returning `Error` converts it (dropping the plugin).
-    fn convert<S: tutti_vst3::plugin::State>(failed: tutti_vst3::CloseError<S>) -> Error {
+    fn convert<S: tutti_vst3::plugin::State>(failed: tutti_vst3::Failed<S>) -> Error {
         failed.into()
     }
     let _ = convert::<tutti_vst3::plugin::Active>;

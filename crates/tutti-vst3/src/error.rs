@@ -21,11 +21,11 @@
 //!   [`Panicked`](ErrorKind::Panicked) and [`Io`](ErrorKind::Io): the module, the class, a callback or
 //!   a stream.
 //!
-//! A call that consumes a plugin and fails gives it back in [`ConfigureError`], [`ActivateError`] or
-//! [`DeactivateError`]. They hold a plugin, so they are `!Send`; `into_error` drops the plugin and keeps the
-//! `Send + Sync` [`Error`]. Each of the four prints a fixed text (as tutti-clap's do:
-//! "the plugin was not configured", "... activated", "... deactivated", "... closed") and has the
-//! [`Error`] as its `source`, so a printed chain shows the cause once.
+//! A call that consumes a plugin and fails gives it back in [`Failed<S>`](Failed), one type for
+//! `configure`, `activate`, `deactivate` and `close`. It holds a plugin, so it is `!Send`; `Error::from`
+//! drops the plugin and keeps the `Send + Sync` [`Error`]. It prints a fixed text ("the plugin was not
+//! configured", "... activated", "... deactivated", "... closed") and has the [`Error`] as its `source`, so
+//! a printed chain shows the cause once.
 //!
 //! # Examples
 //!
@@ -54,7 +54,7 @@
 use std::error::Error as StdError;
 use std::fmt;
 
-use crate::plugin::{Active, Plugin, SetUp, State};
+use crate::plugin::{Plugin, State};
 
 /// The VST 3 call, or the group of calls, an [`Error`] is about.
 ///
@@ -393,96 +393,68 @@ impl StdError for Error {
     }
 }
 
-macro_rules! move_error {
-    ($(#[$doc:meta])* $name:ident<$($gen:ident: $bound:path)?>, $state:ty, $text:literal) => {
-        $(#[$doc])*
-        pub struct $name$(<$gen: $bound>)? {
-            pub(crate) plugin: Plugin<$state>,
-            pub(crate) error: Error,
-        }
-
-        impl$(<$gen: $bound>)? fmt::Debug for $name$(<$gen>)? {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.debug_struct(stringify!($name))
-                    .field("plugin", &self.plugin)
-                    .field("error", &self.error)
-                    .finish()
-            }
-        }
-
-        impl$(<$gen: $bound>)? $name$(<$gen>)? {
-            /// The plugin, in the state it was in before the call.
-            #[must_use]
-            pub fn into_inner(self) -> Plugin<$state> {
-                self.plugin
-            }
-
-            /// The plugin and the error.
-            #[must_use]
-            pub fn into_parts(self) -> (Plugin<$state>, Error) {
-                (self.plugin, self.error)
-            }
-
-            /// Drops the plugin and keeps the error, which is `Send + Sync`.
-            #[must_use]
-            pub fn into_error(self) -> Error {
-                self.error
-            }
-
-            /// What went wrong.
-            #[must_use]
-            pub fn error(&self) -> &Error {
-                &self.error
-            }
-        }
-
-        impl$(<$gen: $bound>)? From<$name$(<$gen>)?> for Error {
-            fn from(failed: $name$(<$gen>)?) -> Self {
-                failed.into_error()
-            }
-        }
-
-        impl$(<$gen: $bound>)? fmt::Display for $name$(<$gen>)? {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str($text)
-            }
-        }
-
-        impl$(<$gen: $bound>)? StdError for $name$(<$gen>)? {
-            // The cause is reported once, here: `Display` is the fixed text.
-            fn source(&self) -> Option<&(dyn StdError + 'static)> {
-                Some(&self.error)
-            }
-        }
-    };
+/// A call that consumed a [`Plugin`] and failed: the plugin, in the state it was in before the call, and why.
+///
+/// [`configure`](Plugin::configure) and [`close`](Plugin::close) give back the state they were called on,
+/// [`activate`](Plugin::activate) gives back [`SetUp`] and [`deactivate`](Plugin::deactivate) gives back
+/// [`Active`]. [`close`](Plugin::close) never waits, so while another thread holds the plugin's
+/// [`AudioThread`](crate::plugin::AudioThread) (or this one forgot it) it fails with [`ErrorKind::Busy`]:
+/// retry later.
+///
+/// `Display` prints the fixed text of the operation ("the plugin was not configured", "... activated",
+/// "... deactivated", "... closed") and the [source](StdError::source) is the [`Error`], so a printed chain
+/// shows the cause once. It holds a [`Plugin`], so it is `!Send`; `From<Failed<S>> for Error` drops the plugin
+/// and keeps the cause, which is `Send + Sync`.
+pub struct Failed<S: State> {
+    pub(crate) plugin: Plugin<S>,
+    pub(crate) error: Error,
+    pub(crate) text: &'static str,
 }
 
-move_error! {
-    /// A failed [`configure`](Plugin::configure): the plugin comes back in the state it was in.
-    ConfigureError<S: State>, S, "the plugin was not configured"
+impl<S: State> Failed<S> {
+    /// The plugin, in the state it was in before the call.
+    #[must_use]
+    pub fn into_inner(self) -> Plugin<S> {
+        self.plugin
+    }
+
+    /// The plugin and the error.
+    #[must_use]
+    pub fn into_parts(self) -> (Plugin<S>, Error) {
+        (self.plugin, self.error)
+    }
+
+    /// What went wrong.
+    #[must_use]
+    pub fn error(&self) -> &Error {
+        &self.error
+    }
 }
 
-move_error! {
-    /// A failed [`activate`](Plugin::activate): the plugin comes back as [`SetUp`].
-    ActivateError<>, SetUp, "the plugin was not activated"
+impl<S: State> fmt::Debug for Failed<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Failed")
+            .field("plugin", &self.plugin)
+            .field("error", &self.error)
+            .finish()
+    }
 }
 
-move_error! {
-    /// A failed [`deactivate`](Plugin::deactivate): the plugin comes back as [`Active`]. Only
-    /// [`ErrorKind::Busy`] ends here; a plugin that refuses `setActive(false)` is returned beside the
-    /// refusal, as a success.
-    DeactivateError<>, Active, "the plugin was not deactivated"
+impl<S: State> From<Failed<S>> for Error {
+    fn from(failed: Failed<S>) -> Self {
+        failed.error
+    }
 }
 
-move_error! {
-    /// A close that did not happen: the plugin, and why.
-    ///
-    /// [`Plugin::close`] consumes the plugin and never waits, so while another thread holds its
-    /// [`AudioThread`](crate::plugin::AudioThread) (or this one forgot it) it gives the plugin back here: retry later.
-    /// The cause is an [`ErrorKind::Busy`] error with [`Operation::Close`].
-    ///
-    /// `Display` says what did not happen and the cause is the [source](StdError::source). It holds a
-    /// [`Plugin`], so it is `!Send`: [`into_error`](Self::into_error) drops the plugin and keeps the cause, an
-    /// [`Error`], which is `Send + Sync`.
-    CloseError<S: State>, S, "the plugin was not closed"
+impl<S: State> fmt::Display for Failed<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.text)
+    }
+}
+
+impl<S: State> StdError for Failed<S> {
+    // The cause is reported once, here: `Display` is the fixed text.
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        Some(&self.error)
+    }
 }

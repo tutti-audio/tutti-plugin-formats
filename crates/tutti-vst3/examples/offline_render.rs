@@ -56,11 +56,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         SampleRate::new(f64::from(RATE)).ok_or("sample rate")?,
     )
     .with_mode(ProcessMode::Offline);
-    let mut plugin = plugin.configure::<f32>(setup).map_err(|e| e.into_error())?;
+    let mut plugin = plugin
+        .configure::<f32>(setup)
+        .map_err(tutti_vst3::Error::from)?;
     plugin.activate_default_buses()?;
     let (mut plugin, mut processor) = plugin
         .activate(EventCapacity::default(), ChangeCapacity::default())
-        .map_err(|e| e.into_error())?;
+        .map_err(tutti_vst3::Error::from)?;
 
     // A block carries one buffer for each *active* audio bus: the layout says which, and how wide.
     let layout = plugin.bus_layout();
@@ -136,13 +138,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         plugin.counts().host_events_lost.total(),
         plugin.counts().wrong_thread_calls
     );
-    let (plugin, refusal) = plugin
-        .deactivate()
-        .map_err(|error| error.into_error())?
-        .into_parts();
-    if let Some(refusal) = refusal {
-        println!("the plugin refused to deactivate: {refusal}");
+    let plugin = plugin.deactivate().map_err(tutti_vst3::Error::from)?;
+    if plugin.counts().deactivate_refusals > 0 {
+        println!("the plugin refused to deactivate");
     }
-    plugin.close().map_err(|error| error.into_error())?;
+    plugin.close().map_err(tutti_vst3::Error::from)?;
     Ok(())
 }

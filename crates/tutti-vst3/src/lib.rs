@@ -147,8 +147,8 @@
 //! //    `.map_err(tutti_vst3::Error::from)?` (see "Errors" below).
 //! audio.stop_processing()?;
 //! drop(audio);
-//! let (plugin, refusal) = plugin.deactivate()?.into_parts();
-//! assert!(refusal.is_none(), "the plugin accepted setActive(false)");
+//! let plugin = plugin.deactivate()?;
+//! assert_eq!(plugin.counts().deactivate_refusals, 0, "the plugin accepted setActive(false)");
 //! plugin.close()?;
 //! # Ok(())
 //! # }
@@ -186,7 +186,7 @@
 //! | activate | [`Plugin<SetUp>::activate`](plugin::Plugin::activate) | a `Plugin<Active>` and a [`Processor`](plugin::Processor) | main |
 //! | take the role | [`Processor::enter`](plugin::Processor::enter) | an [`AudioThread`](plugin::AudioThread), held for one block | audio |
 //! | process | [`start_processing`](plugin::AudioThread::start_processing), [`process`](plugin::AudioThread::process) per block, [`stop_processing`](plugin::AudioThread::stop_processing) | `()` | audio |
-//! | deactivate | [`Plugin<Active>::deactivate`](plugin::Plugin::deactivate) | the `Plugin<SetUp>` again, and the plugin's refusal when it refused `setActive(false)` | main |
+//! | deactivate | [`Plugin<Active>::deactivate`](plugin::Plugin::deactivate) | the `Plugin<SetUp>` again (a refused `setActive(false)` is counted in [`Counts::deactivate_refusals`](plugin::Counts::deactivate_refusals)) | main |
 //! | destroy | [`Plugin::close`](plugin::Plugin::close), or drop | | main |
 //!
 //! `Inactive` is the state after creation, `SetUp` is VST 3's "Setup Done" (after `setupProcessing`) and
@@ -201,13 +201,13 @@
 //! **Deactivating** takes the audio role itself, so no block is running when `setActive(false)` is called
 //! (it waits for a block in flight), stops processing if it is on, and returns the plugin as `SetUp`. A
 //! plugin that refuses `setActive(false)` is still deactivated as far as the binding is concerned: it comes
-//! back as `SetUp` and the refusal comes beside it (`Ok((plugin, Some(error)))`), so no arm loses the
-//! plugin. It fails (and gives the `Active` plugin back) only with [`ErrorKind::Busy`], when the calling
+//! back as `SetUp` and the refusal is counted in [`Counts::deactivate_refusals`](plugin::Counts::deactivate_refusals),
+//! so no arm loses the plugin. It fails (and gives the `Active` plugin back) only with [`ErrorKind::Busy`], when the calling
 //! thread forgot (`mem::forget`) an [`AudioThread`](plugin::AudioThread) (the wait could never end); one
 //! of [`enter_here`](plugin::Plugin::enter_here) keeps the plugin borrowed, so the call does not compile while it lives.
 //!
 //! **Closing.** [`Plugin::close`](plugin::Plugin::close) deactivates (if active) and destroys the plugin
-//! *without waiting*, and gives the plugin back in a [`CloseError`] (kind [`ErrorKind::Busy`]) while another
+//! *without waiting*, and gives the plugin back in a [`Failed`] (kind [`ErrorKind::Busy`]) while another
 //! thread is in a block, this thread forgot an `AudioThread`, or a host callback of this plugin is on the stack
 //! (the app closed it from the `with_notify` wake of its own callback). Dropping a plugin does the same but
 //! *waits* for the block in flight. In both, the order is: processing stops (if it was started), `setActive(false)`
@@ -347,7 +347,7 @@
 //! | the methods of the extension views (`params()` reads and writes, `state()` save and load, `gui()`, `messaging()`, ...) and [`bus_layout`](plugin::Plugin::bus_layout), [`latency`](plugin::Plugin::latency), [`tail`](plugin::Plugin::tail) | run at once: VST 3 allows every `[UI-thread]` call during `process`, and the binding adds no lock. What the plugin makes of a state save beside its own `process` is the plugin's rule |
 //! | [`take_notices`](plugin::Plugin::take_notices), [`next_host_event`](plugin::Plugin::next_host_event), [`take_edits`](plugin::Plugin::take_edits), [`dispatch_data`](plugin::Plugin::dispatch_data), the counters | run at once: they read what the callbacks recorded |
 //! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. A thread that holds an [`AudioThread`](plugin::AudioThread) of [`enter_here`](plugin::Plugin::enter_here) cannot call them by name (the `AudioThread` keeps the plugin borrowed); a plugin swapped out of the returned borrow and dropped there is torn down when the `AudioThread` ends |
-//! | [`close`](plugin::Plugin::close) | **never waits**: gives the plugin back in a [`CloseError`] (`Busy`) while the role is held |
+//! | [`close`](plugin::Plugin::close) | **never waits**: gives the plugin back in a [`Failed`] (`Busy`) while the role is held |
 //! | the calls of an inactive plugin (`configure`, bus activation, `activate`) | do not exist on a `Plugin<Active>`: the types remove them |
 //!
 //! The audio thread's own [`enter`](plugin::Processor::enter) never waits either: it answers `Busy` while the
@@ -419,7 +419,7 @@
 //!
 //! ```compile_fail,E0277
 //! fn is_send<T: Send>() {}
-//! is_send::<tutti_vst3::ActivateError>();
+//! is_send::<tutti_vst3::Failed<tutti_vst3::plugin::SetUp>>();
 //! ```
 //!
 //! # The lent-object rule
@@ -634,8 +634,8 @@
 //!         return Ok(());
 //!     };
 //!     let old = end_audio();
-//!     let (mut set_up, refusal) = match plugin.deactivate() {
-//!         Ok(done) => done.into_parts(),
+//!     let mut set_up = match plugin.deactivate() {
+//!         Ok(set_up) => set_up,
 //!         Err(failed) => {
 //!             // Still active; the audio thread would need its `Processor` back to go on.
 //!             let (plugin, error) = failed.into_parts();
@@ -644,9 +644,9 @@
 //!         }
 //!     };
 //!     drop(old); // on a control thread: the old activation is over
-//!     if let Some(error) = refusal {
+//!     if set_up.counts().deactivate_refusals > 0 {
 //!         // The plugin refused `setActive(false)` but is `SetUp`: report it, and go on.
-//!         eprintln!("{error}");
+//!         eprintln!("the plugin refused setActive(false)");
 //!     }
 //!     // Here: read the buses again, `configure` again for a new rate, and choose the active buses.
 //!     if let Err(error) = set_up.activate_default_buses() {
@@ -759,10 +759,10 @@
 //! a **count** that breaks a rule (below zero, or over the binding's bound) fails the call that starts the
 //! walk, or is the walk's only item.
 //!
-//! A call that consumes a plugin and fails gives it back: [`ConfigureError`], [`ActivateError`],
-//! [`DeactivateError`] and [`CloseError`] hold the plugin and the cause, and are `!Send` for it.
-//! `into_inner` returns the plugin, `into_parts` the plugin and the [`Error`], `into_error` drops the plugin
-//! and keeps the [`Error`] (which is `Send + Sync`, so it goes into an `anyhow::Error`). Each prints a fixed
+//! A call that consumes a plugin and fails gives it back in a [`Failed<S>`](Failed): one type for
+//! `configure`, `activate`, `deactivate` and `close`, holding the plugin and the cause, and `!Send` for it.
+//! `into_inner` returns the plugin and `into_parts` the plugin and the [`Error`]; `Error::from` drops the
+//! plugin and keeps the [`Error`] (which is `Send + Sync`, so it goes into an `anyhow::Error`). It prints a fixed
 //! text ("the plugin was not configured", "... activated", "... deactivated", "... closed") and its `source`
 //! is the cause, so a printed chain shows the cause once, as in tutti-clap.
 //!
@@ -771,14 +771,13 @@
 //! - in a function that returns [`Error`], write `plugin.activate(..)?`;
 //! - in one that returns `Box<dyn std::error::Error>`, `?` works on the handback error itself;
 //! - in one that returns `anyhow::Result` or `Box<dyn Error + Send + Sync>`, `?` cannot convert a `!Send`
-//!   error, and the compiler's message is long: write `.map_err(Error::from)?` (or `.map_err(|e|
-//!   e.into_error())?`) to drop the plugin and keep the cause. `?` makes one conversion, so it cannot go
+//!   error, and the compiler's message is long: write `.map_err(Error::from)?` to drop the plugin and keep the cause. `?` makes one conversion, so it cannot go
 //!   through [`Error`] on its own.
 //!
 //! To keep the plugin (to retry a refused activation, say), take it with `into_inner` or `into_parts` first.
 //!
 //! ```
-//! # use tutti_vst3::{ActivateError, ErrorKind};
+//! # use tutti_vst3::{ErrorKind, Failed};
 //! # use tutti_vst3::events::EventCapacity;
 //! # use tutti_vst3::param_changes::ChangeCapacity;
 //! # use tutti_vst3::plugin::{Active, Plugin, Processor, SetUp};
@@ -794,7 +793,7 @@
 //!     None
 //! }
 //! # let _: fn(Plugin<SetUp>) -> Option<(Plugin<Active>, Processor)> = activate;
-//! # fn _unused(_: ActivateError) {}
+//! # fn _unused(_: Failed<SetUp>) {}
 //! ```
 //!
 //! An [`Incompatible`](ErrorKind::Incompatible) error names no plugin version: it ends `Module::open` before
@@ -911,8 +910,7 @@
 //! # Modules
 //!
 //! The modules follow the VST 3 headers; every item has one path. The crate root holds the errors ([`Error`],
-//! [`ErrorKind`], [`Operation`], and [`ConfigureError`], [`ActivateError`], [`DeactivateError`] and
-//! [`CloseError`] that hand a plugin back) and the re-exports named above.
+//! [`ErrorKind`], [`Operation`], and [`Failed`], which hands a plugin back) and the re-exports named above.
 //!
 //! | Module | VST 3 header | Holds |
 //! |---|---|---|
@@ -1059,9 +1057,7 @@ pub mod process;
 pub mod search;
 mod stream;
 
-pub use error::{
-    ActivateError, CloseError, ConfigureError, DeactivateError, Error, ErrorKind, Operation,
-};
+pub use error::{Error, ErrorKind, Failed, Operation};
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
