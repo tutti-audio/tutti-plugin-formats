@@ -97,12 +97,15 @@ fn a_class_is_found_by_its_id_and_an_unknown_one_is_none() {
     let lib = Lib::new();
     let module = lib.open();
     let factory = module.factory(marker());
-    let found = factory
-        .class_info(&class(INSTRUMENT_CLASS))
-        .unwrap()
-        .unwrap();
+    let found = factory.class_info(&class(INSTRUMENT_CLASS)).unwrap();
     assert_eq!(found.name, "Tutti Test Instrument");
-    assert_eq!(factory.class_info(&class(UNKNOWN_CLASS)).unwrap(), None);
+    assert_eq!(
+        factory
+            .class_info(&class(UNKNOWN_CLASS))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotFound
+    );
 }
 
 #[test]

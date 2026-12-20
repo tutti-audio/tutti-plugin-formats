@@ -446,13 +446,16 @@ pub(crate) fn create(
     io_mode: Option<IoMode>,
 ) -> Result<Plugin<Inactive>, Error> {
     drain_pending(factory.main);
-    let class_info = factory.class_info(class)?.ok_or_else(|| {
-        Error::new(
-            Operation::CreatePlugin,
-            ErrorKind::NotFound,
-            "the factory lists no such class",
-        )
-    })?;
+    let class_info = factory
+        .class_info(class)
+        .map_err(|error| match error.kind() {
+            ErrorKind::NotFound => Error::new(
+                Operation::CreatePlugin,
+                ErrorKind::NotFound,
+                "the factory lists no such class",
+            ),
+            _ => error,
+        })?;
     let shared = Arc::new(Shared::new(
         InstanceId::next(),
         factory.main.thread(),
@@ -1613,13 +1616,13 @@ impl<S: PreActive> Plugin<S> {
         self.inner.bus_info(media, direction, index)
     }
 
-    /// The route `routing` takes, when the plugin answers one (`getRoutingInfo`): `None` for `kResultFalse`
-    /// and for `kNotImplemented`.
+    /// The route `routing` takes, when the plugin answers one (`getRoutingInfo`).
     ///
     /// # Errors
     ///
+    /// [`ErrorKind::Refused`] for `kResultFalse` and [`ErrorKind::Unsupported`] for `kNotImplemented` (no route);
     /// [`ErrorKind::Malformed`] for a reply that cannot be legal.
-    pub fn routing_info(&self, routing: &RoutingInfo) -> Result<Option<RoutingInfo>, Error> {
+    pub fn routing_info(&self, routing: &RoutingInfo) -> Result<RoutingInfo, Error> {
         let mut input = RawRouting {
             mediaType: media_raw(routing.media),
             busIndex: bus_index(Operation::BusInfo, routing.bus as usize)?,
@@ -1654,14 +1657,14 @@ impl<S: PreActive> Plugin<S> {
                 if output.channel >= 0 {
                     out = out.with_channel(output.channel as u32);
                 }
-                Ok(Some(out))
+                Ok(out)
             }
             Reading::Other => Err(refusal(
                 Operation::BusInfo,
                 r,
                 "the plugin answered a tresult outside the set",
             )),
-            _ => Ok(None),
+            _ => Err(refusal(Operation::BusInfo, r, "the plugin gave no route")),
         }
     }
 

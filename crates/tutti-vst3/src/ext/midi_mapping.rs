@@ -41,11 +41,9 @@
 //! use tutti_vst3::ext::midi_mapping::CtrlNumber;
 //! use tutti_vst3::plugin::{Inactive, Plugin};
 //!
-//! fn pitch_bend_param(
-//!     plugin: &mut Plugin<Inactive>,
-//! ) -> Result<Option<tutti_units::ParamId>, tutti_vst3::Error> {
-//!     let Some(map) = plugin.midi_mapping() else { return Ok(None) };
-//!     map.assignment(0, BusChannel::from_raw(0), CtrlNumber::PITCH_BEND)
+//! fn pitch_bend_param(plugin: &mut Plugin<Inactive>) -> Option<tutti_units::ParamId> {
+//!     let map = plugin.midi_mapping()?;
+//!     map.assignment(0, BusChannel::from_raw(0), CtrlNumber::PITCH_BEND).ok()
 //! }
 //!
 //! fn readable(plugin: &mut Plugin<Inactive>) -> Result<usize, tutti_vst3::Error> {
@@ -424,20 +422,20 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
     }
 
     /// The parameter the plugin prefers for the controller `controller` on the channel `channel` of the event
-    /// bus `bus` (`getMidiControllerAssignment`); `None` when the plugin answers `kResultFalse`.
+    /// bus `bus` (`getMidiControllerAssignment`); an error when the plugin answers `kResultFalse` (no assignment).
     ///
     /// # Errors
     ///
     /// [`ErrorKind::Unsupported`] when the plugin does not have `IMidiMapping`; [`ErrorKind::InvalidInput`] for
     /// a `bus` or `channel` that does not fit the header's `int32` and `int16`; the kind the plugin's `tresult`
     /// names ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`) for any answer but
-    /// `kResultOk` and `kResultFalse`; [`ErrorKind::Malformed`] for a parameter id above `0x7FFFFFFF`.
+    /// `kResultOk` (`kResultFalse`: no assignment); [`ErrorKind::Malformed`] for a parameter id above `0x7FFFFFFF`.
     pub fn assignment(
         &self,
         bus: u32,
         channel: BusChannel,
         controller: CtrlNumber,
-    ) -> Result<Option<ParamId>, Error> {
+    ) -> Result<ParamId, Error> {
         let op = Operation::MidiMapping;
         let legacy = self
             .legacy
@@ -449,8 +447,7 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
         let r =
             unsafe { legacy.getMidiControllerAssignment(bus, channel, controller.get(), &mut id) };
         match read(r) {
-            Reading::Ok => param_of(id).map(Some),
-            Reading::False => Ok(None),
+            Reading::Ok => param_of(id),
             _ => Err(refusal(
                 op,
                 r,

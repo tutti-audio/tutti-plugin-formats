@@ -540,20 +540,24 @@ impl<'m> Factory<'m> {
         ))
     }
 
-    /// The class named `id`, by a scan of the classes; `None` when there is none.
+    /// The class named `id`, by a scan of the classes.
     ///
     /// # Errors
     ///
-    /// As [`class_infos`](Self::class_infos) and its items. The first item that fails ends the scan with its
+    /// [`ErrorKind::NotFound`] when the factory lists no such class. As [`class_infos`](Self::class_infos) and its items. The first item that fails ends the scan with its
     /// error, even if the class would come later.
-    pub fn class_info(&self, id: &ClassId) -> Result<Option<ClassInfo>, Error> {
+    pub fn class_info(&self, id: &ClassId) -> Result<ClassInfo, Error> {
         for info in self.class_infos()? {
             let info = info?;
             if info.id == *id {
-                return Ok(Some(info));
+                return Ok(info);
             }
         }
-        Ok(None)
+        Err(Error::new(
+            Operation::ClassInfo,
+            ErrorKind::NotFound,
+            "the factory lists no class with this id",
+        ))
     }
 
     /// Creates the plugin of class `class`: the component, its controller (a separate class or the component

@@ -86,8 +86,8 @@ fn the_listing_is_the_same_for_a_single_component_plugin() {
 fn info_finds_one_parameter_and_none_for_an_unknown_id() {
     let (_lib, mut plugin) = gain();
     let params = plugin.params().unwrap();
-    assert_eq!(params.info(id(13)).unwrap().unwrap().title, "Mode");
-    assert_eq!(params.info(id(12)).unwrap(), None);
+    assert_eq!(params.info(id(13)).unwrap().title, "Mode");
+    assert_eq!(params.info(id(12)).unwrap_err().kind(), ErrorKind::NotFound);
 }
 
 #[test]
@@ -213,16 +213,7 @@ fn an_empty_title_is_that_items_malformed_and_the_walk_continues() {
 fn info_skips_a_malformed_item_it_is_not_looking_for() {
     let (lib, mut plugin) = gain();
     lib.set_fault(fault::PARAM_TITLE_SURROGATE);
-    assert_eq!(
-        plugin
-            .params()
-            .unwrap()
-            .info(id(13))
-            .unwrap()
-            .unwrap()
-            .title,
-        "Mode"
-    );
+    assert_eq!(plugin.params().unwrap().info(id(13)).unwrap().title, "Mode");
 }
 
 #[test]
@@ -311,24 +302,24 @@ fn the_echo_guard_holds_on_a_thread_that_holds_the_role_through_enter_here() {
 fn text_goes_both_ways() {
     let (lib, mut plugin) = gain();
     let params = plugin.params().unwrap();
+    assert_eq!(params.value_to_text(id(13), n(2.0 / 3.0)).unwrap(), "Mid");
+    assert_eq!(params.value_to_text(id(7), n(0.5)).unwrap(), "1.00");
+    assert_eq!(params.text_to_value(id(13), "High").unwrap(), n(1.0));
     assert_eq!(
-        params
-            .value_to_text(id(13), n(2.0 / 3.0))
-            .unwrap()
-            .as_deref(),
-        Some("Mid")
+        params.text_to_value(id(13), "Loud").unwrap_err().kind(),
+        ErrorKind::Refused
     );
-    assert_eq!(
-        params.value_to_text(id(7), n(0.5)).unwrap().as_deref(),
-        Some("1.00")
-    );
-    assert_eq!(params.text_to_value(id(13), "High").unwrap(), Some(n(1.0)));
-    assert_eq!(params.text_to_value(id(13), "Loud").unwrap(), None);
     // More than a `String128` holds: nothing could read it, and the plugin is not asked.
     let _ = lib.records();
-    assert_eq!(params.text_to_value(id(7), &"1".repeat(128)).unwrap(), None);
+    assert_eq!(
+        params
+            .text_to_value(id(7), &"1".repeat(128))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Refused
+    );
     assert!(lib.of_kind(kind::GET_PARAM_VALUE_BY_STRING).is_empty());
-    assert_eq!(params.text_to_value(id(17), "on").unwrap(), Some(n(1.0)));
+    assert_eq!(params.text_to_value(id(17), "on").unwrap(), n(1.0));
     // A parameter the plugin does not know: it refuses.
     assert_eq!(
         params.value_to_text(id(1234), n(0.5)).unwrap_err().kind(),
@@ -358,7 +349,15 @@ fn text_the_plugin_gets_wrong_is_malformed_and_text_the_host_cannot_send_is_refu
     let e = params.text_to_value(id(7), "a\0b").unwrap_err();
     assert_eq!(e.kind(), ErrorKind::InvalidInput);
     assert!(lib.of_kind(kind::GET_PARAM_VALUE_BY_STRING).is_empty());
-    assert!(params.text_to_value(id(7), &"x".repeat(127)).is_ok());
+    // The longest text a `String128` holds reaches the plugin, which does not read it.
+    assert_eq!(
+        params
+            .text_to_value(id(7), &"x".repeat(127))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Refused
+    );
+    assert_eq!(lib.of_kind(kind::GET_PARAM_VALUE_BY_STRING).len(), 1);
 }
 
 #[test]
@@ -480,12 +479,21 @@ fn a_controller_that_has_no_text_answers_none_and_any_other_refusal_is_refused()
     for answer in [kResultFalse, kNotImplemented] {
         lib.set_result(call::PARAM_STRING_BY_VALUE, answer);
         lib.set_result(call::PARAM_VALUE_BY_STRING, answer);
+        let kind = if answer == kNotImplemented {
+            ErrorKind::Unsupported
+        } else {
+            ErrorKind::Refused
+        };
         assert_eq!(
-            params.value_to_text(id(7), n(0.5)).unwrap(),
-            None,
+            params.value_to_text(id(7), n(0.5)).unwrap_err().kind(),
+            kind,
             "{answer}"
         );
-        assert_eq!(params.text_to_value(id(7), "1").unwrap(), None, "{answer}");
+        assert_eq!(
+            params.text_to_value(id(7), "1").unwrap_err().kind(),
+            kind,
+            "{answer}"
+        );
     }
     lib.set_result(call::PARAM_STRING_BY_VALUE, kInternalError);
     lib.set_result(call::PARAM_VALUE_BY_STRING, kInternalError);
@@ -516,7 +524,10 @@ fn a_plain_value_that_is_not_finite_is_refused_before_the_call() {
 fn the_value_of_an_id_the_controller_does_not_have_is_what_it_answers() {
     let (_lib, mut plugin) = gain();
     let params = plugin.params().unwrap();
-    assert_eq!(params.info(id(1234)).unwrap(), None);
+    assert_eq!(
+        params.info(id(1234)).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
     assert_eq!(
         params.value(id(1234)).unwrap(),
         n(0.0),
@@ -551,7 +562,6 @@ fn an_edit_that_began_ends_even_if_the_flags_changed_in_between() {
     assert!(
         params
             .info(id(13))
-            .unwrap()
             .unwrap()
             .flags
             .contains(ParamFlags::CAN_AUTOMATE),

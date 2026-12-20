@@ -160,7 +160,7 @@ impl Attributes {
         Self::default()
     }
 
-    /// Sets `key` to `value`; the value it replaced, if any.
+    /// Sets `key` to `value`, replacing the value it had (read it with [`get`](Self::get) first to keep it).
     ///
     /// # Errors
     ///
@@ -168,7 +168,7 @@ impl Attributes {
     /// [`Value::String`] has a NUL: the C interface cannot carry them. A float is carried as it is, NaN and
     /// infinities included (`setFloat` takes
     /// any `double`); a serde format that cannot write one fails on it.
-    pub fn set(&mut self, key: &str, value: impl Into<Value>) -> Result<Option<Value>, Error> {
+    pub fn set(&mut self, key: &str, value: impl Into<Value>) -> Result<(), Error> {
         name(key, "an attribute's key is empty or has a NUL")?;
         let value = value.into();
         if matches!(&value, Value::String(s) if s.contains('\0')) {
@@ -176,11 +176,12 @@ impl Attributes {
         }
         for (k, v) in &mut self.items {
             if k == key {
-                return Ok(Some(std::mem::replace(v, value)));
+                *v = value;
+                return Ok(());
             }
         }
         self.items.push((key.to_owned(), value));
-        Ok(None)
+        Ok(())
     }
 
     /// The value of `key`.

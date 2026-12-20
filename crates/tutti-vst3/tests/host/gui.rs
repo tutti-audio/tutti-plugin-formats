@@ -693,15 +693,18 @@ fn the_content_scale_goes_to_a_plugin_that_has_the_interface() {
 }
 
 #[test]
-fn the_parameter_finder_answers_an_id_or_none_and_a_bad_id_is_malformed() {
+fn the_parameter_finder_answers_an_id_or_not_found_and_a_bad_id_is_malformed() {
     let lib = lib_with_view(view_ext::FINDER);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     {
         let mut gui = plugin.gui().unwrap();
         assert!(gui.create(ViewType::Editor).unwrap());
-        assert_eq!(gui.param_at(10, 10).unwrap().map(|p| p.get()), Some(7));
-        assert_eq!(gui.param_at(150, 0).unwrap().map(|p| p.get()), Some(9));
-        assert_eq!(gui.param_at(300, 0).unwrap(), None);
+        assert_eq!(gui.param_at(10, 10).unwrap().get(), 7);
+        assert_eq!(gui.param_at(150, 0).unwrap().get(), 9);
+        assert_eq!(
+            gui.param_at(300, 0).unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
     }
     lib.set_view_fault(view_fault::FINDER_ID_HIGH);
     let gui = plugin.gui().unwrap();
@@ -715,7 +718,11 @@ fn the_parameter_finder_answers_an_id_or_none_and_a_bad_id_is_malformed() {
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     let mut gui = plugin.gui().unwrap();
     assert!(gui.create(ViewType::Editor).unwrap());
-    assert_eq!(gui.param_at(10, 10).unwrap(), None, "no IParameterFinder");
+    assert_eq!(
+        gui.param_at(10, 10).unwrap_err().kind(),
+        ErrorKind::Unsupported,
+        "no IParameterFinder"
+    );
 }
 
 #[test]

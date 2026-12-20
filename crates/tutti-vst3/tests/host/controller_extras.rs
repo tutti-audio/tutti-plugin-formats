@@ -347,17 +347,19 @@ fn a_parameter_is_found_by_its_function_in_its_unit() {
     assert_eq!(
         view.param_for_function(UnitId::ROOT, function_name::COMP_GAIN_REDUCTION)
             .unwrap(),
-        Some(ParamId::new(9))
+        ParamId::new(9)
     );
     assert_eq!(
         view.param_for_function(unit(1), function_name::DRY_WET_MIX)
             .unwrap(),
-        Some(ParamId::new(17))
+        ParamId::new(17)
     );
     assert_eq!(
         view.param_for_function(unit(2), function_name::DRY_WET_MIX)
-            .unwrap(),
-        None
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Refused,
+        "kResultFalse"
     );
     let e = view
         .param_for_function(UnitId::ROOT, function_name::RANDOMIZE)
@@ -414,17 +416,19 @@ fn the_parameter_that_replaces_another_plugins_is_asked_by_class_and_id() {
     assert_eq!(
         view.compatible_param(&class(GAIN_CLASS), ParamId::new(3))
             .unwrap(),
-        Some(ParamId::new(7))
+        ParamId::new(7)
     );
     assert_eq!(
         view.compatible_param(&class(GAIN_CLASS), ParamId::new(4))
-            .unwrap(),
-        None
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Refused
     );
     assert_eq!(
         view.compatible_param(&class(INSTRUMENT_CLASS), ParamId::new(3))
-            .unwrap(),
-        None
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Refused
     );
     assert_eq!(calls(&lib, extra_call::REMAP).len(), 3);
 }

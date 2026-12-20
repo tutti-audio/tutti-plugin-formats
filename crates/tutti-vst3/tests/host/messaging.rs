@@ -157,24 +157,18 @@ fn a_message_is_built_from_values_a_plugin_can_carry() {
             ErrorKind::InvalidInput
         );
     }
-    assert_eq!(
-        a.set("f", f64::INFINITY).unwrap(),
-        None,
-        "setFloat takes any double"
-    );
+    a.set("f", f64::INFINITY)
+        .expect("setFloat takes any double");
     a.remove("f");
     assert_eq!(
         a.set("s", "a\0b").unwrap_err().kind(),
         ErrorKind::InvalidInput
     );
     assert!(a.is_empty(), "a refused value leaves nothing");
-    assert_eq!(a.set("i", 1_i64).unwrap(), None);
-    assert_eq!(a.set("s", "x").unwrap(), None);
-    assert_eq!(
-        a.set("i", 2_i64).unwrap(),
-        Some(Value::Int(1)),
-        "the replaced value"
-    );
+    a.set("i", 1_i64).unwrap();
+    a.set("s", "x").unwrap();
+    assert_eq!(a.get("i"), Some(&Value::Int(1)));
+    a.set("i", 2_i64).unwrap();
     assert_eq!(a.len(), 2);
     assert_eq!(
         a.iter().map(|(k, _)| k).collect::<Vec<_>>(),
@@ -280,11 +274,7 @@ fn values_of_every_type_are_read_back_through_get() {
     a.set("i", 3_i64).unwrap();
     assert_eq!(a.get("f"), Some(&Value::Float(2.5)));
     assert_eq!(a.get("b"), Some(&Value::Binary(vec![9])));
-    assert_eq!(
-        a.set("i", "now text").unwrap(),
-        Some(Value::Int(3)),
-        "a key of another type is replaced"
-    );
+    a.set("i", "now text").unwrap();
     assert_eq!(a.get("i"), Some(&Value::String("now text".into())));
     assert_eq!(a.remove("f"), Some(Value::Float(2.5)));
     assert_eq!(a.remove("f"), None);

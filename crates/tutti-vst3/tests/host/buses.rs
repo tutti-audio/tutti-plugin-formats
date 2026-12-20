@@ -262,14 +262,20 @@ fn the_active_plugin_reports_the_layout_it_read_at_activation() {
 }
 
 #[test]
-fn routing_info_is_the_plugins_answer_or_none() {
+fn routing_info_is_the_plugins_answer_or_its_refusal() {
     let lib = Lib::new();
     let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
     let ask = RoutingInfo::new(MediaType::Audio, 0).with_channel(1);
     // The plugin implements `getRoutingInfo` as "not implemented".
-    assert_eq!(plugin.routing_info(&ask).unwrap(), None);
+    assert_eq!(
+        plugin.routing_info(&ask).unwrap_err().kind(),
+        ErrorKind::Unsupported
+    );
     lib.set_result(call::GET_ROUTING_INFO, kResultFalse);
-    assert_eq!(plugin.routing_info(&ask).unwrap(), None);
+    assert_eq!(
+        plugin.routing_info(&ask).unwrap_err().kind(),
+        ErrorKind::Refused
+    );
     lib.set_result(call::GET_ROUTING_INFO, BAD_TRESULT);
     let error = plugin.routing_info(&ask).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);

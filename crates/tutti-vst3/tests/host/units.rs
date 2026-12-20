@@ -62,8 +62,8 @@ fn the_units_are_the_tree_the_plugin_describes() {
             .with_program_list(Some(list(1)))
     );
     assert_eq!(all[3].parent, Some(unit(1)));
-    assert_eq!(view.unit(unit(2)).unwrap().unwrap().name, "Keys");
-    assert_eq!(view.unit(unit(9)).unwrap(), None);
+    assert_eq!(view.unit(unit(2)).unwrap().name, "Keys");
+    assert_eq!(view.unit(unit(9)).unwrap_err().kind(), ErrorKind::NotFound);
 }
 
 #[test]
@@ -104,11 +104,11 @@ fn the_program_lists_and_their_programs_are_listed() {
             ProgramInfo::new(2, "Bright")
         ]
     );
+    assert_eq!(view.program_name(list(2), 1).unwrap(), "Kit B");
     assert_eq!(
-        view.program_name(list(2), 1).unwrap().as_deref(),
-        Some("Kit B")
+        view.program_name(list(2), 2).unwrap_err().kind(),
+        ErrorKind::Refused
     );
-    assert_eq!(view.program_name(list(2), 2).unwrap(), None);
     let e = view.programs(list(7)).err().unwrap();
     assert_eq!(
         (e.operation(), e.kind()),
@@ -122,32 +122,32 @@ fn attributes_and_pitch_names_are_what_the_plugin_has() {
     let view = plugin.units().unwrap();
     assert_eq!(
         view.program_info(list(1), 0, attributes::INSTRUMENT)
-            .unwrap()
-            .as_deref(),
-        Some("Piano")
+            .unwrap(),
+        "Piano"
     );
     assert_eq!(
         view.program_info(list(1), 1, attributes::INSTRUMENT)
-            .unwrap(),
-        None
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Refused
     );
     assert_eq!(
-        view.program_info(list(1), 0, attributes::STYLE).unwrap(),
-        None
+        view.program_info(list(1), 0, attributes::STYLE)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Refused
     );
     let e = view.program_info(list(1), 0, "a\0b").unwrap_err();
     assert_eq!(e.kind(), ErrorKind::InvalidInput);
     assert!(view.has_pitch_names(list(2), 0).unwrap());
     assert!(!view.has_pitch_names(list(2), 1).unwrap());
     let kick = NoteNumber::new(36).unwrap();
-    assert_eq!(
-        view.pitch_name(list(2), 0, kick).unwrap().as_deref(),
-        Some("Kick")
-    );
+    assert_eq!(view.pitch_name(list(2), 0, kick).unwrap(), "Kick");
     assert_eq!(
         view.pitch_name(list(2), 0, NoteNumber::new(37).unwrap())
-            .unwrap(),
-        None
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Refused
     );
 }
 
@@ -177,14 +177,24 @@ fn a_unit_is_selected_and_the_plugin_may_refuse() {
 fn the_unit_of_a_bus_channel_is_asked_where_the_plugin_knows_it() {
     let (_lib, mut plugin) = gain();
     let view = plugin.units().unwrap();
-    let by = |media, dir, bus, ch| {
-        view.by_bus(media, dir, bus, BusChannel::from_raw(ch))
-            .unwrap()
-    };
-    assert_eq!(by(MediaType::Event, Direction::Input, 0, 3), Some(unit(1)));
-    assert_eq!(by(MediaType::Event, Direction::Input, 0, 12), Some(unit(2)));
-    assert_eq!(by(MediaType::Event, Direction::Input, 1, 0), None);
-    assert_eq!(by(MediaType::Audio, Direction::Input, 0, 0), None);
+    let by = |media, dir, bus, ch| view.by_bus(media, dir, bus, BusChannel::from_raw(ch));
+    assert_eq!(
+        by(MediaType::Event, Direction::Input, 0, 3).unwrap(),
+        unit(1)
+    );
+    assert_eq!(
+        by(MediaType::Event, Direction::Input, 0, 12).unwrap(),
+        unit(2)
+    );
+    let refused = |r: Result<_, tutti_vst3::Error>| r.unwrap_err().kind();
+    assert_eq!(
+        refused(by(MediaType::Event, Direction::Input, 1, 0)),
+        ErrorKind::Refused
+    );
+    assert_eq!(
+        refused(by(MediaType::Audio, Direction::Input, 0, 0)),
+        ErrorKind::Refused
+    );
 }
 
 #[test]

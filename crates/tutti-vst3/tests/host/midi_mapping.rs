@@ -44,23 +44,24 @@ fn a_controller_is_assigned_the_parameter_the_plugin_names() {
     let map = p.midi_mapping().unwrap();
     assert_eq!(map.kind(), MappingKind::Midi1Legacy);
     let at = |ctrl: i16| map.assignment(0, BusChannel::from_raw(3), CtrlNumber::new(ctrl).unwrap());
-    assert_eq!(at(1).unwrap(), Some(ParamId::new(7)));
+    assert_eq!(at(1).unwrap(), ParamId::new(7));
     assert_eq!(
         map.assignment(0, BusChannel::from_raw(0), CtrlNumber::AFTER_TOUCH)
             .unwrap(),
-        Some(ParamId::new(9))
+        ParamId::new(9)
     );
     assert_eq!(
         map.assignment(0, BusChannel::from_raw(0), CtrlNumber::PITCH_BEND)
             .unwrap(),
-        Some(ParamId::new(11))
+        ParamId::new(11)
     );
-    assert_eq!(at(127).unwrap(), Some(ParamId::new(13)));
-    assert_eq!(at(2).unwrap(), None);
+    assert_eq!(at(127).unwrap(), ParamId::new(13));
+    assert_eq!(at(2).unwrap_err().kind(), ErrorKind::Refused);
     assert_eq!(
         map.assignment(1, BusChannel::from_raw(0), CtrlNumber::PITCH_BEND)
-            .unwrap(),
-        None
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Refused
     );
 }
 
@@ -284,7 +285,7 @@ fn a_plugin_with_both_generations_is_midi2_and_answers_both_calls() {
     assert_eq!(
         map.assignment(0, BusChannel::from_raw(0), CtrlNumber::PITCH_BEND)
             .unwrap(),
-        Some(ParamId::new(11))
+        ParamId::new(11)
     );
     assert_eq!(map.midi2_assignments(Direction::Input).unwrap().len(), 2);
     assert_eq!(map.midi1_assignments(Direction::Input).unwrap().len(), 2);

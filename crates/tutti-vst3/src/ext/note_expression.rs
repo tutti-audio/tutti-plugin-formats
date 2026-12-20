@@ -508,20 +508,20 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
     }
 
     /// The text of the value `value` of the expression `id` on a channel (`getNoteExpressionStringByValue`);
-    /// `None` when the plugin answers `kResultFalse` or `kNotImplemented`.
+    /// an error when the plugin answers `kResultFalse` or `kNotImplemented`.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit; the kind the plugin's `tresult`
     /// names ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`) for any other answer but
-    /// `kResultOk`, `kResultFalse` and `kNotImplemented`; [`ErrorKind::Malformed`] for text that is not text.
+    /// `kResultOk`; [`ErrorKind::Malformed`] for text that is not text.
     pub fn value_to_text(
         &self,
         bus: u32,
         channel: BusChannel,
         id: NoteExpressionTypeId,
         value: Normalized,
-    ) -> Result<Option<String>, Error> {
+    ) -> Result<String, Error> {
         let op = Operation::NoteExpression;
         let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
         let mut text: String128 = [0; 128];
@@ -536,8 +536,7 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
             )
         };
         match read(r) {
-            Reading::Ok => field(&text, op, "a note expression's text is not text").map(Some),
-            Reading::False | Reading::NotImplemented => Ok(None),
+            Reading::Ok => field(&text, op, "a note expression's text is not text"),
             _ => Err(refusal(
                 op,
                 r,
@@ -547,7 +546,7 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
     }
 
     /// The value the text `text` means for the expression `id` on a channel
-    /// (`getNoteExpressionValueByString`); `None` when the plugin answers `kResultFalse` or
+    /// (`getNoteExpressionValueByString`); an error when the plugin answers `kResultFalse` or
     /// `kNotImplemented`.
     ///
     /// # Errors
@@ -555,7 +554,7 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
     /// [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit or a `text` with a NUL (the
     /// header's text is a NUL-terminated `TChar*`, so its length is the plugin's to bound); the kind the
     /// plugin's `tresult` names ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`) for any
-    /// other answer but `kResultOk`, `kResultFalse` and `kNotImplemented`; [`ErrorKind::Malformed`] for a value
+    /// other answer but `kResultOk`; [`ErrorKind::Malformed`] for a value
     /// outside `[0, 1]`.
     pub fn text_to_value(
         &self,
@@ -563,7 +562,7 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
         channel: BusChannel,
         id: NoteExpressionTypeId,
         text: &str,
-    ) -> Result<Option<Normalized>, Error> {
+    ) -> Result<Normalized, Error> {
         let op = Operation::NoteExpression;
         let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
         let mut units: Vec<u16> = text.encode_utf16().collect();
@@ -588,10 +587,9 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
             )
         };
         match read(r) {
-            Reading::Ok => Normalized::new(value).map(Some).ok_or_else(|| {
+            Reading::Ok => Normalized::new(value).ok_or_else(|| {
                 malformed(op, "a note expression's value for a text is not in [0, 1]")
             }),
-            Reading::False | Reading::NotImplemented => Ok(None),
             _ => Err(refusal(
                 op,
                 r,
@@ -757,7 +755,7 @@ impl<'a, C: Main> PluginPhysicalUi<'a, C> {
     }
 
     /// The expression each physical axis is mapped to on the channel `channel` of the event bus `bus`: one
-    /// item for each axis, `None` where the plugin maps it to no expression. The whole answer is `None` when
+    /// item for each axis, `None` where the plugin maps it to no expression. The call is an error when
     /// the plugin has no mapping for the channel (`kResultFalse`, the header's own answer for every channel
     /// but the mapped one).
     ///
@@ -768,12 +766,8 @@ impl<'a, C: Main> PluginPhysicalUi<'a, C> {
     ///
     /// [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit; the kind the plugin's `tresult`
     /// names ([`ErrorKind::Unsupported`] for `kNotImplemented`, [`ErrorKind::Refused`] for `kInvalidArgument`)
-    /// when it answers other than `kResultOk` or `kResultFalse`.
-    pub fn mapping(
-        &self,
-        bus: u32,
-        channel: BusChannel,
-    ) -> Result<Option<PhysicalUiMapping>, Error> {
+    /// ([`ErrorKind::Refused`] for `kResultFalse`: no mapping) when it answers other than `kResultOk`.
+    pub fn mapping(&self, bus: u32, channel: BusChannel) -> Result<PhysicalUiMapping, Error> {
         let op = Operation::PhysicalUi;
         let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
         let mut map: Vec<PhysicalUIMap> = PhysicalUiType::ALL
@@ -795,7 +789,6 @@ impl<'a, C: Main> PluginPhysicalUi<'a, C> {
         };
         match read(r) {
             Reading::Ok => {}
-            Reading::False => return Ok(None),
             _ => {
                 return Err(refusal(
                     op,
@@ -804,14 +797,14 @@ impl<'a, C: Main> PluginPhysicalUi<'a, C> {
                 ));
             }
         }
-        Ok(Some(PhysicalUiMapping(
+        Ok(PhysicalUiMapping(
             PhysicalUiType::ALL
                 .into_iter()
                 .zip(map)
                 .map(|(t, m)| (t, NoteExpressionTypeId::new(m.noteExpressionTypeID)))
                 .collect::<Vec<_>>()
                 .into_iter(),
-        )))
+        ))
     }
 }
 

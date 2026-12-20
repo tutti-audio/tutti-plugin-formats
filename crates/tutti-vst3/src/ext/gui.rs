@@ -972,23 +972,28 @@ impl<'a, C: Main> PluginGui<'a, C> {
     }
 
     /// The parameter under a point of the view (`IParameterFinder::findParameter`), in the view's
-    /// coordinates; `None` when no parameter is there or the plugin has no finder.
+    /// coordinates.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] before [`create`](Self::create); [`ErrorKind::Malformed`] for an id above
+    /// [`ErrorKind::NotFound`] when no parameter is under the point, [`ErrorKind::Unsupported`] when the plugin has
+    /// no finder; [`ErrorKind::InvalidInput`] before [`create`](Self::create); [`ErrorKind::Malformed`] for an id above
     /// `0x7FFFFFFF` or a `tresult` outside the set.
-    pub fn param_at(&self, x: i32, y: i32) -> Result<Option<ParamId>, Error> {
+    pub fn param_at(&self, x: i32, y: i32) -> Result<ParamId, Error> {
         let op = Operation::ViewFindParameter;
         let view = self.view(op)?;
         let Some(finder) = view.cast::<IParameterFinder>() else {
-            return Ok(None);
+            return Err(Error::new(
+                op,
+                ErrorKind::Unsupported,
+                "the plugin has no parameter finder",
+            ));
         };
         let mut id = u32::MAX;
         // SAFETY: `[UI-thread & (Initialized | Connected) & plugView]`; `id` is the out-parameter.
         let r = unsafe { finder.findParameter(x, y, &mut id) };
         match read(r) {
-            Reading::Ok => param_id(id).map(Some).ok_or_else(|| {
+            Reading::Ok => param_id(id).ok_or_else(|| {
                 Error::malformed(op, "the plugin found a parameter id above 0x7FFFFFFF")
             }),
             Reading::Other => Err(Error::malformed(
@@ -996,7 +1001,11 @@ impl<'a, C: Main> PluginGui<'a, C> {
                 "findParameter answered a value no header defines",
             )
             .with_tresult(r)),
-            _ => Ok(None),
+            _ => Err(Error::new(
+                op,
+                ErrorKind::NotFound,
+                "no parameter is under the point",
+            )),
         }
     }
 }

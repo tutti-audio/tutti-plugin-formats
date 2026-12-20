@@ -66,7 +66,7 @@
 //!     for info in params.iter() {
 //!         let info = info?;
 //!         let value = params.value(info.id)?;
-//!         let text = params.value_to_text(info.id, value)?.unwrap_or_default();
+//!         let text = params.value_to_text(info.id, value).unwrap_or_default();
 //!         lines.push(format!("{}: {text} {}", info.title, info.units));
 //!     }
 //!     Ok(lines)
@@ -464,25 +464,30 @@ impl<'a, C: Main> PluginParams<'a, C> {
     }
 
     /// The parameter `id`, found by a scan of the controller's list (the identity of a parameter is its id,
-    /// not its index); `None` when the controller has none. The first record with `id` is the answer, and is
+    /// not its index). The first record with `id` is the answer, and is
     /// checked as [`iter`](Self::iter) checks it; every other record is skipped unchecked (an index the controller
     /// does not describe, or a malformed record of another parameter).
     ///
     /// # Errors
     ///
+    /// [`ErrorKind::NotFound`] when the controller has no parameter with `id`;
     /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves ([`Operation::ParamsInfo`]);
     /// [`ErrorKind::Malformed`] when the count is negative or above 1,048,576 (2^20), or the record with `id` breaks
     /// a rule of [`iter`](Self::iter).
-    pub fn info(&self, id: ParamId) -> Result<Option<ParamInfo>, Error> {
+    pub fn info(&self, id: ParamId) -> Result<ParamInfo, Error> {
         let wanted = Self::id(Operation::ParamsInfo, id)?;
         for index in 0..self.checked_count()? {
             if let Ok(raw) = self.read(index)
                 && raw.id == wanted
             {
-                return decode(raw).map(Some);
+                return decode(raw);
             }
         }
-        Ok(None)
+        Err(Error::new(
+            Operation::ParamsInfo,
+            ErrorKind::NotFound,
+            "the controller has no parameter with this id",
+        ))
     }
 
     /// The parameter's current normalized value (`getParamNormalized`).
@@ -540,14 +545,13 @@ impl<'a, C: Main> PluginParams<'a, C> {
         only_ok(op, r, "the controller refused the value")
     }
 
-    /// `value` as the text the controller shows for the parameter (`getParamStringByValue`); `None` when it
-    /// answers `kResultFalse` or `kNotImplemented` (no text).
+    /// `value` as the text the controller shows for the parameter (`getParamStringByValue`).
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves; [`ErrorKind::Refused`] for any other answer but
-    /// `kResultOk`; [`ErrorKind::Malformed`] for text that is not text.
-    pub fn value_to_text(&self, id: ParamId, value: Normalized) -> Result<Option<String>, Error> {
+    /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves; [`ErrorKind::Refused`] for any answer but
+    /// `kResultOk` (`kResultFalse`: the controller has no text for the value); [`ErrorKind::Malformed`] for text that is not text.
+    pub fn value_to_text(&self, id: ParamId, value: Normalized) -> Result<String, Error> {
         let op = Operation::ParamsValueToText;
         let id = Self::id(op, id)?;
         let mut units: String128 = [0; 128];
@@ -558,25 +562,22 @@ impl<'a, C: Main> PluginParams<'a, C> {
         };
         match read(r) {
             Reading::Ok => {}
-            Reading::False | Reading::NotImplemented => return Ok(None),
             _ => return Err(refusal(op, r, "the controller refused to show the value")),
         }
-        text::utf16(&units)
-            .map(Some)
-            .ok_or_else(|| Error::malformed(op, "the controller's text is not text"))
+        text::utf16(&units).ok_or_else(|| Error::malformed(op, "the controller's text is not text"))
     }
 
-    /// The normalized value `text` stands for (`getParamValueByString`); `None` when the controller answers
-    /// `kResultFalse` or `kNotImplemented` (it cannot read the text).
+    /// The normalized value `text` stands for (`getParamValueByString`); the text is refused when the controller answers
+    /// `kResultFalse` (it cannot read the text).
     ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, for an id VST 3 reserves or a text with a NUL;
-    /// `Ok(None)`, without calling it, for a text of more than 127 UTF-16 units (the size of a `String128`,
+    /// [`ErrorKind::Refused`], without calling it, for a text of more than 127 UTF-16 units (the size of a `String128`,
     /// which a controller may copy it into: no parameter's text is longer, so the controller could not read it
-    /// anyway); [`ErrorKind::Refused`] for any other answer but `kResultOk`; [`ErrorKind::Malformed`] when the value
+    /// anyway); [`ErrorKind::Refused`] for any answer but `kResultOk`; [`ErrorKind::Malformed`] when the value
     /// is outside `0..=1` or NaN.
-    pub fn text_to_value(&self, id: ParamId, text: &str) -> Result<Option<Normalized>, Error> {
+    pub fn text_to_value(&self, id: ParamId, text: &str) -> Result<Normalized, Error> {
         let op = Operation::ParamsTextToValue;
         let id = Self::id(op, id)?;
         let mut units: Vec<u16> = text.encode_utf16().collect();
@@ -588,7 +589,11 @@ impl<'a, C: Main> PluginParams<'a, C> {
             ));
         }
         if units.len() > 127 {
-            return Ok(None);
+            return Err(Error::new(
+                op,
+                ErrorKind::Refused,
+                "the text is longer than a String128 holds, so the controller cannot read it",
+            ));
         }
         units.push(0);
         let mut value = 0.0;
@@ -600,10 +605,9 @@ impl<'a, C: Main> PluginParams<'a, C> {
         };
         match read(r) {
             Reading::Ok => {}
-            Reading::False | Reading::NotImplemented => return Ok(None),
             _ => return Err(refusal(op, r, "the controller refused to read the text")),
         }
-        Normalized::new(value).map(Some).ok_or_else(|| {
+        Normalized::new(value).ok_or_else(|| {
             Error::malformed(
                 op,
                 "the controller's value is outside 0..=1 or not a number",
@@ -718,13 +722,14 @@ impl<'a, C: Main> PluginParams<'a, C> {
         if ending {
             return Ok(raw);
         }
-        let Some(info) = self.info(id)? else {
-            return Err(Error::new(
+        let info = self.info(id).map_err(|error| match error.kind() {
+            ErrorKind::NotFound => Error::new(
                 op,
                 ErrorKind::NotFound,
                 "the controller has no such parameter",
-            ));
-        };
+            ),
+            _ => error,
+        })?;
         if info
             .flags
             .intersects(ParamFlags::CAN_AUTOMATE | ParamFlags::IS_READ_ONLY | ParamFlags::IS_HIDDEN)

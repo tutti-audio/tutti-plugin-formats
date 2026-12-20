@@ -47,7 +47,7 @@ fn a_class_the_factory_counts_and_then_refuses_ends_the_list_there() {
     assert_eq!(classes.len(), 0, "the refused class was the last one");
     assert!(classes.next().is_none());
     assert!(classes.next().is_none(), "fused");
-    assert!(factory.class_info(&class(GAIN_CLASS)).unwrap().is_some());
+    assert!(factory.class_info(&class(GAIN_CLASS)).is_ok());
     assert_eq!(
         factory
             .class_info(&class(UNKNOWN_CLASS))

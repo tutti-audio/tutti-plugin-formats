@@ -111,31 +111,25 @@ fn a_value_is_shown_as_text_and_read_back() {
     let (_lib, mut p) = plugin(0);
     let view = p.note_expressions().unwrap();
     let volume = NoteExpressionTypeId::VOLUME;
-    assert_eq!(
-        view.value_to_text(0, CH0, volume, n(0.5))
-            .unwrap()
-            .as_deref(),
-        Some("50%")
+    assert_eq!(view.value_to_text(0, CH0, volume, n(0.5)).unwrap(), "50%");
+    assert!(
+        view.value_to_text(0, CH0, id(100_001), n(0.5)).is_err(),
+        "an expression the plugin does not know has no text"
     );
+    assert_eq!(view.text_to_value(0, CH0, volume, "25%").unwrap(), n(0.25));
     assert_eq!(
-        view.value_to_text(0, CH0, id(100_001), n(0.5)).unwrap(),
-        None
+        view.text_to_value(0, CH0, volume, "loud")
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Refused
     );
-    assert_eq!(
-        view.text_to_value(0, CH0, volume, "25%").unwrap(),
-        Some(n(0.25))
-    );
-    assert_eq!(view.text_to_value(0, CH0, volume, "loud").unwrap(), None);
-    assert_eq!(
-        view.text_to_value(0, CH0, id(100_001), "25%").unwrap(),
-        None
+    assert!(
+        view.text_to_value(0, CH0, id(100_001), "25%").is_err(),
+        "an expression the plugin does not know reads no text"
     );
     // The text is a NUL-terminated `TChar*`, not a `String128`: a long one reaches the plugin whole.
     let long = format!("{}25%", "0".repeat(300));
-    assert_eq!(
-        view.text_to_value(0, CH0, volume, &long).unwrap(),
-        Some(n(0.25))
-    );
+    assert_eq!(view.text_to_value(0, CH0, volume, &long).unwrap(), n(0.25));
     let e = view.text_to_value(0, CH0, volume, "a\0b").unwrap_err();
     assert_eq!(e.kind(), ErrorKind::InvalidInput);
 }
@@ -247,7 +241,7 @@ fn a_keyswitch_that_breaks_a_rule_is_malformed() {
 fn the_physical_axes_are_mapped_to_expressions() {
     let (_lib, mut p) = plugin(0);
     let view = p.physical_ui().unwrap();
-    let map = view.mapping(0, CH0).unwrap().unwrap();
+    let map = view.mapping(0, CH0).unwrap();
     assert_eq!(map.len(), 3);
     let copy = map.clone();
     let map: Vec<_> = map.collect();
@@ -263,11 +257,14 @@ fn the_physical_axes_are_mapped_to_expressions() {
 }
 
 #[test]
-fn a_channel_without_a_mapping_is_none_and_another_refusal_is_an_error() {
+fn a_channel_without_a_mapping_is_refused_and_another_refusal_is_an_error() {
     let (_lib, mut p) = plugin(0);
     let view = p.physical_ui().unwrap();
-    assert!(view.mapping(0, BusChannel::from_raw(1)).unwrap().is_none());
-    assert!(view.mapping(1, CH0).unwrap().is_none());
+    assert_eq!(
+        view.mapping(0, BusChannel::from_raw(1)).unwrap_err().kind(),
+        ErrorKind::Refused
+    );
+    assert_eq!(view.mapping(1, CH0).unwrap_err().kind(), ErrorKind::Refused);
     let (_lib, mut p) = plugin(extra_fault::PHYSICAL_REFUSES);
     let e = p.physical_ui().unwrap().mapping(0, CH0).unwrap_err();
     assert_eq!(

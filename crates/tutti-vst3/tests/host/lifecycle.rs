@@ -938,7 +938,6 @@ fn a_plugin_names_the_class_it_was_created_from_in_every_state() {
     let factory = module.factory(marker());
     let listed = factory
         .class_info(&class(INSTRUMENT_CLASS))
-        .unwrap()
         .expect("the factory lists the class");
     assert_ne!(listed.id, class(GAIN_CLASS), "the two classes differ");
     let plugin = factory

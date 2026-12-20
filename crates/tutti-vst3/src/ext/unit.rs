@@ -415,23 +415,27 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         Units::new(Operation::Units, self.unit_count(), self, HashSet::new())
     }
 
-    /// The unit `id`, found by a scan; `None` when the plugin has none. A unit whose record cannot be read is
+    /// The unit `id`, found by a scan; a unit whose record cannot be read is
     /// skipped.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Malformed`] when the count is negative, above 1,048,576 (2^20) or zero, or the unit found is
+    /// [`ErrorKind::NotFound`] when the plugin has no unit with `id`; [`ErrorKind::Malformed`] when the count is negative, above 1,048,576 (2^20) or zero, or the unit found is
     /// malformed.
-    pub fn unit(&self, id: UnitId) -> Result<Option<UnitInfo>, Error> {
+    pub fn unit(&self, id: UnitId) -> Result<UnitInfo, Error> {
         let count = self.unit_count().map_err(units_malformed)?;
         for index in 0..count {
             if let Ok(raw) = self.unit_raw(index)
                 && raw.id == id.get()
             {
-                return decode_unit(&raw).map(Some);
+                return decode_unit(&raw);
             }
         }
-        Ok(None)
+        Err(Error::new(
+            Operation::Units,
+            ErrorKind::NotFound,
+            "the plugin has no unit with this id",
+        ))
     }
 
     fn list_count(&self) -> Result<usize, &'static str> {
@@ -473,22 +477,26 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         ProgramLists::new(Operation::Programs, self.list_count(), self, HashSet::new())
     }
 
-    /// The program list `id`, found by a scan; `None` when the plugin has none.
+    /// The program list `id`, found by a scan.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Malformed`] when the count is negative or above 1,048,576 (2^20), or the list found is
+    /// [`ErrorKind::NotFound`] when the plugin has no list with `id`; [`ErrorKind::Malformed`] when the count is negative or above 1,048,576 (2^20), or the list found is
     /// malformed.
-    pub fn program_list(&self, id: ProgramListId) -> Result<Option<ProgramListInfo>, Error> {
+    pub fn program_list(&self, id: ProgramListId) -> Result<ProgramListInfo, Error> {
         let count = self.list_count().map_err(programs_malformed)?;
         for index in 0..count {
             if let Ok(raw) = self.list_raw(index)
                 && raw.id == id.get()
             {
-                return decode_list(&raw).map(Some);
+                return decode_list(&raw);
             }
         }
-        Ok(None)
+        Err(Error::new(
+            Operation::Programs,
+            ErrorKind::NotFound,
+            "the plugin has no program list with this id",
+        ))
     }
 
     /// The programs of the list `list`: one item per program, the length the list's `program_count`.
@@ -504,13 +512,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     /// [`ErrorKind::Refused`] (or the kind the answer names) when the plugin answers other than `kResultOk`,
     /// and [`ErrorKind::Malformed`] when the name is not text or empty.
     pub fn programs(&self, list: ProgramListId) -> Result<Programs<'_, 'a, C>, Error> {
-        let info = self.program_list(list)?.ok_or_else(|| {
-            Error::new(
-                Operation::Programs,
-                ErrorKind::NotFound,
-                "the plugin has no such program list",
-            )
-        })?;
+        let info = self.program_list(list)?;
         let count = checked_count(
             i64::from(info.program_count),
             MAX_ITEMS,
@@ -538,19 +540,18 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         }
     }
 
-    /// The name of the program `index` of the list `list` (`getProgramName`); `None` when the plugin answers
-    /// `kResultFalse` or `kNotImplemented` (no such program). An empty name is returned as it is.
+    /// The name of the program `index` of the list `list` (`getProgramName`); the plugin answers
+    /// `kResultFalse` or `kNotImplemented` for no such program (an error). An empty name is returned as it is.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] for an index that does not fit an `int32`; [`ErrorKind::Refused`] for any
     /// other answer but `kResultOk`; [`ErrorKind::Malformed`] for text that is not text.
-    pub fn program_name(&self, list: ProgramListId, index: u32) -> Result<Option<String>, Error> {
+    pub fn program_name(&self, list: ProgramListId, index: u32) -> Result<String, Error> {
         let op = Operation::Programs;
         let (r, name) = self.name_call(list, index)?;
         match read(r) {
-            Reading::Ok => field(&name, op, "a program's name is not text").map(Some),
-            Reading::False | Reading::NotImplemented => Ok(None),
+            Reading::Ok => field(&name, op, "a program's name is not text"),
             _ => Err(refusal(
                 op,
                 r,
@@ -560,8 +561,8 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     }
 
     /// The value of the attribute `attribute` of a program (`getProgramInfo`): the keys are
-    /// [`attributes`] (`PresetAttributes`), such as the instrument or the style. `None` when the plugin answers
-    /// `kResultFalse` or `kNotImplemented`.
+    /// [`attributes`] (`PresetAttributes`), such as the instrument or the style. The plugin answers
+    /// `kResultFalse` or `kNotImplemented` when it has no value (an error).
     ///
     /// # Errors
     ///
@@ -573,7 +574,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         list: ProgramListId,
         index: u32,
         attribute: &str,
-    ) -> Result<Option<String>, Error> {
+    ) -> Result<String, Error> {
         let op = Operation::Programs;
         let index = index_raw(op, index)?;
         let attribute = CString::new(attribute)
@@ -586,8 +587,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
                 .getProgramInfo(list.get(), index, attribute.as_ptr(), &mut value)
         };
         match read(r) {
-            Reading::Ok => field(&value, op, "a program's attribute is not text").map(Some),
-            Reading::False | Reading::NotImplemented => Ok(None),
+            Reading::Ok => field(&value, op, "a program's attribute is not text"),
             _ => Err(refusal(op, r, "the plugin refused to give the attribute")),
         }
     }
@@ -604,8 +604,8 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         Ok(read(r) == Reading::Ok)
     }
 
-    /// The name the program gives the key `pitch` (`getProgramPitchName`); `None` when the plugin answers
-    /// `kResultFalse` or `kNotImplemented`.
+    /// The name the program gives the key `pitch` (`getProgramPitchName`); The plugin answers
+    /// `kResultFalse` or `kNotImplemented` when the key has no name (an error).
     ///
     /// # Errors
     ///
@@ -616,7 +616,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         list: ProgramListId,
         index: u32,
         pitch: NoteNumber,
-    ) -> Result<Option<String>, Error> {
+    ) -> Result<String, Error> {
         let op = Operation::Programs;
         let index = index_raw(op, index)?;
         let mut name: String128 = [0; 128];
@@ -626,8 +626,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
                 .getProgramPitchName(list.get(), index, i16::from(pitch.get()), &mut name)
         };
         match read(r) {
-            Reading::Ok => field(&name, op, "a pitch name is not text").map(Some),
-            Reading::False | Reading::NotImplemented => Ok(None),
+            Reading::Ok => field(&name, op, "a pitch name is not text"),
             _ => Err(refusal(op, r, "the plugin refused to give the pitch name")),
         }
     }
@@ -655,8 +654,8 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         only_ok(Operation::Units, r, "the plugin refused to select the unit")
     }
 
-    /// The unit a channel of a bus belongs to (`getUnitByBus`), where the relation is unambiguous; `None` when
-    /// the plugin answers `kResultFalse` or `kNotImplemented`. Mainly for the MIDI channels of an event input.
+    /// The unit a channel of a bus belongs to (`getUnitByBus`), where the relation is unambiguous (an error when
+    /// the plugin answers `kResultFalse` or `kNotImplemented`). Mainly for the MIDI channels of an event input.
     ///
     /// # Errors
     ///
@@ -669,7 +668,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         direction: Direction,
         bus: u32,
         channel: BusChannel,
-    ) -> Result<Option<UnitId>, Error> {
+    ) -> Result<UnitId, Error> {
         let op = Operation::Units;
         let bus = index_raw(op, bus)?;
 
@@ -686,9 +685,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         };
         match read(r) {
             Reading::Ok => UnitId::new(unit)
-                .map(Some)
                 .ok_or_else(|| units_malformed("a bus channel's unit id is negative")),
-            Reading::False | Reading::NotImplemented => Ok(None),
             _ => Err(refusal(op, r, "the plugin refused to name the bus's unit")),
         }
     }
