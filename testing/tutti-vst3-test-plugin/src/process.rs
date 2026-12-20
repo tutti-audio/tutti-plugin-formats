@@ -345,6 +345,9 @@ impl Comp {
         };
         self.write_out_events(d);
         self.write_out_params(d, peak);
+        if fault(fault::QUERY_IN_PROCESS) {
+            crate::retain::query_release_now(d);
+        }
         if fault(fault::OVER_RELEASE_IN_PROCESS) {
             crate::retain::over_release_now(d);
         }

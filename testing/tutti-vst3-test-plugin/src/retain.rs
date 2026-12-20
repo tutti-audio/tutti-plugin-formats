@@ -149,6 +149,22 @@ pub(crate) unsafe fn over_release_now(d: &ProcessData) {
     }
 }
 
+/// Asks the input event list for `IEventList` and releases the answer (`fault::QUERY_IN_PROCESS`).
+pub(crate) unsafe fn query_release_now(d: &ProcessData) {
+    use tutti_vst3_sys::Steinberg::FUnknown;
+    use tutti_vst3_sys::Steinberg::Vst::IEventList_iid;
+    let p = d.inputEvents as *mut FUnknown;
+    if p.is_null() {
+        return;
+    }
+    let mut obj: *mut std::ffi::c_void = std::ptr::null_mut();
+    // SAFETY: `p` is the host's live event list; the answer, if any, is a reference this call owns.
+    unsafe {
+        ((*(*p).vtbl).queryInterface)(p, &IEventList_iid, &mut obj);
+        raw_release(obj);
+    }
+}
+
 fn note_on() -> Event {
     // SAFETY: `Event` is plain integers, floats and pointers: all-zero is a valid value.
     let mut e: Event = unsafe { std::mem::zeroed() };

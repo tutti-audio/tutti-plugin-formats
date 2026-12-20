@@ -89,6 +89,7 @@ fn architecture() -> &'static str {
         ("linux", "aarch64") => "aarch64-linux",
         ("windows", "x86_64") => "x86_64-win",
         ("windows", "aarch64") => "arm64-win",
+        // A macOS bundle has no architecture directory: `binary_in` does not ask.
         _ => "unused-on-this-os",
     }
 }

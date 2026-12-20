@@ -227,8 +227,13 @@ fn the_bundle_layout_is_the_one_of_this_os() {
             .join("Resources")
             .join("moduleinfo.json")
     );
-    assert!(!bundle::architecture().is_empty());
-    assert_ne!(bundle::architecture(), "unknown");
+    // A macOS bundle has no architecture directory; the others name one.
+    assert_eq!(
+        bundle::architecture().is_none(),
+        cfg!(target_os = "macos"),
+        "{:?}",
+        bundle::architecture()
+    );
     let error = bundle::module_binary(std::path::Path::new("/")).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
 }

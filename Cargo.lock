@@ -610,7 +610,7 @@ dependencies = [
 [[package]]
 name = "tutti-vst3-sys"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-vst3-sys?rev=96df9ae890b7e9f511b6f3c36ab03f8b0e144ee6#96df9ae890b7e9f511b6f3c36ab03f8b0e144ee6"
+source = "git+https://github.com/tutti-audio/tutti-vst3-sys?rev=3f3a24bea6405b7ff3a4dc191d1a3847b2b6cafa#3f3a24bea6405b7ff3a4dc191d1a3847b2b6cafa"
 
 [[package]]
 name = "tutti-vst3-test-plugin"

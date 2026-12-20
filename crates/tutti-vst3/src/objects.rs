@@ -493,36 +493,38 @@ pub(crate) struct Scratch {
     event_channels: Box<[u32]>,
 }
 
-/// Frees each process-time object the plugin no longer holds and leaks the rest.
+/// Frees each process-time object no plugin can still hold and leaks the rest.
 ///
-/// A plugin may keep a pointer to an object past its block. The owner's drop frees the allocation whatever
-/// the count says, so a count above the owner's own means a plugin may still reach it: that object (and the
-/// queues it owns) is leaked, inert (outside a block every method answers a refusal), and counted in
-/// [`Shared::leaked_objects`]. The leak is bounded: at most the objects of one activation.
+/// A plugin may keep a pointer to an object past its block. The count cannot say who holds a reference (one
+/// stray `release` cancels another part's `addRef`), so it decides nothing: an object whose count was ever
+/// touched (a successful `queryInterface` or an `addRef`, or a `release` past zero) is leaked, with the queues
+/// it owns, inert (outside a block every method answers a refusal) and counted in
+/// [`Shared::leaked_objects`]. An object a plugin only called, as the COM rules allow for an object lent for one
+/// call, is freed. The leak is bounded: at most the objects of one activation.
 impl Drop for Scratch {
     fn drop(&mut self) {
         let mut leaked = 0u64;
         // SAFETY: each field is dropped here at most once, and never used again.
         unsafe {
-            if self.in_events.ref_count() > 1 {
+            if self.in_events.count_touched() {
                 leaked += 1;
             } else {
                 ManuallyDrop::drop(&mut self.in_events);
             }
-            if self.out_events.ref_count() > 1 {
+            if self.out_events.count_touched() {
                 leaked += 1;
             } else {
                 ManuallyDrop::drop(&mut self.out_events);
             }
-            let held = self.in_changes.ref_count() > 1
-                || self.in_changes.queues.iter().any(|q| q.ref_count() > 1);
+            let held = self.in_changes.count_touched()
+                || self.in_changes.queues.iter().any(|q| q.count_touched());
             if held {
                 leaked += 1;
             } else {
                 ManuallyDrop::drop(&mut self.in_changes);
             }
-            let held = self.out_changes.ref_count() > 1
-                || self.out_changes.queues.iter().any(|q| q.ref_count() > 1);
+            let held = self.out_changes.count_touched()
+                || self.out_changes.queues.iter().any(|q| q.count_touched());
             if held {
                 leaked += 1;
             } else {

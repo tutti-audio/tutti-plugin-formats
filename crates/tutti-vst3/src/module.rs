@@ -344,7 +344,6 @@ mod cf {
 fn load(given: &Path, file: &Path, main: MainThreadMarker) -> Result<ModuleData, Error> {
     let path = file;
     let (entry_name, exit_name, mandatory) = HOOKS;
-    let _ = mandatory;
     #[cfg(unix)]
     let (library, handle) = {
         // `RTLD_LAZY`, as the SDK's own host does.
@@ -368,9 +367,19 @@ fn load(given: &Path, file: &Path, main: MainThreadMarker) -> Result<ModuleData,
         std::ptr::null_mut(),
     );
     let _ = (handle, given);
-    // The exit hook is resolved before the entry hook runs, so a module that lacks one never runs its entry.
     // SAFETY: the symbol's type is the SDK's `bool (*)()`.
     let exit = unsafe { library.get::<ExitFn>(exit_name) }.ok().map(|s| *s);
+    // Both hooks are resolved before the entry hook runs, so a module that lacks one the OS requires never
+    // runs its entry. Only the symbol's presence is read here, not called.
+    // SAFETY: the symbol is looked up, not called, under a stand-in type.
+    let has_entry = unsafe { library.get::<unsafe extern "C" fn()>(entry_name) }.is_ok();
+    if mandatory && (!has_entry || exit.is_none()) {
+        return Err(Error::new(
+            Operation::Open,
+            ErrorKind::Incompatible,
+            "the library has no module entry or exit hook: it is not a VST 3 module",
+        ));
+    }
     // SAFETY: as above; the argument is the handle (Linux), the bundle (macOS) or none (Windows).
     #[cfg(target_os = "linux")]
     let entry_result =
@@ -398,13 +407,6 @@ fn load(given: &Path, file: &Path, main: MainThreadMarker) -> Result<ModuleData,
         .map(|entry| unsafe { entry() });
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     let entry_result: Option<bool> = None;
-    if mandatory && (entry_result.is_none() || exit.is_none()) {
-        return Err(Error::new(
-            Operation::Open,
-            ErrorKind::Incompatible,
-            "the library has no module entry or exit hook: it is not a VST 3 module",
-        ));
-    }
     if entry_result == Some(false) {
         // The SDK's host leaks a library whose entry failed; the binding unloads it.
         return Err(Error::new(
@@ -413,7 +415,6 @@ fn load(given: &Path, file: &Path, main: MainThreadMarker) -> Result<ModuleData,
             "the module's entry hook answered false",
         ));
     }
-    let exit = if entry_result.is_some() { exit } else { None };
     // SAFETY: the symbol's type is the SDK's `IPluginFactory* GetPluginFactory()`.
     let factory = unsafe {
         library.get::<unsafe extern "C" fn() -> *mut IPluginFactory>(b"GetPluginFactory\0")
@@ -470,25 +471,28 @@ pub mod bundle {
     use crate::error::{Error, ErrorKind, Operation};
 
     /// The architecture directory name of this build (`x86_64-linux`, `arm64-win`, ...), as the bundle
-    /// layout names it.
+    /// layout names it: `None` on macOS, whose bundles have no architecture directory (one `Contents/MacOS`
+    /// holds a universal binary), and on an architecture the layout does not name.
     #[must_use]
-    pub fn architecture() -> &'static str {
-        if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-            "x86_64-linux"
+    pub fn architecture() -> Option<&'static str> {
+        if cfg!(target_os = "macos") {
+            None
+        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            Some("x86_64-linux")
         } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-            "aarch64-linux"
+            Some("aarch64-linux")
         } else if cfg!(all(target_os = "linux", target_arch = "arm")) {
-            "armv7l-linux"
+            Some("armv7l-linux")
         } else if cfg!(all(target_os = "linux", target_arch = "x86")) {
-            "i386-linux"
+            Some("i386-linux")
         } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-            "x86_64-win"
+            Some("x86_64-win")
         } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
-            "arm64-win"
+            Some("arm64-win")
         } else if cfg!(all(target_os = "windows", target_arch = "x86")) {
-            "x86-win"
+            Some("x86-win")
         } else {
-            "unknown"
+            None
         }
     }
 
@@ -503,7 +507,8 @@ pub mod bundle {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when `bundle` has no file name.
+    /// [`ErrorKind::InvalidInput`] when `bundle` has no file name; [`ErrorKind::Unsupported`] on an
+    /// architecture the layout does not name.
     pub fn module_binary(bundle: &Path) -> Result<PathBuf, Error> {
         let stem = bundle.file_stem().and_then(|s| s.to_str()).ok_or_else(|| {
             Error::new(
@@ -513,6 +518,13 @@ pub mod bundle {
             )
         })?;
         let contents = bundle.join("Contents");
+        let unsupported = || {
+            Error::new(
+                Operation::Open,
+                ErrorKind::Unsupported,
+                "the bundle layout names no directory for this architecture",
+            )
+        };
         Ok(if cfg!(target_os = "macos") {
             let named = std::fs::read_to_string(contents.join("Info.plist"))
                 .ok()
@@ -521,9 +533,13 @@ pub mod bundle {
                 .join("MacOS")
                 .join(named.unwrap_or_else(|| stem.to_owned()))
         } else if cfg!(windows) {
-            contents.join(architecture()).join(format!("{stem}.vst3"))
+            contents
+                .join(architecture().ok_or_else(unsupported)?)
+                .join(format!("{stem}.vst3"))
         } else {
-            contents.join(architecture()).join(format!("{stem}.so"))
+            contents
+                .join(architecture().ok_or_else(unsupported)?)
+                .join(format!("{stem}.so"))
         })
     }
 

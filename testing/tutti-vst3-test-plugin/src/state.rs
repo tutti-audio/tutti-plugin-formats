@@ -85,6 +85,9 @@ pub mod fault {
     pub const NO_64_BIT: u32 = 1 << 24;
     /// `canProcessSampleSize` answers `kResultFalse` for 32-bit samples.
     pub const NO_32_BIT: u32 = 1 << 25;
+    /// Each `process` asks the input event list for `IEventList` with `queryInterface` and releases the answer:
+    /// the count moves and comes back.
+    pub const QUERY_IN_PROCESS: u32 = 1 << 26;
 }
 
 /// A `tresult` that is none of `kResultOk`, `kResultFalse`, `kInvalidArgument`, `kNotImplemented`,

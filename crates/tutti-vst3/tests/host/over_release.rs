@@ -241,16 +241,59 @@ fn objects_the_plugin_still_holds_when_the_activation_ends_are_leaked_inert_and_
     drop(plugin);
 }
 
-#[test]
-fn a_plugin_that_lets_go_before_its_activation_ends_leaks_nothing() {
+/// One block with every list under `exts` and `faults`.
+fn run_one_block(exts: u32, faults: u32) -> Rig {
+    let mut rig = rig_with_exts::<f32>(GAIN_CLASS, exts);
+    rig.lib.set_fault(faults);
+    let mut io = Io::<f32>::new(FRAMES);
+    let changes = [point(0, 0.25)];
+    let queues = [queue(GAIN, &changes)];
+    let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
+    let mut audio = rig.processor.enter().unwrap();
+    audio.start_processing().unwrap();
+    blocks::gain(
+        &mut audio,
+        &mut io,
+        Opts {
+            changes: &queues,
+            out_changes: Some(&mut out),
+            ..Opts::default()
+        },
+    )
+    .unwrap();
+    drop(audio);
+    rig
+}
+
+/// Ends the activation (plugin first deactivated, then the processor dropped) and reads the leak count.
+fn leaked_after_the_activation(rig: Rig) -> u64 {
     let Rig {
-        processor,
-        plugin,
-        lib: _lib,
-    } = retaining_rig();
-    // Dropping the plugin ends the component first, which gives its kept references back.
-    drop(plugin);
+        processor, plugin, ..
+    } = rig;
+    let (plugin, _) = plugin.deactivate().unwrap();
     drop(processor);
+    plugin.leaked_objects()
+}
+
+#[test]
+fn a_plugin_that_only_calls_the_objects_leaks_nothing() {
+    let rig = run_one_block(0, 0);
+    assert_eq!(leaked_after_the_activation(rig), 0);
+}
+
+#[test]
+fn a_plugin_that_asks_for_an_interface_and_gives_it_back_leaks_the_object() {
+    // The count is back at its start, but a counted reference existed: the object is not freed.
+    let rig = run_one_block(0, fault::QUERY_IN_PROCESS);
+    assert_eq!(leaked_after_the_activation(rig), 1, "the input event list");
+}
+
+#[test]
+fn an_add_ref_and_a_stray_release_that_bring_the_count_back_to_one_still_leak() {
+    let rig = run_one_block(ext::RETAIN, 0);
+    // One release of the five kept references: the count reads one again for each object.
+    rig.lib.over_release(0);
+    assert_eq!(leaked_after_the_activation(rig), 4);
 }
 
 #[test]

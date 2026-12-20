@@ -110,35 +110,73 @@ fn a_failing_module_exit_is_recorded_and_harmless() {
     assert_eq!(again.factory(marker()).class_infos().unwrap().len(), 4);
 }
 
+/// Patches every occurrence of the symbol name `from` in a library's bytes to `to` (a name of the same length).
+fn rename_symbol(bytes: &mut [u8], from: &[u8], to: &[u8]) {
+    assert_eq!(from.len(), to.len());
+    let mut patched = 0;
+    let mut at = 0;
+    while let Some(found) = bytes[at..].windows(from.len()).position(|w| w == from) {
+        bytes[at + found..at + found + to.len()].copy_from_slice(to);
+        at += found + to.len();
+        patched += 1;
+    }
+    assert!(
+        patched > 0,
+        "the symbol {:?} is in the library",
+        String::from_utf8_lossy(from)
+    );
+}
+
+/// The module hooks of this OS, as the SDK's module loaders name them: `(entry, exit, mandatory)`. Linux and
+/// macOS modules must export both; a Windows module's `InitDll` and `ExitDll` are optional.
+#[cfg(target_os = "linux")]
+const HOOKS: ([u8; 12], [u8; 11], bool) = (*b"ModuleEntry\0", *b"ModuleExit\0", true);
+#[cfg(target_os = "macos")]
+const HOOKS: ([u8; 12], [u8; 11], bool) = (*b"bundleEntry\0", *b"bundleExit\0", true);
+#[cfg(windows)]
+const HOOKS: ([u8; 9], [u8; 8], bool) = (*b"InitDll\0", *b"ExitDll\0", false);
+
+fn broken(name: &[u8]) -> Vec<u8> {
+    let mut broken = name.to_vec();
+    let at = broken.len() - 2;
+    broken[at] = b'z';
+    broken
+}
+
 #[test]
-fn a_library_without_the_entry_or_the_factory_symbol_is_incompatible() {
-    for (from, to) in [
-        (&b"ModuleEntry\0"[..], &b"ModuleEntrz\0"[..]),
-        (b"ModuleExit\0", b"ModuleExiz\0"),
-        (b"GetPluginFactory\0", b"GetPluginFactorz\0"),
-    ] {
-        let lib = Lib::with_bytes(|bytes| {
-            let mut patched = 0;
-            let mut at = 0;
-            while let Some(found) = bytes[at..].windows(from.len()).position(|w| w == from) {
-                bytes[at + found..at + found + to.len()].copy_from_slice(to);
-                at += found + to.len();
-                patched += 1;
-            }
-            assert!(
-                patched > 0,
-                "the symbol {:?} is in the library",
-                String::from_utf8_lossy(from)
+fn a_library_without_the_factory_symbol_is_incompatible() {
+    let lib = Lib::with_bytes(|bytes| {
+        rename_symbol(bytes, b"GetPluginFactory\0", b"GetPluginFactorz\0");
+    });
+    let error = Module::open(marker(), &lib.bundle).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Incompatible);
+    assert_eq!(error.operation(), Operation::Open);
+}
+
+#[test]
+fn a_library_without_a_hook_the_os_requires_is_incompatible_and_one_without_an_optional_hook_loads() {
+    let (entry, exit, mandatory) = HOOKS;
+    for name in [&entry[..], &exit[..]] {
+        let lib = Lib::with_bytes(|bytes| rename_symbol(bytes, name, &broken(name)));
+        let opened = Module::open(marker(), &lib.bundle);
+        if mandatory {
+            let error = opened.unwrap_err();
+            assert_eq!(
+                error.kind(),
+                ErrorKind::Incompatible,
+                "{:?}",
+                String::from_utf8_lossy(name)
             );
-        });
-        let error = Module::open(marker(), &lib.bundle).unwrap_err();
-        assert_eq!(
-            error.kind(),
-            ErrorKind::Incompatible,
-            "{:?}",
-            String::from_utf8_lossy(from)
-        );
-        assert_eq!(error.operation(), Operation::Open);
+            assert_eq!(error.operation(), Operation::Open);
+            assert_eq!(
+                lib.counts().module_entry,
+                0,
+                "a module that lacks a hook never runs its entry"
+            );
+        } else {
+            let module = opened.expect("a hook the OS does not require");
+            assert_eq!(module.factory(marker()).class_infos().unwrap().len(), 4);
+        }
     }
 }
 
@@ -150,7 +188,7 @@ fn a_path_that_is_not_a_module_is_io_or_incompatible() {
         Module::open(marker(), &missing).unwrap_err().kind(),
         ErrorKind::Io
     );
-    let text = lib.dir.join("text.so");
+    let text = lib.dir.join("not-a-library.bin");
     std::fs::write(&text, b"not a library").unwrap();
     assert_eq!(
         Module::open(marker(), &text).unwrap_err().kind(),
