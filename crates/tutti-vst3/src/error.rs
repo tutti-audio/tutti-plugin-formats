@@ -102,6 +102,22 @@ pub enum Operation {
     SendMessage,
     /// Reading the plugin compatibility JSON.
     Compatibility,
+    /// Creating the editor's view (`createView`, `setFrame`).
+    ViewCreate,
+    /// Giving the view its parent window (`attached`).
+    ViewAttach,
+    /// Reading the view's size (`getSize`).
+    ViewSize,
+    /// Setting the view's size (`onSize`).
+    ViewSetSize,
+    /// Asking the view to fit a size to its constraints (`checkSizeConstraint`).
+    ViewAdjustSize,
+    /// Sending the view a key (`onKeyDown`, `onKeyUp`).
+    ViewKey,
+    /// Asking the view which parameter is at a point (`findParameter`).
+    ViewFindParameter,
+    /// Driving the plugin's timers and descriptors (Linux).
+    RunLoop,
 }
 
 impl fmt::Display for Operation {
@@ -140,6 +156,14 @@ impl fmt::Display for Operation {
             Self::Message => "build a message",
             Self::SendMessage => "send a message",
             Self::Compatibility => "read the compatibility information",
+            Self::ViewCreate => "create the editor's view",
+            Self::ViewAttach => "attach the editor's view",
+            Self::ViewSize => "read the view's size",
+            Self::ViewSetSize => "set the view's size",
+            Self::ViewAdjustSize => "fit a size to the view's constraints",
+            Self::ViewKey => "send the view a key",
+            Self::ViewFindParameter => "find the parameter at a point",
+            Self::RunLoop => "run the plugin's timers and descriptors",
         })
     }
 }

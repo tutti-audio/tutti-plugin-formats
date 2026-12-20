@@ -27,7 +27,9 @@
 //! # Ok(()) }
 //! ```
 
+use std::cell::RefCell;
 use std::fmt;
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
@@ -37,10 +39,14 @@ use tutti_units::{Normalized, ParamId};
 
 use crate::bus::{Direction, MediaType};
 use crate::error::{Error, ErrorKind, Operation};
+use crate::ext::context_menu::HostContextMenu;
+use crate::ext::gui::{GuiNotices, HostGui};
 use crate::id::{ProgramListId, UnitId};
 use crate::plugin::InstanceId;
 
 pub(crate) type Notify = Arc<dyn Fn(InstanceId) + Send + Sync>;
+pub(crate) type GuiHost = Rc<RefCell<dyn HostGui>>;
+pub(crate) type MenuHost = Rc<RefCell<dyn HostContextMenu>>;
 
 /// The default capacity of the command queue.
 pub const DEFAULT_COMMAND_CAPACITY: usize = 256;
@@ -54,6 +60,8 @@ pub struct Host {
     pub(crate) command_capacity: usize,
     pub(crate) edit_capacity: usize,
     pub(crate) extensions: HostExtensions,
+    pub(crate) gui: Option<GuiHost>,
+    pub(crate) context_menu: Option<MenuHost>,
 }
 
 impl Host {
@@ -81,6 +89,8 @@ impl Host {
             command_capacity: DEFAULT_COMMAND_CAPACITY,
             edit_capacity: DEFAULT_EDIT_CAPACITY,
             extensions: HostExtensions::empty(),
+            gui: None,
+            context_menu: None,
         })
     }
 
@@ -130,6 +140,26 @@ impl Host {
         self
     }
 
+    /// Registers the app's answers to a plugin's editor: the [`HostGui`] the plugin's `IPlugFrame` calls when
+    /// it asks to resize its view. A plugin made with this host and no `HostGui` has its `resizeView` answered
+    /// `kResultFalse`.
+    ///
+    /// The host, and so the plugins made with it, are `!Send`: the trait object lives on the main thread.
+    #[must_use]
+    pub fn with_gui(mut self, gui: impl HostGui + 'static) -> Host {
+        self.gui = Some(Rc::new(RefCell::new(gui)));
+        self
+    }
+
+    /// Registers the app's context menus: the [`HostContextMenu`] `IComponentHandler3::createContextMenu`
+    /// calls. It offers [`HostExtensions::COMPONENT_HANDLER_3`].
+    #[must_use]
+    pub fn with_context_menu(mut self, menu: impl HostContextMenu + 'static) -> Host {
+        self.context_menu = Some(Rc::new(RefCell::new(menu)));
+        self.extensions |= HostExtensions::COMPONENT_HANDLER_3;
+        self
+    }
+
     /// The command queue's capacity.
     #[must_use]
     pub fn command_capacity(&self) -> usize {
@@ -160,6 +190,8 @@ impl fmt::Debug for Host {
         f.debug_struct("Host")
             .field("name", &self.name)
             .field("extensions", &self.extensions)
+            .field("gui", &self.gui.is_some())
+            .field("context_menu", &self.context_menu.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -172,7 +204,7 @@ bitflags! {
         /// `IComponentHandler2`: read [`Changed::STATE_DIRTY`], [`HostEvent::OpenEditor`] and the group-edit
         /// events.
         const COMPONENT_HANDLER_2 = 1;
-        /// `IComponentHandler3`: needs a context menu host (a later piece).
+        /// `IComponentHandler3`: the plugin may ask for a context menu. [`Host::with_context_menu`] sets it.
         const COMPONENT_HANDLER_3 = 1 << 1;
         /// `IComponentHandlerBusActivation`: read [`HostEvent::RequestBusActivation`].
         const BUS_ACTIVATION = 1 << 2;
@@ -181,7 +213,9 @@ bitflags! {
         /// `IUnitHandler` and `IUnitHandler2`: read [`Notices::unit`], [`Changed::UNIT_BY_BUS`] and
         /// [`HostEvent::ProgramListChange`].
         const UNIT_HANDLER = 1 << 4;
-        /// `Linux::IRunLoop` (a later piece).
+        /// `Linux::IRunLoop`, on Linux: the plugin's timers and descriptors are registered with the binding, and
+        /// the app drives them with [`RunLoop`](crate::ext::run_loop::RunLoop). Without it the run loop's calls
+        /// answer `kNotImplemented`.
         const RUN_LOOP = 1 << 5;
         /// `IDataExchangeHandler` (a later piece).
         const DATA_EXCHANGE = 1 << 6;
@@ -201,6 +235,12 @@ bitflags! {
         const UNIT_BY_BUS = 1 << 1;
         /// `notifyProgramListChange`: a program list changed (see [`HostEvent::ProgramListChange`]).
         const PROGRAM_LIST = 1 << 2;
+        /// The plugin's timers changed (Linux; see [`RunLoop`](crate::ext::run_loop::RunLoop)): read the
+        /// deadline again.
+        const TIMERS = 1 << 3;
+        /// The plugin's descriptors changed (Linux; see [`RunLoop`](crate::ext::run_loop::RunLoop)): watch
+        /// them again.
+        const FDS = 1 << 4;
     }
 }
 
@@ -332,6 +372,8 @@ pub struct Notices {
     pub changed: Changed,
     /// The latest `notifyUnitSelection`.
     pub unit: Option<UnitId>,
+    /// What the plugin asked of its editor off the main thread.
+    pub gui: GuiNotices,
 }
 
 impl Notices {

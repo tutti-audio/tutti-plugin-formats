@@ -29,8 +29,10 @@
 //! `tutti-rt` crates.
 //!
 //! The edit controller is [`ext::controller`] (parameters), the state is [`ext::state`] and the connection
-//! between the plugin's halves is [`ext::messaging`]. The editor and units arrive in later pieces.
+//! between the plugin's halves is [`ext::messaging`]. The editor is [`ext::gui`]. The units arrive in a later piece.
 
+pub use keyboard_types;
+pub use raw_window_handle;
 pub use tutti_buffers;
 pub use tutti_events;
 pub use tutti_midi1;
@@ -38,7 +40,10 @@ pub use tutti_rt_main_thread;
 pub use tutti_units;
 
 mod callbacks;
+mod frame;
+mod keys;
 mod main_cell;
+mod menu;
 mod notifier;
 mod objects;
 mod parking;

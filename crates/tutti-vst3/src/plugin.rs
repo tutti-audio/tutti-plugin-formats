@@ -64,6 +64,7 @@ use crate::error::{
 };
 use crate::events::{ContextRequirements, EventCapacity};
 use crate::ext::controller::PluginParams;
+use crate::ext::gui::{GuiEnv, GuiSlot, PluginGui};
 use crate::ext::messaging::PluginMessaging;
 use crate::ext::state::PluginState;
 use crate::factory::Factory;
@@ -267,6 +268,10 @@ struct Inner {
     proxies: Option<Proxies>,
     component_initialized: bool,
     state: Arc<MainCell<MainState>>,
+    gui: GuiSlot,
+    /// The run loop's registrations (Linux).
+    #[cfg(target_os = "linux")]
+    run: std::rc::Rc<std::cell::RefCell<crate::ext::run_loop::Tables>>,
     role: Option<Arc<Role>>,
     configured: Option<Configured>,
     layout: Option<BusLayout>,
@@ -383,14 +388,26 @@ pub(crate) fn create(
         read(unsafe { component.getControllerClassId(&mut controller_class) }) == Reading::Ok;
 
     let main_cell_ids = Vec::<u32>::new();
-    let state = Arc::new(MainCell::new(
-        factory.main.thread(),
-        MainState::new(host.command_capacity, main_cell_ids, host.edit_capacity),
+    let mut main_state = MainState::new(host.command_capacity, main_cell_ids, host.edit_capacity);
+    main_state.menu_host = host.context_menu.clone();
+    let state = Arc::new(MainCell::new(factory.main.thread(), main_state));
+    #[cfg(target_os = "linux")]
+    let run = std::rc::Rc::new(std::cell::RefCell::new(
+        crate::ext::run_loop::Tables::default(),
     ));
+    #[cfg(target_os = "linux")]
+    let run_offered = host
+        .extensions
+        .contains(crate::host::HostExtensions::RUN_LOOP);
     let context = ComWrapper::new(HostContext::new(
         Arc::clone(&shared),
         host.name.clone(),
         host.extensions,
+        #[cfg(target_os = "linux")]
+        run_offered.then(|| crate::ext::run_loop::Registrar {
+            tables: std::rc::Rc::clone(&run),
+            owner: crate::ext::run_loop::Owner::Context,
+        }),
     ));
     let handler = ComWrapper::new(Handler::new(
         Arc::clone(&shared),
@@ -428,6 +445,13 @@ pub(crate) fn create(
         proxies: None,
         component_initialized: true,
         state,
+        gui: GuiSlot::new(GuiEnv {
+            gui: host.gui.clone(),
+            #[cfg(target_os = "linux")]
+            run: run_offered.then(|| std::rc::Rc::clone(&run)),
+        }),
+        #[cfg(target_os = "linux")]
+        run,
         role: None,
         configured: None,
         layout: None,
@@ -584,6 +608,8 @@ impl Inner {
     /// Ends the plugin objects: the handler cleared, the proxies disconnected, `terminate` on the component and
     /// on a separate controller, both released, the main-only payloads taken.
     fn destroy(&mut self) {
+        // The view first: it never outlives its controller, and its plugin calls the frame until it ends.
+        self.gui.end(&self.shared, &self.state, self.main);
         if let Some(controller) = &self.controller {
             // SAFETY: the plugin's own call, on the main thread; null clears the handler.
             unsafe { controller.ptr.setComponentHandler(std::ptr::null_mut()) };
@@ -612,9 +638,14 @@ impl Inner {
             // SAFETY: as above.
             unsafe { base.terminate() };
         }
+        // The handlers the plugin registered are released before the plugin objects are.
+        #[cfg(target_os = "linux")]
+        crate::ext::run_loop::end_all(&self.shared, &self.run);
         self.processor = None;
         self.component = None;
-        drop(self.state.take(self.main));
+        if let Some(mut state) = self.state.take(self.main) {
+            state.menus.end_all(&self.shared, self.main);
+        }
         self.shared.drain_panics();
     }
 
@@ -1815,6 +1846,28 @@ impl<S: Main> Plugin<S> {
     /// [`ext::controller`](crate::ext::controller).
     pub fn params(&mut self) -> Option<PluginParams<'_, S>> {
         PluginParams::new(self.inner.parts())
+    }
+
+    /// The plugin's editor, `None` when the plugin has no edit controller. See [`ext::gui`](crate::ext::gui).
+    pub fn gui(&mut self) -> Option<PluginGui<'_, S>> {
+        let inner = &mut *self.inner;
+        let controller = &inner.controller.as_ref()?.ptr;
+        let parts = Parts {
+            component: inner.component.as_ref()?,
+            controller: Some(controller),
+            single: inner.controller.as_ref().is_some_and(|c| c.single),
+            shared: &inner.shared,
+            edits: &inner.state,
+            main: inner.main,
+        };
+        Some(PluginGui::new(parts, controller, &mut inner.gui))
+    }
+
+    /// The plugin's run loop, driven by the app. See [`ext::run_loop`](crate::ext::run_loop).
+    #[cfg(target_os = "linux")]
+    #[cfg_attr(docsrs, doc(cfg(target_os = "linux")))]
+    pub fn run_loop(&mut self) -> crate::ext::run_loop::RunLoop<'_, S> {
+        crate::ext::run_loop::RunLoop::new(&self.inner.run)
     }
 
     /// The plugin's state: the component's blob and the controller's. See [`ext::state`](crate::ext::state).

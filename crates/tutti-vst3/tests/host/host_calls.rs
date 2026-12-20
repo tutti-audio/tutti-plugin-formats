@@ -450,8 +450,18 @@ fn the_host_context_names_the_host_and_answers_the_queries_the_header_lists() {
     let (answer, _) = lib.host_call(host_call::CTX_GET_NAME, 0, 0.0);
     assert_eq!(answer, kResultOk);
     assert_eq!(lib.take_text().unwrap(), utf16("tests"));
-    // FUnknown, IHostApplication and IPlugInterfaceSupport only.
-    let supported = [true, true, true, false, false, false, false, false];
+    // FUnknown, IHostApplication and IPlugInterfaceSupport, and on Linux the run loop (whose calls answer
+    // `kNotImplemented` until the app offers it).
+    let supported = [
+        true,
+        true,
+        true,
+        false,
+        cfg!(target_os = "linux"),
+        false,
+        false,
+        false,
+    ];
     for (index, want) in supported.into_iter().enumerate() {
         let (answer, record) = lib.host_call(host_call::QUERY_CONTEXT, index as i64, 0.0);
         assert_eq!(record.c == 1, want, "context interface {index}");

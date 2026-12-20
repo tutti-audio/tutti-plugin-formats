@@ -13,6 +13,7 @@ mod controller_lifecycle;
 mod factory;
 mod faults;
 mod fixture;
+mod gui;
 mod host_calls;
 mod lifecycle;
 mod messaging;

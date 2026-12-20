@@ -62,6 +62,50 @@ impl<T> MainCell<T> {
         self.busy.get()
     }
 
+    /// Puts `value` in an emptied cell, to arm a recycled object again. The marker is the proof of the main
+    /// thread. Nothing moves, and `value` comes back, while a `with` runs on the cell.
+    pub(crate) fn put(&self, main: MainThreadMarker, value: T) -> Result<(), T> {
+        if self.is_busy(main) {
+            return Err(value);
+        }
+        // SAFETY: a marker exists only on the main thread, where nothing else touches the cell, and `busy`
+        // says no `with` holds a borrow of the value.
+        unsafe { *self.value.get() = Some(value) };
+        Ok(())
+    }
+
+    /// Puts `value` in an emptied cell from a host callback: the caller must be in the main-thread context
+    /// (else counted in `misthreaded`, and `value` comes back) and no `with` may run on the cell.
+    pub(crate) fn arm(&self, shared: &Shared, value: T) -> Result<(), T> {
+        if !(self.main.is_current() && !shared.holds_via_enter()) {
+            shared.refuse_thread();
+            return Err(value);
+        }
+        if self.busy.get() {
+            shared.refuse_borrowed();
+            return Err(value);
+        }
+        // SAFETY: the caller is the main thread (checked), the only thread that touches the cell, and
+        // `busy` says no `with` holds a borrow of the value.
+        unsafe { *self.value.get() = Some(value) };
+        Ok(())
+    }
+
+    /// Moves the value out from a host callback: as [`arm`](Self::arm), the caller must be in the main-thread
+    /// context and no `with` may run on the cell.
+    pub(crate) fn release(&self, shared: &Shared) -> Option<T> {
+        if !(self.main.is_current() && !shared.holds_via_enter()) {
+            shared.refuse_thread();
+            return None;
+        }
+        if self.busy.get() {
+            shared.refuse_borrowed();
+            return None;
+        }
+        // SAFETY: as in `arm`.
+        unsafe { (*self.value.get()).take() }
+    }
+
     /// Moves the value out, unless a `with` is running on it: then nothing moves and `None` answers.
     /// The marker is the proof of the main thread.
     pub(crate) fn take(&self, main: MainThreadMarker) -> Option<T> {

@@ -232,6 +232,38 @@ impl Lib {
         f(bits);
     }
 
+    /// Chooses the editor view's optional interfaces and modes (`view_ext` bits).
+    pub(crate) fn set_view_exts(&self, bits: u32) {
+        let f: extern "C" fn(u32) = self.symbol(b"tutti_test_set_view_exts\0");
+        f(bits);
+    }
+
+    /// Chooses the editor view's malformed answers and behaviours (`view_fault` bits).
+    pub(crate) fn set_view_fault(&self, bits: u64) {
+        let f: extern "C" fn(u64) = self.symbol(b"tutti_test_set_view_fault\0");
+        f(bits);
+    }
+
+    /// Makes the plugin call the host's frame, run loop or context menu from the calling thread
+    /// (`view_call::*`): the answer and the `VIEW_CALL` record.
+    pub(crate) fn view_call(&self, kind: u32, a: i64, b: i64, c: i64) -> (i32, Record) {
+        let f: unsafe extern "C" fn(u32, i64, i64, i64, *mut Record) -> i32 =
+            self.symbol(b"tutti_test_view_call\0");
+        let mut r = Record::default();
+        // SAFETY: `r` is a writable `Record`.
+        let t = unsafe { f(kind, a, b, c, &raw mut r) };
+        (t, r)
+    }
+
+    /// The same, on a thread of its own.
+    pub(crate) fn view_call_elsewhere(&self, kind: u32, a: i64, b: i64, c: i64) -> i32 {
+        std::thread::scope(|s| {
+            s.spawn(|| self.view_call(kind, a, b, c).0)
+                .join()
+                .expect("the thread did not panic")
+        })
+    }
+
     /// Overrides the `tresult` of the call `call` (`NO_OVERRIDE` undoes it).
     pub(crate) fn set_result(&self, call: u32, tresult: i32) {
         let f: extern "C" fn(u32, i32) = self.symbol(b"tutti_test_set_result\0");

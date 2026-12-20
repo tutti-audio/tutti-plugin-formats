@@ -34,7 +34,9 @@ use tutti_vst3_sys::Steinberg::{
 use tutti_vst3_sys::{Class, ComPtr, ComWrapper, PinnedWrapper};
 
 use crate::bus::{Direction, MediaType};
-use crate::host::{Changed, HostEvent, HostExtensions, ProgressKind, RestartFlags, system_time};
+use crate::host::{
+    Changed, HostEvent, HostExtensions, MenuHost, ProgressKind, RestartFlags, system_time,
+};
 use crate::id::{InterfaceId, ProgramListId, UnitId, param_id};
 use crate::main_cell::MainCell;
 use crate::parking::retire;
@@ -524,11 +526,20 @@ pub(crate) struct HostContext {
     shared: Arc<Shared>,
     name: String,
     extensions: HostExtensions,
+    #[cfg(target_os = "linux")]
+    run: MainCell<Option<crate::ext::run_loop::Registrar>>,
 }
 
 impl HostContext {
-    pub(crate) fn new(shared: Arc<Shared>, name: String, extensions: HostExtensions) -> Self {
+    pub(crate) fn new(
+        shared: Arc<Shared>,
+        name: String,
+        extensions: HostExtensions,
+        #[cfg(target_os = "linux")] run: Option<crate::ext::run_loop::Registrar>,
+    ) -> Self {
         Self {
+            #[cfg(target_os = "linux")]
+            run: MainCell::new(shared.main, run),
             shared,
             name,
             extensions,
@@ -537,7 +548,61 @@ impl HostContext {
 }
 
 impl Class for HostContext {
+    #[cfg(not(target_os = "linux"))]
     type Interfaces = (IHostApplication, IPlugInterfaceSupport);
+    #[cfg(target_os = "linux")]
+    type Interfaces = (
+        IHostApplication,
+        IPlugInterfaceSupport,
+        tutti_vst3_sys::Steinberg::Linux::IRunLoop,
+    );
+}
+
+#[cfg(target_os = "linux")]
+impl tutti_vst3_sys::Steinberg::Linux::IRunLoopTrait for HostContext {
+    unsafe fn registerEventHandler(
+        &self,
+        handler: *mut tutti_vst3_sys::Steinberg::Linux::IEventHandler,
+        fd: tutti_vst3_sys::Steinberg::Linux::FileDescriptor,
+    ) -> tresult {
+        self.shared.guarded(kResultFalse, || {
+            // SAFETY: the plugin's handler, null or valid.
+            unsafe { crate::ext::run_loop::register_fd(&self.shared, &self.run, handler, fd) }
+        })
+    }
+
+    unsafe fn unregisterEventHandler(
+        &self,
+        handler: *mut tutti_vst3_sys::Steinberg::Linux::IEventHandler,
+    ) -> tresult {
+        self.shared.guarded(kResultFalse, || {
+            // SAFETY: as above.
+            unsafe { crate::ext::run_loop::unregister_fd(&self.shared, &self.run, handler) }
+        })
+    }
+
+    unsafe fn registerTimer(
+        &self,
+        handler: *mut tutti_vst3_sys::Steinberg::Linux::ITimerHandler,
+        milliseconds: tutti_vst3_sys::Steinberg::Linux::TimerInterval,
+    ) -> tresult {
+        self.shared.guarded(kResultFalse, || {
+            // SAFETY: as above.
+            unsafe {
+                crate::ext::run_loop::register_timer(&self.shared, &self.run, handler, milliseconds)
+            }
+        })
+    }
+
+    unsafe fn unregisterTimer(
+        &self,
+        handler: *mut tutti_vst3_sys::Steinberg::Linux::ITimerHandler,
+    ) -> tresult {
+        self.shared.guarded(kResultFalse, || {
+            // SAFETY: as above.
+            unsafe { crate::ext::run_loop::unregister_timer(&self.shared, &self.run, handler) }
+        })
+    }
 }
 
 impl IHostApplicationTrait for HostContext {
@@ -634,6 +699,12 @@ pub(crate) struct MainState {
     /// the plugin's own and is recorded.
     pub(crate) setting: Cell<Option<u32>>,
     next_progress: u64,
+    /// The address of the view the instance has, 0 for none: `createContextMenu` names it.
+    pub(crate) view: usize,
+    /// The app's answer to `createContextMenu`, when it gave one.
+    pub(crate) menu_host: Option<MenuHost>,
+    /// The menus lent to the plugin.
+    pub(crate) menus: crate::menu::Registry,
 }
 
 impl MainState {
@@ -653,6 +724,9 @@ impl MainState {
             edit_limit,
             setting: Cell::new(None),
             next_progress: 1,
+            view: 0,
+            menu_host: None,
+            menus: crate::menu::Registry::default(),
         }
     }
 
@@ -881,11 +955,48 @@ impl IComponentHandler2Trait for Handler {
 impl IComponentHandler3Trait for Handler {
     unsafe fn createContextMenu(
         &self,
-        _view: *mut IPlugView,
-        _param: *const ParamID,
+        view: *mut IPlugView,
+        param: *const ParamID,
     ) -> *mut tutti_vst3_sys::Steinberg::Vst::IContextMenu {
-        // A context menu host arrives with the gui piece.
-        std::ptr::null_mut()
+        self.shared.guarded(std::ptr::null_mut(), || {
+            if !self
+                .extensions
+                .contains(HostExtensions::COMPONENT_HANDLER_3)
+            {
+                return std::ptr::null_mut();
+            }
+            let param = if param.is_null() {
+                None
+            } else {
+                // SAFETY: non-null, the plugin's id.
+                match param_id(unsafe { *param }) {
+                    Some(id) => Some(id),
+                    None => return std::ptr::null_mut(),
+                }
+            };
+            let shared = &self.shared;
+            self.state
+                .with(shared, |s| {
+                    // Only the view the binding made may ask (or the whole instance, with a null view).
+                    if !view.is_null() && view as usize != s.view {
+                        return std::ptr::null_mut();
+                    }
+                    let Some(host) = s.menu_host.clone() else {
+                        return std::ptr::null_mut();
+                    };
+                    let Ok(mut host) = host.try_borrow_mut() else {
+                        shared.refuse_borrowed();
+                        return std::ptr::null_mut();
+                    };
+                    let Some(builder) = host.create_menu(shared.id, param) else {
+                        return std::ptr::null_mut();
+                    };
+                    drop(host);
+                    s.menus
+                        .make(shared, shared.main, crate::menu::MenuState::new(builder))
+                })
+                .unwrap_or(std::ptr::null_mut())
+        })
     }
 }
 

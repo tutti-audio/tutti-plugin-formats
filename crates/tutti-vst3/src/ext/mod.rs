@@ -12,10 +12,18 @@
 //!
 //! - [`controller`]: `IEditController`, `IEditController2`, `IEditControllerHostEditing`: the parameters;
 //! - [`state`]: the component's and the controller's state;
-//! - [`messaging`]: `IMessage`, `IAttributeList` and `IConnectionPoint`.
+//! - [`messaging`]: `IMessage`, `IAttributeList` and `IConnectionPoint`;
+//! - [`gui`]: the editor, `IPlugView` and its frame;
+//! - [`context_menu`]: `IContextMenu`, the menu a plugin asks the host for;
+//! - `run_loop` (Linux only): `Linux::IRunLoop`, the timers and descriptors a plugin asks the host to run.
 //!
-//! The views of the editor, the units and the rest of the `vst/` interfaces arrive in later pieces.
+//! The views of the units and the rest of the `vst/` interfaces arrive in later pieces.
 
+pub mod context_menu;
 pub mod controller;
+pub mod gui;
 pub mod messaging;
+#[cfg(target_os = "linux")]
+#[cfg_attr(docsrs, doc(cfg(target_os = "linux")))]
+pub mod run_loop;
 pub mod state;

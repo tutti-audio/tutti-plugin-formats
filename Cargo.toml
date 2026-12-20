@@ -54,6 +54,10 @@ clap-sys = "0.6"
 # VST 3's C++ ABI: raw bindings generated from the SDK 3.8.0 headers, pinned by revision of their repository.
 tutti-vst3-sys = { git = "https://github.com/tutti-audio/tutti-vst3-sys", rev = "3f3a24bea6405b7ff3a4dc191d1a3847b2b6cafa", version = "0.1.0" }
 raw-window-handle = { version = "0.6", features = ["std"] }
+# The keys a view is sent: `keyboard-types`, the W3C event shapes every windowing crate speaks.
+keyboard-types = { version = "0.8.3", default-features = false, features = ["std"] }
+# The clock of the run loop: `web_time::Instant`, which is std's on native targets.
+web-time = "1"
 libloading = "0.8"
 bitflags = "2"
 rgb = { version = "0.8", default-features = false }

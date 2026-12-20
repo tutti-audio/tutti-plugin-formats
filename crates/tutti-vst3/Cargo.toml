@@ -37,7 +37,13 @@ tutti-rt-panic.workspace = true
 tutti-rt-lock.workspace = true
 tutti-rt-scope.workspace = true
 tutti-rt-metrics.workspace = true
+raw-window-handle.workspace = true
+keyboard-types.workspace = true
 serde = { workspace = true, optional = true }
+
+# The run loop (Linux only) schedules its timers on the clock the rest of tutti uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+web-time.workspace = true
 
 [dev-dependencies]
 tutti-vst3-test-plugin = { path = "../../testing/tutti-vst3-test-plugin" }
