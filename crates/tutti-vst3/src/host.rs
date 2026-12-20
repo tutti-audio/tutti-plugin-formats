@@ -55,6 +55,31 @@ pub const DEFAULT_COMMAND_CAPACITY: usize = 256;
 pub const DEFAULT_EDIT_CAPACITY: usize = 16;
 
 /// The host a plugin is made with: its name, and what the app offers.
+///
+/// Make it on the main thread, once for as many plugins as the app likes: each plugin made with it takes its
+/// own copy of the settings. The host, and so every plugin made with it, is `!Send`.
+///
+/// # Examples
+///
+/// A host that wakes a thread when a plugin raises something, offers the interfaces its poll loop reads, and
+/// keeps room for 64 commands:
+///
+/// ```no_run
+/// use std::sync::mpsc;
+/// use tutti_vst3::host::{Host, HostExtensions};
+///
+/// # fn demo(main: tutti_vst3::tutti_rt_main_thread::MainThreadMarker) -> Result<(), tutti_vst3::Error> {
+/// let (wake, woken) = mpsc::sync_channel(1);
+/// let host = Host::new(main, "my host")?
+///     // The wake may run on any thread: a bounded `try_send` allocates, locks and waits for nothing.
+///     .with_notify(move |instance| {
+///         let _ = wake.try_send(instance);
+///     })
+///     .with_command_capacity(64)
+///     .offer(HostExtensions::COMPONENT_HANDLER_2 | HostExtensions::UNIT_HANDLER);
+/// # let _ = (host, woken);
+/// # Ok(()) }
+/// ```
 pub struct Host {
     pub(crate) name: String,
     pub(crate) notify: Option<Notify>,
@@ -374,6 +399,20 @@ pub enum HostEvent {
 
 /// What the plugin raised since the last [`take_notices`](crate::plugin::Plugin::take_notices): levels, so a
 /// notice raised twice is one.
+///
+/// What the app does for each field is in the crate guide ("Acting on notices").
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::host::{Notices, RestartFlags};
+///
+/// let none = Notices::default();
+/// assert!(none.is_empty() && !none.needs_reactivation());
+/// // A restart that only asks for a re-read does not deactivate the plugin.
+/// assert!(!RestartFlags::PARAM_VALUES_CHANGED.intersects(RestartFlags::REACTIVATE));
+/// assert!(RestartFlags::IO_CHANGED.intersects(RestartFlags::REACTIVATE));
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

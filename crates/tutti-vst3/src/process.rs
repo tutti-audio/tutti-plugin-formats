@@ -6,8 +6,11 @@
 //! calls the plugin and returns `()`: VST3's `process` answers `kResultOk` or an error.
 //!
 //! - **Frames** are within `0..=max_block`; `0` is the flush form. Every buffer holds exactly `frames`.
-//! - **Buses are positional**: input slot `i` is audio input bus `i` of `getBusInfo`, active or not; an
-//!   inactive bus still gets a real buffer.
+//! - **Buses**: a block carries one buffer for each *active* audio bus, in `getBusInfo` order: input slot `i` is
+//!   the `i`-th active input bus (see [`BusLayout`](crate::bus::BusLayout)), and each buffer has the bus's channel
+//!   count. An inactive bus gets no buffer from the app: the binding gives it a silent one of its own. A count
+//!   that differs from the active buses is [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) and the
+//!   plugin is not called.
 //! - **Input events** are [`Events`] over a slice of
 //!   [`Timed<Event>`](tutti_events::Timed): sorted by offset and by project position, each offset inside the
 //!   block, at most the activation's [`EventCapacity`].
@@ -17,6 +20,45 @@
 //!   empties them when it starts, so read them between blocks.
 //! - **Prefetch** is per block ([`Process::prefetch`]); a setup configured [`ProcessMode::Offline`] always
 //!   sends offline blocks.
+//!
+//! # Errors
+//!
+//! [`process`](crate::plugin::AudioThread::process) refuses a block that does not match what the plugin
+//! declared before it calls the plugin, with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) and
+//! [`Operation::Process`](crate::Operation::Process); the plugin's own
+//! refusal is [`ErrorKind::Refused`](crate::ErrorKind::Refused). Both are counted in
+//! [`Processor::refused_blocks`](crate::plugin::Processor::refused_blocks).
+//!
+//! # Examples
+//!
+//! A block of 64 frames through a stereo effect with one parameter change, the buffers built from the layout:
+//!
+//! ```no_run
+//! use tutti_vst3::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
+//! use tutti_vst3::param_changes::{ParamPoint, ParamQueue};
+//! use tutti_vst3::plugin::AudioThread;
+//! use tutti_vst3::process::Process;
+//! use tutti_vst3::tutti_buffers::{ChannelCount, Planes, PlanesMut};
+//! use tutti_vst3::tutti_units::{Normalized, ParamId, Samples};
+//!
+//! fn block(audio: &mut AudioThread<'_>, input: &[f32], output: &mut [f32]) -> Result<(), Box<dyn std::error::Error>> {
+//!     let inputs = [AudioInput::Buffer(AudioBuffer::from(Planes::new(input, ChannelCount::STEREO)?))];
+//!     let mut outputs = [AudioBufferMut::from(PlanesMut::new(output, ChannelCount::STEREO)?)];
+//!     // A point at offset 0 sets the parameter for the whole block.
+//!     let points = [ParamPoint::new(0, Normalized::new(0.5).expect("in range"))];
+//!     let changes = [ParamQueue::new(ParamId::new(7), &points)];
+//!     audio.process(
+//!         Process::<f32>::new(Samples::new(64))
+//!             .audio_inputs(&inputs)
+//!             .audio_outputs(&mut outputs)
+//!             .in_changes(&changes),
+//!     )?;
+//!     Ok(())
+//! }
+//! # let _ = block;
+//! ```
+//!
+//! The block value alone:
 //!
 //! ```
 //! use tutti_vst3::process::Process;
@@ -52,6 +94,18 @@ pub enum ProcessMode {
 }
 
 /// What `setupProcessing` is given, beside the sample type (`ProcessSetup`).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::process::{ProcessMode, ProcessSetup};
+/// use tutti_vst3::tutti_buffers::MaxBlock;
+/// use tutti_vst3::tutti_units::{SampleRate, Samples};
+///
+/// let setup = ProcessSetup::new(MaxBlock::new(Samples::new(512)).unwrap(), SampleRate::new(48_000.0).unwrap())
+///     .with_mode(ProcessMode::Offline);
+/// assert_eq!(setup.mode, ProcessMode::Offline);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -182,6 +236,20 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
 }
 
 /// The events a plugin wrote in a block: storage built before the stream starts.
+///
+/// Give it to a block with [`Process::out_events`], read it between blocks (`process` empties it when the next
+/// block starts); events past its capacity are counted in [`lost`](Self::lost).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::events::EventCapacity;
+/// use tutti_vst3::process::OutEvents;
+///
+/// let out = OutEvents::with_capacity(EventCapacity::default());
+/// assert!(out.is_empty());
+/// assert_eq!(out.iter().len(), 0);
+/// ```
 pub struct OutEvents {
     pub(crate) items: Vec<(PlainEvent, Payload)>,
     pub(crate) arena: Arena,

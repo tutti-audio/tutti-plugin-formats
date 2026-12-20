@@ -23,8 +23,33 @@
 //!
 //! A call that consumes a plugin and fails gives it back in [`ConfigureError`], [`ActivateError`] or
 //! [`DeactivateError`]. They hold a plugin, so they are `!Send`; `into_error` drops the plugin and keeps the
-//! `Send + Sync` [`Error`]. Each reports the cause once: its `Display` is the inner error's, and its `source`
-//! is the inner error's source, so a printed chain does not repeat the text.
+//! `Send + Sync` [`Error`]. Each of these three reports the cause once: its `Display` is the inner error's, and
+//! its `source` is the inner error's source, so a printed chain does not repeat the text. [`CloseError`] says
+//! "the plugin was not closed" and has the cause as its `source`.
+//!
+//! # Examples
+//!
+//! Decide what to do from the kind, and print the chain:
+//!
+//! ```
+//! use std::error::Error as _;
+//! use tutti_vst3::{Error, ErrorKind};
+//!
+//! fn describe(error: &Error) -> String {
+//!     let mut text = error.to_string();
+//!     let mut cause = error.source();
+//!     while let Some(next) = cause {
+//!         text.push_str(&format!(": {next}"));
+//!         cause = next.source();
+//!     }
+//!     text
+//! }
+//!
+//! fn skip(error: &Error) -> bool {
+//!     matches!(error.kind(), ErrorKind::Incompatible | ErrorKind::NotFound)
+//! }
+//! # let _ = (describe, skip);
+//! ```
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -355,8 +380,9 @@ impl Error {
         self.tresult
     }
 
-    /// The version the plugin's class reported (`PClassInfo2::sdkVersion`), for an
-    /// [`Incompatible`](ErrorKind::Incompatible) error, when the factory gave one.
+    /// The version the plugin's class reported (`PClassInfo2::sdkVersion`), reserved for an
+    /// [`Incompatible`](ErrorKind::Incompatible) error that names it. No call of this binding fills it yet: it is
+    /// always `None`.
     #[must_use]
     pub fn plugin_version(&self) -> Option<&str> {
         self.plugin_version.as_deref()

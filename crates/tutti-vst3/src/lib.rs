@@ -663,7 +663,7 @@
 //! | [`Plugin::data_malformed`](plugin::Plugin::data_malformed) | data-exchange calls that broke the header | a size of 0, a block freed twice, a null argument: the plugin has a bug |
 //! | [`Plugin::data_blocks_lost`](plugin::Plugin::data_blocks_lost) | `lockBlock` calls that found every block taken (`lost`) | the controller's receiver is slower than the processor: more blocks in the queue |
 //! | [`Plugin::parked_objects`](plugin::Plugin::parked_objects) | **not cumulative**: the objects parked now | what the plugin keeps ([the lent-object rule](#the-lent-object-rule)) |
-//! | [`Processor::refused_blocks`](plugin::Processor::refused_blocks) | blocks the binding refused before calling the plugin (`refused`) | the app built a block that does not match the plugin: read the `process` error |
+//! | [`Processor::refused_blocks`](plugin::Processor::refused_blocks) | `process` and `flush` calls that returned an error while processing (`refused`) | the app built a block that does not match the plugin, or the plugin refused it: read the `process` error |
 //! | [`Processor::refused_events`](plugin::Processor::refused_events), [`Processor::refused_changes`](plugin::Processor::refused_changes) | events and parameter points the plugin wrote that the process lists refused (`refused`) | the plugin wrote more than the activation's capacity, or something VST 3 does not allow |
 //! | [`OutEvents::lost`](process::OutEvents::lost), [`OutChanges::lost`](process::OutChanges::lost) | the same, per list | read after a block, with the lists the app owns |
 //!

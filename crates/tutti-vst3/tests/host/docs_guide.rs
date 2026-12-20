@@ -99,3 +99,23 @@ fn the_main_thread_works_while_the_audio_thread_holds_the_role_and_deactivate_wa
     );
     drop(processor);
 }
+
+#[test]
+fn a_block_the_binding_or_the_plugin_refuses_is_counted_and_one_before_start_is_not() {
+    use tutti_vst3_sys::Steinberg::kResultFalse;
+    let Rig {
+        mut processor,
+        plugin: _plugin,
+        lib,
+    } = rig::<f32>(GAIN_CLASS);
+    let mut io = Io::<f32>::new(64);
+    let mut audio = processor.enter().unwrap();
+    let before = gain(&mut audio, &mut io, Opts::default()).unwrap_err();
+    assert_eq!(before.kind(), ErrorKind::NotProcessing);
+    audio.start_processing().unwrap();
+    lib.set_result(call::PROCESS, kResultFalse);
+    let refused = gain(&mut audio, &mut io, Opts::default()).unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::Refused);
+    drop(audio);
+    assert_eq!(processor.refused_blocks().total(), 1);
+}

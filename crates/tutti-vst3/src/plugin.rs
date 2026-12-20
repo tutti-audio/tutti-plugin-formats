@@ -20,6 +20,29 @@
 //! [`deactivate`](Plugin::deactivate) takes the role itself, so no block is running when `setActive(false)` is
 //! called.
 //!
+//! The crate documentation has the whole lifecycle with a runnable example, the threading model and the poll
+//! loop; this module's items are the types and calls it names.
+//!
+//! # Examples
+//!
+//! The states in types: each call consumes the plugin and gives it back in the next state.
+//!
+//! ```no_run
+//! use tutti_vst3::events::EventCapacity;
+//! use tutti_vst3::param_changes::ChangeCapacity;
+//! use tutti_vst3::plugin::{Inactive, Plugin, Processor};
+//! use tutti_vst3::process::ProcessSetup;
+//!
+//! fn start(plugin: Plugin<Inactive>, setup: ProcessSetup) -> Result<Processor, tutti_vst3::Error> {
+//!     let mut plugin = plugin.configure::<f32>(setup)?;
+//!     plugin.activate_default_buses()?;
+//!     let (_plugin, processor) =
+//!         plugin.activate(EventCapacity::default(), ChangeCapacity::default())?;
+//!     Ok(processor) // a real host keeps `_plugin` (it is `!Send`) and moves the `Processor` away
+//! }
+//! # let _ = start;
+//! ```
+//!
 //! # Panics
 //!
 //! Dropping a `Plugin` on the thread that holds its [`AudioThread`] leaks the plugin and panics (unless the
@@ -948,12 +971,42 @@ impl<S: State> Plugin<S> {
     }
 
     /// What the plugin raised since the last take, cleared: wait-free, callable from any thread that has the
-    /// plugin (it is `!Send`, so the thread that made it).
+    /// plugin (it is `!Send`, so the thread that made it). What the app does for each notice is in the crate
+    /// guide ("Acting on notices").
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_vst3::plugin::{Active, Plugin};
+    ///
+    /// fn after_a_call(plugin: &mut Plugin<Active>) -> bool {
+    ///     // True when the plugin is to be deactivated and activated again.
+    ///     plugin.take_notices().needs_reactivation()
+    /// }
+    /// # let _ = after_a_call;
+    /// ```
     pub fn take_notices(&self) -> Notices {
         self.inner.shared.take_notices()
     }
 
-    /// The next ordered command, oldest first; read these before [`edits`](Self::edits).
+    /// The next ordered command, oldest first; read these before [`edits`](Self::edits). `None` when the queue
+    /// is empty; a command made while it was full is counted in [`host_events_lost`](Self::host_events_lost).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_vst3::host::HostEvent;
+    /// use tutti_vst3::plugin::{Plugin, State};
+    ///
+    /// fn drain<S: State>(plugin: &mut Plugin<S>) {
+    ///     while let Some(event) = plugin.next_host_event() {
+    ///         if let HostEvent::OpenEditor { name } = event {
+    ///             println!("the plugin asks for its {name} view");
+    ///         }
+    ///     }
+    /// }
+    /// # let _ = drain::<tutti_vst3::plugin::Inactive>;
+    /// ```
     pub fn next_host_event(&mut self) -> Option<HostEvent> {
         self.inner.shared.begin_drain();
         self.inner
@@ -963,7 +1016,20 @@ impl<S: State> Plugin<S> {
     }
 
     /// The parameters the plugin edited since the last take, with their latest value; intermediate values of
-    /// one id collapse to the last.
+    /// one id collapse to the last. The host carries each to the plugin's processor as a parameter change.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_vst3::plugin::{Plugin, State};
+    /// use tutti_vst3::tutti_units::{Normalized, ParamId};
+    ///
+    /// /// The edits as the `(id, value)` pairs a queue to the audio thread carries.
+    /// fn forward<S: State>(plugin: &mut Plugin<S>, queue: &mut Vec<(ParamId, Normalized)>) {
+    ///     queue.extend(plugin.edits());
+    /// }
+    /// # let _ = forward::<tutti_vst3::plugin::Inactive>;
+    /// ```
     pub fn edits(&mut self) -> Edits<'_> {
         self.inner.shared.begin_drain();
         let items = self
@@ -2149,7 +2215,9 @@ impl Processor {
         self.role.refused_events.get()
     }
 
-    /// The blocks the binding refused before calling the plugin (`InvalidInput`): cumulative.
+    /// The `process` and `flush` calls that returned an error while processing: the binding refused the block
+    /// before calling the plugin (`InvalidInput`), or the plugin answered anything but `kResultOk`. A call
+    /// before `start_processing` (`NotProcessing`) is not counted. Cumulative.
     #[must_use]
     pub fn refused_blocks(&self) -> Losses {
         self.role.refused_blocks.get()
