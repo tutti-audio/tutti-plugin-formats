@@ -23,14 +23,28 @@
 //!
 //! # The loom model
 //!
-//! `loom_a_callback_never_outlives_the_close` and its siblings run this code. What each ordering is for, so a
-//! weakening is caught:
+//! `loom_a_callback_never_outlives_the_close` starts two callbacks before `open` (naming generation 1), then
+//! opens, closes, and writes the lent cell as the lender. It catches, each reported by loom as a race on the
+//! lent cell or on the payload pointer:
 //!
-//! * `Entry`'s decrement is `Release` and the wait's load is `Acquire`: weakening either lets the controlling
-//!   thread take the payload away while a callback's last use of it is not ordered before that, which loom
-//!   reports as a race on the payload cell.
-//! * `open`'s and `enter`'s ordering publish the payload write to the callback: weakening `open`'s `Release` or
-//!   `enter`'s `Acquire` lets a callback read the payload pointer unordered after its write, which loom reports.
+//! * `Entry`'s decrement weakened from `Release`, or the wait's load from `Acquire`: the lender takes the
+//!   payload while a callback's last read of it is not ordered before that.
+//! * `open`'s `Release` or `enter`'s `Acquire` weakened: a callback that finds the slot live reads the payload
+//!   pointer unordered after `open` wrote it.
+//! * A close that does not wait, or an `enter` that is not one read-modify-write on the word: a callback is
+//!   inside while the lender writes.
+//!
+//! `loom_a_stashed_ref_is_dead_after_the_close` covers the generation only: a ref of a closed operation is
+//! refused, also once the next operation is open. It does not exercise the publish.
+//!
+//! The first model failed in CI with "Concurrent write accesses to `UnsafeCell`": its two callbacks wrote the
+//! lent cell, and two entered callbacks (A enters, B enters, A writes, B writes) share the payload by `&T`, which
+//! the slot allows. The model was wrong, not the protocol; the callbacks read now. The unit test
+//! `the_close_waits_for_a_callback_that_is_inside` failed for a like reason of its own: it released the callback
+//! after the closing thread *began* (sent a message before calling `close`), so the callback could leave before
+//! the close cleared `live` and `close` rightly answered that nobody was inside. It now releases the callback
+//! once `live` is observed clear, which is after the closing read-modify-write and while the callback's count
+//! is still held.
 
 #[cfg(loom)]
 use loom::sync::atomic::{AtomicU64, Ordering};
@@ -148,7 +162,9 @@ impl<T: ?Sized> Guarded<T> {
     }
 
     /// Ends the operation: every callback that has not entered refuses from now on; waits (by yielding) for the
-    /// ones that have. Returns whether any was inside when the slot closed.
+    /// ones that have. Returns whether any was inside when the slot closed (a refused stale callback's count,
+    /// held for the length of one failed `enter`, can make it `true` once more than the callbacks that really
+    /// were inside: it is a count the app reads, not a proof).
     pub(crate) fn close(&self) -> bool {
         let mut word = self.state.load(Ordering::Relaxed);
         let closed = loop {
@@ -243,7 +259,6 @@ mod tests {
         let (entered_tx, entered_rx) = mpsc::channel();
         let (go_tx, go_rx) = mpsc::channel::<()>();
         let left = AtomicBool::new(false);
-        let (closing_tx, closing_rx) = mpsc::channel::<()>();
         let (slot, left) = (&slot, &left);
         std::thread::scope(|scope| {
             scope.spawn(move || {
@@ -255,7 +270,6 @@ mod tests {
             });
             entered_rx.recv().unwrap();
             scope.spawn(move || {
-                closing_tx.send(()).unwrap();
                 let was_inside = slot.close();
                 assert!(was_inside, "a callback was inside when the slot closed");
                 assert!(
@@ -263,7 +277,12 @@ mod tests {
                     "close returned before the callback left"
                 );
             });
-            closing_rx.recv().unwrap();
+            // Release the callback only once the close has cleared `live` (its read-modify-write is done, the
+            // callback's count is still held): otherwise the callback could leave before the close began, and
+            // `close` would rightly report that nobody was inside.
+            while slot.state.load(Ordering::Acquire) & LIVE != 0 {
+                std::thread::yield_now();
+            }
             go_tx.send(()).unwrap();
         });
     }
@@ -277,7 +296,8 @@ mod tests {
 
     use super::*;
 
-    /// What the model lends: a cell only the lender and an entered callback may touch, never both at once.
+    /// What the model lends: a cell the entered callbacks only read (they share the payload by `&T`, so they may
+    /// run together) and the lender writes only after the close, never both at once.
     struct Lent {
         data: UnsafeCell<u32>,
     }
@@ -289,9 +309,9 @@ mod tests {
     fn callback(slot: &Guarded<Lent>, generation: u32) -> bool {
         match slot.enter(generation) {
             Some(entry) => {
-                entry.payload().data.with_mut(|data| {
-                    // SAFETY: entered, so the lender does not touch it until this entry drops.
-                    unsafe { *data += 1 };
+                entry.payload().data.with(|data| {
+                    // SAFETY: entered, so the lender does not write it until this entry drops.
+                    let _ = unsafe { *data };
                 });
                 true
             }
@@ -299,9 +319,14 @@ mod tests {
         }
     }
 
-    /// A callback races the close: it is either inside (and the close waits, so its write is ordered before the
-    /// lender's) or refused. The lender then ends the payload's life, which loom reports if the callback's access
-    /// is not ordered before it.
+    /// Two callbacks race the open and the close: each is either inside (and the close waits, so its read is ordered before
+    /// the lender's write) or refused. Loom reports a race if a read is not ordered before the write, i.e. if
+    /// the close returned while a callback was inside, or a callback entered after the close saw zero.
+    ///
+    /// The first version of this model had the two callbacks *write* the cell, and loom reported "Concurrent
+    /// write accesses to `UnsafeCell`" for two entered callbacks writing together: the interleaving (A enters,
+    /// B enters, A writes, B writes) is allowed by the slot, which shares the payload by `&T`, so the model was
+    /// wrong, not the protocol. The callbacks read now.
     #[test]
     fn loom_a_callback_never_outlives_the_close() {
         loom::model(|| {
@@ -309,25 +334,29 @@ mod tests {
             let lent = Arc::new(Lent {
                 data: UnsafeCell::new(0),
             });
-            // SAFETY: closed; `lent` is kept alive by its `Arc` until after the close.
-            let generation = unsafe { slot.open(&*lent as *const Lent) };
+            // The callbacks start before `open` and name the first generation (always 1): `thread::spawn` is
+            // itself a synchronization edge, so a callback spawned after `open` would see the payload write
+            // whatever the slot's orderings are. Started first, each one's only way to the payload is `open`'s
+            // publish and its own `enter`.
             let callbacks: Vec<_> = (0..2)
                 .map(|_| {
                     let slot = Arc::clone(&slot);
-                    thread::spawn(move || callback(&slot, generation))
+                    thread::spawn(move || callback(&slot, 1))
                 })
                 .collect();
+            // SAFETY: closed; `lent` is kept alive by its `Arc` until after the close.
+            let generation = unsafe { slot.open(&*lent as *const Lent) };
+            assert_eq!(generation, 1);
             slot.close();
             // The lender takes the value back: an unordered callback access is a race here.
             // SAFETY: the close drained every callback.
             lent.data.with_mut(|data| unsafe { *data += 100 });
-            let entered = callbacks
-                .into_iter()
-                .map(|callback| u32::from(callback.join().unwrap()))
-                .sum::<u32>();
+            for callback in callbacks {
+                callback.join().unwrap();
+            }
             // SAFETY: every thread is joined.
             let seen = lent.data.with(|data| unsafe { *data });
-            assert_eq!(seen, 100 + entered, "each callback that entered wrote once");
+            assert_eq!(seen, 100);
         });
     }
 
