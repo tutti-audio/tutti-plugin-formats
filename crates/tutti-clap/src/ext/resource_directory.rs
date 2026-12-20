@@ -235,6 +235,9 @@ impl<C: Main> PluginResourceDirectory<'_, C> {
     /// an index below the count, answers a path that is not UTF-8, is longer than the bound or changes
     /// length between the two asks, or answers a path that is absolute, rooted or has a `..` component (the
     /// host may delete files by these paths, so a path leaving the directory is refused).
+    ///
+    /// The walk continues after an `Err` item: the next item is still read, so a caller that wants every
+    /// readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the first with `?`.
     pub fn files(&mut self) -> Files<'_> {
         let end = self.view.ext().get_files_count.map_or(0, |count| {
             // SAFETY: the plugin's own function, on the main thread.

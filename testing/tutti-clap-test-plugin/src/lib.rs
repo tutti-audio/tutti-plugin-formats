@@ -12,7 +12,11 @@
 //! - [`tutti_test_host_call`] makes an instance call the host from the calling thread;
 //! - [`discovery::tutti_test_set_discovery`] chooses which preset discovery factory ids it answers.
 //!
-//! Its extensions answer fixed data (see each `*_ext` function) and record what the host sent.
+//! Its extensions answer fixed data (see each `*_ext` function) and record what the host sent. In particular its
+//! parameters' values do not follow what the host sets: `params.get_value` answers a constant per parameter
+//! (id 7 `Gain` 0.25, id 9 `Mode` 2.0, id 11 `Hidden` -3.0), whatever a `ParamValue` event or a state load
+//! said. A test that checks a parameter event arrived reads what the plugin recorded (the test calls
+//! [`tutti_test_take_record`]) or the state it saved, never `params.value`.
 //!
 //! Each test copies the library to a path of its own and loads the copy, so every test has an image, and so
 //! the globals below, to itself.

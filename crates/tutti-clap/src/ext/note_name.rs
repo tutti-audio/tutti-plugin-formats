@@ -110,6 +110,9 @@ impl<'a, C: Main> PluginNoteName<'a, C> {
     /// An item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin has no `get`
     /// or answers false for an index below its count, a port, key or channel is neither `-1` nor in range, or
     /// the name is not UTF-8.
+    ///
+    /// The walk continues after an `Err` item: the next item is still read, so a caller that wants every
+    /// readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the first with `?`.
     #[must_use]
     pub fn note_names(&self) -> NoteNames<'_, 'a, C> {
         let len = self.view.ext().count.map_or(0, |count| {

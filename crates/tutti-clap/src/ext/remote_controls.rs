@@ -115,6 +115,9 @@ impl<'a, C: Main> PluginRemoteControls<'a, C> {
     /// An item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin has no `get`
     /// or answers false for an index below its count, a `page_id` is `CLAP_INVALID_ID`, or a name is not
     /// UTF-8.
+    ///
+    /// The walk continues after an `Err` item: the next item is still read, so a caller that wants every
+    /// readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the first with `?`.
     #[must_use]
     pub fn pages(&self) -> Pages<'_, 'a, C> {
         let len = self.view.ext().count.map_or(0, |count| {

@@ -24,6 +24,64 @@
 //!
 //! An event's header time is the [`Timed`](tutti_events::Timed) offset it travels with, so an
 //! [`Event`] holds the flags and the body.
+//!
+//! # Building a block's events without allocating
+//!
+//! The audio thread must not allocate, so a block's list is not a `Vec` made per block. Allocate one list
+//! with the thread, with room for the most events a block takes (the same number the activation reserved in
+//! its [`EventCapacity`]), and reuse it: `clear` keeps the room, and pushing below it allocates nothing. The
+//! main thread reaches the audio thread through a bounded queue that was allocated before the first block:
+//! any wait-free or lock-free queue that never allocates when it pushes or pops (a bounded
+//! `std::sync::mpsc::sync_channel` as below; an SPSC ring such as `rtrb` is the usual choice in production). A
+//! full queue refuses the push and gives the change back: the main thread retries or counts it, and never
+//! waits.
+//!
+//! ```
+//! use std::sync::mpsc::{self, Receiver};
+//! use tutti_clap::events::{Event, EventBody, ParamValue};
+//! use tutti_clap::tutti_events::{Events, EventsError, Timed};
+//! use tutti_clap::tutti_units::{ParamId, Samples};
+//!
+//! /// What the main thread sends: a change and the frame of the block it should land on, in time order.
+//! struct Change {
+//!     frame: usize,
+//!     id: ParamId,
+//!     value: f64,
+//! }
+//!
+//! /// Fills `items` (allocated once, with its capacity) from the queue, without allocating.
+//! fn fill(items: &mut Vec<Timed<Event<'static>>>, queue: &Receiver<Change>, frames: usize) {
+//!     items.clear();
+//!     while items.len() < items.capacity() {
+//!         let Ok(change) = queue.try_recv() else { break };
+//!         // Past the block's end the change lands on its last frame; a later change never sorts before it.
+//!         let at = Samples::new(change.frame.min(frames - 1));
+//!         items.push(Timed::new(
+//!             at,
+//!             Event::new(EventBody::ParamValue(ParamValue::new(change.id, change.value))),
+//!         ));
+//!     }
+//! }
+//!
+//! # fn main() -> Result<(), EventsError> {
+//! let (to_audio, queue) = mpsc::sync_channel(64); // allocated here, on the main thread
+//! let mut items = Vec::with_capacity(16); // allocated with the audio thread
+//!
+//! // Main thread: `try_send` never waits; a full queue gives the change back.
+//! let change = Change { frame: 10, id: ParamId::new(3), value: 0.25 };
+//! assert!(to_audio.try_send(change).is_ok());
+//!
+//! // Audio thread, each block:
+//! fill(&mut items, &queue, 64);
+//! let events = Events::new(&items, Samples::new(64))?;
+//! assert_eq!(events.len(), 1);
+//! // ... `Process::<f32>::new(frames).in_events(events)`
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! [`examples/realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/realtime_host.rs)
+//! runs this beside a real audio thread.
 
 use bitflags::bitflags;
 use tutti_midi1::channel_voice::NoteNumber;

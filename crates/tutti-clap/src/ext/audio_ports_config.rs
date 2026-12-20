@@ -153,6 +153,9 @@ impl<'a> PluginAudioPortsConfig<'a, Inactive> {
     ///
     /// An item is an [`ErrorKind::Malformed`] error when the plugin has no `get` or answers false for an
     /// index below its count, an id is `CLAP_INVALID_ID`, or a string is not UTF-8.
+    ///
+    /// The walk continues after an `Err` item: the next item is still read, so a caller that wants every
+    /// readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the first with `?`.
     #[must_use]
     pub fn configs(&self) -> Configs<'_, 'a> {
         let len = self.view.ext().count.map_or(0, |count| {

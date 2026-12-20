@@ -15,6 +15,24 @@
 //!   plugin asks of its host ([The host side](#the-host-side-a-poll-loop));
 //! - a binding of another format: a type of this crate is shared with no other plugin-format crate.
 //!
+//! # I want to...
+//!
+//! | I want to | Read |
+//! |---|---|
+//! | list the plugins of a `.clap` file | [Quick start](#quick-start) steps 1 and 2, [`examples/list_plugins.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/list_plugins.rs), [`PluginFactory::descriptors`](factory::plugin_factory::PluginFactory::descriptors) |
+//! | run a plugin on a block of audio | [Quick start](#quick-start), [`examples/offline_render.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/offline_render.rs), [`process`] |
+//! | build the audio buffers from the plugin's ports | [`ext::audio_ports`] ("Building the buffers") |
+//! | run a plugin in real time, on two threads | [A real-time host](#a-real-time-host), [Threads](#threads), [`examples/realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/realtime_host.rs) |
+//! | send a parameter change or a note to the audio thread without allocating | [`events`] ("Building a block's events without allocating"), [`examples/realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/realtime_host.rs) |
+//! | set, read and list parameters | [`ext::params`] |
+//! | save and load a plugin's state | [`ext::state`] |
+//! | open the plugin's window | [`ext::gui`] |
+//! | handle what a plugin asks of its host (restart, callback, rescan, ...) | [The host side: a poll loop](#the-host-side-a-poll-loop), [Acting on notices](#acting-on-notices), [`host`] |
+//! | restart a plugin (a sample-rate change, a `RESTART` notice) | [Acting on notices](#acting-on-notices) |
+//! | handle an error, or keep the plugin a failed call consumed | [Errors](#errors), [`Error`] |
+//! | know which thread may call what | [Threads](#threads), [`plugin`] |
+//! | depend on this crate | the repository README ("Installing") |
+//!
 //! # Quick start
 //!
 //! Load an effect, activate it, run a block of a sine wave through it and shut it down. This is the offline
@@ -34,8 +52,8 @@
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! # let path = tutti_clap_test_plugin::library_path();
-//! // 1. Open the library (`path` is a `.clap` file) and find its plugin factory. Loading runs the
-//! //    library's code: see "Trust" below.
+//! // 1. Open the library (`path` is the path of any `.clap` file: a `&str` or a `PathBuf`) and find its
+//! //    plugin factory. Loading runs the library's code: see "Trust" below.
 //! let entry = Entry::open(path)?;
 //! let factory = entry.plugin_factory().ok_or("the library has no plugins")?;
 //!
@@ -89,18 +107,23 @@
 //! # assert!((peak - 2.0 * in_peak).abs() < 1e-4, "the test plugin doubles its input");
 //!
 //! // 7. Let go of the role, then deactivate (it would be `Busy` while this thread holds it). Dropping the
-//! //    plugin deactivates and destroys it as well; `deactivate` and `close` say what went wrong.
+//! //    plugin deactivates and destroys it as well; `deactivate` and `close` say what went wrong. They
+//! //    hand the plugin back in their error, which makes it `!Send`: `?` works here because `main`
+//! //    returns `Box<dyn Error>`. Into `anyhow` or a `Box<dyn Error + Send + Sync>`, write
+//! //    `.map_err(tutti_clap::Error::from)?` (see "Errors" below).
 //! audio.stop_processing()?;
 //! drop(audio);
-//! let plugin = plugin.deactivate().map_err(|e| e.into_error())?;
-//! plugin.close().map_err(|e| e.into_error())?;
+//! let plugin = plugin.deactivate()?;
+//! plugin.close()?;
 //! # Ok(())
 //! # }
 //! ```
 //!
 //! The block runs only because the test plugin of this repository is a plugin that doubles its input: the
 //! doctest above loads it, so a plugin library must be built before the doctests run (see the repository
-//! README). [`examples/list_plugins.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/list_plugins.rs)
+//! README). The test plugin's parameters answer fixed values (`params.value` is the same whatever a
+//! parameter event set); it records what the host sent instead, so do not use it to check that an event
+//! arrived. [`examples/list_plugins.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/list_plugins.rs)
 //! and
 //! [`examples/offline_render.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/offline_render.rs)
 //! take the path of any `.clap` file.
@@ -181,6 +204,29 @@
 //! list is counted, never waited on. Drop the [`Processor`](plugin::Processor) on a control thread, after
 //! the stream stopped: it releases the activation's scratch if the plugin is already gone.
 //!
+//! **Two threads.** The whole arrangement, which
+//! [`examples/realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/realtime_host.rs)
+//! runs end to end against any `.clap` file:
+//!
+//! 1. The main thread makes the [`Host`](host::Host) with a [`with_notify`](host::Host::with_notify) wake
+//!    (a bounded channel's `try_send`, an eventfd write: nothing that allocates, locks or waits, because the
+//!    audio thread may raise it), creates the plugin, reads its ports and
+//!    [`activate`](plugin::Plugin::activate)s it. It keeps the `Plugin<Active>`, which is `!Send`.
+//! 2. It moves the [`Processor`](plugin::Processor) into the audio thread's closure. The closure calls
+//!    [`enter`](plugin::Processor::enter) once per block, and on its end **returns the `Processor`** (through
+//!    `JoinHandle::join`), so it is dropped on a control thread and can be handed to nothing else by accident.
+//! 3. The main thread polls ([the loop below](#the-host-side-a-poll-loop)) on the wake or on a short timeout.
+//!    Everything it does to the plugin meanwhile (parameters, state, gui, notices) is allowed while the audio
+//!    thread runs blocks: [the table under "Threads"](#what-may-run-while-another-thread-holds-the-role) says
+//!    which calls are.
+//! 4. To stop, it tells the audio thread to end (an `AtomicBool`), joins it to get the `Processor` back,
+//!    then [`deactivate`](plugin::Plugin::deactivate)s and [`close`](plugin::Plugin::close)s. `deactivate`
+//!    stops processing itself: the audio thread need not call
+//!    [`stop_processing`](plugin::AudioThread::stop_processing) first.
+//!
+//! A parameter change or a note reaches the audio thread through a queue the app allocated before the first
+//! block, and becomes the block's input events in a list that was allocated with the thread: see
+//! [Building a block's events without allocating](events#building-a-blocks-events-without-allocating).
 //! # Threads
 //!
 //! CLAP annotates every call `[main-thread]`, `[audio-thread]` or `[thread-safe]`; this crate checks the
@@ -198,6 +244,23 @@
 //! plugin hosted inside another application, or a test harness whose tests run on threads it spawned, makes it
 //! with the `unsafe` `new_unchecked`: that thread then acts as the main thread for as long as the marker
 //! lives. A [`Host`](host::Host) records its thread, and a plugin made with it is the main thread's.
+//!
+//! ## What may run while another thread holds the role
+//!
+//! While the audio thread holds the role (inside a block), the main thread keeps working. The binding takes the
+//! role's lock in the calls below only; it takes it in nothing else.
+//!
+//! | Main-thread call on a `Plugin<Active>` while another thread holds the role | Answer |
+//! |---|---|
+//! | the `[main-thread]` methods of the extension views (`params()` reads, `state()` save and load, `gui()`, `audio_ports()`, `latency()`, ...) | run at once: CLAP allows every `[main-thread]` call during `process`, and the binding adds no lock. What the plugin makes of a state save beside its own `process` is the plugin's rule |
+//! | [`take_notices`](plugin::Plugin::take_notices), [`next_host_event`](plugin::Plugin::next_host_event), [`on_main_thread`](plugin::Plugin::on_main_thread), [`update_track_info`](plugin::Plugin::update_track_info), the counters | run at once: they read what the callbacks recorded |
+//! | [`timers`](plugin::Plugin::timers), [`fds`](plugin::Plugin::fds) | run at once; while the guard lives, the plugin's own registration calls are refused and counted in [`refused_while_borrowed`](plugin::Plugin::refused_while_borrowed) |
+//! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. `Busy` only when the calling thread itself holds an [`AudioThread`](plugin::AudioThread) (the wait could never end) |
+//! | [`close`](plugin::Plugin::close) | **never waits**: gives the plugin back in a [`CloseError`] (`Busy`) while the role is held |
+//! | the calls of an inactive plugin (`flush`, port configuration, `activate`) | do not exist on a `Plugin<Active>`: the types remove them |
+//!
+//! The audio thread's own [`enter`](plugin::Processor::enter) never waits either: it answers `Busy` while the
+//! main thread is deactivating, and `Gone` after.
 //!
 //! The plugin is C code, and plugins commonly break CLAP's annotations. A plugin may call a host callback on
 //! any thread; the binding **records** what it can from any thread (a notice raised is a wait-free atomic
@@ -349,6 +412,89 @@
 //! trait's rustdoc names it. A [`HostGui`](ext::gui::HostGui) call made while another of its calls is running is not
 //! re-entered: it answers CLAP's fallback (`false`).
 //!
+//! # Acting on notices
+//!
+//! [`take_notices`](plugin::Plugin::take_notices) names what the plugin asks. What the app does for each
+//! [`Requests`](host::Requests) flag:
+//!
+//! | Notice | What the app does |
+//! |---|---|
+//! | `CALLBACK` | call [`on_main_thread`](plugin::Plugin::on_main_thread) on the main thread, once |
+//! | `RESTART` | deactivate and activate again: the recipe below |
+//! | `PROCESS` | the plugin is asleep ([`ProcessStatus::Sleep`](process::ProcessStatus::Sleep)) and wants blocks again: a host that runs blocks on a schedule has nothing to do; one that stops calling a sleeping plugin starts calling it |
+//! | `PARAMS_FLUSH` | the plugin has parameter changes to deliver and no block is coming: while active that means *run a block* (there is no main-thread flush on a `Plugin<Active>`), and while inactive call [`PluginParams::flush`](ext::params::PluginParams::flush) |
+//!
+//! **Restarting.** `deactivate` and `activate` consume the plugin, and the old [`Processor`](plugin::Processor)
+//! lives on the audio thread. So the app stores the plugin by state, in an enum it can take apart, and the
+//! transition is: end the audio thread's use of the `Processor` and get it back, `deactivate`, read the ports
+//! again (a restart may have changed them), `activate`, give the new `Processor` to the audio thread. A failed
+//! call hands the plugin back, so no arm loses it.
+//!
+//! ```no_run
+//! use tutti_clap::Error;
+//! use tutti_clap::events::EventCapacity;
+//! use tutti_clap::host::Requests;
+//! use tutti_clap::plugin::{Active, Inactive, Plugin, Processor};
+//! use tutti_clap::tutti_buffers::MaxBlock;
+//! use tutti_clap::tutti_units::{SampleRate, Samples};
+//!
+//! /// The plugin, in the state it is in. A transition takes it out by value and puts what comes back in.
+//! enum Slot {
+//!     Inactive(Plugin<Inactive>),
+//!     Active(Plugin<Active>),
+//!     /// Between two states, inside a transition.
+//!     Moving,
+//! }
+//!
+//! /// Restarts the plugin when it asked to.
+//! ///
+//! /// `end_audio` stops the audio thread's blocks and returns the `Processor` it held (a `join`);
+//! /// `start_audio` hands the new one over.
+//! fn restart_if_asked(
+//!     slot: &mut Slot,
+//!     rate: SampleRate,
+//!     max_block: MaxBlock,
+//!     end_audio: impl FnOnce() -> Processor,
+//!     start_audio: impl FnOnce(Processor),
+//! ) -> Result<(), Error> {
+//!     let Slot::Active(plugin) = std::mem::replace(slot, Slot::Moving) else {
+//!         return Ok(());
+//!     };
+//!     if !plugin.take_notices().requests.contains(Requests::RESTART) {
+//!         *slot = Slot::Active(plugin);
+//!         return Ok(());
+//!     }
+//!     let old = end_audio();
+//!     let mut inactive = match plugin.deactivate() {
+//!         Ok(inactive) => inactive,
+//!         Err(failed) => {
+//!             // Still active; the audio thread would need its `Processor` back to go on.
+//!             let (plugin, error) = failed.into_parts();
+//!             *slot = Slot::Active(plugin);
+//!             return Err(error);
+//!         }
+//!     };
+//!     drop(old); // on a control thread: the old activation is over
+//!     // Here: read `inactive.audio_ports()` again and size the buffers.
+//!     let _ = &mut inactive;
+//!     match inactive.activate(rate, Samples::new(1), max_block, EventCapacity::new(64, 4096)) {
+//!         Ok((plugin, processor)) => {
+//!             *slot = Slot::Active(plugin);
+//!             start_audio(processor);
+//!             Ok(())
+//!         }
+//!         Err(failed) => {
+//!             let (plugin, error) = failed.into_parts();
+//!             *slot = Slot::Inactive(plugin); // retry later, or drop it
+//!             Err(error)
+//!         }
+//!     }
+//! }
+//! ```
+//!
+//! [`examples/realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/realtime_host.rs)
+//! does the same with a real audio thread (run it with `restart` as its last argument to see one).
+//!
 //! # Errors
 //!
 //! Every fallible call returns [`Error`]: an [`Operation`] (which CLAP call), an [`ErrorKind`] (what sort of
@@ -380,6 +526,17 @@
 //! `into_error` drops it and keeps the [`Error`] (which is `Send + Sync`, so it goes into an
 //! `anyhow::Error`). Their `Display` says what did not happen and the cause is the `source`, so a chain
 //! printer shows each once.
+//!
+//! **`?` and the handback errors.** Each converts into [`Error`] (`From`), dropping the plugin, so:
+//!
+//! - in a function that returns [`Error`], write `plugin.activate(..)?`;
+//! - in one that returns `Box<dyn std::error::Error>`, `?` works on the handback error itself;
+//! - in one that returns `anyhow::Result` or `Box<dyn Error + Send + Sync>`, `?` cannot convert a `!Send`
+//!   error, and the compiler's message is long: write `.map_err(Error::from)?` (or `.map_err(|e|
+//!   e.into_error())?`) to drop the plugin and keep the cause. `?` makes one conversion, so it cannot go
+//!   through [`Error`] on its own.
+//!
+//! To keep the plugin (to retry a refused activation, say), take it with `into_inner` or `into_parts` first.
 //!
 //! ```
 //! # use tutti_clap::{ErrorKind, ActivateError};
@@ -453,7 +610,7 @@
 //! | Type | Crate | Made with |
 //! |---|---|---|
 //! | `SampleRate`, `Samples`, `Frame`, `ParamId`, `Seconds` | [`tutti_units`] | `SampleRate::new(48_000.0)` (an `Option`), `Samples::new(64)` |
-//! | `MaxBlock`, `ChannelCount`, `Planes`, `PlanesMut` | [`tutti_buffers`] | `MaxBlock::new(Samples::new(512))`, `PlanesMut::new(&mut data, ChannelCount::STEREO)` (planar: one plane per channel, back to back) |
+//! | `MaxBlock`, `ChannelCount`, `Planes`, `PlanesMut` | [`tutti_buffers`] | `MaxBlock::new(Samples::new(512))`; `ChannelCount::try_from(port.channel_count)` from a port scan (it has no `new`; `STEREO`, `from_count(u16)` and `clamped(usize)` exist too); `PlanesMut::new(&mut data, channels)` (planar: one plane per channel, back to back) |
 //! | `Events`, `Timed` | [`tutti_events`] | an event stream over a block's length ([`Process::in_events`](process::Process::in_events)) |
 //! | `MainThreadMarker` | [`tutti_rt_main_thread`] | `MainThreadMarker::new()` on the main thread |
 //!
@@ -465,7 +622,8 @@
 //!
 //! - **Typed values.** A quantity that has a `tutti_units` unit uses it (`Samples`, `Beat`, `Seconds`,
 //!   `ParamId`, ...). A field with no unit stays a bare number: a [`Transport`](events::Transport)'s `tempo`,
-//!   `tempo_inc` and `tsig_num`, a channel count.
+//!   `tempo_inc` and `tsig_num`, a channel count (`ChannelCount::try_from` turns the `u32` of an
+//!   [`AudioPortInfo`](ext::audio_ports::AudioPortInfo) into the buffer types' count).
 //! - **Ids.** Only a parameter's id has its own type (`tutti_units::ParamId`); every other CLAP id (ports,
 //!   configurations, pages, triggers) is an [`Id`](id::Id), a `u32` that is never `CLAP_INVALID_ID`.
 //! - **`new` and `from_raw`.** `new` checks a range and returns `Option` (or `Result`); `from_raw` takes the
@@ -480,7 +638,9 @@
 //! - **Names.** A setter is `with_x` on a builder (consuming) and the getter of the same value is `x()`.
 //!   Draft items are offered or named like the stable ones.
 //! - **Iterators.** A list a plugin reports (descriptors, ports, parameters) is a named iterator that is
-//!   `ExactSizeIterator + FusedIterator`; each item is a round trip to the plugin.
+//!   `ExactSizeIterator + FusedIterator`; each item is a round trip to the plugin, and an item may be an
+//!   `Err`: the walk continues after it, so `filter_map(Result::ok)` keeps the readable items where `?` in
+//!   a loop stops at the first.
 //!
 //! # Feature flags
 //!

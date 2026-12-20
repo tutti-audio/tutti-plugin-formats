@@ -18,8 +18,12 @@ for descriptor in factory.descriptors() {
 # Ok::<(), tutti_clap::Error>(())
 ```
 
-The crate documentation has the full lifecycle, the threading model, the host-side poll loop, the error table and a
-runnable first host. See `examples/list_plugins.rs` and `examples/offline_render.rs`.
+The crate documentation has an "I want to..." index, the full lifecycle, the threading model, the host-side poll loop,
+how to act on a plugin's requests (restart included), the error table and a runnable first host. See
+`examples/list_plugins.rs`, `examples/offline_render.rs` and the two-thread `examples/realtime_host.rs`.
+
+Not yet on crates.io: depend on the repository by commit, with Rust 1.100 or newer (edition 2024); see "Installing" in
+the [repository README](https://github.com/tutti-audio/tutti-plugin-formats#installing).
 
 Loading a plugin library runs its code: the binding makes every call checkable from safe Rust, but cannot make a
 plugin's own code safe.

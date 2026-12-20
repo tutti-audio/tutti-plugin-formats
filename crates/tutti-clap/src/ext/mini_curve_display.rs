@@ -307,6 +307,9 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
     /// ([`ErrorKind::Refused`]), a name is not UTF-8 or the plugin has no `get_axis_name`
     /// ([`ErrorKind::Malformed`]). The iterator's length is the number of curves the plugin wants painted:
     /// 0 when it has no `get_curve_count`.
+    ///
+    /// The walk continues after an `Err` item: the next item is still read, so a caller that wants every
+    /// readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the first with `?`.
     pub fn axis_names(&mut self) -> AxisNames<'_> {
         let end = self.curve_count();
         AxisNames {

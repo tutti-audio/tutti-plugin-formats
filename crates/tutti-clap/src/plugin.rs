@@ -519,7 +519,7 @@ struct Inner {
 ///         EventCapacity::new(16, 0),
 ///     )?;
 ///     drop(processor); // the audio side is done: `deactivate` ends the activation
-///     Ok(active.deactivate().map_err(|e| e.into_error())?)
+///     Ok(active.deactivate()?) // `?` here: `Box<dyn Error>` takes the error that hands the plugin back
 /// }
 /// # let _ = cycle;
 /// ```
@@ -878,6 +878,10 @@ impl<S: State> Plugin<S> {
     ///
     /// A [`CloseError`] giving the plugin back ([`ErrorKind::Busy`]) while another thread holds its
     /// [`AudioThread`], or this one does, or a background job is in flight: retry later.
+    ///
+    /// `CloseError` is `!Send`: in a function that returns [`Error`], `?` converts it (dropping the plugin,
+    /// which is then dropped here and waits as `Drop` does); into `anyhow` or `Box<dyn Error + Send + Sync>`
+    /// write `.map_err(Error::from)?`; to retry use [`into_inner`](CloseError::into_inner).
     ///
     /// # Examples
     ///
@@ -1508,6 +1512,11 @@ impl Plugin<Inactive> {
     /// [`ErrorKind::Refused`] when the plugin's `activate` returns false, [`ErrorKind::Malformed`] when its
     /// ports cannot be read or one declares more channels than a buffer holds.
     ///
+    /// `ActivateError` is `!Send` (it holds the plugin). In a function that returns [`Error`], `?` converts it
+    /// (`From`, dropping the plugin); into `anyhow` or `Box<dyn Error + Send + Sync>` write
+    /// `.map_err(Error::from)?`, or `.map_err(ActivateError::into_error)?`; to keep the plugin use
+    /// [`into_inner`](ActivateError::into_inner) or [`into_parts`](ActivateError::into_parts) first.
+    ///
     /// # Examples
     ///
     /// A refused activation gives the inactive plugin back, so the app can try again:
@@ -1676,6 +1685,10 @@ impl Plugin<Active> {
     ///
     /// Gives the plugin back with [`ErrorKind::Busy`] when this thread itself holds an [`AudioThread`] of
     /// this plugin, because the wait could never end.
+    ///
+    /// `DeactivateError` is `!Send`: in a function that returns [`Error`], `?` converts it (dropping the
+    /// plugin); into `anyhow` or `Box<dyn Error + Send + Sync>` write `.map_err(Error::from)?`; to keep the
+    /// plugin use [`into_inner`](DeactivateError::into_inner) or [`into_parts`](DeactivateError::into_parts).
     ///
     /// # Examples
     ///

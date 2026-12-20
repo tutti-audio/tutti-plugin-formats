@@ -22,6 +22,42 @@
 //! ([`AudioPortsRescan::NAMES`]) and the app reads them right away; any other change needs the plugin
 //! deactivated first. The view carries `[main-thread]` calls and is `!Send`.
 //!
+//! # Building the buffers
+//!
+//! `process` takes one buffer per port, positional (input slot `i` is input port `i`), planar, with the port's
+//! channel count. [`AudioPortInfo::channel_count`] is a bare `u32`, and the buffer types take a
+//! [`ChannelCount`](tutti_buffers::ChannelCount) (which has no `new`: it has `STEREO`, `from_count`, `clamped` and
+//! `TryFrom<u32>`), so the scan feeds the buffers like this:
+//!
+//! ```no_run
+//! use tutti_clap::ext::audio_ports::Direction;
+//! use tutti_clap::plugin::{Inactive, Plugin};
+//! use tutti_clap::tutti_buffers::ChannelCount;
+//!
+//! /// One planar buffer of silence per output port, sized for `frames` frames per channel.
+//! fn output_buffers(
+//!     plugin: &mut Plugin<Inactive>,
+//!     frames: usize,
+//! ) -> Result<Vec<(ChannelCount, Vec<f32>)>, Box<dyn std::error::Error>> {
+//!     let Some(ports) = plugin.audio_ports() else {
+//!         return Ok(Vec::new());
+//!     };
+//!     ports
+//!         .ports(Direction::Output)
+//!         .map(|port| {
+//!             let count = port?.channel_count;
+//!             let channels = ChannelCount::try_from(count).map_err(|_| format!("{count} channels"))?;
+//!             Ok((channels, vec![0.0; channels.count() * frames]))
+//!         })
+//!         .collect()
+//! }
+//! // Each buffer is then `PlanesMut::new(&mut data, channels)` in an `AudioBufferMut::from`.
+//! # let _ = output_buffers;
+//! ```
+//!
+//! [`examples/offline_render.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/offline_render.rs)
+//! does this for inputs and outputs.
+//!
 //! # Port types and in-place pairs
 //!
 //! [`AudioPortInfo::port_type`] is [`PortType::Mono`] or [`PortType::Stereo`] for one or two channels, and

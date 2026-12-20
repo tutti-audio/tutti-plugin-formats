@@ -194,6 +194,9 @@ impl<'a> PluginFactory<'a> {
     /// mandatory, is null or blank; [`ErrorKind::Incompatible`](crate::ErrorKind::Incompatible) when the
     /// descriptor's `clap_version` is not one a host may use
     /// ([`Error::plugin_version`](crate::Error::plugin_version) has it).
+    ///
+    /// The walk continues after an `Err` item: the next item is still read, so a caller that wants every
+    /// readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the first with `?`.
     #[must_use]
     pub fn descriptors(&self) -> PluginDescriptors<'_, 'a> {
         // SAFETY: the factory's own function with its own pointer; CLAP makes it thread-safe.
@@ -240,7 +243,9 @@ impl<'a> PluginFactory<'a> {
     /// use tutti_clap::host::{Host, HostInfo};
     /// use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
     ///
-    /// # fn demo(main: MainThreadMarker) -> Result<(), tutti_clap::Error> {
+    /// # fn demo() -> Result<(), Box<dyn std::error::Error>> {
+    /// // The proof that this is the main thread: make it where the app's main-thread code starts.
+    /// let main = MainThreadMarker::new().ok_or("not on the main thread")?;
     /// let entry = Entry::open("/usr/lib/clap/example.clap")?;
     /// let factory = entry.plugin_factory().expect("a plugin factory");
     /// let host = Host::new(main, &HostInfo::new("my-host", "0.1"))?;

@@ -196,6 +196,10 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
     /// The input events: sorted, each inside the block, and the view made for this block's length. Build it
     /// with `Events::new(&items, frames)` over a slice of `Timed<Event>`; a view made for another length is
     /// refused (`InvalidInput`).
+    ///
+    /// On the audio thread the slice is a list allocated once and reused (`clear`, then push below its
+    /// capacity), never a `Vec` made per block: see
+    /// [Building a block's events without allocating](crate::events#building-a-blocks-events-without-allocating).
     #[must_use]
     pub fn in_events(mut self, events: Events<'a, Event<'a>>) -> Self {
         self.in_events = Some(events);

@@ -192,6 +192,9 @@ impl<'a> PresetDiscoveryFactory<'a> {
     /// An item is an [`ErrorKind::Malformed`] error when `get_descriptor` returns null for an index below
     /// the count, a string of the descriptor is not UTF-8, or it has no id or name; invalid text is never
     /// repaired.
+    ///
+    /// The walk continues after an `Err` item: the next item is still read, so a caller that wants every
+    /// readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the first with `?`.
     #[must_use]
     pub fn descriptors(&self) -> ProviderDescriptors<'_, 'a> {
         // SAFETY: the factory's own function with its own pointer; CLAP makes it thread-safe.
