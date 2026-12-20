@@ -58,7 +58,7 @@ fn a_plugin_goes_through_every_state_and_back_with_only_legal_calls() {
         audio.start_processing().unwrap();
         audio.stop_processing().unwrap();
     }
-    let (plugin, refusal) = plugin.deactivate().unwrap();
+    let (plugin, refusal) = plugin.deactivate().unwrap().into_parts();
     assert!(refusal.is_none());
     let plugin = plugin.configure::<f64>(setup()).unwrap();
     plugin.close().unwrap();
@@ -277,7 +277,7 @@ fn a_refused_setactive_false_still_yields_the_plugin_set_up_and_the_refusal() {
         lib,
     } = rig::<f32>(GAIN_CLASS);
     lib.set_result(call::SET_ACTIVE, kResultFalse);
-    let (plugin, refusal) = plugin.deactivate().unwrap();
+    let (plugin, refusal) = plugin.deactivate().unwrap().into_parts();
     let refusal = refusal.expect("the plugin refused");
     assert_eq!(refusal.kind(), ErrorKind::Refused);
     assert_eq!(refusal.operation(), Operation::Deactivate);
@@ -436,7 +436,7 @@ fn enter_after_deactivation_and_after_the_plugin_is_gone_answers_gone() {
         plugin,
         lib: _lib,
     } = rig::<f32>(GAIN_CLASS);
-    let (plugin, refusal) = plugin.deactivate().unwrap();
+    let (plugin, refusal) = plugin.deactivate().unwrap().into_parts();
     assert!(refusal.is_none());
     let gone = processor.enter().unwrap_err();
     assert_eq!(gone.kind(), ErrorKind::Gone);
@@ -457,7 +457,7 @@ fn deactivating_a_processing_plugin_stops_it_first() {
         audio.start_processing().unwrap();
     }
     let _ = lib.records();
-    let (_plugin, refusal) = plugin.deactivate().unwrap();
+    let (_plugin, refusal) = plugin.deactivate().unwrap().into_parts();
     assert!(refusal.is_none());
     let records = lib.records();
     let calls = calls_of(

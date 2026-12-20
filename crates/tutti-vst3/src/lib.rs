@@ -143,7 +143,7 @@
 //! //    `.map_err(tutti_vst3::Error::from)?` (see "Errors" below).
 //! audio.stop_processing()?;
 //! drop(audio);
-//! let (plugin, refusal) = plugin.deactivate()?;
+//! let (plugin, refusal) = plugin.deactivate()?.into_parts();
 //! assert!(refusal.is_none(), "the plugin accepted setActive(false)");
 //! plugin.close()?;
 //! # Ok(())
@@ -610,7 +610,7 @@
 //!     };
 //!     let old = end_audio();
 //!     let (mut set_up, refusal) = match plugin.deactivate() {
-//!         Ok(done) => done,
+//!         Ok(done) => done.into_parts(),
 //!         Err(failed) => {
 //!             // Still active; the audio thread would need its `Processor` back to go on.
 //!             let (plugin, error) = failed.into_parts();

@@ -21,7 +21,7 @@
 //!
 //! [`propose_arrangements`](crate::plugin::Plugin::propose_arrangements) offers the plugin a
 //! [`SpeakerMask`] per audio bus, one for each input and output bus the plugin has. The answer is
-//! [`Arrangement::Accepted`] (the plugin now has the proposal) or [`Arrangement::Adapted`] (the plugin kept or
+//! [`ProposalReply::Accepted`] (the plugin now has the proposal) or [`ProposalReply::Adapted`] (the plugin kept or
 //! chose other arrangements: read them back with
 //! [`bus_arrangement`](crate::plugin::Plugin::bus_arrangement), and propose again or accept them). An
 //! arrangement whose channel count differs from its bus's channels cannot be activated.
@@ -49,13 +49,13 @@
 //!
 //! ```no_run
 //! # use tutti_vst3::plugin::{Inactive, Plugin};
-//! # use tutti_vst3::bus::{Arrangement, Direction};
+//! # use tutti_vst3::bus::{ProposalReply, Direction};
 //! # use tutti_vst3::id::SpeakerMask;
 //! # fn demo(mut plugin: Plugin<Inactive>) -> Result<(), tutti_vst3::Error> {
 //! let stereo = [SpeakerMask::STEREO];
 //! match plugin.propose_arrangements(&stereo, &stereo)? {
-//!     Arrangement::Accepted => {}
-//!     Arrangement::Adapted => {
+//!     ProposalReply::Accepted => {}
+//!     ProposalReply::Adapted => {
 //!         // The plugin kept its own: read it back.
 //!         let _ = plugin.bus_arrangement(Direction::Output, 0)?;
 //!     }
@@ -215,7 +215,7 @@ impl RoutingInfo {
 /// The plugin's answer to [`propose_arrangements`](crate::plugin::Plugin::propose_arrangements).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum Arrangement {
+pub enum ProposalReply {
     /// The plugin accepted the proposal (`kResultTrue`): its buses have the proposed arrangements.
     Accepted,
     /// The plugin did not accept the proposal and adapted its own buses (`kResultFalse`, header

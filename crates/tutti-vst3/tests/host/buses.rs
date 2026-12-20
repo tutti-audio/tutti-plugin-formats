@@ -1,7 +1,7 @@
 //! Bus discovery, arrangements, activation, routing, latency, tail and the presentation latency.
 
 use tutti_units::{Latency, Samples};
-use tutti_vst3::bus::{Arrangement, BusFlags, BusType, Direction, MediaType, RoutingInfo};
+use tutti_vst3::bus::{BusFlags, BusType, Direction, MediaType, ProposalReply, RoutingInfo};
 use tutti_vst3::id::SpeakerMask;
 use tutti_vst3::process::Tail;
 use tutti_vst3::{ErrorKind, Operation};
@@ -159,7 +159,7 @@ fn an_arrangement_the_plugin_takes_is_accepted_and_one_it_does_not_is_adapted() 
             &[SpeakerMask::MONO],
         )
         .unwrap();
-    assert_eq!(accepted, Arrangement::Accepted);
+    assert_eq!(accepted, ProposalReply::Accepted);
     assert_eq!(
         plugin.bus_arrangement(Direction::Input, 1).unwrap(),
         SpeakerMask::STEREO
@@ -183,7 +183,7 @@ fn an_arrangement_the_plugin_takes_is_accepted_and_one_it_does_not_is_adapted() 
         plugin
             .propose_arrangements(&[odd, SpeakerMask::MONO], &[SpeakerMask::STEREO])
             .unwrap(),
-        Arrangement::Adapted
+        ProposalReply::Adapted
     );
     let records = lib.of_kind(kind::SET_BUS_ARRANGEMENTS);
     // The buses counted: inputs | outputs << 16.
@@ -212,7 +212,7 @@ fn a_proposal_the_plugin_refuses_or_answers_badly_is_an_error() {
     lib.set_result(call::SET_BUS_ARRANGEMENTS, NO_OVERRIDE);
     assert_eq!(
         plugin.propose_arrangements(&stereo, &out).unwrap(),
-        Arrangement::Accepted
+        ProposalReply::Accepted
     );
 }
 

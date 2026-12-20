@@ -57,6 +57,10 @@ use std::fmt;
 use crate::plugin::{Active, Plugin, SetUp, State};
 
 /// The VST 3 call, or the group of calls, an [`Error`] is about.
+///
+/// A variant is named for what it does, verb first for an action on the plugin (`Activate`, `SetIoMode`,
+/// `ActivateBus`) and by its subject first for a group of reads or writes of one thing (`ViewCreate`,
+/// `StateSave`, `ParamsInfo`); `Display` always says the action in words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -101,8 +105,6 @@ pub enum Operation {
     SetPresentationLatency,
     /// Reading the latency or the tail.
     Latency,
-    /// Reading the process-context requirements.
-    ContextRequirements,
     /// Reading a parameter's description (`getParameterCount`, `getParameterInfo`).
     ParamsInfo,
     /// Reading a parameter's value (`getParamNormalized`).
@@ -200,7 +202,6 @@ impl fmt::Display for Operation {
             Self::Close => "close the plugin",
             Self::SetPresentationLatency => "set the presentation latency",
             Self::Latency => "read the latency or the tail",
-            Self::ContextRequirements => "read the process-context requirements",
             Self::ParamsInfo => "read a parameter",
             Self::ParamsValue => "read a parameter's value",
             Self::ParamsSetValue => "set a parameter's value",
@@ -259,7 +260,8 @@ pub enum ErrorKind {
     AlreadyProcessing,
     /// The caller's argument is not valid, and the plugin was not called.
     InvalidInput,
-    /// The module or the plugin is not one this binding can use; the error may carry the plugin's version.
+    /// The library is not a VST 3 module this binding can use (no entry or exit hook, no `GetPluginFactory`). It ends
+    /// `Module::open` before any factory exists, so there is no plugin version to name.
     Incompatible,
     /// The class, bus or parameter named does not exist.
     NotFound,
@@ -465,71 +467,15 @@ move_error! {
     DeactivateError<>, Active, "the plugin was not deactivated"
 }
 
-/// A close that did not happen: the plugin, and why.
-///
-/// [`Plugin::close`] consumes the plugin and never waits, so while another thread holds its
-/// [`AudioThread`](crate::plugin::AudioThread) (or this one does) it gives the plugin back here: retry later.
-/// The cause is an [`ErrorKind::Busy`] error with [`Operation::Close`].
-///
-/// `Display` says what did not happen and the cause is the [source](StdError::source). It holds a
-/// [`Plugin`], so it is `!Send`: [`into_error`](Self::into_error) drops the plugin and keeps the cause, an
-/// [`Error`], which is `Send + Sync`.
-pub struct CloseError<S: State> {
-    pub(crate) plugin: Plugin<S>,
-    pub(crate) error: Error,
-}
-
-impl<S: State> fmt::Debug for CloseError<S> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CloseError")
-            .field("plugin", &self.plugin)
-            .field("error", &self.error)
-            .finish()
-    }
-}
-
-impl<S: State> CloseError<S> {
-    /// The plugin, still open.
-    #[must_use]
-    pub fn into_inner(self) -> Plugin<S> {
-        self.plugin
-    }
-
-    /// The plugin and the cause.
-    #[must_use]
-    pub fn into_parts(self) -> (Plugin<S>, Error) {
-        (self.plugin, self.error)
-    }
-
-    /// The cause, dropping the plugin.
-    #[must_use]
-    pub fn into_error(self) -> Error {
-        self.error
-    }
-
-    /// The cause.
-    #[must_use]
-    pub fn error(&self) -> &Error {
-        &self.error
-    }
-}
-
-/// Drops the plugin and keeps the cause, as [`CloseError::into_error`]; use [`CloseError::into_parts`] to
-/// keep the plugin. It makes `?` work in a function that returns [`Error`].
-impl<S: State> From<CloseError<S>> for Error {
-    fn from(failed: CloseError<S>) -> Self {
-        failed.into_error()
-    }
-}
-
-impl<S: State> fmt::Display for CloseError<S> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the plugin was not closed")
-    }
-}
-
-impl<S: State> StdError for CloseError<S> {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        Some(&self.error)
-    }
+move_error! {
+    /// A close that did not happen: the plugin, and why.
+    ///
+    /// [`Plugin::close`] consumes the plugin and never waits, so while another thread holds its
+    /// [`AudioThread`](crate::plugin::AudioThread) (or this one does) it gives the plugin back here: retry later.
+    /// The cause is an [`ErrorKind::Busy`] error with [`Operation::Close`].
+    ///
+    /// `Display` says what did not happen and the cause is the [source](StdError::source). It holds a
+    /// [`Plugin`], so it is `!Send`: [`into_error`](Self::into_error) drops the plugin and keeps the cause, an
+    /// [`Error`], which is `Send + Sync`.
+    CloseError<S: State>, S, "the plugin was not closed"
 }

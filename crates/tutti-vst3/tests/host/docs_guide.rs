@@ -263,3 +263,16 @@ fn what_the_plugin_writes_past_the_activation_capacity_is_refused_to_it_and_coun
     assert_eq!(out_events.len(), 1);
     assert_eq!(processor.refused_events(), Losses::refused(1));
 }
+
+#[test]
+fn a_host_name_that_is_empty_or_over_127_units_is_invalid_input() {
+    use tutti_vst3::host::Host;
+    for name in [String::new(), "x".repeat(128)] {
+        let error = Host::new(marker(), &name).err().expect("refused");
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert_eq!(error.operation(), Operation::CreateHost);
+    }
+    assert!(Host::new(marker(), &"x".repeat(127)).is_ok());
+    // Units, not bytes: 127 two-byte characters fit.
+    assert!(Host::new(marker(), &"\u{e9}".repeat(127)).is_ok());
+}

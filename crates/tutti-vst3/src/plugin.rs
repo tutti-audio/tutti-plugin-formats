@@ -80,7 +80,7 @@ use tutti_vst3_sys::{ComPtr, ComRef, ComWrapper};
 
 use crate::audio_buffer::{AudioInput, SilenceFlags};
 use crate::bus::{
-    Arrangement, BusFlags, BusInfo, BusLayout, BusType, Direction, IoMode, MediaType, RoutingInfo,
+    BusFlags, BusInfo, BusLayout, BusType, Direction, IoMode, MediaType, ProposalReply, RoutingInfo,
 };
 use crate::callbacks::{
     ConnectionProxy, ContextObject, Handler, HostContext, MainState, Plain, WithExchange,
@@ -149,19 +149,48 @@ pub trait State: sealed::Sealed {}
 pub trait Main: State {}
 
 /// The states before activation: bus queries are allowed. Sealed.
-pub trait Pre: Main {}
+pub trait PreActive: Main {}
 
 /// The state after creation: initialized and connected; `setupProcessing` has not run.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct Inactive;
+/// What [`Plugin::deactivate`] gives back: the plugin as [`SetUp`], and the refusal when the plugin answered
+/// `setActive(false)` with anything but `kResultOk` (the plugin is deactivated all the same).
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Deactivated {
+    plugin: Plugin<SetUp>,
+    refusal: Option<Error>,
+}
+
+impl Deactivated {
+    /// The plugin, set up and inactive.
+    #[must_use]
+    pub fn into_plugin(self) -> Plugin<SetUp> {
+        self.plugin
+    }
+
+    /// The plugin and the refusal of `setActive(false)`, if the plugin made one.
+    #[must_use]
+    pub fn into_parts(self) -> (Plugin<SetUp>, Option<Error>) {
+        (self.plugin, self.refusal)
+    }
+
+    /// The refusal of `setActive(false)`, if the plugin made one.
+    #[must_use]
+    pub fn refusal(&self) -> Option<&Error> {
+        self.refusal.as_ref()
+    }
+}
+
 /// The state after `setupProcessing` (Setup Done): the plugin can be activated.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct SetUp;
 /// The state after `setActive(true)`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct Active;
 /// The audio-thread context of a view of the plugin (the audio thread holds the role).
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct Audio;
 
 impl sealed::Sealed for Inactive {}
@@ -175,8 +204,8 @@ impl State for Audio {}
 impl Main for Inactive {}
 impl Main for SetUp {}
 impl Main for Active {}
-impl Pre for Inactive {}
-impl Pre for SetUp {}
+impl PreActive for Inactive {}
+impl PreActive for SetUp {}
 
 /// A borrowed pointer to the plugin's `IAudioProcessor`, owned by the `Inner` that outlives the role's use of
 /// it.
@@ -1483,7 +1512,7 @@ impl Iterator for Buses<'_> {
 impl ExactSizeIterator for Buses<'_> {}
 impl std::iter::FusedIterator for Buses<'_> {}
 
-impl<S: Pre> Plugin<S> {
+impl<S: PreActive> Plugin<S> {
     /// The buses of `media` and `direction`: `len` is `getBusCount` read once; an item the plugin refuses
     /// is that item's `Err` and the walk goes on.
     ///
@@ -1589,8 +1618,8 @@ impl<S: Pre> Plugin<S> {
         self.inner.arrangement(direction, index)
     }
 
-    /// Offers the plugin an arrangement per audio bus (`setBusArrangements`): [`Arrangement::Accepted`] when
-    /// it took them, [`Arrangement::Adapted`] when it kept or chose others.
+    /// Offers the plugin an arrangement per audio bus (`setBusArrangements`): [`ProposalReply::Accepted`] when
+    /// it took them, [`ProposalReply::Adapted`] when it kept or chose others.
     ///
     /// # Errors
     ///
@@ -1601,7 +1630,7 @@ impl<S: Pre> Plugin<S> {
         &mut self,
         inputs: &[SpeakerMask],
         outputs: &[SpeakerMask],
-    ) -> Result<Arrangement, Error> {
+    ) -> Result<ProposalReply, Error> {
         let (Ok(ni), Ok(no)) = (
             int32::try_from(inputs.len()),
             int32::try_from(outputs.len()),
@@ -1631,8 +1660,8 @@ impl<S: Pre> Plugin<S> {
                 .setBusArrangements(ins.as_mut_ptr(), ni, outs.as_mut_ptr(), no)
         };
         match read(r) {
-            Reading::Ok => Ok(Arrangement::Accepted),
-            Reading::False => Ok(Arrangement::Adapted),
+            Reading::Ok => Ok(ProposalReply::Accepted),
+            Reading::False => Ok(ProposalReply::Adapted),
             _ => Err(refusal(
                 Operation::SetBusArrangements,
                 r,
@@ -1819,16 +1848,19 @@ impl Plugin<Active> {
     /// Deactivates the plugin: takes the role itself, so no block is running, stops processing if it is on
     /// and calls `setActive(false)`.
     ///
-    /// A refused `setActive(false)` still yields the plugin: it comes back as [`SetUp`] and the refusal
-    /// ([`ErrorKind::Refused`], `Operation::Deactivate`) comes beside it.
+    /// A refused `setActive(false)` still yields the plugin: it comes back as [`SetUp`] in the [`Deactivated`]
+    /// and the refusal ([`ErrorKind::Refused`], `Operation::Deactivate`) comes beside it.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::Busy`] when the calling thread holds an [`AudioThread`] of this plugin.
-    pub fn deactivate(self) -> Result<(Plugin<SetUp>, Option<Error>), DeactivateError> {
+    pub fn deactivate(self) -> Result<Deactivated, DeactivateError> {
         let mut this = self;
         match this.inner.deactivate(true, None) {
-            Ok(refusal) => Ok((this.cast(), refusal)),
+            Ok(refusal) => Ok(Deactivated {
+                plugin: this.cast(),
+                refusal,
+            }),
             Err(error) => Err(DeactivateError {
                 plugin: this,
                 error,

@@ -142,7 +142,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         plugin.host_events_lost().total(),
         plugin.misthreaded()
     );
-    let (plugin, refusal) = plugin.deactivate().map_err(|error| error.into_error())?;
+    let (plugin, refusal) = plugin
+        .deactivate()
+        .map_err(|error| error.into_error())?
+        .into_parts();
     if let Some(refusal) = refusal {
         println!("the plugin refused to deactivate: {refusal}");
     }
