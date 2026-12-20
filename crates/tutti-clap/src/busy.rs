@@ -62,9 +62,11 @@ mod tests {
         if !slot.busy.claim() {
             return false;
         }
+        // Relaxed on purpose: the count catches two holders by atomicity alone and orders nothing, so the
+        // only edge between one holder's write and the next is the claim and the release under test.
         assert_eq!(
             slot.holders
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst),
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             0,
             "two holders"
         );
@@ -73,7 +75,7 @@ mod tests {
             unsafe { *data += 1 };
         });
         slot.holders
-            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         slot.busy.release();
         true
     }
