@@ -1,7 +1,7 @@
 //! VST 3's side of ARA: the main factory classes, the component's entry points and the bind.
 //!
-//! * [`ara_classes`] lists a module's ARA main factory classes, each paired with the audio class of the same
-//!   name, and [`ara_factory`] gives the [`Factory`] of one.
+//! * [`factories`] lists a module's ARA main factory classes, each paired with the audio class of the same
+//!   name ([`AraFactories::classes`]), and [`AraFactories::for_class`] gives the [`Factory`] of one.
 //! * [`bind`] binds a not-yet-configured component to a [`DocumentController`] and gives its [`Bound`].
 //! * [`playback_renderer`] and [`playback_renderer_set_up`] make the playback renderer view over the borrow of the
 //!   plug-in in its not-active type.
@@ -9,7 +9,7 @@
 //! # The module outlives what it made
 //!
 //! The `IMainFactory` object that gave `getFactory` must live "throughout the lifetime of the object that provided
-//! it", longer than the `ARAFactory` is read: the [`Factory`] made by [`ara_factory`] keeps a clone of the
+//! it", longer than the `ARAFactory` is read: the [`Factory`] made by [`AraFactories::for_class`] keeps a clone of the
 //! [`Module`] **and** the object, and releases the object (on the main thread, as COM `Release` runs plug-in
 //! code) before the module can unload. The module's own rule does the rest: a `Module` stays loaded while a clone
 //! lives, so the [`Initialized`](crate::Initialized) and every controller made from the factory keep the
@@ -139,13 +139,25 @@ impl AraClass {
     }
 }
 
+/// The ARA classes of a VST 3 module: each main factory class (category `ARA Main Factory Class`) that has an
+/// audio class of the same name, and the [`Factory`] of each.
+///
+/// It keeps the module loaded, and so does every [`Factory`] it gives. The CLAP side's equal is the `AraFactories`
+/// of the `clap` glue, whose lookup is by plug-in id; a VST 3 plug-in is found by the class pair, which
+/// [`classes`](Self::classes) lists.
+#[derive(Clone, Debug)]
+pub struct AraFactories {
+    module: Module,
+    classes: Vec<AraClass>,
+}
+
 /// The ARA classes of `module`: each main factory class (category `ARA Main Factory Class`) that has an audio
 /// class of the same name.
 ///
 /// # Errors
 ///
 /// The module's own errors when its factory cannot be read.
-pub fn ara_classes(module: &Module, main: MainThreadMarker) -> Result<Vec<AraClass>, Error> {
+pub fn factories(module: &Module, main: MainThreadMarker) -> Result<AraFactories, Error> {
     const CALL: &str = "list the module's ARA classes";
     let factory = module.factory(main);
     let infos = factory
@@ -160,7 +172,7 @@ pub fn ara_classes(module: &Module, main: MainThreadMarker) -> Result<Vec<AraCla
             )
         })?;
     let main_category = sys::kARAMainFactoryClass.to_str().unwrap_or_default();
-    Ok(infos
+    let classes = infos
         .iter()
         .filter(|class| matches!(&class.category, Category::Other(text) if text == main_category))
         .filter_map(|class| {
@@ -173,7 +185,93 @@ pub fn ara_classes(module: &Module, main: MainThreadMarker) -> Result<Vec<AraCla
                     audio_class: audio.id,
                 })
         })
-        .collect())
+        .collect();
+    Ok(AraFactories {
+        module: module.clone(),
+        classes,
+    })
+}
+
+impl AraFactories {
+    /// The module's ARA classes, each main factory class with the audio class to create instances of.
+    #[must_use]
+    pub fn classes(&self) -> &[AraClass] {
+        &self.classes
+    }
+
+    /// How many ARA classes the module lists.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.classes.len()
+    }
+
+    /// Whether the module lists none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.classes.is_empty()
+    }
+
+    /// The ARA [`Factory`] of `class`, read from its `IMainFactory` object.
+    ///
+    /// The factory keeps the object and a clone of the module alive (see the [module docs](self)).
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorKind::InvalidInput) when `class` is not one of [`classes`](Self::classes); the module's
+    /// own errors when the object cannot be created, [`Malformed`](ErrorKind::Malformed) for a null
+    /// factory, for a factory whose `plugInName` is not the class's name (`ARAVST3.h` line 134) and for a factory
+    /// the header does not allow (see [`Factory::from_raw`]).
+    pub fn for_class(&self, main: MainThreadMarker, class: &AraClass) -> Result<Factory, Error> {
+        const CALL: &str = "read a VST 3 ARA factory";
+        if !self.classes.contains(class) {
+            return Err(Error::invalid(
+                CALL,
+                "the class is not one of this module's ARA classes",
+            ));
+        }
+        let module_clone = self.module.clone();
+        let factory = module_clone.factory(main);
+        let object = factory
+            .raw_create_instance(&class.main_class, &iid(sys::IMainFactory_iid))
+            .map_err(|source| {
+                Error::with_source(
+                    ErrorKind::Unsupported,
+                    CALL,
+                    "the class gave no IMainFactory",
+                    source,
+                )
+            })?;
+        // SAFETY: the object is an `IMainFactory`, which the class and the interface id said; `getFactory` is its
+        // first method and takes no argument.
+        let raw = unsafe {
+            let table = vtable::<MainVtbl>(object.as_ptr());
+            (table.get_factory)(object.as_ptr())
+        };
+        // SAFETY: only the lifetime is lifted (the `RawInterface` borrows nothing but the factory's module): the keep
+        // below holds the module clone and releases the object first.
+        let object: RawInterface<'static> =
+            unsafe { std::mem::transmute::<RawInterface<'_>, RawInterface<'static>>(object) };
+        drop(factory);
+        let keep = Keep {
+            object: Some(object),
+            _module: module_clone,
+            thread: main.thread(),
+        };
+        // SAFETY: `raw` is the object's `ARAFactory`, valid "throughout the lifetime of the object that provided it",
+        // which `keep` holds until the factory and everything made from it is gone.
+        let made = unsafe { Factory::from_raw(raw, Box::new(keep), Companion::Vst3) }?;
+        if made.plug_in_name() != class.name {
+            return Err(Error::malformed(
+                CALL,
+                format_args!(
+                    "the factory's plugInName {:?} is not the class's name {:?}",
+                    made.plug_in_name(),
+                    class.name
+                ),
+            ));
+        }
+        Ok(made)
+    }
 }
 
 /// What keeps an `IMainFactory` object and its module alive, for as long as the [`Factory`] and everything made
@@ -206,65 +304,6 @@ impl Drop for Keep {
     }
 }
 
-/// The ARA [`Factory`] of `class`, read from its `IMainFactory` object.
-///
-/// The factory keeps the object and a clone of `module` alive (see the [module docs](self)).
-///
-/// # Errors
-///
-/// The module's own errors when the object cannot be created, [`Malformed`](ErrorKind::Malformed) for a null
-/// factory, for a factory whose `plugInName` is not the class's name (`ARAVST3.h` line 134) and for a factory
-/// the header does not allow (see [`Factory::from_raw`]).
-pub fn ara_factory(
-    module: &Module,
-    main: MainThreadMarker,
-    class: &AraClass,
-) -> Result<Factory, Error> {
-    const CALL: &str = "read a VST 3 ARA factory";
-    let module_clone = module.clone();
-    let factory = module_clone.factory(main);
-    let object = factory
-        .raw_create_instance(&class.main_class, &iid(sys::IMainFactory_iid))
-        .map_err(|source| {
-            Error::with_source(
-                ErrorKind::Unsupported,
-                CALL,
-                "the class gave no IMainFactory",
-                source,
-            )
-        })?;
-    // SAFETY: the object is an `IMainFactory`, which the class and the interface id said; `getFactory` is its
-    // first method and takes no argument.
-    let raw = unsafe {
-        let table = vtable::<MainVtbl>(object.as_ptr());
-        (table.get_factory)(object.as_ptr())
-    };
-    // SAFETY: only the lifetime is lifted (the `RawInterface` borrows nothing but the factory's module): the keep
-    // below holds the module clone and releases the object first.
-    let object: RawInterface<'static> =
-        unsafe { std::mem::transmute::<RawInterface<'_>, RawInterface<'static>>(object) };
-    drop(factory);
-    let keep = Keep {
-        object: Some(object),
-        _module: module_clone,
-        thread: main.thread(),
-    };
-    // SAFETY: `raw` is the object's `ARAFactory`, valid "throughout the lifetime of the object that provided it",
-    // which `keep` holds until the factory and everything made from it is gone.
-    let made = unsafe { Factory::from_raw(raw, Box::new(keep), Companion::Vst3) }?;
-    if made.plug_in_name() != class.name {
-        return Err(Error::malformed(
-            CALL,
-            format_args!(
-                "the factory's plugInName {:?} is not the class's name {:?}",
-                made.plug_in_name(),
-                class.name
-            ),
-        ));
-    }
-    Ok(made)
-}
-
 /// Binds `plugin` to `document` with the roles `assigned` among the `known` ones, and gives the instance's
 /// [`Bound`].
 ///
@@ -282,7 +321,7 @@ pub fn ara_factory(
 /// leaves the plug-in holding a bound value that never bound, and the plug-in cannot be bound again; drop it
 /// and load another. The instance's factory is matched by its `factoryID`, which the header requires to equal
 /// the controller's; its `plugInName` is not compared again here (it is part of the factory the controller
-/// was made from, whose name `ara_factory` checks against the class).
+/// was made from, whose name `AraFactories::for_class` checks against the class).
 ///
 /// The controller outlives the plug-in: the plug-in keeps a hold on it until it is destroyed, and
 /// [`DocumentController::close`] answers `Busy` meanwhile. Read the plug-in's latency after this call.

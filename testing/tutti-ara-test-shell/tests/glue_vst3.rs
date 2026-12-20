@@ -6,7 +6,7 @@ mod support;
 use std::path::PathBuf;
 
 use tutti_ara::vst3::{
-    AraClass, Vst3, ara_classes, ara_factory, bind, playback_renderer, playback_renderer_set_up,
+    AraClass, Vst3, bind, factories, playback_renderer, playback_renderer_set_up,
 };
 use tutti_ara::{Bound, DocumentController, ErrorKind, HostServices, Initialized, Roles};
 use tutti_buffers::MaxBlock;
@@ -79,9 +79,11 @@ impl Rig {
     }
 
     fn class(&self, module: &Module) -> AraClass {
-        ara_classes(module, main())
+        factories(module, main())
             .expect("the classes")
-            .pop()
+            .classes()
+            .last()
+            .cloned()
             .expect("an ARA class")
     }
 
@@ -94,7 +96,12 @@ impl Rig {
     }
 
     fn init(&self, module: &Module) -> Initialized {
-        initialize(&ara_factory(module, main(), &self.class(module)).expect("the factory"))
+        initialize(
+            &factories(module, main())
+                .unwrap()
+                .for_class(main(), &self.class(module))
+                .expect("the factory"),
+        )
     }
 }
 
@@ -108,11 +115,15 @@ fn controller_with_model(init: &Initialized) -> DocumentController {
 fn the_ara_classes_pair_the_main_factory_class_with_the_audio_class_of_its_name() {
     let rig = Rig::new();
     let module = rig.module();
-    let classes = ara_classes(&module, main()).unwrap();
+    let list = factories(&module, main()).unwrap();
+    let classes = list.classes();
     assert_eq!(classes.len(), 1);
     assert_eq!(classes[0].name(), "Test Plug-In");
     assert_ne!(classes[0].main_class(), classes[0].audio_class());
-    let factory = ara_factory(&module, main(), &classes[0]).unwrap();
+    let factory = factories(&module, main())
+        .unwrap()
+        .for_class(main(), &classes[0])
+        .unwrap();
     assert_eq!(factory.factory_id(), FACTORY_ID);
     assert_eq!(factory.companion(), tutti_ara::Companion::Vst3);
 }
@@ -122,7 +133,7 @@ fn an_audio_class_of_another_name_is_no_pair() {
     let rig = Rig::new();
     rig.doors.set(b"ara_shell_set_vst3_mode\0", 2);
     let module = rig.module();
-    assert!(ara_classes(&module, main()).unwrap().is_empty());
+    assert!(factories(&module, main()).unwrap().is_empty());
 }
 
 #[test]
@@ -159,7 +170,12 @@ fn a_bind_through_entry_point_2_sends_the_roles_and_pins_the_controller_until_th
     let rig = Rig::new();
     let module = rig.module();
     let class = rig.class(&module);
-    let init = initialize(&ara_factory(&module, main(), &class).unwrap());
+    let init = initialize(
+        &factories(&module, main())
+            .unwrap()
+            .for_class(main(), &class)
+            .unwrap(),
+    );
     let controller = controller_with_model(&init);
     let mut plugin = rig.plugin(&module, &class);
     rig.doors.clear_log();
@@ -203,7 +219,12 @@ fn a_component_with_only_the_deprecated_entry_point_gets_all_three_roles() {
     rig.doors.set(b"ara_shell_set_vst3_mode\0", 1);
     let module = rig.module();
     let class = rig.class(&module);
-    let init = initialize(&ara_factory(&module, main(), &class).unwrap());
+    let init = initialize(
+        &factories(&module, main())
+            .unwrap()
+            .for_class(main(), &class)
+            .unwrap(),
+    );
     let controller = controller_with_model(&init);
     let mut plugin = rig.plugin(&module, &class);
     rig.doors.clear_log();
@@ -232,7 +253,12 @@ fn a_component_without_an_ara_entry_point_is_unsupported_and_not_called() {
     rig.doors.set(b"ara_shell_set_vst3_mode\0", 3);
     let module = rig.module();
     let class = rig.class(&module);
-    let init = initialize(&ara_factory(&module, main(), &class).unwrap());
+    let init = initialize(
+        &factories(&module, main())
+            .unwrap()
+            .for_class(main(), &class)
+            .unwrap(),
+    );
     let controller = controller_with_model(&init);
     let mut plugin = rig.plugin(&module, &class);
     let error = bind(&mut plugin, &controller, Roles::all(), Roles::all()).unwrap_err();
@@ -246,7 +272,12 @@ fn a_second_bind_is_refused_and_the_plug_in_is_not_called_again() {
     let rig = Rig::new();
     let module = rig.module();
     let class = rig.class(&module);
-    let init = initialize(&ara_factory(&module, main(), &class).unwrap());
+    let init = initialize(
+        &factories(&module, main())
+            .unwrap()
+            .for_class(main(), &class)
+            .unwrap(),
+    );
     let controller = controller_with_model(&init);
     let mut plugin = rig.plugin(&module, &class);
     let bound = bind(&mut plugin, &controller, Roles::all(), Roles::all()).expect("bind");
@@ -262,7 +293,12 @@ fn an_answer_the_header_forbids_is_refused_and_gives_the_controller_back() {
         let rig = Rig::new();
         let module = rig.module();
         let class = rig.class(&module);
-        let init = initialize(&ara_factory(&module, main(), &class).unwrap());
+        let init = initialize(
+            &factories(&module, main())
+                .unwrap()
+                .for_class(main(), &class)
+                .unwrap(),
+        );
         let controller = controller_with_model(&init);
         let mut plugin = rig.plugin(&module, &class);
         rig.doors.set_bind_mode(mode);
@@ -338,7 +374,10 @@ fn a_factory_dropped_off_the_main_thread_leaks_its_object_and_never_releases_it_
     let rig = Rig::new();
     let module = rig.module();
     let class = rig.class(&module);
-    let factory = ara_factory(&module, main(), &class).expect("the factory");
+    let factory = factories(&module, main())
+        .unwrap()
+        .for_class(main(), &class)
+        .expect("the factory");
     rig.doors.clear_log();
     std::thread::spawn(move || drop(factory))
         .join()
@@ -349,7 +388,10 @@ fn a_factory_dropped_off_the_main_thread_leaks_its_object_and_never_releases_it_
         rig.doors.log()
     );
     // On the main thread the same drop releases it first.
-    let factory = ara_factory(&module, main(), &class).expect("the factory");
+    let factory = factories(&module, main())
+        .unwrap()
+        .for_class(main(), &class)
+        .expect("the factory");
     drop(factory);
     assert_eq!(rig.doors.lines("note"), ["note vst3 main factory released"]);
 }
