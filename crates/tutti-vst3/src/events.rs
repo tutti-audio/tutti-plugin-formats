@@ -20,8 +20,10 @@
 //! - the list was made for another block length, or has more events than [`EventCapacity::count`], or its
 //!   payloads (system exclusive data, chord and scale names, text) do not fit [`EventCapacity::raw_bytes`];
 //! - an event names a bus the plugin does not have, or (a note event) a channel past its bus's channel count;
-//! - a velocity or pressure is outside `0..=1` or is NaN, a tuning or a project position is not finite, or an
-//!   input event carries a note id in the plugin's range.
+//! - a note's length is over `i32::MAX` samples, or an input event carries a note id in the plugin's range.
+//!
+//! A velocity, a pressure, a tuning and a project position are checked value types ([`Velocity`], [`Normalized`],
+//! [`Tuning`], [`QuarterNotes`]): a wrong value is refused where it is built, not at `process`.
 //!
 //! The plugin's output events come back as [`Event`]s of the app's [`OutEvents`](crate::process::OutEvents); a
 //! plugin event that breaks these rules is refused to the plugin and counted
@@ -32,8 +34,10 @@
 //! ```
 //! use tutti_vst3::events::{Event, EventBody, NoteOn, BusChannel};
 //! use tutti_vst3::tutti_midi1::channel_voice::NoteNumber;
+//! use tutti_units::Velocity;
 //!
-//! let on = NoteOn::new(BusChannel::new(0), NoteNumber::new(60).unwrap(), 0.8);
+//! let velocity = Velocity::new(0.8).unwrap();
+//! let on = NoteOn::new(BusChannel::new(0), NoteNumber::new(60).unwrap(), velocity);
 //! let event = Event::new(EventBody::NoteOn(on));
 //! assert_eq!(event.bus, 0);
 //! ```
@@ -43,7 +47,7 @@ use std::fmt;
 use bitflags::bitflags;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::{MidiChannel, U7};
-use tutti_units::{Normalized, Unit};
+use tutti_units::{Normalized, Samples, Unit, Velocity};
 
 /// An event channel: a bus's `channelCount` is not capped at 16, so the channel is a bus channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -150,6 +154,41 @@ bitflags! {
     }
 }
 
+/// A note's tuning in cents (`1.0` is one cent up, `-1.0` one down): any finite number a 32-bit float holds, as
+/// `ivstevents.h` gives no range.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Unit)]
+#[unit(range(what = "finite and within a 32-bit float", valid = |raw| raw.is_finite() && raw.abs() <= f32::MAX as f64))]
+#[unit(Serde(feature = "serde"))]
+pub struct Tuning(f64);
+
+impl Tuning {
+    /// No tuning.
+    pub const ZERO: Self = Self(0.0);
+}
+
+impl fmt::Display for Tuning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} cents", self.0)
+    }
+}
+
+/// A position in the project in quarter notes (`Event::ppqPosition`): any finite number.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Unit)]
+#[unit(range(what = "finite", valid = |raw| raw.is_finite()))]
+#[unit(Serde(feature = "serde"))]
+pub struct QuarterNotes(f64);
+
+impl QuarterNotes {
+    /// The start of the project.
+    pub const ZERO: Self = Self(0.0);
+}
+
+impl fmt::Display for QuarterNotes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} quarter notes", self.0)
+    }
+}
+
 /// A note starts (`NoteOnEvent`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
@@ -159,13 +198,12 @@ pub struct NoteOn {
     pub channel: BusChannel,
     /// The pitch, as a MIDI note number.
     pub pitch: NoteNumber,
-    /// The tuning in cents (`1.0` is one cent up). The header gives no range: any finite value is passed, and
-    /// NaN or an infinity is refused at `process`.
-    pub tuning: f32,
-    /// The velocity, `0.0..=1.0`: another value, or NaN, is refused at `process`.
-    pub velocity: f32,
-    /// The note's length in samples, `0` when unknown.
-    pub length: i32,
+    /// The tuning (`1.0` is one cent up).
+    pub tuning: Tuning,
+    /// The velocity.
+    pub velocity: Velocity,
+    /// The note's length in samples, `0` when unknown. A length above `i32::MAX` is refused at `process`.
+    pub length: Samples,
     /// The id the note-off and the expressions name.
     pub note_id: Option<NoteId>,
 }
@@ -173,13 +211,13 @@ pub struct NoteOn {
 impl NoteOn {
     /// A note on at `velocity`, no tuning, unknown length, no id.
     #[must_use]
-    pub const fn new(channel: BusChannel, pitch: NoteNumber, velocity: f32) -> Self {
+    pub const fn new(channel: BusChannel, pitch: NoteNumber, velocity: Velocity) -> Self {
         Self {
             channel,
             pitch,
-            tuning: 0.0,
+            tuning: Tuning::ZERO,
             velocity,
-            length: 0,
+            length: Samples::ZERO,
             note_id: None,
         }
     }
@@ -191,16 +229,16 @@ impl NoteOn {
         self
     }
 
-    /// The note's tuning in cents.
+    /// The note's tuning.
     #[must_use]
-    pub const fn with_tuning(mut self, cents: f32) -> Self {
-        self.tuning = cents;
+    pub const fn with_tuning(mut self, tuning: Tuning) -> Self {
+        self.tuning = tuning;
         self
     }
 
     /// The note's length in samples.
     #[must_use]
-    pub const fn with_length(mut self, length: i32) -> Self {
+    pub const fn with_length(mut self, length: Samples) -> Self {
         self.length = length;
         self
     }
@@ -215,31 +253,31 @@ pub struct NoteOff {
     pub channel: BusChannel,
     /// The pitch, as a MIDI note number.
     pub pitch: NoteNumber,
-    /// The release velocity, `0.0..=1.0`: another value, or NaN, is refused at `process`.
-    pub velocity: f32,
+    /// The release velocity.
+    pub velocity: Velocity,
     /// The id of the note the event ends.
     pub note_id: Option<NoteId>,
-    /// The tuning in cents.
-    pub tuning: f32,
+    /// The tuning.
+    pub tuning: Tuning,
 }
 
 impl NoteOff {
     /// A note off at `velocity`.
     #[must_use]
-    pub const fn new(channel: BusChannel, pitch: NoteNumber, velocity: f32) -> Self {
+    pub const fn new(channel: BusChannel, pitch: NoteNumber, velocity: Velocity) -> Self {
         Self {
             channel,
             pitch,
             velocity,
             note_id: None,
-            tuning: 0.0,
+            tuning: Tuning::ZERO,
         }
     }
 
-    /// The tuning in cents.
+    /// The tuning.
     #[must_use]
-    pub const fn with_tuning(mut self, cents: f32) -> Self {
-        self.tuning = cents;
+    pub const fn with_tuning(mut self, tuning: Tuning) -> Self {
+        self.tuning = tuning;
         self
     }
 
@@ -260,8 +298,8 @@ pub struct PolyPressure {
     pub channel: BusChannel,
     /// The pitch, as a MIDI note number.
     pub pitch: NoteNumber,
-    /// The pressure, `0.0..=1.0`: another value, or NaN, is refused at `process`.
-    pub pressure: f32,
+    /// The pressure.
+    pub pressure: Normalized,
     /// The id of the note.
     pub note_id: Option<NoteId>,
 }
@@ -269,7 +307,7 @@ pub struct PolyPressure {
 impl PolyPressure {
     /// Pressure on a note.
     #[must_use]
-    pub const fn new(channel: BusChannel, pitch: NoteNumber, pressure: f32) -> Self {
+    pub const fn new(channel: BusChannel, pitch: NoteNumber, pressure: Normalized) -> Self {
         Self {
             channel,
             pitch,
@@ -476,9 +514,8 @@ pub enum EventBody<'a> {
 pub struct Event<'a> {
     /// The index of the event bus.
     pub bus: u32,
-    /// The project position in quarter notes: advisory, with no ordering rule. It must be finite: an input
-    /// event with another value is refused at `process`.
-    pub ppq_position: f64,
+    /// The project position in quarter notes: advisory, with no ordering rule.
+    pub ppq_position: QuarterNotes,
     /// The event's flags.
     pub flags: EventFlags,
     /// What the event is.
@@ -491,7 +528,7 @@ impl<'a> Event<'a> {
     pub const fn new(body: EventBody<'a>) -> Self {
         Self {
             bus: 0,
-            ppq_position: 0.0,
+            ppq_position: QuarterNotes::ZERO,
             flags: EventFlags::empty(),
             body,
         }
@@ -506,7 +543,7 @@ impl<'a> Event<'a> {
 
     /// The event's project position in quarter notes.
     #[must_use]
-    pub const fn with_ppq_position(mut self, ppq: f64) -> Self {
+    pub const fn with_ppq_position(mut self, ppq: QuarterNotes) -> Self {
         self.ppq_position = ppq;
         self
     }
@@ -632,12 +669,13 @@ impl FrameRate {
 }
 
 /// The transport of a block (`ProcessContext`): every field is `Some` when its validity flag is set.
+///
+/// The sample rate (the setup's) and the system time (`host::system_time`, strictly increasing from one block
+/// to the next) are the binding's: `process` fills them in, so the app cannot write a wrong one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Transport {
-    /// The sample rate; the setup's.
-    pub sample_rate: f64,
     /// The project time in samples.
     pub project_time_samples: i64,
     /// The transport is playing.
@@ -646,10 +684,6 @@ pub struct Transport {
     pub cycle_active: bool,
     /// The transport is recording.
     pub recording: bool,
-    /// The system time in nanoseconds on the clock of [`host::system_time`](crate::host::system_time), the one
-    /// `IComponentHandlerSystemTime::getSystemTime` answers ("the same as the one used in
-    /// `ProcessContext::systemTime`"); strictly increasing across blocks.
-    pub system_time: Option<i64>,
     /// The continuous time in samples.
     pub continuous_time: Option<i64>,
     /// The project time in quarter notes.
@@ -670,17 +704,21 @@ pub struct Transport {
     pub chord: Option<TransportChord>,
 }
 
+impl Default for Transport {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Transport {
     /// A stopped transport at project time 0, with every optional field absent.
     #[must_use]
-    pub const fn new(sample_rate: f64) -> Self {
+    pub const fn new() -> Self {
         Self {
-            sample_rate,
             project_time_samples: 0,
             playing: false,
             cycle_active: false,
             recording: false,
-            system_time: None,
             continuous_time: None,
             project_time_music: None,
             bar_position: None,
@@ -716,7 +754,7 @@ pub(crate) mod codec {
     /// How an event does not fit the plugin-facing C layout, or the bus it names.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) enum Refusal {
-        /// A field outside its range (`0..=1` velocity, a note id in the plugin's range, a NaN).
+        /// A field outside its range (a note length over `i32::MAX`, a note id in the plugin's range).
         Range,
         /// A bus the plugin does not have.
         Bus,
@@ -831,16 +869,11 @@ pub(crate) mod codec {
         buses: u32,
         channels: &[u32],
     ) -> Result<RawEvent, Refusal> {
-        if event.bus >= buses || !event.ppq_position.is_finite() {
-            return Err(if event.ppq_position.is_finite() {
-                Refusal::Bus
-            } else {
-                Refusal::Range
-            });
+        if event.bus >= buses {
+            return Err(Refusal::Bus);
         }
         let channel_count = channels.get(event.bus as usize).copied().unwrap_or(0);
         let channel_ok = |c: BusChannel| u32::from(c.get()) < channel_count;
-        let unit = |x: f32| x.is_finite() && (0.0..=1.0).contains(&x);
         let id = |n: Option<NoteId>| match n {
             Some(n) if n.is_plugin_range() => Err(Refusal::Range),
             n => Ok(note_id_raw(n)),
@@ -848,7 +881,7 @@ pub(crate) mod codec {
         let mut raw = RawEvent {
             busIndex: i32::try_from(event.bus).map_err(|_| Refusal::Bus)?,
             sampleOffset: sample_offset,
-            ppqPosition: event.ppq_position,
+            ppqPosition: event.ppq_position.get(),
             flags: event.flags.bits(),
             r#type: 0,
             // SAFETY: an all-zero union is a valid (if meaningless) `Event__type0`: every member is
@@ -860,17 +893,15 @@ pub(crate) mod codec {
                 if !channel_ok(n.channel) {
                     return Err(Refusal::Channel);
                 }
-                if !unit(n.velocity) || !n.tuning.is_finite() {
-                    return Err(Refusal::Range);
-                }
+                let length = i32::try_from(n.length.get()).map_err(|_| Refusal::Range)?;
                 raw.r#type = kNoteOnEvent as u16;
                 raw.__field0 = Event__type0 {
                     noteOn: NoteOnEvent {
                         channel: i16::try_from(n.channel.get()).map_err(|_| Refusal::Channel)?,
                         pitch: pitch(n.pitch),
-                        tuning: n.tuning,
-                        velocity: n.velocity,
-                        length: n.length,
+                        tuning: n.tuning.get() as f32,
+                        velocity: n.velocity.get() as f32,
+                        length,
                         noteId: id(n.note_id)?,
                     },
                 };
@@ -879,17 +910,14 @@ pub(crate) mod codec {
                 if !channel_ok(n.channel) {
                     return Err(Refusal::Channel);
                 }
-                if !unit(n.velocity) || !n.tuning.is_finite() {
-                    return Err(Refusal::Range);
-                }
                 raw.r#type = kNoteOffEvent as u16;
                 raw.__field0 = Event__type0 {
                     noteOff: NoteOffEvent {
                         channel: i16::try_from(n.channel.get()).map_err(|_| Refusal::Channel)?,
                         pitch: pitch(n.pitch),
-                        velocity: n.velocity,
+                        velocity: n.velocity.get() as f32,
                         noteId: id(n.note_id)?,
-                        tuning: n.tuning,
+                        tuning: n.tuning.get() as f32,
                     },
                 };
             }
@@ -897,15 +925,12 @@ pub(crate) mod codec {
                 if !channel_ok(n.channel) {
                     return Err(Refusal::Channel);
                 }
-                if !unit(n.pressure) {
-                    return Err(Refusal::Range);
-                }
                 raw.r#type = kPolyPressureEvent as u16;
                 raw.__field0 = Event__type0 {
                     polyPressure: PolyPressureEvent {
                         channel: i16::try_from(n.channel.get()).map_err(|_| Refusal::Channel)?,
                         pitch: pitch(n.pitch),
-                        pressure: n.pressure,
+                        pressure: n.pressure.get() as f32,
                         noteId: id(n.note_id)?,
                     },
                 };
@@ -1054,6 +1079,9 @@ pub(crate) mod codec {
                 check_note(n.channel, n.pitch, channel_count)?;
                 check_unit(n.velocity)?;
                 check_finite(n.tuning)?;
+                if n.length < 0 {
+                    return Err(Refusal::Range);
+                }
             } else if ty == kNoteOffEvent as u32 {
                 let n = raw.__field0.noteOff;
                 check_note(n.channel, n.pitch, channel_count)?;
@@ -1203,9 +1231,9 @@ pub(crate) mod codec {
                 EventBody::NoteOn(NoteOn {
                     channel: BusChannel::new(n.channel as u16),
                     pitch: NoteNumber::new(n.pitch as u8)?,
-                    tuning: n.tuning,
-                    velocity: n.velocity,
-                    length: n.length,
+                    tuning: Tuning::new(f64::from(n.tuning))?,
+                    velocity: Velocity::new(f64::from(n.velocity))?,
+                    length: Samples::new(usize::try_from(n.length).ok()?),
                     note_id: note(n.noteId),
                 })
             } else if ty == kNoteOffEvent as u32 {
@@ -1213,16 +1241,16 @@ pub(crate) mod codec {
                 EventBody::NoteOff(NoteOff {
                     channel: BusChannel::new(n.channel as u16),
                     pitch: NoteNumber::new(n.pitch as u8)?,
-                    velocity: n.velocity,
+                    velocity: Velocity::new(f64::from(n.velocity))?,
                     note_id: note(n.noteId),
-                    tuning: n.tuning,
+                    tuning: Tuning::new(f64::from(n.tuning))?,
                 })
             } else if ty == kPolyPressureEvent as u32 {
                 let n = raw.__field0.polyPressure;
                 EventBody::PolyPressure(PolyPressure {
                     channel: BusChannel::new(n.channel as u16),
                     pitch: NoteNumber::new(n.pitch as u8)?,
-                    pressure: n.pressure,
+                    pressure: Normalized::new(f64::from(n.pressure))?,
                     note_id: note(n.noteId),
                 })
             } else if ty == kDataEvent as u32 {
@@ -1285,14 +1313,14 @@ pub(crate) mod codec {
         };
         Some(Event {
             bus: raw.busIndex as u32,
-            ppq_position: raw.ppqPosition,
+            ppq_position: QuarterNotes::new(raw.ppqPosition)?,
             flags: EventFlags::from_bits_retain(raw.flags),
             body,
         })
     }
 
     /// The `ProcessContext` of `transport`.
-    pub(crate) fn context(t: &Transport) -> ProcessContext {
+    pub(crate) fn context(t: &Transport, sample_rate: f64, system_time: i64) -> ProcessContext {
         let mut state = 0u32;
         let mut flag = |on: bool, bit: u32| {
             if on {
@@ -1302,7 +1330,7 @@ pub(crate) mod codec {
         flag(t.playing, sf::kPlaying as u32);
         flag(t.cycle_active, sf::kCycleActive as u32);
         flag(t.recording, sf::kRecording as u32);
-        flag(t.system_time.is_some(), sf::kSystemTimeValid as u32);
+        flag(true, sf::kSystemTimeValid as u32);
         flag(t.continuous_time.is_some(), sf::kContTimeValid as u32);
         flag(
             t.project_time_music.is_some(),
@@ -1332,9 +1360,9 @@ pub(crate) mod codec {
         );
         ProcessContext {
             state,
-            sampleRate: t.sample_rate,
+            sampleRate: sample_rate,
             projectTimeSamples: t.project_time_samples,
-            systemTime: t.system_time.unwrap_or(0),
+            systemTime: system_time,
             continousTimeSamples: t.continuous_time.unwrap_or(0),
             projectTimeMusic: t.project_time_music.unwrap_or(0.0),
             barPositionMusic: t.bar_position.unwrap_or(0.0),
@@ -1371,7 +1399,7 @@ mod tests {
     fn round_trip(body: EventBody<'_>) {
         let event = Event::new(body)
             .with_bus(1)
-            .with_ppq_position(2.5)
+            .with_ppq_position(QuarterNotes::new(2.5).unwrap())
             .with_flags(EventFlags::IS_LIVE);
         let channels = [4, 4];
         let mut input = Arena::new(256);
@@ -1394,18 +1422,19 @@ mod tests {
         let id = NoteId::new(9);
         let ch = BusChannel::new(3);
         round_trip(EventBody::NoteOn(
-            NoteOn::new(ch, note(60), 0.5)
-                .with_tuning(-12.5)
-                .with_length(48)
+            NoteOn::new(ch, note(60), Velocity::new(0.5).unwrap())
+                .with_tuning(Tuning::new(-12.5).unwrap())
+                .with_length(Samples::new(48))
                 .with_note_id(id.unwrap()),
         ));
         round_trip(EventBody::NoteOff(
-            NoteOff::new(ch, note(61), 0.25)
-                .with_tuning(3.0)
+            NoteOff::new(ch, note(61), Velocity::new(0.25).unwrap())
+                .with_tuning(Tuning::new(3.0).unwrap())
                 .with_note_id(id.unwrap()),
         ));
         round_trip(EventBody::PolyPressure(
-            PolyPressure::new(ch, note(62), 0.75).with_note_id(id.unwrap()),
+            PolyPressure::new(ch, note(62), Normalized::new(0.75).unwrap())
+                .with_note_id(id.unwrap()),
         ));
         round_trip(EventBody::NoteExpression(NoteExpression::new(
             NoteExpressionTypeId::new(3).unwrap(),
@@ -1453,7 +1482,7 @@ mod tests {
         let good = Event::new(EventBody::NoteOn(NoteOn::new(
             BusChannel::new(0),
             note(60),
-            0.5,
+            Velocity::new(0.5).unwrap(),
         )));
         let raw = encode(&good, 0, &mut arena, 1, &channels).unwrap();
         // A chord root above 127.
@@ -1534,12 +1563,11 @@ mod tests {
 
     #[test]
     fn the_context_carries_every_field_of_the_transport_with_its_validity_flag() {
-        let mut t = Transport::new(44_100.0);
+        let mut t = Transport::new();
         t.playing = true;
         t.cycle_active = true;
         t.recording = true;
         t.project_time_samples = 12_345;
-        t.system_time = Some(99);
         t.continuous_time = Some(54_321);
         t.project_time_music = Some(8.5);
         t.bar_position = Some(8.0);
@@ -1549,7 +1577,7 @@ mod tests {
         t.smpte = Some((90, FrameRate::new(29)));
         t.clock = Some(-17);
         t.chord = Some(TransportChord::new(note(60), note(62), 0xFFFF));
-        let c = context(&t);
+        let c = context(&t, 44_100.0, 99);
         for flag in [
             sf::kPlaying,
             sf::kCycleActive,
@@ -1594,16 +1622,16 @@ mod tests {
             (false, true, 2),
             (true, true, 3),
         ] {
-            let mut t = Transport::new(48_000.0);
+            let mut t = Transport::new();
             let mut rate = FrameRate::new(30);
             rate.pull_down = pull_down;
             rate.drop_frame = drop_frame;
             t.smpte = Some((0, rate));
-            assert_eq!(context(&t).frameRate.flags, flags);
+            assert_eq!(context(&t, 48_000.0, 1).frameRate.flags, flags);
         }
-        let c = context(&Transport::new(48_000.0));
+        let c = context(&Transport::new(), 48_000.0, 1);
+        assert_ne!(c.state & sf::kSystemTimeValid as u32, 0, "the binding's");
         let valid = [
-            sf::kSystemTimeValid,
             sf::kContTimeValid,
             sf::kProjectTimeMusicValid,
             sf::kBarPositionValid,

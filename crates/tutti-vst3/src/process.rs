@@ -209,7 +209,7 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
         self
     }
 
-    /// The transport. Without one the plugin gets a stopped transport at the setup's sample rate.
+    /// The transport. Without one the plugin gets a stopped transport.
     #[must_use]
     pub fn transport(mut self, transport: &'a Transport) -> Self {
         self.transport = Some(transport);

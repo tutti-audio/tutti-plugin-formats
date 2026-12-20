@@ -2482,16 +2482,6 @@ fn run_checked<F: Float>(
         }
     }
     let sample_rate = role.setup.sample_rate.get();
-    if let Some(t) = transport {
-        if t.sample_rate != sample_rate {
-            return Err(invalid("the transport's sample rate is not the setup's"));
-        }
-        if let (Some(now), Some(before)) = (t.system_time, state.last_system_time)
-            && now <= before
-        {
-            return Err(invalid("the transport's system time does not increase"));
-        }
-    }
     let layout = &role.layout;
     if !flush {
         if audio_inputs.len() != layout.idx_in.len() {
@@ -2615,10 +2605,15 @@ fn run_checked<F: Float>(
     if let Some(c) = out_changes.as_deref_mut() {
         c.clear();
     }
-    let mut context: ProcessContext = match transport {
-        Some(t) => crate::events::codec::context(t),
-        None => crate::events::codec::context(&crate::events::Transport::new(sample_rate)),
-    };
+    // Strictly increasing from block to block, on the clock `IComponentHandlerSystemTime` answers.
+    let system_time =
+        crate::host::system_time().max(state.last_system_time.map_or(i64::MIN, |t| t + 1));
+    state.last_system_time = Some(system_time);
+    let mut context: ProcessContext = crate::events::codec::context(
+        transport.unwrap_or(&crate::events::Transport::new()),
+        sample_rate,
+        system_time,
+    );
     let mut data = ProcessData {
         processMode: if role.setup.mode == ProcessMode::Offline {
             2
@@ -2645,9 +2640,6 @@ fn run_checked<F: Float>(
     // owned by `state`, the app's buffers (borrowed for the call) or the local context.
     let r = unsafe { role.plugin.com().process(&mut data) };
     state.scratch.end();
-    if let Some(now) = transport.and_then(|t| t.system_time) {
-        state.last_system_time = Some(now);
-    }
     // Read back the silence flags the plugin left on the outputs.
     if !flush && let Some(outputs) = audio_outputs.as_mut() {
         for (output, &i) in outputs.iter_mut().zip(&role.layout.idx_out) {

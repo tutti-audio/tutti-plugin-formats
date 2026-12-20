@@ -30,7 +30,7 @@ fn a_gain_block_with_changes_in_and_out_and_a_transport_allocates_nothing() {
     let flushed = [point(0, 0.5)];
     let flush_queues = [queue(GAIN, &flushed)];
     let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
-    let mut transport = tutti_vst3::events::Transport::new(crate::fixture::RATE);
+    let mut transport = tutti_vst3::events::Transport::new();
     transport.playing = true;
     transport.tempo = Some(120.0);
     let mut audio = rig.processor.enter().unwrap();
@@ -76,7 +76,7 @@ fn an_instrument_block_with_events_in_and_out_allocates_nothing() {
             Event::new(EventBody::NoteOn(NoteOn::new(
                 BusChannel::new(0),
                 note(60),
-                0.5,
+                tutti_units::Velocity::new(0.5).unwrap(),
             ))),
         ),
         at(
@@ -84,7 +84,7 @@ fn an_instrument_block_with_events_in_and_out_allocates_nothing() {
             Event::new(EventBody::NoteOff(NoteOff::new(
                 BusChannel::new(0),
                 note(60),
-                0.0,
+                tutti_units::Velocity::new(0.0).unwrap(),
             ))),
         ),
     ];

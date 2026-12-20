@@ -2,8 +2,9 @@
 //! input event, and where the payload capacity ends.
 
 use tutti_midi1::channel_voice::NoteNumber;
+use tutti_units::{Samples, Velocity};
 use tutti_vst3::events::{
-    BusChannel, DataKind, Event, EventBody, NoteExpressionTypeId, NoteOff, NoteOn, PolyPressure,
+    BusChannel, DataKind, Event, EventBody, NoteExpressionTypeId, NoteOn, Tuning,
 };
 use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_test_plugin::{INSTRUMENT_CLASS, kind};
@@ -35,38 +36,17 @@ fn run(events: &[Event<'_>]) -> Result<(), tutti_vst3::Error> {
     result.map(|_| ())
 }
 
-fn refused(event: Event<'_>, name: &str) {
-    let error = run(&[event]).unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{name}");
-    assert_eq!(error.operation(), Operation::Process, "{name}");
-}
-
 #[test]
-fn a_pressure_outside_zero_to_one_and_a_tuning_that_is_not_finite_are_refused() {
-    let pressure = |p| {
-        Event::new(EventBody::PolyPressure(PolyPressure::new(
-            BusChannel::new(0),
-            pitch(),
-            p,
-        )))
-    };
-    refused(pressure(1.5), "a pressure above one");
-    refused(pressure(f32::NAN), "a NaN pressure");
-    let tuned = |cents| {
+fn a_tuning_the_header_gives_no_range_for_is_passed_when_finite() {
+    let tuned = |cents: f64| {
         Event::new(EventBody::NoteOn(
-            NoteOn::new(BusChannel::new(0), pitch(), 0.5).with_tuning(cents),
+            NoteOn::new(BusChannel::new(0), pitch(), Velocity::new(0.5).unwrap())
+                .with_tuning(Tuning::new(cents).unwrap()),
         ))
     };
-    refused(tuned(f32::NAN), "a NaN tuning");
-    refused(tuned(f32::INFINITY), "an infinite tuning");
-    refused(
-        Event::new(EventBody::NoteOff(
-            NoteOff::new(BusChannel::new(0), pitch(), 0.5).with_tuning(f32::NAN),
-        )),
-        "a NaN tuning on a note off",
-    );
-    // The header states no range for the tuning (`1.f = +1 cent`): a finite value is passed.
+    // The header states no range (`1.f = +1 cent`): a finite value is passed.
     run(&[tuned(500.0)]).unwrap();
+    run(&[tuned(-1.0e30)]).unwrap();
 }
 
 #[test]
@@ -96,4 +76,18 @@ fn a_payload_fits_the_capacity_exactly_and_one_more_is_refused() {
         text(RAW_BYTES / 2).unwrap_err().kind(),
         ErrorKind::InvalidInput
     );
+}
+
+#[test]
+fn a_note_length_over_i32_max_is_refused_and_the_largest_is_passed() {
+    let note = |length: usize| {
+        Event::new(EventBody::NoteOn(
+            NoteOn::new(BusChannel::new(0), pitch(), Velocity::new(0.5).unwrap())
+                .with_length(Samples::new(length)),
+        ))
+    };
+    run(&[note(i32::MAX as usize)]).unwrap();
+    let error = run(&[note(i32::MAX as usize + 1)]).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(error.operation(), Operation::Process);
 }

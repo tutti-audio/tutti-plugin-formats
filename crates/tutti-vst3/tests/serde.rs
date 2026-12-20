@@ -1,9 +1,10 @@
 //! The plain-data records round-trip through a serde format.
 #![cfg(feature = "serde")]
 
-use tutti_units::Normalized;
+use tutti_units::{Normalized, Velocity};
 use tutti_vst3::events::{
     BusChannel, EventCapacity, FrameRate, NoteId, NoteOff, PolyPressure, Transport, TransportChord,
+    Tuning,
 };
 use tutti_vst3::host::Notices;
 use tutti_vst3::param_changes::{ChangeCapacity, ParamPoint};
@@ -22,18 +23,19 @@ fn round_trip<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + st
 fn the_records_round_trip() {
     let pitch = NoteNumber::new(60).unwrap();
     round_trip(
-        &NoteOff::new(BusChannel::new(2), pitch, 0.5)
-            .with_tuning(12.0)
+        &NoteOff::new(BusChannel::new(2), pitch, Velocity::new(0.5).unwrap())
+            .with_tuning(Tuning::new(12.0).unwrap())
             .with_note_id(NoteId::new(7).unwrap()),
     );
     round_trip(
-        &PolyPressure::new(BusChannel::new(2), pitch, 0.25).with_note_id(NoteId::new(7).unwrap()),
+        &PolyPressure::new(BusChannel::new(2), pitch, Normalized::new(0.25).unwrap())
+            .with_note_id(NoteId::new(7).unwrap()),
     );
     round_trip(&EventCapacity::new(3, 4));
     round_trip(&ChangeCapacity::new(3, 4));
     round_trip(&ParamPoint::new(5, Normalized::new(0.5).unwrap()));
     round_trip(&Notices::default());
-    let mut transport = Transport::new(48_000.0);
+    let mut transport = Transport::new();
     transport.playing = true;
     transport.cycle = Some((1.0, 2.0));
     transport.clock = Some(-3);
@@ -232,5 +234,24 @@ fn the_ids_deserialize_through_their_range() {
         get: DataQueueId::get,
         valid: &[0, 7],
         invalid: &[u32::MAX],
+    });
+}
+
+#[test]
+fn the_event_values_deserialize_through_their_range() {
+    use tutti_test_support::range_contract::{RangeContract, check_range_serde};
+    use tutti_vst3::events::QuarterNotes;
+
+    check_range_serde(&RangeContract {
+        new: Tuning::new,
+        get: Tuning::get,
+        valid: &[0.0, -12.5],
+        invalid: &[f64::NAN, f64::INFINITY],
+    });
+    check_range_serde(&RangeContract {
+        new: QuarterNotes::new,
+        get: QuarterNotes::get,
+        valid: &[0.0, 2.5],
+        invalid: &[f64::NAN, f64::INFINITY],
     });
 }

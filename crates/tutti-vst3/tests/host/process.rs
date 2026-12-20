@@ -3,6 +3,7 @@
 
 use tutti_buffers::Float;
 use tutti_midi1::channel_voice::NoteNumber;
+use tutti_units::Velocity;
 use tutti_vst3::audio_buffer::SilenceFlags;
 use tutti_vst3::bus::{Direction, MediaType};
 use tutti_vst3::events::{
@@ -28,11 +29,15 @@ fn pitch(p: u8) -> NoteNumber {
     NoteNumber::new(p).unwrap()
 }
 
-fn on(p: u8, velocity: f32) -> Event<'static> {
+fn velocity(v: f64) -> Velocity {
+    Velocity::new(v).unwrap()
+}
+
+fn on(p: u8, v: f64) -> Event<'static> {
     Event::new(EventBody::NoteOn(NoteOn::new(
         BusChannel::new(0),
         pitch(p),
-        velocity,
+        velocity(v),
     )))
 }
 
@@ -40,7 +45,7 @@ fn off(p: u8) -> Event<'static> {
     Event::new(EventBody::NoteOff(NoteOff::new(
         BusChannel::new(0),
         pitch(p),
-        0.0,
+        velocity(0.0),
     )))
 }
 
@@ -354,16 +359,15 @@ fn the_transport_the_plugin_reads_is_the_one_the_host_sent() {
     gain_block(&mut rig, &mut io, Opts::default());
     let none = rig.lib.of_kind(kind::PROCESS_CONTEXT);
     assert_eq!(none.len(), 1);
-    // No transport: state 0, the setup's rate, and the 120 bpm, 4/4 default.
-    assert_eq!(none[0].a, 0);
+    // No transport: only the system time is valid, with the setup's rate and the 120 bpm, 4/4 default.
+    assert_eq!(none[0].a, 1 << 8);
     assert_eq!(none[0].x, rate());
 
-    let mut transport = Transport::new(rate());
+    let mut transport = Transport::new();
     transport.playing = true;
     transport.cycle_active = true;
     transport.recording = true;
     transport.project_time_samples = 1000;
-    transport.system_time = Some(5);
     transport.tempo = Some(97.5);
     transport.project_time_music = Some(12.5);
     transport.time_signature = Some((3, 8));
@@ -403,61 +407,33 @@ fn the_transport_the_plugin_reads_is_the_one_the_host_sent() {
 }
 
 #[test]
-fn a_transport_at_another_rate_or_with_a_system_time_that_does_not_advance_is_refused() {
+fn the_system_time_and_the_rate_are_the_bindings_and_the_system_time_strictly_increases() {
     let mut rig = rig::<f32>(GAIN_CLASS);
     let mut io = Io::<f32>::new(FRAMES);
-    let mut audio = rig.processor.enter().unwrap();
-    audio.start_processing().unwrap();
-    let wrong_rate = Transport::new(44_100.0);
-    let error = blocks::gain(
-        &mut audio,
-        &mut io,
-        Opts {
-            transport: Some(&wrong_rate),
-            ..Opts::default()
-        },
-    )
-    .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::InvalidInput);
-    let mut transport = Transport::new(rate());
-    transport.system_time = Some(100);
-    blocks::gain(
-        &mut audio,
-        &mut io,
-        Opts {
-            transport: Some(&transport),
-            ..Opts::default()
-        },
-    )
-    .unwrap();
-    for same in [100, 99] {
-        transport.system_time = Some(same);
-        let error = blocks::gain(
-            &mut audio,
-            &mut io,
+    let transport = Transport::new();
+    let _ = rig.lib.records();
+    for block in 0..20 {
+        // Blocks with and without a transport read one clock.
+        let opts = if block % 2 == 0 {
             Opts {
                 transport: Some(&transport),
                 ..Opts::default()
-            },
-        )
-        .unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::InvalidInput, "system time {same}");
+            }
+        } else {
+            Opts::default()
+        };
+        gain_block(&mut rig, &mut io, opts);
     }
-    transport.system_time = Some(101);
-    blocks::gain(
-        &mut audio,
-        &mut io,
-        Opts {
-            transport: Some(&transport),
-            ..Opts::default()
-        },
-    )
-    .unwrap();
-    drop(audio);
-    assert_eq!(
-        rig.lib.of_kind(kind::PROCESS).len(),
-        2,
-        "only the valid blocks reached the plugin"
+    let contexts = rig.lib.of_kind(kind::PROCESS_CONTEXT);
+    assert_eq!(contexts.len(), 20);
+    for context in &contexts {
+        assert_ne!(context.a & (1 << 8), 0, "system time valid");
+        assert_eq!(context.x, rate(), "the setup's rate");
+    }
+    assert!(
+        contexts.windows(2).all(|w| w[0].b < w[1].b),
+        "strictly increasing: {:?}",
+        contexts.iter().map(|c| c.b).collect::<Vec<_>>()
     );
 }
 
@@ -653,10 +629,10 @@ fn a_note_off_by_id_ends_the_note_it_names() {
     let mut out: Vec<f32> = Vec::new();
     let id = NoteId::new(7).unwrap();
     let start = Event::new(EventBody::NoteOn(
-        NoteOn::new(BusChannel::new(0), pitch(60), 1.0).with_note_id(id),
+        NoteOn::new(BusChannel::new(0), pitch(60), velocity(1.0)).with_note_id(id),
     ));
     let stop = Event::new(EventBody::NoteOff(
-        NoteOff::new(BusChannel::new(0), pitch(61), 0.0).with_note_id(id),
+        NoteOff::new(BusChannel::new(0), pitch(61), velocity(0.0)).with_note_id(id),
     ));
     run_synth(&mut rig, FRAMES, &[at(0, start), at(10, stop)], &mut out).unwrap();
     assert_ne!(out[5], 0.0);
@@ -750,19 +726,16 @@ fn an_event_the_plugin_must_not_receive_is_refused_before_the_call() {
             Event::new(EventBody::NoteOn(NoteOn::new(
                 BusChannel::new(16),
                 pitch(60),
-                0.5,
+                velocity(0.5),
             ))),
         ),
-        ("velocity above one", on(60, 1.5)),
-        ("negative velocity", on(60, -0.5)),
-        ("NaN velocity", on(60, f32::NAN)),
         (
             "a note id in the plugin's range",
             Event::new(EventBody::NoteOn(
-                NoteOn::new(BusChannel::new(0), pitch(60), 0.5).with_note_id(plugin_range),
+                NoteOn::new(BusChannel::new(0), pitch(60), velocity(0.5))
+                    .with_note_id(plugin_range),
             )),
         ),
-        ("non-finite ppq", on(60, 0.5).with_ppq_position(f64::NAN)),
     ];
     for (name, event) in cases {
         let events = [at(0, event)];

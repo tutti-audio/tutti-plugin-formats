@@ -107,7 +107,7 @@ fn stale_event_lists_hold_nothing_and_refuse_every_add() {
         Event::new(EventBody::NoteOn(NoteOn::new(
             BusChannel::new(0),
             NoteNumber::new(60).unwrap(),
-            0.5,
+            tutti_units::Velocity::new(0.5).unwrap(),
         ))),
     )];
     let mut data: Vec<f32> = Vec::new();
