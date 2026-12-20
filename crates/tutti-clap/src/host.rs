@@ -648,6 +648,7 @@ pub enum HostEvent {
 /// What a plugin told the host since the last [`take_notices`](crate::plugin::Plugin::take_notices).
 ///
 /// A notice is a level, not a count: raising one twice before a take is one notice.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Notices {

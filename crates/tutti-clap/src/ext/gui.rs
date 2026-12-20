@@ -335,6 +335,7 @@ pub struct Closed {
 /// requests ([`resize`](Self::resize), [`visible`](Self::visible)) are recorded only when they are made off
 /// the main thread, where a call to the app's [`HostGui`] would run app code on the plugin's thread; on the
 /// main thread they reach the [`HostGui`] and are not recorded.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct GuiNotices {

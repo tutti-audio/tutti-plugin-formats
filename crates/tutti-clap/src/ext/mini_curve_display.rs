@@ -320,6 +320,7 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
 }
 
 /// The axis names of one curve.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AxisName {

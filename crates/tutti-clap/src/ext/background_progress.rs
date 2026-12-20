@@ -71,6 +71,7 @@ use crate::thread_id;
 ///
 /// assert_eq!(Progress::default().fraction, None);
 /// ```
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Progress {

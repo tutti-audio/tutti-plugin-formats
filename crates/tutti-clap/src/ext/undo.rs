@@ -87,6 +87,7 @@ use crate::shared::Shared;
 
 /// A change's delta (`change_made`'s `delta` and `delta_can_undo`): the bytes the app keeps with the undo
 /// step and gives back to [`PluginUndoDelta::undo`] or [`redo`](PluginUndoDelta::redo).
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Delta {

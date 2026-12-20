@@ -131,10 +131,30 @@ impl TryFrom<&RawEvent<'_>> for TuningEvent {
 ///
 /// The name is checked when the value is made, so a pool never holds one that cannot be given to a plugin.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "TuningInfoWire"))]
 pub struct TuningInfo {
     tuning_id: Id,
     name: String,
     is_dynamic: bool,
+}
+
+/// The fields of a serialized [`TuningInfo`], which reads back through [`TuningInfo::new`]'s checks.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct TuningInfoWire {
+    tuning_id: Id,
+    name: String,
+    is_dynamic: bool,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<TuningInfoWire> for TuningInfo {
+    type Error = Error;
+
+    fn try_from(wire: TuningInfoWire) -> Result<Self, Error> {
+        Self::new(wire.tuning_id, wire.name, wire.is_dynamic)
+    }
 }
 
 impl TuningInfo {
