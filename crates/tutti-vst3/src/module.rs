@@ -1,22 +1,81 @@
 //! Loading a VST 3 module: the SDK's `public.sdk/source/vst/hosting/module*.{cpp,h}`.
 //!
-//! [`Module::open`] loads a library (a `.vst3` bundle directory or a plain library file), runs the platform's
-//! entry hook once and takes the plugin factory; [`Module::factory`] reads it. The entry hook is
-//! `ModuleEntry` on Linux, `bundleEntry` on macOS (both mandatory) and `InitDll` on Windows (optional); the
-//! exit hook runs once when the last holder drops. A second `open` of the same path shares the first
-//! one's library and factory. Scanning for plugins is the app's: the binding names where a bundle's binary
-//! lives ([`bundle::module_binary`]) and nothing else.
+//! A module is a `.vst3` bundle directory or a plain library file. It holds the plugin factory, which lists the
+//! classes the module can create and makes them.
 //!
-//! **Threads.** A `Module` is `Send + Sync`: it is a holder count and a path. The entry hook runs in `open`,
-//! which takes a [`MainThreadMarker`]. The SDK states no thread for the exit hook, so the binding runs it
-//! on the main thread: when the last holder drops on any other thread the library stays loaded, parked on a
-//! list, until the next main-thread call that holds a marker ([`Module::open`], [`Module::factory`] or the
-//! drop of a `Plugin` on the main thread) finishes it.
+//! # Using it
+//!
+//! 1. [`Module::open`] loads the library, runs the platform's entry hook once and takes the plugin factory. The
+//!    entry hook is `ModuleEntry` on Linux, `bundleEntry` on macOS (both mandatory) and `InitDll` on Windows
+//!    (optional). A path that is a directory is a bundle: the binary inside it is loaded
+//!    ([`bundle::module_binary`]).
+//! 2. [`Module::factory`] reads the module's [`Factory`]: its classes and the plugins it creates. Any number of
+//!    `Factory` values may borrow one module.
+//! 3. A [`Plugin`](crate::plugin::Plugin) made from the factory holds a clone of the module, so the library stays
+//!    loaded until the last plugin is dropped, even when the app drops its own `Module` first. The exit hook
+//!    runs once, when the last holder drops.
+//!
+//! A second `open` of a library that is loaded shares the first one's library and factory: the entry hook does
+//! not run again. The library is the same when the files are: two paths to one bundle, a bundle and its binary,
+//! or two hard links of one file are one load.
+//!
+//! Finding bundles is the app's. The binding names the folders a host searches
+//! ([`search_paths`](crate::search::search_paths)) and where a bundle's binary lives
+//! ([`bundle::module_binary`]), and reads no folder (on macOS `module_binary` reads the bundle's `Info.plist`).
+//! A bundle's `moduleinfo.json` ([`bundle::module_info_path`]) lists its classes without loading it (the opt-in
+//! `moduleinfo` feature parses it).
+//!
+//! # Where the library is named from
+//!
+//! The binary's name is derived from the path as it was given, as the SDK derives it: the stem of the bundle's
+//! path (`Contents/<arch>-linux/<stem>.so`, `Contents/<arch>-win/<stem>.vst3`). A bundle that is a symlink to a
+//! versioned bundle (`Foo.vst3 -> Foo-1.2.vst3`) holds `Foo.so`, not `Foo-1.2.so`. Only the identity of the
+//! load is the canonical file ([`Module::path`]).
+//!
+//! # Threads
+//!
+//! A `Module` is `Send + Sync`: it is a holder count and a path. The entry hook runs in `open`, which takes a
+//! [`MainThreadMarker`]. The SDK states no thread for the exit hook, so the binding runs it on the main thread:
+//! when the last holder drops on any other thread the library stays loaded, parked on a list, until the next
+//! main-thread call that holds a marker ([`Module::open`], [`Module::factory`], [`Module::raw_factory`], or
+//! creating, closing or dropping a plugin on the main thread) finishes it. A module opened again meanwhile never
+//! has its entry hook run before the exit hook of the load it replaces.
+//!
+//! # Objects lent to a plugin
+//!
+//! An object the binding lends to a plugin (a state stream, a message, the lists of a block, a context menu) is
+//! never freed while the module lives: a plugin may keep a pointer to it, with or without a reference count, and
+//! the count cannot say which. At the end of its life the object is parked, inert, in a list the module holds
+//! for its plugin; it is freed after the exit hook has run and the library is unloaded, when no plugin code is
+//! left to reach it.
+//!
+//! # Errors
+//!
+//! Every error of this module has [`Operation::Open`]: [`ErrorKind::Io`] when the library cannot be found or
+//! loaded, [`ErrorKind::Incompatible`] when it is not a VST 3 module, [`ErrorKind::Refused`] when its entry hook
+//! answers `false`, [`ErrorKind::Malformed`] when `GetPluginFactory` answers null. The list is at
+//! [`Module::open`].
 //!
 //! # Trust
 //!
 //! Loading a library runs its initializers, and a plugin is native code that can do anything the process
 //! can: the app decides which libraries to open.
+//!
+//! # Examples
+//!
+//! List a bundle's classes:
+//!
+//! ```no_run
+//! use tutti_vst3::module::Module;
+//! use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+//!
+//! let main = MainThreadMarker::new().expect("on the main thread");
+//! let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
+//! for class in module.factory(main).class_infos()? {
+//!     println!("{}", class?.name);
+//! }
+//! # Ok::<(), tutti_vst3::Error>(())
+//! ```
 
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -170,9 +229,10 @@ pub(crate) fn drain_pending(_main: MainThreadMarker) {
     }
 }
 
-/// A loaded VST 3 module.
+/// A loaded VST 3 module: a library, its factory and its exit hook.
 ///
-/// `Clone` adds a holder; every plugin holds one, so the library outlives its instances.
+/// `Clone` adds a holder; every plugin holds one, so the library outlives its instances. The module is
+/// `Send + Sync`; its entry and exit hooks run on the main thread (see the [module docs](self#threads)).
 #[derive(Debug)]
 pub struct Module {
     pub(crate) data: ManuallyDrop<Arc<ModuleData>>,
@@ -188,20 +248,26 @@ fn io_error(
 }
 
 impl Module {
-    /// Opens the module at `path`: a `.vst3` bundle directory or a library file.
+    /// Opens the module at `path`: a `.vst3` bundle directory (its binary is loaded) or a library file.
     ///
     /// The entry hook (`ModuleEntry`, `bundleEntry` or `InitDll`) runs once when the first `Module` of a
-    /// path opens, under that path's own lock; a second `open` of the path waits for it and shares the
-    /// result. A module whose entry hook fails is unloaded.
+    /// library opens, under that library's own lock; a second `open` of it waits for the first and shares the
+    /// result. A library whose entry hook fails, or that then yields no factory, is unloaded (the exit hook runs
+    /// for the second case). The call is `[main-thread]` by its marker.
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::Io`]: the path cannot be resolved or the library cannot be loaded.
+    /// All have [`Operation::Open`]:
+    ///
+    /// - [`ErrorKind::Io`]: the path cannot be made absolute or resolved (it does not exist), or the library
+    ///   cannot be loaded (the file is not a library of this platform).
     /// - [`ErrorKind::Incompatible`]: the library has no mandatory entry or exit hook, or no
     ///   `GetPluginFactory`: it is not a VST 3 module.
     /// - [`ErrorKind::Refused`]: the entry hook answered `false`.
     /// - [`ErrorKind::Malformed`]: `GetPluginFactory` answered null.
-    /// - [`ErrorKind::InvalidInput`]: the path is not UTF-8 or holds a NUL.
+    /// - [`ErrorKind::InvalidInput`], [`ErrorKind::Unsupported`]: `path` is a directory whose binary cannot be
+    ///   named, as [`bundle::module_binary`] fails (a path with no file name; an architecture the layout does
+    ///   not name).
     ///
     /// # Examples
     ///
@@ -273,9 +339,15 @@ impl Module {
         &self.data.path
     }
 
-    /// The module's factory. The first `Factory` of a module calls `setHostContext` (once per module, never again) with a static
-    /// context that answers `IHostApplication` only and carries no per-host state: a plugin that asks it
-    /// for `IRunLoop` gets `kNoInterface` (the run loop reaches a plugin through its per-instance context).
+    /// The module's factory, to read its classes and create plugins from. It borrows the module.
+    ///
+    /// When the factory implements `IPluginFactory3`, the first `Factory` of a module calls `setHostContext`
+    /// (once per module, never again) with a context that answers `IHostApplication` only and carries no
+    /// per-host state; the run loop and the rest reach a plugin through its per-instance context, which
+    /// [`Factory::create_plugin`] builds from a [`Host`](crate::host::Host).
+    ///
+    /// The call is `[main-thread]` by its marker; it also finishes any exit hook that a drop off the main thread
+    /// left waiting.
     #[must_use]
     pub fn factory(&self, main: MainThreadMarker) -> Factory<'_> {
         drain_pending(main);
@@ -283,8 +355,8 @@ impl Module {
     }
 
     /// The module's `IPluginFactory` as an opaque pointer, for a plugin interface the binding has no safe
-    /// method for. The reference is the module's: it is valid while the module lives, and the caller adds a
-    /// reference of its own to keep it.
+    /// method for. The pointer is the module's own reference: it is valid while the module lives (it is not
+    /// released when the pointer is dropped), and a caller that keeps it longer adds a reference of its own.
     #[must_use]
     pub fn raw_factory(&self, main: MainThreadMarker) -> NonNull<c_void> {
         drain_pending(main);
@@ -532,7 +604,25 @@ fn release_slot(key: &SlotKey, slot: &Arc<PathSlot>) {
     }
 }
 
-/// The module's binary and the bundle path helpers.
+/// Where a bundle's binary and `moduleinfo.json` live.
+///
+/// The layout is the portal's "Plugin Format": `<name>.vst3/Contents/<arch>-linux/<name>.so` on Linux,
+/// `<name>.vst3/Contents/<arch>-win/<name>.vst3` on Windows and `<name>.vst3/Contents/MacOS/<executable>` on
+/// macOS. Each function is a pure function of its arguments, except
+/// [`module_binary`](bundle::module_binary), which asks the file system which candidate exists (and, on macOS,
+/// reads `Info.plist`); the others build the path of any OS on any host, with that OS's separator.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+/// use tutti_vst3::module::bundle::module_binary_for;
+/// use tutti_vst3::search::Os;
+///
+/// let binary = module_binary_for(Os::Linux, Some("x86_64-linux"), Path::new("/p/Synth.vst3"), None)?;
+/// assert_eq!(binary.to_str(), Some("/p/Synth.vst3/Contents/x86_64-linux/Synth.so"));
+/// # Ok::<(), tutti_vst3::Error>(())
+/// ```
 pub mod bundle {
     use std::path::{Path, PathBuf};
 
@@ -625,8 +715,8 @@ pub mod bundle {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when `bundle` has no file name; [`ErrorKind::Unsupported`] on an
-    /// architecture the layout does not name.
+    /// `Operation::Open`: [`ErrorKind::InvalidInput`] when `bundle` has no file name;
+    /// [`ErrorKind::Unsupported`] on an architecture the layout does not name.
     pub fn module_binary(bundle: &Path) -> Result<PathBuf, Error> {
         let os = Os::current();
         let executable = (os == Os::MacOs)
@@ -653,8 +743,8 @@ pub mod bundle {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when `bundle` has no file name; [`ErrorKind::Unsupported`] when `os` is not
-    /// macOS and [`architectures`] names none.
+    /// `Operation::Open`: [`ErrorKind::InvalidInput`] when `bundle` has no file name;
+    /// [`ErrorKind::Unsupported`] when `os` is not macOS and [`architectures`] names none.
     ///
     /// # Examples
     ///
@@ -700,8 +790,8 @@ pub mod bundle {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when `bundle` has no file name; [`ErrorKind::Unsupported`] when `os` is not
-    /// macOS and `architecture` is `None`.
+    /// `Operation::Open`: [`ErrorKind::InvalidInput`] when `bundle` has no file name;
+    /// [`ErrorKind::Unsupported`] when `os` is not macOS and `architecture` is `None`.
     ///
     /// # Examples
     ///
@@ -761,7 +851,8 @@ pub mod bundle {
         })
     }
 
-    /// `Contents/Resources/moduleinfo.json` of a bundle.
+    /// `Contents/Resources/moduleinfo.json` of a bundle: the file the opt-in `moduleinfo` feature parses.
+    /// The path is joined with the host's separator and need not exist.
     #[must_use]
     pub fn module_info_path(bundle: &Path) -> PathBuf {
         bundle

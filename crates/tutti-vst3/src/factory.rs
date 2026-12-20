@@ -1,10 +1,58 @@
 //! `ipluginbase.h`: the plugin factory: what a module can create.
 //!
-//! [`Factory::class_infos`] lists the classes (one iterator: the count is read once, each item asks the best
-//! of `IPluginFactory3`, `2` and `1` the factory has); [`Factory::create_plugin`] creates a plugin from a
-//! class id. A `ClassInfo` says what a class is; classifying it (an instrument, an effect) is the app's:
-//! [`ClassInfo::sub_categories`] splits the `'|'`-separated field, and [`plug_type`] names the strings the
-//! headers define.
+//! One module holds one factory. It describes itself ([`Factory::info`]), lists its classes with a [`ClassInfo`]
+//! each ([`Factory::class_infos`]) and creates the plugin of a class ([`Factory::create_plugin`]).
+//!
+//! # Using it
+//!
+//! 1. [`Module::factory`] gives the [`Factory`] of a loaded module. It borrows the module and is read on the main
+//!    thread.
+//! 2. [`class_infos`](Factory::class_infos) walks the classes in the factory's order. The count is read once;
+//!    each item asks the best of `IPluginFactory3`, `2` and `1` the factory has (the item's [`tier`](ClassInfo::tier)
+//!    says which answered), and falls back to the next older one for a class the newer call does not answer
+//!    `kResultOk` for. An item the factory refuses or finds malformed is that item's `Err`, and the walk goes on
+//!    with the next class.
+//! 3. A [`ClassInfo`] says what a class is; classifying it (an instrument, an effect) is the app's:
+//!    [`ClassInfo::sub_categories`] splits the `'|'`-separated field, and [`plug_type`] names the strings the
+//!    headers define. A [`Category::AudioEffect`] class is a component; the others are its controller and
+//!    compatibility classes.
+//! 4. [`create_plugin`](Factory::create_plugin) makes the plugin of a component class for a
+//!    [`Host`]. A class read from a bundle's `moduleinfo.json` has [`Tier::ModuleInfo`] and
+//!    needs no module at all.
+//!
+//! # Errors
+//!
+//! Reading a class list fails with [`Operation::ClassInfo`], the factory's own description with
+//! [`Operation::FactoryInfo`] and creating a plugin with [`Operation::CreatePlugin`]. The plugin side that breaks
+//! the header is [`ErrorKind::Malformed`] (a negative count, text that is not text), a call it declines is
+//! [`ErrorKind::Refused`], and a class it cannot make is [`ErrorKind::NotFound`] or [`ErrorKind::Unsupported`].
+//! Each call lists its own.
+//!
+//! # Examples
+//!
+//! List the classes, and keep what failed to read in the list:
+//!
+//! ```no_run
+//! use tutti_vst3::factory::Category;
+//! use tutti_vst3::module::Module;
+//! use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+//!
+//! let main = MainThreadMarker::new().expect("on the main thread");
+//! let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
+//! let factory = module.factory(main);
+//! println!("by {}", factory.info()?.vendor);
+//! for class in factory.class_infos()? {
+//!     match class {
+//!         Ok(class) if class.category == Category::AudioEffect => {
+//!             println!("{} ({})", class.name, class.sub_categories_text());
+//!         }
+//!         Ok(_) => {}
+//!         // One bad class is one `Err`; the next class is read.
+//!         Err(error) => eprintln!("a class was skipped: {error}"),
+//!     }
+//! }
+//! # Ok::<(), tutti_vst3::Error>(())
+//! ```
 
 use std::iter::FusedIterator;
 
@@ -81,7 +129,7 @@ bitflags! {
     }
 }
 
-/// What the factory says of itself (`PFactoryInfo`).
+/// What the factory says of itself (`PFactoryInfo`): the vendor and what it supports.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -121,11 +169,12 @@ impl FactoryInfo {
 pub enum Cardinality {
     /// As many as memory allows (`kManyInstances`).
     Unlimited,
-    /// At most this many.
+    /// At most this many. Any `PClassInfo::cardinality` but `kManyInstances` (`0x7FFFFFFF`) is this; a negative
+    /// one is [`ErrorKind::Malformed`].
     Limited(u32),
 }
 
-/// A class's category (the strings the headers define, else the text).
+/// A class's category: one of the strings the headers define, else the factory's text.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -200,13 +249,14 @@ pub struct ClassInfo {
     pub category: Category,
     /// The class's name.
     pub name: String,
-    /// The vendor; the factory's when the class gave none.
+    /// The vendor; the factory's when the class gave none (and always the factory's at [`Tier::Info`], which
+    /// carries none).
     pub vendor: String,
-    /// The class's version.
+    /// The class's version; empty at [`Tier::Info`].
     pub version: String,
-    /// The SDK version the class was built with (`PClassInfo2::sdkVersion`).
+    /// The SDK version the class was built with (`PClassInfo2::sdkVersion`); empty at [`Tier::Info`].
     pub sdk_version: String,
-    /// The class flags.
+    /// The class flags; empty at [`Tier::Info`].
     pub class_flags: ClassFlags,
     sub_categories: String,
     tier: Tier,
@@ -280,13 +330,13 @@ impl ClassInfo {
         self
     }
 
-    /// The `'|'`-separated sub-categories (`Fx`, `Instrument|Synth`, ...) as one text.
+    /// The `'|'`-separated sub-categories (`Fx`, `Instrument|Synth`, ...) as one text; empty at [`Tier::Info`].
     #[must_use]
     pub fn sub_categories_text(&self) -> &str {
         &self.sub_categories
     }
 
-    /// The sub-categories, split at `'|'`.
+    /// The sub-categories, split at `'|'`; an empty part is left out.
     pub fn sub_categories(&self) -> impl Iterator<Item = &str> {
         self.sub_categories.split('|').filter(|s| !s.is_empty())
     }
@@ -302,7 +352,10 @@ fn malformed(operation: Operation, reason: &'static str) -> Error {
     Error::malformed(operation, reason)
 }
 
-/// A module's factory.
+/// A module's factory: what the module says of itself and the classes it can create.
+///
+/// It borrows the [`Module`] it came from ([`Module::factory`]) and is read on the main thread. See the
+/// [module docs](self).
 pub struct Factory<'m> {
     pub(crate) module: &'m Module,
     pub(crate) main: MainThreadMarker,
@@ -342,12 +395,23 @@ impl<'m> Factory<'m> {
         }
     }
 
-    /// What the factory says of itself.
+    /// What the factory says of itself (`getFactoryInfo`).
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the factory declines, [`ErrorKind::Malformed`] for text that is not
-    /// text.
+    /// `Operation::FactoryInfo`: [`ErrorKind::Refused`] (or the kind the plugin's answer names) when the factory
+    /// does not answer `kResultOk`, [`ErrorKind::Malformed`] for text that is not UTF-8.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_vst3::module::Module;
+    /// # let main = tutti_vst3::tutti_rt_main_thread::MainThreadMarker::new().unwrap();
+    /// # let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
+    /// let info = module.factory(main).info()?;
+    /// println!("{} <{}>", info.vendor, info.email);
+    /// # Ok::<(), tutti_vst3::Error>(())
+    /// ```
     pub fn info(&self) -> Result<FactoryInfo, Error> {
         // SAFETY: an all-zero `PFactoryInfo` is valid plain data.
         let mut raw: PFactoryInfo = unsafe { std::mem::zeroed() };
@@ -371,11 +435,21 @@ impl<'m> Factory<'m> {
     }
 
     /// The classes, in the factory's order. `len` is `countClasses` read once; an item the factory
-    /// refuses or finds malformed is that item's `Err` and the walk goes on.
+    /// refuses or finds malformed is that item's `Err` and the walk goes on. The iterator is exact-sized
+    /// (`len` is what is left to read) and fused.
+    ///
+    /// An item is read with `getClassInfoUnicode` when the factory has `IPluginFactory3`, and where that does
+    /// not answer `kResultOk` for the index, with `getClassInfo2` and then `getClassInfo`, as the SDK does.
     ///
     /// # Errors
     ///
-    /// The call itself fails with [`ErrorKind::Malformed`] when the count is negative.
+    /// The call itself fails with `Operation::ClassInfo` and [`ErrorKind::Malformed`] when the count is
+    /// negative, and with `Operation::FactoryInfo` as [`info`](Self::info) when the factory's own information
+    /// (whose vendor a class without one takes) cannot be read.
+    ///
+    /// Each item fails with `Operation::ClassInfo`: [`ErrorKind::Refused`] (or the kind the plugin's answer
+    /// names) when no call answers `kResultOk` for the index, [`ErrorKind::Malformed`] for text that is not
+    /// UTF-8 (UTF-16 with an unpaired surrogate at the unicode tier) or a negative cardinality.
     ///
     /// # Examples
     ///
@@ -411,11 +485,12 @@ impl<'m> Factory<'m> {
         })
     }
 
-    /// The class named `id`, by a scan of the classes.
+    /// The class named `id`, by a scan of the classes; `None` when there is none.
     ///
     /// # Errors
     ///
-    /// As [`class_infos`](Self::class_infos) and the items of it.
+    /// As [`class_infos`](Self::class_infos) and its items. The first item that fails ends the scan with its
+    /// error, even if the class would come later.
     pub fn class_info(&self, id: &ClassId) -> Result<Option<ClassInfo>, Error> {
         for info in self.class_infos()? {
             let info = info?;
@@ -435,10 +510,24 @@ impl<'m> Factory<'m> {
     ///
     /// # Errors
     ///
-    /// `Operation::CreatePlugin`: [`ErrorKind::NotFound`] for an id the factory cannot create,
-    /// [`ErrorKind::Refused`] when a call declines (`initialize` must answer `kResultOk`),
-    /// [`ErrorKind::Malformed`] for a reply that cannot be a legal answer, and for a two-component plugin
-    /// whose parts lack `IConnectionPoint`. What was initialized is terminated before the error returns.
+    /// `Operation::CreatePlugin`, except that the component's refused `connect` (the first of the two
+    /// connections of a two-component plugin) is `Operation::Connect`, and a controller whose parameters
+    /// cannot be listed has `Operation::ParamsInfo`:
+    ///
+    /// - [`ErrorKind::NotFound`] for an id the factory cannot create (also for the controller's class of a
+    ///   two-component plugin).
+    /// - [`ErrorKind::Unsupported`] when the class has no `IComponent`, or the component no `IAudioProcessor` or
+    ///   `IPluginBase`.
+    /// - [`ErrorKind::Refused`] when a call declines (`setIoMode` may answer `kNotImplemented`; `initialize` of
+    ///   the component and of a separate controller, `setComponentHandler` and `connect` must answer
+    ///   `kResultOk`), or the kind the plugin's answer names (`kNotImplemented` of a call that needs it is
+    ///   [`ErrorKind::Unsupported`], `kNotInitialized` is [`ErrorKind::WrongState`], `kOutOfMemory` is
+    ///   [`ErrorKind::OutOfMemory`]).
+    /// - [`ErrorKind::Malformed`] for a reply that cannot be a legal answer, for a two-component plugin whose
+    ///   parts lack `IConnectionPoint`, and for a controller whose parameter count is negative or above what
+    ///   the binding supports.
+    ///
+    /// What was initialized is terminated before the error returns.
     ///
     /// # Examples
     ///

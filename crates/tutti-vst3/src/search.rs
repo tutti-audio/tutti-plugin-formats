@@ -5,6 +5,15 @@
 //! OS, the home and application-data folders and the host's own folder. A test builds the environment of any
 //! OS on any host, and an app that wants the real one calls [`SearchEnv::from_process`].
 //!
+//! # Using it
+//!
+//! 1. Build a [`SearchEnv`]: [`SearchEnv::from_process`] reads this process's, or a struct literal names any OS's.
+//! 2. [`search_paths`] gives the [`SearchPath`] folders in the order the host scans them. It reads no folder.
+//! 3. The app walks each folder, recursively, for entries that end in [`BUNDLE_EXTENSION`] and opens a bundle with
+//!    [`Module::open`](crate::module::Module::open) (the binary inside it is
+//!    [`bundle::module_binary`](crate::module::bundle::module_binary)). The first plugin found for a class id
+//!    wins (the portal's rule), so a later folder's copy of it is not used.
+//!
 //! # Order and numbers
 //!
 //! The list is the portal's: its folders in the order it numbers them, which is the order a host scans them

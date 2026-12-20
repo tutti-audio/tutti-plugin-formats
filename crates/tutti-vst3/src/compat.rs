@@ -4,6 +4,39 @@
 //! A module's `moduleinfo.json` carries the same information, and a host that finds one ignores this class
 //! (the header says so); applying it is the app's. [`PluginCompatibility::json`] writes the class's JSON
 //! into a stream; the binding does not parse it.
+//!
+//! # Using it
+//!
+//! 1. Find a class whose [`Category`] is [`Category::PluginCompatibility`] among
+//!    [`Factory::class_infos`].
+//! 2. [`PluginCompatibility::new`] creates it from the factory, on the main thread.
+//! 3. [`json`](PluginCompatibility::json) writes the JSON into any `Write + Seek` (a `Cursor<Vec<u8>>`). The
+//!    plugin writes through the stream during the call only; the call returns when it has written all of it,
+//!    and may be repeated.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use std::io::Cursor;
+//! use tutti_vst3::compat::PluginCompatibility;
+//! use tutti_vst3::factory::Category;
+//! use tutti_vst3::module::Module;
+//! use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+//!
+//! let main = MainThreadMarker::new().expect("on the main thread");
+//! let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
+//! let factory = module.factory(main);
+//! for class in factory.class_infos()? {
+//!     let class = class?;
+//!     if class.category == Category::PluginCompatibility {
+//!         let mut compat = PluginCompatibility::new(&factory, &class.id, main)?;
+//!         let mut json = Cursor::new(Vec::new());
+//!         compat.json(&mut json)?;
+//!         println!("{}", String::from_utf8_lossy(json.get_ref()));
+//!     }
+//! }
+//! # Ok::<(), tutti_vst3::Error>(())
+//! ```
 
 use std::io::{Seek, Write};
 
@@ -38,7 +71,8 @@ impl PluginCompatibility {
     /// # Errors
     ///
     /// `Operation::Compatibility`: [`ErrorKind::NotFound`] when the factory has no such class,
-    /// [`ErrorKind::Unsupported`] when the class is no `IPluginCompatibility`.
+    /// [`ErrorKind::Unsupported`] when the class is no `IPluginCompatibility`; for any other failure of
+    /// `createInstance` the kind its answer names (as [`Factory::create_plugin`] lists).
     pub fn new(
         factory: &Factory<'_>,
         class: &ClassId,
@@ -57,8 +91,9 @@ impl PluginCompatibility {
     ///
     /// # Errors
     ///
-    /// `Operation::Compatibility`: [`ErrorKind::Io`] when `out` fails, [`ErrorKind::Panicked`] when it
-    /// panics, [`ErrorKind::Refused`] when the plugin declines.
+    /// `Operation::Compatibility`: [`ErrorKind::Io`] when `out` fails (the error is the source),
+    /// [`ErrorKind::Panicked`] when it panics, [`ErrorKind::Malformed`] when the plugin uses the stream from
+    /// another thread, [`ErrorKind::Refused`] when the plugin does not answer `kResultOk`.
     pub fn json(&mut self, out: &mut (impl Write + Seek)) -> Result<(), Error> {
         let stream = StreamHandle::writer(out, self.main, None, None);
         // SAFETY: the stream's `IBStream` is valid while `stream` lives.
