@@ -434,7 +434,10 @@ impl Edit<'_> {
     /// The app checks the stored id against
     /// [`Factory::document_archive_id`](crate::Factory::document_archive_id) and
     /// [`compatible_document_archive_ids`](crate::Factory::compatible_document_archive_ids) before it calls.
-    /// The archive that was stored with document data is restored last of a cycle.
+    /// The archive that was stored with document data is restored last of a cycle. The binding is
+    /// conservative about it: an unfiltered restore (`filter` is `None`) may carry document data, so it counts
+    /// as one that did, and any restore after it in the same cycle is refused, though the header allows
+    /// several restores per cycle and an unfiltered archive may have none.
     ///
     /// # Errors
     ///

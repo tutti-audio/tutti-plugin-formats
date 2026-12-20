@@ -6,10 +6,11 @@
 //! destroyContentReader()", and "no other call to this document controller may be made in-between". Here
 //!
 //! - [`content`](DocumentController::content) answers the first two at once with an [`Availability`], which
-//!   the reader needs ("only be called after availability has been confirmed");
-//! - a [`ContentReader`] borrows the controller, so no model call is possible while it lives (a forgotten one
-//!   leaves every later model call `Busy`), and its event type is the content type, so the type of an event
-//!   is never guessed;
+//!   the reader needs ("only be called after availability has been confirmed") and which names the object it
+//!   was confirmed for;
+//! - a [`ContentReader`] borrows the controller **mutably**, so no other call is possible while it lives (the
+//!   borrow is the guarantee; a reader that was forgotten leaves every later call `Busy`), and its event type
+//!   is the content type, so the type of an event is never guessed;
 //! - the **time domain** follows the target: an audio source and an audio modification take a range in
 //!   [`ModificationTime`], a playback region one in [`PlaybackTime`] (the header's "relative to the start of
 //!   the audio source/modification" and "of the song").
@@ -19,7 +20,8 @@ use std::marker::PhantomData;
 use std::sync::atomic::Ordering;
 
 use tutti_ara_sys as sys;
-use tutti_units::{Hz, Seconds};
+use tutti_music::TimeSignature;
+use tutti_units::{Beat, Cents, Hz, Normalized, Seconds};
 
 use crate::controller::{DocumentController, callback};
 use crate::error::{Error, ErrorKind};
@@ -59,33 +61,41 @@ impl TryFrom<i32> for ContentGrade {
     }
 }
 
-/// That content of type `E` is available, and how reliable it is. It is the proof
-/// [`content_reader`](DocumentController::content_reader) asks for; it is not tied to the object it was
-/// asked of, and a reader of another object is the plug-in's to refuse.
-pub struct Availability<E> {
+/// That content of type `E` is available for `target`, and how reliable it is. It is the proof
+/// [`content_reader`](DocumentController::content_reader) asks for, and it names the object it was
+/// confirmed for: the reader is made for that object and no other.
+pub struct Availability<T, E> {
+    target: T,
     grade: ContentGrade,
     _event: PhantomData<fn() -> E>,
 }
 
-impl<E> Availability<E> {
+impl<T: Copy, E> Availability<T, E> {
     /// How reliable the information is.
     #[must_use]
     pub fn grade(&self) -> ContentGrade {
         self.grade
     }
+
+    /// The object the content is available for.
+    #[must_use]
+    pub fn target(&self) -> T {
+        self.target
+    }
 }
 
-impl<E> Clone for Availability<E> {
+impl<T: Copy, E> Clone for Availability<T, E> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<E> Copy for Availability<E> {}
+impl<T: Copy, E> Copy for Availability<T, E> {}
 
-impl<E> std::fmt::Debug for Availability<E> {
+impl<T: Copy + std::fmt::Debug, E> std::fmt::Debug for Availability<T, E> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Availability")
+            .field("target", &self.target)
             .field("grade", &self.grade)
             .finish()
     }
@@ -97,10 +107,11 @@ impl<E> std::fmt::Debug for Availability<E> {
 pub struct Note {
     /// The average frequency; `None` for a note with no defined pitch (percussive).
     pub frequency: Option<Hz>,
-    /// The pitch as a MIDI note number (A4 is 69), which may exceed `0..=127`; `None` when undefined.
-    pub pitch: Option<i32>,
+    /// The pitch (the header's MIDI note number: A4 is 69), which may lie outside `0..=127`; `None` when
+    /// undefined.
+    pub pitch: Option<tutti_music::Note>,
     /// The level, `0.0` (weak) to `1.0` (strong), on a perceptual scale.
-    pub volume: f32,
+    pub volume: Normalized,
     /// Where the note starts.
     pub start: Seconds,
     /// The quantization anchor, from the start of the note.
@@ -118,19 +129,17 @@ pub struct TempoEntry {
     /// The position in seconds.
     pub time: Seconds,
     /// The position in quarter notes.
-    pub quarter: f64,
+    pub quarter: Beat,
 }
 
 /// A bar signature (`ARAContentBarSignature`): valid until the next one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct BarSignature {
-    /// The numerator.
-    pub numerator: i32,
-    /// The denominator.
-    pub denominator: i32,
+    /// The numerator (beats per bar) and the denominator (the note value of a beat).
+    pub signature: TimeSignature,
     /// Where it starts, in quarter notes.
-    pub position: f64,
+    pub position: Beat,
 }
 
 /// The tuning of the octave (`ARAContentTuning`).
@@ -139,10 +148,11 @@ pub struct BarSignature {
 pub struct Tuning {
     /// The frequency of the concert pitch A.
     pub concert_pitch: Hz,
-    /// The root of `offsets`, as an index in the circle of fifths from C.
+    /// The root of `offsets`, as an index in the circle of fifths from C (the header's
+    /// `ARACircleOfFifthsIndex`; neither `tutti-units` nor `tutti-music` has a type for it yet).
     pub root: i32,
-    /// The offset of each pitch class from equal temperament in cents, the first being the root.
-    pub offsets: [f32; 12],
+    /// The offset of each pitch class from equal temperament, the first being the root.
+    pub offsets: [Cents; 12],
     /// The name as the provider displays it.
     pub name: Option<String>,
 }
@@ -151,14 +161,14 @@ pub struct Tuning {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct KeySignature {
-    /// The root, as an index in the circle of fifths from C.
+    /// The root, as an index in the circle of fifths from C (see [`Tuning::root`]).
     pub root: i32,
     /// Whether each chromatic interval above the root is in the scale.
     pub used: [bool; 12],
     /// The name as the provider displays it.
     pub name: Option<String>,
     /// Where it starts, in quarter notes.
-    pub position: f64,
+    pub position: Beat,
 }
 
 /// A chord of a lead sheet (`ARAContentChord`): valid until the next one.
@@ -170,12 +180,13 @@ pub struct Chord {
     /// The bass note, as an index in the circle of fifths from C.
     pub bass: i32,
     /// For each chromatic interval above the root: `0` unused, `1` to `13` the diatonic degree it has in
-    /// the chord, `255` used with no known degree. All unused is the "undefined chord" that marks a gap.
+    /// the chord, `255` used with no known degree (any other byte is not valid and is refused where it is
+    /// read or given). All unused is the "undefined chord" that marks a gap.
     pub intervals: [u8; 12],
     /// The name as the provider displays it.
     pub name: Option<String>,
     /// Where it starts, in quarter notes.
-    pub position: f64,
+    pub position: Beat,
 }
 
 impl Note {
@@ -185,7 +196,7 @@ impl Note {
         Self {
             frequency: None,
             pitch: None,
-            volume: 1.0,
+            volume: Normalized::clamped(1.0),
             start,
             attack: Seconds::new(0.0),
             duration,
@@ -193,17 +204,17 @@ impl Note {
         }
     }
 
-    /// The note's pitch: its average frequency and its MIDI note number.
+    /// The note's pitch: its average frequency and the note it is.
     #[must_use]
-    pub fn with_pitch(mut self, frequency: Hz, pitch: i32) -> Self {
+    pub fn with_pitch(mut self, frequency: Hz, pitch: tutti_music::Note) -> Self {
         self.frequency = Some(frequency);
         self.pitch = Some(pitch);
         self
     }
 
-    /// The note's level, `0.0` to `1.0` (checked where the plug-in is given it).
+    /// The note's level.
     #[must_use]
-    pub fn with_volume(mut self, volume: f32) -> Self {
+    pub fn with_volume(mut self, volume: Normalized) -> Self {
         self.volume = volume;
         self
     }
@@ -212,27 +223,26 @@ impl Note {
 impl TempoEntry {
     /// The point where `time` is `quarter` quarter notes.
     #[must_use]
-    pub fn new(time: Seconds, quarter: f64) -> Self {
+    pub fn new(time: Seconds, quarter: Beat) -> Self {
         Self { time, quarter }
     }
 }
 
 impl BarSignature {
-    /// The signature `numerator/denominator` from `position` quarter notes.
+    /// The signature from `position` quarter notes.
     #[must_use]
-    pub fn new(numerator: i32, denominator: i32, position: f64) -> Self {
+    pub fn new(signature: TimeSignature, position: Beat) -> Self {
         Self {
-            numerator,
-            denominator,
+            signature,
             position,
         }
     }
 }
 
 impl Tuning {
-    /// A tuning of concert pitch `concert_pitch` with `offsets` cents from `root` on.
+    /// A tuning of concert pitch `concert_pitch` with `offsets` from `root` on.
     #[must_use]
-    pub fn new(concert_pitch: Hz, root: i32, offsets: [f32; 12]) -> Self {
+    pub fn new(concert_pitch: Hz, root: i32, offsets: [Cents; 12]) -> Self {
         Self {
             concert_pitch,
             root,
@@ -252,7 +262,7 @@ impl Tuning {
 impl KeySignature {
     /// A key of `root` using the intervals marked in `used`, from `position` quarter notes.
     #[must_use]
-    pub fn new(root: i32, used: [bool; 12], position: f64) -> Self {
+    pub fn new(root: i32, used: [bool; 12], position: Beat) -> Self {
         Self {
             root,
             used,
@@ -273,7 +283,7 @@ impl Chord {
     /// A chord of `root` over `bass` with `intervals` (see [`intervals`](Self::intervals)), from `position`
     /// quarter notes.
     #[must_use]
-    pub fn new(root: i32, bass: i32, intervals: [u8; 12], position: f64) -> Self {
+    pub fn new(root: i32, bass: i32, intervals: [u8; 12], position: Beat) -> Self {
         Self {
             root,
             bass,
@@ -295,7 +305,15 @@ mod sealed {
     use super::Which;
     use crate::record::Tables;
 
-    pub trait Event {}
+    pub trait Event: Sized {
+        /// Copies the event the plug-in's pointer names; `None` for one whose values the types refuse.
+        ///
+        /// # Safety
+        ///
+        /// `event` is what `getContentReaderDataForEvent` returned for this type: a pointer to the event
+        /// struct, valid until the next call, not necessarily aligned.
+        unsafe fn read(event: *const super::c_void) -> Option<Self>;
+    }
 
     pub trait Target: Copy {
         fn which() -> Which;
@@ -306,18 +324,9 @@ mod sealed {
 
 /// An event type of a content reader: [`Note`], [`TempoEntry`], [`BarSignature`], [`Tuning`],
 /// [`KeySignature`] or [`Chord`]. Sealed: the header lists these.
-pub trait ContentEvent: sealed::Event + Sized {
+pub trait ContentEvent: sealed::Event {
     /// The content type that has events of this type.
     const TYPE: ContentTypeId;
-
-    /// Copies the event the plug-in's pointer names.
-    ///
-    /// # Safety
-    ///
-    /// `event` is what `getContentReaderDataForEvent` returned for this type: a pointer to the event struct,
-    /// valid until the next call, not necessarily aligned.
-    #[doc(hidden)]
-    unsafe fn read(event: *const c_void) -> Self;
 }
 
 /// What a content reader reads: an audio source, an audio modification or a playback region. Sealed.
@@ -397,73 +406,121 @@ fn read_name(name: *const c_char) -> Option<String> {
 
 macro_rules! event {
     ($ty:ty, $raw:ty, $type:ident, |$e:ident| $build:expr) => {
-        impl sealed::Event for $ty {}
-        impl ContentEvent for $ty {
-            const TYPE: ContentTypeId = ContentTypeId::$type;
-            unsafe fn read(event: *const c_void) -> Self {
+        impl sealed::Event for $ty {
+            unsafe fn read(event: *const c_void) -> Option<Self> {
                 // SAFETY: the contract of `read`: the struct, maybe unaligned.
                 let $e = unsafe { event.cast::<$raw>().read_unaligned() };
                 $build
             }
         }
+        impl ContentEvent for $ty {
+            const TYPE: ContentTypeId = ContentTypeId::$type;
+        }
     };
 }
 
-event!(Note, sys::ARAContentNote, Notes, |e| Note {
+fn seconds(value: f64) -> Option<Seconds> {
+    value.is_finite().then(|| Seconds::new(value))
+}
+
+/// The MIDI note number the header's `pitchNumber` says, as a note; `None` outside the octaves a note holds.
+fn pitch_of(number: i32) -> Option<tutti_music::Note> {
+    // `Note` counts from C0, which is MIDI note 12; its octave is an `i8`.
+    let semitones = number.checked_sub(12)?;
+    (-1536..=1535)
+        .contains(&semitones)
+        .then(|| tutti_music::Note::from_semitones_above_c0(semitones))
+}
+
+pub(crate) fn midi_number(note: tutti_music::Note) -> i32 {
+    note.semitones_above_c0() + 12
+}
+
+event!(Note, sys::ARAContentNote, Notes, |e| Some(Note {
     frequency: {
         let f = { e.frequency };
         (f != 0.0).then(|| Hz::new(f64::from(f)))
     },
     pitch: {
         let p = { e.pitchNumber };
-        (p != i32::MIN).then_some(p)
+        if p == i32::MIN {
+            None
+        } else {
+            Some(pitch_of(p)?)
+        }
     },
-    volume: { e.volume },
-    start: Seconds::new({ e.startPosition }),
-    attack: Seconds::new({ e.attackDuration }),
-    duration: Seconds::new({ e.noteDuration }),
-    signal_duration: Seconds::new({ e.signalDuration }),
-});
+    volume: Normalized::new(f64::from({ e.volume }))?,
+    start: seconds({ e.startPosition })?,
+    attack: seconds({ e.attackDuration })?,
+    duration: seconds({ e.noteDuration })?,
+    signal_duration: seconds({ e.signalDuration })?,
+}));
 event!(TempoEntry, sys::ARAContentTempoEntry, TempoEntries, |e| {
-    TempoEntry {
-        time: Seconds::new({ e.timePosition }),
-        quarter: { e.quarterPosition },
-    }
+    Some(TempoEntry {
+        time: seconds({ e.timePosition })?,
+        quarter: Beat::finite({ e.quarterPosition })?,
+    })
 });
 event!(
     BarSignature,
     sys::ARAContentBarSignature,
     BarSignatures,
-    |e| BarSignature {
-        numerator: { e.numerator },
-        denominator: { e.denominator },
-        position: { e.position },
-    }
+    |e| Some(BarSignature {
+        signature: TimeSignature::from_numbers(
+            u32::try_from({ e.numerator }).ok()?,
+            u32::try_from({ e.denominator }).ok()?,
+        )?,
+        position: Beat::finite({ e.position })?,
+    })
 );
-event!(Tuning, sys::ARAContentTuning, StaticTuning, |e| Tuning {
-    concert_pitch: Hz::new(f64::from({ e.concertPitchFrequency })),
-    root: { e.root },
-    offsets: { e.tunings },
-    name: read_name({ e.name }),
+event!(Tuning, sys::ARAContentTuning, StaticTuning, |e| {
+    let concert_pitch = f64::from({ e.concertPitchFrequency });
+    if !(concert_pitch.is_finite() && concert_pitch > 0.0) {
+        return None;
+    }
+    let mut offsets = [Cents::new(0.0); 12];
+    for (out, cents) in offsets.iter_mut().zip({ e.tunings }) {
+        *out = Cents::new(f64::from(cents));
+        if !out.get().is_finite() {
+            return None;
+        }
+    }
+    Some(Tuning {
+        concert_pitch: Hz::new(concert_pitch),
+        root: { e.root },
+        offsets,
+        name: read_name({ e.name }),
+    })
 });
 event!(
     KeySignature,
     sys::ARAContentKeySignature,
     KeySignatures,
-    |e| KeySignature {
+    |e| Some(KeySignature {
         root: { e.root },
         used: { e.intervals }.map(|byte| byte != 0),
         name: read_name({ e.name }),
-        position: { e.position },
-    }
+        position: Beat::finite({ e.position })?,
+    })
 );
-event!(Chord, sys::ARAContentChord, SheetChords, |e| Chord {
-    root: { e.root },
-    bass: { e.bass },
-    intervals: { e.intervals },
-    name: read_name({ e.name }),
-    position: { e.position },
+event!(Chord, sys::ARAContentChord, SheetChords, |e| {
+    let intervals = { e.intervals };
+    if !intervals.iter().all(|byte| is_chord_interval(*byte)) {
+        return None;
+    }
+    Some(Chord {
+        root: { e.root },
+        bass: { e.bass },
+        intervals,
+        name: read_name({ e.name }),
+        position: Beat::finite({ e.position })?,
+    })
 });
+
+/// A byte of a chord's interval array: unused, a diatonic degree `1..=13`, or used with no known degree.
+pub(crate) fn is_chord_interval(byte: u8) -> bool {
+    byte <= 13 || byte == 0xFF
+}
 
 impl Record {
     fn content_ref<T: ContentTarget>(&self, call: &'static str, target: T) -> Result<usize, Error> {
@@ -588,10 +645,11 @@ impl DocumentController {
     pub fn content<E: ContentEvent, T: ContentTarget>(
         &self,
         target: T,
-    ) -> Result<Option<Availability<E>>, Error> {
+    ) -> Result<Option<Availability<T, E>>, Error> {
         const CALL: &str = "query the content";
         let record = &*self.record;
         record.ensure_open(CALL)?;
+        record.ensure_no_readers(CALL)?;
         let plugin_ref = record.content_ref(CALL, target)?;
         let content = E::TYPE.to_raw();
         if !record.is_content_available(CALL, T::which(), plugin_ref, content)? {
@@ -602,31 +660,33 @@ impl DocumentController {
             Error::malformed(CALL, format_args!("the plug-in answered the grade {raw}"))
         })?;
         Ok(Some(Availability {
+            target,
             grade,
             _event: PhantomData,
         }))
     }
 
-    /// A reader of the `E` events of `target` over `range` (all of it for `None`; "all events that at least
-    /// partially intersect with the range", which the plug-in may exceed). The reader borrows the controller:
-    /// no other call is made while it lives, as the header requires.
+    /// A reader of the `E` events of the object `availability` was confirmed for, over `range` (all of it for
+    /// `None`; "all events that at least partially intersect with the range", which the plug-in may exceed).
+    /// The reader borrows the controller mutably: no other call is made while it lives, as the header
+    /// requires ("no other call to this document controller may be made in-between").
     ///
     /// # Errors
     ///
     /// [`NotFound`](ErrorKind::NotFound) for an object the controller does not hold,
     /// [`InvalidInput`](ErrorKind::InvalidInput) for a range that is not finite or has a negative duration,
     /// [`Refused`](ErrorKind::Refused) when the plug-in gave no reader, [`Malformed`](ErrorKind::Malformed)
-    /// for a negative event count.
+    /// for a negative event count, [`Busy`](ErrorKind::Busy) while a reader that was forgotten is open.
     pub fn content_reader<E: ContentEvent, T: ContentTarget>(
-        &self,
-        target: T,
-        availability: Availability<E>,
+        &mut self,
+        availability: Availability<T, E>,
         range: Option<TimeRange<T::Domain>>,
     ) -> Result<ContentReader<'_, E>, Error> {
         const CALL: &str = "create a content reader";
-        let _ = availability;
+        let target = availability.target;
         let record = &*self.record;
         record.ensure_open(CALL)?;
+        record.ensure_no_readers(CALL)?;
         let plugin_ref = record.content_ref(CALL, target)?;
         let range = range_raw(CALL, range)?;
         let reader =
@@ -673,6 +733,7 @@ impl DocumentController {
         const CALL: &str = "query whether the analysis is incomplete";
         let record = &*self.record;
         record.ensure_open(CALL)?;
+        record.ensure_no_readers(CALL)?;
         let plugin_ref = record.content_ref(CALL, source)?;
         let (c, f) = callback!(record, CALL, isAudioSourceContentAnalysisIncomplete)?;
         // SAFETY: the plug-in's function with its own controller ref and the ref it gave.
@@ -699,6 +760,7 @@ impl DocumentController {
         const CALL: &str = "request an analysis";
         let record = &*self.record;
         record.ensure_open(CALL)?;
+        record.ensure_no_readers(CALL)?;
         if types.is_empty() {
             return Err(Error::invalid(CALL, "the content types are not empty"));
         }
@@ -757,7 +819,12 @@ impl<E: ContentEvent> Iterator for ContentReader<'_, E> {
             } else {
                 // SAFETY: the pointer is the event the plug-in returned for this reader's type, valid until
                 // the next call, which is made after this copy.
-                Ok(unsafe { E::read(pointer.cast()) })
+                unsafe { sealed::Event::read(pointer.cast()) }.ok_or_else(|| {
+                    Error::malformed(
+                        CALL,
+                        format_args!("the plug-in's event {index} holds a value the types refuse"),
+                    )
+                })
             }
         }))
     }
@@ -784,5 +851,29 @@ impl<E> std::fmt::Debug for ContentReader<'_, E> {
             .field("events", &self.count)
             .field("next", &self.next)
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pitch_number_is_a_midi_note_and_back() {
+        for number in [0, 12, 60, 69, 127, -5, 200] {
+            let note = pitch_of(number).unwrap();
+            assert_eq!(midi_number(note), number);
+        }
+        assert_eq!(pitch_of(69), Some(tutti_music::Note::A4));
+        assert_eq!(pitch_of(60), Some(tutti_music::Note::C4));
+        assert_eq!(pitch_of(i32::MAX), None);
+        assert_eq!(pitch_of(-1600), None);
+    }
+
+    #[test]
+    fn a_chord_interval_is_unused_a_degree_to_13_or_used_without_one() {
+        assert!((0..=13).all(is_chord_interval));
+        assert!(is_chord_interval(255));
+        assert!((14..255).all(|byte| !is_chord_interval(byte)));
     }
 }

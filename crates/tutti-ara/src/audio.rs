@@ -40,17 +40,24 @@ use tutti_units::SampleRate;
 use crate::value::{AudioSourceId, SampleCount};
 
 /// Why a read or the creation of a reader failed, as the app says it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ReadError {
-    source: Box<dyn StdError + Send + Sync>,
+    source: Arc<dyn StdError + Send + Sync>,
 }
 
 impl ReadError {
     /// An error from any error value or message.
     pub fn new(error: impl Into<Box<dyn StdError + Send + Sync>>) -> Self {
         Self {
-            source: error.into(),
+            source: Arc::from(error.into()),
         }
+    }
+}
+
+/// Two errors are equal when they are the same error or say the same thing.
+impl PartialEq for ReadError {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.source, &other.source) || self.to_string() == other.to_string()
     }
 }
 
@@ -67,13 +74,27 @@ impl StdError for ReadError {
 }
 
 /// A failed read or reader creation the app reported, left in [`Notices`](crate::Notices).
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// An error whose [`source`](StdError::source) is what the app said.
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ReadFailure {
     /// The source that could not be read.
     pub source: AudioSourceId,
     /// What the app said.
-    pub reason: String,
+    pub error: ReadError,
+}
+
+impl fmt::Display for ReadFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "audio source {:?} could not be read", self.source)
+    }
+}
+
+impl StdError for ReadFailure {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        Some(&self.error)
+    }
 }
 
 /// What a reader reads: the source's format and the width the plug-in asked for.
@@ -189,6 +210,9 @@ impl fmt::Debug for AudioBuffers<'_> {
 /// The binding's side of one reader of the plug-in.
 pub(crate) struct ReaderSlot {
     pub(crate) source: AudioSourceId,
+    /// What the host recorded when it made the reader: a read's ref must say the same.
+    pub(crate) channels: u8,
+    pub(crate) is_64_bit: bool,
     state: Mutex<State>,
 }
 
@@ -199,9 +223,16 @@ struct State {
 }
 
 impl ReaderSlot {
-    pub(crate) fn new(source: AudioSourceId, reader: Box<dyn AudioReader>) -> Arc<Self> {
+    pub(crate) fn new(
+        source: AudioSourceId,
+        channels: u8,
+        is_64_bit: bool,
+        reader: Box<dyn AudioReader>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             source,
+            channels,
+            is_64_bit,
             // Taken from the plug-in's threads, so built initialized.
             state: Mutex::new_initialized(State {
                 reader,
@@ -261,9 +292,15 @@ impl fmt::Debug for ReaderSlot {
 /// The channel buffers of a read as the app sees them: the plug-in's own when every one is aligned for the
 /// width, otherwise a private copy that is written back bytewise.
 pub(crate) struct Staged {
-    pointers: Vec<*mut c_void>,
+    /// The first `channels` are the channels' buffers; a fixed array, so a read allocates nothing unless a
+    /// buffer is misaligned.
+    pointers: [*mut c_void; MAX_CHANNELS],
+    channels: usize,
     scratch: Option<Scratch>,
 }
+
+/// The most channels a reader's ref can say.
+const MAX_CHANNELS: usize = 255;
 
 enum Scratch {
     F32(Vec<f32>),
@@ -273,7 +310,8 @@ enum Scratch {
 impl Staged {
     /// # Safety
     ///
-    /// `buffers` has `channels` pointers, each null or with room for `frames` samples of the width.
+    /// `buffers` has `channels` pointers (at most 255), each null or with room for `frames` samples of the
+    /// width.
     pub(crate) unsafe fn new(
         buffers: *const *mut c_void,
         channels: usize,
@@ -281,20 +319,20 @@ impl Staged {
         is_64_bit: bool,
     ) -> Self {
         let width = if is_64_bit { 8 } else { 4 };
-        let mut pointers = Vec::with_capacity(channels);
-        for channel in 0..channels {
-            pointers.push(if buffers.is_null() {
-                std::ptr::null_mut()
-            } else {
+        let channels = channels.min(MAX_CHANNELS);
+        let mut pointers = [std::ptr::null_mut(); MAX_CHANNELS];
+        if !buffers.is_null() {
+            for (channel, pointer) in pointers.iter_mut().take(channels).enumerate() {
                 // SAFETY: one pointer per channel, per the contract.
-                unsafe { buffers.add(channel).read() }
-            });
+                *pointer = unsafe { buffers.add(channel).read() };
+            }
         }
-        let aligned = pointers
+        let aligned = pointers[..channels]
             .iter()
             .all(|pointer| pointer.is_null() || pointer.addr() % width == 0);
         let mut staged = Self {
             pointers,
+            channels,
             scratch: None,
         };
         if !aligned {
@@ -304,7 +342,7 @@ impl Staged {
             } else {
                 Scratch::F32(vec![0.0; total])
             };
-            for (channel, pointer) in staged.pointers.iter_mut().enumerate() {
+            for (channel, pointer) in staged.pointers[..channels].iter_mut().enumerate() {
                 if !pointer.is_null() {
                     let offset = channel * frames;
                     *pointer = match &mut scratch {
@@ -322,7 +360,7 @@ impl Staged {
 
     pub(crate) fn buffers(&self, frames: usize, is_64_bit: bool) -> AudioBuffers<'_> {
         AudioBuffers {
-            channels: &self.pointers,
+            channels: &self.pointers[..self.channels],
             frames,
             is_64_bit,
         }
@@ -347,7 +385,7 @@ impl Staged {
             Scratch::F32(v) => v.as_ptr().cast(),
             Scratch::F64(v) => v.as_ptr().cast(),
         };
-        for (channel, staged) in self.pointers.iter().enumerate() {
+        for (channel, staged) in self.pointers[..self.channels].iter().enumerate() {
             if staged.is_null() {
                 continue;
             }

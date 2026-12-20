@@ -22,9 +22,7 @@ fn notes_have_the_pitch_and_frequency_the_plug_in_left_undefined_as_none() {
     configure(&mut controller, "content source 1 10 1 2 4 -1 0\n");
     let availability = controller.content::<Note, _>(SOURCE).unwrap().unwrap();
     assert_eq!(availability.grade(), ContentGrade::Adjusted);
-    let reader = controller
-        .content_reader(SOURCE, availability, None)
-        .unwrap();
+    let reader = controller.content_reader(availability, None).unwrap();
     assert_eq!(reader.len(), 4);
     let notes: Vec<Note> = reader.map(Result::unwrap).collect();
     for (i, note) in notes.iter().enumerate() {
@@ -35,11 +33,11 @@ fn notes_have_the_pitch_and_frequency_the_plug_in_left_undefined_as_none() {
             "frequency of {i}"
         );
         assert_eq!(
-            note.pitch,
+            note.pitch.map(|pitch| pitch.semitones_above_c0() + 12),
             (i % 3 != 2).then_some(60 + index),
             "pitch of {i}"
         );
-        assert_eq!(note.volume, 0.5);
+        assert_eq!(note.volume.get(), 0.5);
         assert_eq!(note.start.get(), 0.5 * f64::from(index));
         assert_eq!(
             (
@@ -85,7 +83,7 @@ fn every_content_type_reads_as_its_own_event_type() {
         ($ty:ty) => {{
             let availability = controller.content::<$ty, _>(SOURCE).unwrap().unwrap();
             controller
-                .content_reader(SOURCE, availability, None)
+                .content_reader(availability, None)
                 .unwrap()
                 .map(Result::unwrap)
                 .collect::<Vec<$ty>>()
@@ -95,14 +93,20 @@ fn every_content_type_reads_as_its_own_event_type() {
     assert_eq!(
         tempo
             .iter()
-            .map(|t| (t.time.get(), t.quarter))
+            .map(|t| (t.time.get(), t.quarter.get()))
             .collect::<Vec<_>>(),
         [(0.0, 0.0), (0.5, 1.0), (1.0, 2.0)]
     );
     let bars = read!(BarSignature);
     assert_eq!(
         bars.iter()
-            .map(|b| (b.numerator, b.denominator, b.position))
+            .map(|b| {
+                (
+                    b.signature.beats_per_bar().get(),
+                    b.signature.note_value().get(),
+                    b.position.get(),
+                )
+            })
             .collect::<Vec<_>>(),
         [(3, 4, 0.0), (4, 4, 4.0)]
     );
@@ -110,12 +114,12 @@ fn every_content_type_reads_as_its_own_event_type() {
     assert_eq!(tuning.len(), 1);
     assert_eq!(tuning[0].concert_pitch.get(), 432.0);
     assert_eq!(tuning[0].root, 0);
-    assert_eq!(tuning[0].offsets[3], 30.0);
+    assert_eq!(tuning[0].offsets[3].get(), 30.0);
     assert_eq!(tuning[0].name.as_deref(), Some("Just"));
     let keys = read!(KeySignature);
     assert_eq!(
         keys.iter()
-            .map(|k| (k.root, k.position))
+            .map(|k| (k.root, k.position.get()))
             .collect::<Vec<_>>(),
         [(-1, 0.0), (0, 4.0)]
     );
@@ -130,7 +134,7 @@ fn every_content_type_reads_as_its_own_event_type() {
     assert_eq!(
         chords
             .iter()
-            .map(|c| (c.root, c.bass, c.position))
+            .map(|c| (c.root, c.bass, c.position.get()))
             .collect::<Vec<_>>(),
         [(0, -1, 0.0), (1, -1, 2.0)]
     );
@@ -171,7 +175,7 @@ fn a_range_is_in_the_domain_of_its_target_and_reaches_the_plug_in_unchanged() {
     );
     let a = controller.content::<Note, _>(SOURCE).unwrap().unwrap();
     let r = controller
-        .content_reader(SOURCE, a, Some(range::<ModificationTime>(1.5, 2.0)))
+        .content_reader(a, Some(range::<ModificationTime>(1.5, 2.0)))
         .unwrap();
     drop(r);
     let a = controller
@@ -180,16 +184,16 @@ fn a_range_is_in_the_domain_of_its_target_and_reaches_the_plug_in_unchanged() {
         .unwrap();
     drop(
         controller
-            .content_reader(MODIFICATION, a, Some(range::<ModificationTime>(0.25, 4.0)))
+            .content_reader(a, Some(range::<ModificationTime>(0.25, 4.0)))
             .unwrap(),
     );
     let a = controller.content::<Note, _>(REGION).unwrap().unwrap();
     drop(
         controller
-            .content_reader(REGION, a, Some(range::<PlaybackTime>(10.0, 1.0)))
+            .content_reader(a, Some(range::<PlaybackTime>(10.0, 1.0)))
             .unwrap(),
     );
-    drop(controller.content_reader(REGION, a, None).unwrap());
+    drop(controller.content_reader(a, None).unwrap());
     let creates: Vec<String> = log()
         .into_iter()
         .filter(|line| line.contains("ContentReader ref"))
@@ -206,11 +210,11 @@ fn a_range_is_in_the_domain_of_its_target_and_reaches_the_plug_in_unchanged() {
     // A range that is not a range is refused before the plug-in.
     let before = log().len();
     let error = controller
-        .content_reader(REGION, a, Some(range::<PlaybackTime>(f64::NAN, 1.0)))
+        .content_reader(a, Some(range::<PlaybackTime>(f64::NAN, 1.0)))
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     let error = controller
-        .content_reader(REGION, a, Some(range::<PlaybackTime>(0.0, -1.0)))
+        .content_reader(a, Some(range::<PlaybackTime>(0.0, -1.0)))
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     assert_eq!(log().len(), before);
@@ -225,10 +229,7 @@ fn an_event_the_plug_in_does_not_give_is_an_error_in_the_series_and_the_rest_rea
         .content::<TempoEntry, _>(SOURCE)
         .unwrap()
         .unwrap();
-    let items: Vec<_> = controller
-        .content_reader(SOURCE, a, None)
-        .unwrap()
-        .collect();
+    let items: Vec<_> = controller.content_reader(a, None).unwrap().collect();
     assert_eq!(items.len(), 3);
     assert!(items[0].is_ok() && items[2].is_ok());
     assert_eq!(items[1].as_ref().unwrap_err().kind(), ErrorKind::Malformed);
@@ -240,9 +241,9 @@ fn a_reader_left_open_keeps_the_model_busy_and_a_dropped_one_does_not() {
     let (_init, mut controller) = graph(&plug, services());
     configure(&mut controller, "content source 1 10 1 1 1 -1 0\n");
     let a = controller.content::<Note, _>(SOURCE).unwrap().unwrap();
-    drop(controller.content_reader(SOURCE, a, None).unwrap());
+    drop(controller.content_reader(a, None).unwrap());
     controller.edit().unwrap().finish();
-    std::mem::forget(controller.content_reader(SOURCE, a, None).unwrap());
+    std::mem::forget(controller.content_reader(a, None).unwrap());
     let error = controller.edit().map(|_| ()).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Busy, "{error}");
     assert_eq!(lines("destroyContentReader").len(), 1);

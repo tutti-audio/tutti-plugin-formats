@@ -126,6 +126,9 @@ pub(crate) struct RegionMeta {
 }
 
 /// Everything the binding tracks of the model.
+///
+/// `pub` only because the sealed `ContentTarget` trait names it in a signature; the module is private, so
+/// nothing outside the crate can reach it.
 pub struct Tables {
     pub(crate) contexts: ObjectTable<MusicalContextId, ContextMeta>,
     pub(crate) sequences: ObjectTable<RegionSequenceId, SequenceMeta>,

@@ -8,4 +8,5 @@ fn unwritable_programs_do_not_compile() {
     cases.compile_fail("tests/ui/second_edit_cycle.rs");
     cases.compile_fail("tests/ui/controller_is_not_send.rs");
     cases.compile_fail("tests/ui/edit_outlives_close.rs");
+    cases.compile_fail("tests/ui/content_reader_excludes_other_calls.rs");
 }

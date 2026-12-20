@@ -1,0 +1,9 @@
+error[E0502]: cannot borrow `*controller` as immutable because it is also borrowed as mutable
+ --> tests/ui/content_reader_excludes_other_calls.rs:7:13
+  |
+6 |     let reader = controller.content_reader(availability, None).unwrap();
+  |                  ---------- mutable borrow occurs here
+7 |     let _ = controller.content::<Note, _>(source);
+  |             ^^^^^^^^^^ immutable borrow occurs here
+8 |     drop(reader);
+  |          ------ mutable borrow later used here

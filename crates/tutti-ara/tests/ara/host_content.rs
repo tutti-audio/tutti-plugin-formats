@@ -7,7 +7,8 @@ use tutti_ara::{
     BarSignature, Chord, ContentAccess, ContentGrade, ContentTypeId, EventSource, HostEvent,
     HostRequest, HostServices, HostSubject, KeySignature, Note, TempoEntry, Tuning,
 };
-use tutti_units::{Hz, Seconds};
+use tutti_music::TimeSignature;
+use tutti_units::{Beat, Cents, Hz, Normalized, Seconds};
 
 use crate::host_side::graph;
 use crate::rig::*;
@@ -70,7 +71,7 @@ impl ContentAccess for Fixed {
 }
 
 fn tempo(time: f64, quarter: f64) -> HostEvent {
-    HostEvent::Tempo(TempoEntry::new(Seconds::new(time), quarter))
+    HostEvent::Tempo(TempoEntry::new(Seconds::new(time), Beat::new(quarter)))
 }
 
 type Asked = Arc<Mutex<Vec<(HostRequest, ContentTypeId)>>>;
@@ -140,21 +141,34 @@ fn a_range_reaches_the_app_and_each_event_type_is_read_back_whole() {
     let events = vec![
         HostEvent::Note(
             Note::new(Seconds::new(1.0), Seconds::new(0.25))
-                .with_pitch(Hz::new(440.0), 69)
-                .with_volume(0.5),
+                .with_pitch(Hz::new(440.0), tutti_music::Note::A4)
+                .with_volume(Normalized::new(0.5).unwrap()),
         ),
-        HostEvent::Bar(BarSignature::new(7, 8, 4.0)),
+        tempo(0.0, 0.0),
+        tempo(1.0, 2.0),
+        HostEvent::Bar(BarSignature::new(
+            TimeSignature::from_numbers(7, 8).unwrap(),
+            Beat::new(4.0),
+        )),
         HostEvent::Tuning(
             Tuning::new(
                 Hz::new(432.0),
                 2,
-                [0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                [0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0].map(Cents::new),
             )
             .with_name("Just"),
         ),
-        HostEvent::Key(KeySignature::new(-1, [true; 12], 8.0).with_name("F\u{266D} major")),
+        HostEvent::Key(
+            KeySignature::new(-1, [true; 12], Beat::new(8.0)).with_name("F\u{266D} major"),
+        ),
         HostEvent::Chord(
-            Chord::new(3, 0, [255, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0], 12.0).with_name("A"),
+            Chord::new(
+                3,
+                0,
+                [255, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0],
+                Beat::new(12.0),
+            )
+            .with_name("A"),
         ),
     ];
     let (services, asked) = with(Fixed::new(events));
@@ -188,8 +202,14 @@ fn an_event_that_is_not_valid_is_never_given_to_the_plug_in_and_is_counted() {
     let plug = plug();
     let mut access = Fixed::new(vec![
         HostEvent::Note(Note::new(Seconds::new(f64::NAN), Seconds::new(1.0))),
-        HostEvent::Note(Note::new(Seconds::new(2.0), Seconds::new(1.0)).with_volume(1.5)),
-        HostEvent::Bar(BarSignature::new(0, 4, 0.0)),
+        HostEvent::Note(
+            Note::new(Seconds::new(2.0), Seconds::new(1.0))
+                .with_pitch(Hz::new(f64::INFINITY), tutti_music::Note::A4),
+        ),
+        HostEvent::Bar(BarSignature::new(
+            TimeSignature::from_numbers(4, 4).unwrap(),
+            Beat::new(0.0),
+        )),
         HostEvent::Note(Note::new(Seconds::new(3.0), Seconds::new(1.0))),
     ]);
     access.filter = false;
@@ -204,13 +224,13 @@ fn an_event_that_is_not_valid_is_never_given_to_the_plug_in_and_is_counted() {
             "hostEvent index=2 null",
             "hostEvent index=3 note f=0 pitch=-2147483648 vol=1 start=3",
         ],
-        "NaN, a level above 1, and a bar signature of another type than the reader's"
+        "NaN, an infinite frequency, and a bar signature of another type than the reader's"
     );
     assert_eq!(controller.counts().bad_content, 3);
 }
 
 #[test]
-fn a_tempo_map_of_one_point_and_events_out_of_order_are_counted() {
+fn a_tempo_map_of_one_point_is_refused_whole_and_accepted_over_a_range() {
     let plug = plug();
     let (services, _) = with(Fixed::new(vec![tempo(0.0, 0.0)]));
     let (_init, mut controller) = graph(&plug, services);
@@ -287,7 +307,7 @@ fn a_call_outside_a_model_call_or_off_the_model_thread_or_on_a_render_thread_nev
             assert_eq!(unsafe { ara_test_host_content_available(0, source, 10) }, 0);
         });
     });
-    assert_eq!(controller.counts().misthreaded, 1);
+    assert_eq!(controller.counts().outside_model_call, 2);
     // On a render thread: refused before any lookup.
     let before = crate::alloc::IN_SCOPE.load(std::sync::atomic::Ordering::Relaxed);
     let scope = tutti_rt_scope::RealtimeScope::enter();
@@ -297,7 +317,7 @@ fn a_call_outside_a_model_call_or_off_the_model_thread_or_on_a_render_thread_nev
         crate::alloc::IN_SCOPE.load(std::sync::atomic::Ordering::Relaxed),
         before
     );
-    assert_eq!(controller.counts().misthreaded, 2);
+    assert_eq!(controller.counts().misthreaded, 1);
     assert!(asked.lock().unwrap().is_empty());
 }
 
@@ -314,4 +334,65 @@ fn a_panic_in_the_apps_content_access_is_caught_and_answers_not_available() {
         ["hostRead subject=source#1 type=10 available=0"]
     );
     assert_eq!(controller.counts().panicked, 1);
+}
+
+/// The header's rules of the timeline: a whole tempo map has a sync point at quarter 0, and the bar, key and
+/// chord events of a musical context need a valid map.
+#[test]
+fn the_tempo_map_rules_are_held_before_the_plug_in_reads() {
+    let signature = TimeSignature::from_numbers(4, 4).unwrap();
+    let bar = HostEvent::Bar(BarSignature::new(signature, Beat::new(0.0)));
+    // A map whose first point is not at quarter 0, then no map at all, then a valid one.
+    for (events, valid) in [
+        (vec![tempo(0.5, 1.0), tempo(1.0, 2.0), bar.clone()], false),
+        (vec![bar.clone()], false),
+        (vec![tempo(0.0, 0.0), tempo(1.0, 2.0), bar.clone()], true),
+    ] {
+        let plug = plug();
+        let (services, _) = with(Fixed::new(events));
+        let (_init, mut controller) = graph(&plug, services);
+        run(
+            &mut controller,
+            "host_read context 1 20 0 0 0\nhost_read context 1 21 0 0 0\n",
+        );
+        let reads = lines("hostRead");
+        assert_eq!(reads.len(), 2, "{reads:?}");
+        assert_eq!(!reads[0].contains("reader=null"), valid, "{reads:?}");
+        assert_eq!(!reads[1].contains("reader=null"), valid, "{reads:?}");
+        assert_eq!(
+            controller.counts().bad_content,
+            if valid { 0 } else { 2 },
+            "{reads:?}"
+        );
+    }
+}
+
+#[test]
+fn a_chord_interval_the_header_does_not_list_is_never_given_to_the_plug_in() {
+    let plug = plug();
+    let (services, _) = with(Fixed::new(vec![
+        tempo(0.0, 0.0),
+        tempo(1.0, 2.0),
+        HostEvent::Chord(Chord::new(
+            0,
+            0,
+            [14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            Beat::new(0.0),
+        )),
+        HostEvent::Chord(Chord::new(
+            0,
+            0,
+            [13, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0],
+            Beat::new(1.0),
+        )),
+    ]));
+    let (_init, mut controller) = graph(&plug, services);
+    run(&mut controller, "host_read context 1 45 0 0 0\n");
+    let events = lines("hostEvent");
+    assert_eq!(events[0], "hostEvent index=0 null");
+    assert!(
+        events[1].starts_with("hostEvent index=1 chord"),
+        "{events:?}"
+    );
+    assert_eq!(controller.counts().bad_content, 1);
 }

@@ -139,6 +139,7 @@ fn readers_of_different_sources_are_read_at_once_from_several_threads() {
     let plug = plug();
     let access = Ramp::default();
     let (_init, controller) = held(&plug, &access, 4, 1);
+    let _guard = hang_guard("readers of different sources are read at once");
     let readers: Vec<usize> = (0..4).map(|i| unsafe { ara_test_held_reader(i) }).collect();
     assert!(readers.iter().all(|reader| *reader != 0));
     // Every read waits for the other three inside the app's call: this passes only if the four run at once.
@@ -167,6 +168,7 @@ fn a_second_thread_in_one_reader_is_refused_with_silence_and_counted() {
     let access = Ramp::default();
     let (_init, controller) = held(&plug, &access, 1, 1);
     let reader = unsafe { ara_test_held_reader(0) };
+    let _guard = hang_guard("a second thread in one reader");
     let gate = Arc::new(Barrier::new(2));
     *access.gate.lock().unwrap() = Some(Arc::clone(&gate));
     std::thread::scope(|scope| {
@@ -208,7 +210,10 @@ fn a_failing_read_is_silence_and_the_app_hears_about_it() {
     let notices = controller.take_notices();
     assert_eq!(notices.read_failures.len(), 1);
     assert_eq!(notices.read_failures[0].source, SOURCE);
-    assert_eq!(notices.read_failures[0].reason, "the network went away");
+    assert_eq!(
+        notices.read_failures[0].error.to_string(),
+        "the network went away"
+    );
     // The reader recovers when the app does.
     access.fail.store(false, Ordering::Relaxed);
     assert!(read32(reader, 0, 2).0);
@@ -321,5 +326,90 @@ fn a_reader_asked_for_outside_a_model_call_is_refused_and_a_refusing_app_reaches
     assert_eq!(unsafe { ara_test_held_reader(0) }, 0);
     let notices = controller.take_notices();
     assert_eq!(notices.read_failures.len(), 1);
-    assert_eq!(notices.read_failures[0].reason, "no such file");
+    assert_eq!(notices.read_failures[0].error.to_string(), "no such file");
+}
+
+/// The header lets a reader be made only in the calls of the model thread: a plug-in worker that asks while
+/// the model thread is inside a call is refused, though the call counter is non-zero.
+#[test]
+fn a_reader_asked_for_from_a_worker_thread_during_a_model_call_is_refused() {
+    use std::sync::atomic::AtomicUsize;
+    use tutti_ara::{AudioAccess, AudioReader, ReadError, ReaderFormat};
+
+    struct FromWorker {
+        worker_got: AtomicUsize,
+        opened: AtomicUsize,
+    }
+    struct Access(Arc<FromWorker>);
+    impl AudioAccess for Access {
+        fn open(
+            &self,
+            _: AudioSourceId,
+            _: ReaderFormat,
+        ) -> Result<Box<dyn AudioReader>, ReadError> {
+            // The app's open runs on the model thread inside the plug-in's call; the worker asks meanwhile.
+            let this = &self.0;
+            this.opened.fetch_add(1, Ordering::Relaxed);
+            if this.opened.load(Ordering::Relaxed) == 1 {
+                let source = host_ref("audio_source", 1);
+                std::thread::scope(|scope| {
+                    let got = scope
+                        .spawn(|| unsafe { ara_test_audio_create_reader(0, source, 0) })
+                        .join()
+                        .unwrap();
+                    this.worker_got.store(got, Ordering::Relaxed);
+                });
+            }
+            Err(ReadError::new("not wanted"))
+        }
+    }
+
+    let plug = plug();
+    let access = Arc::new(FromWorker {
+        worker_got: AtomicUsize::new(usize::MAX),
+        opened: AtomicUsize::new(0),
+    });
+    let init = plug.initialize();
+    let mut controller = plug.controller(
+        &init,
+        HostServices::builder(Access(Arc::clone(&access))).build(),
+    );
+    configure(&mut controller, "hold_readers 1\n");
+    controller
+        .edit()
+        .unwrap()
+        .create_audio_source(SOURCE, &source_properties("src"))
+        .unwrap();
+    controller.enable_samples_access(SOURCE).unwrap();
+    assert_eq!(
+        access.worker_got.load(Ordering::Relaxed),
+        0,
+        "the worker's reader is refused"
+    );
+    assert_eq!(
+        access.opened.load(Ordering::Relaxed),
+        1,
+        "the app was asked once: by the model thread's own request, not the worker's"
+    );
+    assert_eq!(controller.counts().outside_model_call, 1);
+}
+
+/// The channel count in a reader's ref is the plug-in's word, checked against what the host recorded: a ref
+/// that says another shape is refused and none of the plug-in's buffers is touched.
+#[test]
+fn a_reader_ref_that_says_another_shape_than_the_host_recorded_touches_no_buffer() {
+    let plug = plug();
+    let access = Ramp::default();
+    let (_init, controller) = held(&plug, &access, 1, 1);
+    let reader = unsafe { ara_test_held_reader(0) };
+    // Three channels in the ref, two recorded.
+    let forged = reader ^ (1 << 48);
+    let (ok, out) = read32(forged, 0, 2);
+    assert!(!ok);
+    assert!(out.iter().all(|sample| *sample == -1.0), "{out:?}");
+    let counts = controller.counts();
+    assert_eq!((counts.stale_refs, counts.read_failures), (1, 1));
+    assert_eq!(access.reads.load(Ordering::Relaxed), 0);
+    // The real ref still reads.
+    assert!(read32(reader, 0, 2).0);
 }

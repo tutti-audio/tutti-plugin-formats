@@ -191,6 +191,32 @@ fn a_restore_filter_maps_archived_ids_to_the_current_ones_and_its_rules_are_chec
     assert_eq!(count(), 4);
 }
 
+/// An unfiltered restore counts as one that carried document data: nothing is restored after it in the cycle.
+#[test]
+fn an_unfiltered_restore_ends_the_cycle_for_restores() {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug);
+    let bytes = archive("");
+    let mut edit = controller.edit().unwrap();
+    let cursor = || Cursor::new(bytes.clone());
+    edit.restore(&mut cursor(), pid(ARCHIVE_ID), None).unwrap();
+    for filter in [
+        None,
+        Some(RestoreFilter::new().with_source(pid("s"), SOURCE)),
+    ] {
+        let error = edit
+            .restore(&mut cursor(), pid(ARCHIVE_ID), filter.as_ref())
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    }
+    drop(edit);
+    assert_eq!(
+        lines("restoreObjectsFromArchive").len(),
+        1,
+        "the refused restores never reached the plug-in"
+    );
+}
+
 #[test]
 fn a_callback_after_the_operation_is_late_and_never_reaches_the_app() {
     let plug = plug();

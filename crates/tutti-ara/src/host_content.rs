@@ -9,18 +9,22 @@
 //!
 //! "Its functions may only be called from `create...()` or `update...()` for the object currently
 //! created/updated, or from `endEditing()` for any object": always the model thread, inside a plug-in call.
-//! A callback on another thread is refused and counted in [`misthreaded`](crate::Counts::misthreaded), one
-//! outside a call in [`outside_model_call`](crate::Counts::outside_model_call); a realtime thread is refused
-//! before any lookup. The access is called with no binding lock held other than its own.
+//! A callback on another thread, or outside a call, is refused and counted in
+//! [`outside_model_call`](crate::Counts::outside_model_call); a thread inside a realtime scope is refused
+//! before any lookup and counted in [`misthreaded`](crate::Counts::misthreaded). The access is called with no binding lock held other than its own.
 //!
 //! # What the binding checks
 //!
 //! An event the app gives is checked before the plug-in sees it, and one that is not valid is answered
-//! `NULL` and counted in [`bad_content`](crate::Counts::bad_content): a number that is not finite, a level
-//! outside `0..=1`, a bar signature with a zero or negative side, a name with a NUL, or an event of another
-//! content type than the reader's. A tempo map read whole with fewer than two points ("there must always be
-//! at least 2 sync points") is refused when the reader is made, and counted the same. An event that is out of
-//! order is delivered and counted ("Event sort order is by ...").
+//! `NULL` and counted in [`bad_content`](crate::Counts::bad_content): a number that is not finite, a name
+//! with a NUL, a chord interval byte the header does not list (`0`, `1..=13`, `255`), or an event of another
+//! content type than the reader's. (A volume outside `0..=1` and a bar signature with a zero side cannot be
+//! written: the types refuse them.) A tempo map read whole with fewer than two points ("there must always be
+//! at least 2 sync points") or whose first point is not at quarter 0 ("a tempo sync point given at quarter
+//! 0") is refused when the reader is made, and counted the same; so is a reader of the bar signatures, key
+//! signatures or chords of a musical context whose tempo map (asked of the app whole) is not valid ("a valid
+//! tempo map must be provided"). An event that is out of order is delivered and counted ("Event sort order is
+//! by ...").
 
 use std::ffi::{CString, c_void};
 use std::sync::Arc;
@@ -106,10 +110,10 @@ impl HostEvent {
         match self {
             Self::Note(n) => Some(n.start.get()),
             Self::Tempo(t) => Some(t.time.get()),
-            Self::Bar(b) => Some(b.position),
+            Self::Bar(b) => Some(b.position.get()),
             Self::Tuning(_) => None,
-            Self::Key(k) => Some(k.position),
-            Self::Chord(c) => Some(c.position),
+            Self::Key(k) => Some(k.position.get()),
+            Self::Chord(c) => Some(c.position.get()),
         }
     }
 
@@ -127,18 +131,23 @@ impl HostEvent {
                 ]) && n
                     .frequency
                     .is_none_or(|f| f.get().is_finite() && f.get() > 0.0)
-                    && (0.0..=1.0).contains(&n.volume)
             }
-            Self::Tempo(t) => finite(&[t.time.get(), t.quarter]),
-            Self::Bar(b) => finite(&[b.position]) && b.numerator > 0 && b.denominator > 0,
+            Self::Tempo(t) => finite(&[t.time.get(), t.quarter.get()]),
+            Self::Bar(b) => finite(&[b.position.get()]),
             Self::Tuning(t) => {
                 t.concert_pitch.get().is_finite()
                     && t.concert_pitch.get() > 0.0
-                    && t.offsets.iter().all(|o| o.is_finite())
+                    && t.offsets.iter().all(|o| o.get().is_finite())
                     && named(&t.name)
             }
-            Self::Key(k) => finite(&[k.position]) && named(&k.name),
-            Self::Chord(c) => finite(&[c.position]) && named(&c.name),
+            Self::Key(k) => finite(&[k.position.get()]) && named(&k.name),
+            Self::Chord(c) => {
+                finite(&[c.position.get()])
+                    && named(&c.name)
+                    && c.intervals
+                        .iter()
+                        .all(|byte| crate::content::is_chord_interval(*byte))
+            }
         }
     }
 }
@@ -248,8 +257,8 @@ impl State {
         self.raw = match &event {
             HostEvent::Note(n) => Raw::Note(sys::ARAContentNote {
                 frequency: n.frequency.map_or(0.0, |f| f.get() as f32),
-                pitchNumber: n.pitch.unwrap_or(i32::MIN),
-                volume: n.volume,
+                pitchNumber: n.pitch.map_or(i32::MIN, crate::content::midi_number),
+                volume: n.volume.get() as f32,
                 startPosition: n.start.get(),
                 attackDuration: n.attack.get(),
                 noteDuration: n.duration.get(),
@@ -257,19 +266,19 @@ impl State {
             }),
             HostEvent::Tempo(t) => Raw::Tempo(sys::ARAContentTempoEntry {
                 timePosition: t.time.get(),
-                quarterPosition: t.quarter,
+                quarterPosition: t.quarter.get(),
             }),
             HostEvent::Bar(b) => Raw::Bar(sys::ARAContentBarSignature {
-                numerator: b.numerator,
-                denominator: b.denominator,
-                position: b.position,
+                numerator: b.signature.beats_per_bar().get() as i32,
+                denominator: b.signature.note_value().get() as i32,
+                position: b.position.get(),
             }),
             HostEvent::Tuning(t) => {
                 self.name = c_name(t.name.as_ref());
                 Raw::Tuning(sys::ARAContentTuning {
                     concertPitchFrequency: t.concert_pitch.get() as f32,
                     root: t.root,
-                    tunings: t.offsets,
+                    tunings: t.offsets.map(|cents| cents.get() as f32),
                     name: self.name.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()),
                 })
             }
@@ -279,7 +288,7 @@ impl State {
                     root: k.root,
                     intervals: k.used.map(|used| if used { 0xFF } else { 0 }),
                     name: self.name.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()),
-                    position: k.position,
+                    position: k.position.get(),
                 })
             }
             HostEvent::Chord(c) => {
@@ -289,7 +298,7 @@ impl State {
                     bass: c.bass,
                     intervals: c.intervals,
                     name: self.name.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()),
-                    position: c.position,
+                    position: c.position.get(),
                 })
             }
         };
@@ -320,12 +329,8 @@ enum Refusal {
 }
 
 /// Whether a content callback may run: on the model thread, inside a plug-in call. Counts what it refuses.
-fn allowed(record: &Record) -> bool {
-    if !record.is_model_thread() {
-        crate::counts::misthreaded();
-        return false;
-    }
-    if record.in_call.load(Ordering::Acquire) == 0 {
+pub(crate) fn allowed(record: &Record) -> bool {
+    if !record.is_model_thread() || record.in_call.load(Ordering::Acquire) == 0 {
         record.counters.outside_model_call.add(1);
         return false;
     }
@@ -464,10 +469,35 @@ unsafe extern "C" fn create_reader<S>(
             let events = record
                 .try_guarded(|| access.lock().reader(request, content))
                 .flatten();
-            let Some(events) = events else {
+            let Some(mut events) = events else {
                 return std::ptr::null_mut();
             };
-            if content == ContentTypeId::TempoEntries && range.is_none() && events.len() < 2 {
+            // The header's rules of the tempo map: a whole map has at least two sync points, the first at
+            // quarter 0; and the bar, key and chord events of a musical context need a valid map.
+            let needs_map = matches!(
+                content,
+                ContentTypeId::BarSignatures
+                    | ContentTypeId::KeySignatures
+                    | ContentTypeId::SheetChords
+            );
+            let map_valid = match (content, subject) {
+                (ContentTypeId::TempoEntries, _) => {
+                    range.is_some() || whole_map_is_valid(&mut *events)
+                }
+                (_, HostSubject::MusicalContext(id)) if needs_map => {
+                    let whole = HostRequest::MusicalContext { id, range: None };
+                    record
+                        .try_guarded(|| {
+                            access
+                                .lock()
+                                .reader(whole, ContentTypeId::TempoEntries)
+                                .is_some_and(|mut map| whole_map_is_valid(&mut *map))
+                        })
+                        .unwrap_or(false)
+                }
+                _ => true,
+            };
+            if !map_valid {
                 record.counters.bad_content.add(1);
                 return std::ptr::null_mut();
             }
@@ -476,6 +506,17 @@ unsafe extern "C" fn create_reader<S>(
             ptr(handle.encode(Kind::ContentReader))
         },
     )
+}
+
+/// Whether a tempo map read whole is valid: "at least 2 sync points" and "a tempo sync point given at
+/// quarter 0, even if there is no actual tempo change at this point in time". (With a range the quarter 0
+/// rule holds only if quarter 0 lies in the range, which the app's reader alone knows: not checked.)
+fn whole_map_is_valid(events: &mut dyn EventSource) -> bool {
+    events.len() >= 2
+        && matches!(
+            events.event(0),
+            Some(HostEvent::Tempo(first)) if first.quarter.get() == 0.0 && first.time.get().is_finite()
+        )
 }
 
 fn reader_of(record: &Record, raw: usize) -> Option<Arc<HostReader>> {

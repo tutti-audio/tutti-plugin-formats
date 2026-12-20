@@ -15,14 +15,23 @@
 //! | content access | complete, optional: [`HostServicesBuilder::with_content_access`]; events are checked before the plug-in sees them |
 //! | playback controller | complete, optional: [`HostServicesBuilder::with_playback_requests`]; a render thread's request is counted and dropped before any lookup |
 //!
-//! The defaults answer what the header allows without giving the plug-in a false picture: an unreadable
-//! source reads as an I/O error (not as silence that claims to be audio), and an absent optional interface
-//! tells the plug-in the host does not provide it.
+//! An absent optional interface tells the plug-in the host does not provide it; the audio access has no
+//! default, because the app alone has the samples.
+//!
+//! # Realtime threads
+//!
+//! The header forbids these callbacks on a render thread, and the binding refuses one before any lookup, but
+//! it can tell a render thread only by what the app marked: a thread inside a
+//! [`RealtimeScope`](tutti_rt_scope::RealtimeScope). The format bindings do not enter one for a plug-in's
+//! processing; **the app enters a `RealtimeScope` on every thread that runs a plug-in's processing**. A
+//! callback from an unmarked render thread takes the registry's and the tables' locks (the header allows
+//! these calls to block, but the plug-in broke the rule and nothing can detect it), and
+//! [`rt_reads`](crate::Counts::rt_reads), [`rt_requests`](crate::Counts::rt_requests) and
+//! [`misthreaded`](crate::Counts::misthreaded) count marked threads only.
 
 use std::ffi::c_void;
 use std::ptr::{null, null_mut, without_provenance_mut};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use tutti_ara_sys as sys;
 use tutti_units::SampleRate;
@@ -107,15 +116,33 @@ impl HostServicesBuilder {
         self
     }
 
-    /// Offers the playback controller: the plug-in's requests to start, stop or move playback are queued,
-    /// at most `capacity` of them until the app takes them with
-    /// [`events`](crate::DocumentController::events) as [`Event::PlaybackRequest`](crate::Event). A request
-    /// that finds the queue full is dropped and counted. Without it the plug-in sees a null interface.
+    /// Offers the playback controller: the plug-in's requests to start, stop or move playback are queued
+    /// until the app takes them with [`events`](crate::DocumentController::events) as
+    /// [`Event::PlaybackRequest`](crate::Event).
+    ///
+    /// A request to move the position and a request to set the cycle are levels: the queue holds the latest
+    /// of each, replaced in place, and never refuses them. The other requests are commands and stay in order;
+    /// `capacity` is the most of them held, and one that finds the queue full is dropped and counted in
+    /// [`playback_requests_lost`](crate::Counts::playback_requests_lost). Without it the plug-in sees a null
+    /// interface.
+    ///
+    /// # Panics
+    ///
+    /// If `capacity` is above [`MAX_PLAYBACK_REQUESTS`](Self::MAX_PLAYBACK_REQUESTS): the queue is allocated
+    /// once, up front, and an unreasonable capacity would abort the process there.
     #[must_use]
     pub fn with_playback_requests(mut self, capacity: usize) -> Self {
+        assert!(
+            capacity <= Self::MAX_PLAYBACK_REQUESTS,
+            "a playback queue holds at most {} requests, not {capacity}",
+            Self::MAX_PLAYBACK_REQUESTS
+        );
         self.playback = Some(capacity);
         self
     }
+
+    /// The most commands [`with_playback_requests`](Self::with_playback_requests) may hold.
+    pub const MAX_PLAYBACK_REQUESTS: usize = 65_536;
 
     /// The services.
     #[must_use]
@@ -172,8 +199,8 @@ unsafe extern "C" fn create_audio_reader(
         Kind::ControllerAudio,
         null_mut(),
         |record| {
-            if record.in_call.load(Ordering::Acquire) == 0 {
-                record.counters.outside_model_call.add(1);
+            // The header: only from the calls of the model thread (the checks of the content callbacks).
+            if !crate::host_content::allowed(record) {
                 return null_mut();
             }
             let source = Handle::decode_kind(source.addr(), Kind::AudioSource);
@@ -213,7 +240,7 @@ unsafe extern "C" fn create_audio_reader(
                 }
                 None => return null_mut(),
             };
-            let slot = ReaderSlot::new(id, reader);
+            let slot = ReaderSlot::new(id, channels, is_64_bit, reader);
             let handle = record.tables.lock().readers.insert(slot);
             ptr(reader_ref(handle, channels, is_64_bit))
         },
@@ -262,18 +289,25 @@ unsafe extern "C" fn read_audio_samples(
     count: sys::ARASampleCount,
     buffers: *const *mut c_void,
 ) -> sys::ARABool {
-    // "In case of failing in this call, the buffers must be filled with silence": they are, first, before
-    // anything can refuse, panic or be read.
+    // "In case of failing in this call, the buffers must be filled with silence". The channel count a read
+    // fills comes from the ref the plug-in holds, which only the lookup below can check against what the host
+    // recorded: a read that finds its reader fills after that check, so a forged ref never sets how many
+    // buffers are written. A read that has no reader to check (a render thread, a stale ref) fills by the ref
+    // alone, as the header's contract of `readAudioSamples` allows.
     let named = decode_reader(reader.addr());
-    let filled = named.is_some_and(|named| {
+    let fill = |named: &ReaderRef| {
         // SAFETY: the contract of `readAudioSamples`, which is `fill_silence`'s.
-        unsafe { fill_silence(&named, count, buffers) }
-    });
+        unsafe { fill_silence(named, count, buffers) }
+    };
     // A render thread never reaches the registry or a table: this is checked before any lookup.
     if tutti_rt_scope::RealtimeScope::is_inside() {
+        if let Some(named) = &named {
+            fill(named);
+        }
         crate::counts::rt_read();
         return sys::kARAFalse;
     }
+    let mismatched = std::cell::Cell::new(false);
     let answer = with_record(
         controller.addr(),
         Kind::ControllerAudio,
@@ -290,6 +324,15 @@ unsafe extern "C" fn read_audio_samples(
                 record.counters.read_failures.add(1);
                 return sys::kARAFalse;
             };
+            if slot.channels != named.channels || slot.is_64_bit != named.use_64_bit {
+                // The ref says another shape than the reader has: the plug-in's buffers are not known, so
+                // none is touched.
+                mismatched.set(true);
+                stale(record);
+                record.counters.read_failures.add(1);
+                return sys::kARAFalse;
+            }
+            let filled = fill(&named);
             let frames = usize::try_from(count).unwrap_or(0);
             if !filled {
                 record.counters.bad_read_lengths.add(1);
@@ -330,11 +373,12 @@ unsafe extern "C" fn read_audio_samples(
         },
     );
     if answer != sys::kARATrue
+        && !mismatched.get()
         && let Some(named) = named
     {
-        // A failed read leaves silence, whatever the app wrote before it failed.
-        // SAFETY: as above.
-        unsafe { fill_silence(&named, count, buffers) };
+        // A failed read leaves silence, whatever the app wrote before it failed (and a reader that was not
+        // found, or a controller that is gone, is filled by the ref alone).
+        fill(&named);
     }
     answer
 }

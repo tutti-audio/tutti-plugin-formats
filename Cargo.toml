@@ -40,6 +40,7 @@ undocumented_unsafe_blocks = "deny"
 trybuild = "1"
 # The unit, buffer, MIDI and runtime crates, pinned by revision of their repositories until they are on crates.io.
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "87d614aaa8b167f994aff01085032fa8fe246ebc", version = "0.1.0" }
+tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "87d614aaa8b167f994aff01085032fa8fe246ebc", version = "0.1.0" }
 tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "87d614aaa8b167f994aff01085032fa8fe246ebc" }
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "d05d250452130d7addbe3d72cf372c915c050084", version = "0.1.0" }
 tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "d05d250452130d7addbe3d72cf372c915c050084", version = "0.1.0" }

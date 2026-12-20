@@ -239,3 +239,27 @@ pub(crate) fn host_ref(kind: &str, serial: u32) -> usize {
     // SAFETY: the plug-in's recorded host refs are read under `plug`'s lock.
     unsafe { ara_test_host_ref(c(kind).as_ptr(), serial) }
 }
+
+/// Fails the process if the test it guards has not ended after a generous time: a test that waits for
+/// threads to meet would otherwise hang the run. It asserts completion, never speed.
+pub(crate) struct HangGuard(std::sync::mpsc::Sender<()>);
+
+pub(crate) fn hang_guard(what: &'static str) -> HangGuard {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if finished
+            .recv_timeout(std::time::Duration::from_secs(300))
+            .is_err_and(|error| error == std::sync::mpsc::RecvTimeoutError::Timeout)
+        {
+            eprintln!("{what}: the threads never met (a hang)");
+            std::process::abort();
+        }
+    });
+    HangGuard(done)
+}
+
+impl Drop for HangGuard {
+    fn drop(&mut self) {
+        let _ = self.0.send(());
+    }
+}

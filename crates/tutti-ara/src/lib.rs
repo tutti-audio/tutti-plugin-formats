@@ -69,6 +69,11 @@
 //!
 //! Plug-in instance roles and the head and tail time come with a later piece.
 
+#[cfg(not(target_pointer_width = "64"))]
+compile_error!(
+    "tutti-ara needs a 64-bit target: a host ref carries its kind in the top byte of a pointer-sized integer"
+);
+
 mod archive;
 mod assertion;
 mod audio;

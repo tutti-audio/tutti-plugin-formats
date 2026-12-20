@@ -107,7 +107,8 @@ pub enum Event {
     /// plug-in's state changed" saves. Once per set flag.
     DocumentDataChanged,
     /// The plug-in asked the host to change playback, which the host may ignore (see
-    /// [`PlaybackRequest`]). Taken after the model updates and the document-data flag, oldest first.
+    /// [`PlaybackRequest`]). Taken after the model updates and the document-data flag: the latest request to
+    /// move the position, the latest to set the cycle range, then the other requests oldest first.
     PlaybackRequest(PlaybackRequest),
 }
 
@@ -170,6 +171,11 @@ pub(crate) struct Pending {
     archiving: Option<Progress>,
     unarchiving: Option<Progress>,
     read_failures: Vec<ReadFailure>,
+    /// The latest request to move the position: a level, so a newer one replaces it.
+    position: Option<PlaybackRequest>,
+    /// The latest request to set the cycle range: a level too.
+    cycle: Option<PlaybackRequest>,
+    /// The commands (start, stop, enable the cycle), in order.
     requests: std::collections::VecDeque<PlaybackRequest>,
     request_capacity: usize,
 }
@@ -184,12 +190,19 @@ impl Pending {
         }
     }
 
-    /// Queues a request; `false` when the queue is full (the request is dropped).
+    /// Queues a request; `false` when it is a command and the queue is full (the request is dropped). A
+    /// position or a cycle range is a level: it replaces the one held and is never refused.
     pub(crate) fn push_request(&mut self, request: PlaybackRequest) -> bool {
-        if self.requests.len() >= self.request_capacity {
-            return false;
+        match request {
+            PlaybackRequest::SetPosition(_) => self.position = Some(request),
+            PlaybackRequest::SetCycle { .. } => self.cycle = Some(request),
+            _ => {
+                if self.requests.len() >= self.request_capacity {
+                    return false;
+                }
+                self.requests.push_back(request);
+            }
         }
-        self.requests.push_back(request);
         true
     }
 
@@ -246,7 +259,7 @@ impl Pending {
         }
         self.read_failures.push(ReadFailure {
             source,
-            reason: error.to_string(),
+            error: error.clone(),
         });
     }
 
@@ -263,7 +276,12 @@ impl Pending {
         if std::mem::take(&mut self.document_data) {
             return Some(Event::DocumentDataChanged);
         }
-        self.requests.pop_front().map(Event::PlaybackRequest)
+        // The levels come before the commands: a plug-in that moves and then starts is served in that order.
+        self.position
+            .take()
+            .or_else(|| self.cycle.take())
+            .or_else(|| self.requests.pop_front())
+            .map(Event::PlaybackRequest)
     }
 
     pub(crate) fn take_notices(&mut self) -> Notices {

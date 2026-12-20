@@ -7,8 +7,11 @@ use tutti_units::Losses;
 
 /// The counts of one controller, read with [`DocumentController::counts`](crate::DocumentController::counts).
 ///
-/// Plain data, printable with `{:?}`. The counts only grow. The two process-wide ones, `late_calls` and
-/// `leaked_controllers`, are the counts a controller that is gone cannot hold.
+/// Plain data, printable with `{:?}`. The counts only grow. The process-wide ones, `rt_reads`, `rt_requests`,
+/// `misthreaded`, `late_calls` and `leaked_controllers`, are the counts of a callback that was refused before
+/// its controller could be looked up (or of a controller that is gone), which a controller cannot hold.
+/// `rt_reads`, `rt_requests` and `misthreaded` count only threads inside a
+/// [`RealtimeScope`](tutti_rt_scope::RealtimeScope): see [`HostServices`](crate::HostServices).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Counts {
@@ -23,8 +26,9 @@ pub struct Counts {
     /// Audio reads refused because another thread was inside the same reader (the header allows one thread
     /// per reader).
     pub concurrent_reads: u64,
-    /// Audio readers the plug-in asked for outside a call of the model thread, which the header does not
-    /// allow; refused (null).
+    /// Audio readers and content reads the plug-in asked for outside a call of the model thread (on another
+    /// thread, or while no call was running), which the header does not allow; refused (null, or no
+    /// content).
     pub outside_model_call: u64,
     /// Model-update notifications that arrived outside `notifyModelUpdates`. They are recorded all the
     /// same: a dirty mark is never lost.
