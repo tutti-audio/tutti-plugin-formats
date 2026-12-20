@@ -35,6 +35,7 @@ mod over_release;
 mod params;
 mod process;
 mod realtime;
+mod realtime_scope;
 #[cfg(target_os = "linux")]
 mod run_loop;
 mod state;

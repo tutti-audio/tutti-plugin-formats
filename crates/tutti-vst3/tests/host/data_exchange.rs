@@ -22,13 +22,13 @@ use crate::fixture::{FRAMES, Lib, capacities, host, make_with, setup};
 const CONTEXT: u32 = 7;
 const BLOCK: u32 = 64;
 
-fn offering() -> Host {
+pub(crate) fn offering() -> Host {
     host().with_extensions(HostExtensions::DATA_EXCHANGE)
 }
 
 /// A library whose plugin answers the receiver as the script says, with the default queue (7, 4 blocks of 64
 /// bytes, one lock per `process`).
-fn lib_with(dx: u32, faults: u64) -> Lib {
+pub(crate) fn lib_with(dx: u32, faults: u64) -> Lib {
     let lib = Lib::new();
     lib.set_exts(ext::CONNECTION_POINT | ext::QUIET);
     lib.dx_script(dx, faults);
@@ -36,11 +36,11 @@ fn lib_with(dx: u32, faults: u64) -> Lib {
     lib
 }
 
-fn instrument(lib: &Lib, host: &Host) -> Plugin<Inactive> {
+pub(crate) fn instrument(lib: &Lib, host: &Host) -> Plugin<Inactive> {
     make_with(lib, INSTRUMENT_CLASS, host)
 }
 
-fn activate(plugin: Plugin<Inactive>) -> (Plugin<Active>, Processor) {
+pub(crate) fn activate(plugin: Plugin<Inactive>) -> (Plugin<Active>, Processor) {
     let mut plugin = plugin.configure::<f32>(setup()).expect("configure");
     plugin.activate_default_buses().expect("default buses");
     let (events, changes) = capacities();
@@ -48,13 +48,13 @@ fn activate(plugin: Plugin<Inactive>) -> (Plugin<Active>, Processor) {
 }
 
 /// Runs `blocks` instrument blocks on the audio thread (a thread that is not the plugin's own).
-fn process(processor: &mut Processor, blocks: usize) {
+pub(crate) fn process(processor: &mut Processor, blocks: usize) {
     let mut audio = processor.enter().expect("the audio thread");
     run_blocks(&mut audio, blocks);
 }
 
 /// As [`process`], on the plugin's own thread.
-fn process_here(plugin: &mut Plugin<Active>, processor: &mut Processor, blocks: usize) {
+pub(crate) fn process_here(plugin: &mut Plugin<Active>, processor: &mut Processor, blocks: usize) {
     let mut audio = plugin
         .enter_on_main_thread(processor)
         .expect("the audio thread")
@@ -83,7 +83,7 @@ fn delivered(records: &[Record]) -> Vec<(i64, bool, u32)> {
         .collect()
 }
 
-fn open(lib: &Lib) -> (tresult, i64) {
+pub(crate) fn open(lib: &Lib) -> (tresult, i64) {
     let (answer, record) = lib.dx_call(dx_call::OPEN, 0);
     (answer, record.c)
 }

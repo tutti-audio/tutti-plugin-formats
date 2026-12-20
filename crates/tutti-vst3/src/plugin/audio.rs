@@ -142,22 +142,30 @@ pub(super) enum Thread {
     Plugin,
 }
 
-/// Marks the plugin's own thread as inside a call of its `enter_on_main_thread` `AudioThread` into the plugin: a host
-/// callback the plugin makes there is the audio thread's, not the main thread's.
-struct AudioCall<'a>(Option<&'a Shared>);
+/// Marks the calling thread as inside an audio-thread call into the plugin, for the call's duration: it enters a
+/// [`RealtimeScope`](tutti_rt_scope::RealtimeScope) (nested in the app's own, if it entered one), and on the
+/// plugin's own thread (`enter_on_main_thread`) it also marks that a host callback the plugin makes there is the
+/// audio thread's, not the main thread's.
+struct AudioCall<'a> {
+    here: Option<&'a Shared>,
+    _scope: tutti_rt_scope::RealtimeScope,
+}
 
 impl<'a> AudioCall<'a> {
     fn begin(shared: &'a Shared, here: bool) -> Self {
         if here {
             shared.set_audio_call(true);
         }
-        Self(here.then_some(shared))
+        Self {
+            here: here.then_some(shared),
+            _scope: tutti_rt_scope::RealtimeScope::enter(),
+        }
     }
 }
 
 impl Drop for AudioCall<'_> {
     fn drop(&mut self) {
-        if let Some(shared) = self.0 {
+        if let Some(shared) = self.here {
             shared.set_audio_call(false);
         }
     }
