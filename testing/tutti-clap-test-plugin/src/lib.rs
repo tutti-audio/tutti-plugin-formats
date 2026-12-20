@@ -27,6 +27,34 @@
     reason = "the plugin stands in for a third party's: every function is the C ABI of CLAP, which is its contract"
 )]
 
+/// The path of the built test plugin library, for a program that does not sit beside it in the target
+/// directory (a doctest, which cargo runs from a temporary directory).
+///
+/// It looks above the running executable first (a test or an example is built under the library's profile
+/// directory), then above the directory this crate was built in, which is the profile directory too. Build
+/// the library first (`cargo build -p tutti-clap-test-plugin`).
+///
+/// # Panics
+///
+/// When the library is in neither place.
+pub fn library_path() -> std::path::PathBuf {
+    let name = format!(
+        "{}tutti_clap_test_plugin{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    let exe = std::env::current_exe().expect("the running executable's path");
+    let built_in = std::path::Path::new(env!("OUT_DIR"));
+    exe.ancestors()
+        .skip(1)
+        .chain(built_in.ancestors())
+        .map(|dir| dir.join(&name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| {
+            panic!("{name} was not found: build the workspace (`cargo build -p tutti-clap-test-plugin`) first")
+        })
+}
+
 pub mod discovery;
 pub mod drafts;
 pub mod more;
