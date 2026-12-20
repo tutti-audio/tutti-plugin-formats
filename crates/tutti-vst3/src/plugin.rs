@@ -47,9 +47,10 @@ use tutti_units::{Latency, Losses, Normalized, ParamId, Samples};
 use tutti_vst3_sys::Steinberg::Vst::{
     AudioBusBuffers, AudioBusBuffers__type0, BusInfo as RawBusInfo, IAudioPresentationLatency,
     IAudioPresentationLatencyTrait, IAudioProcessor, IAudioProcessorTrait, IComponent,
-    IComponentTrait, IConnectionPoint, IEditController, IEditControllerTrait,
-    IProcessContextRequirements, IProcessContextRequirementsTrait, ParameterInfo, ProcessContext,
-    ProcessData, ProcessSetup as RawSetup, RoutingInfo as RawRouting,
+    IComponentTrait, IConnectionPoint, IDataExchangeReceiver, IEditController,
+    IEditControllerTrait, IProcessContextRequirements, IProcessContextRequirementsTrait,
+    ParameterInfo, ProcessContext, ProcessData, ProcessSetup as RawSetup,
+    RoutingInfo as RawRouting,
 };
 use tutti_vst3_sys::Steinberg::{FUnknown, IPluginBase, IPluginBaseTrait, int32};
 use tutti_vst3_sys::{ComPtr, ComRef, ComWrapper};
@@ -58,14 +59,18 @@ use crate::audio_buffer::{AudioInput, SilenceFlags};
 use crate::bus::{
     Arrangement, BusFlags, BusInfo, BusLayout, BusType, Direction, IoMode, MediaType, RoutingInfo,
 };
-use crate::callbacks::{ConnectionProxy, Handler, HostContext, MainState};
+use crate::callbacks::{
+    ConnectionProxy, ContextObject, Handler, HostContext, MainState, Plain, WithExchange,
+};
 use crate::error::{
     ActivateError, CloseError, ConfigureError, DeactivateError, Error, ErrorKind, Operation,
 };
 use crate::events::{ContextRequirements, EventCapacity};
+use crate::exchange::Exchange;
 use crate::ext::automation_state::PluginAutomationState;
 use crate::ext::channel_context::PluginChannelContext;
 use crate::ext::controller::PluginParams;
+use crate::ext::data_exchange::{DataDispatch, DataJob, DataQueues};
 use crate::ext::gui::{GuiEnv, GuiSlot, PluginGui};
 use crate::ext::messaging::PluginMessaging;
 use crate::ext::midi_mapping::{PluginMidiLearn, PluginMidiMapping};
@@ -286,7 +291,8 @@ struct Inner {
     /// The audio buses the app activated: `(is_output, index)`.
     bus_active: std::collections::BTreeSet<(bool, usize)>,
     // Dropped after `destroy`: the plugin may call the host until then.
-    _context: ComWrapper<HostContext>,
+    _context: Box<dyn ContextObject>,
+    exchange: Arc<Exchange>,
     _handler: ComWrapper<Handler>,
     // Last: the library stays loaded until the plugin is gone.
     module: Module,
@@ -407,24 +413,46 @@ pub(crate) fn create(
     let run_offered = host
         .extensions
         .contains(crate::host::HostExtensions::RUN_LOOP);
-    let context = ComWrapper::new(HostContext::new(
+    let offered = host
+        .extensions
+        .contains(crate::host::HostExtensions::DATA_EXCHANGE);
+    let exchange = Arc::new(Exchange::new(
         Arc::clone(&shared),
-        host.name.clone(),
-        host.extensions,
-        #[cfg(target_os = "linux")]
-        run_offered.then(|| crate::ext::run_loop::Registrar {
-            tables: std::rc::Rc::clone(&run),
-            owner: crate::ext::run_loop::Owner::Context,
-        }),
+        factory.main.thread(),
+        offered.then_some(host.data_exchange_limit),
     ));
+    let context: Box<dyn ContextObject> = if offered {
+        Box::new(ComWrapper::new(HostContext::<WithExchange>::new(
+            Arc::clone(&shared),
+            host.name.clone(),
+            host.extensions,
+            Arc::clone(&exchange),
+            #[cfg(target_os = "linux")]
+            run_offered.then(|| crate::ext::run_loop::Registrar {
+                tables: std::rc::Rc::clone(&run),
+                owner: crate::ext::run_loop::Owner::Context,
+            }),
+        )))
+    } else {
+        Box::new(ComWrapper::new(HostContext::<Plain>::new(
+            Arc::clone(&shared),
+            host.name.clone(),
+            host.extensions,
+            Arc::clone(&exchange),
+            #[cfg(target_os = "linux")]
+            run_offered.then(|| crate::ext::run_loop::Registrar {
+                tables: std::rc::Rc::clone(&run),
+                owner: crate::ext::run_loop::Owner::Context,
+            }),
+        )))
+    };
     let handler = ComWrapper::new(Handler::new(
         Arc::clone(&shared),
         host.extensions,
         Arc::clone(&state),
     ));
     let context_unknown = context
-        .as_com_ref::<FUnknown>()
-        .map(|r| r.as_ptr())
+        .unknown()
         .ok_or_else(|| creating(ErrorKind::Malformed, "the host context has no FUnknown"))?;
     // SAFETY: `initialize` is `[UI-thread & Created]`; the context outlives the plugin object.
     let r = unsafe { base.initialize(context_unknown) };
@@ -465,6 +493,7 @@ pub(crate) fn create(
         layout: None,
         bus_active: std::collections::BTreeSet::new(),
         _context: context,
+        exchange,
         _handler: handler,
         module: factory.module.clone(),
     });
@@ -504,13 +533,9 @@ impl Inner {
             let base = controller.cast::<IPluginBase>().ok_or_else(|| {
                 creating(ErrorKind::Unsupported, "the controller has no IPluginBase")
             })?;
-            let context = self
-                ._context
-                .as_com_ref::<FUnknown>()
-                .map(|r| r.as_ptr())
-                .ok_or_else(|| {
-                    creating(ErrorKind::Malformed, "the host context has no FUnknown")
-                })?;
+            let context = self._context.unknown().ok_or_else(|| {
+                creating(ErrorKind::Malformed, "the host context has no FUnknown")
+            })?;
             // SAFETY: `[UI-thread & Created]`.
             let r = unsafe { base.initialize(context) };
             if read(r) != Reading::Ok {
@@ -532,6 +557,14 @@ impl Inner {
                 single: true,
                 initialized: false,
             });
+        }
+        if self.exchange.is_offered()
+            && let Some(controller) = &self.controller
+            && let Some(receiver) = controller.ptr.cast::<IDataExchangeReceiver>()
+        {
+            // The receiver of a two-component plugin is its controller's, and of a single-component one the
+            // component's own: known before the plugin can ask for a queue (it may in `connect`).
+            self.exchange.arm(self.processor().as_ptr(), receiver);
         }
         if let Some(controller) = &self.controller {
             let ids = read_param_ids(&controller.ptr)?;
@@ -626,6 +659,9 @@ impl Inner {
         if let Some(mut menus) = menus {
             menus.end_all(&self.shared, self.main);
         }
+        // A queue the plugin left open is closed here, without a word to its receiver: the plugin objects are
+        // about to be terminated.
+        self.exchange.end(self.main);
         if let Some(controller) = &self.controller {
             // SAFETY: the plugin's own call, on the main thread; null clears the handler.
             unsafe { controller.ptr.setComponentHandler(std::ptr::null_mut()) };
@@ -703,6 +739,11 @@ impl Inner {
             self.shared.release();
         }
         drop(state);
+        // "The host guarantees that all blocks are send before the plug-in is deactivated": no block is
+        // running (the role was taken), so what the plugin sent is delivered now, on this thread, and
+        // the plugin may close its queues from here on, `setActive(false)` included.
+        self.exchange.set_active(false);
+        self.exchange.flush();
         // SAFETY: `[UI-thread & Setup Done]` with the role released.
         let result = unsafe { self.component().setActive(0) };
         self.role = None;
@@ -822,6 +863,30 @@ impl<S: State> Plugin<S> {
     #[must_use]
     pub fn misthreaded(&self) -> u64 {
         self.inner.shared.misthreaded()
+    }
+
+    /// How many data-exchange calls the binding declined though they were well formed: an `openQueue` or
+    /// `closeQueue` while the plugin is active, one over the host's
+    /// [limit](crate::ext::data_exchange::DataExchangeLimit), or one the plugin's controller cannot receive.
+    /// Cumulative, never reset. See [`ext::data_exchange`](crate::ext::data_exchange).
+    #[must_use]
+    pub fn data_refused(&self) -> u64 {
+        self.inner.shared.data_refused.get()
+    }
+
+    /// How many data-exchange calls broke the header: a queue size or count of 0 or above the caps, a
+    /// misaligned or null argument, an unknown queue or block, a block freed twice. Cumulative, never reset.
+    /// (A call from the wrong thread is counted in [`misthreaded`](Self::misthreaded).)
+    #[must_use]
+    pub fn data_malformed(&self) -> u64 {
+        self.inner.shared.data_malformed.get()
+    }
+
+    /// How many times the plugin asked for a block (`lockBlock`) and every block of its queue was taken:
+    /// cumulative, never reset.
+    #[must_use]
+    pub fn data_blocks_lost(&self) -> Losses {
+        self.inner.shared.data_full.get()
     }
 
     /// How many objects lent to this plugin are parked now: a state stream or its attribute list, a message,
@@ -1278,6 +1343,8 @@ impl Inner {
         // SAFETY: `[UI-thread & Setup Done]`.
         let r = unsafe { self.component().setActive(1) };
         only_ok(op, r, "the plugin refused setActive(true)")?;
+        // From here the plugin may not open or close a queue; what it opened inside `setActive(true)` stays.
+        self.exchange.set_active(true);
         let role = Arc::new(Role {
             plugin: PluginPtr(
                 NonNull::new(self.processor().as_ptr()).expect("a ComPtr is non-null"),
@@ -1991,6 +2058,34 @@ impl<S: Main> Plugin<S> {
     /// The connection to the plugin's two halves. See [`ext::messaging`](crate::ext::messaging).
     pub fn messaging(&mut self) -> PluginMessaging<'_, S> {
         PluginMessaging::new(self.inner.parts())
+    }
+
+    /// Hands the data-exchange blocks the plugin sent to the receivers of the queues that asked for the main
+    /// thread: the number of blocks and queues. Call it when [`Notices::changed`] holds
+    /// [`Changed::DATA_BLOCKS`](crate::host::Changed::DATA_BLOCKS), or whenever convenient: with nothing
+    /// waiting it does nothing. The receivers run on this thread, inside this call. A queue whose receiver
+    /// asked for a background thread is delivered by a [`DataJob`] ([`take_data_job`](Self::take_data_job)).
+    /// See [`ext::data_exchange`](crate::ext::data_exchange).
+    pub fn dispatch_data(&mut self) -> DataDispatch {
+        self.inner.exchange.dispatch()
+    }
+
+    /// The delivery of the blocks the queues whose receivers asked for a background thread have waiting, as an
+    /// inert value the app runs on a thread of its choice ([`DataJob::run`]); `None` when no such queue has a
+    /// block waiting. The binding starts no thread.
+    ///
+    /// A second job taken before the first ran covers the same blocks: whichever runs first delivers them
+    /// and the other finds none. See [`ext::data_exchange`](crate::ext::data_exchange).
+    pub fn take_data_job(&mut self) -> Option<DataJob> {
+        let queues = self.inner.exchange.background_pending();
+        (!queues.is_empty()).then(|| DataJob::new(queues, self.inner.module.clone()))
+    }
+
+    /// The queues the plugin has open, with what each asked for and how many blocks wait. See
+    /// [`ext::data_exchange`](crate::ext::data_exchange).
+    #[must_use]
+    pub fn data_queues(&self) -> DataQueues<'_> {
+        DataQueues::new(&self.inner.exchange)
     }
 }
 

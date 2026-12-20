@@ -27,8 +27,8 @@ for class in factory.class_infos()? {
 Covered so far: modules, factory, lifecycle, processing and the host side, and the edit controller's
 parameters (`ext::controller`), the two state blobs (`ext::state`) and messages between a plugin's halves
 (`ext::messaging`), the editor (`ext::gui`: `IPlugView` and its frame, keys from `keyboard_types`, windows from
-`raw_window_handle`), the Linux run loop (`ext::run_loop`) and context menus (`ext::context_menu`). Units
-arrive in a later piece. Wayland editors are not hosted yet: a Wayland window is refused, and X11 embedding
+`raw_window_handle`), the Linux run loop (`ext::run_loop`), context menus (`ext::context_menu`) and the blocks
+a plugin's processor sends its controller (`ext::data_exchange`). Wayland editors are not hosted yet: a Wayland window is refused, and X11 embedding
 covers Linux.
 
 Loading a plugin module runs its code: the binding makes every call checkable from safe Rust, but cannot make a

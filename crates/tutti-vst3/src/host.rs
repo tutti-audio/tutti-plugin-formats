@@ -40,6 +40,7 @@ use tutti_units::{Normalized, ParamId};
 use crate::bus::{Direction, MediaType};
 use crate::error::{Error, ErrorKind, Operation};
 use crate::ext::context_menu::HostContextMenu;
+use crate::ext::data_exchange::DataExchangeLimit;
 use crate::ext::gui::{GuiNotices, HostGui};
 use crate::id::{ProgramListId, UnitId};
 use crate::plugin::InstanceId;
@@ -62,6 +63,7 @@ pub struct Host {
     pub(crate) extensions: HostExtensions,
     pub(crate) gui: Option<GuiHost>,
     pub(crate) context_menu: Option<MenuHost>,
+    pub(crate) data_exchange_limit: DataExchangeLimit,
 }
 
 impl Host {
@@ -91,6 +93,7 @@ impl Host {
             extensions: HostExtensions::empty(),
             gui: None,
             context_menu: None,
+            data_exchange_limit: DataExchangeLimit::default(),
         })
     }
 
@@ -192,6 +195,7 @@ impl fmt::Debug for Host {
             .field("extensions", &self.extensions)
             .field("gui", &self.gui.is_some())
             .field("context_menu", &self.context_menu.is_some())
+            .field("data_exchange_limit", &self.data_exchange_limit)
             .finish_non_exhaustive()
     }
 }
@@ -217,7 +221,11 @@ bitflags! {
         /// the app drives them with [`RunLoop`](crate::ext::run_loop::RunLoop). Without it the run loop's calls
         /// answer `kNotImplemented`.
         const RUN_LOOP = 1 << 5;
-        /// `IDataExchangeHandler` (a later piece).
+        /// `IDataExchangeHandler`: the host context answers it, and a plugin may open queues and send blocks to
+        /// its controller; read [`Changed::DATA_BLOCKS`] and deliver them with
+        /// [`Plugin::dispatch_data`](crate::plugin::Plugin::dispatch_data). Without it the interface is not
+        /// answered at all, which is what makes the SDK's helper send its blocks as messages instead. See
+        /// [`ext::data_exchange`](crate::ext::data_exchange).
         const DATA_EXCHANGE = 1 << 6;
         /// `IComponentHandlerSystemTime`.
         const SYSTEM_TIME = 1 << 7;
@@ -241,6 +249,10 @@ bitflags! {
         /// The plugin's descriptors changed (Linux; see [`RunLoop`](crate::ext::run_loop::RunLoop)): watch
         /// them again.
         const FDS = 1 << 4;
+        /// A plugin sent a data-exchange block (`freeBlock` with `sendToController`): deliver it with
+        /// [`Plugin::dispatch_data`](crate::plugin::Plugin::dispatch_data) or
+        /// [`Plugin::take_data_job`](crate::plugin::Plugin::take_data_job).
+        const DATA_BLOCKS = 1 << 5;
     }
 }
 

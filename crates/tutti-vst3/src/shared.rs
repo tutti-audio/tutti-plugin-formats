@@ -52,6 +52,12 @@ pub(crate) struct Shared {
     pub(crate) menus_lost: SharedCounter<Losses>,
     pub(crate) edits_lost: SharedCounter<Losses>,
     misthreaded: SharedCounter<u64>,
+    /// Data-exchange calls the binding declined though they were well formed.
+    pub(crate) data_refused: SharedCounter<u64>,
+    /// Data-exchange calls that broke the header.
+    pub(crate) data_malformed: SharedCounter<u64>,
+    /// `lockBlock` calls that found every block taken.
+    pub(crate) data_full: SharedCounter<Losses>,
     lot: Arc<Lot>,
     borrowed: SharedCounter<u64>,
     ring: [Mutex<Option<Payload>>; RING],
@@ -70,6 +76,9 @@ impl Shared {
             menus_lost: SharedCounter::new(),
             edits_lost: SharedCounter::new(),
             misthreaded: SharedCounter::new(),
+            data_refused: SharedCounter::new(),
+            data_malformed: SharedCounter::new(),
+            data_full: SharedCounter::new(),
             lot: Arc::new(Lot::new()),
             borrowed: SharedCounter::new(),
             guard: PanicCounter::new(panics.clone()),

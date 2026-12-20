@@ -8,6 +8,7 @@
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, CString, c_void};
+use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -18,22 +19,23 @@ use tutti_rt_panic::PanicCounter;
 use tutti_rt_scope::RealtimeScope;
 use tutti_units::{Losses, Normalized, ParamId};
 use tutti_vst3_sys::Steinberg::Vst::{
-    IAttributeList, IAttributeListTrait, IComponentHandler, IComponentHandler2,
-    IComponentHandler2Trait, IComponentHandler3, IComponentHandler3Trait,
+    DataExchangeBlock, IAttributeList, IAttributeListTrait, IAudioProcessor, IComponentHandler,
+    IComponentHandler2, IComponentHandler2Trait, IComponentHandler3, IComponentHandler3Trait,
     IComponentHandlerBusActivation, IComponentHandlerBusActivationTrait,
     IComponentHandlerSystemTime, IComponentHandlerSystemTimeTrait, IComponentHandlerTrait,
-    IConnectionPoint, IConnectionPointTrait, IHostApplication, IHostApplicationTrait, IMessage,
-    IMessageTrait, IPlugInterfaceSupport, IPlugInterfaceSupportTrait, IProgress, IProgressTrait,
-    IUnitHandler, IUnitHandler2, IUnitHandler2Trait, IUnitHandlerTrait, ParamID, ParamValue,
-    String128, UnitID,
+    IConnectionPoint, IConnectionPointTrait, IDataExchangeHandler, IDataExchangeHandlerTrait,
+    IHostApplication, IHostApplicationTrait, IMessage, IMessageTrait, IPlugInterfaceSupport,
+    IPlugInterfaceSupportTrait, IProgress, IProgressTrait, IUnitHandler, IUnitHandler2,
+    IUnitHandler2Trait, IUnitHandlerTrait, ParamID, ParamValue, String128, UnitID,
 };
 use tutti_vst3_sys::Steinberg::{
     FIDString, FUnknown, IPlugView, TBool, TUID, int32, int64, kInvalidArgument, kNotImplemented,
     kResultFalse, kResultOk, tchar, tresult, uint32,
 };
-use tutti_vst3_sys::{Class, ComPtr, ComWrapper, PinnedWrapper};
+use tutti_vst3_sys::{Class, ComPtr, ComWrapper, InterfaceList, PinnedWrapper};
 
 use crate::bus::{Direction, MediaType};
+use crate::exchange::Exchange;
 use crate::host::{
     Changed, HostEvent, HostExtensions, MenuHost, ProgressKind, RestartFlags, system_time,
 };
@@ -50,8 +52,8 @@ fn supported_interface(iid: &TUID, extensions: HostExtensions) -> bool {
     use tutti_vst3_sys::Steinberg::IPlugViewContentScaleSupport_iid;
     use tutti_vst3_sys::Steinberg::Vst::{
         IAudioPresentationLatency_iid, IAudioProcessor_iid, IComponent_iid, IConnectionPoint_iid,
-        IContextMenuTarget_iid, IEditController_iid, IParameterFinder_iid,
-        IProcessContextRequirements_iid,
+        IContextMenuTarget_iid, IDataExchangeReceiver_iid, IEditController_iid,
+        IParameterFinder_iid, IProcessContextRequirements_iid,
     };
     [
         IComponent_iid,
@@ -68,6 +70,9 @@ fn supported_interface(iid: &TUID, extensions: HostExtensions) -> bool {
         // The menu's target is the host's own, handed out for the host's items, once menus are offered.
         || (iid == &IContextMenuTarget_iid
             && extensions.contains(HostExtensions::COMPONENT_HANDLER_3))
+        // The receiver of the blocks a plugin's processor sends, once the exchange is offered.
+        || (iid == &IDataExchangeReceiver_iid
+            && extensions.contains(HostExtensions::DATA_EXCHANGE))
 }
 
 // ---- attribute lists and messages ----
@@ -593,20 +598,74 @@ fn write_name(name: &str, out: *mut String128) -> tresult {
 
 // ---- the context ----
 
-/// The context a plugin is initialized with: `IHostApplication` and `IPlugInterfaceSupport`.
-pub(crate) struct HostContext {
+/// The interfaces a host context answers `queryInterface` for.
+///
+/// `tutti-vst3-sys` fixes an object's interface list in its type, so the context is one type per list: the
+/// exchange's face is in the list only when the app offered it. A plugin that asks the context for an
+/// `IDataExchangeHandler` it does not have gets `kNoInterface`, which is how the SDK's own helper decides to
+/// send its blocks as messages.
+pub(crate) trait Faces: 'static {
+    /// The interfaces, the first being the object's `FUnknown` identity.
+    type List: InterfaceList;
+}
+
+/// The context of an app that did not offer the data exchange.
+pub(crate) struct Plain;
+
+/// The context of an app that offered the data exchange.
+pub(crate) struct WithExchange;
+
+#[cfg(not(target_os = "linux"))]
+impl Faces for Plain {
+    type List = (IHostApplication, IPlugInterfaceSupport);
+}
+
+#[cfg(not(target_os = "linux"))]
+impl Faces for WithExchange {
+    type List = (
+        IHostApplication,
+        IPlugInterfaceSupport,
+        IDataExchangeHandler,
+    );
+}
+
+#[cfg(target_os = "linux")]
+impl Faces for Plain {
+    type List = (
+        IHostApplication,
+        IPlugInterfaceSupport,
+        tutti_vst3_sys::Steinberg::Linux::IRunLoop,
+    );
+}
+
+#[cfg(target_os = "linux")]
+impl Faces for WithExchange {
+    type List = (
+        IHostApplication,
+        IPlugInterfaceSupport,
+        tutti_vst3_sys::Steinberg::Linux::IRunLoop,
+        IDataExchangeHandler,
+    );
+}
+
+/// The context a plugin is initialized with: `IHostApplication`, `IPlugInterfaceSupport`, on Linux
+/// `IRunLoop`, and `IDataExchangeHandler` when the app offered it.
+pub(crate) struct HostContext<F: Faces> {
     shared: Arc<Shared>,
     name: String,
     extensions: HostExtensions,
+    exchange: Arc<Exchange>,
     #[cfg(target_os = "linux")]
     run: MainCell<Option<crate::ext::run_loop::Registrar>>,
+    _faces: PhantomData<fn() -> F>,
 }
 
-impl HostContext {
+impl<F: Faces> HostContext<F> {
     pub(crate) fn new(
         shared: Arc<Shared>,
         name: String,
         extensions: HostExtensions,
+        exchange: Arc<Exchange>,
         #[cfg(target_os = "linux")] run: Option<crate::ext::run_loop::Registrar>,
     ) -> Self {
         Self {
@@ -615,11 +674,11 @@ impl HostContext {
             shared,
             name,
             extensions,
+            exchange,
+            _faces: PhantomData,
         }
     }
-}
 
-impl HostContext {
     /// The plugin has ended: the run loop answers `kNotImplemented` from here and holds nothing.
     pub(crate) fn end(&self) {
         #[cfg(target_os = "linux")]
@@ -630,19 +689,30 @@ impl HostContext {
     }
 }
 
-impl Class for HostContext {
-    #[cfg(not(target_os = "linux"))]
-    type Interfaces = (IHostApplication, IPlugInterfaceSupport);
-    #[cfg(target_os = "linux")]
-    type Interfaces = (
-        IHostApplication,
-        IPlugInterfaceSupport,
-        tutti_vst3_sys::Steinberg::Linux::IRunLoop,
-    );
+impl<F: Faces> Class for HostContext<F> {
+    type Interfaces = F::List;
+}
+
+/// What a plugin instance holds of its host context, whichever interfaces it answers.
+pub(crate) trait ContextObject {
+    /// The context's `FUnknown`, to give to `initialize`.
+    fn unknown(&self) -> Option<*mut FUnknown>;
+    /// The plugin has ended.
+    fn end(&self);
+}
+
+impl<F: Faces> ContextObject for ComWrapper<HostContext<F>> {
+    fn unknown(&self) -> Option<*mut FUnknown> {
+        self.as_com_ref::<FUnknown>().map(|r| r.as_ptr())
+    }
+
+    fn end(&self) {
+        HostContext::end(self);
+    }
 }
 
 #[cfg(target_os = "linux")]
-impl tutti_vst3_sys::Steinberg::Linux::IRunLoopTrait for HostContext {
+impl<F: Faces> tutti_vst3_sys::Steinberg::Linux::IRunLoopTrait for HostContext<F> {
     unsafe fn registerEventHandler(
         &self,
         handler: *mut tutti_vst3_sys::Steinberg::Linux::IEventHandler,
@@ -688,7 +758,7 @@ impl tutti_vst3_sys::Steinberg::Linux::IRunLoopTrait for HostContext {
     }
 }
 
-impl IHostApplicationTrait for HostContext {
+impl<F: Faces> IHostApplicationTrait for HostContext<F> {
     unsafe fn getName(&self, name: *mut String128) -> tresult {
         self.shared
             .guarded(kResultFalse, || write_name(&self.name, name))
@@ -715,7 +785,7 @@ impl IHostApplicationTrait for HostContext {
     }
 }
 
-impl IPlugInterfaceSupportTrait for HostContext {
+impl<F: Faces> IPlugInterfaceSupportTrait for HostContext<F> {
     unsafe fn isPlugInterfaceSupported(&self, iid: *const TUID) -> tresult {
         self.shared.guarded(kResultFalse, || {
             if iid.is_null() {
@@ -727,6 +797,56 @@ impl IPlugInterfaceSupportTrait for HostContext {
             } else {
                 kResultFalse
             }
+        })
+    }
+}
+
+impl<F: Faces> IDataExchangeHandlerTrait for HostContext<F> {
+    unsafe fn openQueue(
+        &self,
+        processor: *mut IAudioProcessor,
+        block_size: uint32,
+        num_blocks: uint32,
+        alignment: uint32,
+        user_context: uint32,
+        out_id: *mut uint32,
+    ) -> tresult {
+        self.shared.guarded(kResultFalse, || {
+            // SAFETY: the plugin's pointers; `open` only compares `processor` and checks `out_id`.
+            unsafe {
+                self.exchange.open(
+                    processor,
+                    block_size,
+                    num_blocks,
+                    alignment,
+                    user_context,
+                    out_id,
+                )
+            }
+        })
+    }
+
+    unsafe fn closeQueue(&self, queue_id: uint32) -> tresult {
+        self.shared
+            .guarded(kResultFalse, || self.exchange.close(queue_id))
+    }
+
+    unsafe fn lockBlock(&self, queue_id: uint32, block: *mut DataExchangeBlock) -> tresult {
+        self.shared.guarded(kResultFalse, || {
+            // SAFETY: the plugin's `block`, null or writable; `lock` checks it.
+            unsafe { self.exchange.lock(queue_id, block) }
+        })
+    }
+
+    unsafe fn freeBlock(
+        &self,
+        queue_id: uint32,
+        block_id: uint32,
+        send_to_controller: TBool,
+    ) -> tresult {
+        self.shared.guarded(kResultFalse, || {
+            self.exchange
+                .free(queue_id, block_id, send_to_controller != 0)
         })
     }
 }

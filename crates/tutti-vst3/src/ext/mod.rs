@@ -23,13 +23,14 @@
 //! - [`channel_context`]: `IInfoListener`; [`representation`]: `IXmlRepresentationController`;
 //!   [`automation_state`]: `IAutomationState`; [`prefetch`]: `IPrefetchableSupport`; [`param_names`]:
 //!   `IParameterFunctionName` and `IRemapParamID`.
-//!
-//! The view of `IDataExchange` arrives in a later piece.
+//! - [`data_exchange`]: `IDataExchangeHandler` and `IDataExchangeReceiver`: the blocks a plugin's processor sends its
+//!   controller, and the app's part in delivering them.
 
 pub mod automation_state;
 pub mod channel_context;
 pub mod context_menu;
 pub mod controller;
+pub mod data_exchange;
 pub mod gui;
 mod io;
 pub mod messaging;
