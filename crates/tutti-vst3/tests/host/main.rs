@@ -7,8 +7,10 @@
 //! (`cargo build -p tutti-vst3-test-plugin`).
 
 mod alloc_count;
+mod blocks;
 mod fixture;
 mod lifecycle;
+mod process;
 
 #[global_allocator]
 static ALLOCATOR: alloc_count::Counting = alloc_count::Counting;
