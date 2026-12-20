@@ -18,6 +18,9 @@
 //! - [`tutti_test_host_call`] makes the plugin call the host ([`host_call`]) from the calling thread;
 //! - [`tutti_test_retained_call`] and [`tutti_test_over_release`] call the process-time objects the
 //!   plugin kept under [`ext::RETAIN`], after `process` returned ([`retained`]);
+//! - [`tutti_test_set_view_exts`] and [`tutti_test_set_view_fault`] script the editor view ([`view_ext`],
+//!   [`view_fault`]); [`tutti_test_view_call`] makes the plugin call the host's frame, run loop or context
+//!   menu from the calling thread ([`view_call`]);
 //! - [`tutti_test_class_tuid`] writes a class id.
 //!
 //! # The classes
@@ -62,7 +65,8 @@
 //! constant per parameter (Gain 0.25, Meter 0.5, Hidden 0.75), whatever `setParamNormalized` or a state load
 //! said. A test that checks a value arrived reads what the plugin recorded or the state it saved. The
 //! component's state is the four bytes of its gain as an `f32` (little-endian; the default is 1.0); the
-//! controller's state is the four bytes of [`CONTROLLER_STATE`]. `createView` answers null.
+//! controller's state is the four bytes of [`CONTROLLER_STATE`]. `createView` answers null unless
+//! [`view_ext::VIEW`] is set (see [`view`]).
 //!
 //! # The script
 //!
@@ -103,6 +107,7 @@ pub mod ids;
 pub mod record;
 pub mod retain;
 pub mod state;
+pub mod view;
 
 mod blob;
 mod com;
@@ -110,6 +115,9 @@ mod conn;
 mod object;
 mod process;
 mod text;
+#[cfg(target_os = "linux")]
+mod view_loop;
+mod view_menu;
 
 #[cfg(not(windows))]
 use std::ffi::c_void;
@@ -127,6 +135,7 @@ pub use ids::{
 pub use record::{Record, kind, lifecycle, role};
 pub use retain::retained;
 pub use state::{BAD_TRESULT, Counts, NO_OVERRIDE, call, ext, fault};
+pub use view::{view_call, view_ext, view_fault};
 
 /// The path of the built test plugin library, for a program that does not sit beside it in the target
 /// directory (a doctest, which cargo runs from a temporary directory).
@@ -338,6 +347,7 @@ pub extern "C" fn tutti_test_reset() {
     blob::set_blob(0, None);
     blob::set_blob(1, None);
     blob::set_script(Vec::new());
+    view::reset();
 }
 
 /// Copies the blob the last state call of `which` ([`which`]) read into `buf` (at most `cap` bytes) and
@@ -453,4 +463,31 @@ pub extern "C" fn tutti_test_hold_kept() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn tutti_test_over_release(n: u32) {
     retain::over_release(n);
+}
+
+/// Chooses the view's optional interfaces and modes ([`view_ext`]). The default is none.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_view_exts(bits: u32) {
+    view::set_exts(bits);
+}
+
+/// Chooses the view's malformed answers and callbacks ([`view_fault`]). The default is none.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_view_fault(bits: u64) {
+    view::set_faults(bits);
+}
+
+/// Makes the plugin call the host's frame, run loop or context menu from the calling thread
+/// ([`view_call`]): `kind` which call, `a`, `b`, `c` its arguments, `out` (may be null) receives the
+/// [`kind::VIEW_CALL`] record, which is also queued. Answers the `tresult` the host gave, or one of the codes
+/// of [`view_call`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_view_call(
+    kind: u32,
+    a: i64,
+    b: i64,
+    c: i64,
+    out: *mut Record,
+) -> i32 {
+    view::call_view(kind, a, b, c, out)
 }

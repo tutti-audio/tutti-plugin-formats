@@ -516,7 +516,7 @@ pub(crate) unsafe fn set_component_handler(info: &Info, h: *mut IComponentHandle
 pub(crate) unsafe fn create_view(info: &Info, name: FIDString) -> *mut IPlugView {
     live(info);
     info.rec(kind::CREATE_VIEW, i64::from(!name.is_null()), 0, 0.0);
-    std::ptr::null_mut()
+    crate::view::create(name)
 }
 
 /// `IEditController2`: `setKnobMode` and `openHelp` answer `kResultOk`, `openAboutBox` `kResultFalse`.

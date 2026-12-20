@@ -301,6 +301,11 @@ pub struct Counts {
     pub records_dropped: u64,
     /// How many records `process` dropped under `QUIET` (ring full or lock contended).
     pub ring_dropped: u64,
+    /// How many view objects are alive: the views, the run loop handlers (timer and event) and the context
+    /// menu target the plugin made (their destructor has not run). The plugin's own references count: a
+    /// registered handler is held until it is unregistered (or, under `view_fault::RL_KEEP_ON_REMOVED`, until
+    /// `removed`), and the menu target until `view_call::MENU_RELEASE`.
+    pub view_objects_alive: u32,
 }
 
 pub(crate) fn counts() -> Counts {
@@ -315,6 +320,7 @@ pub(crate) fn counts() -> Counts {
         add_ref_calls: ADD_REF_CALLS.load(Ordering::SeqCst),
         records_dropped: crate::record::DROPPED.load(Ordering::SeqCst),
         ring_dropped: crate::record::RING_DROPPED.load(Ordering::SeqCst),
+        view_objects_alive: crate::view::OBJECTS_ALIVE.load(Ordering::SeqCst),
     }
 }
 

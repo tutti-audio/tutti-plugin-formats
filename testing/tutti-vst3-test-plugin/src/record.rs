@@ -317,6 +317,76 @@ pub mod kind {
     /// The write the compatibility object's own thread made into the host's stream (`fault::COMPAT_FROM_THREAD`): `a` the
     /// answer it got.
     pub const COMPAT_THREAD_WRITE: u32 = 83;
+
+    /// `createView` while [`view_ext::VIEW`](crate::view_ext::VIEW) is set (made after the controller's
+    /// [`CREATE_VIEW`]): `a` 1 if the name was `"editor"`; `b` 1 if a view was returned. A [`TEXT`] record
+    /// with the name follows when the name is non-null (owner [`VIEW_CREATE`]). Not made when the bit is clear.
+    pub const VIEW_CREATE: u32 = 100;
+    /// `IPlugView::isPlatformTypeSupported`: `a` the platform index of the type (0 `HWND`, 1 `NSView`, 2
+    /// `X11EmbedWindowID`, 3 `WaylandSurfaceID`, 4 `HIView`, 5 `UIView`, -1 any other string, -2 a null
+    /// pointer); `b` the `tresult` it answered.
+    pub const VIEW_IS_PLATFORM: u32 = 101;
+    /// `IPlugView::attached`: `a` the platform index (as for [`VIEW_IS_PLATFORM`]); `b` the `tresult` it
+    /// answered; `c` the `parent` pointer as an integer (never dereferenced).
+    pub const VIEW_ATTACHED: u32 = 102;
+    /// `IPlugView::removed`: `a` 1 if the view was attached; `b` the `tresult` it answered (`kResultOk`). The
+    /// run loop unregistrations it makes follow as [`VIEW_RUN_LOOP`] records.
+    pub const VIEW_REMOVED: u32 = 103;
+    /// `IPlugView::setFrame`: `a` 1 if the frame is non-null; `b` the `tresult` it answered (`kResultOk`); `c`
+    /// 1 if the plugin holds a frame after the call (0 after a null frame, 1 after a null frame under
+    /// [`view_fault::KEEP_FRAME`](crate::view_fault::KEEP_FRAME)).
+    pub const VIEW_SET_FRAME: u32 = 104;
+    /// `IPlugView::onWheel`: `x` the distance; `b` the `tresult` it answered.
+    pub const VIEW_WHEEL: u32 = 105;
+    /// `IPlugView::onKeyDown` or `onKeyUp`: `a` the key (the UTF-16 unit); `b` the `keyCode`; `c` the
+    /// `modifiers`; `x` 0 for a key down, 1 for a key up; `y` the `tresult` it answered.
+    pub const VIEW_KEY: u32 = 106;
+    /// `IPlugView::getSize`: `a` left, `b` top, `c` right, `x` bottom of the rect it wrote; `y` the `tresult`
+    /// it answered.
+    pub const VIEW_GET_SIZE: u32 = 107;
+    /// `IPlugView::onSize`: `a` left, `b` top, `c` right, `x` bottom of the rect it was given; `y` the
+    /// `tresult` it answered. (A null rect is `kInvalidArgument` with all of `a`, `b`, `c`, `x` 0.)
+    pub const VIEW_ON_SIZE: u32 = 108;
+    /// `IPlugView::onFocus`: `a` the state; `b` the `tresult` it answered (`kResultOk`).
+    pub const VIEW_FOCUS: u32 = 109;
+    /// `IPlugView::canResize`: `b` the `tresult` it answered.
+    pub const VIEW_CAN_RESIZE: u32 = 110;
+    /// `IPlugView::checkSizeConstraint`: `a` left, `b` top, `c` right, `x` bottom of the rect it was given
+    /// (before it changed it); `y` the `tresult` it answered.
+    pub const VIEW_CHECK_SIZE: u32 = 111;
+    /// `IPlugViewContentScaleSupport::setContentScaleFactor`: `x` the factor; `b` the `tresult` it answered.
+    pub const VIEW_SCALE: u32 = 112;
+    /// `IParameterFinder::findParameter`: `a` the x position; `b` the y position; `c` the id it wrote (0 if it
+    /// wrote none); `y` the `tresult` it answered.
+    pub const VIEW_FIND: u32 = 113;
+    /// An `IPlugFrame::resizeView` the plugin made with the view as its first argument and a rect from the
+    /// origin: `a` the width, `b` the height of the rect passed; `c` the `tresult` the host answered; `x` where
+    /// it was made (0 inside `attached` under `view_fault::RESIZE_IN_ATTACHED`, 1 inside `onSize` under
+    /// `view_fault::RESIZE_IN_ON_SIZE`, 2 from a `tutti_test_view_call`).
+    pub const VIEW_FRAME_CALL: u32 = 114;
+    /// An `IRunLoop` call the plugin made: `a` the operation (0 `queryInterface(IRunLoop)`, 1
+    /// `registerTimer`, 2 `unregisterTimer`, 3 `registerEventHandler`, 4 `unregisterEventHandler`); `b` the
+    /// handler slot (0 to 3; -1 for a query); `c` the source of the run loop (0 the frame, 1 the host
+    /// context); `x` the interval in milliseconds for a timer registration, the file descriptor for an fd
+    /// operation (-1 if the slot has none), else 0; `y` the `tresult` the host answered. Made by
+    /// `tutti_test_view_call`, by `removed`, and by the callbacks the `view_fault::RL_*` faults name.
+    pub const VIEW_RUN_LOOP: u32 = 115;
+    /// The plugin's `ITimerHandler::onTimer` ran: `a` the slot (0 to 3).
+    pub const VIEW_TIMER: u32 = 116;
+    /// The plugin's `IEventHandler::onFDIsSet` ran: `a` the slot; `b` the file descriptor the host passed; `c`
+    /// 1 if the handler read and discarded one byte of its own registered descriptor.
+    pub const VIEW_FD: u32 = 117;
+    /// A menu item the plugin read from the host's `IContextMenu::getItem` (`MENU_GET_ITEM` and
+    /// `MENU_EXECUTE_HOST_ITEM`): `a` the index; `b` the item's tag; `c` its flags; `x` 1 if the target
+    /// pointer was non-null (released at once); `y` the `tresult` of `getItem`. A [`TEXT`] record with the
+    /// item's name follows (owner [`VIEW_MENU_ITEM`]; empty if `getItem` failed).
+    pub const VIEW_MENU_ITEM: u32 = 118;
+    /// The host called the plugin's `IContextMenuTarget::executeMenuItem`: `a` the tag. The plugin answers
+    /// `kResultOk`.
+    pub const VIEW_MENU_TARGET: u32 = 119;
+    /// The result of a `tutti_test_view_call`: `a` the kind (`view_call::*`); `b` the `tresult` or code it
+    /// answered (the count for `MENU_ITEM_COUNT`); `c`, `x`, `y` by kind, see the `view_call` module.
+    pub const VIEW_CALL: u32 = 120;
 }
 
 /// How many records the queue keeps; past it the oldest is dropped and counted.
