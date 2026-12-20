@@ -9,7 +9,7 @@ use tutti_clap::ext::triggers::{TriggerClear, TriggerRescan};
 use tutti_clap::ext::tuning::{HostTuning, HostTuningPool, TuningInfo};
 use tutti_clap::ext::undo::UndoEvent;
 use tutti_clap::fixedpoint::BeatTime;
-use tutti_clap::host::{Changed, HostEvent, HostExtensions, Requests};
+use tutti_clap::host::{Changed, HostEvent, HostExtensions, Hover, Requests};
 use tutti_clap::id::Id;
 use tutti_clap_test_plugin::drafts::{DRAFT_HOST_EXTS, ext, kind, mode, op};
 use tutti_midi1::MidiChannel;
@@ -67,9 +67,12 @@ fn a_hover_is_the_last_one_and_an_invalid_id_is_no_hover() {
     assert_eq!(plugin.take_notices().hovered, None);
     lib.host_call(1, op::PARAM_HOVERED, 7);
     lib.host_call(1, op::PARAM_HOVERED, 9);
-    assert_eq!(plugin.take_notices().hovered, Some(Some(ParamId::new(9))));
+    assert_eq!(
+        plugin.take_notices().hovered,
+        Some(Hover::Param(ParamId::new(9)))
+    );
     lib.host_call(1, op::PARAM_HOVERED, i64::from(u32::MAX));
-    assert_eq!(plugin.take_notices().hovered, Some(None));
+    assert_eq!(plugin.take_notices().hovered, Some(Hover::Nothing));
     assert_eq!(plugin.take_notices().hovered, None, "taken");
 }
 

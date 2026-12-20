@@ -17,7 +17,7 @@
 //!
 //! The plugin keeps a pointer to the `clap_host` it was made with, so the binding builds one for each plugin
 //! from the [`Host`] given to [`create_plugin`](PluginFactory::create_plugin): the host's name and version, the
-//! extensions it [offers](Host::offer), its capacities and its wake ([`Host::with_notify`]). The plugin owns
+//! extensions it [offers](Host::with_extensions), its capacities and its wake ([`Host::with_notify`]). The plugin owns
 //! that state; the [`Host`] is only read during the call, so one [`Host`] makes any number of plugins and may be
 //! dropped afterwards. The [`Host`] is `!Send` and made from a
 //! [`MainThreadMarker`](crate::tutti_rt_main_thread::MainThreadMarker), and `create_plugin` must be called on

@@ -349,7 +349,7 @@
 //! - **Commands** ([`HostEvent`](host::HostEvent), read one at a time by
 //!   [`Plugin::host_events`](plugin::Plugin::host_events)): a main-thread call whose data and order
 //!   matter (`params.clear`, preset load results, and with the drafts undo and transport requests). They go
-//!   in a bounded queue of [`Host::command_capacity`](host::Host::command_capacity) slots; a command made
+//!   in a bounded queue of [`Host::with_command_capacity`](host::Host::with_command_capacity) slots; a command made
 //!   while it is full is **lost**, counted in
 //!   [`Counts::commands_lost`](plugin::Counts::commands_lost), never waited on.
 //!
@@ -396,7 +396,7 @@
 //! # let _ = poll::<tutti_clap::plugin::Inactive>;
 //! ```
 //!
-//! **Offering is a promise.** [`Host::offer`](host::Host::offer) (with a
+//! **Offering is a promise.** [`Host::with_extensions`](host::Host::with_extensions) (with a
 //! [`HostExtensions`](host::HostExtensions) flag) and the `offer_*` builders tell a plugin which host
 //! extensions exist; a plugin told that timers exist waits for `on_timer`. Each flag's rustdoc names the
 //! notice, change or event the app then reads and what it does. An extension the app does not offer is

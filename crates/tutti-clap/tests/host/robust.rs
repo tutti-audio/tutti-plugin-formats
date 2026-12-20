@@ -251,7 +251,7 @@ fn the_output_constant_mask_is_the_plugins_answer_and_never_last_blocks() {
     let mut out = [AudioBufferMut::from(
         PlanesMut::new(&mut data, ChannelCount::STEREO).unwrap(),
     )];
-    for expected in [ConstantMask::first(2), ConstantMask::NONE] {
+    for expected in [ConstantMask::first_n(2), ConstantMask::NONE] {
         audio
             .process(Process::<f32>::new(Samples::new(FRAMES)).audio_outputs(&mut out))
             .unwrap();

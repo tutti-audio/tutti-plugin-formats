@@ -9,7 +9,7 @@
 //!
 //! 1. [`Plugin::note_ports`](crate::plugin::Plugin::note_ports) answers `None` when the plugin has no note
 //!    ports. [`ports`](PluginNotePorts::ports) walks one [`Direction`] in index order and
-//!    [`get`](PluginNotePorts::get) reads one port; both copy. The index is the port number events name.
+//!    [`port`](PluginNotePorts::port) reads one port; both copy. The index is the port number events name.
 //! 2. Send a port the events of a dialect in [`NotePortInfo::supported_dialects`]; the
 //!    [`preferred_dialect`](NotePortInfo::preferred_dialect) is the one the plugin likes best.
 //!
@@ -31,7 +31,7 @@
 //!
 //! # Errors
 //!
-//! [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) is a plugin that breaks the header: a port id of
+//! [`ErrorKind::Malformed`] is a plugin that breaks the header: a port id of
 //! `CLAP_INVALID_ID`, a preferred dialect that is not exactly one dialect, a name that is not UTF-8, a missing
 //! `get`, or no port for an index below `count`.
 //!
@@ -212,11 +212,11 @@ impl<'a, C: Main> PluginNotePorts<'a, C> {
     /// The ports of one direction in index order (`[main-thread]`), as owned copies.
     ///
     /// The iterator knows its length (CLAP's `count`, read once; 0 when the plugin has no `count`), is
-    /// fused and clones. [`get`](Self::get) reads one port by its index, the index `process` names it by.
+    /// fused and clones. [`port`](Self::port) reads one port by its index, the index `process` names it by.
     ///
     /// # Errors
     ///
-    /// An item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin has no
+    /// An item is an [`ErrorKind::Malformed`] error when the plugin has no
     /// `get` or answers false for an index below its count, a port's id is `CLAP_INVALID_ID`, its preferred
     /// dialect is not one dialect, or a string is not UTF-8.
     ///
@@ -235,8 +235,8 @@ impl<'a, C: Main> PluginNotePorts<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) when the plugin has no such port;
-    /// [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when the port's id is `CLAP_INVALID_ID`, its
+    /// [`ErrorKind::NotFound`] when the plugin has no such port;
+    /// [`ErrorKind::Malformed`] when the port's id is `CLAP_INVALID_ID`, its
     /// preferred dialect is not one dialect, or a string is not UTF-8.
     pub fn port(&self, index: u32, direction: Direction) -> Result<NotePortInfo, Error> {
         let not_found = || {

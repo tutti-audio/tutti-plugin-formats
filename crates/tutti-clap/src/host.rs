@@ -380,6 +380,18 @@ impl fmt::Debug for Host {
     }
 }
 
+/// What `param_hovered.update` (draft) said is under the pointer: [`Notices::hovered`].
+#[cfg(feature = "unstable-drafts")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Hover {
+    /// A call with `CLAP_INVALID_ID`: nothing is hovered.
+    Nothing,
+    /// The parameter under the pointer.
+    Param(ParamId),
+}
+
 bitflags! {
     /// What a plugin asked of the host through `clap_host` itself (host.h).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -608,10 +620,9 @@ pub struct Notices {
     pub suggest_page: Option<Id>,
     /// What the plugin asked of its gui off the main thread, and `closed`.
     pub gui: GuiNotices,
-    /// `param_hovered.update` (draft): the last call. `Some(None)` is a call with `CLAP_INVALID_ID`, nothing
-    /// is hovered; `None` is no call.
+    /// `param_hovered.update` (draft): the last call; `None` is no call.
     #[cfg(feature = "unstable-drafts")]
-    pub hovered: Option<Option<ParamId>>,
+    pub hovered: Option<Hover>,
     /// `mini_curve_display.changed` (draft): the flags of every call, ORed.
     #[cfg(feature = "unstable-drafts")]
     pub mini_curve: crate::ext::mini_curve_display::MiniCurveChanged,

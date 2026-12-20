@@ -101,7 +101,7 @@ fn the_instrument_sees_the_block_it_was_given_and_its_pointers() {
     assert_eq!(status, ProcessStatus::Continue);
     assert_eq!(
         out[0].constant_mask,
-        ConstantMask::first(2),
+        ConstantMask::first_n(2),
         "the plugin's constant mask comes back"
     );
     let records = rig.lib.records();
@@ -520,7 +520,7 @@ fn the_process_status_maps_and_an_error_status_is_an_error() {
 fn a_silent_buffer_is_zero_and_constant_on_every_channel() {
     let mut data = [1f32; 2 * FRAMES];
     let silent = AudioBufferMut::silent(PlanesMut::new(&mut data, stereo()).unwrap());
-    assert_eq!(silent.constant_mask, ConstantMask::first(2));
+    assert_eq!(silent.constant_mask, ConstantMask::first_n(2));
     assert!(silent.constant_mask.is_constant(1) && !silent.constant_mask.is_constant(2));
     assert!(data.iter().all(|v| *v == 0.0));
 }

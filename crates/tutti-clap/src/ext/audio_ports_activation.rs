@@ -193,7 +193,7 @@ impl<C: crate::plugin::Main> PluginAudioPortsActivation<'_, C> {
 impl PluginAudioPortsActivation<'_, Inactive> {
     /// Activates or deactivates a port while the plugin is deactivated (`[main-thread]`).
     ///
-    /// `port_index` is the port's index in `direction`, as [`PluginAudioPorts::get`](crate::ext::audio_ports::PluginAudioPorts::get) takes it, and
+    /// `port_index` is the port's index in `direction`, as [`PluginAudioPorts::port`](crate::ext::audio_ports::PluginAudioPorts::port) takes it, and
     /// `sample_size` is what the host will give it (a port that is off ignores it).
     ///
     /// # Errors

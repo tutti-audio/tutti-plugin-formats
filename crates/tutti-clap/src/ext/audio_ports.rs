@@ -11,7 +11,7 @@
 //!    It is [`Inactive`](crate::plugin::Inactive).
 //! 2. Take the view with `plugin.audio_ports()`; it is `None` when the plugin has no audio ports (a pure note
 //!    effect, say). [`ports`](PluginAudioPorts::ports) walks one [`Direction`] in index order and
-//!    [`get`](PluginAudioPorts::get) reads one port. Both copy: nothing borrows the plugin afterwards.
+//!    [`port`](PluginAudioPorts::port) reads one port. Both copy: nothing borrows the plugin afterwards.
 //! 3. [Activate](crate::plugin::Plugin::activate) the plugin. Activation reads the ports itself and checks
 //!    every `process` call's buffers against them, so the layout the app activates with is the layout the
 //!    plugin described at that moment.
@@ -84,7 +84,7 @@
 //!
 //! # Errors
 //!
-//! A plugin whose answers break the header ([`ErrorKind::Malformed`](crate::ErrorKind::Malformed)) is the
+//! A plugin whose answers break the header ([`ErrorKind::Malformed`]) is the
 //! plugin's fault, not the app's: a port with the id `CLAP_INVALID_ID`, a name that is not UTF-8, a missing
 //! `get`, or no port for an index below its `count`.
 //!
@@ -320,7 +320,7 @@ bitflags! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct AudioPortFlags: u32 {
         /// The main audio input or output: there is at most one of each. [`ports`](PluginAudioPorts::ports)
-        /// refuses a second main port of a direction as malformed; [`get`](PluginAudioPorts::get) reads one
+        /// refuses a second main port of a direction as malformed; [`port`](PluginAudioPorts::port) reads one
         /// port and cannot see the others.
         const IS_MAIN = CLAP_AUDIO_PORT_IS_MAIN;
         /// The port can be used with 64-bit audio.
@@ -386,7 +386,7 @@ pub(crate) const EMPTY_INFO: clap_audio_port_info = clap_audio_port_info {
 };
 
 impl AudioPortInfo {
-    /// Reads what the plugin wrote; [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when the id is
+    /// Reads what the plugin wrote; [`ErrorKind::Malformed`] when the id is
     /// `CLAP_INVALID_ID` or a string is not UTF-8.
     pub(crate) fn read(raw: &clap_audio_port_info) -> Result<AudioPortInfo, Error> {
         let malformed = |reason| Error::malformed(reason);
@@ -449,11 +449,11 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
     /// The ports of one direction in index order (`[main-thread]`), as owned copies.
     ///
     /// The iterator knows its length (CLAP's `count`, read once; 0 when the plugin has no `count`), is
-    /// fused and clones. [`get`](Self::get) reads one port by its index, the index `process` names it by.
+    /// fused and clones. [`port`](Self::port) reads one port by its index, the index `process` names it by.
     ///
     /// # Errors
     ///
-    /// An item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin has no
+    /// An item is an [`ErrorKind::Malformed`] error when the plugin has no
     /// `get` or answers false for an index below its count, a port's id is `CLAP_INVALID_ID`, a string
     /// is not UTF-8, or the port is a second one flagged [`IS_MAIN`](AudioPortFlags::IS_MAIN) in this
     /// direction (audio-ports.h: at most one main port per direction). The walk continues after an error.
@@ -476,8 +476,8 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) when the plugin has no such port;
-    /// [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when the port's id is `CLAP_INVALID_ID` or a
+    /// [`ErrorKind::NotFound`] when the plugin has no such port;
+    /// [`ErrorKind::Malformed`] when the port's id is `CLAP_INVALID_ID` or a
     /// string is not UTF-8.
     ///
     /// # Examples

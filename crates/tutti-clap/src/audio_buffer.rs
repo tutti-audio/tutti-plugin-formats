@@ -15,7 +15,7 @@
 //! let left_then_right = [0.0f32; 2 * 64];
 //! let input = AudioInput::Buffer(
 //!     AudioBuffer::from(Planes::new(&left_then_right, ChannelCount::STEREO)?)
-//!         .with_constant_mask(ConstantMask::first(2)), // both channels are silence: say so
+//!         .with_constant_mask(ConstantMask::first_n(2)), // both channels are silence: say so
 //! );
 //! let mut data = [0.0f32; 2 * 64];
 //! let output = AudioBufferMut::from(PlanesMut::new(&mut data, ChannelCount::STEREO)?);
@@ -39,7 +39,7 @@ use tutti_units::Samples;
 /// let mask = ConstantMask::from_raw(0b101);
 /// assert!(mask.is_constant(0) && !mask.is_constant(1) && mask.is_constant(2));
 /// assert!(!mask.is_constant(64));
-/// assert_eq!(ConstantMask::first(2).raw(), 0b11);
+/// assert_eq!(ConstantMask::first_n(2).raw(), 0b11);
 /// assert_eq!(ConstantMask::NONE, ConstantMask::default());
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -66,7 +66,7 @@ impl ConstantMask {
     /// The mask whose first `channels` channels are constant (every channel the mask can name when
     /// `channels` is 64 or more).
     #[must_use]
-    pub const fn first(channels: usize) -> Self {
+    pub const fn first_n(channels: usize) -> Self {
         if channels >= 64 {
             Self(u64::MAX)
         } else {
@@ -202,14 +202,14 @@ impl<'a, F: Float> AudioBufferMut<'a, F> {
     ///
     /// let mut data = [1.0f32; 6];
     /// let silent = AudioBufferMut::silent(PlanesMut::new(&mut data, ChannelCount::STEREO)?);
-    /// assert_eq!(silent.constant_mask, ConstantMask::first(2));
+    /// assert_eq!(silent.constant_mask, ConstantMask::first_n(2));
     /// assert_eq!(data, [0.0; 6]);
     /// # Ok::<(), tutti_buffers::BufferError>(())
     /// ```
     #[must_use]
     pub fn silent(mut planes: PlanesMut<'a, F>) -> Self {
         planes.silence();
-        let constant_mask = ConstantMask::first(planes.channels().count());
+        let constant_mask = ConstantMask::first_n(planes.channels().count());
         Self {
             planes,
             latency: Samples::ZERO,
