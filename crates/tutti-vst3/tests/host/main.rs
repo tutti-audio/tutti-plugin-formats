@@ -10,6 +10,7 @@ mod alloc_count;
 mod blocks;
 mod buses;
 mod fixture;
+mod faults;
 mod host_calls;
 mod lifecycle;
 mod not_implemented;
