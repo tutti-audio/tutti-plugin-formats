@@ -1,0 +1,957 @@
+//! Private: the COM objects the host gives a plugin: the context passed to `initialize`, the component
+//! handler, the connection proxies, and the messages and attribute lists `createInstance` makes.
+//!
+//! Each is a `ComWrapper` of a payload that is `Send + Sync`: a plugin may call or release any of them from any
+//! thread, and the last `release` drops the payload on its thread. A `!Send` part lives in a [`MainCell`],
+//! reachable only on the main thread. Every method runs its body under the instance's panic guard.
+
+use std::cell::Cell;
+use std::collections::{HashMap, VecDeque};
+use std::ffi::{CStr, CString, c_void};
+use std::sync::Arc;
+
+use tutti_rt_lock::Mutex;
+use tutti_rt_main_thread::{MainThreadId, MainThreadMarker};
+use tutti_units::{Losses, Normalized, ParamId};
+use tutti_vst3_sys::Steinberg::Vst::{
+    IAttributeList, IAttributeListTrait, IComponentHandler, IComponentHandler2,
+    IComponentHandler2Trait, IComponentHandler3, IComponentHandler3Trait,
+    IComponentHandlerBusActivation, IComponentHandlerBusActivationTrait,
+    IComponentHandlerSystemTime, IComponentHandlerSystemTimeTrait, IComponentHandlerTrait,
+    IConnectionPoint, IConnectionPointTrait, IHostApplication, IHostApplicationTrait, IMessage,
+    IMessageTrait, IPlugInterfaceSupport, IPlugInterfaceSupportTrait, IProgress, IProgressTrait,
+    IUnitHandler, IUnitHandler2, IUnitHandler2Trait, IUnitHandlerTrait, ParamID, ParamValue,
+    String128, UnitID,
+};
+use tutti_vst3_sys::Steinberg::{
+    FIDString, FUnknown, IPlugView, TBool, TUID, int32, int64, kInvalidArgument, kNotImplemented,
+    kResultFalse, kResultOk, tchar, tresult, uint32,
+};
+use tutti_vst3_sys::{Class, ComPtr, ComWrapper};
+
+use crate::bus::{Direction, MediaType};
+use crate::host::{Changed, HostEvent, HostExtensions, ProgressKind, RestartFlags, system_time};
+use crate::id::{InterfaceId, ProgramListId, UnitId, param_id};
+use crate::main_cell::MainCell;
+use crate::shared::{Shared, Word};
+use crate::text;
+use crate::tresult::{Reading, read};
+
+/// The interfaces the binding has a safe method for, per piece: what `isPlugInterfaceSupported` says
+/// `kResultTrue` to.
+fn supported_interface(iid: &TUID) -> bool {
+    use tutti_vst3_sys::Steinberg::Vst::{
+        IAudioPresentationLatency_iid, IAudioProcessor_iid, IComponent_iid, IConnectionPoint_iid,
+        IEditController_iid, IProcessContextRequirements_iid,
+    };
+    [
+        IComponent_iid,
+        IAudioProcessor_iid,
+        IEditController_iid,
+        IConnectionPoint_iid,
+        IAudioPresentationLatency_iid,
+        IProcessContextRequirements_iid,
+    ]
+    .contains(iid)
+}
+
+// ---- attribute lists and messages ----
+
+#[derive(Clone, Debug)]
+enum Value {
+    Int(i64),
+    Float(f64),
+    Text(Vec<u16>),
+    Binary(Vec<u8>),
+}
+
+/// `IAttributeList`: a keyed bag of values. Main thread only in practice; its own lock keeps it `Sync`.
+pub(crate) struct Attributes {
+    map: Mutex<HashMap<CString, Value>>,
+}
+
+impl Attributes {
+    pub(crate) fn new() -> Self {
+        Self {
+            map: Mutex::new_initialized(HashMap::new()),
+        }
+    }
+}
+
+impl Class for Attributes {
+    type Interfaces = (IAttributeList,);
+}
+
+fn key(id: *const std::ffi::c_char) -> Option<CString> {
+    if id.is_null() {
+        return None;
+    }
+    // SAFETY: non-null; the plugin passes a NUL-terminated `AttrID`.
+    Some(unsafe { CStr::from_ptr(id) }.to_owned())
+}
+
+impl IAttributeListTrait for Attributes {
+    unsafe fn setInt(&self, id: *const std::ffi::c_char, value: int64) -> tresult {
+        let Some(k) = key(id) else {
+            return kInvalidArgument;
+        };
+        self.map.lock().insert(k, Value::Int(value));
+        kResultOk
+    }
+
+    unsafe fn getInt(&self, id: *const std::ffi::c_char, value: *mut int64) -> tresult {
+        let (Some(k), false) = (key(id), value.is_null()) else {
+            return kInvalidArgument;
+        };
+        match self.map.lock().get(&k) {
+            Some(Value::Int(v)) => {
+                // SAFETY: non-null, the plugin's.
+                unsafe { value.write(*v) };
+                kResultOk
+            }
+            _ => kResultFalse,
+        }
+    }
+
+    unsafe fn setFloat(&self, id: *const std::ffi::c_char, value: f64) -> tresult {
+        let Some(k) = key(id) else {
+            return kInvalidArgument;
+        };
+        self.map.lock().insert(k, Value::Float(value));
+        kResultOk
+    }
+
+    unsafe fn getFloat(&self, id: *const std::ffi::c_char, value: *mut f64) -> tresult {
+        let (Some(k), false) = (key(id), value.is_null()) else {
+            return kInvalidArgument;
+        };
+        match self.map.lock().get(&k) {
+            Some(Value::Float(v)) => {
+                // SAFETY: non-null, the plugin's.
+                unsafe { value.write(*v) };
+                kResultOk
+            }
+            _ => kResultFalse,
+        }
+    }
+
+    unsafe fn setString(&self, id: *const std::ffi::c_char, string: *const tchar) -> tresult {
+        let (Some(k), false) = (key(id), string.is_null()) else {
+            return kInvalidArgument;
+        };
+        let mut units = Vec::new();
+        let mut at = 0;
+        // SAFETY: the plugin passes a NUL-terminated `tchar` string (the header's contract for this call).
+        unsafe {
+            while *string.add(at) != 0 {
+                units.push(*string.add(at));
+                at += 1;
+            }
+        }
+        self.map.lock().insert(k, Value::Text(units));
+        kResultOk
+    }
+
+    unsafe fn getString(
+        &self,
+        id: *const std::ffi::c_char,
+        string: *mut tchar,
+        size: uint32,
+    ) -> tresult {
+        let (Some(k), false) = (key(id), string.is_null()) else {
+            return kInvalidArgument;
+        };
+        let map = self.map.lock();
+        let Some(Value::Text(units)) = map.get(&k) else {
+            return kResultFalse;
+        };
+        let room = (size as usize) / 2;
+        if room == 0 {
+            return kResultFalse;
+        }
+        let n = units.len().min(room - 1);
+        // SAFETY: `string` has `size` bytes (`room` units): `n + 1 <= room` are written.
+        unsafe {
+            std::ptr::copy_nonoverlapping(units.as_ptr(), string, n);
+            *string.add(n) = 0;
+        }
+        kResultOk
+    }
+
+    unsafe fn setBinary(
+        &self,
+        id: *const std::ffi::c_char,
+        data: *const c_void,
+        size: uint32,
+    ) -> tresult {
+        let Some(k) = key(id) else {
+            return kInvalidArgument;
+        };
+        if data.is_null() && size > 0 {
+            return kInvalidArgument;
+        }
+        let bytes = if size == 0 {
+            Vec::new()
+        } else {
+            // SAFETY: non-null with `size` readable bytes.
+            unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size as usize) }.to_vec()
+        };
+        self.map.lock().insert(k, Value::Binary(bytes));
+        kResultOk
+    }
+
+    unsafe fn getBinary(
+        &self,
+        id: *const std::ffi::c_char,
+        data: *mut *const c_void,
+        size: *mut uint32,
+    ) -> tresult {
+        let (Some(k), false, false) = (key(id), data.is_null(), size.is_null()) else {
+            return kInvalidArgument;
+        };
+        let map = self.map.lock();
+        match map.get(&k) {
+            Some(Value::Binary(bytes)) => {
+                // SAFETY: both non-null, the plugin's. The pointer is into the list's own storage and is
+                // valid until the list changes or ends (the header's contract).
+                unsafe {
+                    data.write(bytes.as_ptr().cast());
+                    size.write(bytes.len() as uint32);
+                }
+                kResultOk
+            }
+            _ => {
+                // SAFETY: both non-null, the plugin's.
+                unsafe {
+                    data.write(std::ptr::null());
+                    size.write(0);
+                }
+                kResultFalse
+            }
+        }
+    }
+}
+
+/// `IMessage`: an id and an attribute list.
+pub(crate) struct Message {
+    id: Mutex<CString>,
+    attributes: ComWrapper<Attributes>,
+}
+
+impl Message {
+    pub(crate) fn new() -> Self {
+        Self {
+            id: Mutex::new_initialized(CString::default()),
+            attributes: ComWrapper::new(Attributes::new()),
+        }
+    }
+}
+
+impl Class for Message {
+    type Interfaces = (IMessage,);
+}
+
+impl IMessageTrait for Message {
+    unsafe fn getMessageID(&self) -> FIDString {
+        // The pointer is into the message's own storage and is valid until the id changes (the SDK's
+        // own message does the same).
+        self.id.lock().as_ptr()
+    }
+
+    unsafe fn setMessageID(&self, id: FIDString) {
+        if let Some(k) = key(id) {
+            *self.id.lock() = k;
+        }
+    }
+
+    unsafe fn getAttributes(&self) -> *mut IAttributeList {
+        self.attributes
+            .as_com_ref::<IAttributeList>()
+            .map_or(std::ptr::null_mut(), |r| r.as_ptr())
+    }
+}
+
+/// Answers `IHostApplication::createInstance` for a message or an attribute list; `false` for any other.
+///
+/// # Safety
+///
+/// `cid`, `iid` and `obj` are the plugin's pointers (each null or valid).
+unsafe fn create_instance(cid: *mut TUID, iid: *mut TUID, obj: *mut *mut c_void) -> tresult {
+    use tutti_vst3_sys::Steinberg::Vst::{IAttributeList_iid, IMessage_iid};
+    if obj.is_null() {
+        return kInvalidArgument;
+    }
+    // SAFETY: non-null, the plugin's.
+    unsafe { obj.write(std::ptr::null_mut()) };
+    if cid.is_null() || iid.is_null() {
+        return kInvalidArgument;
+    }
+    // SAFETY: non-null, the plugin's `TUID`s.
+    let (cid, iid) = unsafe { (*cid, *iid) };
+    if cid == IMessage_iid && iid == IMessage_iid {
+        let message = ComWrapper::new(Message::new());
+        if let Some(ptr) = message.to_com_ptr::<IMessage>() {
+            // SAFETY: non-null, the plugin's; ownership of the reference moves to the plugin.
+            unsafe { obj.write(ptr.into_raw().cast()) };
+            return kResultOk;
+        }
+    } else if cid == IAttributeList_iid && iid == IAttributeList_iid {
+        let list = ComWrapper::new(Attributes::new());
+        if let Some(ptr) = list.to_com_ptr::<IAttributeList>() {
+            // SAFETY: as above.
+            unsafe { obj.write(ptr.into_raw().cast()) };
+            return kResultOk;
+        }
+    }
+    kResultFalse
+}
+
+fn write_name(name: &str, out: *mut String128) -> tresult {
+    if out.is_null() {
+        return kInvalidArgument;
+    }
+    // SAFETY: non-null, the plugin's `String128`.
+    unsafe { out.write(text::to_string128(name)) };
+    kResultOk
+}
+
+// ---- the context ----
+
+/// The context a plugin is initialized with: `IHostApplication` and `IPlugInterfaceSupport`.
+pub(crate) struct HostContext {
+    shared: Arc<Shared>,
+    name: String,
+    extensions: HostExtensions,
+}
+
+impl HostContext {
+    pub(crate) fn new(shared: Arc<Shared>, name: String, extensions: HostExtensions) -> Self {
+        Self {
+            shared,
+            name,
+            extensions,
+        }
+    }
+}
+
+impl Class for HostContext {
+    type Interfaces = (IHostApplication, IPlugInterfaceSupport);
+}
+
+impl IHostApplicationTrait for HostContext {
+    unsafe fn getName(&self, name: *mut String128) -> tresult {
+        self.shared
+            .guarded(kResultFalse, || write_name(&self.name, name))
+    }
+
+    unsafe fn createInstance(
+        &self,
+        cid: *mut TUID,
+        iid: *mut TUID,
+        obj: *mut *mut c_void,
+    ) -> tresult {
+        self.shared.guarded(kResultFalse, || {
+            if !self.shared.is_main_context() {
+                self.shared.refuse_thread();
+                if !obj.is_null() {
+                    // SAFETY: non-null, the plugin's.
+                    unsafe { obj.write(std::ptr::null_mut()) };
+                }
+                return kResultFalse;
+            }
+            // SAFETY: the plugin's pointers, checked inside.
+            unsafe { create_instance(cid, iid, obj) }
+        })
+    }
+}
+
+impl IPlugInterfaceSupportTrait for HostContext {
+    unsafe fn isPlugInterfaceSupported(&self, iid: *const TUID) -> tresult {
+        self.shared.guarded(kResultFalse, || {
+            let _ = self.extensions;
+            if iid.is_null() {
+                return kInvalidArgument;
+            }
+            // SAFETY: non-null, the plugin's `TUID`.
+            if supported_interface(unsafe { &*iid }) {
+                kResultOk
+            } else {
+                kResultFalse
+            }
+        })
+    }
+}
+
+/// The context `setHostContext` gets: `IHostApplication` only, no per-host state.
+pub(crate) struct FactoryContext;
+
+impl Class for FactoryContext {
+    type Interfaces = (IHostApplication,);
+}
+
+impl IHostApplicationTrait for FactoryContext {
+    unsafe fn getName(&self, name: *mut String128) -> tresult {
+        write_name("tutti-vst3", name)
+    }
+
+    unsafe fn createInstance(
+        &self,
+        cid: *mut TUID,
+        iid: *mut TUID,
+        obj: *mut *mut c_void,
+    ) -> tresult {
+        // SAFETY: the plugin's pointers, checked inside.
+        unsafe { create_instance(cid, iid, obj) }
+    }
+}
+
+// ---- the component handler ----
+
+/// What only the main thread touches of a handler.
+pub(crate) struct MainState {
+    commands: VecDeque<HostEvent>,
+    /// The edit carrier: the latest value per parameter id the table has a slot for.
+    edit_ids: Vec<u32>,
+    edit_values: Vec<Option<f64>>,
+    edit_limit: usize,
+    /// Set while the app's own `set_value` runs: a `performEdit` then is the controller echoing it.
+    pub(crate) setting: Cell<bool>,
+    next_progress: u64,
+}
+
+impl MainState {
+    pub(crate) fn new(commands: usize, ids: impl IntoIterator<Item = u32>, slack: usize) -> Self {
+        let mut edit_ids: Vec<u32> = ids.into_iter().collect();
+        edit_ids.sort_unstable();
+        edit_ids.dedup();
+        let edit_limit = edit_ids.len() + slack;
+        let mut ids_vec = Vec::with_capacity(edit_limit);
+        ids_vec.extend(edit_ids);
+        let mut values = Vec::with_capacity(edit_limit);
+        values.resize(ids_vec.len(), None);
+        Self {
+            commands: VecDeque::with_capacity(commands),
+            edit_ids: ids_vec,
+            edit_values: values,
+            edit_limit,
+            setting: Cell::new(false),
+            next_progress: 1,
+        }
+    }
+
+    /// Replaces the edit carrier's table with `ids` and `slack` spare slots.
+    pub(crate) fn reset_edit_ids(&mut self, ids: Vec<u32>, slack: usize) {
+        let limit = ids.len() + slack;
+        let mut table = Vec::with_capacity(limit);
+        table.extend(ids);
+        let mut values = Vec::with_capacity(limit);
+        values.resize(table.len(), None);
+        self.edit_ids = table;
+        self.edit_values = values;
+        self.edit_limit = limit;
+    }
+
+    fn command_capacity(&self) -> usize {
+        self.commands.capacity().max(1)
+    }
+
+    /// Records an edit of `id`; `false` when the carrier has no slot for it.
+    fn edit(&mut self, id: u32, value: f64) -> bool {
+        match self.edit_ids.binary_search(&id) {
+            Ok(at) => {
+                self.edit_values[at] = Some(value);
+                true
+            }
+            Err(at) if self.edit_ids.len() < self.edit_limit => {
+                self.edit_ids.insert(at, id);
+                self.edit_values.insert(at, Some(value));
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    fn last(&self, id: u32) -> Option<f64> {
+        self.edit_ids
+            .binary_search(&id)
+            .ok()
+            .and_then(|at| self.edit_values[at])
+    }
+
+    /// The edits since the last take, as `(id, value)`, cleared.
+    pub(crate) fn take_edits(&mut self) -> Vec<(u32, f64)> {
+        let mut out = Vec::new();
+        for (id, value) in self.edit_ids.iter().zip(self.edit_values.iter_mut()) {
+            if let Some(v) = value.take() {
+                out.push((*id, v));
+            }
+        }
+        out
+    }
+
+    pub(crate) fn pop_command(&mut self) -> Option<HostEvent> {
+        self.commands.pop_front()
+    }
+}
+
+pub(crate) struct Handler {
+    shared: Arc<Shared>,
+    extensions: HostExtensions,
+    pub(crate) state: Arc<MainCell<MainState>>,
+}
+
+impl Handler {
+    pub(crate) fn new(
+        shared: Arc<Shared>,
+        extensions: HostExtensions,
+        state: Arc<MainCell<MainState>>,
+    ) -> Self {
+        Self {
+            shared,
+            extensions,
+            state,
+        }
+    }
+
+    /// Runs `f` on the main-only state under the guard; `refusal` when it cannot.
+    fn on_main(&self, refusal: tresult, f: impl FnOnce(&mut MainState) -> tresult) -> tresult {
+        self.shared.guarded(refusal, || {
+            self.state.with(&self.shared, f).unwrap_or(refusal)
+        })
+    }
+
+    fn push(&self, st: &mut MainState, event: HostEvent) {
+        if st.commands.len() >= st.command_capacity() {
+            self.shared.commands_lost.add(Losses::lost(1));
+        } else {
+            st.commands.push_back(event);
+        }
+    }
+
+    fn offered(&self, flag: HostExtensions) -> bool {
+        self.extensions.contains(flag)
+    }
+
+    fn wake(&self, due: bool) {
+        if due {
+            self.shared.notify();
+        }
+    }
+}
+
+impl Class for Handler {
+    type Interfaces = (
+        IComponentHandler,
+        IComponentHandler2,
+        IComponentHandler3,
+        IComponentHandlerBusActivation,
+        IProgress,
+        IComponentHandlerSystemTime,
+        IUnitHandler,
+        IUnitHandler2,
+    );
+}
+
+impl IComponentHandlerTrait for Handler {
+    unsafe fn beginEdit(&self, id: ParamID) -> tresult {
+        self.on_main(kResultFalse, |st| match param_id(id) {
+            Some(id) => {
+                self.push(st, HostEvent::BeginEdit(id));
+                kResultOk
+            }
+            None => kInvalidArgument,
+        })
+    }
+
+    unsafe fn performEdit(&self, id: ParamID, value: ParamValue) -> tresult {
+        self.on_main(kResultFalse, |st| {
+            if st.setting.get() {
+                // The controller echoing the app's own `set_value`: not an edit.
+                self.shared.edits_lost.add(Losses::refused(1));
+                return kResultOk;
+            }
+            let Some(_) = param_id(id) else {
+                return kInvalidArgument;
+            };
+            if !(0.0..=1.0).contains(&value) || !st.edit(id, value) {
+                self.shared.edits_lost.add(Losses::refused(1));
+                return kInvalidArgument;
+            }
+            kResultOk
+        })
+    }
+
+    unsafe fn endEdit(&self, id: ParamID) -> tresult {
+        self.on_main(kResultFalse, |st| match param_id(id) {
+            Some(pid) => {
+                let last = st.last(id).and_then(Normalized::new);
+                self.push(st, HostEvent::EndEdit { id: pid, last });
+                kResultOk
+            }
+            None => kInvalidArgument,
+        })
+    }
+
+    unsafe fn restartComponent(&self, flags: int32) -> tresult {
+        self.on_main(kResultFalse, |_| {
+            let due = self.shared.raise_bits(
+                Word::Restart,
+                RestartFlags::from_bits_retain(flags as u32).bits(),
+            );
+            self.wake(due);
+            kResultOk
+        })
+    }
+}
+
+impl IComponentHandler2Trait for Handler {
+    unsafe fn setDirty(&self, state: TBool) -> tresult {
+        if !self.offered(HostExtensions::COMPONENT_HANDLER_2) {
+            return kNotImplemented;
+        }
+        self.on_main(kResultFalse, |_| {
+            if state != 0 {
+                let due = self
+                    .shared
+                    .raise_bits(Word::Changed, Changed::STATE_DIRTY.bits());
+                self.wake(due);
+            }
+            kResultOk
+        })
+    }
+
+    unsafe fn requestOpenEditor(&self, name: FIDString) -> tresult {
+        if !self.offered(HostExtensions::COMPONENT_HANDLER_2) {
+            return kNotImplemented;
+        }
+        self.on_main(kResultFalse, |st| {
+            let name = if name.is_null() {
+                "editor".to_owned()
+            } else {
+                // SAFETY: non-null, NUL-terminated by the header's contract.
+                unsafe { CStr::from_ptr(name) }
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            self.push(st, HostEvent::OpenEditor { name });
+            kResultOk
+        })
+    }
+
+    unsafe fn startGroupEdit(&self) -> tresult {
+        if !self.offered(HostExtensions::COMPONENT_HANDLER_2) {
+            return kNotImplemented;
+        }
+        self.on_main(kResultFalse, |st| {
+            self.push(st, HostEvent::StartGroupEdit);
+            kResultOk
+        })
+    }
+
+    unsafe fn finishGroupEdit(&self) -> tresult {
+        if !self.offered(HostExtensions::COMPONENT_HANDLER_2) {
+            return kNotImplemented;
+        }
+        self.on_main(kResultFalse, |st| {
+            self.push(st, HostEvent::FinishGroupEdit);
+            kResultOk
+        })
+    }
+}
+
+impl IComponentHandler3Trait for Handler {
+    unsafe fn createContextMenu(
+        &self,
+        _view: *mut IPlugView,
+        _param: *const ParamID,
+    ) -> *mut tutti_vst3_sys::Steinberg::Vst::IContextMenu {
+        // A context menu host arrives with the gui piece.
+        std::ptr::null_mut()
+    }
+}
+
+impl IComponentHandlerBusActivationTrait for Handler {
+    unsafe fn requestBusActivation(
+        &self,
+        media: i32,
+        dir: i32,
+        index: int32,
+        state: TBool,
+    ) -> tresult {
+        if !self.offered(HostExtensions::BUS_ACTIVATION) {
+            return kNotImplemented;
+        }
+        self.on_main(kResultFalse, |st| {
+            let media = match media {
+                0 => MediaType::Audio,
+                1 => MediaType::Event,
+                _ => return kInvalidArgument,
+            };
+            let direction = match dir {
+                0 => Direction::Input,
+                1 => Direction::Output,
+                _ => return kInvalidArgument,
+            };
+            let Ok(index) = u32::try_from(index) else {
+                return kInvalidArgument;
+            };
+            self.push(
+                st,
+                HostEvent::RequestBusActivation {
+                    media,
+                    direction,
+                    index,
+                    state: state != 0,
+                },
+            );
+            kResultOk
+        })
+    }
+}
+
+impl IProgressTrait for Handler {
+    unsafe fn start(&self, kind: uint32, text: *const tchar, out_id: *mut u64) -> tresult {
+        if !self.offered(HostExtensions::PROGRESS) {
+            return kNotImplemented;
+        }
+        self.on_main(kResultFalse, |st| {
+            if out_id.is_null() {
+                return kInvalidArgument;
+            }
+            let description = if text.is_null() {
+                None
+            } else {
+                let mut units = Vec::new();
+                let mut at = 0;
+                // SAFETY: NUL-terminated by the header's contract.
+                unsafe {
+                    while *text.add(at) != 0 {
+                        units.push(*text.add(at));
+                        at += 1;
+                    }
+                }
+                match crate::text::utf16(&units) {
+                    Some(s) => Some(s),
+                    None => return kInvalidArgument,
+                }
+            };
+            let id = st.next_progress;
+            st.next_progress += 1;
+            let kind = match kind {
+                0 => ProgressKind::AsyncStateRestoration,
+                1 => ProgressKind::UiBackgroundTask,
+                n => ProgressKind::Other(n),
+            };
+            // SAFETY: non-null, the plugin's.
+            unsafe { out_id.write(id) };
+            self.push(
+                st,
+                HostEvent::ProgressStart {
+                    id,
+                    kind,
+                    text: description,
+                },
+            );
+            kResultOk
+        })
+    }
+
+    unsafe fn update(&self, id: u64, value: ParamValue) -> tresult {
+        if !self.offered(HostExtensions::PROGRESS) {
+            return kNotImplemented;
+        }
+        self.on_main(kResultFalse, |st| match Normalized::new(value) {
+            Some(value) => {
+                self.push(st, HostEvent::ProgressUpdate { id, value });
+                kResultOk
+            }
+            None => {
+                self.shared.edits_lost.add(Losses::refused(1));
+                kInvalidArgument
+            }
+        })
+    }
+
+    unsafe fn finish(&self, id: u64) -> tresult {
+        if !self.offered(HostExtensions::PROGRESS) {
+            return kNotImplemented;
+        }
+        self.on_main(kResultFalse, |st| {
+            self.push(st, HostEvent::ProgressFinish { id });
+            kResultOk
+        })
+    }
+}
+
+impl IComponentHandlerSystemTimeTrait for Handler {
+    unsafe fn getSystemTime(&self, out: *mut int64) -> tresult {
+        if !self.offered(HostExtensions::SYSTEM_TIME) {
+            return kNotImplemented;
+        }
+        self.shared.guarded(kResultFalse, || {
+            if !self.shared.is_main_context() {
+                self.shared.refuse_thread();
+                return kResultFalse;
+            }
+            if out.is_null() {
+                return kInvalidArgument;
+            }
+            // SAFETY: non-null, the plugin's.
+            unsafe { out.write(system_time()) };
+            kResultOk
+        })
+    }
+}
+
+impl IUnitHandlerTrait for Handler {
+    unsafe fn notifyUnitSelection(&self, unit: UnitID) -> tresult {
+        if !self.offered(HostExtensions::UNIT_HANDLER) {
+            return kNotImplemented;
+        }
+        self.on_main(kResultFalse, |_| match UnitId::new(unit) {
+            Some(unit) => {
+                let due = self.shared.store_unit(unit);
+                self.wake(due);
+                kResultOk
+            }
+            None => kInvalidArgument,
+        })
+    }
+
+    unsafe fn notifyProgramListChange(&self, list: int32, program: int32) -> tresult {
+        if !self.offered(HostExtensions::UNIT_HANDLER) {
+            return kNotImplemented;
+        }
+        self.on_main(kResultFalse, |st| {
+            let Some(list) = ProgramListId::new(list) else {
+                return kInvalidArgument;
+            };
+            let program = match program {
+                -1 => None,
+                n => match u32::try_from(n) {
+                    Ok(n) => Some(n),
+                    Err(_) => return kInvalidArgument,
+                },
+            };
+            self.push(st, HostEvent::ProgramListChange { list, program });
+            let due = self
+                .shared
+                .raise_bits(Word::Changed, Changed::PROGRAM_LIST.bits());
+            self.wake(due);
+            kResultOk
+        })
+    }
+}
+
+impl IUnitHandler2Trait for Handler {
+    unsafe fn notifyUnitByBusChange(&self) -> tresult {
+        if !self.offered(HostExtensions::UNIT_HANDLER) {
+            return kNotImplemented;
+        }
+        self.on_main(kResultFalse, |_| {
+            let due = self
+                .shared
+                .raise_bits(Word::Changed, Changed::UNIT_BY_BUS.bits());
+            self.wake(due);
+            kResultOk
+        })
+    }
+}
+
+// ---- the connection proxy ----
+
+struct ProxyState {
+    src: ComPtr<IConnectionPoint>,
+    dst: Option<ComPtr<IConnectionPoint>>,
+}
+
+/// Sits between the two components: the plugin sees the proxy, never the other component, so the binding can
+/// refuse a message from the wrong thread.
+pub(crate) struct ConnectionProxy {
+    shared: Arc<Shared>,
+    state: MainCell<ProxyState>,
+}
+
+impl ConnectionProxy {
+    pub(crate) fn new(
+        main: MainThreadId,
+        shared: Arc<Shared>,
+        src: ComPtr<IConnectionPoint>,
+    ) -> ComWrapper<ConnectionProxy> {
+        ComWrapper::new(ConnectionProxy {
+            state: MainCell::new(main, ProxyState { src, dst: None }),
+            shared,
+        })
+    }
+
+    /// The SDK's `ConnectionProxy::connect`: the destination is stored before `src.connect(this)`, and cleared
+    /// when `src` does not answer `kResultTrue`.
+    pub(crate) fn link(
+        &self,
+        this: *mut IConnectionPoint,
+        other: ComPtr<IConnectionPoint>,
+        main: MainThreadMarker,
+    ) -> tresult {
+        let _ = main;
+        let Some(state) = self.state.with(&self.shared, |s| {
+            if s.dst.is_some() {
+                return kResultFalse;
+            }
+            s.dst = Some(other);
+            let src = s.src.clone();
+            // SAFETY: `this` is the proxy's own live face; `src` is the plugin's connection point.
+            let r = unsafe { src.connect(this) };
+            if read(r) != Reading::Ok {
+                s.dst = None;
+            }
+            r
+        }) else {
+            return kResultFalse;
+        };
+        state
+    }
+
+    /// Disconnects: `src.disconnect(this)` and the destination cleared.
+    pub(crate) fn unlink(&self, this: *mut IConnectionPoint) {
+        self.state.with(&self.shared, |s| {
+            if let Some(dst) = s.dst.take() {
+                let _ = dst;
+                // SAFETY: as in `link`.
+                unsafe { s.src.disconnect(this) };
+            }
+        });
+    }
+
+    pub(crate) fn release_main(&self, main: MainThreadMarker) {
+        drop(self.state.take(main));
+    }
+}
+
+impl Class for ConnectionProxy {
+    type Interfaces = (IConnectionPoint,);
+}
+
+impl IConnectionPointTrait for ConnectionProxy {
+    unsafe fn connect(&self, _other: *mut IConnectionPoint) -> tresult {
+        kResultFalse
+    }
+
+    unsafe fn disconnect(&self, _other: *mut IConnectionPoint) -> tresult {
+        kResultFalse
+    }
+
+    unsafe fn notify(&self, message: *mut IMessage) -> tresult {
+        self.shared.guarded(kResultFalse, || {
+            self.state
+                .with(&self.shared, |s| match &s.dst {
+                    // SAFETY: `message` is the plugin's, valid for the call.
+                    Some(dst) => unsafe { dst.notify(message) },
+                    None => kResultFalse,
+                })
+                .unwrap_or(kResultFalse)
+        })
+    }
+}
+
+#[allow(dead_code)]
+fn _types(_: ParamId, _: InterfaceId, _: *mut FUnknown) {}

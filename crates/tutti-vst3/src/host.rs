@@ -1,0 +1,352 @@
+//! `ivsthostapplication.h`, `ivstpluginterfacesupport.h` and the handler half of `ivsteditcontroller.h`: what
+//! the host is to a plugin, and what the plugin asked of it.
+//!
+//! A plugin reaches the host through objects the binding implements. Three mechanisms:
+//!
+//! 1. **Recorded.** What the plugin said is kept for the app to read between blocks: levels in
+//!    [`Notices`] ([`take_notices`](crate::plugin::Plugin::take_notices)), ordered commands as [`HostEvent`]s
+//!    ([`next_host_event`](crate::plugin::Plugin::next_host_event)), the latest value of each edited parameter
+//!    in [`Plugin::edits`](crate::plugin::Plugin::edits).
+//! 2. **Answered by the binding**: `IHostApplication` (the host's name and `createInstance` of messages and
+//!    attribute lists), `IPlugInterfaceSupport` and `IComponentHandlerSystemTime`.
+//! 3. **Host traits** where the plugin needs the app's answer during its call (a view's `IPlugFrame`).
+//!
+//! A callback runs on the thread the plugin chose. A call that must be on the main thread and is not is
+//! refused, not acted on, and counted in [`misthreaded`](crate::plugin::Plugin::misthreaded); a call that
+//! arrives while the app holds the state it needs is counted in
+//! [`refused_while_borrowed`](crate::plugin::Plugin::refused_while_borrowed); a command the queue could not
+//! take is counted in [`host_events_lost`](crate::plugin::Plugin::host_events_lost).
+//!
+//! ```no_run
+//! # use tutti_vst3::host::{Host, HostExtensions};
+//! # fn demo(main: tutti_vst3::tutti_rt_main_thread::MainThreadMarker) -> Result<(), tutti_vst3::Error> {
+//! let host = Host::new(main, "my host")?
+//!     .with_command_capacity(64)
+//!     .offer(HostExtensions::COMPONENT_HANDLER_2 | HostExtensions::UNIT_HANDLER);
+//! # let _ = host;
+//! # Ok(()) }
+//! ```
+
+use std::fmt;
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
+
+use bitflags::bitflags;
+use tutti_rt_main_thread::MainThreadMarker;
+use tutti_units::{Normalized, ParamId};
+
+use crate::bus::{Direction, MediaType};
+use crate::error::{Error, ErrorKind, Operation};
+use crate::id::{ProgramListId, UnitId};
+use crate::plugin::InstanceId;
+
+pub(crate) type Notify = Arc<dyn Fn(InstanceId) + Send + Sync>;
+
+/// The default capacity of the command queue.
+pub const DEFAULT_COMMAND_CAPACITY: usize = 256;
+/// The default slack of the edit carrier beyond the plugin's parameter count.
+pub const DEFAULT_EDIT_CAPACITY: usize = 16;
+
+/// The host a plugin is made with: its name, and what the app offers.
+pub struct Host {
+    pub(crate) name: String,
+    pub(crate) notify: Option<Notify>,
+    pub(crate) command_capacity: usize,
+    pub(crate) edit_capacity: usize,
+    pub(crate) extensions: HostExtensions,
+}
+
+impl Host {
+    /// A host named `name`, made on the main thread `main` proves. The name goes to
+    /// `IHostApplication::getName` as at most 127 UTF-16 units.
+    ///
+    /// The builder methods follow one scheme: `with_x` sets a value, `x()` reads it back, `offer` offers
+    /// host interfaces.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] when `name` is empty or does not fit `String128`.
+    pub fn new(_main: MainThreadMarker, name: &str) -> Result<Host, Error> {
+        let units = name.encode_utf16().count();
+        if name.is_empty() || units > 127 {
+            return Err(Error::new(
+                Operation::CreateHost,
+                ErrorKind::InvalidInput,
+                "the host's name is empty or longer than 127 UTF-16 units",
+            ));
+        }
+        Ok(Host {
+            name: name.to_owned(),
+            notify: None,
+            command_capacity: DEFAULT_COMMAND_CAPACITY,
+            edit_capacity: DEFAULT_EDIT_CAPACITY,
+            extensions: HostExtensions::empty(),
+        })
+    }
+
+    /// Sets the wake the app gets when a plugin raises a notice off the main thread: `f` is called with the
+    /// plugin's id after a notice is raised, at most once between two
+    /// [`take_notices`](crate::plugin::Plugin::take_notices).
+    ///
+    /// `f` may run on any thread, so it must not allocate, lock or wait: unpark a thread, write an eventfd.
+    /// A panic in `f` is caught and counted in [`Plugin::panicked`](crate::plugin::Plugin::panicked).
+    #[must_use]
+    pub fn with_notify(mut self, f: impl Fn(InstanceId) + Send + Sync + 'static) -> Host {
+        self.notify = Some(Arc::new(f));
+        self
+    }
+
+    /// Sets the capacity of the main-thread command queue of each plugin made with this host (the default is
+    /// [`DEFAULT_COMMAND_CAPACITY`]).
+    ///
+    /// A command made while the queue is full is lost and counted in
+    /// [`host_events_lost`](crate::plugin::Plugin::host_events_lost).
+    #[must_use]
+    pub fn with_command_capacity(mut self, capacity: usize) -> Host {
+        self.command_capacity = capacity;
+        self
+    }
+
+    /// Sets how many parameter ids beyond the plugin's own count the edit carrier of each plugin has room
+    /// for (the default is [`DEFAULT_EDIT_CAPACITY`]): an edit of an id the carrier has no slot for is
+    /// counted in [`edits_lost`](crate::plugin::Plugin::edits_lost).
+    #[must_use]
+    pub fn with_edit_capacity(mut self, capacity: usize) -> Host {
+        self.edit_capacity = capacity;
+        self
+    }
+
+    /// Offers host interfaces: what `isPlugInterfaceSupported` says and what each face's calls do.
+    ///
+    /// Every face answers `queryInterface` whatever is offered; a face not offered answers each call as its
+    /// header allows (`kNotImplemented`) and records nothing.
+    #[must_use]
+    pub fn offer(mut self, extensions: HostExtensions) -> Host {
+        self.extensions |= extensions;
+        self
+    }
+
+    /// The command queue's capacity.
+    #[must_use]
+    pub fn command_capacity(&self) -> usize {
+        self.command_capacity
+    }
+
+    /// The edit carrier's slack.
+    #[must_use]
+    pub fn edit_capacity(&self) -> usize {
+        self.edit_capacity
+    }
+
+    /// The host's name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// What is offered.
+    #[must_use]
+    pub fn extensions(&self) -> HostExtensions {
+        self.extensions
+    }
+}
+
+impl fmt::Debug for Host {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Host")
+            .field("name", &self.name)
+            .field("extensions", &self.extensions)
+            .finish_non_exhaustive()
+    }
+}
+
+bitflags! {
+    /// The host interfaces [`Host::offer`] offers to plugins.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    pub struct HostExtensions: u32 {
+        /// `IComponentHandler2`: read [`Changed::STATE_DIRTY`], [`HostEvent::OpenEditor`] and the group-edit
+        /// events.
+        const COMPONENT_HANDLER_2 = 1;
+        /// `IComponentHandler3`: needs a context menu host (a later piece).
+        const COMPONENT_HANDLER_3 = 1 << 1;
+        /// `IComponentHandlerBusActivation`: read [`HostEvent::RequestBusActivation`].
+        const BUS_ACTIVATION = 1 << 2;
+        /// `IProgress`: read [`HostEvent::ProgressStart`], `ProgressUpdate` and `ProgressFinish`.
+        const PROGRESS = 1 << 3;
+        /// `IUnitHandler` and `IUnitHandler2`: read [`Notices::unit`], [`Changed::UNIT_BY_BUS`] and
+        /// [`HostEvent::ProgramListChange`].
+        const UNIT_HANDLER = 1 << 4;
+        /// `Linux::IRunLoop` (a later piece).
+        const RUN_LOOP = 1 << 5;
+        /// `IDataExchangeHandler` (a later piece).
+        const DATA_EXCHANGE = 1 << 6;
+        /// `IComponentHandlerSystemTime`.
+        const SYSTEM_TIME = 1 << 7;
+    }
+}
+
+bitflags! {
+    /// What the plugin said changed, to be re-read.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    pub struct Changed: u32 {
+        /// `setDirty(true)`: the plugin's state differs from what was saved.
+        const STATE_DIRTY = 1;
+        /// `notifyUnitByBusChange`: the unit assignment of the buses changed.
+        const UNIT_BY_BUS = 1 << 1;
+        /// `notifyProgramListChange`: a program list changed (see [`HostEvent::ProgramListChange`]).
+        const PROGRAM_LIST = 1 << 2;
+    }
+}
+
+bitflags! {
+    /// `restartComponent` flags (`RestartFlags`): unknown bits are kept.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    pub struct RestartFlags: u32 {
+        /// Unload and reload the component (`kReloadComponent`).
+        const RELOAD_COMPONENT = 1;
+        /// Deactivate, ask the new bus configuration, adapt, reactivate (`kIoChanged`).
+        const IO_CHANGED = 1 << 1;
+        /// Invalidate value caches (`kParamValuesChanged`).
+        const PARAM_VALUES_CHANGED = 1 << 2;
+        /// Deactivate, reactivate, then ask the latency (`kLatencyChanged`).
+        const LATENCY_CHANGED = 1 << 3;
+        /// Invalidate parameter info caches (`kParamTitlesChanged`).
+        const PARAM_TITLES_CHANGED = 1 << 4;
+        /// Rebuild the MIDI controller mapping (`kMidiCCAssignmentChanged`).
+        const MIDI_CC_ASSIGNMENT_CHANGED = 1 << 5;
+        /// Re-read the note expression types (`kNoteExpressionChanged`).
+        const NOTE_EXPRESSION_CHANGED = 1 << 6;
+        /// Re-read the bus and channel names (`kIoTitlesChanged`).
+        const IO_TITLES_CHANGED = 1 << 7;
+        /// Deactivate, re-read the prefetchable support, reactivate (`kPrefetchableSupportChanged`).
+        const PREFETCHABLE_SUPPORT_CHANGED = 1 << 8;
+        /// Re-read the routing info (`kRoutingInfoChanged`).
+        const ROUTING_INFO_CHANGED = 1 << 9;
+        /// Re-read the key switches (`kKeyswitchChanged`).
+        const KEYSWITCH_CHANGED = 1 << 10;
+        /// Remap parameter ids (`kParamIDMappingChanged`).
+        const PARAM_ID_MAPPING_CHANGED = 1 << 11;
+    }
+}
+
+impl RestartFlags {
+    /// The flags after which the plugin is to be deactivated and activated again.
+    pub const REACTIVATE: RestartFlags = RestartFlags::RELOAD_COMPONENT
+        .union(RestartFlags::IO_CHANGED)
+        .union(RestartFlags::LATENCY_CHANGED)
+        .union(RestartFlags::PREFETCHABLE_SUPPORT_CHANGED);
+}
+
+/// A kind of progress (`IProgress::ProgressType`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum ProgressKind {
+    /// Loading an audio file (`AsyncStateRestoration`'s sibling, `UIBackgroundTask`: the header's names).
+    AsyncStateRestoration,
+    /// A background task of the plugin's UI.
+    UiBackgroundTask,
+    /// A kind this binding does not know; the raw number.
+    Other(u32),
+}
+
+/// The ordered commands a plugin gave the main thread.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum HostEvent {
+    /// A gesture on a parameter starts (`beginEdit`).
+    BeginEdit(ParamId),
+    /// A gesture ends (`endEdit`); `last` is the parameter's value at that moment, when an edit was made.
+    EndEdit {
+        /// The parameter.
+        id: ParamId,
+        /// Its last value.
+        last: Option<Normalized>,
+    },
+    /// `startGroupEdit`.
+    StartGroupEdit,
+    /// `finishGroupEdit`.
+    FinishGroupEdit,
+    /// `requestOpenEditor`: the plugin asks the app to open its editor of kind `name`.
+    OpenEditor {
+        /// The view type (`"editor"` by default).
+        name: String,
+    },
+    /// `requestBusActivation`.
+    RequestBusActivation {
+        /// Audio or events.
+        media: MediaType,
+        /// Input or output.
+        direction: Direction,
+        /// The bus.
+        index: u32,
+        /// Whether to activate it.
+        state: bool,
+    },
+    /// `IProgress::start`.
+    ProgressStart {
+        /// The id the plugin will update with.
+        id: u64,
+        /// What kind of progress.
+        kind: ProgressKind,
+        /// The description, when given.
+        text: Option<String>,
+    },
+    /// `IProgress::update`.
+    ProgressUpdate {
+        /// The progress.
+        id: u64,
+        /// How far.
+        value: Normalized,
+    },
+    /// `IProgress::finish`.
+    ProgressFinish {
+        /// The progress.
+        id: u64,
+    },
+    /// `notifyProgramListChange`.
+    ProgramListChange {
+        /// The list.
+        list: ProgramListId,
+        /// The program, or `None` for all of them (`kAllProgramInvalid`).
+        program: Option<u32>,
+    },
+}
+
+/// What the plugin raised since the last [`take_notices`](crate::plugin::Plugin::take_notices): levels, so a
+/// notice raised twice is one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Notices {
+    /// `restartComponent`'s flags, ORed: the one reading of "the plugin asked for a restart".
+    pub restart: RestartFlags,
+    /// What the plugin said changed.
+    pub changed: Changed,
+    /// The latest `notifyUnitSelection`.
+    pub unit: Option<UnitId>,
+}
+
+impl Notices {
+    /// Whether the plugin is to be deactivated and activated again: [`RestartFlags::REACTIVATE`].
+    #[must_use]
+    pub fn needs_reactivation(&self) -> bool {
+        self.restart.intersects(RestartFlags::REACTIVATE)
+    }
+
+    /// Whether anything was raised.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Notices::default()
+    }
+}
+
+/// The clock `getSystemTime` answers: nanoseconds since the first call in this process.
+#[must_use]
+pub fn system_time() -> i64 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    let epoch = EPOCH.get_or_init(Instant::now);
+    i64::try_from(epoch.elapsed().as_nanos()).unwrap_or(i64::MAX)
+}
