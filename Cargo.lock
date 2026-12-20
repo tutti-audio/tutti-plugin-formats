@@ -597,6 +597,7 @@ dependencies = [
  "trybuild",
  "tutti-ara-sys",
  "tutti-ara-test-plugin",
+ "tutti-clap",
  "tutti-music",
  "tutti-rt-lock",
  "tutti-rt-main-thread",
@@ -604,6 +605,7 @@ dependencies = [
  "tutti-rt-panic",
  "tutti-rt-scope",
  "tutti-units",
+ "tutti-vst3",
 ]
 
 [[package]]
@@ -625,10 +627,14 @@ version = "0.1.0"
 dependencies = [
  "clap-sys",
  "libloading",
+ "trybuild",
+ "tutti-ara",
  "tutti-ara-sys",
  "tutti-ara-test-plugin",
+ "tutti-buffers",
  "tutti-clap",
  "tutti-rt-main-thread",
+ "tutti-units",
  "tutti-vst3",
  "tutti-vst3-sys",
 ]

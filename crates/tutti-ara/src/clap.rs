@@ -1,0 +1,294 @@
+//! CLAP's side of ARA: the plug-in factory list, the plug-in extension and the bind.
+//!
+//! * [`factories`] reads a library's `clap_ara_factory` ([`Entry::raw_factory`]) and [`AraFactories::for_plugin`]
+//!   gives the [`Factory`] of one plug-in id, matched by `get_plugin_id` and never by index.
+//! * [`bind`] binds a not-yet-active plug-in to a [`DocumentController`] and gives its [`Bound`]; the value the
+//!   plug-in keeps (and that keeps the controller alive) is stored with `Plugin::set_bound_value`, which also
+//!   refuses a plug-in past its bind point, **before** the plug-in's bind is called.
+//! * [`playback_renderer`] makes the playback renderer view over the borrow of the not-active plug-in.
+//!
+//! # Realtime threads
+//!
+//! `tutti-clap` does not enter a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) when a plug-in processes: the
+//! app enters one on every thread it runs a plug-in's `process` on if it wants this crate's
+//! [`HeadTailTimes`](crate::HeadTailTimes) and other render-thread calls checked (a lock or an allocation inside
+//! a scope panics in a debug build and is counted). The binding itself never takes a lock or allocates on those
+//! calls.
+//!
+//! # Latency
+//!
+//! "The latency must be read after the bind": a plug-in's `clap_plugin_latency` is read after [`bind`] (and after
+//! the first region is added to a playback renderer) and not before.
+
+use std::ffi::CStr;
+use std::marker::PhantomData;
+
+use tutti_ara_sys as sys;
+use tutti_clap::entry::Entry;
+use tutti_clap::plugin::{Inactive, Plugin};
+
+use crate::controller::DocumentController;
+use crate::error::{Error, ErrorKind};
+use crate::factory::{Companion, Factory};
+use crate::roles::{Bind, Bound, PlaybackRenderer, Roles, check_factory};
+
+/// The feature string of a plug-in that supports ARA (`"ara:supported"`), in its descriptor's features.
+pub const FEATURE_SUPPORTED: &str = "ara:supported";
+
+/// The feature string of a plug-in that needs ARA to work (`"ara:required"`).
+pub const FEATURE_REQUIRED: &str = "ara:required";
+
+/// The ARA factories of a CLAP library: what `clap_entry.get_factory` gave for the ARA factory id, matched to
+/// plug-ins by their ids.
+///
+/// It keeps the library loaded, and so does every [`Factory`] it gives.
+pub struct AraFactories {
+    entry: Entry,
+    factory: *const sys::clap_ara_factory,
+    draft_id: bool,
+}
+
+impl std::fmt::Debug for AraFactories {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AraFactories")
+            .field("draft_id", &self.draft_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The ARA factory list of `entry`'s library.
+///
+/// Asks for `CLAP_EXT_ARA_FACTORY`, then for its draft id `CLAP_EXT_ARA_FACTORY_COMPAT` (the header marks it to
+/// be removed in 2026; it is read by exception to the crate's no-drafts rule, after the final id, so a library
+/// that answers both is read through the final one: see [`AraFactories::uses_draft_id`]).
+///
+/// # Errors
+///
+/// [`NotFound`](ErrorKind::NotFound) when the library has no ARA factory, [`Malformed`](ErrorKind::Malformed)
+/// for a factory with no `get_factory_count`, `get_ara_factory` or `get_plugin_id`.
+pub fn factories(entry: &Entry) -> Result<AraFactories, Error> {
+    const CALL: &str = "read the CLAP library's ARA factory";
+    let (raw, draft_id) = match entry.raw_factory(sys::CLAP_EXT_ARA_FACTORY) {
+        Some(raw) => (raw, false),
+        None => match entry.raw_factory(sys::CLAP_EXT_ARA_FACTORY_COMPAT) {
+            Some(raw) => (raw, true),
+            None => {
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    CALL,
+                    "the library has no ARA factory",
+                ));
+            }
+        },
+    };
+    let factory = raw.as_ptr().cast::<sys::clap_ara_factory>().cast_const();
+    // SAFETY: the library's factory struct, valid while the entry is loaded (`raw` borrows it; the copy of the
+    // pointer is kept next to a clone of the entry).
+    let table = unsafe { *factory };
+    if table.get_factory_count.is_none()
+        || table.get_ara_factory.is_none()
+        || table.get_plugin_id.is_none()
+    {
+        return Err(Error::malformed(
+            CALL,
+            "the factory has no get_factory_count, get_ara_factory or get_plugin_id",
+        ));
+    }
+    Ok(AraFactories {
+        entry: entry.clone(),
+        factory,
+        draft_id,
+    })
+}
+
+impl AraFactories {
+    fn table(&self) -> sys::clap_ara_factory {
+        // SAFETY: the library's factory struct, read-only and valid while `self.entry` lives; the functions
+        // were checked present in `factories`.
+        unsafe { *self.factory }
+    }
+
+    /// How many ARA factories the library lists.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        let Some(count) = self.table().get_factory_count else {
+            return 0;
+        };
+        // SAFETY: the library's function with its own factory pointer; `get_factory_count` is
+        // `[thread-safe]` by CLAP's convention for factories.
+        unsafe { count(self.factory) as usize }
+    }
+
+    /// Whether the library lists none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Whether the list was found under the draft id (`CLAP_EXT_ARA_FACTORY_COMPAT`), because the final id
+    /// answered nothing.
+    #[must_use]
+    pub fn uses_draft_id(&self) -> bool {
+        self.draft_id
+    }
+
+    /// The ARA [`Factory`] of the plug-in `plugin_id` (the id of its CLAP descriptor).
+    ///
+    /// Matches by `get_plugin_id`, never by index: the header says nothing of the order or count relative to
+    /// the plug-in factory's list.
+    ///
+    /// # Errors
+    ///
+    /// [`NotFound`](ErrorKind::NotFound) when no ARA factory is for that plug-in,
+    /// [`Malformed`](ErrorKind::Malformed) for a null id or a factory the header does not allow (see
+    /// [`Factory::from_raw`]).
+    pub fn for_plugin(&self, plugin_id: &str) -> Result<Factory, Error> {
+        const CALL: &str = "find the ARA factory of a CLAP plug-in";
+        let table = self.table();
+        let (Some(get_id), Some(get_factory)) = (table.get_plugin_id, table.get_ara_factory) else {
+            return Err(Error::malformed(CALL, "the factory has no get_plugin_id"));
+        };
+        let count = u32::try_from(self.len()).unwrap_or(u32::MAX);
+        for index in 0..count {
+            // SAFETY: the library's function with its own factory pointer and an index below its count.
+            let id = unsafe { get_id(self.factory, index) };
+            if id.is_null() {
+                return Err(Error::malformed(
+                    CALL,
+                    format_args!("the ARA factory {index} has a null plug-in id"),
+                ));
+            }
+            // SAFETY: a non-null id is a NUL-terminated string valid at least until the next call.
+            if unsafe { CStr::from_ptr(id) }.to_bytes() != plugin_id.as_bytes() {
+                continue;
+            }
+            // SAFETY: as above.
+            let raw = unsafe { get_factory(self.factory, index) };
+            // SAFETY: the library's `ARAFactory` is valid while the library is loaded, which the kept entry
+            // clone guarantees; it is read-only and readable from any thread.
+            return unsafe {
+                Factory::from_raw(raw, Box::new(self.entry.clone()), Companion::Clap)
+            };
+        }
+        Err(Error::new(
+            ErrorKind::NotFound,
+            CALL,
+            format_args!("no ARA factory is for the plug-in {plugin_id:?}"),
+        ))
+    }
+}
+
+/// Binds `plugin` to `document` with the roles `assigned` among the `known` ones, and gives the instance's
+/// [`Bound`].
+///
+/// Call it on the main thread, on a plug-in that has not been activated and has not loaded state, before
+/// anything else: the header allows the bind "only once during the lifetime of the CLAP plug-in, before the first
+/// call to activate or load or other processing related extensions or the creation of the GUI". The plug-in's
+/// own bind point (`Plugin::set_bound_value`) refuses a plug-in past it, and nothing is then sent to the
+/// plug-in. The plug-in's own `bind_to_document_controller` is the plug-in call: even when it answers
+/// null the plug-in has been called and the bind point is closed.
+///
+/// The controller outlives the plug-in: the plug-in keeps a hold on it until it is destroyed, and
+/// [`DocumentController::close`] answers `Busy` meanwhile. Read the plug-in's latency after this call.
+///
+/// # Errors
+///
+/// [`InvalidInput`](ErrorKind::InvalidInput) when `assigned` is not inside `known`, when the controller was made
+/// for VST 3 or when the plug-in is past its bind point (before the plug-in is reached),
+/// [`Unsupported`](ErrorKind::Unsupported) when the plug-in has no ARA extension,
+/// [`Malformed`](ErrorKind::Malformed) when its extension, its factory or its answer breaks a rule of the
+/// header ([`Roles`] says which), [`Refused`](ErrorKind::Refused) when it answers null.
+pub fn bind(
+    plugin: &mut Plugin<Inactive>,
+    document: &DocumentController,
+    known: Roles,
+    assigned: Roles,
+) -> Result<Bound, Error> {
+    const CALL: &str = "bind a CLAP plug-in to a document controller";
+    let bind = Bind::new(
+        document,
+        Companion::Clap,
+        plugin.id().get(),
+        known,
+        assigned,
+    )?;
+    let controller = bind.controller_ref()?;
+    let mut extension = plugin
+        .raw_extension(sys::CLAP_EXT_ARA_PLUGINEXTENSION)
+        .map(|raw| raw.as_ptr());
+    if extension.is_none() {
+        extension = plugin
+            .raw_extension(sys::CLAP_EXT_ARA_PLUGINEXTENSION_COMPAT)
+            .map(|raw| raw.as_ptr());
+    }
+    let extension = extension.ok_or_else(|| {
+        Error::new(
+            ErrorKind::Unsupported,
+            CALL,
+            "the plug-in has no ARA plug-in extension",
+        )
+    })?;
+    let table = extension
+        .cast::<sys::clap_ara_plugin_extension>()
+        .cast_const();
+    // SAFETY: the plug-in's extension struct, valid while the plug-in lives; read once.
+    let table = unsafe { *table };
+    let (Some(get_factory), Some(bind_call)) =
+        (table.get_factory, table.bind_to_document_controller)
+    else {
+        return Err(Error::malformed(
+            CALL,
+            "the extension has no get_factory or bind_to_document_controller",
+        ));
+    };
+    // SAFETY: the pointer is used for the plug-in's own calls below, on the main thread, and not kept; it does not
+    // close the bind point (only the binding's own entry points do).
+    let raw = unsafe { plugin.raw_plugin() }
+        .as_ptr()
+        .cast::<sys::clap_plugin_t>()
+        .cast_const();
+    // The value is stored first: the plug-in refuses it past its bind point, and then nothing was sent to it. From
+    // here on a failure gives the hold on the controller back at once.
+    plugin.set_bound_value(bind.value()).map_err(|source| {
+        Error::with_source(
+            ErrorKind::InvalidInput,
+            CALL,
+            "the plug-in cannot take a bound value (it is past its bind point)",
+            source,
+        )
+    })?;
+    let answered = (|| {
+        // SAFETY: the extension's function with the plug-in it came from.
+        let factory = bind.call(|| unsafe { get_factory(raw) })?;
+        // SAFETY: the plug-in's factory, valid for the call.
+        unsafe { check_factory(document, factory, CALL) }?;
+        bind.call(|| {
+            // SAFETY: the extension's function with the plug-in, the plug-in's own controller ref and the
+            // roles, once, on the main thread, before the plug-in's first activation.
+            unsafe { bind_call(raw, controller, known.bits(), assigned.bits()) }
+        })
+    })();
+    match answered {
+        Ok(instance) => bind.finish(known, instance),
+        Err(error) => {
+            bind.abandon();
+            Err(error)
+        }
+    }
+}
+
+/// The playback renderer view of `bound`, over the borrow of `plugin`, the plug-in `bound` was made for.
+///
+/// The borrow of `plugin` lasts as long as the view, so the plug-in cannot be activated meanwhile: the header
+/// allows the calls only "when the plug-in is not in render-state".
+///
+/// # Errors
+///
+/// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for or the role
+/// was not assigned, [`Gone`](ErrorKind::Gone) when the instance was destroyed.
+pub fn playback_renderer<'a>(
+    bound: &'a mut Bound,
+    plugin: &'a mut Plugin<Inactive>,
+) -> Result<PlaybackRenderer<'a>, Error> {
+    PlaybackRenderer::new(bound, plugin.id().get(), PhantomData)
+}

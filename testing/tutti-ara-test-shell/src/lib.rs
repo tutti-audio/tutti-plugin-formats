@@ -4,7 +4,7 @@
 //!
 //! The library carries its own copy of the C plug-in's globals. A test reaches them in the very image the host
 //! loaded by opening the library a second time (one path is one image) and calling the `ara_shell_*` doors of
-//! [`doors`].
+//! `doors`.
 
 mod clap_shell;
 mod doors;

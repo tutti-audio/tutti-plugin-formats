@@ -8,8 +8,9 @@
 //! ARA lets a host share its document with a plug-in: the host mirrors its arrangement (musical contexts,
 //! region sequences, audio sources, audio modifications, playback regions) into the plug-in's **document
 //! controller**, answers the plug-in's calls for audio and archives, and binds plug-in instances to the
-//! controller. This crate is the host side of that, in the style of `tutti-clap`; the format-specific glue
-//! (how a CLAP or VST 3 plug-in reaches its factory and is bound) lives in separate crates.
+//! controller. This crate is the host side of that, in the style of `tutti-clap`. The core modules name no plug-in
+//! format; how a CLAP or VST 3 plug-in reaches its factory and is bound is the glue of the `clap` and `vst3`
+//! cargo features (the `clap` and `vst3` modules, each over its one format crate).
 //!
 //! # The path of an app
 //!
@@ -65,9 +66,18 @@
 //! Every fallible call returns [`Error`], with an [`ErrorKind`]. The binding's own refusals happen before the
 //! plug-in is reached; see [`error`](mod@error).
 //!
-//! # Not in this piece
+//! # Plug-in instances and realtime threads
 //!
-//! Plug-in instance roles and the head and tail time come with a later piece.
+//! `clap::bind` and `vst3::bind` (the glue) bind a plug-in instance and give a [`Bound`] with its [`Roles`]:
+//! the [`PlaybackRenderer`], [`EditorRenderer`] and [`EditorView`] views (see [`Roles`]). A
+//! render thread asks for a region's head and tail time through a [`HeadTailTimes`] handle, which takes no lock
+//! and allocates nothing.
+//!
+//! **The format crates do not enter a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) when a plug-in processes.**
+//! The app enters one on every thread it calls a plug-in's `process` on, if it wants a lock or an allocation in a
+//! render-thread call of this crate to be caught (it panics in a debug build); the calls themselves take no lock
+//! and allocate nothing either way. The same app code is what makes [`Counts`]' render-thread fields
+//! (`rt_reads`, `rt_requests`) count what the plug-in does from such a thread.
 
 #[cfg(not(target_pointer_width = "64"))]
 compile_error!(
@@ -91,9 +101,22 @@ mod playback;
 mod properties;
 mod record;
 mod registry;
+#[cfg_attr(
+    not(any(feature = "clap", feature = "vst3")),
+    allow(
+        dead_code,
+        reason = "only the format glue modules bind an instance and build a playback renderer"
+    )
+)]
+mod roles;
 mod slot;
 mod table;
 mod value;
+
+#[cfg(feature = "clap")]
+pub mod clap;
+#[cfg(feature = "vst3")]
+pub mod vst3;
 
 pub use archive::{ArchiveInfo, RestoreFilter, StoreFilter};
 pub use assertion::{AssertCounts, AssertMode, Assertion};
@@ -115,6 +138,7 @@ pub use properties::{
     AudioModificationProperties, AudioSourceProperties, DocumentProperties,
     MusicalContextProperties, PlaybackRegionProperties, RegionSequenceProperties,
 };
+pub use roles::{Bound, EditorRenderer, EditorView, PlaybackRenderer, Roles, ViewSelection};
 pub use value::{
     AnalysisState, AudioModificationId, AudioSourceId, ChannelArrangement, Color, ContentTypeId,
     ContentUpdateFlags, Generation, ModificationTime, MusicalContextId, OutOfRange, PersistentId,

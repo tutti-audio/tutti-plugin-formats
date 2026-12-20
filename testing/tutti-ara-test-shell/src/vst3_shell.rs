@@ -806,6 +806,7 @@ unsafe extern "system" fn main_release(this: *mut FUnknown) -> u32 {
     unsafe {
         let left = (*this.cast::<Main>()).rc.fetch_sub(1, Ordering::AcqRel) - 1;
         if left == 0 {
+            note(c"vst3 main factory released");
             drop(Box::from_raw(this.cast::<Main>()));
         }
         left

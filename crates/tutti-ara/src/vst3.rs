@@ -1,0 +1,407 @@
+//! VST 3's side of ARA: the main factory classes, the component's entry points and the bind.
+//!
+//! * [`ara_classes`] lists a module's ARA main factory classes, each paired with the audio class of the same
+//!   name, and [`ara_factory`] gives the [`Factory`] of one.
+//! * [`bind`] binds a not-yet-configured component to a [`DocumentController`] and gives its [`Bound`].
+//! * [`playback_renderer`] and [`playback_renderer_set_up`] make the playback renderer view over the borrow of the
+//!   plug-in in its not-active type.
+//!
+//! # The module outlives what it made
+//!
+//! The `IMainFactory` object that gave `getFactory` must live "throughout the lifetime of the object that provided
+//! it", longer than the `ARAFactory` is read: the [`Factory`] made by [`ara_factory`] keeps a clone of the
+//! [`Module`] **and** the object, and releases the object (on the main thread, as COM `Release` runs plug-in
+//! code) before the module can unload. The module's own rule does the rest: a `Module` stays loaded while a clone
+//! lives, so the [`Initialized`](crate::Initialized) and every controller made from the factory keep the
+//! library loaded, and the exit hook runs when the last of them has gone. A factory dropped off the main thread
+//! leaks the object (never released, never touched again) instead of running its `Release` there.
+//!
+//! # Realtime threads
+//!
+//! `tutti-vst3` does not enter a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) when a plug-in processes: the
+//! app enters one on every thread it runs a plug-in's `process` on if it wants this crate's
+//! [`HeadTailTimes`](crate::HeadTailTimes) and other render-thread calls checked (a lock or an allocation inside
+//! a scope panics in a debug build and is counted). The binding itself never takes a lock or allocates on those
+//! calls.
+//!
+//! # Latency
+//!
+//! "The latency must be read after the bind": read `getLatencySamples` after [`bind`] (and after the first
+//! region is added to a playback renderer) and not before.
+
+use std::ffi::c_void;
+use std::marker::PhantomData;
+
+use tutti_ara_sys as sys;
+use tutti_rt_main_thread::{MainThreadId, MainThreadMarker};
+use tutti_vst3::factory::Category;
+use tutti_vst3::id::{ClassId, InterfaceId};
+use tutti_vst3::module::Module;
+use tutti_vst3::plugin::{Inactive, Plugin, RawInterface, SetUp};
+
+use crate::controller::DocumentController;
+use crate::error::{Error, ErrorKind};
+use crate::factory::{Companion, Factory};
+use crate::roles::{Bind, Bound, PlaybackRenderer, Roles, check_factory};
+
+/// `FUnknown`'s three methods, which every interface's table starts with.
+#[repr(C)]
+struct UnknownVtbl {
+    query_interface: *const c_void,
+    add_ref: *const c_void,
+    release: *const c_void,
+}
+
+/// `ARA::IMainFactory` (`ARAVST3.h` line 106).
+#[repr(C)]
+struct MainVtbl {
+    base: UnknownVtbl,
+    get_factory: unsafe extern "system" fn(*mut c_void) -> *const sys::ARAFactory,
+}
+
+/// `ARA::IPlugInEntryPoint` (line 128): `getFactory`, then the deprecated `bindToDocumentController`.
+#[repr(C)]
+struct EntryVtbl {
+    base: UnknownVtbl,
+    get_factory: unsafe extern "system" fn(*mut c_void) -> *const sys::ARAFactory,
+    bind_to_document_controller:
+        unsafe extern "system" fn(
+            *mut c_void,
+            sys::ARADocumentControllerRef,
+        ) -> *const sys::ARAPlugInExtensionInstance,
+}
+
+/// `ARA::IPlugInEntryPoint2` (line 155).
+#[repr(C)]
+struct Entry2Vtbl {
+    base: UnknownVtbl,
+    bind_to_document_controller_with_roles:
+        unsafe extern "system" fn(
+            *mut c_void,
+            sys::ARADocumentControllerRef,
+            sys::ARAPlugInInstanceRoleFlags,
+            sys::ARAPlugInInstanceRoleFlags,
+        ) -> *const sys::ARAPlugInExtensionInstance,
+}
+
+fn iid(words: [u32; 4]) -> InterfaceId {
+    InterfaceId::from_inline_uid(words[0], words[1], words[2], words[3])
+}
+
+/// The first word of a COM object: its table.
+///
+/// # Safety
+///
+/// `object` is a COM object whose interface has the table `V`.
+unsafe fn vtable<'a, V>(object: *mut c_void) -> &'a V {
+    // SAFETY: the caller guarantees the object's first word points to a `V`.
+    unsafe { &**object.cast::<*const V>() }
+}
+
+/// An ARA main factory class of a module, paired with the audio class of the same name.
+///
+/// "The plug-in must use the same class name for the matching pair of `IMainFactory` and `IAudioProcessor`
+/// classes", so a host pairs them without creating instances.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AraClass {
+    name: String,
+    main_class: ClassId,
+    audio_class: ClassId,
+}
+
+impl AraClass {
+    /// The name both classes carry.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The id of the `IMainFactory` class.
+    #[must_use]
+    pub fn main_class(&self) -> ClassId {
+        self.main_class
+    }
+
+    /// The id of the audio class to create plug-in instances of.
+    #[must_use]
+    pub fn audio_class(&self) -> ClassId {
+        self.audio_class
+    }
+}
+
+/// The ARA classes of `module`: each main factory class (category `ARA Main Factory Class`) that has an audio
+/// class of the same name.
+///
+/// # Errors
+///
+/// The module's own errors when its factory cannot be read.
+pub fn ara_classes(module: &Module, main: MainThreadMarker) -> Result<Vec<AraClass>, Error> {
+    const CALL: &str = "list the module's ARA classes";
+    let factory = module.factory(main);
+    let infos = factory
+        .class_infos()
+        .and_then(|infos| infos.collect::<Result<Vec<_>, _>>())
+        .map_err(|source| {
+            Error::with_source(
+                ErrorKind::Malformed,
+                CALL,
+                "the factory cannot be read",
+                source,
+            )
+        })?;
+    let main_category = sys::kARAMainFactoryClass.to_str().unwrap_or_default();
+    Ok(infos
+        .iter()
+        .filter(|class| matches!(&class.category, Category::Other(text) if text == main_category))
+        .filter_map(|class| {
+            infos
+                .iter()
+                .find(|audio| audio.category == Category::AudioEffect && audio.name == class.name)
+                .map(|audio| AraClass {
+                    name: class.name.clone(),
+                    main_class: class.id,
+                    audio_class: audio.id,
+                })
+        })
+        .collect())
+}
+
+/// What keeps an `IMainFactory` object and its module alive, for as long as the [`Factory`] and everything made
+/// from it.
+struct Keep {
+    /// The object whose `getFactory` gave the `ARAFactory`. Its borrow of the module is lifted: `module` below
+    /// is dropped after it and keeps the library loaded.
+    object: Option<RawInterface<'static>>,
+    _module: Module,
+    thread: MainThreadId,
+}
+
+// SAFETY: the object is touched only to release it, on the main thread (off it, it is leaked); the module is
+// `Send + Sync` by its own type.
+unsafe impl Send for Keep {}
+// SAFETY: as for `Send`: nothing reads the object through a shared reference.
+unsafe impl Sync for Keep {}
+
+impl Drop for Keep {
+    fn drop(&mut self) {
+        if let Some(object) = self.object.take() {
+            if self.thread.is_current() {
+                drop(object);
+            } else {
+                // COM `Release` runs plug-in code, which belongs to the main thread: the object is leaked, never
+                // released and never touched again.
+                std::mem::forget(object);
+            }
+        }
+    }
+}
+
+/// The ARA [`Factory`] of `class`, read from its `IMainFactory` object.
+///
+/// The factory keeps the object and a clone of `module` alive (see the [module docs](self)).
+///
+/// # Errors
+///
+/// The module's own errors when the object cannot be created, [`Malformed`](ErrorKind::Malformed) for a null
+/// factory, for a factory whose `plugInName` is not the class's name (`ARAVST3.h` line 134) and for a factory
+/// the header does not allow (see [`Factory::from_raw`]).
+pub fn ara_factory(
+    module: &Module,
+    main: MainThreadMarker,
+    class: &AraClass,
+) -> Result<Factory, Error> {
+    const CALL: &str = "read a VST 3 ARA factory";
+    let module_clone = module.clone();
+    let factory = module_clone.factory(main);
+    let object = factory
+        .raw_create_instance(&class.main_class, &iid(sys::IMainFactory_iid))
+        .map_err(|source| {
+            Error::with_source(
+                ErrorKind::Unsupported,
+                CALL,
+                "the class gave no IMainFactory",
+                source,
+            )
+        })?;
+    // SAFETY: the object is an `IMainFactory`, which the class and the interface id said; `getFactory` is its
+    // first method and takes no argument.
+    let raw = unsafe {
+        let table = vtable::<MainVtbl>(object.as_ptr());
+        (table.get_factory)(object.as_ptr())
+    };
+    // SAFETY: only the lifetime is lifted (the `RawInterface` borrows nothing but the factory's module): the keep
+    // below holds the module clone and releases the object first.
+    let object: RawInterface<'static> =
+        unsafe { std::mem::transmute::<RawInterface<'_>, RawInterface<'static>>(object) };
+    drop(factory);
+    let keep = Keep {
+        object: Some(object),
+        _module: module_clone,
+        thread: main.thread(),
+    };
+    // SAFETY: `raw` is the object's `ARAFactory`, valid "throughout the lifetime of the object that provided it",
+    // which `keep` holds until the factory and everything made from it is gone.
+    let made = unsafe { Factory::from_raw(raw, Box::new(keep), Companion::Vst3) }?;
+    if made.plug_in_name() != class.name {
+        return Err(Error::malformed(
+            CALL,
+            format_args!(
+                "the factory's plugInName {:?} is not the class's name {:?}",
+                made.plug_in_name(),
+                class.name
+            ),
+        ));
+    }
+    Ok(made)
+}
+
+/// Binds `plugin` to `document` with the roles `assigned` among the `known` ones, and gives the instance's
+/// [`Bound`].
+///
+/// Call it on the main thread, on a plug-in that has not been configured or loaded state, before anything else:
+/// the header allows the bind "only once during the lifetime of the IAudioProcessor component, before the first
+/// call to setActive or setState or getProcessContextRequirements or the creation of the GUI". The plug-in's own
+/// bind point (`Plugin::set_bound_value`) refuses a plug-in past it before the plug-in's bind is called.
+///
+/// The component's `IPlugInEntryPoint2` is used; a plug-in with only the deprecated `IPlugInEntryPoint` is bound
+/// with its `bindToDocumentController`, which "is equivalent to the new call with no known roles set": it gets
+/// all three roles (`known` and `assigned` are not sent), and a warning is logged.
+///
+/// The controller outlives the plug-in: the plug-in keeps a hold on it until it is destroyed, and
+/// [`DocumentController::close`] answers `Busy` meanwhile. Read the plug-in's latency after this call.
+///
+/// # Errors
+///
+/// [`InvalidInput`](ErrorKind::InvalidInput) when `assigned` is not inside `known`, when the controller was made
+/// for CLAP or when the plug-in is past its bind point (before the plug-in is reached),
+/// [`Unsupported`](ErrorKind::Unsupported) when the component has no ARA entry point,
+/// [`Malformed`](ErrorKind::Malformed) when its factory or its answer breaks a rule of the header ([`Roles`]
+/// says which), [`Refused`](ErrorKind::Refused) when it answers null.
+pub fn bind(
+    plugin: &mut Plugin<Inactive>,
+    document: &DocumentController,
+    known: Roles,
+    assigned: Roles,
+) -> Result<Bound, Error> {
+    const CALL: &str = "bind a VST 3 plug-in to a document controller";
+    let entry2 = iid(sys::IPlugInEntryPoint2_iid);
+    let entry1 = iid(sys::IPlugInEntryPoint_iid);
+    let deprecated = plugin.raw_component_interface(&entry2).is_none();
+    if deprecated && plugin.raw_component_interface(&entry1).is_none() {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            CALL,
+            "the component has no IPlugInEntryPoint2 or IPlugInEntryPoint",
+        ));
+    }
+    let (known, assigned) = if deprecated {
+        (Roles::all(), Roles::all())
+    } else {
+        (known, assigned)
+    };
+    let bind = Bind::new(
+        document,
+        Companion::Vst3,
+        plugin.id().get(),
+        known,
+        assigned,
+    )?;
+    let controller = bind.controller_ref()?;
+    // The value is stored first: the plug-in refuses it past its bind point, and then nothing was sent to it. From
+    // here on a failure gives the hold on the controller back at once.
+    plugin.set_bound_value(bind.value()).map_err(|source| {
+        Error::with_source(
+            ErrorKind::InvalidInput,
+            CALL,
+            "the plug-in cannot take a bound value (it is past its bind point)",
+            source,
+        )
+    })?;
+    let answered = (|| {
+        if deprecated {
+            tracing::warn!(
+                "the VST 3 plug-in has only IPlugInEntryPoint: bound with the deprecated call, as all three roles"
+            );
+            let interface = plugin
+                .raw_component_interface(&entry1)
+                .ok_or_else(|| Error::malformed(CALL, "the component lost IPlugInEntryPoint"))?;
+            let this = interface.as_ptr();
+            // SAFETY: an `IPlugInEntryPoint`, whose table is `EntryVtbl`.
+            let vt = unsafe { vtable::<EntryVtbl>(this) };
+            // SAFETY: the interface's `getFactory`.
+            let factory = bind.call(|| unsafe { (vt.get_factory)(this) })?;
+            // SAFETY: the plug-in's factory, valid for the call.
+            unsafe { check_factory(document, factory, CALL) }?;
+            bind.call(|| {
+                // SAFETY: the deprecated bind with the plug-in's own controller ref, once, on the main thread,
+                // before the component's first activation.
+                unsafe { (vt.bind_to_document_controller)(this, controller) }
+            })
+        } else {
+            if let Some(interface) = plugin.raw_component_interface(&entry1) {
+                let this = interface.as_ptr();
+                // SAFETY: an `IPlugInEntryPoint`, whose table is `EntryVtbl`.
+                let vt = unsafe { vtable::<EntryVtbl>(this) };
+                // SAFETY: the interface's `getFactory`.
+                let factory = bind.call(|| unsafe { (vt.get_factory)(this) })?;
+                // SAFETY: the plug-in's factory, valid for the call.
+                unsafe { check_factory(document, factory, CALL) }?;
+            }
+            let interface = plugin
+                .raw_component_interface(&entry2)
+                .ok_or_else(|| Error::malformed(CALL, "the component lost IPlugInEntryPoint2"))?;
+            let this = interface.as_ptr();
+            // SAFETY: an `IPlugInEntryPoint2`, whose table is `Entry2Vtbl`.
+            let vt = unsafe { vtable::<Entry2Vtbl>(this) };
+            bind.call(|| {
+                // SAFETY: the bind with the plug-in's own controller ref and the roles, once, on the main
+                // thread, before the component's first activation; `this` is the interface just queried.
+                unsafe {
+                    (vt.bind_to_document_controller_with_roles)(
+                        this,
+                        controller,
+                        known.bits(),
+                        assigned.bits(),
+                    )
+                }
+            })
+        }
+    })();
+    match answered {
+        Ok(instance) => bind.finish(if deprecated { Roles::empty() } else { known }, instance),
+        Err(error) => {
+            bind.abandon();
+            Err(error)
+        }
+    }
+}
+
+/// The playback renderer view of `bound`, over the borrow of `plugin` (not yet configured), the plug-in `bound`
+/// was made for.
+///
+/// The borrow of `plugin` lasts as long as the view, so the plug-in cannot be activated meanwhile: the header
+/// allows the calls only "when the plug-in is not in render-state". For a plug-in that is set up, see
+/// [`playback_renderer_set_up`].
+///
+/// # Errors
+///
+/// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for or the role
+/// was not assigned, [`Gone`](ErrorKind::Gone) when the instance was destroyed.
+pub fn playback_renderer<'a>(
+    bound: &'a mut Bound,
+    plugin: &'a mut Plugin<Inactive>,
+) -> Result<PlaybackRenderer<'a>, Error> {
+    PlaybackRenderer::new(bound, plugin.id().get(), PhantomData)
+}
+
+/// As [`playback_renderer`], over a plug-in that is set up and not active.
+///
+/// # Errors
+///
+/// As [`playback_renderer`].
+pub fn playback_renderer_set_up<'a>(
+    bound: &'a mut Bound,
+    plugin: &'a mut Plugin<SetUp>,
+) -> Result<PlaybackRenderer<'a>, Error> {
+    PlaybackRenderer::new(bound, plugin.id().get(), PhantomData)
+}

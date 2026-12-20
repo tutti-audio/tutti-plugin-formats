@@ -19,9 +19,10 @@ workspace = true
 [features]
 # `Serialize` and `Deserialize` for the plain value types.
 serde = ["dep:serde", "bitflags/serde", "tutti-units/serde"]
-# The format glue modules (`tutti_ara::clap`, `tutti_ara::vst3`) come with a later piece; the core names no format.
-clap = []
-vst3 = []
+# The format glue modules: `tutti_ara::clap` (CLAP's ARA factory and extension) and `tutti_ara::vst3` (VST 3's ARA
+# classes and entry points). Each depends on its one format crate; the core modules name no format.
+clap = ["dep:tutti-clap"]
+vst3 = ["dep:tutti-vst3"]
 
 [dependencies]
 tutti-ara-sys.workspace = true
@@ -35,6 +36,8 @@ tutti-rt-lock.workspace = true
 tutti-rt-scope.workspace = true
 tutti-rt-metrics.workspace = true
 serde = { workspace = true, optional = true }
+tutti-clap = { path = "../tutti-clap", version = "0.1.0", optional = true }
+tutti-vst3 = { path = "../tutti-vst3", version = "0.1.0", optional = true }
 
 # Under the loom cfg flag `slot.rs` uses loom's atomics and cell, so its `loom_` tests model the shipped code. Only CI
 # sets the flag:
