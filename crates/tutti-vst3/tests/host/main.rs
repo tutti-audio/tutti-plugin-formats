@@ -9,6 +9,7 @@
 mod alloc_count;
 mod blocks;
 mod fixture;
+mod host_calls;
 mod lifecycle;
 mod over_release;
 mod process;

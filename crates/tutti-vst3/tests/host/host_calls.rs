@@ -1,0 +1,485 @@
+//! What a plugin may call on the host: the component handler, the host context and the connection, from the
+//! main thread and from another one.
+
+use tutti_units::{Losses, Normalized, ParamId};
+use tutti_vst3::id::{ProgramListId, UnitId};
+use tutti_vst3::bus::{Direction, MediaType};
+use tutti_vst3::host::{
+    Changed, Host, HostEvent, HostExtensions, Notices, ProgressKind, RestartFlags,
+};
+use tutti_vst3::plugin::{Inactive, Plugin};
+use tutti_vst3_sys::Steinberg::{
+    kInvalidArgument, kNoInterface, kNotImplemented, kResultFalse, kResultOk,
+};
+use tutti_vst3_test_plugin::{GAIN_CLASS, host_call, kind};
+
+use crate::blocks::GAIN;
+use crate::fixture::{Lib, host, make_with, marker};
+
+fn with(extensions: HostExtensions) -> (Lib, Plugin<Inactive>) {
+    let lib = Lib::new();
+    let plugin = make_with(&lib, GAIN_CLASS, &host().offer(extensions));
+    let _ = lib.records();
+    while lib.take_text().is_some() {}
+    (lib, plugin)
+}
+
+fn plain() -> (Lib, Plugin<Inactive>) {
+    with(HostExtensions::empty())
+}
+
+fn events(plugin: &mut Plugin<Inactive>) -> Vec<HostEvent> {
+    std::iter::from_fn(|| plugin.next_host_event()).collect()
+}
+
+fn utf16(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+#[test]
+fn a_gesture_is_begin_edit_the_edits_and_end_edit_in_order() {
+    let (lib, mut plugin) = plain();
+    assert_eq!(lib.host_call(host_call::BEGIN_EDIT, i64::from(GAIN), 0.0).0, kResultOk);
+    for value in [0.25, 0.5, 0.75] {
+        assert_eq!(
+            lib.host_call(host_call::PERFORM_EDIT, i64::from(GAIN), value).0,
+            kResultOk
+        );
+    }
+    assert_eq!(lib.host_call(host_call::END_EDIT, i64::from(GAIN), 0.0).0, kResultOk);
+    assert_eq!(
+        events(&mut plugin),
+        [
+            HostEvent::BeginEdit(ParamId::new(GAIN)),
+            HostEvent::EndEdit {
+                id: ParamId::new(GAIN),
+                last: Normalized::new(0.75),
+            },
+        ]
+    );
+    let edits = plugin.edits();
+    assert_eq!(edits.len(), 1, "three values of one parameter are one edit");
+    let edits: Vec<_> = edits.collect();
+    assert_eq!(edits, [(ParamId::new(GAIN), Normalized::new(0.75).unwrap())]);
+    assert_eq!(plugin.edits().len(), 0, "a take clears them");
+    assert_eq!(plugin.edits_lost(), Losses::default());
+}
+
+#[test]
+fn an_edit_outside_the_unit_range_is_refused_and_counted() {
+    let (lib, mut plugin) = plain();
+    for value in [1.5, -0.5, f64::NAN] {
+        let (answer, _) = lib.host_call(host_call::PERFORM_EDIT, i64::from(GAIN), value);
+        assert_eq!(answer, kInvalidArgument, "value {value}");
+    }
+    assert_eq!(plugin.edits().len(), 0);
+    assert_eq!(plugin.edits_lost().refused, 3);
+}
+
+#[test]
+fn an_edit_of_an_unknown_parameter_has_a_slot_only_while_the_slack_lasts() {
+    let lib = Lib::new();
+    let host = Host::new(marker(), "tests").unwrap().with_edit_capacity(2);
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    for id in [1000, 1001] {
+        assert_eq!(lib.host_call(host_call::PERFORM_EDIT, id, 0.5).0, kResultOk, "id {id}");
+    }
+    assert_eq!(lib.host_call(host_call::PERFORM_EDIT, 1002, 0.5).0, kInvalidArgument);
+    assert_eq!(
+        lib.host_call(host_call::PERFORM_EDIT, 1000, 0.75).0,
+        kResultOk,
+        "an id that has a slot keeps it"
+    );
+    assert_eq!(plugin.edits_lost().refused, 1);
+    let edits: Vec<_> = plugin.edits().map(|(id, v)| (id.get(), v.get())).collect();
+    assert_eq!(edits, [(1000, 0.75), (1001, 0.5)]);
+}
+
+#[test]
+fn the_command_queue_keeps_its_capacity_and_counts_what_it_drops() {
+    let lib = Lib::new();
+    let host = Host::new(marker(), "tests")
+        .unwrap()
+        .with_command_capacity(4);
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    assert_eq!(host.command_capacity(), 4);
+    for i in 0..10 {
+        // A dropped command is still answered kResultOk: the plugin is not told to retry.
+        assert_eq!(lib.host_call(host_call::BEGIN_EDIT, i, 0.0).0, kResultOk);
+    }
+    let kept: Vec<_> = events(&mut plugin);
+    assert_eq!(kept.len(), 4);
+    let ids: Vec<_> = kept
+        .iter()
+        .map(|e| match e {
+            HostEvent::BeginEdit(id) => id.get(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(ids, [0, 1, 2, 3], "the oldest are kept");
+    assert_eq!(plugin.host_events_lost().lost, 6);
+    // A take makes room again.
+    lib.host_call(host_call::BEGIN_EDIT, 99, 0.0);
+    assert_eq!(events(&mut plugin).len(), 1);
+}
+
+#[test]
+fn restart_flags_accumulate_until_taken_and_keep_unknown_bits() {
+    let (lib, mut plugin) = plain();
+    assert!(plugin.take_notices().is_empty());
+    for flags in [1 << 2, 1 << 9, 1 << 20] {
+        assert_eq!(lib.host_call(host_call::HANDLER_RESTART, flags, 0.0).0, kResultOk);
+    }
+    let notices = plugin.take_notices();
+    assert_eq!(
+        notices.restart.bits(),
+        RestartFlags::PARAM_VALUES_CHANGED.bits()
+            | RestartFlags::ROUTING_INFO_CHANGED.bits()
+            | (1 << 20)
+    );
+    assert!(!notices.needs_reactivation());
+    assert!(plugin.take_notices().is_empty(), "a take clears the notices");
+    lib.host_call(host_call::HANDLER_RESTART, 1 << 3, 0.0);
+    let notices = plugin.take_notices();
+    assert_eq!(notices.restart, RestartFlags::LATENCY_CHANGED);
+    assert!(notices.needs_reactivation());
+}
+
+#[test]
+fn faces_the_host_did_not_offer_answer_not_implemented() {
+    let (lib, mut plugin) = plain();
+    for call in [
+        host_call::SET_DIRTY,
+        host_call::REQUEST_OPEN_EDITOR,
+        host_call::START_GROUP_EDIT,
+        host_call::FINISH_GROUP_EDIT,
+        host_call::PROGRESS_START,
+        host_call::PROGRESS_UPDATE,
+        host_call::PROGRESS_FINISH,
+        host_call::NOTIFY_UNIT_SELECTION,
+        host_call::NOTIFY_PROGRAM_LIST_CHANGE,
+        host_call::NOTIFY_UNIT_BY_BUS_CHANGE,
+        host_call::GET_SYSTEM_TIME,
+    ] {
+        assert_eq!(lib.host_call(call, 1, 0.5).0, kNotImplemented, "call {call}");
+    }
+    assert_eq!(
+        lib.host_call(host_call::REQUEST_BUS_ACTIVATION, 1 << 32, 0.0).0,
+        kNotImplemented
+    );
+    assert!(events(&mut plugin).is_empty());
+    assert!(plugin.take_notices().is_empty());
+}
+
+#[test]
+fn component_handler_2_gives_the_dirty_flag_and_the_editor_and_group_events() {
+    let (lib, mut plugin) = with(HostExtensions::COMPONENT_HANDLER_2);
+    assert_eq!(lib.host_call(host_call::SET_DIRTY, 0, 0.0).0, kResultOk);
+    assert!(plugin.take_notices().is_empty(), "setDirty(false) raises nothing");
+    assert_eq!(lib.host_call(host_call::SET_DIRTY, 1, 0.0).0, kResultOk);
+    assert_eq!(plugin.take_notices().changed, Changed::STATE_DIRTY);
+    assert_eq!(lib.host_call(host_call::REQUEST_OPEN_EDITOR, 0, 0.0).0, kResultOk);
+    assert_eq!(lib.host_call(host_call::START_GROUP_EDIT, 0, 0.0).0, kResultOk);
+    assert_eq!(lib.host_call(host_call::FINISH_GROUP_EDIT, 0, 0.0).0, kResultOk);
+    assert_eq!(
+        events(&mut plugin),
+        [
+            HostEvent::OpenEditor {
+                name: "editor".to_owned()
+            },
+            HostEvent::StartGroupEdit,
+            HostEvent::FinishGroupEdit,
+        ]
+    );
+}
+
+#[test]
+fn bus_activation_requests_name_the_bus_or_are_refused() {
+    let (lib, mut plugin) = with(HostExtensions::BUS_ACTIVATION);
+    // media | direction << 8 | index << 16 | state << 32
+    let request = |media: i64, dir: i64, index: i64, state: i64| media | dir << 8 | index << 16 | state << 32;
+    assert_eq!(
+        lib.host_call(host_call::REQUEST_BUS_ACTIVATION, request(0, 0, 1, 1), 0.0).0,
+        kResultOk
+    );
+    assert_eq!(
+        lib.host_call(host_call::REQUEST_BUS_ACTIVATION, request(1, 1, 0, 0), 0.0).0,
+        kResultOk
+    );
+    for bad in [request(2, 0, 0, 1), request(0, 2, 0, 1)] {
+        assert_eq!(
+            lib.host_call(host_call::REQUEST_BUS_ACTIVATION, bad, 0.0).0,
+            kInvalidArgument
+        );
+    }
+    assert_eq!(
+        events(&mut plugin),
+        [
+            HostEvent::RequestBusActivation {
+                media: MediaType::Audio,
+                direction: Direction::Input,
+                index: 1,
+                state: true,
+            },
+            HostEvent::RequestBusActivation {
+                media: MediaType::Event,
+                direction: Direction::Output,
+                index: 0,
+                state: false,
+            },
+        ]
+    );
+}
+
+#[test]
+fn progress_starts_updates_and_finishes() {
+    let (lib, mut plugin) = with(HostExtensions::PROGRESS);
+    let (answer, record) = lib.host_call(host_call::PROGRESS_START, 1, 0.0);
+    assert_eq!(answer, kResultOk);
+    let id = record.c;
+    let (second, second_record) = lib.host_call(host_call::PROGRESS_START, 0, 0.0);
+    assert_eq!(second, kResultOk);
+    assert_ne!(second_record.c, id, "each start has an id of its own");
+    assert_eq!(lib.host_call(host_call::PROGRESS_UPDATE, id, 0.5).0, kResultOk);
+    assert_eq!(
+        lib.host_call(host_call::PROGRESS_UPDATE, id, 2.0).0,
+        kInvalidArgument,
+        "a fraction past one"
+    );
+    assert_eq!(lib.host_call(host_call::PROGRESS_FINISH, id, 0.0).0, kResultOk);
+    let id = id as u64;
+    assert_eq!(
+        events(&mut plugin),
+        [
+            HostEvent::ProgressStart {
+                id,
+                kind: ProgressKind::UiBackgroundTask,
+                text: Some("progress".to_owned()),
+            },
+            HostEvent::ProgressStart {
+                id: second_record.c as u64,
+                kind: ProgressKind::AsyncStateRestoration,
+                text: Some("progress".to_owned()),
+            },
+            HostEvent::ProgressUpdate {
+                id,
+                value: Normalized::new(0.5).unwrap(),
+            },
+            HostEvent::ProgressFinish { id },
+        ]
+    );
+    assert_eq!(plugin.edits_lost().refused, 1, "the refused update is counted");
+}
+
+#[test]
+fn unit_handler_calls_raise_notices_and_events() {
+    let (lib, mut plugin) = with(HostExtensions::UNIT_HANDLER);
+    assert_eq!(lib.host_call(host_call::NOTIFY_UNIT_SELECTION, 3, 0.0).0, kResultOk);
+    assert_eq!(lib.host_call(host_call::NOTIFY_UNIT_SELECTION, 4, 0.0).0, kResultOk);
+    let notices = plugin.take_notices();
+    assert_eq!(notices.unit, UnitId::new(4), "the latest selection");
+    assert_eq!(notices.changed, Changed::empty());
+    let list = |list: i64, program: i64| list | program << 32;
+    assert_eq!(
+        lib.host_call(host_call::NOTIFY_PROGRAM_LIST_CHANGE, list(5, 2), 0.0).0,
+        kResultOk
+    );
+    assert_eq!(
+        lib.host_call(host_call::NOTIFY_PROGRAM_LIST_CHANGE, list(6, -1), 0.0).0,
+        kResultOk
+    );
+    assert_eq!(
+        lib.host_call(host_call::NOTIFY_PROGRAM_LIST_CHANGE, list(7, -5), 0.0).0,
+        kInvalidArgument
+    );
+    assert_eq!(lib.host_call(host_call::NOTIFY_UNIT_BY_BUS_CHANGE, 0, 0.0).0, kResultOk);
+    assert_eq!(
+        events(&mut plugin),
+        [
+            HostEvent::ProgramListChange {
+                list: ProgramListId::new(5).unwrap(),
+                program: Some(2),
+            },
+            HostEvent::ProgramListChange {
+                list: ProgramListId::new(6).unwrap(),
+                program: None,
+            },
+        ]
+    );
+    let notices: Notices = plugin.take_notices();
+    assert_eq!(notices.changed, Changed::PROGRAM_LIST | Changed::UNIT_BY_BUS);
+}
+
+#[test]
+fn the_system_time_answers_on_the_main_thread_and_does_not_go_back() {
+    let (lib, _plugin) = with(HostExtensions::SYSTEM_TIME);
+    let (answer, first) = lib.host_call(host_call::GET_SYSTEM_TIME, 0, 0.0);
+    assert_eq!(answer, kResultOk);
+    let (_, second) = lib.host_call(host_call::GET_SYSTEM_TIME, 0, 0.0);
+    assert!(first.c >= 0);
+    assert!(second.c >= first.c, "{} then {}", first.c, second.c);
+    assert_eq!(
+        lib.host_call_elsewhere(host_call::GET_SYSTEM_TIME, 0, 0.0).0,
+        kResultFalse
+    );
+}
+
+#[test]
+fn a_call_from_another_thread_is_refused_counted_and_not_acted_on() {
+    let (lib, mut plugin) = with(
+        HostExtensions::COMPONENT_HANDLER_2
+            | HostExtensions::BUS_ACTIVATION
+            | HostExtensions::PROGRESS
+            | HostExtensions::UNIT_HANDLER,
+    );
+    let calls = [
+        (host_call::HANDLER_RESTART, 1 << 2),
+        (host_call::BEGIN_EDIT, i64::from(GAIN)),
+        (host_call::PERFORM_EDIT, i64::from(GAIN)),
+        (host_call::END_EDIT, i64::from(GAIN)),
+        (host_call::SET_DIRTY, 1),
+        (host_call::REQUEST_OPEN_EDITOR, 0),
+        (host_call::START_GROUP_EDIT, 0),
+        (host_call::FINISH_GROUP_EDIT, 0),
+        (host_call::REQUEST_BUS_ACTIVATION, 1 << 32),
+        (host_call::PROGRESS_START, 0),
+        (host_call::PROGRESS_UPDATE, 0),
+        (host_call::PROGRESS_FINISH, 0),
+        (host_call::NOTIFY_UNIT_SELECTION, 2),
+        (host_call::NOTIFY_PROGRAM_LIST_CHANGE, 1),
+        (host_call::NOTIFY_UNIT_BY_BUS_CHANGE, 0),
+    ];
+    for (n, (call, a)) in calls.into_iter().enumerate() {
+        let (answer, _) = lib.host_call_elsewhere(call, a, 0.5);
+        assert_eq!(answer, kResultFalse, "call {call}");
+        assert_eq!(plugin.misthreaded(), n as u64 + 1, "call {call} is counted");
+    }
+    assert!(events(&mut plugin).is_empty());
+    assert!(plugin.take_notices().is_empty());
+    assert_eq!(plugin.edits().len(), 0);
+    assert_eq!(plugin.panicked(), 0);
+    // The main thread is not affected.
+    assert_eq!(lib.host_call(host_call::BEGIN_EDIT, 1, 0.0).0, kResultOk);
+    assert_eq!(events(&mut plugin).len(), 1);
+}
+
+#[test]
+fn the_context_menu_host_is_not_there_yet() {
+    let (lib, plugin) = plain();
+    let (answer, record) = lib.host_call(host_call::CREATE_CONTEXT_MENU, i64::from(GAIN), 0.0);
+    assert_eq!(answer, kResultOk);
+    assert_eq!(record.c, 0, "no menu");
+    let (_, record) = lib.host_call(host_call::CREATE_CONTEXT_MENU, -1, 0.0);
+    assert_eq!(record.c, 0);
+    drop(plugin);
+}
+
+#[test]
+fn the_host_context_names_the_host_and_answers_the_queries_the_header_lists() {
+    let (lib, _plugin) = plain();
+    let (answer, _) = lib.host_call(host_call::CTX_GET_NAME, 0, 0.0);
+    assert_eq!(answer, kResultOk);
+    assert_eq!(lib.take_text().unwrap(), utf16("tests"));
+    // FUnknown, IHostApplication and IPlugInterfaceSupport only.
+    let supported = [true, true, true, false, false, false, false, false];
+    for (index, want) in supported.into_iter().enumerate() {
+        let (answer, record) = lib.host_call(host_call::QUERY_CONTEXT, index as i64, 0.0);
+        assert_eq!(record.c == 1, want, "context interface {index}");
+        if want {
+            assert_eq!(answer, kResultOk);
+        } else {
+            assert_eq!(answer, kNoInterface, "context interface {index}");
+            assert_eq!(record.x, 1.0, "the pointer is null after a refusal");
+        }
+    }
+    assert_eq!(
+        lib.host_call(host_call::QUERY_CONTEXT, 8, 0.0).0,
+        host_call::BAD_KIND
+    );
+}
+
+#[test]
+fn every_face_of_the_component_handler_answers_queryinterface_whatever_was_offered() {
+    let (lib, _plugin) = plain();
+    for index in 0..=8 {
+        let (answer, record) = lib.host_call(host_call::QUERY_HANDLER, index, 0.0);
+        assert_eq!(answer, kResultOk, "handler interface {index}");
+        assert_eq!(record.c, 1);
+    }
+    let (answer, record) = lib.host_call(host_call::QUERY_HANDLER, 9, 0.0);
+    assert_eq!(answer, kNoInterface, "an interface no host has");
+    assert_eq!(record.x, 1.0);
+}
+
+#[test]
+fn plug_interface_support_is_the_list_the_binding_has_safe_methods_for() {
+    let (lib, _plugin) = plain();
+    // IComponent, IAudioProcessor, IEditController, IConnectionPoint, IUnitInfo, IProcessContextRequirements,
+    // IAudioPresentationLatency, IMidiMapping, INoteExpressionController, unknown.
+    let want = [true, true, true, true, false, true, true, false, false, false];
+    for (index, expected) in want.into_iter().enumerate() {
+        let (answer, _) = lib.host_call(host_call::CTX_IS_PLUG_INTERFACE_SUPPORTED, index as i64, 0.0);
+        assert_eq!(answer == kResultOk, expected, "interface {index}");
+        if !expected {
+            assert_eq!(answer, kResultFalse);
+        }
+    }
+}
+
+#[test]
+fn create_instance_makes_messages_and_attribute_lists_and_refuses_other_classes() {
+    let (lib, _plugin) = plain();
+    let (answer, record) = lib.host_call(host_call::CTX_CREATE_ATTRIBUTE_LIST, 0, 0.0);
+    assert_eq!(answer, kResultOk);
+    assert_eq!((record.c, record.x, record.y), (1, 42.0, f64::from(kResultOk)));
+    let (answer, record) = lib.host_call(host_call::CTX_CREATE_BAD_CLASS, 0, 0.0);
+    assert_eq!(answer, kResultFalse);
+    assert_eq!(record.c, 1, "the pointer was cleared");
+    assert_eq!(record.x, 0.0, "no object");
+}
+
+#[test]
+fn a_message_the_plugin_sends_reaches_the_other_component_with_its_attributes() {
+    for peer in [1, 2] {
+        let (lib, plugin) = plain();
+        let (_, record) = lib.host_call(host_call::CTX_CREATE_MESSAGE, peer, 0.0);
+        assert_eq!(record.c, i64::from(kResultOk), "createInstance");
+        assert_eq!(record.x, 4.0, "all four attributes were set");
+        assert_eq!(record.b, i64::from(kResultOk), "notify to peer {peer}");
+        let records = lib.records();
+        let notify: Vec<_> = records.iter().filter(|r| r.kind == kind::NOTIFY).collect();
+        assert_eq!(notify.len(), 1);
+        assert_eq!(notify[0].a, 1, "a message arrived");
+        assert_eq!(notify[0].b, "tutti-test-msg".len() as i64);
+        let attributes: Vec<_> = records
+            .iter()
+            .filter(|r| r.kind == kind::MESSAGE_ATTRIBUTE)
+            .map(|r| (r.a, r.b))
+            .collect();
+        assert_eq!(
+            attributes,
+            [(0, 0), (1, 0), (2, 0), (3, 0)].map(|(a, b)| (a, b as i64)),
+            "int, float, string and binary were read back"
+        );
+        assert_eq!(
+            records.iter().find(|r| r.kind == kind::MESSAGE_ATTRIBUTE && r.a == 0).unwrap().c,
+            42
+        );
+        assert_eq!(
+            records.iter().find(|r| r.kind == kind::MESSAGE_ATTRIBUTE && r.a == 1).unwrap().x,
+            2.5
+        );
+        assert_eq!(plugin.misthreaded(), 0);
+    }
+}
+
+#[test]
+fn create_instance_off_the_main_thread_is_refused_and_counted() {
+    let (lib, plugin) = plain();
+    let (_, record) = lib.host_call_elsewhere(host_call::CTX_CREATE_ATTRIBUTE_LIST, 0, 0.0);
+    assert_eq!(record.c, 0, "no list");
+    assert_eq!(plugin.misthreaded(), 1);
+    let (_, record) = lib.host_call_elsewhere(host_call::CTX_CREATE_MESSAGE, 1, 0.0);
+    assert_ne!(record.c, i64::from(kResultOk));
+    assert_eq!(plugin.misthreaded(), 2);
+}
