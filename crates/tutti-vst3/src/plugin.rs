@@ -104,7 +104,7 @@ use crate::ext::prefetch::PluginPrefetchable;
 use crate::ext::representation::PluginXmlRepresentation;
 use crate::ext::state::PluginState;
 use crate::ext::unit::{PluginProgramData, PluginUnitData, PluginUnits};
-use crate::factory::Factory;
+use crate::factory::{ClassInfo, Factory};
 use crate::host::{Host, HostEvent, Notices};
 use crate::id::{ClassId, InterfaceId, MAX_PARAM_ID, SpeakerMask};
 use crate::main_cell::MainCell;
@@ -327,6 +327,7 @@ struct Proxies {
 
 struct Inner {
     shared: Arc<Shared>,
+    class: ClassInfo,
     main: MainThreadMarker,
     component: Option<ComPtr<IComponent>>,
     processor: Option<ComPtr<IAudioProcessor>>,
@@ -415,6 +416,13 @@ pub(crate) fn create(
     io_mode: Option<IoMode>,
 ) -> Result<Plugin<Inactive>, Error> {
     drain_pending(factory.main);
+    let class_info = factory.class_info(class)?.ok_or_else(|| {
+        Error::new(
+            Operation::CreatePlugin,
+            ErrorKind::NotFound,
+            "the factory lists no such class",
+        )
+    })?;
     let shared = Arc::new(Shared::new(
         InstanceId::next(),
         factory.main.thread(),
@@ -527,6 +535,7 @@ pub(crate) fn create(
 
     let mut inner = Box::new(Inner {
         shared: Arc::clone(&shared),
+        class: class_info,
         main: factory.main,
         component: Some(component),
         processor: Some(processor),
@@ -887,6 +896,18 @@ impl<S: State> Plugin<S> {
     #[must_use]
     pub fn id(&self) -> InstanceId {
         self.inner.shared.id
+    }
+
+    /// The id of the class the plugin was created from.
+    #[must_use]
+    pub fn class_id(&self) -> &ClassId {
+        &self.inner.class.id
+    }
+
+    /// The class the plugin was created from, as the factory listed it when the plugin was made.
+    #[must_use]
+    pub fn class_info(&self) -> &ClassInfo {
+        &self.inner.class
     }
 
     /// The module the plugin came from.

@@ -514,8 +514,9 @@ impl<'m> Factory<'m> {
     /// connections of a two-component plugin) is `Operation::Connect`, and a controller whose parameters
     /// cannot be listed has `Operation::ParamsInfo`:
     ///
-    /// - [`ErrorKind::NotFound`] for an id the factory cannot create (also for the controller's class of a
-    ///   two-component plugin).
+    /// - [`ErrorKind::NotFound`] for an id the factory does not list or cannot create (also for the controller's class
+    ///   of a two-component plugin). The class's [`ClassInfo`] is read first, as [`class_info`](Self::class_info)
+    ///   reads it, and its errors are that call's.
     /// - [`ErrorKind::Unsupported`] when the class has no `IComponent`, or the component no `IAudioProcessor` or
     ///   `IPluginBase`.
     /// - [`ErrorKind::Refused`] when a call declines (`setIoMode` may answer `kNotImplemented`; `initialize` of

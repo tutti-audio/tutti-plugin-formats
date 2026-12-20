@@ -773,3 +773,25 @@ fn the_raw_factory_is_the_modules_own_and_the_module_keeps_working() {
     assert_ne!(raw.as_ptr() as usize, 0);
     assert_eq!(module.factory(marker()).class_infos().unwrap().len(), 4);
 }
+
+#[test]
+fn a_plugin_names_the_class_it_was_created_from_in_every_state() {
+    let lib = Lib::new();
+    let module = lib.open();
+    let factory = module.factory(marker());
+    let listed = factory
+        .class_info(&class(INSTRUMENT_CLASS))
+        .unwrap()
+        .expect("the factory lists the class");
+    assert_ne!(listed.id, class(GAIN_CLASS), "the two classes differ");
+    let plugin = factory
+        .create_plugin(&class(INSTRUMENT_CLASS), &host(), None)
+        .unwrap();
+    assert_eq!(plugin.class_id(), &class(INSTRUMENT_CLASS));
+    assert_eq!(plugin.class_info(), &listed);
+    let plugin = plugin.configure::<f32>(setup()).unwrap();
+    assert_eq!(plugin.class_info(), &listed);
+    let (events, changes) = capacities();
+    let (plugin, _processor) = plugin.activate(events, changes).unwrap();
+    assert_eq!(plugin.class_id(), &class(INSTRUMENT_CLASS));
+}
