@@ -161,6 +161,15 @@ unsafe impl Send for PluginPtr {}
 // SAFETY: as above.
 unsafe impl Sync for PluginPtr {}
 
+/// A `getTailSamples` answer as a [`Tail`].
+fn tail_of(raw: u32) -> Tail {
+    match raw {
+        0 => Tail::None,
+        u32::MAX => Tail::Unbounded,
+        n => Tail::Finite(Samples::new(n as usize)),
+    }
+}
+
 /// The most buses of one media type and direction the binding reads from a plugin.
 const MAX_BUSES: usize = 4096;
 
@@ -1493,11 +1502,7 @@ impl Plugin<SetUp> {
     #[must_use]
     pub fn tail(&self) -> Tail {
         // SAFETY: `[UI-thread & Setup Done]`.
-        match unsafe { self.inner.processor().getTailSamples() } {
-            0 => Tail::None,
-            u32::MAX => Tail::Unbounded,
-            n => Tail::Finite(Samples::new(n as usize)),
-        }
+        tail_of(unsafe { self.inner.processor().getTailSamples() })
     }
 
     /// What the plugin needs of the process context, `None` when it has no `IProcessContextRequirements`.
@@ -1601,6 +1606,14 @@ impl Plugin<Active> {
     /// [`ErrorKind::Malformed`] for a latency no `Latency` holds.
     pub fn latency(&self) -> Result<Latency, Error> {
         self.inner.latency()
+    }
+
+    /// The plugin's tail (`getTailSamples`): `0` is none, `u32::MAX` is unbounded. It can change with the
+    /// parameters: read it again after a change.
+    #[must_use]
+    pub fn tail(&self) -> Tail {
+        // SAFETY: `[UI-thread & Setup Done]`.
+        tail_of(unsafe { self.inner.processor().getTailSamples() })
     }
 
     /// The arrangement of an audio bus, from the layout read at activation.
@@ -1843,6 +1856,14 @@ impl AudioThread<'_> {
         )?;
         self.guard.processing = false;
         Ok(())
+    }
+
+    /// The plugin's tail (`getTailSamples`), asked on the audio thread: `0` is none, `u32::MAX` is unbounded.
+    /// The call is the plugin's, made between blocks, never during one: it is the plugin's own cheap reading.
+    #[must_use]
+    pub fn tail(&self) -> Tail {
+        // SAFETY: as in `start_processing`.
+        tail_of(unsafe { self.role.plugin.com().getTailSamples() })
     }
 
     /// Processes one block.

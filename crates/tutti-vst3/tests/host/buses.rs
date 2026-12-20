@@ -274,7 +274,7 @@ fn latency_and_tail_are_read_when_asked() {
     assert_eq!(plugin.tail(), Tail::Unbounded);
     lib.set_latency(7);
     lib.set_tail(1);
-    let (activated, _processor) = {
+    let (activated, mut processor) = {
         let mut plugin = plugin;
         plugin.activate_default_buses().unwrap();
         let (events, changes) = capacities();
@@ -285,6 +285,13 @@ fn latency_and_tail_are_read_when_asked() {
         latency(7),
         "the active plugin reads it too"
     );
+    assert_eq!(activated.tail(), Tail::Finite(Samples::new(1)));
+    let audio = processor.enter().unwrap();
+    assert_eq!(audio.tail(), Tail::Finite(Samples::new(1)));
+    lib.set_tail(0);
+    assert_eq!(audio.tail(), Tail::None, "the audio thread reads it afresh");
+    drop(audio);
+    assert_eq!(activated.tail(), Tail::None);
 }
 
 #[test]
