@@ -516,19 +516,31 @@ pub(crate) fn transport_to_c(
 /// The largest count of `1 / 2^31` that an `f64` holds exactly.
 const EXACT_RAW: i64 = 1 << 53;
 
+/// `raw / 2^31` beats, exactly: `None` for a count past 2^53, which an `f64` would round.
+pub(crate) fn beat_exact(raw: i64) -> Option<Beat> {
+    (raw.unsigned_abs() <= EXACT_RAW as u64).then(|| Beat::round_from(BeatTime::from_raw(raw)))
+}
+
+/// `raw / 2^31` seconds, exactly: `None` for a count past 2^53.
+pub(crate) fn seconds_exact(raw: i64) -> Option<Seconds> {
+    (raw.unsigned_abs() <= EXACT_RAW as u64).then(|| Seconds::round_from(SecTime::from_raw(raw)))
+}
+
+/// `raw / 2^31` beats as a length, exactly: `None` for a count past 2^53 or a negative one.
+#[cfg(feature = "unstable-drafts")]
+pub(crate) fn beat_length_exact(raw: i64) -> Option<tutti_units::BeatDuration> {
+    (raw >= 0).then_some(())?;
+    beat_exact(raw).map(|b| tutti_units::BeatDuration::new(b.get()))
+}
+
 /// The [`Transport`] of a plugin's `clap_event_transport`; `None` when a field the flags make valid is
 /// outside what the types hold: a count past 2^53 (it would round), a tempo that is not positive and finite,
 /// a `tempo_inc` that is not finite, a time signature with a zero number, or a loop that ends before it
 /// starts. A field of a flag that is not set is not read.
 pub(crate) fn transport_from_c(e: &clap_event_transport) -> Option<Transport> {
     let has = |bit: u32| e.flags & bit != 0;
-    let beat = |raw: i64| {
-        (raw.unsigned_abs() <= EXACT_RAW as u64).then(|| Beat::round_from(BeatTime::from_raw(raw)))
-    };
-    let sec = |raw: i64| {
-        (raw.unsigned_abs() <= EXACT_RAW as u64)
-            .then(|| Seconds::round_from(SecTime::from_raw(raw)))
-    };
+    let beat = beat_exact;
+    let sec = seconds_exact;
     let loop_active = has(CLAP_TRANSPORT_IS_LOOP_ACTIVE);
     let tempo = if has(CLAP_TRANSPORT_HAS_TEMPO) {
         Some(Tempo::new(Bpm::new(e.tempo)?).with_increment(TempoIncrement::new(e.tempo_inc)?))

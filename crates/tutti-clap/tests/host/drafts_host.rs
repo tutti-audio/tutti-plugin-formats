@@ -2,19 +2,19 @@
 //! host answers.
 
 use tutti_clap::ErrorKind;
+use tutti_clap::events::{SignatureNumber, TimeSignature};
 use tutti_clap::ext::mini_curve_display::{CurveHints, CurveKind, MiniCurveChanged};
 use tutti_clap::ext::resource_directory::{DirectoryAccess, DirectoryAccesses};
 use tutti_clap::ext::transport_control::TransportRequest;
 use tutti_clap::ext::triggers::{TriggerClear, TriggerRescan};
 use tutti_clap::ext::tuning::{HostTuning, HostTuningPool, TuningInfo};
 use tutti_clap::ext::undo::UndoEvent;
-use tutti_clap::fixedpoint::BeatTime;
 use tutti_clap::host::{Changed, HostEvent, HostExtensions, Hover, Requests};
 use tutti_clap::id::Id;
 use tutti_clap_test_plugin::drafts::{DRAFT_HOST_EXTS, ext, kind, mode, op};
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_units::{Losses, ParamId, Samples};
+use tutti_units::{Beat, BeatDuration, Bpm, Losses, ParamId, Samples};
 
 use crate::events::block;
 use crate::fixture::{FRAMES, INSTRUMENT, Lib, activate, host, make_with};
@@ -120,14 +120,14 @@ fn every_transport_request_queues_what_the_plugin_asked() {
         (
             op::TRANSPORT_JUMP,
             3 << 30,
-            TransportRequest::Jump(BeatTime::from_raw(3 << 30)),
+            TransportRequest::Jump(Beat::new(1.5)),
         ),
         (
             op::TRANSPORT_LOOP_REGION,
             1 << 31,
             TransportRequest::LoopRegion {
-                start: BeatTime::from_raw(1 << 31),
-                duration: BeatTime::from_raw(2 << 31),
+                start: Beat::new(1.0),
+                duration: BeatDuration::new(2.0),
             },
         ),
         (op::TRANSPORT_TOGGLE_LOOP, 0, TransportRequest::ToggleLoop),
@@ -142,17 +142,74 @@ fn every_transport_request_queues_what_the_plugin_asked() {
             0,
             TransportRequest::ToggleRecord,
         ),
-        (op::TRANSPORT_TEMPO, 12_345, TransportRequest::Tempo(123.45)),
+        (
+            op::TRANSPORT_TEMPO,
+            12_345,
+            TransportRequest::Tempo(Bpm::new(123.45).unwrap()),
+        ),
         (
             op::TRANSPORT_TIME_SIGNATURE,
             7 << 16 | 8,
-            TransportRequest::TimeSignature(7, 8),
+            TransportRequest::TimeSignature(TimeSignature::new(
+                SignatureNumber::new(7).unwrap(),
+                SignatureNumber::new(8).unwrap(),
+            )),
         ),
     ];
     for (operation, arg, expected) in cases {
         assert_eq!(transport(&lib, &mut plugin, operation, arg), expected);
     }
     assert_eq!(plugin.host_events().next(), None);
+}
+
+#[test]
+fn a_request_the_types_cannot_hold_is_dropped_and_counted_never_rounded_or_clamped() {
+    let lib = lib();
+    let mut plugin = make_with(
+        &lib,
+        &host().with_extensions(HostExtensions::TRANSPORT_CONTROL),
+        INSTRUMENT,
+        None,
+    );
+    let edge = 1i64 << 53;
+    // A position past 2^53 units; a loop that starts or is as long (twice the start) past it or that is
+    // negative; a tempo of 0 or below; a time signature with a 0 number.
+    let refused = [
+        (op::TRANSPORT_JUMP, edge + 1),
+        (op::TRANSPORT_JUMP, -edge - 1),
+        (op::TRANSPORT_LOOP_REGION, edge / 2 + 1),
+        (op::TRANSPORT_LOOP_REGION, -1),
+        (op::TRANSPORT_TEMPO, 0),
+        (op::TRANSPORT_TEMPO, -12_000),
+        (op::TRANSPORT_TIME_SIGNATURE, 4),
+        (op::TRANSPORT_TIME_SIGNATURE, 4 << 16),
+    ];
+    for (n, (operation, arg)) in refused.into_iter().enumerate() {
+        lib.host_call(1, operation, arg);
+        assert_eq!(plugin.host_events().next(), None, "{operation} {arg}");
+        assert_eq!(
+            plugin.counts().host_events_lost,
+            Losses::lost(u64::try_from(n).unwrap() + 1),
+            "{operation} {arg}"
+        );
+    }
+    // The edges that fit are exact: 2^53 units is 2^22 beats.
+    assert_eq!(
+        transport(&lib, &mut plugin, op::TRANSPORT_JUMP, edge),
+        TransportRequest::Jump(Beat::new(4_194_304.0))
+    );
+    assert_eq!(
+        transport(&lib, &mut plugin, op::TRANSPORT_JUMP, -edge),
+        TransportRequest::Jump(Beat::new(-4_194_304.0))
+    );
+    assert_eq!(
+        transport(&lib, &mut plugin, op::TRANSPORT_LOOP_REGION, 0),
+        TransportRequest::LoopRegion {
+            start: Beat::new(0.0),
+            duration: BeatDuration::new(0.0),
+        },
+        "an empty loop"
+    );
 }
 
 #[test]

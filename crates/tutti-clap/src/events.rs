@@ -738,9 +738,7 @@ impl<'de, T: serde::Deserialize<'de> + PartialOrd + Copy> serde::Deserialize<'de
 /// A position is a [`Beat`], which is a quarter note whatever the time signature. `events.h` says only
 /// "position in beats" (`song_pos_beats`) and "start pos of the current bar" (`bar_start`) and
 /// `fixedpoint.h` "beat time", and gives no unit; a beat is read as a quarter note, as VST3's
-/// `projectTimeMusic` (`tutti_vst3`'s `QuarterNotes`) and clap-wrapper, which copies one to the other, do.
-/// `QuarterNotes` is `tutti_vst3`'s own type, which this crate cannot name, so the same concept is a
-/// [`Beat`] here.
+/// `projectTimeMusic` (a `Beat` in `tutti_vst3` too) and clap-wrapper, which copies one to the other, do.
 ///
 /// # Examples
 ///

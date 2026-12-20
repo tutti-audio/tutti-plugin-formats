@@ -31,19 +31,20 @@ use clap_sys::host::clap_host;
 use clap_sys::id::{CLAP_INVALID_ID, clap_id};
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_units::Samples;
+use tutti_units::{Bpm, Samples};
 
 use super::{
     HostBlock, app_trait, block, bounded_text, main_state, queue_command, queue_command_sized,
     raise, raise_bits, text_bytes, wake,
 };
+use crate::codec::{beat_exact, beat_length_exact};
+use crate::events::{SignatureNumber, TimeSignature};
 use crate::ext::mini_curve_display::CurveHints;
 use crate::ext::resource_directory::DirectoryAccess;
 use crate::ext::transport_control::TransportRequest;
 use crate::ext::triggers::TriggerClear;
 use crate::ext::undo::{Delta, UndoEvent};
 use crate::ext::write_field;
-use crate::fixedpoint::BeatTime;
 use crate::host::{Changed, HostEvent, HostExtensions};
 use crate::id::Id;
 use crate::shared::{FLUSH_EVENTS, Shared, Word};
@@ -236,9 +237,7 @@ unsafe extern "C" fn request_toggle_record(host: *const clap_host) {
 }
 
 unsafe extern "C" fn request_jump(host: *const clap_host, position: clap_beattime) {
-    transport(host, || {
-        Some(TransportRequest::Jump(BeatTime::from_raw(position)))
-    });
+    transport(host, || beat_exact(position).map(TransportRequest::Jump));
 }
 
 unsafe extern "C" fn request_loop_region(
@@ -248,8 +247,8 @@ unsafe extern "C" fn request_loop_region(
 ) {
     transport(host, || {
         Some(TransportRequest::LoopRegion {
-            start: BeatTime::from_raw(start),
-            duration: BeatTime::from_raw(duration),
+            start: beat_exact(start)?,
+            duration: beat_length_exact(duration)?,
         })
     });
 }
@@ -263,14 +262,15 @@ unsafe extern "C" fn request_record(host: *const clap_host, recording: bool) {
 }
 
 unsafe extern "C" fn request_tempo(host: *const clap_host, tempo: f64) {
-    transport(host, || {
-        (tempo.is_finite() && tempo > 0.0).then_some(TransportRequest::Tempo(tempo))
-    });
+    transport(host, || Bpm::new(tempo).map(TransportRequest::Tempo));
 }
 
 unsafe extern "C" fn request_time_signature(host: *const clap_host, num: u16, denom: u16) {
     transport(host, || {
-        (num != 0 && denom != 0).then_some(TransportRequest::TimeSignature(num, denom))
+        Some(TransportRequest::TimeSignature(TimeSignature::new(
+            SignatureNumber::new(num)?,
+            SignatureNumber::new(denom)?,
+        )))
     });
 }
 

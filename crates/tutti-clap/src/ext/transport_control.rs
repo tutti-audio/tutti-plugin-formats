@@ -18,8 +18,12 @@
 //!
 //! The requests share the bounded host-event queue
 //! ([`Host::with_command_capacity`](crate::host::Host::with_command_capacity)): a request that finds it
-//! full, a tempo that is not finite or not above 0, and a time signature with a 0 numerator or denominator
-//! are dropped and counted in [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost).
+//! full, a tempo that is not finite or not above 0, a time signature with a 0 numerator or denominator, a
+//! position or a loop length whose fixed-point count is past 2^53 (an `f64` would round it) and a negative loop
+//! length are dropped and counted in [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost).
+//!
+//! A position is a [`Beat`] and a loop length a [`BeatDuration`]: `clap_beattime` is read as `count / 2^31`
+//! beats, exactly for a count of at most 2^53, like the transport event's.
 //!
 //! # Examples
 //!
@@ -42,7 +46,9 @@
 //! # let _ = transport;
 //! ```
 
-use crate::fixedpoint::BeatTime;
+use tutti_units::{Beat, BeatDuration, Bpm};
+
+use crate::events::TimeSignature;
 
 /// A transport request (`clap_host_transport_control`), as [`HostEvent::Transport`] carries it.
 ///
@@ -62,13 +68,13 @@ pub enum TransportRequest {
     /// What most hosts' space bar does.
     TogglePlay,
     /// Jump to a position, without starting.
-    Jump(BeatTime),
+    Jump(Beat),
     /// Set the loop region.
     LoopRegion {
         /// Where the loop starts.
-        start: BeatTime,
-        /// How long the loop is.
-        duration: BeatTime,
+        start: Beat,
+        /// How long the loop is: not negative.
+        duration: BeatDuration,
     },
     /// Toggle looping.
     ToggleLoop,
@@ -78,12 +84,11 @@ pub enum TransportRequest {
     Record(bool),
     /// Toggle recording.
     ToggleRecord,
-    /// Set the tempo in beats per minute, as the plugin gave it. The binding's own rule, which
-    /// transport-control.h does not state: only a finite tempo above 0 is queued; any other is dropped and
-    /// counted in [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost).
-    Tempo(f64),
-    /// Set the time signature, numerator and denominator, as in the transport event. The binding's own rule,
-    /// which transport-control.h does not state: a request with a 0 numerator or denominator is dropped and
-    /// counted like a bad tempo.
-    TimeSignature(u16, u16),
+    /// Set the tempo. The binding's own rule, which transport-control.h does not state: only a tempo that is
+    /// finite and above 0 (a [`Bpm`]) is queued; any other is dropped and counted in
+    /// [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost).
+    Tempo(Bpm),
+    /// Set the time signature, as in the transport event. The binding's own rule, which transport-control.h
+    /// does not state: a request with a 0 numerator or denominator is dropped and counted like a bad tempo.
+    TimeSignature(TimeSignature),
 }
