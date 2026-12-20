@@ -72,6 +72,7 @@
 mod archive;
 mod assertion;
 mod audio;
+mod content;
 mod controller;
 mod counts;
 pub mod error;
@@ -89,6 +90,10 @@ mod value;
 pub use archive::{ArchiveInfo, RestoreFilter, StoreFilter};
 pub use assertion::{AssertCounts, AssertMode, Assertion};
 pub use audio::{AudioAccess, AudioBuffers, AudioReader, ReadError, ReadFailure, ReaderFormat};
+pub use content::{
+    Availability, BarSignature, Chord, ContentEvent, ContentGrade, ContentReader, ContentTarget,
+    KeySignature, Note, TempoEntry, Tuning,
+};
 pub use controller::{BoundValue, DocumentController, Edit};
 pub use counts::Counts;
 pub use error::{CloseError, CreateError, Error, ErrorKind};

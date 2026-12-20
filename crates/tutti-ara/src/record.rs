@@ -126,7 +126,7 @@ pub(crate) struct RegionMeta {
 }
 
 /// Everything the binding tracks of the model.
-pub(crate) struct Tables {
+pub struct Tables {
     pub(crate) contexts: ObjectTable<MusicalContextId, ContextMeta>,
     pub(crate) sequences: ObjectTable<RegionSequenceId, SequenceMeta>,
     pub(crate) sources: ObjectTable<AudioSourceId, SourceMeta>,
@@ -137,6 +137,12 @@ pub(crate) struct Tables {
     /// The persistent ids of the audio sources and of the audio modifications: each unique within its kind.
     pub(crate) source_persistent_ids: HashSet<PersistentIdBuf>,
     pub(crate) modification_persistent_ids: HashSet<PersistentIdBuf>,
+}
+
+impl std::fmt::Debug for Tables {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tables").finish_non_exhaustive()
+    }
 }
 
 impl Tables {

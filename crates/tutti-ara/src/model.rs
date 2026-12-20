@@ -57,7 +57,7 @@ fn busy(call: &'static str, what: &str, count: u32, dependents: &str) -> Error {
 }
 
 /// The range of a content change as the pointer the plug-in reads, after the header's rule for it.
-fn range_raw<D>(
+pub(crate) fn range_raw<D>(
     call: &'static str,
     range: Option<TimeRange<D>>,
 ) -> Result<Option<sys::ARAContentTimeRange>, Error> {
@@ -78,7 +78,9 @@ fn range_raw<D>(
         .transpose()
 }
 
-fn range_ptr(range: &Option<sys::ARAContentTimeRange>) -> *const sys::ARAContentTimeRange {
+pub(crate) fn range_ptr(
+    range: &Option<sys::ARAContentTimeRange>,
+) -> *const sys::ARAContentTimeRange {
     range.as_ref().map_or(std::ptr::null(), std::ptr::from_ref)
 }
 
@@ -1235,6 +1237,7 @@ impl DocumentController {
 pub(crate) fn set_access(record: &Record, id: AudioSourceId, enable: bool) -> Result<(), Error> {
     const CALL: &str = "set the audio source's samples access";
     record.ensure_open(CALL)?;
+    record.ensure_no_readers(CALL)?;
     let (controller, call) = callback!(record, CALL, enableAudioSourceSamplesAccess)?;
     let (plugin_ref, before) = {
         let mut tables = record.tables.lock();

@@ -238,12 +238,14 @@ impl DocumentController {
     ///
     /// # Errors
     ///
-    /// [`Busy`](ErrorKind::Busy) while the record shows an open cycle (a guard was forgotten),
+    /// [`Busy`](ErrorKind::Busy) while the record shows an open cycle or an open content reader (a guard was
+    /// forgotten),
     /// [`Gone`](ErrorKind::Gone) for a controller that is closing.
     pub fn edit(&mut self) -> Result<Edit<'_>, Error> {
         const CALL: &str = "begin editing";
         let record = &self.record;
         record.ensure_open(CALL)?;
+        record.ensure_no_readers(CALL)?;
         let (controller, begin) = callback!(record, CALL, beginEditing)?;
         if record.editing.swap(true, Ordering::AcqRel) {
             return Err(Error::new(

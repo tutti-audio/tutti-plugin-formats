@@ -11,16 +11,16 @@ use tutti_units::Seconds;
 
 use crate::rig::*;
 
-const SOURCE: AudioSourceId = AudioSourceId::new(1);
-const MODIFICATION: AudioModificationId = AudioModificationId::new(1);
-const REGION: PlaybackRegionId = PlaybackRegionId::new(1);
+pub(crate) const SOURCE: AudioSourceId = AudioSourceId::new(1);
+pub(crate) const MODIFICATION: AudioModificationId = AudioModificationId::new(1);
+pub(crate) const REGION: PlaybackRegionId = PlaybackRegionId::new(1);
 
-fn services() -> HostServices {
+pub(crate) fn services() -> HostServices {
     builder().with_model_updates().build()
 }
 
 /// A controller with a source, a modification and a region, whose host refs the plug-in recorded.
-fn graph(
+pub(crate) fn graph(
     plug: &Plug,
     services: HostServices,
 ) -> (tutti_ara::Initialized, tutti_ara::DocumentController) {
