@@ -27,8 +27,9 @@
 //! A plugin built on the SDK's base classes answers `kNotImplemented` from a state call it does not use
 //! (`vstcomponent.cpp`, `vsteditcontroller.cpp`), and the SDK's own preset code accepts it for all four calls.
 //! So it is success with nothing stored: a save that gets it writes whatever the plugin wrote (nothing),
-//! and a load whose blob is empty never calls the plugin for that part. `kResultFalse` and every other code is
-//! [`ErrorKind::Refused`]. A component that stores nothing is not an error, and an empty blob is a legal state.
+//! and a load whose blob is empty never calls the plugin for that part. Every other answer but `kResultOk` is an
+//! error whose kind follows the answer (see [Errors](#errors)). A component that stores nothing is not an
+//! error, and an empty blob is a legal state.
 //!
 //! # The stream
 //!
@@ -38,7 +39,10 @@
 //! `tell` and `getStreamSize` count from where the blob starts. A save needs `Write + Seek` for that reason
 //! (a `Vec<u8>` is not `Seek`: wrap it in a `Cursor`). A [`StateContext`] makes the stream answer
 //! `IStreamAttributes`, so the plugin can tell a project from a preset:
-//! [`in_context`](PluginState::in_context) gives a view that passes one.
+//! [`in_context`](PluginState::in_context) gives a view that passes one. Every stream is lent to the plugin for
+//! one call: when the call returns it is inert (it answers `kResultFalse` and never reaches the app's value),
+//! and it is parked, never freed, while the module lives (see
+//! [`Plugin::parked_objects`](crate::plugin::Plugin::parked_objects)).
 //!
 //! The loaded blobs are read to the end of their readers, once, and replayed from memory, so a plugin may
 //! seek in what it reads and the app's reader needs no `Seek`. A reader holding more than one state is
@@ -56,14 +60,18 @@
 //!
 //! Every call fails with [`Operation::StateSave`] or [`Operation::StateLoad`]: [`ErrorKind::Io`] (with the
 //! `io::Error` as its source) and [`ErrorKind::Panicked`] are the app's reader or writer, [`ErrorKind::Refused`]
-//! is the plugin's answer, [`ErrorKind::Malformed`] the plugin misusing the stream (a negative count, a
-//! null buffer, a call from inside the writer, a call from another thread, a read of a save stream), and
+//! is the plugin's answer `kResultFalse`, `kInvalidArgument` or `kInternalError` ([`ErrorKind::Unsupported`] for
+//! `kNoInterface`, [`ErrorKind::WrongState`] for `kNotInitialized`, [`ErrorKind::OutOfMemory`] for
+//! `kOutOfMemory`, [`ErrorKind::Malformed`] for a code no header defines; the `tresult` stays on the error),
+//! [`ErrorKind::Malformed`] the plugin misusing the stream (a negative count, a
+//! null buffer, a call from another thread, a read of a save stream, a write to a load stream), and
 //! [`ErrorKind::InvalidInput`] the app's argument (a controller blob for a single-component plugin, a blob
 //! over [`MAX_BLOB_LEN`]). A seek before the blob's start is not a failure: the plugin gets
 //! `kInvalidArgument`. The first failure of the stream is the cause, whatever the
 //! plugin answered after it.
 //!
-//! A load that fails after the component took its blob leaves the plugin with the part that was loaded.
+//! A load that fails after the component took its blob leaves the plugin with the part that was loaded. A load
+//! whose reader fails, panics or is too long fails before the plugin is called, and leaves it as it was.
 //!
 //! # Examples
 //!
@@ -94,6 +102,9 @@
 //! [`Plugin::has_separate_controller`]: crate::plugin::Plugin::has_separate_controller
 //! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
 //! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
+//! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
+//! [`ErrorKind::WrongState`]: crate::ErrorKind::WrongState
+//! [`ErrorKind::OutOfMemory`]: crate::ErrorKind::OutOfMemory
 //! [`ErrorKind::Io`]: crate::ErrorKind::Io
 //! [`ErrorKind::Panicked`]: crate::ErrorKind::Panicked
 //! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
@@ -301,9 +312,10 @@ impl<'a, C: Main> PluginState<'a, C> {
     ///
     /// # Errors
     ///
-    /// See the [module docs](self#errors): [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for `out`,
-    /// [`ErrorKind::Refused`] when the plugin answers `kResultFalse` or any code but `kResultOk` and
-    /// `kNotImplemented`.
+    /// With [`Operation::StateSave`]; see the [module docs](self#errors): [`ErrorKind::Io`] or
+    /// [`ErrorKind::Panicked`] for `out`, [`ErrorKind::Malformed`] when the plugin misuses the stream,
+    /// [`ErrorKind::Refused`] (or the kind the answer names) when the plugin answers anything but `kResultOk`
+    /// and `kNotImplemented`.
     pub fn save_component(&self, out: &mut (impl Write + Seek)) -> Result<(), Error> {
         self.save(Blob::Component, out)
     }
@@ -312,7 +324,8 @@ impl<'a, C: Main> PluginState<'a, C> {
     ///
     /// # Errors
     ///
-    /// As [`save_component`](Self::save_component), and [`ErrorKind::InvalidInput`] when the plugin has no
+    /// As [`save_component`](Self::save_component) (`getState` of the controller), and
+    /// [`ErrorKind::InvalidInput`] when the plugin has no
     /// separate controller ([`Plugin::has_separate_controller`](crate::plugin::Plugin::has_separate_controller)):
     /// a single-component plugin has one state, and the plugin is not called.
     pub fn save_controller(&self, out: &mut (impl Write + Seek)) -> Result<(), Error> {
@@ -366,17 +379,18 @@ impl<'a, C: Main> PluginState<'a, C> {
     /// its end and given to `IEditController::setState`.
     ///
     /// An empty blob never calls the plugin for its part (an empty component blob skips `setComponentState`
-    /// too). A blob longer than [`MAX_BLOB_LEN`] is [`ErrorKind::InvalidInput`]. Both readers are read before the plugin is called,
-    /// so a failing reader leaves the plugin as it was. A single-component plugin takes the component's blob
-    /// with `setState` only.
+    /// too). A blob longer than [`MAX_BLOB_LEN`] is [`ErrorKind::InvalidInput`]. Both readers are read before
+    /// the plugin is called, so a failing reader leaves the plugin as it was. A single-component plugin takes
+    /// the component's blob with `setState` only.
     ///
     /// # Errors
     ///
-    /// See the [module docs](self#errors): [`ErrorKind::InvalidInput`] without calling the plugin when
-    /// `controller` is given and the plugin has no separate controller, or a blob is over [`MAX_BLOB_LEN`];
-    /// [`ErrorKind::Io`] or
-    /// [`ErrorKind::Panicked`] for a reader; [`ErrorKind::Refused`] when the plugin answers `kResultFalse`
-    /// or any code but `kResultOk` and `kNotImplemented`.
+    /// With [`Operation::StateLoad`]; see the [module docs](self#errors): [`ErrorKind::InvalidInput`] without calling
+    /// the plugin when `controller` is given and the plugin has no separate controller, or a blob is over
+    /// [`MAX_BLOB_LEN`]; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for a reader (the plugin is not called);
+    /// [`ErrorKind::Malformed`] when the plugin misuses the stream; [`ErrorKind::Refused`] (or the kind the
+    /// answer names) when the plugin answers anything but `kResultOk` and `kNotImplemented`. The first call to
+    /// fail ends the load: a component that refuses its blob is not followed by the controller.
     pub fn load(
         &self,
         component: &mut dyn Read,

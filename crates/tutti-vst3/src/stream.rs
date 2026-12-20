@@ -3,7 +3,7 @@
 //!
 //! The streams are private: [`PluginState`](crate::ext::state::PluginState) builds an `IBStream` over the
 //! caller's value for the length of one call, with an optional
-//! [`StateContext`](crate::ext::state::StateContext) that makes it answer `IStreamAttributes`.
+//! [`StateContext`] that makes it answer `IStreamAttributes`.
 //!
 //! # The stream
 //!
@@ -21,7 +21,7 @@
 //! failure of the stream, as the source of the operation's [`Error`]; `Interrupted` is retried; a panic in the
 //! app's code is caught, answers `kResultFalse` and ends the stream; after a failure every later call fails
 //! without reaching the app's value. A plugin that uses the stream from another thread, passes it a negative
-//! count or a null buffer, calls it from inside the writer, reads a write stream or writes a read stream
+//! count or a null buffer, reads a write stream or writes a read stream
 //! breaks the contract: the operation fails with [`ErrorKind::Malformed`]. `setStreamSize` answers
 //! `kResultFalse`: a `Write + Seek` cannot resize. The app's `Read` is given zeroed buffers, never the
 //! plugin's memory.
