@@ -248,6 +248,13 @@ mod loom_tests {
 
     /// The audio thread reads the slot while the main thread removes it: the reader sees either no value or
     /// the whole value, and the value is never dropped while a reader holds it.
+    ///
+    /// This model rests on the two `fence(SeqCst)` calls of `get` and `remove` (the store-load pair: the
+    /// reader's increment before its pointer load, the remover's null swap before its count load). It is meant
+    /// to FAIL when the fence in `get` or in `remove` is deleted. A loom release that models `fence(SeqCst)`
+    /// as less than a full fence would let it pass without them; CI's mutation run (delete the fence, expect a
+    /// failure here) is the check that it does not, and a pass with a fence removed means this model proves
+    /// nothing about the pair.
     #[test]
     fn loom_a_removed_value_is_never_freed_under_a_reader() {
         loom::model(|| {
@@ -300,6 +307,56 @@ mod loom_tests {
             };
             assert!(table.install(41u32).is_ok());
             reader.join().unwrap();
+        });
+    }
+
+    /// A slot is emptied and filled again while a reader straddles both: the reader sees no value, the first
+    /// value or the second, whole, and neither is dropped while it holds it.
+    #[test]
+    fn loom_a_reused_slot_is_seen_whole_and_never_freed_under_a_straddling_reader() {
+        loom::model(|| {
+            let first = Arc::new(AtomicBool::new(false));
+            let second = Arc::new(AtomicBool::new(false));
+            let table = Arc::new(Table::new(1));
+            assert!(
+                table
+                    .install(Probe {
+                        dropped: Arc::clone(&first),
+                        value: 1,
+                    })
+                    .is_ok()
+            );
+            let reader = {
+                let table = Arc::clone(&table);
+                let first = Arc::clone(&first);
+                let second = Arc::clone(&second);
+                thread::spawn(move || {
+                    if let Some(held) = table.get(0) {
+                        let probe: &Probe = &held;
+                        let own = match probe.value {
+                            1 => &first,
+                            2 => &second,
+                            other => panic!("a value that was never installed: {other}"),
+                        };
+                        assert!(!own.load(Ordering::SeqCst), "freed under its reader");
+                        thread::yield_now();
+                        assert!(!own.load(Ordering::SeqCst), "freed under its reader");
+                    }
+                })
+            };
+            drop(table.remove(0));
+            assert!(first.load(Ordering::SeqCst));
+            assert!(
+                table
+                    .install(Probe {
+                        dropped: Arc::clone(&second),
+                        value: 2,
+                    })
+                    .is_ok()
+            );
+            drop(table.remove(0));
+            reader.join().unwrap();
+            assert!(second.load(Ordering::SeqCst));
         });
     }
 }

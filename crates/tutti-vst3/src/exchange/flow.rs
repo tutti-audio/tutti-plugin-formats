@@ -46,7 +46,9 @@ pub(crate) enum Misuse {
 pub(crate) struct Flow {
     states: Box<[AtomicU8]>,
     ring: Box<[AtomicU32]>,
-    /// Ids pushed, by the audio thread.
+    /// Ids pushed, by the audio thread. The two counters wrap (a 32-bit `usize` wraps after 2^32 sends):
+    /// only their difference and their value modulo the ring's length are read, and both sides read the
+    /// same counter value for the same id.
     tail: AtomicUsize,
     /// Ids taken, by the control side.
     head: AtomicUsize,
@@ -59,12 +61,17 @@ impl Flow {
     ///
     /// When `blocks` is 0.
     pub(crate) fn new(blocks: u32) -> Self {
+        Self::starting_at(blocks, 0)
+    }
+
+    /// A flow whose counters start at `count`: the same as `new` but for where the counters wrap.
+    fn starting_at(blocks: u32, count: usize) -> Self {
         assert!(blocks > 0, "a queue has at least one block");
         Self {
             states: (0..blocks).map(|_| AtomicU8::new(FREE)).collect(),
             ring: (0..blocks).map(|_| AtomicU32::new(0)).collect(),
-            tail: AtomicUsize::new(0),
-            head: AtomicUsize::new(0),
+            tail: AtomicUsize::new(count),
+            head: AtomicUsize::new(count),
         }
     }
 
@@ -77,10 +84,14 @@ impl Flow {
     /// one pass over the states.
     pub(crate) fn lock(&self) -> Option<u32> {
         self.states.iter().enumerate().find_map(|(id, state)| {
-            state
-                .compare_exchange(FREE, LOCKED, Ordering::Acquire, Ordering::Relaxed)
-                .is_ok()
-                .then_some(id as u32)
+            // A plain load first: a state that is not free is passed without asking for the cache line
+            // exclusively. Only this thread takes a block out of *free*, so a free state read here stays
+            // free until the compare-exchange (which carries the `Acquire` of the hand-over).
+            (state.load(Ordering::Relaxed) == FREE
+                && state
+                    .compare_exchange(FREE, LOCKED, Ordering::Acquire, Ordering::Relaxed)
+                    .is_ok())
+            .then_some(id as u32)
         })
     }
 
@@ -102,7 +113,7 @@ impl Flow {
             let tail = self.tail.load(Ordering::Relaxed);
             self.ring[tail % self.ring.len()].store(id, Ordering::Relaxed);
             state.store(READY, Ordering::Relaxed);
-            self.tail.store(tail + 1, Ordering::Release);
+            self.tail.store(tail.wrapping_add(1), Ordering::Release);
         } else {
             state.store(FREE, Ordering::Release);
         }
@@ -114,10 +125,10 @@ impl Flow {
     pub(crate) fn take_ready(&self, mut f: impl FnMut(u32)) -> usize {
         let tail = self.tail.load(Ordering::Acquire);
         let mut head = self.head.load(Ordering::Relaxed);
-        let taken = tail - head;
+        let taken = tail.wrapping_sub(head);
         while head != tail {
             f(self.ring[head % self.ring.len()].load(Ordering::Relaxed));
-            head += 1;
+            head = head.wrapping_add(1);
         }
         self.head.store(head, Ordering::Relaxed);
         taken
@@ -133,7 +144,7 @@ impl Flow {
     /// How many sent blocks the control side has not taken yet.
     pub(crate) fn pending(&self) -> usize {
         let tail = self.tail.load(Ordering::Acquire);
-        tail.saturating_sub(self.head.load(Ordering::Relaxed))
+        tail.wrapping_sub(self.head.load(Ordering::Relaxed))
     }
 }
 
@@ -182,6 +193,26 @@ mod tests {
         assert_eq!(taken, [2, 0, 3, 1]);
         assert_eq!(flow.pending(), 0);
         assert_eq!(flow.take_ready(|_| panic!("nothing is left")), 0);
+    }
+
+    #[test]
+    fn the_counters_wrap_past_the_largest_usize_with_the_ring_in_step() {
+        // A ring of 3 does not divide 2^N: the slot of a counter value is the same on both sides.
+        let flow = Flow::starting_at(3, usize::MAX - 2);
+        for round in 0..8u32 {
+            let ids: Vec<u32> = (0..3).map(|_| flow.lock().unwrap()).collect();
+            for &id in &ids {
+                flow.release(id, true).unwrap();
+            }
+            assert_eq!(flow.pending(), 3, "round {round}");
+            let mut taken = Vec::new();
+            assert_eq!(flow.take_ready(|id| taken.push(id)), 3);
+            assert_eq!(taken, ids, "round {round}");
+            assert_eq!(flow.pending(), 0);
+            for id in ids {
+                flow.give_back(id);
+            }
+        }
     }
 
     #[test]
