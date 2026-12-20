@@ -1,0 +1,68 @@
+//! The range-checked values of the crate keep the repository's range contract: `new` never clamps, `get`,
+//! `From` and `TryFrom` agree, and the error carries the number it refused.
+
+use tutti_test_support::range_contract::{RangeContract, check_range_contract};
+use tutti_vst3::events::{NoteExpressionTypeId, NoteId};
+use tutti_vst3::ext::data_exchange::DataQueueId;
+use tutti_vst3::ext::midi_mapping::{CtrlNumber, Midi2Controller};
+use tutti_vst3::id::{ProgramListId, UnitId};
+
+#[test]
+fn the_ids_refuse_what_vst3_reserves() {
+    check_range_contract(&RangeContract {
+        new: UnitId::new,
+        get: UnitId::get,
+        valid: &[0, 1, i32::MAX],
+        invalid: &[-1, i32::MIN],
+    });
+    check_range_contract(&RangeContract {
+        new: ProgramListId::new,
+        get: ProgramListId::get,
+        valid: &[0, 7, i32::MAX],
+        invalid: &[-1, i32::MIN],
+    });
+    check_range_contract(&RangeContract {
+        new: NoteId::new,
+        get: NoteId::get,
+        valid: &[0, -2, -1000, i32::MIN, i32::MAX],
+        invalid: &[-1],
+    });
+    check_range_contract(&RangeContract {
+        new: NoteExpressionTypeId::new,
+        get: NoteExpressionTypeId::get,
+        valid: &[0, 100_000, u32::MAX - 1],
+        invalid: &[u32::MAX],
+    });
+    check_range_contract(&RangeContract {
+        new: DataQueueId::new,
+        get: DataQueueId::get,
+        valid: &[0, 4, u32::MAX - 1],
+        invalid: &[u32::MAX],
+    });
+}
+
+#[test]
+fn the_midi_mapping_numbers_keep_the_contract() {
+    check_range_contract(&RangeContract {
+        new: CtrlNumber::new,
+        get: CtrlNumber::get,
+        valid: &[0, 1, 129],
+        invalid: &[-1, 130, 300],
+    });
+    check_range_contract(&RangeContract {
+        new: |(bank, registered, index): (u8, bool, u8)| {
+            Midi2Controller::new(bank, registered, index)
+        },
+        get: <(u8, bool, u8)>::from,
+        valid: &[(0, false, 0), (127, true, 127)],
+        invalid: &[(128, false, 0), (0, true, 128)],
+    });
+}
+
+#[test]
+fn the_ids_print_their_number() {
+    assert_eq!(UnitId::new(3).unwrap().to_string(), "3");
+    assert_eq!(ProgramListId::new(4).unwrap().to_string(), "4");
+    assert_eq!(NoteId::new(-1000).unwrap().to_string(), "-1000");
+    assert_eq!(NoteExpressionTypeId::new(9).unwrap().to_string(), "9");
+}

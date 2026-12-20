@@ -195,3 +195,42 @@ fn the_range_types_serialize_as_their_raw_and_refuse_outside_it() {
         invalid: &[(128, false, 0), (0, true, 128)],
     });
 }
+
+#[test]
+fn the_ids_deserialize_through_their_range() {
+    use tutti_test_support::range_contract::{RangeContract, check_range_serde};
+    use tutti_vst3::events::NoteExpressionTypeId;
+    use tutti_vst3::ext::data_exchange::DataQueueId;
+    use tutti_vst3::id::{ProgramListId, UnitId};
+
+    check_range_serde(&RangeContract {
+        new: UnitId::new,
+        get: UnitId::get,
+        valid: &[0, 9],
+        invalid: &[-1, -5],
+    });
+    check_range_serde(&RangeContract {
+        new: ProgramListId::new,
+        get: ProgramListId::get,
+        valid: &[0, 9],
+        invalid: &[-1, -5],
+    });
+    check_range_serde(&RangeContract {
+        new: NoteId::new,
+        get: NoteId::get,
+        valid: &[0, -1000],
+        invalid: &[-1],
+    });
+    check_range_serde(&RangeContract {
+        new: NoteExpressionTypeId::new,
+        get: NoteExpressionTypeId::get,
+        valid: &[0, 7],
+        invalid: &[u32::MAX],
+    });
+    check_range_serde(&RangeContract {
+        new: DataQueueId::new,
+        get: DataQueueId::get,
+        valid: &[0, 7],
+        invalid: &[u32::MAX],
+    });
+}

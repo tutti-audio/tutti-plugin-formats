@@ -38,10 +38,12 @@
 //! assert_eq!(event.bus, 0);
 //! ```
 
+use std::fmt;
+
 use bitflags::bitflags;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::{MidiChannel, U7};
-use tutti_units::Normalized;
+use tutti_units::{Normalized, Unit};
 
 /// An event channel: a bus's `channelCount` is not capped at 16, so the channel is a bus channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -73,24 +75,18 @@ impl BusChannel {
 ///
 /// `-1` is no id. The range `-10000..=-1000` is the plugin's own: an output event may carry one, an input
 /// event may not.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(transparent))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(what = "any number but -1, which is no id", valid = |raw| raw != -1))]
+#[unit(Serde(feature = "serde"))]
 pub struct NoteId(i32);
 
+impl fmt::Display for NoteId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
 impl NoteId {
-    /// An id, or `None` for `-1` (no id).
-    #[must_use]
-    pub const fn new(id: i32) -> Option<Self> {
-        if id == -1 { None } else { Some(Self(id)) }
-    }
-
-    /// The number the plugin uses.
-    #[must_use]
-    pub const fn get(self) -> i32 {
-        self.0
-    }
-
     /// Whether the id is in the range the plugin keeps for itself.
     #[must_use]
     pub const fn is_plugin_range(self) -> bool {
@@ -103,24 +99,18 @@ pub(crate) fn note_id_raw(id: Option<NoteId>) -> i32 {
 }
 
 /// The id of a note expression type (`NoteExpressionTypeID`); `kInvalidTypeID` is `None`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(transparent))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(min = 0, max = 4294967294))]
+#[unit(Serde(feature = "serde"))]
 pub struct NoteExpressionTypeId(u32);
 
+impl fmt::Display for NoteExpressionTypeId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
 impl NoteExpressionTypeId {
-    /// A type id, or `None` for `kInvalidTypeID` (`0xFFFFFFFF`).
-    #[must_use]
-    pub const fn new(id: u32) -> Option<Self> {
-        if id == u32::MAX { None } else { Some(Self(id)) }
-    }
-
-    /// The number the plugin uses.
-    #[must_use]
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-
     /// Whether the id is one the plugin made up (`kCustomStart` to `kCustomEnd`, 100000 to 200000), not one
     /// of the SDK's types.
     #[must_use]

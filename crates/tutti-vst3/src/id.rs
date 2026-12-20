@@ -18,7 +18,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use tutti_units::ParamId;
+use tutti_units::{ParamId, Unit};
 use tutti_vst3_sys::Steinberg::TUID;
 
 /// The SDK's `INLINE_UID (a, b, c, d)`: a class id from the four 32-bit words of its declaration.
@@ -320,45 +320,33 @@ pub(crate) fn param_id(raw: u32) -> Option<ParamId> {
     (raw <= MAX_PARAM_ID).then(|| ParamId::new(raw))
 }
 
-/// The id of a unit (`UnitID`): `0` is the root unit, which every plugin with units has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(transparent))]
+/// The id of a unit (`UnitID`): `0` is the root unit, which every plugin with units has. `new` refuses a
+/// negative number (`kNoParentUnitId` is `-1`, "no unit"), and so does deserializing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(min = 0, max = 2147483647))]
+#[unit(Serde(feature = "serde"))]
 pub struct UnitId(i32);
 
 impl UnitId {
     /// The root unit, the component itself (`kRootUnitId`).
     pub const ROOT: Self = Self(0);
+}
 
-    /// A unit id, or `None` for a negative value (`kNoParentUnitId` is `-1`, "no unit"); never clamps.
-    #[must_use]
-    pub const fn new(id: i32) -> Option<Self> {
-        if id >= 0 { Some(Self(id)) } else { None }
-    }
-
-    /// The number the plugin uses.
-    #[must_use]
-    pub const fn get(self) -> i32 {
-        self.0
+impl fmt::Display for UnitId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
     }
 }
 
-/// The id of a program list (`ProgramListID`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(transparent))]
+/// The id of a program list (`ProgramListID`). `new` refuses a negative number (`kNoProgramListId` is `-1`, "no
+/// list"), and so does deserializing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(min = 0, max = 2147483647))]
+#[unit(Serde(feature = "serde"))]
 pub struct ProgramListId(i32);
 
-impl ProgramListId {
-    /// A program list id, or `None` for a negative value (`kNoProgramListId` is `-1`, "no list"); never clamps.
-    #[must_use]
-    pub const fn new(id: i32) -> Option<Self> {
-        if id >= 0 { Some(Self(id)) } else { None }
-    }
-
-    /// The number the plugin uses.
-    #[must_use]
-    pub const fn get(self) -> i32 {
-        self.0
+impl fmt::Display for ProgramListId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
     }
 }

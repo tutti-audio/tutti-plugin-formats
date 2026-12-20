@@ -151,6 +151,7 @@ use std::fmt;
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
 use std::sync::Arc;
+use tutti_units::Unit;
 
 use crate::exchange::{Exchange, Queue};
 use crate::host::Host;
@@ -238,19 +239,14 @@ impl Host {
 }
 
 /// The id of an open queue, as `openQueue` answered it. It is never `InvalidDataExchangeQueueID`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
+#[unit(range(min = 0, max = 4294967294))]
+#[unit(Serde(feature = "serde"))]
 pub struct DataQueueId(u32);
 
 impl DataQueueId {
     pub(crate) fn from_raw(raw: u32) -> Self {
         Self(raw)
-    }
-
-    /// The id the plugin knows the queue by.
-    #[must_use]
-    pub fn get(self) -> u32 {
-        self.0
     }
 }
 
