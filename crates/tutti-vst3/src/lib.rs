@@ -855,14 +855,19 @@
 //!   `tutti_units::ParamId`. An id VST 3 reserves is refused by a constructor that returns `Option`.
 //! - **`new`.** `new` checks a range and returns `Option` (or `Result`); a value the app builds takes `new` for
 //!   its required fields and `with_x` for an optional one (`ClassInfo::new(id, name, tier).with_vendor(..)`).
+//!   A value of which every number is valid has no `new`: it is `from_raw` and `raw` ([`BusChannel`](events::BusChannel))
+//!   or `from_bits` and `bits` ([`SpeakerMask`](id::SpeakerMask), a set of bits).
 //! - **Records.** A public record whose fields VST 3 may extend is `#[non_exhaustive]`, so a new field is not
 //!   a breaking change. One a plugin produces (`BusInfo`, `ParamInfo`, `ClassInfo`, ...) is read through
 //!   its fields and made by the binding.
-//! - **Names.** A setter is `with_x` on a builder (consuming) and the getter of the same value is `x()`; a
+//! - **Names.** A setter is `with_x` on a builder (consuming) and the getter of the same value is `x()` where the
+//!   builder is a value the app keeps ([`Host`](host::Host)'s `command_capacity()`); a [`Process`](process::Process)
+//!   is built for one block and read by nobody, so its `audio_inputs(..)` and `audio_outputs(..)` take no `with_`; a
 //!   host interface the app offers is `offer_x` (`offer`, `offer_gui`, `offer_context_menu`).
 //! - **Iterators.** A list a plugin reports (classes, buses, parameters, units) is a named iterator that is
 //!   `ExactSizeIterator + FusedIterator`; each item is a round trip to the plugin, and an item may be an
-//!   `Err`: the walk continues after it (see [Errors](#errors)).
+//!   `Err`: the walk continues after it (see [Errors](#errors)). The one list of unknown length, the open
+//!   data-exchange queues ([`DataQueues`](ext::data_exchange::DataQueues)), is neither, as its rustdoc says.
 //!
 //! # Feature flags
 //!
@@ -873,7 +878,10 @@
 //!   ...). A range-checked value deserializes through its `new`, so a document cannot carry one the type
 //!   refuses.
 //! - **`moduleinfo`**: the `moduleinfo` module, which reads a bundle's `Contents/Resources/moduleinfo.json`
-//!   (its classes, without loading the module). It adds no dependency.
+//!   (its classes, without loading the module). It adds no dependency. It is a feature, and [`compat`] is not,
+//!   because `compat` is part of the SDK's own interface set (`IPluginCompatibility`) and every host that loads
+//!   a module may need it, while `moduleinfo` is a second way to list classes that a host opts into, with a
+//!   JSON5 reader of its own to compile.
 //!
 //! The run loop ([`ext::run_loop`]) exists on Linux only. An editor on Wayland is not hosted: the window is
 //! refused with [`ErrorKind::Unsupported`], and X11 embedding covers Linux.

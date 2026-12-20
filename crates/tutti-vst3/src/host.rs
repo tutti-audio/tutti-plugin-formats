@@ -31,11 +31,11 @@ use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
 
 use bitflags::bitflags;
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::{Normalized, ParamId};
+use web_time::Instant;
 
 use crate::bus::{Direction, MediaType};
 use crate::error::{Error, ErrorKind, Operation};
@@ -142,7 +142,7 @@ impl Host {
     /// [`DEFAULT_COMMAND_CAPACITY`]).
     ///
     /// A command made while the queue is full is lost and counted in
-    /// [`host_events_lost`](crate::plugin::Plugin::host_events_lost).
+    /// [`host_events_lost`](crate::plugin::Plugin::host_events_lost); with `0` every command is.
     #[must_use]
     pub fn with_command_capacity(mut self, capacity: usize) -> Host {
         self.command_capacity = capacity;
@@ -454,8 +454,7 @@ impl Notices {
 
 /// The clock `getSystemTime` answers: nanoseconds on a monotonic clock since the first call in this process.
 ///
-/// It is `std::time::Instant`: VST 3 hosts never run in a browser, so the web-safe clock the rest of tutti uses
-/// is not needed, and the value is only compared with itself.
+/// It is `web_time::Instant`, the clock of the run loop, so the crate reads one clock.
 #[must_use]
 pub fn system_time() -> i64 {
     static EPOCH: OnceLock<Instant> = OnceLock::new();

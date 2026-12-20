@@ -144,6 +144,20 @@ fn the_command_queue_keeps_its_capacity_and_counts_what_it_drops() {
 }
 
 #[test]
+fn a_command_capacity_of_zero_keeps_no_command_and_counts_every_one() {
+    let lib = Lib::new();
+    let host = Host::new(marker(), "tests")
+        .unwrap()
+        .with_command_capacity(0);
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    for i in 0..3 {
+        assert_eq!(lib.host_call(host_call::BEGIN_EDIT, i, 0.0).0, kResultOk);
+    }
+    assert!(events(&mut plugin).is_empty());
+    assert_eq!(plugin.host_events_lost().lost, 3);
+}
+
+#[test]
 fn restart_flags_accumulate_until_taken_and_keep_unknown_bits() {
     let (lib, plugin) = plain();
     assert!(plugin.take_notices().is_empty());

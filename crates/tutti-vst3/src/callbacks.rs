@@ -892,6 +892,8 @@ impl IHostApplicationTrait for FactoryContext {
 /// What only the main thread touches of a handler.
 pub(crate) struct MainState {
     commands: VecDeque<HostEvent>,
+    /// The commands the queue holds: a command past it is lost (`0` loses every one).
+    command_limit: usize,
     /// The edit carrier: the latest value per parameter id the table has a slot for.
     edit_ids: Vec<u32>,
     edit_values: Vec<Option<f64>>,
@@ -921,6 +923,7 @@ impl MainState {
         values.resize(ids_vec.len(), None);
         Self {
             commands: VecDeque::with_capacity(commands),
+            command_limit: commands,
             edit_ids: ids_vec,
             edit_values: values,
             edit_limit,
@@ -942,10 +945,6 @@ impl MainState {
         self.edit_ids = table;
         self.edit_values = values;
         self.edit_limit = limit;
-    }
-
-    fn command_capacity(&self) -> usize {
-        self.commands.capacity().max(1)
     }
 
     /// Records an edit of `id`; `false` when the carrier has no slot for it.
@@ -1014,7 +1013,7 @@ impl Handler {
     }
 
     fn push(&self, st: &mut MainState, event: HostEvent) {
-        if st.commands.len() >= st.command_capacity() {
+        if st.commands.len() >= st.command_limit {
             self.shared.commands_lost.add(Losses::lost(1));
         } else {
             st.commands.push_back(event);
