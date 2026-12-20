@@ -122,7 +122,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             // What the plugin asked of its host while it ran.
             let _ = plugin.take_notices();
-            while plugin.next_host_event().is_some() {}
+            plugin.host_events().for_each(drop);
         }
         audio.stop_processing()?;
     }

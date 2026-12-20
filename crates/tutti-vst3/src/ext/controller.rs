@@ -22,7 +22,7 @@
 //!
 //! The plugin tells the host what its editor does through the component handler, which the binding
 //! implements: a gesture is `beginEdit`, any number of `performEdit` and `endEdit`. The binding records
-//! them (see the [`host`](crate::host) module): read [`Plugin::next_host_event`] first, for
+//! them (see the [`host`](crate::host) module): read [`Plugin::host_events`] first, for
 //! [`HostEvent::BeginEdit`](crate::host::HostEvent::BeginEdit) and
 //! [`HostEvent::EndEdit`](crate::host::HostEvent::EndEdit), then [`Plugin::take_edits`] for the latest value of
 //! each parameter edited. `setParamNormalized` is "never passed back to the host" by the controller
@@ -108,7 +108,7 @@
 //! # let _ = half;
 //! ```
 //!
-//! [`Plugin::next_host_event`]: crate::plugin::Plugin::next_host_event
+//! [`Plugin::host_events`]: crate::plugin::Plugin::host_events
 //! [`Plugin::take_edits`]: crate::plugin::Plugin::take_edits
 //! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
 //! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput

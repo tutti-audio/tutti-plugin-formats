@@ -981,8 +981,9 @@ impl MainState {
         out
     }
 
-    pub(crate) fn pop_command(&mut self) -> Option<HostEvent> {
-        self.commands.pop_front()
+    /// The commands queued now, oldest first, removed from the queue.
+    pub(crate) fn take_commands(&mut self) -> Vec<HostEvent> {
+        self.commands.drain(..).collect()
     }
 }
 

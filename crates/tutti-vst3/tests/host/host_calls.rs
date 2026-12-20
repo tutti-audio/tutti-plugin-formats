@@ -29,7 +29,7 @@ fn plain() -> (Lib, Plugin<Inactive>) {
 }
 
 fn events(plugin: &mut Plugin<Inactive>) -> Vec<HostEvent> {
-    std::iter::from_fn(|| plugin.next_host_event()).collect()
+    plugin.host_events().collect()
 }
 
 fn utf16(text: &str) -> Vec<u16> {
@@ -679,7 +679,7 @@ fn a_raise_on_the_main_thread_outside_any_host_call_wakes_the_app_once_per_drain
         kResultOk
     );
     assert_eq!(woken.load(Ordering::SeqCst), 2, "still undrained");
-    assert!(plugin.next_host_event().is_some());
+    assert_eq!(plugin.host_events().count(), 1);
     assert_eq!(
         call(host_call::PERFORM_EDIT, i64::from(GAIN), 0.75),
         kResultOk

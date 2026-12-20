@@ -390,10 +390,7 @@ fn plain_and_normalized_convert_by_the_plugins_figures() {
 fn a_gesture_the_plugin_raises_is_begin_perform_end() {
     let (lib, mut plugin) = gain();
     assert_eq!(lib.host_call(host_call::UI_GESTURE, 7, 0.8).0, 0);
-    let mut events = Vec::new();
-    while let Some(e) = plugin.next_host_event() {
-        events.push(e);
-    }
+    let events: Vec<_> = plugin.host_events().collect();
     assert_eq!(
         events,
         [

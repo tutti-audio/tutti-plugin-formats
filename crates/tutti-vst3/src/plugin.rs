@@ -1006,8 +1006,11 @@ impl<S: State> Plugin<S> {
         self.inner.shared.take_notices()
     }
 
-    /// The next ordered command, oldest first; read these before [`take_edits`](Self::take_edits). `None` when the queue
-    /// is empty; a command made while it was full is counted in [`Counts::host_events_lost`].
+    /// The ordered commands queued now, oldest first, removed from the queue: read these before
+    /// [`take_edits`](Self::take_edits). The iterator is a snapshot taken by this call, as [`take_edits`](Self::take_edits)'s
+    /// is, so a command raised while it is read waits for the next call; dropping it unread drops what is left,
+    /// as [`Vec::drain`] does. A command made while the queue was full is counted in
+    /// [`Counts::host_events_lost`].
     ///
     /// # Examples
     ///
@@ -1016,7 +1019,7 @@ impl<S: State> Plugin<S> {
     /// use tutti_vst3::plugin::{Plugin, State};
     ///
     /// fn drain<S: State>(plugin: &mut Plugin<S>) {
-    ///     while let Some(event) = plugin.next_host_event() {
+    ///     for event in plugin.host_events() {
     ///         if let HostEvent::OpenEditor { name } = event {
     ///             println!("the plugin asks for its {name} view");
     ///         }
@@ -1024,16 +1027,24 @@ impl<S: State> Plugin<S> {
     /// }
     /// # let _ = drain::<tutti_vst3::plugin::Inactive>;
     /// ```
-    pub fn next_host_event(&mut self) -> Option<HostEvent> {
+    pub fn host_events(&mut self) -> impl Iterator<Item = HostEvent> + '_ {
         self.inner.shared.begin_drain();
         self.inner
             .state
-            .with_main(&self.inner.shared, self.inner.main, MainState::pop_command)
-            .flatten()
+            .with_main(
+                &self.inner.shared,
+                self.inner.main,
+                MainState::take_commands,
+            )
+            .unwrap_or_default()
+            .into_iter()
     }
 
     /// The parameters the plugin edited since the last take, with their latest value; intermediate values of
     /// one id collapse to the last. The host carries each to the plugin's processor as a parameter change.
+    ///
+    /// It reads as [`host_events`](Self::host_events) does: a snapshot taken by the call, removed from the plugin,
+    /// and dropping it unread drops what is left. It names its type, [`Edits`], because it keeps the plugin borrowed.
     ///
     /// # Examples
     ///
@@ -1921,7 +1932,7 @@ impl Plugin<Active> {
     ///         audio.start_processing()?;
     ///     }
     ///     // audio.process(..)?;
-    ///     while plugin.next_host_event().is_some() {} // a main-thread call, through the returned borrow
+    ///     plugin.host_events().for_each(drop); // a main-thread call, through the returned borrow
     ///     Ok(())
     /// }
     /// # let _ = block;

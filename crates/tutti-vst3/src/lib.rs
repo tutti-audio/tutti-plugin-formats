@@ -133,7 +133,7 @@
 //!     // 7. After a call into the plugin, read what it told the host: the main-thread calls go through
 //!     //    the `&mut Plugin` that `enter_here` returned.
 //!     let _notices = active.take_notices();
-//!     while active.next_host_event().is_some() {}
+//!     active.host_events().for_each(drop);
 //!
 //!     let expected = peak_of(&sine) * if block == 1 { 0.5 } else { 1.0 };
 //!     println!("block {block}: peak {}", peak_of(&out));
@@ -345,7 +345,7 @@
 //! | Main-thread call on a `Plugin<Active>` while another thread holds the role | Answer |
 //! |---|---|
 //! | the methods of the extension views (`params()` reads and writes, `state()` save and load, `gui()`, `messaging()`, ...) and [`bus_layout`](plugin::Plugin::bus_layout), [`latency`](plugin::Plugin::latency), [`tail`](plugin::Plugin::tail) | run at once: VST 3 allows every `[UI-thread]` call during `process`, and the binding adds no lock. What the plugin makes of a state save beside its own `process` is the plugin's rule |
-//! | [`take_notices`](plugin::Plugin::take_notices), [`next_host_event`](plugin::Plugin::next_host_event), [`take_edits`](plugin::Plugin::take_edits), [`dispatch_data`](plugin::Plugin::dispatch_data), the counters | run at once: they read what the callbacks recorded |
+//! | [`take_notices`](plugin::Plugin::take_notices), [`host_events`](plugin::Plugin::host_events), [`take_edits`](plugin::Plugin::take_edits), [`dispatch_data`](plugin::Plugin::dispatch_data), the counters | run at once: they read what the callbacks recorded |
 //! | [`deactivate`](plugin::Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. A thread that holds an [`AudioThread`](plugin::AudioThread) of [`enter_here`](plugin::Plugin::enter_here) cannot call them by name (the `AudioThread` keeps the plugin borrowed); a plugin swapped out of the returned borrow and dropped there is torn down when the `AudioThread` ends |
 //! | [`close`](plugin::Plugin::close) | **never waits**: gives the plugin back in a [`Failed`] (`Busy`) while the role is held |
 //! | the calls of an inactive plugin (`configure`, bus activation, `activate`) | do not exist on a `Plugin<Active>`: the types remove them |
@@ -364,7 +364,7 @@
 //! the interface's own refusal (`kResultFalse`, or a null object) and counted in
 //! [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls). A plugin that makes such a call has a bug (the header
 //! puts these on the UI thread), and the count is how an app sees it. The app's own calls
-//! ([`next_host_event`](plugin::Plugin::next_host_event), [`take_edits`](plugin::Plugin::take_edits)) are main-thread
+//! ([`host_events`](plugin::Plugin::host_events), [`take_edits`](plugin::Plugin::take_edits)) are main-thread
 //! calls whatever role their thread also holds, and are never counted. The exceptions are the calls VST 3 puts on the audio thread (the data-exchange
 //! `lockBlock` and `freeBlock`, answered on the thread that holds the role) and a view's `resizeView`, which
 //! is recorded in [`GuiNotices`](ext::gui::GuiNotices) when it comes off the main thread. A callback's panic is
@@ -465,7 +465,7 @@
 //!   blocks; the latest unit selection; a resize the editor asked for off the main thread). Raising one
 //!   twice before a take is one notice.
 //! - **Commands** ([`HostEvent`](host::HostEvent), read one at a time by
-//!   [`Plugin::next_host_event`](plugin::Plugin::next_host_event)): a call whose data and order matter (a
+//!   [`Plugin::host_events`](plugin::Plugin::host_events)): a call whose data and order matter (a
 //!   parameter gesture's `BeginEdit` and `EndEdit`, a request to open the editor, a bus activation, a
 //!   progress, a program list change). They go in a bounded queue of
 //!   [`Host::command_capacity`](host::Host::command_capacity) slots; a command made while it is full is
@@ -477,7 +477,7 @@
 //!
 //! A [`Host::with_notify`](host::Host::with_notify) wake tells the app that something was raised: it fires at
 //! most once between two drains ([`take_notices`](plugin::Plugin::take_notices),
-//! [`next_host_event`](plugin::Plugin::next_host_event) or [`take_edits`](plugin::Plugin::take_edits)), whatever thread
+//! [`host_events`](plugin::Plugin::host_events) or [`take_edits`](plugin::Plugin::take_edits)), whatever thread
 //! raised it. The component handler is `[UI-thread]`, so nearly every raise is on the main thread, from the
 //! plugin's editor or inside a call the app made; the wake may also run on the audio thread (a data-exchange
 //! block sent from `process`), so it must not allocate, lock or wait: unpark a thread, write an eventfd. A notice
@@ -488,7 +488,7 @@
 //! (and when the wake fires):
 //!
 //! 1. [`take_notices`](plugin::Plugin::take_notices), and act on what it names;
-//! 2. drain [`next_host_event`](plugin::Plugin::next_host_event) until it answers `None`;
+//! 2. read [`host_events`](plugin::Plugin::host_events), which drains what is queued now;
 //! 3. read [`take_edits`](plugin::Plugin::take_edits) (after the commands: a gesture's `BeginEdit` precedes its edits
 //!    and its `EndEdit`);
 //! 4. when [`Changed::DATA_BLOCKS`](host::Changed::DATA_BLOCKS) was raised, call
@@ -506,7 +506,7 @@
 //!     if notices.changed.contains(Changed::STATE_DIRTY) {
 //!         // `HostExtensions::COMPONENT_HANDLER_2` promised this: the project is modified.
 //!     }
-//!     while let Some(event) = plugin.next_host_event() {
+//!     for event in plugin.host_events() {
 //!         match event {
 //!             HostEvent::BeginEdit(id) => println!("gesture on {id} starts"),
 //!             HostEvent::EndEdit { id, last } => println!("gesture on {id} ends at {last:?}"),

@@ -164,10 +164,10 @@ fn the_app_drains_while_its_thread_holds_the_audio_role_and_a_plugin_callback_th
     let (mut audio, half) = plugin.enter_here(&mut processor).unwrap();
     audio.start_processing().unwrap();
     assert_eq!(
-        half.next_host_event(),
-        Some(HostEvent::OpenEditor {
+        half.host_events().collect::<Vec<_>>(),
+        [HostEvent::OpenEditor {
             name: "editor".to_owned()
-        })
+        }]
     );
     assert_eq!(half.take_edits().len(), 1);
     assert_eq!(
@@ -180,13 +180,13 @@ fn the_app_drains_while_its_thread_holds_the_audio_role_and_a_plugin_callback_th
         lib.host_call(host_call::REQUEST_OPEN_EDITOR, 0, 0.0).0,
         tutti_vst3_sys::Steinberg::kResultOk
     );
-    assert!(half.next_host_event().is_some());
+    assert_eq!(half.host_events().count(), 1);
     assert_eq!(half.counts().wrong_thread_calls, 0);
     // The plugin's callback inside `process`: refused, counted, not acted on.
     lib.set_exts(ext::CONNECTION_POINT | ext::PROCESS_HOST_CALL);
     gain(&mut audio, &mut Io::<f32>::new(64), Opts::default()).unwrap();
     assert_eq!(half.counts().wrong_thread_calls, 1);
-    assert_eq!(half.next_host_event(), None);
+    assert_eq!(half.host_events().count(), 0);
     audio.stop_processing().unwrap();
     drop(audio);
     plugin.deactivate().unwrap();

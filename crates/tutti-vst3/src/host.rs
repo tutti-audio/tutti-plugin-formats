@@ -5,7 +5,7 @@
 //!
 //! 1. **Recorded.** What the plugin said is kept for the app to read between blocks: levels in
 //!    [`Notices`] ([`take_notices`](crate::plugin::Plugin::take_notices)), ordered commands as [`HostEvent`]s
-//!    ([`next_host_event`](crate::plugin::Plugin::next_host_event)), the latest value of each edited parameter
+//!    ([`host_events`](crate::plugin::Plugin::host_events)), the latest value of each edited parameter
 //!    in [`Plugin::take_edits`](crate::plugin::Plugin::take_edits).
 //! 2. **Answered by the binding**: `IHostApplication` (the host's name and `createInstance` of messages and
 //!    attribute lists), `IPlugInterfaceSupport` and `IComponentHandlerSystemTime`.
@@ -126,7 +126,7 @@ impl Host {
     /// raise ran on (an editor raises them from its own UI events on the main thread, outside any host call):
     /// `f` is called with the plugin's id after the raise, at most once between two drains
     /// ([`take_notices`](crate::plugin::Plugin::take_notices),
-    /// [`next_host_event`](crate::plugin::Plugin::next_host_event) or
+    /// [`host_events`](crate::plugin::Plugin::host_events) or
     /// [`take_edits`](crate::plugin::Plugin::take_edits)). A call from a thread the callback does not allow is refused
     /// and counted, and raises nothing.
     ///

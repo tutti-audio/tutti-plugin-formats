@@ -299,7 +299,7 @@ fn main() -> Result<(), BoxError> {
 
         // What the plugin asked of its host, in the order the crate documents.
         let notices = running.plugin.take_notices();
-        while let Some(event) = running.plugin.next_host_event() {
+        for event in running.plugin.host_events() {
             println!("host event {event:?}");
         }
         // An edit the plugin's own editor made is carried to the processor as a change of the next block.
