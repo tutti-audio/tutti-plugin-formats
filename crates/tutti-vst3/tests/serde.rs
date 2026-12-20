@@ -1,10 +1,10 @@
 //! The plain-data records round-trip through a serde format.
 #![cfg(feature = "serde")]
 
-use tutti_units::{Bpm, Normalized, Velocity};
+use tutti_units::{Beat, Bpm, Normalized, Velocity};
 use tutti_vst3::events::{
     BusChannel, ChordMask, EventCapacity, FrameRate, LoopRange, NoteId, NoteOff, PolyPressure,
-    QuarterNotes, SignatureNumber, Smpte, TimeSignature, Transport, TransportChord, Tuning,
+    SignatureNumber, Smpte, TimeSignature, Transport, TransportChord, Tuning,
 };
 use tutti_vst3::host::Notices;
 use tutti_vst3::param_changes::{ChangeCapacity, ParamPoint};
@@ -37,13 +37,7 @@ fn the_records_round_trip() {
     round_trip(&Notices::default());
     let mut transport = Transport::new();
     transport.playing = true;
-    transport.cycle = Some(
-        LoopRange::new(
-            QuarterNotes::new(1.0).unwrap(),
-            QuarterNotes::new(2.0).unwrap(),
-        )
-        .unwrap(),
-    );
+    transport.cycle = Some(LoopRange::new(Beat::new(1.0), Beat::new(2.0)).unwrap());
     transport.time_signature = Some(TimeSignature::new(
         SignatureNumber::new(6).unwrap(),
         SignatureNumber::new(8).unwrap(),
@@ -249,7 +243,6 @@ fn the_ids_deserialize_through_their_range() {
 #[test]
 fn the_event_values_deserialize_through_their_range() {
     use tutti_test_support::range_contract::{RangeContract, check_range_serde};
-    use tutti_vst3::events::QuarterNotes;
 
     check_range_serde(&RangeContract {
         new: Tuning::new,
@@ -257,21 +250,11 @@ fn the_event_values_deserialize_through_their_range() {
         valid: &[0.0, -12.5],
         invalid: &[f64::NAN, f64::INFINITY],
     });
-    check_range_serde(&RangeContract {
-        new: QuarterNotes::new,
-        get: QuarterNotes::get,
-        valid: &[0.0, 2.5],
-        invalid: &[f64::NAN, f64::INFINITY],
-    });
 }
 
 #[test]
 fn a_loop_range_that_ends_before_it_starts_does_not_deserialize() {
-    let range = LoopRange::new(
-        QuarterNotes::new(1.0).unwrap(),
-        QuarterNotes::new(2.0).unwrap(),
-    )
-    .unwrap();
+    let range = LoopRange::new(Beat::new(1.0), Beat::new(2.0)).unwrap();
     let json = serde_json::to_string(&range).unwrap();
     assert_eq!(serde_json::from_str::<LoopRange>(&json).unwrap(), range);
     let backwards = json.replace("1.0", "5.0");

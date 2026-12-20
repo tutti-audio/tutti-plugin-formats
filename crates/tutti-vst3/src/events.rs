@@ -22,8 +22,10 @@
 //! - an event names a bus the plugin does not have, or (a note event) a channel past its bus's channel count;
 //! - a note's length is over `i32::MAX` samples, or an input event carries a note id in the plugin's range.
 //!
-//! A velocity, a pressure, a tuning and a project position are checked value types ([`Velocity`], [`Normalized`],
-//! [`Tuning`], [`QuarterNotes`]): a wrong value is refused where it is built, not at `process`.
+//! A velocity, a pressure and a tuning are checked value types ([`Velocity`], [`Normalized`], [`Tuning`]): a
+//! wrong value is refused where it is built, not at `process`. A project position is a `tutti_units::Beat`
+//! (a quarter note, VST3's `TQuarterNotes`), which takes any number: a position that is not finite is refused at
+//! `process` (`InvalidInput`), and one a plugin sends is dropped.
 //!
 //! The plugin's output events come back as [`Event`]s of the app's [`OutEvents`](crate::process::OutEvents); a
 //! plugin event that breaks these rules is refused to the plugin and counted
@@ -47,7 +49,7 @@ use std::fmt;
 use bitflags::bitflags;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::{MidiChannel, U7};
-use tutti_units::{Bpm, Normalized, Samples, Unit, Velocity};
+use tutti_units::{Beat, Bpm, Normalized, Samples, Unit, Velocity};
 
 /// An event channel: a bus's `channelCount` is not capped at 16, so the channel is a bus channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -175,23 +177,6 @@ impl Tuning {
 impl fmt::Display for Tuning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} cents", self.0)
-    }
-}
-
-/// A position in the project in quarter notes (`Event::ppqPosition`): any finite number.
-#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Unit)]
-#[unit(range(what = "finite", valid = |raw| raw.is_finite()))]
-#[unit(Serde(feature = "serde"))]
-pub struct QuarterNotes(f64);
-
-impl QuarterNotes {
-    /// The start of the project.
-    pub const ZERO: Self = Self(0.0);
-}
-
-impl fmt::Display for QuarterNotes {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} quarter notes", self.0)
     }
 }
 
@@ -521,7 +506,7 @@ pub struct Event<'a> {
     /// The index of the event bus.
     pub bus: u32,
     /// The project position in quarter notes: advisory, with no ordering rule.
-    pub ppq_position: QuarterNotes,
+    pub ppq_position: Beat,
     /// The event's flags.
     pub flags: EventFlags,
     /// What the event is.
@@ -534,7 +519,7 @@ impl<'a> Event<'a> {
     pub const fn new(body: EventBody<'a>) -> Self {
         Self {
             bus: 0,
-            ppq_position: QuarterNotes::ZERO,
+            ppq_position: Beat::new(0.0),
             flags: EventFlags::empty(),
             body,
         }
@@ -549,7 +534,7 @@ impl<'a> Event<'a> {
 
     /// The event's project position in quarter notes.
     #[must_use]
-    pub const fn with_ppq_position(mut self, ppq: QuarterNotes) -> Self {
+    pub const fn with_ppq_position(mut self, ppq: Beat) -> Self {
         self.ppq_position = ppq;
         self
     }
@@ -740,14 +725,15 @@ impl TimeSignature {
 /// The cycle (loop) of the transport: its start and its end in quarter notes, the end not before the start.
 ///
 /// The header (`ivstprocesscontext.h`) gives no order, but a cycle that ends before it starts is no range, so
-/// [`new`](Self::new) refuses it.
+/// [`new`](Self::new) refuses it, and a bound that is not finite. An empty cycle (`start == end`) is a range.
 ///
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::events::{LoopRange, QuarterNotes};
+/// use tutti_units::Beat;
+/// use tutti_vst3::events::LoopRange;
 ///
-/// let q = |x| QuarterNotes::new(x).unwrap();
+/// let q = Beat::new;
 /// let cycle = LoopRange::new(q(4.0), q(12.0)).unwrap();
 /// assert_eq!((cycle.start().get(), cycle.end().get()), (4.0, 12.0));
 /// assert!(LoopRange::new(q(12.0), q(4.0)).is_none());
@@ -756,26 +742,27 @@ impl TimeSignature {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "LoopWire", into = "LoopWire"))]
 pub struct LoopRange {
-    start: QuarterNotes,
-    end: QuarterNotes,
+    start: Beat,
+    end: Beat,
 }
 
 impl LoopRange {
     /// The cycle from `start` to `end`; `None` when `end` is before `start`.
     #[must_use]
-    pub fn new(start: QuarterNotes, end: QuarterNotes) -> Option<Self> {
-        (start <= end).then_some(Self { start, end })
+    pub fn new(start: Beat, end: Beat) -> Option<Self> {
+        (start.get().is_finite() && end.get().is_finite() && start <= end)
+            .then_some(Self { start, end })
     }
 
     /// Where the cycle starts.
     #[must_use]
-    pub const fn start(self) -> QuarterNotes {
+    pub const fn start(self) -> Beat {
         self.start
     }
 
     /// Where the cycle ends.
     #[must_use]
-    pub const fn end(self) -> QuarterNotes {
+    pub const fn end(self) -> Beat {
         self.end
     }
 }
@@ -784,8 +771,8 @@ impl LoopRange {
 #[cfg(feature = "serde")]
 #[derive(serde::Serialize, serde::Deserialize)]
 struct LoopWire {
-    start: QuarterNotes,
-    end: QuarterNotes,
+    start: Beat,
+    end: Beat,
 }
 
 #[cfg(feature = "serde")]
@@ -848,9 +835,9 @@ pub struct Transport {
     /// The continuous time in samples.
     pub continuous_time: Option<i64>,
     /// The project time in quarter notes.
-    pub project_time_music: Option<QuarterNotes>,
+    pub project_time_music: Option<Beat>,
     /// The position of the last bar start in quarter notes.
-    pub bar_position: Option<QuarterNotes>,
+    pub bar_position: Option<Beat>,
     /// The cycle's start and end.
     pub cycle: Option<LoopRange>,
     /// The tempo.
@@ -1032,6 +1019,9 @@ pub(crate) mod codec {
     ) -> Result<RawEvent, Refusal> {
         if event.bus >= buses {
             return Err(Refusal::Bus);
+        }
+        if !event.ppq_position.get().is_finite() {
+            return Err(Refusal::Range);
         }
         let channel_count = channels.get(event.bus as usize).copied().unwrap_or(0);
         let channel_ok = |c: BusChannel| u32::from(c.get()) < channel_count;
@@ -1474,14 +1464,22 @@ pub(crate) mod codec {
         };
         Some(Event {
             bus: raw.busIndex as u32,
-            ppq_position: QuarterNotes::new(raw.ppqPosition)?,
+            ppq_position: Beat::finite(raw.ppqPosition)?,
             flags: EventFlags::from_bits_retain(raw.flags),
             body,
         })
     }
 
     /// The `ProcessContext` of `transport`.
-    pub(crate) fn context(t: &Transport, sample_rate: f64, system_time: i64) -> ProcessContext {
+    pub(crate) fn context(
+        t: &Transport,
+        sample_rate: f64,
+        system_time: i64,
+    ) -> Option<ProcessContext> {
+        let finite = |p: Option<Beat>| p.is_none_or(|b| b.get().is_finite());
+        if !(finite(t.project_time_music) && finite(t.bar_position)) {
+            return None;
+        }
         let mut state = 0u32;
         let mut flag = |on: bool, bit: u32| {
             if on {
@@ -1526,14 +1524,14 @@ pub(crate) mod codec {
                 chordMask: c.mask.get() as i16,
             },
         );
-        ProcessContext {
+        Some(ProcessContext {
             state,
             sampleRate: sample_rate,
             projectTimeSamples: t.project_time_samples,
             systemTime: system_time,
             continousTimeSamples: t.continuous_time.unwrap_or(0),
-            projectTimeMusic: t.project_time_music.map_or(0.0, QuarterNotes::get),
-            barPositionMusic: t.bar_position.map_or(0.0, QuarterNotes::get),
+            projectTimeMusic: t.project_time_music.map_or(0.0, Beat::get),
+            barPositionMusic: t.bar_position.map_or(0.0, Beat::get),
             cycleStartMusic: cycle_start,
             cycleEndMusic: cycle_end,
             tempo: t.tempo.map_or(120.0, Bpm::get),
@@ -1546,7 +1544,7 @@ pub(crate) mod codec {
                 flags: u32::from(rate.pull_down) | (u32::from(rate.drop_frame) << 1),
             },
             samplesToNextClock: t.clock.unwrap_or(0),
-        }
+        })
     }
 }
 
@@ -1567,7 +1565,7 @@ mod tests {
     fn round_trip(body: EventBody<'_>) {
         let event = Event::new(body)
             .with_bus(1)
-            .with_ppq_position(QuarterNotes::new(2.5).unwrap())
+            .with_ppq_position(Beat::new(2.5))
             .with_flags(EventFlags::IS_LIVE);
         let channels = [4, 4];
         let mut input = Arena::new(256);
@@ -1737,15 +1735,9 @@ mod tests {
         t.recording = true;
         t.project_time_samples = 12_345;
         t.continuous_time = Some(54_321);
-        t.project_time_music = Some(QuarterNotes::new(8.5).unwrap());
-        t.bar_position = Some(QuarterNotes::new(8.0).unwrap());
-        t.cycle = Some(
-            LoopRange::new(
-                QuarterNotes::new(4.0).unwrap(),
-                QuarterNotes::new(12.0).unwrap(),
-            )
-            .unwrap(),
-        );
+        t.project_time_music = Some(Beat::new(8.5));
+        t.bar_position = Some(Beat::new(8.0));
+        t.cycle = Some(LoopRange::new(Beat::new(4.0), Beat::new(12.0)).unwrap());
         t.tempo = Some(Bpm::new(133.0).unwrap());
         t.time_signature = Some(TimeSignature::new(
             SignatureNumber::new(7).unwrap(),
@@ -1758,7 +1750,7 @@ mod tests {
             note(62),
             ChordMask::new(0x0FFF).unwrap(),
         ));
-        let c = context(&t, 44_100.0, 99);
+        let c = context(&t, 44_100.0, 99).unwrap();
         for flag in [
             sf::kPlaying,
             sf::kCycleActive,
@@ -1796,14 +1788,40 @@ mod tests {
     }
 
     #[test]
+    fn a_position_that_is_not_finite_is_refused_where_it_is_sent() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut t = Transport::new();
+            t.project_time_music = Some(Beat::new(bad));
+            assert!(context(&t, 48_000.0, 1).is_none(), "project time {bad}");
+            let mut t = Transport::new();
+            t.bar_position = Some(Beat::new(bad));
+            assert!(context(&t, 48_000.0, 1).is_none(), "bar position {bad}");
+            assert!(LoopRange::new(Beat::new(bad), Beat::new(1.0)).is_none());
+            assert!(LoopRange::new(Beat::new(0.0), Beat::new(bad)).is_none());
+            let event = Event::new(EventBody::NoteOff(NoteOff::new(
+                BusChannel::new(0),
+                NoteNumber::new(60).unwrap(),
+                Velocity::new(0.0).unwrap(),
+            )))
+            .with_ppq_position(Beat::new(bad));
+            let mut arena = Arena::new(64);
+            assert!(encode(&event, 0, &mut arena, 1, &[4]).is_err(), "ppq {bad}");
+        }
+        assert!(
+            LoopRange::new(Beat::new(2.0), Beat::new(2.0)).is_some(),
+            "an empty cycle is a range"
+        );
+    }
+
+    #[test]
     fn a_time_signature_reaches_the_context_whole_and_an_absent_one_is_four_four_without_its_flag()
     {
         let big = SignatureNumber::new(i32::MAX).unwrap();
         let mut t = Transport::new();
         t.time_signature = Some(TimeSignature::new(big, SignatureNumber::new(1).unwrap()));
-        let c = context(&t, 48_000.0, 1);
+        let c = context(&t, 48_000.0, 1).unwrap();
         assert_eq!((c.timeSigNumerator, c.timeSigDenominator), (i32::MAX, 1));
-        let c = context(&Transport::new(), 48_000.0, 1);
+        let c = context(&Transport::new(), 48_000.0, 1).unwrap();
         assert_eq!((c.timeSigNumerator, c.timeSigDenominator), (4, 4));
         assert_eq!(c.state & sf::kTimeSigValid as u32, 0);
     }
@@ -1821,9 +1839,9 @@ mod tests {
             rate.pull_down = pull_down;
             rate.drop_frame = drop_frame;
             t.smpte = Some(Smpte::new(0, rate));
-            assert_eq!(context(&t, 48_000.0, 1).frameRate.flags, flags);
+            assert_eq!(context(&t, 48_000.0, 1).unwrap().frameRate.flags, flags);
         }
-        let c = context(&Transport::new(), 48_000.0, 1);
+        let c = context(&Transport::new(), 48_000.0, 1).unwrap();
         assert_ne!(c.state & sf::kSystemTimeValid as u32, 0, "the binding's");
         let valid = [
             sf::kContTimeValid,

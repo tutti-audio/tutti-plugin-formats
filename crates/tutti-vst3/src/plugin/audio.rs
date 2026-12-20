@@ -521,7 +521,8 @@ fn run_checked<F: Float>(
         transport.unwrap_or(&crate::events::Transport::new()),
         sample_rate,
         system_time,
-    );
+    )
+    .ok_or_else(|| invalid("the transport has a position that is not finite"))?;
     let mut data = ProcessData {
         processMode: if role.setup.mode == ProcessMode::Offline {
             2

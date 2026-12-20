@@ -4,13 +4,13 @@
 use tutti_buffers::Float;
 use tutti_midi1::channel_voice::NoteNumber;
 
-use tutti_units::{Bpm, Velocity};
+use tutti_units::{Beat, Bpm, Velocity};
 use tutti_vst3::ErrorKind;
 use tutti_vst3::audio_buffer::SilenceFlags;
 use tutti_vst3::bus::{Direction, MediaType};
 use tutti_vst3::events::{
     BusChannel, ContextRequirements, Event, EventBody, EventCapacity, EventFlags, NoteId, NoteOff,
-    NoteOn, QuarterNotes, SignatureNumber, TimeSignature, Transport,
+    NoteOn, SignatureNumber, TimeSignature, Transport,
 };
 use tutti_vst3::param_changes::ChangeCapacity;
 use tutti_vst3::process::{OutChanges, OutEvents, ProcessMode};
@@ -399,7 +399,7 @@ fn the_transport_the_plugin_reads_is_the_one_the_host_sent() {
     transport.recording = true;
     transport.project_time_samples = 1000;
     transport.tempo = Some(Bpm::new(97.5).unwrap());
-    transport.project_time_music = Some(QuarterNotes::new(12.5).unwrap());
+    transport.project_time_music = Some(Beat::new(12.5));
     transport.time_signature = Some(TimeSignature::new(
         SignatureNumber::new(3).unwrap(),
         SignatureNumber::new(8).unwrap(),
