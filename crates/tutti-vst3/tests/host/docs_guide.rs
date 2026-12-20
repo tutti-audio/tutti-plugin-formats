@@ -4,8 +4,8 @@ use std::error::Error as _;
 use std::sync::mpsc;
 
 use tutti_units::ParamId;
-use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3::module::Module;
+use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_test_plugin::{GAIN_CLASS, call, fault, kind};
 
 use crate::blocks::{Io, Opts, gain};

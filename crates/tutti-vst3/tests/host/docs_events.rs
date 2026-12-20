@@ -3,7 +3,7 @@
 
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_vst3::events::{
-    BusChannel, DataKind, Event, EventBody, NoteExpressionTypeId, NoteOn, PolyPressure,
+    BusChannel, DataKind, Event, EventBody, NoteExpressionTypeId, NoteOff, NoteOn, PolyPressure,
 };
 use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_test_plugin::{INSTRUMENT_CLASS, kind};
@@ -59,7 +59,13 @@ fn a_pressure_outside_zero_to_one_and_a_tuning_that_is_not_finite_are_refused() 
     };
     refused(tuned(f32::NAN), "a NaN tuning");
     refused(tuned(f32::INFINITY), "an infinite tuning");
-    // The documented VST 3 range of the tuning is not enforced: a finite value outside it is passed.
+    refused(
+        Event::new(EventBody::NoteOff(
+            NoteOff::new(BusChannel::new(0), pitch(), 0.5).with_tuning(f32::NAN),
+        )),
+        "a NaN tuning on a note off",
+    );
+    // The header states no range for the tuning (`1.f = +1 cent`): a finite value is passed.
     run(&[tuned(500.0)]).unwrap();
 }
 

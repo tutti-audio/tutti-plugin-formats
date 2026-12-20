@@ -39,8 +39,8 @@
 //! ```
 
 use bitflags::bitflags;
-use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
+use tutti_midi1::{MidiChannel, U7};
 use tutti_units::Normalized;
 
 /// An event channel: a bus's `channelCount` is not capped at 16, so the channel is a bus channel.
@@ -169,7 +169,8 @@ pub struct NoteOn {
     pub channel: BusChannel,
     /// The pitch, as a MIDI note number.
     pub pitch: NoteNumber,
-    /// The tuning in cents; VST 3 gives `-120.0..=120.0`, and any finite value is passed.
+    /// The tuning in cents (`1.0` is one cent up). The header gives no range: any finite value is passed, and
+    /// NaN or an infinity is refused at `process`.
     pub tuning: f32,
     /// The velocity, `0.0..=1.0`: another value, or NaN, is refused at `process`.
     pub velocity: f32,
@@ -389,12 +390,12 @@ impl<'a> ScaleEvent<'a> {
 pub struct LegacyMidiCcOut {
     /// The controller number (`ControllerNumbers`).
     pub control: u8,
-    /// The MIDI channel, `0..=15` (the header's; it is not checked).
-    pub channel: i8,
-    /// The value.
-    pub value: i8,
-    /// The second value, the high byte of a song position pointer.
-    pub value2: i8,
+    /// The channel of the event bus, `0..=15` (the header's range).
+    pub channel: MidiChannel,
+    /// The value, `0..=127` (the header's range).
+    pub value: U7,
+    /// The second value, `0..=127`: the high byte of a song position pointer.
+    pub value2: U7,
 }
 
 impl LegacyMidiCcOut {
@@ -424,7 +425,7 @@ impl LegacyMidiCcOut {
 
     /// A controller output.
     #[must_use]
-    pub const fn new(control: u8, channel: i8, value: i8, value2: i8) -> Self {
+    pub const fn new(control: u8, channel: MidiChannel, value: U7, value2: U7) -> Self {
         Self {
             control,
             channel,
@@ -1003,9 +1004,9 @@ pub(crate) mod codec {
                 raw.__field0 = Event__type0 {
                     midiCCOut: LegacyMIDICCOutEvent {
                         controlNumber: m.control,
-                        channel: m.channel,
-                        value: m.value,
-                        value2: m.value2,
+                        channel: m.channel.get() as i8,
+                        value: m.value.get() as i8,
+                        value2: m.value2.get() as i8,
                     },
                 };
             }
@@ -1111,11 +1112,27 @@ pub(crate) mod codec {
                 check_note_number(s.root)?;
                 payload.text = Some(copy_text(arena, s.text, usize::from(s.textLen))?);
                 out.__field0.scale.text = std::ptr::null();
-            } else if ty != kLegacyMIDICCOutEvent as u32 {
+            } else if ty == kLegacyMIDICCOutEvent as u32 {
+                let m = raw.__field0.midiCCOut;
+                if legacy_channel(m.channel).is_none()
+                    || legacy_data(m.value).is_none()
+                    || legacy_data(m.value2).is_none()
+                {
+                    return Err(Refusal::Range);
+                }
+            } else {
                 return Err(Refusal::Range);
             }
         }
         Ok((out, payload))
+    }
+
+    fn legacy_channel(channel: i8) -> Option<MidiChannel> {
+        u8::try_from(channel).ok().and_then(MidiChannel::new)
+    }
+
+    fn legacy_data(value: i8) -> Option<U7> {
+        u8::try_from(value).ok().and_then(U7::new)
     }
 
     fn check_note_number(note: i16) -> Result<(), Refusal> {
@@ -1268,9 +1285,9 @@ pub(crate) mod codec {
                 let m = raw.__field0.midiCCOut;
                 EventBody::LegacyMidiCcOut(LegacyMidiCcOut {
                     control: m.controlNumber,
-                    channel: m.channel,
-                    value: m.value,
-                    value2: m.value2,
+                    channel: legacy_channel(m.channel)?,
+                    value: legacy_data(m.value)?,
+                    value2: legacy_data(m.value2)?,
                 })
             } else {
                 return None;
@@ -1431,7 +1448,10 @@ mod tests {
             "D dorian",
         )));
         round_trip(EventBody::LegacyMidiCcOut(LegacyMidiCcOut::new(
-            7, 2, -3, 4,
+            7,
+            MidiChannel::new(2).unwrap(),
+            U7::new(3).unwrap(),
+            U7::new(4).unwrap(),
         )));
     }
 
@@ -1475,6 +1495,31 @@ mod tests {
         nan.__field0.noteOn.tuning = f32::NAN;
         // SAFETY: as above.
         assert!(unsafe { decode_into(&nan, &mut stored, 1, &channels) }.is_err());
+        // A legacy controller output with a channel above 15, or a value above 127 (a negative `int8`).
+        let mut cc = raw;
+        cc.r#type =
+            tutti_vst3_sys::Steinberg::Vst::Event_::EventTypes_::kLegacyMIDICCOutEvent as u16;
+        for (channel, value, value2, ok) in [
+            (15, 127, 0, true),
+            (16, 0, 0, false),
+            (-1, 0, 0, false),
+            (0, -1, 0, false),
+            (0, 0, -128, false),
+        ] {
+            cc.__field0.midiCCOut = tutti_vst3_sys::Steinberg::Vst::LegacyMIDICCOutEvent {
+                controlNumber: 130,
+                channel,
+                value,
+                value2,
+            };
+            // SAFETY: as above.
+            let decoded = unsafe { decode_into(&cc, &mut stored, 1, &channels) };
+            assert_eq!(
+                decoded.is_ok(),
+                ok,
+                "channel {channel}, value {value}, value2 {value2}"
+            );
+        }
         // The good one is kept.
         // SAFETY: as above.
         assert!(unsafe { decode_into(&raw, &mut stored, 1, &channels) }.is_ok());
