@@ -52,9 +52,10 @@ use clap_sys::ext::voice_info::{CLAP_EXT_VOICE_INFO, clap_host_voice_info};
 use clap_sys::host::clap_host;
 use clap_sys::id::clap_id;
 use tracing::Level;
+use tutti_param::ParamId;
 use tutti_rt_log::Value;
 use tutti_rt_request_flags::RequestFlag;
-use tutti_units::{Losses, ParamId};
+use tutti_units::Losses;
 
 use crate::ext::audio_ports::AudioPortsRescan;
 use crate::ext::context_menu::HostContextMenu;

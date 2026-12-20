@@ -1,7 +1,7 @@
 //! Claims the module guides of the editor, the context menu and the run loop make that no other suite pins: a
 //! panic in the app's trait is caught and counted, and a run loop's registrations are listed one each.
 
-use tutti_units::ParamId;
+use tutti_param::ParamId;
 use tutti_vst3::ext::context_menu::{HostContextMenu, HostMenu};
 use tutti_vst3::ext::gui::{HostGui, ViewRect};
 use tutti_vst3::plugin::InstanceId;

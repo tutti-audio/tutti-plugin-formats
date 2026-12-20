@@ -11,7 +11,7 @@ use tutti_clap::ext::context_menu::{
 use tutti_clap::id::Id;
 use tutti_clap::plugin::InstanceId;
 use tutti_clap_test_plugin::{Record, ext, fault, kind, op};
-use tutti_units::ParamId;
+use tutti_param::ParamId;
 
 use crate::fixture::{INSTRUMENT, Lib, host, make_with};
 use crate::host_side::pack;

@@ -24,7 +24,7 @@
 //! use tutti_vst3::ext::param_names::function_name;
 //! use tutti_vst3::id::UnitId;
 //! use tutti_vst3::plugin::{Inactive, Plugin};
-//! use tutti_vst3::tutti_units::ParamId;
+//! use tutti_vst3::tutti_param::ParamId;
 //!
 //! fn gain_reduction(plugin: &mut Plugin<Inactive>) -> Option<ParamId> {
 //!     let view = plugin.param_function()?;
@@ -41,7 +41,7 @@ use std::ffi::CString;
 use std::fmt;
 use std::marker::PhantomData;
 
-use tutti_units::ParamId;
+use tutti_param::ParamId;
 use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::Vst::{
     IParameterFunctionName, IParameterFunctionNameTrait, IRemapParamID, IRemapParamIDTrait,

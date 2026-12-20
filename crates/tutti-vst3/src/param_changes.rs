@@ -20,14 +20,16 @@
 //!
 //! ```
 //! use tutti_vst3::param_changes::{ParamPoint, ParamQueue};
-//! use tutti_vst3::tutti_units::{Normalized, ParamId};
+//! use tutti_vst3::tutti_units::Normalized;
+//! use tutti_vst3::tutti_param::ParamId;
 //!
 //! let points = [ParamPoint::new(0, Normalized::new(0.25).unwrap())];
 //! let queue = ParamQueue::new(ParamId::new(7), &points);
 //! assert_eq!(queue.points.len(), 1);
 //! ```
 
-use tutti_units::{Normalized, ParamId};
+use tutti_param::ParamId;
+use tutti_units::Normalized;
 
 /// One point of a parameter's change: its value at a frame of the block.
 #[derive(Clone, Copy, Debug, PartialEq)]

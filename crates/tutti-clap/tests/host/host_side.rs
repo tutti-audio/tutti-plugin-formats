@@ -13,7 +13,8 @@ use tutti_clap::host::{Changed, Host, HostEvent, HostExtensions, Notices, Reques
 use tutti_clap::plugin::{Inactive, Plugin};
 use tutti_clap::rgb::RGBA8;
 use tutti_clap_test_plugin::{HOST_EXTS, ext, kind, mode, op};
-use tutti_units::{Losses, ParamId};
+use tutti_param::ParamId;
+use tutti_units::Losses;
 
 use crate::fixture::{INSTRUMENT, Lib, activate, host, make_with};
 use crate::process::start_here;

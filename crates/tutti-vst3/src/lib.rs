@@ -67,7 +67,8 @@
 //! use tutti_vst3::process::{Process, ProcessSetup};
 //! use tutti_vst3::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 //! use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
-//! use tutti_vst3::tutti_units::{Normalized, ParamId, SampleRate, Samples};
+//! use tutti_vst3::tutti_units::{Normalized, SampleRate, Samples};
+//! use tutti_vst3::tutti_param::ParamId;
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! # let path = tutti_vst3_test_plugin::library_path();
@@ -892,7 +893,7 @@
 //! - **Ids.** A class is a [`ClassId`](id::ClassId) (built with [`inline_uid`](id::inline_uid) or parsed from
 //!   the text of a UID), an interface an [`InterfaceId`](id::InterfaceId), a unit a [`UnitId`](id::UnitId), a
 //!   program list a [`ProgramListId`](id::ProgramListId); only a parameter's id is the shared
-//!   `tutti_units::ParamId`. An id VST 3 reserves is refused by a constructor that returns `Option`.
+//!   `tutti_param::ParamId`. An id VST 3 reserves is refused by a constructor that returns `Option`.
 //! - **`new`.** `new` checks a range and returns `Option` (or `Result`); a value the app builds takes `new` for
 //!   its required fields and `with_x` for an optional one (`ClassInfo::new(id, name, source).with_vendor(..)`).
 //!   A value of which every number is valid has an infallible `new` and `get` ([`BusChannel`](events::BusChannel));
@@ -1040,6 +1041,7 @@ pub use rgb;
 pub use tutti_buffers;
 pub use tutti_events;
 pub use tutti_midi1;
+pub use tutti_param;
 pub use tutti_rt_main_thread;
 pub use tutti_units;
 

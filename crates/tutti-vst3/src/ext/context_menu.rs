@@ -75,7 +75,7 @@
 //! use tutti_vst3::ext::context_menu::{ContextMenuItem, HostContextMenu, HostMenu, ItemFlags};
 //! use tutti_vst3::host::Host;
 //! use tutti_vst3::plugin::InstanceId;
-//! use tutti_vst3::tutti_units::ParamId;
+//! use tutti_vst3::tutti_param::ParamId;
 //!
 //! struct Menus;
 //! struct Menu;
@@ -113,7 +113,7 @@
 //! [`create_menu`]: HostContextMenu::create_menu
 
 use bitflags::bitflags;
-use tutti_units::ParamId;
+use tutti_param::ParamId;
 
 use crate::plugin::InstanceId;
 

@@ -41,7 +41,7 @@
 //! use tutti_vst3::ext::midi_mapping::CtrlNumber;
 //! use tutti_vst3::plugin::{Inactive, Plugin};
 //!
-//! fn pitch_bend_param(plugin: &mut Plugin<Inactive>) -> Option<tutti_units::ParamId> {
+//! fn pitch_bend_param(plugin: &mut Plugin<Inactive>) -> Option<tutti_param::ParamId> {
 //!     let map = plugin.midi_mapping()?;
 //!     map.assignment(0, BusChannel::new(0), CtrlNumber::PITCH_BEND).ok()
 //! }
@@ -68,7 +68,8 @@ use std::marker::PhantomData;
 
 use tutti_midi1::MidiChannel;
 use tutti_midi1::control_change::ControllerNumber;
-use tutti_units::{ParamId, Unit};
+use tutti_param::ParamId;
+use tutti_units::Unit;
 use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::Vst::{
     IMidiLearn, IMidiLearn2, IMidiLearn2Trait, IMidiLearnTrait, IMidiMapping, IMidiMapping2,

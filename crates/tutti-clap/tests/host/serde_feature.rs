@@ -19,7 +19,8 @@ use tutti_clap::timestamp::Timestamp;
 use tutti_clap::version::Version;
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_units::{Beat, ParamId, Velocity};
+use tutti_param::ParamId;
+use tutti_units::{Beat, Velocity};
 
 use crate::fixture::{INSTRUMENT, Lib, make};
 

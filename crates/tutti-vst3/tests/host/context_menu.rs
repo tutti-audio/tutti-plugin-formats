@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use tutti_units::ParamId;
+use tutti_param::ParamId;
 use tutti_vst3::ext::context_menu::{ContextMenuItem, HostContextMenu, HostMenu, ItemFlags};
 use tutti_vst3::host::Host;
 use tutti_vst3::plugin::InstanceId;

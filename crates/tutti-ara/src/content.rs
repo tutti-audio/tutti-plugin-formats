@@ -427,10 +427,7 @@ fn seconds(value: f64) -> Option<Seconds> {
 /// The MIDI note number the header's `pitchNumber` says, as a note; `None` outside the octaves a note holds.
 fn pitch_of(number: i32) -> Option<tutti_music::Note> {
     // `Note` counts from C0, which is MIDI note 12; its octave is an `i8`.
-    let semitones = number.checked_sub(12)?;
-    (-1536..=1535)
-        .contains(&semitones)
-        .then(|| tutti_music::Note::from_semitones_above_c0(semitones))
+    tutti_music::Note::from_semitones_above_c0(number.checked_sub(12)?)
 }
 
 pub(crate) fn midi_number(note: tutti_music::Note) -> i32 {

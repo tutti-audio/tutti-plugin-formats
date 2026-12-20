@@ -35,7 +35,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use tutti_rt_lock::Mutex;
-use tutti_units::{SampleRate, Samples};
+use tutti_units::{FrameOffset, SampleRate, Samples};
 
 use crate::value::AudioSourceId;
 
@@ -137,7 +137,11 @@ pub trait AudioReader: Send {
     ///
     /// A failure to get the samples ("a network failure while the file is being read from a server"); the
     /// buffers are made silence.
-    fn read(&mut self, position: i64, buffers: &mut AudioBuffers<'_>) -> Result<(), ReadError>;
+    fn read(
+        &mut self,
+        position: FrameOffset,
+        buffers: &mut AudioBuffers<'_>,
+    ) -> Result<(), ReadError>;
 }
 
 /// The channels of one read: `frames()` samples of each, at the width the reader was made with.
@@ -257,7 +261,7 @@ impl ReaderSlot {
     pub(crate) fn read(
         &self,
         record: &crate::record::Record,
-        position: i64,
+        position: FrameOffset,
         buffers: &mut AudioBuffers<'_>,
     ) -> Read {
         let Some(mut state) = self.state.try_lock() else {

@@ -19,7 +19,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use tutti_buffers::ChannelCount;
-use tutti_units::{ParamId, Unit};
+use tutti_param::ParamId;
+use tutti_units::Unit;
 use tutti_vst3_sys::Steinberg::TUID;
 
 /// The SDK's `INLINE_UID (a, b, c, d)`: a class id from the four 32-bit words of its declaration.

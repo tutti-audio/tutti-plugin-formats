@@ -34,7 +34,7 @@ use std::ptr::{null, null_mut, without_provenance_mut};
 use std::sync::Arc;
 
 use tutti_ara_sys as sys;
-use tutti_units::{Normalized, SampleRate};
+use tutti_units::{FrameOffset, Normalized, SampleRate};
 
 use crate::audio::{AudioAccess, Read, ReaderFormat, ReaderSlot, Staged};
 use crate::events::{AnalysisNotice, Target, span_of};
@@ -384,7 +384,7 @@ unsafe extern "C" fn read_audio_samples(
                 )
             };
             let mut view = staged.buffers(frames, named.use_64_bit);
-            match slot.read(record, position, &mut view) {
+            match slot.read(record, FrameOffset::new(position), &mut view) {
                 Read::Done => {
                     // SAFETY: as above.
                     unsafe { staged.write_back(buffers, frames, named.use_64_bit) };

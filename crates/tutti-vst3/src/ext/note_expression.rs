@@ -80,7 +80,8 @@ use std::marker::PhantomData;
 
 use bitflags::bitflags;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_units::{Normalized, ParamId};
+use tutti_param::ParamId;
+use tutti_units::Normalized;
 use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::Vst::NoteExpressionTypeInfo_::NoteExpressionTypeFlags_::kAssociatedParameterIDValid;
 use tutti_vst3_sys::Steinberg::Vst::{

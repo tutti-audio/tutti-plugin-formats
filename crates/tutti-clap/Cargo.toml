@@ -25,7 +25,7 @@ unstable-drafts = []
 # `Serialize` and `Deserialize` for the plain data types: ids, units, versions, flags, closed enums and the
 # records a plugin describes itself with. A parameter's or trigger's cookie is never written and reads back as
 # `None`.
-serde = ["dep:serde", "bitflags/serde", "rgb/serde", "tutti-units/serde", "tutti-midi1/serde"]
+serde = ["dep:serde", "bitflags/serde", "rgb/serde", "tutti-units/serde", "tutti-param/serde", "tutti-midi1/serde"]
 
 [dependencies]
 clap-sys.workspace = true
@@ -36,6 +36,7 @@ raw-window-handle.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tutti-units.workspace = true
+tutti-param.workspace = true
 tutti-buffers.workspace = true
 tutti-events.workspace = true
 tutti-midi1.workspace = true

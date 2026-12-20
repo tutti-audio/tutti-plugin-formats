@@ -181,7 +181,7 @@ impl tutti_ara::AudioAccess for Ramp {
 impl tutti_ara::AudioReader for RampReader {
     fn read(
         &mut self,
-        position: i64,
+        position: tutti_units::FrameOffset,
         buffers: &mut tutti_ara::AudioBuffers<'_>,
     ) -> Result<(), tutti_ara::ReadError> {
         use std::sync::atomic::Ordering;
@@ -204,7 +204,7 @@ impl tutti_ara::AudioReader for RampReader {
         let frames = i64::try_from(self.format.frames.get()).unwrap();
         for channel in 0..buffers.channels() {
             let value = |i: usize| {
-                let frame = position + i64::try_from(i).unwrap();
+                let frame = position.get() + i64::try_from(i).unwrap();
                 if (0..frames).contains(&frame) {
                     (1000 * channel) as f64 + frame as f64
                 } else {

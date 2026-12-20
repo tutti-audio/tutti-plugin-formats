@@ -12,12 +12,13 @@ use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use tutti_param::ParamId;
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::{MainThreadId, MainThreadMarker};
 use tutti_rt_metrics::SharedCounter;
 use tutti_rt_panic::PanicCounter;
 use tutti_rt_scope::RealtimeScope;
-use tutti_units::{Losses, Normalized, ParamId};
+use tutti_units::{Losses, Normalized};
 use tutti_vst3_sys::Steinberg::Vst::{
     DataExchangeBlock, IAttributeList, IAttributeListTrait, IAudioProcessor, IComponentHandler,
     IComponentHandler2, IComponentHandler2Trait, IComponentHandler3, IComponentHandler3Trait,

@@ -56,7 +56,7 @@ use clap_sys::ext::remote_controls::{
     clap_plugin_remote_controls, clap_remote_controls_page,
 };
 use clap_sys::id::CLAP_INVALID_ID;
-use tutti_units::ParamId;
+use tutti_param::ParamId;
 
 use crate::error::Error;
 use crate::ext::{View, Walk, field};

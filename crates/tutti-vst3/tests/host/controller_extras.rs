@@ -4,7 +4,7 @@
 use std::io::Cursor;
 use std::num::NonZeroU32;
 
-use tutti_units::ParamId;
+use tutti_param::ParamId;
 use tutti_vst3::ErrorKind;
 use tutti_vst3::ext::automation_state::AutomationState;
 use tutti_vst3::ext::channel_context::{ChannelContext, ChannelPluginLocation};

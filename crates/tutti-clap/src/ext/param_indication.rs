@@ -27,7 +27,7 @@
 //! use tutti_clap::ext::param_indication::AutomationState;
 //! use tutti_clap::plugin::{Inactive, Plugin};
 //! use tutti_clap::rgb::RGBA8;
-//! use tutti_clap::tutti_units::ParamId;
+//! use tutti_clap::tutti_param::ParamId;
 //!
 //! fn indicate(plugin: &mut Plugin<Inactive>, id: ParamId) -> Result<(), tutti_clap::Error> {
 //!     let Some(indication) = plugin.param_indication() else { return Ok(()) };
@@ -47,7 +47,7 @@ use clap_sys::ext::param_indication::{
     CLAP_PARAM_INDICATION_AUTOMATION_PLAYING, CLAP_PARAM_INDICATION_AUTOMATION_PRESENT,
     CLAP_PARAM_INDICATION_AUTOMATION_RECORDING, clap_plugin_param_indication,
 };
-use tutti_units::ParamId;
+use tutti_param::ParamId;
 
 use rgb::RGBA8;
 

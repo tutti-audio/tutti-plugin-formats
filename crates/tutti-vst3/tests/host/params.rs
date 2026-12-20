@@ -1,6 +1,7 @@
 //! The controller's parameters: the list, values, text, conversions, the edit flow and the knob calls.
 
-use tutti_units::{Normalized, ParamId};
+use tutti_param::ParamId;
+use tutti_units::Normalized;
 use tutti_vst3::ext::controller::{KnobMode, ParamFlags, ParamInfo};
 use tutti_vst3::host::HostEvent;
 use tutti_vst3::id::UnitId;

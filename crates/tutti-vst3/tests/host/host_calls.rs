@@ -1,7 +1,8 @@
 //! What a plugin may call on the host: the component handler, the host context and the connection, from the
 //! main thread and from another one.
 
-use tutti_units::{Losses, Normalized, ParamId};
+use tutti_param::ParamId;
+use tutti_units::{Losses, Normalized};
 use tutti_vst3::bus::{Direction, MediaType};
 use tutti_vst3::host::{
     Changed, Host, HostEvent, HostExtensions, Notices, ProgressKind, RestartFlags,
@@ -572,7 +573,7 @@ fn the_editor_interfaces_are_supported_and_the_menu_target_only_when_menus_are_o
         fn create_menu(
             &mut self,
             _: tutti_vst3::plugin::InstanceId,
-            _: Option<tutti_vst3::tutti_units::ParamId>,
+            _: Option<tutti_vst3::tutti_param::ParamId>,
         ) -> Option<Box<dyn tutti_vst3::ext::context_menu::HostMenu>> {
             None
         }

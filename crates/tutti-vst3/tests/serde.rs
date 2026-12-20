@@ -62,7 +62,7 @@ fn the_controller_and_state_records_round_trip() {
 
     round_trip(
         &ParamInfo::new(
-            tutti_units::ParamId::new(7),
+            tutti_param::ParamId::new(7),
             "Gain",
             Normalized::new(0.5).unwrap(),
         )
@@ -131,7 +131,7 @@ fn the_unit_and_note_records_round_trip() {
             .with_units("dB")
             .with_unit(UnitId::new(1))
             .with_value(ValueDescription::new(half, half, half).with_step_count(2))
-            .with_associated_param(Some(tutti_units::ParamId::new(4)))
+            .with_associated_param(Some(tutti_param::ParamId::new(4)))
             .with_flags(NoteExpressionFlags::IS_BIPOLAR),
     );
     let key = NoteNumber::new(24).unwrap();
@@ -155,7 +155,7 @@ fn the_mapping_the_context_and_the_small_records_round_trip() {
     use tutti_vst3::rgb::RGBA8;
 
     let channel = tutti_midi1::MidiChannel::new(3).unwrap();
-    let param = tutti_units::ParamId::new(9);
+    let param = tutti_param::ParamId::new(9);
     round_trip(&Midi1Assignment::new(
         param,
         1,

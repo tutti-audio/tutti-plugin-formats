@@ -1,6 +1,7 @@
 //! The text of the plain data types, and the conversions of the ids.
 
-use tutti_units::{Normalized, ParamId};
+use tutti_param::ParamId;
+use tutti_units::Normalized;
 use tutti_vst3::bus::{BusInfo, BusType, Direction, MediaType, ProposalReply};
 use tutti_vst3::events::BusChannel;
 use tutti_vst3::ext::controller::ParamInfo;

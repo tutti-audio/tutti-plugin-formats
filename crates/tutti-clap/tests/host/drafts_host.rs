@@ -14,7 +14,8 @@ use tutti_clap::id::Id;
 use tutti_clap_test_plugin::drafts::{DRAFT_HOST_EXTS, ext, kind, mode, op};
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_units::{Beat, BeatDuration, Bpm, Losses, ParamId, Samples};
+use tutti_param::ParamId;
+use tutti_units::{Beat, BeatDuration, Bpm, Losses, Samples};
 
 use crate::events::block;
 use crate::fixture::{FRAMES, INSTRUMENT, Lib, activate, host, make_with};

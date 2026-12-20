@@ -28,7 +28,8 @@
 //! use tutti_clap::events::{Event, EventBody, ParamValue};
 //! use tutti_clap::process::Process;
 //! use tutti_clap::tutti_events::{Events, Timed};
-//! use tutti_clap::tutti_units::{ParamId, Samples};
+//! use tutti_clap::tutti_units::Samples;
+//! use tutti_clap::tutti_param::ParamId;
 //!
 //! let frames = Samples::new(64);
 //! // One parameter change, 16 frames into the block.

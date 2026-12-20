@@ -39,7 +39,8 @@
 //! use tutti_vst3::plugin::AudioThread;
 //! use tutti_vst3::process::Process;
 //! use tutti_vst3::tutti_buffers::{ChannelCount, Planes, PlanesMut};
-//! use tutti_vst3::tutti_units::{Normalized, ParamId, Samples};
+//! use tutti_vst3::tutti_units::{Normalized, Samples};
+//! use tutti_vst3::tutti_param::ParamId;
 //!
 //! fn block(audio: &mut AudioThread<'_>, input: &[f32], output: &mut [f32]) -> Result<(), Box<dyn std::error::Error>> {
 //!     let inputs = [AudioInput::Buffer(AudioBuffer::from(Planes::new(input, ChannelCount::STEREO)?))];
@@ -417,7 +418,7 @@ impl OutChanges {
 }
 
 impl<'a> IntoIterator for &'a OutChanges {
-    type Item = (tutti_units::ParamId, &'a [ParamPoint]);
+    type Item = (tutti_param::ParamId, &'a [ParamPoint]);
     type IntoIter = OutChangesIter<'a>;
 
     fn into_iter(self) -> OutChangesIter<'a> {
@@ -440,11 +441,11 @@ impl fmt::Debug for OutChangesIter<'_> {
 }
 
 impl<'a> Iterator for OutChangesIter<'a> {
-    type Item = (tutti_units::ParamId, &'a [ParamPoint]);
+    type Item = (tutti_param::ParamId, &'a [ParamPoint]);
 
     fn next(&mut self) -> Option<Self::Item> {
         let (id, points) = self.queues.next()?;
-        Some((tutti_units::ParamId::new(*id), points.as_slice()))
+        Some((tutti_param::ParamId::new(*id), points.as_slice()))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {

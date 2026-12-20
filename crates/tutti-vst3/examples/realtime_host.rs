@@ -36,8 +36,9 @@ use tutti_vst3::param_changes::{ChangeCapacity, ParamPoint, ParamQueue};
 use tutti_vst3::plugin::{Active, Plugin, Processor, SetUp};
 use tutti_vst3::process::{Process, ProcessSetup};
 use tutti_vst3::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
+use tutti_vst3::tutti_param::ParamId;
 use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
-use tutti_vst3::tutti_units::{Normalized, ParamId, SampleRate, Samples};
+use tutti_vst3::tutti_units::{Normalized, SampleRate, Samples};
 
 type BoxError = Box<dyn StdError + Send + Sync>;
 

@@ -49,7 +49,7 @@
 //!     ContextMenuBuilder, ContextMenuItem, ContextMenuItemKind, ContextMenuTarget,
 //! };
 //! use tutti_clap::plugin::{Inactive, Plugin};
-//! use tutti_clap::tutti_units::ParamId;
+//! use tutti_clap::tutti_param::ParamId;
 //!
 //! #[derive(Default)]
 //! struct Labels(Vec<String>);
@@ -93,7 +93,7 @@ use clap_sys::ext::context_menu::{
     clap_context_menu_item_title, clap_context_menu_submenu, clap_context_menu_target,
     clap_plugin_context_menu,
 };
-use tutti_units::ParamId;
+use tutti_param::ParamId;
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
@@ -108,7 +108,7 @@ use crate::shared::Shared;
 ///
 /// ```
 /// use tutti_clap::ext::context_menu::ContextMenuTarget;
-/// use tutti_units::ParamId;
+/// use tutti_param::ParamId;
 ///
 /// let target = ContextMenuTarget::Param(ParamId::new(3));
 /// assert_ne!(target, ContextMenuTarget::Global);

@@ -11,7 +11,8 @@
 //! ```
 //! use tutti_clap::events::{Event, EventBody, ParamValue};
 //! use tutti_clap::tutti_events::{Events, Timed};
-//! use tutti_clap::tutti_units::{ParamId, Samples};
+//! use tutti_clap::tutti_units::Samples;
+//! use tutti_clap::tutti_param::ParamId;
 //!
 //! let items = [Timed::new(
 //!     Samples::new(0),
@@ -40,7 +41,8 @@
 //! use std::sync::mpsc::{self, Receiver};
 //! use tutti_clap::events::{Event, EventBody, ParamValue};
 //! use tutti_clap::tutti_events::{Events, EventsError, Timed};
-//! use tutti_clap::tutti_units::{ParamId, Samples};
+//! use tutti_clap::tutti_units::Samples;
+//! use tutti_clap::tutti_param::ParamId;
 //!
 //! /// What the main thread sends: a change and the frame of the block it should land on, in time order.
 //! struct Change {
@@ -86,10 +88,11 @@
 use bitflags::bitflags;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::{Message, MidiChannel};
+use tutti_param::ParamId;
 use tutti_ump::Ump;
 use tutti_ump::ump::WordsError;
 use tutti_units::{
-    Amplitude, Beat, Bpm, Normalized, ParamId, RoundFrom, Seconds, Semitones, Unit, Velocity,
+    Amplitude, Beat, Bpm, Normalized, RoundFrom, Seconds, Semitones, Unit, Velocity,
 };
 
 use crate::fixedpoint::OutOfFixedRange;

@@ -101,7 +101,7 @@ fn the_controller_follows_the_component_blob() {
     let value = plugin
         .params()
         .unwrap()
-        .value(tutti_units::ParamId::new(7))
+        .value(tutti_param::ParamId::new(7))
         .unwrap();
     assert_eq!(
         value.get(),

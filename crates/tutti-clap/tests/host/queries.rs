@@ -14,7 +14,8 @@ use tutti_clap::rgb::RGBA8;
 use tutti_clap_test_plugin::{ext, fault, kind};
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_units::{Latency, ParamId, Samples, Tail};
+use tutti_param::ParamId;
+use tutti_units::{Latency, Samples, Tail};
 
 use crate::fixture::{INSTRUMENT, Lib, activate, make};
 use crate::process::start_here;

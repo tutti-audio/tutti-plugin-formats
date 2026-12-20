@@ -25,4 +25,4 @@
 //! }
 //! ```
 //!
-//! [`ParamId`]: crate::tutti_units::ParamId
+//! [`ParamId`]: crate::tutti_param::ParamId

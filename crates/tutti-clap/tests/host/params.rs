@@ -11,7 +11,8 @@ use tutti_clap::plugin::{Active, Plugin};
 use tutti_clap::process::OutEvents;
 use tutti_clap_test_plugin::{PLUGIN_COOKIE, fault, kind, mode, op, slot};
 use tutti_events::{Events, Timed};
-use tutti_units::{Losses, ParamId, Samples};
+use tutti_param::ParamId;
+use tutti_units::{Losses, Samples};
 
 use crate::events::{at, block, event};
 use crate::fixture::{FRAMES, INSTRUMENT, Lib, activate, host, make, make_with};

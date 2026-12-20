@@ -121,10 +121,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use std::sync::MutexGuard;
 use tutti_buffers::{Float, FloatWidth};
+use tutti_param::ParamId;
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_rt_scope::ControlDrop;
-use tutti_units::{Latency, Losses, Normalized, ParamId, Samples};
+use tutti_units::{Latency, Losses, Normalized, Samples};
 use tutti_vst3_sys::Steinberg::Vst::{
     AudioBusBuffers, AudioBusBuffers__type0, BusInfo as RawBusInfo, IAudioPresentationLatency,
     IAudioPresentationLatencyTrait, IAudioProcessor, IAudioProcessorTrait, IComponent,
@@ -1059,7 +1060,8 @@ impl<S: State> Plugin<S> {
     ///
     /// ```no_run
     /// use tutti_vst3::plugin::{Plugin, State};
-    /// use tutti_vst3::tutti_units::{Normalized, ParamId};
+    /// use tutti_vst3::tutti_units::Normalized;
+    /// use tutti_vst3::tutti_param::ParamId;
     ///
     /// /// The edits as the `(id, value)` pairs a queue to the audio thread carries.
     /// fn forward<S: State>(plugin: &mut Plugin<S>, queue: &mut Vec<(ParamId, Normalized)>) {

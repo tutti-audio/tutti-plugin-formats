@@ -2,7 +2,8 @@
 //! value, and every way the plugin breaks the header.
 
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_units::{Normalized, ParamId};
+use tutti_param::ParamId;
+use tutti_units::Normalized;
 use tutti_vst3::events::{BusChannel, NoteExpressionTypeId};
 use tutti_vst3::ext::note_expression::{
     KeyswitchInfo, KeyswitchType, NoteExpressionFlags, NoteExpressionInfo, PhysicalUiType,

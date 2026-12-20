@@ -33,8 +33,9 @@ use tutti_clap::plugin::{Active, Inactive, Plugin, Processor};
 use tutti_clap::process::Process;
 use tutti_clap::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_clap::tutti_events::{Events, Timed};
+use tutti_clap::tutti_param::ParamId;
 use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
-use tutti_clap::tutti_units::{Frame, ParamId, SampleRate, Samples};
+use tutti_clap::tutti_units::{Frame, SampleRate, Samples};
 
 type BoxError = Box<dyn StdError + Send + Sync>;
 

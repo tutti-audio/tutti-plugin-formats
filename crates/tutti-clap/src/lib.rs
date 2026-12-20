@@ -685,7 +685,7 @@
 //!   converts CLAP's fixed-point times and its flags. A field with no unit stays a bare number: a channel
 //!   count (`ChannelCount::try_from` turns the `u32` of an
 //!   [`AudioPortInfo`](ext::audio_ports::AudioPortInfo) into the buffer types' count).
-//! - **Ids.** Only a parameter's id has its own type (`tutti_units::ParamId`); every other CLAP id (ports,
+//! - **Ids.** Only a parameter's id has its own type (`tutti_param::ParamId`); every other CLAP id (ports,
 //!   configurations, pages, triggers) is an [`Id`](id::Id), a `u32` that is never `CLAP_INVALID_ID`.
 //! - **`new` and `from_raw`.** `new` checks a range and returns `Option` (or `Result`); `from_raw` takes the
 //!   value CLAP's ABI carries and cannot fail, as [`BeatTime`](fixedpoint::BeatTime) does.
@@ -796,7 +796,7 @@
 //!
 //! ```compile_fail,E0597
 //! use tutti_clap::plugin::{Inactive, Plugin};
-//! use tutti_units::ParamId;
+//! use tutti_param::ParamId;
 //! fn outlives(plugin: &mut Plugin<Inactive>) {
 //!     let params = plugin.params().unwrap();
 //!     let text;
@@ -859,6 +859,7 @@ pub use rgb;
 pub use tutti_buffers;
 pub use tutti_events;
 pub use tutti_midi1;
+pub use tutti_param;
 pub use tutti_rt_main_thread;
 pub use tutti_ump;
 pub use tutti_units;

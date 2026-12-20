@@ -68,8 +68,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use bitflags::bitflags;
+use tutti_param::ParamId;
 use tutti_rt_main_thread::MainThreadMarker;
-use tutti_units::ParamId;
 
 use crate::error::{Error, ErrorKind};
 use crate::events::EventCapacity;

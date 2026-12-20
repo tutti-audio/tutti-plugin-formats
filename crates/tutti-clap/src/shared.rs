@@ -460,7 +460,7 @@ impl Shared {
                 // The low word is a `clap_id`; CLAP's invalid id is "nothing hovered".
                 match (packed & u64::from(u32::MAX)) as u32 {
                     u32::MAX => crate::host::Hover::Nothing,
-                    id => crate::host::Hover::Param(tutti_units::ParamId::new(id)),
+                    id => crate::host::Hover::Param(tutti_param::ParamId::new(id)),
                 }
             })
         };

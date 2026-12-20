@@ -3,7 +3,7 @@
 use std::error::Error as _;
 use std::sync::mpsc;
 
-use tutti_units::ParamId;
+use tutti_param::ParamId;
 use tutti_vst3::ErrorKind;
 use tutti_vst3::host::{HostEvent, HostExtensions};
 use tutti_vst3::module::Module;

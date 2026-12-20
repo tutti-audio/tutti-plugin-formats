@@ -97,7 +97,8 @@
 //! Set a value and read it back:
 //!
 //! ```no_run
-//! use tutti_units::{Normalized, ParamId};
+//! use tutti_units::Normalized;
+//! use tutti_param::ParamId;
 //! use tutti_vst3::plugin::{Inactive, Plugin};
 //!
 //! fn half(plugin: &mut Plugin<Inactive>, id: ParamId) -> Result<Normalized, tutti_vst3::Error> {
@@ -121,7 +122,8 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use bitflags::bitflags;
-use tutti_units::{Normalized, ParamId};
+use tutti_param::ParamId;
+use tutti_units::Normalized;
 use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::Vst::{
     IEditController, IEditController2, IEditController2Trait, IEditControllerHostEditing,

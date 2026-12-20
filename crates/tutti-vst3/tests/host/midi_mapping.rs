@@ -3,8 +3,8 @@
 
 use tutti_midi1::MidiChannel;
 use tutti_midi1::control_change::ControllerNumber;
+use tutti_param::ParamId;
 use tutti_test_support::range_contract::{RangeContract, check_range_contract};
-use tutti_units::ParamId;
 use tutti_vst3::ErrorKind;
 use tutti_vst3::bus::Direction;
 use tutti_vst3::events::BusChannel;

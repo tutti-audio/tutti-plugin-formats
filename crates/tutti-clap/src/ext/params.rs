@@ -115,7 +115,7 @@ use clap_sys::ext::params::{
     clap_plugin_params,
 };
 use tutti_events::Events;
-use tutti_units::ParamId;
+use tutti_param::ParamId;
 
 use crate::error::{Error, ErrorKind};
 use crate::events::{Cookie, Event, EventCapacity};

@@ -14,8 +14,9 @@ use tutti_clap_test_plugin::{PLUGIN_COOKIE, Record, kind, mode, slot};
 use tutti_events::{Events, Timed};
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
+use tutti_param::ParamId;
 use tutti_units::Samples;
-use tutti_units::{Amplitude, Losses, Normalized, ParamId, Semitones, Velocity};
+use tutti_units::{Amplitude, Losses, Normalized, Semitones, Velocity};
 
 use crate::fixture::{FRAMES, INSTRUMENT};
 use crate::process::{Rig, rig, start_here};

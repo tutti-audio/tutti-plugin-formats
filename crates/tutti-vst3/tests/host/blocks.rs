@@ -2,7 +2,8 @@
 
 use tutti_buffers::{ChannelCount, Float, FloatWidth, Planes, PlanesMut};
 use tutti_events::{Events, Timed};
-use tutti_units::{Normalized, ParamId, Samples};
+use tutti_param::ParamId;
+use tutti_units::{Normalized, Samples};
 use tutti_vst3::Error;
 use tutti_vst3::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput, SilenceFlags};
 use tutti_vst3::events::{Event, Transport};

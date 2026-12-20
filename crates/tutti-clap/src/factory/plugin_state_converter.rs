@@ -69,7 +69,7 @@ use clap_sys::factory::draft::plugin_state_converter::{
     CLAP_PLUGIN_STATE_CONVERTER_FACTORY_ID, clap_plugin_state_converter,
     clap_plugin_state_converter_descriptor, clap_plugin_state_converter_factory,
 };
-use tutti_units::ParamId;
+use tutti_param::ParamId;
 
 use crate::entry::Entry;
 use crate::error::{Error, ErrorKind};

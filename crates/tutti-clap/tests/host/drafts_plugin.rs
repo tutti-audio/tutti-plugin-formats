@@ -22,7 +22,8 @@ use tutti_clap_test_plugin::kind as base_kind;
 use tutti_events::Events;
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_units::{ParamId, Samples};
+use tutti_param::ParamId;
+use tutti_units::Samples;
 
 use crate::events::{at, block, event};
 use crate::fixture::{FRAMES, INSTRUMENT, Lib, activate, host, make_with};

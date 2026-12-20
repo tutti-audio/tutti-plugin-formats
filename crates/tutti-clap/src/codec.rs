@@ -22,9 +22,9 @@ use clap_sys::events::{
 };
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
+use tutti_param::ParamId;
 use tutti_units::{
-    Amplitude, Beat, Bpm, Normalized, ParamId, RoundFrom, Seconds, Semitones, TryRoundFrom,
-    Velocity,
+    Amplitude, Beat, Bpm, Normalized, RoundFrom, Seconds, Semitones, TryRoundFrom, Velocity,
 };
 
 use crate::events::{

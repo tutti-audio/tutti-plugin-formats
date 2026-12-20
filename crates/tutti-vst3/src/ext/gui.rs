@@ -150,8 +150,8 @@ use std::sync::Arc;
 
 use keyboard_types::KeyboardEvent;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use tutti_param::ParamId;
 use tutti_rt_main_thread::MainThreadMarker;
-use tutti_units::ParamId;
 use tutti_vst3_sys::Steinberg::Vst::{
     IEditController, IEditControllerTrait, IParameterFinder, IParameterFinderTrait,
 };

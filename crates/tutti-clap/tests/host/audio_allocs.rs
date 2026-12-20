@@ -14,8 +14,9 @@ use tutti_clap::plugin::AudioThread;
 use tutti_clap::process::{OutEvents, Process};
 use tutti_clap_test_plugin::fault;
 use tutti_events::{Events, Timed};
+use tutti_param::ParamId;
 use tutti_rt_scope::RealtimeScope;
-use tutti_units::{Amplitude, ParamId, Samples};
+use tutti_units::{Amplitude, Samples};
 
 use crate::alloc_count::count;
 use crate::events::{at, event};
