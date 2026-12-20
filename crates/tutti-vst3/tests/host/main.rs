@@ -18,6 +18,7 @@ mod gui;
 mod host_calls;
 mod lifecycle;
 mod messaging;
+mod midi_mapping;
 mod not_implemented;
 mod note_expression;
 mod over_release;

@@ -66,6 +66,7 @@ use crate::events::{ContextRequirements, EventCapacity};
 use crate::ext::controller::PluginParams;
 use crate::ext::gui::{GuiEnv, GuiSlot, PluginGui};
 use crate::ext::messaging::PluginMessaging;
+use crate::ext::midi_mapping::{PluginMidiLearn, PluginMidiMapping};
 use crate::ext::note_expression::{PluginKeyswitches, PluginNoteExpressions, PluginPhysicalUi};
 use crate::ext::state::PluginState;
 use crate::ext::unit::{PluginProgramData, PluginUnitData, PluginUnits};
@@ -1898,6 +1899,18 @@ impl<S: Main> Plugin<S> {
     /// `INoteExpressionPhysicalUIMapping`. See [`ext::note_expression`](crate::ext::note_expression).
     pub fn physical_ui(&mut self) -> Option<PluginPhysicalUi<'_, S>> {
         PluginPhysicalUi::new(self.inner.parts())
+    }
+
+    /// The plugin's MIDI controller mapping, `None` when its controller has neither `IMidiMapping` nor
+    /// `IMidiMapping2`. See [`ext::midi_mapping`](crate::ext::midi_mapping).
+    pub fn midi_mapping(&mut self) -> Option<PluginMidiMapping<'_, S>> {
+        PluginMidiMapping::new(self.inner.parts())
+    }
+
+    /// The plugin's MIDI learn, `None` when its controller has neither `IMidiLearn` nor `IMidiLearn2`. See
+    /// [`ext::midi_mapping`](crate::ext::midi_mapping).
+    pub fn midi_learn(&mut self) -> Option<PluginMidiLearn<'_, S>> {
+        PluginMidiLearn::new(self.inner.parts())
     }
 
     /// The data of the plugin's programs, `None` when its component has no `IProgramListData`. See

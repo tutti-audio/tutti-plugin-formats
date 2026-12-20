@@ -141,6 +141,8 @@ impl Class for Comp {
         IEditControllerHostEditing,
         tutti_vst3_sys::Steinberg::Vst::IProgramListData,
         tutti_vst3_sys::Steinberg::Vst::IUnitData,
+        tutti_vst3_sys::Steinberg::Vst::IMidiMapping2,
+        tutti_vst3_sys::Steinberg::Vst::IMidiLearn2,
     );
 }
 
@@ -154,6 +156,7 @@ impl Obj for Comp {
             || (*iid == IEditControllerHostEditing::IID && (gain || !ext_on(ext::HOST_EDITING)))
             || (*iid == IEditController::IID && gain)
             || crate::extras::denied(iid)
+            || (gain && crate::extras::is_controller_only_of_component(iid))
         {
             return Gate::Deny;
         }

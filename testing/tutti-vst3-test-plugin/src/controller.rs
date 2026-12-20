@@ -9,8 +9,8 @@ use tutti_vst3_sys::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{
 use tutti_vst3_sys::Steinberg::Vst::{
     IComponentHandler, IComponentHandlerTrait, IConnectionPoint, IConnectionPointTrait,
     IEditController, IEditController2, IEditControllerHostEditing, IKeyswitchController, IMessage,
-    INoteExpressionController, INoteExpressionPhysicalUIMapping, IUnitInfo, ParamID, ParamValue,
-    ParameterInfo, String128, TChar,
+    IMidiLearn, IMidiMapping, INoteExpressionController, INoteExpressionPhysicalUIMapping,
+    IUnitInfo, ParamID, ParamValue, ParameterInfo, String128, TChar,
 };
 use tutti_vst3_sys::Steinberg::{
     FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, kInvalidArgument, kResultFalse,
@@ -675,6 +675,8 @@ impl Class for Ctrl {
         INoteExpressionController,
         IKeyswitchController,
         INoteExpressionPhysicalUIMapping,
+        IMidiMapping,
+        IMidiLearn,
     );
 }
 

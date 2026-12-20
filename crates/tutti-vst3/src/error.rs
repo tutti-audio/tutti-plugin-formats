@@ -130,6 +130,10 @@ pub enum Operation {
     Keyswitch,
     /// Reading the physical UI mapping of a bus channel.
     PhysicalUi,
+    /// Reading the MIDI controller assignments of the plugin.
+    MidiMapping,
+    /// Telling the plugin of live MIDI controller input.
+    MidiLearn,
     /// Saving the data of a program or a unit (`getProgramData`, `getUnitData`).
     ProgramDataSave,
     /// Loading the data of a program or a unit (`setProgramData`, `setUnitData`, `setUnitProgramData`).
@@ -185,6 +189,8 @@ impl fmt::Display for Operation {
             Self::NoteExpression => "read the note expressions",
             Self::Keyswitch => "read the key switches",
             Self::PhysicalUi => "read the physical UI mapping",
+            Self::MidiMapping => "read the MIDI mapping",
+            Self::MidiLearn => "send live MIDI input to the plugin",
             Self::ProgramDataSave => "save the data of a program or a unit",
             Self::ProgramDataLoad => "load the data of a program or a unit",
         })

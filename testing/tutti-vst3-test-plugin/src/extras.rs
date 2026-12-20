@@ -32,9 +32,12 @@ use tutti_vst3_sys::ComRef;
 use tutti_vst3_sys::Guid;
 use tutti_vst3_sys::Interface;
 use tutti_vst3_sys::Steinberg::Vst::{
-    IKeyswitchController, INoteExpressionController, INoteExpressionPhysicalUIMapping,
-    IProgramListData, IUnitData, IUnitInfo, KeyswitchInfo, NoteExpressionTypeInfo,
-    PhysicalUIMapList, ProgramListID, ProgramListInfo, String128, TChar, UnitID, UnitInfo,
+    IKeyswitchController, IMidiLearn, IMidiLearn2, IMidiMapping, IMidiMapping2,
+    INoteExpressionController, INoteExpressionPhysicalUIMapping, IProgramListData, IUnitData,
+    IUnitInfo, KeyswitchInfo, Midi1ControllerParamIDAssignment,
+    Midi1ControllerParamIDAssignmentList, Midi2Controller, Midi2ControllerParamIDAssignment,
+    Midi2ControllerParamIDAssignmentList, NoteExpressionTypeInfo, PhysicalUIMapList, ProgramListID,
+    ProgramListInfo, String128, TChar, UnitID, UnitInfo,
 };
 use tutti_vst3_sys::Steinberg::{
     FIDString, IBStream, IBStreamTrait, kInvalidArgument, kResultFalse, kResultOk, tresult,
@@ -58,6 +61,14 @@ pub mod extra_ext {
     pub const KEYSWITCH: u32 = 1 << 4;
     /// The gain controller answers `INoteExpressionPhysicalUIMapping`.
     pub const PHYSICAL_UI: u32 = 1 << 5;
+    /// The gain controller answers `IMidiMapping`.
+    pub const MIDI_MAPPING: u32 = 1 << 6;
+    /// The instrument answers `IMidiMapping2`.
+    pub const MIDI_MAPPING2: u32 = 1 << 7;
+    /// The gain controller answers `IMidiLearn`.
+    pub const MIDI_LEARN: u32 = 1 << 8;
+    /// The instrument answers `IMidiLearn2`.
+    pub const MIDI_LEARN2: u32 = 1 << 9;
 }
 
 /// Bits of `tutti_test_set_extra_fault`: answers that break a rule. All are off by default.
@@ -136,6 +147,24 @@ pub mod extra_fault {
     pub const KS_REMAP_BELOW: u64 = 1 << 35;
     /// `getKeyswitchInfo` of the last index answers `kResultFalse`.
     pub const KS_LAST_FALSE: u64 = 1 << 36;
+    /// `getMidiControllerAssignment` of controller 1 answers `kResultOk` with the parameter id 0x80000001.
+    pub const MAPPING_ID_HIGH: u64 = 1 << 37;
+    /// `getNumMidi2ControllerAssignments` answers 2000000.
+    pub const M2_COUNT_HUGE: u64 = 1 << 38;
+    /// MIDI 2.0 assignment 1 has the channel 16.
+    pub const M2_CHANNEL_HIGH: u64 = 1 << 39;
+    /// MIDI 2.0 assignment 1 has the parameter id 0x80000001.
+    pub const M2_PARAM_HIGH: u64 = 1 << 40;
+    /// `getMidi2ControllerAssignments` and `getMidi1ControllerAssignments` answer `kResultFalse`.
+    pub const M_FILL_FALSE: u64 = 1 << 41;
+    /// MIDI 1.0 assignment 1 has the bus index -1.
+    pub const M1_BUS_NEGATIVE: u64 = 1 << 42;
+    /// MIDI 1.0 assignment 1 has the controller number -3.
+    pub const M1_CONTROLLER_NEGATIVE: u64 = 1 << 43;
+    /// MIDI 2.0 assignment 1 sets the reserved bit of its controller and nothing else is wrong.
+    pub const M2_RESERVED_BIT: u64 = 1 << 44;
+    /// The MIDI learn calls answer `kResultFalse`.
+    pub const LEARN_REFUSES: u64 = 1 << 45;
 }
 
 /// The values of the `a` of an [`kind::EXTRA_CALL`] record.
@@ -148,6 +177,13 @@ pub mod extra_call {
     pub const SET_PROGRAM_DATA: i64 = 3;
     /// `IUnitData::setUnitData`: `b` the unit id.
     pub const SET_UNIT_DATA: i64 = 4;
+    /// `IMidiLearn::onLiveMIDIControllerInput`: `b` is `bus << 24 | channel << 16 | controller`.
+    pub const LEARN1: i64 = 5;
+    /// `IMidiLearn2::onLiveMidi2ControllerInput`: `b` is `bus << 24 | channel << 16`, `y` is `bank << 9 |
+    /// registered << 8 | index`.
+    pub const LEARN2_MIDI2: i64 = 6;
+    /// `IMidiLearn2::onLiveMidi1ControllerInput`: `b` is `bus << 24 | channel << 16 | controller`.
+    pub const LEARN2_MIDI1: i64 = 7;
 }
 
 pub(crate) static EXTRA_EXTS: AtomicU32 = AtomicU32::new(0);
@@ -191,11 +227,21 @@ pub(crate) fn denied(iid: &Guid) -> bool {
             extra_ext::NOTE_EXPRESSION,
         )
         || off(iid, &IKeyswitchController::IID, extra_ext::KEYSWITCH)
+        || off(iid, &IMidiMapping::IID, extra_ext::MIDI_MAPPING)
+        || off(iid, &IMidiMapping2::IID, extra_ext::MIDI_MAPPING2)
+        || off(iid, &IMidiLearn::IID, extra_ext::MIDI_LEARN)
+        || off(iid, &IMidiLearn2::IID, extra_ext::MIDI_LEARN2)
         || off(
             iid,
             &INoteExpressionPhysicalUIMapping::IID,
             extra_ext::PHYSICAL_UI,
         )
+}
+
+/// Whether `iid` is one of the controller interfaces the instrument's component object answers (the gain
+/// component is not its own controller, so it does not).
+pub(crate) fn is_controller_only_of_component(iid: &Guid) -> bool {
+    *iid == IMidiMapping2::IID || *iid == IMidiLearn2::IID
 }
 
 fn call(info: &Info, which: i64, b: i64, y: f64) {
@@ -780,6 +826,168 @@ pub(crate) mod notes {
     }
 }
 
+/// `IMidiMapping`, `IMidiMapping2`, `IMidiLearn` and `IMidiLearn2`.
+///
+/// `IMidiMapping` on the bus 0 (any channel 0 to 15): controller 1 is parameter 7, 128 (channel pressure) is
+/// 9, 129 (pitch bend) is 11 and 300 is 13; any other answers `kResultFalse`. `IMidiMapping2` for the input
+/// direction: two MIDI 2.0 assignments, parameter 7 on bus 0, channel 0, registered bank 1 index 2, and
+/// parameter 9 on bus 0, channel 15, assignable bank 3 index 4; and two MIDI 1.0 assignments, parameter 7 on
+/// bus 0, channel 0, controller 1 and parameter 11 on bus 0, channel 1, controller 129; none for the output.
+/// Every learn call is recorded and answers `kResultOk`.
+pub(crate) mod midi {
+    use super::*;
+
+    pub(crate) unsafe fn assignment(bus: i32, channel: i16, ctrl: i16, id: *mut u32) -> tresult {
+        if bus != 0 || !(0..16).contains(&channel) {
+            return kResultFalse;
+        }
+        *id = match ctrl {
+            1 if fault(extra_fault::MAPPING_ID_HIGH) => 0x8000_0001,
+            1 => 7,
+            128 => 9,
+            129 => 11,
+            300 => 13,
+            _ => return kResultFalse,
+        };
+        kResultOk
+    }
+
+    fn input(direction: u32) -> bool {
+        direction == 0
+    }
+
+    pub(crate) fn num2(direction: u32) -> u32 {
+        if fault(extra_fault::M2_COUNT_HUGE) {
+            2_000_000
+        } else if input(direction) {
+            2
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn num1(direction: u32) -> u32 {
+        if input(direction) { 2 } else { 0 }
+    }
+
+    fn controller2(bank: u8, registered: bool, index: u8, reserved: bool) -> Midi2Controller {
+        let mut c = Midi2Controller { __bits0: [0; 2] };
+        c.set_bank(bank);
+        c.set_registered(u8::from(registered));
+        c.set_index(index);
+        c.set_reserved(u8::from(reserved));
+        c
+    }
+
+    pub(crate) unsafe fn fill2(
+        direction: u32,
+        list: *const Midi2ControllerParamIDAssignmentList,
+    ) -> tresult {
+        if fault(extra_fault::M_FILL_FALSE) {
+            return kResultFalse;
+        }
+        let list = &*list;
+        if !input(direction) {
+            return kResultOk;
+        }
+        for i in 0..(list.count as usize).min(2) {
+            let e = &mut *list.map.add(i);
+            *e = if i == 0 {
+                Midi2ControllerParamIDAssignment {
+                    pId: 7,
+                    busIndex: 0,
+                    channel: 0,
+                    controller: controller2(1, true, 2, false),
+                }
+            } else {
+                Midi2ControllerParamIDAssignment {
+                    pId: if fault(extra_fault::M2_PARAM_HIGH) {
+                        0x8000_0001
+                    } else {
+                        9
+                    },
+                    busIndex: 0,
+                    channel: if fault(extra_fault::M2_CHANNEL_HIGH) {
+                        16
+                    } else {
+                        15
+                    },
+                    controller: controller2(3, false, 4, fault(extra_fault::M2_RESERVED_BIT)),
+                }
+            };
+        }
+        kResultOk
+    }
+
+    pub(crate) unsafe fn fill1(
+        direction: u32,
+        list: *const Midi1ControllerParamIDAssignmentList,
+    ) -> tresult {
+        if fault(extra_fault::M_FILL_FALSE) {
+            return kResultFalse;
+        }
+        let list = &*list;
+        if !input(direction) {
+            return kResultOk;
+        }
+        for i in 0..(list.count as usize).min(2) {
+            let e = &mut *list.map.add(i);
+            *e = if i == 0 {
+                Midi1ControllerParamIDAssignment {
+                    pId: 7,
+                    busIndex: 0,
+                    channel: 0,
+                    controller: 1,
+                }
+            } else {
+                Midi1ControllerParamIDAssignment {
+                    pId: 11,
+                    busIndex: if fault(extra_fault::M1_BUS_NEGATIVE) {
+                        -1
+                    } else {
+                        0
+                    },
+                    channel: 1,
+                    controller: if fault(extra_fault::M1_CONTROLLER_NEGATIVE) {
+                        -3
+                    } else {
+                        129
+                    },
+                }
+            };
+        }
+        kResultOk
+    }
+
+    fn learn_answer() -> tresult {
+        if fault(extra_fault::LEARN_REFUSES) {
+            kResultFalse
+        } else {
+            kResultOk
+        }
+    }
+
+    pub(crate) fn learn1(info: &Info, bus: i32, channel: i16, ctrl: i16) -> tresult {
+        let packed = (i64::from(bus) << 24) | (i64::from(channel) << 16) | i64::from(ctrl);
+        call(info, extra_call::LEARN1, packed, 0.0);
+        learn_answer()
+    }
+
+    pub(crate) fn learn2_midi1(info: &Info, bus: i32, channel: u8, ctrl: i16) -> tresult {
+        let packed = (i64::from(bus) << 24) | (i64::from(channel) << 16) | i64::from(ctrl);
+        call(info, extra_call::LEARN2_MIDI1, packed, 0.0);
+        learn_answer()
+    }
+
+    pub(crate) fn learn2_midi2(info: &Info, bus: i32, channel: u8, c: Midi2Controller) -> tresult {
+        let packed = (i64::from(bus) << 24) | (i64::from(channel) << 16);
+        let value =
+            (u32::from(c.bank()) << 9) | (u32::from(c.registered()) << 8) | u32::from(c.index());
+        call(info, extra_call::LEARN2_MIDI2, packed, f64::from(value));
+        learn_answer()
+    }
+}
+
 /// Implements the interfaces of this module that sit on a controller, for a type with an `info: Info` field.
 macro_rules! extras_controller {
     ($t:ty) => {
@@ -938,6 +1146,27 @@ macro_rules! extras_controller {
                     $crate::extras::notes::physical_ui(busIndex, channel, list)
                 }
             }
+            impl IMidiMappingTrait for $t {
+                unsafe fn getMidiControllerAssignment(
+                    &self,
+                    busIndex: i32,
+                    channel: i16,
+                    midiControllerNumber: CtrlNumber,
+                    id: *mut ParamID,
+                ) -> tresult {
+                    $crate::extras::midi::assignment(busIndex, channel, midiControllerNumber, id)
+                }
+            }
+            impl IMidiLearnTrait for $t {
+                unsafe fn onLiveMIDIControllerInput(
+                    &self,
+                    busIndex: i32,
+                    channel: i16,
+                    midiCC: CtrlNumber,
+                ) -> tresult {
+                    $crate::extras::midi::learn1(&self.info, busIndex, channel, midiCC)
+                }
+            }
         };
     };
 }
@@ -980,6 +1209,46 @@ macro_rules! extras_component {
                 }
                 unsafe fn setUnitData(&self, unitId: UnitID, data: *mut IBStream) -> tresult {
                     d::set_unit(&self.info, unitId, data)
+                }
+            }
+            impl IMidiMapping2Trait for $t {
+                unsafe fn getNumMidi2ControllerAssignments(&self, direction: BusDirections) -> u32 {
+                    $crate::extras::midi::num2(direction as u32)
+                }
+                unsafe fn getMidi2ControllerAssignments(
+                    &self,
+                    direction: BusDirections,
+                    list: *const Midi2ControllerParamIDAssignmentList,
+                ) -> tresult {
+                    $crate::extras::midi::fill2(direction as u32, list)
+                }
+                unsafe fn getNumMidi1ControllerAssignments(&self, direction: BusDirections) -> u32 {
+                    $crate::extras::midi::num1(direction as u32)
+                }
+                unsafe fn getMidi1ControllerAssignments(
+                    &self,
+                    direction: BusDirections,
+                    list: *const Midi1ControllerParamIDAssignmentList,
+                ) -> tresult {
+                    $crate::extras::midi::fill1(direction as u32, list)
+                }
+            }
+            impl IMidiLearn2Trait for $t {
+                unsafe fn onLiveMidi2ControllerInput(
+                    &self,
+                    index: BusIndex,
+                    channel: MidiChannel,
+                    midiCC: Midi2Controller,
+                ) -> tresult {
+                    $crate::extras::midi::learn2_midi2(&self.info, index, channel, midiCC)
+                }
+                unsafe fn onLiveMidi1ControllerInput(
+                    &self,
+                    index: BusIndex,
+                    channel: MidiChannel,
+                    midiCC: CtrlNumber,
+                ) -> tresult {
+                    $crate::extras::midi::learn2_midi1(&self.info, index, channel, midiCC)
                 }
             }
         };
