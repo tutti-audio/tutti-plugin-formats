@@ -6,7 +6,8 @@
 //! channel, processes `blocks` blocks of 256 frames (200 by default) and prints the peak of the plugin's
 //! output. An instrument has no audio input and plays nothing here, so its peak is what it plays unprompted
 //! (often 0). One thread is both the main thread and the audio thread, as in an offline bounce. Opening a
-//! module runs its code: use only modules you trust.
+//! module runs its code: use only modules you trust. The blocks carry one buffer for each *active* bus, built
+//! from the layout the activation read; `realtime_host` shows the same on two threads.
 
 use std::error::Error;
 use std::f32::consts::TAU;
@@ -130,6 +131,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         audio.stop_processing()?;
     }
     println!("peak {peak} over {blocks} block(s)");
-    plugin.deactivate().map_err(|error| error.into_error())?;
+    // Everything the binding refused or lost is a count, never a silent loss: see the crate's "counters".
+    // Here one thread is both the main thread and the audio thread, so a host callback the plugin makes
+    // inside `process` (the test plugin writes a meter edit each block) is refused as `misthreaded`.
+    println!(
+        "refused blocks {:?}, refused events {:?}, host events lost {:?}, misthreaded {}",
+        processor.refused_blocks().total(),
+        processor.refused_events().total(),
+        plugin.host_events_lost().total(),
+        plugin.misthreaded()
+    );
+    let (plugin, refusal) = plugin.deactivate().map_err(|error| error.into_error())?;
+    if let Some(refusal) = refusal {
+        println!("the plugin refused to deactivate: {refusal}");
+    }
+    plugin.close().map_err(|error| error.into_error())?;
     Ok(())
 }
