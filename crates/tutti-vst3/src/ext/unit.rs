@@ -403,7 +403,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     ///
     /// # Errors
     ///
-    /// An item is [`ErrorKind::Malformed`] when the count is negative, above one million or zero (one item,
+    /// An item is [`ErrorKind::Malformed`] when the count is negative, above 1,048,576 (2^20) or zero (one item,
     /// then the end), or the unit's id is negative or an earlier unit's, its parent is below `-1` or itself,
     /// its program list id is below `-1`, its name is not text or empty (the root's may be empty), or it has
     /// no parent and an id other than 0; [`ErrorKind::Refused`] when the plugin answers other than `kResultOk`
@@ -418,7 +418,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Malformed`] when the count is negative, above one million or zero, or the unit found is
+    /// [`ErrorKind::Malformed`] when the count is negative, above 1,048,576 (2^20) or zero, or the unit found is
     /// malformed.
     pub fn unit(&self, id: UnitId) -> Result<Option<UnitInfo>, Error> {
         let count = self.unit_count().map_err(units_malformed)?;
@@ -462,7 +462,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     ///
     /// # Errors
     ///
-    /// An item is [`ErrorKind::Malformed`] when the count is negative or above one million (one item, then the
+    /// An item is [`ErrorKind::Malformed`] when the count is negative or above 1,048,576 (2^20) (one item, then the
     /// end), or the list's id is negative or an earlier list's, its name is not text or empty, or its program
     /// count is negative; [`ErrorKind::Refused`] when the plugin answers other than `kResultOk` for an index
     /// below its count.
@@ -475,7 +475,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Malformed`] when the count is negative or above one million, or the list found is
+    /// [`ErrorKind::Malformed`] when the count is negative or above 1,048,576 (2^20), or the list found is
     /// malformed.
     pub fn program_list(&self, id: ProgramListId) -> Result<Option<ProgramListInfo>, Error> {
         let count = self.list_count().map_err(programs_malformed)?;
@@ -497,8 +497,8 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     /// # Errors
     ///
     /// The call fails with [`ErrorKind::NotFound`] when the plugin has no such list, and with
-    /// [`ErrorKind::Malformed`] as [`program_list`](Self::program_list) does. A list counting more than one
-    /// million programs gives an iterator of one [`ErrorKind::Malformed`] item and the end. An item is
+    /// [`ErrorKind::Malformed`] as [`program_list`](Self::program_list) does. A list counting more than 1,048,576
+    /// (2^20) programs gives an iterator of one [`ErrorKind::Malformed`] item and the end. An item is
     /// [`ErrorKind::Refused`] (or the kind the answer names) when the plugin answers other than `kResultOk`,
     /// and [`ErrorKind::Malformed`] when the name is not text or empty.
     pub fn programs(&self, list: ProgramListId) -> Result<Programs<'_, 'a, C>, Error> {

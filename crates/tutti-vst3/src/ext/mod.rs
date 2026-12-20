@@ -15,7 +15,7 @@
 //! - **A table is an iterator of `Result`s.** A count and an index pair (parameters, units, program lists,
 //!   programs) is read as an iterator that knows its length. Each item is an owned `Result`, asked for when the
 //!   iterator reaches it: an item that breaks a rule or that the plugin declines is that item's `Err` and the
-//!   walk goes on to the next index. A count that is negative or above the cap (one million) is one `Err` item
+//!   walk goes on to the next index. A count that is negative or above the cap (1,048,576, 2^20) is one `Err` item
 //!   and the end of the walk.
 //! - **An answer is checked, never repaired.** A value outside its range, a text that is not text or a record that
 //!   breaks the header is [`ErrorKind::Malformed`](crate::ErrorKind::Malformed); the app's own bad argument is

@@ -20,7 +20,7 @@
 //! negative bus index, a channel above 15 or (MIDI 1.0) a controller number outside `0..130` is too. The lists
 //! come from one call that fills a buffer the host sized, and each entry is an item of its own: an entry that
 //! breaks a rule is that item's `Err` and the iterator goes on, so a caller that wants every readable
-//! assignment skips the errors. A count above one million is [`ErrorKind::Malformed`] for the whole call.
+//! assignment skips the errors. A count above 1,048,576 (2^20) is [`ErrorKind::Malformed`] for the whole call.
 //!
 //! # Errors
 //!
@@ -466,7 +466,7 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
     ///
     /// [`ErrorKind::Unsupported`] when the plugin does not have `IMidiMapping2`; the kind the plugin's `tresult`
     /// names ([`ErrorKind::Refused`] for `kResultFalse`) when the fill call answers other than `kResultOk`;
-    /// [`ErrorKind::Malformed`] when the count is above one million. An item is [`ErrorKind::Malformed`] when
+    /// [`ErrorKind::Malformed`] when the count is above 1,048,576 (2^20). An item is [`ErrorKind::Malformed`] when
     /// its parameter id is above `0x7FFFFFFF`, its bus index is negative, its channel above 15 or its
     /// controller number outside `0..130`.
     pub fn midi1_assignments(&self, direction: Direction) -> Result<Assignments1, Error> {

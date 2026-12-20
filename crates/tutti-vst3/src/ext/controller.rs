@@ -476,7 +476,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     ///
     /// The iterator knows its length (`getParameterCount`, read once), is fused and clones. A parameter that
     /// breaks a rule is an `Err` item and the walk goes on to the next index; a count that is negative or above
-    /// one million is one `Err` item and the end of the walk.
+    /// 1,048,576 (2^20) is one `Err` item and the end of the walk.
     ///
     /// # Errors
     ///
@@ -507,7 +507,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves ([`Operation::ParamsInfo`]);
-    /// [`ErrorKind::Malformed`] when the count is negative or above one million, or the record with `id` breaks
+    /// [`ErrorKind::Malformed`] when the count is negative or above 1,048,576 (2^20), or the record with `id` breaks
     /// a rule of [`iter`](Self::iter).
     pub fn info(&self, id: ParamId) -> Result<Option<ParameterInfo>, Error> {
         let wanted = self.id(Operation::ParamsInfo, id)?;

@@ -29,7 +29,7 @@
 //! and gives an iterator over owned items; each item is its own call (`getNoteExpressionInfo(index)`), made when
 //! the iterator reaches it. An item that fails is that item's `Err` and the walk goes on to the next index, so
 //! `len()` stays the count and a caller that wants every readable item skips the errors. A count that is
-//! negative or above one million is one `Err` item (the count) and the end of the walk. The iterator is fused
+//! negative or above 1,048,576 (2^20) is one `Err` item (the count) and the end of the walk. The iterator is fused
 //! and clones.
 //!
 //! # Values from the plugin
@@ -483,7 +483,7 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
     ///
     /// The call itself fails with [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit the
     /// header's `int32` and `int16`. An item is [`ErrorKind::Malformed`] when the count is negative or above
-    /// one million (one item, then the end), or the expression's type id is invalid or the same as an
+    /// 1,048,576 (2^20) (one item, then the end), or the expression's type id is invalid or the same as an
     /// earlier item's, its text is not text, its unit id is below `-1`, a value is not in `[0, 1]`, its step
     /// count is negative, or its associated parameter is above `0x7FFFFFFF`; an item is the kind the plugin's
     /// `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) when it answers other than `kResultOk` for
@@ -631,7 +631,7 @@ impl<'a, C: Main> PluginKeyswitches<'a, C> {
     /// # Errors
     ///
     /// The call itself fails with [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit. An
-    /// item is [`ErrorKind::Malformed`] when the count is negative or above one million (one item, then the
+    /// item is [`ErrorKind::Malformed`] when the count is negative or above 1,048,576 (2^20) (one item, then the
     /// end), or the type is not one the header defines, a key is not in `[0, 127]` (the remapped key may be
     /// `-1`), a text is not text or the unit id is below `-1`; an item is the kind the plugin's `tresult`
     /// names ([`ErrorKind::Refused`] for `kResultFalse`) when it answers other than `kResultOk` for an index

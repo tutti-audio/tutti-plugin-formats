@@ -180,6 +180,14 @@ fn an_expression_count_that_is_negative_is_one_malformed_item() {
 }
 
 #[test]
+fn a_count_above_the_cap_is_one_malformed_item_and_the_end_of_the_walk() {
+    let (_lib, mut p) = plugin(extra_fault::NE_COUNT_ABOVE_CAP);
+    assert_eq!(kinds(&expressions(&mut p)), [Some(ErrorKind::Malformed)]);
+    let (_lib, mut p) = plugin(extra_fault::KS_COUNT_ABOVE_CAP);
+    assert_eq!(kinds(&switches(&mut p)), [Some(ErrorKind::Malformed)]);
+}
+
+#[test]
 fn an_expression_the_plugin_declines_to_describe_is_that_items_error_and_the_walk_goes_on() {
     let (_lib, mut p) = plugin(extra_fault::NE_MIDDLE_FALSE);
     let view = p.note_expressions().unwrap();

@@ -207,6 +207,10 @@ pub mod extra_fault {
     /// The second `IMidiMapping2` MIDI 1.0 assignment has the controller number 130, the first one the
     /// mapping does not carry.
     pub const M1_CONTROLLER_OUT: u64 = 1 << 58;
+    /// `getNoteExpressionCount` answers 1048577 (one above the most a host lists).
+    pub const NE_COUNT_ABOVE_CAP: u64 = 1 << 59;
+    /// `getKeyswitchCount` answers 1048577 (one above the most a host lists).
+    pub const KS_COUNT_ABOVE_CAP: u64 = 1 << 60;
 }
 
 /// The values of the `a` of an [`kind::EXTRA_CALL`] record.
@@ -704,6 +708,8 @@ pub(crate) mod notes {
     pub(crate) fn expression_count(bus: i32, channel: i16) -> i32 {
         if fault(extra_fault::NE_COUNT_NEGATIVE) {
             -1
+        } else if fault(extra_fault::NE_COUNT_ABOVE_CAP) {
+            1_048_577
         } else if bus == 0 && channel == 0 {
             3
         } else {
@@ -817,6 +823,8 @@ pub(crate) mod notes {
     pub(crate) fn keyswitch_count(bus: i32, channel: i16) -> i32 {
         if fault(extra_fault::KS_COUNT_NEGATIVE) {
             -1
+        } else if fault(extra_fault::KS_COUNT_ABOVE_CAP) {
+            1_048_577
         } else if bus == 0 && channel == 0 {
             3
         } else {
