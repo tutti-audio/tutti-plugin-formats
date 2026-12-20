@@ -82,6 +82,8 @@ pub(crate) struct Opts<'a> {
     /// Also pass the aux input bus's buffer: the block carries a buffer for each active bus, and the aux bus
     /// is active only when the test activated it.
     pub(crate) aux: bool,
+    /// Give the aux input bus as in place (it has no output bus of its index): refused.
+    pub(crate) aux_in_place: bool,
 }
 
 impl Default for Opts<'_> {
@@ -95,6 +97,7 @@ impl Default for Opts<'_> {
             aux_silence: SilenceFlags::NONE,
             in_place: false,
             aux: false,
+            aux_in_place: false,
         }
     }
 }
@@ -115,7 +118,11 @@ pub(crate) fn gain<F: Float>(
         } else {
             AudioInput::Buffer(main)
         },
-        AudioInput::Buffer(aux),
+        if opts.aux_in_place {
+            AudioInput::InPlace
+        } else {
+            AudioInput::Buffer(aux)
+        },
     ];
     let inputs = &both[..if opts.aux { 2 } else { 1 }];
     let mut outs = [AudioBufferMut::from(

@@ -788,3 +788,58 @@ fn an_event_the_plugin_must_not_receive_is_refused_before_the_call() {
     drop(audio);
     assert!(rig.lib.of_kind(kind::PROCESS).is_empty());
 }
+
+#[test]
+fn an_in_place_input_without_an_output_bus_of_its_index_and_width_is_refused_uncalled() {
+    let lib = Lib::new();
+    let plugin = make(&lib, GAIN_CLASS);
+    let mut plugin = plugin.configure::<f32>(setup()).unwrap();
+    plugin.activate_default_buses().unwrap();
+    plugin
+        .activate_bus(MediaType::Audio, Direction::Input, 1, true)
+        .unwrap();
+    let (events, changes) = capacities();
+    let (plugin, processor) = plugin.activate(events, changes).unwrap();
+    let mut rig = Rig {
+        processor,
+        plugin,
+        lib,
+    };
+    let mut io = Io::<f32>::new(FRAMES);
+    let _ = rig.lib.records();
+    let mut audio = rig.processor.enter().unwrap();
+    audio.start_processing().unwrap();
+    // The mono aux input has no output bus of index 1.
+    let error = blocks::gain(
+        &mut audio,
+        &mut io,
+        Opts {
+            aux: true,
+            aux_in_place: true,
+            ..Opts::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(error.operation(), Operation::Process);
+    drop(audio);
+    assert!(rig.lib.of_kind(kind::PROCESS).is_empty());
+    assert_eq!(rig.processor.refused_blocks().total(), 1);
+}
+
+#[test]
+fn an_output_list_the_app_did_not_give_refuses_the_plugins_writes_and_counts_them() {
+    let mut rig = rig::<f32>(GAIN_CLASS);
+    let mut io = Io::<f32>::new(FRAMES);
+    gain_block(&mut rig, &mut io, Opts::default());
+    // The gain plugin writes its meter point each block: with no `out_changes` it is refused, and counted.
+    assert_eq!(
+        rig.processor.refused_changes(),
+        tutti_units::Losses::refused(1)
+    );
+    gain_block(&mut rig, &mut io, Opts::default());
+    assert_eq!(
+        rig.processor.refused_changes(),
+        tutti_units::Losses::refused(2)
+    );
+}

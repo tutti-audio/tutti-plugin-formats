@@ -14,7 +14,7 @@ use tutti_vst3_test_plugin::{
     BAD_TRESULT, GAIN_CLASS, INSTRUMENT_CLASS, NO_OVERRIDE, Record, call, fault, kind, role,
 };
 
-use crate::fixture::{Lib, Rig, capacities, make, marker, rig, setup};
+use crate::fixture::{Lib, Rig, capacities, class, host, make, marker, rig, setup};
 
 fn object_role(r: &Record) -> i64 {
     r.c & 0xFF
@@ -695,4 +695,63 @@ fn a_close_that_did_not_happen_names_its_cause_once_and_gives_the_plugin_back() 
         failed.into()
     }
     let _ = convert::<tutti_vst3::plugin::Active>;
+}
+
+#[test]
+fn a_two_component_plugin_whose_parts_lack_the_connection_interface_is_malformed_and_cleaned_up() {
+    let lib = Lib::new();
+    lib.set_exts(0);
+    let module = lib.open();
+    let factory = module.factory(marker());
+    let error = factory
+        .create_plugin(&class(GAIN_CLASS), &host(), None)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Malformed);
+    assert_eq!(error.operation(), Operation::CreatePlugin);
+    assert_eq!(
+        lib.counts().instances_alive,
+        0,
+        "what was created and initialized is terminated and released"
+    );
+    let records = lib.records();
+    assert!(
+        records.iter().filter(|r| r.kind == kind::TERMINATE).count() >= 2,
+        "both parts were terminated"
+    );
+}
+
+#[test]
+fn an_interface_asked_for_by_id_is_a_counted_pointer_and_an_unknown_one_is_none() {
+    use tutti_vst3::id::InterfaceId;
+    let lib = Lib::new();
+    let mut plugin = make(&lib, GAIN_CLASS);
+    let processor = InterfaceId::from_bytes(
+        tutti_vst3_sys::Steinberg::Vst::IAudioProcessor_iid.map(|b| b as u8),
+    );
+    {
+        let raw = plugin
+            .raw_interface(&processor)
+            .expect("an audio processor");
+        assert_ne!(raw.as_ptr() as usize, 0);
+    }
+    assert!(
+        plugin
+            .raw_interface(&InterfaceId::from_words(1, 2, 3, 4))
+            .is_none()
+    );
+    drop(plugin);
+    assert_eq!(
+        lib.counts().instances_alive,
+        0,
+        "the reference was given back"
+    );
+}
+
+#[test]
+fn the_raw_factory_is_the_modules_own_and_the_module_keeps_working() {
+    let lib = Lib::new();
+    let module = lib.open();
+    let raw = module.raw_factory(marker());
+    assert_ne!(raw.as_ptr() as usize, 0);
+    assert_eq!(module.factory(marker()).class_infos().unwrap().len(), 4);
 }

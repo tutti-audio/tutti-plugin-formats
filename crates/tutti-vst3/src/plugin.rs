@@ -1912,8 +1912,9 @@ impl AudioThread<'_> {
     /// # Errors
     ///
     /// `Operation::Process`. [`ErrorKind::NotProcessing`] before `start_processing`.
-    /// [`ErrorKind::InvalidInput`], the plugin not called: a frame count above the largest block; bus or
-    /// channel counts that differ from `getBusInfo`; a buffer that does not hold `frames`; a sample type other
+    /// [`ErrorKind::InvalidInput`], the plugin not called: a frame count above the largest block; a number
+    /// of buffers that is not the number of active audio buses (an inactive bus is given the binding's own
+    /// silent buffer), or channel counts that differ from `getBusInfo`; a buffer that does not hold `frames`; a sample type other
     /// than the configured one; input events for another block length, more than the activation's capacity,
     /// unsorted, or with a bus, channel, note id or value the plugin cannot be given; queues unsorted,
     /// repeated by id, with an id the plugin does not export, an offset at or past `frames` or more points
