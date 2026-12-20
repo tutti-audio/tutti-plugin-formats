@@ -35,7 +35,27 @@ use crate::callbacks::FactoryContext;
 use crate::error::{Error, ErrorKind, Operation};
 use crate::factory::Factory;
 
-static TABLE: Mutex<BTreeMap<PathBuf, Arc<PathSlot>>> = Mutex::new(BTreeMap::new());
+/// What names one library file: its device and inode on unix (two hard links or bind mounts of one file are one
+/// image to the loader, so one slot), its canonical path elsewhere.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum SlotKey {
+    #[cfg(unix)]
+    Inode(u64, u64),
+    Path(PathBuf),
+}
+
+impl SlotKey {
+    fn of(path: &Path) -> SlotKey {
+        #[cfg(unix)]
+        if let Ok(meta) = std::fs::metadata(path) {
+            use std::os::unix::fs::MetadataExt;
+            return SlotKey::Inode(meta.dev(), meta.ino());
+        }
+        SlotKey::Path(path.to_path_buf())
+    }
+}
+
+static TABLE: Mutex<BTreeMap<SlotKey, Arc<PathSlot>>> = Mutex::new(BTreeMap::new());
 static PENDING: Mutex<Vec<Arc<ModuleData>>> = Mutex::new(Vec::new());
 
 impl std::fmt::Debug for PathSlot {
@@ -45,6 +65,7 @@ impl std::fmt::Debug for PathSlot {
 }
 
 struct PathSlot {
+    key: SlotKey,
     state: Mutex<SlotState>,
 }
 
@@ -161,7 +182,6 @@ impl Module {
     /// - [`ErrorKind::Malformed`]: `GetPluginFactory` answered null.
     /// - [`ErrorKind::InvalidInput`]: the path is not UTF-8 or holds a NUL.
     pub fn open(main: MainThreadMarker, path: impl AsRef<Path>) -> Result<Module, Error> {
-        drain_pending(main);
         let resolve = |path: &Path| {
             std::fs::canonicalize(path)
                 .map_err(|e| io_error(ErrorKind::Io, "the module path cannot be resolved", e))
@@ -170,8 +190,10 @@ impl Module {
         // The slot is keyed by the library file, so a bundle's path and its binary's path share one load and
         // one entry hook.
         let path = resolve(&library_file(&given)?)?;
-        let slot = Arc::clone(TABLE.lock().entry(path.clone()).or_insert_with(|| {
+        let key = SlotKey::of(&path);
+        let slot = Arc::clone(TABLE.lock().entry(key.clone()).or_insert_with(|| {
             Arc::new(PathSlot {
+                key: key.clone(),
                 state: Mutex::new(SlotState {
                     data: None,
                     holders: 0,
@@ -180,6 +202,9 @@ impl Module {
         }));
         // From here the path's own lock is held, across the entry hook.
         let mut state = slot.state.lock();
+        // After the slot's lock: a last holder that parked its image under this lock is drained here, so the
+        // entry hook never runs on an image the exit hook is still to unload.
+        drain_pending(main);
         if let Some(data) = state.data.clone() {
             state.holders += 1;
             return Ok(Module {
@@ -191,7 +216,7 @@ impl Module {
             Ok(data) => data,
             Err(error) => {
                 drop(state);
-                release_slot(&path, &slot);
+                release_slot(&key, &slot);
                 return Err(error);
             }
         };
@@ -244,24 +269,29 @@ impl Drop for Module {
     fn drop(&mut self) {
         let mut state = self.slot.state.lock();
         state.holders -= 1;
-        let last = state.holders == 0;
-        let held = if last { state.data.take() } else { None };
-        drop(state);
-        if !last {
+        if state.holders > 0 {
+            // A holder that is not the last lets go of its reference under the slot's lock, so the last
+            // holder's `Arc::get_mut` never sees it.
             // SAFETY: `data` is dropped once, here, and never used again.
             unsafe { ManuallyDrop::drop(&mut self.data) };
             return;
         }
-        release_slot(&self.data.path, &self.slot);
+        // The last holder keeps the slot's lock until the image is finished or parked: a concurrent `open`
+        // of the file waits, and then finds either a loaded slot or none with nothing left to unload.
+        let held = state.data.take();
         drop(held);
         // SAFETY: `data` is taken once, here, and never used again.
         let data = unsafe { ManuallyDrop::take(&mut self.data) };
-        // Last holder: the exit hook runs on the main thread, here or at the next main-thread call.
+        // The exit hook runs on the main thread, here or at the next main-thread call.
         if data.main.is_current() {
             data.finish();
         } else {
             PENDING.lock().push(data);
         }
+        // Only now does the slot leave the table: an `open` that makes a slot of its own finds the parked
+        // image in `PENDING` and finishes it before it loads.
+        release_slot(&self.slot.key, &self.slot);
+        drop(state);
     }
 }
 
@@ -457,10 +487,10 @@ fn run_exit(exit: Option<ExitFn>) {
     }
 }
 
-fn release_slot(path: &Path, slot: &Arc<PathSlot>) {
+fn release_slot(key: &SlotKey, slot: &Arc<PathSlot>) {
     let mut table = TABLE.lock();
-    if Arc::strong_count(slot) == 2 && table.get(path).is_some_and(|held| Arc::ptr_eq(held, slot)) {
-        table.remove(path);
+    if Arc::strong_count(slot) == 2 && table.get(key).is_some_and(|held| Arc::ptr_eq(held, slot)) {
+        table.remove(key);
     }
 }
 

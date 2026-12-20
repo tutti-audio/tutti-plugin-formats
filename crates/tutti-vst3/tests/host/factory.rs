@@ -355,3 +355,59 @@ fn a_class_the_unicode_tier_cannot_describe_falls_through_to_the_older_tiers_per
         );
     }
 }
+
+#[test]
+fn a_module_opened_while_its_last_clone_drops_off_the_main_thread_is_never_entered_twice_in_a_row()
+{
+    use std::sync::{Arc, Barrier};
+    let lib = Lib::new();
+    let mut rounds = 0;
+    for _ in 0..200 {
+        let first = lib.open();
+        let barrier = Arc::new(Barrier::new(2));
+        let dropper = {
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                drop(first);
+            })
+        };
+        barrier.wait();
+        let second = lib.open();
+        dropper.join().unwrap();
+        // The next main-thread call finishes what the other thread parked.
+        let _ = second.factory(marker());
+        let hooks: Vec<u32> = lib
+            .records()
+            .iter()
+            .map(|r| r.kind)
+            .filter(|&k| k == kind::MODULE_ENTRY || k == kind::MODULE_EXIT)
+            .collect();
+        // Entry, then (the first image's exit and a second entry) or nothing: never two entries in a row, and
+        // the second module's image is never the one torn down.
+        assert!(
+            hooks == [kind::MODULE_ENTRY]
+                || hooks == [kind::MODULE_ENTRY, kind::MODULE_EXIT, kind::MODULE_ENTRY],
+            "iteration {rounds}: {hooks:?}"
+        );
+        rounds += 1;
+        drop(second);
+        let _ = lib.records();
+    }
+    assert_eq!(rounds, 200);
+}
+
+#[cfg(unix)]
+#[test]
+fn two_hard_links_of_one_library_are_one_module_with_one_entry_hook() {
+    let lib = Lib::new();
+    let alias = lib.binary.with_file_name("alias-of-the-test-plugin.bin");
+    std::fs::hard_link(&lib.binary, &alias).unwrap();
+    let first = lib.open();
+    let second = Module::open(marker(), &alias).unwrap();
+    assert_eq!(lib.counts().module_entry, 1, "one image, one entry hook");
+    drop(first);
+    assert_eq!(lib.counts().module_exit, 0, "the second holder is left");
+    drop(second);
+    assert_eq!(lib.counts().module_exit, 1);
+}
