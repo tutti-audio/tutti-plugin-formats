@@ -921,7 +921,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotFound`] when no parameter is under the point, [`ErrorKind::Unsupported`] when the plugin has
+    /// [`ErrorKind::Refused`] when the plugin answers `kResultFalse` for the point (the plugin gives no parameter there), [`ErrorKind::Unsupported`] when the plugin has
     /// no finder; [`ErrorKind::InvalidInput`] before [`create_editor`](Self::create_editor); [`ErrorKind::Malformed`] for an id above
     /// `0x7FFFFFFF` or a `tresult` outside the set.
     pub fn param_at(&self, x: i32, y: i32) -> Result<ParamId, Error> {
@@ -946,10 +946,10 @@ impl<'a, C: Main> PluginGui<'a, C> {
                 "findParameter answered a value no header defines",
             )
             .with_tresult(r)),
-            _ => Err(Error::new(
+            _ => Err(refusal(
                 op,
-                ErrorKind::NotFound,
-                "no parameter is under the point",
+                r,
+                "the plugin found no parameter under the point",
             )),
         }
     }

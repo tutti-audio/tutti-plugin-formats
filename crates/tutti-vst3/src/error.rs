@@ -24,7 +24,7 @@
 //!
 //! A call that consumes a plugin and fails gives it back in [`Failed<S>`](Failed), one type for
 //! `configure`, `activate`, `deactivate` and `close`. It holds a plugin, so it is `!Send`; `Error::from`
-//! drops the plugin and keeps the `Send + Sync` [`Error`]. It prints a fixed text ("the plugin was not
+//! (as `io::IntoInnerError` converts to `io::Error`) drops the plugin and keeps the `Send + Sync` [`Error`]. It prints a fixed text ("the plugin was not
 //! configured", "... activated", "... deactivated", "... closed") and has the [`Error`] as its `source`, so
 //! a printed chain shows the cause once.
 //!
@@ -262,8 +262,9 @@ impl fmt::Display for Call {
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ErrorKind {
-    /// The plugin declined (`kResultFalse`, `kInternalError`, `kInvalidArgument`, or an answer the call
-    /// does not allow).
+    /// The plugin declined: it answered false (`kResultFalse`, `kInternalError`, `kInvalidArgument`, or an
+    /// answer the call does not allow). Where the header makes false the normal "none" (no parameter under a
+    /// point), the method says so.
     Refused,
     /// The thing the call needs has ended: a [`Processor`](crate::plugin::Processor) whose plugin was
     /// deactivated.
@@ -285,12 +286,14 @@ pub enum ErrorKind {
     /// The library is not a VST 3 module this binding can use (no entry or exit hook, no `GetPluginFactory`). It ends
     /// `Module::open` before any factory exists, so there is no plugin version to name.
     Incompatible,
-    /// The class, bus or parameter named does not exist.
+    /// No such id or index: the class, bus, parameter, unit or program named does not exist.
     NotFound,
-    /// The plugin does not do this: `kNotImplemented` of a call that is not optional, an interface it lacks.
+    /// The plugin does not offer the extension or interface the call needs (`kNotImplemented`, `kNoInterface`,
+    /// an interface it lacks).
     Unsupported,
     /// The plugin broke the ABI or the spec: a `tresult` outside the set, a count below zero, a value out
-    /// of its range, a pointer that cannot be, text that is not text.
+    /// of its range, a null pointer or object where one is required (also an interface it offers with a call
+    /// missing), text that is not text. Never `NotFound`, `Refused` or `Unsupported`.
     Malformed,
     /// The plugin answered `kNotInitialized`: the call is out of its state.
     WrongState,

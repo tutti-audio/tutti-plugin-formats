@@ -700,7 +700,7 @@ fn the_content_scale_goes_to_a_plugin_that_has_the_interface() {
 }
 
 #[test]
-fn the_parameter_finder_answers_an_id_or_not_found_and_a_bad_id_is_malformed() {
+fn the_parameter_finder_answers_an_id_or_a_refusal_and_a_bad_id_is_malformed() {
     let lib = lib_with_view(view_ext::FINDER);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host());
     {
@@ -710,7 +710,8 @@ fn the_parameter_finder_answers_an_id_or_not_found_and_a_bad_id_is_malformed() {
         assert_eq!(gui.param_at(150, 0).unwrap().get(), 9);
         assert_eq!(
             gui.param_at(300, 0).unwrap_err().kind(),
-            ErrorKind::NotFound
+            ErrorKind::Refused,
+            "kResultFalse: the plugin gives no parameter there"
         );
     }
     lib.set_view_fault(view_fault::FINDER_ID_HIGH);
