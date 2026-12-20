@@ -268,7 +268,7 @@ fn what_the_plugin_writes_past_the_activation_capacity_is_refused_to_it_and_coun
 fn a_host_name_that_is_empty_or_over_127_units_is_invalid_input() {
     use tutti_vst3::host::Host;
     for name in [String::new(), "x".repeat(128)] {
-        let error = Host::new(marker(), &name).err().expect("refused");
+        let error = Host::new(marker(), &name).expect_err("refused");
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
         assert_eq!(error.operation(), Operation::CreateHost);
     }
