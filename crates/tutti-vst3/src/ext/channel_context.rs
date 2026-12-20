@@ -26,9 +26,9 @@
 //!
 //! # Errors
 //!
-//! [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput), without calling the plugin, for a text with a NUL;
-//! [`ErrorKind::Refused`](crate::ErrorKind::Refused) for an answer other than `kResultOk`. Every error is
-//! [`Operation::ChannelContext`](crate::Operation::ChannelContext).
+//! [`ErrorKind::InvalidInput`], without calling the plugin, for a text with a NUL;
+//! [`ErrorKind::Refused`] for an answer other than `kResultOk`. Every error is
+//! [`Operation::ChannelContext`].
 
 use std::ffi::CString;
 use std::fmt;

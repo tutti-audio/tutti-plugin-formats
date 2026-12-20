@@ -7,9 +7,9 @@
 //!
 //! # Errors
 //!
-//! [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput), without calling the plugin, for a function
-//! name with a NUL; [`ErrorKind::Refused`](crate::ErrorKind::Refused) for an answer other than `kResultOk` and
-//! `kResultFalse`; [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) for a parameter id above
+//! [`ErrorKind::InvalidInput`], without calling the plugin, for a function
+//! name with a NUL; [`ErrorKind::Refused`] for an answer other than `kResultOk` and
+//! `kResultFalse`; [`ErrorKind::Malformed`] for a parameter id above
 //! `0x7FFFFFFF` that is not `kNoParamId`.
 
 use std::ffi::CString;

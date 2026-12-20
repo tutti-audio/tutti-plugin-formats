@@ -16,8 +16,15 @@
 //! - [`gui`]: the editor, `IPlugView` and its frame;
 //! - [`context_menu`]: `IContextMenu`, the menu a plugin asks the host for;
 //! - `run_loop` (Linux only): `Linux::IRunLoop`, the timers and descriptors a plugin asks the host to run.
+//! - [`mod@unit`]: `IUnitInfo`, `IProgramListData`, `IUnitData`: the units, the program lists and their data;
+//! - [`note_expression`]: `INoteExpressionController`, `IKeyswitchController`,
+//!   `INoteExpressionPhysicalUIMapping`;
+//! - [`midi_mapping`]: `IMidiMapping`, `IMidiMapping2`, `IMidiLearn`, `IMidiLearn2`;
+//! - [`channel_context`]: `IInfoListener`; [`representation`]: `IXmlRepresentationController`;
+//!   [`automation_state`]: `IAutomationState` and `IPrefetchableSupport`; [`param_names`]:
+//!   `IParameterFunctionName` and `IRemapParamID`.
 //!
-//! The views of the units and the rest of the `vst/` interfaces arrive in later pieces.
+//! The view of `IDataExchange` arrives in a later piece.
 
 pub mod automation_state;
 pub mod channel_context;

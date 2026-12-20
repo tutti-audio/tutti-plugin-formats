@@ -8,8 +8,8 @@
 //!
 //! # Errors
 //!
-//! [`ErrorKind::Refused`](crate::ErrorKind::Refused) for an answer other than `kResultOk`;
-//! [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) for a prefetch support the header does not define.
+//! [`ErrorKind::Refused`] for an answer other than `kResultOk`;
+//! [`ErrorKind::Malformed`] for a prefetch support the header does not define.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -20,7 +20,7 @@ use tutti_vst3_sys::Steinberg::Vst::{
     IAutomationState, IAutomationStateTrait, IPrefetchableSupport, IPrefetchableSupportTrait,
 };
 
-use crate::error::{Error, Operation};
+use crate::error::{Error, ErrorKind, Operation};
 use crate::plugin::{Main, Parts};
 use crate::tresult::only_ok;
 
@@ -80,7 +80,7 @@ impl<'a, C: Main> PluginAutomationState<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`](crate::ErrorKind::Refused) when the plugin answers other than `kResultOk`.
+    /// [`ErrorKind::Refused`] when the plugin answers other than `kResultOk`.
     pub fn set(&mut self, state: AutomationState) -> Result<(), Error> {
         // SAFETY: `[UI-thread & Connected]`, on the main thread.
         let r = unsafe { self.controller.setAutomationState(i32::from(state.bits())) };
@@ -122,8 +122,8 @@ impl<'a, C: Main> PluginPrefetchable<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`](crate::ErrorKind::Refused) when the plugin answers other than `kResultOk`;
-    /// [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) for a value above `kIsNotYetPrefetchable`.
+    /// [`ErrorKind::Refused`] when the plugin answers other than `kResultOk`;
+    /// [`ErrorKind::Malformed`] for a value above `kIsNotYetPrefetchable`.
     pub fn get(&self) -> Result<Prefetchable, Error> {
         let mut raw = 0;
         // SAFETY: `[UI-thread & ...]`; `raw` is the plugin's out-parameter.
@@ -137,8 +137,9 @@ impl<'a, C: Main> PluginPrefetchable<'a, C> {
             0 => Ok(Prefetchable::Never),
             1 => Ok(Prefetchable::Yes),
             2 => Ok(Prefetchable::NotYet),
-            _ => Err(Error::malformed(
+            _ => Err(Error::new(
                 Operation::Prefetchable,
+                ErrorKind::Malformed,
                 "the plugin gave a prefetch support the header does not define",
             )),
         }
