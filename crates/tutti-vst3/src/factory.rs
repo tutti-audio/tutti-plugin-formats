@@ -96,6 +96,24 @@ pub struct FactoryInfo {
     pub flags: FactoryFlags,
 }
 
+impl FactoryInfo {
+    /// A factory's information from its four parts.
+    #[must_use]
+    pub fn new(
+        vendor: impl Into<String>,
+        url: impl Into<String>,
+        email: impl Into<String>,
+        flags: FactoryFlags,
+    ) -> Self {
+        Self {
+            vendor: vendor.into(),
+            url: url.into(),
+            email: email.into(),
+            flags,
+        }
+    }
+}
+
 /// How many instances of a class can exist.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -123,7 +141,7 @@ pub enum Category {
 }
 
 impl Category {
-    fn parse(text: String) -> Category {
+    pub(crate) fn parse(text: String) -> Category {
         if text == "Audio Module Class" {
             Category::AudioEffect
         } else if text == "Component Controller Class" {
@@ -136,9 +154,10 @@ impl Category {
     }
 }
 
-/// Which factory call answered a [`ClassInfo`].
+/// Where a [`ClassInfo`] came from: which factory call answered, or the bundle's `moduleinfo.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Tier {
     /// `getClassInfoUnicode` (`IPluginFactory3`): the richest.
     Unicode,
@@ -146,11 +165,32 @@ pub enum Tier {
     Info2,
     /// `getClassInfo` (`IPluginFactory`): the fallback.
     Info,
+    /// The bundle's `moduleinfo.json`: no factory call was made, and the module was not loaded.
+    ModuleInfo,
 }
 
 /// One class of a factory.
+///
+/// A class a factory answered is read with [`Factory::class_infos`]; one read from a bundle's
+/// `moduleinfo.json` (the opt-in `moduleinfo` feature) has [`Tier::ModuleInfo`]. [`new`](Self::new) and
+/// the `with_` methods build one from parts; the other fields are public.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::factory::{Cardinality, ClassInfo, Tier};
+/// use tutti_vst3::id::inline_uid;
+///
+/// let class = ClassInfo::new(inline_uid(1, 2, 3, 4), "Synth", Tier::Info)
+///     .with_cardinality(Cardinality::Limited(1))
+///     .with_sub_categories("Instrument|Synth");
+/// assert_eq!(class.name, "Synth");
+/// assert_eq!(class.sub_categories().collect::<Vec<_>>(), ["Instrument", "Synth"]);
+/// assert_eq!(class.tier(), Tier::Info);
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ClassInfo {
     /// The class id.
     pub id: ClassId,
@@ -173,6 +213,73 @@ pub struct ClassInfo {
 }
 
 impl ClassInfo {
+    /// A class of this `id` and `name`, as `tier` reports it: every other field is empty and the cardinality
+    /// is [`Cardinality::Unlimited`].
+    #[must_use]
+    pub fn new(id: ClassId, name: impl Into<String>, tier: Tier) -> Self {
+        Self {
+            id,
+            cardinality: Cardinality::Unlimited,
+            category: Category::Other(String::new()),
+            name: name.into(),
+            vendor: String::new(),
+            version: String::new(),
+            sdk_version: String::new(),
+            class_flags: ClassFlags::empty(),
+            sub_categories: String::new(),
+            tier,
+        }
+    }
+
+    /// With this cardinality.
+    #[must_use]
+    pub fn with_cardinality(mut self, cardinality: Cardinality) -> Self {
+        self.cardinality = cardinality;
+        self
+    }
+
+    /// With this category.
+    #[must_use]
+    pub fn with_category(mut self, category: Category) -> Self {
+        self.category = category;
+        self
+    }
+
+    /// With this vendor.
+    #[must_use]
+    pub fn with_vendor(mut self, vendor: impl Into<String>) -> Self {
+        self.vendor = vendor.into();
+        self
+    }
+
+    /// With this version.
+    #[must_use]
+    pub fn with_version(mut self, version: impl Into<String>) -> Self {
+        self.version = version.into();
+        self
+    }
+
+    /// With this SDK version.
+    #[must_use]
+    pub fn with_sdk_version(mut self, sdk_version: impl Into<String>) -> Self {
+        self.sdk_version = sdk_version.into();
+        self
+    }
+
+    /// With these class flags.
+    #[must_use]
+    pub fn with_class_flags(mut self, class_flags: ClassFlags) -> Self {
+        self.class_flags = class_flags;
+        self
+    }
+
+    /// With these sub-categories, as the `'|'`-separated text of [`sub_categories_text`](Self::sub_categories_text).
+    #[must_use]
+    pub fn with_sub_categories(mut self, sub_categories: impl Into<String>) -> Self {
+        self.sub_categories = sub_categories.into();
+        self
+    }
+
     /// The `'|'`-separated sub-categories (`Fx`, `Instrument|Synth`, ...) as one text.
     #[must_use]
     pub fn sub_categories_text(&self) -> &str {
@@ -184,7 +291,7 @@ impl ClassInfo {
         self.sub_categories.split('|').filter(|s| !s.is_empty())
     }
 
-    /// Which factory call answered.
+    /// Where the class came from: which factory call answered, or the bundle's `moduleinfo.json`.
     #[must_use]
     pub fn tier(&self) -> Tier {
         self.tier

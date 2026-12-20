@@ -5,8 +5,15 @@
 //!
 //! The crate is for the author of a *host*: it loads a `.vst3` module ([`module`]), lists its classes
 //! ([`factory`]), creates a plugin ([`plugin`]), processes blocks of audio, events and parameter changes
-//! ([`process`]) and records what a plugin asked of its host ([`host`]). Raw COM stays in the private
+//! ([`process`]) and records what a plugin asked of its host ([`host`]). [`search::search_paths`] names the folders a
+//! host searches for `.vst3` bundles. Raw COM stays in the private
 //! `tutti-vst3-sys` layer.
+//!
+//! # Features
+//!
+//! - `serde`: `Serialize` and `Deserialize` for the plain data types.
+//! - `moduleinfo`: the `moduleinfo` module, which reads a bundle's `moduleinfo.json` (its classes, without
+//!   loading the module). It adds no dependency.
 //!
 //! # Trust
 //!
@@ -63,9 +70,12 @@ pub mod factory;
 pub mod host;
 pub mod id;
 pub mod module;
+#[cfg(feature = "moduleinfo")]
+pub mod moduleinfo;
 pub mod param_changes;
 pub mod plugin;
 pub mod process;
+pub mod search;
 mod stream;
 
 pub use error::{

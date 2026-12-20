@@ -29,6 +29,7 @@ use tutti_rt_lock::Mutex;
 use crate::error::{Error, ErrorKind, Operation};
 use crate::factory::plugin_factory::PluginFactory;
 use crate::factory::preset_discovery::PresetDiscoveryFactory;
+use crate::search::{Os, join_in, stem_in};
 use crate::version::Version;
 
 /// The slot of each library path ever opened. The table's lock is held only to find or make a slot; a
@@ -104,27 +105,75 @@ fn io_error(
     Error::with_source(Operation::Open, kind, reason, source)
 }
 
-/// The file `dlopen` takes for a plugin path: a bundle directory on macOS holds its binary in
-/// `Contents/MacOS`, named by the `CFBundleExecutable` of its `Contents/Info.plist` (the bundle's stem when
-/// the plist is missing, binary or does not name one); elsewhere the path is the library.
-fn library_file(path: &Path) -> PathBuf {
-    if cfg!(target_os = "macos") && path.is_dir() {
+/// The file the OS loader opens for a plugin path (`entry.h:93`: "the path to the DSO (Linux, Windows), or the
+/// bundle (macOS)"): [`module_file_for`] for [`Os::current`].
+///
+/// A macOS `.clap` directory is a bundle: its binary is in `Contents/MacOS`, named by the `CFBundleExecutable`
+/// of its `Contents/Info.plist`, so on macOS this **reads that file**. A path that is not a directory, and a
+/// path on any other OS, is the library itself. A fingerprint of a plugin stats this file, the one
+/// [`Entry::open`] loads.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+///
+/// // A path that is not a bundle directory is the library.
+/// let file = Path::new("/no/such/dir/example.clap");
+/// assert_eq!(tutti_clap::entry::module_file(file), file);
+/// ```
+#[must_use]
+pub fn module_file(path: &Path) -> PathBuf {
+    if Os::current() == Os::MacOs && path.is_dir() {
         let named = std::fs::read_to_string(path.join("Contents").join("Info.plist"))
             .ok()
             .and_then(|plist| bundle_executable(&plist));
-        if let Some(name) =
-            named.or_else(|| path.file_stem().and_then(|s| s.to_str().map(str::to_owned)))
-        {
-            return path.join("Contents").join("MacOS").join(name);
-        }
+        module_file_for(Os::MacOs, path, named.as_deref())
+    } else {
+        path.to_path_buf()
     }
-    path.to_path_buf()
+}
+
+/// [`module_file`] for `os`, from explicit values: a pure function, so every OS's table is testable on any
+/// host.
+///
+/// On [`Os::MacOs`] `path` is a bundle directory and the answer is `Contents/MacOS/<executable>`, where
+/// `executable` is the bundle's `CFBundleExecutable`, or the bundle's stem when it is `None` (a missing or
+/// binary `Info.plist`, or one that names none). Elsewhere the path is the library and is returned as it is.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+/// use tutti_clap::entry::module_file_for;
+/// use tutti_clap::search::Os;
+///
+/// let bundle = Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap");
+/// assert_eq!(
+///     module_file_for(Os::MacOs, bundle, Some("SynthBinary")),
+///     Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap/Contents/MacOS/SynthBinary"),
+/// );
+/// assert_eq!(
+///     module_file_for(Os::MacOs, bundle, None),
+///     Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap/Contents/MacOS/Synth"),
+/// );
+/// assert_eq!(module_file_for(Os::Linux, bundle, Some("x")), bundle);
+/// ```
+#[must_use]
+pub fn module_file_for(os: Os, path: &Path, executable: Option<&str>) -> PathBuf {
+    if os != Os::MacOs {
+        return path.to_path_buf();
+    }
+    let stem = stem_in(os, path);
+    match executable.or(stem.as_deref()) {
+        Some(name) => join_in(os, path, &["Contents", "MacOS", name]),
+        None => path.to_path_buf(),
+    }
 }
 
 /// The `CFBundleExecutable` string of an XML `Info.plist`: the `<string>` that follows that `<key>`. `None`
 /// for a plist that has none (or is not XML), and for a name that is empty or holds a path separator, which
 /// cannot name a file of `Contents/MacOS`.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn bundle_executable(plist: &str) -> Option<String> {
     let after_key = plist.split_once("<key>CFBundleExecutable</key>")?.1;
     let value = after_key
@@ -205,7 +254,7 @@ impl Entry {
                     io_error(ErrorKind::InvalidInput, "the library path holds a NUL", e)
                 })
             })?;
-        let file = library_file(&path);
+        let file = module_file(&path);
         // SAFETY: loading a library runs its initializers, which a plugin library is trusted to make
         // safe, as the module docs state.
         let library = unsafe { Library::new(&file) }
@@ -338,6 +387,35 @@ impl Drop for Entry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_macos_bundle_opens_its_named_executable_else_its_stem() {
+        // entry.h:93: the macOS path is the bundle; its binary is `Contents/MacOS/<name>`.
+        let bundle = Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap");
+        assert_eq!(
+            module_file_for(Os::MacOs, bundle, Some("Other")),
+            Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap/Contents/MacOS/Other")
+        );
+        assert_eq!(
+            module_file_for(Os::MacOs, bundle, None),
+            Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap/Contents/MacOS/Synth")
+        );
+    }
+
+    #[test]
+    fn linux_and_windows_open_the_path_itself() {
+        // entry.h:93: "the path to the DSO (Linux, Windows)".
+        let file = Path::new("synth.clap");
+        for os in [Os::Linux, Os::Windows] {
+            assert_eq!(module_file_for(os, file, Some("x")), file, "{os:?}");
+        }
+    }
+
+    #[test]
+    fn a_path_that_is_not_a_directory_is_its_own_module_file() {
+        let file = Path::new("/no/such/file.clap");
+        assert_eq!(module_file(file), file);
+    }
 
     #[test]
     fn the_bundle_executable_is_the_string_after_its_key() {

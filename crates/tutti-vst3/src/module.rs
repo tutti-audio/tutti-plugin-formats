@@ -536,54 +536,195 @@ pub mod bundle {
 
     use crate::error::{Error, ErrorKind, Operation};
 
-    /// The architecture directory name of this build (`x86_64-linux`, `arm64-win`, ...), as the bundle
-    /// layout names it: `None` on macOS, whose bundles have no architecture directory (one `Contents/MacOS`
-    /// holds a universal binary), and on an architecture the layout does not name.
-    #[must_use]
-    pub fn architecture() -> Option<&'static str> {
-        if cfg!(target_os = "macos") {
-            None
-        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-            Some("x86_64-linux")
-        } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-            Some("aarch64-linux")
-        } else if cfg!(all(target_os = "linux", target_arch = "arm")) {
-            Some("armv7l-linux")
-        } else if cfg!(all(target_os = "linux", target_arch = "x86")) {
-            Some("i386-linux")
-        } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-            Some("x86_64-win")
-        } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
-            Some("arm64-win")
-        } else if cfg!(all(target_os = "windows", target_arch = "x86")) {
-            Some("x86-win")
+    use crate::search::{Os, join_in, stem_in};
+
+    /// The `target_arch` of this build, as `cfg(target_arch)` spells it.
+    const fn build_arch() -> &'static str {
+        if cfg!(target_arch = "x86_64") {
+            "x86_64"
+        } else if cfg!(target_arch = "aarch64") {
+            "aarch64"
+        } else if cfg!(target_arch = "arm64ec") {
+            "arm64ec"
+        } else if cfg!(target_arch = "arm") {
+            "arm"
+        } else if cfg!(target_arch = "x86") {
+            "x86"
+        } else if cfg!(target_arch = "riscv64") {
+            "riscv64"
+        } else if cfg!(target_arch = "s390x") {
+            "s390x"
+        } else if cfg!(target_arch = "loongarch64") {
+            "loongarch64"
         } else {
-            None
+            "unknown"
         }
     }
 
-    /// The path of the binary inside a `.vst3` bundle, by the layout of this OS:
+    /// The `Contents` subfolders a host of `target_arch` (as `cfg(target_arch)` spells it) opens in a bundle
+    /// on `os`, in the order it tries them; empty on macOS, whose bundles have no architecture folder (one
+    /// `Contents/MacOS` holds a universal binary), and for an architecture the layout does not name.
+    ///
+    /// - Linux: `<uname -m>-linux`: `x86_64-linux`, `aarch64-linux`, `armv7l-linux` (`arm`), `i386-linux`
+    ///   (`x86`), `riscv64-linux`, `s390x-linux`, `loongarch64-linux` (`module_linux.cpp:129-153`).
+    /// - Windows: `x86_64-win`, `arm64-win` (`aarch64`) and `x86-win` have one each. An `arm64ec` host tries
+    ///   `arm64ec-win`, then `arm64x-win`, then `x86_64-win` (`module_win32.cpp:90-98`, `:161-171`,
+    ///   `:287-298`); the first that exists is the file the loader opens. A plain `arm64` host tries only
+    ///   `arm64-win`, as the SDK does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::module::bundle::architectures;
+    /// use tutti_vst3::search::Os;
+    ///
+    /// assert_eq!(
+    ///     architectures(Os::Windows, "arm64ec"),
+    ///     ["arm64ec-win", "arm64x-win", "x86_64-win"],
+    /// );
+    /// assert!(architectures(Os::MacOs, "aarch64").is_empty());
+    /// ```
+    #[must_use]
+    pub fn architectures(os: Os, target_arch: &str) -> &'static [&'static str] {
+        match (os, target_arch) {
+            (Os::MacOs, _) => &[],
+            (Os::Linux, "x86_64") => &["x86_64-linux"],
+            (Os::Linux, "aarch64") => &["aarch64-linux"],
+            (Os::Linux, "arm") => &["armv7l-linux"],
+            (Os::Linux, "x86") => &["i386-linux"],
+            (Os::Linux, "riscv64") => &["riscv64-linux"],
+            (Os::Linux, "s390x") => &["s390x-linux"],
+            (Os::Linux, "loongarch64") => &["loongarch64-linux"],
+            (Os::Windows, "x86_64") => &["x86_64-win"],
+            (Os::Windows, "aarch64") => &["arm64-win"],
+            (Os::Windows, "arm64ec") => &["arm64ec-win", "arm64x-win", "x86_64-win"],
+            (Os::Windows, "x86") => &["x86-win"],
+            _ => &[],
+        }
+    }
+
+    /// The first architecture folder of this build's host ([`architectures`] for [`Os::current`]): `None`
+    /// where the layout names none.
+    #[must_use]
+    pub fn architecture() -> Option<&'static str> {
+        architectures(Os::current(), build_arch()).first().copied()
+    }
+
+    /// The path of the binary inside a `.vst3` bundle, by the layout of this OS ([`module_binary_candidates`]):
     ///
     /// - Linux: `<name>.vst3/Contents/<arch>-linux/<name>.so`;
-    /// - Windows: `<name>.vst3/Contents/<arch>-win/<name>.vst3`;
-    /// - macOS: `<name>.vst3/Contents/MacOS/<CFBundleExecutable>`, read from `Info.plist`, else the bundle's
-    ///   name.
+    /// - Windows: `<name>.vst3/Contents/<arch>-win/<name>.vst3`, the first of the host's
+    ///   [`architectures`] that is a file (an `arm64ec` host falls back to `arm64x-win`, then `x86_64-win`);
+    ///   when none is, the first;
+    /// - macOS: `<name>.vst3/Contents/MacOS/<CFBundleExecutable>`, read from `Info.plist` (**this reads that
+    ///   file**), else the bundle's name.
     ///
-    /// The path is not checked to exist.
+    /// `bundle` is the path the search found: the binary is named after its stem. The path need not exist.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] when `bundle` has no file name; [`ErrorKind::Unsupported`] on an
     /// architecture the layout does not name.
     pub fn module_binary(bundle: &Path) -> Result<PathBuf, Error> {
-        let stem = bundle.file_stem().and_then(|s| s.to_str()).ok_or_else(|| {
+        let os = Os::current();
+        let executable = (os == Os::MacOs)
+            .then(|| {
+                std::fs::read_to_string(bundle.join("Contents").join("Info.plist"))
+                    .ok()
+                    .and_then(|plist| bundle_executable(&plist))
+            })
+            .flatten();
+        let candidates = module_binary_candidates(os, build_arch(), bundle, executable.as_deref())?;
+        Ok(first_existing(candidates, |p| p.is_file()))
+    }
+
+    /// The first of `candidates` for which `exists` holds, else the first. `candidates` is not empty.
+    fn first_existing(candidates: Vec<PathBuf>, exists: impl Fn(&Path) -> bool) -> PathBuf {
+        let found = candidates.iter().position(|p| exists(p)).unwrap_or(0);
+        candidates.into_iter().nth(found).unwrap_or_default()
+    }
+
+    /// Every path [`module_binary`] may answer for a host of `target_arch` on `os`, in the order the loader
+    /// tries them: a pure function, so each OS's and each architecture's list is testable on any host.
+    ///
+    /// `executable` is the bundle's `CFBundleExecutable`, used on macOS only.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] when `bundle` has no file name; [`ErrorKind::Unsupported`] when `os` is not
+    /// macOS and [`architectures`] names none.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use tutti_vst3::module::bundle::module_binary_candidates;
+    /// use tutti_vst3::search::Os;
+    ///
+    /// let list = module_binary_candidates(Os::Windows, "arm64ec", Path::new("C:\\Plugins\\Synth.vst3"), None)?;
+    /// assert_eq!(list.len(), 3);
+    /// assert_eq!(
+    ///     list[1].to_str(),
+    ///     Some("C:\\Plugins\\Synth.vst3\\Contents\\arm64x-win\\Synth.vst3"),
+    /// );
+    /// # Ok::<(), tutti_vst3::Error>(())
+    /// ```
+    pub fn module_binary_candidates(
+        os: Os,
+        target_arch: &str,
+        bundle: &Path,
+        executable: Option<&str>,
+    ) -> Result<Vec<PathBuf>, Error> {
+        if os == Os::MacOs {
+            return Ok(vec![module_binary_for(os, None, bundle, executable)?]);
+        }
+        let architectures = architectures(os, target_arch);
+        if architectures.is_empty() {
+            // The bundle's name is checked first, as in `module_binary_for`.
+            module_binary_for(os, None, bundle, executable)?;
+        }
+        architectures
+            .iter()
+            .map(|a| module_binary_for(os, Some(a), bundle, executable))
+            .collect()
+    }
+
+    /// [`module_binary`] for `os` and one named `architecture`, from explicit values: a pure function, so every
+    /// OS's layout is testable on any host. The path is built with `os`'s separator.
+    ///
+    /// `architecture` is the name of the `Contents` subfolder (`None` on macOS, which has none).
+    /// `executable` is the bundle's `CFBundleExecutable`, used on macOS only; `None` there names the binary
+    /// after the bundle.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] when `bundle` has no file name; [`ErrorKind::Unsupported`] when `os` is not
+    /// macOS and `architecture` is `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use tutti_vst3::module::bundle::module_binary_for;
+    /// use tutti_vst3::search::Os;
+    ///
+    /// let linux = module_binary_for(Os::Linux, Some("x86_64-linux"), Path::new("/p/Synth.vst3"), None)?;
+    /// assert_eq!(linux.to_str(), Some("/p/Synth.vst3/Contents/x86_64-linux/Synth.so"));
+    /// # Ok::<(), tutti_vst3::Error>(())
+    /// ```
+    pub fn module_binary_for(
+        os: Os,
+        architecture: Option<&str>,
+        bundle: &Path,
+        executable: Option<&str>,
+    ) -> Result<PathBuf, Error> {
+        let stem = stem_in(os, bundle).ok_or_else(|| {
             Error::new(
                 Operation::Open,
                 ErrorKind::InvalidInput,
                 "the bundle path has no file name",
             )
         })?;
-        let contents = bundle.join("Contents");
         let unsupported = || {
             Error::new(
                 Operation::Open,
@@ -591,21 +732,30 @@ pub mod bundle {
                 "the bundle layout names no directory for this architecture",
             )
         };
-        Ok(if cfg!(target_os = "macos") {
-            let named = std::fs::read_to_string(contents.join("Info.plist"))
-                .ok()
-                .and_then(|plist| bundle_executable(&plist));
-            contents
-                .join("MacOS")
-                .join(named.unwrap_or_else(|| stem.to_owned()))
-        } else if cfg!(windows) {
-            contents
-                .join(architecture().ok_or_else(unsupported)?)
-                .join(format!("{stem}.vst3"))
-        } else {
-            contents
-                .join(architecture().ok_or_else(unsupported)?)
-                .join(format!("{stem}.so"))
+        Ok(match os {
+            Os::MacOs => join_in(
+                os,
+                bundle,
+                &["Contents", "MacOS", executable.unwrap_or(&stem)],
+            ),
+            Os::Windows => join_in(
+                os,
+                bundle,
+                &[
+                    "Contents",
+                    architecture.ok_or_else(unsupported)?,
+                    &format!("{stem}.vst3"),
+                ],
+            ),
+            Os::Linux => join_in(
+                os,
+                bundle,
+                &[
+                    "Contents",
+                    architecture.ok_or_else(unsupported)?,
+                    &format!("{stem}.so"),
+                ],
+            ),
         })
     }
 
@@ -618,7 +768,6 @@ pub mod bundle {
             .join("moduleinfo.json")
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(super) fn bundle_executable(plist: &str) -> Option<String> {
         let after_key = plist.split_once("<key>CFBundleExecutable</key>")?.1;
         let value = after_key
@@ -634,5 +783,145 @@ pub mod bundle {
             .replace("&apos;", "'")
             .replace("&amp;", "&");
         (!name.is_empty() && !name.contains(['/', '\\', '\0'])).then_some(name)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn text(path: &Path) -> &str {
+            path.to_str().unwrap()
+        }
+
+        #[test]
+        fn each_os_names_its_binary_by_the_portals_layout() {
+            // Portal, Plugin Format: `Contents/<arch>-linux/<name>.so`, `Contents/<arch>-win/<name>.vst3`,
+            // `Contents/MacOS/<executable>`; each with its own OS's separator on every host.
+            let b = Path::new("/p/Synth.vst3");
+            assert_eq!(
+                text(
+                    &module_binary_for(Os::Linux, Some("aarch64-linux"), b, Some("ignored"))
+                        .unwrap()
+                ),
+                "/p/Synth.vst3/Contents/aarch64-linux/Synth.so"
+            );
+            let w = Path::new("C:\\p\\Synth.vst3");
+            assert_eq!(
+                text(&module_binary_for(Os::Windows, Some("arm64-win"), w, None).unwrap()),
+                "C:\\p\\Synth.vst3\\Contents\\arm64-win\\Synth.vst3"
+            );
+            assert_eq!(
+                text(&module_binary_for(Os::MacOs, None, b, Some("SynthExe")).unwrap()),
+                "/p/Synth.vst3/Contents/MacOS/SynthExe"
+            );
+            assert_eq!(
+                text(&module_binary_for(Os::MacOs, Some("x86_64-linux"), b, None).unwrap()),
+                "/p/Synth.vst3/Contents/MacOS/Synth"
+            );
+        }
+
+        #[test]
+        fn a_layout_without_an_architecture_is_unsupported_off_macos() {
+            let b = Path::new("Synth.vst3");
+            for os in [Os::Linux, Os::Windows] {
+                let e = module_binary_for(os, None, b, None).unwrap_err();
+                assert_eq!(e.kind(), ErrorKind::Unsupported, "{os:?}");
+            }
+        }
+
+        #[test]
+        fn a_bundle_without_a_name_is_invalid_input() {
+            let e = module_binary_for(Os::MacOs, None, Path::new("/"), None).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::InvalidInput);
+            let e =
+                module_binary_candidates(Os::Linux, "unknown", Path::new("/"), None).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::InvalidInput);
+        }
+
+        #[test]
+        fn every_hosts_architecture_list_is_the_sdks() {
+            // module_linux.cpp:129-153 (`<uname -m>-linux`); module_win32.cpp:90-98, :161-171, :287-298.
+            let rows: [(Os, &str, &[&str]); 14] = [
+                (Os::Linux, "x86_64", &["x86_64-linux"]),
+                (Os::Linux, "aarch64", &["aarch64-linux"]),
+                (Os::Linux, "arm", &["armv7l-linux"]),
+                (Os::Linux, "x86", &["i386-linux"]),
+                (Os::Linux, "riscv64", &["riscv64-linux"]),
+                (Os::Linux, "s390x", &["s390x-linux"]),
+                (Os::Linux, "loongarch64", &["loongarch64-linux"]),
+                (Os::Windows, "x86_64", &["x86_64-win"]),
+                (Os::Windows, "aarch64", &["arm64-win"]),
+                (
+                    Os::Windows,
+                    "arm64ec",
+                    &["arm64ec-win", "arm64x-win", "x86_64-win"],
+                ),
+                (Os::Windows, "x86", &["x86-win"]),
+                (Os::Windows, "mips", &[]),
+                (Os::MacOs, "aarch64", &[]),
+                (Os::Linux, "mips", &[]),
+            ];
+            for (os, arch, expected) in rows {
+                assert_eq!(architectures(os, arch), expected, "{os:?} {arch}");
+            }
+        }
+
+        #[test]
+        fn an_arm64ec_host_lists_three_binaries_in_the_sdks_order() {
+            let b = Path::new("C:\\p\\Synth.vst3");
+            let list: Vec<_> = module_binary_candidates(Os::Windows, "arm64ec", b, None)
+                .unwrap()
+                .into_iter()
+                .map(|p| p.to_str().unwrap().to_owned())
+                .collect();
+            assert_eq!(
+                list,
+                [
+                    "C:\\p\\Synth.vst3\\Contents\\arm64ec-win\\Synth.vst3",
+                    "C:\\p\\Synth.vst3\\Contents\\arm64x-win\\Synth.vst3",
+                    "C:\\p\\Synth.vst3\\Contents\\x86_64-win\\Synth.vst3",
+                ]
+            );
+            // The other hosts have one candidate each; macOS has one without an architecture.
+            for (os, arch) in [
+                (Os::Windows, "aarch64"),
+                (Os::Windows, "x86_64"),
+                (Os::Linux, "x86_64"),
+            ] {
+                assert_eq!(
+                    module_binary_candidates(os, arch, b, None).unwrap().len(),
+                    1
+                );
+            }
+            let mac =
+                module_binary_candidates(Os::MacOs, "aarch64", Path::new("/p/S.vst3"), Some("E"))
+                    .unwrap();
+            assert_eq!(mac.len(), 1);
+            assert_eq!(text(&mac[0]), "/p/S.vst3/Contents/MacOS/E");
+            let none = module_binary_candidates(Os::Windows, "mips", b, None).unwrap_err();
+            assert_eq!(none.kind(), ErrorKind::Unsupported);
+        }
+
+        #[test]
+        fn the_first_candidate_that_exists_wins_else_the_first() {
+            let list = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
+            let all = list(&["a", "b", "c"]);
+            assert_eq!(
+                first_existing(all.clone(), |p| p == Path::new("b")),
+                Path::new("b")
+            );
+            assert_eq!(first_existing(all.clone(), |_| true), Path::new("a"));
+            assert_eq!(
+                first_existing(all.clone(), |p| p != Path::new("a")),
+                Path::new("b")
+            );
+            assert_eq!(first_existing(all, |_| false), Path::new("a"));
+        }
+
+        #[test]
+        fn every_target_this_repository_builds_for_names_an_architecture_but_macos() {
+            // Every target this repository builds for names an architecture, except macOS.
+            assert_eq!(architecture().is_none(), cfg!(target_os = "macos"));
+        }
     }
 }

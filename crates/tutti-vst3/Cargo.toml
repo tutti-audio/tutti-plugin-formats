@@ -22,6 +22,10 @@ workspace = true
 # `Serialize` and `Deserialize` for the plain data types: ids, units, flags, closed enums and the records a
 # plugin describes itself with.
 serde = ["dep:serde", "bitflags/serde", "tutti-units/serde", "tutti-midi1/serde", "tutti-buffers/serde"]
+# `moduleinfo::parse`: the `Contents/Resources/moduleinfo.json` file of a bundle (a spec-defined file, JSON5),
+# read without loading the module. The reader is hand-written (no dependency): `json5` 0.4 pulls `psm`, whose
+# build dependency `ar_archive_writer` is `Apache-2.0 WITH LLVM-exception`, which `deny.toml` does not allow.
+moduleinfo = []
 
 [dependencies]
 tutti-vst3-sys.workspace = true

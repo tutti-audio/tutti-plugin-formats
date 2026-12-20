@@ -20,6 +20,7 @@
 //! | I want to | Read |
 //! |---|---|
 //! | list the plugins of a `.clap` file | [Quick start](#quick-start) steps 1 and 2, [`examples/list_plugins.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/list_plugins.rs), [`PluginFactory::descriptors`](factory::plugin_factory::PluginFactory::descriptors) |
+//! | know which folders to search for `.clap` files, and which file a bundle opens | [`search::search_paths`], [`search::SearchEnv`], [`entry::module_file`] |
 //! | run a plugin on a block of audio | [Quick start](#quick-start), [`examples/offline_render.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/offline_render.rs), [`process`] |
 //! | build the audio buffers from the plugin's ports | [`ext::audio_ports`] ("Building the buffers") |
 //! | run a plugin in real time, on two threads | [A real-time host](#a-real-time-host), [Threads](#threads), [`examples/realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/realtime_host.rs) |
@@ -783,6 +784,7 @@ pub mod id;
 pub mod plugin;
 pub mod plugin_features;
 pub mod process;
+pub mod search;
 pub mod string_sizes;
 pub mod timestamp;
 pub mod universal_plugin_id;
