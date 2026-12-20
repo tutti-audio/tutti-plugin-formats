@@ -224,24 +224,43 @@ fn a_bus_whose_channel_count_disagrees_with_its_arrangement_cannot_be_activated(
 }
 
 #[test]
-fn a_parameter_count_or_id_the_header_rules_out_fails_the_create() {
-    for bit in [fault::PARAM_COUNT_NEGATIVE, fault::PARAM_ID_HIGH] {
-        let lib = Lib::new();
-        lib.set_fault(bit);
-        let module = lib.open();
-        let error = module
-            .factory(marker())
-            .create_plugin(&class(GAIN_CLASS), &host(), None)
-            .unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::Malformed, "fault {bit:#x}");
-        assert_eq!(error.operation(), Operation::ParamsInfo);
-        assert_eq!(lib.counts().instances_alive, 0, "what was built is gone");
-        let terminated = lib.of_kind(kind::TERMINATE).len();
-        assert_eq!(
-            terminated, 2,
-            "the component and the controller were terminated"
-        );
-    }
+fn a_negative_parameter_count_fails_the_create() {
+    let lib = Lib::new();
+    lib.set_fault(fault::PARAM_COUNT_NEGATIVE);
+    let module = lib.open();
+    let error = module
+        .factory(marker())
+        .create_plugin(&class(GAIN_CLASS), &host(), None)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Malformed);
+    assert_eq!(error.operation(), Operation::ParamsInfo);
+    assert_eq!(lib.counts().instances_alive, 0, "what was built is gone");
+    let terminated = lib.of_kind(kind::TERMINATE).len();
+    assert_eq!(
+        terminated, 2,
+        "the component and the controller were terminated"
+    );
+}
+
+#[test]
+fn a_parameter_id_the_header_rules_out_is_that_items_problem_not_the_plugins() {
+    let lib = Lib::new();
+    lib.set_fault(fault::PARAM_ID_HIGH);
+    let mut plugin = make(&lib, GAIN_CLASS);
+    // The plugin is made and works; the reserved id takes no edit and the others do.
+    let (answer, _) = lib.host_call(
+        tutti_vst3_test_plugin::host_call::PERFORM_EDIT,
+        0x8000_000B,
+        0.5,
+    );
+    assert_ne!(answer, 0, "an id VST 3 reserves is refused");
+    let (answer, _) = lib.host_call(
+        tutti_vst3_test_plugin::host_call::PERFORM_EDIT,
+        i64::from(crate::blocks::GAIN),
+        0.5,
+    );
+    assert_eq!(answer, 0);
+    assert_eq!(plugin.edits().count(), 1);
 }
 
 #[test]

@@ -60,6 +60,17 @@ fn set_io_mode_is_sent_only_when_asked_and_not_implemented_is_success() {
 }
 
 #[test]
+fn the_controller_class_is_asked_after_the_io_mode_and_before_initialize() {
+    let lib = Lib::new();
+    create(&lib, GAIN_CLASS, Some(IoMode::Advanced)).unwrap();
+    let records = lib.records();
+    let io = first_seq(&records, kind::SET_IO_MODE);
+    let class = first_seq(&records, kind::GET_CONTROLLER_CLASS_ID);
+    let init = first_seq(&records, kind::INITIALIZE);
+    assert!(io < class && class < init, "{io} < {class} < {init}");
+}
+
+#[test]
 fn the_controller_class_is_asked_before_initialize_and_not_implemented_means_no_separate_one() {
     let lib = Lib::new();
     let plugin = make(&lib, GAIN_CLASS);
