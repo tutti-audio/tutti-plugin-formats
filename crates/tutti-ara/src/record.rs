@@ -239,7 +239,9 @@ impl Record {
             instance: OnceLock::new(),
             // Both are taken from the plug-in's threads, so built initialized.
             tables: Mutex::new_initialized(Tables::new()),
-            pending: Mutex::new_initialized(Pending::default()),
+            pending: Mutex::new_initialized(Pending::with_request_capacity(
+                services.playback.unwrap_or(0),
+            )),
             counters,
             archive: Guarded::new(),
             cycle: Mutex::new_initialized(RestoreCycle::default()),

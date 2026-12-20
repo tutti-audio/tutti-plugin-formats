@@ -14,6 +14,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::audio::ReadFailure;
+use crate::playback::PlaybackRequest;
 use crate::value::{
     AnalysisState, AudioModificationId, AudioSourceId, ContentUpdateFlags, ModificationTime,
     PlaybackRegionId, PlaybackTime, Progress, TimeRange,
@@ -105,6 +106,9 @@ pub enum Event {
     /// The plug-in's document data changed (2.3: `notifyDocumentDataChanged`): a host that saves "when the
     /// plug-in's state changed" saves. Once per set flag.
     DocumentDataChanged,
+    /// The plug-in asked the host to change playback, which the host may ignore (see
+    /// [`PlaybackRequest`]). Taken after the model updates and the document-data flag, oldest first.
+    PlaybackRequest(PlaybackRequest),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -166,9 +170,29 @@ pub(crate) struct Pending {
     archiving: Option<Progress>,
     unarchiving: Option<Progress>,
     read_failures: Vec<ReadFailure>,
+    requests: std::collections::VecDeque<PlaybackRequest>,
+    request_capacity: usize,
 }
 
 impl Pending {
+    /// An empty queue holding at most `request_capacity` playback requests.
+    pub(crate) fn with_request_capacity(request_capacity: usize) -> Self {
+        Self {
+            requests: std::collections::VecDeque::with_capacity(request_capacity),
+            request_capacity,
+            ..Self::default()
+        }
+    }
+
+    /// Queues a request; `false` when the queue is full (the request is dropped).
+    pub(crate) fn push_request(&mut self, request: PlaybackRequest) -> bool {
+        if self.requests.len() >= self.request_capacity {
+            return false;
+        }
+        self.requests.push_back(request);
+        true
+    }
+
     /// Records that `target` changed over `span`, leaving `remains` unchanged. A record that exists is
     /// widened: the union of the spans (`None` wins), the intersection of the flags.
     pub(crate) fn mark(&mut self, target: Target, span: Span, remains: ContentUpdateFlags) {
@@ -236,7 +260,10 @@ impl Pending {
             self.index.remove(&dirty.target);
             return Some(Event::ModelUpdate(dirty.into_update()));
         }
-        std::mem::take(&mut self.document_data).then_some(Event::DocumentDataChanged)
+        if std::mem::take(&mut self.document_data) {
+            return Some(Event::DocumentDataChanged);
+        }
+        self.requests.pop_front().map(Event::PlaybackRequest)
     }
 
     pub(crate) fn take_notices(&mut self) -> Notices {

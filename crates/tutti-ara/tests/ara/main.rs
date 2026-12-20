@@ -15,6 +15,7 @@ mod edit;
 mod host_content;
 mod host_side;
 mod init;
+mod playback;
 mod rig;
 
 mod alloc {

@@ -81,6 +81,7 @@ mod factory;
 pub mod host;
 mod host_content;
 mod model;
+mod playback;
 mod properties;
 mod record;
 mod registry;
@@ -102,6 +103,7 @@ pub use events::{AnalysisNotice, Event, Events, MAX_READ_FAILURES, ModelUpdate, 
 pub use factory::{Companion, Factory, Initialized, Keep};
 pub use host::{HostServices, HostServicesBuilder};
 pub use host_content::{ContentAccess, EventSource, HostEvent, HostRequest, HostSubject};
+pub use playback::PlaybackRequest;
 pub use properties::{
     AudioModificationProperties, AudioSourceProperties, DocumentProperties,
     MusicalContextProperties, PlaybackRegionProperties, RegionSequenceProperties,

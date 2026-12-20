@@ -13,7 +13,7 @@
 //! | audio access | complete: the app's [`AudioAccess`] opens a reader per plug-in reader; reads run concurrently on the plug-in's threads, a read on a realtime thread answers silence before any lookup |
 //! | archiving | complete: the app's stream is lent to the callbacks for the length of a [`store`](crate::DocumentController::store) or [`restore`](crate::Edit::restore); progress is a level in [`Notices`](crate::Notices) |
 //! | content access | complete, optional: [`HostServicesBuilder::with_content_access`]; events are checked before the plug-in sees them |
-//! | playback controller | **absent**: a null interface; the host "may ignore" the requests |
+//! | playback controller | complete, optional: [`HostServicesBuilder::with_playback_requests`]; a render thread's request is counted and dropped before any lookup |
 //!
 //! The defaults answer what the header allows without giving the plug-in a false picture: an unreadable
 //! source reads as an I/O error (not as silence that claims to be audio), and an absent optional interface
@@ -41,6 +41,8 @@ pub struct HostServices {
     pub(crate) model_updates: bool,
     pub(crate) audio: Arc<dyn AudioAccess>,
     pub(crate) content: Option<crate::host_content::SharedAccess>,
+    /// The capacity of the queue of playback requests, when they are offered.
+    pub(crate) playback: Option<usize>,
 }
 
 impl HostServices {
@@ -51,6 +53,7 @@ impl HostServices {
             model_updates: false,
             audio: Arc::new(audio),
             content: None,
+            playback: None,
         }
     }
 }
@@ -59,6 +62,8 @@ impl std::fmt::Debug for HostServices {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HostServices")
             .field("model_updates", &self.model_updates)
+            .field("content", &self.content.is_some())
+            .field("playback", &self.playback)
             .finish_non_exhaustive()
     }
 }
@@ -70,12 +75,15 @@ pub struct HostServicesBuilder {
     model_updates: bool,
     audio: Arc<dyn AudioAccess>,
     content: Option<crate::host_content::SharedAccess>,
+    playback: Option<usize>,
 }
 
 impl std::fmt::Debug for HostServicesBuilder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HostServicesBuilder")
             .field("model_updates", &self.model_updates)
+            .field("content", &self.content.is_some())
+            .field("playback", &self.playback)
             .finish_non_exhaustive()
     }
 }
@@ -99,6 +107,16 @@ impl HostServicesBuilder {
         self
     }
 
+    /// Offers the playback controller: the plug-in's requests to start, stop or move playback are queued,
+    /// at most `capacity` of them until the app takes them with
+    /// [`events`](crate::DocumentController::events) as [`Event::PlaybackRequest`](crate::Event). A request
+    /// that finds the queue full is dropped and counted. Without it the plug-in sees a null interface.
+    #[must_use]
+    pub fn with_playback_requests(mut self, capacity: usize) -> Self {
+        self.playback = Some(capacity);
+        self
+    }
+
     /// The services.
     #[must_use]
     pub fn build(self) -> HostServices {
@@ -106,6 +124,7 @@ impl HostServicesBuilder {
             model_updates: self.model_updates,
             audio: self.audio,
             content: self.content,
+            playback: self.playback,
         }
     }
 }
@@ -530,6 +549,14 @@ pub(crate) fn host_instance(
     } else {
         (null_mut(), null())
     };
+    let (playback_ref, playback_table) = if services.playback.is_some() {
+        (
+            ptr(key.encode(Kind::ControllerPlayback)),
+            &raw const crate::playback::PLAYBACK,
+        )
+    } else {
+        (null_mut(), null())
+    };
     Box::new(sys::ARADocumentControllerHostInstance {
         structSize: sys::implemented_size::<sys::ARADocumentControllerHostInstance>(
             "playbackControllerInterface",
@@ -542,7 +569,7 @@ pub(crate) fn host_instance(
         contentAccessControllerInterface: content_table,
         modelUpdateControllerHostRef: update_ref,
         modelUpdateControllerInterface: update_table,
-        playbackControllerHostRef: null_mut(),
-        playbackControllerInterface: null(),
+        playbackControllerHostRef: playback_ref,
+        playbackControllerInterface: playback_table,
     })
 }

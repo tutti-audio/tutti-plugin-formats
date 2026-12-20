@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tutti_rt_metrics::SharedCounter;
+use tutti_units::Losses;
 
 /// The counts of one controller, read with [`DocumentController::counts`](crate::DocumentController::counts).
 ///
@@ -47,6 +48,11 @@ pub struct Counts {
     /// Audio reads that arrived on a thread inside a realtime scope: answered silence before any lookup
     /// (process-wide: finding the controller takes a lock).
     pub rt_reads: u64,
+    /// Playback requests that arrived on a thread inside a realtime scope: dropped before any lookup
+    /// (process-wide).
+    pub rt_requests: u64,
+    /// Playback requests dropped because the app's queue of them was full.
+    pub playback_requests_lost: Losses,
     /// Callbacks other than reads and playback requests that arrived on a thread inside a realtime scope, or
     /// on a thread the header does not allow: refused before any lookup (process-wide).
     pub misthreaded: u64,
@@ -62,11 +68,17 @@ pub(crate) static LEAKED_CONTROLLERS: AtomicU64 = AtomicU64::new(0);
 
 /// Callbacks that arrived on a thread the header does not allow and were refused before any lookup.
 pub(crate) static MISTHREADED: AtomicU64 = AtomicU64::new(0);
+/// Playback requests on a thread inside a realtime scope.
+pub(crate) static RT_REQUESTS: AtomicU64 = AtomicU64::new(0);
 /// Audio reads on a thread inside a realtime scope.
 pub(crate) static RT_READS: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn misthreaded() {
     MISTHREADED.fetch_add(1, Ordering::Relaxed);
+}
+
+pub(crate) fn rt_request() {
+    RT_REQUESTS.fetch_add(1, Ordering::Relaxed);
 }
 
 pub(crate) fn rt_read() {
@@ -85,6 +97,7 @@ pub(crate) struct Counters {
     pub(crate) read_failures: SharedCounter<u64>,
     pub(crate) concurrent_reads: SharedCounter<u64>,
     pub(crate) bad_content: SharedCounter<u64>,
+    pub(crate) playback_requests_lost: SharedCounter<u64>,
     pub(crate) outside_model_call: SharedCounter<u64>,
     pub(crate) model_updates_outside: SharedCounter<u64>,
     pub(crate) bad_arguments: SharedCounter<u64>,
@@ -101,6 +114,7 @@ impl Counters {
             read_failures: SharedCounter::new(),
             concurrent_reads: SharedCounter::new(),
             bad_content: SharedCounter::new(),
+            playback_requests_lost: SharedCounter::new(),
             outside_model_call: SharedCounter::new(),
             model_updates_outside: SharedCounter::new(),
             bad_arguments: SharedCounter::new(),
@@ -117,6 +131,8 @@ impl Counters {
             read_failures: self.read_failures.get(),
             concurrent_reads: self.concurrent_reads.get(),
             bad_content: self.bad_content.get(),
+            playback_requests_lost: Losses::lost(self.playback_requests_lost.get()),
+            rt_requests: RT_REQUESTS.load(Ordering::Relaxed),
             outside_model_call: self.outside_model_call.get(),
             model_updates_outside: self.model_updates_outside.get(),
             bad_arguments: self.bad_arguments.get(),
