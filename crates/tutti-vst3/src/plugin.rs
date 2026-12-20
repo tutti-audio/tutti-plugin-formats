@@ -143,9 +143,6 @@ impl Pre for SetUp {}
 #[derive(Clone, Copy)]
 struct PluginPtr(NonNull<IAudioProcessor>);
 
-// SAFETY: the pointer is dereferenced only under the role's lock after seeing `!gone`, and `Inner::deactivate`
-// sets `gone` under that lock before the plugin's object is released. The plugin's `process` is the one call
-// made from the audio thread; VST 3 makes the processor callable from any one thread at a time.
 impl PluginPtr {
     /// The processor as a borrowed interface pointer.
     ///
@@ -158,7 +155,9 @@ impl PluginPtr {
     }
 }
 
-// SAFETY: see the comment above.
+// SAFETY: the pointer is dereferenced only under the role's lock after seeing `!gone`, and `Inner::deactivate`
+// sets `gone` under that lock before the plugin's object is released. The plugin's `process` is the one call
+// made from the audio thread; VST 3 makes the processor callable from any one thread at a time.
 unsafe impl Send for PluginPtr {}
 // SAFETY: as above.
 unsafe impl Sync for PluginPtr {}

@@ -48,33 +48,41 @@ impl HolderToken {
 
 #[cfg(all(test, loom))]
 mod tests {
-    use loom::sync::Arc;
+    use loom::sync::{Arc, Mutex};
     use loom::thread;
 
     use super::*;
 
+    /// Two threads take the role in turn under the role's lock, as `enter` and `deactivate` do: while one
+    /// holds it, the token names it and no other thread, and it is clear again before the lock is let go.
     #[test]
-    fn loom_holder_token_is_never_read_as_anothers() {
+    fn loom_the_token_names_the_holder_under_the_roles_lock() {
         loom::model(|| {
             let token = Arc::new(HolderToken::new());
-            let holder = {
+            let role = Arc::new(Mutex::new(()));
+            let take = |me: usize, other: usize, via_enter: bool| {
                 let token = Arc::clone(&token);
+                let role = Arc::clone(&role);
                 thread::spawn(move || {
-                    // Thread number 1 holds through `enter`: the word is 0b11.
-                    token.hold(1, true);
-                    assert_eq!(token.held_by(1), Some(VIA_ENTER));
+                    let guard = role.lock().unwrap();
+                    assert_eq!(token.held_by(me), None, "nobody holds it before");
+                    token.hold(me, via_enter);
+                    assert_eq!(token.held_by(me), Some(usize::from(via_enter) * VIA_ENTER));
+                    assert_eq!(
+                        token.held_by(other),
+                        None,
+                        "another thread is not the holder"
+                    );
                     token.release();
-                    assert_eq!(token.held_by(1), None);
-                    token.hold(1, false);
-                    assert_eq!(token.held_by(1), Some(0));
-                    token.release();
+                    drop(guard);
                 })
             };
-            for other in [2, 3] {
-                assert_eq!(token.held_by(other), None, "thread {other}");
-            }
-            holder.join().unwrap();
-            assert_eq!(token.held_by(1), None, "the role is released");
+            let first = take(1, 2, true);
+            let second = take(2, 1, false);
+            first.join().unwrap();
+            second.join().unwrap();
+            assert_eq!(token.held_by(1), None);
+            assert_eq!(token.held_by(2), None);
         });
     }
 }

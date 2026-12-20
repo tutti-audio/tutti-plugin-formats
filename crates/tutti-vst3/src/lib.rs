@@ -19,6 +19,14 @@
 //! ordinary reference-counted objects: a plugin that releases one more than it took frees the host's own
 //! reference, which is an accepted risk of VST 3's COM model. The app decides which libraries to open.
 //!
+//! # Audio-thread collections
+//!
+//! The lists a block fills (the process-time event and parameter lists, [`process::OutEvents`] and
+//! [`process::OutChanges`]) are `Vec`s whose capacity is reserved when the plugin is activated or the list is
+//! built, and every push is checked against it: a push past it is refused and counted, and nothing grows or
+//! allocates in a block. They become `tutti_rt_capped_vec::CappedVec`s when the crate adopts the split
+//! `tutti-rt` crates.
+//!
 //! This is the first piece: modules, factory, lifecycle, processing and the host side. The controller views,
 //! state, messaging, the editor and units arrive in later pieces.
 

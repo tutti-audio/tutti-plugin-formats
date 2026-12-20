@@ -45,12 +45,11 @@ impl<const N: usize> Notifier<N> {
         self.words[index].swap(value, Ordering::Release);
     }
 
-    /// Whether the app is to be woken for a notice raised just before: `off_main` (a thread other than the
-    /// main thread raised it) and no wake is pending (one wake per take).
-    pub(crate) fn wake_due(&self, off_main: bool) -> bool {
+    /// Whether the app is to be woken for a notice raised just before: no wake is pending (one wake per take).
+    pub(crate) fn wake_due(&self) -> bool {
         // Orders the raiser's write before its claim, against the taker's clear before its reads.
         fence(Ordering::SeqCst);
-        off_main && !self.wake_pending.swap(true, Ordering::SeqCst)
+        !self.wake_pending.swap(true, Ordering::SeqCst)
     }
 
     /// Starts a take: the next raise wakes again. Everything raised before this call's fence is read by the
@@ -79,12 +78,12 @@ mod tests {
     fn loom_notices() {
         loom::model(|| {
             let notifier = Arc::new(Notifier::<1>::new());
-            assert!(notifier.wake_due(true));
+            assert!(notifier.wake_due());
             let raiser = {
                 let notifier = Arc::clone(&notifier);
                 thread::spawn(move || {
                     notifier.or_bits(0, 1);
-                    notifier.wake_due(true)
+                    notifier.wake_due()
                 })
             };
             notifier.begin_take();
@@ -109,7 +108,7 @@ mod tests {
                 let notifier = Arc::clone(&notifier);
                 thread::spawn(move || {
                     notifier.or_bits(0, bit);
-                    notifier.wake_due(true)
+                    notifier.wake_due()
                 })
             };
             let first = raiser(1);
@@ -130,7 +129,7 @@ mod tests {
                 let notifier = Arc::clone(&notifier);
                 thread::spawn(move || {
                     notifier.or_bits(0, bit);
-                    notifier.wake_due(true)
+                    notifier.wake_due()
                 })
             };
             let first = raiser(1);
@@ -153,13 +152,13 @@ mod tests {
     fn loom_latest_word() {
         loom::model(|| {
             let notifier = Arc::new(Notifier::<1>::new());
-            assert!(notifier.wake_due(true));
+            assert!(notifier.wake_due());
             let writer = {
                 let notifier = Arc::clone(&notifier);
                 thread::spawn(move || {
                     notifier.store_word(0, 5);
                     notifier.store_word(0, 7);
-                    notifier.wake_due(true)
+                    notifier.wake_due()
                 })
             };
             notifier.begin_take();
@@ -173,31 +172,6 @@ mod tests {
                 woken || taken == 7,
                 "a store that gets no wake is in the take"
             );
-        });
-    }
-
-    /// A raise from the main thread asks for no wake and leaves the claim to the others.
-    #[test]
-    fn loom_a_main_thread_raise_is_never_a_wake() {
-        loom::model(|| {
-            let notifier = Arc::new(Notifier::<1>::new());
-            let other = {
-                let notifier = Arc::clone(&notifier);
-                thread::spawn(move || {
-                    notifier.or_bits(0, 2);
-                    notifier.wake_due(true)
-                })
-            };
-            notifier.or_bits(0, 1);
-            assert!(
-                !notifier.wake_due(false),
-                "the main thread's own raise is not a wake"
-            );
-            assert!(
-                other.join().unwrap(),
-                "the other thread's is the first claim"
-            );
-            assert_eq!(notifier.take_word(0), 3);
         });
     }
 }

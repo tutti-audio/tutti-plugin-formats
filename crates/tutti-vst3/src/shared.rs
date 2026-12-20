@@ -154,7 +154,7 @@ impl Shared {
     /// Whether the app should be woken after a raise, whatever thread raised it: only the first raise since
     /// the last drain (`take_notices`, `next_host_event` or `edits`).
     pub(crate) fn wake_due(&self) -> bool {
-        self.notifier.wake_due(true)
+        self.notifier.wake_due()
     }
 
     /// Starts a drain: the next raise wakes the app again.
