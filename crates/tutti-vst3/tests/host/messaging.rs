@@ -305,3 +305,21 @@ fn a_message_with_a_set_id_is_sent_under_it() {
     plugin.messaging().send(Side::Component, &m).unwrap();
     assert_eq!(texts(&lib).last().map(String::as_str), Some("second"));
 }
+
+#[test]
+fn a_half_notifying_its_peer_from_another_thread_is_discarded_and_counted() {
+    use tutti_vst3_sys::Steinberg::kResultFalse;
+    use tutti_vst3_test_plugin::host_call;
+    let lib = connected();
+    let plugin = make(&lib, GAIN_CLASS);
+    let _ = lib.records();
+    // The peer the half holds is the binding's proxy: off the main thread it answers `kResultFalse`, counts
+    // the call in `misthreaded` and never reaches the other half.
+    let (answer, _) = lib.host_call_elsewhere(host_call::PEER_NOTIFY_NULL, 0, 0.0);
+    assert_eq!(answer, kResultFalse);
+    assert_eq!(plugin.misthreaded(), 1);
+    assert!(
+        of(&lib.records(), kind::NOTIFY).is_empty(),
+        "the other half was not notified"
+    );
+}

@@ -174,6 +174,38 @@ fn a_timer_of_the_frame_ends_with_the_view_and_its_handlers_are_released() {
 }
 
 #[test]
+fn a_timer_registered_through_the_host_context_outlives_a_view_and_ends_with_the_plugin() {
+    let lib = lib();
+    lib.set_view_fault(view_fault::RL_KEEP_ON_REMOVED | view_fault::KEEP_FRAME);
+    let mut plugin = make_with(&lib, GAIN_CLASS, &offered());
+    let before = lib.counts().view_objects_alive;
+    assert_eq!(register_timer(&lib, 30, CONTEXT, 0), OK);
+    {
+        let mut gui = plugin.gui().unwrap();
+        assert!(gui.create(ViewType::Editor).unwrap());
+        gui.set_parent(window()).unwrap();
+        assert_eq!(register_timer(&lib, 40, FRAME, 1), OK);
+    }
+    assert_eq!(plugin.run_loop().timers().len(), 2);
+    plugin.gui().unwrap().destroy();
+    assert_eq!(
+        plugin.run_loop().timers().len(),
+        1,
+        "the view's timer ends with it; the context's stays"
+    );
+    assert!(
+        lib.counts().view_objects_alive > before,
+        "the host still holds the context's handler"
+    );
+    drop(plugin);
+    assert_eq!(
+        lib.counts().view_objects_alive,
+        before,
+        "the plugin's end released the rest"
+    );
+}
+
+#[test]
 fn a_descriptor_is_reported_ready_to_the_handlers_registered_for_it() {
     let lib = lib();
     let mut plugin = make_with(&lib, GAIN_CLASS, &offered());

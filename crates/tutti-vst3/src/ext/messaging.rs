@@ -9,7 +9,9 @@
 //!
 //! A plugin makes its messages with the host's `IHostApplication::createInstance`, which the binding answers on
 //! the main thread only: a request from another thread (the audio thread, say) is refused and counted in
-//! [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded). The app does not see what the halves say to
+//! [`Plugin::misthreaded`](crate::plugin::Plugin::misthreaded). A half that calls its peer's `notify` (the
+//! proxy) from another thread is answered `kResultFalse`, its message is discarded and the call is counted there
+//! too. The app does not see what the halves say to
 //! each other. What it can do is [`send`](PluginMessaging::send)
 //! a [`Message`] of its own to either half, for a plugin that takes commands that way.
 //!
