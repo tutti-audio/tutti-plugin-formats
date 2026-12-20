@@ -1,7 +1,9 @@
 //! Private: the `Sync` part of one plugin instance's host, shared by the `Plugin`, its `Processor` and the
 //! host objects the plugin holds.
 //!
-//! It holds no app-supplied closure or trait object, so dropping it on the audio thread runs no app code.
+//! It holds the app's `notify` closure (called from any thread that raises a notice, under the panic guard)
+//! and no trait object. When a `Processor` is the last holder, dropping it frees the activation and, with it,
+//! that closure, on the thread that drops the `Processor`: the app drops a `Processor` off the audio thread.
 
 use std::mem;
 

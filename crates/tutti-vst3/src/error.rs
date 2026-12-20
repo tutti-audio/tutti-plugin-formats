@@ -82,44 +82,6 @@ pub enum Operation {
     ParamsInfo,
     /// Reading the plugin compatibility JSON.
     Compatibility,
-    /// Saving the component's state.
-    StateSaveComponent,
-    /// Saving the controller's state.
-    StateSaveController,
-    /// Loading the component's state.
-    StateLoadComponent,
-    /// Loading the controller's state.
-    StateLoadController,
-    /// `setParamNormalized`.
-    ParamsSetValue,
-    /// `getParamValueByString`.
-    ParamsTextToValue,
-    /// `createView`.
-    ViewCreate,
-    /// `IPlugView::attached`.
-    ViewSetParent,
-    /// `IPlugView::onSize`.
-    ViewSetSize,
-    /// `IPlugViewContentScaleSupport::setContentScaleFactor`.
-    ViewSetScale,
-    /// `IPlugView::checkSizeConstraint`.
-    ViewAdjustSize,
-    /// `IPlugView::onKeyDown` and `onKeyUp`.
-    ViewKey,
-    /// Saving a program list's data.
-    ProgramDataSave,
-    /// Loading a program list's data.
-    ProgramDataLoad,
-    /// `IUnitInfo::selectUnit`.
-    UnitSelect,
-    /// The MIDI mapping and MIDI learn calls.
-    MidiMapping,
-    /// `IInfoListener::setChannelContextInfos`.
-    ChannelContextSet,
-    /// `IConnectionPoint::notify`.
-    MessageSend,
-    /// Delivering data-exchange blocks.
-    DataExchangeDispatch,
 }
 
 impl fmt::Display for Operation {
@@ -148,25 +110,6 @@ impl fmt::Display for Operation {
             Self::ContextRequirements => "read the process-context requirements",
             Self::ParamsInfo => "read a parameter",
             Self::Compatibility => "read the compatibility information",
-            Self::StateSaveComponent => "save the component state",
-            Self::StateSaveController => "save the controller state",
-            Self::StateLoadComponent => "load the component state",
-            Self::StateLoadController => "load the controller state",
-            Self::ParamsSetValue => "set a parameter value",
-            Self::ParamsTextToValue => "convert parameter text",
-            Self::ViewCreate => "create the view",
-            Self::ViewSetParent => "attach the view",
-            Self::ViewSetSize => "set the view size",
-            Self::ViewSetScale => "set the view scale",
-            Self::ViewAdjustSize => "adjust the view size",
-            Self::ViewKey => "send a key to the view",
-            Self::ProgramDataSave => "save program data",
-            Self::ProgramDataLoad => "load program data",
-            Self::UnitSelect => "select a unit",
-            Self::MidiMapping => "read the MIDI mapping",
-            Self::ChannelContextSet => "set the channel context",
-            Self::MessageSend => "send a message",
-            Self::DataExchangeDispatch => "deliver data blocks",
         })
     }
 }

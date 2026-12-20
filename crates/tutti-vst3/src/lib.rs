@@ -8,6 +8,17 @@
 //! ([`process`]) and records what a plugin asked of its host ([`host`]). Raw COM stays in the private
 //! `tutti-vst3-sys` layer.
 //!
+//! # Trust
+//!
+//! A plugin is native code in the host's process: loading a module runs its initializers, and a plugin that
+//! over-releases or keeps a host object past its life can corrupt the host. The binding contains what it can:
+//! every object a plugin holds during a block is pinned and, when the plugin's own reference counting looks
+//! wrong, leaked and counted ([`Plugin::leaked_objects`](plugin::Plugin::leaked_objects)) instead of freed,
+//! and every callback runs under a panic guard. The host-owned objects that live as long as the plugin
+//! (the host context, the component handler, the connection proxies, the messages and attribute lists) are
+//! ordinary reference-counted objects: a plugin that releases one more than it took frees the host's own
+//! reference, which is an accepted risk of VST 3's COM model. The app decides which libraries to open.
+//!
 //! This is the first piece: modules, factory, lifecycle, processing and the host side. The controller views,
 //! state, messaging, the editor and units arrive in later pieces.
 

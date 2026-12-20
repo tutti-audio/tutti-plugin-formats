@@ -148,7 +148,9 @@ impl<'a, F: Float> AudioBufferMut<'a, F> {
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub enum AudioInput<'a, F: Float> {
-    /// The bus's own buffer.
+    /// The bus's own buffer. The plugin is handed the pointers as `*mut`, because the C ABI has no `const`:
+    /// a plugin must not write its inputs (the SDK's validator checks this with
+    /// `ProcessInputOverwritingTest`, `processinputoverwriting.cpp`), and one that does breaks the app's `&[F]`.
     Buffer(AudioBuffer<'a, F>),
     /// The buffer of the output bus of the same index: input on entry, output after. The app asserts the
     /// pairing (same channel count, same pointer per channel); a plugin that mishandles an aliased pair is

@@ -11,6 +11,8 @@ use tutti_rt_main_thread::MainThreadMarker;
 use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::{IPluginCompatibility, IPluginCompatibilityTrait};
 
+#[cfg(doc)]
+use crate::error::ErrorKind;
 use crate::error::{Error, Operation};
 use crate::factory::{Category, Factory};
 use crate::id::ClassId;
@@ -35,8 +37,8 @@ impl PluginCompatibility {
     ///
     /// # Errors
     ///
-    /// `Operation::Compatibility`: [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) when the factory has no such class,
-    /// [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported) when the class is no `IPluginCompatibility`.
+    /// `Operation::Compatibility`: [`ErrorKind::NotFound`] when the factory has no such class,
+    /// [`ErrorKind::Unsupported`] when the class is no `IPluginCompatibility`.
     pub fn new(
         factory: &Factory<'_>,
         class: &ClassId,

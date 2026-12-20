@@ -584,7 +584,9 @@ pub struct Transport {
     pub cycle_active: bool,
     /// The transport is recording.
     pub recording: bool,
-    /// The system time in nanoseconds; strictly increasing across blocks.
+    /// The system time in nanoseconds on the clock of [`host::system_time`](crate::host::system_time), the one
+    /// `IComponentHandlerSystemTime::getSystemTime` answers ("the same as the one used in
+    /// `ProcessContext::systemTime`"); strictly increasing across blocks.
     pub system_time: Option<i64>,
     /// The continuous time in samples.
     pub continuous_time: Option<i64>,

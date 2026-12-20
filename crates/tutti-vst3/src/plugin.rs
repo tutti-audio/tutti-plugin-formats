@@ -787,7 +787,9 @@ impl<S: State> Plugin<S> {
         self.inner.shared.commands_lost.get()
     }
 
-    /// The edits the carrier could not take, or the plugin sent out of range: cumulative.
+    /// The edits the carrier could not take, or the plugin sent out of range: cumulative. A `performEdit` the
+    /// controller sends while the app's own `set_value` is running (the controller echoing it) is counted here
+    /// too, and is not an edit.
     #[must_use]
     pub fn edits_lost(&self) -> Losses {
         self.inner.shared.edits_lost.get()
@@ -1531,7 +1533,9 @@ impl Plugin<SetUp> {
         tail_of(unsafe { self.inner.processor().getTailSamples() })
     }
 
-    /// What the plugin needs of the process context, `None` when it has no `IProcessContextRequirements`.
+    /// What the plugin needs of the process context, `None` when it has no `IProcessContextRequirements`: a
+    /// plugin without it (any plugin before VST 3.7) is sent the whole context, so the app fills in everything it
+    /// has.
     #[must_use]
     pub fn context_requirements(&self) -> Option<ContextRequirements> {
         let p = self
@@ -1744,8 +1748,10 @@ impl<S: Main> Plugin<S> {
 
 /// The audio-thread half of an activated plugin: `Send`, holds nothing of the app's and nothing main-thread.
 ///
-/// A `Processor` that outlives its [`Plugin`] answers [`ErrorKind::Gone`]. Dropping it never runs app code and
-/// frees nothing on the audio thread.
+/// A `Processor` that outlives its [`Plugin`] answers [`ErrorKind::Gone`]. Dropping it while the [`Plugin`]
+/// lives frees nothing and runs no app code. When it is the last holder (the `Plugin` is gone) dropping it
+/// frees the activation and the app's `notify` closure on the dropping thread, so the app drops it off the
+/// audio thread.
 pub struct Processor {
     role: Arc<Role>,
     _control: ControlDrop<Processor>,
