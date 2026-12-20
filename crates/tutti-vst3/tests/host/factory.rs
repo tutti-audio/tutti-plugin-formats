@@ -8,7 +8,7 @@ use tutti_vst3::module::{Module, bundle};
 use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_test_plugin::factory::COMPAT_JSON;
 use tutti_vst3_test_plugin::{
-    COMPAT_CLASS, GAIN_CLASS, GAIN_CONTROLLER_CLASS, INSTRUMENT_CLASS, UNKNOWN_CLASS, kind,
+    COMPAT_CLASS, GAIN_CLASS, GAIN_CONTROLLER_CLASS, INSTRUMENT_CLASS, UNKNOWN_CLASS, fault, kind,
 };
 
 use crate::fixture::{BUNDLE, Lib, binary_in, class, host, marker};
@@ -325,4 +325,33 @@ fn a_sink_that_fails_or_panics_is_named_and_the_error_keeps_its_cause() {
     compat.json(&mut out).unwrap();
     assert_eq!(out.into_inner(), COMPAT_JSON.as_bytes());
     let _ = Write::flush(&mut Failing);
+}
+
+#[test]
+fn a_class_the_unicode_tier_cannot_describe_falls_through_to_the_older_tiers_per_index() {
+    for (faults, tier) in [
+        (fault::INFO3_FAILS_AT_1, Tier::Info2),
+        (
+            fault::INFO3_FAILS_AT_1 | fault::INFO2_FAILS_AT_1,
+            Tier::Info,
+        ),
+    ] {
+        let lib = Lib::new();
+        lib.set_fault(faults);
+        let module = lib.open();
+        let infos: Vec<_> = module
+            .factory(marker())
+            .class_infos()
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(infos.len(), 4);
+        let tiers: Vec<_> = infos.iter().map(|i| i.tier()).collect();
+        assert_eq!(tiers, [Tier::Unicode, tier, Tier::Unicode, Tier::Unicode]);
+        assert_eq!(infos[1].id, class(GAIN_CONTROLLER_CLASS));
+        assert_eq!(
+            infos[1].vendor, "Tutti Test Vendor",
+            "a class of an older tier takes the factory's vendor"
+        );
+    }
 }

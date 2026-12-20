@@ -96,6 +96,10 @@ pub mod fault {
     pub const OUT_EVENT_PPQ_BACKWARDS: u32 = 1 << 28;
     /// `getControllerClassId` answers `kNotImplemented` before `initialize` and `kResultOk` with the class after.
     pub const CONTROLLER_CLASS_AFTER_INIT: u32 = 1 << 29;
+    /// `getClassInfoUnicode` answers `kNotImplemented` for class 1 (the SDK then asks `getClassInfo2`).
+    pub const INFO3_FAILS_AT_1: u32 = 1 << 30;
+    /// `getClassInfo2` answers `kNotImplemented` for class 1 (the SDK then asks `getClassInfo`).
+    pub const INFO2_FAILS_AT_1: u32 = 1 << 31;
 }
 
 /// A `tresult` that is none of `kResultOk`, `kResultFalse`, `kInvalidArgument`, `kNotImplemented`,

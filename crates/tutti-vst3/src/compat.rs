@@ -9,9 +9,9 @@ use std::io::{Seek, Write};
 
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_vst3_sys::ComPtr;
-use tutti_vst3_sys::Steinberg::{FUnknown_iid, IPluginCompatibility, IPluginCompatibilityTrait};
+use tutti_vst3_sys::Steinberg::{IPluginCompatibility, IPluginCompatibilityTrait};
 
-use crate::error::{Error, ErrorKind, Operation};
+use crate::error::{Error, Operation};
 use crate::factory::{Category, Factory};
 use crate::id::ClassId;
 use crate::stream::StreamHandle;
@@ -34,24 +34,16 @@ impl PluginCompatibility {
     ///
     /// # Errors
     ///
-    /// `Operation::Compatibility`: [`ErrorKind::NotFound`] when the factory cannot create the class,
-    /// [`ErrorKind::Unsupported`] when the object lacks `IPluginCompatibility`.
+    /// `Operation::Compatibility`: [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) when the factory has no such class,
+    /// [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported) when the class is no `IPluginCompatibility`.
     pub fn new(
         factory: &Factory<'_>,
         class: &ClassId,
         _main: MainThreadMarker,
     ) -> Result<Self, Error> {
-        let unknown = factory
-            .raw_create(class)
+        let object = factory
+            .raw_create::<IPluginCompatibility>(class)
             .map_err(|e| Error::new(Operation::Compatibility, e.kind(), e.reason()))?;
-        let _ = FUnknown_iid;
-        let object = unknown.cast::<IPluginCompatibility>().ok_or_else(|| {
-            Error::new(
-                Operation::Compatibility,
-                ErrorKind::Unsupported,
-                "the class has no IPluginCompatibility",
-            )
-        })?;
         Ok(Self { object })
     }
 

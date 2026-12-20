@@ -325,24 +325,19 @@ pub(crate) fn create(
     host: &Host,
     io_mode: Option<IoMode>,
 ) -> Result<Plugin<Inactive>, Error> {
-    use tutti_vst3_sys::Steinberg::Vst::IEditController_iid;
     drain_pending(factory.main);
     let shared = Arc::new(Shared::new(
         InstanceId::next(),
         factory.main.thread(),
         host.notify.clone(),
     ));
-    let unknown = factory.raw_create(class)?;
-    let component = unknown
-        .cast::<IComponent>()
-        .ok_or_else(|| creating(ErrorKind::Unsupported, "the class has no IComponent"))?;
+    let component = factory.raw_create::<IComponent>(class)?;
     let processor = component.cast::<IAudioProcessor>().ok_or_else(|| {
         creating(
             ErrorKind::Unsupported,
             "the component has no IAudioProcessor",
         )
     })?;
-    drop(unknown);
     let base = component
         .cast::<IPluginBase>()
         .ok_or_else(|| creating(ErrorKind::Unsupported, "the component has no IPluginBase"))?;
@@ -426,7 +421,6 @@ pub(crate) fn create(
     if let Err(error) = inner.finish_creation(factory, separate, &controller_class, host) {
         // Terminate what was initialized, in the reverse of the creation order.
         inner.destroy();
-        let _ = IEditController_iid;
         return Err(error);
     }
     Ok(Plugin::wrap(inner))
@@ -456,13 +450,7 @@ impl Inner {
         let component = self.component().clone();
         if separate {
             let class = ClassId::from_bytes(controller_class.map(|b| b as u8));
-            let unknown = factory.raw_create(&class)?;
-            let controller = unknown.cast::<IEditController>().ok_or_else(|| {
-                creating(
-                    ErrorKind::Unsupported,
-                    "the controller class has no IEditController",
-                )
-            })?;
+            let controller = factory.raw_create::<IEditController>(&class)?;
             let base = controller.cast::<IPluginBase>().ok_or_else(|| {
                 creating(ErrorKind::Unsupported, "the controller has no IPluginBase")
             })?;

@@ -7,8 +7,8 @@ use tutti_vst3_sys::Steinberg::PFactoryInfo_::FactoryFlags_::kUnicode;
 use tutti_vst3_sys::Steinberg::{
     FIDString, FUnknown, IBStream, IBStreamTrait, IPluginCompatibility, IPluginCompatibilityTrait,
     IPluginFactory2Trait, IPluginFactory3, IPluginFactory3Trait, IPluginFactoryTrait, PClassInfo,
-    PClassInfo2, PClassInfoW, PFactoryInfo, TUID, kInvalidArgument, kNoInterface, kResultFalse,
-    kResultOk, tresult,
+    PClassInfo2, PClassInfoW, PFactoryInfo, TUID, kInvalidArgument, kNoInterface, kNotImplemented,
+    kResultFalse, kResultOk, tresult,
 };
 use tutti_vst3_sys::{Class, ComRef};
 use tutti_vst3_sys::{
@@ -96,6 +96,10 @@ impl Class for Factory {
     type Interfaces = (IPluginFactory3,);
 }
 impl Obj for Factory {}
+
+fn tier_fails(bit: u32, index: i32) -> bool {
+    fault(bit) && index == 1
+}
 
 fn last_false(index: i32) -> bool {
     fault(crate::state::fault::LAST_CLASS_FALSE) && index == 3
@@ -235,6 +239,8 @@ impl IPluginFactory2Trait for Factory {
     unsafe fn getClassInfo2(&self, index: i32, info: *mut PClassInfo2) -> tresult {
         let r = if info.is_null() || !(0..4).contains(&index) {
             kInvalidArgument
+        } else if tier_fails(crate::state::fault::INFO2_FAILS_AT_1, index) {
+            kNotImplemented
         } else if last_false(index) {
             kResultFalse
         } else {
@@ -267,6 +273,8 @@ impl IPluginFactory3Trait for Factory {
     unsafe fn getClassInfoUnicode(&self, index: i32, info: *mut PClassInfoW) -> tresult {
         let r = if info.is_null() || !(0..4).contains(&index) {
             kInvalidArgument
+        } else if tier_fails(crate::state::fault::INFO3_FAILS_AT_1, index) {
+            kNotImplemented
         } else if last_false(index) {
             kResultFalse
         } else {

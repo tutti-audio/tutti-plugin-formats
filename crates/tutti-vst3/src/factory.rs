@@ -278,7 +278,7 @@ impl<'m> Factory<'m> {
                 "the factory counted a negative number of classes",
             ));
         };
-        let vendor = self.info().map(|i| i.vendor).unwrap_or_default();
+        let vendor = self.info()?.vendor;
         Ok(ClassInfos {
             factory: self,
             at: 0,
@@ -325,6 +325,8 @@ impl<'m> Factory<'m> {
         crate::plugin::create(self, class, host, io_mode)
     }
 
+    /// One class, as the SDK reads it: `getClassInfoUnicode`, and where the factory does not answer
+    /// `kResultOk` for that index, `getClassInfo2`, and then `getClassInfo`.
     fn read_class(&self, index: i32, vendor: &str) -> Result<ClassInfo, Error> {
         let op = Operation::ClassInfo;
         let utf8 = |b: &[std::ffi::c_char]| {
@@ -333,105 +335,98 @@ impl<'m> Factory<'m> {
         let utf16 = |u: &[u16]| {
             text::utf16(u).ok_or_else(|| malformed(op, "a class's text has an unpaired surrogate"))
         };
-        let cardinality = |n: i32| {
-            if n == 0x7FFF_FFFF {
-                Cardinality::Unlimited
-            } else {
-                Cardinality::Limited(u32::try_from(n).unwrap_or(0))
-            }
+        let cardinality = |n: i32| match n {
+            0x7FFF_FFFF => Ok(Cardinality::Unlimited),
+            n => u32::try_from(n)
+                .map(Cardinality::Limited)
+                .map_err(|_| malformed(op, "a class's cardinality is negative")),
         };
-        let (info, tier) = if let Some(f3) = &self.factory3 {
+        if let Some(f3) = &self.factory3 {
             // SAFETY: an all-zero `PClassInfoW` is valid plain data.
             let mut raw: PClassInfoW = unsafe { std::mem::zeroed() };
             // SAFETY: `raw` is the plugin's out-parameter.
             let r = unsafe { f3.getClassInfoUnicode(index, &mut raw) };
-            crate::tresult::only_ok(op, r, "the factory declined to describe a class it counted")?;
-            let v = utf16(&raw.vendor)?;
-            (
-                ClassInfo {
+            if read(r) == Reading::Ok {
+                return Ok(ClassInfo {
                     id: ClassId::from_tuid(raw.cid),
-                    cardinality: cardinality(raw.cardinality),
+                    cardinality: cardinality(raw.cardinality)?,
                     category: Category::parse(utf8(&raw.category)?),
                     name: utf16(&raw.name)?,
-                    vendor: v,
+                    vendor: non_empty(utf16(&raw.vendor)?, vendor),
                     version: utf16(&raw.version)?,
                     sdk_version: utf16(&raw.sdkVersion)?,
                     class_flags: ClassFlags::from_bits_retain(raw.classFlags),
                     sub_categories: utf8(&raw.subCategories)?,
                     tier: Tier::Unicode,
-                },
-                Tier::Unicode,
-            )
-        } else if let Some(f2) = &self.factory2 {
+                });
+            }
+        }
+        if let Some(f2) = &self.factory2 {
             // SAFETY: an all-zero `PClassInfo2` is valid plain data.
             let mut raw: PClassInfo2 = unsafe { std::mem::zeroed() };
             // SAFETY: `raw` is the plugin's out-parameter.
             let r = unsafe { f2.getClassInfo2(index, &mut raw) };
-            crate::tresult::only_ok(op, r, "the factory declined to describe a class it counted")?;
-            (
-                ClassInfo {
+            if read(r) == Reading::Ok {
+                return Ok(ClassInfo {
                     id: ClassId::from_tuid(raw.cid),
-                    cardinality: cardinality(raw.cardinality),
+                    cardinality: cardinality(raw.cardinality)?,
                     category: Category::parse(utf8(&raw.category)?),
                     name: utf8(&raw.name)?,
-                    vendor: utf8(&raw.vendor)?,
+                    vendor: non_empty(utf8(&raw.vendor)?, vendor),
                     version: utf8(&raw.version)?,
                     sdk_version: utf8(&raw.sdkVersion)?,
                     class_flags: ClassFlags::from_bits_retain(raw.classFlags),
                     sub_categories: utf8(&raw.subCategories)?,
                     tier: Tier::Info2,
-                },
-                Tier::Info2,
-            )
-        } else {
-            // SAFETY: an all-zero `PClassInfo` is valid plain data.
-            let mut raw: PClassInfo = unsafe { std::mem::zeroed() };
-            // SAFETY: `raw` is the plugin's out-parameter.
-            let r = unsafe { self.factory.getClassInfo(index, &mut raw) };
-            crate::tresult::only_ok(op, r, "the factory declined to describe a class it counted")?;
-            (
-                ClassInfo {
-                    id: ClassId::from_tuid(raw.cid),
-                    cardinality: cardinality(raw.cardinality),
-                    category: Category::parse(utf8(&raw.category)?),
-                    name: utf8(&raw.name)?,
-                    vendor: String::new(),
-                    version: String::new(),
-                    sdk_version: String::new(),
-                    class_flags: ClassFlags::empty(),
-                    sub_categories: String::new(),
-                    tier: Tier::Info,
-                },
-                Tier::Info,
-            )
-        };
-        let mut info = info;
-        info.tier = tier;
-        if info.vendor.is_empty() {
-            info.vendor = vendor.to_owned();
+                });
+            }
         }
-        Ok(info)
+        // SAFETY: an all-zero `PClassInfo` is valid plain data.
+        let mut raw: PClassInfo = unsafe { std::mem::zeroed() };
+        // SAFETY: `raw` is the plugin's out-parameter.
+        let r = unsafe { self.factory.getClassInfo(index, &mut raw) };
+        crate::tresult::only_ok(op, r, "the factory declined to describe a class it counted")?;
+        Ok(ClassInfo {
+            id: ClassId::from_tuid(raw.cid),
+            cardinality: cardinality(raw.cardinality)?,
+            category: Category::parse(utf8(&raw.category)?),
+            name: utf8(&raw.name)?,
+            vendor: vendor.to_owned(),
+            version: String::new(),
+            sdk_version: String::new(),
+            class_flags: ClassFlags::empty(),
+            sub_categories: String::new(),
+            tier: Tier::Info,
+        })
     }
 
-    pub(crate) fn raw_create(
+    /// `createInstance` of `class` asking for interface `I`.
+    pub(crate) fn raw_create<I: tutti_vst3_sys::Interface>(
         &self,
         class: &ClassId,
-    ) -> Result<ComPtr<tutti_vst3_sys::Steinberg::FUnknown>, Error> {
-        use tutti_vst3_sys::Steinberg::FUnknown_iid;
+    ) -> Result<ComPtr<I>, Error> {
         let mut cid = class.to_tuid();
         let mut obj: *mut std::ffi::c_void = std::ptr::null_mut();
-        // SAFETY: `cid` is a 16-byte TUID; `obj` is the out-pointer.
+        // SAFETY: `cid` is a 16-byte TUID; `I::IID` is 16 bytes; `obj` is the out-pointer.
         let r = unsafe {
             self.factory
-                .createInstance(cid.as_mut_ptr(), FUnknown_iid.as_ptr(), &mut obj)
+                .createInstance(cid.as_mut_ptr(), I::IID.as_ptr().cast(), &mut obj)
         };
         match read(r) {
             Reading::Ok => {}
-            Reading::NoInterface | Reading::False | Reading::InvalidArgument => {
+            Reading::False => {
                 return Err(Error::new(
                     Operation::CreatePlugin,
                     ErrorKind::NotFound,
-                    "the factory cannot create that class",
+                    "the factory has no such class",
+                )
+                .with_tresult(r));
+            }
+            Reading::NoInterface => {
+                return Err(Error::new(
+                    Operation::CreatePlugin,
+                    ErrorKind::Unsupported,
+                    "the class does not offer the interface asked for",
                 )
                 .with_tresult(r));
             }
@@ -443,7 +438,7 @@ impl<'m> Factory<'m> {
                 ));
             }
         }
-        // SAFETY: `kResultOk` with a non-null pointer is an owned reference.
+        // SAFETY: `kResultOk` with a non-null pointer is an owned reference to an `I`.
         unsafe { ComPtr::from_raw(obj.cast()) }.ok_or_else(|| {
             Error::malformed(
                 Operation::CreatePlugin,
@@ -492,3 +487,12 @@ impl Iterator for ClassInfos<'_, '_> {
 
 impl ExactSizeIterator for ClassInfos<'_, '_> {}
 impl FusedIterator for ClassInfos<'_, '_> {}
+
+/// `text`, or `fallback` when `text` is empty.
+fn non_empty(text: String, fallback: &str) -> String {
+    if text.is_empty() {
+        fallback.to_owned()
+    } else {
+        text
+    }
+}

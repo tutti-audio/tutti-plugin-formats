@@ -546,11 +546,12 @@ impl Comp {
             send(e);
             let mut e: Event = std::mem::zeroed();
             e.r#type = kNoteExpressionValueEvent as u16;
-            e.__field0.noteExpressionValue = tutti_vst3_sys::Steinberg::Vst::NoteExpressionValueEvent {
-                typeId: u32::MAX,
-                noteId: -1,
-                value: 0.5,
-            };
+            e.__field0.noteExpressionValue =
+                tutti_vst3_sys::Steinberg::Vst::NoteExpressionValueEvent {
+                    typeId: u32::MAX,
+                    noteId: -1,
+                    value: 0.5,
+                };
             send(e);
             let mut e = bad_note_on(0, 0, 0);
             e.__field0.noteOn.tuning = f32::NAN;
