@@ -2209,7 +2209,7 @@ impl<S: Main> Plugin<S> {
 // ---- the audio thread ----
 
 /// The audio-thread half of an activated plugin: `Send` and `Sync`, holds nothing of the app's and nothing
-/// main-thread. `Sync` so the counters ([`refused_events`](Self::refused_events), [`panicked`](Self::panicked),
+/// main-thread. `Sync` so the counters ([`refused_events`](Self::refused_events), [`refused_blocks`](Self::refused_blocks),
 /// ...) read from any thread through `&self`; the role itself is taken with `&mut self`
 /// ([`enter`](Self::enter)), so one holder at a time. See the crate docs' [Threads](crate#threads) section.
 ///
