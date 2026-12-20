@@ -197,8 +197,17 @@ impl IPlugFrameTrait for Frame {
                 // SAFETY: as above.
                 Some(armed) => unsafe { resize(self, view, new_size, armed) },
                 // A call off the main thread was counted by the cell (`wrong_thread_calls`): the host does not
-                // resize, and the app that wants the size reads it with `size` and applies it on its own thread.
-                None => kResultFalse,
+                // resize, and the size asked for is a notice the app reads and applies on its own thread.
+                None => {
+                    if !new_size.is_null() {
+                        // SAFETY: non-null, the plugin's `ViewRect`.
+                        let wanted = ViewRect::from_raw(unsafe { &*new_size });
+                        if wanted.is_valid() && self.shared.store_view_resize(wanted) {
+                            self.shared.notify();
+                        }
+                    }
+                    kResultFalse
+                }
             }
         })
     }

@@ -16,6 +16,7 @@ use tutti_rt_panic::{PanicCounter, Payload};
 use tutti_rt_scope::RealtimeScope;
 use tutti_units::Losses;
 
+use crate::ext::gui::ViewRect;
 use crate::host::{Changed, Notices, Notify, RestartFlags};
 use crate::id::UnitId;
 use crate::notifier::Notifier;
@@ -31,9 +32,13 @@ pub(crate) enum Word {
     Restart = 1,
     /// The latest `notifyUnitSelection`, stored as the id plus one (0 is none).
     Unit = 2,
+    /// A size an editor asked for off the main thread is waiting in `Shared::view_resize`.
+    Resize = 3,
+    /// The `tresult` of the latest refused `setActive(false)` (a refusal is never 0, `kResultOk`).
+    DeactivateRefused = 4,
 }
 
-const WORDS: usize = 3;
+const WORDS: usize = 5;
 
 /// Panic payloads kept for the control side to drop: a caught payload is never freed where it was caught on
 /// a realtime thread.
@@ -44,6 +49,9 @@ pub(crate) struct Shared {
     pub(crate) main: MainThreadId,
     notify: Option<Notify>,
     notifier: Notifier<WORDS>,
+    /// The latest size an editor asked for off the main thread (`resizeView`): the writer sets it, then raises
+    /// `Word::Resize`; the app takes the word, then the value. The lock is held for one copy of a `ViewRect`.
+    view_resize: Mutex<Option<ViewRect>>,
     holder: HolderToken,
     /// Whether the thread that holds the role through `Plugin::enter_on_main_thread` (the plugin's own thread) is inside
     /// one of the `AudioThread`'s calls into the plugin. Read only on that thread.
@@ -84,6 +92,7 @@ impl Shared {
             main,
             notify,
             notifier: Notifier::new(),
+            view_resize: Mutex::new_initialized(None),
             holder: HolderToken::new(),
             audio_call: AtomicBool::new(false),
             processor_live: AtomicBool::new(false),
@@ -186,8 +195,11 @@ impl Shared {
         self.deactivate_refused.get()
     }
 
-    pub(crate) fn count_deactivate_refusal(&self) {
+    /// Counts a `setActive(false)` the plugin refused and keeps its `tresult` as a notice (the latest wins).
+    pub(crate) fn refuse_deactivate(&self, tresult: i32) {
         self.deactivate_refused.add(1);
+        self.notifier
+            .store_word(Word::DeactivateRefused as usize, tresult as u32);
     }
 
     /// The calls refused for their thread that came from a thread that is not realtime.
@@ -246,6 +258,14 @@ impl Shared {
         self.wake_due()
     }
 
+    /// Stores the size an editor asked for off the main thread, the latest replacing an earlier one; whether a
+    /// wake is due.
+    pub(crate) fn store_view_resize(&self, rect: ViewRect) -> bool {
+        *self.view_resize.lock() = Some(rect);
+        self.notifier.store_word(Word::Resize as usize, 1);
+        self.wake_due()
+    }
+
     pub(crate) fn take_notices(&self) -> Notices {
         self.begin_drain();
         let word = |w: Word| self.notifier.take_word(w as usize);
@@ -255,6 +275,10 @@ impl Shared {
             unit: word(Word::Unit)
                 .checked_sub(1)
                 .and_then(|id| UnitId::new(id as i32)),
+            deactivate_refused: Some(word(Word::DeactivateRefused) as i32).filter(|&t| t != 0),
+            view_resize: (word(Word::Resize) != 0)
+                .then(|| self.view_resize.lock().take())
+                .flatten(),
         }
     }
 

@@ -201,8 +201,9 @@
 //! **Deactivating** takes the audio role itself, so no block is running when `setActive(false)` is called
 //! (it waits for a block in flight), stops processing if it is on, and returns the plugin as `SetUp`. A
 //! plugin that refuses `setActive(false)` is still deactivated as far as the binding is concerned: it comes
-//! back as `SetUp` and the refusal is counted in [`Counts::deactivate_refusals`](plugin::Counts::deactivate_refusals),
-//! so no arm loses the plugin. It fails (and gives the `Active` plugin back) only with [`ErrorKind::Busy`], when the calling
+//! back as `SetUp`, the refusal is counted in [`Counts::deactivate_refusals`](plugin::Counts::deactivate_refusals)
+//! and the plugin's answer is kept as [`Notices::deactivate_refused`](host::Notices::deactivate_refused), so no arm
+//! loses the plugin and the app can tell which deactivation was refused. It fails (and gives the `Active` plugin back) only with [`ErrorKind::Busy`], when the calling
 //! thread forgot (`mem::forget`) an [`AudioThread`](plugin::AudioThread) (the wait could never end); one
 //! of [`enter_on_main_thread`](plugin::Plugin::enter_on_main_thread) keeps the plugin borrowed, so the call does not compile while it lives.
 //!
@@ -575,9 +576,11 @@
 //!
 //! **The other notices.** [`Notices::unit`](host::Notices::unit) is the latest `notifyUnitSelection`
 //! ([`UNIT_HANDLER`](host::HostExtensions::UNIT_HANDLER)): show that unit as the selected one.
-//! A `resizeView` **off the main thread** is refused and counted, and nothing else is recorded: the app that
-//! wants a size reads [`PluginGui::size`](ext::gui::PluginGui::size) and applies it on its own thread with
-//! [`PluginGui::set_size`](ext::gui::PluginGui::set_size).
+//! A `resizeView` **off the main thread** is answered `kResultFalse` and counted in
+//! [`wrong_thread_calls`](plugin::Counts::wrong_thread_calls), and the size it asked for is kept:
+//! [`Notices::view_resize`](host::Notices::view_resize) holds the latest one, and the app applies it with
+//! [`PluginGui::set_size`](ext::gui::PluginGui::set_size) on the main thread. (`PluginGui::size` is not
+//! the request: until `onSize` it still answers the old size.)
 //!
 //! **Commands** ([`HostEvent`](host::HostEvent)):
 //!

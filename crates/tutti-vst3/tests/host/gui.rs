@@ -446,7 +446,7 @@ fn a_resize_that_names_no_view_or_another_view_or_no_rect_is_invalid() {
 }
 
 #[test]
-fn a_resize_from_another_thread_is_refused_and_counted() {
+fn a_resize_from_another_thread_is_refused_counted_and_kept_as_the_latest_requested_size() {
     let lib = lib_with_view(0);
     let (host, calls) = gui_host(true);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host);
@@ -461,12 +461,19 @@ fn a_resize_from_another_thread_is_refused_and_counted() {
     assert_eq!(answers, [FALSE, FALSE]);
     assert!(calls.borrow().sizes.is_empty());
     assert_eq!(plugin.counts().wrong_thread_calls, 2);
-    assert!(plugin.take_notices().is_empty(), "nothing is recorded");
+    // The latest request is a notice; `size` is still the old size, which is not the request.
+    let notices = plugin.take_notices();
+    assert_eq!(notices.view_resize, Some(ViewRect::new(0, 0, 444, 111)));
+    assert!(plugin.take_notices().is_empty(), "taken once");
     assert_eq!(
         lib.view_call_elsewhere(view_call::RESIZE_VIEW, -3, 5, 0),
         FALSE
     );
     assert_eq!(plugin.counts().wrong_thread_calls, 3);
+    assert!(
+        plugin.take_notices().is_empty(),
+        "a rect with a negative size is no request"
+    );
 }
 
 #[test]

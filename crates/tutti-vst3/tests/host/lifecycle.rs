@@ -277,8 +277,12 @@ fn a_refused_setactive_false_still_yields_the_plugin_set_up_and_counts_the_refus
     } = rig::<f32>(GAIN_CLASS);
     lib.set_result(call::SET_ACTIVE, kResultFalse);
     assert_eq!(plugin.counts().deactivate_refusals, 0);
+    assert_eq!(plugin.take_notices().deactivate_refused, None);
     let plugin = plugin.deactivate().unwrap();
     assert_eq!(plugin.counts().deactivate_refusals, 1);
+    // The refusal is a notice with the plugin's own answer, taken once.
+    assert_eq!(plugin.take_notices().deactivate_refused, Some(kResultFalse));
+    assert_eq!(plugin.take_notices().deactivate_refused, None);
     // The activation is over whatever the plugin said: the processor is gone, the plugin is `SetUp`.
     assert_eq!(processor.enter().unwrap_err().kind(), ErrorKind::Gone);
     let _: tutti_vst3::plugin::Plugin<tutti_vst3::plugin::SetUp> = plugin;

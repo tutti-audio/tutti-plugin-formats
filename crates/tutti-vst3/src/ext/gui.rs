@@ -70,8 +70,10 @@
 //! arrives while [`HostGui::resize_view`] runs cannot re-enter it and answers `kResultFalse`, counted in
 //! [`Counts::busy_calls`](crate::plugin::Counts::busy_calls). A `resizeView` that names
 //! no view, another view or no rect answers `kInvalidArgument`. A `resizeView` from another thread is refused
-//! (`kResultFalse`), counted in [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls); nothing
-//! else is recorded, and the app that wants a size reads [`size`](PluginGui::size) and applies it on its own thread.
+//! (`kResultFalse`), counted in [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls), and the
+//! size it asked for is kept as [`Notices::view_resize`](crate::host::Notices::view_resize) (the latest one; the
+//! app applies it with [`set_size`](PluginGui::set_size) on the main thread). [`size`](PluginGui::size) is not the
+//! request: until `onSize` it still answers the old size.
 //!
 //! # Errors
 //!
@@ -252,7 +254,7 @@ impl ViewRect {
         }
     }
 
-    fn from_raw(raw: &RawRect) -> Self {
+    pub(crate) fn from_raw(raw: &RawRect) -> Self {
         Self::new(raw.left, raw.top, raw.right, raw.bottom)
     }
 }

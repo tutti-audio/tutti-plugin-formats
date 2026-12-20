@@ -41,7 +41,7 @@ use crate::bus::{Direction, MediaType};
 use crate::error::{Call, Error, ErrorKind};
 use crate::ext::context_menu::HostContextMenu;
 use crate::ext::data_exchange::DataExchangeLimit;
-use crate::ext::gui::HostGui;
+use crate::ext::gui::{HostGui, ViewRect};
 use crate::id::{ProgramListId, UnitId};
 use crate::plugin::InstanceId;
 
@@ -434,6 +434,18 @@ pub struct Notices {
     pub changed: Changed,
     /// The latest `notifyUnitSelection`.
     pub unit: Option<UnitId>,
+    /// The raw `tresult` of the latest `setActive(false)` the plugin refused (the platform's own value, as
+    /// [`Error::tresult`](crate::Error::tresult) gives). The plugin was deactivated all the same:
+    /// [`Plugin::deactivate`](crate::plugin::Plugin::deactivate) returned it set up. The call is the one of the
+    /// field's name; [`Counts::deactivate_refusals`](crate::plugin::Counts::deactivate_refusals) counts them.
+    pub deactivate_refused: Option<i32>,
+    /// The latest size the plugin's editor asked for (`IPlugFrame::resizeView`) from a thread other than the
+    /// main thread, where the host answered `kResultFalse` and did not resize. The app that wants the editor
+    /// to have it applies it on the main thread with
+    /// [`PluginGui::set_size`](crate::ext::gui::PluginGui::set_size) (after
+    /// [`adjust_size`](crate::ext::gui::PluginGui::adjust_size) if it constrains the size). A request on the
+    /// main thread goes to [`HostGui::resize_view`](crate::ext::gui::HostGui::resize_view) instead.
+    pub view_resize: Option<ViewRect>,
 }
 
 impl Notices {

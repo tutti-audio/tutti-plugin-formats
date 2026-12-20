@@ -1990,7 +1990,9 @@ impl Plugin<Active> {
     /// and calls `setActive(false)`.
     ///
     /// A plugin that refuses `setActive(false)` is deactivated all the same: the plugin comes back as [`SetUp`]
-    /// and the refusal is counted in [`Counts::deactivate_refusals`].
+    /// and the refusal is counted in [`Counts::deactivate_refusals`] and its `tresult` kept as
+    /// [`Notices::deactivate_refused`](crate::host::Notices::deactivate_refused), so the app can tell which
+    /// deactivation was refused and log the plugin's answer.
     ///
     /// # Errors
     ///
@@ -2000,8 +2002,10 @@ impl Plugin<Active> {
         let mut this = self;
         match this.inner.deactivate(true, None) {
             Ok(refusal) => {
-                if refusal.is_some() {
-                    this.inner.shared.count_deactivate_refusal();
+                if let Some(refusal) = refusal {
+                    this.inner
+                        .shared
+                        .refuse_deactivate(refusal.tresult().unwrap_or(1));
                 }
                 Ok(this.cast())
             }
