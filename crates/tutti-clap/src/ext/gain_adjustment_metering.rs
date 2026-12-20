@@ -65,6 +65,7 @@ impl PluginGainAdjustmentMetering<'_, Audio> {
     /// float). `0.0` when the plugin has no `get`.
     #[must_use]
     pub fn get(&mut self) -> f64 {
+        let _scope = tutti_rt_scope::RealtimeScope::enter();
         self.view.ext().get.map_or(0.0, |get| {
             // SAFETY: the plugin's own function, with the audio-thread role held.
             unsafe { get(self.view.plugin()) }

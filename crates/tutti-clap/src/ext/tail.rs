@@ -9,7 +9,7 @@
 //!
 //! 1. [`Plugin::tail`](crate::plugin::Plugin::tail) (an [`Inactive`](crate::plugin::Inactive) or
 //!    [`Active`](crate::plugin::Active) plugin, `[main-thread]`) or
-//!    [`AudioThread::tail`](crate::plugin::AudioThread::tail) (the [`Audio`](crate::plugin::Audio) context,
+//!    [`AudioThread::tail`](crate::plugin::AudioThread::tail) (the [`Audio`] context,
 //!    `[audio-thread]`) gives the view. `None` is a plugin with no tail extension: it says nothing about one,
 //!    and a host that must pick reads that as [`Tail::None`].
 //! 2. [`PluginTail::get`] reads the tail, [`Tail::None`] when the plugin has no `get`.
@@ -39,7 +39,7 @@ use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_plugin_tail};
 use tutti_units::{Samples, Tail};
 
 use crate::ext::View;
-use crate::plugin::PluginPtr;
+use crate::plugin::{Audio, Main, PluginPtr};
 
 /// The [`Tail`] CLAP's frame count stands for: 0 is no tail, "any value greater or equal to `INT32_MAX`
 /// implies infinite tail" (tail.h) is [`Tail::Unbounded`], anything else is that many frames.
@@ -94,13 +94,28 @@ impl<C> PluginTail<'_, C> {
             _context: PhantomData,
         })
     }
+}
 
-    /// The tail (`[main-thread, audio-thread]`): [`Tail::None`] when the plugin has no `get`, see
+impl<S: Main> PluginTail<'_, S> {
+    /// The tail (`[main-thread]` here): [`Tail::None`] when the plugin has no `get`, see
     /// [`from_raw`] for the rest.
     #[must_use]
     pub fn get(&self) -> Tail {
         self.view.ext().get.map_or(Tail::None, |get| {
             // SAFETY: the plugin's own function, on the thread this view's context names.
+            from_raw(unsafe { get(self.view.plugin()) })
+        })
+    }
+}
+
+impl PluginTail<'_, Audio> {
+    /// The tail on the audio thread (`[audio-thread]`), inside a [`RealtimeScope`](tutti_rt_scope::RealtimeScope):
+    /// [`Tail::None`] when the plugin has no `get`, see [`from_raw`] for the rest.
+    #[must_use]
+    pub fn get(&self) -> Tail {
+        let _scope = tutti_rt_scope::RealtimeScope::enter();
+        self.view.ext().get.map_or(Tail::None, |get| {
+            // SAFETY: the plugin's own function, on the audio thread.
             from_raw(unsafe { get(self.view.plugin()) })
         })
     }

@@ -40,6 +40,7 @@ mod preset_discovery;
 mod process;
 mod queries;
 mod ranges;
+mod realtime_scope;
 mod registrations;
 mod robust;
 #[cfg(feature = "serde")]

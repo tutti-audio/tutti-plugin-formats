@@ -237,6 +237,7 @@ impl PluginAudioPortsActivation<'_, Audio> {
                 "the plugin cannot activate ports while it is active",
             ));
         }
+        let _scope = tutti_rt_scope::RealtimeScope::enter();
         self.call(direction, port_index, is_active, sample_size)
     }
 }

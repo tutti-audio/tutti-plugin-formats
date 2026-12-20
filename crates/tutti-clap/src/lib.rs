@@ -222,6 +222,17 @@
 //! list is counted, never waited on. Drop the [`Processor`](plugin::Processor) on a control thread, after
 //! the stream stopped: it releases the activation's scratch if the plugin is already gone.
 //!
+//! **The binding marks the audio thread.** Every audio-thread call it makes into the plugin
+//! ([`start_processing`](plugin::AudioThread::start_processing), [`process`](plugin::AudioThread::process),
+//! [`stop_processing`](plugin::AudioThread::stop_processing), [`reset`](plugin::AudioThread::reset), and the
+//! `[audio-thread]` calls of the views [`AudioThread`](plugin::AudioThread) hands out: `params` and `flush_events`
+//! `flush`, `tail` `get`, `audio_ports_activation` `set_active`, `gain_adjustment_metering` `get`) runs inside a
+//! [`RealtimeScope`](tutti_rt_scope::RealtimeScope), for exactly the call and nested in the app's own if it
+//! entered one. So `RealtimeScope::is_inside()` is true in the plugin's processing, and a blocking
+//! `tutti_rt_lock` lock or a freed `ControlDrop` there panics in a debug build, with nothing for the app to
+//! do. The main-thread calls enter none. A call made through a raw extension pointer
+//! ([`raw_extension`](plugin::AudioThread::raw_extension)) is the caller's: it enters a scope itself.
+//!
 //! **Two threads.** The whole arrangement, which
 //! [`examples/realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/realtime_host.rs)
 //! runs end to end against any `.clap` file:

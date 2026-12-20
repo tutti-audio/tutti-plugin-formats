@@ -1053,6 +1053,7 @@ pub(crate) fn flush_audio(
     input: Events<'_, Event<'_>>,
     output: &mut OutEvents,
 ) -> Result<(), Error> {
+    let _scope = tutti_rt_scope::RealtimeScope::enter();
     flush_with(
         plugin,
         flush,
