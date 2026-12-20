@@ -12,3 +12,43 @@ mod edit;
 mod host_side;
 mod init;
 mod rig;
+
+mod alloc {
+    //! A global allocator that counts the allocations and frees made on a thread inside a realtime scope.
+
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use tutti_rt_scope::RealtimeScope;
+
+    pub(crate) static IN_SCOPE: AtomicU64 = AtomicU64::new(0);
+
+    pub(crate) struct Checking;
+
+    // SAFETY: every call is `System`'s.
+    unsafe impl GlobalAlloc for Checking {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            if RealtimeScope::is_inside() {
+                IN_SCOPE.fetch_add(1, Ordering::Relaxed);
+            }
+            unsafe { System.alloc(layout) }
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            if RealtimeScope::is_inside() {
+                IN_SCOPE.fetch_add(1, Ordering::Relaxed);
+            }
+            unsafe { System.dealloc(ptr, layout) }
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            if RealtimeScope::is_inside() {
+                IN_SCOPE.fetch_add(1, Ordering::Relaxed);
+            }
+            unsafe { System.realloc(ptr, layout, new_size) }
+        }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: alloc::Checking = alloc::Checking;

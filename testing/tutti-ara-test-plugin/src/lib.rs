@@ -34,6 +34,11 @@ unsafe extern "C" {
     pub unsafe fn ara_test_set_transformation_flags(flags: ARAPlaybackTransformationFlags);
     /// The `structSize` the factory writes (0 is `sizeof`).
     pub unsafe fn ara_test_set_factory_struct_size(size: ARASize);
+    /// While on, the plug-in creates a reader through the host when access to a source is enabled and
+    /// destroys it when access is disabled or the source is destroyed, as a real plug-in does.
+    pub unsafe fn ara_test_hold_readers(on: i32);
+    /// How many readers the plug-in holds now.
+    pub unsafe fn ara_test_held_readers() -> i32;
     /// The `structSize` of the `ARADocumentControllerInterface` (0 is `sizeof`).
     pub unsafe fn ara_test_set_dc_struct_size(size: ARASize);
     /// What a create call answers: `what` is `controller`, `musical_context`, `region_sequence`,

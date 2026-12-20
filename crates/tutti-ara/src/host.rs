@@ -10,7 +10,7 @@
 //! | Interface | This piece |
 //! |---|---|
 //! | model updates | complete: notifications become [`Event`](crate::Event)s and [`Notices`](crate::Notices), offered with [`HostServicesBuilder::with_model_updates`] |
-//! | audio access | **default**: every source has a reader, and every read answers `kARAFalse` with silence (the header's "critical, nonrecoverable I/O error": "the buffers must be filled with silence"); counted in `read_failures` |
+//! | audio access | **default**: every source has a reader, and every read answers `kARAFalse` with silence in the buffers (the header's "critical, nonrecoverable I/O error": "the buffers must be filled with silence"), also a read of a stale reader or of a controller that is gone, since a reader's ref holds its channel count and sample width; counted in `read_failures`. The app, not the binding, is the one to "notify the user" of the failure |
 //! | archiving | **default**: the archive is empty and unreadable, a write answers `kARAFalse`, progress is recorded as a level, the archive id is `""`; none of it is reachable until a `store` or `restore` is made |
 //! | content access | **absent**: a null interface, which the header allows ("plug-in must check") |
 //! | playback controller | **absent**: a null interface; the host "may ignore" the requests |
@@ -25,9 +25,9 @@ use std::ptr::{null, null_mut, without_provenance_mut};
 use tutti_ara_sys as sys;
 
 use crate::events::{AnalysisNotice, Target, span_of};
-use crate::record::{ReaderMeta, Record};
+use crate::record::Record;
 use crate::registry;
-use crate::table::{Handle, Kind};
+use crate::table::{Handle, Kind, ReaderRef, decode_reader, reader_ref};
 use crate::value::{AnalysisState, ContentUpdateFlags, Generation, Progress};
 
 /// What the app offers the plug-in to call back. Built with [`HostServices::builder`].
@@ -104,20 +104,55 @@ unsafe extern "C" fn create_audio_reader(
         |record| {
             let source = Handle::decode_kind(source.addr(), Kind::AudioSource);
             let mut tables = record.tables.lock();
+            // The header names where the plug-in may create a reader, not the access state of the source, so a
+            // reader is made for any live source; every read of it answers the default's I/O failure.
             let channels = source
                 .and_then(|handle| tables.sources.get(handle))
-                .map(|entry| entry.meta.channel_count);
+                .and_then(|entry| u8::try_from(entry.meta.channel_count).ok());
             let Some(channels) = channels else {
+                // An unknown source, or one with more channels than a reader's ref can say (255).
                 stale(record);
                 return null_mut();
             };
-            let reader = tables.readers.insert(ReaderMeta {
-                channels,
-                use_64_bit: use_64_bit != 0,
-            });
-            ptr(reader.encode(Kind::AudioReader))
+            let reader = tables.readers.insert(());
+            ptr(reader_ref(reader, channels, use_64_bit != 0))
         },
     )
+}
+
+/// Fills the channel buffers of a read with silence. The reader's ref says the channel count and the sample
+/// width, so this needs no lookup and serves a stale reader or a controller that is gone alike.
+///
+/// Returns `false` when the ref names no reader, or the length cannot be a buffer's: nothing is touched.
+///
+/// # Safety
+///
+/// `buffers` is null or has one pointer per channel of the reader's source, each null or room for `count`
+/// samples of the reader's width (the header's contract of `readAudioSamples`).
+unsafe fn fill_silence(
+    reader: &ReaderRef,
+    count: sys::ARASampleCount,
+    buffers: *const *mut c_void,
+) -> bool {
+    let element = if reader.use_64_bit { 8 } else { 4 };
+    let bytes = usize::try_from(count)
+        .ok()
+        .and_then(|count| count.checked_mul(element))
+        .filter(|bytes| *bytes <= isize::MAX as usize);
+    let Some(bytes) = bytes else {
+        return false;
+    };
+    if !buffers.is_null() {
+        for channel in 0..usize::from(reader.channels) {
+            // SAFETY: one pointer per channel, per the contract above.
+            let buffer = unsafe { buffers.add(channel).read() };
+            if !buffer.is_null() {
+                // SAFETY: room for `count` samples of the width, and the byte length is at most `isize::MAX`.
+                unsafe { buffer.cast::<u8>().write_bytes(0, bytes) };
+            }
+        }
+    }
+    true
 }
 
 unsafe extern "C" fn read_audio_samples(
@@ -127,46 +162,24 @@ unsafe extern "C" fn read_audio_samples(
     count: sys::ARASampleCount,
     buffers: *const *mut c_void,
 ) -> sys::ARABool {
+    // Every answer of this default is a failure, and "in case of failing in this call, the buffers must be
+    // filled with silence": the buffers are filled first, before anything can refuse or panic.
+    let named = decode_reader(reader.addr());
+    let filled = named.is_some_and(|named| {
+        // SAFETY: the contract of `readAudioSamples`, which is `fill_silence`'s.
+        unsafe { fill_silence(&named, count, buffers) }
+    });
     with_record(
         controller.addr(),
         Kind::ControllerAudio,
         sys::kARAFalse,
         |record| {
-            let found = Handle::decode_kind(reader.addr(), Kind::AudioReader).and_then(|handle| {
-                record
-                    .tables
-                    .lock()
-                    .readers
-                    .get(handle)
-                    .map(|r| (r.channels, r.use_64_bit))
-            });
-            // A stale reader: the channel count is not known, so no buffer is touched.
-            let Some((channels, use_64_bit)) = found else {
+            if named.is_none_or(|named| record.tables.lock().readers.get(named.handle).is_none()) {
                 stale(record);
-                return sys::kARAFalse;
-            };
-            record.counters.read_failures.add(1);
-            let element = if use_64_bit { 8 } else { 4 };
-            let bytes = usize::try_from(count)
-                .ok()
-                .and_then(|count| count.checked_mul(element))
-                .filter(|bytes| *bytes <= isize::MAX as usize);
-            let Some(bytes) = bytes else {
-                record.counters.bad_arguments.add(1);
-                return sys::kARAFalse;
-            };
-            if !buffers.is_null() {
-                for channel in 0..channels as usize {
-                    // SAFETY: the header says `buffers` has one pointer per channel of the source, and the
-                    // reader's channel count is the source's, which cannot change while access is enabled.
-                    let buffer = unsafe { buffers.add(channel).read() };
-                    if !buffer.is_null() {
-                        // SAFETY: the plug-in gives each channel room for `samplesPerChannel` samples of the
-                        // format it asked for; the byte length was checked against `isize::MAX`.
-                        unsafe { buffer.cast::<u8>().write_bytes(0, bytes) };
-                    }
-                }
+            } else if !filled {
+                record.counters.bad_read_lengths.add(1);
             }
+            record.counters.read_failures.add(1);
             sys::kARAFalse
         },
     )
@@ -177,8 +190,8 @@ unsafe extern "C" fn destroy_audio_reader(
     reader: sys::ARAAudioReaderHostRef,
 ) {
     with_record(controller.addr(), Kind::ControllerAudio, (), |record| {
-        let removed = Handle::decode_kind(reader.addr(), Kind::AudioReader)
-            .and_then(|handle| record.tables.lock().readers.remove(handle));
+        let removed = decode_reader(reader.addr())
+            .and_then(|named| record.tables.lock().readers.remove(named.handle));
         if removed.is_none() {
             stale(record);
         }

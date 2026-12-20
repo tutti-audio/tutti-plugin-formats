@@ -81,14 +81,12 @@ pub(crate) enum Access {
 }
 
 pub(crate) struct ContextMeta {
-    pub(crate) order_index: i32,
     /// Region sequences in this context.
     pub(crate) sequences: u32,
 }
 
 pub(crate) struct SequenceMeta {
     pub(crate) context: MusicalContextId,
-    pub(crate) order_index: i32,
     /// Playback regions on this sequence.
     pub(crate) regions: u32,
     /// Renderer memberships that name this sequence.
@@ -123,13 +121,6 @@ pub(crate) struct RegionMeta {
     pub(crate) members: u32,
 }
 
-/// A reader the default audio access created: it knows the channel count and sample format of its source
-/// and nothing else, because the default has no audio to give.
-pub(crate) struct ReaderMeta {
-    pub(crate) channels: u32,
-    pub(crate) use_64_bit: bool,
-}
-
 /// Everything the binding tracks of the model.
 pub(crate) struct Tables {
     pub(crate) contexts: ObjectTable<MusicalContextId, ContextMeta>,
@@ -137,7 +128,8 @@ pub(crate) struct Tables {
     pub(crate) sources: ObjectTable<AudioSourceId, SourceMeta>,
     pub(crate) modifications: ObjectTable<AudioModificationId, ModificationMeta>,
     pub(crate) regions: ObjectTable<PlaybackRegionId, RegionMeta>,
-    pub(crate) readers: Slab<ReaderMeta>,
+    /// The readers the default audio access handed out: a reader's ref holds its format, the entry its life.
+    pub(crate) readers: Slab<()>,
     /// The persistent ids of the audio sources and of the audio modifications: each unique within its kind.
     pub(crate) source_persistent_ids: HashSet<PersistentIdBuf>,
     pub(crate) modification_persistent_ids: HashSet<PersistentIdBuf>,
@@ -151,7 +143,7 @@ impl Tables {
             sources: ObjectTable::new(),
             modifications: ObjectTable::new(),
             regions: ObjectTable::new(),
-            readers: Slab::new(),
+            readers: Slab::with_max_generation(crate::table::READER_MAX_GENERATION),
             source_persistent_ids: HashSet::new(),
             modification_persistent_ids: HashSet::new(),
         }

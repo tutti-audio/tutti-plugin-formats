@@ -71,7 +71,28 @@ pub(crate) struct Cell {
     cell: AtomicUsize,
     counts: [AtomicU64; 5],
     failed: AtomicBool,
-    first: Mutex<Option<Assertion>>,
+    first: Mutex<First>,
+}
+
+/// The first assertion, in a fixed buffer: the handler never allocates or frees.
+struct First {
+    set: bool,
+    category: i32,
+    operation: &'static str,
+    length: usize,
+    diagnosis: [u8; DIAGNOSIS_CAPACITY],
+}
+
+impl First {
+    const fn new() -> Self {
+        Self {
+            set: false,
+            category: 0,
+            operation: "",
+            length: 0,
+            diagnosis: [0; DIAGNOSIS_CAPACITY],
+        }
+    }
 }
 
 impl Cell {
@@ -86,7 +107,7 @@ impl Cell {
                 AtomicU64::new(0),
             ],
             failed: AtomicBool::new(false),
-            first: Mutex::new(None),
+            first: Mutex::new(First::new()),
         }
     }
 
@@ -118,6 +139,8 @@ fn handler_address(index: usize) -> usize {
 /// A user of the generation's cell: the first sets it by `mode`.
 pub(crate) fn acquire(generation: Generation, mode: AssertMode) -> &'static Cell {
     let i = index(generation);
+    // The guard is built here, on the control side, so the handler never builds it.
+    LazyLock::force(&GUARD);
     let mut users = USERS.lock();
     if users[i] == 0 {
         let value = match mode {
@@ -157,7 +180,12 @@ pub(crate) fn failed(generation: Generation) -> bool {
 }
 
 pub(crate) fn first(generation: Generation) -> Option<Assertion> {
-    CELLS[index(generation)].first.lock().clone()
+    let first = CELLS[index(generation)].first.lock();
+    first.set.then(|| Assertion {
+        category: first.category,
+        diagnosis: String::from_utf8_lossy(&first.diagnosis[..first.length]).into_owned(),
+        operation: first.operation,
+    })
 }
 
 unsafe extern "C" fn handler<const GENERATION: usize>(
@@ -177,26 +205,30 @@ unsafe extern "C" fn handler<const GENERATION: usize>(
         };
         cell.counts[slot].fetch_add(1, Ordering::Relaxed);
         cell.failed.store(true, Ordering::Relaxed);
-        let diagnosis = if diagnosis.is_null() {
-            String::new()
+        let bytes: &[u8] = if diagnosis.is_null() {
+            &[]
         } else {
             // SAFETY: the plug-in passes a NUL-terminated string valid for the call (the header's `diagnosis`).
             let bytes = unsafe { CStr::from_ptr(diagnosis) }.to_bytes();
-            let bytes = &bytes[..bytes.len().min(DIAGNOSIS_CAPACITY)];
-            String::from_utf8_lossy(bytes).into_owned()
+            &bytes[..bytes.len().min(DIAGNOSIS_CAPACITY)]
         };
         let operation = Operation::current();
         if !RealtimeScope::is_inside() {
-            tracing::error!(category, operation, "an ARA plug-in asserted: {diagnosis}");
+            tracing::error!(
+                category,
+                operation,
+                "an ARA plug-in asserted: {}",
+                String::from_utf8_lossy(bytes)
+            );
         }
         if let Some(mut first) = cell.first.try_lock()
-            && first.is_none()
+            && !first.set
         {
-            *first = Some(Assertion {
-                category,
-                diagnosis,
-                operation,
-            });
+            first.set = true;
+            first.category = category;
+            first.operation = operation;
+            first.length = bytes.len();
+            first.diagnosis[..bytes.len()].copy_from_slice(bytes);
         }
     });
 }

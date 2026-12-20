@@ -49,6 +49,45 @@ impl Kind {
 /// The largest generation a slot goes through before it is retired.
 pub(crate) const MAX_GENERATION: u32 = 0x00FF_FFFF;
 
+/// The largest generation of a reader slot: a reader's ref also holds its format (see [`reader_ref`]).
+pub(crate) const READER_MAX_GENERATION: u32 = 0x7FFF;
+
+/// The host ref of an audio reader: `kind:8 | channels:8 | use64:1 | generation:15 | slot:32`.
+///
+/// A reader's ref carries the two facts a read needs to fill its buffers with silence (the channel count and
+/// the sample width), so that a read that names a reader or a controller that is gone is still answered the
+/// way the header asks: `kARAFalse` with silence in the buffers.
+pub(crate) fn reader_ref(handle: Handle, channels: u8, use_64_bit: bool) -> usize {
+    (usize::from(Kind::AudioReader as u8) << 56)
+        | (usize::from(channels) << 48)
+        | (usize::from(use_64_bit) << 47)
+        | ((handle.generation as usize) << 32)
+        | handle.slot as usize
+}
+
+/// What a reader ref says of itself, whether or not the reader is alive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ReaderRef {
+    pub(crate) handle: Handle,
+    pub(crate) channels: u8,
+    pub(crate) use_64_bit: bool,
+}
+
+pub(crate) fn decode_reader(raw: usize) -> Option<ReaderRef> {
+    if Kind::from_raw((raw >> 56) as u8)? != Kind::AudioReader {
+        return None;
+    }
+    let generation = ((raw >> 32) & READER_MAX_GENERATION as usize) as u32;
+    (generation != 0).then_some(ReaderRef {
+        handle: Handle {
+            slot: raw as u32,
+            generation,
+        },
+        channels: (raw >> 48) as u8,
+        use_64_bit: (raw >> 47) & 1 == 1,
+    })
+}
+
 /// The place of an entry in a table: a slot and the generation the slot had when the entry was made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Handle {

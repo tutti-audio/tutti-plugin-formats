@@ -3,9 +3,13 @@
 //!
 //! The plug-in sends the notifications only from inside `notifyModelUpdates`, and any number of them. "Plug-ins
 //! must send this notification reliably to avoid data loss when hosts rely on it in order to optimize saving ARA
-//! data only when it has actually changed", so nothing here can drop one: the dirty records **coalesce** (a
-//! source, a modification or a region has one record, whose range is the union of the ranges reported and whose
-//! "remains unchanged" flags are the intersection), and a record is not lost however many arrive.
+//! data only when it has actually changed", so the dirty records **coalesce** (a source, a modification or a
+//! region has one record, whose range is the union of the ranges reported and whose "remains unchanged" flags
+//! are the intersection) and a record is not lost however many arrive.
+//!
+//! The one thing that removes a record is the host destroying the object it names: the host made that change
+//! itself, so it already knows its document changed. In short, a dirty record is never lost for a live object,
+//! and an object the host destroyed has no pending record.
 
 use std::collections::{BTreeMap, HashMap};
 

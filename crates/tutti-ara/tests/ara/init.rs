@@ -186,3 +186,65 @@ fn closing_on_the_main_thread_uninitializes_and_a_holder_left_refuses() {
     back.close(plug.main).unwrap();
     assert_eq!(unsafe { ara_test_uninit_count() }, 1);
 }
+
+#[test]
+fn the_assert_handler_neither_allocates_nor_frees_inside_a_realtime_scope() {
+    use std::sync::atomic::Ordering;
+
+    let plug = plug();
+    let init = plug.initialize();
+    let before = crate::alloc::IN_SCOPE.load(Ordering::Relaxed);
+    let scope = tutti_rt_scope::RealtimeScope::enter();
+    // The first assert fills the fixed buffer, the later ones only count.
+    unsafe {
+        ara_test_raise_assert(
+            tutti_ara_sys::kARAAssertInvalidState,
+            c"from a render thread".as_ptr(),
+        );
+        ara_test_raise_assert(tutti_ara_sys::kARAAssertInvalidArgument, c"again".as_ptr());
+    }
+    drop(scope);
+    assert_eq!(
+        crate::alloc::IN_SCOPE.load(Ordering::Relaxed),
+        before,
+        "the handler allocated or freed inside the scope"
+    );
+    assert_eq!(init.assertions().invalid_state, 1);
+    assert_eq!(
+        init.first_assertion().unwrap().diagnosis,
+        "from a render thread"
+    );
+}
+
+#[test]
+fn a_diagnosis_longer_than_the_buffer_is_cut() {
+    let plug = plug();
+    let init = plug.initialize();
+    let long = c(&"x".repeat(1000));
+    unsafe { ara_test_raise_assert(tutti_ara_sys::kARAAssertUnspecified, long.as_ptr()) };
+    assert_eq!(init.first_assertion().unwrap().diagnosis.len(), 256);
+}
+
+#[test]
+fn a_factory_without_display_strings_is_read_with_them_empty() {
+    use std::ptr::null;
+
+    let _plug = plug();
+    // SAFETY: the plug-in's factory is a static of the C library; the copy is read whole.
+    let mut table = unsafe { std::ptr::read_unaligned(ara_test_factory()) };
+    table.informationURL = null();
+    table.version = null();
+    table.manufacturerName = null();
+    // SAFETY: the copy is a whole `ARAFactory`, and its strings are the plug-in's statics or null.
+    let factory =
+        unsafe { Factory::from_raw(&raw const table, Box::new(()), Companion::Vst3) }.unwrap();
+    assert_eq!(factory.information_url(), "");
+    assert_eq!(factory.version(), "");
+    assert_eq!(factory.manufacturer_name(), "");
+    assert!(!factory.plug_in_name().is_empty());
+    // The strings the header does require are still required.
+    table.plugInName = null();
+    let error =
+        unsafe { Factory::from_raw(&raw const table, Box::new(()), Companion::Vst3) }.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Malformed);
+}

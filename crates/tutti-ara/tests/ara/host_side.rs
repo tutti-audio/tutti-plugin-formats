@@ -229,39 +229,80 @@ fn a_notification_outside_notify_model_updates_is_recorded_and_counted() {
 }
 
 #[test]
-fn a_stale_host_ref_answers_the_fallback_and_is_counted() {
+fn a_stale_host_ref_answers_the_fallback_and_each_is_counted() {
     let plug = plug();
     let (_init, mut controller) = graph(&plug, services());
     let source = host_ref("audio_source", 1);
-    // A wrong kind (the region's ref where a source is named) and a destroyed source both name nothing.
+    let stale = |controller: &tutti_ara::DocumentController| controller.counts().stale_refs;
+    // A wrong kind: the region's ref where a source is named.
     unsafe { ara_test_notify_source_content(0, host_ref("playback_region", 1), 0, 0.0, 0.0, 0) };
+    assert_eq!(stale(&controller), 1);
     {
         let mut edit = controller.edit().unwrap();
         edit.destroy_playback_region(REGION).unwrap();
         edit.destroy_audio_modification(MODIFICATION).unwrap();
         edit.destroy_audio_source(SOURCE).unwrap();
     }
+    // A destroyed source, named by a content change, by an analysis notice and by a reader request.
     unsafe { ara_test_notify_source_content(0, source, 0, 0.0, 0.0, 0) };
+    assert_eq!(stale(&controller), 2);
     unsafe { ara_test_notify_analysis(0, source, 1, 0.5) };
-    assert_eq!(controller.counts().stale_refs, 3);
+    assert_eq!(stale(&controller), 3);
+    assert_eq!(unsafe { ara_test_audio_create_reader(0, source, 0) }, 0);
+    assert_eq!(stale(&controller), 4);
     assert_eq!(controller.events().count(), 0);
     assert!(controller.take_notices().is_empty());
-    // A reader of the destroyed source is refused with a null ref.
-    let reader = unsafe { ara_test_audio_create_reader(0, source, 0) };
-    assert_eq!(reader, 0);
 }
 
 #[test]
 fn a_call_with_the_ref_of_a_controller_that_is_gone_is_a_late_call_and_never_a_crash() {
     let plug = plug();
-    let (_init, controller) = graph(&plug, services());
-    let forged = unsafe { ara_test_controller_host_ref(c"model_update".as_ptr()) };
-    controller.close(plug.main).unwrap();
-    // The plug-in still has the controller's refs: its late call finds a dead key.
-    unsafe { ara_test_notify_document_data(forged) };
-    unsafe { ara_test_notify_source_content(forged, 1, 0, 0.0, 0.0, 0) };
-    let reader = unsafe { ara_test_audio_create_reader(forged, 1, 0) };
-    assert_eq!(reader, 0);
+    let init = plug.initialize();
+    let mut first = plug.controller(&init, services());
+    {
+        let mut edit = first.edit().unwrap();
+        edit.create_audio_source(SOURCE, &source_properties("src"))
+            .unwrap();
+    }
+    let source = host_ref("audio_source", 1);
+    let model_update = unsafe { ara_test_controller_host_ref(c"model_update".as_ptr()) };
+    let audio = unsafe { ara_test_controller_host_ref(c"audio".as_ptr()) };
+    first.close(plug.main).unwrap();
+    // The plug-in still has the dead controller's refs: its late calls find a dead key.
+    unsafe { ara_test_notify_document_data(model_update) };
+    unsafe { ara_test_notify_source_content(model_update, source, 0, 0.0, 0.0, 0) };
+    assert_eq!(unsafe { ara_test_audio_create_reader(audio, source, 0) }, 0);
+    // A controller that is made afterwards counts them, process-wide: the dead one cannot.
+    let second = plug.controller(&init, services());
+    assert_eq!(second.counts().late_calls, 3);
+    assert_eq!(
+        second.counts().stale_refs,
+        0,
+        "none of them names this controller"
+    );
+}
+
+#[test]
+fn a_callback_from_another_thread_finds_its_controller() {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug, services());
+    controller.enable_samples_access(SOURCE).unwrap();
+    let source = host_ref("audio_source", 1);
+    let reader = unsafe { ara_test_audio_create_reader(0, source, 0) };
+    // The plug-in's globals are not thread-safe: one thread calls at a time (the main thread waits).
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            unsafe { ara_test_notify_source_content(0, source, 0, 0.0, 0.0, 0) };
+            let mut out = vec![1.0_f32; 2 * 4];
+            let ok = unsafe { ara_test_audio_read(0, reader, 0, 4, 2, 0, out.as_mut_ptr().cast()) };
+            assert_eq!(ok, 0);
+            assert!(out.iter().all(|v| *v == 0.0));
+        });
+    });
+    assert_eq!(controller.counts().model_updates_outside, 1);
+    assert_eq!(controller.counts().read_failures, 1);
+    assert_eq!(controller.counts().stale_refs, 0);
+    assert_eq!(controller.events().count(), 1);
 }
 
 #[test]
@@ -312,12 +353,67 @@ fn the_default_audio_access_reads_silence_and_says_it_failed() {
         "and fills the buffers with silence"
     );
     assert_eq!(controller.counts().read_failures, 1);
+    // A 64-bit reader is filled at its width.
+    let reader64 = unsafe { ara_test_audio_create_reader(0, source, 1) };
+    let mut out = vec![1.0_f64; 2 * 16];
+    let ok = unsafe { ara_test_audio_read(0, reader64, 0, 16, 2, 1, out.as_mut_ptr().cast()) };
+    assert_eq!(ok, 0);
+    assert!(out.iter().all(|v| *v == 0.0));
     unsafe { ara_test_audio_destroy_reader(0, reader) };
     unsafe { ara_test_audio_destroy_reader(0, reader) };
     assert_eq!(
         controller.counts().stale_refs,
         1,
         "a reader destroyed twice is stale the second time"
+    );
+}
+
+#[test]
+fn every_refused_read_still_fills_the_buffers_with_silence() {
+    let plug = plug();
+    let init = plug.initialize();
+    let mut controller = plug.controller(&init, services());
+    {
+        let mut edit = controller.edit().unwrap();
+        edit.create_audio_source(SOURCE, &source_properties("src"))
+            .unwrap();
+    }
+    let source = host_ref("audio_source", 1);
+    let audio = unsafe { ara_test_controller_host_ref(c"audio".as_ptr()) };
+    let reader = unsafe { ara_test_audio_create_reader(0, source, 0) };
+    let read = |cref: usize, reader: usize, count: i64| {
+        let mut out = vec![1.0_f32; 2 * 8];
+        let ok =
+            unsafe { ara_test_audio_read(cref, reader, 0, count, 2, 0, out.as_mut_ptr().cast()) };
+        assert_eq!(ok, 0);
+        out
+    };
+    // A reader that was destroyed.
+    unsafe { ara_test_audio_destroy_reader(0, reader) };
+    assert!(
+        read(0, reader, 8).iter().all(|v| *v == 0.0),
+        "a stale reader"
+    );
+    assert_eq!(
+        controller.counts().stale_refs,
+        1,
+        "the read of the destroyed reader"
+    );
+    // A reader whose controller names nothing: the read is a late call.
+    let live = unsafe { ara_test_audio_create_reader(0, source, 0) };
+    assert!(
+        read(audio + 1, live, 8).iter().all(|v| *v == 0.0),
+        "a forged controller ref"
+    );
+    // A length no buffer can have is refused, and counted as such.
+    unsafe { ara_test_audio_read(0, live, 0, -1, 0, 0, std::ptr::null_mut()) };
+    assert_eq!(controller.counts().bad_read_lengths, 1);
+    assert_eq!(controller.counts().bad_arguments, 0);
+    // And a controller that is gone.
+    controller.close(plug.main).unwrap();
+    assert!(
+        read(audio, live, 8).iter().all(|v| *v == 0.0),
+        "a controller that is gone"
     );
 }
 

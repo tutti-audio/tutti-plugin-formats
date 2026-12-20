@@ -95,6 +95,15 @@ impl std::fmt::Debug for Factory {
     }
 }
 
+/// A display string the header does not require ("user-presentable meta information"): NULL reads as empty.
+fn read_display_text(ptr: *const c_char, call: &'static str, what: &str) -> Result<String, Error> {
+    if ptr.is_null() {
+        Ok(String::new())
+    } else {
+        read_text(ptr, call, what)
+    }
+}
+
 fn read_text(ptr: *const c_char, call: &'static str, what: &str) -> Result<String, Error> {
     if ptr.is_null() {
         return Err(Error::malformed(call, format_args!("{what} is null")));
@@ -198,9 +207,9 @@ fn read_info(table: &sys::ARAFactory, struct_size: usize) -> Result<Info, Error>
         highest,
         factory_id: read_text({ table.factoryID }, CALL, "the factoryID")?,
         plug_in_name: read_text({ table.plugInName }, CALL, "plugInName")?,
-        manufacturer_name: read_text({ table.manufacturerName }, CALL, "manufacturerName")?,
-        information_url: read_text({ table.informationURL }, CALL, "informationURL")?,
-        version: read_text({ table.version }, CALL, "version")?,
+        manufacturer_name: read_display_text({ table.manufacturerName }, CALL, "manufacturerName")?,
+        information_url: read_display_text({ table.informationURL }, CALL, "informationURL")?,
+        version: read_display_text({ table.version }, CALL, "version")?,
         document_archive_id: read_text({ table.documentArchiveID }, CALL, "documentArchiveID")?,
         compatible_document_archive_ids: compatible,
         analyzeable_content_types: analyzeable,
@@ -294,19 +303,19 @@ impl Factory {
         &self.inner.info.plug_in_name
     }
 
-    /// The manufacturer's name.
+    /// The manufacturer's name; empty when the plug-in gave none.
     #[must_use]
     pub fn manufacturer_name(&self) -> &str {
         &self.inner.info.manufacturer_name
     }
 
-    /// The plug-in's information URL.
+    /// The plug-in's information URL; empty when the plug-in gave none.
     #[must_use]
     pub fn information_url(&self) -> &str {
         &self.inner.info.information_url
     }
 
-    /// The plug-in's version text.
+    /// The plug-in's version text; empty when the plug-in gave none.
     #[must_use]
     pub fn version(&self) -> &str {
         &self.inner.info.version
@@ -534,7 +543,8 @@ impl Initialized {
     }
 
     /// Ends this clone: when it is the last and no controller lives, `uninitializeARA` runs now, on the
-    /// main thread. Gives the initialization back while it is still in use, as [`Arc::try_unwrap`] does.
+    /// main thread (`main` is the proof, and is not stored). Gives the initialization back while it is still in
+    /// use, as [`Arc::try_unwrap`] does.
     ///
     /// # Errors
     ///

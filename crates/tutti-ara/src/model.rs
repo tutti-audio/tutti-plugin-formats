@@ -106,28 +106,6 @@ fn check_arrangement(
     }
 }
 
-fn check_order<I: Copy + Eq + Hash, M>(
-    call: &'static str,
-    table: &ObjectTable<I, M>,
-    order: impl Fn(&M) -> i32,
-    wanted: i32,
-    own: Option<I>,
-) -> Result<(), Error> {
-    if table
-        .values()
-        .any(|entry| Some(entry.id) != own && order(&entry.meta) == wanted)
-    {
-        Err(Error::invalid(
-            call,
-            format_args!(
-                "the order index {wanted} is already used by another live object of the kind"
-            ),
-        ))
-    } else {
-        Ok(())
-    }
-}
-
 /// A plug-in ref that is neither null nor `-1`.
 fn valid_ref<T>(pointer: *mut T) -> bool {
     !pointer.is_null() && pointer.addr() != usize::MAX
@@ -214,22 +192,9 @@ impl Edit<'_> {
         let (controller, create) = callback!(record, CALL, createMusicalContext)?;
         let handle = {
             let mut tables = record.tables.lock();
-            check_order(
-                CALL,
-                &tables.contexts,
-                |m| m.order_index,
-                properties.order_index,
-                None,
-            )?;
             tables
                 .contexts
-                .reserve(
-                    id,
-                    ContextMeta {
-                        order_index: properties.order_index,
-                        sequences: 0,
-                    },
-                )
+                .reserve(id, ContextMeta { sequences: 0 })
                 .ok_or_else(|| {
                     Error::invalid(
                         CALL,
@@ -279,13 +244,6 @@ impl Edit<'_> {
                 .contexts
                 .live(id)
                 .ok_or_else(|| not_found(CALL, "musical context", id.get()))?;
-            check_order(
-                CALL,
-                &tables.contexts,
-                |m| m.order_index,
-                properties.order_index,
-                Some(id),
-            )?;
             entry.plugin_ref
         };
         properties.with_raw(CALL, |raw| {
@@ -294,9 +252,6 @@ impl Edit<'_> {
                 unsafe { update(controller, from_raw(plugin_ref), raw) }
             })
         })??;
-        if let Some((_, entry)) = record.tables.lock().contexts.live_mut(id) {
-            entry.meta.order_index = properties.order_index;
-        }
         Ok(())
     }
 
@@ -396,20 +351,12 @@ impl Edit<'_> {
                 .ok_or_else(|| {
                     not_found(CALL, "musical context", properties.musical_context.get())
                 })?;
-            check_order(
-                CALL,
-                &tables.sequences,
-                |m| m.order_index,
-                properties.order_index,
-                None,
-            )?;
             let handle = tables
                 .sequences
                 .reserve(
                     id,
                     SequenceMeta {
                         context: properties.musical_context,
-                        order_index: properties.order_index,
                         regions: 0,
                         members: 0,
                     },
@@ -479,13 +426,6 @@ impl Edit<'_> {
                 .ok_or_else(|| {
                     not_found(CALL, "musical context", properties.musical_context.get())
                 })?;
-            check_order(
-                CALL,
-                &tables.sequences,
-                |m| m.order_index,
-                properties.order_index,
-                Some(id),
-            )?;
             (entry.plugin_ref, context_ref, entry.meta.context)
         };
         properties.with_raw(CALL, from_raw(context_ref), |raw| {
@@ -496,7 +436,6 @@ impl Edit<'_> {
         })??;
         let mut tables = record.tables.lock();
         if let Some((_, entry)) = tables.sequences.live_mut(id) {
-            entry.meta.order_index = properties.order_index;
             entry.meta.context = properties.musical_context;
         }
         if old_context != properties.musical_context {
@@ -550,7 +489,7 @@ impl Edit<'_> {
     // ---- audio sources ----
 
     /// `createAudioSource`. A new source starts with its samples access disabled: enable it
-    /// ([`enable_samples_access`](Self::enable_samples_access)) before the plug-in may read it.
+    /// ([`enable_samples_access`](DocumentController::enable_samples_access)) before the plug-in may read it.
     ///
     /// # Errors
     ///
@@ -791,27 +730,6 @@ impl Edit<'_> {
             entry.meta.deactivated = deactivated;
         }
         Ok(())
-    }
-
-    /// `enableAudioSourceSamplesAccess(true)`: the plug-in may read the source's samples. See
-    /// [`DocumentController::enable_samples_access`].
-    ///
-    /// # Errors
-    ///
-    /// As [`DocumentController::enable_samples_access`].
-    #[must_use = "the call can be refused before it reaches the plug-in"]
-    pub fn enable_samples_access(&mut self, id: AudioSourceId) -> Result<(), Error> {
-        set_access(self.record(), id, true)
-    }
-
-    /// `enableAudioSourceSamplesAccess(false)`. See [`DocumentController::disable_samples_access`].
-    ///
-    /// # Errors
-    ///
-    /// As [`DocumentController::disable_samples_access`].
-    #[must_use = "the call can be refused before it reaches the plug-in"]
-    pub fn disable_samples_access(&mut self, id: AudioSourceId) -> Result<(), Error> {
-        set_access(self.record(), id, false)
     }
 
     /// `destroyAudioSource`.
@@ -1306,7 +1224,7 @@ impl DocumentController {
     }
 }
 
-fn set_access(record: &Record, id: AudioSourceId, enable: bool) -> Result<(), Error> {
+pub(crate) fn set_access(record: &Record, id: AudioSourceId, enable: bool) -> Result<(), Error> {
     const CALL: &str = "set the audio source's samples access";
     record.ensure_open(CALL)?;
     let (controller, call) = callback!(record, CALL, enableAudioSourceSamplesAccess)?;

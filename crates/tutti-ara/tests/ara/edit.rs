@@ -316,6 +316,15 @@ fn a_controller_interface_cut_inside_the_mandatory_calls_is_malformed() {
         "{}",
         failed.error()
     );
+    // The abandoned controller does not pin the initialization: the app's last hold ends it.
+    drop(failed);
+    assert_eq!(
+        unsafe { ara_test_uninit_count() },
+        0,
+        "the app still holds it"
+    );
+    drop(init);
+    assert_eq!(unsafe { ara_test_uninit_count() }, 1);
 }
 
 #[test]
@@ -340,10 +349,12 @@ fn deactivation_and_access_follow_the_order_the_header_gives() {
     edit.set_audio_modification_deactivated(MODIFICATION, true)
         .unwrap();
     edit.set_audio_source_deactivated(SOURCE, true).unwrap();
+    drop(edit);
     assert_eq!(
-        edit.enable_samples_access(SOURCE).unwrap_err().kind(),
+        controller.enable_samples_access(SOURCE).unwrap_err().kind(),
         ErrorKind::InvalidInput
     );
+    let mut edit = controller.edit().unwrap();
     // The source comes back before its modification.
     assert_eq!(
         edit.set_audio_modification_deactivated(MODIFICATION, false)
@@ -476,4 +487,131 @@ fn the_structs_the_host_fills_carry_the_size_of_the_fields_the_binding_writes() 
         size("createPlaybackRegion"),
         sys::implemented_size::<sys::ARAPlaybackRegionProperties>("color").to_string()
     );
+}
+
+#[test]
+fn a_clean_close_with_access_enabled_destroys_the_plug_ins_readers_first_and_counts_no_stale_ref() {
+    let plug = plug();
+    unsafe { ara_test_hold_readers(1) };
+    let (_init, mut controller) = graph(&plug);
+    controller.enable_samples_access(SOURCE).unwrap();
+    assert_eq!(
+        unsafe { ara_test_held_readers() },
+        1,
+        "the plug-in made its reader"
+    );
+    let counts = controller.close(plug.main).unwrap();
+    assert_eq!(unsafe { ara_test_held_readers() }, 0, "and destroyed it");
+    assert_eq!(counts.stale_refs, 0, "{counts:?}");
+    assert_eq!(counts.late_calls, 0);
+    let names = names();
+    let at = |name: &str| {
+        names
+            .iter()
+            .position(|n| n == name)
+            .unwrap_or_else(|| panic!("{name}: {names:?}"))
+    };
+    assert!(
+        at("enableAudioSourceSamplesAccess") < at("destroyAudioSource"),
+        "access is disabled before the source is destroyed: {names:?}"
+    );
+}
+
+#[test]
+fn a_pending_dirty_record_of_an_object_the_host_destroys_is_dropped_and_a_live_one_stays() {
+    use tutti_ara::{Event, ModelUpdate};
+
+    let plug = plug();
+    let init = plug.initialize();
+    let mut controller =
+        plug.controller(&init, HostServices::builder().with_model_updates().build());
+    {
+        let mut edit = controller.edit().unwrap();
+        edit.create_musical_context(CONTEXT, &MusicalContextProperties::new())
+            .unwrap();
+        edit.create_region_sequence(SEQUENCE, &RegionSequenceProperties::new(CONTEXT))
+            .unwrap();
+        edit.create_audio_source(SOURCE, &source_properties("src"))
+            .unwrap();
+        edit.create_audio_modification(
+            MODIFICATION,
+            SOURCE,
+            &AudioModificationProperties::new(pid("mod")),
+        )
+        .unwrap();
+        edit.create_playback_region(
+            REGION,
+            MODIFICATION,
+            &PlaybackRegionProperties::new(
+                SEQUENCE,
+                range::<ModificationTime>(0.0, 1.0),
+                range::<PlaybackTime>(0.0, 1.0),
+            ),
+        )
+        .unwrap();
+    }
+    unsafe {
+        ara_test_queue_notification(
+            c"source".as_ptr(),
+            ara_test_host_ref(c"audio_source".as_ptr(), 1),
+            0,
+            0.0,
+            0.0,
+            0,
+        );
+        ara_test_queue_notification(
+            c"region".as_ptr(),
+            ara_test_host_ref(c"playback_region".as_ptr(), 1),
+            0,
+            0.0,
+            0.0,
+            0,
+        );
+    }
+    controller.notify_model_updates().unwrap();
+    // The host destroys the region before it drains the events.
+    {
+        let mut edit = controller.edit().unwrap();
+        edit.destroy_playback_region(REGION).unwrap();
+    }
+    let events: Vec<Event> = controller.events().collect();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(
+        matches!(events[0], Event::ModelUpdate(ModelUpdate::AudioSource { id, .. }) if id == SOURCE)
+    );
+}
+
+#[test]
+fn an_edit_dropped_during_an_unwind_ends_its_cycle() {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _edit = controller.edit().unwrap();
+        panic!("the app failed inside an edit cycle");
+    }));
+    assert!(result.is_err());
+    assert_eq!(names(), ["beginEditing", "endEditing"]);
+    // The cycle is over: another one opens.
+    controller.edit().unwrap().finish();
+}
+
+#[test]
+fn the_last_hold_dropped_off_the_model_thread_leaks_the_controller_and_counts_it() {
+    let plug = plug();
+    let (init, controller) = graph(&plug);
+    let bound = controller.bound_value();
+    drop(controller);
+    assert!(lines("destroyDocumentController").is_empty());
+    std::thread::spawn(move || drop(bound)).join().unwrap();
+    assert!(
+        lines("destroyDocumentController").is_empty(),
+        "never destroyed off the model thread"
+    );
+    // The leaked controller still holds the initialization, so the plug-in is not uninitialized under it.
+    drop(init);
+    assert_eq!(unsafe { ara_test_uninit_count() }, 0);
+    // A controller made later reads the process-wide count.
+    let init = plug.initialize();
+    let later = plug.controller(&init, HostServices::builder().build());
+    assert_eq!(later.counts().leaked_controllers, 1);
 }

@@ -101,7 +101,9 @@ impl<'a> MusicalContextProperties<'a> {
         self
     }
 
-    /// The order the host shows the contexts in. It must differ from every other live context's.
+    /// The order the host shows the contexts in. The indices "can be arbitrary, but must increase strictly
+    /// monotonically" in that order: the app keeps them so, and the binding does not check them (it does not know
+    /// the order, and a renumbering may collide for a moment inside one edit cycle).
     #[must_use]
     pub fn with_order_index(mut self, order_index: i32) -> Self {
         self.order_index = order_index;
@@ -161,7 +163,8 @@ impl<'a> RegionSequenceProperties<'a> {
         self
     }
 
-    /// The order the host shows the sequences in. It must differ from every other live sequence's.
+    /// The order the host shows the sequences in; the indices must increase strictly monotonically in that order
+    /// (the app keeps them so, as for [`MusicalContextProperties::with_order_index`]).
     #[must_use]
     pub fn with_order_index(mut self, order_index: i32) -> Self {
         self.order_index = order_index;

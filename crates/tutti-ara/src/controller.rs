@@ -69,7 +69,8 @@ impl Initialized {
     /// [`Refused`](ErrorKind::Refused) when the plug-in returns null (the services come back in the
     /// [`CreateError`]); [`Malformed`](ErrorKind::Malformed) for an instance whose `structSize` is below the
     /// first revision or does not cover the generation's calls, or whose controller ref is null or `-1`
-    /// (such an instance is leaked: the plug-in may still hold the host instance).
+    /// (the plug-in may still hold the host instance, so it is leaked, but it does not hold the initialization: the
+    /// controller it left is abandoned, never destroyed).
     pub fn create_controller(
         &self,
         main: MainThreadMarker,
@@ -137,7 +138,10 @@ impl Initialized {
                 })
             }
             Err(error) => {
-                // The plug-in holds the host instance, so the record stays where it is.
+                // The plug-in holds the host instance, so the record stays where it is (leaked, its registry
+                // slot too: a late call still finds it). Its hold on the initialization is released: a
+                // plug-in that answered nonsense does not pin `uninitializeARA` for good.
+                drop(record.init.lock().take());
                 std::mem::forget(record);
                 Err(fail(services, error))
             }
@@ -289,6 +293,11 @@ impl DocumentController {
 
     /// The events the plug-in sent, oldest first, taken as they are iterated (as
     /// [`Receiver::try_iter`](std::sync::mpsc::Receiver::try_iter) leaves the rest queued).
+    ///
+    /// Notifications of one object are coalesced into one event (the union of the ranges, the intersection of
+    /// the "remains unchanged" flags). A dirty event is never lost for a live object; an object the host
+    /// destroyed itself (`destroy_audio_source`, `destroy_audio_modification`, `destroy_playback_region`) has
+    /// no pending event, because the host made that change.
     pub fn events(&mut self) -> Events<'_> {
         Events {
             record: &self.record,
@@ -307,13 +316,18 @@ impl DocumentController {
 
     /// Destroys the controller (leftover objects first, leaf-first) and releases the initialization.
     ///
+    /// `main` is the proof that this runs on the main thread (the marker of the thread the controller was
+    /// made on); nothing of it is stored.
+    ///
     /// The app must stop rendering a bound instance before it closes: the binding cannot gate the format's
     /// `process`.
+    ///
+    /// Gives the controller's final [`Counts`], including what the shutdown itself counted.
     ///
     /// # Errors
     ///
     /// The controller back with [`Busy`](ErrorKind::Busy) while a [`BoundValue`] lives.
-    pub fn close(mut self, main: MainThreadMarker) -> Result<(), CloseError> {
+    pub fn close(mut self, main: MainThreadMarker) -> Result<Counts, CloseError> {
         let _ = main;
         if self.record.holders.load(Ordering::Acquire) != 1 {
             return Err(CloseError {
@@ -327,7 +341,7 @@ impl DocumentController {
         }
         self.released = true;
         self.record.release();
-        Ok(())
+        Ok(self.record.counters.snapshot())
     }
 }
 
@@ -455,6 +469,21 @@ impl Record {
     /// Ends a pending cycle, destroys the leftover objects leaf-first inside one cycle, destroys the
     /// controller and releases the initialization.
     fn shutdown(&self) {
+        if self.instance.get().is_some() {
+            // The plug-in destroys its readers when access to a source is disabled, before the source goes:
+            // each of its `destroyAudioReader` calls finds the reader still in the table.
+            let enabled: Vec<_> = self
+                .tables
+                .lock()
+                .sources
+                .values()
+                .filter(|entry| entry.meta.access != crate::record::Access::Disabled)
+                .map(|entry| entry.id)
+                .collect();
+            for id in enabled {
+                let _ = crate::model::set_access(self, id, false);
+            }
+        }
         self.closed.store(true, Ordering::Release);
         if self.instance.get().is_some() {
             if self.editing.load(Ordering::Acquire) {
@@ -484,7 +513,6 @@ impl Record {
     fn destroy_leftovers(&self) {
         let (regions, modifications, sources, sequences, contexts) = {
             let mut tables = self.tables.lock();
-            tables.readers = crate::table::Slab::new();
             (
                 tables.regions.take_all(),
                 tables.modifications.take_all(),
@@ -552,5 +580,77 @@ impl Record {
             }
         }
         self.end_cycle();
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    unsafe_code,
+    clippy::undocumented_unsafe_blocks,
+    reason = "calls into the C test plug-in, one test per process"
+)]
+mod tests {
+    use tutti_ara_test_plugin::{ara_test_factory, ara_test_reset};
+
+    use super::*;
+    use crate::{AssertMode, Companion, Factory, Generation};
+
+    /// A controller over the C test plug-in. The plug-in's state is global: nextest runs one test per process.
+    fn controller() -> (Initialized, DocumentController, MainThreadMarker) {
+        // SAFETY: the test thread is the model thread of the controller it makes.
+        let main = unsafe { MainThreadMarker::new_unchecked() };
+        unsafe { ara_test_reset() };
+        let factory =
+            unsafe { Factory::from_raw(ara_test_factory(), Box::new(()), Companion::Vst3) }
+                .unwrap();
+        let init = factory
+            .initialize(main, Generation::V2_3Final, AssertMode::Count)
+            .unwrap();
+        let controller = init
+            .create_controller(
+                main,
+                HostServices::builder().build(),
+                &DocumentProperties::new(),
+            )
+            .unwrap();
+        (init, controller, main)
+    }
+
+    #[test]
+    fn a_panic_in_a_plug_in_call_is_caught_counted_and_leaves_the_controller_usable() {
+        let (_init, mut controller, _main) = controller();
+        let error = controller
+            .record
+            .call("test call", || -> () { panic!("the plug-in blew up") })
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Panicked);
+        assert!(error.reason().contains("test call"), "{error}");
+        assert!(error.reason().contains("the plug-in blew up"), "{error}");
+        assert_eq!(controller.counts().panicked, 1);
+        // The binding's own state is intact: a cycle still runs.
+        controller.edit().unwrap().finish();
+    }
+
+    #[test]
+    fn a_panic_in_a_callback_answers_the_fallback_and_is_counted() {
+        let (_init, controller, _main) = controller();
+        let answer = controller
+            .record
+            .guarded(7, || -> i32 { panic!("the callback blew up") });
+        assert_eq!(answer, 7);
+        assert_eq!(controller.counts().panicked, 1);
+        assert_eq!(controller.record.guarded(7, || 9), 9);
+    }
+
+    #[test]
+    fn a_panic_caught_inside_a_realtime_scope_does_not_free_its_payload_there() {
+        let (_init, controller, _main) = controller();
+        let scope = tutti_rt_scope::RealtimeScope::enter();
+        let answer = controller
+            .record
+            .guarded(1, || -> i32 { panic!("on a render thread") });
+        drop(scope);
+        assert_eq!(answer, 1);
+        assert_eq!(controller.counts().panicked, 1);
     }
 }

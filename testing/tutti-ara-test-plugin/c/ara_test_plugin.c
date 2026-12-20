@@ -107,6 +107,7 @@ typedef struct {
     int create_mode[K_COUNT];
     char missing[MAX_MISSING][64];
     size_t missing_count;
+    int hold_readers;
 } Config;
 static Config cfg;
 
@@ -119,6 +120,9 @@ static unsigned init_count, uninit_count;
 static ARASize seen_config_size;
 static ARAAPIGeneration seen_generation;
 static ARAAssertFunction *assert_cell;
+#define MAX_HELD 8
+/* The readers this plug-in holds when `hold_readers` is on: one per source whose access it was told to enable. */
+static struct { uintptr_t source; uintptr_t reader; } held[MAX_HELD];
 static unsigned serials[K_COUNT];
 static uintptr_t host_refs[K_COUNT][MAX_REFS];
 
@@ -149,6 +153,7 @@ static void reset_state(void)
     init_count = uninit_count = 0;
     seen_config_size = 0; seen_generation = 0; assert_cell = 0;
     memset(serials, 0, sizeof serials);
+    memset(held, 0, sizeof held);
     memset(host_refs, 0, sizeof host_refs);
     memset(&H, 0, sizeof H);
     log_count = 0; log_lost = 0;
@@ -172,6 +177,29 @@ static const void *new_ref(int kind, const void *host_ref)
 
 /* ---- calls into the host ---- */
 static void *pick(uintptr_t cref, void *real) { return cref ? (void *)cref : real; }
+
+static void hold_create(const void *source)
+{
+    unsigned serial = (unsigned)((uintptr_t)source & 0xFFFF);
+    if (!cfg.hold_readers || serial == 0 || serial >= MAX_REFS || !H.present[T_AUDIO]
+        || !H.audio.createAudioReaderForSource) return;
+    for (int i = 0; i < MAX_HELD; ++i)
+        if (!held[i].reader) {
+            held[i].source = (uintptr_t)source;
+            held[i].reader = (uintptr_t)H.audio.createAudioReaderForSource(
+                H.instance.audioAccessControllerHostRef, (ARAAudioSourceHostRef)host_refs[3][serial], kARAFalse);
+            return;
+        }
+}
+static void hold_destroy(const void *source)
+{
+    if (!H.present[T_AUDIO] || !H.audio.destroyAudioReader) return;
+    for (int i = 0; i < MAX_HELD; ++i)
+        if (held[i].reader && held[i].source == (uintptr_t)source) {
+            H.audio.destroyAudioReader(H.instance.audioAccessControllerHostRef, (ARAAudioReaderHostRef)held[i].reader);
+            held[i].reader = 0;
+        }
+}
 
 static void fire(uintptr_t cref, int kind, uintptr_t host_ref, int arg, double a, double b, int flags)
 {
@@ -321,11 +349,15 @@ static void ARA_CALL dc_updateAudioSourceContent(ARADocumentControllerRef c, ARA
     emit(&l);
 }
 static void ARA_CALL dc_enableAudioSourceSamplesAccess(ARADocumentControllerRef c, ARAAudioSourceRef s, ARABool enable)
-{ (void)c; Line l = begin("enableAudioSourceSamplesAccess"); f_r(&l, "ref", 1, s); f_i(&l, "enable", 1, enable != 0); emit(&l); }
+{
+    Line l = begin("enableAudioSourceSamplesAccess"); (void)c;
+    f_r(&l, "ref", 1, s); f_i(&l, "enable", 1, enable != 0); emit(&l);
+    if (enable) hold_create(s); else hold_destroy(s);
+}
 static void ARA_CALL dc_deactivateAudioSourceForUndoHistory(ARADocumentControllerRef c, ARAAudioSourceRef s, ARABool d)
 { (void)c; Line l = begin("deactivateAudioSourceForUndoHistory"); f_r(&l, "ref", 1, s); f_i(&l, "deactivate", 1, d != 0); emit(&l); }
 static void ARA_CALL dc_destroyAudioSource(ARADocumentControllerRef c, ARAAudioSourceRef s)
-{ (void)c; Line l = begin("destroyAudioSource"); f_r(&l, "ref", 1, s); emit(&l); }
+{ (void)c; Line l = begin("destroyAudioSource"); f_r(&l, "ref", 1, s); emit(&l); hold_destroy(s); }
 
 /* Audio modification. */
 static void log_am_tail(Line *l, const ARAAudioModificationProperties *p)
@@ -603,6 +635,14 @@ const ARAFactory *ara_test_factory(void) { return the_factory(); }
 void ara_test_set_generation_range(ARAAPIGeneration low, ARAAPIGeneration high) { ensure(); cfg.low = low; cfg.high = high; }
 void ara_test_set_transformation_flags(ARAPlaybackTransformationFlags flags) { ensure(); cfg.flags = flags; }
 void ara_test_set_factory_struct_size(ARASize size) { ensure(); cfg.factory_size = size; }
+void ara_test_hold_readers(int on) { ensure(); cfg.hold_readers = on; }
+int ara_test_held_readers(void)
+{
+    int n = 0;
+    ensure();
+    for (int i = 0; i < MAX_HELD; ++i) n += held[i].reader != 0;
+    return n;
+}
 void ara_test_set_dc_struct_size(ARASize size) { ensure(); cfg.dc_size = size; }
 void ara_test_set_create_result(const char *what, int mode)
 {

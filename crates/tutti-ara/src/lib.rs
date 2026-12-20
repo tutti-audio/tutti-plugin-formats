@@ -94,7 +94,7 @@ pub use properties::{
 };
 pub use value::{
     AnalysisState, AudioModificationId, AudioSourceId, ChannelArrangement, Color, ContentTypeId,
-    ContentUpdateFlags, Generation, ModificationTime, MusicalContextId, PersistentId,
+    ContentUpdateFlags, Generation, ModificationTime, MusicalContextId, OutOfRange, PersistentId,
     PersistentIdBuf, PersistentIdError, PlaybackRegionId, PlaybackTime, Progress, RegionSequenceId,
     SampleCount, TimeRange, TransformationFlags,
 };

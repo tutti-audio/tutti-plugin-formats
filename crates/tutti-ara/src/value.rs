@@ -57,9 +57,22 @@ object_id! {
     PlaybackRegionId
 }
 
+/// A value outside the range its type allows, from a `TryFrom` or a deserialization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutOfRange(&'static str);
+
+impl fmt::Display for OutOfRange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "out of range: {}", self.0)
+    }
+}
+
+impl std::error::Error for OutOfRange {}
+
 /// A color: three `f32` in `0..=1` (`ARAColor`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "[f32; 3]", into = "[f32; 3]"))]
 pub struct Color {
     r: f32,
     g: f32,
@@ -81,10 +94,39 @@ impl Color {
     }
 }
 
+impl From<Color> for [f32; 3] {
+    fn from(color: Color) -> Self {
+        color.get()
+    }
+}
+
+impl TryFrom<[f32; 3]> for Color {
+    type Error = OutOfRange;
+
+    fn try_from([r, g, b]: [f32; 3]) -> Result<Self, OutOfRange> {
+        Self::new(r, g, b).ok_or(OutOfRange("a color component is in 0..=1"))
+    }
+}
+
 /// A count of sample frames: the signed `ARASampleCount`, which the header never lets be negative.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u64", into = "u64"))]
 pub struct SampleCount(u64);
+
+impl From<SampleCount> for u64 {
+    fn from(count: SampleCount) -> Self {
+        count.0
+    }
+}
+
+impl TryFrom<u64> for SampleCount {
+    type Error = OutOfRange;
+
+    fn try_from(frames: u64) -> Result<Self, OutOfRange> {
+        Self::new(frames).ok_or(OutOfRange("a sample count is at most i64::MAX"))
+    }
+}
 
 impl SampleCount {
     /// The count, or `None` above `i64::MAX`.
@@ -107,7 +149,22 @@ impl SampleCount {
 /// A progress, `0..=1` (the value of the archive and analysis progress notices).
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f32", into = "f32"))]
 pub struct Progress(f32);
+
+impl From<Progress> for f32 {
+    fn from(progress: Progress) -> Self {
+        progress.0
+    }
+}
+
+impl TryFrom<f32> for Progress {
+    type Error = OutOfRange;
+
+    fn try_from(value: f32) -> Result<Self, OutOfRange> {
+        Self::new(value).ok_or(OutOfRange("a progress is in 0..=1"))
+    }
+}
 
 impl Progress {
     /// The progress, or `None` outside `0..=1` (NaN included).

@@ -21,8 +21,12 @@ pub struct Counts {
     /// Model-update notifications that arrived outside `notifyModelUpdates`. They are recorded all the
     /// same: a dirty mark is never lost.
     pub model_updates_outside: u64,
-    /// Callback arguments the header does not allow (an analysis state it does not list).
+    /// Callback arguments the header does not allow: an analysis state it does not list, a progress outside
+    /// `0..=1`.
     pub bad_arguments: u64,
+    /// Audio reads whose sample count is negative or too large for a buffer (the read still answers
+    /// `kARAFalse`).
+    pub bad_read_lengths: u64,
     /// Calls the plug-in made with a controller ref that no controller holds any more (process-wide).
     pub late_calls: u64,
     /// Controllers whose last holder was dropped off the thread they were made on: they are leaked
@@ -45,6 +49,7 @@ pub(crate) struct Counters {
     pub(crate) read_failures: SharedCounter<u64>,
     pub(crate) model_updates_outside: SharedCounter<u64>,
     pub(crate) bad_arguments: SharedCounter<u64>,
+    pub(crate) bad_read_lengths: SharedCounter<u64>,
 }
 
 impl Counters {
@@ -55,6 +60,7 @@ impl Counters {
             read_failures: SharedCounter::new(),
             model_updates_outside: SharedCounter::new(),
             bad_arguments: SharedCounter::new(),
+            bad_read_lengths: SharedCounter::new(),
         }
     }
 
@@ -65,6 +71,7 @@ impl Counters {
             read_failures: self.read_failures.get(),
             model_updates_outside: self.model_updates_outside.get(),
             bad_arguments: self.bad_arguments.get(),
+            bad_read_lengths: self.bad_read_lengths.get(),
             late_calls: LATE_CALLS.load(Ordering::Relaxed),
             leaked_controllers: LEAKED_CONTROLLERS.load(Ordering::Relaxed),
         }
