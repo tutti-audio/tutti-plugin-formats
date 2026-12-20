@@ -1036,6 +1036,7 @@ impl<S: State> Plugin<S> {
     /// }
     /// # let _ = after_a_call;
     /// ```
+    #[must_use]
     pub fn take_notices(&self) -> Notices {
         self.inner.shared.take_notices()
     }

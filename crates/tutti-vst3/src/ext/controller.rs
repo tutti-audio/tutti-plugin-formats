@@ -395,7 +395,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     }
 
     /// The reserved ids and the other inputs the plugin is not asked about.
-    fn id(&self, operation: Operation, id: ParamId) -> Result<u32, Error> {
+    fn id(operation: Operation, id: ParamId) -> Result<u32, Error> {
         if id.get() > MAX_PARAM_ID {
             return Err(Error::new(
                 operation,
@@ -474,7 +474,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// [`ErrorKind::Malformed`] when the count is negative or above 1,048,576 (2^20), or the record with `id` breaks
     /// a rule of [`iter`](Self::iter).
     pub fn info(&self, id: ParamId) -> Result<Option<ParamInfo>, Error> {
-        let wanted = self.id(Operation::ParamsInfo, id)?;
+        let wanted = Self::id(Operation::ParamsInfo, id)?;
         for index in 0..self.checked_count()? {
             if let Ok(raw) = self.read(index)
                 && raw.id == wanted
@@ -495,7 +495,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves; [`ErrorKind::Malformed`] when the plugin's value
     /// is outside `0..=1` or NaN.
     pub fn value(&self, id: ParamId) -> Result<Normalized, Error> {
-        let id = self.id(Operation::ParamsValue, id)?;
+        let id = Self::id(Operation::ParamsValue, id)?;
         // SAFETY: `[UI-thread & Connected]`, a plain query.
         let value = unsafe { self.controller.getParamNormalized(id) };
         Normalized::new(value).ok_or_else(|| {
@@ -522,7 +522,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// the [module docs](self#errors) say. Every error is [`Operation::ParamsSetValue`].
     pub fn set_value(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         let op = Operation::ParamsSetValue;
-        let id = self.id(op, id)?;
+        let id = Self::id(op, id)?;
         // A `performEdit` during the call is the controller echoing it. A cell that cannot be reached
         // (a role held on this thread) leaves the flag as it was.
         let was = self
@@ -549,7 +549,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// `kResultOk`; [`ErrorKind::Malformed`] for text that is not text.
     pub fn value_to_text(&self, id: ParamId, value: Normalized) -> Result<Option<String>, Error> {
         let op = Operation::ParamsValueToText;
-        let id = self.id(op, id)?;
+        let id = Self::id(op, id)?;
         let mut units: String128 = [0; 128];
         // SAFETY: `[UI-thread & Connected]`; `units` is the plugin's out-parameter.
         let r = unsafe {
@@ -578,7 +578,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// is outside `0..=1` or NaN.
     pub fn text_to_value(&self, id: ParamId, text: &str) -> Result<Option<Normalized>, Error> {
         let op = Operation::ParamsTextToValue;
-        let id = self.id(op, id)?;
+        let id = Self::id(op, id)?;
         let mut units: Vec<u16> = text.encode_utf16().collect();
         if units.contains(&0) {
             return Err(Error::new(
@@ -619,7 +619,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// finite.
     pub fn plain(&self, id: ParamId, value: Normalized) -> Result<f64, Error> {
         let op = Operation::ParamsConvert;
-        let id = self.id(op, id)?;
+        let id = Self::id(op, id)?;
         // SAFETY: `[UI-thread & Connected]`, a plain query.
         let plain = unsafe { self.controller.normalizedParamToPlain(id, value.get()) };
         if plain.is_finite() {
@@ -640,7 +640,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// [`ErrorKind::Malformed`] when the answer is outside `0..=1` or NaN.
     pub fn normalized(&self, id: ParamId, plain: f64) -> Result<Normalized, Error> {
         let op = Operation::ParamsConvert;
-        let id = self.id(op, id)?;
+        let id = Self::id(op, id)?;
         if !plain.is_finite() {
             return Err(Error::new(
                 op,
@@ -714,7 +714,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// `ending` skips the flag check: an edit the plugin let begin is ended even if its flags changed since.
     fn host_edit_target(&self, id: ParamId, ending: bool) -> Result<u32, Error> {
         let op = Operation::ParamsEdit;
-        let raw = self.id(op, id)?;
+        let raw = Self::id(op, id)?;
         if ending {
             return Ok(raw);
         }

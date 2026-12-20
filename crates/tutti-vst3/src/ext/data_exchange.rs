@@ -377,6 +377,7 @@ impl DataJob {
 
     /// Hands the waiting blocks of the job's queues to their receivers, with `onBackgroundThread` true, on
     /// the calling thread: blocks it for the length of the plugin's calls.
+    #[must_use]
     pub fn run(self) -> DataDispatch {
         let mut report = DataDispatch::default();
         for queue in &self.queues {

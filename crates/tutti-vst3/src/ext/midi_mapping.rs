@@ -225,7 +225,7 @@ impl Midi2Controller {
     }
 
     /// The controller of the generated struct: a 7-bit bank and a 7-bit index cannot be out of range.
-    fn from_raw(raw: &RawMidi2Controller) -> Self {
+    fn from_raw(raw: RawMidi2Controller) -> Self {
         Self {
             bank: raw.bank(),
             registered: raw.registered() != 0,
@@ -609,7 +609,7 @@ impl Iterator for Assignments2 {
                 param: param_of(a.pId)?,
                 bus: bus_of(a.busIndex)?,
                 channel: channel_of(a.channel)?,
-                controller: Midi2Controller::from_raw(&a.controller),
+                controller: Midi2Controller::from_raw(a.controller),
             })
         })())
     }

@@ -304,6 +304,7 @@ impl OutEvents {
     }
 
     /// The events, in order. The binding stored only events it had checked, so every one is yielded.
+    #[must_use]
     pub fn iter(&self) -> OutEventsIter<'_> {
         OutEventsIter { list: self, at: 0 }
     }
@@ -407,6 +408,7 @@ impl OutChanges {
     }
 
     /// The written parameters: each id with its points, sorted by offset.
+    #[must_use]
     pub fn iter(&self) -> OutChangesIter<'_> {
         OutChangesIter {
             queues: self.queues[..self.used].iter(),
