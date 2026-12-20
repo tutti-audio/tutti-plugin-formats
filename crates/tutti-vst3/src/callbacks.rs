@@ -8,10 +8,13 @@
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, CString, c_void};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::{MainThreadId, MainThreadMarker};
+use tutti_rt_metrics::SharedCounter;
+use tutti_rt_panic::PanicCounter;
+use tutti_rt_scope::RealtimeScope;
 use tutti_units::{Losses, Normalized, ParamId};
 use tutti_vst3_sys::Steinberg::Vst::{
     IAttributeList, IAttributeListTrait, IComponentHandler, IComponentHandler2,
@@ -65,15 +68,47 @@ enum Value {
     Binary(Vec<u8>),
 }
 
+/// How an object that carries no instance state of its own runs a plugin's call: under the panic guard, and
+/// refused (answering the refusal, never locking or allocating) on a realtime thread. It is the instance's own
+/// guard and thread counters when the object came from an instance's context, and a process-wide guard when
+/// it came from the factory's.
+#[derive(Clone, Default)]
+pub(crate) struct Own(Option<Arc<Shared>>);
+
+impl Own {
+    pub(crate) fn of(shared: &Arc<Shared>) -> Self {
+        Own(Some(Arc::clone(shared)))
+    }
+
+    fn run<R>(&self, refusal: R, body: impl FnOnce() -> R) -> R {
+        if let Some(shared) = &self.0 {
+            if shared.is_realtime() {
+                shared.refuse_thread();
+                return refusal;
+            }
+            return shared.guarded(refusal, body);
+        }
+        if RealtimeScope::is_inside() {
+            return refusal;
+        }
+        static GUARD: OnceLock<PanicCounter<u64>> = OnceLock::new();
+        let guard = GUARD.get_or_init(|| PanicCounter::new(SharedCounter::new()));
+        // Not realtime here: the payload is dropped on this thread.
+        guard.run(body).unwrap_or(refusal)
+    }
+}
+
 /// `IAttributeList`: a keyed bag of values. Main thread only in practice; its own lock keeps it `Sync`.
 pub(crate) struct Attributes {
     map: Mutex<HashMap<CString, Value>>,
+    own: Own,
 }
 
 impl Attributes {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(own: Own) -> Self {
         Self {
             map: Mutex::new_initialized(HashMap::new()),
+            own,
         }
     }
 }
@@ -92,64 +127,74 @@ fn key(id: *const std::ffi::c_char) -> Option<CString> {
 
 impl IAttributeListTrait for Attributes {
     unsafe fn setInt(&self, id: *const std::ffi::c_char, value: int64) -> tresult {
-        let Some(k) = key(id) else {
-            return kInvalidArgument;
-        };
-        self.map.lock().insert(k, Value::Int(value));
-        kResultOk
+        self.own.run(kResultFalse, || {
+            let Some(k) = key(id) else {
+                return kInvalidArgument;
+            };
+            self.map.lock().insert(k, Value::Int(value));
+            kResultOk
+        })
     }
 
     unsafe fn getInt(&self, id: *const std::ffi::c_char, value: *mut int64) -> tresult {
-        let (Some(k), false) = (key(id), value.is_null()) else {
-            return kInvalidArgument;
-        };
-        match self.map.lock().get(&k) {
-            Some(Value::Int(v)) => {
-                // SAFETY: non-null, the plugin's.
-                unsafe { value.write(*v) };
-                kResultOk
+        self.own.run(kResultFalse, || {
+            let (Some(k), false) = (key(id), value.is_null()) else {
+                return kInvalidArgument;
+            };
+            match self.map.lock().get(&k) {
+                Some(Value::Int(v)) => {
+                    // SAFETY: non-null, the plugin's.
+                    unsafe { value.write(*v) };
+                    kResultOk
+                }
+                _ => kResultFalse,
             }
-            _ => kResultFalse,
-        }
+        })
     }
 
     unsafe fn setFloat(&self, id: *const std::ffi::c_char, value: f64) -> tresult {
-        let Some(k) = key(id) else {
-            return kInvalidArgument;
-        };
-        self.map.lock().insert(k, Value::Float(value));
-        kResultOk
+        self.own.run(kResultFalse, || {
+            let Some(k) = key(id) else {
+                return kInvalidArgument;
+            };
+            self.map.lock().insert(k, Value::Float(value));
+            kResultOk
+        })
     }
 
     unsafe fn getFloat(&self, id: *const std::ffi::c_char, value: *mut f64) -> tresult {
-        let (Some(k), false) = (key(id), value.is_null()) else {
-            return kInvalidArgument;
-        };
-        match self.map.lock().get(&k) {
-            Some(Value::Float(v)) => {
-                // SAFETY: non-null, the plugin's.
-                unsafe { value.write(*v) };
-                kResultOk
+        self.own.run(kResultFalse, || {
+            let (Some(k), false) = (key(id), value.is_null()) else {
+                return kInvalidArgument;
+            };
+            match self.map.lock().get(&k) {
+                Some(Value::Float(v)) => {
+                    // SAFETY: non-null, the plugin's.
+                    unsafe { value.write(*v) };
+                    kResultOk
+                }
+                _ => kResultFalse,
             }
-            _ => kResultFalse,
-        }
+        })
     }
 
     unsafe fn setString(&self, id: *const std::ffi::c_char, string: *const tchar) -> tresult {
-        let (Some(k), false) = (key(id), string.is_null()) else {
-            return kInvalidArgument;
-        };
-        let mut units = Vec::new();
-        let mut at = 0;
-        // SAFETY: the plugin passes a NUL-terminated `tchar` string (the header's contract for this call).
-        unsafe {
-            while *string.add(at) != 0 {
-                units.push(*string.add(at));
-                at += 1;
+        self.own.run(kResultFalse, || {
+            let (Some(k), false) = (key(id), string.is_null()) else {
+                return kInvalidArgument;
+            };
+            let mut units = Vec::new();
+            let mut at = 0;
+            // SAFETY: the plugin passes a NUL-terminated `tchar` string (the header's contract for this call).
+            unsafe {
+                while *string.add(at) != 0 {
+                    units.push(*string.add(at));
+                    at += 1;
+                }
             }
-        }
-        self.map.lock().insert(k, Value::Text(units));
-        kResultOk
+            self.map.lock().insert(k, Value::Text(units));
+            kResultOk
+        })
     }
 
     unsafe fn getString(
@@ -158,24 +203,26 @@ impl IAttributeListTrait for Attributes {
         string: *mut tchar,
         size: uint32,
     ) -> tresult {
-        let (Some(k), false) = (key(id), string.is_null()) else {
-            return kInvalidArgument;
-        };
-        let map = self.map.lock();
-        let Some(Value::Text(units)) = map.get(&k) else {
-            return kResultFalse;
-        };
-        let room = (size as usize) / 2;
-        if room == 0 {
-            return kResultFalse;
-        }
-        let n = units.len().min(room - 1);
-        // SAFETY: `string` has `size` bytes (`room` units): `n + 1 <= room` are written.
-        unsafe {
-            std::ptr::copy_nonoverlapping(units.as_ptr(), string, n);
-            *string.add(n) = 0;
-        }
-        kResultOk
+        self.own.run(kResultFalse, || {
+            let (Some(k), false) = (key(id), string.is_null()) else {
+                return kInvalidArgument;
+            };
+            let map = self.map.lock();
+            let Some(Value::Text(units)) = map.get(&k) else {
+                return kResultFalse;
+            };
+            let room = (size as usize) / 2;
+            if room == 0 {
+                return kResultFalse;
+            }
+            let n = units.len().min(room - 1);
+            // SAFETY: `string` has `size` bytes (`room` units): `n + 1 <= room` are written.
+            unsafe {
+                std::ptr::copy_nonoverlapping(units.as_ptr(), string, n);
+                *string.add(n) = 0;
+            }
+            kResultOk
+        })
     }
 
     unsafe fn setBinary(
@@ -184,20 +231,22 @@ impl IAttributeListTrait for Attributes {
         data: *const c_void,
         size: uint32,
     ) -> tresult {
-        let Some(k) = key(id) else {
-            return kInvalidArgument;
-        };
-        if data.is_null() && size > 0 {
-            return kInvalidArgument;
-        }
-        let bytes = if size == 0 {
-            Vec::new()
-        } else {
-            // SAFETY: non-null with `size` readable bytes.
-            unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size as usize) }.to_vec()
-        };
-        self.map.lock().insert(k, Value::Binary(bytes));
-        kResultOk
+        self.own.run(kResultFalse, || {
+            let Some(k) = key(id) else {
+                return kInvalidArgument;
+            };
+            if data.is_null() && size > 0 {
+                return kInvalidArgument;
+            }
+            let bytes = if size == 0 {
+                Vec::new()
+            } else {
+                // SAFETY: non-null with `size` readable bytes.
+                unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size as usize) }.to_vec()
+            };
+            self.map.lock().insert(k, Value::Binary(bytes));
+            kResultOk
+        })
     }
 
     unsafe fn getBinary(
@@ -206,29 +255,31 @@ impl IAttributeListTrait for Attributes {
         data: *mut *const c_void,
         size: *mut uint32,
     ) -> tresult {
-        let (Some(k), false, false) = (key(id), data.is_null(), size.is_null()) else {
-            return kInvalidArgument;
-        };
-        let map = self.map.lock();
-        match map.get(&k) {
-            Some(Value::Binary(bytes)) => {
-                // SAFETY: both non-null, the plugin's. The pointer is into the list's own storage and is
-                // valid until the list changes or ends (the header's contract).
-                unsafe {
-                    data.write(bytes.as_ptr().cast());
-                    size.write(bytes.len() as uint32);
+        self.own.run(kResultFalse, || {
+            let (Some(k), false, false) = (key(id), data.is_null(), size.is_null()) else {
+                return kInvalidArgument;
+            };
+            let map = self.map.lock();
+            match map.get(&k) {
+                Some(Value::Binary(bytes)) => {
+                    // SAFETY: both non-null, the plugin's. The pointer is into the list's own storage and is
+                    // valid until the list changes or ends (the header's contract).
+                    unsafe {
+                        data.write(bytes.as_ptr().cast());
+                        size.write(bytes.len() as uint32);
+                    }
+                    kResultOk
                 }
-                kResultOk
-            }
-            _ => {
-                // SAFETY: both non-null, the plugin's.
-                unsafe {
-                    data.write(std::ptr::null());
-                    size.write(0);
+                _ => {
+                    // SAFETY: both non-null, the plugin's.
+                    unsafe {
+                        data.write(std::ptr::null());
+                        size.write(0);
+                    }
+                    kResultFalse
                 }
-                kResultFalse
             }
-        }
+        })
     }
 }
 
@@ -236,13 +287,15 @@ impl IAttributeListTrait for Attributes {
 pub(crate) struct Message {
     id: Mutex<CString>,
     attributes: ComWrapper<Attributes>,
+    own: Own,
 }
 
 impl Message {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(own: Own) -> Self {
         Self {
             id: Mutex::new_initialized(CString::default()),
-            attributes: ComWrapper::new(Attributes::new()),
+            attributes: ComWrapper::new(Attributes::new(own.clone())),
+            own,
         }
     }
 }
@@ -253,21 +306,27 @@ impl Class for Message {
 
 impl IMessageTrait for Message {
     unsafe fn getMessageID(&self) -> FIDString {
-        // The pointer is into the message's own storage and is valid until the id changes (the SDK's
-        // own message does the same).
-        self.id.lock().as_ptr()
+        self.own.run(std::ptr::null(), || {
+            // The pointer is into the message's own storage and is valid until the id changes (the SDK's
+            // own message does the same).
+            self.id.lock().as_ptr()
+        })
     }
 
     unsafe fn setMessageID(&self, id: FIDString) {
-        if let Some(k) = key(id) {
-            *self.id.lock() = k;
-        }
+        self.own.run((), || {
+            if let Some(k) = key(id) {
+                *self.id.lock() = k;
+            }
+        })
     }
 
     unsafe fn getAttributes(&self) -> *mut IAttributeList {
-        self.attributes
-            .as_com_ref::<IAttributeList>()
-            .map_or(std::ptr::null_mut(), |r| r.as_ptr())
+        self.own.run(std::ptr::null_mut(), || {
+            self.attributes
+                .as_com_ref::<IAttributeList>()
+                .map_or(std::ptr::null_mut(), |r| r.as_ptr())
+        })
     }
 }
 
@@ -276,7 +335,12 @@ impl IMessageTrait for Message {
 /// # Safety
 ///
 /// `cid`, `iid` and `obj` are the plugin's pointers (each null or valid).
-unsafe fn create_instance(cid: *mut TUID, iid: *mut TUID, obj: *mut *mut c_void) -> tresult {
+unsafe fn create_instance(
+    own: &Own,
+    cid: *mut TUID,
+    iid: *mut TUID,
+    obj: *mut *mut c_void,
+) -> tresult {
     use tutti_vst3_sys::Steinberg::Vst::{IAttributeList_iid, IMessage_iid};
     if obj.is_null() {
         return kInvalidArgument;
@@ -289,14 +353,14 @@ unsafe fn create_instance(cid: *mut TUID, iid: *mut TUID, obj: *mut *mut c_void)
     // SAFETY: non-null, the plugin's `TUID`s.
     let (cid, iid) = unsafe { (*cid, *iid) };
     if cid == IMessage_iid && iid == IMessage_iid {
-        let message = ComWrapper::new(Message::new());
+        let message = ComWrapper::new(Message::new(own.clone()));
         if let Some(ptr) = message.to_com_ptr::<IMessage>() {
             // SAFETY: non-null, the plugin's; ownership of the reference moves to the plugin.
             unsafe { obj.write(ptr.into_raw().cast()) };
             return kResultOk;
         }
     } else if cid == IAttributeList_iid && iid == IAttributeList_iid {
-        let list = ComWrapper::new(Attributes::new());
+        let list = ComWrapper::new(Attributes::new(own.clone()));
         if let Some(ptr) = list.to_com_ptr::<IAttributeList>() {
             // SAFETY: as above.
             unsafe { obj.write(ptr.into_raw().cast()) };
@@ -351,7 +415,7 @@ impl IHostApplicationTrait for HostContext {
         obj: *mut *mut c_void,
     ) -> tresult {
         self.shared.guarded(kResultFalse, || {
-            if !self.shared.is_main_context() {
+            if !self.shared.is_main_context() || self.shared.is_realtime() {
                 self.shared.refuse_thread();
                 if !obj.is_null() {
                     // SAFETY: non-null, the plugin's.
@@ -360,7 +424,7 @@ impl IHostApplicationTrait for HostContext {
                 return kResultFalse;
             }
             // SAFETY: the plugin's pointers, checked inside.
-            unsafe { create_instance(cid, iid, obj) }
+            unsafe { create_instance(&Own::of(&self.shared), cid, iid, obj) }
         })
     }
 }
@@ -383,7 +447,17 @@ impl IPlugInterfaceSupportTrait for HostContext {
 }
 
 /// The context `setHostContext` gets: `IHostApplication` only, no per-host state.
-pub(crate) struct FactoryContext;
+pub(crate) struct FactoryContext {
+    own: Own,
+}
+
+impl FactoryContext {
+    pub(crate) fn new() -> Self {
+        Self {
+            own: Own::default(),
+        }
+    }
+}
 
 impl Class for FactoryContext {
     type Interfaces = (IHostApplication,);
@@ -391,7 +465,8 @@ impl Class for FactoryContext {
 
 impl IHostApplicationTrait for FactoryContext {
     unsafe fn getName(&self, name: *mut String128) -> tresult {
-        write_name("tutti-vst3", name)
+        self.own
+            .run(kResultFalse, || write_name("tutti-vst3", name))
     }
 
     unsafe fn createInstance(
@@ -400,8 +475,10 @@ impl IHostApplicationTrait for FactoryContext {
         iid: *mut TUID,
         obj: *mut *mut c_void,
     ) -> tresult {
-        // SAFETY: the plugin's pointers, checked inside.
-        unsafe { create_instance(cid, iid, obj) }
+        self.own.run(kResultFalse, || {
+            // SAFETY: the plugin's pointers, checked inside.
+            unsafe { create_instance(&self.own, cid, iid, obj) }
+        })
     }
 }
 

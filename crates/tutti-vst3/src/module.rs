@@ -117,7 +117,8 @@ impl ModuleData {
     }
 
     pub(crate) fn host_context(&self) -> &ComWrapper<FactoryContext> {
-        self.context.get_or_init(|| ComWrapper::new(FactoryContext))
+        self.context
+            .get_or_init(|| ComWrapper::new(FactoryContext::new()))
     }
 
     /// Releases the factory, runs the exit hook and unloads: on the main thread.

@@ -718,3 +718,18 @@ fn a_plugin_dropped_from_the_wake_of_its_own_callback_is_leaked_and_the_drop_pan
     );
     assert!(KEPT.with(|kept| kept.borrow().is_none()));
 }
+
+#[test]
+fn an_object_asked_for_from_a_realtime_thread_is_refused_and_counted_not_built() {
+    let (lib, plugin) = plain();
+    let (answer, record) = {
+        let _scope = tutti_rt_scope::RealtimeScope::enter();
+        lib.host_call(host_call::CTX_CREATE_ATTRIBUTE_LIST, 0, 0.0)
+    };
+    assert_eq!(answer, kResultFalse);
+    assert_eq!(record.c, 0, "no list");
+    assert_eq!(plugin.misthreaded(), 1);
+    // Outside the scope the same call works.
+    let (_, record) = lib.host_call(host_call::CTX_CREATE_ATTRIBUTE_LIST, 0, 0.0);
+    assert_eq!(record.x, 42.0);
+}
