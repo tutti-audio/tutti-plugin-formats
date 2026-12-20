@@ -259,7 +259,7 @@ impl Module {
     ///
     /// All have [`Operation::Open`]:
     ///
-    /// - [`ErrorKind::Io`]: the path cannot be made absolute or resolved (it does not exist), or the library
+    /// - [`ErrorKind::Io`]: the path cannot be made absolute or resolved (it does not exist, or it holds a NUL, which no file name does), or the library
     ///   cannot be loaded (the file is not a library of this platform).
     /// - [`ErrorKind::Incompatible`]: the library has no mandatory entry or exit hook, or no
     ///   `GetPluginFactory`: it is not a VST 3 module.

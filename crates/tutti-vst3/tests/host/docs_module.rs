@@ -42,3 +42,15 @@ fn a_directory_that_names_no_bundle_is_invalid_input_of_open() {
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     assert_eq!(error.operation(), Operation::Open);
 }
+
+/// A path with a NUL cannot name a file: it is `Io`, as a path that does not exist is.
+#[cfg(unix)]
+#[test]
+fn a_path_with_a_nul_is_io_of_open() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::path::Path::new(OsStr::from_bytes(b"/nonexistent/with\0nul.so"));
+    let error = Module::open(marker(), path).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Io);
+    assert_eq!(error.operation(), Operation::Open);
+}
