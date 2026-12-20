@@ -27,6 +27,13 @@ pub struct Counts {
     /// Audio reads whose sample count is negative or too large for a buffer (the read still answers
     /// `kARAFalse`).
     pub bad_read_lengths: u64,
+    /// Archive callbacks that came while no `store` or `restore` was running, or with the ref of one that has
+    /// ended; they were answered `kARAFalse` without reaching the app's stream, and so is a call that
+    /// found the slot closed while it was draining.
+    pub late_archive_calls: u64,
+    /// Archive callbacks that arrived while another callback was using the app's stream (answered
+    /// `kARAFalse`).
+    pub concurrent_archive_calls: u64,
     /// Calls the plug-in made with a controller ref that no controller holds any more (process-wide).
     pub late_calls: u64,
     /// Controllers whose last holder was dropped off the thread they were made on: they are leaked
@@ -36,6 +43,13 @@ pub struct Counts {
 
 pub(crate) static LATE_CALLS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static LEAKED_CONTROLLERS: AtomicU64 = AtomicU64::new(0);
+
+/// Callbacks that arrived on a thread inside a realtime scope and were refused before any lookup.
+pub(crate) static RT_CALLS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn rt_call() {
+    RT_CALLS.fetch_add(1, Ordering::Relaxed);
+}
 
 pub(crate) fn late_call() {
     LATE_CALLS.fetch_add(1, Ordering::Relaxed);
@@ -50,6 +64,8 @@ pub(crate) struct Counters {
     pub(crate) model_updates_outside: SharedCounter<u64>,
     pub(crate) bad_arguments: SharedCounter<u64>,
     pub(crate) bad_read_lengths: SharedCounter<u64>,
+    pub(crate) late_archive_calls: SharedCounter<u64>,
+    pub(crate) concurrent_archive_calls: SharedCounter<u64>,
 }
 
 impl Counters {
@@ -61,6 +77,8 @@ impl Counters {
             model_updates_outside: SharedCounter::new(),
             bad_arguments: SharedCounter::new(),
             bad_read_lengths: SharedCounter::new(),
+            late_archive_calls: SharedCounter::new(),
+            concurrent_archive_calls: SharedCounter::new(),
         }
     }
 
@@ -72,6 +90,8 @@ impl Counters {
             model_updates_outside: self.model_updates_outside.get(),
             bad_arguments: self.bad_arguments.get(),
             bad_read_lengths: self.bad_read_lengths.get(),
+            late_archive_calls: self.late_archive_calls.get(),
+            concurrent_archive_calls: self.concurrent_archive_calls.get(),
             late_calls: LATE_CALLS.load(Ordering::Relaxed),
             leaked_controllers: LEAKED_CONTROLLERS.load(Ordering::Relaxed),
         }

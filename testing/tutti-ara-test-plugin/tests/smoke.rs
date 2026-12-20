@@ -508,7 +508,7 @@ fn a_model_round_logs_the_exact_lines() {
         "notifyModelUpdates".to_owned(),
         "destroyDocumentController".to_owned(),
         "getPlaybackRegionHeadAndTailTime".to_owned(),
-        "isAudioSourceContentAvailable".to_owned(),
+        "isAudioSourceContentAvailable ref=0x30001 type=10".to_owned(),
     ];
     assert_eq!(log(), expected);
 }
@@ -562,22 +562,77 @@ fn a_properties_struct_is_read_only_as_far_as_its_struct_size() {
     );
 }
 
+static ARCHIVE: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+const ARCHIVING_REF: usize = 0xa4c;
+
+unsafe extern "C" fn host_archive_size(
+    _: *mut tutti_ara_sys::ARAArchivingControllerHostRefMarkupType,
+    _: *mut tutti_ara_sys::ARAArchiveReaderHostRefMarkupType,
+) -> usize {
+    ARCHIVE.lock().unwrap().len()
+}
+unsafe extern "C" fn host_archive_read(
+    _: *mut tutti_ara_sys::ARAArchivingControllerHostRefMarkupType,
+    _: *mut tutti_ara_sys::ARAArchiveReaderHostRefMarkupType,
+    position: usize,
+    length: usize,
+    buffer: *mut u8,
+) -> i32 {
+    let archive = ARCHIVE.lock().unwrap();
+    // SAFETY: the plug-in passes room for `length` bytes.
+    unsafe { buffer.copy_from_nonoverlapping(archive[position..].as_ptr(), length) };
+    1
+}
+unsafe extern "C" fn host_archive_id(
+    _: *mut tutti_ara_sys::ARAArchivingControllerHostRefMarkupType,
+    _: *mut tutti_ara_sys::ARAArchiveReaderHostRefMarkupType,
+) -> *const c_char {
+    c"archive-id".as_ptr()
+}
+
+fn archive_bytes(script: &str) -> Vec<u8> {
+    let mut bytes = format!("TARA1 {}\n", script.len()).into_bytes();
+    bytes.resize(32, 0);
+    bytes.extend_from_slice(script.as_bytes());
+    bytes
+}
+
 #[test]
-fn a_queued_notification_fires_inside_notify_model_updates() {
+fn a_restored_archive_queues_notifications_that_fire_inside_notify_model_updates() {
     let _guard = plug_in();
     let model = model_update_table();
-    let host = host_instance(&model);
+    let mut archiving = tutti_ara_sys::ARAArchivingControllerInterface::default();
+    archiving.structSize =
+        implemented_size::<tutti_ara_sys::ARAArchivingControllerInterface>("getDocumentArchiveID");
+    archiving.getArchiveSize = Some(host_archive_size);
+    archiving.readBytesFromArchive = Some(host_archive_read);
+    archiving.getDocumentArchiveID = Some(host_archive_id);
+    let mut host = host_instance(&model);
+    host.archivingControllerHostRef = ARCHIVING_REF as *mut _;
+    host.archivingControllerInterface = &archiving;
+    *ARCHIVE.lock().unwrap() = archive_bytes(
+        "notify source 1 1 1.5 2 4\nnotify analysis 1 1 0.5\nnotify document_data\nnotify source 2 0 0 0 0\n",
+    );
     // SAFETY: the guard serialises calls; the host table and refs outlive them.
     unsafe {
         let (dc, cref) = create_controller(&host);
+        let mut properties = ARAAudioSourceProperties::default();
+        properties.structSize = implemented_size::<ARAAudioSourceProperties>("persistentID");
+        for host_ref in [0x3001, 0x3002] {
+            read_field!(dc, createAudioSource).unwrap()(cref, host_ref as *mut _, &properties);
+        }
         ara_test_log_clear();
-        ara_test_queue_notification(c"source".as_ptr(), 0x3001, 1, 1.5, 2.0, 4);
-        ara_test_queue_notification(c"analysis".as_ptr(), 0x3001, 1, 0.5, 0.0, 0);
-        ara_test_queue_notification(c"document_data".as_ptr(), 0, 0, 0.0, 0.0, 0);
-        ara_test_queue_notification(c"source".as_ptr(), 0x3002, 0, 0.0, 0.0, 0);
+        assert_eq!(
+            read_field!(dc, restoreObjectsFromArchive).unwrap()(
+                cref,
+                0x44 as *mut _,
+                std::ptr::null()
+            ),
+            1
+        );
         assert!(
             notes().is_empty(),
-            "nothing fires before the host calls notifyModelUpdates"
+            "restoring only queues: nothing fires before the host calls notifyModelUpdates"
         );
         read_field!(dc, notifyModelUpdates).unwrap()(cref);
         assert_eq!(
@@ -595,12 +650,60 @@ fn a_queued_notification_fires_inside_notify_model_updates() {
         // A direct call with a forged controller ref passes that ref through verbatim.
         ara_test_notify_document_data(0xbad);
         assert_eq!(notes().last().unwrap(), "document cref=0xbad");
-        ara_test_queue_notification(c"document_data".as_ptr(), 0, 0, 0.0, 0.0, 0);
-        ara_test_queue_clear();
-        read_field!(dc, notifyModelUpdates).unwrap()(cref);
-        assert_eq!(notes().len(), 5);
     }
-    assert_eq!(log(), vec!["notifyModelUpdates".to_owned(); 3]);
+    assert_eq!(
+        log(),
+        vec![
+            "restoreObjectsFromArchive filter=none archive_id=archive-id size=127".to_owned(),
+            "notifyModelUpdates".to_owned(),
+            "notifyModelUpdates".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn a_truncated_or_unreadable_archive_makes_restore_answer_false() {
+    let _guard = plug_in();
+    let model = model_update_table();
+    let mut archiving = tutti_ara_sys::ARAArchivingControllerInterface::default();
+    archiving.structSize =
+        implemented_size::<tutti_ara_sys::ARAArchivingControllerInterface>("getDocumentArchiveID");
+    archiving.getArchiveSize = Some(host_archive_size);
+    archiving.readBytesFromArchive = Some(host_archive_read);
+    archiving.getDocumentArchiveID = Some(host_archive_id);
+    let mut host = host_instance(&model);
+    host.archivingControllerHostRef = ARCHIVING_REF as *mut _;
+    host.archivingControllerInterface = &archiving;
+    // SAFETY: as above.
+    unsafe {
+        let (dc, cref) = create_controller(&host);
+        let restore = read_field!(dc, restoreObjectsFromArchive).unwrap();
+        let mut bytes = archive_bytes("hold_readers 1\n");
+        bytes.truncate(40);
+        *ARCHIVE.lock().unwrap() = bytes;
+        assert_eq!(
+            restore(cref, 0x44 as *mut _, std::ptr::null()),
+            0,
+            "the body is shorter than the header says"
+        );
+        *ARCHIVE.lock().unwrap() = b"not an archive".to_vec();
+        assert_eq!(
+            restore(cref, 0x44 as *mut _, std::ptr::null()),
+            0,
+            "no header"
+        );
+        *ARCHIVE.lock().unwrap() = Vec::new();
+        assert_eq!(
+            restore(cref, 0x44 as *mut _, std::ptr::null()),
+            0,
+            "an empty archive"
+        );
+    }
+    let lines = log();
+    assert!(
+        lines.iter().any(|line| line.contains("decode=failed")),
+        "{lines:?}"
+    );
 }
 
 #[test]

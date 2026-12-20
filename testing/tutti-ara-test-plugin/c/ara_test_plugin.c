@@ -6,8 +6,9 @@
    honours the `structSize` of every struct the host hands it: a field is read only when
    `offset + size <= structSize` (stricter than ARA_IMPLEMENTS_FIELD), otherwise the log prints `n/a`.
 
-   It is configured only through the `ara_test_*` calls below. In a later piece an archive will
-   configure it instead.
+   Before a controller exists it is configured through the `ara_test_set_*` calls below (the factory, the
+   struct sizes, what a create answers, which slots are missing): an archive needs a controller. Once there
+   is one, what it does is configured only by the archive the host restores into it (see "the archive").
 
    Plug-in refs it hands out are `(kind << 16) | serial`, pointer-sized: kind 1 musical context, 2
    region sequence, 3 audio source, 4 audio modification, 5 playback region; the serial counts per
@@ -20,6 +21,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "ARAInterface.h"
@@ -141,6 +143,15 @@ static struct {
     int present[T_COUNT];
 } H;
 
+static char script[8192];
+static size_t script_len;
+static uintptr_t stashed_archive_ref;
+static long overread_length;
+typedef struct { int subject; unsigned serial; int type, available, grade, incomplete; long events, bad; } ContentRow;
+static ContentRow rows[32];
+static size_t row_count;
+static struct { int live; int type; long events, bad; } content_readers[16];
+
 static int ready;
 static void reset_state(void)
 {
@@ -157,6 +168,9 @@ static void reset_state(void)
     memset(host_refs, 0, sizeof host_refs);
     memset(&H, 0, sizeof H);
     log_count = 0; log_lost = 0;
+    memset(script, 0, sizeof script); script_len = 0; stashed_archive_ref = 0; overread_length = 0;
+    memset(rows, 0, sizeof rows); row_count = 0;
+    memset(content_readers, 0, sizeof content_readers);
     ready = 1;
 }
 static void ensure(void) { if (!ready) reset_state(); }
@@ -440,39 +454,335 @@ static void ARA_CALL dc_getPlaybackRegionHeadAndTailTime(ARADocumentControllerRe
     if (tail) *tail = 0.0;
 }
 
-/* Slots with no behaviour of their own: log the member name, return a harmless value. */
+/* ---- the archive: the plug-in's state, and the only way to configure it once a controller exists ----
+
+   An archive is `TARA1 <body length>\n` at position 0 and the body at position 32 (the plug-in writes the
+   body first and rewinds to write the header, as a chunk-style archive does, so the host's zero-filling of the
+   skipped range is visible). The body is a script, one line each:
+
+     hold_readers <0|1>
+     notify analysis <source serial> <state> <value>
+     notify source|modification|region <serial> <has range> <start> <duration> <flags>
+     notify document_data
+     content <source|modification|region> <serial> <type> <available> <grade> <events> <bad index> <incomplete>
+     overread <n>        after decoding, read n bytes at the end of the archive (a read past the end)
+     stash               remember the archive ref (a late call uses it)
+
+   `restore` applies the lines (and keeps the text); `store` writes the kept text back. */
+#define SCRIPT_MAX 8192
+#define HEADER_ROOM 32
+#define MAX_ROWS 32
+enum { S_SOURCE = 3, S_MODIFICATION = 4, S_REGION = 5 };
+
+static ContentRow *row_for(const void *ref, int type)
+{
+    int subject = (int)(((uintptr_t)ref >> 16) & 0xFF);
+    unsigned serial = (unsigned)((uintptr_t)ref & 0xFFFF);
+    for (size_t i = 0; i < row_count; ++i)
+        if (rows[i].subject == subject && rows[i].serial == serial && rows[i].type == type) return &rows[i];
+    return 0;
+}
+
+static void apply_line(char *line)
+{
+    char word[32], kind[32];
+    int n = 0;
+    if (sscanf(line, "%31s%n", word, &n) < 1) return;
+    char *rest = line + n;
+    if (!strcmp(word, "hold_readers")) {
+        int on = 0;
+        if (sscanf(rest, "%d", &on) == 1) cfg.hold_readers = on;
+    } else if (!strcmp(word, "notify")) {
+        if (sscanf(rest, "%31s%n", kind, &n) < 1) return;
+        rest += n;
+        Queued q; memset(&q, 0, sizeof q);
+        unsigned serial = 0; int has = 0, state = 0, flags = 0; double a = 0, b = 0;
+        if (!strcmp(kind, "analysis")) {
+            if (sscanf(rest, "%u %d %lf", &serial, &state, &a) != 3) return;
+            q.kind = N_ANALYSIS; q.host_ref = host_refs[K_AS][serial < MAX_REFS ? serial : 0]; q.arg = state; q.a = a;
+        } else if (!strcmp(kind, "document_data")) {
+            q.kind = N_DOCUMENT;
+        } else {
+            if (sscanf(rest, "%u %d %lf %lf %d", &serial, &has, &a, &b, &flags) != 5) return;
+            int k = !strcmp(kind, "source") ? K_AS : !strcmp(kind, "modification") ? K_AM : K_PR;
+            q.kind = k == K_AS ? N_SOURCE : k == K_AM ? N_MODIFICATION : N_REGION;
+            q.host_ref = host_refs[k][serial < MAX_REFS ? serial : 0]; q.arg = has; q.a = a; q.b = b; q.flags = flags;
+        }
+        if (queue_count < MAX_QUEUE) queue[queue_count++] = q;
+    } else if (!strcmp(word, "content")) {
+        ContentRow r; memset(&r, 0, sizeof r);
+        if (sscanf(rest, "%31s %u %d %d %d %ld %ld %d", kind, &r.serial, &r.type, &r.available, &r.grade,
+                   &r.events, &r.bad, &r.incomplete) != 8) return;
+        r.subject = !strcmp(kind, "source") ? S_SOURCE : !strcmp(kind, "modification") ? S_MODIFICATION : S_REGION;
+        if (row_count < MAX_ROWS) rows[row_count++] = r;
+    }
+}
+
+static void apply_script(const char *text, size_t length)
+{
+    char line[256];
+    size_t start = 0;
+    for (size_t i = 0; i <= length; ++i) {
+        if (i == length || text[i] == '\n') {
+            size_t n = i - start;
+            if (n >= sizeof line) n = sizeof line - 1;
+            memcpy(line, text + start, n); line[n] = 0;
+            if (!strncmp(line, "overread ", 9)) overread_length = atol(line + 9);
+            else if (!strcmp(line, "stash")) { /* the ref is stashed by the restore itself */ }
+            else apply_line(line);
+            start = i + 1;
+        }
+    }
+}
+
+static int has_line(const char *text, size_t length, const char *wanted)
+{
+    size_t w = strlen(wanted), start = 0;
+    for (size_t i = 0; i <= length; ++i)
+        if (i == length || text[i] == '\n') {
+            if (i - start == w && !memcmp(text + start, wanted, w)) return 1;
+            start = i + 1;
+        }
+    return 0;
+}
+
+static void app_filter_ref_list(Line *l, const char *key, int has, size_t count, const void *const *refs)
+{
+    if (!has) { app(l, " %s=n/a", key); return; }
+    app(l, " %s=", key);
+    for (size_t i = 0; i < count; ++i) app(l, "%s0x%zx", i ? "," : "", (size_t)(uintptr_t)refs[i]);
+    if (!count) app(l, "-");
+}
+static void app_filter_id_list(Line *l, const char *key, int has, size_t count, const ARAPersistentID *ids,
+                               const ARAPersistentID *current)
+{
+    if (!has) { app(l, " %s=n/a", key); return; }
+    app(l, " %s=", key);
+    for (size_t i = 0; i < count; ++i)
+        app(l, "%s%s>%s", i ? "," : "", ids ? ids[i] : "?", current ? current[i] : "-");
+    if (!count) app(l, "-");
+}
+
+static ARABool ARA_CALL dc_restoreObjectsFromArchive(ARADocumentControllerRef c, ARAArchiveReaderHostRef r,
+                                                     const ARARestoreObjectsFilter *f)
+{
+    (void)c;
+    Line l = begin("restoreObjectsFromArchive");
+    if (!f) app(&l, " filter=none");
+    else {
+        app(&l, " filter=yes");
+        f_i(&l, "doc", HAS(f, ARARestoreObjectsFilter, documentData), GET(f, ARARestoreObjectsFilter, documentData, 0) != 0);
+        size_t sn = GET(f, ARARestoreObjectsFilter, audioSourceIDsCount, 0);
+        size_t mn = GET(f, ARARestoreObjectsFilter, audioModificationIDsCount, 0);
+        app_filter_id_list(&l, "sources", HAS(f, ARARestoreObjectsFilter, audioSourceCurrentIDs), sn,
+                           GET(f, ARARestoreObjectsFilter, audioSourceArchiveIDs, 0),
+                           GET(f, ARARestoreObjectsFilter, audioSourceCurrentIDs, 0));
+        app_filter_id_list(&l, "modifications", HAS(f, ARARestoreObjectsFilter, audioModificationCurrentIDs), mn,
+                           GET(f, ARARestoreObjectsFilter, audioModificationArchiveIDs, 0),
+                           GET(f, ARARestoreObjectsFilter, audioModificationCurrentIDs, 0));
+        f_size(&l, f, f->structSize);
+    }
+    stashed_archive_ref = (uintptr_t)r;
+    const ARAArchivingControllerHostRef aref = H.instance.archivingControllerHostRef;
+    if (!H.present[T_ARCHIVING] || !H.archiving.getArchiveSize || !H.archiving.readBytesFromArchive
+        || !H.archiving.getDocumentArchiveID) { app(&l, " host=incomplete"); emit(&l); return kARAFalse; }
+    const char *id = H.archiving.getDocumentArchiveID(aref, r);
+    ARASize size = H.archiving.getArchiveSize(aref, r);
+    app(&l, " archive_id=%s size=%zu", id ? id : "NULL", size);
+    emit(&l);
+
+    char header[HEADER_ROOM + 1];
+    memset(header, 0, sizeof header);
+    ARASize first = size < HEADER_ROOM ? size : HEADER_ROOM;
+    if (!first || H.archiving.readBytesFromArchive(aref, r, 0, first, (ARAByte *)header) != kARATrue) {
+        just("restore header=unreadable"); return kARAFalse;
+    }
+    size_t body = 0;
+    if (sscanf(header, "TARA1 %zu", &body) != 1 || body >= SCRIPT_MAX || HEADER_ROOM + body > size) {
+        Line t = begin("restore"); app(&t, " decode=failed body=%zu size=%zu", body, size); emit(&t);
+        return kARAFalse;
+    }
+    char text[SCRIPT_MAX];
+    if (body && H.archiving.readBytesFromArchive(aref, r, HEADER_ROOM, body, (ARAByte *)text) != kARATrue) {
+        just("restore body=unreadable"); return kARAFalse;
+    }
+    if (H.archiving.notifyDocumentUnarchivingProgress) H.archiving.notifyDocumentUnarchivingProgress(aref, 0.5f);
+    if (has_line(text, body, "stash")) { Line t = begin("restore"); app(&t, " stash=yes"); emit(&t); }
+    apply_script(text, body);
+    if (script_len + body < SCRIPT_MAX) { memcpy(script + script_len, text, body); script_len += body; }
+    if (overread_length > 0) {
+        char buf[64];
+        ARASize n = (ARASize)overread_length < sizeof buf ? (ARASize)overread_length : sizeof buf;
+        ARABool got = H.archiving.readBytesFromArchive(aref, r, size, n, (ARAByte *)buf);
+        Line t = begin("restore"); app(&t, " overread=%d", (int)got); emit(&t);
+        overread_length = 0;
+    }
+    if (H.archiving.notifyDocumentUnarchivingProgress) H.archiving.notifyDocumentUnarchivingProgress(aref, 1.0f);
+    return kARATrue;
+}
+
+static ARABool ARA_CALL dc_storeObjectsToArchive(ARADocumentControllerRef c, ARAArchiveWriterHostRef w,
+                                                 const ARAStoreObjectsFilter *f)
+{
+    (void)c;
+    Line l = begin("storeObjectsToArchive");
+    if (!f) app(&l, " filter=none");
+    else {
+        app(&l, " filter=yes");
+        f_i(&l, "doc", HAS(f, ARAStoreObjectsFilter, documentData), GET(f, ARAStoreObjectsFilter, documentData, 0) != 0);
+        app_filter_ref_list(&l, "sources", HAS(f, ARAStoreObjectsFilter, audioSourceRefs),
+                            GET(f, ARAStoreObjectsFilter, audioSourceRefsCount, 0),
+                            (const void *const *)GET(f, ARAStoreObjectsFilter, audioSourceRefs, 0));
+        app_filter_ref_list(&l, "modifications", HAS(f, ARAStoreObjectsFilter, audioModificationRefs),
+                            GET(f, ARAStoreObjectsFilter, audioModificationRefsCount, 0),
+                            (const void *const *)GET(f, ARAStoreObjectsFilter, audioModificationRefs, 0));
+        f_size(&l, f, f->structSize);
+    }
+    emit(&l);
+    stashed_archive_ref = (uintptr_t)w;
+    const ARAArchivingControllerHostRef aref = H.instance.archivingControllerHostRef;
+    if (!H.present[T_ARCHIVING] || !H.archiving.writeBytesToArchive) return kARAFalse;
+    if (H.archiving.notifyDocumentArchivingProgress) H.archiving.notifyDocumentArchivingProgress(aref, 0.5f);
+    if (script_len && H.archiving.writeBytesToArchive(aref, w, HEADER_ROOM, script_len, (const ARAByte *)script) != kARATrue)
+        return kARAFalse;
+    char header[HEADER_ROOM];
+    int n = snprintf(header, sizeof header, "TARA1 %zu\n", script_len);
+    if (H.archiving.writeBytesToArchive(aref, w, 0, (ARASize)n, (const ARAByte *)header) != kARATrue) return kARAFalse;
+    if (H.archiving.notifyDocumentArchivingProgress) H.archiving.notifyDocumentArchivingProgress(aref, 1.0f);
+    return kARATrue;
+}
+
+/* ---- content the plug-in offers: scripted rows, events computed from their index ---- */
+static void log_content(const char *name, const void *ref, int type)
+{
+    Line l = begin(name); f_r(&l, "ref", 1, ref); f_i(&l, "type", 1, type); emit(&l);
+}
+static ARABool content_available(const char *name, const void *ref, int type)
+{
+    log_content(name, ref, type);
+    ContentRow *r = row_for(ref, type);
+    return r && r->available ? kARATrue : kARAFalse;
+}
+static ARAContentGrade content_grade(const char *name, const void *ref, int type)
+{
+    log_content(name, ref, type);
+    ContentRow *r = row_for(ref, type);
+    return r ? r->grade : 0;
+}
+#define MAX_CONTENT_READERS 16
+static ARAContentReaderRef content_reader(const char *name, const void *ref, int type, const ARAContentTimeRange *range)
+{
+    Line l = begin(name); f_r(&l, "ref", 1, ref); f_i(&l, "type", 1, type); f_range(&l, range); emit(&l);
+    ContentRow *r = row_for(ref, type);
+    for (int i = 0; i < MAX_CONTENT_READERS; ++i)
+        if (!content_readers[i].live) {
+            content_readers[i].live = 1; content_readers[i].type = type;
+            content_readers[i].events = r ? r->events : 0; content_readers[i].bad = r ? r->bad : -1;
+            return (ARAContentReaderRef)(uintptr_t)(0x7000 + i + 1);
+        }
+    return 0;
+}
+
 static ARABool ARA_CALL dc_isAudioSourceContentAvailable(ARADocumentControllerRef c, ARAAudioSourceRef s, ARAContentType t)
-{ (void)c; (void)s; (void)t; just("isAudioSourceContentAvailable"); return kARAFalse; }
+{ (void)c; return content_available("isAudioSourceContentAvailable", s, t); }
 static ARABool ARA_CALL dc_isAudioSourceContentAnalysisIncomplete(ARADocumentControllerRef c, ARAAudioSourceRef s, ARAContentType t)
-{ (void)c; (void)s; (void)t; just("isAudioSourceContentAnalysisIncomplete"); return kARAFalse; }
+{
+    (void)c; log_content("isAudioSourceContentAnalysisIncomplete", s, t);
+    ContentRow *r = row_for(s, t);
+    return r && r->incomplete ? kARATrue : kARAFalse;
+}
 static void ARA_CALL dc_requestAudioSourceContentAnalysis(ARADocumentControllerRef c, ARAAudioSourceRef s, ARASize n, const ARAContentType t[])
-{ (void)c; (void)s; (void)n; (void)t; just("requestAudioSourceContentAnalysis"); }
+{
+    (void)c;
+    Line l = begin("requestAudioSourceContentAnalysis"); f_r(&l, "ref", 1, s);
+    app(&l, " types=");
+    for (ARASize i = 0; i < n; ++i) app(&l, "%s%d", i ? "," : "", (int)t[i]);
+    emit(&l);
+}
 static ARAContentGrade ARA_CALL dc_getAudioSourceContentGrade(ARADocumentControllerRef c, ARAAudioSourceRef s, ARAContentType t)
-{ (void)c; (void)s; (void)t; just("getAudioSourceContentGrade"); return 0; }
+{ (void)c; return content_grade("getAudioSourceContentGrade", s, t); }
 static ARAContentReaderRef ARA_CALL dc_createAudioSourceContentReader(ARADocumentControllerRef c, ARAAudioSourceRef s, ARAContentType t, const ARAContentTimeRange *r)
-{ (void)c; (void)s; (void)t; (void)r; just("createAudioSourceContentReader"); return 0; }
+{ (void)c; return content_reader("createAudioSourceContentReader", s, t, r); }
 static ARABool ARA_CALL dc_isAudioModificationContentAvailable(ARADocumentControllerRef c, ARAAudioModificationRef m, ARAContentType t)
-{ (void)c; (void)m; (void)t; just("isAudioModificationContentAvailable"); return kARAFalse; }
+{ (void)c; return content_available("isAudioModificationContentAvailable", m, t); }
 static ARAContentGrade ARA_CALL dc_getAudioModificationContentGrade(ARADocumentControllerRef c, ARAAudioModificationRef m, ARAContentType t)
-{ (void)c; (void)m; (void)t; just("getAudioModificationContentGrade"); return 0; }
+{ (void)c; return content_grade("getAudioModificationContentGrade", m, t); }
 static ARAContentReaderRef ARA_CALL dc_createAudioModificationContentReader(ARADocumentControllerRef c, ARAAudioModificationRef m, ARAContentType t, const ARAContentTimeRange *r)
-{ (void)c; (void)m; (void)t; (void)r; just("createAudioModificationContentReader"); return 0; }
+{ (void)c; return content_reader("createAudioModificationContentReader", m, t, r); }
 static ARABool ARA_CALL dc_isPlaybackRegionContentAvailable(ARADocumentControllerRef c, ARAPlaybackRegionRef p, ARAContentType t)
-{ (void)c; (void)p; (void)t; just("isPlaybackRegionContentAvailable"); return kARAFalse; }
+{ (void)c; return content_available("isPlaybackRegionContentAvailable", p, t); }
 static ARAContentGrade ARA_CALL dc_getPlaybackRegionContentGrade(ARADocumentControllerRef c, ARAPlaybackRegionRef p, ARAContentType t)
-{ (void)c; (void)p; (void)t; just("getPlaybackRegionContentGrade"); return 0; }
+{ (void)c; return content_grade("getPlaybackRegionContentGrade", p, t); }
 static ARAContentReaderRef ARA_CALL dc_createPlaybackRegionContentReader(ARADocumentControllerRef c, ARAPlaybackRegionRef p, ARAContentType t, const ARAContentTimeRange *r)
-{ (void)c; (void)p; (void)t; (void)r; just("createPlaybackRegionContentReader"); return 0; }
+{ (void)c; return content_reader("createPlaybackRegionContentReader", p, t, r); }
+
+static int reader_index(const void *ref)
+{
+    int i = (int)((uintptr_t)ref - 0x7000) - 1;
+    return i >= 0 && i < MAX_CONTENT_READERS && content_readers[i].live ? i : -1;
+}
 static ARAInt32 ARA_CALL dc_getContentReaderEventCount(ARADocumentControllerRef c, ARAContentReaderRef r)
-{ (void)c; (void)r; just("getContentReaderEventCount"); return 0; }
-static const void *ARA_CALL dc_getContentReaderDataForEvent(ARADocumentControllerRef c, ARAContentReaderRef r, ARAInt32 i)
-{ (void)c; (void)r; (void)i; just("getContentReaderDataForEvent"); return 0; }
+{
+    (void)c;
+    Line l = begin("getContentReaderEventCount"); f_r(&l, "reader", 1, r); emit(&l);
+    int i = reader_index(r);
+    return i < 0 ? 0 : (ARAInt32)content_readers[i].events;
+}
+/* One event at a time in one buffer, overwritten by the next call, as the header allows. Every value is a
+   function of the index, so a test computes what to expect. */
+static union {
+    ARAContentNote note; ARAContentTempoEntry tempo; ARAContentBarSignature bar; ARAContentTuning tuning;
+    ARAContentKeySignature key; ARAContentChord chord;
+} ev;
+static const void *ARA_CALL dc_getContentReaderDataForEvent(ARADocumentControllerRef c, ARAContentReaderRef r, ARAInt32 index)
+{
+    (void)c;
+    Line l = begin("getContentReaderDataForEvent"); f_r(&l, "reader", 1, r); f_i(&l, "index", 1, index); emit(&l);
+    int i = reader_index(r);
+    if (i < 0 || index == content_readers[i].bad) return 0;
+    memset(&ev, 0, sizeof ev);
+    static const int major[12] = { 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1 };
+    switch (content_readers[i].type) {
+    case kARAContentTypeNotes:
+        ev.note.frequency = (index % 2) ? kARAInvalidFrequency : 440.0f + (float)index;
+        ev.note.pitchNumber = (index % 3 == 2) ? kARAInvalidPitchNumber : 60 + index;
+        ev.note.volume = 0.5f;
+        ev.note.startPosition = 0.5 * index; ev.note.attackDuration = 0.01;
+        ev.note.noteDuration = 0.25; ev.note.signalDuration = 0.3;
+        break;
+    case kARAContentTypeTempoEntries:
+        ev.tempo.timePosition = 0.5 * index; ev.tempo.quarterPosition = (double)index;
+        break;
+    case kARAContentTypeBarSignatures:
+        ev.bar.numerator = 3 + index; ev.bar.denominator = 4; ev.bar.position = 4.0 * index;
+        break;
+    case kARAContentTypeStaticTuning:
+        ev.tuning.concertPitchFrequency = 432.0f; ev.tuning.root = index;
+        for (int k = 0; k < 12; ++k) ev.tuning.tunings[k] = (float)(10 * k + index);
+        ev.tuning.name = "Just";
+        break;
+    case kARAContentTypeKeySignatures:
+        ev.key.root = index - 1;
+        for (int k = 0; k < 12; ++k) ev.key.intervals[k] = major[k] ? kARAKeySignatureIntervalUsed : kARAKeySignatureIntervalUnused;
+        ev.key.name = "Major"; ev.key.position = 4.0 * index;
+        break;
+    case kARAContentTypeSheetChords:
+        ev.chord.root = index; ev.chord.bass = -1;
+        ev.chord.intervals[0] = kARAChordDiatonicDegree1; ev.chord.intervals[1] = kARAChordDiatonicDegree3;
+        ev.chord.intervals[2] = kARAChordDiatonicDegree5; ev.chord.intervals[3] = kARAChordDiatonicDegree13;
+        ev.chord.intervals[4] = kARAChordIntervalUsed;
+        ev.chord.name = "C\xE2\x96\xB3"; ev.chord.position = 2.0 * index;
+        break;
+    }
+    return &ev;
+}
 static void ARA_CALL dc_destroyContentReader(ARADocumentControllerRef c, ARAContentReaderRef r)
-{ (void)c; (void)r; just("destroyContentReader"); }
-static ARABool ARA_CALL dc_restoreObjectsFromArchive(ARADocumentControllerRef c, ARAArchiveReaderHostRef r, const ARARestoreObjectsFilter *f)
-{ (void)c; (void)r; (void)f; just("restoreObjectsFromArchive"); return kARAFalse; }
-static ARABool ARA_CALL dc_storeObjectsToArchive(ARADocumentControllerRef c, ARAArchiveWriterHostRef w, const ARAStoreObjectsFilter *f)
-{ (void)c; (void)w; (void)f; just("storeObjectsToArchive"); return kARAFalse; }
+{
+    (void)c;
+    Line l = begin("destroyContentReader"); f_r(&l, "reader", 1, r); emit(&l);
+    int i = reader_index(r);
+    if (i >= 0) content_readers[i].live = 0;
+}
 static ARAInt32 ARA_CALL dc_getProcessingAlgorithmsCount(ARADocumentControllerRef c)
 { (void)c; just("getProcessingAlgorithmsCount"); return 0; }
 static const ARAProcessingAlgorithmProperties *ARA_CALL dc_getProcessingAlgorithmProperties(ARADocumentControllerRef c, ARAInt32 i)
@@ -635,7 +945,6 @@ const ARAFactory *ara_test_factory(void) { return the_factory(); }
 void ara_test_set_generation_range(ARAAPIGeneration low, ARAAPIGeneration high) { ensure(); cfg.low = low; cfg.high = high; }
 void ara_test_set_transformation_flags(ARAPlaybackTransformationFlags flags) { ensure(); cfg.flags = flags; }
 void ara_test_set_factory_struct_size(ARASize size) { ensure(); cfg.factory_size = size; }
-void ara_test_hold_readers(int on) { ensure(); cfg.hold_readers = on; }
 int ara_test_held_readers(void)
 {
     int n = 0;
@@ -877,19 +1186,26 @@ void ara_test_notify_region_content(uintptr_t cref, uintptr_t host_ref, int has_
 { ensure(); fire(cref, N_REGION, host_ref, has_range, start, duration, flags); }
 void ara_test_notify_document_data(uintptr_t cref) { ensure(); fire(cref, N_DOCUMENT, 0, 0, 0, 0, 0); }
 
-void ara_test_queue_notification(const char *kind, uintptr_t host_ref, int arg, double a, double b, int flags)
+uintptr_t ara_test_held_reader(int index)
 {
-    static const char *const names[] = { "analysis", "source", "modification", "region", "document_data" };
     ensure();
-    if (queue_count >= MAX_QUEUE) return;
-    for (int i = 0; i < 5; ++i)
-        if (kind && !strcmp(kind, names[i])) {
-            Queued q; q.kind = i; q.host_ref = host_ref; q.arg = arg; q.a = a; q.b = b; q.flags = flags;
-            queue[queue_count++] = q;
-            return;
-        }
+    return index >= 0 && index < MAX_HELD ? held[index].reader : 0;
 }
-void ara_test_queue_clear(void) { ensure(); queue_count = 0; }
+uintptr_t ara_test_stashed_archive_ref(void) { ensure(); return stashed_archive_ref; }
+void ara_test_playback(uintptr_t cref, int which, double a, double b)
+{
+    ensure();
+    if (!H.present[T_PLAYBACK]) return;
+    ARAPlaybackControllerHostRef ref = (ARAPlaybackControllerHostRef)pick(cref, (void *)H.instance.playbackControllerHostRef);
+    const ARAPlaybackControllerInterface *p = &H.playback;
+    switch (which) {
+    case 0: if (p->requestStartPlayback) p->requestStartPlayback(ref); break;
+    case 1: if (p->requestStopPlayback) p->requestStopPlayback(ref); break;
+    case 2: if (p->requestSetPlaybackPosition) p->requestSetPlaybackPosition(ref, a); break;
+    case 3: if (p->requestSetCycleRange) p->requestSetCycleRange(ref, a, b); break;
+    case 4: if (p->requestEnableCycle) p->requestEnableCycle(ref, a != 0.0 ? kARATrue : kARAFalse); break;
+    }
+}
 
 int ara_test_content_present(void) { ensure(); return H.present[T_CONTENT]; }
 int ara_test_playback_present(void) { ensure(); return H.present[T_PLAYBACK]; }

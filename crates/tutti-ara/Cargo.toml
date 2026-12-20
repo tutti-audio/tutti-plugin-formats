@@ -35,6 +35,12 @@ tutti-rt-scope.workspace = true
 tutti-rt-metrics.workspace = true
 serde = { workspace = true, optional = true }
 
+# Under the loom cfg flag `slot.rs` uses loom's atomics and cell, so its `loom_` tests model the shipped code. Only CI
+# sets the flag:
+#     cargo test -p tutti-ara --release --lib loom_
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"
+
 [dev-dependencies]
 trybuild.workspace = true
 tutti-ara-test-plugin = { path = "../../testing/tutti-ara-test-plugin" }

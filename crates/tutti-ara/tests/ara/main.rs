@@ -8,6 +8,7 @@
     reason = "every `unsafe` here is a call into the C test plug-in, whose globals the rig's lock serialises; the plug-in's functions say what each does"
 )]
 
+mod archive;
 mod edit;
 mod host_side;
 mod init;

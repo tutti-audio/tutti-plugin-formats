@@ -259,6 +259,7 @@ impl DocumentController {
             record.editing.store(false, Ordering::Release);
             return Err(error);
         }
+        record.cycle.lock().reset();
         Ok(Edit {
             controller: self,
             ended: false,

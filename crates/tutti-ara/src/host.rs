@@ -11,7 +11,7 @@
 //! |---|---|
 //! | model updates | complete: notifications become [`Event`](crate::Event)s and [`Notices`](crate::Notices), offered with [`HostServicesBuilder::with_model_updates`] |
 //! | audio access | **default**: every source has a reader, and every read answers `kARAFalse` with silence in the buffers (the header's "critical, nonrecoverable I/O error": "the buffers must be filled with silence"), also a read of a stale reader or of a controller that is gone, since a reader's ref holds its channel count and sample width; counted in `read_failures`. The app, not the binding, is the one to "notify the user" of the failure |
-//! | archiving | **default**: the archive is empty and unreadable, a write answers `kARAFalse`, progress is recorded as a level, the archive id is `""`; none of it is reachable until a `store` or `restore` is made |
+//! | archiving | complete: the app's stream is lent to the callbacks for the length of a [`store`](crate::DocumentController::store) or [`restore`](crate::Edit::restore); progress is a level in [`Notices`](crate::Notices) |
 //! | content access | **absent**: a null interface, which the header allows ("plug-in must check") |
 //! | playback controller | **absent**: a null interface; the host "may ignore" the requests |
 //!
@@ -71,12 +71,24 @@ impl HostServicesBuilder {
     }
 }
 
-fn ptr<T>(raw: usize) -> *mut T {
+pub(crate) fn ptr<T>(raw: usize) -> *mut T {
     without_provenance_mut(raw)
 }
 
 /// Runs a callback body against the controller a host ref names.
-fn with_record<R>(raw: usize, kind: Kind, fallback: R, body: impl FnOnce(&Record) -> R) -> R {
+///
+/// A callback on a thread inside a realtime scope is refused first, before any lookup: the registry and the
+/// tables are locks, and no host callback the header allows runs on a render thread.
+pub(crate) fn with_record<R>(
+    raw: usize,
+    kind: Kind,
+    fallback: R,
+    body: impl FnOnce(&Record) -> R,
+) -> R {
+    if tutti_rt_scope::RealtimeScope::is_inside() {
+        crate::counts::rt_call();
+        return fallback;
+    }
     match registry::lookup(raw, kind) {
         Some(record) => record.guarded(fallback, || body(&record)),
         None => {
@@ -208,89 +220,6 @@ static AUDIO_ACCESS: sys::ARAAudioAccessControllerInterface =
         destroyAudioReader: Some(destroy_audio_reader),
     };
 
-// ---- archiving (default) ----
-
-unsafe extern "C" fn archive_size(
-    _controller: sys::ARAArchivingControllerHostRef,
-    _reader: sys::ARAArchiveReaderHostRef,
-) -> sys::ARASize {
-    0
-}
-
-unsafe extern "C" fn read_archive_bytes(
-    _controller: sys::ARAArchivingControllerHostRef,
-    _reader: sys::ARAArchiveReaderHostRef,
-    _position: sys::ARASize,
-    _length: sys::ARASize,
-    _buffer: *mut sys::ARAByte,
-) -> sys::ARABool {
-    sys::kARAFalse
-}
-
-unsafe extern "C" fn write_archive_bytes(
-    _controller: sys::ARAArchivingControllerHostRef,
-    _writer: sys::ARAArchiveWriterHostRef,
-    _position: sys::ARASize,
-    _length: sys::ARASize,
-    _buffer: *const sys::ARAByte,
-) -> sys::ARABool {
-    sys::kARAFalse
-}
-
-fn progress_of(value: f32) -> Option<Progress> {
-    Progress::new(value)
-}
-
-unsafe extern "C" fn archiving_progress(
-    controller: sys::ARAArchivingControllerHostRef,
-    value: f32,
-) {
-    with_record(
-        controller.addr(),
-        Kind::ControllerArchiving,
-        (),
-        |record| match progress_of(value) {
-            Some(progress) => record.pending.lock().set_archiving(progress),
-            None => record.counters.bad_arguments.add(1),
-        },
-    );
-}
-
-unsafe extern "C" fn unarchiving_progress(
-    controller: sys::ARAArchivingControllerHostRef,
-    value: f32,
-) {
-    with_record(
-        controller.addr(),
-        Kind::ControllerArchiving,
-        (),
-        |record| match progress_of(value) {
-            Some(progress) => record.pending.lock().set_unarchiving(progress),
-            None => record.counters.bad_arguments.add(1),
-        },
-    );
-}
-
-unsafe extern "C" fn document_archive_id(
-    _controller: sys::ARAArchivingControllerHostRef,
-    _reader: sys::ARAArchiveReaderHostRef,
-) -> sys::ARAPersistentID {
-    const EMPTY: &std::ffi::CStr = c"";
-    EMPTY.as_ptr()
-}
-
-static ARCHIVING: sys::ARAArchivingControllerInterface = sys::ARAArchivingControllerInterface {
-    structSize: sys::implemented_size::<sys::ARAArchivingControllerInterface>(
-        "getDocumentArchiveID",
-    ),
-    getArchiveSize: Some(archive_size),
-    readBytesFromArchive: Some(read_archive_bytes),
-    writeBytesToArchive: Some(write_archive_bytes),
-    notifyDocumentArchivingProgress: Some(archiving_progress),
-    notifyDocumentUnarchivingProgress: Some(unarchiving_progress),
-    getDocumentArchiveID: Some(document_archive_id),
-};
-
 // ---- model updates ----
 
 /// Notes that a notification arrived, and where: outside `notifyModelUpdates` it is counted, and recorded
@@ -329,7 +258,7 @@ unsafe extern "C" fn analysis_progress(
                 return;
             };
             let (Some(state), Some(progress)) =
-                (AnalysisState::from_raw(state), progress_of(value))
+                (AnalysisState::from_raw(state), Progress::new(value))
             else {
                 record.counters.bad_arguments.add(1);
                 return;
@@ -475,7 +404,7 @@ pub(crate) fn host_instance(
         audioAccessControllerHostRef: ptr(key.encode(Kind::ControllerAudio)),
         audioAccessControllerInterface: &raw const AUDIO_ACCESS,
         archivingControllerHostRef: ptr(key.encode(Kind::ControllerArchiving)),
-        archivingControllerInterface: &raw const ARCHIVING,
+        archivingControllerInterface: &raw const crate::archive::ARCHIVING,
         contentAccessControllerHostRef: null_mut(),
         contentAccessControllerInterface: null(),
         modelUpdateControllerHostRef: update_ref,

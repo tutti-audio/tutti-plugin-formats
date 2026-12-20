@@ -67,6 +67,7 @@
 //! `store` and `restore`, plug-in instance roles, the head and tail time and the playback requests come with
 //! later pieces.
 
+mod archive;
 mod assertion;
 mod controller;
 mod counts;
@@ -78,9 +79,11 @@ mod model;
 mod properties;
 mod record;
 mod registry;
+mod slot;
 mod table;
 mod value;
 
+pub use archive::{ArchiveInfo, RestoreFilter, StoreFilter};
 pub use assertion::{AssertCounts, AssertMode, Assertion};
 pub use controller::{BoundValue, DocumentController, Edit};
 pub use counts::Counts;

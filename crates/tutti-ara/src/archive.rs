@@ -1,0 +1,826 @@
+//! Archiving: [`DocumentController::store`], [`Edit::restore`], the filters, and the host's archiving callbacks.
+//!
+//! The plug-in's archive is its state for the document; the app keeps it beside its own. The app passes the
+//! stream (`Read + Seek` or `Write + Seek`, and `Send`) as an argument: the plug-in may use the archive ref
+//! only during that call ("the lifetime is implicitly defined"), so the stream is **borrowed for the call**
+//! and lent to the callbacks through a [`Guarded`](crate::slot::Guarded) slot. A callback that arrives after the
+//! call returned (a stashed ref) finds the slot closed, answers `kARAFalse` without touching the app and is
+//! counted in [`Counts::late_archive_calls`](crate::Counts::late_archive_calls).
+//!
+//! # Threads
+//!
+//! The header names no thread for the archive callbacks: only "from storeObjectsToArchive()" and
+//! "from restoreObjectsFromArchive()". The plug-in may use a worker thread to compress, so a callback from any
+//! non-realtime thread is served; calls are serialised on the stream with a `try_lock`, and a call that finds
+//! the stream busy answers `kARAFalse` and is counted in
+//! [`Counts::concurrent_archive_calls`](crate::Counts::concurrent_archive_calls).
+//!
+//! # Failures
+//!
+//! The first failure of the stream (an `io::Error`, or a panic of the app's `read`/`write`) is kept, every later
+//! callback answers `kARAFalse` without reaching the app, and the operation's [`Error`] carries it as its
+//! source ([`Io`](ErrorKind::Io), [`Panicked`](ErrorKind::Panicked)). A plug-in that answers `false` with no
+//! failure of the stream recorded is [`Refused`](ErrorKind::Refused): it could not decode the archive.
+//!
+//! # Reading and writing
+//!
+//! A read is zero-filled first, and a read past the end of the archive answers `kARAFalse` (the header calls
+//! it "a programming error (and should thus be asserted by the host)": the binding raises the host's assert
+//! `InvalidArgument`, counted in [`Initialized::assertions`](crate::Initialized::assertions)). A write is
+//! complete (ARA has no partial write); a write past the end of what was written zero-fills the skipped range
+//! ("any range of bytes that was skipped when writing should be filled with 0 by the host").
+
+use std::collections::HashSet;
+use std::ffi::{CString, c_char};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::ptr::null;
+
+use tutti_ara_sys as sys;
+use tutti_rt_lock::Mutex;
+
+use crate::controller::{DocumentController, Edit, callback};
+use crate::error::{Error, ErrorKind};
+use crate::host::ptr;
+use crate::record::{Record, from_raw};
+use crate::table::{Handle, Kind};
+use crate::value::{AudioModificationId, AudioSourceId, PersistentId, PersistentIdBuf};
+
+/// The stream of one archive operation, as the callbacks use it.
+pub(crate) trait Io: Send {
+    fn size(&mut self) -> io::Result<u64>;
+    fn read_at(&mut self, position: u64, buffer: &mut [u8]) -> io::Result<()>;
+    fn write_at(&mut self, position: u64, buffer: &[u8]) -> io::Result<()>;
+}
+
+/// An archive to read.
+struct ReadIo<'a, R>(&'a mut R);
+
+impl<R: Read + Seek + Send> Io for ReadIo<'_, R> {
+    fn size(&mut self) -> io::Result<u64> {
+        let size = self.0.seek(SeekFrom::End(0))?;
+        self.0.seek(SeekFrom::Start(0))?;
+        Ok(size)
+    }
+
+    fn read_at(&mut self, position: u64, buffer: &mut [u8]) -> io::Result<()> {
+        self.0.seek(SeekFrom::Start(position))?;
+        self.0.read_exact(buffer)
+    }
+
+    fn write_at(&mut self, _: u64, _: &[u8]) -> io::Result<()> {
+        Err(io::Error::other("an archive being restored is read-only"))
+    }
+}
+
+/// An archive being written: the high-water mark is how far the plug-in wrote.
+struct WriteIo<'a, W> {
+    sink: &'a mut W,
+    high: u64,
+}
+
+impl<W: Write + Seek + Send> Io for WriteIo<'_, W> {
+    fn size(&mut self) -> io::Result<u64> {
+        Ok(self.high)
+    }
+
+    fn read_at(&mut self, _: u64, _: &mut [u8]) -> io::Result<()> {
+        Err(io::Error::other("an archive being stored is write-only"))
+    }
+
+    fn write_at(&mut self, position: u64, buffer: &[u8]) -> io::Result<()> {
+        if position > self.high {
+            // The plug-in skipped a range: it reads back as zeros.
+            self.sink.seek(SeekFrom::Start(self.high))?;
+            let zeros = [0_u8; 4096];
+            let mut left = position - self.high;
+            while left > 0 {
+                let chunk = usize::try_from(left.min(zeros.len() as u64)).unwrap_or(zeros.len());
+                self.sink.write_all(&zeros[..chunk])?;
+                left -= chunk as u64;
+            }
+        }
+        self.sink.seek(SeekFrom::Start(position))?;
+        self.sink.write_all(buffer)?;
+        self.high = self.high.max(position + buffer.len() as u64);
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Read,
+    Write,
+}
+
+enum Failure {
+    Io(io::Error),
+    Panicked,
+}
+
+struct Core {
+    /// The app's stream, borrowed for the operation: the slot's protocol ends every use before the call returns.
+    io: *mut dyn Io,
+    failure: Option<Failure>,
+}
+
+// SAFETY: `io` points to a stream that is `Send` (the bound of `store` and `restore`) and is used only while
+// the `Mutex` around the core is held.
+unsafe impl Send for Core {}
+
+/// One archive operation: what a callback reaches while the slot is open.
+pub(crate) struct Operation {
+    mode: Mode,
+    size: u64,
+    document_id: Option<CString>,
+    core: Mutex<Core>,
+}
+
+impl Operation {
+    fn new(mode: Mode, size: u64, document_id: Option<CString>, io: &mut dyn Io) -> Self {
+        // SAFETY: only the lifetime of the trait object is erased. The pointer is used only through a callback
+        // that entered the slot, and `run` closes the slot, which waits for every entered callback, before the
+        // stream's borrow ends.
+        let io = unsafe { std::mem::transmute::<*mut dyn Io, *mut (dyn Io + 'static)>(io) };
+        Self {
+            mode,
+            size,
+            document_id,
+            core: Mutex::new_initialized(Core { io, failure: None }),
+        }
+    }
+}
+
+/// What the app keeps beside the archive it stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ArchiveInfo {
+    /// How many bytes the plug-in wrote: the high-water mark of its writes.
+    pub bytes: u64,
+    /// The factory's `documentArchiveID` at the time: "the host must store it alongside the raw archive bytes".
+    pub document_archive_id: PersistentIdBuf,
+}
+
+/// Which objects `store` writes (`ARAStoreObjectsFilter`). `None` for the whole graph is the call without a
+/// filter; an empty filter stores nothing of the objects.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StoreFilter {
+    document_data: bool,
+    sources: Vec<AudioSourceId>,
+    modifications: Vec<AudioModificationId>,
+}
+
+impl StoreFilter {
+    /// A filter that stores no object and no document data.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether the plug-in includes its private, opaque document state: false for copy and paste between
+    /// documents; true when the app splits one document into partial archives.
+    #[must_use]
+    pub fn with_document_data(mut self, document_data: bool) -> Self {
+        self.document_data = document_data;
+        self
+    }
+
+    /// Stores this audio source.
+    #[must_use]
+    pub fn with_source(mut self, source: AudioSourceId) -> Self {
+        self.sources.push(source);
+        self
+    }
+
+    /// Stores this audio modification.
+    #[must_use]
+    pub fn with_modification(mut self, modification: AudioModificationId) -> Self {
+        self.modifications.push(modification);
+        self
+    }
+}
+
+/// Which archived states `restore` injects into the graph (`ARARestoreObjectsFilter`), by the persistent id they
+/// were archived under and the object that takes them now.
+///
+/// The header's rules for partial archives are checked at the call: persistent ids are unique, a modification
+/// is restored by a call that also restores its audio source or after one that did, and the archive saved with
+/// document data is restored last of a cycle.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RestoreFilter {
+    document_data: bool,
+    sources: Vec<(PersistentIdBuf, AudioSourceId)>,
+    modifications: Vec<(PersistentIdBuf, AudioModificationId)>,
+}
+
+impl RestoreFilter {
+    /// A filter that restores nothing.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether the plug-in restores its private document state. The archive saved with it must be restored last
+    /// in the cycle.
+    #[must_use]
+    pub fn with_document_data(mut self, document_data: bool) -> Self {
+        self.document_data = document_data;
+        self
+    }
+
+    /// Restores the state archived under `archived` into `current`.
+    #[must_use]
+    pub fn with_source(mut self, archived: PersistentId<'_>, current: AudioSourceId) -> Self {
+        self.sources.push((archived.to_owned_id(), current));
+        self
+    }
+
+    /// Restores the state archived under `archived` into `current`.
+    #[must_use]
+    pub fn with_modification(
+        mut self,
+        archived: PersistentId<'_>,
+        current: AudioModificationId,
+    ) -> Self {
+        self.modifications.push((archived.to_owned_id(), current));
+        self
+    }
+}
+
+/// What the restores of one edit cycle did, for the order rules of partial archives.
+#[derive(Default)]
+pub(crate) struct RestoreCycle {
+    /// A restore without a filter restored everything.
+    all: bool,
+    sources: HashSet<AudioSourceId>,
+    document_data: bool,
+}
+
+impl RestoreCycle {
+    pub(crate) fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+fn host_assert(record: &Record, text: &std::ffi::CStr) {
+    crate::assertion::host_assert(record.generation, sys::kARAAssertInvalidArgument, text);
+}
+
+/// Runs one operation: opens the slot for `operation`, makes the call, closes the slot and gives the failure
+/// of the stream, if any, as the result.
+fn run(
+    record: &Record,
+    call: &'static str,
+    operation: &Operation,
+    plugin: impl FnOnce(usize) -> Result<sys::ARABool, Error>,
+) -> Result<(), Error> {
+    // SAFETY: the slot is closed (an operation takes the controller `&mut`, so there is one at a time), and
+    // `operation` outlives the `close` below, which waits for every callback inside.
+    let generation = unsafe { record.archive.open(operation) };
+    let reference = Handle {
+        slot: 0,
+        generation,
+    }
+    .encode(Kind::Archive);
+    let answered = plugin(reference);
+    if record.archive.close() {
+        record.counters.late_archive_calls.add(1);
+    }
+    let failure = operation.core.lock().failure.take();
+    let answered = answered?;
+    match failure {
+        Some(Failure::Io(error)) => Err(Error::with_source(
+            ErrorKind::Io,
+            call,
+            "the archive stream failed",
+            error,
+        )),
+        Some(Failure::Panicked) => Err(Error::new(
+            ErrorKind::Panicked,
+            call,
+            "the archive stream panicked",
+        )),
+        None if answered == sys::kARAFalse => Err(Error::new(
+            ErrorKind::Refused,
+            call,
+            "the plug-in answered false: it could not write or decode the archive",
+        )),
+        None => Ok(()),
+    }
+}
+
+fn not_found(call: &'static str, what: &str, id: u64) -> Error {
+    Error::new(
+        ErrorKind::NotFound,
+        call,
+        format_args!("the controller holds no {what} {id}"),
+    )
+}
+
+impl DocumentController {
+    /// `storeObjectsToArchive`: the plug-in writes its archive of the document, or of the objects of `filter`, to
+    /// `sink`. "Archives may only be created from documents that are not being currently edited": the call
+    /// takes the controller `&mut`, which an [`Edit`] holds. Call
+    /// [`notify_model_updates`](Self::notify_model_updates) first, from the same stack frame, so the app
+    /// knows what changed since the last archive.
+    ///
+    /// The stream is borrowed for the call: the plug-in may write from any thread of its own meanwhile, and a
+    /// stashed archive ref is dead when the call returns.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`](ErrorKind::Busy) while a content reader is open (a forgotten guard) or an edit cycle is,
+    /// [`NotFound`](ErrorKind::NotFound) for an object of the filter the controller does not hold,
+    /// [`Io`](ErrorKind::Io) or [`Panicked`](ErrorKind::Panicked) for the stream,
+    /// [`Refused`](ErrorKind::Refused) when the plug-in answered `false`.
+    pub fn store(
+        &mut self,
+        sink: &mut (impl Write + Seek + Send),
+        filter: Option<&StoreFilter>,
+    ) -> Result<ArchiveInfo, Error> {
+        const CALL: &str = "store the archive";
+        let record = &*self.record;
+        record.ensure_open(CALL)?;
+        record.ensure_idle(CALL)?;
+        let (controller, store) = callback!(record, CALL, storeObjectsToArchive)?;
+        let (sources, modifications) = match filter {
+            Some(filter) => {
+                let tables = record.tables.lock();
+                let sources = filter
+                    .sources
+                    .iter()
+                    .map(|id| {
+                        tables
+                            .sources
+                            .live(*id)
+                            .map(|(_, e)| -> sys::ARAAudioSourceRef { from_raw(e.plugin_ref) })
+                            .ok_or_else(|| not_found(CALL, "audio source", id.get()))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let modifications = filter
+                    .modifications
+                    .iter()
+                    .map(|id| {
+                        tables
+                            .modifications
+                            .live(*id)
+                            .map(|(_, e)| -> sys::ARAAudioModificationRef {
+                                from_raw(e.plugin_ref)
+                            })
+                            .ok_or_else(|| not_found(CALL, "audio modification", id.get()))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                (sources, modifications)
+            }
+            None => (Vec::new(), Vec::new()),
+        };
+        let raw_filter = filter.map(|filter| sys::ARAStoreObjectsFilter {
+            structSize: sys::implemented_size::<sys::ARAStoreObjectsFilter>(
+                "audioModificationRefs",
+            ),
+            documentData: sys::ARABool::from(filter.document_data),
+            audioSourceRefsCount: sources.len(),
+            audioSourceRefs: if sources.is_empty() {
+                null()
+            } else {
+                sources.as_ptr()
+            },
+            audioModificationRefsCount: modifications.len(),
+            audioModificationRefs: if modifications.is_empty() {
+                null()
+            } else {
+                modifications.as_ptr()
+            },
+        });
+        let mut io = WriteIo { sink, high: 0 };
+        let operation = Operation::new(Mode::Write, 0, None, &mut io);
+        run(record, CALL, &operation, |reference| {
+            record.call(CALL, || {
+                // SAFETY: the plug-in's function with its own controller ref; the archive ref is a key the
+                // callbacks check; the filter and the ref arrays outlive the call.
+                unsafe {
+                    store(
+                        controller,
+                        ptr(reference),
+                        raw_filter.as_ref().map_or(null(), std::ptr::from_ref),
+                    )
+                }
+            })
+        })?;
+        io.sink.flush().map_err(|error| {
+            Error::with_source(ErrorKind::Io, CALL, "flushing the archive failed", error)
+        })?;
+        Ok(ArchiveInfo {
+            bytes: io.high,
+            document_archive_id: PersistentIdBuf::new(record.factory.document_archive_id())
+                .map_err(|error| {
+                    Error::with_source(
+                        ErrorKind::Malformed,
+                        CALL,
+                        "the factory's documentArchiveID is not a persistent id",
+                        error,
+                    )
+                })?,
+        })
+    }
+}
+
+impl Edit<'_> {
+    /// `restoreObjectsFromArchive`: the plug-in reads the archive in `source` and injects the archived states
+    /// into the graph the app rebuilt in this cycle. "An unarchiving session is conceptually identical to an
+    /// editing session": create the model, call this (any number of times in a cycle), then end the cycle,
+    /// then create and bind the plug-in instances. `archive_id` is the `documentArchiveID` stored beside the
+    /// archive; the plug-in reads it back to choose its decoder.
+    ///
+    /// The app checks the stored id against
+    /// [`Factory::document_archive_id`](crate::Factory::document_archive_id) and
+    /// [`compatible_document_archive_ids`](crate::Factory::compatible_document_archive_ids) before it calls.
+    /// The archive that was stored with document data is restored last of a cycle.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorKind::InvalidInput) when a rule of partial archives is broken (a duplicate
+    /// persistent id, a modification whose source is neither in the filter nor restored earlier in the cycle, a
+    /// restore after the one that carried document data), [`NotFound`](ErrorKind::NotFound) for an object the
+    /// controller does not hold, [`Busy`](ErrorKind::Busy) while a content reader is open,
+    /// [`Io`](ErrorKind::Io) or [`Panicked`](ErrorKind::Panicked) for the stream,
+    /// [`Refused`](ErrorKind::Refused) when the plug-in answered `false`: it could not decode the archive.
+    pub fn restore(
+        &mut self,
+        source: &mut (impl Read + Seek + Send),
+        archive_id: PersistentId<'_>,
+        filter: Option<&RestoreFilter>,
+    ) -> Result<(), Error> {
+        const CALL: &str = "restore from the archive";
+        let record = &*self.controller.record;
+        record.ensure_open(CALL)?;
+        record.ensure_no_readers(CALL)?;
+        let (controller, restore) = callback!(record, CALL, restoreObjectsFromArchive)?;
+        if record.cycle.lock().document_data {
+            return Err(Error::invalid(
+                CALL,
+                "the archive saved with document data is restored last, and one was restored in this cycle",
+            ));
+        }
+        let prepared = filter
+            .map(|filter| prepare(record, CALL, filter))
+            .transpose()?;
+        let size = ReadIo(&mut *source).size().map_err(|error| {
+            Error::with_source(ErrorKind::Io, CALL, "the archive's size is unknown", error)
+        })?;
+        let document_id = CString::new(archive_id.as_str())
+            .map_err(|_| Error::invalid(CALL, "the archive id has a NUL byte"))?;
+        let mut io = ReadIo(source);
+        let operation = Operation::new(Mode::Read, size, Some(document_id), &mut io);
+        let raw_filter = prepared.as_ref().map(Prepared::raw);
+        run(record, CALL, &operation, |reference| {
+            record.call(CALL, || {
+                // SAFETY: the plug-in's function with its own controller ref; the archive ref is a key the
+                // callbacks check; the filter and its arrays outlive the call.
+                unsafe {
+                    restore(
+                        controller,
+                        ptr(reference),
+                        raw_filter.as_ref().map_or(null(), std::ptr::from_ref),
+                    )
+                }
+            })
+        })?;
+        let mut cycle = record.cycle.lock();
+        match (filter, &prepared) {
+            (Some(filter), Some(prepared)) => {
+                cycle
+                    .sources
+                    .extend(prepared.restored_sources.iter().copied());
+                cycle.document_data |= filter.document_data;
+            }
+            _ => {
+                cycle.all = true;
+                cycle.document_data = true;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A restore filter resolved against the tables: the C strings and arrays the call needs.
+struct Prepared {
+    document_data: bool,
+    _strings: Vec<CString>,
+    source_archive: Vec<*const c_char>,
+    source_current: Vec<*const c_char>,
+    modification_archive: Vec<*const c_char>,
+    modification_current: Vec<*const c_char>,
+    restored_sources: Vec<AudioSourceId>,
+}
+
+impl Prepared {
+    fn raw(&self) -> sys::ARARestoreObjectsFilter {
+        let array = |list: &Vec<*const c_char>| {
+            if list.is_empty() {
+                null()
+            } else {
+                list.as_ptr()
+            }
+        };
+        sys::ARARestoreObjectsFilter {
+            structSize: sys::implemented_size::<sys::ARARestoreObjectsFilter>(
+                "audioModificationCurrentIDs",
+            ),
+            documentData: sys::ARABool::from(self.document_data),
+            audioSourceIDsCount: self.source_archive.len(),
+            audioSourceArchiveIDs: array(&self.source_archive),
+            audioSourceCurrentIDs: array(&self.source_current),
+            audioModificationIDsCount: self.modification_archive.len(),
+            audioModificationArchiveIDs: array(&self.modification_archive),
+            audioModificationCurrentIDs: array(&self.modification_current),
+        }
+    }
+}
+
+fn prepare(record: &Record, call: &'static str, filter: &RestoreFilter) -> Result<Prepared, Error> {
+    let unique = |ids: &mut dyn Iterator<Item = &PersistentIdBuf>, what: &str| {
+        let mut seen = HashSet::new();
+        for id in ids {
+            if !seen.insert(id.as_str()) {
+                return Err(Error::invalid(
+                    call,
+                    format_args!("the archived {what} persistent id {id} is named twice"),
+                ));
+            }
+        }
+        Ok(())
+    };
+    unique(&mut filter.sources.iter().map(|(id, _)| id), "audio source")?;
+    unique(
+        &mut filter.modifications.iter().map(|(id, _)| id),
+        "audio modification",
+    )?;
+    let tables = record.tables.lock();
+    let cycle = record.cycle.lock();
+    let mut strings = Vec::new();
+    let mut c_string = |text: &str| -> Result<*const c_char, Error> {
+        let c = CString::new(text)
+            .map_err(|_| Error::invalid(call, "a persistent id has a NUL byte"))?;
+        let pointer = c.as_ptr();
+        strings.push(c);
+        Ok(pointer)
+    };
+    let mut prepared = Prepared {
+        document_data: filter.document_data,
+        _strings: Vec::new(),
+        source_archive: Vec::new(),
+        source_current: Vec::new(),
+        modification_archive: Vec::new(),
+        modification_current: Vec::new(),
+        restored_sources: Vec::new(),
+    };
+    for (archived, current) in &filter.sources {
+        let (_, entry) = tables
+            .sources
+            .live(*current)
+            .ok_or_else(|| not_found(call, "audio source", current.get()))?;
+        prepared.source_archive.push(c_string(archived.as_str())?);
+        prepared
+            .source_current
+            .push(c_string(entry.meta.persistent_id.as_str())?);
+        prepared.restored_sources.push(*current);
+    }
+    for (archived, current) in &filter.modifications {
+        let (_, entry) = tables
+            .modifications
+            .live(*current)
+            .ok_or_else(|| not_found(call, "audio modification", current.get()))?;
+        let source = entry.meta.source;
+        if !cycle.all
+            && !cycle.sources.contains(&source)
+            && !filter.sources.iter().any(|(_, id)| *id == source)
+        {
+            return Err(Error::invalid(
+                call,
+                format_args!(
+                    "the audio modification {} is restored by a call that neither names its audio source {} nor follows one that restored it",
+                    current.get(),
+                    source.get()
+                ),
+            ));
+        }
+        prepared
+            .modification_archive
+            .push(c_string(archived.as_str())?);
+        prepared
+            .modification_current
+            .push(c_string(entry.meta.persistent_id.as_str())?);
+    }
+    prepared._strings = strings;
+    Ok(prepared)
+}
+
+// ---- the host's archiving callbacks ----
+
+impl Record {
+    /// Runs `body` for an archive callback of `mode`: it reaches the operation only while the slot is live and the
+    /// ref names its generation; any other callback is late and counted.
+    fn archive_call<R>(
+        &self,
+        reference: usize,
+        mode: Mode,
+        fallback: R,
+        body: impl FnOnce(&Operation) -> R,
+    ) -> R {
+        let Some(handle) = Handle::decode_kind(reference, Kind::Archive) else {
+            self.counters.late_archive_calls.add(1);
+            return fallback;
+        };
+        let Some(entry) = self.archive.enter(handle.generation) else {
+            self.counters.late_archive_calls.add(1);
+            return fallback;
+        };
+        let operation = entry.payload();
+        if operation.mode != mode {
+            self.counters.bad_arguments.add(1);
+            return fallback;
+        }
+        body(operation)
+    }
+
+    /// Runs one use of the app's stream: serialised by `try_lock`, skipped once a failure is recorded, guarded
+    /// against a panic of the app's code.
+    fn use_stream(
+        &self,
+        operation: &Operation,
+        work: impl FnOnce(&mut dyn Io) -> io::Result<()>,
+    ) -> bool {
+        let Some(mut core) = operation.core.try_lock() else {
+            self.counters.concurrent_archive_calls.add(1);
+            return false;
+        };
+        if core.failure.is_some() {
+            return false;
+        }
+        // SAFETY: the operation is open (the entry holds the slot's count) and the core's lock is held: the
+        // stream is used by this call alone.
+        let io = unsafe { &mut *core.io };
+        match self.try_guarded(|| work(io)) {
+            Some(Ok(())) => true,
+            Some(Err(error)) => {
+                core.failure = Some(Failure::Io(error));
+                false
+            }
+            None => {
+                core.failure = Some(Failure::Panicked);
+                false
+            }
+        }
+    }
+}
+
+unsafe extern "C" fn archive_size(
+    controller: sys::ARAArchivingControllerHostRef,
+    reader: sys::ARAArchiveReaderHostRef,
+) -> sys::ARASize {
+    crate::host::with_record(controller.addr(), Kind::ControllerArchiving, 0, |record| {
+        record.archive_call(reader.addr(), Mode::Read, 0, |operation| {
+            usize::try_from(operation.size).unwrap_or(usize::MAX)
+        })
+    })
+}
+
+unsafe extern "C" fn read_archive_bytes(
+    controller: sys::ARAArchivingControllerHostRef,
+    reader: sys::ARAArchiveReaderHostRef,
+    position: sys::ARASize,
+    length: sys::ARASize,
+    buffer: *mut sys::ARAByte,
+) -> sys::ARABool {
+    // The buffer is zeroed before anything can refuse or fail.
+    let room = isize::try_from(length).is_ok();
+    if room && length > 0 && !buffer.is_null() {
+        // SAFETY: the plug-in passes room for `length` bytes (the header's contract), and the length fits an
+        // allocation.
+        unsafe { buffer.write_bytes(0, length) };
+    }
+    crate::host::with_record(
+        controller.addr(),
+        Kind::ControllerArchiving,
+        sys::kARAFalse,
+        |record| {
+            record.archive_call(reader.addr(), Mode::Read, sys::kARAFalse, |operation| {
+                let end = (position as u64).checked_add(length as u64);
+                if !room || end.is_none_or(|end| end > operation.size) {
+                    record.counters.bad_arguments.add(1);
+                    host_assert(
+                        record,
+                        c"readBytesFromArchive reads beyond the end of the archive",
+                    );
+                    return sys::kARAFalse;
+                }
+                if length == 0 {
+                    return sys::kARATrue;
+                }
+                if buffer.is_null() {
+                    record.counters.bad_arguments.add(1);
+                    return sys::kARAFalse;
+                }
+                // SAFETY: room for `length` bytes, checked above to fit an allocation.
+                let target = unsafe { std::slice::from_raw_parts_mut(buffer, length) };
+                sys::ARABool::from(
+                    record.use_stream(operation, |io| io.read_at(position as u64, target)),
+                )
+            })
+        },
+    )
+}
+
+unsafe extern "C" fn write_archive_bytes(
+    controller: sys::ARAArchivingControllerHostRef,
+    writer: sys::ARAArchiveWriterHostRef,
+    position: sys::ARASize,
+    length: sys::ARASize,
+    buffer: *const sys::ARAByte,
+) -> sys::ARABool {
+    crate::host::with_record(
+        controller.addr(),
+        Kind::ControllerArchiving,
+        sys::kARAFalse,
+        |record| {
+            record.archive_call(writer.addr(), Mode::Write, sys::kARAFalse, |operation| {
+                if isize::try_from(length).is_err()
+                    || (position as u64).checked_add(length as u64).is_none()
+                {
+                    record.counters.bad_arguments.add(1);
+                    return sys::kARAFalse;
+                }
+                if length == 0 {
+                    return sys::kARATrue;
+                }
+                if buffer.is_null() {
+                    record.counters.bad_arguments.add(1);
+                    return sys::kARAFalse;
+                }
+                // SAFETY: `length` readable bytes (the header's contract), checked to fit an allocation.
+                let data = unsafe { std::slice::from_raw_parts(buffer, length) };
+                sys::ARABool::from(
+                    record.use_stream(operation, |io| io.write_at(position as u64, data)),
+                )
+            })
+        },
+    )
+}
+
+unsafe extern "C" fn archiving_progress(
+    controller: sys::ARAArchivingControllerHostRef,
+    value: f32,
+) {
+    crate::host::with_record(controller.addr(), Kind::ControllerArchiving, (), |record| {
+        match crate::value::Progress::new(value) {
+            Some(progress) => record.pending.lock().set_archiving(progress),
+            None => record.counters.bad_arguments.add(1),
+        }
+    });
+}
+
+unsafe extern "C" fn unarchiving_progress(
+    controller: sys::ARAArchivingControllerHostRef,
+    value: f32,
+) {
+    crate::host::with_record(controller.addr(), Kind::ControllerArchiving, (), |record| {
+        match crate::value::Progress::new(value) {
+            Some(progress) => record.pending.lock().set_unarchiving(progress),
+            None => record.counters.bad_arguments.add(1),
+        }
+    });
+}
+
+unsafe extern "C" fn document_archive_id(
+    controller: sys::ARAArchivingControllerHostRef,
+    reader: sys::ARAArchiveReaderHostRef,
+) -> sys::ARAPersistentID {
+    const EMPTY: &std::ffi::CStr = c"";
+    crate::host::with_record(
+        controller.addr(),
+        Kind::ControllerArchiving,
+        EMPTY.as_ptr(),
+        |record| {
+            record.archive_call(reader.addr(), Mode::Read, EMPTY.as_ptr(), |operation| {
+                // Owned by the operation, which outlives the archive reader the plug-in was given.
+                operation
+                    .document_id
+                    .as_ref()
+                    .map_or(EMPTY.as_ptr(), |id| id.as_ptr())
+            })
+        },
+    )
+}
+
+pub(crate) static ARCHIVING: sys::ARAArchivingControllerInterface =
+    sys::ARAArchivingControllerInterface {
+        structSize: sys::implemented_size::<sys::ARAArchivingControllerInterface>(
+            "getDocumentArchiveID",
+        ),
+        getArchiveSize: Some(archive_size),
+        readBytesFromArchive: Some(read_archive_bytes),
+        writeBytesToArchive: Some(write_archive_bytes),
+        notifyDocumentArchivingProgress: Some(archiving_progress),
+        notifyDocumentUnarchivingProgress: Some(unarchiving_progress),
+        getDocumentArchiveID: Some(document_archive_id),
+    };

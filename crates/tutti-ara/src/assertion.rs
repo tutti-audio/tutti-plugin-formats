@@ -235,6 +235,18 @@ pub(crate) fn release(generation: Generation) {
     }
 }
 
+/// The host's own assert: the one the header names (a read past the end of an archive). It counts in the
+/// generation's cell like a plug-in's, and the first one is kept.
+pub(crate) fn host_assert(generation: Generation, category: i32, diagnosis: &CStr) {
+    // SAFETY: the handler's contract is a NUL-terminated string valid for the call.
+    unsafe {
+        match index(generation) {
+            0 => handler::<0>(category, std::ptr::null(), diagnosis.as_ptr()),
+            _ => handler::<1>(category, std::ptr::null(), diagnosis.as_ptr()),
+        }
+    }
+}
+
 pub(crate) fn counts(generation: Generation) -> AssertCounts {
     let cell = &CELLS[index(generation)];
     let get = |i: usize| cell.counts[i].load(Ordering::Relaxed);

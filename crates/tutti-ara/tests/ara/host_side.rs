@@ -60,18 +60,27 @@ fn host_ref(kind: &str, serial: u32) -> usize {
     unsafe { ara_test_host_ref(c(kind).as_ptr(), serial) }
 }
 
-fn queue(kind: &str, reference: usize, has_range: i32, start: f64, duration: f64, flags: i32) {
-    // SAFETY: the plug-in's queue is filled under `plug`'s lock.
-    unsafe {
-        ara_test_queue_notification(
-            c(kind).as_ptr(),
-            reference,
-            has_range,
-            start,
-            duration,
-            flags,
+/// Queues a notification the plug-in fires inside its next `notifyModelUpdates`, through its archive.
+fn queue(
+    controller: &mut tutti_ara::DocumentController,
+    kind: &str,
+    serial: u32,
+    has_range: i32,
+    start: f64,
+    duration: f64,
+    flags: i32,
+) {
+    let line = if kind == "document_data" {
+        "notify document_data
+"
+        .to_owned()
+    } else {
+        format!(
+            "notify {kind} {serial} {has_range} {start} {duration} {flags}
+"
         )
     };
+    configure(controller, &line);
 }
 
 fn implements(table: &str, field: &str) -> bool {
@@ -150,16 +159,14 @@ fn without_model_updates_the_plug_in_sees_no_such_interface() {
 fn dirty_notices_coalesce_into_one_record_per_object() {
     let plug = plug();
     let (_init, mut controller) = graph(&plug, services());
-    let source = host_ref("audio_source", 1);
-    let region = host_ref("playback_region", 1);
     let none = ContentUpdateFlags::empty().bits();
     // Three ranges of one source, one region, then the whole of the source.
-    queue("source", source, 1, 1.0, 1.0, none);
-    queue("source", source, 1, 5.0, 1.0, none);
-    queue("region", region, 1, 0.0, 1.0, none);
-    queue("source", source, 1, 3.0, 1.0, none);
-    queue("document_data", 0, 0, 0.0, 0.0, 0);
-    queue("document_data", 0, 0, 0.0, 0.0, 0);
+    queue(&mut controller, "source", 1, 1, 1.0, 1.0, none);
+    queue(&mut controller, "source", 1, 1, 5.0, 1.0, none);
+    queue(&mut controller, "region", 1, 1, 0.0, 1.0, none);
+    queue(&mut controller, "source", 1, 1, 3.0, 1.0, none);
+    queue(&mut controller, "document_data", 0, 0, 0.0, 0.0, 0);
+    queue(&mut controller, "document_data", 0, 0, 0.0, 0.0, 0);
     controller.notify_model_updates().unwrap();
     let events: Vec<Event> = controller.events().collect();
     assert_eq!(events.len(), 3, "{events:?}");
@@ -184,8 +191,8 @@ fn dirty_notices_coalesce_into_one_record_per_object() {
     );
     assert_eq!(controller.counts().model_updates_outside, 0);
 
-    queue("source", source, 0, 0.0, 0.0, none);
-    queue("source", source, 1, 1.0, 1.0, none);
+    queue(&mut controller, "source", 1, 0, 0.0, 0.0, none);
+    queue(&mut controller, "source", 1, 1, 1.0, 1.0, none);
     controller.notify_model_updates().unwrap();
     let Some(Event::ModelUpdate(ModelUpdate::AudioSource { range, .. })) =
         controller.events().next()
@@ -199,13 +206,12 @@ fn dirty_notices_coalesce_into_one_record_per_object() {
 fn the_remains_unchanged_flags_of_coalesced_notices_intersect() {
     let plug = plug();
     let (_init, mut controller) = graph(&plug, services());
-    let source = host_ref("audio_source", 1);
     let both = (ContentUpdateFlags::NOTE_REMAINS_UNCHANGED
         | ContentUpdateFlags::TIMING_REMAINS_UNCHANGED)
         .bits();
     let one = ContentUpdateFlags::NOTE_REMAINS_UNCHANGED.bits();
-    queue("source", source, 0, 0.0, 0.0, both);
-    queue("source", source, 0, 0.0, 0.0, one);
+    queue(&mut controller, "source", 1, 0, 0.0, 0.0, both);
+    queue(&mut controller, "source", 1, 0, 0.0, 0.0, one);
     controller.notify_model_updates().unwrap();
     let Some(Event::ModelUpdate(ModelUpdate::AudioSource {
         remains_unchanged, ..

@@ -8,8 +8,13 @@
 //! struct the host hands it: a field is read only when `offset + size <= structSize`, otherwise the
 //! log prints `n/a` for it.
 //!
-//! It is configured only through the `ara_test_*` functions declared here. Its global state is
-//! single-threaded: call the functions one at a time, [`ara_test_reset`] first.
+//! Before a controller exists it is configured through the `ara_test_set_*` functions declared here
+//! (the factory, struct sizes, what a create answers, missing slots): an archive needs a controller. After
+//! that, what it does is configured only by the archive the host restores into it: a script of lines (see
+//! `c/ara_test_plugin.c`), which `store` writes back. Its global state is single-threaded for
+//! configuration and the log; the doors that call into the host (`ara_test_audio_read` and the like) read
+//! only what the controller's creation recorded and may be called from several threads.
+//! [`ara_test_reset`] first.
 //!
 //! The functions are the plug-in's test door, not an API: every one is `unsafe` to call (a raw
 //! pointer or a host ref goes in, the plug-in's globals are shared), and the C comments in
@@ -34,9 +39,6 @@ unsafe extern "C" {
     pub unsafe fn ara_test_set_transformation_flags(flags: ARAPlaybackTransformationFlags);
     /// The `structSize` the factory writes (0 is `sizeof`).
     pub unsafe fn ara_test_set_factory_struct_size(size: ARASize);
-    /// While on, the plug-in creates a reader through the host when access to a source is enabled and
-    /// destroys it when access is disabled or the source is destroyed, as a real plug-in does.
-    pub unsafe fn ara_test_hold_readers(on: i32);
     /// How many readers the plug-in holds now.
     pub unsafe fn ara_test_held_readers() -> i32;
     /// The `structSize` of the `ARADocumentControllerInterface` (0 is `sizeof`).
@@ -167,20 +169,14 @@ unsafe extern "C" {
     );
     /// `notifyDocumentDataChanged`.
     pub unsafe fn ara_test_notify_document_data(cref: usize);
-    /// Queues a notification the plug-in fires, in order and with the real model-update ref, from
-    /// inside its next `notifyModelUpdates` (the queue is then empty). `kind` is `analysis` (`arg` the
-    /// state, `a` the value), `source`, `modification`, `region` (`arg` is `has_range`, `a` and `b` the
-    /// range) or `document_data`.
-    pub unsafe fn ara_test_queue_notification(
-        kind: *const c_char,
-        host_ref: usize,
-        arg: i32,
-        a: f64,
-        b: f64,
-        flags: i32,
-    );
-    /// Empties the queue.
-    pub unsafe fn ara_test_queue_clear();
+    /// The reader ref the plug-in holds in slot `index` (0 when none): the one it created through the host when
+    /// access was enabled while its archive said `hold_readers 1`.
+    pub unsafe fn ara_test_held_reader(index: i32) -> usize;
+    /// The archive ref the plug-in saw in its last `store` or `restore` (0 before one): a late call uses it.
+    pub unsafe fn ara_test_stashed_archive_ref() -> usize;
+    /// A playback request to the host (`which`: 0 start, 1 stop, 2 position `a`, 3 cycle range `a` and `b`, 4
+    /// enable cycle when `a` is non-zero), with the real playback controller ref when `cref` is 0.
+    pub unsafe fn ara_test_playback(cref: usize, which: i32, a: f64, b: f64);
     /// Whether the host gave a content access controller.
     pub unsafe fn ara_test_content_present() -> i32;
     /// Whether the host gave a playback controller.

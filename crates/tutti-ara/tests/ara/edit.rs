@@ -492,8 +492,8 @@ fn the_structs_the_host_fills_carry_the_size_of_the_fields_the_binding_writes() 
 #[test]
 fn a_clean_close_with_access_enabled_destroys_the_plug_ins_readers_first_and_counts_no_stale_ref() {
     let plug = plug();
-    unsafe { ara_test_hold_readers(1) };
     let (_init, mut controller) = graph(&plug);
+    configure(&mut controller, "hold_readers 1\n");
     controller.enable_samples_access(SOURCE).unwrap();
     assert_eq!(
         unsafe { ara_test_held_readers() },
@@ -550,24 +550,10 @@ fn a_pending_dirty_record_of_an_object_the_host_destroys_is_dropped_and_a_live_o
         )
         .unwrap();
     }
-    unsafe {
-        ara_test_queue_notification(
-            c"source".as_ptr(),
-            ara_test_host_ref(c"audio_source".as_ptr(), 1),
-            0,
-            0.0,
-            0.0,
-            0,
-        );
-        ara_test_queue_notification(
-            c"region".as_ptr(),
-            ara_test_host_ref(c"playback_region".as_ptr(), 1),
-            0,
-            0.0,
-            0.0,
-            0,
-        );
-    }
+    configure(
+        &mut controller,
+        "notify source 1 0 0 0 0\nnotify region 1 0 0 0 0\n",
+    );
     controller.notify_model_updates().unwrap();
     // The host destroys the region before it drains the events.
     {

@@ -73,7 +73,7 @@ jobs:
 
   # The notice words' wake protocol in tutti-clap's and tutti-vst3's `notifier.rs`, tutti-vst3's role holder
   # token, and tutti-clap's cookie epochs, thread-pool completion count and (with the drafts on) background
-  # state slot and scratch pool: their loom models check every interleaving of the shipped code.
+  # state slot and scratch pool, and tutti-ara's archive slot: their loom models check every interleaving of the shipped code.
   loom:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -87,6 +87,7 @@ jobs:
           key: loom
       - run: cargo test -p tutti-clap --release --lib --features unstable-drafts loom_ --locked
       - run: cargo test -p tutti-vst3 --release --lib loom_ --locked
+      - run: cargo test -p tutti-ara --release --lib loom_ --locked
 
   # The one job a branch rule requires: it fails when any job above did not succeed.
   result:

@@ -14,10 +14,12 @@ use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadId;
 use tutti_rt_panic::PanicCounter;
 
+use crate::archive::{Operation as ArchiveOperation, RestoreCycle};
 use crate::counts::Counters;
 use crate::error::{Error, ErrorKind};
 use crate::events::Pending;
 use crate::factory::{Companion, Factory, Initialized};
+use crate::slot::Guarded;
 use crate::table::{Handle, ObjectTable, Slab};
 use crate::value::{
     AudioModificationId, AudioSourceId, Generation, MusicalContextId, PersistentIdBuf,
@@ -173,6 +175,12 @@ pub(crate) struct Record {
     pub(crate) tables: Mutex<Tables>,
     pub(crate) pending: Mutex<Pending>,
     pub(crate) counters: Counters,
+    /// The archive of the `store` or `restore` in progress, lent to the callbacks (see [`crate::slot`]).
+    pub(crate) archive: Guarded<ArchiveOperation>,
+    /// What the restores of the open edit cycle did.
+    pub(crate) cycle: Mutex<RestoreCycle>,
+    /// Content readers the app holds open (`mem::forget` leaves them counted).
+    pub(crate) open_readers: AtomicU32,
     guard: PanicCounter<u64>,
     /// An edit cycle is open (or was left open by a forgotten guard).
     pub(crate) editing: AtomicBool,
@@ -216,6 +224,9 @@ impl Record {
             tables: Mutex::new(Tables::new()),
             pending: Mutex::new(Pending::default()),
             counters,
+            archive: Guarded::new(),
+            cycle: Mutex::new_initialized(RestoreCycle::default()),
+            open_readers: AtomicU32::new(0),
             guard,
             editing: AtomicBool::new(false),
             in_notify: AtomicBool::new(false),
@@ -245,6 +256,37 @@ impl Record {
                 fallback
             }
         }
+    }
+
+    /// As [`guarded`](Self::guarded) for a body that has no fallback: `None` when it panicked (counted).
+    pub(crate) fn try_guarded<R>(&self, body: impl FnOnce() -> R) -> Option<R> {
+        match self.guard.run(body) {
+            Ok(value) => Some(value),
+            Err(payload) => {
+                dispose(payload);
+                None
+            }
+        }
+    }
+
+    /// `Busy` while an edit cycle or a content reader is open: the calls that need the document idle.
+    pub(crate) fn ensure_idle(&self, call: &'static str) -> Result<(), Error> {
+        if self.editing() {
+            return Err(Error::new(ErrorKind::Busy, call, "an edit cycle is open"));
+        }
+        self.ensure_no_readers(call)
+    }
+
+    /// `Busy` while a content reader is open.
+    pub(crate) fn ensure_no_readers(&self, call: &'static str) -> Result<(), Error> {
+        if self.open_readers.load(Ordering::Acquire) != 0 {
+            return Err(Error::new(
+                ErrorKind::Busy,
+                call,
+                "a content reader is open: a guard was forgotten",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn instance(&self, call: &'static str) -> Result<&PluginInstance, Error> {

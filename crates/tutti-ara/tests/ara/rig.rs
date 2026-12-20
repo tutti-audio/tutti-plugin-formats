@@ -121,3 +121,23 @@ pub(crate) fn source_properties(id: &str) -> AudioSourceProperties<'_> {
         ChannelArrangement::Undefined,
     )
 }
+
+/// The bytes of an archive of the plug-in: `TARA1 <length>` at the start, the script at position 32 (see
+/// `c/ara_test_plugin.c`).
+pub(crate) fn archive(script: &str) -> Vec<u8> {
+    let mut bytes = format!("TARA1 {}\n", script.len()).into_bytes();
+    bytes.resize(32, 0);
+    bytes.extend_from_slice(script.as_bytes());
+    bytes
+}
+
+/// The archive id the plug-in's factory declares.
+pub(crate) const ARCHIVE_ID: &str = "org.example.ara-test.archive.v2";
+
+/// Configures the plug-in: once a controller exists its archive is the only way, so this restores `script` in one
+/// edit cycle.
+pub(crate) fn configure(controller: &mut DocumentController, script: &str) {
+    let mut archive = std::io::Cursor::new(archive(script));
+    let mut edit = controller.edit().unwrap();
+    edit.restore(&mut archive, pid(ARCHIVE_ID), None).unwrap();
+}

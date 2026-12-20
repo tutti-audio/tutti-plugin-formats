@@ -25,6 +25,8 @@ pub(crate) enum Kind {
     ControllerContent = 0x13,
     ControllerModelUpdate = 0x14,
     ControllerPlayback = 0x15,
+    /// The archive of a `store` or `restore` in progress: the generation of the archive slot.
+    Archive = 0x16,
 }
 
 impl Kind {
@@ -41,6 +43,7 @@ impl Kind {
             0x13 => Self::ControllerContent,
             0x14 => Self::ControllerModelUpdate,
             0x15 => Self::ControllerPlayback,
+            0x16 => Self::Archive,
             _ => return None,
         })
     }

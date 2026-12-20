@@ -591,6 +591,7 @@ name = "tutti-ara"
 version = "0.1.0"
 dependencies = [
  "bitflags",
+ "loom",
  "serde",
  "tracing",
  "trybuild",
