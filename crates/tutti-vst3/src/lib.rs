@@ -9,6 +9,12 @@
 //! host searches for `.vst3` bundles. Raw COM stays in the private
 //! `tutti-vst3-sys` layer.
 //!
+//! # Features
+//!
+//! - `serde`: `Serialize` and `Deserialize` for the plain data types.
+//! - `moduleinfo`: the `moduleinfo` module, which reads a bundle's `moduleinfo.json` (its classes, without
+//!   loading the module). It adds no dependency.
+//!
 //! # Trust
 //!
 //! A plugin is native code in the host's process: loading a module runs its initializers, and a plugin that
@@ -59,6 +65,8 @@ pub mod factory;
 pub mod host;
 pub mod id;
 pub mod module;
+#[cfg(feature = "moduleinfo")]
+pub mod moduleinfo;
 pub mod param_changes;
 pub mod plugin;
 pub mod process;
