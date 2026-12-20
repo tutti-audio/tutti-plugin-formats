@@ -559,6 +559,9 @@ impl ParamMod {
 /// One number of a [`TimeSignature`]: a positive `u16` (`tsig_num`, `tsig_denom`), so no value the header
 /// cannot carry, and no zero, is writable.
 ///
+/// It is a `u16` because `clap_event_transport` declares both fields `uint16_t`; `tutti_vst3`'s is an `i32`
+/// because VST3's `ProcessContext` declares `int32`.
+///
 /// # Examples
 ///
 /// ```
@@ -674,7 +677,8 @@ impl Tempo {
 ///
 /// The header (`events.h`) gives no order, but a loop that ends before it starts is no range, so
 /// [`new`](Self::new) refuses it; a plugin's transport event that carries one is refused. An empty loop
-/// (`start == end`), which hosts send as zeros, is a range.
+/// (`start == end`), which hosts send as zeros, is a range: `tutti_vst3`'s `LoopRange` has the same rule
+/// (`tutti_units::LoopRange` refuses an empty one, so it is not used).
 ///
 /// # Examples
 ///
@@ -730,6 +734,13 @@ impl<'de, T: serde::Deserialize<'de> + PartialOrd + Copy> serde::Deserialize<'de
 
 /// The beats timeline of the transport (`HAS_BEATS_TIMELINE`): the song position, the start and number of
 /// the current bar and the loop.
+///
+/// A position is a [`Beat`], which is a quarter note whatever the time signature. `events.h` says only
+/// "position in beats" (`song_pos_beats`) and "start pos of the current bar" (`bar_start`) and
+/// `fixedpoint.h` "beat time", and gives no unit; a beat is read as a quarter note, as VST3's
+/// `projectTimeMusic` (`tutti_vst3`'s `QuarterNotes`) and clap-wrapper, which copies one to the other, do.
+/// `QuarterNotes` is `tutti_vst3`'s own type, which this crate cannot name, so the same concept is a
+/// [`Beat`] here.
 ///
 /// # Examples
 ///
