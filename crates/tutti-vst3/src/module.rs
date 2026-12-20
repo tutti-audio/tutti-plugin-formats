@@ -27,7 +27,7 @@ use std::sync::{Arc, OnceLock};
 
 use libloading::Library;
 use tutti_rt_lock::Mutex;
-use tutti_rt_main_thread::MainThreadMarker;
+use tutti_rt_main_thread::{MainThreadId, MainThreadMarker};
 use tutti_vst3_sys::ComWrapper;
 use tutti_vst3_sys::Steinberg::IPluginFactory;
 
@@ -58,9 +58,11 @@ type ExitFn = unsafe extern "C" fn() -> bool;
 /// The loaded library, its factory and its exit hook.
 pub(crate) struct ModuleData {
     path: PathBuf,
+    main: MainThreadId,
     factory: NonNull<IPluginFactory>,
     exit: Option<ExitFn>,
     context: OnceLock<ComWrapper<FactoryContext>>,
+    context_given: std::sync::atomic::AtomicBool,
     library: Option<Library>,
 }
 
@@ -82,6 +84,15 @@ impl std::fmt::Debug for ModuleData {
 impl ModuleData {
     pub(crate) fn factory_ptr(&self) -> *mut IPluginFactory {
         self.factory.as_ptr()
+    }
+
+    /// The host context for `setHostContext`, the first time it is asked for; `None` after that: a module's
+    /// factory is given its context once, by the first `Factory` of the module.
+    pub(crate) fn host_context_once(&self) -> Option<&ComWrapper<FactoryContext>> {
+        (!self
+            .context_given
+            .swap(true, std::sync::atomic::Ordering::AcqRel))
+        .then(|| self.host_context())
     }
 
     pub(crate) fn host_context(&self) -> &ComWrapper<FactoryContext> {
@@ -151,8 +162,14 @@ impl Module {
     /// - [`ErrorKind::InvalidInput`]: the path is not UTF-8 or holds a NUL.
     pub fn open(main: MainThreadMarker, path: impl AsRef<Path>) -> Result<Module, Error> {
         drain_pending(main);
-        let path = std::fs::canonicalize(path.as_ref())
-            .map_err(|e| io_error(ErrorKind::Io, "the module path cannot be resolved", e))?;
+        let resolve = |path: &Path| {
+            std::fs::canonicalize(path)
+                .map_err(|e| io_error(ErrorKind::Io, "the module path cannot be resolved", e))
+        };
+        let given = resolve(path.as_ref())?;
+        // The slot is keyed by the library file, so a bundle's path and its binary's path share one load and
+        // one entry hook.
+        let path = resolve(&library_file(&given)?)?;
         let slot = Arc::clone(TABLE.lock().entry(path.clone()).or_insert_with(|| {
             Arc::new(PathSlot {
                 state: Mutex::new(SlotState {
@@ -170,7 +187,7 @@ impl Module {
                 slot: Arc::clone(&slot),
             });
         }
-        let data = match load(&path) {
+        let data = match load(&given, &path, main) {
             Ok(data) => data,
             Err(error) => {
                 drop(state);
@@ -188,13 +205,13 @@ impl Module {
         })
     }
 
-    /// The module's canonical path.
+    /// The module's canonical library file: the same for the bundle's path and its binary's path.
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.data.path
     }
 
-    /// The module's factory. The first use of a module's factory calls `setHostContext` with a static
+    /// The module's factory. The first `Factory` of a module calls `setHostContext` (once per module, never again) with a static
     /// context that answers `IHostApplication` only and carries no per-host state: a plugin that asks it
     /// for `IRunLoop` gets `kNoInterface` (the run loop reaches a plugin through its per-instance context).
     #[must_use]
@@ -240,7 +257,7 @@ impl Drop for Module {
         // SAFETY: `data` is taken once, here, and never used again.
         let data = unsafe { ManuallyDrop::take(&mut self.data) };
         // Last holder: the exit hook runs on the main thread, here or at the next main-thread call.
-        if MainThreadMarker::new().is_some() {
+        if data.main.is_current() {
             data.finish();
         } else {
             PENDING.lock().push(data);
@@ -324,8 +341,8 @@ mod cf {
 }
 
 /// Loads the library at `path`, runs its entry hook and takes its factory.
-fn load(path: &Path) -> Result<ModuleData, Error> {
-    let file = library_file(path)?;
+fn load(given: &Path, file: &Path, main: MainThreadMarker) -> Result<ModuleData, Error> {
+    let path = file;
     let (entry_name, exit_name, mandatory) = HOOKS;
     let _ = mandatory;
     #[cfg(unix)]
@@ -346,11 +363,11 @@ fn load(path: &Path) -> Result<ModuleData, Error> {
     #[cfg(not(unix))]
     let (library, handle): (Library, *mut c_void) = (
         // SAFETY: as above.
-        unsafe { Library::new(&file) }
+        unsafe { Library::new(file) }
             .map_err(|e| io_error(ErrorKind::Io, "the library could not be loaded", e))?,
         std::ptr::null_mut(),
     );
-    let _ = handle;
+    let _ = (handle, given);
     // The exit hook is resolved before the entry hook runs, so a module that lacks one never runs its entry.
     // SAFETY: the symbol's type is the SDK's `bool (*)()`.
     let exit = unsafe { library.get::<ExitFn>(exit_name) }.ok().map(|s| *s);
@@ -362,7 +379,11 @@ fn load(path: &Path) -> Result<ModuleData, Error> {
             .map(|entry| unsafe { entry(handle) });
     #[cfg(target_os = "macos")]
     let (_bundle, entry_result) = {
-        let bundle = cf::Bundle::new(path);
+        let bundle = cf::Bundle::new(if given.is_dir() {
+            given
+        } else {
+            file.ancestors().nth(3).unwrap_or(given)
+        });
         // SAFETY: the symbol's type is the SDK's `bool (*)(CFBundleRef)`.
         let r = unsafe { library.get::<unsafe extern "C" fn(*const c_void) -> bool>(entry_name) }
             .ok()
@@ -419,9 +440,11 @@ fn load(path: &Path) -> Result<ModuleData, Error> {
     };
     Ok(ModuleData {
         path: path.to_path_buf(),
+        main: main.thread(),
         factory,
         exit,
         context: OnceLock::new(),
+        context_given: std::sync::atomic::AtomicBool::new(false),
         library: Some(library),
     })
 }

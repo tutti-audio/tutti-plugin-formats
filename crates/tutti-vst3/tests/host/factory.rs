@@ -145,10 +145,12 @@ fn every_factory_of_a_module_gets_the_host_context_once_and_answers_the_same_cla
     let second = module.factory(marker()).class_infos().unwrap().len();
     assert_eq!((first, second), (4, 4));
     let contexts = lib.of_kind(kind::SET_HOST_CONTEXT);
-    assert!(
-        !contexts.is_empty(),
-        "the factory was given its host context"
+    assert_eq!(
+        contexts.len(),
+        1,
+        "the module's factory was given its host context once, by the first Factory"
     );
+    assert_eq!(contexts[0].a, 1, "the context was not null");
 }
 
 #[test]
@@ -179,17 +181,34 @@ fn a_path_is_a_bundle_or_the_library_itself() {
     let lib = Lib::new();
     let by_bundle = lib.open();
     let by_binary = Module::open(marker(), &lib.binary).unwrap();
-    assert_eq!(
-        by_bundle.path(),
-        std::fs::canonicalize(&lib.bundle).unwrap()
-    );
-    assert_eq!(
-        by_binary.path(),
-        std::fs::canonicalize(&lib.binary).unwrap()
-    );
+    let binary = std::fs::canonicalize(&lib.binary).unwrap();
+    assert_eq!(by_bundle.path(), binary, "a bundle is keyed by its binary");
+    assert_eq!(by_binary.path(), binary);
     for module in [&by_bundle, &by_binary] {
         assert_eq!(module.factory(marker()).class_infos().unwrap().len(), 4);
     }
+    let counts = lib.counts();
+    assert_eq!(
+        (counts.module_entry, counts.factory_created),
+        (1, 1),
+        "the bundle's path and its binary's path are one load: the entry hook ran once"
+    );
+}
+
+#[test]
+fn the_exit_hook_runs_when_the_last_holder_drops_on_the_hosts_main_thread() {
+    // The host's main thread is the one its marker names, not the OS's main thread.
+    let lib = Lib::new();
+    let module = lib.open();
+    let second = module.clone();
+    drop(module);
+    assert_eq!(lib.counts().module_exit, 0, "a holder is left");
+    drop(second);
+    assert_eq!(
+        lib.counts().module_exit,
+        1,
+        "the last drop on the marker's thread runs the exit hook at once"
+    );
 }
 
 #[test]

@@ -219,12 +219,12 @@ impl<'m> Factory<'m> {
         let factory = unsafe { tutti_vst3_sys::ComRef::from_raw_unchecked(raw) }.to_com_ptr();
         let factory2 = factory.cast::<IPluginFactory2>();
         let factory3 = factory.cast::<IPluginFactory3>();
-        if let Some(f3) = &factory3 {
-            let context = module.data.host_context();
-            if let Some(ctx) = context.as_com_ref::<tutti_vst3_sys::Steinberg::FUnknown>() {
-                // SAFETY: the context object lives as long as the module's slot.
-                unsafe { f3.setHostContext(ctx.as_ptr()) };
-            }
+        if let Some(f3) = &factory3
+            && let Some(context) = module.data.host_context_once()
+            && let Some(ctx) = context.as_com_ref::<tutti_vst3_sys::Steinberg::FUnknown>()
+        {
+            // SAFETY: the context object lives as long as the module's slot.
+            unsafe { f3.setHostContext(ctx.as_ptr()) };
         }
         Self {
             module,
