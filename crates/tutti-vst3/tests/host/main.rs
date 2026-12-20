@@ -7,6 +7,7 @@
 //! (`cargo build -p tutti-vst3-test-plugin`).
 
 mod alloc_count;
+mod auto_traits;
 mod blocks;
 mod buses;
 mod context_menu;

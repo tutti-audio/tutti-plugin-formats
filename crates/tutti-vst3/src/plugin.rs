@@ -2208,7 +2208,10 @@ impl<S: Main> Plugin<S> {
 
 // ---- the audio thread ----
 
-/// The audio-thread half of an activated plugin: `Send`, holds nothing of the app's and nothing main-thread.
+/// The audio-thread half of an activated plugin: `Send` and `Sync`, holds nothing of the app's and nothing
+/// main-thread. `Sync` so the counters ([`refused_events`](Self::refused_events), [`is_processing`](Self::is_processing),
+/// ...) read from any thread through `&self`; the role itself is taken with `&mut self`
+/// ([`enter`](Self::enter)), so one holder at a time. See the crate docs' [Threads](crate#threads) section.
 ///
 /// A `Processor` that outlives its [`Plugin`] answers [`ErrorKind::Gone`]. Dropping it while the [`Plugin`]
 /// lives frees nothing and runs no app code. When it is the last holder (the `Plugin` is gone) dropping it

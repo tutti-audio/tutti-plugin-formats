@@ -306,8 +306,11 @@
 //! | Thread | Types | Rule |
 //! |---|---|---|
 //! | main | [`Host`](host::Host), [`Plugin<S>`](plugin::Plugin), every extension view, the errors that hand a plugin back | `!Send` and `!Sync`. [`Module::open`](module::Module::open), [`Module::factory`](module::Module::factory) and [`Host::new`](host::Host::new) take a [`MainThreadMarker`](tutti_rt_main_thread::MainThreadMarker); every other main-thread call goes through a `Plugin` made with them |
-//! | audio | [`Processor`](plugin::Processor) (`Send`: it moves to the callback) and the [`AudioThread`](plugin::AudioThread) it hands out | one holder at a time; `AudioThread` is `!Send` |
-//! | any | [`Module`](module::Module) (`Send + Sync`), [`Error`], the plain data records | `Send`, `Sync` where the item's rustdoc says so |
+//! | audio | [`Processor`](plugin::Processor) (`Send + Sync`: it moves to the callback, and its counters read from any thread) and the [`AudioThread`](plugin::AudioThread) it hands out | one holder at a time; `AudioThread` is `!Send` and `!Sync`. A block's [`Process`](process::Process), an [`OutEvents`](process::OutEvents) and a [`DataJob`](ext::data_exchange::DataJob) are `Send` and `!Sync`: they move to the thread that uses them |
+//! | any | [`Module`](module::Module), [`Error`], [`Edits`](plugin::Edits), the plain data records (events, buffers, infos, ids) | `Send + Sync` |
+//!
+//! `tests/host/auto_traits.rs` pins the table type by type: a change of any row fails there. [`Factory`](factory::Factory)
+//! and its [`ClassInfos`](factory::ClassInfos) walk are `!Send` and `!Sync` with the module's main thread.
 //!
 //! A [`MainThreadMarker`](tutti_rt_main_thread::MainThreadMarker) is the proof that the calling thread is the
 //! main thread. Make it where the app's main-thread code starts, with
