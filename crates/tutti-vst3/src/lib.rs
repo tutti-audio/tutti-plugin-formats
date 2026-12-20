@@ -36,10 +36,11 @@
 //! `tutti-rt` crates.
 //!
 //! The edit controller is [`ext::controller`] (parameters), the state is [`ext::state`] and the connection
-//! between the plugin's halves is [`ext::messaging`]. The editor is [`ext::gui`]. The units and programs are [`ext::unit`], the note expressions, key switches and physical UI [`ext::note_expression`], the MIDI mapping and MIDI learn [`ext::midi_mapping`]; the channel context, the XML representation, the automation state and the other small controller interfaces are [`ext::channel_context`], [`ext::representation`], [`ext::automation_state`] and [`ext::param_names`]. The data exchange arrives in a later piece.
+//! between the plugin's halves is [`ext::messaging`]. The editor is [`ext::gui`]. The units and programs are [`ext::unit`], the note expressions, key switches and physical UI [`ext::note_expression`], the MIDI mapping and MIDI learn [`ext::midi_mapping`]; the channel context, the XML representation, the automation state and the other small controller interfaces are [`ext::channel_context`], [`ext::representation`], [`ext::automation_state`], [`ext::prefetch`] and [`ext::param_names`]. The data exchange arrives in a later piece.
 
 pub use keyboard_types;
 pub use raw_window_handle;
+pub use rgb;
 pub use tutti_buffers;
 pub use tutti_events;
 pub use tutti_midi1;

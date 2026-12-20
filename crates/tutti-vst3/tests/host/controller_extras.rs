@@ -5,12 +5,14 @@ use std::io::Cursor;
 use std::num::NonZeroU32;
 
 use tutti_units::ParamId;
-use tutti_vst3::ext::automation_state::{AutomationState, Prefetchable};
-use tutti_vst3::ext::channel_context::{Argb, ChannelContext, ChannelPluginLocation};
+use tutti_vst3::ext::automation_state::AutomationState;
+use tutti_vst3::ext::channel_context::{ChannelContext, ChannelPluginLocation};
 use tutti_vst3::ext::param_names::function_name;
+use tutti_vst3::ext::prefetch::Prefetchable;
 use tutti_vst3::ext::representation::RepresentationInfo;
 use tutti_vst3::id::UnitId;
 use tutti_vst3::plugin::{Inactive, Plugin};
+use tutti_vst3::rgb::RGBA8;
 use tutti_vst3::{ErrorKind, Operation};
 use tutti_vst3_sys::Steinberg::kResultOk;
 use tutti_vst3_test_plugin::{
@@ -60,7 +62,7 @@ fn full() -> ChannelContext {
         .with_uid("uid-é")
         .with_runtime_id(-5)
         .with_name("Lead Vocal")
-        .with_color(Argb::new(0xFF, 0x10, 0x20, 0x30))
+        .with_color(RGBA8::new(0x10, 0x20, 0x30, 0xFF))
         .with_index(nz(2), "Input", nz(1))
         .with_image(vec![0x89, b'P', b'N', b'G'])
         .with_location(ChannelPluginLocation::Panner)
@@ -92,6 +94,39 @@ fn the_plugin_reads_every_key_of_the_channel_context_with_the_lengths() {
         [(4, f64::from(0x89))]
     );
     assert_eq!(lib.extra_received().unwrap(), [0x89, b'P', b'N', b'G']);
+}
+
+#[test]
+fn a_text_over_127_units_is_cut_for_a_small_buffer_and_the_length_key_says_the_whole() {
+    let (lib, mut p) = with(extra_ext::INFO_LISTENER, 0);
+    let name = "n".repeat(200);
+    p.channel_context()
+        .unwrap()
+        .set(&ChannelContext::new().with_name(name))
+        .unwrap();
+    let records = lib.of_kind(kind::EXTRA_CALL);
+    assert_eq!(
+        pick(&records, extra_call::CHANNEL_INT),
+        [(2, 200.0)],
+        "channel name length is the UTF-16 units of the whole"
+    );
+    assert_eq!(
+        texts(&lib),
+        ["n".repeat(127)],
+        "a 128-unit buffer takes 127"
+    );
+}
+
+#[test]
+fn an_astral_character_is_two_units_in_the_text_and_in_its_length_key() {
+    let (lib, mut p) = with(extra_ext::INFO_LISTENER, 0);
+    p.channel_context()
+        .unwrap()
+        .set(&ChannelContext::new().with_name("a\u{1F600}b"))
+        .unwrap();
+    let records = lib.of_kind(kind::EXTRA_CALL);
+    assert_eq!(pick(&records, extra_call::CHANNEL_INT), [(2, 4.0)]);
+    assert_eq!(texts(&lib), ["a\u{1F600}b"]);
 }
 
 #[test]
@@ -130,20 +165,23 @@ fn a_plugin_that_refuses_the_context_is_refused() {
 }
 
 #[test]
-fn a_list_the_plugin_keeps_is_inert_after_the_call_and_parked_not_freed() {
+fn a_list_the_plugin_keeps_stays_readable_and_is_parked_not_freed() {
     let (lib, mut p) = with(extra_ext::INFO_LISTENER, extra_fault::CHANNEL_KEEP);
     p.channel_context().unwrap().set(&full()).unwrap();
     assert_eq!(p.parked_objects(), 1, "the plugin took a reference");
-    assert_ne!(
-        lib.extra_kept(0),
-        kResultOk,
-        "the list refuses once the call is over"
-    );
+    assert_eq!(lib.extra_kept(0), kResultOk, "the kept list still answers");
+    assert_eq!(lib.extra_kept(2), 2, "with the channel index it was given");
+    // A later context is another list: the kept one is never taken back or changed.
+    p.channel_context()
+        .unwrap()
+        .set(&ChannelContext::new().with_index(nz(7), "Input", nz(1)))
+        .unwrap();
+    assert_eq!(p.parked_objects(), 2);
+    assert_eq!(lib.extra_kept(2), 7, "the plugin now keeps the second list");
     assert_eq!(lib.extra_kept(1), 0);
-    assert_eq!(p.parked_objects(), 1);
     for round in 0..20u64 {
         p.channel_context().unwrap().set(&full()).unwrap();
-        assert_eq!(p.parked_objects(), 2 + round);
+        assert_eq!(p.parked_objects(), 3 + round);
     }
 }
 
@@ -217,7 +255,8 @@ fn another_refusal_is_an_error() {
 fn a_field_the_header_cannot_hold_is_the_apps_error_and_the_plugin_is_not_called() {
     let (lib, mut p) = with(extra_ext::XML, 0);
     let view = p.xml_representation().unwrap();
-    for bad in ["é".to_owned(), "a\0b".to_owned(), "x".repeat(64)] {
+    // 32 `é` are 64 bytes: the field holds 63 and the NUL.
+    for bad in ["a\0b".to_owned(), "x".repeat(64), "é".repeat(32)] {
         let e = view
             .write(&RepresentationInfo::new(bad), &mut Cursor::new(Vec::new()))
             .unwrap_err();
@@ -226,6 +265,11 @@ fn a_field_the_header_cannot_hold_is_the_apps_error_and_the_plugin_is_not_called
     let ok = RepresentationInfo::new("x".repeat(63));
     assert!(view.write(&ok, &mut Cursor::new(Vec::new())).unwrap());
     assert_eq!(calls(&lib, extra_call::XML).len(), 1);
+    let _ = texts(&lib);
+    // The field is bytes (`char8`), not ASCII: UTF-8 that fits is passed on whole.
+    let moebius = RepresentationInfo::new("Möbius").with_name("é".repeat(31));
+    assert!(view.write(&moebius, &mut Cursor::new(Vec::new())).unwrap());
+    assert_eq!(texts(&lib)[..2], ["Möbius".to_owned(), "é".repeat(31)]);
 }
 
 // ---- the automation state ----
@@ -315,11 +359,13 @@ fn a_parameter_is_found_by_its_function_in_its_unit() {
             .unwrap(),
         None
     );
+    let e = view
+        .param_for_function(UnitId::ROOT, function_name::RANDOMIZE)
+        .unwrap_err();
     assert_eq!(
-        view.param_for_function(UnitId::ROOT, function_name::RANDOMIZE)
-            .unwrap(),
-        None,
-        "kResultOk with kNoParamId is none"
+        (e.operation(), e.kind()),
+        (Operation::ParamFunction, ErrorKind::Malformed),
+        "kResultOk with kNoParamId contradicts itself"
     );
     assert_eq!(calls(&lib, extra_call::FUNCTION_NAME).len(), 4);
     assert_eq!(texts(&lib)[0], "Comp:GainReduction");

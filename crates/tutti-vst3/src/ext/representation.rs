@@ -99,11 +99,11 @@ impl RepresentationInfo {
             (&mut raw.version, &self.version),
             (&mut raw.host, &self.host),
         ] {
-            if !text.is_ascii() || text.len() > MAX_FIELD_LEN || text.contains('\0') {
+            if text.len() > MAX_FIELD_LEN || text.contains('\0') {
                 return Err(Error::new(
                     Operation::XmlRepresentation,
                     ErrorKind::InvalidInput,
-                    "a representation field is not ASCII, holds a NUL or is longer than 63 bytes",
+                    "a representation field holds a NUL or is longer than 63 bytes",
                 ));
             }
             for (slot, byte) in field.iter_mut().zip(text.bytes()) {
@@ -152,7 +152,7 @@ impl<'a, C: Main> PluginXmlRepresentation<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`], without calling the plugin, for a field of `info` that is not ASCII, has
+    /// [`ErrorKind::InvalidInput`], without calling the plugin, for a field of `info` that has
     /// a NUL or is longer than [`MAX_FIELD_LEN`] bytes; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for `out`;
     /// [`ErrorKind::Malformed`] when the plugin misuses the stream; [`ErrorKind::Refused`] for any other answer
     /// but `kResultOk` and `kResultFalse`.

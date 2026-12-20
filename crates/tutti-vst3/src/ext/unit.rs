@@ -39,7 +39,8 @@
 //! A record is checked as the SDK's validator checks it (`testsuite/unit/`), and never repaired: an
 //! [`ErrorKind::Malformed`] error says the plugin broke the header. A unit has a non-negative id, no other unit
 //! has it, a parent that is not itself, a program list id not below `-1`, and a name unless it is the root;
-//! the unit without a parent is the root and its id is 0. A table the plugin counts as negative, or the units
+//! the unit without a parent is the root and its id is 0 (the header's `kNoParentUnitId` is "for the root unit";
+//! the SDK's validator does not check this one, the binding does). A table the plugin counts as negative, or the units
 //! as zero (the root is the component itself, so "getUnitCount must return 1 at least"), is one
 //! `Err` item. A program list has a non-negative, unique id, a name and a count that is not negative; a program
 //! has a name.
@@ -49,7 +50,7 @@
 //! Every call fails with [`Operation::Units`], [`Operation::Programs`], [`Operation::ProgramDataSave`] or
 //! [`Operation::ProgramDataLoad`]. [`ErrorKind::Refused`] is the plugin's answer, [`ErrorKind::Malformed`] the
 //! plugin breaking a rule, [`ErrorKind::InvalidInput`] the app's argument (an index that does not fit an
-//! `int32`, a text with a NUL, a blob over [`MAX_BLOB_LEN`](crate::ext::state::MAX_BLOB_LEN)), and
+//! `int32`, a text with a NUL, a blob over [`MAX_PROGRAM_DATA_LEN`]), and
 //! [`ErrorKind::NotFound`] a list the plugin does not have.
 //!
 //! # Examples
@@ -82,10 +83,10 @@
 //! [`Operation::ProgramDataSave`]: crate::Operation::ProgramDataSave
 //! [`Operation::ProgramDataLoad`]: crate::Operation::ProgramDataLoad
 
+use std::collections::HashSet;
 use std::ffi::CString;
 use std::fmt;
 use std::io::{Read, Seek, Write};
-use std::iter::FusedIterator;
 use std::marker::PhantomData;
 
 use tutti_midi1::channel_voice::NoteNumber;
@@ -98,8 +99,9 @@ use tutti_vst3_sys::Steinberg::tresult;
 
 use crate::bus::{Direction, MediaType};
 use crate::error::{Error, ErrorKind, Operation};
+use crate::events::BusChannel;
 use crate::ext::io::{self, Reasons};
-use crate::ext::walk::{MAX_ITEMS, Walk, checked_count, index_raw};
+use crate::ext::walk::{MAX_ITEMS, Reader, Source, checked_count, index_raw, walk_type};
 use crate::id::{ProgramListId, UnitId};
 use crate::plugin::{Main, Parts, direction_raw, media_raw};
 use crate::text::field;
@@ -108,6 +110,10 @@ use crate::tresult::{Reading, only_ok, read, refusal};
 mod values;
 
 pub use values::{attributes, musical_character, musical_instrument, musical_style};
+
+/// The most bytes of one program's or unit's data a call reads from the app's reader: 16 MiB. A preset is
+/// small next to a state (`MAX_BLOB_LEN`, 256 MiB), and the reader is read to memory before the plugin is called.
+pub const MAX_PROGRAM_DATA_LEN: usize = 16 << 20;
 
 /// A unit of the plugin (`UnitInfo`): a node of its structure tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -261,6 +267,58 @@ fn decode_list(raw: &RawList) -> Result<ProgramListInfo, Error> {
     })
 }
 
+walk_type! {
+    /// The units of a [`PluginUnits`]: see [`PluginUnits::units`].
+    Units over PluginUnits with HashSet<UnitId> => UnitInfo
+}
+
+impl<C: Main> Source for Reader<'_, PluginUnits<'_, C>, HashSet<UnitId>> {
+    type Item = UnitInfo;
+
+    fn read(&mut self, index: usize) -> Result<UnitInfo, Error> {
+        let unit = decode_unit(&self.view.unit_raw(index)?)?;
+        if !self.state.insert(unit.id) {
+            return Err(units_malformed("two units have the same id"));
+        }
+        Ok(unit)
+    }
+}
+
+walk_type! {
+    /// The program lists of a [`PluginUnits`]: see [`PluginUnits::program_lists`].
+    ProgramLists over PluginUnits with HashSet<ProgramListId> => ProgramListInfo
+}
+
+impl<C: Main> Source for Reader<'_, PluginUnits<'_, C>, HashSet<ProgramListId>> {
+    type Item = ProgramListInfo;
+
+    fn read(&mut self, index: usize) -> Result<ProgramListInfo, Error> {
+        let list = decode_list(&self.view.list_raw(index)?)?;
+        if !self.state.insert(list.id) {
+            return Err(programs_malformed("two program lists have the same id"));
+        }
+        Ok(list)
+    }
+}
+
+walk_type! {
+    /// The programs of one list of a [`PluginUnits`]: see [`PluginUnits::programs`].
+    Programs over PluginUnits with ProgramListId => ProgramInfo
+}
+
+impl<C: Main> Source for Reader<'_, PluginUnits<'_, C>, ProgramListId> {
+    type Item = ProgramInfo;
+
+    fn read(&mut self, index: usize) -> Result<ProgramInfo, Error> {
+        let index = u32::try_from(index).unwrap_or(u32::MAX);
+        let name = self.view.name_raw(self.state, index)?;
+        if name.is_empty() {
+            return Err(programs_malformed("a program has no name"));
+        }
+        Ok(ProgramInfo::new(index, name))
+    }
+}
+
 /// The units and programs of the plugin (`IUnitInfo`): the view [`Plugin::units`](crate::plugin::Plugin::units)
 /// gives. The module docs are the guide.
 ///
@@ -315,9 +373,10 @@ impl<'a, C: Main> PluginUnits<'a, C> {
 
     /// The units, in the plugin's order, as owned copies.
     ///
-    /// The iterator knows its length (`getUnitCount`, read once), is fused, and checks each record (see the
-    /// [module docs](self#values-from-the-plugin)). A unit that breaks a rule is an `Err` item and the walk goes
-    /// on; a plugin that cannot describe an index it counted is one `Err` item and the end of the walk.
+    /// The iterator knows its length (`getUnitCount`, read once), is fused and clones, and checks each record
+    /// (see the [module docs](self#values-from-the-plugin)). An item that fails is that item's `Err` and the
+    /// walk goes on, so `len()` stays the count; a caller that wants every readable unit skips the errors
+    /// (`filter_map(Result::ok)`).
     ///
     /// # Errors
     ///
@@ -326,18 +385,9 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     /// its program list id is below `-1`, its name is not text or empty (the root's may be empty), or it has
     /// no parent and an id other than 0; [`ErrorKind::Refused`] when the plugin answers other than `kResultOk`
     /// for an index below its count.
-    pub fn units(
-        &self,
-    ) -> impl ExactSizeIterator<Item = Result<UnitInfo, Error>> + FusedIterator + '_ {
-        let mut seen: Vec<UnitId> = Vec::new();
-        Walk::new(Operation::Units, self.unit_count(), move |index| {
-            let unit = decode_unit(&self.unit_raw(index)?)?;
-            if seen.contains(&unit.id) {
-                return Err(units_malformed("two units have the same id"));
-            }
-            seen.push(unit.id);
-            Ok(unit)
-        })
+    #[must_use]
+    pub fn units(&self) -> Units<'_, 'a, C> {
+        Units::new(Operation::Units, self.unit_count(), self, HashSet::new())
     }
 
     /// The unit `id`, found by a scan; `None` when the plugin has none. A unit whose record cannot be read is
@@ -393,18 +443,9 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     /// end), or the list's id is negative or an earlier list's, its name is not text or empty, or its program
     /// count is negative; [`ErrorKind::Refused`] when the plugin answers other than `kResultOk` for an index
     /// below its count.
-    pub fn program_lists(
-        &self,
-    ) -> impl ExactSizeIterator<Item = Result<ProgramListInfo, Error>> + FusedIterator + '_ {
-        let mut seen: Vec<ProgramListId> = Vec::new();
-        Walk::new(Operation::Programs, self.list_count(), move |index| {
-            let list = decode_list(&self.list_raw(index)?)?;
-            if seen.contains(&list.id) {
-                return Err(programs_malformed("two program lists have the same id"));
-            }
-            seen.push(list.id);
-            Ok(list)
-        })
+    #[must_use]
+    pub fn program_lists(&self) -> ProgramLists<'_, 'a, C> {
+        ProgramLists::new(Operation::Programs, self.list_count(), self, HashSet::new())
     }
 
     /// The program list `id`, found by a scan; `None` when the plugin has none.
@@ -428,7 +469,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     /// The programs of the list `list`: one item per program, the length the list's `program_count`.
     ///
     /// Each item is read when it is asked for. The count is a snapshot: a plugin whose list shrank answers
-    /// `kResultFalse` for an index it counted, and the item is an `Err` after which the walk ends.
+    /// `kResultFalse` for an index it counted, and that item is an `Err`; the walk goes on.
     ///
     /// # Errors
     ///
@@ -436,11 +477,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     /// [`program_list`](Self::program_list) is, or when the count is above one million. An item is
     /// [`ErrorKind::Refused`] when the plugin answers other than `kResultOk`, and [`ErrorKind::Malformed`]
     /// when the name is not text or empty.
-    pub fn programs(
-        &self,
-        list: ProgramListId,
-    ) -> Result<impl ExactSizeIterator<Item = Result<ProgramInfo, Error>> + FusedIterator + '_, Error>
-    {
+    pub fn programs(&self, list: ProgramListId) -> Result<Programs<'_, 'a, C>, Error> {
         let info = self.program_list(list)?.ok_or_else(|| {
             Error::new(
                 Operation::Programs,
@@ -453,16 +490,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
             MAX_ITEMS,
             "a program list counted more programs than a host lists",
         );
-        Ok(Walk::new(Operation::Programs, count, move |index| {
-            let name = self.name_raw(list, u32::try_from(index).unwrap_or(u32::MAX))?;
-            if name.is_empty() {
-                return Err(programs_malformed("a program has no name"));
-            }
-            Ok(ProgramInfo::new(
-                u32::try_from(index).unwrap_or(u32::MAX),
-                name,
-            ))
-        }))
+        Ok(Programs::new(Operation::Programs, count, self, list))
     }
 
     /// `getProgramName`: the plugin's answer and the text it wrote.
@@ -614,10 +642,11 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         media: MediaType,
         direction: Direction,
         bus: u32,
-        channel: u16,
+        channel: BusChannel,
     ) -> Result<Option<UnitId>, Error> {
         let op = Operation::Units;
         let bus = index_raw(op, bus)?;
+
         let mut unit = 0;
         // SAFETY: `[UI-thread & (Initialized | Connected)]`; `unit` is the plugin's out-parameter.
         let r = unsafe {
@@ -625,7 +654,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
                 media_raw(media) as _,
                 direction_raw(direction) as _,
                 bus,
-                i32::from(channel),
+                i32::from(channel.get()),
                 &mut unit,
             )
         };
@@ -645,7 +674,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] for an index that does not fit an `int32` or a blob over
-    /// [`MAX_BLOB_LEN`](crate::ext::state::MAX_BLOB_LEN); [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for the
+    /// [`MAX_PROGRAM_DATA_LEN`]; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for the
     /// reader; [`ErrorKind::Refused`] for any answer but `kResultOk`.
     pub fn set_program_data(
         &mut self,
@@ -693,7 +722,7 @@ const LOAD_REASONS: Reasons = (
     "the reader panicked while the plugin loaded the data",
     "the plugin refused the data",
 );
-const TOO_LONG: &str = "the data is longer than MAX_BLOB_LEN";
+const TOO_LONG: &str = "the data is longer than MAX_PROGRAM_DATA_LEN";
 
 /// The data of the programs of a list (`IProgramListData`, on the component): the view
 /// [`Plugin::program_data`](crate::plugin::Plugin::program_data) gives.
@@ -762,7 +791,7 @@ impl<'a, C: Main> PluginProgramData<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] for an index that does not fit an `int32` or a blob over
-    /// [`MAX_BLOB_LEN`](crate::ext::state::MAX_BLOB_LEN); [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for
+    /// [`MAX_PROGRAM_DATA_LEN`]; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for
     /// the reader; [`ErrorKind::Refused`] for any answer but `kResultOk`.
     pub fn load(
         &mut self,

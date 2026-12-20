@@ -42,7 +42,8 @@ use tutti_vst3_sys::Steinberg::Vst::{
     String128, TChar, UnitID, UnitInfo,
 };
 use tutti_vst3_sys::Steinberg::{
-    FIDString, IBStream, IBStreamTrait, TUID, kInvalidArgument, kResultFalse, kResultOk, tresult,
+    FIDString, IBStream, IBStreamTrait, TUID, kInternalError, kInvalidArgument, kResultFalse,
+    kResultOk, tresult,
 };
 
 use crate::object::Info;
@@ -109,8 +110,8 @@ pub mod extra_fault {
     pub const UNIT_LIST_BELOW_MINUS_ONE: u64 = 1 << 9;
     /// Unit 2's name has an unpaired surrogate.
     pub const UNIT_NAME_SURROGATE: u64 = 1 << 10;
-    /// `getUnitInfo` of the last index answers `kResultFalse`.
-    pub const UNIT_LAST_FALSE: u64 = 1 << 11;
+    /// `getUnitInfo` of index 1 answers `kResultFalse`.
+    pub const UNIT_MIDDLE_FALSE: u64 = 1 << 11;
     /// `getProgramListCount` answers -1.
     pub const LIST_COUNT_NEGATIVE: u64 = 1 << 12;
     /// List 2 has the id 1, which list 1 has.
@@ -123,8 +124,8 @@ pub mod extra_fault {
     pub const LIST_NEGATIVE_ID: u64 = 1 << 16;
     /// Program 1 of list 1 has an empty name.
     pub const PROGRAM_NO_NAME: u64 = 1 << 17;
-    /// `getProgramName` of the last program of list 1 answers `kResultFalse`.
-    pub const PROGRAM_LAST_FALSE: u64 = 1 << 18;
+    /// `getProgramName` of program 1 of list 1 answers `kResultFalse`.
+    pub const PROGRAM_MIDDLE_FALSE: u64 = 1 << 18;
     /// `getSelectedUnit` answers -4.
     pub const SELECTED_NEGATIVE: u64 = 1 << 19;
     /// `getUnitByBus` answers `kResultOk` with the unit -4.
@@ -145,8 +146,8 @@ pub mod extra_fault {
     pub const NE_STEP_NEGATIVE: u64 = 1 << 27;
     /// Expression 1's associated parameter id is 0x80000001.
     pub const NE_ASSOCIATED_ID_HIGH: u64 = 1 << 28;
-    /// `getNoteExpressionInfo` of the last index answers `kResultFalse`.
-    pub const NE_LAST_FALSE: u64 = 1 << 29;
+    /// `getNoteExpressionInfo` of index 1 answers `kResultFalse`.
+    pub const NE_MIDDLE_FALSE: u64 = 1 << 29;
     /// Expression 0's title has an unpaired surrogate.
     pub const NE_TITLE_SURROGATE: u64 = 1 << 30;
     /// `getNoteExpressionValueByString` writes 2.5 and answers `kResultOk`.
@@ -159,8 +160,8 @@ pub mod extra_fault {
     pub const KS_KEY_OUT_OF_RANGE: u64 = 1 << 34;
     /// Key switch 1 has the remapped key -5.
     pub const KS_REMAP_BELOW: u64 = 1 << 35;
-    /// `getKeyswitchInfo` of the last index answers `kResultFalse`.
-    pub const KS_LAST_FALSE: u64 = 1 << 36;
+    /// `getKeyswitchInfo` of index 1 answers `kResultFalse`.
+    pub const KS_MIDDLE_FALSE: u64 = 1 << 36;
     /// `getMidiControllerAssignment` of controller 1 answers `kResultOk` with the parameter id 0x80000001.
     pub const MAPPING_ID_HIGH: u64 = 1 << 37;
     /// `getNumMidi2ControllerAssignments` answers 2000000.
@@ -177,7 +178,7 @@ pub mod extra_fault {
     pub const M1_CONTROLLER_NEGATIVE: u64 = 1 << 43;
     /// MIDI 2.0 assignment 1 sets the reserved bit of its controller and nothing else is wrong.
     pub const M2_RESERVED_BIT: u64 = 1 << 44;
-    /// The MIDI learn calls answer `kResultFalse`.
+    /// The MIDI learn calls answer `kInternalError`.
     pub const LEARN_REFUSES: u64 = 1 << 45;
     /// `setChannelContextInfos` keeps a reference to the list (see `tutti_test_extra_kept`).
     pub const CHANNEL_KEEP: u64 = 1 << 46;
@@ -199,6 +200,13 @@ pub mod extra_fault {
     pub const FUNCTION_ID_HIGH: u64 = 1 << 54;
     /// `getCompatibleParamID` answers `kResultOk` with the parameter id 0x80000001.
     pub const REMAP_ID_HIGH: u64 = 1 << 55;
+    /// Every live MIDI input answers `kResultFalse`: the plugin is not learning.
+    pub const LEARN_FALSE: u64 = 1 << 56;
+    /// `getPhysicalUIMapping` answers `kInternalError` for bus 0 channel 0.
+    pub const PHYSICAL_REFUSES: u64 = 1 << 57;
+    /// The second `IMidiMapping2` MIDI 1.0 assignment has the controller number 130, the first one the
+    /// mapping does not carry.
+    pub const M1_CONTROLLER_OUT: u64 = 1 << 58;
 }
 
 /// The values of the `a` of an [`kind::EXTRA_CALL`] record.
@@ -308,7 +316,7 @@ pub(crate) fn denied(iid: &Guid) -> bool {
 /// Whether `iid` is one of the controller interfaces the instrument's component object answers (the gain
 /// component is not its own controller, so it does not).
 pub(crate) fn is_controller_only_of_component(iid: &Guid) -> bool {
-    *iid == IMidiMapping2::IID || *iid == IMidiLearn2::IID
+    *iid == IMidiMapping::IID || *iid == IMidiMapping2::IID || *iid == IMidiLearn2::IID
 }
 
 fn call(info: &Info, which: i64, b: i64, y: f64) {
@@ -383,7 +391,7 @@ pub(crate) mod unit_info {
         let Some(row) = usize::try_from(index).ok().and_then(|i| UNITS.get(i)) else {
             return kInvalidArgument;
         };
-        if fault(extra_fault::UNIT_LAST_FALSE) && index == UNITS.len() as i32 - 1 {
+        if fault(extra_fault::UNIT_MIDDLE_FALSE) && index == 1 {
             return kResultFalse;
         }
         let (mut id, mut parent, mut list, mut title) =
@@ -477,7 +485,7 @@ pub(crate) mod unit_info {
         };
         let title = match list {
             1 => {
-                if fault(extra_fault::PROGRAM_LAST_FALSE) && i == PRESETS.len() - 1 {
+                if fault(extra_fault::PROGRAM_MIDDLE_FALSE) && i == 1 {
                     return kResultFalse;
                 }
                 match PRESETS.get(i) {
@@ -712,7 +720,7 @@ pub(crate) mod notes {
         if bus != 0 || channel != 0 || !(0..3).contains(&index) {
             return kInvalidArgument;
         }
-        if fault(extra_fault::NE_LAST_FALSE) && index == 2 {
+        if fault(extra_fault::NE_MIDDLE_FALSE) && index == 1 {
             return kResultFalse;
         }
         let out = &mut *out;
@@ -788,7 +796,7 @@ pub(crate) mod notes {
         if id != 0 {
             return kResultFalse;
         }
-        let units = crate::text::read_z(string, 128);
+        let units = crate::text::read_z(string, 4096);
         let Ok(s) = String::from_utf16(&units) else {
             return kResultFalse;
         };
@@ -825,7 +833,7 @@ pub(crate) mod notes {
         if bus != 0 || channel != 0 || !(0..3).contains(&index) {
             return kInvalidArgument;
         }
-        if fault(extra_fault::KS_LAST_FALSE) && index == 2 {
+        if fault(extra_fault::KS_MIDDLE_FALSE) && index == 1 {
             return kResultFalse;
         }
         let out = &mut *out;
@@ -880,6 +888,9 @@ pub(crate) mod notes {
         if bus != 0 || channel != 0 {
             return kResultFalse;
         }
+        if fault(extra_fault::PHYSICAL_REFUSES) {
+            return kInternalError;
+        }
         let list = &*list;
         for i in 0..list.count as usize {
             let entry = &mut *list.map.add(i);
@@ -896,7 +907,7 @@ pub(crate) mod notes {
 /// `IMidiMapping`, `IMidiMapping2`, `IMidiLearn` and `IMidiLearn2`.
 ///
 /// `IMidiMapping` on the bus 0 (any channel 0 to 15): controller 1 is parameter 7, 128 (channel pressure) is
-/// 9, 129 (pitch bend) is 11 and 300 is 13; any other answers `kResultFalse`. `IMidiMapping2` for the input
+/// 9, 129 (pitch bend) is 11 and 127 is 13; any other answers `kResultFalse`. `IMidiMapping2` for the input
 /// direction: two MIDI 2.0 assignments, parameter 7 on bus 0, channel 0, registered bank 1 index 2, and
 /// parameter 9 on bus 0, channel 15, assignable bank 3 index 4; and two MIDI 1.0 assignments, parameter 7 on
 /// bus 0, channel 0, controller 1 and parameter 11 on bus 0, channel 1, controller 129; none for the output.
@@ -913,7 +924,7 @@ pub(crate) mod midi {
             1 => 7,
             128 => 9,
             129 => 11,
-            300 => 13,
+            127 => 13,
             _ => return kResultFalse,
         };
         kResultOk
@@ -1017,6 +1028,8 @@ pub(crate) mod midi {
                     channel: 1,
                     controller: if fault(extra_fault::M1_CONTROLLER_NEGATIVE) {
                         -3
+                    } else if fault(extra_fault::M1_CONTROLLER_OUT) {
+                        130
                     } else {
                         129
                     },
@@ -1028,6 +1041,8 @@ pub(crate) mod midi {
 
     fn learn_answer() -> tresult {
         if fault(extra_fault::LEARN_REFUSES) {
+            kInternalError
+        } else if fault(extra_fault::LEARN_FALSE) {
             kResultFalse
         } else {
             kResultOk
@@ -1142,6 +1157,14 @@ pub(crate) mod context {
             (1, Some(_)) => {
                 *kept = None;
                 0
+            }
+            (2, Some(list)) => {
+                let mut value = 0i64;
+                if list.0.getInt(c"channel index".as_ptr(), &mut value) == kResultOk {
+                    i32::try_from(value).unwrap_or(i32::MIN)
+                } else {
+                    i32::MIN
+                }
             }
             _ => -1000,
         }
@@ -1524,6 +1547,17 @@ macro_rules! extras_component {
                 }
                 unsafe fn setUnitData(&self, unitId: UnitID, data: *mut IBStream) -> tresult {
                     d::set_unit(&self.info, unitId, data)
+                }
+            }
+            impl IMidiMappingTrait for $t {
+                unsafe fn getMidiControllerAssignment(
+                    &self,
+                    busIndex: i32,
+                    channel: i16,
+                    midiControllerNumber: CtrlNumber,
+                    id: *mut ParamID,
+                ) -> tresult {
+                    $crate::extras::midi::assignment(busIndex, channel, midiControllerNumber, id)
                 }
             }
             impl IMidiMapping2Trait for $t {

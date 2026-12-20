@@ -6,15 +6,13 @@ use std::sync::Arc;
 use tutti_vst3_sys::Steinberg::{IBStream, tresult};
 
 use crate::error::{Error, Operation};
+use crate::ext::unit::MAX_PROGRAM_DATA_LEN;
 use crate::plugin::Parts;
 use crate::stream::{StreamHandle, WriteSeek, read_all};
 use crate::tresult::only_ok;
 
 /// What the three kinds of failure of a stream say, and a refusal.
 pub(crate) type Reasons = (&'static str, &'static str, &'static str);
-
-/// The most bytes of one blob a call reads from the app's reader: 256 MiB, as a state's.
-pub(crate) const MAX_BLOB_LEN: usize = crate::ext::state::MAX_BLOB_LEN;
 
 /// Runs `call` with a stream the plugin writes into `out`. The first failure of the stream is the error, else
 /// the plugin's answer is the value: the caller reads it.
@@ -48,9 +46,9 @@ pub(crate) fn save(
     only_ok(operation, answer, reasons.2)
 }
 
-/// Reads `reader` to its end (`MAX_BLOB_LEN` at most) before the plugin is called, then runs `call` with a
+/// Reads `reader` to its end (`MAX_PROGRAM_DATA_LEN` at most) before the plugin is called, then runs `call` with a
 /// stream that replays the bytes, so the plugin may seek in them and a failing reader leaves the plugin as it
-/// was. A blob over `MAX_BLOB_LEN` is `InvalidInput` with `too_long`. Only `kResultOk` is success.
+/// was. A blob over `MAX_PROGRAM_DATA_LEN` is `InvalidInput` with `too_long`. Only `kResultOk` is success.
 pub(crate) fn load(
     parts: &Parts<'_>,
     operation: Operation,
@@ -61,7 +59,7 @@ pub(crate) fn load(
 ) -> Result<(), Error> {
     let bytes = read_all(
         reader,
-        MAX_BLOB_LEN,
+        MAX_PROGRAM_DATA_LEN,
         operation,
         (reasons.0, reasons.1, too_long),
     )?;

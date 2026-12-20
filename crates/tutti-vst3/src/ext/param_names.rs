@@ -7,10 +7,10 @@
 //!
 //! # Errors
 //!
-//! [`ErrorKind::InvalidInput`], without calling the plugin, for a function
-//! name with a NUL; [`ErrorKind::Refused`] for an answer other than `kResultOk` and
-//! `kResultFalse`; [`ErrorKind::Malformed`] for a parameter id above
-//! `0x7FFFFFFF` that is not `kNoParamId`.
+//! [`ErrorKind::InvalidInput`], without calling the plugin, for a function name with a NUL (`param_for_function`
+//! only); [`ErrorKind::Refused`] for an answer other than `kResultOk` and `kResultFalse`;
+//! [`ErrorKind::Malformed`] for a `kResultOk` answer whose parameter id is above `0x7FFFFFFF` or `kNoParamId`:
+//! `kResultOk` means a parameter was found. `kResultFalse` is `Ok(None)`.
 
 use std::ffi::CString;
 use std::fmt;
@@ -21,6 +21,7 @@ use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::Vst::{
     IParameterFunctionName, IParameterFunctionNameTrait, IRemapParamID, IRemapParamIDTrait,
 };
+use tutti_vst3_sys::Steinberg::tresult;
 
 use crate::error::{Error, ErrorKind, Operation};
 use crate::id::{ClassId, UnitId, param_id};
@@ -54,17 +55,22 @@ pub mod function_name {
 /// The `kNoParamId` the header uses for "none".
 const NO_PARAM_ID: u32 = u32::MAX;
 
+/// The answer of a call that finds a parameter: `kResultOk` with the id, `kResultFalse` with none. The id of an
+/// `kResultOk` answer is a parameter's, so `kNoParamId` there contradicts the answer (the header's example
+/// answers `kResultOk` only for `paramID != kNoParamId`), as does any id above `0x7FFFFFFF`.
 fn answered(
     op: Operation,
-    r: i32,
+    r: tresult,
     id: u32,
     reason: &'static str,
 ) -> Result<Option<ParamId>, Error> {
     match read(r) {
-        Reading::Ok if id == NO_PARAM_ID => Ok(None),
-        Reading::Ok => param_id(id)
-            .map(Some)
-            .ok_or_else(|| Error::malformed(op, "the plugin gave a parameter id above 0x7FFFFFFF")),
+        Reading::Ok => param_id(id).map(Some).ok_or_else(|| {
+            Error::malformed(
+                op,
+                "the plugin answered kResultOk with a parameter id above 0x7FFFFFFF (or kNoParamId)",
+            )
+        }),
         Reading::False => Ok(None),
         _ => Err(refusal(op, r, reason)),
     }
@@ -97,11 +103,13 @@ impl<'a, C: Main> PluginParamFunction<'a, C> {
     }
 
     /// The parameter of the unit `unit` that has the function `function` (`getParameterIDFromFunctionName`);
-    /// `None` when the plugin answers `kResultFalse` or gives `kNoParamId`.
+    /// `None` when the plugin answers `kResultFalse`.
     ///
     /// # Errors
     ///
-    /// As the module docs say.
+    /// [`ErrorKind::InvalidInput`] for a `function` with a NUL (the plugin is not called);
+    /// [`ErrorKind::Refused`] for an answer other than `kResultOk` and `kResultFalse`;
+    /// [`ErrorKind::Malformed`] for a `kResultOk` answer with a parameter id above `0x7FFFFFFF` or `kNoParamId`.
     pub fn param_for_function(
         &self,
         unit: UnitId,
@@ -158,7 +166,8 @@ impl<'a, C: Main> PluginRemapParam<'a, C> {
     ///
     /// # Errors
     ///
-    /// As the module docs say.
+    /// [`ErrorKind::Refused`] for an answer other than `kResultOk` and `kResultFalse`;
+    /// [`ErrorKind::Malformed`] for a `kResultOk` answer with a parameter id above `0x7FFFFFFF` or `kNoParamId`.
     pub fn compatible_param(
         &self,
         replaced: &ClassId,
@@ -172,18 +181,11 @@ impl<'a, C: Main> PluginRemapParam<'a, C> {
             self.controller
                 .getCompatibleParamID(&tuid, old.get(), &mut id)
         };
-        match read(r) {
-            // The header: `newParamID` is "undefined" unless the answer is `kResultTrue`, and `kNoParamId` is a
-            // reading the answer already gave.
-            Reading::Ok => param_id(id).map(Some).ok_or_else(|| {
-                Error::malformed(op, "the plugin gave a parameter id above 0x7FFFFFFF")
-            }),
-            Reading::False => Ok(None),
-            _ => Err(refusal(
-                op,
-                r,
-                "the plugin refused to name the compatible parameter",
-            )),
-        }
+        answered(
+            op,
+            r,
+            id,
+            "the plugin refused to name the compatible parameter",
+        )
     }
 }

@@ -63,7 +63,7 @@ use crate::error::{
     ActivateError, CloseError, ConfigureError, DeactivateError, Error, ErrorKind, Operation,
 };
 use crate::events::{ContextRequirements, EventCapacity};
-use crate::ext::automation_state::{PluginAutomationState, PluginPrefetchable};
+use crate::ext::automation_state::PluginAutomationState;
 use crate::ext::channel_context::PluginChannelContext;
 use crate::ext::controller::PluginParams;
 use crate::ext::gui::{GuiEnv, GuiSlot, PluginGui};
@@ -71,6 +71,7 @@ use crate::ext::messaging::PluginMessaging;
 use crate::ext::midi_mapping::{PluginMidiLearn, PluginMidiMapping};
 use crate::ext::note_expression::{PluginKeyswitches, PluginNoteExpressions, PluginPhysicalUi};
 use crate::ext::param_names::{PluginParamFunction, PluginRemapParam};
+use crate::ext::prefetch::PluginPrefetchable;
 use crate::ext::representation::PluginXmlRepresentation;
 use crate::ext::state::PluginState;
 use crate::ext::unit::{PluginProgramData, PluginUnitData, PluginUnits};
@@ -1936,7 +1937,7 @@ impl<S: Main> Plugin<S> {
     }
 
     /// The plugin's prefetch support, `None` when its component has no `IPrefetchableSupport`. See
-    /// [`ext::automation_state`](crate::ext::automation_state).
+    /// [`ext::prefetch`](crate::ext::prefetch).
     pub fn prefetchable(&mut self) -> Option<PluginPrefetchable<'_, S>> {
         PluginPrefetchable::new(self.inner.parts())
     }

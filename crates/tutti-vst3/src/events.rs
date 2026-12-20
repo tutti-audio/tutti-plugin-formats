@@ -379,6 +379,30 @@ pub struct LegacyMidiCcOut {
 }
 
 impl LegacyMidiCcOut {
+    /// Program change (`kCtrlProgramChange`: "use `value` only"); the numbers from here on are the "extra for
+    /// kLegacyMIDICCOutEvent" of `ivstmidicontrollers.h`, which `IMidiMapping` never carries.
+    pub const PROGRAM_CHANGE: u8 = 130;
+    /// Polyphonic key pressure (`kCtrlPolyPressure`: `value` is the pitch, `value2` the pressure).
+    pub const POLY_PRESSURE: u8 = 131;
+    /// MIDI time code quarter frame (`kCtrlQuarterFrame`: `value` only).
+    pub const QUARTER_FRAME: u8 = 132;
+    /// Song select (`kSystemSongSelect`: `value` only).
+    pub const SONG_SELECT: u8 = 133;
+    /// Song position pointer (`kSystemSongPointer`: `value` is the LSB, `value2` the MSB).
+    pub const SONG_POINTER: u8 = 134;
+    /// Cable select (`kSystemCableSelect`: `value` only).
+    pub const CABLE_SELECT: u8 = 135;
+    /// Tune request (`kSystemTuneRequest`: `value` only).
+    pub const TUNE_REQUEST: u8 = 136;
+    /// MIDI clock start (`kSystemMidiClockStart`: `value` only).
+    pub const CLOCK_START: u8 = 137;
+    /// MIDI clock continue (`kSystemMidiClockContinue`: `value` only).
+    pub const CLOCK_CONTINUE: u8 = 138;
+    /// MIDI clock stop (`kSystemMidiClockStop`: `value` only).
+    pub const CLOCK_STOP: u8 = 139;
+    /// Active sensing (`kSystemActiveSensing`: `value` only).
+    pub const ACTIVE_SENSING: u8 = 140;
+
     /// A controller output.
     #[must_use]
     pub const fn new(control: u8, channel: i8, value: i8, value2: i8) -> Self {

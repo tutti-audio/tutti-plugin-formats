@@ -57,6 +57,7 @@
 //! [`Operation::Keyswitch`]: crate::Operation::Keyswitch
 //! [`Operation::PhysicalUi`]: crate::Operation::PhysicalUi
 
+use std::collections::HashSet;
 use std::fmt;
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
@@ -75,7 +76,9 @@ use tutti_vst3_sys::Steinberg::Vst::{
 
 use crate::error::{Error, ErrorKind, Operation};
 use crate::events::{BusChannel, NoteExpressionTypeId};
-use crate::ext::walk::{MAX_ITEMS, Walk, channel_raw, checked_count, index_raw};
+use crate::ext::walk::{
+    MAX_ITEMS, Reader, Source, channel_raw, checked_count, index_raw, walk_type,
+};
 use crate::id::{UnitId, param_id};
 use crate::plugin::{Main, Parts};
 use crate::text::field;
@@ -164,11 +167,7 @@ impl NoteExpressionInfo {
             short_title: String::new(),
             units: String::new(),
             unit: None,
-            value: ValueDescription::new(
-                Normalized::clamped(0.5),
-                Normalized::clamped(0.0),
-                Normalized::clamped(1.0),
-            ),
+            value: ValueDescription::new(literal(0.5), literal(0.0), literal(1.0)),
             associated_param: None,
             flags: NoteExpressionFlags::empty(),
         }
@@ -178,6 +177,27 @@ impl NoteExpressionInfo {
     #[must_use]
     pub fn with_flags(mut self, flags: NoteExpressionFlags) -> Self {
         self.flags = flags;
+        self
+    }
+
+    /// The expression with the short title `short_title`.
+    #[must_use]
+    pub fn with_short_title(mut self, short_title: impl Into<String>) -> Self {
+        self.short_title = short_title.into();
+        self
+    }
+
+    /// The expression with the units of its value `units` ("dB").
+    #[must_use]
+    pub fn with_units(mut self, units: impl Into<String>) -> Self {
+        self.units = units.into();
+        self
+    }
+
+    /// The expression sorted under the unit `unit`.
+    #[must_use]
+    pub fn with_unit(mut self, unit: Option<UnitId>) -> Self {
+        self.unit = unit;
         self
     }
 
@@ -297,6 +317,11 @@ impl PhysicalUiType {
             Self::Pressure => 2,
         }
     }
+}
+
+/// A value of `[0, 1]` written in this file.
+fn literal(x: f64) -> Normalized {
+    Normalized::new(x).unwrap()
 }
 
 fn malformed(op: Operation, reason: &'static str) -> Error {
@@ -432,8 +457,8 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
     /// The expressions of the channel `channel` of the event bus `bus`, in the plugin's order, as owned
     /// copies.
     ///
-    /// The iterator knows its length (the count, read once) and is fused. An item that breaks a rule is an
-    /// `Err` and the walk goes on; one the plugin declines to describe is an `Err` and the walk ends.
+    /// The iterator knows its length (the count, read once), is fused and clones. An item that fails is that
+    /// item's `Err` and the walk goes on, so `len()` stays the count.
     ///
     /// # Errors
     ///
@@ -443,14 +468,7 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
     /// id is below `-1`, a value is not in `[0, 1]`, its step count is negative, or its associated parameter
     /// is above `0x7FFFFFFF`; [`ErrorKind::Refused`] when the plugin answers other than `kResultOk` for an
     /// index below its count.
-    pub fn list(
-        &self,
-        bus: u32,
-        channel: BusChannel,
-    ) -> Result<
-        impl ExactSizeIterator<Item = Result<NoteExpressionInfo, Error>> + FusedIterator + '_,
-        Error,
-    > {
+    pub fn list(&self, bus: u32, channel: BusChannel) -> Result<Expressions<'_, 'a, C>, Error> {
         let op = Operation::NoteExpression;
         let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
         // SAFETY: `[UI-thread & Connected]`, a plain query.
@@ -460,36 +478,12 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
             MAX_ITEMS,
             "the plugin counted more note expressions than a host lists",
         );
-        let mut seen: Vec<NoteExpressionTypeId> = Vec::new();
-        Ok(Walk::new(op, count, move |index| {
-            // SAFETY: an all-zero `NoteExpressionTypeInfo` is valid plain data.
-            let mut raw: RawInfo = unsafe { std::mem::zeroed() };
-            // SAFETY: `[UI-thread & Connected]`; `raw` is the plugin's out-parameter.
-            let r = unsafe {
-                self.controller.getNoteExpressionInfo(
-                    bus,
-                    channel,
-                    i32::try_from(index).unwrap_or(i32::MAX),
-                    &mut raw,
-                )
-            };
-            if read(r) != Reading::Ok {
-                return Err(refusal(
-                    op,
-                    r,
-                    "the plugin has no note expression for an index below its count",
-                ));
-            }
-            let info = decode_expression(&raw)?;
-            if seen.contains(&info.type_id) {
-                return Err(malformed(
-                    op,
-                    "two note expressions of a channel have the same id",
-                ));
-            }
-            seen.push(info.type_id);
-            Ok(info)
-        }))
+        Ok(Expressions::new(
+            op,
+            count,
+            self,
+            (bus, channel, HashSet::new()),
+        ))
     }
 
     /// The text of the value `value` of the expression `id` on a channel (`getNoteExpressionStringByValue`);
@@ -536,9 +530,8 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit or a `text` with a NUL; `Ok(None)`,
-    /// without calling the plugin, for a text of more than 127 UTF-16 units (the size of a `String128`);
-    /// [`ErrorKind::Refused`] for any other answer but `kResultOk`; [`ErrorKind::Malformed`]
+    /// [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit or a `text` with a NUL (the
+    /// header's text is a NUL-terminated `TChar*`, so its length is the plugin's to bound); [`ErrorKind::Refused`] for any other answer but `kResultOk`; [`ErrorKind::Malformed`]
     /// for a value outside `[0, 1]`.
     pub fn text_to_value(
         &self,
@@ -556,9 +549,6 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
                 ErrorKind::InvalidInput,
                 "the text holds a NUL",
             ));
-        }
-        if units.len() > 127 {
-            return Ok(None);
         }
         units.push(0);
         let mut value = 0.0;
@@ -622,14 +612,7 @@ impl<'a, C: Main> PluginKeyswitches<'a, C> {
     /// the type is not one the header defines, a key is not in `[0, 127]` (the remapped key may be `-1`),
     /// a text is not text or the unit id is below `-1`; [`ErrorKind::Refused`] when the plugin answers
     /// other than `kResultOk` for an index below its count.
-    pub fn list(
-        &self,
-        bus: u32,
-        channel: BusChannel,
-    ) -> Result<
-        impl ExactSizeIterator<Item = Result<KeyswitchInfo, Error>> + FusedIterator + '_,
-        Error,
-    > {
+    pub fn list(&self, bus: u32, channel: BusChannel) -> Result<Keyswitches<'_, 'a, C>, Error> {
         let op = Operation::Keyswitch;
         let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
         // SAFETY: `[UI-thread & Connected]`, a plain query.
@@ -639,27 +622,81 @@ impl<'a, C: Main> PluginKeyswitches<'a, C> {
             MAX_ITEMS,
             "the plugin counted more key switches than a host lists",
         );
-        Ok(Walk::new(op, count, move |index| {
-            // SAFETY: an all-zero `KeyswitchInfo` is valid plain data.
-            let mut raw: RawKeyswitch = unsafe { std::mem::zeroed() };
-            // SAFETY: `[UI-thread & Connected]`; `raw` is the plugin's out-parameter.
-            let r = unsafe {
-                self.controller.getKeyswitchInfo(
-                    bus,
-                    channel,
-                    i32::try_from(index).unwrap_or(i32::MAX),
-                    &mut raw,
-                )
-            };
-            if read(r) != Reading::Ok {
-                return Err(refusal(
-                    op,
-                    r,
-                    "the plugin has no key switch for an index below its count",
-                ));
-            }
-            decode_keyswitch(&raw)
-        }))
+        Ok(Keyswitches::new(op, count, self, (bus, channel)))
+    }
+}
+
+walk_type! {
+    /// The note expressions of a channel: see [`PluginNoteExpressions::list`].
+    Expressions over PluginNoteExpressions with (i32, i16, HashSet<NoteExpressionTypeId>) => NoteExpressionInfo
+}
+
+impl<C: Main> Source
+    for Reader<'_, PluginNoteExpressions<'_, C>, (i32, i16, HashSet<NoteExpressionTypeId>)>
+{
+    type Item = NoteExpressionInfo;
+
+    fn read(&mut self, index: usize) -> Result<NoteExpressionInfo, Error> {
+        let op = Operation::NoteExpression;
+        let (bus, channel, seen) = &mut self.state;
+        // SAFETY: an all-zero `NoteExpressionTypeInfo` is valid plain data.
+        let mut raw: RawInfo = unsafe { std::mem::zeroed() };
+        // SAFETY: `[UI-thread & Connected]`; `raw` is the plugin's out-parameter.
+        let r = unsafe {
+            self.view.controller.getNoteExpressionInfo(
+                *bus,
+                *channel,
+                i32::try_from(index).unwrap_or(i32::MAX),
+                &mut raw,
+            )
+        };
+        if read(r) != Reading::Ok {
+            return Err(refusal(
+                op,
+                r,
+                "the plugin has no note expression for an index below its count",
+            ));
+        }
+        let info = decode_expression(&raw)?;
+        if !seen.insert(info.type_id) {
+            return Err(malformed(
+                op,
+                "two note expressions of a channel have the same id",
+            ));
+        }
+        Ok(info)
+    }
+}
+
+walk_type! {
+    /// The key switches of a channel: see [`PluginKeyswitches::list`].
+    Keyswitches over PluginKeyswitches with (i32, i16) => KeyswitchInfo
+}
+
+impl<C: Main> Source for Reader<'_, PluginKeyswitches<'_, C>, (i32, i16)> {
+    type Item = KeyswitchInfo;
+
+    fn read(&mut self, index: usize) -> Result<KeyswitchInfo, Error> {
+        let (bus, channel) = self.state;
+        // SAFETY: an all-zero `KeyswitchInfo` is valid plain data.
+        let mut raw: RawKeyswitch = unsafe { std::mem::zeroed() };
+        // SAFETY: `[UI-thread & Connected]`; `raw` is the plugin's out-parameter.
+        let r = unsafe {
+            self.view.controller.getKeyswitchInfo(
+                bus,
+                channel,
+                i32::try_from(index).unwrap_or(i32::MAX),
+                &mut raw,
+            )
+        };
+        if read(r) != Reading::Ok {
+            return Err(refusal(
+                Operation::Keyswitch,
+                r,
+                "the plugin has no key switch for an index below its count",
+            ));
+        }
+        decode_keyswitch(&raw)
     }
 }
 
@@ -691,7 +728,9 @@ impl<'a, C: Main> PluginPhysicalUi<'a, C> {
     }
 
     /// The expression each physical axis is mapped to on the channel `channel` of the event bus `bus`: one
-    /// item for each axis, `None` where the plugin maps it to no expression.
+    /// item for each axis, `None` where the plugin maps it to no expression. The whole answer is `None` when
+    /// the plugin has no mapping for the channel (`kResultFalse`, the header's own answer for every channel
+    /// but the mapped one).
     ///
     /// The host sets the list's count and the axes, and the plugin fills the expression ids, so the call
     /// fills an owned buffer and the items cannot fail.
@@ -699,15 +738,12 @@ impl<'a, C: Main> PluginPhysicalUi<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit; [`ErrorKind::Refused`] when the
-    /// plugin answers other than `kResultOk` (`kResultFalse`: no mapping on this channel).
+    /// plugin answers other than `kResultOk` or `kResultFalse`.
     pub fn mapping(
         &self,
         bus: u32,
         channel: BusChannel,
-    ) -> Result<
-        impl ExactSizeIterator<Item = (PhysicalUiType, Option<NoteExpressionTypeId>)> + FusedIterator,
-        Error,
-    > {
+    ) -> Result<Option<PhysicalUiMapping>, Error> {
         let op = Operation::PhysicalUi;
         let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
         let mut map: Vec<PhysicalUIMap> = PhysicalUiType::ALL
@@ -727,18 +763,43 @@ impl<'a, C: Main> PluginPhysicalUi<'a, C> {
             self.controller
                 .getPhysicalUIMapping(bus, channel, &mut list)
         };
-        if read(r) != Reading::Ok {
-            return Err(refusal(
-                op,
-                r,
-                "the plugin has no physical UI mapping for the channel",
-            ));
+        match read(r) {
+            Reading::Ok => {}
+            Reading::False => return Ok(None),
+            _ => {
+                return Err(refusal(
+                    op,
+                    r,
+                    "the plugin refused the physical UI mapping of the channel",
+                ));
+            }
         }
-        Ok(PhysicalUiType::ALL
-            .into_iter()
-            .zip(map)
-            .map(|(t, m)| (t, NoteExpressionTypeId::new(m.noteExpressionTypeID)))
-            .collect::<Vec<_>>()
-            .into_iter())
+        Ok(Some(PhysicalUiMapping(
+            PhysicalUiType::ALL
+                .into_iter()
+                .zip(map)
+                .map(|(t, m)| (t, NoteExpressionTypeId::new(m.noteExpressionTypeID)))
+                .collect::<Vec<_>>()
+                .into_iter(),
+        )))
     }
 }
+
+/// The axes of a physical UI mapping: see [`PluginPhysicalUi::mapping`]. Owned: it borrows nothing.
+#[derive(Clone, Debug)]
+pub struct PhysicalUiMapping(std::vec::IntoIter<(PhysicalUiType, Option<NoteExpressionTypeId>)>);
+
+impl Iterator for PhysicalUiMapping {
+    type Item = (PhysicalUiType, Option<NoteExpressionTypeId>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next()
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl ExactSizeIterator for PhysicalUiMapping {}
+impl FusedIterator for PhysicalUiMapping {}

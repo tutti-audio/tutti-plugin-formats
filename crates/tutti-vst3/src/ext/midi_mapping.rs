@@ -3,7 +3,7 @@
 //!
 //! VST 3 has no MIDI controller events: a host turns a controller message into a change of the parameter the
 //! plugin names for it. The plugin names them through [`PluginMidiMapping`]: [`assignment`] asks for one
-//! controller of one channel, [`assignments1`] and [`assignments2`] list every assignment (MIDI 1.0 controllers
+//! controller of one channel, [`midi1_assignments`] and [`midi2_assignments`] list every assignment (MIDI 1.0 controllers
 //! and MIDI 2.0 registered and assignable controllers; VST 3.8.0). A MIDI 2.0 capable host asks for the
 //! 3.8.0 interface first and falls back to the old one: [`kind`] says which the plugin has.
 //!
@@ -14,9 +14,10 @@
 //!
 //! # Values from the plugin
 //!
-//! A parameter id above `0x7FFFFFFF`, a negative bus index, a channel above 15 or a negative controller number
-//! is [`ErrorKind::Malformed`]. The assignment lists come from one call that fills a buffer the host sized, so
-//! a list with one such entry is one `Malformed` error and no list.
+//! A parameter id above `0x7FFFFFFF`, a negative bus index, a channel above 15 or a controller number outside
+//! `0..130` is [`ErrorKind::Malformed`]. The assignment lists come from one call that fills a buffer the host
+//! sized, and each entry is an item of its own: an entry that breaks a rule is that item's `Err` and the
+//! others are read.
 //!
 //! # Errors
 //!
@@ -39,8 +40,8 @@
 //! ```
 //!
 //! [`assignment`]: PluginMidiMapping::assignment
-//! [`assignments1`]: PluginMidiMapping::assignments1
-//! [`assignments2`]: PluginMidiMapping::assignments2
+//! [`midi1_assignments`]: PluginMidiMapping::midi1_assignments
+//! [`midi2_assignments`]: PluginMidiMapping::midi2_assignments
 //! [`kind`]: PluginMidiMapping::kind
 //! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
 //! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
@@ -63,6 +64,7 @@ use tutti_vst3_sys::Steinberg::Vst::{
     Midi1ControllerParamIDAssignmentList, Midi2Controller as RawMidi2Controller,
     Midi2ControllerParamIDAssignment, Midi2ControllerParamIDAssignmentList,
 };
+use tutti_vst3_sys::Steinberg::tresult;
 
 use crate::bus::Direction;
 use crate::error::{Error, ErrorKind, Operation};
@@ -72,28 +74,33 @@ use crate::id::param_id;
 use crate::plugin::{Main, Parts, direction_raw};
 use crate::tresult::{Reading, only_ok, read, refusal};
 
-/// A MIDI 1.0 controller number as VST 3 numbers it (`CtrlNumber`, an `int16`): the 128 controllers, and past
-/// them the channel pressure, the pitch bend and the program change; the header says it "could be bigger than
-/// 127".
+/// A MIDI 1.0 controller number as a mapping carries it (`CtrlNumber`, an `int16`): `0..kCountCtrlNumber`, the
+/// 128 controllers and past them the channel pressure and the pitch bend (`ivstmidicontrollers.h`).
 ///
-/// It is never negative.
+/// The numbers from `kCtrlProgramChange` (130) on are "extra for kLegacyMIDICCOutEvent": a mapping never
+/// carries them, so they are the constants of [`LegacyMidiCcOut`](crate::events::LegacyMidiCcOut), and the
+/// validator calls a plugin's answer for one "a wrong ControllerNumbers value (bigger than the max)".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "i16", into = "i16"))]
 pub struct CtrlNumber(i16);
 
 impl CtrlNumber {
+    /// `kCountCtrlNumber`: the first number a mapping does not carry.
+    pub const COUNT: i16 = 130;
     /// Channel pressure (`kAfterTouch`).
     pub const AFTER_TOUCH: Self = Self(128);
     /// Pitch bend (`kPitchBend`).
     pub const PITCH_BEND: Self = Self(129);
-    /// Program change (`kCtrlProgramChange`).
-    pub const PROGRAM_CHANGE: Self = Self(130);
 
-    /// A controller number, or `None` for a negative one.
+    /// A controller number, or `None` for one outside `0..`[`COUNT`](Self::COUNT).
     #[must_use]
     pub const fn new(raw: i16) -> Option<Self> {
-        if raw >= 0 { Some(Self(raw)) } else { None }
+        if raw >= 0 && raw < Self::COUNT {
+            Some(Self(raw))
+        } else {
+            None
+        }
     }
 
     /// The number the plugin uses.
@@ -115,13 +122,25 @@ impl From<CtrlNumber> for i16 {
     }
 }
 
-/// The error of [`CtrlNumber`]'s `TryFrom<i16>`: the number is negative.
+/// The error of [`CtrlNumber`]'s `TryFrom<i16>`: the number is outside `0..130`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CtrlNumberOutOfRange;
+pub struct CtrlNumberOutOfRange(i16);
+
+impl CtrlNumberOutOfRange {
+    /// The number that was refused.
+    #[must_use]
+    pub const fn raw(self) -> i16 {
+        self.0
+    }
+}
 
 impl fmt::Display for CtrlNumberOutOfRange {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a MIDI controller number is not negative")
+        write!(
+            f,
+            "the MIDI controller number {:?} is not in 0..130, which a mapping carries",
+            self.0
+        )
     }
 }
 
@@ -131,7 +150,7 @@ impl TryFrom<i16> for CtrlNumber {
     type Error = CtrlNumberOutOfRange;
 
     fn try_from(raw: i16) -> Result<Self, Self::Error> {
-        Self::new(raw).ok_or(CtrlNumberOutOfRange)
+        Self::new(raw).ok_or(CtrlNumberOutOfRange(raw))
     }
 }
 
@@ -189,18 +208,35 @@ impl Midi2Controller {
         raw
     }
 
-    fn of_raw(raw: &RawMidi2Controller) -> Option<Self> {
-        Self::new(raw.bank(), raw.registered() != 0, raw.index())
+    /// The controller of the generated struct: a 7-bit bank and a 7-bit index cannot be out of range.
+    fn from_raw(raw: &RawMidi2Controller) -> Self {
+        Self {
+            bank: raw.bank(),
+            registered: raw.registered() != 0,
+            index: raw.index(),
+        }
     }
 }
 
 /// The error of [`Midi2Controller`]'s `TryFrom<(u8, bool, u8)>`: the bank or the index is above 127.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Midi2ControllerOutOfRange;
+pub struct Midi2ControllerOutOfRange((u8, bool, u8));
+
+impl Midi2ControllerOutOfRange {
+    /// The bank, the registered flag and the index that were refused.
+    #[must_use]
+    pub const fn raw(self) -> (u8, bool, u8) {
+        self.0
+    }
+}
 
 impl fmt::Display for Midi2ControllerOutOfRange {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a MIDI 2.0 controller's bank and index are at most 127")
+        write!(
+            f,
+            "the MIDI 2.0 controller {:?} has a bank or index above 127",
+            self.0
+        )
     }
 }
 
@@ -210,7 +246,8 @@ impl TryFrom<(u8, bool, u8)> for Midi2Controller {
     type Error = Midi2ControllerOutOfRange;
 
     fn try_from((bank, registered, index): (u8, bool, u8)) -> Result<Self, Self::Error> {
-        Self::new(bank, registered, index).ok_or(Midi2ControllerOutOfRange)
+        Self::new(bank, registered, index)
+            .ok_or(Midi2ControllerOutOfRange((bank, registered, index)))
     }
 }
 
@@ -295,6 +332,15 @@ pub enum MappingKind {
     Midi2,
     /// The plugin has only `IMidiMapping`.
     Midi1Legacy,
+}
+
+/// The answer of a live input call: `kResultOk` took it, `kResultFalse` did not.
+fn learned(op: Operation, r: tresult, reason: &'static str) -> Result<bool, Error> {
+    match read(r) {
+        Reading::Ok => Ok(true),
+        Reading::False => Ok(false),
+        _ => Err(refusal(op, r, reason)),
+    }
 }
 
 fn malformed(reason: &'static str) -> Error {
@@ -395,18 +441,17 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
 
     /// Every MIDI 1.0 controller assignment of the plugin for `direction` (`getMidi1ControllerAssignments`).
     ///
-    /// The count call sizes an owned buffer the plugin fills ("the list is preallocated by the host").
+    /// The count call sizes an owned buffer the plugin fills ("the list is preallocated by the host"). The
+    /// iterator knows its length, is fused and clones; an entry that breaks a rule is that item's `Err` and the
+    /// others are read (`filter_map(Result::ok)` keeps the good ones).
     ///
     /// # Errors
     ///
     /// [`ErrorKind::Unsupported`] when the plugin does not have `IMidiMapping2`; [`ErrorKind::Refused`] when
     /// the fill call answers other than `kResultOk`; [`ErrorKind::Malformed`] when the count is above one
-    /// million or an entry has a parameter id above `0x7FFFFFFF`, a negative bus index, a channel above 15 or
-    /// a negative controller number.
-    pub fn assignments1(
-        &self,
-        direction: Direction,
-    ) -> Result<impl ExactSizeIterator<Item = Midi1Assignment> + FusedIterator, Error> {
+    /// million. An item is [`ErrorKind::Malformed`] when its parameter id is above `0x7FFFFFFF`, its bus index
+    /// is negative, its channel above 15 or its controller number outside `0..130`.
+    pub fn midi1_assignments(&self, direction: Direction) -> Result<Assignments1, Error> {
         let op = Operation::MidiMapping;
         let current = self
             .current
@@ -439,32 +484,16 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
             let r = unsafe { current.getMidi1ControllerAssignments(direction, &list) };
             only_ok(op, r, "the plugin refused to fill the MIDI 1.0 assignments")?;
         }
-        let items = map
-            .iter()
-            .map(|a| {
-                Ok(Midi1Assignment {
-                    param: param_of(a.pId)?,
-                    bus: bus_of(a.busIndex)?,
-                    channel: channel_of(a.channel)?,
-                    controller: CtrlNumber::new(a.controller).ok_or_else(|| {
-                        malformed("an assignment's controller number is negative")
-                    })?,
-                })
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
-        Ok(items.into_iter())
+        Ok(Assignments1(map.into_iter()))
     }
 
     /// Every MIDI 2.0 controller assignment of the plugin for `direction` (`getMidi2ControllerAssignments`);
-    /// the same shape as [`assignments1`](Self::assignments1).
+    /// the same shape as [`midi1_assignments`](Self::midi1_assignments).
     ///
     /// # Errors
     ///
-    /// As [`assignments1`](Self::assignments1).
-    pub fn assignments2(
-        &self,
-        direction: Direction,
-    ) -> Result<impl ExactSizeIterator<Item = Midi2Assignment> + FusedIterator, Error> {
+    /// As [`midi1_assignments`](Self::midi1_assignments), but an item cannot have a controller out of range.
+    pub fn midi2_assignments(&self, direction: Direction) -> Result<Assignments2, Error> {
         let op = Operation::MidiMapping;
         let current = self
             .current
@@ -492,26 +521,85 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
                 count: count as u32,
                 map: map.as_mut_ptr(),
             };
-            // SAFETY: as in `assignments1`.
+            // SAFETY: as in `midi1_assignments`.
             let r = unsafe { current.getMidi2ControllerAssignments(direction, &list) };
             only_ok(op, r, "the plugin refused to fill the MIDI 2.0 assignments")?;
         }
-        let items = map
-            .iter()
-            .map(|a| {
-                Ok(Midi2Assignment {
-                    param: param_of(a.pId)?,
-                    bus: bus_of(a.busIndex)?,
-                    channel: channel_of(a.channel)?,
-                    controller: Midi2Controller::of_raw(&a.controller).ok_or_else(|| {
-                        malformed("an assignment's controller is not a MIDI 2.0 controller")
-                    })?,
-                })
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
-        Ok(items.into_iter())
+        Ok(Assignments2(map.into_iter()))
     }
 }
+
+/// The MIDI 1.0 assignments of a plugin: see [`PluginMidiMapping::midi1_assignments`]. Owned: it borrows nothing.
+#[derive(Clone)]
+pub struct Assignments1(std::vec::IntoIter<Midi1ControllerParamIDAssignment>);
+
+impl fmt::Debug for Assignments1 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Assignments1")
+            .field("left", &self.0.len())
+            .finish()
+    }
+}
+
+impl Iterator for Assignments1 {
+    type Item = Result<Midi1Assignment, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let a = self.0.next()?;
+        Some((|| {
+            Ok(Midi1Assignment {
+                param: param_of(a.pId)?,
+                bus: bus_of(a.busIndex)?,
+                channel: channel_of(a.channel)?,
+                controller: CtrlNumber::new(a.controller).ok_or_else(|| {
+                    malformed("an assignment's controller number is outside 0..130")
+                })?,
+            })
+        })())
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl ExactSizeIterator for Assignments1 {}
+impl FusedIterator for Assignments1 {}
+
+/// The MIDI 2.0 assignments of a plugin: see [`PluginMidiMapping::midi2_assignments`]. Owned: it borrows nothing.
+#[derive(Clone)]
+pub struct Assignments2(std::vec::IntoIter<Midi2ControllerParamIDAssignment>);
+
+impl fmt::Debug for Assignments2 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Assignments2")
+            .field("left", &self.0.len())
+            .finish()
+    }
+}
+
+impl Iterator for Assignments2 {
+    type Item = Result<Midi2Assignment, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let a = self.0.next()?;
+        Some((|| {
+            Ok(Midi2Assignment {
+                param: param_of(a.pId)?,
+                bus: bus_of(a.busIndex)?,
+                channel: channel_of(a.channel)?,
+                controller: Midi2Controller::from_raw(&a.controller),
+            })
+        })())
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl ExactSizeIterator for Assignments2 {}
+impl FusedIterator for Assignments2 {}
 
 /// The MIDI learn of the plugin (`IMidiLearn` and `IMidiLearn2`): the view
 /// [`Plugin::midi_learn`](crate::plugin::Plugin::midi_learn) gives.
@@ -550,18 +638,21 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
     }
 
     /// Tells the plugin of live input of the controller `controller` on the channel `channel` of the event
-    /// bus `bus` (`onLiveMIDIControllerInput`).
+    /// bus `bus` (`onLiveMIDIControllerInput`). `true` when the plugin took the input to learn from,
+    /// `false` when it did not (`kResultFalse`: it is not learning, or the channel is not the one it wants,
+    /// the answer to most live input).
     ///
     /// # Errors
     ///
     /// [`ErrorKind::Unsupported`] when the plugin does not have `IMidiLearn`; [`ErrorKind::InvalidInput`] for a
-    /// `bus` or `channel` that does not fit; [`ErrorKind::Refused`] for any answer but `kResultOk`.
-    pub fn input(
+    /// `bus` or `channel` that does not fit; [`ErrorKind::Refused`] for any answer but `kResultOk` and
+    /// `kResultFalse`.
+    pub fn live_input(
         &mut self,
         bus: u32,
         channel: BusChannel,
         controller: CtrlNumber,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let op = Operation::MidiLearn;
         let legacy = self
             .legacy
@@ -570,20 +661,20 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
         let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
         // SAFETY: `[UI-thread & (Initialized | Connected)]`, on the main thread.
         let r = unsafe { legacy.onLiveMIDIControllerInput(bus, channel, controller.get()) };
-        only_ok(op, r, "the plugin refused the live MIDI controller input")
+        learned(op, r, "the plugin refused the live MIDI controller input")
     }
 
     /// Tells the plugin of live MIDI 1.0 controller input (`onLiveMidi1ControllerInput`).
     ///
     /// # Errors
     ///
-    /// As [`input`](Self::input), with `IMidiLearn2` for the interface.
-    pub fn input1(
+    /// As [`live_input`](Self::live_input), with `IMidiLearn2` for the interface; `true` and `false` as there.
+    pub fn live_midi1(
         &mut self,
         bus: u32,
         channel: MidiChannel,
         controller: CtrlNumber,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let op = Operation::MidiLearn;
         let current = self
             .current
@@ -592,7 +683,7 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
         let bus = index_raw(op, bus)?;
         // SAFETY: `[UI-thread & (Initialized | Connected)]`, on the main thread.
         let r = unsafe { current.onLiveMidi1ControllerInput(bus, channel.get(), controller.get()) };
-        only_ok(
+        learned(
             op,
             r,
             "the plugin refused the live MIDI 1.0 controller input",
@@ -604,13 +695,13 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
     ///
     /// # Errors
     ///
-    /// As [`input`](Self::input), with `IMidiLearn2` for the interface.
-    pub fn input2(
+    /// As [`live_input`](Self::live_input), with `IMidiLearn2` for the interface; `true` and `false` as there.
+    pub fn live_midi2(
         &mut self,
         bus: u32,
         channel: MidiChannel,
         controller: Midi2Controller,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let op = Operation::MidiLearn;
         let current = self
             .current
@@ -619,7 +710,7 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
         let bus = index_raw(op, bus)?;
         // SAFETY: `[UI-thread & (Initialized | Connected)]`, on the main thread.
         let r = unsafe { current.onLiveMidi2ControllerInput(bus, channel.get(), controller.raw()) };
-        only_ok(
+        learned(
             op,
             r,
             "the plugin refused the live MIDI 2.0 controller input",

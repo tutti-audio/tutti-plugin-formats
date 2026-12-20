@@ -683,8 +683,6 @@ impl Builder<'_> {
                 }
                 "Snapshots" => {
                     self.once(&mut seen, "Snapshots", m.name_at)?;
-                    snapshots.clear();
-                    skipped_snapshots = 0;
                     for s in self.array(&m.value, "`Snapshots` is an array")? {
                         match self.snapshot(s)? {
                             Some(snapshot) => snapshots.push(snapshot),

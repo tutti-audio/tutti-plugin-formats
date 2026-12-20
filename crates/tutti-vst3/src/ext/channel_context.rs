@@ -6,8 +6,11 @@
 //! channel (a new name, a new color, a new index), and gives the whole context each time: a field that is `None`
 //! is not in the list.
 //!
-//! The list is an `IAttributeList` the binding builds and lends for the call: it is parked, never freed while
-//! the module lives, and a plugin that keeps it past the call reads nothing but refusals from then on.
+//! The list is an `IAttributeList` the binding builds and lends for the call. It owns its data and borrows
+//! nothing from the app, so a plugin that keeps it (the header invites it: "do not forget to call addRef () if
+//! you want to keep this list") goes on reading what the call gave it. A list the plugin holds is parked and
+//! never freed while the module lives (nor taken back or changed); one it let go is parked inert and armed
+//! again by the next context, so a plugin that keeps nothing costs one list.
 //!
 //! # Examples
 //!
@@ -36,6 +39,7 @@ use std::marker::PhantomData;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
+use rgb::RGBA8;
 use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::Vst::ChannelContext::{IInfoListener, IInfoListenerTrait};
 
@@ -45,53 +49,9 @@ use crate::plugin::{Main, Parts};
 use crate::shared::Shared;
 use crate::tresult::only_ok;
 
-/// A color (`ColorSpec`): alpha, red, green and blue, 8 bits each.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct Argb(u32);
-
-impl Argb {
-    /// The color with these components.
-    #[must_use]
-    pub const fn new(alpha: u8, red: u8, green: u8, blue: u8) -> Self {
-        Self((alpha as u32) << 24 | (red as u32) << 16 | (green as u32) << 8 | blue as u32)
-    }
-
-    /// The color as `0xAARRGGBB`.
-    #[must_use]
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-
-    /// The alpha component.
-    #[must_use]
-    pub const fn alpha(self) -> u8 {
-        (self.0 >> 24) as u8
-    }
-
-    /// The red component.
-    #[must_use]
-    pub const fn red(self) -> u8 {
-        (self.0 >> 16) as u8
-    }
-
-    /// The green component.
-    #[must_use]
-    pub const fn green(self) -> u8 {
-        (self.0 >> 8) as u8
-    }
-
-    /// The blue component.
-    #[must_use]
-    pub const fn blue(self) -> u8 {
-        self.0 as u8
-    }
-}
-
-impl From<u32> for Argb {
-    fn from(argb: u32) -> Self {
-        Self(argb)
-    }
+/// The color as the `0xAARRGGBB` the header stores in an `int64` (`ColorSpec`: `GetAlpha`, `GetRed`, ...).
+fn argb(color: RGBA8) -> i64 {
+    i64::from(u32::from_be_bytes([color.a, color.r, color.g, color.b]))
 }
 
 /// Where in the channel the plugin sits (`ChannelPluginLocation`).
@@ -118,8 +78,9 @@ pub struct ChannelContext {
     pub runtime_id: Option<i64>,
     /// The channel's name as the mixer shows it (`kChannelNameKey`).
     pub name: Option<String>,
-    /// The channel's color (`kChannelColorKey`).
-    pub color: Option<Argb>,
+    /// The channel's color (`kChannelColorKey`), the one color type of the bindings ([`rgb::RGBA8`], as
+    /// `tutti-clap` has it); the binding writes it as the `0xAARRGGBB` the header stores.
+    pub color: Option<RGBA8>,
     /// The channel's number in its index namespace, starting at 1 (`kChannelIndexKey`).
     pub index: Option<NonZeroU32>,
     /// The order of the index namespace, starting at 1 (`kChannelIndexNamespaceOrderKey`).
@@ -162,7 +123,7 @@ impl ChannelContext {
 
     /// The context with the channel color `color`.
     #[must_use]
-    pub fn with_color(mut self, color: Argb) -> Self {
+    pub fn with_color(mut self, color: RGBA8) -> Self {
         self.color = Some(color);
         self
     }
@@ -224,7 +185,7 @@ impl ChannelContext {
             text(&mut put, "channel name", "channel name length", v)?;
         }
         if let Some(v) = self.color {
-            put("channel color", Item::Int(i64::from(v.get())));
+            put("channel color", Item::Int(argb(v)));
         }
         if let Some(v) = self.index {
             put("channel index", Item::Int(i64::from(v.get())));

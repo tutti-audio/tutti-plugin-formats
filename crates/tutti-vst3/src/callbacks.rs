@@ -137,6 +137,11 @@ impl Own {
 }
 
 /// `IAttributeList`: a keyed bag of values. Main thread only in practice; its own lock keeps it `Sync`.
+///
+/// The pointer `getBinary` gives is into the list's own storage and is valid while the list holds that value
+/// (the header states no other lifetime, and the SDK's own list frees it the same way). A list the plugin holds is
+/// never replaced (it is parked as kept), and one it let go is replaced only when the next list is built, so a
+/// plugin that holds the pointer holds the list.
 pub(crate) struct Attributes {
     map: Mutex<HashMap<CString, Item>>,
     own: Own,
@@ -496,9 +501,15 @@ impl LentList {
 
 impl Drop for LentList {
     fn drop(&mut self) {
-        self.ended.store(true, Ordering::Release);
         if let Some(object) = self.object.take() {
             let fate = standing(&object);
+            // A list owns its data and borrows nothing from the app, so one the plugin holds (the header
+            // invites it: "call addRef if you want to keep this list") goes on answering its last content;
+            // it is never replaced, as a kept object is never taken back. Only a list that looks free ends:
+            // the next request arms it again.
+            if fate == Fate::Reusable {
+                self.ended.store(true, Ordering::Release);
+            }
             retire(Some(self.shared.lot()), object, fate);
         }
     }

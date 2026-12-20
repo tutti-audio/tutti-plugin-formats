@@ -656,6 +656,7 @@ dependencies = [
  "libloading",
  "loom",
  "raw-window-handle",
+ "rgb",
  "serde",
  "serde_json",
  "thiserror",

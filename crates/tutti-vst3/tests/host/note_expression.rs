@@ -130,10 +130,11 @@ fn a_value_is_shown_as_text_and_read_back() {
         view.text_to_value(0, CH0, id(100_001), "25%").unwrap(),
         None
     );
+    // The text is a NUL-terminated `TChar*`, not a `String128`: a long one reaches the plugin whole.
+    let long = format!("{}25%", "0".repeat(300));
     assert_eq!(
-        view.text_to_value(0, CH0, volume, &"9".repeat(200))
-            .unwrap(),
-        None
+        view.text_to_value(0, CH0, volume, &long).unwrap(),
+        Some(n(0.25))
     );
     let e = view.text_to_value(0, CH0, volume, "a\0b").unwrap_err();
     assert_eq!(e.kind(), ErrorKind::InvalidInput);
@@ -179,14 +180,17 @@ fn an_expression_count_that_is_negative_is_one_malformed_item() {
 }
 
 #[test]
-fn an_expression_the_plugin_declines_to_describe_ends_the_walk() {
-    let (_lib, mut p) = plugin(extra_fault::NE_LAST_FALSE);
+fn an_expression_the_plugin_declines_to_describe_is_that_items_error_and_the_walk_goes_on() {
+    let (_lib, mut p) = plugin(extra_fault::NE_MIDDLE_FALSE);
     let view = p.note_expressions().unwrap();
-    let mut iter = view.list(0, CH0).unwrap();
-    assert!(iter.next().unwrap().is_ok());
-    assert!(iter.next().unwrap().is_ok());
-    assert_eq!(iter.next().unwrap().unwrap_err().kind(), ErrorKind::Refused);
-    assert!(iter.next().is_none());
+    let iter = view.list(0, CH0).unwrap();
+    assert_eq!(iter.len(), 3);
+    let items: Vec<_> = iter.collect();
+    assert_eq!(
+        kinds(&items),
+        [None, Some(ErrorKind::Refused), None],
+        "len() was 3 and the walk yields 3"
+    );
 }
 
 #[test]
@@ -224,10 +228,10 @@ fn a_keyswitch_that_breaks_a_rule_is_malformed() {
     }
     let (_lib, mut p) = plugin(extra_fault::KS_COUNT_NEGATIVE);
     assert_eq!(kinds(&switches(&mut p)), [Some(ErrorKind::Malformed)]);
-    let (_lib, mut p) = plugin(extra_fault::KS_LAST_FALSE);
+    let (_lib, mut p) = plugin(extra_fault::KS_MIDDLE_FALSE);
     assert_eq!(
         kinds(&switches(&mut p)),
-        [None, None, Some(ErrorKind::Refused)]
+        [None, Some(ErrorKind::Refused), None]
     );
 }
 
@@ -235,9 +239,11 @@ fn a_keyswitch_that_breaks_a_rule_is_malformed() {
 fn the_physical_axes_are_mapped_to_expressions() {
     let (_lib, mut p) = plugin(0);
     let view = p.physical_ui().unwrap();
-    let map = view.mapping(0, CH0).unwrap();
+    let map = view.mapping(0, CH0).unwrap().unwrap();
     assert_eq!(map.len(), 3);
+    let copy = map.clone();
     let map: Vec<_> = map.collect();
+    assert_eq!(copy.collect::<Vec<_>>(), map);
     assert_eq!(
         map,
         [
@@ -246,7 +252,16 @@ fn the_physical_axes_are_mapped_to_expressions() {
             (PhysicalUiType::Pressure, Some(NoteExpressionTypeId::VOLUME)),
         ]
     );
-    let e = view.mapping(0, BusChannel::new(1)).err().unwrap();
+}
+
+#[test]
+fn a_channel_without_a_mapping_is_none_and_another_refusal_is_an_error() {
+    let (_lib, mut p) = plugin(0);
+    let view = p.physical_ui().unwrap();
+    assert!(view.mapping(0, BusChannel::new(1)).unwrap().is_none());
+    assert!(view.mapping(1, CH0).unwrap().is_none());
+    let (_lib, mut p) = plugin(extra_fault::PHYSICAL_REFUSES);
+    let e = p.physical_ui().unwrap().mapping(0, CH0).unwrap_err();
     assert_eq!(
         (e.operation(), e.kind()),
         (Operation::PhysicalUi, ErrorKind::Refused)

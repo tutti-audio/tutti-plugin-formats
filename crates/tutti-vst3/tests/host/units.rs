@@ -4,6 +4,7 @@ use std::io::Cursor;
 
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_vst3::bus::{Direction, MediaType};
+use tutti_vst3::events::BusChannel;
 use tutti_vst3::ext::unit::{ProgramInfo, ProgramListInfo, UnitInfo, attributes};
 use tutti_vst3::id::{ProgramListId, UnitId};
 use tutti_vst3::plugin::{Inactive, Plugin};
@@ -176,7 +177,7 @@ fn a_unit_is_selected_and_the_plugin_may_refuse() {
 fn the_unit_of_a_bus_channel_is_asked_where_the_plugin_knows_it() {
     let (_lib, mut plugin) = gain();
     let view = plugin.units().unwrap();
-    let by = |media, dir, bus, ch| view.by_bus(media, dir, bus, ch).unwrap();
+    let by = |media, dir, bus, ch| view.by_bus(media, dir, bus, BusChannel::new(ch)).unwrap();
     assert_eq!(by(MediaType::Event, Direction::Input, 0, 3), Some(unit(1)));
     assert_eq!(by(MediaType::Event, Direction::Input, 0, 12), Some(unit(2)));
     assert_eq!(by(MediaType::Event, Direction::Input, 1, 0), None);
@@ -343,14 +344,24 @@ fn a_unit_that_breaks_a_rule_is_malformed_and_the_walk_goes_on() {
 }
 
 #[test]
-fn a_unit_the_plugin_declines_to_describe_ends_the_walk() {
-    let (_lib, mut plugin) = with_fault(extra_fault::UNIT_LAST_FALSE);
+fn a_unit_the_plugin_declines_to_describe_is_that_items_error_and_the_walk_goes_on() {
+    let (_lib, mut plugin) = with_fault(extra_fault::UNIT_MIDDLE_FALSE);
     let view = plugin.units().unwrap();
+    let iter = view.units();
+    assert_eq!(iter.len(), 4);
+    let items: Vec<_> = iter.collect();
+    assert_eq!(
+        kinds(&items),
+        [None, Some(ErrorKind::Refused), None, None],
+        "len() was 4 and the walk yields 4"
+    );
     let mut iter = view.units();
     assert_eq!(iter.len(), 4);
-    assert!(iter.by_ref().take(3).all(|i| i.is_ok()));
-    let e = iter.next().unwrap().unwrap_err();
-    assert_eq!(e.kind(), ErrorKind::Refused);
+    iter.next();
+    assert_eq!(iter.len(), 3);
+    let clone = iter.clone();
+    assert_eq!(clone.count(), 3);
+    assert_eq!(iter.by_ref().count(), 3);
     assert!(iter.next().is_none());
     assert!(iter.next().is_none());
 }
@@ -380,7 +391,7 @@ fn a_program_list_that_breaks_a_rule_is_malformed() {
 }
 
 #[test]
-fn a_program_without_a_name_is_malformed_and_a_declined_one_ends_the_walk() {
+fn a_program_without_a_name_is_malformed_and_a_declined_one_is_its_own_error() {
     let (_lib, mut plugin) = with_fault(extra_fault::PROGRAM_NO_NAME);
     let items: Vec<_> = plugin.units().unwrap().programs(list(1)).unwrap().collect();
     assert_eq!(kinds(&items), [None, Some(ErrorKind::Malformed), None]);
@@ -389,9 +400,9 @@ fn a_program_without_a_name_is_malformed_and_a_declined_one_ends_the_walk() {
     let items: Vec<_> = plugin.units().unwrap().programs(list(1)).unwrap().collect();
     assert_eq!(kinds(&items), [None, None, Some(ErrorKind::Malformed)]);
 
-    let (_lib, mut plugin) = with_fault(extra_fault::PROGRAM_LAST_FALSE);
+    let (_lib, mut plugin) = with_fault(extra_fault::PROGRAM_MIDDLE_FALSE);
     let items: Vec<_> = plugin.units().unwrap().programs(list(1)).unwrap().collect();
-    assert_eq!(kinds(&items), [None, None, Some(ErrorKind::Refused)]);
+    assert_eq!(kinds(&items), [None, Some(ErrorKind::Refused), None]);
 }
 
 #[test]
@@ -406,7 +417,7 @@ fn a_negative_unit_id_in_an_answer_is_malformed() {
     let e = plugin
         .units()
         .unwrap()
-        .by_bus(MediaType::Event, Direction::Input, 0, 0)
+        .by_bus(MediaType::Event, Direction::Input, 0, BusChannel::new(0))
         .unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Malformed);
 }

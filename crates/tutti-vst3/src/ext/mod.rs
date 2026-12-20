@@ -21,7 +21,7 @@
 //!   `INoteExpressionPhysicalUIMapping`;
 //! - [`midi_mapping`]: `IMidiMapping`, `IMidiMapping2`, `IMidiLearn`, `IMidiLearn2`;
 //! - [`channel_context`]: `IInfoListener`; [`representation`]: `IXmlRepresentationController`;
-//!   [`automation_state`]: `IAutomationState` and `IPrefetchableSupport`; [`param_names`]:
+//!   [`automation_state`]: `IAutomationState`; [`prefetch`]: `IPrefetchableSupport`; [`param_names`]:
 //!   `IParameterFunctionName` and `IRemapParamID`.
 //!
 //! The view of `IDataExchange` arrives in a later piece.
@@ -36,6 +36,7 @@ pub mod messaging;
 pub mod midi_mapping;
 pub mod note_expression;
 pub mod param_names;
+pub mod prefetch;
 pub mod representation;
 #[cfg(target_os = "linux")]
 #[cfg_attr(docsrs, doc(cfg(target_os = "linux")))]

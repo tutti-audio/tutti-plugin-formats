@@ -96,3 +96,102 @@ fn a_message_round_trips_and_a_bad_one_is_refused_on_the_way_in() {
         serde_json::from_str::<Message>(r#"{"id":"a","attributes":[["",{"Int":1}]]}"#).is_err()
     );
 }
+
+#[test]
+fn the_unit_and_note_records_round_trip() {
+    use tutti_vst3::events::NoteExpressionTypeId;
+    use tutti_vst3::ext::note_expression::{
+        KeyswitchInfo, KeyswitchType, NoteExpressionFlags, NoteExpressionInfo, ValueDescription,
+    };
+    use tutti_vst3::ext::unit::{ProgramInfo, ProgramListInfo, UnitInfo};
+    use tutti_vst3::id::{ProgramListId, UnitId};
+
+    round_trip(
+        &UnitInfo::new(UnitId::new(2).unwrap(), "Strings")
+            .with_parent(Some(UnitId::ROOT))
+            .with_program_list(ProgramListId::new(1)),
+    );
+    round_trip(&ProgramListInfo::new(
+        ProgramListId::new(1).unwrap(),
+        "Presets",
+        3,
+    ));
+    round_trip(&ProgramInfo::new(2, "Bright"));
+    let half = Normalized::new(0.5).unwrap();
+    round_trip(
+        &NoteExpressionInfo::new(NoteExpressionTypeId::VOLUME, "Volume")
+            .with_short_title("Vol")
+            .with_units("dB")
+            .with_unit(UnitId::new(1))
+            .with_value(ValueDescription::new(half, half, half).with_step_count(2))
+            .with_associated_param(Some(tutti_units::ParamId::new(4)))
+            .with_flags(NoteExpressionFlags::IS_BIPOLAR),
+    );
+    let key = NoteNumber::new(24).unwrap();
+    round_trip(
+        &KeyswitchInfo::new(KeyswitchType::OnTheFly, "Legato", key, key)
+            .with_short("Leg")
+            .with_remapped(NoteNumber::new(100))
+            .with_unit(UnitId::new(1)),
+    );
+}
+
+#[test]
+fn the_mapping_the_context_and_the_small_records_round_trip() {
+    use tutti_vst3::ext::automation_state::AutomationState;
+    use tutti_vst3::ext::channel_context::{ChannelContext, ChannelPluginLocation};
+    use tutti_vst3::ext::midi_mapping::{
+        CtrlNumber, Midi1Assignment, Midi2Assignment, Midi2Controller,
+    };
+    use tutti_vst3::ext::prefetch::Prefetchable;
+    use tutti_vst3::ext::representation::RepresentationInfo;
+    use tutti_vst3::rgb::RGBA8;
+
+    let channel = tutti_midi1::MidiChannel::new(3).unwrap();
+    let param = tutti_units::ParamId::new(9);
+    round_trip(&Midi1Assignment::new(
+        param,
+        1,
+        channel,
+        CtrlNumber::PITCH_BEND,
+    ));
+    round_trip(&Midi2Assignment::new(
+        param,
+        1,
+        channel,
+        Midi2Controller::new(3, true, 4).unwrap(),
+    ));
+    round_trip(
+        &ChannelContext::new()
+            .with_name("Lead Vocal")
+            .with_uid("uid-\u{e9}")
+            .with_runtime_id(-5)
+            .with_color(RGBA8::new(1, 2, 3, 255))
+            .with_image(vec![1, 2, 3])
+            .with_location(ChannelPluginLocation::Panner),
+    );
+    round_trip(&RepresentationInfo::new("Yamaha").with_name("M\u{f6}bius"));
+    round_trip(&(AutomationState::READ | AutomationState::WRITE));
+    round_trip(&Prefetchable::NotYet);
+}
+
+#[test]
+fn the_range_types_serialize_as_their_raw_and_refuse_outside_it() {
+    use tutti_test_support::range_contract::{RangeContract, check_range_serde};
+    use tutti_vst3::ext::midi_mapping::{CtrlNumber, Midi2Controller};
+
+    check_range_serde(&RangeContract {
+        new: CtrlNumber::new,
+        get: CtrlNumber::get,
+        valid: &[0, 1, 129],
+        invalid: &[-1, 130, 300],
+    });
+    check_range_serde(&RangeContract {
+        new: |(bank, registered, index): (u8, bool, u8)| {
+            Midi2Controller::new(bank, registered, index)
+        },
+        get: <(u8, bool, u8)>::from,
+        valid: &[(0, false, 0), (127, true, 127)],
+        invalid: &[(128, false, 0), (0, true, 128)],
+    });
+}
