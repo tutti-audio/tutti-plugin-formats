@@ -44,9 +44,9 @@ fn a_class_the_factory_counts_and_then_refuses_ends_the_list_there() {
     let error = classes.next().unwrap().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
     assert_eq!(error.operation(), Operation::ClassInfo);
-    assert_eq!(classes.len(), 0, "an error ends the iterator");
+    assert_eq!(classes.len(), 0, "the refused class was the last one");
     assert!(classes.next().is_none());
-    assert!(classes.next().is_none(), "and it stays ended");
+    assert!(classes.next().is_none(), "fused");
     assert!(factory.class_info(&class(GAIN_CLASS)).unwrap().is_some());
     assert_eq!(
         factory
@@ -67,7 +67,38 @@ fn a_class_name_that_is_not_text_is_malformed() {
     let mut classes = factory.class_infos().unwrap();
     let error = classes.next().unwrap().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert!(classes.next().is_none());
+    assert!(
+        classes.all(|c| c.is_ok()),
+        "the walk goes on past the malformed class"
+    );
+}
+
+#[test]
+fn a_class_the_path_breaks_is_the_one_malformed_item_and_the_others_are_ok() {
+    let lib = Lib::tagged("bad-class-");
+    let module = lib.open();
+    let factory = module.factory(marker());
+    let items: Vec<_> = factory.class_infos().unwrap().collect();
+    // A malformed item is that item's Err and the walk goes on, so every class is read.
+    assert_eq!(items.len(), 4);
+    assert!(items[0].is_ok() && items[1].is_ok() && items[3].is_ok());
+    assert_eq!(items[2].as_ref().unwrap_err().kind(), ErrorKind::Malformed);
+    let mut walk = factory.class_infos().unwrap();
+    assert_eq!(walk.len(), 4);
+    walk.by_ref().take(3).for_each(drop);
+    assert_eq!(walk.len(), 1, "the length is what is left to read");
+    assert!(walk.next().unwrap().is_ok());
+    assert!(walk.next().is_none() && walk.next().is_none(), "fused");
+    let plain = Lib::new();
+    let module = plain.open();
+    assert!(
+        module
+            .factory(marker())
+            .class_infos()
+            .unwrap()
+            .all(|c| c.is_ok()),
+        "every class is valid unless the path asks otherwise"
+    );
 }
 
 #[test]

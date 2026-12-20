@@ -170,3 +170,35 @@ fn an_open_racing_the_drop_of_the_last_holder_shares_the_entry_or_reopens_it_nev
         );
     }
 }
+
+#[test]
+fn init_receives_the_absolute_path_as_given_never_a_verbatim_one() {
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    let given = lib.init_path();
+    let given = std::str::from_utf8(&given).unwrap();
+    assert_eq!(
+        std::path::Path::new(given),
+        std::path::absolute(&lib.path).unwrap()
+    );
+    assert!(!given.starts_with(r"\\?\"), "a verbatim path: {given}");
+    #[cfg(windows)]
+    assert!(given.as_bytes()[1] == b':', "a drive path: {given}");
+    #[cfg(not(windows))]
+    assert!(given.starts_with('/'), "an absolute path: {given}");
+    drop(entry);
+}
+
+#[cfg(unix)]
+#[test]
+fn init_receives_a_symlinked_path_as_given_and_the_entry_is_keyed_by_the_target() {
+    // A directory symlink on Windows needs privileges, so this runs on unix only.
+    let lib = Lib::plain();
+    let dir = lib.path.parent().unwrap();
+    let link_dir = dir.join("link");
+    std::os::unix::fs::symlink(dir, &link_dir).unwrap();
+    let through = link_dir.join(lib.path.file_name().unwrap());
+    let entry = Entry::open(&through).unwrap();
+    assert_eq!(lib.init_path(), through.to_str().unwrap().as_bytes());
+    assert_eq!(entry.path(), std::fs::canonicalize(&lib.path).unwrap());
+}

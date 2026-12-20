@@ -88,7 +88,8 @@ fn find_built_library() -> PathBuf {
 }
 
 impl Lib {
-    /// A copy named `name` (the plugin refuses `init` when the name holds `refuse-init`).
+    /// A copy named `name` (the plugin refuses `init` when the name holds `refuse-init`, and lists a third
+    /// descriptor whose name is not UTF-8 when it holds `bad-name`).
     pub(crate) fn named(name: &str) -> Lib {
         let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
             "tutti-clap-test-{}-{}",
@@ -148,6 +149,22 @@ impl Lib {
             .into_iter()
             .filter(|r| r.kind == kind)
             .collect()
+    }
+
+    /// The path the plugin's `init` was last given.
+    pub(crate) fn init_path(&self) -> Vec<u8> {
+        // SAFETY: the symbol is the plugin's `tutti_test_init_path`.
+        let read = unsafe {
+            *self
+                .library
+                .get::<unsafe extern "C" fn(*mut u8, usize) -> usize>(b"tutti_test_init_path\0")
+                .expect("tutti_test_init_path")
+        };
+        let mut buf = vec![0u8; 4096];
+        // SAFETY: `buf` is writable for the 4096 bytes given.
+        let n = unsafe { read(buf.as_mut_ptr(), buf.len()) };
+        buf.truncate(n);
+        buf
     }
 
     /// How often the entry's `init` and `deinit` ran.
