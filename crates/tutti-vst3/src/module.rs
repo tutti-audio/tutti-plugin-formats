@@ -370,8 +370,10 @@ fn load(path: &Path) -> Result<ModuleData, Error> {
         (bundle, r)
     };
     #[cfg(windows)]
+    // SAFETY: the symbol's type is the SDK's `bool InitDll()`; the library stays loaded for the call.
     let entry_result = unsafe { library.get::<unsafe extern "C" fn() -> bool>(entry_name) }
         .ok()
+        // SAFETY: as above; the entry runs once, on the main thread.
         .map(|entry| unsafe { entry() });
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     let entry_result: Option<bool> = None;

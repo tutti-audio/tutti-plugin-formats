@@ -21,7 +21,7 @@ workspace = true
 [features]
 # `Serialize` and `Deserialize` for the plain data types: ids, units, flags, closed enums and the records a
 # plugin describes itself with.
-serde = ["dep:serde", "bitflags/serde", "tutti-units/serde", "tutti-midi1/serde"]
+serde = ["dep:serde", "bitflags/serde", "tutti-units/serde", "tutti-midi1/serde", "tutti-buffers/serde"]
 
 [dependencies]
 tutti-vst3-sys.workspace = true

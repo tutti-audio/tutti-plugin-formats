@@ -393,6 +393,7 @@ source = "git+https://github.com/tutti-audio/tutti-buffers?rev=d05d250452130d7ad
 dependencies = [
  "bytemuck",
  "libm",
+ "serde",
  "thiserror",
  "tutti-units",
 ]
