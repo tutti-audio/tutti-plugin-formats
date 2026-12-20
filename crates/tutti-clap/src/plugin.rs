@@ -2007,6 +2007,15 @@ impl FinishActivationError {
     }
 }
 
+/// Drops the plugin and keeps the cause, as [`FinishActivationError::into_error`]; use
+/// [`FinishActivationError::into_inner`] to keep the plugin.
+#[cfg(feature = "unstable-drafts")]
+impl From<FinishActivationError> for Error {
+    fn from(failed: FinishActivationError) -> Self {
+        failed.into_error()
+    }
+}
+
 #[cfg(feature = "unstable-drafts")]
 impl fmt::Display for FinishActivationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -2059,6 +2068,15 @@ impl FinishDeactivationError {
             Self::Failed(failed) => failed.into_error(),
             Self::WrongJob(wrong) => wrong.into_error(),
         }
+    }
+}
+
+/// Drops the plugin and keeps the cause, as [`FinishDeactivationError::into_error`]; use
+/// [`FinishDeactivationError::into_inner`] to keep the plugin.
+#[cfg(feature = "unstable-drafts")]
+impl From<FinishDeactivationError> for Error {
+    fn from(failed: FinishDeactivationError) -> Self {
+        failed.into_error()
     }
 }
 

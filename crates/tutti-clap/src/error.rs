@@ -586,6 +586,15 @@ impl ActivateError {
     }
 }
 
+/// Drops the plugin and keeps the cause, as [`ActivateError::into_error`]; use [`ActivateError::into_parts`] to
+/// keep the plugin. It makes `?` work in a function that returns [`Error`], and from there into `anyhow` or a
+/// `Box<dyn Error + Send + Sync>`.
+impl From<ActivateError> for Error {
+    fn from(failed: ActivateError) -> Self {
+        failed.into_error()
+    }
+}
+
 impl fmt::Display for ActivateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("the plugin was not activated")
@@ -635,6 +644,15 @@ impl DeactivateError {
     #[must_use]
     pub fn error(&self) -> &Error {
         &self.error
+    }
+}
+
+/// Drops the plugin and keeps the cause, as [`DeactivateError::into_error`]; use [`DeactivateError::into_parts`] to
+/// keep the plugin. It makes `?` work in a function that returns [`Error`], and from there into `anyhow` or a
+/// `Box<dyn Error + Send + Sync>`.
+impl From<DeactivateError> for Error {
+    fn from(failed: DeactivateError) -> Self {
+        failed.into_error()
     }
 }
 
@@ -696,6 +714,15 @@ impl<S: State> CloseError<S> {
     #[must_use]
     pub fn error(&self) -> &Error {
         &self.error
+    }
+}
+
+/// Drops the plugin and keeps the cause, as [`CloseError::into_error`]; use [`CloseError::into_parts`] to
+/// keep the plugin. It makes `?` work in a function that returns [`Error`], and from there into `anyhow` or a
+/// `Box<dyn Error + Send + Sync>`.
+impl<S: State> From<CloseError<S>> for Error {
+    fn from(failed: CloseError<S>) -> Self {
+        failed.into_error()
     }
 }
 
