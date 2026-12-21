@@ -8,7 +8,7 @@ use tutti_param::ParamId;
 use tutti_vst3::{
     AutomationState, ChannelContext, ChannelPluginLocation, ErrorKind,
     FUNCTION_NAME_COMP_GAIN_REDUCTION, FUNCTION_NAME_DRY_WET_MIX, FUNCTION_NAME_RANDOMIZE,
-    Inactive, Plugin, Prefetchable, RepresentationInfo, UnitId, color::Rgba8,
+    Inactive, Plugin, Prefetchable, RepresentationInfo, UnitId, rgb::RGBA8,
 };
 use tutti_vst3_sys::Steinberg::kResultOk;
 use tutti_vst3_test_plugin::{
@@ -58,7 +58,7 @@ fn full() -> ChannelContext {
         .with_uid("uid-é")
         .with_runtime_id(-5)
         .with_name("Lead Vocal")
-        .with_color(Rgba8 {
+        .with_color(RGBA8 {
             r: 0x10,
             g: 0x20,
             b: 0x30,

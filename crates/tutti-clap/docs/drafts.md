@@ -541,7 +541,7 @@ the binding could not turn into C ([`ErrorKind::InvalidInput`]) or a plugin that
 ```no_run
 use tutti_clap::{LocationKind, ProjectLocationElement, TrackKind};
 use tutti_clap::{Inactive, Plugin};
-use tutti_clap::color::Rgba8;
+use tutti_clap::rgb::RGBA8;
 
 fn place(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
     let path = [
@@ -549,7 +549,7 @@ fn place(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
         ProjectLocationElement::new(LocationKind::Track, "t3", "Lead")
             .with_track_kind(TrackKind::InstrumentTrack)
             .with_index(2)
-            .with_color(Rgba8 { r: 200, g: 60, b: 40, a: 255 }),
+            .with_color(RGBA8 { r: 200, g: 60, b: 40, a: 255 }),
         ProjectLocationElement::new(LocationKind::Device, "d1", "Synth").with_index(0),
     ];
     if let Some(mut location) = plugin.project_location() {

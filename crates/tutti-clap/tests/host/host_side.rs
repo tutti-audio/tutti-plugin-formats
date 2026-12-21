@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tutti_clap::{
     AudioPortsRescan, Changed, ErrorKind, Host, HostEvent, HostExtensions, Inactive, NoteDialects,
     NotePortsRescan, Notices, ParamClear, ParamRescan, Plugin, PortType, Requests, TrackFlags,
-    TrackInfo, color::Rgba8,
+    TrackInfo, rgb::RGBA8,
 };
 use tutti_clap_test_plugin::{HOST_EXTS, ext, kind, mode, op};
 use tutti_param::ParamId;
@@ -382,7 +382,7 @@ fn config_surround_and_ambisonic_changes_are_levels_that_or_together() {
 fn track(name: &str) -> TrackInfo {
     TrackInfo::default()
         .with_name(name)
-        .with_color(Rgba8 {
+        .with_color(RGBA8 {
             r: 1,
             g: 2,
             b: 3,

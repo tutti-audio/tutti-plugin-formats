@@ -736,12 +736,12 @@ Show that a parameter is mapped to a controller and is being recorded:
 ```no_run
 use tutti_clap::AutomationState;
 use tutti_clap::{Inactive, Plugin};
-use tutti_clap::color::Rgba8;
+use tutti_clap::rgb::RGBA8;
 use tutti_clap::tutti_param::ParamId;
 
 fn indicate(plugin: &mut Plugin<Inactive>, id: ParamId) -> Result<(), tutti_clap::Error> {
     let Some(indication) = plugin.param_indication() else { return Ok(()) };
-    let red = Rgba8 { r: 255, g: 0, b: 0, a: 255 };
+    let red = RGBA8 { r: 255, g: 0, b: 0, a: 255 };
     indication.set_mapping(id, true, Some(red), Some("CC 7"), Some("Mapped to the volume knob"))?;
     indication.set_automation(id, AutomationState::Recording, Some(red))
 }
@@ -1366,12 +1366,12 @@ Tell a plugin it moved to a bus track:
 use tutti_clap::PortType;
 use tutti_clap::{TrackFlags, TrackInfo};
 use tutti_clap::{Inactive, Plugin};
-use tutti_clap::color::Rgba8;
+use tutti_clap::rgb::RGBA8;
 
 fn move_to_bus(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
     let bus = TrackInfo::default()
         .with_name("Drum bus")
-        .with_color(Rgba8 { r: 200, g: 80, b: 40, a: 255 })
+        .with_color(RGBA8 { r: 200, g: 80, b: 40, a: 255 })
         .with_audio(2, Some(PortType::Stereo))
         .with_flags(TrackFlags::BUS);
     plugin.update_track_info(Some(bus))

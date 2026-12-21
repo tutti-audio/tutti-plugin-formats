@@ -660,7 +660,7 @@
 //! `tutti_clap::tutti_units::Samples` and gets the revision this crate was built against, never "expected
 //! `Samples`, found `Samples`": [`tutti_units`] (quantities and ids), [`tutti_buffers`] (audio views and
 //! `Float`), [`tutti_events`] (`Events`, `Timed`), [`tutti_midi1`] and [`tutti_ump`] (MIDI messages),
-//! [`tutti_rt_main_thread`] (`MainThreadMarker`), [`color`] (the colors of the [Color](#color) section) and
+//! [`tutti_rt_main_thread`] (`MainThreadMarker`), [`rgb`] (the colors of the [Color](#color) section) and
 //! [`raw_window_handle`] (the parent window of the [`gui`](#gui-extension)). `bitflags` is not re-exported: the
 //! flag types it generates are used through their own inherent methods and the standard traits, and no
 //! signature names a `bitflags` item.
@@ -674,7 +674,7 @@
 //! | `Events`, `Timed` | [`tutti_events`] | an event stream over a block's length ([`Process::in_events`]) |
 //! | `MainThreadMarker` | [`tutti_rt_main_thread`] | `MainThreadMarker::new()` on the main thread |
 //!
-//! These crates are **pre-1.0**: `color` 0.3, `raw-window-handle` 0.6 and the `tutti_*` crates (which this
+//! These crates are **pre-1.0**: `rgb` 0.8, `raw-window-handle` 0.6 and the `tutti_*` crates (which this
 //! crate pins by git revision) may break in a minor release, and so may this crate's API where it exposes
 //! them. A semver-breaking change of one of them is a breaking release of `tutti-clap`.
 //!
@@ -823,7 +823,7 @@ mod stream;
 mod thread_id;
 
 mod audio_buffer;
-mod clap_color;
+mod color;
 mod entry;
 mod events;
 mod ext;
@@ -841,7 +841,7 @@ mod universal_plugin_id;
 mod version;
 
 pub use audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput, ConstantMask};
-pub use clap_color::COLOR_TRANSPARENT;
+pub use color::COLOR_TRANSPARENT;
 pub use entry::{Entry, module_file, module_file_for};
 pub use events::{
     BeatsTimeline, Cookie, Event, EventBody, EventCapacity, Expression, LoopRange, Midi, Midi2,
@@ -978,8 +978,8 @@ pub use timestamp::Timestamp;
 pub use universal_plugin_id::UniversalPluginId;
 pub use version::Version;
 
-pub use color;
 pub use raw_window_handle;
+pub use rgb;
 pub use tutti_buffers;
 pub use tutti_events;
 pub use tutti_midi1;

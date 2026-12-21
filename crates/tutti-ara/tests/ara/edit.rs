@@ -702,7 +702,7 @@ fn a_controller_whose_get_factory_answers_another_factory_is_malformed() {
 #[test]
 fn a_color_outside_zero_to_one_or_nan_is_refused_before_the_plug_in_and_one_inside_is_sent_as_it_is()
  {
-    use tutti_ara::color::{OpaqueColor, Srgb};
+    use tutti_ara::rgb::Rgb;
 
     let plug = plug();
     let init = plug.initialize();
@@ -715,7 +715,10 @@ fn a_color_outside_zero_to_one_or_nan_is_refused_before_the_plug_in_and_one_insi
         [0.0, 0.0, f32::NAN],
         [f32::INFINITY, 0.0, 0.0],
     ] {
-        let color = OpaqueColor::<Srgb>::new(components);
+        let color = {
+            let [r, g, b] = components;
+            Rgb { r, g, b }
+        };
         let error = edit
             .create_musical_context(CONTEXT, &MusicalContextProperties::new().with_color(color))
             .unwrap_err();
@@ -728,7 +731,11 @@ fn a_color_outside_zero_to_one_or_nan_is_refused_before_the_plug_in_and_one_insi
     assert_eq!(names(), ["beginEditing"]);
     edit.create_musical_context(
         CONTEXT,
-        &MusicalContextProperties::new().with_color(OpaqueColor::<Srgb>::new([0.25, 0.5, 1.0])),
+        &MusicalContextProperties::new().with_color(Rgb {
+            r: 0.25,
+            g: 0.5,
+            b: 1.0,
+        }),
     )
     .unwrap();
     drop(edit);

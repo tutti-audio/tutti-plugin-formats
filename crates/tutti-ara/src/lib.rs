@@ -134,7 +134,6 @@ pub use algorithms::{AlgorithmIndex, AlgorithmProperties, ProcessingAlgorithms};
 pub use archive::{ArchiveInfo, ChunkInfo, RestoreFilter, StoreFilter};
 pub use assertion::{AssertCounts, AssertMode, Assertion};
 pub use audio::{AudioAccess, AudioBuffers, AudioReader, ReadError, ReadFailure, ReaderFormat};
-pub use color;
 pub use content::{
     Availability, BarSignature, Chord, ContentEvent, ContentGrade, ContentReader, ContentTarget,
     KeySignature, Note, TempoEntry, Tuning,
@@ -152,6 +151,7 @@ pub use properties::{
     AudioModificationProperties, AudioSourceProperties, DocumentProperties,
     MusicalContextProperties, PlaybackRegionProperties, RegionSequenceProperties,
 };
+pub use rgb;
 pub use roles::{
     Bound, EditorRenderer, EditorView, Format, PlaybackRenderer, Roles, ViewSelection,
 };

@@ -145,7 +145,7 @@ fn the_mapping_the_context_and_the_small_records_round_trip() {
     use tutti_vst3::AutomationState;
     use tutti_vst3::Prefetchable;
     use tutti_vst3::RepresentationInfo;
-    use tutti_vst3::color::Rgba8;
+    use tutti_vst3::rgb::RGBA8;
     use tutti_vst3::{ChannelContext, ChannelPluginLocation};
     use tutti_vst3::{CtrlNumber, Midi1Assignment, Midi2Assignment, Midi2Controller};
 
@@ -168,7 +168,7 @@ fn the_mapping_the_context_and_the_small_records_round_trip() {
             .with_name("Lead Vocal")
             .with_uid("uid-\u{e9}")
             .with_runtime_id(-5)
-            .with_color(Rgba8 {
+            .with_color(RGBA8 {
                 r: 1,
                 g: 2,
                 b: 3,

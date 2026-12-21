@@ -6,7 +6,7 @@ use tutti_clap::{
     EVENT_SPACE_TUNING, Embedding, ErrorKind, EventBody, EventCapacity, Host, HostExtensions, Id,
     LocationKind, NoteAddress, NoteId, OutEvents, ParamInfo, ParamInfoFlags, PortDetails,
     PortIndex, PortType, ProjectLocationElement, RawEvent, TrackKind, TriggerEvent,
-    TriggerInfoFlags, TuningEvent, WindowApi, color::Rgba8,
+    TriggerInfoFlags, TuningEvent, WindowApi, rgb::RGBA8,
 };
 use tutti_clap_test_plugin::drafts::{TRIGGER_COOKIE, ext, fault, kind, mode, op};
 use tutti_clap_test_plugin::kind as base_kind;
@@ -196,7 +196,7 @@ fn the_project_location_is_the_path_the_app_gave_and_a_track_needs_its_kind() {
     let track = ProjectLocationElement::new(LocationKind::Track, "t4", "Bass")
         .with_track_kind(TrackKind::AudioTrack)
         .with_index(4)
-        .with_color(Rgba8 {
+        .with_color(RGBA8 {
             r: 1,
             g: 2,
             b: 3,

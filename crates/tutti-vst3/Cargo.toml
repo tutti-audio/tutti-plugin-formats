@@ -21,7 +21,7 @@ workspace = true
 [features]
 # `Serialize` and `Deserialize` for the plain data types: ids, units, flags, closed enums and the records a
 # plugin describes itself with.
-serde = ["dep:serde", "bitflags/serde", "tutti-units/serde", "tutti-param/serde", "tutti-midi1/serde", "tutti-buffers/serde", "color/serde"]
+serde = ["dep:serde", "bitflags/serde", "tutti-units/serde", "tutti-param/serde", "tutti-midi1/serde", "tutti-buffers/serde", "rgb/serde"]
 # `moduleinfo::parse`: the `Contents/Resources/moduleinfo.json` file of a bundle (a spec-defined file, JSON5),
 # read without loading the module. The reader is hand-written (no dependency): `json5` 0.4 pulls `psm`, whose
 # build dependency `ar_archive_writer` is `Apache-2.0 WITH LLVM-exception`, which `deny.toml` does not allow.
@@ -45,7 +45,7 @@ tutti-rt-scope.workspace = true
 tutti-rt-metrics.workspace = true
 raw-window-handle.workspace = true
 keyboard-types.workspace = true
-color.workspace = true
+rgb.workspace = true
 serde = { workspace = true, optional = true }
 # The clock the rest of tutti uses: `getSystemTime`, and the run loop's timers (Linux only).
 web-time.workspace = true

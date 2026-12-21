@@ -10,9 +10,9 @@ use clap_sys::ext::track_info::{
     clap_track_info,
 };
 
-use color::Rgba8;
+use rgb::RGBA8;
 
-use crate::clap_color;
+use crate::color;
 use crate::error::{Error, ErrorKind};
 use crate::ext::audio_ports::PortType;
 use crate::ext::{View, write_field};
@@ -54,14 +54,14 @@ bitflags! {
 /// than the plugin's `get` call, so the pointer is valid during that call only: a plugin that keeps it
 /// reads freed or replaced storage ([`Plugin::update_track_info`](crate::Plugin::update_track_info)
 /// replaces it).
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TrackInfo {
     /// The track's name (`HAS_TRACK_NAME`), under 256 bytes and without a NUL.
     pub name: Option<String>,
     /// The track's colour (`HAS_TRACK_COLOR`).
-    pub color: Option<Rgba8>,
+    pub color: Option<RGBA8>,
     /// The track's audio channel count, up to `i32::MAX`, and port type (`HAS_AUDIO_CHANNEL`; see
     /// [`AudioPortInfo`](crate::AudioPortInfo)).
     pub audio: Option<(u32, Option<PortType>)>,
@@ -79,7 +79,7 @@ impl TrackInfo {
 
     /// The info with the track's `color`.
     #[must_use]
-    pub fn with_color(mut self, color: Rgba8) -> Self {
+    pub fn with_color(mut self, color: RGBA8) -> Self {
         self.color = Some(color);
         self
     }
@@ -125,7 +125,7 @@ impl TrackInfo {
         let mut info = clap_track_info {
             flags: 0,
             name: [0; 256],
-            color: clap_color::to_c(clap_color::COLOR_TRANSPARENT),
+            color: color::to_c(color::COLOR_TRANSPARENT),
             audio_channel_count: 0,
             audio_port_type: ptr::null(),
         };
@@ -155,7 +155,7 @@ impl TrackInfo {
             flags |= CLAP_TRACK_INFO_HAS_TRACK_NAME;
         }
         if let Some(color) = self.color {
-            info.color = clap_color::to_c(color);
+            info.color = color::to_c(color);
             flags |= CLAP_TRACK_INFO_HAS_TRACK_COLOR;
         }
         let mut owned = None;

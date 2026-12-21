@@ -682,9 +682,9 @@ assert_eq!(CLAP_PATH_SIZE, 1024);
 
 ## Color
 
-`color.h`: CLAP's colour is an [`color::Rgba8`], converted field by field.
+`color.h`: CLAP's colour is an [`rgb::RGBA8`], converted field by field.
 
-`clap_color` holds `alpha`, `red`, `green` and `blue` bytes. The binding uses [`color::Rgba8`] wherever CLAP
+`clap_color` holds `alpha`, `red`, `green` and `blue` bytes. The binding uses [`rgb::RGBA8`] wherever CLAP
 has a colour (a track's colour), so an app handles one colour type. Alpha `0` is fully
 transparent. [`COLOR_TRANSPARENT`] is `CLAP_COLOR_TRANSPARENT`, the colour CLAP uses for "no colour".
 
@@ -692,9 +692,9 @@ transparent. [`COLOR_TRANSPARENT`] is `CLAP_COLOR_TRANSPARENT`, the colour CLAP 
 
 ```
 use tutti_clap::COLOR_TRANSPARENT;
-use tutti_clap::color::Rgba8;
+use tutti_clap::rgb::RGBA8;
 
-let orange = Rgba8 { r: 255, g: 128, b: 0, a: 255 };
+let orange = RGBA8 { r: 255, g: 128, b: 0, a: 255 };
 assert_ne!(orange, COLOR_TRANSPARENT);
 assert_eq!(COLOR_TRANSPARENT.a, 0);
 ```

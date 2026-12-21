@@ -5,7 +5,7 @@ use std::path::Path;
 
 use tutti_clap::{
     AutomationState, ErrorKind, Id, PortIndex, PresetLocation, RenderMode, VoiceInfoFlags,
-    color::Rgba8,
+    rgb::RGBA8,
 };
 use tutti_clap_test_plugin::{ext, fault, kind};
 use tutti_midi1::MidiChannel;
@@ -323,7 +323,7 @@ fn a_path_that_is_not_utf8_reaches_the_plugin_byte_for_byte_on_unix() {
 #[test]
 fn a_mapping_indication_carries_its_colour_label_and_description() {
     let (lib, mut plugin) = plain();
-    let color = Rgba8 {
+    let color = RGBA8 {
         r: 1,
         g: 2,
         b: 3,
@@ -370,7 +370,7 @@ fn a_mapping_indication_carries_its_colour_label_and_description() {
 fn an_automation_indication_carries_its_state_and_colour() {
     let (lib, mut plugin) = plain();
     let indication = plugin.param_indication().unwrap();
-    let color = Rgba8 {
+    let color = RGBA8 {
         r: 255,
         g: 0,
         b: 7,

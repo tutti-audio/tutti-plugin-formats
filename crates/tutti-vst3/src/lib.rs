@@ -866,7 +866,7 @@
 //! `Samples`, found `Samples`": [`tutti_units`] (quantities and ids), [`tutti_buffers`] (audio views and
 //! `Float`), [`tutti_events`] (`Events`, `Timed`), [`tutti_midi1`] (note numbers and channels),
 //! [`tutti_rt_main_thread`] (`MainThreadMarker`), [`keyboard_types`] (the keys sent to an editor),
-//! [`raw_window_handle`] (the parent window of the [editor](#gui)) and [`color`] (the color of a channel
+//! [`raw_window_handle`] (the parent window of the [editor](#gui)) and [`rgb`] (the color of a channel
 //! context). `bitflags` is not re-exported: the flag types it generates are used through their own inherent
 //! methods and the standard traits, and no signature names a `bitflags` item.
 //!
@@ -880,7 +880,7 @@
 //! | `NoteNumber`, `MidiChannel` | [`tutti_midi1`] | `NoteNumber::new(60)` (an `Option`) for a [`NoteOn`] |
 //! | `MainThreadMarker` | [`tutti_rt_main_thread`] | `MainThreadMarker::new()` on the main thread |
 //!
-//! These crates are **pre-1.0**: `color` 0.3, `raw-window-handle` 0.6, `keyboard-types` 0.8 and the `tutti_*`
+//! These crates are **pre-1.0**: `rgb` 0.8, `raw-window-handle` 0.6, `keyboard-types` 0.8 and the `tutti_*`
 //! crates (which this crate pins by git revision) may break in a minor release, and so may this crate's API
 //! where it exposes them. A semver-breaking change of one of them is a breaking release of `tutti-vst3`.
 //!
@@ -1017,9 +1017,9 @@
 #![doc = include_str!("../docs/extensions.md")]
 #![cfg_attr(target_os = "linux", doc = include_str!("../docs/extensions_linux.md"))]
 #![cfg_attr(feature = "moduleinfo", doc = include_str!("../docs/moduleinfo.md"))]
-pub use color;
 pub use keyboard_types;
 pub use raw_window_handle;
+pub use rgb;
 pub use tutti_buffers;
 pub use tutti_events;
 pub use tutti_midi1;

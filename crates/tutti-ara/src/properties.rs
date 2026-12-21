@@ -1,6 +1,6 @@
 use std::ffi::CString;
 
-use color::{OpaqueColor, Srgb};
+use rgb::Rgb;
 use tutti_ara_sys as sys;
 use tutti_units::{SampleRate, Samples};
 
@@ -22,15 +22,12 @@ fn ptr_or_null(name: &Option<CString>) -> sys::ARAUtf8String {
 }
 
 /// The `ARAColor` of the app's color: `ARAInterface.h` says "values range from 0.0f to 1.0f" and names no color
-/// space, which the bindings read as sRGB. A component outside that range or NaN is refused before the plug-in is
-/// reached.
-fn color_c(
-    call: &'static str,
-    color: Option<OpaqueColor<Srgb>>,
-) -> Result<Option<sys::ARAColor>, Error> {
+/// space, so the bindings pass the three components as given and do no color maths. A component outside that range
+/// or NaN is refused before the plug-in is reached.
+fn color_c(call: &'static str, color: Option<Rgb<f32>>) -> Result<Option<sys::ARAColor>, Error> {
     color
         .map(|color| {
-            let [r, g, b] = color.components;
+            let Rgb { r, g, b } = color;
             if ![r, g, b].iter().all(|c| (0.0..=1.0).contains(c)) {
                 return Err(Error::invalid(
                     call,
@@ -87,7 +84,7 @@ impl<'a> DocumentProperties<'a> {
 pub struct MusicalContextProperties<'a> {
     pub(crate) name: Option<&'a str>,
     pub(crate) order_index: i32,
-    pub(crate) color: Option<OpaqueColor<Srgb>>,
+    pub(crate) color: Option<Rgb<f32>>,
 }
 
 impl<'a> MusicalContextProperties<'a> {
@@ -113,9 +110,9 @@ impl<'a> MusicalContextProperties<'a> {
         self
     }
 
-    /// The context's color.
+    /// The context's color: three components in `0..=1`; ARA names no color space and the bindings do no color maths.
     #[must_use]
-    pub fn with_color(mut self, color: OpaqueColor<Srgb>) -> Self {
+    pub fn with_color(mut self, color: Rgb<f32>) -> Self {
         self.color = Some(color);
         self
     }
@@ -144,7 +141,7 @@ pub struct RegionSequenceProperties<'a> {
     pub(crate) name: Option<&'a str>,
     pub(crate) order_index: i32,
     pub(crate) musical_context: MusicalContextId,
-    pub(crate) color: Option<OpaqueColor<Srgb>>,
+    pub(crate) color: Option<Rgb<f32>>,
 }
 
 impl<'a> RegionSequenceProperties<'a> {
@@ -174,9 +171,9 @@ impl<'a> RegionSequenceProperties<'a> {
         self
     }
 
-    /// The sequence's color.
+    /// The sequence's color: three components in `0..=1`; ARA names no color space and the bindings do no color maths.
     #[must_use]
-    pub fn with_color(mut self, color: OpaqueColor<Srgb>) -> Self {
+    pub fn with_color(mut self, color: Rgb<f32>) -> Self {
         self.color = Some(color);
         self
     }
@@ -386,7 +383,7 @@ pub struct PlaybackRegionProperties<'a> {
     pub(crate) playback_time: TimeRange<PlaybackTime>,
     pub(crate) region_sequence: RegionSequenceId,
     pub(crate) name: Option<&'a str>,
-    pub(crate) color: Option<OpaqueColor<Srgb>>,
+    pub(crate) color: Option<Rgb<f32>>,
 }
 
 impl<'a> PlaybackRegionProperties<'a> {
@@ -422,9 +419,9 @@ impl<'a> PlaybackRegionProperties<'a> {
         self
     }
 
-    /// The region's color.
+    /// The region's color: three components in `0..=1`; ARA names no color space and the bindings do no color maths.
     #[must_use]
-    pub fn with_color(mut self, color: OpaqueColor<Srgb>) -> Self {
+    pub fn with_color(mut self, color: Rgb<f32>) -> Self {
         self.color = Some(color);
         self
     }
