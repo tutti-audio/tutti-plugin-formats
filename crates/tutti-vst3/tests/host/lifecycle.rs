@@ -113,6 +113,39 @@ fn a_plugin_goes_through_every_state_and_back_with_only_legal_calls() {
 }
 
 #[test]
+fn a_deactivated_plugin_made_inactive_is_set_up_and_activated_again_and_takes_the_inactive_calls() {
+    let lib = Lib::new();
+    let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let (events, changes) = capacities();
+    let (plugin, _processor) = plugin.activate(events, changes).unwrap();
+    let plugin = plugin.deactivate().expect("deactivate");
+    let _ = lib.records();
+    let mut plugin = plugin.into_inactive();
+    assert!(
+        lib.records().is_empty(),
+        "into_inactive reaches no plugin call"
+    );
+    // An `Inactive`-only call: the sample widths are asked of the plugin again, and the bind point stays closed.
+    assert!(plugin.can_process::<f32>() && plugin.can_process::<f64>());
+    let asked: Vec<_> = lib
+        .of_kind(kind::CAN_PROCESS_SAMPLE_SIZE)
+        .iter()
+        .map(|r| r.a)
+        .collect();
+    assert_eq!(asked, [0, 1]);
+    let error = plugin.set_bound_value(Box::new(())).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    // It is configured again with another sample size, and activated again.
+    let plugin = plugin.configure::<f64>(setup()).unwrap();
+    let (events, changes) = capacities();
+    let (plugin, _processor) = plugin.activate(events, changes).unwrap();
+    let setups = lib.of_kind(kind::SETUP_PROCESSING);
+    assert_eq!(setups.iter().map(|r| r.a).collect::<Vec<_>>(), [1 << 8]);
+    plugin.close().unwrap();
+    assert_no_illegal(&lib.records());
+}
+
+#[test]
 fn the_setup_carries_its_mode_block_and_rate_to_the_plugin() {
     let lib = Lib::new();
     let plugin = make(&lib, GAIN_CLASS);

@@ -101,7 +101,12 @@ pub trait Main: State {}
 /// The states before activation: bus queries are allowed. Sealed.
 pub trait PreActive: Main {}
 
-/// The state after creation: initialized and connected; `setupProcessing` has not run.
+/// The state before a (re)configuration: initialized and connected, not active. `setupProcessing` must run
+/// ([`configure`](Plugin::configure)) before the plugin is activated.
+///
+/// A new plugin is `Inactive`, and so is a [`SetUp`] plugin handed back by [`Plugin::into_inactive`]:
+/// VST 3 lets a host call `setupProcessing` again before activation, so every call of this state is valid
+/// after a setup too.
 #[derive(Debug)]
 pub struct Inactive;
 /// The state after `setupProcessing` (Setup Done): the plugin can be activated.
@@ -1762,8 +1767,8 @@ impl Plugin<Inactive> {
     /// The bind point is open from the plugin's creation (`createInstance`, `initialize`, the controller, the
     /// connection) until a call that the header of a companion API forbids before its bind: a state load
     /// (`setState`, `setComponentState`), the editor's `createView` ([`create_editor`]), and
-    /// [`configure`](Plugin::configure) (`setupProcessing`), which takes the plugin out of this state: a
-    /// refused `configure` hands it back past the point. `setActive` and `getProcessContextRequirements`
+    /// [`configure`](Plugin::configure) (`setupProcessing`): a refused `configure` hands the plugin back past
+    /// the point, and so does [`into_inactive`](Plugin::into_inactive) on a plugin that was set up. `setActive` and `getProcessContextRequirements`
     /// need a configured plugin, so they are past it by their types. [`activate_bus`](Plugin::activate_bus)
     /// and the reads of a bus or a parameter leave it open. The point closes when the call reaches the
     /// plugin, not when it succeeds, and never reopens; a call refused before it reaches the plugin leaves it
@@ -1828,6 +1833,20 @@ impl Plugin<Inactive> {
 }
 
 impl Plugin<SetUp> {
+    /// Marks the plugin [`Inactive`] again, without calling it: the plugin is initialized, connected and not
+    /// active, and `setupProcessing` has to run ([`configure`](Plugin::configure)) before it is activated.
+    ///
+    /// VST 3 lets a host call `setupProcessing` again before activation, which is what
+    /// [`Inactive`] to [`SetUp`] does, so every call of an `Inactive` plugin is valid after a setup. The
+    /// binding's records stay as they were: the bind point of
+    /// [`set_bound_value`](Plugin::set_bound_value) is closed and stays closed, the sample widths
+    /// `canProcessSampleSize` answered are asked again by the next `configure`, and the last setup is replaced
+    /// by the next one that succeeds (activation is reached only through a successful `configure`).
+    #[must_use]
+    pub fn into_inactive(self) -> Plugin<Inactive> {
+        self.cast()
+    }
+
     /// Sets the plugin up again (`setupProcessing`): the SDK's own host calls it after `setActive(false)`.
     ///
     /// # Errors

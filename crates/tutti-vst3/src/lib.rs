@@ -184,6 +184,7 @@
 //! | create | [`Factory::create_plugin`] | a [`Plugin<Inactive>`](Plugin): initialized and connected | main |
 //! | inspect | [`buses`](Plugin::buses), [`params`](Plugin::params), [`state`](Plugin::state) and the other [extension accessors](#extensions) | views | main |
 //! | set up | [`Plugin<Inactive>::configure`](Plugin::configure) (and again on a `Plugin<SetUp>`) | a `Plugin<SetUp>` | main |
+//! | back to inactive | [`Plugin<SetUp>::into_inactive`](Plugin::into_inactive) | a `Plugin<Inactive>`; no call reaches the plugin | main |
 //! | choose the buses | [`activate_bus`](Plugin::activate_bus), [`activate_default_buses`](Plugin::activate_default_buses), [`set_bus_arrangements`](Plugin::set_bus_arrangements) | the layout the next activation reads | main |
 //! | activate | [`Plugin<SetUp>::activate`](Plugin::activate) | a `Plugin<Active>` and a [`Processor`] | main |
 //! | take the role | [`Processor::enter`] | an [`AudioThread`], held for one block | audio |
@@ -191,7 +192,8 @@
 //! | deactivate | [`Plugin<Active>::deactivate`](Plugin::deactivate) | the `Plugin<SetUp>` again (a refused `setActive(false)` is counted in [`Counts::deactivate_refusals`]) | main |
 //! | destroy | [`Plugin::close`], or drop | | main |
 //!
-//! `Inactive` is the state after creation, `SetUp` is VST 3's "Setup Done" (after `setupProcessing`) and
+//! `Inactive` is the state after creation (initialized and connected, not active; `setupProcessing` must run
+//! before activation), `SetUp` is VST 3's "Setup Done" (after `setupProcessing`) and
 //! `Active` is "Activated". **Processing is not a typestate**: `setProcessing` is the audio role's flag
 //! ([`AudioThread::is_processing`]), because the audio thread flips it
 //! while the main thread holds the `Plugin<Active>`. The typestate removes the calls VST 3 forbids in a state: an
