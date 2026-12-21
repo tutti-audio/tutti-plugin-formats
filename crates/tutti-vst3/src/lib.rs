@@ -1068,7 +1068,8 @@ pub use bus::{
 };
 pub use compat::PluginCompatibility;
 pub use events::{
-    BusChannel, ChordEvent, ChordMask, DataKind, Event, EventBody, EventCapacity, FrameRate,
+    BusChannel, ChordEvent, ChordMask, DataKind, Event, EventBody, EventCapacity,
+    ExpressionOutOfRange, ExpressionPan, ExpressionTuning, ExpressionVolume, FrameRate,
     LegacyMidiCcOut, LoopRange, NoteExpression, NoteExpressionTypeId, NoteId, NoteOff, NoteOn,
     PolyPressure, ScaleEvent, SignatureNumber, Smpte, TimeSignature, Transport, TransportChord,
     Tuning,

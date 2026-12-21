@@ -3,8 +3,8 @@
 
 use tutti_test_support::range_contract::{RangeContract, check_range_contract};
 use tutti_vst3::{
-    ChordMask, CtrlNumber, DataQueueId, Midi2Controller, NoteExpressionTypeId, NoteId,
-    ProgramListId, SignatureNumber, Tuning, UnitId,
+    ChordMask, CtrlNumber, DataQueueId, ExpressionPan, ExpressionTuning, ExpressionVolume,
+    Midi2Controller, NoteExpressionTypeId, NoteId, ProgramListId, SignatureNumber, Tuning, UnitId,
 };
 
 #[test]
@@ -72,6 +72,30 @@ fn the_event_values_refuse_what_the_header_cannot_carry() {
         get: Tuning::get,
         valid: &[0.0, -12.5, 500.0, f64::from(f32::MAX)],
         invalid: &[f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1.0e300],
+    });
+}
+
+#[test]
+fn the_note_expression_values_are_the_wires_unit_interval() {
+    let valid = &[0.0, 0.25, 0.5, 1.0];
+    let invalid = &[-0.0001, 1.0001, f64::NAN, f64::INFINITY];
+    check_range_contract(&RangeContract {
+        new: ExpressionVolume::new,
+        get: ExpressionVolume::get,
+        valid,
+        invalid,
+    });
+    check_range_contract(&RangeContract {
+        new: ExpressionPan::new,
+        get: ExpressionPan::get,
+        valid,
+        invalid,
+    });
+    check_range_contract(&RangeContract {
+        new: ExpressionTuning::new,
+        get: ExpressionTuning::get,
+        valid,
+        invalid,
     });
 }
 

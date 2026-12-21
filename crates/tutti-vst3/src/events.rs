@@ -3,7 +3,9 @@ use std::fmt;
 use bitflags::bitflags;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::{MidiChannel, U7};
-use tutti_units::{Beat, Bpm, Normalized, Samples, Unit, Velocity};
+use tutti_units::{
+    Amplitude, Beat, Bpm, Normalized, RoundFrom, Samples, Semitones, TryRoundFrom, Unit, Velocity,
+};
 
 /// An event channel: a bus's `channelCount` is not capped at 16, so the channel is a bus channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -306,6 +308,222 @@ impl NoteExpression {
             note,
             value,
         }
+    }
+
+    /// A volume expression for a note.
+    #[must_use]
+    pub const fn volume(note: Option<NoteId>, value: ExpressionVolume) -> Self {
+        Self::new(NoteExpressionTypeId::VOLUME, note, value.normalized())
+    }
+
+    /// A pan expression for a note.
+    #[must_use]
+    pub const fn pan(note: Option<NoteId>, value: ExpressionPan) -> Self {
+        Self::new(NoteExpressionTypeId::PAN, note, value.normalized())
+    }
+
+    /// A tuning expression for a note.
+    #[must_use]
+    pub const fn tuning(note: Option<NoteId>, value: ExpressionTuning) -> Self {
+        Self::new(NoteExpressionTypeId::TUNING, note, value.normalized())
+    }
+
+    /// A vibrato expression for a note: the header gives it no scale, so the value is the wire's.
+    #[must_use]
+    pub const fn vibrato(note: Option<NoteId>, value: Normalized) -> Self {
+        Self::new(NoteExpressionTypeId::VIBRATO, note, value)
+    }
+
+    /// An expression expression for a note: the header gives it no scale, so the value is the wire's.
+    #[must_use]
+    pub const fn expression(note: Option<NoteId>, value: Normalized) -> Self {
+        Self::new(NoteExpressionTypeId::EXPRESSION, note, value)
+    }
+
+    /// A brightness expression for a note: the header gives it no scale, so the value is the wire's.
+    #[must_use]
+    pub const fn brightness(note: Option<NoteId>, value: Normalized) -> Self {
+        Self::new(NoteExpressionTypeId::BRIGHTNESS, note, value)
+    }
+
+    /// The volume, when this is a volume expression.
+    #[must_use]
+    pub fn volume_value(&self) -> Option<ExpressionVolume> {
+        (self.type_id == NoteExpressionTypeId::VOLUME)
+            .then(|| ExpressionVolume::from_normalized(self.value))
+    }
+
+    /// The pan, when this is a pan expression.
+    #[must_use]
+    pub fn pan_value(&self) -> Option<ExpressionPan> {
+        (self.type_id == NoteExpressionTypeId::PAN)
+            .then(|| ExpressionPan::from_normalized(self.value))
+    }
+
+    /// The tuning, when this is a tuning expression.
+    #[must_use]
+    pub fn tuning_value(&self) -> Option<ExpressionTuning> {
+        (self.type_id == NoteExpressionTypeId::TUNING)
+            .then(|| ExpressionTuning::from_normalized(self.value))
+    }
+}
+
+/// A volume note expression as the wire carries it (`kVolumeTypeID`): `0` is silence, `0.25` is 0 dB and `1` is
+/// +12 dB, `plain = 20 * log10(4 * norm)` (`ivstnoteexpression.h`).
+///
+/// It converts to and from [`Amplitude`] (`norm = amplitude / 4`); an amplitude above 4 (+12 dB) does not fit
+/// and is refused, never clamped.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_units::{Amplitude, TryRoundFrom};
+/// use tutti_vst3::ExpressionVolume;
+///
+/// let unity = ExpressionVolume::try_round_from(Amplitude::new(1.0).unwrap()).unwrap();
+/// assert_eq!(unity.get(), 0.25);
+/// assert!(ExpressionVolume::try_round_from(Amplitude::new(4.5).unwrap()).is_err());
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Unit)]
+#[unit(range(min = 0.0, max = 1.0, neutral = 0.25))]
+#[unit(Serde(feature = "serde"))]
+pub struct ExpressionVolume(f64);
+
+/// A pan note expression as the wire carries it (`kPanTypeID`): `0` left, `0.5` centre, `1` right.
+///
+/// It converts to and from [`tutti_units::Pan`] (`-1..=1`) with [`RoundFrom`]: `norm = (pan + 1) / 2`.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_units::{Pan, RoundFrom};
+/// use tutti_vst3::ExpressionPan;
+///
+/// assert_eq!(ExpressionPan::round_from(Pan::LEFT).get(), 0.0);
+/// assert_eq!(ExpressionPan::round_from(Pan::default()).get(), 0.5);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Unit)]
+#[unit(range(min = 0.0, max = 1.0, neutral = 0.5))]
+#[unit(Serde(feature = "serde"))]
+pub struct ExpressionPan(f64);
+
+/// A tuning note expression as the wire carries it (`kTuningTypeID`): `0` is 120 semitones down, `0.5` none and
+/// `1` is 120 semitones up, `plain = 240 * (norm - 0.5)`.
+///
+/// It converts to and from [`Semitones`] (`norm = (semitones + 120) / 240`); a value beyond ±120 semitones, or
+/// NaN, does not fit and is refused, never clamped.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_units::{Semitones, TryRoundFrom};
+/// use tutti_vst3::ExpressionTuning;
+///
+/// let octave = ExpressionTuning::try_round_from(Semitones::new(12.0)).unwrap();
+/// assert_eq!(octave.get(), 0.55);
+/// assert!(ExpressionTuning::try_round_from(Semitones::new(121.0)).is_err());
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Unit)]
+#[unit(range(min = 0.0, max = 1.0, neutral = 0.5))]
+#[unit(Serde(feature = "serde"))]
+pub struct ExpressionTuning(f64);
+
+/// A value that does not fit the note expression it was converted for.
+#[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
+#[error("{value} does not fit a {expression} note expression, whose range ends at {limit}")]
+pub struct ExpressionOutOfRange {
+    /// Which expression.
+    pub expression: NoteExpressionTypeId,
+    /// The value that was given, in the unit it was given in.
+    pub value: f64,
+    /// The largest magnitude the expression carries, in that unit.
+    pub limit: f64,
+}
+
+impl ExpressionVolume {
+    const fn normalized(self) -> Normalized {
+        match Normalized::new(self.0) {
+            Some(n) => n,
+            None => unreachable!(),
+        }
+    }
+
+    fn from_normalized(n: Normalized) -> Self {
+        Self::clamped(n.get())
+    }
+}
+
+impl ExpressionPan {
+    const fn normalized(self) -> Normalized {
+        match Normalized::new(self.0) {
+            Some(n) => n,
+            None => unreachable!(),
+        }
+    }
+
+    fn from_normalized(n: Normalized) -> Self {
+        Self::clamped(n.get())
+    }
+}
+
+impl ExpressionTuning {
+    const fn normalized(self) -> Normalized {
+        match Normalized::new(self.0) {
+            Some(n) => n,
+            None => unreachable!(),
+        }
+    }
+
+    fn from_normalized(n: Normalized) -> Self {
+        Self::clamped(n.get())
+    }
+}
+
+impl TryRoundFrom<Amplitude> for ExpressionVolume {
+    type Error = ExpressionOutOfRange;
+
+    fn try_round_from(value: Amplitude) -> Result<Self, ExpressionOutOfRange> {
+        Self::new(value.get() / 4.0).ok_or(ExpressionOutOfRange {
+            expression: NoteExpressionTypeId::VOLUME,
+            value: value.get(),
+            limit: 4.0,
+        })
+    }
+}
+
+impl RoundFrom<ExpressionVolume> for Amplitude {
+    fn round_from(value: ExpressionVolume) -> Self {
+        Amplitude::clamped(value.get() * 4.0)
+    }
+}
+
+impl RoundFrom<tutti_units::Pan> for ExpressionPan {
+    fn round_from(value: tutti_units::Pan) -> Self {
+        Self::clamped((value.get() + 1.0) / 2.0)
+    }
+}
+
+impl RoundFrom<ExpressionPan> for tutti_units::Pan {
+    fn round_from(value: ExpressionPan) -> Self {
+        tutti_units::Pan::clamped(value.get() * 2.0 - 1.0)
+    }
+}
+
+impl TryRoundFrom<Semitones> for ExpressionTuning {
+    type Error = ExpressionOutOfRange;
+
+    fn try_round_from(value: Semitones) -> Result<Self, ExpressionOutOfRange> {
+        Self::new((value.get() + 120.0) / 240.0).ok_or(ExpressionOutOfRange {
+            expression: NoteExpressionTypeId::TUNING,
+            value: value.get(),
+            limit: 120.0,
+        })
+    }
+}
+
+impl RoundFrom<ExpressionTuning> for Semitones {
+    fn round_from(value: ExpressionTuning) -> Self {
+        Semitones::new(value.get() * 240.0 - 120.0)
     }
 }
 

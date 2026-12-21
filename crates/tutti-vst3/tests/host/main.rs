@@ -31,6 +31,7 @@ mod messaging;
 mod midi_mapping;
 mod not_implemented;
 mod note_expression;
+mod note_expression_values;
 mod over_release;
 mod params;
 mod process;
