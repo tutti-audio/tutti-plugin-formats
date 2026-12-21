@@ -1,8 +1,8 @@
 //! The range-checked types and the fixed-point times, against their own contracts.
 
-use tutti_clap::events::{NoteId, Pan, PortIndex};
-use tutti_clap::fixedpoint::{BEATTIME_FACTOR, BeatTime, OutOfFixedRange, SECTIME_FACTOR, SecTime};
-use tutti_clap::id::Id;
+use tutti_clap::{
+    BEATTIME_FACTOR, BeatTime, Id, NoteId, OutOfFixedRange, Pan, PortIndex, SECTIME_FACTOR, SecTime,
+};
 use tutti_test_support::range_contract::{RangeContract, check_range_contract};
 use tutti_units::{Beat, RoundFrom, Seconds, TryRoundFrom};
 

@@ -1,51 +1,3 @@
-//! CLAP's extensions (`ext/*.h`), plugin side: one module per header, one view type per extension.
-//!
-//! An extension is a view `Plugin<Name><'_, C>` that [`Plugin`](crate::plugin::Plugin) and
-//! [`AudioThread`](crate::plugin::AudioThread) hand out, one accessor per extension, `None` when the plugin
-//! has not got it. `C` is the context the view was taken in ([`Inactive`](crate::plugin::Inactive),
-//! [`Active`](crate::plugin::Active) or [`Audio`](crate::plugin::Audio)): a view's methods exist for the
-//! contexts CLAP's thread annotations allow, so a call CLAP forbids in a context does not compile.
-//!
-//! ```compile_fail,E0599
-//! # use tutti_clap::plugin::{Active, Plugin};
-//! # use tutti_clap::id::Id;
-//! // Selecting a port configuration is `[main-thread & !active]` (audio-ports-config.h): the view of an
-//! // active plugin has no `select`.
-//! fn select(plugin: &mut Plugin<Active>, id: Id) {
-//!     let _ = plugin.audio_ports_config().unwrap().select(id);
-//! }
-//! ```
-//!
-//! The named iterators these views hand out are `ExactSizeIterator + FusedIterator` and not
-//! `DoubleEndedIterator`: a walk is a round trip to the plugin per item, in index order.
-//!
-//! Every view is `!Send` and `!Sync`, whatever its context: it carries CLAP's thread annotations, which hold only
-//! on the thread of the handle it was taken from (the crate docs' "Threads" section has the pinned cases).
-//!
-//! The same call on an inactive plugin compiles:
-//!
-//! ```
-//! # use tutti_clap::plugin::{Inactive, Plugin};
-//! # use tutti_clap::ext::audio_ports::Direction;
-//! fn count(plugin: &mut Plugin<Inactive>) -> Option<usize> {
-//!     plugin.audio_ports().map(|ports| ports.ports(Direction::Input).len())
-//! }
-//! # let _ = count;
-//! ```
-//!
-//! # Draft extensions
-//!
-//! With the `unstable-drafts` cargo feature the crate also binds CLAP's draft extensions
-//! (`include/clap/ext/draft`). A draft may change in any CLAP release, and so may its binding: it is outside
-//! this crate's semver promise. Each draft module follows the same shapes as a stable one (a
-//! `Plugin<Name><'_, C>` view, a [`HostExtensions`](crate::host::HostExtensions) flag or a
-//! [`Host`](crate::host::Host) builder for the host side, an [`Error`](crate::Error) with a reason
-//! that names the call), and its page names the thread and state each call
-//! needs. A draft whose host side carries a duty reaches the app as a
-//! [`Notices`](crate::host::Notices) field, a [`Changed`](crate::host::Changed) or
-//! [`Requests`](crate::host::Requests) flag, or a [`HostEvent`](crate::host::HostEvent) variant, and the page
-//! says what the app does after it.
-
 use std::ffi::{CStr, c_char};
 use std::fmt;
 use std::marker::PhantomData;
@@ -54,85 +6,85 @@ use clap_sys::plugin::clap_plugin;
 
 use crate::plugin::PluginPtr;
 
-pub mod ambisonic;
-pub mod audio_ports;
-pub mod audio_ports_activation;
-pub mod audio_ports_config;
+pub(crate) mod ambisonic;
+pub(crate) mod audio_ports;
+pub(crate) mod audio_ports_activation;
+pub(crate) mod audio_ports_config;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod background_activation;
+pub(crate) mod background_activation;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod background_progress;
+pub(crate) mod background_progress;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod background_state_context;
-pub mod configurable_audio_ports;
-pub mod context_menu;
+pub(crate) mod background_state_context;
+pub(crate) mod configurable_audio_ports;
+pub(crate) mod context_menu;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod extensible_audio_ports;
+pub(crate) mod extensible_audio_ports;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod flush_events;
+pub(crate) mod flush_events;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod gain_adjustment_metering;
-pub mod gui;
-pub mod latency;
+pub(crate) mod gain_adjustment_metering;
+pub(crate) mod gui;
+pub(crate) mod latency;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod mini_curve_display;
-pub mod note_name;
-pub mod note_ports;
+pub(crate) mod mini_curve_display;
+pub(crate) mod note_name;
+pub(crate) mod note_ports;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod octave_number;
+pub(crate) mod octave_number;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod param_hovered;
-pub mod param_indication;
-pub mod params;
+pub(crate) mod param_hovered;
+pub(crate) mod param_indication;
+pub(crate) mod params;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod params_origin;
+pub(crate) mod params_origin;
 #[cfg(unix)]
-pub mod posix_fd_support;
-pub mod preset_load;
+pub(crate) mod posix_fd_support;
+pub(crate) mod preset_load;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod project_location;
-pub mod remote_controls;
-pub mod render;
+pub(crate) mod project_location;
+pub(crate) mod remote_controls;
+pub(crate) mod render;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod resource_directory;
+pub(crate) mod resource_directory;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod scratch_memory;
-pub mod state;
-pub mod state_context;
-pub mod surround;
-pub mod tail;
-pub mod thread_pool;
-pub mod timer_support;
-pub mod track_info;
+pub(crate) mod scratch_memory;
+pub(crate) mod state;
+pub(crate) mod state_context;
+pub(crate) mod surround;
+pub(crate) mod tail;
+pub(crate) mod thread_pool;
+pub(crate) mod timer_support;
+pub(crate) mod track_info;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod transport_control;
+pub(crate) mod transport_control;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod triggers;
+pub(crate) mod triggers;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod tuning;
+pub(crate) mod tuning;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod undo;
-pub mod voice_info;
+pub(crate) mod undo;
+pub(crate) mod voice_info;
 #[cfg(feature = "unstable-drafts")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
-pub mod webview;
+pub(crate) mod webview;
 
 /// The position of an index-ordered walk over `len` items of a view `V`: the shared core of the named
 /// iterators (`PluginParams::iter` and its siblings).

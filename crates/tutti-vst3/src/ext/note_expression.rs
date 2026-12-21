@@ -1,78 +1,3 @@
-//! `ivstnoteexpression.h` and `ivstphysicalui.h`: the note expressions of an instrument, its key switches and the
-//! mapping of physical controls to expressions.
-//!
-//! A note expression is a value that changes one sounding note (a [`NoteExpression`](crate::events::NoteExpression)
-//! event names the note and the [`NoteExpressionTypeId`]). The plugin describes, for each channel of each event
-//! bus, which expressions it understands, how to show their values as text, which key switches (articulations) it
-//! has, and which physical axis of a key (pressure, sideways movement) a controller should send to which
-//! expression.
-//!
-//! # Using it
-//!
-//! - [`Plugin::note_expressions`](crate::plugin::Plugin::note_expressions) gives [`PluginNoteExpressions`]:
-//!   [`list`](PluginNoteExpressions::list) the expressions of a channel, [`value_to_text`] and [`text_to_value`]
-//!   convert a value;
-//! - [`Plugin::keyswitches`](crate::plugin::Plugin::keyswitches) gives [`PluginKeyswitches`];
-//! - [`Plugin::physical_ui`](crate::plugin::Plugin::physical_ui) gives [`PluginPhysicalUi`].
-//!
-//! Each is `None` when the plugin's controller does not have the interface. A channel is a [`BusChannel`] of an
-//! event bus (a bus is not limited to 16 channels), a bus is its index in the plugin's event buses.
-//!
-//! When the plugin changes what a channel has (a preset, say) it tells the host with
-//! [`RestartFlags::NOTE_EXPRESSION_CHANGED`](crate::host::RestartFlags::NOTE_EXPRESSION_CHANGED)
-//! (`kNoteExpressionChanged`) or [`RestartFlags::KEYSWITCH_CHANGED`](crate::host::RestartFlags::KEYSWITCH_CHANGED)
-//! (`kKeyswitchChanged`); the app lists them again.
-//!
-//! # Walking a table
-//!
-//! [`list`](PluginNoteExpressions::list) of the expressions and of the key switches reads the plugin's count once
-//! and gives an iterator over owned items; each item is its own call (`getNoteExpressionInfo(index)`), made when
-//! the iterator reaches it. An item that fails is that item's `Err` and the walk goes on to the next index, so
-//! `len()` stays the count and a caller that wants every readable item skips the errors. A count that is
-//! negative or above 1,048,576 (2^20) is one `Err` item (the count) and the end of the walk. The iterator is fused
-//! and clones.
-//!
-//! # Values from the plugin
-//!
-//! The headers say: one expression type per channel, an id that is not `kInvalidTypeID`, a unit id that is `-1`
-//! (none) or a unit, and normalized values in `[0, 1]`. An item that breaks one is [`ErrorKind::Malformed`] and
-//! the walk goes on. A key switch has a range of keys in `[0, 127]` and a type the header defines.
-//!
-//! # Errors
-//!
-//! Calls fail with "read the note expressions", "read the key switches" or "read the physical UI mapping".
-//! [`ErrorKind::InvalidInput`] is the app's argument (a bus that does not fit an `int32`, a channel that does
-//! not fit an `int16`, a text with a NUL), [`ErrorKind::Malformed`] the plugin breaking a rule, and the
-//! plugin's own refusal carries the kind its `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`,
-//! `kInvalidArgument` and `kInternalError`; see [`Error`]).
-//!
-//! # Examples
-//!
-//! The titles of the expressions of the first channel of the first event bus, skipping an expression the plugin
-//! could not describe:
-//!
-//! ```no_run
-//! use tutti_vst3::events::BusChannel;
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//!
-//! fn titles(plugin: &mut Plugin<Inactive>) -> Result<Vec<String>, tutti_vst3::Error> {
-//!     let Some(view) = plugin.note_expressions() else { return Ok(Vec::new()) };
-//!     Ok(view
-//!         .list(0, BusChannel::new(0))?
-//!         .filter_map(|expression| expression.ok())
-//!         .map(|expression| expression.title)
-//!         .collect())
-//! }
-//! # let _ = titles;
-//! ```
-//!
-//! [`value_to_text`]: PluginNoteExpressions::value_to_text
-//! [`text_to_value`]: PluginNoteExpressions::text_to_value
-//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-//! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
-//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
-//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
-
 use std::collections::HashSet;
 use std::fmt;
 use std::iter::FusedIterator;
@@ -446,7 +371,7 @@ fn decode_keyswitch(raw: &RawKeyswitch) -> Result<KeyswitchInfo, Error> {
 }
 
 /// The note expressions of the plugin (`INoteExpressionController`): the view
-/// [`Plugin::note_expressions`](crate::plugin::Plugin::note_expressions) gives. The module docs are the guide.
+/// [`Plugin::note_expressions`](crate::Plugin::note_expressions) gives. The module docs are the guide.
 ///
 /// Every call is `[UI-thread & Connected]`, and the view is `!Send`.
 pub struct PluginNoteExpressions<'a, C> {
@@ -598,7 +523,7 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
 }
 
 /// The key switches of the plugin (`IKeyswitchController`): the view
-/// [`Plugin::keyswitches`](crate::plugin::Plugin::keyswitches) gives.
+/// [`Plugin::keyswitches`](crate::Plugin::keyswitches) gives.
 ///
 /// Every call is `[UI-thread & Connected]`, and the view is `!Send`.
 pub struct PluginKeyswitches<'a, C> {
@@ -724,7 +649,7 @@ impl<C: Main> Source for Reader<'_, PluginKeyswitches<'_, C>, (i32, i16)> {
 }
 
 /// The physical UI mapping of the plugin (`INoteExpressionPhysicalUIMapping`): the view
-/// [`Plugin::physical_ui`](crate::plugin::Plugin::physical_ui) gives.
+/// [`Plugin::physical_ui`](crate::Plugin::physical_ui) gives.
 ///
 /// Every call is `[UI-thread & Connected]`, and the view is `!Send`.
 pub struct PluginPhysicalUi<'a, C> {

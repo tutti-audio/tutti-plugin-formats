@@ -9,13 +9,13 @@
 //!
 //! `resizeView` runs on the main thread inside the plugin's call (from `attached`, from `onSize`, or from the
 //! plugin's own UI event). Its order is the SDK's `editorhost.cpp:396-419`: the view and the rect are checked,
-//! `getSize` is compared with the request, the app's [`HostGui`](crate::ext::gui::HostGui) runs, and `onSize`
+//! `getSize` is compared with the request, the app's [`HostGui`](HostGui) runs, and `onSize`
 //! is called when the view is still not at the size. A `resizeView` that arrives while the call runs (the
 //! plugin's `onSize` asking again) answers `kResultFalse` and counts in `busy_calls`: the cell
 //! that holds the app's trait is busy.
 //!
 //! A call from another thread is refused (`kResultFalse`) and counted in `wrong_thread_calls`; the size it asked for
-//! is recorded in [`Notices::gui`](crate::host::Notices::gui).
+//! is recorded in [`Notices::gui`](Notices::gui).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -8,14 +8,10 @@ use libloading::Library;
 use tutti_buffers::{Float, MaxBlock};
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::{SampleRate, Samples};
-use tutti_vst3::events::EventCapacity;
-use tutti_vst3::factory::Factory;
-use tutti_vst3::host::Host;
-use tutti_vst3::id::ClassId;
-use tutti_vst3::module::Module;
-use tutti_vst3::param_changes::ChangeCapacity;
-use tutti_vst3::plugin::{Active, Inactive, Plugin, Processor};
-use tutti_vst3::process::ProcessSetup;
+use tutti_vst3::{
+    Active, ChangeCapacity, ClassId, EventCapacity, Factory, Host, Inactive, Module, Plugin,
+    ProcessSetup, Processor,
+};
 use tutti_vst3_test_plugin::{Counts, Record, ext};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);

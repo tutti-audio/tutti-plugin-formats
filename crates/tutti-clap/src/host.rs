@@ -1,66 +1,3 @@
-//! `clap_host` (host.h): what a host tells a plugin about itself, and what the plugin asks of it.
-//!
-//! A [`Host`] is built once on the main thread and passed to
-//! [`create_plugin`](crate::factory::plugin_factory::PluginFactory::create_plugin); every plugin made with it
-//! shares its facts, its command-queue size and the host extensions it offers. Then the traffic is one-way
-//! from the plugin to the app, and **pull**: the binding records what a plugin calls, and the app reads it
-//! (the poll loop is in the [crate docs](crate#the-host-side-a-poll-loop)).
-//!
-//! | Plugin said | Carrier | The app reads it with |
-//! |---|---|---|
-//! | restart, process, callback, params flush | level: [`Requests`] in [`Notices`] | [`Plugin::take_notices`](crate::plugin::Plugin::take_notices) |
-//! | latency, tail, state, timers, ... changed | level: [`Changed`] in [`Notices`] | the same |
-//! | a rescan of audio ports, note ports, parameters | level: the flags ORed in [`Notices`] | the same |
-//! | `params.clear`, preset results, drafts' undo and transport requests | ordered queue: [`HostEvent`] | [`Plugin::host_events`](crate::plugin::Plugin::host_events) |
-//! | a gui, context-menu or thread-pool request that needs an answer | a trait the app registered: [`HostGui`], [`HostContextMenu`], [`HostThreadPool`] | called by the binding on the thread CLAP names |
-//! | a log message | `tracing`, or the real-time log of `tutti_rt_log` on the audio thread | see [`Host::with_extensions`] |
-//!
-//! # Offering extensions
-//!
-//! An extension is offered by a [`HostExtensions`] flag ([`Host::with_extensions`]; a pure duty of the app), a builder
-//! that takes a fact ([`with_audio_ports`](Host::with_audio_ports), [`with_note_ports`](Host::with_note_ports))
-//! or a builder that registers a trait ([`with_gui`](Host::with_gui),
-//! [`with_context_menu`](Host::with_context_menu), [`with_thread_pool`](Host::with_thread_pool)). Offering
-//! is a promise that the app does the duty; `get_extension` answers null for an extension that was not
-//! offered. The flags and their duties:
-//!
-//! | Flag | The plugin may call | The app must |
-//! |---|---|---|
-//! | `PARAMS` | `rescan`, `clear`, `request_flush` | re-read the parameters after [`Notices::params`], clear what [`HostEvent::ParamsClear`] names, flush after [`Requests::PARAMS_FLUSH`] |
-//! | `AUDIO_PORTS_CONFIG`, `SURROUND`, `AMBISONIC` | `rescan`, `changed` | re-read after the matching [`Changed`] flag |
-//! | `LATENCY`, `TAIL` | `changed` | re-read after [`Changed::LATENCY`] (restart an active plugin) or [`Changed::TAIL`] |
-//! | `STATE` | `mark_dirty` | save again after [`Changed::STATE_DIRTY`] |
-//! | `NOTE_NAME`, `VOICE_INFO`, `REMOTE_CONTROLS` | `changed`, `suggest_page` | re-read after the flag; show [`Notices::suggest_page`] |
-//! | `PRESET_LOAD` | `on_error`, `loaded` | take [`HostEvent::PresetError`] and [`HostEvent::PresetLoaded`] |
-//! | `TIMER_SUPPORT`, `POSIX_FD_SUPPORT` | `register_timer`, `register_fd`, ... | schedule [`Plugin::timers`](crate::plugin::Plugin::timers) / watch `Plugin::fds` after [`Changed::TIMERS`] / [`Changed::FDS`], call `on_timer` / `on_fd` |
-//! | `TRACK_INFO` | `get` | give the track with [`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info) |
-//!
-//! # Always offered
-//!
-//! The extensions whose duty is the binding's own are offered whatever the app says: `clap.log`,
-//! `clap.thread-check`, `clap.event-registry` and, with the `unstable-drafts` feature,
-//! `clap.background-progress`.
-//!
-//! - **Logging.** A message from a thread that does not hold the audio-thread role becomes a `tracing` event,
-//!   target `tutti_clap::plugin`, fields `instance` and `severity` (CLAP's value), at `DEBUG`, `INFO` or
-//!   `WARN` for the severities of those names and `ERROR` for every other. A message from a thread inside
-//!   `process` goes to the real-time log of `tutti_rt_log` instead (the audio thread must not call a
-//!   subscriber), with the same target and fields and at most 1024 bytes of text. The app's audio thread
-//!   sets its level with `tutti_rt_log::set_max_level` (a thread starts at `OFF`), flushes it into a ring
-//!   after its call, and a control thread emits the records. A null or non-UTF-8 message is dropped.
-//! - **Thread checks.** `is_main_thread` is true on the plugin's main thread (also while that thread holds the role
-//!   offline, where both answers are true); `is_audio_thread` is true on the thread that holds the role.
-//!
-//! # Loss
-//!
-//! Nothing the plugin calls ever blocks. What cannot be recorded is counted:
-//! [`host_events_lost`](crate::plugin::Counts::host_events_lost) (a full queue, an oversize or unreadable
-//! command), [`wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls) (a call from the wrong thread),
-//! [`busy_calls`](crate::plugin::Counts::busy_calls) (a call refused because the app
-//! holds the state it needs, a [`Timers`](crate::ext::timer_support::Timers) or
-//! [`Fds`](crate::ext::posix_fd_support::Fds) guard, or the call is re-entrant) and
-//! [`panics`](crate::plugin::Counts::panics). A call is counted in one of them only. A level is never lost.
-
 use std::cell::RefCell;
 use std::ffi::CString;
 use std::fmt;
@@ -110,7 +47,7 @@ pub(crate) type Notify = Arc<dyn Fn(InstanceId) + Send + Sync>;
 /// ```
 /// use std::sync::mpsc;
 ///
-/// use tutti_clap::host::{Host, HostExtensions};
+/// use tutti_clap::{Host, HostExtensions};
 /// use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -224,11 +161,11 @@ impl Host {
 
     /// Sets the wake the app gets when a plugin raises a notice off the main thread: `f` is called with the
     /// plugin's id after a notice is raised, at most once between two
-    /// [`take_notices`](crate::plugin::Plugin::take_notices).
+    /// [`take_notices`](crate::Plugin::take_notices).
     ///
     /// `f` may run on the audio thread (`request_process` and `request_callback` come from `process`), so
     /// it must not allocate, lock or wait: unpark a thread, write an eventfd. A panic in `f` is caught and
-    /// counted in [`Counts::panics`](crate::plugin::Counts::panics).
+    /// counted in [`Counts::panics`](crate::Counts::panics).
     #[must_use]
     pub fn with_notify(mut self, f: impl Fn(InstanceId) + Send + Sync + 'static) -> Host {
         self.notify = Some(Arc::new(f));
@@ -239,7 +176,7 @@ impl Host {
     /// [`DEFAULT_COMMAND_CAPACITY`]).
     ///
     /// The queue holds [`HostEvent`]s: a command made while it is full is lost and counted in
-    /// [`host_events_lost`](crate::plugin::Counts::host_events_lost), and a capacity of 0 loses every command.
+    /// [`host_events_lost`](crate::Counts::host_events_lost), and a capacity of 0 loses every command.
     /// Each plugin reserves that many slots when it is made, so a larger value costs memory per plugin. Size it
     /// for the most commands (`params.clear`, preset notices) the app lets accumulate between two polls.
     #[must_use]
@@ -251,14 +188,14 @@ impl Host {
     /// Sets the most bytes of plugin data one queued command may copy (the default is
     /// [`DEFAULT_MAX_MESSAGE_BYTES`]): a webview message, an undo change's name and delta, a preset
     /// location's strings. A plugin call past it is refused (it answers false where CLAP lets it) and counted
-    /// in [`host_events_lost`](crate::plugin::Counts::host_events_lost); nothing is copied for it.
+    /// in [`host_events_lost`](crate::Counts::host_events_lost); nothing is copied for it.
     #[must_use]
     pub fn with_max_message_bytes(mut self, bytes: usize) -> Host {
         self.max_message_bytes = bytes;
         self
     }
 
-    /// Sets the input-event capacity of a [`flush`](crate::ext::params::PluginParams::flush) on an inactive
+    /// Sets the input-event capacity of a [`flush`](crate::PluginParams::flush) on an inactive
     /// plugin made with this host: the C event structs the plugin reads are built in adapters reserved when
     /// the plugin is made (the default is [`DEFAULT_FLUSH_CAPACITY`], 64 events and no raw payload bytes). A
     /// flush on an activation uses the activation's capacity instead.
@@ -341,7 +278,7 @@ impl Host {
     }
 
     /// Offers `clap.scratch-memory/1` and lends every plugin made with this host the app's pool; see
-    /// [`scratch_memory`](crate::ext::scratch_memory).
+    /// [`scratch_memory`](#scratch-memory-draft).
     #[cfg(feature = "unstable-drafts")]
     #[must_use]
     pub fn with_scratch(mut self, pool: crate::ext::scratch_memory::ScratchPool) -> Host {
@@ -350,8 +287,8 @@ impl Host {
     }
 
     /// Offers `clap.tuning/2` and registers the app's two halves of it: the audio thread's
-    /// [`HostTuning`](crate::ext::tuning::HostTuning) and the main thread's
-    /// [`HostTuningPool`](crate::ext::tuning::HostTuningPool).
+    /// [`HostTuning`](crate::HostTuning) and the main thread's
+    /// [`HostTuningPool`](crate::HostTuningPool).
     #[cfg(feature = "unstable-drafts")]
     #[must_use]
     pub fn with_tuning(
@@ -402,7 +339,7 @@ bitflags! {
         const RESTART = 1;
         /// `request_process`: the plugin wants `process` to be called (it is asleep).
         const PROCESS = 2;
-        /// `request_callback`: call [`on_main_thread`](crate::plugin::Plugin::on_main_thread).
+        /// `request_callback`: call [`on_main_thread`](Plugin::on_main_thread).
         const CALLBACK = 4;
         /// `params.request_flush`: call `flush` on the plugin's parameters, or `process`.
         const PARAMS_FLUSH = 8;
@@ -429,7 +366,7 @@ bitflags! {
         /// `clap.ambisonic/3`: read the ambisonic config again after [`Changed::AMBISONIC`].
         const AMBISONIC = 8;
         /// `clap.track-info/1`: the plugin reads the track the app gave
-        /// ([`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info)).
+        /// ([`Plugin::update_track_info`](Plugin::update_track_info)).
         const TRACK_INFO = 16;
         /// `clap.latency`: re-read the latency after [`Changed::LATENCY`]; if the plugin is active,
         /// restart it (latency.h).
@@ -447,9 +384,9 @@ bitflags! {
         const REMOTE_CONTROLS = 1024;
         /// `clap.preset-load/2`: take [`HostEvent::PresetError`] and [`HostEvent::PresetLoaded`].
         const PRESET_LOAD = 2048;
-        /// `clap.timer-support`: schedule the timers in [`Plugin::timers`](crate::plugin::Plugin::timers)
+        /// `clap.timer-support`: schedule the timers in [`Plugin::timers`](Plugin::timers)
         /// after [`Changed::TIMERS`], and call
-        /// [`on_timer`](crate::ext::timer_support::PluginTimerSupport::on_timer) when one is due.
+        /// [`on_timer`](PluginTimerSupport::on_timer) when one is due.
         const TIMER_SUPPORT = 4096;
         /// `clap.posix-fd-support` (unix only; a no-op elsewhere): watch the descriptors in
         /// `Plugin::fds` after [`Changed::FDS`], and call `on_fd` when one is ready.
@@ -507,14 +444,14 @@ bitflags! {
         const NOTE_NAME = 128;
         /// `remote_controls.changed`: read the pages again.
         const REMOTE_CONTROLS = 256;
-        /// `timer_support.register_timer` or `unregister_timer`: read [`Plugin::timers`](crate::plugin::Plugin::timers)
+        /// `timer_support.register_timer` or `unregister_timer`: read [`Plugin::timers`](Plugin::timers)
         /// again.
         const TIMERS = 512;
         /// `posix_fd_support.register_fd`, `modify_fd` or `unregister_fd`: read `Plugin::fds` again
         /// (unix).
         const FDS = 1024;
         /// `gui.resize_hints_changed`: read the plugin's
-        /// [`resize_hints`](crate::ext::gui::PluginGui::resize_hints) again.
+        /// [`resize_hints`](PluginGui::resize_hints) again.
         const GUI_RESIZE_HINTS = 2048;
         /// `params_origin.changed` (draft): read the parameters' origins again.
         #[cfg(feature = "unstable-drafts")]
@@ -523,11 +460,11 @@ bitflags! {
 }
 
 /// What a plugin asked of the app, in order: the calls that carry data whose order matters, read with
-/// [`Plugin::host_events`](crate::plugin::Plugin::host_events).
+/// [`Plugin::host_events`](crate::Plugin::host_events).
 ///
 /// The queue is bounded ([`Host::with_command_capacity`], each plugin reserves that many slots when it is
 /// made): a command made while it is full is lost, and counted in
-/// [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost). A capacity of 0 loses every
+/// [`Counts::host_events_lost`](crate::Counts::host_events_lost). A capacity of 0 loses every
 /// command.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -540,7 +477,7 @@ pub enum HostEvent {
         flags: ParamClear,
     },
     /// `preset_load.on_error`: the plugin could not load a preset
-    /// ([`from_location`](crate::ext::preset_load::PluginPresetLoad::from_location) failed).
+    /// ([`from_location`](crate::PluginPresetLoad::from_location) failed).
     PresetError {
         /// The preset's location.
         location: PresetLocationOwned,
@@ -576,7 +513,7 @@ pub enum HostEvent {
     #[cfg(feature = "unstable-drafts")]
     Transport(crate::ext::transport_control::TransportRequest),
     /// `resource_directory.request_directory` (draft): the plugin wants a directory; answer with
-    /// [`set_directory`](crate::ext::resource_directory::PluginResourceDirectory::set_directory).
+    /// [`set_directory`](crate::PluginResourceDirectory::set_directory).
     #[cfg(feature = "unstable-drafts")]
     RequestDirectory {
         /// Which directory.
@@ -594,7 +531,7 @@ pub enum HostEvent {
     WebviewMessage(Vec<u8>),
 }
 
-/// What a plugin told the host since the last [`take_notices`](crate::plugin::Plugin::take_notices).
+/// What a plugin told the host since the last [`take_notices`](crate::Plugin::take_notices).
 ///
 /// A notice is a level, not a count: raising one twice before a take is one notice.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -613,7 +550,7 @@ pub struct Notices {
     /// [`audio_ports`](Self::audio_ports)). A call with no flag raises nothing.
     pub note_ports: NotePortsRescan,
     /// `params.rescan`: the flags of every call, ORed. A [`ParamRescan::ALL`] has also invalidated every
-    /// [`Cookie`](crate::events::Cookie) issued before it, even while the plugin is active (a cookie that
+    /// [`Cookie`](crate::Cookie) issued before it, even while the plugin is active (a cookie that
     /// arrives null is always safe; the app re-reads the parameters).
     pub params: ParamRescan,
     /// `remote_controls.suggest_page`: the id of the page the plugin suggested last, because it is what the
@@ -631,9 +568,9 @@ pub struct Notices {
     #[cfg(feature = "unstable-drafts")]
     pub mini_curve_dynamic: Option<bool>,
     /// `triggers.rescan` (draft): the flags of every call, ORed. A [`TriggerRescan::ALL`] has also
-    /// invalidated every trigger [`Cookie`](crate::events::Cookie) issued before it.
+    /// invalidated every trigger [`Cookie`](crate::Cookie) issued before it.
     ///
-    /// [`TriggerRescan::ALL`]: crate::ext::triggers::TriggerRescan::ALL
+    /// [`TriggerRescan::ALL`]: crate::TriggerRescan::ALL
     #[cfg(feature = "unstable-drafts")]
     pub triggers: crate::ext::triggers::TriggerRescan,
 }

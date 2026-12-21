@@ -1,35 +1,3 @@
-//! Archiving: [`DocumentController::store`], [`Edit::restore`], the filters, and the host's archiving callbacks.
-//!
-//! The plug-in's archive is its state for the document; the app keeps it beside its own. The app passes the
-//! stream (`Read + Seek` or `Write + Seek`, and `Send`) as an argument: the plug-in may use the archive ref
-//! only during that call ("the lifetime is implicitly defined"), so the stream is **borrowed for the call**
-//! and lent to the callbacks through a [`Guarded`](crate::slot::Guarded) slot. A callback that arrives after the
-//! call returned (a stashed ref) finds the slot closed, answers `kARAFalse` without touching the app and is
-//! counted in [`Counts::late_archive_calls`](crate::Counts::late_archive_calls).
-//!
-//! # Threads
-//!
-//! The header names no thread for the archive callbacks: only "from storeObjectsToArchive()" and
-//! "from restoreObjectsFromArchive()". The plug-in may use a worker thread to compress, so a callback from any
-//! non-realtime thread is served; calls are serialised on the stream with a `try_lock`, and a call that finds
-//! the stream busy answers `kARAFalse` and is counted in
-//! [`Counts::concurrent_archive_calls`](crate::Counts::concurrent_archive_calls).
-//!
-//! # Failures
-//!
-//! The first failure of the stream (an `io::Error`, or a panic of the app's `read`/`write`) is kept, every later
-//! callback answers `kARAFalse` without reaching the app, and the operation's [`Error`] carries it as its
-//! source ([`Io`](ErrorKind::Io), [`Panicked`](ErrorKind::Panicked)). A plug-in that answers `false` with no
-//! failure of the stream recorded is [`Refused`](ErrorKind::Refused): it could not decode the archive.
-//!
-//! # Reading and writing
-//!
-//! A read is zero-filled first, and a read past the end of the archive answers `kARAFalse` (the header calls
-//! it "a programming error (and should thus be asserted by the host)": the binding raises the host's assert
-//! `InvalidArgument`, counted in [`Initialized::assertions`](crate::Initialized::assertions)). A write is
-//! complete (ARA has no partial write); a write past the end of what was written zero-fills the skipped range
-//! ("any range of bytes that was skipped when writing should be filled with 0 by the host").
-
 use std::collections::HashSet;
 use std::ffi::{CString, c_char};
 use std::io::{self, Read, Seek, SeekFrom, Write};

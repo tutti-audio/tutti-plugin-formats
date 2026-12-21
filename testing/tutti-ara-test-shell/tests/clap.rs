@@ -10,9 +10,7 @@ use tutti_ara_sys::{
     CLAP_EXT_ARA_PLUGINEXTENSION_COMPAT, clap_ara_factory, clap_ara_plugin_extension,
     clap_plugin_t,
 };
-use tutti_clap::entry::Entry;
-use tutti_clap::host::Host;
-use tutti_clap::plugin::{Inactive, Plugin};
+use tutti_clap::{Entry, Host, Inactive, Plugin};
 use tutti_rt_main_thread::MainThreadMarker;
 
 const PLUGIN_ID: &str = "org.example.ara-test.clap";
@@ -236,7 +234,7 @@ fn destroy_and_deinit_are_noted() {
             tutti_clap::tutti_units::Samples::new(1),
             tutti_clap::tutti_buffers::MaxBlock::new(tutti_clap::tutti_units::Samples::new(64))
                 .unwrap(),
-            tutti_clap::events::EventCapacity::new(16, 256),
+            tutti_clap::EventCapacity::new(16, 256),
         )
         .expect("activate");
     drop(processor);

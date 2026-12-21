@@ -4,12 +4,10 @@ use tutti_buffers::{ChannelCount, Float, FloatWidth, Planes, PlanesMut};
 use tutti_events::{Events, Timed};
 use tutti_param::ParamId;
 use tutti_units::{Normalized, Samples};
-use tutti_vst3::Error;
-use tutti_vst3::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput, SilenceFlags};
-use tutti_vst3::events::{Event, Transport};
-use tutti_vst3::param_changes::{ParamPoint, ParamQueue};
-use tutti_vst3::plugin::AudioThread;
-use tutti_vst3::process::{OutChanges, OutEvents, Process};
+use tutti_vst3::{
+    AudioBuffer, AudioBufferMut, AudioInput, AudioThread, Error, Event, OutChanges, OutEvents,
+    ParamPoint, ParamQueue, Process, SilenceFlags, Transport,
+};
 
 /// The gain parameter of the test plugin: plain gain is twice its normalized value.
 pub(crate) const GAIN: u32 = 7;

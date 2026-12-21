@@ -1,61 +1,8 @@
-//! Where CLAP plugins live (`entry.h:12-32`): the file extension and the folders a host searches.
-//!
-//! [`search_paths`] is a pure function of a [`SearchEnv`], the values a host would read from the process: the
-//! OS, the home and application-data folders and `CLAP_PATH`. A test builds the environment of any OS on any
-//! host, and an app that wants the real one calls [`SearchEnv::from_process`].
-//!
-//! # Order
-//!
-//! CLAP names the folders but ranks none of them. The list is in this reading, and each entry's
-//! [`index`](SearchPath::index) is its **0-based position in the returned list** (so it counts the folders
-//! that were left out as missing nothing: the list is compact):
-//!
-//! 1. every directory of `CLAP_PATH` ([`Origin::Env`]): the app's own setting beats a default;
-//! 2. the user's folder ([`Origin::User`]);
-//! 3. the machine's folder ([`Origin::Global`]).
-//!
-//! # `CLAP_PATH`
-//!
-//! `entry.h:26-29` asks a host to query it as "a list of directories formatted in the same manner as the host
-//! OS binary search path": entries are separated by `:` on Linux and macOS and by `;` on Windows. The
-//! separator follows [`SearchEnv::os`], not the host the code runs on. The spec is silent on an empty or a
-//! relative entry; both are dropped (an empty entry would stand for the current directory, and a relative one
-//! for a directory that changes with it). A repeated entry is kept: the list is the environment's, and
-//! whoever walks it knows which folders it has seen.
-//!
-//! # Paths of an OS
-//!
-//! A path is built with the separator of [`SearchEnv::os`] (`/` for Linux and macOS, `\` for Windows), not of
-//! the host the code runs on, so the table of an OS is the same on every host.
-//!
-//! # Examples
-//!
-//! ```
-//! use std::path::{Path, PathBuf};
-//! use tutti_clap::search::{Origin, Os, SearchEnv, search_paths};
-//!
-//! let mut env = SearchEnv::default();
-//! env.os = Os::Linux;
-//! env.home = Some(PathBuf::from("/home/ada"));
-//! env.clap_path = Some("/opt/clap:relative".into());
-//!
-//! let paths = search_paths(&env);
-//! let found: Vec<_> = paths.iter().map(|p| (p.group, p.path.to_str().unwrap())).collect();
-//! assert_eq!(
-//!     found,
-//!     [
-//!         (Origin::Env, "/opt/clap"),
-//!         (Origin::User, "/home/ada/.clap"),
-//!         (Origin::Global, "/usr/lib/clap"),
-//!     ]
-//! );
-//! ```
-
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 /// The extension of a CLAP plugin file or bundle, without the dot (`entry.h:30-32`).
-pub const FILE_EXTENSION: &str = "clap";
+pub const CLAP_FILE_EXTENSION: &str = "clap";
 
 /// The OS whose conventions a search follows: the folders, the `CLAP_PATH` separator, the path separator and
 /// what an absolute path looks like.
@@ -97,7 +44,7 @@ impl Os {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::search::{Os, SearchEnv};
+/// use tutti_clap::{Os, SearchEnv};
 ///
 /// let env = SearchEnv { os: Os::Windows, ..SearchEnv::default() };
 /// assert_eq!(env.home, None);
@@ -146,8 +93,8 @@ impl SearchEnv {
     /// # Examples
     ///
     /// ```
-    /// let env = tutti_clap::search::SearchEnv::from_process();
-    /// assert_eq!(env.os, tutti_clap::search::Os::current());
+    /// let env = tutti_clap::SearchEnv::from_process();
+    /// assert_eq!(env.os, tutti_clap::Os::current());
     /// ```
     #[must_use]
     pub fn from_process() -> SearchEnv {
@@ -210,7 +157,7 @@ pub enum Origin {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::search::{Origin, SearchPath};
+/// use tutti_clap::{Origin, SearchPath};
 ///
 /// let p = SearchPath::new("/usr/lib/clap", Origin::Global, 1);
 /// assert_eq!(p.index, 1);
@@ -239,16 +186,16 @@ impl SearchPath {
     }
 }
 
-/// The folders to search for CLAP plugins, in the order of the [module docs](crate::search#order).
+/// The folders to search for CLAP plugins, in the order of the [module docs](#order).
 ///
-/// Each folder is to be searched recursively for files and bundles ending in [`FILE_EXTENSION`]
+/// Each folder is to be searched recursively for files and bundles ending in [`CLAP_FILE_EXTENSION`]
 /// (`entry.h:31-32`). The result is a function of `env` alone: no folder is read.
 ///
 /// # Examples
 ///
 /// ```
 /// use std::path::{Path, PathBuf};
-/// use tutti_clap::search::{Os, SearchEnv, search_paths};
+/// use tutti_clap::{Os, SearchEnv, search_paths};
 ///
 /// let mut env = SearchEnv::default();
 /// env.os = Os::Windows;
@@ -403,7 +350,7 @@ mod tests {
 
     #[test]
     fn the_extension_is_clap() {
-        assert_eq!(FILE_EXTENSION, "clap");
+        assert_eq!(CLAP_FILE_EXTENSION, "clap");
     }
 
     #[test]

@@ -2,13 +2,10 @@
 
 use tutti_param::ParamId;
 use tutti_units::Normalized;
-use tutti_vst3::bus::{BusInfo, BusType, Direction, MediaType, ProposalReply};
-use tutti_vst3::events::BusChannel;
-use tutti_vst3::ext::controller::ParamInfo;
-use tutti_vst3::factory::{Category, ClassInfo, InfoSource};
-use tutti_vst3::host::ProgressKind;
-use tutti_vst3::id::{ClassId, InterfaceId, SpeakerMask, inline_uid};
-use tutti_vst3::process::ProcessMode;
+use tutti_vst3::{
+    BusChannel, BusInfo, BusType, Category, ClassId, ClassInfo, Direction, InfoSource, InterfaceId,
+    MediaType, ParamInfo, ProcessMode, ProgressKind, ProposalReply, SpeakerMask, inline_uid,
+};
 
 #[test]
 fn the_closed_enums_print_one_lowercase_word() {

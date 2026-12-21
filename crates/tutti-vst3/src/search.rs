@@ -1,61 +1,3 @@
-//! Where VST 3 plugins live: the bundle extension and the folders a host searches (the portal's "Plugin
-//! Locations").
-//!
-//! [`search_paths`] is a pure function of a [`SearchEnv`], the values a host would read from the process: the
-//! OS, the home and application-data folders and the host's own folder. A test builds the environment of any
-//! OS on any host, and an app that wants the real one calls [`SearchEnv::from_process`].
-//!
-//! # Using it
-//!
-//! 1. Build a [`SearchEnv`]: [`SearchEnv::from_process`] reads this process's, or a struct literal names any OS's.
-//! 2. [`search_paths`] gives the [`SearchPath`] folders in the order the host scans them. It reads no folder.
-//! 3. The app walks each folder, recursively, for entries that end in [`BUNDLE_EXTENSION`] and opens a bundle with
-//!    [`Module::open`](crate::module::Module::open) (the binary inside it is
-//!    [`bundle::module_binary`](crate::module::bundle::module_binary)). The first plugin found for a class id
-//!    wins (the portal's rule), so a later folder's copy of it is not used.
-//!
-//! # Order and numbers
-//!
-//! The list is the portal's: its folders in the order it numbers them, which is the order a host scans them
-//! ("The host should scan, at first, higher level of priority. First found plug-in (for a given Processor UID)
-//! has to be used."). Each folder has a [`Level`], and its [`index`](SearchPath::index) is **the portal's
-//! number for it**: 1-based and counted over the whole list of its OS, not restarting at each level (Linux's
-//! global folders are 2 to 5), so a folder left out for an unset
-//! variable leaves a gap and the others keep their numbers:
-//!
-//! | # | macOS | Windows | Linux |
-//! |---|---|---|---|
-//! | 1 | User `~/Library/Audio/Plug-ins/VST3` | User `%LOCALAPPDATA%/Programs/Common/VST3` | User `~/.vst3` |
-//! | 2 | Global `/Library/Audio/Plug-ins/VST3` | Global `%COMMONPROGRAMFILES%/VST3` | Global `/usr/lib64/vst3` |
-//! | 3 | Global `/Network/Library/Audio/Plug-ins/VST3` | Application `$APPFOLDER/VST3` | Global `/usr/lib/vst3` |
-//! | 4 | Application `$APPFOLDER/Contents/VST3` | | Global `/usr/local/lib64/vst3` |
-//! | 5 | | | Global `/usr/local/lib/vst3` |
-//! | 6 | | | Application `$APPFOLDER/vst3` |
-//!
-//! The binding follows the portal, not the SDK's sample host, which scans fewer folders on Linux
-//! (`module_linux.cpp:263-293`). The Windows `Program Files (x86)` folder, for 32-bit plugins, is left out:
-//! the binding loads none. No environment variable defines a VST 3 folder, so none is read.
-//!
-//! A path is built with the separator of [`SearchEnv::os`] (`/` for Linux and macOS, `\` for Windows), not of
-//! the host the code runs on, so the table of an OS is the same on every host.
-//!
-//! # Examples
-//!
-//! ```
-//! use std::path::PathBuf;
-//! use tutti_vst3::search::{Level, Os, SearchEnv, search_paths};
-//!
-//! let mut env = SearchEnv::default();
-//! env.os = Os::Linux;
-//! env.home = Some(PathBuf::from("/home/ada"));
-//!
-//! // Five folders: `$APPFOLDER` is unset, so the sixth is left out.
-//! let paths = search_paths(&env);
-//! assert_eq!(paths.len(), 5);
-//! assert_eq!((paths[0].group, paths[0].index), (Level::User, 1));
-//! assert_eq!((paths[4].group, paths[4].index), (Level::Global, 5));
-//! ```
-
 use std::path::PathBuf;
 
 /// The extension of a VST 3 bundle, without the dot (the portal's "Plugin Format").
@@ -102,7 +44,7 @@ impl Os {
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::search::{Os, SearchEnv};
+/// use tutti_vst3::{Os, SearchEnv};
 ///
 /// let env = SearchEnv::default().with_os(Os::Windows).with_local_app_data("C:\\Users\\me\\AppData\\Local");
 /// assert_eq!(env.app_dir, None);
@@ -190,8 +132,8 @@ impl SearchEnv {
     /// # Examples
     ///
     /// ```
-    /// let env = tutti_vst3::search::SearchEnv::from_process();
-    /// assert_eq!(env.os, tutti_vst3::search::Os::current());
+    /// let env = tutti_vst3::SearchEnv::from_process();
+    /// assert_eq!(env.os, tutti_vst3::Os::current());
     /// ```
     #[must_use]
     pub fn from_process() -> SearchEnv {
@@ -267,7 +209,7 @@ pub enum Level {
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::search::{Level, SearchPath};
+/// use tutti_vst3::{Level, SearchPath};
 ///
 /// let p = SearchPath::new("/usr/lib/vst3", Level::Global, 3);
 /// assert_eq!(p.index, 3);
@@ -297,7 +239,7 @@ impl SearchPath {
     }
 }
 
-/// The folders to search for VST 3 bundles, in the portal's order (see the [module docs](crate::search#order-and-numbers)).
+/// The folders to search for VST 3 bundles, in the portal's order (see the [module docs](crate#order-and-numbers)).
 ///
 /// Each folder is to be searched recursively for bundles ending in [`BUNDLE_EXTENSION`]. The result is a
 /// function of `env` alone: no folder is read.
@@ -306,7 +248,7 @@ impl SearchPath {
 ///
 /// ```
 /// use std::path::PathBuf;
-/// use tutti_vst3::search::{Level, Os, SearchEnv, search_paths};
+/// use tutti_vst3::{Level, Os, SearchEnv, search_paths};
 ///
 /// let mut env = SearchEnv::default();
 /// env.os = Os::MacOs;

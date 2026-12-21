@@ -1,12 +1,7 @@
 //! CLAP 1.2.10 rules the binding keeps that a header states: what a plugin's note end may carry, where the
 //! reads of a port are allowed, and what a descriptor, a timer and an invalidation source must hold.
 
-use tutti_clap::ErrorKind;
-use tutti_clap::events::EventBody;
-use tutti_clap::events::EventCapacity;
-use tutti_clap::ext::audio_ports::Direction;
-use tutti_clap::host::HostExtensions;
-use tutti_clap::process::OutEvents;
+use tutti_clap::{Direction, ErrorKind, EventBody, EventCapacity, HostExtensions, OutEvents};
 use tutti_clap_test_plugin::{fault, kind, mode, op};
 use tutti_units::Losses;
 

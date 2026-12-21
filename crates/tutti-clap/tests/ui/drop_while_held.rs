@@ -1,4 +1,4 @@
-use tutti_clap::plugin::{Active, Plugin, Processor};
+use tutti_clap::{Active, Plugin, Processor};
 
 fn drop_while_held(mut plugin: Plugin<Active>, mut processor: Processor) {
     let (audio, _plugin) = plugin.enter_on_main_thread(&mut processor).unwrap();

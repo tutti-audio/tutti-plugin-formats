@@ -7,7 +7,7 @@
 //! *parked* in its plugin's [`Lot`], inert, and the count only chooses between two ends ([`Fate`]): at the
 //! owner's own count (the plugin never touched it, or its references look balanced), the next request of its
 //! kind arms it again, so a plugin has at most a small fixed number per kind; above it (the plugin still holds
-//! it), it is kept, never reused. A [`Lot`] belongs to the plugin's [`Module`](crate::module::Module): when the
+//! it), it is kept, never reused. A [`Lot`] belongs to the plugin's [`Module`](Module): when the
 //! module's last holder drops, after the exit hook has run and the library is unloaded, no plugin code is left
 //! to reach the objects and the module frees them.
 //!

@@ -6,8 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread::ThreadId;
 
-use tutti_clap::ext::thread_pool::HostThreadPool;
-use tutti_clap::plugin::{Active, InstanceId, Plugin, Processor};
+use tutti_clap::{Active, HostThreadPool, InstanceId, Plugin, Processor};
 use tutti_clap_test_plugin::{LOG_TEXT, mode, op};
 use tutti_rt_scope::RealtimeScope;
 

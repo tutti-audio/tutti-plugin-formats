@@ -1,32 +1,3 @@
-//! `ivsthostapplication.h`, `ivstpluginterfacesupport.h` and the handler half of `ivsteditcontroller.h`: what
-//! the host is to a plugin, and what the plugin asked of it.
-//!
-//! A plugin reaches the host through objects the binding implements. Three mechanisms:
-//!
-//! 1. **Recorded.** What the plugin said is kept for the app to read between blocks: levels in
-//!    [`Notices`] ([`take_notices`](crate::plugin::Plugin::take_notices)), ordered commands as [`HostEvent`]s
-//!    ([`host_events`](crate::plugin::Plugin::host_events)), the latest value of each edited parameter
-//!    in [`Plugin::take_edits`](crate::plugin::Plugin::take_edits).
-//! 2. **Answered by the binding**: `IHostApplication` (the host's name and `createInstance` of messages and
-//!    attribute lists), `IPlugInterfaceSupport` and `IComponentHandlerSystemTime`.
-//! 3. **Host traits** where the plugin needs the app's answer during its call (a view's `IPlugFrame`).
-//!
-//! A callback runs on the thread the plugin chose. A call that must be on the main thread and is not is
-//! refused, not acted on, and counted in [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls); a call that
-//! arrives while the app holds the state it needs is counted in
-//! [`Counts::busy_calls`](crate::plugin::Counts::busy_calls); a command the queue could not
-//! take is counted in [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost).
-//!
-//! ```no_run
-//! # use tutti_vst3::host::{Host, HostExtensions};
-//! # fn demo(main: tutti_vst3::tutti_rt_main_thread::MainThreadMarker) -> Result<(), tutti_vst3::Error> {
-//! let host = Host::new(main, "my host")?
-//!     .with_command_capacity(64)
-//!     .with_extensions(HostExtensions::COMPONENT_HANDLER_2 | HostExtensions::UNIT_HANDLER);
-//! # let _ = host;
-//! # Ok(()) }
-//! ```
-
 use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
@@ -67,7 +38,7 @@ pub const DEFAULT_EDIT_CAPACITY: usize = 16;
 ///
 /// ```no_run
 /// use std::sync::mpsc;
-/// use tutti_vst3::host::{Host, HostExtensions};
+/// use tutti_vst3::{Host, HostExtensions};
 ///
 /// # fn demo(main: tutti_vst3::tutti_rt_main_thread::MainThreadMarker) -> Result<(), tutti_vst3::Error> {
 /// let (wake, woken) = mpsc::sync_channel(1);
@@ -126,13 +97,13 @@ impl Host {
     /// Sets the wake the app gets when a plugin raises a notice, a command or an edit, whatever thread the
     /// raise ran on (an editor raises them from its own UI events on the main thread, outside any host call):
     /// `f` is called with the plugin's id after the raise, at most once between two drains
-    /// ([`take_notices`](crate::plugin::Plugin::take_notices),
-    /// [`host_events`](crate::plugin::Plugin::host_events) or
-    /// [`take_edits`](crate::plugin::Plugin::take_edits)). A call from a thread the callback does not allow is refused
+    /// ([`take_notices`](crate::Plugin::take_notices),
+    /// [`host_events`](crate::Plugin::host_events) or
+    /// [`take_edits`](crate::Plugin::take_edits)). A call from a thread the callback does not allow is refused
     /// and counted, and raises nothing.
     ///
     /// `f` may run on any thread, so it must not allocate, lock or wait: unpark a thread, write an eventfd.
-    /// A panic in `f` is caught and counted in [`Counts::panics`](crate::plugin::Counts::panics).
+    /// A panic in `f` is caught and counted in [`Counts::panics`](crate::Counts::panics).
     #[must_use]
     pub fn with_notify(mut self, f: impl Fn(InstanceId) + Send + Sync + 'static) -> Host {
         self.notify = Some(Arc::new(f));
@@ -143,7 +114,7 @@ impl Host {
     /// [`DEFAULT_COMMAND_CAPACITY`]).
     ///
     /// A command made while the queue is full is lost and counted in
-    /// [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost); with `0` every command is.
+    /// [`Counts::host_events_lost`](crate::Counts::host_events_lost); with `0` every command is.
     #[must_use]
     pub fn with_command_capacity(mut self, capacity: usize) -> Host {
         self.command_capacity = capacity;
@@ -152,7 +123,7 @@ impl Host {
 
     /// Sets how many parameter ids beyond the plugin's own count the edit carrier of each plugin has room
     /// for (the default is [`DEFAULT_EDIT_CAPACITY`]): an edit of an id the carrier has no slot for is
-    /// counted in [`Counts::edits_lost`](crate::plugin::Counts::edits_lost).
+    /// counted in [`Counts::edits_lost`](crate::Counts::edits_lost).
     #[must_use]
     pub fn with_edit_capacity(mut self, capacity: usize) -> Host {
         self.edit_capacity = capacity;
@@ -244,14 +215,14 @@ bitflags! {
         /// [`HostEvent::ProgramListChange`].
         const UNIT_HANDLER = 1 << 4;
         /// `Linux::IRunLoop`, on Linux: the plugin's timers and descriptors are registered with the binding, and
-        /// the app drives them with [`RunLoop`](crate::ext::run_loop::RunLoop). Without it the run loop's calls
+        /// the app drives them with [`RunLoop`](RunLoop). Without it the run loop's calls
         /// answer `kNotImplemented`.
         const RUN_LOOP = 1 << 5;
         /// `IDataExchangeHandler`: the host context answers it, and a plugin may open queues and send blocks to
         /// its controller; read [`Changed::DATA_BLOCKS`] and deliver them with
-        /// [`Plugin::dispatch_data`](crate::plugin::Plugin::dispatch_data). Without it the interface is not
+        /// [`Plugin::dispatch_data`](Plugin::dispatch_data). Without it the interface is not
         /// answered at all, which is what makes the SDK's helper send its blocks as messages instead. See
-        /// [`ext::data_exchange`](crate::ext::data_exchange).
+        /// [`ext::data_exchange`](#data-exchange).
         const DATA_EXCHANGE = 1 << 6;
         /// `IComponentHandlerSystemTime`.
         const SYSTEM_TIME = 1 << 7;
@@ -269,15 +240,15 @@ bitflags! {
         const UNIT_BY_BUS = 1 << 1;
         /// `notifyProgramListChange`: a program list changed (see [`HostEvent::ProgramListChange`]).
         const PROGRAM_LIST = 1 << 2;
-        /// The plugin's timers changed (Linux; see [`RunLoop`](crate::ext::run_loop::RunLoop)): read the
+        /// The plugin's timers changed (Linux; see [`RunLoop`](RunLoop)): read the
         /// deadline again.
         const TIMERS = 1 << 3;
-        /// The plugin's descriptors changed (Linux; see [`RunLoop`](crate::ext::run_loop::RunLoop)): watch
+        /// The plugin's descriptors changed (Linux; see [`RunLoop`](RunLoop)): watch
         /// them again.
         const FDS = 1 << 4;
         /// A plugin sent a data-exchange block (`freeBlock` with `sendToController`): deliver it with
-        /// [`Plugin::dispatch_data`](crate::plugin::Plugin::dispatch_data) or
-        /// [`Plugin::data_job`](crate::plugin::Plugin::data_job).
+        /// [`Plugin::dispatch_data`](Plugin::dispatch_data) or
+        /// [`Plugin::data_job`](Plugin::data_job).
         const DATA_BLOCKS = 1 << 5;
     }
 }
@@ -409,7 +380,7 @@ pub enum HostEvent {
     },
 }
 
-/// What the plugin raised since the last [`take_notices`](crate::plugin::Plugin::take_notices): levels, so a
+/// What the plugin raised since the last [`take_notices`](crate::Plugin::take_notices): levels, so a
 /// notice raised twice is one.
 ///
 /// What the app does for each field is in the crate guide ("Acting on notices").
@@ -417,7 +388,7 @@ pub enum HostEvent {
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::host::{Notices, RestartFlags};
+/// use tutti_vst3::{Notices, RestartFlags};
 ///
 /// let none = Notices::default();
 /// assert!(none.is_empty() && !none.needs_reactivation());
@@ -436,17 +407,17 @@ pub struct Notices {
     /// The latest `notifyUnitSelection`.
     pub unit: Option<UnitId>,
     /// The raw `tresult` of the latest `setActive(false)` the plugin refused (the platform's own value, as
-    /// [`Error::tresult`](crate::Error::tresult) gives). The plugin was deactivated all the same:
-    /// [`Plugin::deactivate`](crate::plugin::Plugin::deactivate) returned it set up. The call is the one of the
-    /// field's name; [`Counts::deactivate_refusals`](crate::plugin::Counts::deactivate_refusals) counts them.
+    /// [`Error::tresult`](Error::tresult) gives). The plugin was deactivated all the same:
+    /// [`Plugin::deactivate`](crate::Plugin::deactivate) returned it set up. The call is the one of the
+    /// field's name; [`Counts::deactivate_refusals`](crate::Counts::deactivate_refusals) counts them.
     pub deactivate_refused: Option<i32>,
     /// The latest size the plugin's editor asked for (`IPlugFrame::resizeView`) from a thread other than the
     /// main thread, where the host answered `kResultFalse` and did not resize. The app that wants the editor
     /// to have it applies it on the main thread with
-    /// [`PluginGui::set_size`](crate::ext::gui::PluginGui::set_size) (after
-    /// [`adjust_size`](crate::ext::gui::PluginGui::adjust_size) if it constrains the size). A request on the
+    /// [`PluginGui::set_size`](crate::PluginGui::set_size) (after
+    /// [`adjust_size`](crate::PluginGui::adjust_size) if it constrains the size). A request on the
     /// main thread goes to [`HostGui::resize_view`] instead. The carrier never waits: a request that finds it
-    /// held is dropped and counted in [`Counts::view_resizes_lost`](crate::plugin::Counts::view_resizes_lost).
+    /// held is dropped and counted in [`Counts::view_resizes_lost`](crate::Counts::view_resizes_lost).
     pub view_resize: Option<ViewRect>,
 }
 

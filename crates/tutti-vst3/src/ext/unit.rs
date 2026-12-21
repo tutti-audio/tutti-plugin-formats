@@ -1,107 +1,3 @@
-//! `ivstunits.h`: the units a plugin is built of, the programs it offers and the data they carry.
-//!
-//! A plugin with more than one voice, part or section describes its structure as **units**: a tree whose root
-//! is the component itself (id 0). A unit may use a **program list**, a named list of programs, and each
-//! program has a name and optionally attributes and pitch names (a drum kit names its keys). Parameters belong
-//! to units ([`ParamInfo::unit`](crate::ext::controller::ParamInfo::unit)), and a parameter flagged as
-//! a program change selects the program of its unit's list.
-//!
-//! # Using it
-//!
-//! 1. [`Plugin::units`](crate::plugin::Plugin::units) gives [`PluginUnits`], `None` when the plugin's
-//!    controller has no `IUnitInfo`. [`units`](PluginUnits::units) and [`program_lists`](PluginUnits::program_lists)
-//!    list the tree and the lists; [`programs`](PluginUnits::programs) lists the programs of one list.
-//!    A table is an iterator that knows its length. The count is read once, and each item is asked for when the
-//!    iterator reaches it: an item that breaks a rule, or that the plugin declines (its table shrank since it
-//!    counted), is that item's `Err` and the walk goes on to the next index. Only a count that is not a count is
-//!    the end of the walk, after one `Err` item.
-//! 2. [`select`](PluginUnits::select) tells the plugin which unit the host shows; [`selected`](PluginUnits::selected)
-//!    asks. [`by_bus`](PluginUnits::by_bus) asks which unit a bus channel belongs to.
-//! 3. [`Plugin::program_data`](crate::plugin::Plugin::program_data) and
-//!    [`Plugin::unit_data`](crate::plugin::Plugin::unit_data) save and load the data of one program or unit
-//!    into the app's writers and readers, and [`PluginUnits::set_program_data`] sends a preset to the
-//!    destination its list or unit names.
-//!
-//! # What the host must do
-//!
-//! The plugin tells the host what changed through `IUnitHandler` and `IUnitHandler2`, which the binding
-//! implements when the app offers [`HostExtensions::UNIT_HANDLER`](crate::host::HostExtensions::UNIT_HANDLER):
-//!
-//! - `notifyUnitSelection` is [`Notices::unit`](crate::host::Notices::unit), the latest unit the plugin selected;
-//! - `notifyProgramListChange` is [`Changed::PROGRAM_LIST`](crate::host::Changed::PROGRAM_LIST) and an ordered
-//!   [`HostEvent::ProgramListChange`](crate::host::HostEvent::ProgramListChange) naming the list and the program
-//!   (or all of them): read the list again;
-//! - `notifyUnitByBusChange` is [`Changed::UNIT_BY_BUS`](crate::host::Changed::UNIT_BY_BUS): ask
-//!   [`by_bus`](PluginUnits::by_bus) again.
-//!
-//! The host promises, by offering the flag, to act on them.
-//!
-//! # Values from the plugin
-//!
-//! A record is checked as the SDK's validator checks it (`testsuite/unit/`), and never repaired: an
-//! [`ErrorKind::Malformed`] error says the plugin broke the header. A unit has a non-negative id, no other unit
-//! has it, a parent that is not itself, a program list id not below `-1`, and a name unless it is the root;
-//! the unit without a parent is the root and its id is 0 (the header's `kNoParentUnitId` is "for the root unit";
-//! the SDK's validator does not check this one, the binding does). A table the plugin counts as negative, or the units
-//! as zero (the root is the component itself, so "getUnitCount must return 1 at least"), is one
-//! `Err` item. A program list has a non-negative, unique id, a name and a count that is not negative; a program
-//! has a name.
-//!
-//! # Errors
-//!
-//! Every call fails with "read or select a unit", "read a program list or a program", "save the data of a program or a unit" or
-//! "load the data of a program or a unit". [`ErrorKind::Refused`] is the plugin's answer `kResultFalse`,
-//! `kInvalidArgument` or `kInternalError` where the call expects `kResultOk`; the kind follows the answer
-//! ([`ErrorKind::Unsupported`] for `kNoInterface` and `kNotImplemented`, [`ErrorKind::WrongState`] for
-//! `kNotInitialized`, [`ErrorKind::OutOfMemory`] for `kOutOfMemory`, `Malformed` for a code no header
-//! defines), and the `tresult` stays on the error. [`ErrorKind::Malformed`] is also the plugin breaking a rule,
-//! [`ErrorKind::InvalidInput`] the app's argument (an index that does not fit an `int32`, a text with a NUL, a
-//! blob over [`MAX_PROGRAM_DATA_LEN`]), [`ErrorKind::Io`] and [`ErrorKind::Panicked`] the app's reader or
-//! writer, and [`ErrorKind::NotFound`] a list the plugin does not have.
-//!
-//! # Examples
-//!
-//! The programs of every list:
-//!
-//! ```no_run
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//!
-//! fn program_names(plugin: &mut Plugin<Inactive>) -> Result<Vec<String>, tutti_vst3::Error> {
-//!     let Some(units) = plugin.units() else { return Ok(Vec::new()) };
-//!     let mut names = Vec::new();
-//!     for list in units.program_lists() {
-//!         let list = list?;
-//!         for program in units.programs(list.id)? {
-//!             names.push(format!("{}: {}", list.name, program?.name));
-//!         }
-//!     }
-//!     Ok(names)
-//! }
-//! # let _ = program_names;
-//! ```
-//!
-//! A unit that breaks a rule is that item's `Err`; the walk goes on and `len()` stays the plugin's count:
-//!
-//! ```no_run
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//!
-//! fn unit_names(plugin: &mut Plugin<Inactive>) -> Vec<String> {
-//!     let Some(units) = plugin.units() else { return Vec::new() };
-//!     units.units().filter_map(Result::ok).map(|unit| unit.name).collect()
-//! }
-//! # let _ = unit_names;
-//! ```
-//!
-//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
-//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
-//! [`ErrorKind::NotFound`]: crate::ErrorKind::NotFound
-//! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
-//! [`ErrorKind::WrongState`]: crate::ErrorKind::WrongState
-//! [`ErrorKind::OutOfMemory`]: crate::ErrorKind::OutOfMemory
-//! [`ErrorKind::Io`]: crate::ErrorKind::Io
-//! [`ErrorKind::Panicked`]: crate::ErrorKind::Panicked
-
 use std::collections::HashSet;
 use std::ffi::CString;
 use std::fmt;
@@ -126,9 +22,7 @@ use crate::plugin::{Main, Parts, direction_raw, media_raw};
 use crate::text::field;
 use crate::tresult::{Reading, only_ok, read, refusal};
 
-mod values;
-
-pub use values::{attributes, musical_character, musical_instrument, musical_style};
+pub(crate) mod values;
 
 /// The most bytes of one program's or unit's data a call reads from the app's reader: 16 MiB. A preset is
 /// small next to a state (`MAX_BLOB_LEN`, 256 MiB), and the reader is read to memory before the plugin is called.
@@ -338,7 +232,7 @@ impl<C: Main> Source for Reader<'_, PluginUnits<'_, C>, ProgramListId> {
     }
 }
 
-/// The units and programs of the plugin (`IUnitInfo`): the view [`Plugin::units`](crate::plugin::Plugin::units)
+/// The units and programs of the plugin (`IUnitInfo`): the view [`Plugin::units`](crate::Plugin::units)
 /// gives. The module docs are the guide.
 ///
 /// Every call is `[UI-thread & (Initialized | Connected)]`, and the view is `!Send`.
@@ -395,7 +289,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     /// The units, in the plugin's order, as owned copies.
     ///
     /// The iterator knows its length (`getUnitCount`, read once), is fused and clones, and checks each record
-    /// (see the [module docs](self#values-from-the-plugin)). An item that fails is that item's `Err` and the
+    /// (see the [module docs](crate#values-from-the-plugin)). An item that fails is that item's `Err` and the
     /// walk goes on, so `len()` stays the count; a caller that wants every readable unit skips the errors
     /// (`filter_map(Result::ok)`).
     ///
@@ -554,7 +448,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     }
 
     /// The value of the attribute `attribute` of a program (`getProgramInfo`): the keys are
-    /// [`attributes`] (`PresetAttributes`), such as the instrument or the style. The plugin answers
+    /// `PRESET_ATTRIBUTE_*` (`PresetAttributes`), such as the instrument or the style. The plugin answers
     /// `kResultFalse` or `kNotImplemented` when it has no value (an error).
     ///
     /// # Errors
@@ -742,7 +636,7 @@ const LOAD_REASONS: Reasons = (
 const TOO_LONG: &str = "the data is longer than MAX_PROGRAM_DATA_LEN";
 
 /// The data of the programs of a list (`IProgramListData`, on the component): the view
-/// [`Plugin::program_data`](crate::plugin::Plugin::program_data) gives.
+/// [`Plugin::program_data`](crate::Plugin::program_data) gives.
 ///
 /// Every call is `[UI-thread & (Initialized | Connected)]`, and the view is `!Send`.
 pub struct PluginProgramData<'a, C> {
@@ -835,7 +729,7 @@ impl<'a, C: Main> PluginProgramData<'a, C> {
 }
 
 /// The data of the units (`IUnitData`, on the component): the view
-/// [`Plugin::unit_data`](crate::plugin::Plugin::unit_data) gives.
+/// [`Plugin::unit_data`](crate::Plugin::unit_data) gives.
 ///
 /// Every call is `[UI-thread & (Initialized | Connected)]`, and the view is `!Send`.
 pub struct PluginUnitData<'a, C> {

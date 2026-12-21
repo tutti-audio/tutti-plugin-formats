@@ -1,44 +1,3 @@
-//! `AudioBusBuffers` (`ivstaudioprocessor.h`): one audio bus's data for one block, as `tutti-buffers` planar
-//! views.
-//!
-//! A bus's buffer is planar: its channels are one plane each, back to back in one slice, built with
-//! [`Planes::new`](tutti_buffers::Planes::new) (input) or [`PlanesMut::new`](tutti_buffers::PlanesMut::new)
-//! (output) over the slice and a [`ChannelCount`](tutti_buffers::ChannelCount). [`AudioBuffer`] is an input
-//! (shared) buffer, [`AudioBufferMut`] an output buffer and [`AudioInput`] the input bus of a block: its own
-//! buffer, or [`InPlace`](AudioInput::InPlace) when it shares the buffer of the output bus of the same
-//! index. Each carries the [`SilenceFlags`]: bit `c` set says channel `c` holds only zeros. After `process`
-//! the flags of an output are what the plugin left.
-//!
-//! # Using it
-//!
-//! A block takes one input and one output buffer for each *active* audio bus, in bus order
-//! ([`BusLayout`](crate::bus::BusLayout)); an inactive bus has none, and the plugin is given a silent buffer of
-//! the binding's own for it. Each buffer has the bus's channel count and the block's frame count. A block
-//! whose buffers differ is refused with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) before the
-//! plugin is called.
-//!
-//! An output's [`silence`](AudioBufferMut::silence) is not sent to the plugin (it sees no channel flagged); the
-//! flags the plugin leaves are written back into it after `process`. An input's flags are sent as given.
-//!
-//! # Examples
-//!
-//! A stereo block's input flagged silent, and its output:
-//!
-//! ```
-//! use tutti_vst3::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput, SilenceFlags};
-//! use tutti_vst3::tutti_buffers::{ChannelCount, Planes, PlanesMut};
-//!
-//! let left_then_right = [0.0f32; 2 * 64];
-//! let input = AudioInput::Buffer(
-//!     AudioBuffer::from(Planes::new(&left_then_right, ChannelCount::STEREO)?)
-//!         .with_silence(SilenceFlags::first(2)), // both channels are silence: say so
-//! );
-//! let mut data = [0.0f32; 2 * 64];
-//! let output = AudioBufferMut::from(PlanesMut::new(&mut data, ChannelCount::STEREO)?);
-//! # let _ = (input, output);
-//! # Ok::<(), tutti_vst3::tutti_buffers::BufferError>(())
-//! ```
-
 use tutti_buffers::{Float, Planes, PlanesMut};
 
 /// Which channels of a buffer hold only zeros (`AudioBusBuffers::silenceFlags`).
@@ -123,7 +82,7 @@ impl<'a, F: Float> From<Planes<'a, F>> for AudioBuffer<'a, F> {
 }
 
 /// An output bus's buffer. The plugin is given no silence flag for it; after
-/// [`process`](crate::plugin::AudioThread::process), `silence` is what the plugin set.
+/// [`process`](crate::AudioThread::process), `silence` is what the plugin set.
 #[non_exhaustive]
 pub struct AudioBufferMut<'a, F: Float> {
     /// The channels, one plane each.

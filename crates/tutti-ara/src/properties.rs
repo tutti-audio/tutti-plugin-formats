@@ -1,15 +1,3 @@
-//! The properties of each model object: plain values the app builds and hands in.
-//!
-//! A properties value is borrowed for one call (the plug-in copies what it keeps), is `#[non_exhaustive]`
-//! and is built with `new` and `with_x`. A name that is not set is a null pointer: "NULL if the host cannot
-//! provide a name ... should not make up a dummy name". The ids of the objects a properties value refers to
-//! (the musical context of a region sequence, the region sequence of a playback region) are resolved to the
-//! plug-in's refs when the call is made; an id the controller does not hold is
-//! [`NotFound`](crate::ErrorKind::NotFound).
-//!
-//! The binding writes the `structSize` of the part of each struct it implements, never `size_of`: every
-//! field of the generations it speaks.
-
 use std::ffi::CString;
 
 use color::{OpaqueColor, Srgb};

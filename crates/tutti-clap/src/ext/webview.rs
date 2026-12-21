@@ -1,63 +1,3 @@
-//! `webview.h` (draft, `clap.webview/3`): a plugin whose gui is a web page the host shows.
-//!
-//! The plugin ships a page (HTML, scripts, assets) and the host embeds a web view that loads it. The two
-//! sides talk by opaque messages: the page's messages reach the plugin through the host, and the plugin
-//! answers through the host. The binding carries bytes; their meaning is the plugin's. This is a draft: it
-//! may change in any CLAP release.
-//!
-//! # Using it
-//!
-//! 1. Offer the extension with
-//!    [`HostExtensions::WEBVIEW`](crate::host::HostExtensions::WEBVIEW) in
-//!    [`Host::with_extensions`](crate::host::Host::with_extensions).
-//! 2. Create the gui with [`WindowApi::Webview`](crate::ext::gui::WindowApi::Webview) and give it its parent
-//!    with [`PluginGui::set_parent_webview`](crate::ext::gui::PluginGui::set_parent_webview).
-//! 3. Take the view with [`Plugin::webview`](crate::plugin::Plugin::webview) on an inactive or an active
-//!    plugin (`[main-thread]`; `None` when the plugin has no such extension).
-//! 4. Ask [`uri`](PluginWebview::uri) for the page to navigate to, before any message. A plugin that serves
-//!    its own files is asked for each with [`resource`](PluginWebview::resource), with the host's URL prefix
-//!    removed from the path.
-//! 5. Forward each message the page sends with [`receive`](PluginWebview::receive), while the web view is
-//!    open and ready to take replies.
-//!
-//! # The host's duty
-//!
-//! A plugin sends a message to its page with `clap_host_webview::send`, which arrives as
-//! [`HostEvent::WebviewMessage`](crate::host::HostEvent::WebviewMessage) from
-//! [`Plugin::host_events`](crate::plugin::Plugin::host_events). The app posts the bytes to the page.
-//! While the web view is not open and ready the plugin's `send` fails, so the app takes the events only
-//! while it can post them. The event queue is bounded
-//! ([`Host::with_command_capacity`](crate::host::Host::with_command_capacity)), and so is one message
-//! ([`Host::with_max_message_bytes`](crate::host::Host::with_max_message_bytes)); what either refuses is
-//! counted in [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost).
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use tutti_clap::host::HostEvent;
-//! use tutti_clap::plugin::{Inactive, Plugin};
-//!
-//! // Move messages both ways between a plugin and the page the app shows; `from_page` is what the page
-//! // sent since the last call and `to_page` takes what the plugin sent.
-//! fn pump(
-//!     plugin: &mut Plugin<Inactive>,
-//!     from_page: &[Vec<u8>],
-//!     to_page: &mut Vec<Vec<u8>>,
-//! ) -> Result<(), tutti_clap::Error> {
-//!     if let Some(mut webview) = plugin.webview() {
-//!         for message in from_page {
-//!             webview.receive(message)?;
-//!         }
-//!     }
-//!     for event in plugin.host_events() {
-//!         if let HostEvent::WebviewMessage(bytes) = event {
-//!             to_page.push(bytes);
-//!         }
-//!     }
-//!     Ok(())
-//! }
-//! # let _ = pump;
-//! ```
 use std::fmt;
 use std::io::Write;
 use std::marker::PhantomData;
@@ -74,13 +14,13 @@ use crate::stream::OutStream;
 /// `[main-thread]`, in an inactive or an active plugin.
 ///
 /// The plugin sends a message to its page with `clap_host_webview::send`, which arrives as
-/// [`HostEvent::WebviewMessage`](crate::host::HostEvent::WebviewMessage) for the app to post to the page;
+/// [`HostEvent::WebviewMessage`](crate::HostEvent::WebviewMessage) for the app to post to the page;
 /// the app forwards a message the page sent to the plugin with [`receive`](Self::receive).
 ///
 /// The app's rule (webview.h): ask [`uri`](Self::uri) before any message, and forward messages only while the
 /// webview is open and ready to receive replies; the plugin's `send` fails while it is not. A webview gui is
-/// created with [`WindowApi::Webview`](crate::ext::gui::WindowApi::Webview) and given its parent with
-/// [`set_parent_webview`](crate::ext::gui::PluginGui::set_parent_webview).
+/// created with [`WindowApi::Webview`](crate::WindowApi::Webview) and given its parent with
+/// [`set_parent_webview`](crate::PluginGui::set_parent_webview).
 pub struct PluginWebview<'a, C> {
     view: View<'a, clap_plugin_webview>,
     shared: &'a Shared,
@@ -140,7 +80,7 @@ impl<'a, C: Main> PluginWebview<'a, C> {
     /// # Examples
     ///
     /// ```no_run
-    /// # use tutti_clap::plugin::{Inactive, Plugin};
+    /// # use tutti_clap::{Inactive, Plugin};
     /// fn index_html(plugin: &mut Plugin<Inactive>) -> Option<(String, Vec<u8>)> {
     ///     let mut webview = plugin.webview()?;
     ///     let mut mime = [0u8; 64];

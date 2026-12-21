@@ -2,9 +2,10 @@
 //! (`public.sdk/source/vst/moduleinfo/moduleinfoparser.cpp`).
 #![cfg(feature = "moduleinfo")]
 
-use tutti_vst3::factory::{Cardinality, Category, ClassFlags, FactoryFlags, InfoSource};
-use tutti_vst3::id::ClassId;
-use tutti_vst3::moduleinfo::{self, ModuleInfo, ModuleInfoErrorKind, ScaleFactor, Snapshot};
+use tutti_vst3::{
+    Cardinality, Category, ClassFlags, ClassId, FactoryFlags, InfoSource, ModuleInfo,
+    ModuleInfoError, ModuleInfoErrorKind, ScaleFactor, Snapshot,
+};
 
 const CID_A: &str = "E831FF31F2D54301928EBBEE25697802";
 const CID_B: &str = "0123456789ABCDEF0123456789ABCDEF";
@@ -706,7 +707,7 @@ fn the_crate_error_carries_the_parsers_with_its_position() {
     let source = crate_error
         .source()
         .unwrap()
-        .downcast_ref::<moduleinfo::ModuleInfoError>()
+        .downcast_ref::<ModuleInfoError>()
         .unwrap();
     assert_eq!(source, &error);
     // `reason` is the fixed text, which `Display` carries before the key and the position.

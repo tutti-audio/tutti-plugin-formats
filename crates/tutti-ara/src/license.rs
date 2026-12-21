@@ -1,15 +1,3 @@
-//! The plug-in's licence state for headless use: `isLicensedForCapabilities`.
-//!
-//! "If using ARA plug-ins for regular editing, their UI is shown and they can implement all license handling
-//! fully transparent for the host within their regular UI. If however the host is using the plug-in as internal
-//! engine for analysis (e.g. audio-to-MIDI conversion) or for time-stretching, it will typically not open the
-//! plug-in UI, and accordingly must then deal with potentially missing licenses". The call is optional: a
-//! plug-in without it has no licence to check, and both methods answer `true` without a plug-in call.
-//!
-//! Two methods, named for what they do: [`is_licensed`](DocumentController::is_licensed) only asks, and
-//! [`is_licensed_with_activation`](DocumentController::is_licensed_with_activation) lets the plug-in run a
-//! modal licensing dialog.
-
 use tutti_ara_sys as sys;
 
 use crate::controller::DocumentController;

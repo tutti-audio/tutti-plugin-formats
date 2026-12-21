@@ -1,14 +1,10 @@
 //! Parameters: the plugin's answers and the ranges they are held to, `flush` in both contexts, and cookies
 //! across a rescan.
 
-use tutti_clap::ErrorKind;
-use tutti_clap::events::{
-    Event, EventBody, EventCapacity, Midi, NoteAddress, ParamValue, PortIndex, RawEvent,
+use tutti_clap::{
+    Active, ErrorKind, Event, EventBody, EventCapacity, Host, HostExtensions, Midi, NoteAddress,
+    OutEvents, ParamInfoFlags, ParamValue, Plugin, PortIndex, RawEvent,
 };
-use tutti_clap::ext::params::ParamInfoFlags;
-use tutti_clap::host::{Host, HostExtensions};
-use tutti_clap::plugin::{Active, Plugin};
-use tutti_clap::process::OutEvents;
 use tutti_clap_test_plugin::{PLUGIN_COOKIE, fault, kind, mode, op, slot};
 use tutti_events::{Events, Timed};
 use tutti_param::ParamId;
@@ -258,7 +254,7 @@ fn flush_refuses_input_beyond_the_hosts_flush_capacity_before_calling_the_plugin
 
 #[test]
 fn the_default_flush_capacity_is_64_events_and_no_raw_bytes() {
-    let capacity = tutti_clap::host::DEFAULT_FLUSH_CAPACITY;
+    let capacity = tutti_clap::DEFAULT_FLUSH_CAPACITY;
     assert_eq!((capacity.count, capacity.raw_bytes), (64, 0));
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
@@ -338,12 +334,11 @@ fn a_cookie_from_before_a_rescan_of_everything_arrives_as_null() {
                 .with_address(NoteAddress::default()),
         ))
     };
-    let send =
-        |plugin: &mut Plugin<Active>, processor: &mut tutti_clap::plugin::Processor, cookie| {
-            let mut audio = start_here(plugin, processor, &lib);
-            block(&mut audio, FRAMES, &[at(0, echo(cookie))], None).unwrap();
-            lib.of_kind(kind::EVENT)[0].i[slot::EXTRA]
-        };
+    let send = |plugin: &mut Plugin<Active>, processor: &mut tutti_clap::Processor, cookie| {
+        let mut audio = start_here(plugin, processor, &lib);
+        block(&mut audio, FRAMES, &[at(0, echo(cookie))], None).unwrap();
+        lib.of_kind(kind::EVENT)[0].i[slot::EXTRA]
+    };
     assert_eq!(
         send(&mut plugin, &mut processor, issued),
         PLUGIN_COOKIE as i64,
@@ -398,7 +393,7 @@ fn a_stale_cookie_into_an_inactive_flush_arrives_null() {
         .cookie
         .unwrap();
     let mut out = OutEvents::with_capacity(EventCapacity::new(16, 64));
-    let mut flush = |plugin: &mut tutti_clap::plugin::Plugin<tutti_clap::plugin::Inactive>| {
+    let mut flush = |plugin: &mut tutti_clap::Plugin<tutti_clap::Inactive>| {
         let items = [at(
             0,
             event(EventBody::ParamValue(

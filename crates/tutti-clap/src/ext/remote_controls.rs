@@ -1,52 +1,3 @@
-//! `remote-controls.h`: pages of eight parameters for a hardware controller.
-//!
-//! A plugin groups its most useful parameters into pages of [`CONTROLS_PER_PAGE`] controls, so a hardware
-//! controller with eight knobs can map to a page at a time. Pages are in sections and may be specific to the
-//! loaded preset ([`RemoteControlsPage::is_for_preset`]).
-//!
-//! # Using it
-//!
-//! 1. [`Plugin::remote_controls`](crate::plugin::Plugin::remote_controls) gives the view on an
-//!    [`Inactive`](crate::plugin::Inactive) or an [`Active`](crate::plugin::Active) plugin
-//!    (`[main-thread]`), `None` when the plugin has none. The stable id and its `_COMPAT` id answer to the
-//!    same view.
-//! 2. [`pages`](PluginRemoteControls::pages) scans the pages into owned [`RemoteControlsPage`] copies, in
-//!    index order. A control with no parameter is `None` in [`param_ids`](RemoteControlsPage::param_ids);
-//!    the others name a parameter of [`params`](crate::ext::params).
-//!
-//! # What the host must do
-//!
-//! A host that offers [`HostExtensions::REMOTE_CONTROLS`](crate::host::HostExtensions::REMOTE_CONTROLS) with
-//! [`Host::with_extensions`](crate::host::Host::with_extensions) promises two things:
-//!
-//! - Scan [`pages`](PluginRemoteControls::pages) again after
-//!   [`Changed::REMOTE_CONTROLS`](crate::host::Changed::REMOTE_CONTROLS) shows in
-//!   [`Notices::changed`](crate::host::Notices::changed).
-//! - Show the page [`Notices::suggest_page`](crate::host::Notices::suggest_page) names, the last one the
-//!   plugin suggested because it is what the user is editing in its gui. A suggestion of `CLAP_INVALID_ID` is
-//!   not a page and is dropped by the binding.
-//!
-//! # Errors
-//!
-//! A scan item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin breaks a
-//! rule of the header; the scan goes on with the next page.
-//!
-//! # Examples
-//!
-//! List the pages with the parameters they map:
-//!
-//! ```no_run
-//! use tutti_clap::plugin::{Inactive, Plugin};
-//!
-//! fn pages(plugin: &mut Plugin<Inactive>) -> Result<Vec<(String, usize)>, tutti_clap::Error> {
-//!     let Some(remote) = plugin.remote_controls() else { return Ok(Vec::new()) };
-//!     remote
-//!         .pages()
-//!         .map(|page| page.map(|p| (p.page_name, p.param_ids.iter().flatten().count())))
-//!         .collect()
-//! }
-//! ```
-
 use std::fmt;
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
@@ -62,10 +13,10 @@ use crate::error::Error;
 use crate::ext::{View, Walk, field};
 use crate::id::Id;
 use crate::plugin::{Main, PluginPtr};
-use crate::string_sizes::NAME_SIZE;
+use crate::string_sizes::CLAP_NAME_SIZE;
 
 /// How many controls a page has (`CLAP_REMOTE_CONTROLS_COUNT`).
-pub const CONTROLS_PER_PAGE: usize = CLAP_REMOTE_CONTROLS_COUNT;
+pub const REMOTE_CONTROLS_PER_PAGE: usize = CLAP_REMOTE_CONTROLS_COUNT;
 
 /// One page of remote controls (`clap_remote_controls_page`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -79,7 +30,7 @@ pub struct RemoteControlsPage {
     /// The page's name.
     pub page_name: String,
     /// The parameter of each control; `None` where the control is unused (`CLAP_INVALID_ID`).
-    pub param_ids: [Option<ParamId>; CONTROLS_PER_PAGE],
+    pub param_ids: [Option<ParamId>; REMOTE_CONTROLS_PER_PAGE],
     /// Whether the page is specific to the loaded preset, not to the device.
     pub is_for_preset: bool,
 }
@@ -135,10 +86,10 @@ impl<'a, C: Main> PluginRemoteControls<'a, C> {
             .get
             .ok_or_else(|| malformed("the plugin has no get for an index below its count"))?;
         let mut raw = clap_remote_controls_page {
-            section_name: [0; NAME_SIZE],
+            section_name: [0; CLAP_NAME_SIZE],
             page_id: CLAP_INVALID_ID,
-            page_name: [0; NAME_SIZE],
-            param_ids: [CLAP_INVALID_ID; CONTROLS_PER_PAGE],
+            page_name: [0; CLAP_NAME_SIZE],
+            param_ids: [CLAP_INVALID_ID; REMOTE_CONTROLS_PER_PAGE],
             is_for_preset: false,
         };
         // SAFETY: the plugin's own function; `raw` is a writable `clap_remote_controls_page`.

@@ -3,9 +3,7 @@
 use std::io::{Read, Write};
 use std::path::PathBuf;
 
-use tutti_clap::ErrorKind;
-use tutti_clap::universal_plugin_id::UniversalPluginId;
-use tutti_clap::version::Version;
+use tutti_clap::{ErrorKind, UniversalPluginId, Version};
 use tutti_clap_test_plugin::drafts::fault;
 use tutti_param::ParamId;
 

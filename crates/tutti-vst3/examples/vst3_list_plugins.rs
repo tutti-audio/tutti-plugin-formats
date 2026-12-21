@@ -1,4 +1,4 @@
-//! Lists the classes of a VST 3 module: `cargo run --example list_plugins -- path/to/Plugin.vst3`.
+//! Lists the classes of a VST 3 module: `cargo run --example vst3_list_plugins -- path/to/Plugin.vst3`.
 //!
 //! It opens the module and prints each class its factory describes, with the sub-categories it declares. A
 //! class the binding cannot read (a string that is not UTF-8, a factory that declines) is printed as the error
@@ -7,9 +7,7 @@
 use std::error::Error as _;
 use std::process::ExitCode;
 
-use tutti_vst3::Error;
-use tutti_vst3::module::Module;
-use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+use tutti_vst3::{Error, Module, tutti_rt_main_thread::MainThreadMarker};
 
 /// An error with the chain of its causes, as `Display` of [`Error`] omits the source.
 fn describe(error: &Error) -> String {

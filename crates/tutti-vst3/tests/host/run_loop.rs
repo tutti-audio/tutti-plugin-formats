@@ -3,8 +3,7 @@
 use std::os::fd::RawFd;
 use std::time::Duration;
 
-use tutti_vst3::ErrorKind;
-use tutti_vst3::host::{Changed, Host, HostExtensions};
+use tutti_vst3::{Changed, ErrorKind, Host, HostExtensions};
 use tutti_vst3_test_plugin::{GAIN_CLASS, kind, view_call, view_ext, view_fault};
 use web_time::Instant;
 
@@ -316,7 +315,7 @@ fn the_run_loop_is_not_send() {
     }
     impl<T: ?Sized> AmbiguousIfSend<()> for T {}
     impl<T: ?Sized + Send> AmbiguousIfSend<u8> for T {}
-    <tutti_vst3::ext::run_loop::RunLoop<'static, tutti_vst3::plugin::Inactive> as AmbiguousIfSend<_>>::check();
+    <tutti_vst3::RunLoop<'static, tutti_vst3::Inactive> as AmbiguousIfSend<_>>::check();
     let _ = ErrorKind::Refused;
 }
 

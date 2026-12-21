@@ -1,43 +1,3 @@
-//! `iplugincompatibility.h`: `IPluginCompatibility`, the JSON that says which older plugin classes a class
-//! replaces.
-//!
-//! A module's `moduleinfo.json` carries the same information, and a host that finds one ignores this class
-//! (the header says so); applying it is the app's. [`PluginCompatibility::json`] writes the class's JSON
-//! into a stream; the binding does not parse it.
-//!
-//! # Using it
-//!
-//! 1. Find a class whose [`Category`](crate::factory::Category) is [`Category::PluginCompatibility`](crate::factory::Category::PluginCompatibility) among
-//!    [`Factory::class_infos`].
-//! 2. [`PluginCompatibility::new`] creates it from the factory, on the main thread.
-//! 3. [`json`](PluginCompatibility::json) writes the JSON into any `Write + Seek` (a `Cursor<Vec<u8>>`). The
-//!    plugin writes through the stream during the call only; the call returns when it has written all of it,
-//!    and may be repeated.
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use std::io::Cursor;
-//! use tutti_vst3::compat::PluginCompatibility;
-//! use tutti_vst3::factory::Category;
-//! use tutti_vst3::module::Module;
-//! use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
-//!
-//! let main = MainThreadMarker::new().expect("on the main thread");
-//! let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
-//! let factory = module.factory(main);
-//! for class in factory.class_infos()? {
-//!     let class = class?;
-//!     if class.category == Category::PluginCompatibility {
-//!         let mut compat = PluginCompatibility::new(&factory, &class.id, main)?;
-//!         let mut json = Cursor::new(Vec::new());
-//!         compat.json(&mut json)?;
-//!         println!("{}", String::from_utf8_lossy(json.get_ref()));
-//!     }
-//! }
-//! # Ok::<(), tutti_vst3::Error>(())
-//! ```
-
 use std::io::{Seek, Write};
 
 use tutti_rt_main_thread::MainThreadMarker;
@@ -66,8 +26,8 @@ impl std::fmt::Debug for PluginCompatibility {
 }
 
 impl PluginCompatibility {
-    /// Creates the compatibility object of the class `class`, whose [`Category`](crate::factory::Category) is
-    /// [`PluginCompatibility`](crate::factory::Category::PluginCompatibility).
+    /// Creates the compatibility object of the class `class`, whose [`Category`](crate::Category) is
+    /// [`PluginCompatibility`](crate::Category::PluginCompatibility).
     ///
     /// # Errors
     ///

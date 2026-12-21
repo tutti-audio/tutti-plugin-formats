@@ -653,7 +653,7 @@ fn queue_command(block: &HostBlock, make: impl FnOnce() -> Option<HostEvent>) ->
 }
 
 /// `queue_command` for a command that copies `bytes` of plugin data: refused, and counted lost, when the
-/// copy is past the host's [`Host::with_max_message_bytes`](crate::host::Host::with_max_message_bytes), before `make`
+/// copy is past the host's [`Host::with_max_message_bytes`](Host::with_max_message_bytes), before `make`
 /// copies anything.
 fn queue_command_sized(
     block: &HostBlock,

@@ -38,9 +38,9 @@ the realtime rules. Beyond the model, it covers content readers and analysis req
 plug-in offers, the licence query for headless use, store and restore of archives (and audio file chunks), head and
 tail time for render threads, and the host's own content for the plug-in to read.
 
-A plug-in reaches its factory through its format: the `clap` and `vst3` cargo features add `tutti_ara::clap` and
-`tutti_ara::vst3`, each over its one format crate (`tutti-clap`, `tutti-vst3`), to find a library's ARA factories
-and bind an instance. The core depends on no format crate. Cargo features, all off by default: `clap`, `vst3` and
+A plug-in reaches its factory through its format: the `clap` and `vst3` cargo features add the public modules `tutti_ara::clap` and `tutti_ara::vst3` (each
+with `factories`, `bind` and `playback_renderer`), each over its one format crate (`tutti-clap`, `tutti-vst3`), to find a
+library's ARA factories and bind an instance. The core depends on no format crate. Cargo features, all off by default: `clap`, `vst3` and
 `serde` (the plain data types).
 
 Not yet on crates.io: depend on the repository by commit, with Rust 1.100 or newer (edition 2024); see "Installing" in

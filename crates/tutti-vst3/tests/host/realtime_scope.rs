@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use tutti_rt_scope::RealtimeScope;
-use tutti_vst3::host::Host;
+use tutti_vst3::Host;
 use tutti_vst3_test_plugin::{dx_ext, host_call};
 
 use crate::data_exchange::{activate, instrument, lib_with, offering, open, process, process_here};

@@ -1,58 +1,3 @@
-//! `preset-load.h`: loading a preset the preset discovery found.
-//!
-//! The preset discovery factory ([`factory::preset_discovery`](crate::factory::preset_discovery)) lists
-//! presets with a location and, for a container file, a load key. This extension is how the host tells a
-//! plugin to load one of them: the plugin reads the preset in its own format, so the host needs no parser.
-//!
-//! # Using it
-//!
-//! 1. [`Plugin::preset_load`](crate::plugin::Plugin::preset_load) gives the view on an
-//!    [`Inactive`](crate::plugin::Inactive) or an [`Active`](crate::plugin::Active) plugin
-//!    (`[main-thread]`), `None` when the plugin cannot load presets. The stable id and its `_COMPAT` id answer
-//!    to the same view.
-//! 2. [`from_location`](PluginPresetLoad::from_location) with a [`PresetLocation`] (a file path, or
-//!    [`Plugin`](PresetLocation::Plugin) for a preset the plugin holds itself) and the `load_key` that
-//!    discovery gave for a container file.
-//!
-//! # What the host must do
-//!
-//! A host that offers [`HostExtensions::PRESET_LOAD`](crate::host::HostExtensions::PRESET_LOAD) with
-//! [`Host::with_extensions`](crate::host::Host::with_extensions) promises to read these from
-//! [`Plugin::host_events`](crate::plugin::Plugin::host_events):
-//!
-//! - [`HostEvent::PresetError`](crate::host::HostEvent::PresetError): the plugin could not load a preset,
-//!   with the OS error and a message when it gave them. The app reports it to the user; `from_location`
-//!   also returns [`ErrorKind::Refused`] for the same failure.
-//! - [`HostEvent::PresetLoaded`](crate::host::HostEvent::PresetLoaded): the plugin loaded a preset by itself
-//!   (the user picked one in its gui), so the app updates its own preset browser. Both events carry a
-//!   [`PresetLocationOwned`].
-//!
-//! # Errors
-//!
-//! [`ErrorKind::InvalidInput`] is a NUL in the path or the key (or a path that is not UTF-8, off unix);
-//! [`ErrorKind::Refused`] is the plugin returning false; [`ErrorKind::Malformed`] is a plugin with the
-//! extension and no `from_location`.
-//!
-//! # Examples
-//!
-//! Load a preset file:
-//!
-//! ```no_run
-//! use std::path::Path;
-//! use tutti_clap::ext::preset_load::PresetLocation;
-//! use tutti_clap::plugin::{Inactive, Plugin};
-//!
-//! fn load(plugin: &mut Plugin<Inactive>, path: &Path) -> Result<bool, tutti_clap::Error> {
-//!     let Some(presets) = plugin.preset_load() else { return Ok(false) };
-//!     presets.from_location(PresetLocation::File(path), None)?;
-//!     Ok(true)
-//! }
-//! ```
-//!
-//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
-//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
-
 use std::ffi::{CStr, CString, c_char};
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
@@ -75,7 +20,7 @@ use crate::plugin::{Main, PluginPtr};
 ///
 /// ```
 /// use std::path::Path;
-/// use tutti_clap::ext::preset_load::PresetLocation;
+/// use tutti_clap::PresetLocation;
 ///
 /// let file = PresetLocation::File(Path::new("/presets/pad.fxp"));
 /// assert_ne!(file, PresetLocation::Plugin);
@@ -192,8 +137,8 @@ impl<C: Main> PluginPresetLoad<'_, C> {
     /// gives the location and the `load_key` (set when the location is a container file, else `None`).
     ///
     /// A plugin that fails calls the host's `on_error`, which arrives as
-    /// [`HostEvent::PresetError`](crate::host::HostEvent::PresetError) when the host offered
-    /// [`PRESET_LOAD`](crate::host::HostExtensions::PRESET_LOAD).
+    /// [`HostEvent::PresetError`](crate::HostEvent::PresetError) when the host offered
+    /// [`PRESET_LOAD`](crate::HostExtensions::PRESET_LOAD).
     ///
     /// # Errors
     ///

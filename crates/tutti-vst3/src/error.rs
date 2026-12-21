@@ -1,57 +1,3 @@
-//! The crate's error: which call was refused, and why.
-//!
-//! [`Error`] carries an [`ErrorKind`] (what sort of failure: match on it to decide what to do), a reason, the
-//! plugin's raw `tresult` when a call answered one and, when there is one, a source. The reason is the whole
-//! text `Display` prints, `"<call>: <what happened>"` ("show the editor: the plugin refused"), so an error that
-//! passed through `?` still says which call failed; it omits the source. Walk
-//! [`source()`](std::error::Error::source) to print the cause (the loader's error for a library that would
-//! not load, an `io::Error` from a stream, a `Utf8Error`).
-//!
-//! The kinds name who is at fault:
-//!
-//! - [`Refused`](ErrorKind::Refused), [`Unsupported`](ErrorKind::Unsupported),
-//!   [`WrongState`](ErrorKind::WrongState) and [`OutOfMemory`](ErrorKind::OutOfMemory): the plugin
-//!   *declined* (a legal answer: `kResultFalse`, `kInternalError`, `kInvalidArgument`, `kNotImplemented`,
-//!   `kNotInitialized`, `kOutOfMemory`);
-//! - [`Malformed`](ErrorKind::Malformed): the plugin *broke* the ABI or the spec (a `tresult` outside the
-//!   set, a count below zero, a value out of its range, text that is not text);
-//! - [`InvalidInput`](ErrorKind::InvalidInput), [`Busy`](ErrorKind::Busy), [`Gone`](ErrorKind::Gone),
-//!   [`NotProcessing`](ErrorKind::NotProcessing) and [`AlreadyProcessing`](ErrorKind::AlreadyProcessing):
-//!   the *caller* called it wrong or at the wrong time;
-//! - [`Incompatible`](ErrorKind::Incompatible), [`NotFound`](ErrorKind::NotFound),
-//!   [`Panicked`](ErrorKind::Panicked) and [`Io`](ErrorKind::Io): the module, the class, a callback or
-//!   a stream.
-//!
-//! A call that consumes a plugin and fails gives it back in [`Failed<S>`](Failed), one type for
-//! `configure`, `activate`, `deactivate` and `close`. It holds a plugin, so it is `!Send`; `Error::from`
-//! (as `io::IntoInnerError` converts to `io::Error`) drops the plugin and keeps the `Send + Sync` [`Error`]. It prints a fixed text ("the plugin was not
-//! configured", "... activated", "... deactivated", "... closed") and has the [`Error`] as its `source`, so
-//! a printed chain shows the cause once.
-//!
-//! # Examples
-//!
-//! Decide what to do from the kind, and print the chain:
-//!
-//! ```
-//! use std::error::Error as _;
-//! use tutti_vst3::{Error, ErrorKind};
-//!
-//! fn describe(error: &Error) -> String {
-//!     let mut text = error.to_string();
-//!     let mut cause = error.source();
-//!     while let Some(next) = cause {
-//!         text.push_str(&format!(": {next}"));
-//!         cause = next.source();
-//!     }
-//!     text
-//! }
-//!
-//! fn skip(error: &Error) -> bool {
-//!     matches!(error.kind(), ErrorKind::Incompatible | ErrorKind::NotFound)
-//! }
-//! # let _ = (describe, skip);
-//! ```
-
 use std::error::Error as StdError;
 use std::fmt;
 use std::sync::OnceLock;
@@ -68,7 +14,7 @@ use crate::plugin::{Plugin, State};
 pub(crate) enum Call {
     /// Opening a module (`ModuleEntry`, `bundleEntry`, `InitDll`, `GetPluginFactory`).
     Open,
-    /// Building a [`Host`](crate::host::Host).
+    /// Building a [`Host`](Host).
     CreateHost,
     /// Reading the factory's own information (`getFactoryInfo`).
     FactoryInfo,
@@ -274,7 +220,7 @@ pub enum ErrorKind {
     /// answer the call does not allow). Where the header makes false the normal "none" (no parameter under a
     /// point), the method says so.
     Refused,
-    /// The thing the call needs has ended: a [`Processor`](crate::plugin::Processor) whose plugin was
+    /// The thing the call needs has ended: a [`Processor`](crate::Processor) whose plugin was
     /// deactivated.
     Gone,
     /// The audio-thread role, or a resource the call needs, is held: by another thread (transient) or by an
@@ -286,9 +232,9 @@ pub enum ErrorKind {
     AlreadyProcessing,
     /// The caller's argument is not valid, and the plugin was not called.
     InvalidInput,
-    /// [`Processor::enter`](crate::plugin::Processor::enter) on the plugin's own main thread. It is a setup
+    /// [`Processor::enter`](crate::Processor::enter) on the plugin's own main thread. It is a setup
     /// error, not a transient one: take the role on this thread with
-    /// [`Plugin::enter_on_main_thread`](crate::plugin::Plugin::enter_on_main_thread)`(&mut processor)`, or run the audio callback on
+    /// [`Plugin::enter_on_main_thread`](Plugin::enter_on_main_thread)`(&mut processor)`, or run the audio callback on
     /// another thread.
     MainThread,
     /// The library is not a VST 3 module this binding can use (no entry or exit hook, no `GetPluginFactory`). It ends
@@ -434,9 +380,9 @@ impl StdError for Error {
 /// A call that consumed a [`Plugin`] and failed: the plugin, in the state it was in before the call, and why.
 ///
 /// [`configure`](Plugin::configure) and [`close`](Plugin::close) give back the state they were called on,
-/// [`activate`](Plugin::activate) gives back [`SetUp`](crate::plugin::SetUp) and [`deactivate`](Plugin::deactivate) gives back
-/// [`Active`](crate::plugin::Active). [`close`](Plugin::close) never waits, so while another thread holds the plugin's
-/// [`AudioThread`](crate::plugin::AudioThread) (or this one forgot it) it fails with [`ErrorKind::Busy`]:
+/// [`activate`](Plugin::activate) gives back [`SetUp`](crate::SetUp) and [`deactivate`](Plugin::deactivate) gives back
+/// [`Active`](crate::Active). [`close`](Plugin::close) never waits, so while another thread holds the plugin's
+/// [`AudioThread`](crate::AudioThread) (or this one forgot it) it fails with [`ErrorKind::Busy`]:
 /// retry later.
 ///
 /// `Display` prints the fixed text of the call ("the plugin was not configured", "... activated",

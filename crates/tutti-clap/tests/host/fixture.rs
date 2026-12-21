@@ -5,11 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use libloading::Library;
 use tutti_buffers::MaxBlock;
-use tutti_clap::entry::Entry;
-use tutti_clap::events::EventCapacity;
-use tutti_clap::ext::track_info::TrackInfo;
-use tutti_clap::host::Host;
-use tutti_clap::plugin::{Active, Inactive, Plugin, Processor};
+use tutti_clap::{Active, Entry, EventCapacity, Host, Inactive, Plugin, Processor, TrackInfo};
 use tutti_clap_test_plugin::Record;
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::SampleRate;

@@ -1,148 +1,3 @@
-//! `iplugview.h`, `iplugviewcontentscalesupport.h` and `ivstplugview.h`: a plugin's editor, embedded in a
-//! window of the host's.
-//!
-//! The plugin draws its own view and the host gives it a parent window to draw into (`attached`). The plugin
-//! side is [`PluginGui`]; the host side is the `IPlugFrame` the binding gives the view, whose one call,
-//! `resizeView`, answers through the app's [`HostGui`], registered with
-//! [`Host::with_gui`](crate::host::Host::with_gui).
-//!
-//! # Using it
-//!
-//! Every call is `[UI-thread]` (the headers annotate only `setContentScaleFactor`, and the binding reads the
-//! rest the same way: `Plugin` is `!Send`, so a view call cannot leave the thread that built the plugin) and
-//! exists on an [`Inactive`](crate::plugin::Inactive), a [`SetUp`](crate::plugin::SetUp) and an
-//! [`Active`](crate::plugin::Active) plugin: an editor is independent of activation.
-//!
-//! 1. [`Plugin::gui`](crate::plugin::Plugin::gui) gives the view, `None` when the plugin has no controller.
-//! 2. [`create_editor`](PluginGui::create_editor) asks the controller for its editor; a plugin with no editor is
-//!    [`ErrorKind::Unsupported`]. The frame is set at once, so the plugin may ask to resize from `attached`.
-//! 3. [`is_platform_supported`](PluginGui::is_platform_supported) asks about [`PlatformType::NATIVE`], the
-//!    kind of window this OS embeds. [`set_scale`](PluginGui::set_scale) comes before or after the next step.
-//! 4. [`set_parent`](PluginGui::set_parent) attaches the view to a window of the app. The window is taken by
-//!    value, as the CLAP binding takes it: the plugin holds its native handle until the view ends, so the
-//!    binding keeps the window object alive that long and drops it after `removed`.
-//! 5. [`size`](PluginGui::size), [`can_resize`](PluginGui::can_resize),
-//!    [`adjust_size`](PluginGui::adjust_size) and [`set_size`](PluginGui::set_size) negotiate the size.
-//!    [`focus`](PluginGui::focus), [`wheel`](PluginGui::wheel), [`key_down`](PluginGui::key_down) and
-//!    [`key_up`](PluginGui::key_up) pass the user's input on, and [`param_at`](PluginGui::param_at) asks
-//!    which parameter is under a point.
-//! 6. On Linux, offer [`HostExtensions::RUN_LOOP`](crate::host::HostExtensions::RUN_LOOP) and drive
-//!    [`Plugin::run_loop`](crate::plugin::Plugin::run_loop): without it a plugin's editor timers and
-//!    descriptors (every VSTGUI and JUCE editor) do nothing (see [`Linux`](#linux)).
-//! 7. [`destroy`](PluginGui::destroy) ends the view; dropping the [`Plugin`](crate::plugin::Plugin) does it
-//!    too, before the controller is released ("life time … never exceed the life time of this controller",
-//!    `ivsteditcontroller.h:534-538`).
-//!
-//! # Linux
-//!
-//! "On Linux the host has to provide" `IRunLoop` (`iplugview.h:260-266`): the frame answers it, and so does the
-//! host context a plugin gets at `initialize`. Both need
-//! [`HostExtensions::RUN_LOOP`](crate::host::HostExtensions::RUN_LOOP) to be offered; without it every
-//! registration answers `kNotImplemented` and the editor's timers never run. The app drives the registrations
-//! with [`ext::run_loop`](crate::ext::run_loop). The run loop of the *factory's* context
-//! (`IPlugFactory3::setHostContext`, `iplugview.h:270-272`) is **missing work**, like Wayland: it is not
-//! served, so a plugin that wants timers before it has an instance finds none.
-//!
-//! # The window
-//!
-//! The window handle model is the CLAP binding's. [`set_parent`](PluginGui::set_parent) is a safe function
-//! over `impl HasWindowHandle + 'static`: making a handle from a raw pointer is the `unsafe`
-//! (`WindowHandle::borrow_raw`), and it belongs to the app's window type, the code that knows the window is
-//! alive. The handle becomes the platform type and parent pointer the OS embeds:
-//!
-//! | OS | handle | platform type | parent |
-//! |---|---|---|---|
-//! | Windows | `Win32` | `"HWND"` | the `HWND` |
-//! | macOS | `AppKit` | `"NSView"` | the `NSView*` |
-//! | other | `Xlib` or `Xcb` | `"X11EmbedWindowID"` | the window id, as a pointer |
-//!
-//! A handle of another kind is [`ErrorKind::InvalidInput`]; a Wayland surface is
-//! [`ErrorKind::Unsupported`] (see below).
-//!
-//! # Sizes
-//!
-//! `getSize` before `onSize` answers the old size, and a plugin that wants a new one calls
-//! `IPlugFrame::resizeView`, whose answer the app gives with [`HostGui::resize_view`]: the binding compares
-//! the size with `getSize` (the same size answers `kResultTrue` without asking the app), calls the trait, and
-//! calls `onSize` itself when the view is still not at the size, in the same call stack, as the header orders it
-//! (`iplugview.h:113-120`). As in the SDK's host (`editorhost.cpp:408-415`) only the app's own resize is
-//! guarded: a `resizeView` from inside `onSize` or `attached` is answered like any other, and one that
-//! arrives while [`HostGui::resize_view`] runs cannot re-enter it and answers `kResultFalse`, counted in
-//! [`Counts::busy_calls`](crate::plugin::Counts::busy_calls). A `resizeView` that names
-//! no view, another view or no rect answers `kInvalidArgument`. A `resizeView` from another thread is refused
-//! (`kResultFalse`), counted in [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls), and the
-//! size it asked for is kept as [`Notices::view_resize`](crate::host::Notices::view_resize) (the latest one; the
-//! app applies it with [`set_size`](PluginGui::set_size) on the main thread). [`size`](PluginGui::size) is not the
-//! request: until `onSize` it still answers the old size.
-//!
-//! # Errors
-//!
-//! Every error of this module names its call at the start of its reason ("create the editor's view: ...",
-//! "attach the editor's view: ...", "send the view a key: ...").
-//!
-//! - [`ErrorKind::InvalidInput`] is a call the binding refuses without calling the plugin: a view that does not
-//!   exist or exists already, a size, focus, wheel or key call before the view is attached, a window whose
-//!   handle is of the wrong kind for this OS, a rect of the app's with a negative side, a key a `char16` cannot
-//!   hold.
-//! - [`ErrorKind::Unsupported`] is a Wayland window, a platform type the plugin does not support, or a plugin
-//!   answering `kNotImplemented` or `kNoInterface`.
-//! - [`ErrorKind::Refused`] is the plugin declining (`kResultFalse`, `kInvalidArgument`, `kInternalError`);
-//!   `kNotInitialized` is [`ErrorKind::WrongState`] and `kOutOfMemory` is [`ErrorKind::OutOfMemory`].
-//! - [`ErrorKind::Malformed`] is the plugin breaking the spec: a `tresult` outside the set, a rect of
-//!   negative size, a parameter id above `0x7FFFFFFF`.
-//!
-//! The answer's raw `tresult` is [`Error::tresult`].
-//!
-//! # What the host must do
-//!
-//! - Register a [`HostGui`] with [`Host::with_gui`](crate::host::Host::with_gui) before the plugin is made, to
-//!   answer `resizeView`. A plugin made with a host that registered none has its `resizeView` answered
-//!   `kResultFalse`.
-//! - On Linux, offer [`HostExtensions::RUN_LOOP`](crate::host::HostExtensions::RUN_LOOP) and drive the run loop.
-//!
-//! # Wayland
-//!
-//! `kPlatformTypeWaylandSurfaceID` (`iplugview.h:86`) and `IWaylandHost`/`IWaylandFrame` (3.8.0,
-//! `iwaylandframe.h`) are **missing work**, not "not applicable". Until a piece implements both, a Wayland
-//! window is refused ([`ErrorKind::Unsupported`]), the host context answers `kResultFalse` to
-//! `createInstance` of `IWaylandHost`, the frame does not answer `IWaylandFrame`, and X11 embedding covers
-//! Linux editors. `"HIView"` (the legacy Carbon view) and `"UIView"` (iOS) are never produced.
-//!
-//! # Examples
-//!
-//! Open an editor in a window of the app, size it, and close it:
-//!
-//! ```no_run
-//! use tutti_vst3::ext::gui::{PlatformType, ViewRect};
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//! use tutti_vst3::raw_window_handle::HasWindowHandle;
-//!
-//! fn open(
-//!     plugin: &mut Plugin<Inactive>,
-//!     window: impl HasWindowHandle + 'static,
-//! ) -> Result<(), tutti_vst3::Error> {
-//!     let Some(mut gui) = plugin.gui() else { return Ok(()) };
-//!     if gui.create_editor().is_err() || !gui.is_platform_supported(PlatformType::NATIVE) {
-//!         return Ok(());
-//!     }
-//!     gui.set_parent(window)?;
-//!     let _size = gui.size()?;
-//!     if gui.can_resize() {
-//!         let wanted = gui.adjust_size(ViewRect::new(0, 0, 800, 600))?;
-//!         gui.set_size(wanted)?;
-//!     }
-//!     gui.destroy();
-//!     Ok(())
-//! }
-//! ```
-//!
-//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
-//! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
-//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
-//! [`ErrorKind::WrongState`]: crate::ErrorKind::WrongState
-//! [`ErrorKind::OutOfMemory`]: crate::ErrorKind::OutOfMemory
-
 use std::ffi::{CStr, c_void};
 use std::fmt;
 use std::marker::PhantomData;
@@ -184,7 +39,7 @@ use crate::tresult::{Reading, only_ok, read, refusal};
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::ext::gui::ViewRect;
+/// use tutti_vst3::ViewRect;
 ///
 /// let rect = ViewRect::new(10, 20, 410, 320);
 /// assert_eq!((rect.width(), rect.height()), (400, 300));
@@ -262,12 +117,12 @@ impl ViewRect {
 /// The kind of window an editor is attached to (`kPlatformType*`, `iplugview.h:62-79`).
 ///
 /// Only the kinds the binding can attach are here: `"WaylandSurfaceID"` is missing work, `"HIView"` and
-/// `"UIView"` are never produced (see the [module docs](self)).
+/// `"UIView"` are never produced (see the module docs).
 ///
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::ext::gui::PlatformType;
+/// use tutti_vst3::PlatformType;
 ///
 /// assert_eq!(PlatformType::Hwnd.as_str(), "HWND");
 /// assert_eq!(PlatformType::NsView.to_string(), "NSView");
@@ -325,7 +180,7 @@ impl fmt::Display for PlatformType {
 /// The app's answer to a plugin's request to resize its view, called on the instance's main thread inside
 /// the plugin's call.
 ///
-/// Register it with [`Host::with_gui`](crate::host::Host::with_gui) before the plugin is made. Every call
+/// Register it with [`Host::with_gui`](crate::Host::with_gui) before the plugin is made. Every call
 /// carries the [`InstanceId`] of the plugin that made it. A call made on another thread does not reach the
 /// trait , and a call made while the trait is running answers `kResultFalse` without
 /// calling it. The trait must not call the plugin that is calling it.
@@ -335,9 +190,9 @@ impl fmt::Display for PlatformType {
 /// Grow the app's editor window to what the plugin asks for, and refuse a size the window cannot have:
 ///
 /// ```no_run
-/// use tutti_vst3::ext::gui::{HostGui, ViewRect};
-/// use tutti_vst3::host::Host;
-/// use tutti_vst3::plugin::InstanceId;
+/// use tutti_vst3::{HostGui, ViewRect};
+/// use tutti_vst3::Host;
+/// use tutti_vst3::InstanceId;
 ///
 /// struct EditorWindow {
 ///     width: i64,
@@ -371,7 +226,7 @@ pub trait HostGui {
 /// What the instance gives a view.
 pub(crate) struct GuiEnv {
     pub(crate) gui: Option<GuiHost>,
-    /// The run loop's tables, when the app offered [`HostExtensions::RUN_LOOP`](crate::host::HostExtensions).
+    /// The run loop's tables, when the app offered [`HostExtensions::RUN_LOOP`](HostExtensions).
     #[cfg(target_os = "linux")]
     pub(crate) run: Option<std::rc::Rc<std::cell::RefCell<crate::ext::run_loop::Tables>>>,
 }
@@ -449,8 +304,8 @@ impl GuiSlot {
     }
 }
 
-/// The editor of a plugin (`IPlugView`), taken with [`Plugin::gui`](crate::plugin::Plugin::gui). The
-/// [module docs](self) are the guide.
+/// The editor of a plugin (`IPlugView`), taken with [`Plugin::gui`](crate::Plugin::gui). The
+/// module docs are the guide.
 ///
 /// It is `!Send` and `!Sync`: it borrows the plugin, which stays on the thread that made it.
 pub struct PluginGui<'a, C> {
@@ -682,7 +537,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     }
 
     /// Attaches the view to `window` (`attached`): the platform type and the parent come from the window's
-    /// handle (see the [module docs](self)). `attached` may call `resizeView`; it is answered inside this
+    /// handle (see the module docs). `attached` may call `resizeView`; it is answered inside this
     /// call.
     ///
     /// The plugin keeps the handle until the view ends, longer than this borrow, so the binding keeps the

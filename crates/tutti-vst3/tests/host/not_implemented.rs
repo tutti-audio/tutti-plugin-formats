@@ -1,8 +1,7 @@
 //! The readings the headers leave open (design §12), one test each: what `kNotImplemented` means for a call
 //! the SDK's own base classes answer it for, and where a call is allowed.
 
-use tutti_vst3::ErrorKind;
-use tutti_vst3::bus::{Direction, IoMode, MediaType};
+use tutti_vst3::{Direction, ErrorKind, IoMode, MediaType};
 use tutti_vst3_sys::Steinberg::{kNotImplemented, kResultFalse, kResultOk};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, Record, call, fault, kind};
 
@@ -327,7 +326,7 @@ fn output_silence_flags_are_zero_when_the_plugin_is_called() {
         &mut audio,
         &mut io,
         Opts {
-            main_silence: tutti_vst3::audio_buffer::SilenceFlags::first(2),
+            main_silence: tutti_vst3::SilenceFlags::first(2),
             ..Opts::default()
         },
     )

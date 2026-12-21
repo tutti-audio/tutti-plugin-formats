@@ -5,13 +5,10 @@ use tutti_midi1::MidiChannel;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_param::ParamId;
 use tutti_test_support::range_contract::{RangeContract, check_range_contract};
-use tutti_vst3::ErrorKind;
-use tutti_vst3::bus::Direction;
-use tutti_vst3::events::BusChannel;
-use tutti_vst3::ext::midi_mapping::{
-    CtrlNumber, MappingKind, Midi1Assignment, Midi2Assignment, Midi2Controller,
+use tutti_vst3::{
+    BusChannel, CtrlNumber, Direction, ErrorKind, Inactive, MappingKind, Midi1Assignment,
+    Midi2Assignment, Midi2Controller, Plugin,
 };
-use tutti_vst3::plugin::{Inactive, Plugin};
 use tutti_vst3_test_plugin::{
     GAIN_CLASS, INSTRUMENT_CLASS, extra_call, extra_ext, extra_fault, kind,
 };

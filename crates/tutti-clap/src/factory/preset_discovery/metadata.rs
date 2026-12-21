@@ -29,14 +29,14 @@ use crate::universal_plugin_id::UniversalPluginId;
 ///   another thread.
 /// - A string that is not UTF-8 (or a mandatory one that is null) is never repaired: the call that carried
 ///   it is dropped, a `begin_preset` that carried it answers `false`, and
-///   [`Provider::metadata`](super::Provider::metadata) ends with an error.
+///   [`Provider::metadata`](crate::Provider::metadata) ends with an error.
 ///
 /// Every method but `on_error` and `begin_preset` does nothing by default.
 ///
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::factory::preset_discovery::MetadataReceiver;
+/// use tutti_clap::MetadataReceiver;
 ///
 /// #[derive(Default)]
 /// struct Names(Vec<String>);
@@ -90,7 +90,7 @@ pub trait MetadataReceiver {
         let _ = (creation, modification);
     }
 
-    /// A feature of the preset: an arbitrary string (the strings of [`plugin_features`](crate::plugin_features)
+    /// A feature of the preset: an arbitrary string (the strings of [`plugin_features`](#plugin-features)
     /// are meant to be understood).
     fn add_feature(&mut self, feature: &str) {
         let _ = feature;

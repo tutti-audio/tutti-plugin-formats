@@ -1,28 +1,3 @@
-//! `clap_audio_buffer` (audio-buffer.h): one audio port's data for one block, as `tutti-buffers` planar views.
-//!
-//! A port's buffer is planar: its channels are one plane each, back to back in one slice, built with
-//! [`Planes::new`](tutti_buffers::Planes::new) (input) or [`PlanesMut::new`](tutti_buffers::PlanesMut::new)
-//! (output) over the slice and a [`ChannelCount`](tutti_buffers::ChannelCount). [`AudioBuffer`] is an input
-//! (shared) buffer, [`AudioBufferMut`] an output buffer and [`AudioInput`] the input port of a block: its own
-//! buffer, or [`InPlace`](AudioInput::InPlace) when it shares the buffer of the output its `in_place_pair`
-//! names. Each carries the I/O `latency` and the [`ConstantMask`] of channels that hold one value for the
-//! block; after `process` the mask of an output is what the plugin set.
-//!
-//! ```
-//! use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput, ConstantMask};
-//! use tutti_clap::tutti_buffers::{ChannelCount, Planes, PlanesMut};
-//!
-//! let left_then_right = [0.0f32; 2 * 64];
-//! let input = AudioInput::Buffer(
-//!     AudioBuffer::from(Planes::new(&left_then_right, ChannelCount::STEREO)?)
-//!         .with_constant_mask(ConstantMask::first_n(2)), // both channels are silence: say so
-//! );
-//! let mut data = [0.0f32; 2 * 64];
-//! let output = AudioBufferMut::from(PlanesMut::new(&mut data, ChannelCount::STEREO)?);
-//! # let _ = (input, output);
-//! # Ok::<(), tutti_clap::tutti_buffers::BufferError>(())
-//! ```
-
 use tutti_buffers::{Float, Planes, PlanesMut};
 use tutti_units::Samples;
 
@@ -34,7 +9,7 @@ use tutti_units::Samples;
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::audio_buffer::ConstantMask;
+/// use tutti_clap::ConstantMask;
 ///
 /// let mask = ConstantMask::from_raw(0b101);
 /// assert!(mask.is_constant(0) && !mask.is_constant(1) && mask.is_constant(2));
@@ -141,7 +116,7 @@ impl<'a, F: Float> From<Planes<'a, F>> for AudioBuffer<'a, F> {
     }
 }
 
-/// An output port's buffer. After [`process`](crate::plugin::AudioThread::process), `constant_mask` is what
+/// An output port's buffer. After [`process`](crate::AudioThread::process), `constant_mask` is what
 /// the plugin set.
 #[non_exhaustive]
 pub struct AudioBufferMut<'a, F: Float> {
@@ -198,7 +173,7 @@ impl<'a, F: Float> AudioBufferMut<'a, F> {
     ///
     /// ```
     /// use tutti_buffers::{ChannelCount, PlanesMut};
-    /// use tutti_clap::audio_buffer::{AudioBufferMut, ConstantMask};
+    /// use tutti_clap::{AudioBufferMut, ConstantMask};
     ///
     /// let mut data = [1.0f32; 6];
     /// let silent = AudioBufferMut::silent(PlanesMut::new(&mut data, ChannelCount::STEREO)?);

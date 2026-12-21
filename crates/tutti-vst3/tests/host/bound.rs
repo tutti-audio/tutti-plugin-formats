@@ -7,9 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
 
-use tutti_vst3::ErrorKind;
-use tutti_vst3::id::InterfaceId;
-use tutti_vst3::plugin::{Inactive, Plugin};
+use tutti_vst3::{ErrorKind, Inactive, InterfaceId, Plugin};
 use tutti_vst3_sys::Steinberg::Vst::{IAudioProcessor_iid, IComponent_iid};
 use tutti_vst3_sys::Steinberg::kResultFalse;
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, UNKNOWN_CLASS, call, kind, view_ext};
@@ -103,8 +101,8 @@ fn what_does_not_reach_a_closing_call_leaves_the_point_open() {
     // `activate_bus` is not in the header's list.
     plugin
         .activate_bus(
-            tutti_vst3::bus::MediaType::Audio,
-            tutti_vst3::bus::Direction::Input,
+            tutti_vst3::MediaType::Audio,
+            tutti_vst3::Direction::Input,
             0,
         )
         .unwrap();

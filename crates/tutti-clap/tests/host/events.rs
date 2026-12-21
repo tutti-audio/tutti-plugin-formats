@@ -1,15 +1,11 @@
 //! Events both ways: each field the plugin saw, and what is refused, and counted, instead.
 
 use tutti_buffers::{ChannelCount, PlanesMut};
-use tutti_clap::ErrorKind;
-use tutti_clap::audio_buffer::AudioBufferMut;
-use tutti_clap::events::EventCapacity;
-use tutti_clap::events::{
-    Cookie, Event, EventBody, EventFlags, Expression, Midi, Midi2, MidiSysex, Note, NoteAddress,
-    NoteExpression, NoteId, NoteOn, NoteOnAddress, ParamValue, PortIndex, RawEvent,
+use tutti_clap::{
+    AudioBufferMut, AudioThread, Cookie, ErrorKind, Event, EventBody, EventCapacity, EventFlags,
+    Expression, Midi, Midi2, MidiSysex, Note, NoteAddress, NoteExpression, NoteId, NoteOn,
+    NoteOnAddress, OutEvents, ParamValue, PortIndex, Process, RawEvent,
 };
-use tutti_clap::plugin::AudioThread;
-use tutti_clap::process::{OutEvents, Process};
 use tutti_clap_test_plugin::{PLUGIN_COOKIE, Record, kind, mode, slot};
 use tutti_events::{Events, Timed};
 use tutti_midi1::MidiChannel;

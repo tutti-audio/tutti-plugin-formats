@@ -1,20 +1,3 @@
-//! The plug-in asks the host to start, stop or move playback (`ARAPlaybackControllerInterface`).
-//!
-//! The header: "The functions in this interface may be called concurrently, but not from render-threads. The
-//! host may choose to ignore any of these requests." So the callback
-//!
-//! 1. checks for a realtime scope first, before any lookup: such a request is counted in
-//!    [`rt_requests`](crate::Counts::rt_requests) (process-wide, since finding the controller takes a lock) and
-//!    dropped, touching neither the registry nor any table;
-//! 2. otherwise finds the controller and queues the request in a queue of the capacity the app chose with
-//!    [`with_playback_requests`](crate::HostServicesBuilder::with_playback_requests). A position and a cycle
-//!    range are levels (the latest of each is kept, so the newest is never the one lost); start, stop and
-//!    enabling the cycle are commands, kept in order, and a full queue drops the newest and counts it in
-//!    [`playback_requests_lost`](crate::Counts::playback_requests_lost);
-//! 3. the app drains the queue with [`events`](crate::DocumentController::events) as
-//!    [`Event::PlaybackRequest`](crate::Event::PlaybackRequest), and decides what to do: the current state of
-//!    playback travels through the companion API, not through ARA.
-
 use tutti_ara_sys as sys;
 use tutti_units::Seconds;
 

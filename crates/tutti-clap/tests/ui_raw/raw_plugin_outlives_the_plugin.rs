@@ -1,4 +1,4 @@
-use tutti_clap::plugin::{Inactive, Plugin};
+use tutti_clap::{Inactive, Plugin};
 
 fn raw_plugin_outlives_the_plugin(plugin: Plugin<Inactive>) {
     // SAFETY: the compile error below is the point of this program.

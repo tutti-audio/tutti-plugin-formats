@@ -3,12 +3,10 @@
 
 use tutti_param::ParamId;
 use tutti_units::{Losses, Normalized};
-use tutti_vst3::bus::{Direction, MediaType};
-use tutti_vst3::host::{
-    Changed, Host, HostEvent, HostExtensions, Notices, ProgressKind, RestartFlags,
+use tutti_vst3::{
+    Changed, Direction, Host, HostEvent, HostExtensions, Inactive, MediaType, Notices, Plugin,
+    ProgramListId, ProgressKind, RestartFlags, UnitId,
 };
-use tutti_vst3::id::{ProgramListId, UnitId};
-use tutti_vst3::plugin::{Inactive, Plugin};
 use tutti_vst3_sys::Steinberg::{
     kInvalidArgument, kNoInterface, kNotImplemented, kResultFalse, kResultOk,
 };
@@ -569,12 +567,12 @@ fn the_editor_interfaces_are_supported_and_the_menu_target_only_when_menus_are_o
     assert_eq!(ask(&lib, 12), kResultFalse, "no menus offered");
 
     struct Menus;
-    impl tutti_vst3::ext::context_menu::HostContextMenu for Menus {
+    impl tutti_vst3::HostContextMenu for Menus {
         fn create_menu(
             &mut self,
-            _: tutti_vst3::plugin::InstanceId,
+            _: tutti_vst3::InstanceId,
             _: Option<tutti_vst3::tutti_param::ParamId>,
-        ) -> Option<Box<dyn tutti_vst3::ext::context_menu::HostMenu>> {
+        ) -> Option<Box<dyn tutti_vst3::HostMenu>> {
             None
         }
     }
@@ -833,7 +831,7 @@ fn a_message_sent_through_the_proxy_from_inside_connect_is_delivered() {
 
 #[test]
 fn a_restart_raised_from_inside_set_active_reaches_the_app() {
-    use tutti_vst3::plugin::{Active, Plugin};
+    use tutti_vst3::{Active, Plugin};
     let lib = Lib::new();
     lib.set_fault(fault::RESTART_IN_SET_ACTIVE);
     let plugin = crate::fixture::make_with(&lib, GAIN_CLASS, &host());
@@ -841,8 +839,8 @@ fn a_restart_raised_from_inside_set_active_reaches_the_app() {
     plugin.activate_default_buses().unwrap();
     let (plugin, _processor): (Plugin<Active>, _) = plugin
         .activate(
-            tutti_vst3::events::EventCapacity::default(),
-            tutti_vst3::param_changes::ChangeCapacity::default(),
+            tutti_vst3::EventCapacity::default(),
+            tutti_vst3::ChangeCapacity::default(),
         )
         .unwrap();
     let notices = plugin.take_notices();

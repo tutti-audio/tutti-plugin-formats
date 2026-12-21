@@ -2,9 +2,7 @@
 
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 
-use tutti_vst3::ErrorKind;
-use tutti_vst3::ext::state::{MAX_BLOB_LEN, StateContext, StateType};
-use tutti_vst3::plugin::{Inactive, Plugin};
+use tutti_vst3::{ErrorKind, Inactive, MAX_BLOB_LEN, Plugin, StateContext, StateType};
 use tutti_vst3_sys::Steinberg::{
     kInternalError, kInvalidArgument, kNotImplemented, kResultFalse, kResultOk,
 };

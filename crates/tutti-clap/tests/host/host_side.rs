@@ -4,14 +4,11 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tutti_clap::ErrorKind;
-use tutti_clap::color::Rgba8;
-use tutti_clap::ext::audio_ports::{AudioPortsRescan, PortType};
-use tutti_clap::ext::note_ports::{NoteDialects, NotePortsRescan};
-use tutti_clap::ext::params::{ParamClear, ParamRescan};
-use tutti_clap::ext::track_info::{TrackFlags, TrackInfo};
-use tutti_clap::host::{Changed, Host, HostEvent, HostExtensions, Notices, Requests};
-use tutti_clap::plugin::{Inactive, Plugin};
+use tutti_clap::{
+    AudioPortsRescan, Changed, ErrorKind, Host, HostEvent, HostExtensions, Inactive, NoteDialects,
+    NotePortsRescan, Notices, ParamClear, ParamRescan, Plugin, PortType, Requests, TrackFlags,
+    TrackInfo, color::Rgba8,
+};
 use tutti_clap_test_plugin::{HOST_EXTS, ext, kind, mode, op};
 use tutti_param::ParamId;
 use tutti_units::Losses;

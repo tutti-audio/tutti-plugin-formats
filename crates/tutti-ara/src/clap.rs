@@ -1,13 +1,13 @@
 //! CLAP's side of ARA: the plug-in factory list, the plug-in extension and the bind.
 //!
-//! * [`factories`] reads a library's `clap_ara_factory` ([`Entry::raw_factory`]) and [`AraFactories::for_plugin`]
+//! * [`factories`] reads a library's `clap_ara_factory` ([`Entry::raw_factory`](tutti_clap::Entry::raw_factory)) and [`AraFactories::for_plugin`]
 //!   gives the [`Factory`] of one plug-in id, matched by `get_plugin_id` and never by index.
 //! * [`bind`] binds a not-yet-active plug-in to a [`DocumentController`] and gives its [`Bound`]; the value the
 //!   plug-in keeps (and that keeps the controller alive) is stored with `Plugin::set_bound_value`, which also
 //!   refuses a plug-in past its bind point, **before** the plug-in's bind is called.
 //! * [`playback_renderer`] makes the playback renderer view over the borrow of the not-active plug-in.
 //!
-//! # Realtime threads
+//! ### Realtime threads
 //!
 //! `tutti-clap` enters a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) around every audio-thread call it makes
 //! into a plug-in (`process`, `start_processing`, `stop_processing`, `reset` and the audio-thread extension
@@ -18,7 +18,7 @@
 //! processing on outside `tutti-clap`'s calls (a raw extension pointer, say) must mark itself with a scope. The
 //! binding itself never takes a lock or allocates on those calls.
 //!
-//! # Latency
+//! ### Latency
 //!
 //! "The latency must be read after the bind": a plug-in's `clap_plugin_latency` is read after [`bind`] (and after
 //! the first region is added to a playback renderer) and not before.
@@ -27,8 +27,7 @@ use std::ffi::CStr;
 use std::marker::PhantomData;
 
 use tutti_ara_sys as sys;
-use tutti_clap::entry::Entry;
-use tutti_clap::plugin::{Inactive, Plugin};
+use tutti_clap::{Entry, Inactive, Plugin};
 
 use crate::controller::DocumentController;
 use crate::error::{Error, ErrorKind};
@@ -43,10 +42,10 @@ impl sealed::Sealed for Clap {}
 impl Format for Clap {}
 
 /// The feature string of a plug-in that supports ARA (`"ara:supported"`), in its descriptor's features.
-pub const FEATURE_SUPPORTED: &str = feature(sys::CLAP_PLUGIN_FEATURE_ARA_SUPPORTED);
+pub const FEATURE_ARA_SUPPORTED: &str = feature(sys::CLAP_PLUGIN_FEATURE_ARA_SUPPORTED);
 
 /// The feature string of a plug-in that needs ARA to work (`"ara:required"`).
-pub const FEATURE_REQUIRED: &str = feature(sys::CLAP_PLUGIN_FEATURE_ARA_REQUIRED);
+pub const FEATURE_ARA_REQUIRED: &str = feature(sys::CLAP_PLUGIN_FEATURE_ARA_REQUIRED);
 
 /// The header's feature string as text; the header's strings are ASCII.
 const fn feature(string: &CStr) -> &str {

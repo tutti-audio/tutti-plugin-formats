@@ -1,98 +1,3 @@
-//! `gui.h`: a plugin's window, embedded in the host's or floating, and what the plugin asks of the host's.
-//!
-//! A plugin with a gui draws its own window. The host either gives it a parent window to draw into
-//! ([`Embedding::Embedded`]) or lets the plugin open a window of its own ([`Embedding::Floating`]). The
-//! plugin side is [`PluginGui`]; the host side is split by what the answer needs: `resize_hints_changed` and
-//! `closed` are [`GuiNotices`] in [`Notices`](crate::host::Notices); `request_resize`, `request_show` and
-//! `request_hide` answer, so they call the app's [`HostGui`], registered with
-//! [`Host::with_gui`](crate::host::Host::with_gui).
-//!
-//! # Using it
-//!
-//! Every call is `[main-thread]` and exists on an [`Inactive`](crate::plugin::Inactive) and an
-//! [`Active`](crate::plugin::Active) plugin: a gui is independent of activation.
-//!
-//! 1. [`Plugin::gui`](crate::plugin::Plugin::gui) gives the view, `None` when the plugin has no gui.
-//! 2. Pick an api and an embedding. [`is_api_supported`](PluginGui::is_api_supported) asks about one;
-//!    [`preferred_api`](PluginGui::preferred_api) is the plugin's own hint, which the host need not honor.
-//!    An embedded gui needs the [`WindowApi`] of the parent the host will give (`x11` on an X11 window, and
-//!    so on); a floating gui may pass `None`.
-//! 3. [`create`](PluginGui::create) makes the gui's resources. Nothing is visible yet.
-//! 4. Embedded: [`set_scale`](PluginGui::set_scale) if the api uses physical sizes (not Cocoa, UIKit or
-//!    webview), [`size`](PluginGui::size), and [`set_parent`](PluginGui::set_parent) with the host's window.
-//!    Floating: [`set_transient`](PluginGui::set_transient) keeps the window above the host's, and
-//!    [`suggest_title`](PluginGui::suggest_title) names it.
-//! 5. [`show`](PluginGui::show) and [`hide`](PluginGui::hide) toggle visibility; the resources stay.
-//! 6. An embedded window follows the host window's size: [`can_resize`](PluginGui::can_resize),
-//!    [`resize_hints`](PluginGui::resize_hints) and [`adjust_size`](PluginGui::adjust_size) say what is
-//!    allowed and [`set_size`](PluginGui::set_size) applies it.
-//! 7. [`destroy`](PluginGui::destroy) frees the resources and drops the window object the plugin was given.
-//!    Dropping the [`Plugin`](crate::plugin::Plugin) destroys a gui that is still there, before the
-//!    activation and the plugin, as CLAP orders it.
-//!
-//! The view takes the window by value: [`set_parent`](PluginGui::set_parent) and
-//! [`set_transient`](PluginGui::set_transient) want a `HasWindowHandle + 'static` and keep it alive until
-//! `destroy` or the next call, because the plugin holds the native handle that long.
-//!
-//! # What the host must do
-//!
-//! Registering a [`HostGui`] with [`Host::with_gui`](crate::host::Host::with_gui) offers `clap.gui` to the
-//! plugins made with that host and promises these:
-//!
-//! - Answer `request_resize` on the main thread: [`HostGui::request_resize`] returns true if the size is
-//!   accepted (and the host then resizes its window; it need not call [`set_size`](PluginGui::set_size)),
-//!   and [`request_show`](HostGui::request_show) and [`request_hide`](HostGui::request_hide) show or hide
-//!   the host's frame around the gui.
-//! - Read [`Notices::gui`](crate::host::Notices::gui) after a [`take_notices`](crate::plugin::Plugin::take_notices):
-//!   requests a plugin made off the main thread are recorded there as the last of each kind, and the
-//!   app applies them on its own thread ([`set_size`](PluginGui::set_size) to revert a resize that cannot be
-//!   satisfied). `closed` with [`was_destroyed`](Closed::was_destroyed) set must be answered with
-//!   [`destroy`](PluginGui::destroy).
-//! - Re-read [`resize_hints`](PluginGui::resize_hints) after
-//!   [`Changed::GUI_RESIZE_HINTS`](crate::host::Changed::GUI_RESIZE_HINTS).
-//!
-//! # Errors
-//!
-//! [`ErrorKind::InvalidInput`] is a call the typestate of the gui refuses without calling the plugin: a call
-//! before `create`, a call that needs an embedded gui on a floating one (or the reverse), a second `create`,
-//! a NUL in a name, a window of the wrong api. [`ErrorKind::Refused`] is the plugin returning false.
-//! [`ErrorKind::Malformed`] is a function the plugin must have for the call and has not.
-//!
-//! # Examples
-//!
-//! Open an embedded gui in a host window, size it, and close it:
-//!
-//! ```no_run
-//! use tutti_clap::ext::gui::{Embedding, GuiSize, WindowApi};
-//! use tutti_clap::plugin::{Inactive, Plugin};
-//! use tutti_clap::raw_window_handle::HasWindowHandle;
-//!
-//! fn open(
-//!     plugin: &mut Plugin<Inactive>,
-//!     window: impl HasWindowHandle + 'static,
-//! ) -> Result<(), tutti_clap::Error> {
-//!     let Some(mut gui) = plugin.gui() else { return Ok(()) };
-//!     if !gui.is_api_supported(WindowApi::X11, Embedding::Embedded)? {
-//!         return Ok(());
-//!     }
-//!     gui.create(Some(WindowApi::X11), Embedding::Embedded)?;
-//!     let _ = gui.set_scale(1.0); // a plugin may ignore the scale: `Refused`
-//!     gui.set_parent(window)?;
-//!     if gui.can_resize()? {
-//!         let wanted = gui.adjust_size(GuiSize::new(800, 600)).unwrap_or(GuiSize::new(800, 600));
-//!         gui.set_size(wanted)?;
-//!     }
-//!     gui.show()?;
-//!     assert!(gui.size().is_some());
-//!     gui.destroy();
-//!     Ok(())
-//! }
-//! ```
-//!
-//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
-//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
-
 use std::ffi::{CStr, CString, c_char, c_ulong, c_void};
 use std::fmt;
 use std::marker::PhantomData;
@@ -115,7 +20,7 @@ use crate::shared::{GUI_EMBEDDED, GUI_FLOATING, GUI_NONE, Shared};
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::ext::gui::WindowApi;
+/// use tutti_clap::WindowApi;
 ///
 /// assert_eq!(WindowApi::X11.as_str(), "x11");
 /// assert_eq!(WindowApi::X11.to_string(), "x11");
@@ -252,7 +157,7 @@ impl WindowApi {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::ext::gui::Embedding;
+/// use tutti_clap::Embedding;
 ///
 /// assert!(Embedding::Floating.is_floating());
 /// assert!(!Embedding::Embedded.is_floating());
@@ -329,7 +234,7 @@ pub struct Closed {
 }
 
 /// What a plugin asked about its gui from a thread other than the main one, or told the app, since the last
-/// [`take_notices`](crate::plugin::Plugin::take_notices).
+/// [`take_notices`](crate::Plugin::take_notices).
 ///
 /// Each field is a level: the last request wins (`closed` keeps `was_destroyed` once it was true). The three
 /// requests ([`resize`](Self::resize), [`visible`](Self::visible)) are recorded only when they are made off
@@ -353,7 +258,7 @@ pub struct GuiNotices {
 
 /// The app's answers to a plugin's gui requests, called on the instance's main thread inside the plugin's call.
 ///
-/// Register it with [`Host::with_gui`](crate::host::Host::with_gui) before the plugin is made: registering it offers
+/// Register it with [`Host::with_gui`](crate::Host::with_gui) before the plugin is made: registering it offers
 /// `clap.gui` to the plugins. Every call carries the [`InstanceId`] of the plugin that made it.
 ///
 /// A call made on another thread does not reach the trait (see [`GuiNotices`]), nor does a
@@ -429,7 +334,7 @@ impl GuiSlot {
     }
 }
 
-/// The plugin's gui (`clap_plugin_gui`), taken with [`Plugin::gui`](crate::plugin::Plugin::gui). The module
+/// The plugin's gui (`clap_plugin_gui`), taken with [`Plugin::gui`](crate::Plugin::gui). The module
 /// docs are the guide.
 ///
 /// Every call is `[main-thread]`. The ones CLAP marks `& !floating` (`can_resize`, `resize_hints`,
@@ -440,8 +345,8 @@ impl GuiSlot {
 /// # Examples
 ///
 /// ```no_run
-/// # use tutti_clap::ext::gui::{Embedding, WindowApi};
-/// # use tutti_clap::plugin::{Inactive, Plugin};
+/// # use tutti_clap::{Embedding, WindowApi};
+/// # use tutti_clap::{Inactive, Plugin};
 /// # fn open(plugin: &mut Plugin<Inactive>, window: impl raw_window_handle::HasWindowHandle + 'static)
 /// #     -> Result<(), tutti_clap::Error> {
 /// let mut gui = plugin.gui().expect("a gui");
@@ -750,7 +655,7 @@ impl<C: Main> PluginGui<'_, C> {
 
     /// The plugin's hints on how to resize the embedded window (`get_resize_hints`,
     /// `[main-thread & !floating]`). The app reads them again after
-    /// [`Changed::GUI_RESIZE_HINTS`](crate::host::Changed::GUI_RESIZE_HINTS).
+    /// [`Changed::GUI_RESIZE_HINTS`](crate::Changed::GUI_RESIZE_HINTS).
     ///
     /// # Errors
     ///

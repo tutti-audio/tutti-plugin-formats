@@ -3,9 +3,8 @@
 
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_units::{Samples, Velocity};
-use tutti_vst3::ErrorKind;
-use tutti_vst3::events::{
-    BusChannel, DataKind, Event, EventBody, NoteExpressionTypeId, NoteOn, Tuning,
+use tutti_vst3::{
+    BusChannel, DataKind, ErrorKind, Event, EventBody, NoteExpressionTypeId, NoteOn, Tuning,
 };
 use tutti_vst3_test_plugin::{INSTRUMENT_CLASS, kind};
 

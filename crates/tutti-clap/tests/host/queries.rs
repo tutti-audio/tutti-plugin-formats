@@ -3,14 +3,10 @@
 
 use std::path::Path;
 
-use tutti_clap::ErrorKind;
-use tutti_clap::color::Rgba8;
-use tutti_clap::events::PortIndex;
-use tutti_clap::ext::param_indication::AutomationState;
-use tutti_clap::ext::preset_load::PresetLocation;
-use tutti_clap::ext::render::RenderMode;
-use tutti_clap::ext::voice_info::VoiceInfoFlags;
-use tutti_clap::id::Id;
+use tutti_clap::{
+    AutomationState, ErrorKind, Id, PortIndex, PresetLocation, RenderMode, VoiceInfoFlags,
+    color::Rgba8,
+};
 use tutti_clap_test_plugin::{ext, fault, kind};
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
@@ -20,7 +16,7 @@ use tutti_units::{Latency, Samples, Tail};
 use crate::fixture::{INSTRUMENT, Lib, activate, make};
 use crate::process::start_here;
 
-fn plain() -> (Lib, tutti_clap::plugin::Plugin) {
+fn plain() -> (Lib, tutti_clap::Plugin) {
     let lib = Lib::plain();
     let plugin = make(&lib.entry(), INSTRUMENT);
     (lib, plugin)
@@ -408,7 +404,7 @@ fn a_fixed_size_name_with_no_nul_is_read_to_the_end_of_its_field_and_no_further(
     let port = plugin
         .audio_ports()
         .unwrap()
-        .port(0, tutti_clap::ext::audio_ports::Direction::Output)
+        .port(0, tutti_clap::Direction::Output)
         .unwrap();
     assert_eq!(port.name, name);
     let infos: Vec<_> = plugin.params().unwrap().iter().collect();

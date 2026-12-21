@@ -1,7 +1,6 @@
 use tutti_ara::Bound;
 use tutti_buffers::MaxBlock;
-use tutti_clap::events::EventCapacity;
-use tutti_clap::plugin::{Inactive, Plugin};
+use tutti_clap::{EventCapacity, Inactive, Plugin};
 use tutti_units::{SampleRate, Samples};
 
 // The view holds the plug-in's `&mut` for as long as it lives: `activate` takes the plug-in by value.

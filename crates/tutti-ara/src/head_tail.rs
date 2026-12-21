@@ -1,70 +1,3 @@
-//! The head and tail time of a playback region, which the plug-in may be asked for from a render thread.
-//!
-//! `getPlaybackRegionHeadAndTailTime` "can be called either from the model thread or from any (realtime or
-//! offline) audio rendering thread" (`ARAInterface.h` line 2864). A [`HeadTailTimes`] is the handle a render
-//! thread holds for one playback region; [`DocumentController::head_tail_times`] makes it on the control side.
-//!
-//! # No lock, no allocation, no registry
-//!
-//! [`HeadTailTimes::get`] takes no lock, allocates nothing and frees nothing, and never reaches the registry
-//! or the controller's tables: they are mutexes, and the registry lookup clones an `Arc`. It reads only
-//! words the handle's own `Arc` keeps alive (the module's `HeadTailShared`), whose cells are allocated once,
-//! when the controller is made, and never move or shrink; their number is
-//! [`max_regions`](crate::HostServicesBuilder::with_max_regions). A render thread is, as everywhere in this
-//! crate, a thread the app marked with a [`RealtimeScope`](tutti_rt_scope::RealtimeScope):
-//!
-//! * **Clone and drop a `HeadTailTimes` on the control side.** A clone bumps an `Arc`, and the last drop frees
-//!   the shared words; a drop inside a realtime scope panics in a debug build ([`ControlDrop`]). Hand the render
-//!   thread a `&HeadTailTimes`.
-//! * The plug-in's call is an `extern "C"` function: a panic of a plug-in written in Rust aborts at its boundary
-//!   and no guard here could catch it, so none is built.
-//!
-//! # The protocol
-//!
-//! Every region has a **cell** (the slot of its entry in the controller's table): `state` is
-//! `generation:32 | live:1` and `plugin_ref` the plug-in's ref of it. There is one `inflight` count and one
-//! `live` flag for the controller.
-//!
-//! * **`get`** adds one to `inflight`, fences (`SeqCst`), and compares the cell's whole `state` word with the
-//!   handle's own `(generation, live)` and reads `live`. A mismatch (a destroyed region, a slot reused by
-//!   another region, a closed controller) gives the count back and answers `None`. Otherwise it reads
-//!   `plugin_ref`, calls the plug-in, and gives the count back with `Release`.
-//! * **`publish`** (a region was created) writes `plugin_ref`, then `state` with `Release`.
-//! * **`retire`** (a region is about to be destroyed) stores `(generation, dead)`, fences (`SeqCst`) and waits
-//!   until `inflight` reads zero (an `Acquire` load), and only then does the control side call
-//!   `destroyPlaybackRegion`. **`close`** does the same with `live`, before `destroyDocumentController`.
-//!
-//! The two fences make the store-then-load pairs a total order: either `get` sees the region dead, or the
-//! destroying thread sees `get`'s count and waits for it; the `Release`/`Acquire` on `inflight` orders the plug-in
-//! call before the destroy that follows it. The wait is bounded by the calls already inside the plug-in on
-//! render threads (a call is short and does not block, by the header), takes no lock, and runs on the control
-//! side. One count per controller is coarse (a destroy also waits for a `get` of another region) and simple.
-//!
-//! # The loom models
-//!
-//! They run the shipped `HeadTailShared` under `cfg(loom)`, with a "plug-in" that is an `extern "C"` function
-//! reading loom cells (its memory), so an access the protocol does not order is a race loom reports. Each starts
-//! the render thread **before** the control side publishes, retires or closes (`thread::spawn` is itself an
-//! ordering edge, so a thread started after would see the writes whatever the orderings are). Loom runs in CI
-//! only; the weakenings below are what each model's cells and assertions are built to catch:
-//!
-//! * `loom_head_tail_times_publish`: `publish`'s `Release` store of `state`, or `get`'s `Acquire` load of it,
-//!   weakened: `get` sees the region live and reads an unwritten `plugin_ref` or the plug-in's memory before
-//!   it was written.
-//! * `loom_head_tail_times_retire_and_reuse`: either `SeqCst` fence (in `get`, in the drain), `get`'s
-//!   `Release` count-back, the drain's `Acquire` load, a drain that does not wait, or a compare of the `live`
-//!   bit only (a stale handle answered from the next region of the slot): the plug-in frees and rewrites the
-//!   region's memory while `get` reads it, or `get` answers the next region's value for the old handle.
-//! * `loom_head_tail_times_close`: the same fences and orderings with `close`: the plug-in's code is unloaded
-//!   (a loom cell written) while `get` is inside it, or `get` calls it after the unload (it asserts it is
-//!   loaded).
-//!
-//! They do not cover the chunk-free table (there is none: the cells are a fixed slice), the handle's `Arc`
-//! (a count, never freed on a render thread) or the plug-in's own code.
-//!
-//! [`DocumentController::head_tail_times`]: crate::DocumentController::head_tail_times
-//! [`ControlDrop`]: tutti_rt_scope::ControlDrop
-
 use std::sync::Arc;
 
 use tutti_ara_sys as sys;
@@ -119,7 +52,7 @@ struct Cell {
     plugin_ref: AtomicUsize,
 }
 
-/// What the render threads of one controller read: see the [module docs](self).
+/// What the render threads of one controller read: see the module docs.
 pub(crate) struct HeadTailShared {
     /// False once the controller is closing: the plug-in is never called again.
     live: AtomicBool,

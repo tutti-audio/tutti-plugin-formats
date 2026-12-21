@@ -1,20 +1,3 @@
-//! `funknown.h` and `vsttypes.h`: the ids a class and an interface have, and the speaker mask of a bus.
-//!
-//! A [`ClassId`] is a `TUID`, 16 bytes, laid out as the platform lays them out (a COM `GUID` on Windows,
-//! each of the four 32-bit words big-endian elsewhere). Build one with [`inline_uid`], the SDK's
-//! `INLINE_UID`; its text form is `FUID::toString`'s 32 hexadecimal characters, the form
-//! `moduleinfo.json` and the snapshot file names carry. [`InterfaceId`] names an interface the same way, and the
-//! plugin's own ids ([`UnitId`], [`ProgramListId`]) refuse the values the headers reserve.
-//!
-//! ```
-//! use tutti_vst3::id::{ClassId, inline_uid};
-//!
-//! let id = inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
-//! // `FUID::toString`: the same text on every platform.
-//! assert_eq!(id.to_string(), "E831FF31F2D54301928EBBEE25697802");
-//! assert_eq!("E831FF31F2D54301928EBBEE25697802".parse::<ClassId>(), Ok(id));
-//! ```
-
 use std::fmt;
 use std::str::FromStr;
 
@@ -131,12 +114,12 @@ pub struct ParseIdError;
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::id::ClassId;
+/// use tutti_vst3::ClassId;
 ///
 /// let id: ClassId = "e831ff31f2d54301928ebbee25697802".parse()?;
 /// assert_eq!(id.to_string(), "E831FF31F2D54301928EBBEE25697802");
 /// assert!("E831FF31-F2D5-4301-928E-BBEE25697802".parse::<ClassId>().is_err());
-/// # Ok::<(), tutti_vst3::id::ParseIdError>(())
+/// # Ok::<(), tutti_vst3::ParseIdError>(())
 /// ```
 impl FromStr for ClassId {
     type Err = ParseIdError;
@@ -179,7 +162,7 @@ impl TryFrom<String> for ClassId {
 
 /// The id of an interface: 16 bytes (a `TUID`) in the platform's byte order. The generated bindings carry
 /// every interface's id; this type names one to ask a plugin for, as
-/// [`Plugin::raw_component_interface`](crate::plugin::Plugin::raw_component_interface) does.
+/// [`Plugin::raw_component_interface`](crate::Plugin::raw_component_interface) does.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InterfaceId([u8; 16]);
 
@@ -195,7 +178,7 @@ impl InterfaceId {
     /// # Examples
     ///
     /// ```
-    /// use tutti_vst3::id::{InterfaceId, inline_uid};
+    /// use tutti_vst3::{InterfaceId, inline_uid};
     ///
     /// let id = InterfaceId::from_inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
     /// assert_eq!(id.to_bytes(), inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802).to_bytes());
@@ -260,7 +243,7 @@ impl fmt::Debug for InterfaceId {
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::id::SpeakerMask;
+/// use tutti_vst3::SpeakerMask;
 ///
 /// // `k30Cine`: L, R and C are bits 0, 1 and 2.
 /// let three = SpeakerMask::from_bits(0b111);

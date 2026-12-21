@@ -1,20 +1,3 @@
-//! The content the plug-in reads and analyses: notes, the tempo map, bar signatures, tuning, key signatures and
-//! chords of an audio source, an audio modification or a playback region.
-//!
-//! The calls of a series are the header's: "isAudioSourceContentAvailable(), getAudioSourceContentGrade(),
-//! createAudioSourceContentReader(), getContentReaderEventCount(), n times getContentReaderDataForEvent(),
-//! destroyContentReader()", and "no other call to this document controller may be made in-between". Here
-//!
-//! - [`content`](DocumentController::content) answers the first two at once with an [`Availability`], which
-//!   the reader needs ("only be called after availability has been confirmed") and which names the object it
-//!   was confirmed for;
-//! - a [`ContentReader`] borrows the controller **mutably**, so no other call is possible while it lives (the
-//!   borrow is the guarantee; a reader that was forgotten leaves every later call `Busy`), and its event type
-//!   is the content type, so the type of an event is never guessed;
-//! - the **time domain** follows the target: an audio source and an audio modification take a range in
-//!   [`ModificationTime`], a playback region one in [`PlaybackTime`] (the header's "relative to the start of
-//!   the audio source/modification" and "of the song").
-
 use std::ffi::{c_char, c_void};
 use std::marker::PhantomData;
 use std::sync::atomic::Ordering;

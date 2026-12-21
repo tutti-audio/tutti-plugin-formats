@@ -1,4 +1,4 @@
-use tutti_vst3::plugin::{Inactive, Plugin};
+use tutti_vst3::{Inactive, Plugin};
 
 fn raw_plugin_outlives_the_plugin(plugin: Plugin<Inactive>) {
     // SAFETY: the compile error below is the point of this program.

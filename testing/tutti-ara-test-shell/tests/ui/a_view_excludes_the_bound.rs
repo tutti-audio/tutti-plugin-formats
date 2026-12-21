@@ -1,5 +1,5 @@
 use tutti_ara::Bound;
-use tutti_clap::plugin::{Inactive, Plugin};
+use tutti_clap::{Inactive, Plugin};
 
 // A view holds the bound handle `&mut`: another view needs the first to end.
 fn two_views(mut plugin: Plugin<Inactive>, mut bound: Bound<tutti_ara::clap::Clap>) {

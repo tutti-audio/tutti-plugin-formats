@@ -3,11 +3,7 @@
 
 use std::error::Error as _;
 
-use tutti_clap::ErrorKind;
-use tutti_clap::ext::scratch_memory::ScratchPool;
-use tutti_clap::ext::thread_pool::HostThreadPool;
-use tutti_clap::plugin::InstanceId;
-use tutti_clap::tutti_units::Losses;
+use tutti_clap::{ErrorKind, HostThreadPool, InstanceId, ScratchPool, tutti_units::Losses};
 use tutti_clap_test_plugin::drafts::{ext, kind, mode, op};
 
 use crate::alloc_count::count;

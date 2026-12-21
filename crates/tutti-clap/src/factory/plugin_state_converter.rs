@@ -1,62 +1,3 @@
-//! `clap_plugin_state_converter_factory` (factory/draft/plugin-state-converter.h): converting the saved state
-//! of one plugin into another's.
-//!
-//! A vendor that replaces a plugin (a rewrite, a rename, a move from another format) can ship a converter
-//! that reads the old plugin's saved state and writes the new one's, so a project that uses the old plugin
-//! opens with the new one and keeps its settings. The converter also maps a parameter of the old plugin to
-//! the new one, for the automation. This is a draft: it may change in any CLAP release.
-//!
-//! # Using it
-//!
-//! 1. Open the library with [`Entry::open`](crate::entry::Entry::open) and take the factory with
-//!    [`Entry::plugin_state_converter_factory`]: `None` when the library has none. The factory is
-//!    `Send + Sync` (its methods are `[thread-safe]`).
-//! 2. List the converters with [`PluginStateConverterFactory::descriptors`]. A
-//!    [`StateConverterDescriptor`] names the plugin it reads
-//!    ([`src_plugin_id`](StateConverterDescriptor::src_plugin_id)) and the one it writes
-//!    ([`dst_plugin_id`](StateConverterDescriptor::dst_plugin_id)); pick the one whose source is the plugin
-//!    the project saved.
-//! 3. Make it with [`PluginStateConverterFactory::create`], by the descriptor's id.
-//! 4. Convert the state with [`StateConverter::convert_state`], from a [`Read`] of the saved bytes into a
-//!    [`Write`]; the result is the state of the destination plugin, for its
-//!    [`state().load`](crate::ext::state::PluginState). Map automation with
-//!    [`convert_normalized_value`](StateConverter::convert_normalized_value) or
-//!    [`convert_plain_value`](StateConverter::convert_plain_value).
-//!
-//! The host has no flag or event for this factory. The [`StateConverter`] is `!Send`: it is dropped on the
-//! thread that made it, and it keeps the library loaded until then. A conversion takes `&self` and is
-//! `[thread-safe]`, and **blocks** for as long as the converter and the stream's `read` and `write` take.
-//!
-//! # Errors
-//!
-//! An item of [`descriptors`](PluginStateConverterFactory::descriptors) is [`ErrorKind::Malformed`] for a
-//! descriptor the factory refuses or that has no id or name or a text that is not UTF-8;
-//! [`create`](PluginStateConverterFactory::create) and
-//! [`convert_state`](StateConverter::convert_state) list their own kinds.
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use tutti_clap::entry::Entry;
-//!
-//! // Convert a saved state of the plugin `old_id` into the state of the plugin that replaced it.
-//! fn upgrade(entry: &Entry, old_id: &str, saved: &[u8]) -> Result<Option<Vec<u8>>, tutti_clap::Error> {
-//!     let Some(factory) = entry.plugin_state_converter_factory() else { return Ok(None) };
-//!     for descriptor in factory.descriptors() {
-//!         let descriptor = descriptor?;
-//!         if descriptor.src_plugin_id.id == old_id {
-//!             let converter = factory.create(&descriptor.id)?;
-//!             let mut converted = Vec::new();
-//!             let mut source = saved;
-//!             converter.convert_state(&mut source, &mut converted)?;
-//!             return Ok(Some(converted));
-//!         }
-//!     }
-//!     Ok(None)
-//! }
-//! # let _ = upgrade;
-//! ```
-
 use std::borrow::Cow;
 use std::ffi::{CStr, CString, c_char};
 use std::fmt;
@@ -302,7 +243,7 @@ impl FusedIterator for ConverterDescriptors<'_> {}
 ///
 /// ```compile_fail,E0277
 /// fn is_send<T: Send>() {}
-/// is_send::<tutti_clap::factory::plugin_state_converter::StateConverter>();
+/// is_send::<tutti_clap::StateConverter>();
 /// ```
 pub struct StateConverter {
     raw: NonNull<clap_plugin_state_converter>,

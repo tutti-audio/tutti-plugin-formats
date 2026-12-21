@@ -1,112 +1,3 @@
-//! `ivstcomponent.h` and the lifecycle half of `ivstaudioprocessor.h`: the plugin, its states and the audio
-//! thread.
-//!
-//! A [`Plugin<S>`] owns the component and, when separate, the edit controller. `S` is the state:
-//!
-//! ```text
-//! create_plugin ─► Plugin<Inactive> ──configure──► Plugin<SetUp> ──activate──► (Plugin<Active>, Processor)
-//!                        (terminate only)             ▲  │ configure                    │
-//!                                                     │  ▼                              │ deactivate(self)
-//!                                                     └── Plugin<SetUp> ◄───────────────┘
-//! ```
-//!
-//! `Inactive` is the state after creation: initialized and connected. `SetUp` is Setup Done (after
-//! `setupProcessing`); `Active` is Activated. Processing is not a typestate: it is the audio role's flag
-//! ([`AudioThread::start_processing`]). Each call is where its header annotation puts it; where the binding
-//! allows more, the method's doc says so.
-//!
-//! [`activate`](Plugin::activate) splits the plugin into the `Plugin<Active>` (main thread) and a
-//! [`Processor`] (any thread, `Send`). The audio thread takes the role with [`Processor::enter`] for one block;
-//! a thread that is both (an offline bounce) takes it with [`Plugin::enter_on_main_thread`], which gives the
-//! [`AudioThread`] and the plugin back together, as `split_at_mut` gives two halves: the plugin stays borrowed
-//! while the [`AudioThread`] is used, and the main-thread calls go through the `&mut Plugin` that came with it.
-//! [`deactivate`](Plugin::deactivate) takes the role itself, so no block is running when `setActive(false)` is
-//! called.
-//!
-//! The crate documentation has the whole lifecycle with a runnable example, the threading model and the poll
-//! loop; this module's items are the types and calls it names.
-//!
-//! # Examples
-//!
-//! The states in types: each call consumes the plugin and gives it back in the next state.
-//!
-//! ```no_run
-//! use tutti_vst3::events::EventCapacity;
-//! use tutti_vst3::param_changes::ChangeCapacity;
-//! use tutti_vst3::plugin::{Inactive, Plugin, Processor};
-//! use tutti_vst3::process::ProcessSetup;
-//!
-//! fn start(plugin: Plugin<Inactive>, setup: ProcessSetup) -> Result<Processor, tutti_vst3::Error> {
-//!     let mut plugin = plugin.configure::<f32>(setup)?;
-//!     plugin.activate_default_buses()?;
-//!     let (_plugin, processor) =
-//!         plugin.activate(EventCapacity::default(), ChangeCapacity::default())?;
-//!     Ok(processor) // a real host keeps `_plugin` (it is `!Send`) and moves the `Processor` away
-//! }
-//! # let _ = start;
-//! ```
-//!
-//! # Panics
-//!
-//! Dropping a `Plugin` never panics for its own thread's role: a thread that is both the plugin's main thread
-//! and its audio thread takes the role with [`Plugin::enter_on_main_thread`], whose [`AudioThread`] keeps the plugin
-//! borrowed, so the borrow keeps the plugin from being dropped or moved by name. A plugin swapped out of the
-//! returned `&mut Plugin` (`mem::replace`, `mem::swap`) and dropped while the role is held is torn down when
-//! the role ends: the [`AudioThread`]'s drop, on that thread, stops processing if it was started, deactivates
-//! and destroys it in the usual order. An `AudioThread` forgotten with `mem::forget` never ends, so the plugin
-//! it was waiting to tear down is leaked (destroying the instance under a held role would be a use after
-//! free), and a `tracing` error names the leak when the activation's last handle goes. Dropping a `Plugin`
-//! from inside one of its own host callbacks still leaks and panics.
-//!
-//! ```compile_fail,E0505
-//! use tutti_vst3::plugin::{Active, Plugin, Processor};
-//!
-//! fn drop_while_held(mut plugin: Plugin<Active>, mut processor: Processor) {
-//!     let (audio, _plugin) = plugin.enter_on_main_thread(&mut processor).unwrap();
-//!     drop(plugin); // error[E0505]: the `AudioThread` keeps the plugin borrowed
-//!     drop(audio);
-//! }
-//! ```
-//!
-//! Letting go of the returned `&mut Plugin` early does not free the plugin:
-//!
-//! ```compile_fail,E0505
-//! use tutti_vst3::plugin::{Active, Plugin, Processor};
-//!
-//! fn drop_after_the_half_is_dropped(mut plugin: Plugin<Active>, mut processor: Processor) {
-//!     let (audio, half) = plugin.enter_on_main_thread(&mut processor).unwrap();
-//!     let _ = half;
-//!     drop(plugin); // error[E0505]: the `AudioThread` still lives
-//!     drop(audio);
-//! }
-//! ```
-//!
-//! ```compile_fail,E0505
-//! use tutti_vst3::plugin::{Active, Plugin, Processor};
-//!
-//! fn close_while_held(mut plugin: Plugin<Active>, mut processor: Processor) {
-//!     let (audio, _plugin) = plugin.enter_on_main_thread(&mut processor).unwrap();
-//!     let _ = plugin.close(); // error[E0505]
-//!     drop(audio);
-//! }
-//! ```
-//!
-//! ```compile_fail,E0505
-//! use tutti_vst3::plugin::{Active, Plugin, Processor};
-//!
-//! fn move_while_held(mut plugin: Plugin<Active>, mut processor: Processor) {
-//!     let (audio, _plugin) = plugin.enter_on_main_thread(&mut processor).unwrap();
-//!     let moved = plugin; // error[E0505]
-//!     drop(audio);
-//!     drop(moved);
-//! }
-//! ```
-//!
-//! # Threads
-//!
-//! `Plugin<S>` is `!Send`: every controller and component call is `[UI-thread]`, and `!Send` keeps `terminate`
-//! on the creating thread.
-
 mod audio;
 
 pub use audio::{AudioThread, Processor, ProcessorCounts};
@@ -389,7 +280,7 @@ struct Inner {
 
 /// A plugin: the component and its controller, in state `S`.
 ///
-/// See the [module docs](self) for the states and the threads.
+/// See the module docs for the states and the threads.
 pub struct Plugin<S: State = Inactive> {
     inner: ManuallyDrop<Box<Inner>>,
     _state: PhantomData<(S, *const ())>,
@@ -1003,7 +894,7 @@ impl<S: State> Plugin<S> {
     /// # Examples
     ///
     /// ```no_run
-    /// use tutti_vst3::plugin::{Active, Plugin};
+    /// use tutti_vst3::{Active, Plugin};
     ///
     /// fn after_a_call(plugin: &mut Plugin<Active>) -> bool {
     ///     // True when the plugin is to be deactivated and activated again.
@@ -1025,8 +916,8 @@ impl<S: State> Plugin<S> {
     /// # Examples
     ///
     /// ```no_run
-    /// use tutti_vst3::host::HostEvent;
-    /// use tutti_vst3::plugin::{Plugin, State};
+    /// use tutti_vst3::HostEvent;
+    /// use tutti_vst3::{Plugin, State};
     ///
     /// fn drain<S: State>(plugin: &mut Plugin<S>) {
     ///     for event in plugin.host_events() {
@@ -1035,7 +926,7 @@ impl<S: State> Plugin<S> {
     ///         }
     ///     }
     /// }
-    /// # let _ = drain::<tutti_vst3::plugin::Inactive>;
+    /// # let _ = drain::<tutti_vst3::Inactive>;
     /// ```
     pub fn host_events(&mut self) -> impl Iterator<Item = HostEvent> + '_ {
         self.inner.shared.begin_drain();
@@ -1059,7 +950,7 @@ impl<S: State> Plugin<S> {
     /// # Examples
     ///
     /// ```no_run
-    /// use tutti_vst3::plugin::{Plugin, State};
+    /// use tutti_vst3::{Plugin, State};
     /// use tutti_vst3::tutti_units::Normalized;
     /// use tutti_vst3::tutti_param::ParamId;
     ///
@@ -1067,7 +958,7 @@ impl<S: State> Plugin<S> {
     /// fn forward<S: State>(plugin: &mut Plugin<S>, queue: &mut Vec<(ParamId, Normalized)>) {
     ///     queue.extend(plugin.take_edits());
     /// }
-    /// # let _ = forward::<tutti_vst3::plugin::Inactive>;
+    /// # let _ = forward::<tutti_vst3::Inactive>;
     /// ```
     pub fn take_edits(&mut self) -> Edits<'_> {
         self.inner.shared.begin_drain();
@@ -1177,23 +1068,23 @@ pub struct Counts {
     /// The commands the queue could not take. Context menus have a count of their own
     /// ([`menus_lost`](Self::menus_lost)).
     pub host_events_lost: Losses,
-    /// The context menus and menu items refused at the caps ([`MAX_MENUS`](crate::ext::context_menu::MAX_MENUS)
-    /// and [`MAX_ITEMS`](crate::ext::context_menu::MAX_ITEMS)), and the host's items cut to the cap.
+    /// The context menus and menu items refused at the caps ([`MAX_MENUS`](crate::MAX_MENUS)
+    /// and [`MAX_ITEMS`](crate::MAX_ITEMS)), and the host's items cut to the cap.
     pub menus_lost: Losses,
     /// The edits the carrier could not take, or the plugin sent out of range. A `performEdit` the controller
     /// sends while the app's own `set_value` is running (the controller echoing it) is counted here too, and
     /// is not an edit.
     pub edits_lost: Losses,
-    /// The sizes an editor asked for off the main thread ([`Notices::view_resize`](crate::host::Notices::view_resize))
+    /// The sizes an editor asked for off the main thread ([`Notices::view_resize`](Notices::view_resize))
     /// that were dropped because the cell was held at that moment: the carrier never waits. Those made on a
     /// realtime thread are [`ProcessorCounts::view_resizes_lost`].
     pub view_resizes_lost: Losses,
     /// The data-exchange calls the binding declined though they were well formed (`refused`): an `openQueue`
     /// or `closeQueue` while the plugin is active, one over the host's
-    /// [limit](crate::ext::data_exchange::DataExchangeLimit), one the plugin's controller cannot receive, and a
+    /// [limit](crate::DataExchangeLimit), one the plugin's controller cannot receive, and a
     /// `closeQueue` of a queue from inside its own receiver's delivery (answered `kResultFalse`: the delivery
     /// is on the stack, and closing under it would wait for itself). See
-    /// [`ext::data_exchange`](crate::ext::data_exchange).
+    /// [`ext::data_exchange`](#data-exchange).
     pub data_requests_lost: Losses,
     /// The times the plugin asked for a block (`lockBlock`) and every block of its queue was taken.
     pub data_blocks_lost: Losses,
@@ -1883,7 +1774,7 @@ impl Plugin<Inactive> {
     /// [`ErrorKind::InvalidInput`] when the plugin is past the bind point, or when it holds a value already.
     /// `value` is dropped on this thread in both cases.
     ///
-    /// [`create_editor`]: crate::ext::gui::PluginGui::create_editor
+    /// [`create_editor`]: crate::PluginGui::create_editor
     pub fn set_bound_value(&mut self, value: Box<dyn Any + Send>) -> Result<(), Error> {
         const SET: Call = Call::SetBoundValue;
         if self.inner.shared.bind_point_closed() {
@@ -2057,7 +1948,7 @@ impl Plugin<Active> {
     /// # Examples
     ///
     /// ```
-    /// use tutti_vst3::plugin::{Active, Plugin, Processor};
+    /// use tutti_vst3::{Active, Plugin, Processor};
     ///
     /// fn block(plugin: &mut Plugin<Active>, processor: &mut Processor) -> Result<(), tutti_vst3::Error> {
     ///     let (mut audio, plugin) = plugin.enter_on_main_thread(processor)?;
@@ -2098,7 +1989,7 @@ impl Plugin<Active> {
     ///
     /// A plugin that refuses `setActive(false)` is deactivated all the same: the plugin comes back as [`SetUp`]
     /// and the refusal is counted in [`Counts::deactivate_refusals`] and its `tresult` kept as
-    /// [`Notices::deactivate_refused`](crate::host::Notices::deactivate_refused), so the app can tell which
+    /// [`Notices::deactivate_refused`](Notices::deactivate_refused), so the app can tell which
     /// deactivation was refused and log the plugin's answer.
     ///
     /// # Errors
@@ -2236,16 +2127,16 @@ impl<S: Main> Plugin<S> {
     /// # Examples
     ///
     /// ```
-    /// use tutti_vst3::plugin::{Plugin, State};
+    /// use tutti_vst3::{Plugin, State};
     ///
-    /// fn shut<S: tutti_vst3::plugin::Main>(mut plugin: Plugin<S>) {
+    /// fn shut<S: tutti_vst3::Main>(mut plugin: Plugin<S>) {
     ///     // `close` never waits: while another thread holds the audio-thread role it gives the plugin back.
     ///     while let Err(busy) = plugin.close() {
     ///         plugin = busy.into_inner();
     ///         std::thread::yield_now();
     ///     }
     /// }
-    /// # let _ = shut::<tutti_vst3::plugin::Inactive>;
+    /// # let _ = shut::<tutti_vst3::Inactive>;
     /// ```
     pub fn close(self) -> Result<(), Failed<S>> {
         let inner = self.into_inner();
@@ -2295,96 +2186,96 @@ impl Inner {
 
 impl<S: Main> Plugin<S> {
     /// The edit controller's parameters, `None` when the plugin has no controller. See
-    /// [`ext::controller`](crate::ext::controller).
+    /// [`ext::controller`](#controller).
     pub fn params(&mut self) -> Option<PluginParams<'_, S>> {
         PluginParams::new(self.inner.parts())
     }
 
     /// The plugin's units and programs, `None` when its controller has no `IUnitInfo`. See
-    /// [`ext::unit`](crate::ext::unit).
+    /// [`ext::unit`](#unit).
     pub fn units(&mut self) -> Option<PluginUnits<'_, S>> {
         PluginUnits::new(self.inner.parts())
     }
 
     /// The plugin's note expressions, `None` when its controller has no `INoteExpressionController`. See
-    /// [`ext::note_expression`](crate::ext::note_expression).
+    /// [`ext::note_expression`](#note-expression).
     pub fn note_expressions(&mut self) -> Option<PluginNoteExpressions<'_, S>> {
         PluginNoteExpressions::new(self.inner.parts())
     }
 
     /// The plugin's key switches, `None` when its controller has no `IKeyswitchController`. See
-    /// [`ext::note_expression`](crate::ext::note_expression).
+    /// [`ext::note_expression`](#note-expression).
     pub fn keyswitches(&mut self) -> Option<PluginKeyswitches<'_, S>> {
         PluginKeyswitches::new(self.inner.parts())
     }
 
     /// The plugin's physical UI mapping, `None` when its controller has no
-    /// `INoteExpressionPhysicalUIMapping`. See [`ext::note_expression`](crate::ext::note_expression).
+    /// `INoteExpressionPhysicalUIMapping`. See [`ext::note_expression`](#note-expression).
     pub fn physical_ui(&mut self) -> Option<PluginPhysicalUi<'_, S>> {
         PluginPhysicalUi::new(self.inner.parts())
     }
 
     /// The plugin's MIDI controller mapping, `None` when its controller has neither `IMidiMapping` nor
-    /// `IMidiMapping2`. See [`ext::midi_mapping`](crate::ext::midi_mapping).
+    /// `IMidiMapping2`. See [`ext::midi_mapping`](#midi-mapping).
     pub fn midi_mapping(&mut self) -> Option<PluginMidiMapping<'_, S>> {
         PluginMidiMapping::new(self.inner.parts())
     }
 
     /// The plugin's MIDI learn, `None` when its controller has neither `IMidiLearn` nor `IMidiLearn2`. See
-    /// [`ext::midi_mapping`](crate::ext::midi_mapping).
+    /// [`ext::midi_mapping`](#midi-mapping).
     pub fn midi_learn(&mut self) -> Option<PluginMidiLearn<'_, S>> {
         PluginMidiLearn::new(self.inner.parts())
     }
 
     /// The plugin's channel context listener, `None` when its controller has no `IInfoListener`. See
-    /// [`ext::channel_context`](crate::ext::channel_context).
+    /// [`ext::channel_context`](#channel-context).
     pub fn channel_context(&mut self) -> Option<PluginChannelContext<'_, S>> {
         PluginChannelContext::new(self.inner.parts())
     }
 
     /// The plugin's XML representation, `None` when its controller has no `IXmlRepresentationController`.
-    /// See [`ext::representation`](crate::ext::representation).
+    /// See [`ext::representation`](#representation).
     pub fn xml_representation(&mut self) -> Option<PluginXmlRepresentation<'_, S>> {
         PluginXmlRepresentation::new(self.inner.parts())
     }
 
     /// The plugin's automation state listener, `None` when its controller has no `IAutomationState`. See
-    /// [`ext::automation_state`](crate::ext::automation_state).
+    /// [`ext::automation_state`](#automation-state).
     pub fn automation_state(&mut self) -> Option<PluginAutomationState<'_, S>> {
         PluginAutomationState::new(self.inner.parts())
     }
 
     /// The plugin's prefetch support, `None` when its component has no `IPrefetchableSupport`. See
-    /// [`ext::prefetch`](crate::ext::prefetch).
+    /// [`ext::prefetch`](#prefetch).
     pub fn prefetchable(&mut self) -> Option<PluginPrefetchable<'_, S>> {
         PluginPrefetchable::new(self.inner.parts())
     }
 
     /// The plugin's parameters by function, `None` when its controller has no `IParameterFunctionName`. See
-    /// [`ext::param_names`](crate::ext::param_names).
+    /// [`ext::param_names`](#param-names).
     pub fn param_function(&mut self) -> Option<PluginParamFunction<'_, S>> {
         PluginParamFunction::new(self.inner.parts())
     }
 
     /// The plugin's compatible parameters, `None` when its controller has no `IRemapParamID`. See
-    /// [`ext::param_names`](crate::ext::param_names).
+    /// [`ext::param_names`](#param-names).
     pub fn remap_param(&mut self) -> Option<PluginRemapParam<'_, S>> {
         PluginRemapParam::new(self.inner.parts())
     }
 
     /// The data of the plugin's programs, `None` when its component has no `IProgramListData`. See
-    /// [`ext::unit`](crate::ext::unit).
+    /// [`ext::unit`](#unit).
     pub fn program_data(&mut self) -> Option<PluginProgramData<'_, S>> {
         PluginProgramData::new(self.inner.parts())
     }
 
     /// The data of the plugin's units, `None` when its component has no `IUnitData`. See
-    /// [`ext::unit`](crate::ext::unit).
+    /// [`ext::unit`](#unit).
     pub fn unit_data(&mut self) -> Option<PluginUnitData<'_, S>> {
         PluginUnitData::new(self.inner.parts())
     }
 
-    /// The plugin's editor, `None` when the plugin has no edit controller. See [`ext::gui`](crate::ext::gui).
+    /// The plugin's editor, `None` when the plugin has no edit controller. See [`ext::gui`](#gui).
     pub fn gui(&mut self) -> Option<PluginGui<'_, S>> {
         let inner = &mut *self.inner;
         let controller = &inner.controller.as_ref()?.ptr;
@@ -2399,29 +2290,29 @@ impl<S: Main> Plugin<S> {
         Some(PluginGui::new(parts, controller, &mut inner.gui))
     }
 
-    /// The plugin's run loop, driven by the app. See [`ext::run_loop`](crate::ext::run_loop).
+    /// The plugin's run loop, driven by the app. See [`ext::run_loop`](#run-loop).
     #[cfg(target_os = "linux")]
     #[cfg_attr(docsrs, doc(cfg(target_os = "linux")))]
     pub fn run_loop(&mut self) -> crate::ext::run_loop::RunLoop<'_, S> {
         crate::ext::run_loop::RunLoop::new(&self.inner.run)
     }
 
-    /// The plugin's state: the component's blob and the controller's. See [`ext::state`](crate::ext::state).
+    /// The plugin's state: the component's blob and the controller's. See [`ext::state`](#state).
     pub fn state(&mut self) -> PluginState<'_, S> {
         PluginState::new(self.inner.parts())
     }
 
-    /// The connection to the plugin's two halves. See [`ext::messaging`](crate::ext::messaging).
+    /// The connection to the plugin's two halves. See [`ext::messaging`](#messaging).
     pub fn messaging(&mut self) -> PluginMessaging<'_, S> {
         PluginMessaging::new(self.inner.parts())
     }
 
     /// Hands the data-exchange blocks the plugin sent to the receivers of the queues that asked for the main
     /// thread: the number of blocks and queues. Call it when [`Notices::changed`] holds
-    /// [`Changed::DATA_BLOCKS`](crate::host::Changed::DATA_BLOCKS), or whenever convenient: with nothing
+    /// [`Changed::DATA_BLOCKS`](crate::Changed::DATA_BLOCKS), or whenever convenient: with nothing
     /// waiting it does nothing. The receivers run on this thread, inside this call. A queue whose receiver
     /// asked for a background thread is delivered by a [`DataJob`] ([`data_job`](Self::data_job)).
-    /// See [`ext::data_exchange`](crate::ext::data_exchange).
+    /// See [`ext::data_exchange`](#data-exchange).
     pub fn dispatch_data(&mut self) -> DataDispatch {
         self.inner.exchange.dispatch()
     }
@@ -2431,14 +2322,14 @@ impl<S: Main> Plugin<S> {
     /// block waiting. The binding starts no thread. It makes a job and takes nothing from the plugin.
     ///
     /// A second job made before the first ran covers the same blocks: whichever runs first delivers them
-    /// and the other finds none. See [`ext::data_exchange`](crate::ext::data_exchange).
+    /// and the other finds none. See [`ext::data_exchange`](#data-exchange).
     pub fn data_job(&mut self) -> Option<DataJob> {
         let queues = self.inner.exchange.background_pending();
         (!queues.is_empty()).then(|| DataJob::new(queues, self.inner.module.clone()))
     }
 
     /// The queues the plugin has open, with what each asked for and how many blocks wait. See
-    /// [`ext::data_exchange`](crate::ext::data_exchange).
+    /// [`ext::data_exchange`](#data-exchange).
     #[must_use]
     pub fn data_queues(&self) -> DataQueues<'_> {
         DataQueues::new(&self.inner.exchange)

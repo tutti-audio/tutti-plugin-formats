@@ -1,42 +1,3 @@
-//! `param-indication.h`: a small colour-based indication the host asks a plugin to show on a parameter.
-//!
-//! A host that maps a hardware controller to a parameter, or automates one, tells the plugin so that the
-//! plugin's gui can mark the control: a colour highlight, a small label naming the controller, a tooltip,
-//! and an automation state ([`AutomationState`]). The plugin only shows them; indications are not saved in
-//! its state and are off by default (param-indication.h). The extension flows from the host to the plugin,
-//! so it has no [`HostExtensions`](crate::host::HostExtensions) flag and no notice to act on.
-//!
-//! # Using it
-//!
-//! 1. [`Plugin::param_indication`](crate::plugin::Plugin::param_indication) gives the view on an
-//!    [`Inactive`](crate::plugin::Inactive) or an [`Active`](crate::plugin::Active) plugin (`[main-thread]`),
-//!    `None` when the plugin has no such hook. The stable id and its `_COMPAT` id answer to the same view.
-//! 2. [`set_mapping`](PluginParamIndication::set_mapping) when the user maps or unmaps a controller to a
-//!    parameter of the plugin ([`ParamId`]).
-//! 3. [`set_automation`](PluginParamIndication::set_automation) when the automation state of a parameter
-//!    changes.
-//!
-//! Both calls are fire-and-forget: the plugin does not answer. A plugin that has the extension but not the
-//! function a call needs is an [`ErrorKind::Malformed`] error.
-//!
-//! # Examples
-//!
-//! Show that a parameter is mapped to a controller and is being recorded:
-//!
-//! ```no_run
-//! use tutti_clap::ext::param_indication::AutomationState;
-//! use tutti_clap::plugin::{Inactive, Plugin};
-//! use tutti_clap::color::Rgba8;
-//! use tutti_clap::tutti_param::ParamId;
-//!
-//! fn indicate(plugin: &mut Plugin<Inactive>, id: ParamId) -> Result<(), tutti_clap::Error> {
-//!     let Some(indication) = plugin.param_indication() else { return Ok(()) };
-//!     let red = Rgba8 { r: 255, g: 0, b: 0, a: 255 };
-//!     indication.set_mapping(id, true, Some(red), Some("CC 7"), Some("Mapped to the volume knob"))?;
-//!     indication.set_automation(id, AutomationState::Recording, Some(red))
-//! }
-//! ```
-
 use std::ffi::CString;
 use std::marker::PhantomData;
 use std::ptr;
@@ -61,7 +22,7 @@ use crate::plugin::{Main, PluginPtr};
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::ext::param_indication::AutomationState;
+/// use tutti_clap::AutomationState;
 ///
 /// assert_eq!(u32::from(AutomationState::Recording), 3);
 /// assert_eq!(AutomationState::try_from(4), Ok(AutomationState::Overriding));

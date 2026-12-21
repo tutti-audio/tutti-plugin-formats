@@ -202,7 +202,7 @@ pub(crate) struct Record {
     pub(crate) tables: Mutex<Tables>,
     pub(crate) pending: Mutex<Pending>,
     pub(crate) counters: Counters,
-    /// The archive of the `store` or `restore` in progress, lent to the callbacks (see [`crate::slot`]).
+    /// The archive of the `store` or `restore` in progress, lent to the callbacks (see [`crate::slot`](#slots)).
     pub(crate) archive: Guarded<ArchiveOperation>,
     /// The kind of the archive operation open (`archive::MODE_*`), so that a progress callback, which carries no
     /// archive ref, is accepted only inside the operation the header allows it in.

@@ -2,14 +2,11 @@
 #![cfg(feature = "serde")]
 
 use tutti_units::{Beat, Bpm, Normalized, Velocity};
-use tutti_vst3::events::{
-    BusChannel, ChordMask, EventCapacity, FrameRate, LoopRange, NoteId, NoteOff, PolyPressure,
-    SignatureNumber, Smpte, TimeSignature, Transport, TransportChord, Tuning,
+use tutti_vst3::{
+    BusChannel, ChangeCapacity, ChordMask, EventCapacity, FrameRate, LoopRange, NoteId, NoteOff,
+    Notices, ParamPoint, PolyPressure, SignatureNumber, Smpte, TimeSignature, Transport,
+    TransportChord, Tuning, tutti_midi1::channel_voice::NoteNumber,
 };
-use tutti_vst3::host::Notices;
-use tutti_vst3::param_changes::{ChangeCapacity, ParamPoint};
-
-use tutti_vst3::tutti_midi1::channel_voice::NoteNumber;
 
 fn round_trip<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(
     value: &T,
@@ -55,10 +52,10 @@ fn the_records_round_trip() {
 
 #[test]
 fn the_controller_and_state_records_round_trip() {
-    use tutti_vst3::ext::controller::{KnobMode, ParamFlags, ParamInfo};
-    use tutti_vst3::ext::messaging::{Side, Value};
-    use tutti_vst3::ext::state::{StateContext, StateType};
-    use tutti_vst3::id::UnitId;
+    use tutti_vst3::UnitId;
+    use tutti_vst3::{KnobMode, ParamFlags, ParamInfo};
+    use tutti_vst3::{Side, Value};
+    use tutti_vst3::{StateContext, StateType};
 
     round_trip(
         &ParamInfo::new(
@@ -93,7 +90,7 @@ fn the_controller_and_state_records_round_trip() {
 
 #[test]
 fn a_message_round_trips_and_a_bad_one_is_refused_on_the_way_in() {
-    use tutti_vst3::ext::messaging::Message;
+    use tutti_vst3::Message;
     let mut m = Message::new("hello").unwrap();
     m.attributes_mut().set("i", 3_i64).unwrap();
     m.attributes_mut().set("s", "text").unwrap();
@@ -106,12 +103,12 @@ fn a_message_round_trips_and_a_bad_one_is_refused_on_the_way_in() {
 
 #[test]
 fn the_unit_and_note_records_round_trip() {
-    use tutti_vst3::events::NoteExpressionTypeId;
-    use tutti_vst3::ext::note_expression::{
+    use tutti_vst3::NoteExpressionTypeId;
+    use tutti_vst3::{
         KeyswitchInfo, KeyswitchType, NoteExpressionFlags, NoteExpressionInfo, ValueDescription,
     };
-    use tutti_vst3::ext::unit::{ProgramInfo, ProgramListInfo, UnitInfo};
-    use tutti_vst3::id::{ProgramListId, UnitId};
+    use tutti_vst3::{ProgramInfo, ProgramListInfo, UnitInfo};
+    use tutti_vst3::{ProgramListId, UnitId};
 
     round_trip(
         &UnitInfo::new(UnitId::new(2).unwrap(), "Strings")
@@ -145,14 +142,12 @@ fn the_unit_and_note_records_round_trip() {
 
 #[test]
 fn the_mapping_the_context_and_the_small_records_round_trip() {
+    use tutti_vst3::AutomationState;
+    use tutti_vst3::Prefetchable;
+    use tutti_vst3::RepresentationInfo;
     use tutti_vst3::color::Rgba8;
-    use tutti_vst3::ext::automation_state::AutomationState;
-    use tutti_vst3::ext::channel_context::{ChannelContext, ChannelPluginLocation};
-    use tutti_vst3::ext::midi_mapping::{
-        CtrlNumber, Midi1Assignment, Midi2Assignment, Midi2Controller,
-    };
-    use tutti_vst3::ext::prefetch::Prefetchable;
-    use tutti_vst3::ext::representation::RepresentationInfo;
+    use tutti_vst3::{ChannelContext, ChannelPluginLocation};
+    use tutti_vst3::{CtrlNumber, Midi1Assignment, Midi2Assignment, Midi2Controller};
 
     let channel = tutti_midi1::MidiChannel::new(3).unwrap();
     let param = tutti_param::ParamId::new(9);
@@ -190,7 +185,7 @@ fn the_mapping_the_context_and_the_small_records_round_trip() {
 #[test]
 fn the_range_types_serialize_as_their_raw_and_refuse_outside_it() {
     use tutti_test_support::range_contract::{RangeContract, check_range_serde};
-    use tutti_vst3::ext::midi_mapping::{CtrlNumber, Midi2Controller};
+    use tutti_vst3::{CtrlNumber, Midi2Controller};
 
     check_range_serde(&RangeContract {
         new: CtrlNumber::new,
@@ -209,9 +204,9 @@ fn the_range_types_serialize_as_their_raw_and_refuse_outside_it() {
 #[test]
 fn the_ids_deserialize_through_their_range() {
     use tutti_test_support::range_contract::{RangeContract, check_range_serde};
-    use tutti_vst3::events::NoteExpressionTypeId;
-    use tutti_vst3::ext::data_exchange::DataQueueId;
-    use tutti_vst3::id::{ProgramListId, UnitId};
+    use tutti_vst3::DataQueueId;
+    use tutti_vst3::NoteExpressionTypeId;
+    use tutti_vst3::{ProgramListId, UnitId};
 
     check_range_serde(&RangeContract {
         new: UnitId::new,

@@ -1,58 +1,3 @@
-//! `clap_plugin` (plugin.h): a plugin instance, its descriptor, and its lifecycle as types.
-//!
-//! CLAP's thread annotations are where a method exists: [`Plugin<S>`] is the main-thread handle, in the
-//! state [`Inactive`] or [`Active`]; [`Processor`] is the `Send` half that
-//! [`activate`](Plugin::activate) splits off, and [`AudioThread`] is the audio-thread role it hands out,
-//! one block at a time.
-//!
-//! # States
-//!
-//! ```text
-//!                 activate                  enter (per block), or enter_on_main_thread
-//!   Plugin<Inactive> ─────▶ Plugin<Active> + Processor ─────▶ AudioThread
-//!         ▲                        │                              │ start_processing / process / stop_processing
-//!         └────── deactivate ──────┘                              ▼
-//!                                                          released at the end of the block
-//! ```
-//!
-//! | Where | Calls |
-//! |---|---|
-//! | `Plugin<Inactive>` | [`activate`](Plugin::activate); the scans of ports, parameters and state; `flush` of the parameters |
-//! | `Plugin<Active>` | [`deactivate`](Plugin::deactivate), [`enter_on_main_thread`](Plugin::enter_on_main_thread); the same scans where CLAP allows them while active; `latency`, `voice_info` |
-//! | any `Plugin<S>` | [`take_notices`](Plugin::take_notices), [`host_events`](Plugin::host_events), [`on_main_thread`](Plugin::on_main_thread), [`close`](Plugin::close), [`descriptor`](Plugin::descriptor), the counters |
-//! | [`Processor`] | [`enter`](Processor::enter) (never waits; refused on the plugin's own thread), [`counts`](Processor::counts) |
-//! | [`AudioThread`] | [`start_processing`](AudioThread::start_processing), [`process`](AudioThread::process), [`stop_processing`](AudioThread::stop_processing), [`reset`](AudioThread::reset), the `Audio` views |
-//!
-//! With the `unstable-drafts` feature a plugin is also `Activating` or `Deactivating` while a background job
-//! runs (`Plugin::activate_in_background`); those states have only the calls that cannot race the job.
-//! [`State`] and [`Main`] are sealed traits: they name the states and cannot be implemented elsewhere.
-//!
-//! # Choosing the activation's arguments
-//!
-//! [`activate`](Plugin::activate) takes the sample rate, the smallest and largest block `process` will be given
-//! (`min_frames <= max_frames`, both in `1..=i32::MAX`; a host that always renders the same block size passes it
-//! twice) and an [`EventCapacity`]: the most input events, and raw-event payload bytes, one block takes. The
-//! plugin's audio ports are read at activation, and every `process` is checked against them.
-//!
-//! # The audio-thread role
-//!
-//! [`Processor::enter`] takes the role without waiting, and the [`AudioThread`] releases it when it drops.
-//! One holder at a time. [`deactivate`](Plugin::deactivate) and the drop of a [`Plugin`] wait for a block in
-//! flight, so hold the [`AudioThread`] for one block. [`Plugin::close`] never waits and gives the plugin back
-//! while the role is held. Nothing on the audio thread allocates, frees, locks or waits.
-//!
-//! A thread that is the plugin's main thread cannot [`enter`](Processor::enter) ([`ErrorKind::MainThread`]):
-//! one thread that is both (an offline bounce) takes the role with [`Plugin::enter_on_main_thread`], whose
-//! [`AudioThread`] and the plugin come back together, as `split_at_mut` gives two halves: the plugin stays
-//! mutably borrowed while the [`AudioThread`] is used, and the app's main-thread calls meanwhile go through the
-//! `&mut Plugin` that came with it.
-//!
-//! # Dropping
-//!
-//! A [`Plugin`] runs CLAP's order when dropped: the gui is destroyed, the plugin is deactivated (stopping
-//! processing first) and destroyed. The drop never panics (see the `# Panics` of [`Plugin`]). Drop a
-//! [`Processor`] on a control thread, between streams.
-
 use std::any::Any;
 use std::cell::Ref;
 use std::ffi::{CStr, c_char, c_void};
@@ -115,14 +60,14 @@ use crate::version::Version;
 /// Names one plugin instance in what the plugin told the host and in the host traits' calls.
 ///
 /// An id is unique in the process and never reused. [`Plugin::id`] gives it; a
-/// [`Host::with_notify`](crate::host::Host::with_notify) wake and the host traits receive it, so one callback
+/// [`Host::with_notify`](Host::with_notify) wake and the host traits receive it, so one callback
 /// can serve several plugins.
 ///
 /// # Examples
 ///
 /// ```
 /// use std::collections::HashMap;
-/// use tutti_clap::plugin::{Inactive, InstanceId, Plugin};
+/// use tutti_clap::{Inactive, InstanceId, Plugin};
 ///
 /// // The app keys its per-plugin state by the id a wake or a host trait names.
 /// fn track(plugins: &[Plugin<Inactive>]) -> HashMap<InstanceId, String> {
@@ -176,7 +121,7 @@ pub struct Descriptor {
     pub version: Option<String>,
     /// A short description.
     pub description: Option<String>,
-    /// The feature strings; the [`plugin_features`](crate::plugin_features) consts compare against them.
+    /// The feature strings; the [`plugin_features`](#plugin-features) consts compare against them.
     pub features: Vec<String>,
 }
 
@@ -504,7 +449,7 @@ struct Inner {
 /// (`mem::replace`, `mem::swap`) and dropped while the role is held is torn down when the role ends.
 ///
 /// ```compile_fail,E0505
-/// use tutti_clap::plugin::{Active, Plugin, Processor};
+/// use tutti_clap::{Active, Plugin, Processor};
 ///
 /// fn drop_while_held(mut plugin: Plugin<Active>, mut processor: Processor) {
 ///     let (audio, _plugin) = plugin.enter_on_main_thread(&mut processor).unwrap();
@@ -516,7 +461,7 @@ struct Inner {
 /// Letting go of the returned `&mut Plugin` early does not free the plugin:
 ///
 /// ```compile_fail,E0505
-/// use tutti_clap::plugin::{Active, Plugin, Processor};
+/// use tutti_clap::{Active, Plugin, Processor};
 ///
 /// fn drop_after_the_half_is_dropped(mut plugin: Plugin<Active>, mut processor: Processor) {
 ///     let (audio, half) = plugin.enter_on_main_thread(&mut processor).unwrap();
@@ -527,7 +472,7 @@ struct Inner {
 /// ```
 ///
 /// ```compile_fail,E0505
-/// use tutti_clap::plugin::{Active, Plugin, Processor};
+/// use tutti_clap::{Active, Plugin, Processor};
 ///
 /// fn close_while_held(mut plugin: Plugin<Active>, mut processor: Processor) {
 ///     let (audio, _plugin) = plugin.enter_on_main_thread(&mut processor).unwrap();
@@ -537,7 +482,7 @@ struct Inner {
 /// ```
 ///
 /// ```compile_fail,E0505
-/// use tutti_clap::plugin::{Active, Plugin, Processor};
+/// use tutti_clap::{Active, Plugin, Processor};
 ///
 /// fn move_while_held(mut plugin: Plugin<Active>, mut processor: Processor) {
 ///     let (audio, _plugin) = plugin.enter_on_main_thread(&mut processor).unwrap();
@@ -563,8 +508,8 @@ struct Inner {
 /// Moving through the states, and giving a refused step's plugin back:
 ///
 /// ```
-/// use tutti_clap::plugin::{Inactive, Plugin};
-/// use tutti_clap::events::EventCapacity;
+/// use tutti_clap::{Inactive, Plugin};
+/// use tutti_clap::EventCapacity;
 /// use tutti_clap::tutti_buffers::MaxBlock;
 /// use tutti_clap::tutti_units::{SampleRate, Samples};
 ///
@@ -811,7 +756,7 @@ impl<S: State> Plugin<S> {
     }
 
     /// Calls `on_main_thread` (`[main-thread]`): the host's answer to a
-    /// [`CALLBACK`](crate::host::Requests::CALLBACK) request.
+    /// [`CALLBACK`](crate::Requests::CALLBACK) request.
     pub fn on_main_thread(&mut self) {
         if let Some(call) = self.inner.plugin.get().on_main_thread {
             // SAFETY: the plugin's own call, on the main thread (`Plugin` is `!Send`).
@@ -842,13 +787,13 @@ impl<S: State> Plugin<S> {
     /// panic payloads caught on realtime threads, which it does here, on the thread that may free.
     ///
     /// Call it after every call into the plugin on the main thread, after every block, and when the
-    /// [`Host::with_notify`](crate::host::Host::with_notify) wake fires.
+    /// [`Host::with_notify`](Host::with_notify) wake fires.
     ///
     /// # Examples
     ///
     /// ```
-    /// use tutti_clap::host::Requests;
-    /// use tutti_clap::plugin::{Plugin, State};
+    /// use tutti_clap::Requests;
+    /// use tutti_clap::{Plugin, State};
     ///
     /// fn after_a_call<S: State>(plugin: &mut Plugin<S>) {
     ///     let notices = plugin.take_notices();
@@ -858,7 +803,7 @@ impl<S: State> Plugin<S> {
     ///     // A second take with nothing raised in between is empty: a notice is a level, read once.
     ///     assert!(plugin.take_notices().requests.is_empty());
     /// }
-    /// # let _ = after_a_call::<tutti_clap::plugin::Inactive>;
+    /// # let _ = after_a_call::<tutti_clap::Inactive>;
     /// ```
     #[must_use]
     pub fn take_notices(&self) -> Notices {
@@ -878,8 +823,8 @@ impl<S: State> Plugin<S> {
     /// Drain the queue after each call into the plugin, in order:
     ///
     /// ```
-    /// use tutti_clap::host::HostEvent;
-    /// use tutti_clap::plugin::{Plugin, State};
+    /// use tutti_clap::HostEvent;
+    /// use tutti_clap::{Plugin, State};
     ///
     /// fn drain<S: State>(plugin: &mut Plugin<S>) -> usize {
     ///     let mut handled = 0;
@@ -891,7 +836,7 @@ impl<S: State> Plugin<S> {
     ///     }
     ///     handled
     /// }
-    /// # let _ = drain::<tutti_clap::plugin::Inactive>;
+    /// # let _ = drain::<tutti_clap::Inactive>;
     /// ```
     pub fn host_events(&mut self) -> impl Iterator<Item = HostEvent> + '_ {
         let host = &self.inner.host;
@@ -924,7 +869,7 @@ impl<S: State> Plugin<S> {
     /// # Examples
     ///
     /// ```
-    /// use tutti_clap::plugin::{Plugin, State};
+    /// use tutti_clap::{Plugin, State};
     ///
     /// fn shut<S: State>(mut plugin: Plugin<S>) {
     ///     // `close` never waits: while a block is in flight it gives the plugin back.
@@ -933,7 +878,7 @@ impl<S: State> Plugin<S> {
     ///         std::thread::yield_now();
     ///     }
     /// }
-    /// # let _ = shut::<tutti_clap::plugin::Inactive>;
+    /// # let _ = shut::<tutti_clap::Inactive>;
     /// ```
     pub fn close(self) -> Result<(), Failed<S>> {
         let inner = self.into_inner();
@@ -1100,7 +1045,7 @@ impl<S: Main> Plugin<S> {
 
     /// The timers the plugin registered, in registration order; the app schedules them and calls
     /// [`timer_support`](Self::timer_support)'s `on_timer` when one is due. Read it again after
-    /// [`Changed::TIMERS`](crate::host::Changed::TIMERS).
+    /// [`Changed::TIMERS`](crate::Changed::TIMERS).
     ///
     /// The guard holds the table: while it is alive the plugin's `register_timer` and `unregister_timer`
     /// (and every other main-thread host call that needs that state: [`Timers`] lists them) are refused and
@@ -1108,7 +1053,7 @@ impl<S: Main> Plugin<S> {
     /// overlap it:
     ///
     /// ```compile_fail,E0502
-    /// # use tutti_clap::plugin::{Inactive, Plugin};
+    /// # use tutti_clap::{Inactive, Plugin};
     /// fn overlap(plugin: &mut Plugin<Inactive>) {
     ///     let timers = plugin.timers();
     ///     plugin.on_main_thread();
@@ -1124,7 +1069,7 @@ impl<S: Main> Plugin<S> {
 
     /// The descriptors the plugin registered and the events it wants, in registration order; the app watches
     /// them and calls [`posix_fd_support`](Self::posix_fd_support)'s `on_fd` when one is ready. Read it again
-    /// after [`Changed::FDS`](crate::host::Changed::FDS). The guard holds the table as [`Timers`] does.
+    /// after [`Changed::FDS`](crate::Changed::FDS). The guard holds the table as [`Timers`] does.
     #[cfg(unix)]
     #[must_use]
     pub fn fds(&self) -> Fds<'_> {
@@ -1221,7 +1166,7 @@ impl<S: Main> Plugin<S> {
     ///
     /// [`ErrorKind::InvalidInput`] when a value is not finite, a minimum is above its maximum, or a kind's
     /// rule fails (a response curve's x minimum must be above 0; a time curve's x minimum must be 0 and its
-    /// x maximum above 0); see [`CurveHints`](crate::ext::mini_curve_display::CurveHints).
+    /// x maximum above 0); see [`CurveHints`](crate::CurveHints).
     #[cfg(feature = "unstable-drafts")]
     pub fn set_curve_hints(
         &mut self,
@@ -1243,7 +1188,7 @@ impl<S: Main> Plugin<S> {
 
     /// Saves the plugin state on a background thread (`clap.background-state-context/1`): the job owns
     /// `writer` and the plugin's state slot until it is run or dropped; see
-    /// [`background_state_context`](crate::ext::background_state_context).
+    /// [`background_state_context`](#background-state-context-draft).
     ///
     /// # Errors
     ///
@@ -1678,8 +1623,8 @@ impl Plugin<Inactive> {
     /// A refused activation gives the inactive plugin back, so the app can try again:
     ///
     /// ```
-    /// use tutti_clap::events::EventCapacity;
-    /// use tutti_clap::plugin::{Active, Inactive, Plugin, Processor};
+    /// use tutti_clap::EventCapacity;
+    /// use tutti_clap::{Active, Inactive, Plugin, Processor};
     /// use tutti_clap::tutti_buffers::MaxBlock;
     /// use tutti_clap::tutti_units::{SampleRate, Samples};
     ///
@@ -1840,7 +1785,7 @@ impl Plugin<Active> {
     /// # Examples
     ///
     /// ```
-    /// use tutti_clap::plugin::{Active, Plugin, Processor};
+    /// use tutti_clap::{Active, Plugin, Processor};
     ///
     /// fn block(plugin: &mut Plugin<Active>, processor: &mut Processor) -> Result<(), tutti_clap::Error> {
     ///     let (mut audio, plugin) = plugin.enter_on_main_thread(processor)?;
@@ -1908,7 +1853,7 @@ impl Plugin<Active> {
     /// # Examples
     ///
     /// ```
-    /// use tutti_clap::plugin::{Active, Inactive, Plugin};
+    /// use tutti_clap::{Active, Inactive, Plugin};
     ///
     /// // `Busy` only after this thread forgot an `AudioThread` (`mem::forget`); one of `enter_on_main_thread` borrows
     /// // the plugin, so `deactivate` does not compile while it lives.
@@ -1964,7 +1909,7 @@ impl<S: Transition> Plugin<S> {
 #[cfg(feature = "unstable-drafts")]
 impl Plugin<Inactive> {
     /// Activates the plugin on a background thread (`clap.background-activation/1`): the plugin goes into the
-    /// [`Activating`] state, and the [`ActivateJob`](crate::ext::background_activation::ActivateJob) is
+    /// [`Activating`] state, and the [`ActivateJob`](crate::ActivateJob) is
     /// the call, for the app to run where it likes. The arguments are those of [`activate`](Self::activate);
     /// the ports are read and the scratch reserved here, on the main thread.
     ///
@@ -2216,7 +2161,7 @@ impl<Back: State, Still: State> std::error::Error for Unfinished<Back, Still> {
 #[cfg(feature = "unstable-drafts")]
 impl Plugin<Active> {
     /// Deactivates the plugin on a background thread (`clap.background-activation/1`): the plugin goes into
-    /// the [`Deactivating`] state, and the [`DeactivateJob`](crate::ext::background_activation::DeactivateJob)
+    /// the [`Deactivating`] state, and the [`DeactivateJob`](crate::DeactivateJob)
     /// is the call, for the app to run where it likes.
     ///
     /// # Errors
@@ -2374,7 +2319,7 @@ pub struct Counts {
     /// [`Host::with_max_message_bytes`], or the binding could not read it (a location kind CLAP does not
     /// define, a string that is not UTF-8).
     pub host_events_lost: Losses,
-    /// Events the plugin pushed that a [`flush`](crate::ext::params::PluginParams::flush) on the inactive
+    /// Events the plugin pushed that a [`flush`](PluginParams::flush) on the inactive
     /// plugin refused. (The events a `process` or an audio flush refused are in
     /// [`ProcessorCounts::events_lost`].)
     pub flush_events_lost: Losses,
@@ -2392,7 +2337,7 @@ pub struct ProcessorCounts {
     /// Panics on the audio side that were caught and stopped: in a host callback made inside `process` or on
     /// a thread-pool task. Not counted in [`Counts::panics`].
     pub panics: u64,
-    /// Events the plugin pushed that [`OutEvents`](crate::process::OutEvents) refused: a full list, or an
+    /// Events the plugin pushed that [`OutEvents`](crate::OutEvents) refused: a full list, or an
     /// event out of order, at or past the block, or outside CLAP's ranges.
     pub events_lost: Losses,
 }
@@ -2415,7 +2360,7 @@ pub struct ProcessorCounts {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::plugin::Processor;
+/// use tutti_clap::Processor;
 ///
 /// // A `Processor` is `Send + Sync`: it moves to the thread that runs the audio callback.
 /// fn is_send<T: Send + Sync>() {}
@@ -2453,7 +2398,7 @@ impl Processor {
     ///
     /// ```
     /// use tutti_clap::ErrorKind;
-    /// use tutti_clap::plugin::Processor;
+    /// use tutti_clap::Processor;
     ///
     /// fn block(processor: &mut Processor) -> bool {
     ///     match processor.enter() {
@@ -2536,7 +2481,7 @@ impl Processor {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::plugin::Processor;
+/// use tutti_clap::Processor;
 ///
 /// fn one_block(processor: &mut Processor) -> Result<(), tutti_clap::Error> {
 ///     let mut audio = processor.enter()?; // takes the role (on a thread that is not the plugin's main thread)
@@ -2710,9 +2655,9 @@ impl AudioThread<'_> {
     /// One block of stereo output, with the list the plugin's events go to:
     ///
     /// ```
-    /// use tutti_clap::audio_buffer::AudioBufferMut;
-    /// use tutti_clap::plugin::AudioThread;
-    /// use tutti_clap::process::{OutEvents, Process, ProcessStatus};
+    /// use tutti_clap::AudioBufferMut;
+    /// use tutti_clap::AudioThread;
+    /// use tutti_clap::{OutEvents, Process, ProcessStatus};
     /// use tutti_clap::tutti_buffers::{ChannelCount, PlanesMut};
     /// use tutti_clap::tutti_units::{Frame, Samples};
     ///

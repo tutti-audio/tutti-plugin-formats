@@ -1,5 +1,5 @@
 //! Runs a sine wave through a plugin without an audio device:
-//! `cargo run --example offline_render -- path/to/plugin.clap [plugin id] [blocks]`.
+//! `cargo run --example clap_offline_render -- path/to/plugin.clap [plugin id] [blocks]`.
 //!
 //! It opens the library, creates the plugin (the one named, or the first), reads the plugin's audio ports,
 //! activates it at 48 kHz, feeds a 440 Hz sine into every input channel, processes `blocks` blocks of 256
@@ -10,15 +10,13 @@
 use std::error::Error;
 use std::f32::consts::TAU;
 
-use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
-use tutti_clap::entry::Entry;
-use tutti_clap::events::EventCapacity;
-use tutti_clap::ext::audio_ports::Direction;
-use tutti_clap::host::{Host, Requests};
-use tutti_clap::process::Process;
-use tutti_clap::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
-use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
-use tutti_clap::tutti_units::{Frame, SampleRate, Samples};
+use tutti_clap::{
+    AudioBuffer, AudioBufferMut, AudioInput, Direction, Entry, EventCapacity, Host, Process,
+    Requests,
+    tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut},
+    tutti_rt_main_thread::MainThreadMarker,
+    tutti_units::{Frame, SampleRate, Samples},
+};
 
 const BLOCK: usize = 256;
 const RATE: f32 = 48_000.0;

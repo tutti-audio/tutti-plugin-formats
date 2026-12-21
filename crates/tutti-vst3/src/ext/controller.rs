@@ -1,123 +1,3 @@
-//! `ivsteditcontroller.h`: the edit controller's parameters, and what the host does to them.
-//!
-//! A VST 3 plugin publishes its parameters through its edit controller as a list of [`ParamInfo`]
-//! records addressed by a stable [`ParamId`]. A value is **normalized**
-//! ([`Normalized`], `0..=1`) on the wire and *plain* in the plugin's own unit (decibels,
-//! hertz): the controller converts between them ([`to_plain`](PluginParams::to_plain),
-//! [`to_normalized`](PluginParams::to_normalized)) and to and from the text it shows
-//! ([`value_to_text`](PluginParams::value_to_text), [`text_to_value`](PluginParams::text_to_value)).
-//!
-//! # Using it
-//!
-//! 1. [`Plugin::params`](crate::plugin::Plugin::params) gives the view, `None` when the plugin has no edit
-//!    controller. It exists in every state a plugin has after creation ([`Inactive`](crate::plugin::Inactive),
-//!    [`SetUp`](crate::plugin::SetUp) and [`Active`](crate::plugin::Active)).
-//! 2. [`iter`](PluginParams::iter) lists the parameters in the controller's order; a parameter that breaks a
-//!    rule is an `Err` item and the walk goes on. [`info`](PluginParams::info) looks one up by its id.
-//! 3. [`value`](PluginParams::value) reads the controller's current value and
-//!    [`set_value`](PluginParams::set_value) writes one. An app that follows the plugin's own edits reads them
-//!    with [`Plugin::take_edits`](crate::plugin::Plugin::take_edits).
-//!
-//! # What the host must do
-//!
-//! The plugin tells the host what its editor does through the component handler, which the binding
-//! implements: a gesture is `beginEdit`, any number of `performEdit` and `endEdit`. The binding records
-//! them (see the [`host`](crate::host) module): read [`Plugin::host_events`] first, for
-//! [`HostEvent::BeginEdit`](crate::host::HostEvent::BeginEdit) and
-//! [`HostEvent::EndEdit`](crate::host::HostEvent::EndEdit), then [`Plugin::take_edits`] for the latest value of
-//! each parameter edited. `setParamNormalized` is "never passed back to the host" by the controller
-//! (`ivsteditcontroller.h`): a `performEdit` that arrives while the app's own
-//! [`set_value`](PluginParams::set_value) is running is dropped and counted in
-//! [`Counts::edits_lost`](crate::plugin::Counts::edits_lost), not recorded as an edit.
-//!
-//! When the *host* edits a parameter that is not automatable, not read-only and not hidden, it brackets the
-//! sequence of `set_value` with [`begin_edit`](PluginParams::begin_edit) and
-//! [`end_edit`](PluginParams::end_edit) (`IEditControllerHostEditing`).
-//!
-//! # Values from the plugin
-//!
-//! A value the plugin hands out is checked and never clamped: a normalized value outside `0..=1` or NaN, a
-//! plain value that is not finite, a text that is not text (an unpaired surrogate), a parameter that breaks a
-//! rule of the header, is [`ErrorKind::Malformed`]: the plugin broke the spec, and the error says so rather
-//! than hide it. A value the app passes is checked first: an id VST 3 reserves for the host (above
-//! `0x7FFFFFFF`) or a text with a NUL is [`ErrorKind::InvalidInput`] and the plugin is not called.
-//!
-//! # Errors
-//!
-//! Every call fails with one of "read a parameter", "read a parameter's value",
-//! "set a parameter's value", "show a parameter's value as text", "read a parameter's value from text",
-//! "convert a parameter's value" or "edit a parameter from the host". [`ErrorKind::InvalidInput`] is the app's
-//! argument, [`ErrorKind::Malformed`] the plugin breaking a rule. Where a call lists [`ErrorKind::Refused`]
-//! for "an answer but `kResultOk`", the kind follows the answer (the `tresult` stays on the error):
-//! `Refused` for `kResultFalse`, `kInvalidArgument` and `kInternalError`, [`ErrorKind::Unsupported`] for
-//! `kNoInterface` and `kNotImplemented`, [`ErrorKind::WrongState`] for `kNotInitialized`,
-//! [`ErrorKind::OutOfMemory`] for `kOutOfMemory`, and `Malformed` for a code no header defines.
-//!
-//! # Examples
-//!
-//! List the parameters with their values and their texts:
-//!
-//! ```no_run
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//!
-//! fn describe(plugin: &mut Plugin<Inactive>) -> Result<Vec<String>, tutti_vst3::Error> {
-//!     let Some(params) = plugin.params() else { return Ok(Vec::new()) };
-//!     let mut lines = Vec::new();
-//!     for info in params.iter() {
-//!         let info = info?;
-//!         let value = params.value(info.id)?;
-//!         let text = params.value_to_text(info.id, value).unwrap_or_default();
-//!         lines.push(format!("{}: {text} {}", info.title, info.units));
-//!     }
-//!     Ok(lines)
-//! }
-//! # let _ = describe;
-//! ```
-//!
-//! A walk goes on past a parameter that breaks a rule: the bad one is an `Err` item, and `len()` stays the
-//! count. A host that wants every readable parameter skips the errors and may report them:
-//!
-//! ```no_run
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//!
-//! fn readable(plugin: &mut Plugin<Inactive>) -> Vec<String> {
-//!     let Some(params) = plugin.params() else { return Vec::new() };
-//!     let mut titles = Vec::new();
-//!     for item in params.iter() {
-//!         match item {
-//!             Ok(info) => titles.push(info.title),
-//!             Err(error) => eprintln!("a parameter is skipped: {error}"),
-//!         }
-//!     }
-//!     titles
-//! }
-//! # let _ = readable;
-//! ```
-//!
-//! Set a value and read it back:
-//!
-//! ```no_run
-//! use tutti_units::Normalized;
-//! use tutti_param::ParamId;
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//!
-//! fn half(plugin: &mut Plugin<Inactive>, id: ParamId) -> Result<Normalized, tutti_vst3::Error> {
-//!     let mut params = plugin.params().expect("the plugin has an edit controller");
-//!     params.set_value(id, Normalized::new(0.5).unwrap())?;
-//!     params.value(id)
-//! }
-//! # let _ = half;
-//! ```
-//!
-//! [`Plugin::host_events`]: crate::plugin::Plugin::host_events
-//! [`Plugin::take_edits`]: crate::plugin::Plugin::take_edits
-//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
-//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
-//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-//! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
-//! [`ErrorKind::WrongState`]: crate::ErrorKind::WrongState
-//! [`ErrorKind::OutOfMemory`]: crate::ErrorKind::OutOfMemory
-
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -282,14 +162,14 @@ impl ParamInfo {
 }
 
 /// The edit controller's parameters (`IEditController`, `IEditController2`, `IEditControllerHostEditing`): the
-/// view [`Plugin::params`](crate::plugin::Plugin::params) gives. The module docs are the guide.
+/// view [`Plugin::params`](crate::Plugin::params) gives. The module docs are the guide.
 ///
 /// Every call is `[UI-thread & Connected]`, and the view is `!Send`.
 ///
 /// # Examples
 ///
 /// ```no_run
-/// # use tutti_vst3::plugin::{Inactive, Plugin};
+/// # use tutti_vst3::{Inactive, Plugin};
 /// fn titles(plugin: &mut Plugin<Inactive>) -> Vec<String> {
 ///     let Some(params) = plugin.params() else { return Vec::new() };
 ///     params.iter().filter_map(Result::ok).map(|p| p.title).collect()
@@ -510,7 +390,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     ///
     /// The controller must not echo the change to the host through the component handler: a `performEdit` of
     /// this parameter that arrives during this call is dropped and counted in
-    /// [`Counts::edits_lost`](crate::plugin::Counts::edits_lost). A `performEdit` of another parameter (one the
+    /// [`Counts::edits_lost`](crate::Counts::edits_lost). A `performEdit` of another parameter (one the
     /// controller moved as a consequence) is the plugin's own edit and is recorded. The host brackets the
     /// values of a parameter that is not automatable with [`begin_edit`](Self::begin_edit) and
     /// [`end_edit`](Self::end_edit).
@@ -519,7 +399,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     ///
     /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves; [`ErrorKind::Refused`] when the controller does
     /// not answer `kResultOk` (an id it does not have is `kInvalidArgument`), the kind following the answer as
-    /// the [module docs](self#errors) say. Every error is "set a parameter's value".
+    /// the [module docs](crate#errors) say. Every error is "set a parameter's value".
     pub fn set_value(&mut self, id: ParamId, value: Normalized) -> Result<(), Error> {
         let op = Call::ParamsSetValue;
         let id = Self::id(op, id)?;

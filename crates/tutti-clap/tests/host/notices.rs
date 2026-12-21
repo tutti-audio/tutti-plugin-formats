@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Metadata, span};
-use tutti_clap::host::{Host, Requests};
+use tutti_clap::{Host, Requests};
 use tutti_clap_test_plugin::{LOG_TEXT, mode, op};
 use tutti_rt_log::{LevelFilter, channel};
 

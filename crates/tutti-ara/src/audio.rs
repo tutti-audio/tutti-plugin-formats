@@ -1,34 +1,3 @@
-//! Audio access: the app gives the plug-in the samples of its audio sources.
-//!
-//! The app implements [`AudioAccess`] and gives it to [`HostServices::builder`](crate::HostServices::builder).
-//! When the plug-in asks for a reader of a source, the binding asks the app for an [`AudioReader`]; each read
-//! of the plug-in becomes a call of that reader's [`read`](AudioReader::read).
-//!
-//! # Threads
-//!
-//! The header lets the plug-in read "from any non-realtime thread (including threads for offline rendering),
-//! but not from more than one thread per reader at the same time". So:
-//!
-//! - reads of different readers run concurrently, each on the plug-in's thread; the binding holds no lock
-//!   across an app call except the one reader's own, taken with `try_lock`;
-//! - a second thread inside one reader is refused (the read answers `kARAFalse` with silence) and counted in
-//!   [`concurrent_reads`](crate::Counts::concurrent_reads);
-//! - a read on a thread inside a realtime scope is answered silence before any lookup, and counted in
-//!   [`rt_reads`](crate::Counts::rt_reads) (process-wide: a controller cannot be looked up without a lock);
-//! - a reader is created only inside a plug-in call of the model thread (the header's "audio source
-//!   management" calls and `endEditing`); a creation anywhere else is refused and counted in
-//!   [`outside_model_call`](crate::Counts::outside_model_call).
-//!
-//! # Failure
-//!
-//! A read that fails answers `kARAFalse` and leaves silence in the buffers (the header: "in case of failing in
-//! this call, the buffers must be filled with silence"); the binding zeroes the buffers before the app's read
-//! and again after a failure, so an app that writes only the samples it has gets silence for the rest, which is
-//! also what the header asks of a read past either end of the source. The app's [`ReadError`] reaches the app
-//! again as a [`ReadFailure`] in [`Notices`](crate::Notices): the header makes the host responsible for
-//! telling the user. A panic in the app's read is caught and counted; the reader answers every later read
-//! `kARAFalse`.
-
 use std::error::Error as StdError;
 use std::ffi::c_void;
 use std::fmt;

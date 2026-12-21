@@ -1,49 +1,3 @@
-//! `ivstevents.h`, `ivstnoteexpression.h` (event half) and `ivstprocesscontext.h`: the events of a block and
-//! the transport.
-//!
-//! An [`Event`] is the event's bus, its position in the project, its flags and an [`EventBody`]. Input events
-//! are a borrowed, sorted [`Events`](tutti_events::Events) view; the binding copies them, with every payload
-//! they point to, into the plugin-facing list during the call. Output events come back through
-//! [`OutEvents`](crate::process::OutEvents).
-//!
-//! Note pitches are MIDI note numbers (`0..=127`), passed to the plugin as they are. VST3 names note 69 A3 where
-//! MIDI names it A4: the number is the same, only the name differs. A note id of `-1` is none; ids in
-//! `-10000..=-1000` are the plugin's own and an input event may not carry one.
-//!
-//! # Using it
-//!
-//! A block's input events are [`Events`](tutti_events::Events) over [`Timed<Event>`](tutti_events::Timed): each
-//! event's offset is its frame in the block, and the [`Event`] says the bus, the project position and flags.
-//! `process` refuses the block with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput), before the
-//! plugin is called, when
-//!
-//! - the list was made for another block length, or has more events than [`EventCapacity::count`], or its
-//!   payloads (system exclusive data, chord and scale names, text) do not fit [`EventCapacity::raw_bytes`];
-//! - an event names a bus the plugin does not have, or (a note event) a channel past its bus's channel count;
-//! - a note's length is over `i32::MAX` samples, or an input event carries a note id in the plugin's range.
-//!
-//! A velocity, a pressure and a tuning are checked value types ([`Velocity`], [`Normalized`], [`Tuning`]): a
-//! wrong value is refused where it is built, not at `process`. A project position is a `tutti_units::Beat`
-//! (a quarter note, VST3's `TQuarterNotes`), which takes any number: a position that is not finite is refused at
-//! `process` (`InvalidInput`), and one a plugin sends is dropped.
-//!
-//! The plugin's output events come back as [`Event`]s of the app's [`OutEvents`](crate::process::OutEvents); a
-//! plugin event that breaks these rules is refused to the plugin and counted
-//! ([`ProcessorCounts::events_lost`](crate::plugin::ProcessorCounts::events_lost)).
-//!
-//! The transport of a block is a [`Transport`]: a field that is `None` is not valid, and the plugin is told so.
-//!
-//! ```
-//! use tutti_vst3::events::{Event, EventBody, NoteOn, BusChannel};
-//! use tutti_vst3::tutti_midi1::channel_voice::NoteNumber;
-//! use tutti_units::Velocity;
-//!
-//! let velocity = Velocity::new(0.8).unwrap();
-//! let on = NoteOn::new(BusChannel::new(0), NoteNumber::new(60).unwrap(), velocity);
-//! let event = Event::new(EventBody::NoteOn(on));
-//! assert_eq!(event.bus, 0);
-//! ```
-
 use std::fmt;
 
 use bitflags::bitflags;
@@ -612,7 +566,7 @@ bitflags! {
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::events::ChordMask;
+/// use tutti_vst3::ChordMask;
 ///
 /// let major = ChordMask::new(0b1001_0001).unwrap();
 /// assert_eq!(major.get(), 0x91);
@@ -681,7 +635,7 @@ impl FrameRate {
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::events::SignatureNumber;
+/// use tutti_vst3::SignatureNumber;
 ///
 /// assert_eq!(SignatureNumber::new(3).map(SignatureNumber::get), Some(3));
 /// assert!(SignatureNumber::new(0).is_none() && SignatureNumber::new(-4).is_none());
@@ -696,7 +650,7 @@ pub struct SignatureNumber(i32);
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::events::{SignatureNumber, TimeSignature};
+/// use tutti_vst3::{SignatureNumber, TimeSignature};
 ///
 /// let waltz = TimeSignature::new(SignatureNumber::new(3).unwrap(), SignatureNumber::new(4).unwrap());
 /// assert_eq!((waltz.numerator.get(), waltz.denominator.get()), (3, 4));
@@ -731,7 +685,7 @@ impl TimeSignature {
 ///
 /// ```
 /// use tutti_units::Beat;
-/// use tutti_vst3::events::LoopRange;
+/// use tutti_vst3::LoopRange;
 ///
 /// let q = Beat::new;
 /// let cycle = LoopRange::new(q(4.0), q(12.0)).unwrap();

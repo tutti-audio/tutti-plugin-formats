@@ -6,14 +6,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, mpsc};
 
 use tutti_buffers::{ChannelCount, PlanesMut};
-use tutti_clap::ErrorKind;
-use tutti_clap::audio_buffer::{AudioBufferMut, ConstantMask};
-use tutti_clap::entry::Entry;
-use tutti_clap::events::EventCapacity;
-use tutti_clap::events::{Event, EventBody, Midi, MidiSysex, PortIndex, RawEvent};
-use tutti_clap::host::{Changed, HostExtensions, Requests};
-use tutti_clap::plugin::{Active, Plugin, Processor};
-use tutti_clap::process::{OutEvents, Process};
+use tutti_clap::{
+    Active, AudioBufferMut, Changed, ConstantMask, Entry, ErrorKind, Event, EventBody,
+    EventCapacity, HostExtensions, Midi, MidiSysex, OutEvents, Plugin, PortIndex, Process,
+    Processor, RawEvent, Requests,
+};
 use tutti_clap_test_plugin::{LOG_TEXT, kind, mode, op};
 use tutti_events::{Events, Timed};
 use tutti_rt_log::{LevelFilter, channel};
@@ -139,7 +136,7 @@ thread_local! {
     static QUIET_PANICS: Cell<bool> = const { Cell::new(false) };
 }
 
-fn panicking_host() -> tutti_clap::host::Host {
+fn panicking_host() -> tutti_clap::Host {
     host().with_notify(|_| panic!("the app's wake panics"))
 }
 

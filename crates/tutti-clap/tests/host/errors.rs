@@ -4,14 +4,13 @@
 use std::error::Error as StdError;
 
 use tutti_buffers::MaxBlock;
-use tutti_clap::version::Version;
-use tutti_clap::{Error, ErrorKind, IncompatibleVersion};
+use tutti_clap::{Error, ErrorKind, IncompatibleVersion, Version};
 use tutti_units::{SampleRate, Samples};
 
 use crate::fixture::{Holder, INSTRUMENT, Lib, activate, capacity, make};
 use tutti_clap_test_plugin::fault;
 
-fn refused_activation() -> tutti_clap::Failed<tutti_clap::plugin::Inactive> {
+fn refused_activation() -> tutti_clap::Failed<tutti_clap::Inactive> {
     let lib = Lib::plain();
     let entry = lib.entry();
     let plugin = make(&entry, INSTRUMENT);
@@ -129,9 +128,7 @@ fn error_kinds_read_as_words() {
     let _: fn(&Error) -> &str = Error::reason;
 }
 
-fn through_question_mark(
-    failed: tutti_clap::Failed<tutti_clap::plugin::Inactive>,
-) -> Result<(), Error> {
+fn through_question_mark(failed: tutti_clap::Failed<tutti_clap::Inactive>) -> Result<(), Error> {
     Err(failed)?
 }
 
@@ -150,7 +147,7 @@ fn a_reason_is_the_call_and_what_happened_with_one_colon() {
     let reasons = [
         refused_activation().into_parts().1,
         processor.enter().unwrap_err(),
-        tutti_clap::entry::Entry::open("/no/such/library.clap").unwrap_err(),
+        tutti_clap::Entry::open("/no/such/library.clap").unwrap_err(),
     ];
     for error in reasons {
         let reason = error.reason();

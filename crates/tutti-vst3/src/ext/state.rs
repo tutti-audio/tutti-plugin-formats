@@ -1,114 +1,3 @@
-//! `ivstcomponent.h` and `ivsteditcontroller.h` (`setState`, `getState`, `setComponentState`): a plugin's
-//! state, saved into any [`Write`] + [`Seek`] and loaded from any [`Read`].
-//!
-//! A VST 3 plugin has **two** state blobs: the component's (`IComponent::getState`/`setState`: what the audio
-//! processor needs to come back) and the edit controller's own (`IEditController::getState`/`setState`: what
-//! the editor needs, a window size for example). A third call, `IEditController::setComponentState`, tells
-//! the controller what the component's state was, so its parameters follow. A host does what the SDK's
-//! preset code does, and [`PluginState`] does it for the app:
-//!
-//! 1. [`save_component`](PluginState::save_component) and [`save_controller`](PluginState::save_controller)
-//!    write the two blobs, each into a writer of the app's;
-//! 2. [`load`](PluginState::load) reads the component's blob once, gives it to the component's `setState`,
-//!    gives the same bytes to the controller's `setComponentState`, and gives the controller's own blob to the
-//!    controller's `setState`. There is no public way to call `setComponentState` alone: calling it is part of
-//!    loading a component's state, and a host that forgot it would show the old parameters.
-//!
-//! A single-component plugin (its controller is its component, [`Plugin::has_separate_controller`] is
-//! `false`) has one object and one state: [`save_controller`](PluginState::save_controller) and a controller
-//! blob given to [`load`](PluginState::load) are [`ErrorKind::InvalidInput`], and `load` calls
-//! `IComponent::setState` once, not `setComponentState` as well. The SDK's `PresetFile::loadPreset` also calls
-//! `setComponentState` on a single object passed as the controller (`vstpresetfile.cpp:142-150`), and a
-//! single object has two distinct state methods (`IComponent::setState` and `IEditController::setState`, kept
-//! apart in `vstsinglecomponenteffect.h:22-28,81-82`): the second blob of such a plugin is unreachable here.
-//!
-//! # `kNotImplemented`
-//!
-//! A plugin built on the SDK's base classes answers `kNotImplemented` from a state call it does not use
-//! (`vstcomponent.cpp`, `vsteditcontroller.cpp`), and the SDK's own preset code accepts it for all four calls.
-//! So it is success with nothing stored: a save that gets it writes whatever the plugin wrote (nothing),
-//! and a load whose blob is empty never calls the plugin for that part. Every other answer but `kResultOk` is an
-//! error whose kind follows the answer (see [Errors](#errors)). A component that stores nothing is not an
-//! error, and an empty blob is a legal state.
-//!
-//! # The stream
-//!
-//! The plugin writes and reads through an `IBStream` the binding backs with the caller's value. Its positions
-//! are the blob's own: a plugin that seeks to 0 to patch the header it wrote patches its blob, not the bytes
-//! the caller's writer holds before it (a `Cursor` the app already wrote a container header to is safe), and
-//! `tell` and `getStreamSize` count from where the blob starts. A save needs `Write + Seek` for that reason
-//! (a `Vec<u8>` is not `Seek`: wrap it in a `Cursor`). A [`StateContext`] makes the stream answer
-//! `IStreamAttributes`, so the plugin can tell a project from a preset:
-//! [`in_context`](PluginState::in_context) gives a view that passes one. Every stream is lent to the plugin for
-//! one call: when the call returns it is inert (it answers `kResultFalse` and never reaches the app's value),
-//! and it is parked, never freed, while the module lives (see
-//! [`Counts::parked`](crate::plugin::Counts::parked)).
-//!
-//! The loaded blobs are read to the end of their readers, once, and replayed from memory, so a plugin may
-//! seek in what it reads and the app's reader needs no `Seek`. A reader holding more than one state is
-//! consumed whole (hand it a `take(len)` of the blob), and a blob longer than [`MAX_BLOB_LEN`] is
-//! [`ErrorKind::InvalidInput`]: the app's reader may be endless, memory is not.
-//!
-//! An empty component blob never calls the plugin (not even `setComponentState`), where the SDK's
-//! `PresetFile::restoreComponentState` calls `setState` with an empty stream and skips only an empty
-//! controller blob (`vstpresetfile.cpp:475`, `:526`): a load of nothing is a no-op here.
-//!
-//! After a load, take [`Plugin::take_notices`](crate::plugin::Plugin::take_notices): a plugin that changed
-//! its parameters, latency or tail says so there (`restartComponent`).
-//!
-//! # Errors
-//!
-//! Every call fails with "save the state" or "load the state": [`ErrorKind::Io`] (with the
-//! `io::Error` as its source) and [`ErrorKind::Panicked`] are the app's reader or writer, [`ErrorKind::Refused`]
-//! is the plugin's answer `kResultFalse`, `kInvalidArgument` or `kInternalError` ([`ErrorKind::Unsupported`] for
-//! `kNoInterface`, [`ErrorKind::WrongState`] for `kNotInitialized`, [`ErrorKind::OutOfMemory`] for
-//! `kOutOfMemory`, [`ErrorKind::Malformed`] for a code no header defines; the `tresult` stays on the error),
-//! [`ErrorKind::Malformed`] the plugin misusing the stream (a negative count, a
-//! null buffer, a call from another thread, a read of a save stream, a write to a load stream), and
-//! [`ErrorKind::InvalidInput`] the app's argument (a controller blob for a single-component plugin, a blob
-//! over [`MAX_BLOB_LEN`]). A seek before the blob's start is not a failure: the plugin gets
-//! `kInvalidArgument`. The first failure of the stream is the cause, whatever the
-//! plugin answered after it.
-//!
-//! A load that fails after the component took its blob leaves the plugin with the part that was loaded. A load
-//! whose reader fails, panics or is too long fails before the plugin is called, and leaves it as it was.
-//!
-//! # Examples
-//!
-//! Save both blobs of a plugin, then load them back:
-//!
-//! ```no_run
-//! use std::io::Cursor;
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//!
-//! fn roundtrip(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_vst3::Error> {
-//!     let separate = plugin.has_separate_controller();
-//!     let state = plugin.state();
-//!     let mut component = Cursor::new(Vec::new());
-//!     state.save_component(&mut component)?;
-//!     let mut controller = Cursor::new(Vec::new());
-//!     if separate {
-//!         state.save_controller(&mut controller)?;
-//!     }
-//!     let (component, controller) = (component.into_inner(), controller.into_inner());
-//!     let mut controller = controller.as_slice();
-//!     state.load(
-//!         &mut component.as_slice(),
-//!         separate.then_some(&mut controller as &mut dyn std::io::Read),
-//!     )
-//! }
-//! ```
-//!
-//! [`Plugin::has_separate_controller`]: crate::plugin::Plugin::has_separate_controller
-//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
-//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-//! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
-//! [`ErrorKind::WrongState`]: crate::ErrorKind::WrongState
-//! [`ErrorKind::OutOfMemory`]: crate::ErrorKind::OutOfMemory
-//! [`ErrorKind::Io`]: crate::ErrorKind::Io
-//! [`ErrorKind::Panicked`]: crate::ErrorKind::Panicked
-//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
-
 use std::ffi::CString;
 use std::fmt;
 use std::io::{Cursor, Read, Seek, Write};
@@ -244,7 +133,7 @@ pub const MAX_BLOB_LEN: usize = 256 << 20;
 /// # Examples
 ///
 /// ```no_run
-/// # use tutti_vst3::plugin::{Inactive, Plugin};
+/// # use tutti_vst3::{Inactive, Plugin};
 /// fn snapshot(plugin: &mut Plugin<Inactive>) -> Result<Vec<u8>, tutti_vst3::Error> {
 ///     let mut bytes = std::io::Cursor::new(Vec::new());
 ///     plugin.state().save_component(&mut bytes)?;
@@ -313,7 +202,7 @@ impl<'a, C: Main> PluginState<'a, C> {
     ///
     /// # Errors
     ///
-    /// With "save the state"; see the [module docs](self#errors): [`ErrorKind::Io`] or
+    /// With "save the state"; see the [module docs](crate#errors): [`ErrorKind::Io`] or
     /// [`ErrorKind::Panicked`] for `out`, [`ErrorKind::Malformed`] when the plugin misuses the stream,
     /// [`ErrorKind::Refused`] (or the kind the answer names) when the plugin answers anything but `kResultOk`
     /// and `kNotImplemented`.
@@ -327,7 +216,7 @@ impl<'a, C: Main> PluginState<'a, C> {
     ///
     /// As [`save_component`](Self::save_component) (`getState` of the controller), and
     /// [`ErrorKind::InvalidInput`] when the plugin has no
-    /// separate controller ([`Plugin::has_separate_controller`](crate::plugin::Plugin::has_separate_controller)):
+    /// separate controller ([`Plugin::has_separate_controller`](crate::Plugin::has_separate_controller)):
     /// a single-component plugin has one state, and the plugin is not called.
     pub fn save_controller(&self, out: &mut (impl Write + Seek)) -> Result<(), Error> {
         self.save(Blob::Controller, out)
@@ -386,7 +275,7 @@ impl<'a, C: Main> PluginState<'a, C> {
     ///
     /// # Errors
     ///
-    /// With "load the state"; see the [module docs](self#errors): [`ErrorKind::InvalidInput`] without calling
+    /// With "load the state"; see the [module docs](crate#errors): [`ErrorKind::InvalidInput`] without calling
     /// the plugin when `controller` is given and the plugin has no separate controller, or a blob is over
     /// [`MAX_BLOB_LEN`]; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for a reader (the plugin is not called);
     /// [`ErrorKind::Malformed`] when the plugin misuses the stream; [`ErrorKind::Refused`] (or the kind the

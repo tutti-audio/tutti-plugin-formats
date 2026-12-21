@@ -14,10 +14,7 @@ use tutti_ara_sys::{
     IPlugInEntryPoint2_iid, kARAMainFactoryClass,
 };
 use tutti_rt_main_thread::MainThreadMarker;
-use tutti_vst3::factory::{Category, ClassInfo};
-use tutti_vst3::host::Host;
-use tutti_vst3::id::InterfaceId;
-use tutti_vst3::module::Module;
+use tutti_vst3::{Category, ClassInfo, Host, InterfaceId, Module};
 
 fn marker() -> MainThreadMarker {
     // SAFETY: a test is the host's main thread.

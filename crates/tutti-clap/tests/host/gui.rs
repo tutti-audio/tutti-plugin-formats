@@ -6,13 +6,12 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tutti_clap::ErrorKind;
-use tutti_clap::ext::gui::{Embedding, GuiSize, HostGui, WindowApi};
-use tutti_clap::host::{Changed, Host};
-use tutti_clap::plugin::{Inactive, InstanceId, Plugin};
-use tutti_clap::raw_window_handle::{
-    AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WaylandWindowHandle,
-    Win32WindowHandle, WindowHandle, XcbWindowHandle, XlibWindowHandle,
+use tutti_clap::{
+    Changed, Embedding, ErrorKind, GuiSize, Host, HostGui, Inactive, InstanceId, Plugin, WindowApi,
+    raw_window_handle::{
+        AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WaylandWindowHandle,
+        Win32WindowHandle, WindowHandle, XcbWindowHandle, XlibWindowHandle,
+    },
 };
 use tutti_clap_test_plugin::ui::gui_op;
 use tutti_clap_test_plugin::{Record, fault, kind, op};

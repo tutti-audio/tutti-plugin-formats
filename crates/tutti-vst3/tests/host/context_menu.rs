@@ -4,9 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use tutti_param::ParamId;
-use tutti_vst3::ext::context_menu::{ContextMenuItem, HostContextMenu, HostMenu, ItemFlags};
-use tutti_vst3::host::Host;
-use tutti_vst3::plugin::InstanceId;
+use tutti_vst3::{ContextMenuItem, Host, HostContextMenu, HostMenu, InstanceId, ItemFlags};
 use tutti_vst3_test_plugin::{GAIN_CLASS, kind, view_call, view_ext, view_fault};
 
 use crate::fixture::{Lib, class, host, make_with, marker};
@@ -508,7 +506,7 @@ fn a_request_with_a_bad_parameter_id_is_refused_and_one_with_no_view_is_for_the_
 /// payload on the main thread, as the call returns.
 #[test]
 fn a_plugin_dropped_inside_popup_releases_the_menu_as_the_call_returns() {
-    use tutti_vst3::plugin::{Inactive, Plugin};
+    use tutti_vst3::{Inactive, Plugin};
     type Slot = Rc<RefCell<Option<Plugin<Inactive>>>>;
     struct Dropper {
         slot: Slot,

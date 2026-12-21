@@ -1,42 +1,3 @@
-//! `IParameterFunctionName` (`ivstparameterfunctionname.h`) and `IRemapParamID` (`ivstremapparamid.h`): two ways
-//! to find a parameter without knowing its id.
-//!
-//! [`PluginParamFunction::param_for_function`] asks "which parameter is the compressor's gain reduction?" by the
-//! names of [`function_name`]; [`PluginRemapParam::compatible_param`] asks "which parameter of yours replaces
-//! parameter 5 of the plugin I am replacing you for?", so that automation of the old plugin plays on the new.
-//!
-//! # Errors
-//!
-//! Calls fail with "find a parameter by its function" or "find the compatible parameter". `kResultFalse` is a refusal.
-//!
-//! - [`ErrorKind::InvalidInput`], without calling the plugin, for a function name with a NUL
-//!   (`param_for_function` only);
-//! - the kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`)
-//!   for an answer other than `kResultOk`, and [`ErrorKind::Refused`] for `kResultFalse`;
-//! - [`ErrorKind::Malformed`] for a `kResultOk` answer whose parameter id is above `0x7FFFFFFF` or
-//!   `kNoParamId`: `kResultOk` means a parameter was found.
-//!
-//! # Examples
-//!
-//! The parameter that is a compressor's gain reduction, in the plugin's first unit:
-//!
-//! ```no_run
-//! use tutti_vst3::ext::param_names::function_name;
-//! use tutti_vst3::id::UnitId;
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//! use tutti_vst3::tutti_param::ParamId;
-//!
-//! fn gain_reduction(plugin: &mut Plugin<Inactive>) -> Option<ParamId> {
-//!     let view = plugin.param_function()?;
-//!     view.param_for_function(UnitId::new(0).unwrap(), function_name::COMP_GAIN_REDUCTION).ok()
-//! }
-//! # let _ = gain_reduction;
-//! ```
-//!
-//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
-//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
-
 use std::ffi::CString;
 use std::fmt;
 use std::marker::PhantomData;
@@ -53,29 +14,27 @@ use crate::id::{ClassId, UnitId, param_id};
 use crate::plugin::{Main, Parts};
 use crate::tresult::{Reading, read, refusal};
 
-/// The function names of `ivstparameterfunctionname.h` (`FunctionNameType`).
-pub mod function_name {
-    /// The compressor's gain reduction (`kCompGainReduction`).
-    pub const COMP_GAIN_REDUCTION: &str = "Comp:GainReduction";
-    /// The compressor's greatest gain reduction (`kCompGainReductionMax`).
-    pub const COMP_GAIN_REDUCTION_MAX: &str = "Comp:GainReductionMax";
-    /// The compressor's held peak of gain reduction (`kCompGainReductionPeakHold`).
-    pub const COMP_GAIN_REDUCTION_PEAK_HOLD: &str = "Comp:GainReductionPeakHold";
-    /// The compressor's reset of its greatest gain reduction (`kCompResetGainReductionMax`).
-    pub const COMP_RESET_GAIN_REDUCTION_MAX: &str = "Comp:ResetGainReductionMax";
-    /// Low latency mode, 0 off and 1 on (`kLowLatencyMode`).
-    pub const LOW_LATENCY_MODE: &str = "LowLatencyMode";
-    /// The mix of dry and wet signal, 0 dry to 1 wet (`kDryWetMix`).
-    pub const DRY_WET_MIX: &str = "DryWetMix";
-    /// Randomization of some parameters (`kRandomize`).
-    pub const RANDOMIZE: &str = "Randomize";
-    /// A panner's center on the left to right axis (`kPanPosCenterX`).
-    pub const PAN_POS_CENTER_X: &str = "PanPosCenterX";
-    /// A panner's center on the front to rear axis (`kPanPosCenterY`).
-    pub const PAN_POS_CENTER_Y: &str = "PanPosCenterY";
-    /// A panner's center on the bottom to top axis (`kPanPosCenterZ`).
-    pub const PAN_POS_CENTER_Z: &str = "PanPosCenterZ";
-}
+// The function names of `ivstparameterfunctionname.h` (`FunctionNameType`).
+/// The compressor's gain reduction (`kCompGainReduction`).
+pub const FUNCTION_NAME_COMP_GAIN_REDUCTION: &str = "Comp:GainReduction";
+/// The compressor's greatest gain reduction (`kCompGainReductionMax`).
+pub const FUNCTION_NAME_COMP_GAIN_REDUCTION_MAX: &str = "Comp:GainReductionMax";
+/// The compressor's held peak of gain reduction (`kCompGainReductionPeakHold`).
+pub const FUNCTION_NAME_COMP_GAIN_REDUCTION_PEAK_HOLD: &str = "Comp:GainReductionPeakHold";
+/// The compressor's reset of its greatest gain reduction (`kCompResetGainReductionMax`).
+pub const FUNCTION_NAME_COMP_RESET_GAIN_REDUCTION_MAX: &str = "Comp:ResetGainReductionMax";
+/// Low latency mode, 0 off and 1 on (`kLowLatencyMode`).
+pub const FUNCTION_NAME_LOW_LATENCY_MODE: &str = "LowLatencyMode";
+/// The mix of dry and wet signal, 0 dry to 1 wet (`kDryWetMix`).
+pub const FUNCTION_NAME_DRY_WET_MIX: &str = "DryWetMix";
+/// Randomization of some parameters (`kRandomize`).
+pub const FUNCTION_NAME_RANDOMIZE: &str = "Randomize";
+/// A panner's center on the left to right axis (`kPanPosCenterX`).
+pub const FUNCTION_NAME_PAN_POS_CENTER_X: &str = "PanPosCenterX";
+/// A panner's center on the front to rear axis (`kPanPosCenterY`).
+pub const FUNCTION_NAME_PAN_POS_CENTER_Y: &str = "PanPosCenterY";
+/// A panner's center on the bottom to top axis (`kPanPosCenterZ`).
+pub const FUNCTION_NAME_PAN_POS_CENTER_Z: &str = "PanPosCenterZ";
 
 /// The `kNoParamId` the header uses for "none".
 const NO_PARAM_ID: u32 = u32::MAX;
@@ -96,7 +55,7 @@ fn answered(op: Call, r: tresult, id: u32, reason: &'static str) -> Result<Param
 }
 
 /// The parameters by function (`IParameterFunctionName`): the view
-/// [`Plugin::param_function`](crate::plugin::Plugin::param_function) gives.
+/// [`Plugin::param_function`](crate::Plugin::param_function) gives.
 ///
 /// The call is `[UI-thread & (Initialized | Connected)]`, and the view is `!Send`.
 pub struct PluginParamFunction<'a, C> {
@@ -153,7 +112,7 @@ impl<'a, C: Main> PluginParamFunction<'a, C> {
 }
 
 /// The parameters that replace another plugin's (`IRemapParamID`): the view
-/// [`Plugin::remap_param`](crate::plugin::Plugin::remap_param) gives.
+/// [`Plugin::remap_param`](crate::Plugin::remap_param) gives.
 ///
 /// The call is `[UI-thread & Initialized]`, and the view is `!Send`.
 pub struct PluginRemapParam<'a, C> {

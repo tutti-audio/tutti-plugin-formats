@@ -395,7 +395,7 @@ impl Message {
 
 /// The app's own message, lent to a plugin for one `notify`. A plugin that follows the COM rules for an object
 /// it was lent never touches its count; one that does (`addRef`, `queryInterface`, a stray `release`) may
-/// hold it. Either way it is parked, inert, in the plugin's lot (see [`crate::parking`]), never freed while the
+/// hold it. Either way it is parked, inert, in the plugin's lot (see `crate::parking`), never freed while the
 /// module lives; the next message takes it back when the count is at the owner's.
 pub(crate) struct LentMessage {
     object: Option<PinnedWrapper<Message>>,

@@ -5,9 +5,10 @@
 
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_rt_scope::RealtimeScope;
-use tutti_vst3::events::{BusChannel, Event, EventBody, EventCapacity, NoteOff, NoteOn};
-use tutti_vst3::param_changes::ChangeCapacity;
-use tutti_vst3::process::{OutChanges, OutEvents};
+use tutti_vst3::{
+    BusChannel, ChangeCapacity, Event, EventBody, EventCapacity, NoteOff, NoteOn, OutChanges,
+    OutEvents,
+};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS};
 
 use crate::alloc_count::count;
@@ -30,7 +31,7 @@ fn a_gain_block_with_changes_in_and_out_and_a_transport_allocates_nothing() {
     let flushed = [point(0, 0.5)];
     let flush_queues = [queue(GAIN, &flushed)];
     let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
-    let mut transport = tutti_vst3::events::Transport::new();
+    let mut transport = tutti_vst3::Transport::new();
     transport.playing = true;
     transport.tempo = Some(tutti_units::Bpm::new(120.0).unwrap());
     let mut audio = rig

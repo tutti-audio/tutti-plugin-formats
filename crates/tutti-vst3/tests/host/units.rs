@@ -3,12 +3,10 @@
 use std::io::Cursor;
 
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_vst3::bus::{Direction, MediaType};
-use tutti_vst3::events::BusChannel;
-use tutti_vst3::ext::unit::{ProgramInfo, ProgramListInfo, UnitInfo, attributes};
-use tutti_vst3::id::{ProgramListId, UnitId};
-use tutti_vst3::plugin::{Inactive, Plugin};
-use tutti_vst3::{Error, ErrorKind};
+use tutti_vst3::{
+    BusChannel, Direction, Error, ErrorKind, Inactive, MediaType, PRESET_ATTRIBUTE_INSTRUMENT,
+    PRESET_ATTRIBUTE_STYLE, Plugin, ProgramInfo, ProgramListId, ProgramListInfo, UnitId, UnitInfo,
+};
 use tutti_vst3_test_plugin::{
     GAIN_CLASS, INSTRUMENT_CLASS, extra_call, extra_ext, extra_fault, kind,
 };
@@ -121,18 +119,18 @@ fn attributes_and_pitch_names_are_what_the_plugin_has() {
     let (_lib, mut plugin) = gain();
     let view = plugin.units().unwrap();
     assert_eq!(
-        view.program_info(list(1), 0, attributes::INSTRUMENT)
+        view.program_info(list(1), 0, PRESET_ATTRIBUTE_INSTRUMENT)
             .unwrap(),
         "Piano"
     );
     assert_eq!(
-        view.program_info(list(1), 1, attributes::INSTRUMENT)
+        view.program_info(list(1), 1, PRESET_ATTRIBUTE_INSTRUMENT)
             .unwrap_err()
             .kind(),
         ErrorKind::Refused
     );
     assert_eq!(
-        view.program_info(list(1), 0, attributes::STYLE)
+        view.program_info(list(1), 0, PRESET_ATTRIBUTE_STYLE)
             .unwrap_err()
             .kind(),
         ErrorKind::Refused

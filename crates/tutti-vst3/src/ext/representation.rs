@@ -1,34 +1,3 @@
-//! `IXmlRepresentationController` (`ivstrepresentation.h`): the plugin's description of how a remote (a hardware
-//! controller, a rack's quick controls) should lay out its parameters.
-//!
-//! The description is XML of the "VST Remote" DTD: pages of cells, each cell of layers (a knob, a switch, a
-//! display), each layer bound to a parameter id. The binding does not read it: [`PluginXmlRepresentation::write`]
-//! gives the app the plugin's bytes, through a writer, for the remote to read.
-//!
-//! # Errors
-//!
-//! Calls fail with "get the XML representation". See [`PluginXmlRepresentation::write`].
-//!
-//! # Examples
-//!
-//! The representation for a remote, in memory:
-//!
-//! ```no_run
-//! use std::io::Cursor;
-//! use tutti_vst3::ext::representation::RepresentationInfo;
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//!
-//! fn xml_for(plugin: &mut Plugin<Inactive>) -> Option<Vec<u8>> {
-//!     let xml = plugin.xml_representation()?;
-//!     let mut out = Cursor::new(Vec::new());
-//!     let info = RepresentationInfo::new("HardwareCompany").with_name("ProductRemote");
-//!     xml.write(&info, &mut out).ok()?;
-//!     Some(out.into_inner())
-//! }
-//! # let _ = xml_for;
-//! ```
-//!
-
 use std::fmt;
 use std::io::{Seek, Write};
 use std::marker::PhantomData;
@@ -129,7 +98,7 @@ const REASONS: Reasons = (
 );
 
 /// The plugin's XML representation (`IXmlRepresentationController`): the view
-/// [`Plugin::xml_representation`](crate::plugin::Plugin::xml_representation) gives.
+/// [`Plugin::xml_representation`](crate::Plugin::xml_representation) gives.
 ///
 /// The call is `[UI-thread & Initialized]`, and the view is `!Send`.
 pub struct PluginXmlRepresentation<'a, C> {

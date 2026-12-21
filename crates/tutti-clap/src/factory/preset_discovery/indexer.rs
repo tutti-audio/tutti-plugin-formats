@@ -87,7 +87,7 @@ pub struct Soundpack {
     pub release_timestamp: Timestamp,
 }
 
-/// What a provider declared during [`init`](super::Provider::init), in the order it declared it.
+/// What a provider declared during [`init`](crate::Provider::init), in the order it declared it.
 ///
 /// The binding collects what it can represent. `declare_filetype`, `declare_location` and `declare_soundpack`
 /// answer false, and collect nothing, for a string that is not UTF-8 (a path off unix), a mandatory string
@@ -98,7 +98,7 @@ pub struct Soundpack {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::factory::preset_discovery::Declarations;
+/// use tutti_clap::Declarations;
 ///
 /// assert!(Declarations::default().filetypes.is_empty());
 /// ```
@@ -120,7 +120,7 @@ pub struct Declarations {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::factory::preset_discovery::IndexerInfo;
+/// use tutti_clap::IndexerInfo;
 ///
 /// let info = IndexerInfo::new("my host").with_version("1.0");
 /// assert_eq!(info.name, "my host");

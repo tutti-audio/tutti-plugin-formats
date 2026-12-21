@@ -1,45 +1,3 @@
-//! `state-context.h`: the plugin state saved and loaded for a purpose.
-//!
-//! A plugin may keep less in a preset than in a project, and more when it is duplicated: it asks what the
-//! state is for. [`StateContext`] names the purpose (a preset, a duplicate of the instance, a project) and
-//! [`PluginStateContext`] saves and loads like [`PluginState`](crate::ext::state::PluginState), which the
-//! module docs of [`state`](crate::ext::state) describe: the same streams, the same thread rule, the same
-//! errors.
-//!
-//! # Using it
-//!
-//! 1. [`Plugin::state_context`](crate::plugin::Plugin::state_context) gives the view on an inactive or an
-//!    active plugin, `None` when the plugin has no `clap.state-context/2`. A plugin that has it has `state`
-//!    too (state-context.h), so an app may fall back to [`Plugin::state`](crate::plugin::Plugin::state).
-//! 2. [`save`](PluginStateContext::save) and [`load`](PluginStateContext::load) take the context beside the
-//!    stream. A state saved for one context loads for another, or through `state`.
-//!
-//! The host duty of [`HostExtensions::STATE`](crate::host::HostExtensions::STATE) (save again after
-//! [`Changed::STATE_DIRTY`](crate::host::Changed::STATE_DIRTY)) is the one of `state`.
-//!
-//! # Errors
-//!
-//! The kinds are [`PluginState::save`](crate::ext::state::PluginState::save)'s.
-//!
-//! # Examples
-//!
-//! Duplicate a plugin's state for a second instance:
-//!
-//! ```no_run
-//! use std::io::Cursor;
-//! use tutti_clap::ext::state_context::StateContext;
-//! use tutti_clap::plugin::{Inactive, Plugin};
-//!
-//! fn duplicate(from: &mut Plugin<Inactive>, to: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
-//!     let (Some(source), Some(target)) = (from.state_context(), to.state_context()) else {
-//!         return Ok(());
-//!     };
-//!     let mut bytes = Vec::new();
-//!     source.save(&mut bytes, StateContext::ForDuplicate)?;
-//!     target.load(&mut Cursor::new(bytes), StateContext::ForDuplicate)
-//! }
-//! ```
-
 use std::fmt;
 use std::io::{Read, Write};
 use std::marker::PhantomData;
@@ -60,7 +18,7 @@ use crate::stream::{InStream, OutStream};
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::ext::state_context::StateContext;
+/// use tutti_clap::StateContext;
 ///
 /// assert_eq!(u32::from(StateContext::ForProject), 3);
 /// assert_eq!(StateContext::try_from(1), Ok(StateContext::ForPreset));
@@ -104,7 +62,7 @@ impl TryFrom<u32> for StateContext {
 /// The plugin's contextual state hook (`clap_plugin_state_context`, id `clap.state-context/2`): `save` and
 /// `load`, both `[main-thread]`.
 ///
-/// Its streams are [`PluginState`](crate::ext::state::PluginState)'s. A plugin that has it has `state` too
+/// Its streams are [`PluginState`](crate::PluginState)'s. A plugin that has it has `state` too
 /// (state-context.h); the state saved here may be loaded by either.
 pub struct PluginStateContext<'a, C> {
     view: View<'a, clap_plugin_state_context>,
@@ -133,7 +91,7 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
     ///
     /// # Errors
     ///
-    /// As [`PluginState::save`](crate::ext::state::PluginState::save), including [`ErrorKind::Busy`] with the
+    /// As [`PluginState::save`](crate::PluginState::save), including [`ErrorKind::Busy`] with the
     /// `unstable-drafts` feature.
     pub fn save(&self, out: &mut dyn Write, context: StateContext) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
@@ -164,7 +122,7 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
     ///
     /// # Errors
     ///
-    /// As [`PluginState::load`](crate::ext::state::PluginState::load).
+    /// As [`PluginState::load`](crate::PluginState::load).
     pub fn load(&self, input: &mut dyn Read, context: StateContext) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
         if self.shared.state_busy.is_held() {

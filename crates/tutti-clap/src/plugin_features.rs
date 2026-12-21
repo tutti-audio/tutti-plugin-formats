@@ -1,147 +1,116 @@
-//! The 39 plugin feature strings (plugin-features.h), to compare with [`Descriptor::features`](crate::plugin::Descriptor::features).
-//!
-//! A plugin lists feature strings in its descriptor so a host can file it, filter it and decide how to use it.
-//! The constants are CLAP's own spellings, in three groups of the header:
-//!
-//! - the plugin's type: [`INSTRUMENT`], [`AUDIO_EFFECT`], [`NOTE_EFFECT`], [`NOTE_DETECTOR`] and [`ANALYZER`];
-//! - sub-categories, from [`SYNTHESIZER`] to [`MASTERING`]: what kind of instrument or effect it is;
-//! - audio capabilities: [`MONO`], [`STEREO`], [`SURROUND`] and [`AMBISONIC`].
-//!
-//! A descriptor holds the strings as the plugin wrote them, in its order. A plugin may list any of them and may
-//! list strings of its own, so a host matches the ones it knows and ignores the rest; the strings compare
-//! exactly, in lowercase. The strings are also what a preset's
-//! [`add_feature`](crate::factory::preset_discovery::MetadataReceiver::add_feature) takes.
-//!
-//! # Examples
-//!
-//! Match the type of a descriptor's plugin:
-//!
-//! ```
-//! use tutti_clap::plugin_features;
-//!
-//! fn has(features: &[String], wanted: &str) -> bool {
-//!     features.iter().any(|f| f == wanted)
-//! }
-//!
-//! let features = ["instrument".to_string(), "synthesizer".to_string(), "stereo".to_string()];
-//! assert!(has(&features, plugin_features::INSTRUMENT));
-//! assert!(has(&features, plugin_features::STEREO));
-//! assert!(!has(&features, plugin_features::AUDIO_EFFECT));
-//! ```
-
 /// The `instrument` feature.
-pub const INSTRUMENT: &str = "instrument";
+pub const PLUGIN_FEATURE_INSTRUMENT: &str = "instrument";
 
 /// The `audio-effect` feature.
-pub const AUDIO_EFFECT: &str = "audio-effect";
+pub const PLUGIN_FEATURE_AUDIO_EFFECT: &str = "audio-effect";
 
 /// The `note-effect` feature.
-pub const NOTE_EFFECT: &str = "note-effect";
+pub const PLUGIN_FEATURE_NOTE_EFFECT: &str = "note-effect";
 
 /// The `note-detector` feature.
-pub const NOTE_DETECTOR: &str = "note-detector";
+pub const PLUGIN_FEATURE_NOTE_DETECTOR: &str = "note-detector";
 
 /// The `analyzer` feature.
-pub const ANALYZER: &str = "analyzer";
+pub const PLUGIN_FEATURE_ANALYZER: &str = "analyzer";
 
 /// The `synthesizer` feature.
-pub const SYNTHESIZER: &str = "synthesizer";
+pub const PLUGIN_FEATURE_SYNTHESIZER: &str = "synthesizer";
 
 /// The `sampler` feature.
-pub const SAMPLER: &str = "sampler";
+pub const PLUGIN_FEATURE_SAMPLER: &str = "sampler";
 
 /// The `drum` feature.
-pub const DRUM: &str = "drum";
+pub const PLUGIN_FEATURE_DRUM: &str = "drum";
 
 /// The `drum-machine` feature.
-pub const DRUM_MACHINE: &str = "drum-machine";
+pub const PLUGIN_FEATURE_DRUM_MACHINE: &str = "drum-machine";
 
 /// The `filter` feature.
-pub const FILTER: &str = "filter";
+pub const PLUGIN_FEATURE_FILTER: &str = "filter";
 
 /// The `phaser` feature.
-pub const PHASER: &str = "phaser";
+pub const PLUGIN_FEATURE_PHASER: &str = "phaser";
 
 /// The `equalizer` feature.
-pub const EQUALIZER: &str = "equalizer";
+pub const PLUGIN_FEATURE_EQUALIZER: &str = "equalizer";
 
 /// The `de-esser` feature.
-pub const DEESSER: &str = "de-esser";
+pub const PLUGIN_FEATURE_DEESSER: &str = "de-esser";
 
 /// The `phase-vocoder` feature.
-pub const PHASE_VOCODER: &str = "phase-vocoder";
+pub const PLUGIN_FEATURE_PHASE_VOCODER: &str = "phase-vocoder";
 
 /// The `granular` feature.
-pub const GRANULAR: &str = "granular";
+pub const PLUGIN_FEATURE_GRANULAR: &str = "granular";
 
 /// The `frequency-shifter` feature.
-pub const FREQUENCY_SHIFTER: &str = "frequency-shifter";
+pub const PLUGIN_FEATURE_FREQUENCY_SHIFTER: &str = "frequency-shifter";
 
 /// The `pitch-shifter` feature.
-pub const PITCH_SHIFTER: &str = "pitch-shifter";
+pub const PLUGIN_FEATURE_PITCH_SHIFTER: &str = "pitch-shifter";
 
 /// The `distortion` feature.
-pub const DISTORTION: &str = "distortion";
+pub const PLUGIN_FEATURE_DISTORTION: &str = "distortion";
 
 /// The `transient-shaper` feature.
-pub const TRANSIENT_SHAPER: &str = "transient-shaper";
+pub const PLUGIN_FEATURE_TRANSIENT_SHAPER: &str = "transient-shaper";
 
 /// The `compressor` feature.
-pub const COMPRESSOR: &str = "compressor";
+pub const PLUGIN_FEATURE_COMPRESSOR: &str = "compressor";
 
 /// The `expander` feature.
-pub const EXPANDER: &str = "expander";
+pub const PLUGIN_FEATURE_EXPANDER: &str = "expander";
 
 /// The `gate` feature.
-pub const GATE: &str = "gate";
+pub const PLUGIN_FEATURE_GATE: &str = "gate";
 
 /// The `limiter` feature.
-pub const LIMITER: &str = "limiter";
+pub const PLUGIN_FEATURE_LIMITER: &str = "limiter";
 
 /// The `flanger` feature.
-pub const FLANGER: &str = "flanger";
+pub const PLUGIN_FEATURE_FLANGER: &str = "flanger";
 
 /// The `chorus` feature.
-pub const CHORUS: &str = "chorus";
+pub const PLUGIN_FEATURE_CHORUS: &str = "chorus";
 
 /// The `delay` feature.
-pub const DELAY: &str = "delay";
+pub const PLUGIN_FEATURE_DELAY: &str = "delay";
 
 /// The `reverb` feature.
-pub const REVERB: &str = "reverb";
+pub const PLUGIN_FEATURE_REVERB: &str = "reverb";
 
 /// The `tremolo` feature.
-pub const TREMOLO: &str = "tremolo";
+pub const PLUGIN_FEATURE_TREMOLO: &str = "tremolo";
 
 /// The `glitch` feature.
-pub const GLITCH: &str = "glitch";
+pub const PLUGIN_FEATURE_GLITCH: &str = "glitch";
 
 /// The `utility` feature.
-pub const UTILITY: &str = "utility";
+pub const PLUGIN_FEATURE_UTILITY: &str = "utility";
 
 /// The `pitch-correction` feature.
-pub const PITCH_CORRECTION: &str = "pitch-correction";
+pub const PLUGIN_FEATURE_PITCH_CORRECTION: &str = "pitch-correction";
 
 /// The `restoration` feature.
-pub const RESTORATION: &str = "restoration";
+pub const PLUGIN_FEATURE_RESTORATION: &str = "restoration";
 
 /// The `multi-effects` feature.
-pub const MULTI_EFFECTS: &str = "multi-effects";
+pub const PLUGIN_FEATURE_MULTI_EFFECTS: &str = "multi-effects";
 
 /// The `mixing` feature.
-pub const MIXING: &str = "mixing";
+pub const PLUGIN_FEATURE_MIXING: &str = "mixing";
 
 /// The `mastering` feature.
-pub const MASTERING: &str = "mastering";
+pub const PLUGIN_FEATURE_MASTERING: &str = "mastering";
 
 /// The `mono` feature.
-pub const MONO: &str = "mono";
+pub const PLUGIN_FEATURE_MONO: &str = "mono";
 
 /// The `stereo` feature.
-pub const STEREO: &str = "stereo";
+pub const PLUGIN_FEATURE_STEREO: &str = "stereo";
 
 /// The `surround` feature.
-pub const SURROUND: &str = "surround";
+pub const PLUGIN_FEATURE_SURROUND: &str = "surround";
 
 /// The `ambisonic` feature.
-pub const AMBISONIC: &str = "ambisonic";
+pub const PLUGIN_FEATURE_AMBISONIC: &str = "ambisonic";

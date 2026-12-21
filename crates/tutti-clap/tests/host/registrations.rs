@@ -5,13 +5,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use tutti_clap::host::{Changed, HostExtensions};
-use tutti_clap::id::Id;
+use tutti_clap::{Changed, HostExtensions, Id};
 use tutti_clap_test_plugin::{kind, op};
 
 use crate::fixture::{INSTRUMENT, Lib, activate, host, make_with};
 
-fn timers_host() -> tutti_clap::host::Host {
+fn timers_host() -> tutti_clap::Host {
     host().with_extensions(HostExtensions::TIMER_SUPPORT | HostExtensions::POSIX_FD_SUPPORT)
 }
 
@@ -102,7 +101,7 @@ fn the_extensions_are_offered_only_when_the_app_took_the_duty() {
 
 #[cfg(unix)]
 mod fds {
-    use tutti_clap::ext::posix_fd_support::PosixFdFlags;
+    use tutti_clap::PosixFdFlags;
 
     use super::*;
 

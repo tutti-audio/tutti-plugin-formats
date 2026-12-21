@@ -1,24 +1,3 @@
-//! Processing algorithm selection: the algorithms a plug-in offers for its analysis, which one an audio source
-//! uses, and the request to use another.
-//!
-//! The header's group (`getProcessingAlgorithmsCount`, `getProcessingAlgorithmProperties`,
-//! `getProcessingAlgorithmForAudioSource`, `requestProcessingAlgorithmForAudioSource`) is optional as a whole:
-//! "If this optional method is not implemented or the call returns 0, then the plug-in does not support
-//! algorithm selection through the host and the other related functions below must not be called", and the
-//! other three "must be implemented if getProcessingAlgorithmsCount() is implemented". So
-//!
-//! - a plug-in without the count, or with a count of 0, offers no algorithms: [`processing_algorithms`] is
-//!   empty and the other two calls are [`Unsupported`](ErrorKind::Unsupported) without reaching the plug-in;
-//! - a plug-in that has the count and lacks any of the three is [`Malformed`](ErrorKind::Malformed), whatever
-//!   its count is.
-//!
-//! An [`AlgorithmIndex`] comes only from [`processing_algorithms`](DocumentController::processing_algorithms)
-//! or [`algorithm_for`](DocumentController::algorithm_for), so a request names an algorithm the plug-in listed;
-//! the request still checks the index against the count, because an index of another controller's plug-in may
-//! be past it.
-//!
-//! [`processing_algorithms`]: DocumentController::processing_algorithms
-
 use std::ffi::c_char;
 
 use tutti_ara_sys as sys;

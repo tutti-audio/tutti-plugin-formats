@@ -1,5 +1,5 @@
 //! Runs a sine wave through a plugin without an audio device:
-//! `cargo run --example offline_render -- path/to/Plugin.vst3 [class name] [blocks]`.
+//! `cargo run --example vst3_offline_render -- path/to/Plugin.vst3 [class name] [blocks]`.
 //!
 //! It opens the module, creates the plugin (the audio-effect class named, or the first), sets it up offline at
 //! 48 kHz, activates the buses the plugin flags default-active, feeds a 440 Hz sine into every active input
@@ -12,17 +12,13 @@
 use std::error::Error;
 use std::f32::consts::TAU;
 
-use tutti_vst3::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
-use tutti_vst3::bus::Direction;
-use tutti_vst3::events::EventCapacity;
-use tutti_vst3::factory::Category;
-use tutti_vst3::host::Host;
-use tutti_vst3::module::Module;
-use tutti_vst3::param_changes::ChangeCapacity;
-use tutti_vst3::process::{Process, ProcessMode, ProcessSetup};
-use tutti_vst3::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
-use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
-use tutti_vst3::tutti_units::{SampleRate, Samples};
+use tutti_vst3::{
+    AudioBuffer, AudioBufferMut, AudioInput, Category, ChangeCapacity, Direction, EventCapacity,
+    Host, Module, Process, ProcessMode, ProcessSetup,
+    tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut},
+    tutti_rt_main_thread::MainThreadMarker,
+    tutti_units::{SampleRate, Samples},
+};
 
 const BLOCK: usize = 256;
 const RATE: f32 = 48_000.0;

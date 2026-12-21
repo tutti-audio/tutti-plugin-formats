@@ -1,10 +1,10 @@
 //! Bus discovery, arrangements, activation, routing, latency, tail and the presentation latency.
 
 use tutti_units::{Latency, Samples};
-use tutti_vst3::ErrorKind;
-use tutti_vst3::bus::{BusFlags, BusType, Direction, MediaType, ProposalReply, RoutingInfo};
-use tutti_vst3::id::SpeakerMask;
-use tutti_vst3::process::Tail;
+use tutti_vst3::{
+    BusFlags, BusType, Direction, ErrorKind, MediaType, ProposalReply, RoutingInfo, SpeakerMask,
+    Tail,
+};
 use tutti_vst3_sys::Steinberg::{kInvalidArgument, kResultFalse};
 use tutti_vst3_test_plugin::{
     BAD_TRESULT, GAIN_CLASS, INSTRUMENT_CLASS, NO_OVERRIDE, call, ext, kind,

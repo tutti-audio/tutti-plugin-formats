@@ -1,51 +1,3 @@
-//! `note-name.h`: the names a plugin gives to notes, such as a drum map.
-//!
-//! A drum machine or a sampler names its keys ("Kick", "Snare") and a host shows those names in its piano
-//! roll or drum editor. A [`NoteName`] names a key on a note port and a channel; each of the three may be
-//! "every" (`None`, CLAP's `-1`), so one entry can name a key on all channels.
-//!
-//! # Using it
-//!
-//! 1. [`Plugin::note_name`](crate::plugin::Plugin::note_name) gives the view on an
-//!    [`Inactive`](crate::plugin::Inactive) or an [`Active`](crate::plugin::Active) plugin
-//!    (`[main-thread]`), `None` when the plugin has no note names.
-//! 2. [`note_names`](PluginNoteName::note_names) scans the names into owned [`NoteName`] copies, in index
-//!    order. An item that breaks a rule is an `Err` and the scan goes on.
-//!
-//! # What the host must do
-//!
-//! A host that offers [`HostExtensions::NOTE_NAME`](crate::host::HostExtensions::NOTE_NAME) with
-//! [`Host::with_extensions`](crate::host::Host::with_extensions) promises to scan the names again after
-//! [`Changed::NOTE_NAME`](crate::host::Changed::NOTE_NAME) shows in
-//! [`Notices::changed`](crate::host::Notices::changed).
-//!
-//! # Errors
-//!
-//! A scan item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin breaks a
-//! rule of the header; see [`note_names`](PluginNoteName::note_names).
-//!
-//! # Examples
-//!
-//! The name of key 36 on any channel of port 0:
-//!
-//! ```no_run
-//! use tutti_clap::events::PortIndex;
-//! use tutti_clap::plugin::{Inactive, Plugin};
-//! use tutti_clap::tutti_midi1::channel_voice::NoteNumber;
-//!
-//! fn kick(plugin: &mut Plugin<Inactive>) -> Result<Option<String>, tutti_clap::Error> {
-//!     let Some(names) = plugin.note_name() else { return Ok(None) };
-//!     let key = NoteNumber::new(36);
-//!     for name in names.note_names() {
-//!         let name = name?;
-//!         if name.key == key && name.port.is_none_or(|port| Some(port) == PortIndex::new(0)) {
-//!             return Ok(Some(name.name));
-//!         }
-//!     }
-//!     Ok(None)
-//! }
-//! ```
-
 use std::fmt;
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
@@ -58,14 +10,14 @@ use crate::error::Error;
 use crate::events::PortIndex;
 use crate::ext::{View, Walk, field};
 use crate::plugin::{Main, PluginPtr};
-use crate::string_sizes::NAME_SIZE;
+use crate::string_sizes::CLAP_NAME_SIZE;
 
 /// The name of a note (`clap_note_name`): `None` is CLAP's `-1`, "every".
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NoteName {
-    /// The name, under [`NAME_SIZE`] bytes.
+    /// The name, under [`CLAP_NAME_SIZE`] bytes.
     pub name: String,
     /// The note port it is for, or every port.
     pub port: Option<PortIndex>,
@@ -130,7 +82,7 @@ impl<'a, C: Main> PluginNoteName<'a, C> {
             .get
             .ok_or_else(|| malformed("the plugin has no get for an index below its count"))?;
         let mut raw = clap_note_name {
-            name: [0; NAME_SIZE],
+            name: [0; CLAP_NAME_SIZE],
             port: -1,
             key: -1,
             channel: -1,

@@ -9,7 +9,7 @@
 //!   audio-thread role (its thread id is the role holder's);
 //! - **the main thread** (`openQueue`, `closeQueue`, the delivery of `dispatch_data`, `deactivate`): queues
 //!   are installed in and removed from the table; the receiver is called under the queue's delivery lock.
-//! - **a background thread** (a [`DataJob`](crate::ext::data_exchange::DataJob)): the delivery of a queue
+//! - **a background thread** (a [`DataJob`](DataJob)): the delivery of a queue
 //!   whose receiver asked for it, under the same lock.
 //!
 //! A queue is open from `openQueue` to `closeQueue`. The plugin may open and close only while it is not

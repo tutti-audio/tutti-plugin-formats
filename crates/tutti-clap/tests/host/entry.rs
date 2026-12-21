@@ -1,7 +1,6 @@
 //! `Entry`: `init` once per library, `deinit` when the last holder is gone, and every way an open fails.
 
-use tutti_clap::ErrorKind;
-use tutti_clap::entry::Entry;
+use tutti_clap::{Entry, ErrorKind};
 use tutti_clap_test_plugin::kind;
 
 use crate::fixture::{INSTRUMENT, Lib, make};
@@ -74,7 +73,7 @@ fn an_incompatible_clap_version_is_refused_before_init() {
     assert_eq!(error.kind(), ErrorKind::Incompatible);
     assert_eq!(
         error.plugin_version(),
-        Some(tutti_clap::version::Version {
+        Some(tutti_clap::Version {
             major: 0,
             minor: 2,
             revision: 10
@@ -102,7 +101,7 @@ fn the_entry_reports_the_clap_version_it_was_built_for() {
     let lib = Lib::plain();
     let entry = lib.entry();
     assert!(entry.clap_version().is_compatible());
-    assert_eq!(entry.clap_version(), tutti_clap::version::Version::CURRENT);
+    assert_eq!(entry.clap_version(), tutti_clap::Version::CURRENT);
 }
 
 #[test]
@@ -120,8 +119,8 @@ fn the_entry_knows_the_canonical_path_it_was_opened_from() {
     let entry = lib.entry();
     assert_eq!(entry.path(), std::fs::canonicalize(&lib.path).unwrap());
     assert_eq!(
-        tutti_clap::version::Version::new(1, 2, 10),
-        tutti_clap::version::Version::CURRENT
+        tutti_clap::Version::new(1, 2, 10),
+        tutti_clap::Version::CURRENT
     );
 }
 

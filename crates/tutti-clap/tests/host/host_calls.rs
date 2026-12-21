@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tutti_clap::ext::preset_load::PresetLocationOwned;
-use tutti_clap::host::{Changed, Host, HostEvent, HostExtensions, Notices, Requests};
-use tutti_clap::id::Id;
+use tutti_clap::{
+    Changed, Host, HostEvent, HostExtensions, Id, Notices, PresetLocationOwned, Requests,
+};
 use tutti_clap_test_plugin::{HOST_EXTS, fault, mode, op};
 use tutti_units::Losses;
 

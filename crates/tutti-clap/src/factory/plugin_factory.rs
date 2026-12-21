@@ -1,90 +1,3 @@
-//! `clap_plugin_factory` (factory/plugin-factory.h): the plugins a library offers.
-//!
-//! One `.clap` file may hold several plugins. The plugin factory counts them, describes each with a
-//! [`Descriptor`] (id, name, vendor, features, ...), and creates one by id.
-//!
-//! # Using it
-//!
-//! 1. [`Entry::open`] the library and ask it for [`Entry::plugin_factory`], which is `None` for a library that
-//!    offers no plugins.
-//! 2. [`descriptors`](PluginFactory::descriptors) walks the plugins in index order. A descriptor is an owned
-//!    copy: it needs neither the factory nor the library afterwards, so a plugin scanner can list a library,
-//!    close it and show the result. Scanning loads the library but creates no plugin.
-//! 3. [`create_plugin`](PluginFactory::create_plugin) makes the plugin whose [`Descriptor::id`] is given, for a
-//!    [`Host`]. The result is a [`Plugin<Inactive>`](Plugin): `init` has run and nothing else has.
-//!
-//! # The factory and the host
-//!
-//! The plugin keeps a pointer to the `clap_host` it was made with, so the binding builds one for each plugin
-//! from the [`Host`] given to [`create_plugin`](PluginFactory::create_plugin): the host's name and version, the
-//! extensions it [offers](Host::with_extensions), its capacities and its wake ([`Host::with_notify`]). The plugin owns
-//! that state; the [`Host`] is only read during the call, so one [`Host`] makes any number of plugins and may be
-//! dropped afterwards. The [`Host`] is `!Send` and made from a
-//! [`MainThreadMarker`](crate::tutti_rt_main_thread::MainThreadMarker), and `create_plugin` must be called on
-//! that thread because `init` is `[main-thread]`; the plugin then lives on that thread.
-//!
-//! Each plugin holds a clone of the [`Entry`], so the library stays loaded until the last plugin made from it
-//! is dropped, even when the app drops its own [`Entry`] first.
-//!
-//! # Errors
-//!
-//! The plugin side that breaks the header is [`ErrorKind::Malformed`](crate::ErrorKind::Malformed): a
-//! descriptor without an id or a name, a string that is not UTF-8, a factory with no `get_plugin_descriptor`.
-//! A descriptor of an unusable `clap_version` is [`ErrorKind::Incompatible`](crate::ErrorKind::Incompatible).
-//! A library that declines to make a plugin (an unknown id, say) is
-//! [`ErrorKind::Refused`](crate::ErrorKind::Refused).
-//!
-//! # Examples
-//!
-//! List a library's plugins, with the features that tell an instrument from an effect:
-//!
-//! ```no_run
-//! use tutti_clap::entry::Entry;
-//! use tutti_clap::plugin_features;
-//!
-//! fn list(path: &str) -> Result<(), tutti_clap::Error> {
-//!     let entry = Entry::open(path)?;
-//!     let Some(factory) = entry.plugin_factory() else {
-//!         return Ok(());
-//!     };
-//!     for descriptor in factory.descriptors() {
-//!         let descriptor = descriptor?;
-//!         let kind = if descriptor.features.iter().any(|f| f == plugin_features::INSTRUMENT) {
-//!             "instrument"
-//!         } else {
-//!             "other"
-//!         };
-//!         println!(
-//!             "{} {:?} ({kind}) features: {}",
-//!             descriptor.id,
-//!             descriptor.name,
-//!             descriptor.features.join(", "),
-//!         );
-//!     }
-//!     Ok(())
-//! }
-//! # let _ = list;
-//! ```
-//!
-//! Create the first plugin for a host:
-//!
-//! ```no_run
-//! use tutti_clap::entry::Entry;
-//! use tutti_clap::host::Host;
-//! use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
-//!
-//! fn first(path: &str, main: MainThreadMarker) -> Result<(), tutti_clap::Error> {
-//!     let entry = Entry::open(path)?;
-//!     let factory = entry.plugin_factory().expect("a plugin factory");
-//!     let host = Host::new(main, "my-host", "0.1")?;
-//!     let descriptor = factory.descriptors().next().expect("a plugin")?;
-//!     let plugin = factory.create_plugin(&host, &descriptor.id, None)?;
-//!     println!("{}", plugin.descriptor());
-//!     Ok(())
-//! }
-//! # let _ = first;
-//! ```
-
 use std::iter::FusedIterator;
 use std::ptr::NonNull;
 
@@ -146,7 +59,7 @@ impl FusedIterator for PluginDescriptors<'_, '_> {}
 /// # Examples
 ///
 /// ```no_run
-/// use tutti_clap::entry::Entry;
+/// use tutti_clap::Entry;
 ///
 /// let entry = Entry::open("/usr/lib/clap/example.clap")?;
 /// let factory = entry.plugin_factory().expect("a plugin factory");
@@ -193,7 +106,7 @@ impl<'a> PluginFactory<'a> {
     /// not UTF-8 (invalid text is never repaired), or the `id` or the `name`, which plugin.h makes
     /// mandatory, is null or blank; [`ErrorKind::Incompatible`](crate::ErrorKind::Incompatible) when the
     /// descriptor's `clap_version` is not one a host may use
-    /// ([`Error::plugin_version`](crate::Error::plugin_version) has it).
+    /// ([`Error::plugin_version`](Error::plugin_version) has it).
     ///
     /// The walk continues after an `Err` item: the next item is still read, so a caller that wants every
     /// readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the first with `?`.
@@ -219,10 +132,10 @@ impl<'a> PluginFactory<'a> {
     ///
     /// `track_info` is what `track_info.get` answers from `init` on (a plugin reads it "when the plugin is
     /// created"); `None` answers false. Later changes go through
-    /// [`Plugin::update_track_info`](crate::plugin::Plugin::update_track_info).
+    /// [`Plugin::update_track_info`](Plugin::update_track_info).
     ///
     /// `plugin_id` is a [`Descriptor::id`] from [`descriptors`](Self::descriptors). The plugin keeps what it
-    /// needs of `host`, which is not borrowed afterwards; see the [module](self).
+    /// needs of `host`, which is not borrowed afterwards; see the module.
     ///
     /// # Errors
     ///
@@ -239,8 +152,8 @@ impl<'a> PluginFactory<'a> {
     /// # Examples
     ///
     /// ```no_run
-    /// use tutti_clap::entry::Entry;
-    /// use tutti_clap::host::Host;
+    /// use tutti_clap::Entry;
+    /// use tutti_clap::Host;
     /// use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
     ///
     /// # fn demo() -> Result<(), Box<dyn std::error::Error>> {

@@ -1,16 +1,12 @@
 //! The draft extensions' host side: what a plugin's call becomes (a notice, a command, a count) and what the
 //! host answers.
 
-use tutti_clap::ErrorKind;
-use tutti_clap::events::{SignatureNumber, TimeSignature};
-use tutti_clap::ext::mini_curve_display::{CurveHints, CurveKind, MiniCurveChanged};
-use tutti_clap::ext::resource_directory::{DirectoryAccess, DirectoryAccesses};
-use tutti_clap::ext::transport_control::TransportRequest;
-use tutti_clap::ext::triggers::{TriggerClear, TriggerRescan};
-use tutti_clap::ext::tuning::{HostTuning, HostTuningPool, TuningInfo};
-use tutti_clap::ext::undo::UndoEvent;
-use tutti_clap::host::{Changed, HostEvent, HostExtensions, Hover, Requests};
-use tutti_clap::id::Id;
+use tutti_clap::{
+    Changed, CurveHints, CurveKind, DirectoryAccess, DirectoryAccesses, ErrorKind, HostEvent,
+    HostExtensions, HostTuning, HostTuningPool, Hover, Id, MiniCurveChanged, Requests,
+    SignatureNumber, TimeSignature, TransportRequest, TriggerClear, TriggerRescan, TuningInfo,
+    UndoEvent,
+};
 use tutti_clap_test_plugin::drafts::{DRAFT_HOST_EXTS, ext, kind, mode, op};
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
@@ -92,7 +88,7 @@ fn params_origin_changed_and_a_flush_request_are_notices() {
 
 fn transport(
     lib: &Lib,
-    plugin: &mut tutti_clap::plugin::Plugin,
+    plugin: &mut tutti_clap::Plugin,
     operation: u32,
     arg: i64,
 ) -> TransportRequest {
@@ -434,8 +430,8 @@ fn a_webview_message_is_queued_whole_and_a_zero_length_one_is_a_message() {
         .gui()
         .unwrap()
         .create(
-            Some(tutti_clap::ext::gui::WindowApi::Webview),
-            tutti_clap::ext::gui::Embedding::Embedded,
+            Some(tutti_clap::WindowApi::Webview),
+            tutti_clap::Embedding::Embedded,
         )
         .unwrap();
     assert_eq!(
@@ -466,8 +462,8 @@ fn a_message_past_the_hosts_byte_cap_is_refused_and_counted_and_copies_nothing()
         .gui()
         .unwrap()
         .create(
-            Some(tutti_clap::ext::gui::WindowApi::Webview),
-            tutti_clap::ext::gui::Embedding::Embedded,
+            Some(tutti_clap::WindowApi::Webview),
+            tutti_clap::Embedding::Embedded,
         )
         .unwrap();
     assert_eq!(lib.host_call(1, op::WEBVIEW_SEND, 10), 1, "at the cap");
@@ -506,7 +502,7 @@ fn an_undo_change_past_the_byte_cap_is_refused_whole() {
     assert!(plugin.host_events().next().is_none());
 }
 
-fn host_with_cap(bytes: usize) -> tutti_clap::host::Host {
+fn host_with_cap(bytes: usize) -> tutti_clap::Host {
     host()
         .with_extensions(HostExtensions::UNDO)
         .with_max_message_bytes(bytes)
@@ -514,7 +510,7 @@ fn host_with_cap(bytes: usize) -> tutti_clap::host::Host {
 
 #[test]
 fn the_default_byte_cap_is_64_kib() {
-    assert_eq!(tutti_clap::host::DEFAULT_MAX_MESSAGE_BYTES, 64 * 1024);
+    assert_eq!(tutti_clap::DEFAULT_MAX_MESSAGE_BYTES, 64 * 1024);
 }
 
 struct Tuning;

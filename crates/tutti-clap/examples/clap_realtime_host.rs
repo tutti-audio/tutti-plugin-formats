@@ -1,5 +1,5 @@
 //! A real-time host in two threads:
-//! `cargo run --example realtime_host -- path/to/plugin.clap [plugin id] [restart]`.
+//! `cargo run --example clap_realtime_host -- path/to/plugin.clap [plugin id] [restart]`.
 //!
 //! The main thread owns the `Plugin<Active>` and polls what the plugin asks of its host; an audio thread
 //! owns the [`Processor`] and runs blocks paced like a device callback would. A parameter change travels from
@@ -24,18 +24,16 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
-use tutti_clap::entry::Entry;
-use tutti_clap::events::{Event, EventBody, EventCapacity, ParamValue};
-use tutti_clap::ext::audio_ports::Direction;
-use tutti_clap::host::{Host, HostExtensions, Requests};
-use tutti_clap::plugin::{Active, Inactive, Plugin, Processor};
-use tutti_clap::process::Process;
-use tutti_clap::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
-use tutti_clap::tutti_events::{Events, Timed};
-use tutti_clap::tutti_param::ParamId;
-use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
-use tutti_clap::tutti_units::{Frame, SampleRate, Samples};
+use tutti_clap::{
+    Active, AudioBuffer, AudioBufferMut, AudioInput, Direction, Entry, Event, EventBody,
+    EventCapacity, Host, HostExtensions, Inactive, ParamValue, Plugin, Process, Processor,
+    Requests,
+    tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut},
+    tutti_events::{Events, Timed},
+    tutti_param::ParamId,
+    tutti_rt_main_thread::MainThreadMarker,
+    tutti_units::{Frame, SampleRate, Samples},
+};
 
 type BoxError = Box<dyn StdError + Send + Sync>;
 

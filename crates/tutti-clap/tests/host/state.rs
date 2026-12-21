@@ -4,8 +4,7 @@
 use std::error::Error as _;
 use std::io::{self, Read, Write};
 
-use tutti_clap::ErrorKind;
-use tutti_clap::ext::state_context::StateContext;
+use tutti_clap::{ErrorKind, StateContext};
 use tutti_clap_test_plugin::{ext, fault, kind};
 
 use crate::fixture::{INSTRUMENT, Lib, make};
@@ -76,7 +75,7 @@ impl Write for Breaks {
     }
 }
 
-fn plain() -> (Lib, tutti_clap::plugin::Plugin) {
+fn plain() -> (Lib, tutti_clap::Plugin) {
     let lib = Lib::plain();
     let plugin = make(&lib.entry(), INSTRUMENT);
     (lib, plugin)

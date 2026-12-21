@@ -4,13 +4,10 @@
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_param::ParamId;
 use tutti_units::Normalized;
-use tutti_vst3::events::{BusChannel, NoteExpressionTypeId};
-use tutti_vst3::ext::note_expression::{
-    KeyswitchInfo, KeyswitchType, NoteExpressionFlags, NoteExpressionInfo, PhysicalUiType,
+use tutti_vst3::{
+    BusChannel, Error, ErrorKind, Inactive, KeyswitchInfo, KeyswitchType, NoteExpressionFlags,
+    NoteExpressionInfo, NoteExpressionTypeId, PhysicalUiType, Plugin, UnitId,
 };
-use tutti_vst3::id::UnitId;
-use tutti_vst3::plugin::{Inactive, Plugin};
-use tutti_vst3::{Error, ErrorKind};
 use tutti_vst3_test_plugin::{GAIN_CLASS, extra_ext, extra_fault};
 
 use crate::fixture::{Lib, call_of, make};

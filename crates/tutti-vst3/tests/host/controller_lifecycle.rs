@@ -1,7 +1,7 @@
 //! The edit controller's own lifecycle: a controller that refuses to initialize, and the single-component
 //! probe.
 
-use tutti_vst3::plugin::Plugin;
+use tutti_vst3::Plugin;
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, fault, kind, role};
 
 use crate::fixture::{Lib, call_of, host, marker};

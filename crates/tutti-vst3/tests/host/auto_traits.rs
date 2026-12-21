@@ -3,32 +3,19 @@
 
 use std::marker::PhantomData;
 
-use tutti_vst3::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
-use tutti_vst3::bus::{BusInfo, BusLayout};
-use tutti_vst3::events::{Event, EventBody, Transport};
-use tutti_vst3::ext::controller::{ParamInfo, ParamInfos, PluginParams};
-use tutti_vst3::ext::data_exchange::{DataJob, DataQueueId, DataQueueInfo, DataQueues};
-use tutti_vst3::ext::gui::PluginGui;
-use tutti_vst3::ext::messaging::{Attributes, Message, PluginMessaging, Value};
-use tutti_vst3::ext::midi_mapping::PluginMidiMapping;
-use tutti_vst3::ext::note_expression::PluginNoteExpressions;
-#[cfg(target_os = "linux")]
-use tutti_vst3::ext::run_loop::{RunLoop, Timers};
-use tutti_vst3::ext::state::PluginState;
-use tutti_vst3::ext::unit::{PluginUnits, Units};
-use tutti_vst3::factory::{ClassInfo, Factory, FactoryInfo};
-use tutti_vst3::host::{Host, HostEvent, Notices};
-use tutti_vst3::id::{ClassId, InterfaceId, SpeakerMask};
-use tutti_vst3::module::Module;
 #[cfg(feature = "moduleinfo")]
-use tutti_vst3::moduleinfo::ModuleInfo;
-use tutti_vst3::param_changes::{ParamPoint, ParamQueue};
-use tutti_vst3::plugin::{
-    Active, AudioThread, Edits, Inactive, InstanceId, Plugin, Processor, RawInterface, SetUp,
+use tutti_vst3::ModuleInfo;
+use tutti_vst3::{
+    Active, Attributes, AudioBuffer, AudioBufferMut, AudioInput, AudioThread, BusInfo, BusLayout,
+    ClassId, ClassInfo, DataJob, DataQueueId, DataQueueInfo, DataQueues, Edits, Error, ErrorKind,
+    Event, EventBody, Factory, FactoryInfo, Failed, Host, HostEvent, Inactive, InstanceId,
+    InterfaceId, Message, Module, Notices, OutChanges, OutChangesIter, OutEvents, OutEventsIter,
+    ParamInfo, ParamInfos, ParamPoint, ParamQueue, Plugin, PluginGui, PluginMessaging,
+    PluginMidiMapping, PluginNoteExpressions, PluginParams, PluginState, PluginUnits, Process,
+    Processor, RawInterface, SearchEnv, SetUp, SpeakerMask, Transport, Units, Value,
 };
-use tutti_vst3::process::{OutChanges, OutChangesIter, OutEvents, OutEventsIter, Process};
-use tutti_vst3::search::SearchEnv;
-use tutti_vst3::{Error, ErrorKind, Failed};
+#[cfg(target_os = "linux")]
+use tutti_vst3::{RunLoop, Timers};
 
 struct Probe<T>(PhantomData<T>);
 
@@ -75,8 +62,8 @@ fn the_main_thread_handles_are_neither_send_nor_sync() {
         RawInterface<'static> => (false, false);
         Host => (false, false);
         Factory<'static> => (false, false);
-        tutti_vst3::factory::ClassInfos<'static, 'static> => (false, false);
-        tutti_vst3::plugin::Buses<'static> => (false, false);
+        tutti_vst3::ClassInfos<'static, 'static> => (false, false);
+        tutti_vst3::Buses<'static> => (false, false);
         Failed<Inactive> => (false, false);
         Failed<SetUp> => (false, false);
         Failed<Active> => (false, false);

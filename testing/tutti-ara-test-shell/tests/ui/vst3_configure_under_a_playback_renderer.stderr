@@ -1,11 +1,11 @@
 error[E0505]: cannot move out of `plugin` because it is borrowed
- --> tests/ui/vst3_configure_under_a_playback_renderer.rs:8:13
+ --> tests/ui/vst3_configure_under_a_playback_renderer.rs:7:13
   |
-6 | fn configure_under_a_view(mut plugin: Plugin<Inactive>, mut bound: Bound<tutti_ara::vst3::Vst3>, setup: ProcessSetup) {
+5 | fn configure_under_a_view(mut plugin: Plugin<Inactive>, mut bound: Bound<tutti_ara::vst3::Vst3>, setup: ProcessSetup) {
   |                           ---------- binding `plugin` declared here
-7 |     let view = tutti_ara::vst3::playback_renderer(&mut bound, &mut plugin).unwrap();
+6 |     let view = tutti_ara::vst3::playback_renderer(&mut bound, &mut plugin).unwrap();
   |                                                               ----------- borrow of `plugin` occurs here
-8 |     let _ = plugin.configure::<f32>(setup);
+7 |     let _ = plugin.configure::<f32>(setup);
   |             ^^^^^^ move out of `plugin` occurs here
-9 |     drop(view);
+8 |     drop(view);
   |          ---- borrow later used here

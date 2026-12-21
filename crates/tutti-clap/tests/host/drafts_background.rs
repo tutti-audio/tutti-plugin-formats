@@ -3,11 +3,9 @@
 
 use std::io::Cursor;
 
-use tutti_clap::ErrorKind;
-use tutti_clap::ext::background_progress::Progress;
-use tutti_clap::ext::scratch_memory::ScratchPool;
-use tutti_clap::ext::state_context::StateContext;
-use tutti_clap::plugin::{Active, Inactive, Plugin, Processor, Unfinished};
+use tutti_clap::{
+    Active, ErrorKind, Inactive, Plugin, Processor, Progress, ScratchPool, StateContext, Unfinished,
+};
 use tutti_clap_test_plugin::drafts::{ext, kind, mode, op};
 use tutti_clap_test_plugin::kind as base_kind;
 use tutti_units::{Normalized, SampleRate, Samples};
@@ -27,10 +25,7 @@ fn lib() -> Lib {
 
 fn activating(
     plugin: Plugin<Inactive>,
-) -> (
-    Plugin<tutti_clap::plugin::Activating>,
-    tutti_clap::ext::background_activation::ActivateJob,
-) {
+) -> (Plugin<tutti_clap::Activating>, tutti_clap::ActivateJob) {
     plugin
         .activate_in_background(
             SampleRate::new(48_000.0).unwrap(),

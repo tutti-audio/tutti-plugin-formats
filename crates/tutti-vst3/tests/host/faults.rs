@@ -2,12 +2,9 @@
 //! nothing the host built is left behind.
 
 use tutti_units::Losses;
-use tutti_vst3::ErrorKind;
-use tutti_vst3::bus::{Direction, MediaType};
-use tutti_vst3::events::EventCapacity;
-use tutti_vst3::module::Module;
-use tutti_vst3::param_changes::ChangeCapacity;
-use tutti_vst3::process::{OutChanges, OutEvents};
+use tutti_vst3::{
+    ChangeCapacity, Direction, ErrorKind, EventCapacity, MediaType, Module, OutChanges, OutEvents,
+};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, UNKNOWN_CLASS, fault, kind};
 
 use crate::blocks::{self, Io, METER, Opts, Synth};

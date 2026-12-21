@@ -91,14 +91,14 @@ impl Processor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ProcessorCounts {
     /// Host callbacks refused for the thread they came from, made from a realtime thread (the plugin called
-    /// a main-thread callback from `process`). [`Counts::wrong_thread_calls`](super::Counts::wrong_thread_calls)
+    /// a main-thread callback from `process`). [`Counts::wrong_thread_calls`](Counts::wrong_thread_calls)
     /// counts the others, so the two never add a call twice.
     pub wrong_thread_calls: u64,
     /// Host callbacks that panicked on a realtime thread (an app trait the plugin called from `process`; the
-    /// panic never reached C). [`Counts::panics`](super::Counts::panics) counts the others.
+    /// panic never reached C). [`Counts::panics`](Counts::panics) counts the others.
     pub panics: u64,
     /// The sizes an editor asked for from a realtime thread that were dropped because the cell was held: the
-    /// carrier never waits. [`Counts::view_resizes_lost`](super::Counts::view_resizes_lost) counts the others.
+    /// carrier never waits. [`Counts::view_resizes_lost`](Counts::view_resizes_lost) counts the others.
     pub view_resizes_lost: Losses,
     /// The events the plugin wrote that the process lists refused.
     pub events_lost: Losses,

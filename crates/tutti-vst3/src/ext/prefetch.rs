@@ -1,33 +1,3 @@
-//! `IPrefetchableSupport` (`ivstprefetchablesupport.h`): whether the plugin can be rendered ahead of time.
-//!
-//! [`PluginPrefetchable::get`] asks whether the plugin can be rendered ahead of time (the `kPrefetch` process
-//! mode) now; the plugin tells the host it changed with
-//! [`RestartFlags::PREFETCHABLE_SUPPORT_CHANGED`](crate::host::RestartFlags::PREFETCHABLE_SUPPORT_CHANGED).
-//!
-//! # Errors
-//!
-//! The kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) for an answer other than
-//! `kResultOk`; [`ErrorKind::Malformed`] for a prefetch support the header does not define. Every error is
-//! "read the prefetch support".
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use tutti_vst3::ext::prefetch::Prefetchable;
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//!
-//! fn can_render_ahead(plugin: &mut Plugin<Inactive>) -> Result<bool, tutti_vst3::Error> {
-//!     Ok(match plugin.prefetchable() {
-//!         Some(support) => support.get()? == Prefetchable::Yes,
-//!         None => false,
-//!     })
-//! }
-//! # let _ = can_render_ahead;
-//! ```
-//!
-//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
-
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -52,7 +22,7 @@ pub enum Prefetchable {
 }
 
 /// The prefetch support of the plugin (`IPrefetchableSupport`): the view
-/// [`Plugin::prefetchable`](crate::plugin::Plugin::prefetchable) gives.
+/// [`Plugin::prefetchable`](crate::Plugin::prefetchable) gives.
 ///
 /// The call is `[UI-thread & (Initialized | Connected | Setup Done | Activated | Processing)]`, and the view is
 /// `!Send`.

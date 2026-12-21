@@ -1,5 +1,5 @@
 //! A real-time host in two threads:
-//! `cargo run --example realtime_host -- path/to/Plugin.vst3 [class name] [restart]`.
+//! `cargo run --example vst3_realtime_host -- path/to/Plugin.vst3 [class name] [restart]`.
 //!
 //! The main thread owns the `Plugin<Active>` and polls what the plugin asks of its host; an audio thread owns
 //! the [`Processor`] and runs blocks paced like a device callback would. A parameter change travels from the
@@ -25,20 +25,15 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use tutti_vst3::Error;
-use tutti_vst3::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
-use tutti_vst3::bus::Direction;
-use tutti_vst3::events::EventCapacity;
-use tutti_vst3::factory::Category;
-use tutti_vst3::host::{Host, HostExtensions};
-use tutti_vst3::module::Module;
-use tutti_vst3::param_changes::{ChangeCapacity, ParamPoint, ParamQueue};
-use tutti_vst3::plugin::{Active, Plugin, Processor, SetUp};
-use tutti_vst3::process::{Process, ProcessSetup};
-use tutti_vst3::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
-use tutti_vst3::tutti_param::ParamId;
-use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
-use tutti_vst3::tutti_units::{Normalized, SampleRate, Samples};
+use tutti_vst3::{
+    Active, AudioBuffer, AudioBufferMut, AudioInput, Category, ChangeCapacity, Direction, Error,
+    EventCapacity, Host, HostExtensions, Module, ParamPoint, ParamQueue, Plugin, Process,
+    ProcessSetup, Processor, SetUp,
+    tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut},
+    tutti_param::ParamId,
+    tutti_rt_main_thread::MainThreadMarker,
+    tutti_units::{Normalized, SampleRate, Samples},
+};
 
 type BoxError = Box<dyn StdError + Send + Sync>;
 
@@ -267,10 +262,10 @@ fn main() -> Result<(), BoxError> {
 
     // One parameter to move once, a third of the way in: the first the host may automate.
     let target = match plugin.params() {
-        Some(params) => params.iter().filter_map(Result::ok).find(|info| {
-            info.flags
-                .contains(tutti_vst3::ext::controller::ParamFlags::CAN_AUTOMATE)
-        }),
+        Some(params) => params
+            .iter()
+            .filter_map(Result::ok)
+            .find(|info| info.flags.contains(tutti_vst3::ParamFlags::CAN_AUTOMATE)),
         None => None,
     };
     let mut running = start(plugin)?;

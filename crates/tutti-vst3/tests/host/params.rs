@@ -2,11 +2,9 @@
 
 use tutti_param::ParamId;
 use tutti_units::Normalized;
-use tutti_vst3::ext::controller::{KnobMode, ParamFlags, ParamInfo};
-use tutti_vst3::host::HostEvent;
-use tutti_vst3::id::UnitId;
-use tutti_vst3::plugin::{Inactive, Plugin};
-use tutti_vst3::{Error, ErrorKind};
+use tutti_vst3::{
+    Error, ErrorKind, HostEvent, Inactive, KnobMode, ParamFlags, ParamInfo, Plugin, UnitId,
+};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, ext, fault, host_call, kind, param};
 
 use crate::fixture::{Lib, Rig, call_of, make, rig_with_exts};

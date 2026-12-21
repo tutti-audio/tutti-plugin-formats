@@ -312,7 +312,7 @@ fn encode(
                 slot,
                 clap_sys::ext::draft::triggers::clap_event_trigger {
                     header: header_in(
-                        crate::events::space::TRIGGERS,
+                        crate::events::EVENT_SPACE_TRIGGERS,
                         size_of::<clap_sys::ext::draft::triggers::clap_event_trigger>(),
                         time,
                         clap_sys::ext::draft::triggers::CLAP_EVENT_TRIGGER,
@@ -332,7 +332,7 @@ fn encode(
             slot,
             clap_sys::ext::draft::tuning::clap_event_tuning {
                 header: header_in(
-                    crate::events::space::TUNING,
+                    crate::events::EVENT_SPACE_TUNING,
                     size_of::<clap_sys::ext::draft::tuning::clap_event_tuning>(),
                     time,
                     0,
@@ -371,7 +371,8 @@ pub(crate) fn decode_trigger(
     use std::mem::offset_of;
 
     use crate::events::DecodeError;
-    if raw.space_id() != crate::events::space::TRIGGERS || raw.type_id() != CLAP_EVENT_TRIGGER {
+    if raw.space_id() != crate::events::EVENT_SPACE_TRIGGERS || raw.type_id() != CLAP_EVENT_TRIGGER
+    {
         return Err(DecodeError::WrongEvent);
     }
     let p = raw.payload();
@@ -405,7 +406,7 @@ pub(crate) fn decode_tuning(
     use std::mem::offset_of;
 
     use crate::events::DecodeError;
-    if raw.space_id() != crate::events::space::TUNING || raw.type_id() != 0 {
+    if raw.space_id() != crate::events::EVENT_SPACE_TUNING || raw.type_id() != 0 {
         return Err(DecodeError::WrongEvent);
     }
     let p = raw.payload();
@@ -652,7 +653,7 @@ impl InScratch {
                     return Err(Fault::RawCore);
                 }
                 #[cfg(feature = "unstable-drafts")]
-                if crate::events::space::is_typed(raw.space_id()) {
+                if crate::events::is_typed(raw.space_id()) {
                     return Err(Fault::RawDraft);
                 }
                 let payload = raw.payload();

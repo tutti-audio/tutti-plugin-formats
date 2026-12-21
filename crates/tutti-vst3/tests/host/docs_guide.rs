@@ -4,9 +4,7 @@ use std::error::Error as _;
 use std::sync::mpsc;
 
 use tutti_param::ParamId;
-use tutti_vst3::ErrorKind;
-use tutti_vst3::host::{HostEvent, HostExtensions};
-use tutti_vst3::module::Module;
+use tutti_vst3::{ErrorKind, HostEvent, HostExtensions, Module};
 use tutti_vst3_test_plugin::{GAIN_CLASS, call, ext, fault, host_call, kind};
 
 use crate::blocks::{Io, Opts, gain};
@@ -200,7 +198,7 @@ fn the_app_drains_while_its_thread_holds_the_audio_role_and_a_plugin_callback_th
 #[test]
 fn a_lost_command_and_a_refused_edit_move_their_own_counters_only() {
     let lib = Lib::new();
-    let host = tutti_vst3::host::Host::new(marker(), "tests")
+    let host = tutti_vst3::Host::new(marker(), "tests")
         .unwrap()
         .with_command_capacity(1)
         .with_edit_capacity(0);
@@ -221,9 +219,9 @@ fn a_lost_command_and_a_refused_edit_move_their_own_counters_only() {
 #[test]
 fn what_the_plugin_writes_past_the_activation_capacity_is_refused_to_it_and_counted() {
     use tutti_units::Losses;
-    use tutti_vst3::events::EventCapacity;
-    use tutti_vst3::param_changes::ChangeCapacity;
-    use tutti_vst3::process::{OutChanges, OutEvents};
+    use tutti_vst3::ChangeCapacity;
+    use tutti_vst3::EventCapacity;
+    use tutti_vst3::{OutChanges, OutEvents};
     use tutti_vst3_test_plugin::INSTRUMENT_CLASS;
 
     // Parameter points: no queue is reserved, so the meter's point is refused to the plugin.
@@ -281,7 +279,7 @@ fn what_the_plugin_writes_past_the_activation_capacity_is_refused_to_it_and_coun
 
 #[test]
 fn a_host_name_that_is_empty_or_over_127_units_is_invalid_input() {
-    use tutti_vst3::host::Host;
+    use tutti_vst3::Host;
     for name in [String::new(), "x".repeat(128)] {
         let error = Host::new(marker(), &name).expect_err("refused");
         assert_eq!(error.kind(), ErrorKind::InvalidInput);

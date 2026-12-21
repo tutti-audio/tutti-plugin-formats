@@ -1,34 +1,3 @@
-//! The interfaces the plug-in calls back (`ARADocumentControllerHostInstance`) and the services the app
-//! chooses.
-//!
-//! The C tables are `static`: every host function takes a controller host ref and no context pointer, so it
-//! finds its controller in the registry. A callback runs under the controller's panic
-//! guard; a ref that names nothing answers the C fallback and is counted.
-//!
-//! # What is wired
-//!
-//! | Interface | This piece |
-//! |---|---|
-//! | model updates | complete: notifications become [`Event`](crate::Event)s and [`Notices`](crate::Notices), offered with [`HostServicesBuilder::with_model_updates`] |
-//! | audio access | complete: the app's [`AudioAccess`] opens a reader per plug-in reader; reads run concurrently on the plug-in's threads, a read on a realtime thread answers silence before any lookup |
-//! | archiving | complete: the app's stream is lent to the callbacks for the length of a [`store`](crate::DocumentController::store) or [`restore`](crate::Edit::restore); progress is a level in [`Notices`](crate::Notices) |
-//! | content access | complete, optional: [`HostServicesBuilder::with_content_access`]; events are checked before the plug-in sees them |
-//! | playback controller | complete, optional: [`HostServicesBuilder::with_playback_requests`]; a render thread's request is counted and dropped before any lookup |
-//!
-//! An absent optional interface tells the plug-in the host does not provide it; the audio access has no
-//! default, because the app alone has the samples.
-//!
-//! # Realtime threads
-//!
-//! The header forbids these callbacks on a render thread, and the binding refuses one before any lookup, but
-//! it can tell a render thread only by a mark: a thread inside a
-//! [`RealtimeScope`](tutti_rt_scope::RealtimeScope). `tutti-clap` and `tutti-vst3` enter one around every
-//! audio-thread call they make into a plug-in; **a thread the app runs a plug-in's processing on outside the
-//! bindings must enter a `RealtimeScope` itself**. A callback from an unmarked render thread takes the registry's and the tables' locks (the header allows
-//! these calls to block, but the plug-in broke the rule and nothing can detect it), and
-//! [`rt_reads`](crate::Counts::rt_reads), [`rt_requests`](crate::Counts::rt_requests) and
-//! [`misthreaded`](crate::Counts::misthreaded) count marked threads only.
-
 use std::ffi::c_void;
 use std::ptr::{null, null_mut, without_provenance_mut};
 use std::sync::Arc;

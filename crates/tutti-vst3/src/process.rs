@@ -1,74 +1,3 @@
-//! `IAudioProcessor::process` (`ivstaudioprocessor.h`): one block of audio, events and parameter changes.
-//!
-//! A block is a [`Process`] value: the frame count, the audio buffers of each bus, the input events and
-//! parameter changes, a place for what the plugin writes and the transport.
-//! [`AudioThread::process`](crate::plugin::AudioThread::process) checks it against what the plugin declared,
-//! calls the plugin and returns `()`: VST3's `process` answers `kResultOk` or an error.
-//!
-//! - **Frames** are within `0..=max_block`; `0` is the flush form. Every buffer holds exactly `frames`.
-//! - **Buses**: a block carries one buffer for each *active* audio bus, in `getBusInfo` order: input slot `i` is
-//!   the `i`-th active input bus (see [`BusLayout`](crate::bus::BusLayout)), and each buffer has the bus's channel
-//!   count. An inactive bus gets no buffer from the app: the binding gives it a silent one of its own. A count
-//!   that differs from the active buses is [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) and the
-//!   plugin is not called.
-//! - **Input events** are [`Events`] over a slice of
-//!   [`Timed<Event>`](tutti_events::Timed): sorted by offset and by project position, each offset inside the
-//!   block, at most the activation's [`EventCapacity`].
-//! - **Input parameter changes** are one [`ParamQueue`] per parameter id, points sorted by offset, values in
-//!   `0..=1`, offsets inside the block.
-//! - **Output** goes to an [`OutEvents`] and an [`OutChanges`] built before the stream starts; `process`
-//!   empties them when it starts, so read them between blocks.
-//! - **Prefetch** is per block ([`Process::prefetch`]); a setup configured [`ProcessMode::Offline`] always
-//!   sends offline blocks.
-//!
-//! # Errors
-//!
-//! [`process`](crate::plugin::AudioThread::process) refuses a block that does not match what the plugin
-//! declared before it calls the plugin, with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) and
-//! a reason that starts with "process a block"; the plugin's own
-//! refusal is [`ErrorKind::Refused`](crate::ErrorKind::Refused). Both are counted in
-//! [`ProcessorCounts::blocks_lost`](crate::plugin::ProcessorCounts::blocks_lost).
-//!
-//! # Examples
-//!
-//! A block of 64 frames through a stereo effect with one parameter change, the buffers built from the layout:
-//!
-//! ```no_run
-//! use tutti_vst3::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
-//! use tutti_vst3::param_changes::{ParamPoint, ParamQueue};
-//! use tutti_vst3::plugin::AudioThread;
-//! use tutti_vst3::process::Process;
-//! use tutti_vst3::tutti_buffers::{ChannelCount, Planes, PlanesMut};
-//! use tutti_vst3::tutti_units::{Normalized, Samples};
-//! use tutti_vst3::tutti_param::ParamId;
-//!
-//! fn block(audio: &mut AudioThread<'_>, input: &[f32], output: &mut [f32]) -> Result<(), Box<dyn std::error::Error>> {
-//!     let inputs = [AudioInput::Buffer(AudioBuffer::from(Planes::new(input, ChannelCount::STEREO)?))];
-//!     let mut outputs = [AudioBufferMut::from(PlanesMut::new(output, ChannelCount::STEREO)?)];
-//!     // A point at offset 0 sets the parameter for the whole block.
-//!     let points = [ParamPoint::new(0, Normalized::new(0.5).expect("in range"))];
-//!     let changes = [ParamQueue::new(ParamId::new(7), &points)];
-//!     audio.process(
-//!         Process::<f32>::new(Samples::new(64))
-//!             .audio_inputs(&inputs)
-//!             .audio_outputs(&mut outputs)
-//!             .in_changes(&changes),
-//!     )?;
-//!     Ok(())
-//! }
-//! # let _ = block;
-//! ```
-//!
-//! The block value alone:
-//!
-//! ```
-//! use tutti_vst3::process::Process;
-//! use tutti_vst3::tutti_units::Samples;
-//!
-//! let block = Process::<f32>::new(Samples::new(64));
-//! assert!(format!("{block:?}").contains("frames"));
-//! ```
-
 use std::fmt;
 
 use tutti_buffers::Float;
@@ -108,7 +37,7 @@ impl fmt::Display for ProcessMode {
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::process::{ProcessMode, ProcessSetup};
+/// use tutti_vst3::{ProcessMode, ProcessSetup};
 /// use tutti_vst3::tutti_buffers::MaxBlock;
 /// use tutti_vst3::tutti_units::{SampleRate, Samples};
 ///
@@ -253,8 +182,8 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::events::EventCapacity;
-/// use tutti_vst3::process::OutEvents;
+/// use tutti_vst3::EventCapacity;
+/// use tutti_vst3::OutEvents;
 ///
 /// let out = OutEvents::with_capacity(EventCapacity::default());
 /// assert!(out.is_empty());

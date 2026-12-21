@@ -2,14 +2,11 @@
 //! each call is allowed.
 
 use clap_sys::ext::surround::CLAP_EXT_SURROUND;
-use tutti_clap::ErrorKind;
-use tutti_clap::ext::ambisonic::{AmbisonicConfig, AmbisonicNormalization, AmbisonicOrdering};
-use tutti_clap::ext::audio_ports::{AudioPortFlags, AudioPortInfo, Direction, PortType};
-use tutti_clap::ext::audio_ports_activation::SampleSize;
-use tutti_clap::ext::configurable_audio_ports::{ConfigurationRequest, PortDetails};
-use tutti_clap::ext::note_ports::{NoteDialect, NoteDialects, NotePortInfo};
-use tutti_clap::ext::surround::{ChannelMask, arrangement};
-use tutti_clap::id::Id;
+use tutti_clap::{
+    AmbisonicConfig, AmbisonicNormalization, AmbisonicOrdering, AudioPortFlags, AudioPortInfo,
+    ChannelMask, ConfigurationRequest, Direction, ErrorKind, Id, NoteDialect, NoteDialects,
+    NotePortInfo, PortDetails, PortType, SampleSize, speaker_arrangement,
+};
 use tutti_clap_test_plugin::{ext, fault, kind};
 
 use crate::fixture::{EFFECT, INSTRUMENT, Lib, activate, make};
@@ -470,7 +467,7 @@ fn a_surround_channel_map_is_stored_in_the_callers_buffer() {
         "the capacity is the buffer's"
     );
     assert_eq!(
-        arrangement(&map[..stored]),
+        speaker_arrangement(&map[..stored]),
         Some(tutti_buffers::SpeakerArrangement::STEREO)
     );
 }
@@ -529,7 +526,7 @@ fn a_channel_map_for_a_port_the_plugin_lacks_or_a_count_it_overstates_is_refused
 
 #[test]
 fn surround_channel_ids_and_arrangements_follow_the_header() {
-    use tutti_clap::ext::surround::SurroundChannel;
+    use tutti_clap::SurroundChannel;
     for (raw, channel) in [
         (0u8, SurroundChannel::FL),
         (3, SurroundChannel::LFE),
@@ -541,10 +538,10 @@ fn surround_channel_ids_and_arrangements_follow_the_header() {
     }
     assert_eq!(SurroundChannel::try_from(20), Err(20));
     assert!(
-        arrangement(&[0, 1, 2, 3, 4, 5]).is_some(),
+        speaker_arrangement(&[0, 1, 2, 3, 4, 5]).is_some(),
         "5.1 in CLAP's order"
     );
-    assert_eq!(arrangement(&[1, 1]), None, "a channel twice");
+    assert_eq!(speaker_arrangement(&[1, 1]), None, "a channel twice");
 }
 
 #[test]

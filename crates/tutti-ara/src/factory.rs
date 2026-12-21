@@ -1,20 +1,3 @@
-//! The plug-in's factory and its initialization (`ARAFactory`, `initializeARAWithConfiguration`).
-//!
-//! A [`Factory`] wraps the `ARAFactory` a plug-in owns: read-only data the glue crates hand over with
-//! [`Factory::from_raw`], together with the owner that keeps it valid. [`Factory::initialize`] is the one
-//! pair of calls ARA wants around everything else ("all calls on a factory may only be made between a single
-//! call to initializeARAWithConfiguration() and another single call to uninitializeARA()"): it picks the
-//! newest [generation](Generation) both sides speak and returns an [`Initialized`], which makes controllers.
-//!
-//! # Release order
-//!
-//! Strong holds, outermost first: each controller holds an `Initialized`, each bound value holds its
-//! controller, and the app's handle holds the controller. So `uninitializeARA` runs only after the last
-//! controller is gone, and the owner of the factory (the library) is released after it. `Drop` on the thread
-//! that initialized is the clean path ([`Initialized::close`] is the same with an answer); a drop of the last
-//! clone on another thread **leaks** the initialization and the library, as `tutti-clap`'s `Entry` does: the
-//! plug-in's memory stays valid.
-
 use std::any::Any;
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char};

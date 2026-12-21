@@ -1,69 +1,3 @@
-//! `tuning.h` (draft, `clap.tuning/2`): a host's pool of tunings, and the event that selects one.
-//!
-//! A tuning maps each MIDI key to a pitch offset from equal temperament, which lets a host retune every
-//! plugin with one scale (just intonation, a microtonal scale). The host keeps a pool of tunings, each with
-//! an id; a plugin lists them to the user and picks one with a [`TuningEvent`], and asks the host, per note
-//! and in the audio thread, how far a key is from equal temperament and whether it should sound at all.
-//! This is a draft: it may change in any CLAP release.
-//!
-//! The tuning event lives in its own event space, [`space::TUNING`](crate::events::space::TUNING).
-//!
-//! # The host's duty
-//!
-//! The extension is mostly the host's, and the app implements two traits for it and registers both with
-//! [`Host::with_tuning`](crate::host::Host::with_tuning), which is the offer (there is no
-//! [`HostExtensions`](crate::host::HostExtensions) flag):
-//!
-//! - [`HostTuning`], the audio thread's half: [`relative`](HostTuning::relative) and
-//!   [`should_play`](HostTuning::should_play). It must never allocate, lock or wait.
-//! - [`HostTuningPool`], the main thread's half: the [`TuningInfo`]s a plugin lists. The binding answers
-//!   CLAP's count and info from the slice each time, so the pool may change between calls.
-//!
-//! After the pool changes (a tuning is added or removed) the app tells each plugin with
-//! [`PluginTuning::changed`], so it lists the pool again.
-//!
-//! # Using the plugin side
-//!
-//! Take the view with [`Plugin::tuning`](crate::plugin::Plugin::tuning) on an inactive or an active plugin
-//! (`[main-thread]`; `None` when the plugin has no such extension) and call
-//! [`changed`](PluginTuning::changed). To select a tuning, send a [`TuningEvent`]
-//! ([`EventBody::Tuning`](crate::events::EventBody::Tuning)) in the plugin's input events.
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use tutti_clap::ext::tuning::{HostTuning, HostTuningPool, TuningInfo};
-//! use tutti_clap::host::Host;
-//! use tutti_clap::id::Id;
-//! use tutti_clap::tutti_midi1::MidiChannel;
-//! use tutti_clap::tutti_midi1::channel_voice::NoteNumber;
-//! use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
-//! use tutti_clap::tutti_units::Samples;
-//!
-//! // A host whose one tuning is equal temperament, which every key plays at.
-//! struct Equal;
-//! impl HostTuning for Equal {
-//!     fn relative(&self, _: Option<Id>, _: Option<MidiChannel>, _: NoteNumber, _: Samples) -> f64 {
-//!         0.0
-//!     }
-//!     fn should_play(&self, _: Option<Id>, _: Option<MidiChannel>, _: NoteNumber) -> bool {
-//!         true
-//!     }
-//! }
-//! struct Pool(Vec<TuningInfo>);
-//! impl HostTuningPool for Pool {
-//!     fn tunings(&self) -> &[TuningInfo] {
-//!         &self.0
-//!     }
-//! }
-//!
-//! fn host(main: MainThreadMarker) -> Result<Host, tutti_clap::Error> {
-//!     let equal = TuningInfo::new(Id::new(1).unwrap(), "Equal temperament")?;
-//!     Ok(Host::new(main, "demo", "1")?.with_tuning(Equal, Pool(vec![equal])))
-//! }
-//! # let _ = host;
-//! ```
-
 use std::marker::PhantomData;
 
 use clap_sys::ext::draft::tuning::{CLAP_EXT_TUNING, clap_plugin_tuning};
@@ -78,7 +12,7 @@ use crate::id::Id;
 use crate::plugin::{Main, PluginPtr};
 
 /// A tuning change (`clap_event_tuning`): the tuning to use on a port and channel, sent as
-/// [`EventBody::Tuning`](crate::events::EventBody::Tuning). `None` is CLAP's `-1`, global.
+/// [`EventBody::Tuning`](crate::EventBody::Tuning). `None` is CLAP's `-1`, global.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -121,7 +55,7 @@ impl TryFrom<&RawEvent<'_>> for TuningEvent {
     type Error = DecodeError;
 
     /// Reads a tuning event a plugin pushed, which arrives as a raw event of
-    /// [`space::TUNING`](crate::events::space::TUNING).
+    /// [`EVENT_SPACE_TUNING`](crate::EVENT_SPACE_TUNING).
     fn try_from(raw: &RawEvent<'_>) -> Result<Self, DecodeError> {
         crate::codec::decode_tuning(raw)
     }
@@ -168,14 +102,14 @@ impl TuningInfo {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] when the name has a NUL or does not fit CLAP's
-    /// [`NAME_SIZE`](crate::string_sizes::NAME_SIZE) bytes with its NUL.
+    /// [`CLAP_NAME_SIZE`](crate::CLAP_NAME_SIZE) bytes with its NUL.
     pub fn new(tuning_id: Id, name: impl Into<String>) -> Result<Self, Error> {
         let name = name.into();
         let invalid = |what| Error::new(ErrorKind::InvalidInput, "create a tuning", what);
         if name.contains('\0') {
             return Err(invalid("the tuning's name holds a NUL"));
         }
-        if name.len() >= crate::string_sizes::NAME_SIZE {
+        if name.len() >= crate::string_sizes::CLAP_NAME_SIZE {
             return Err(invalid("the tuning's name does not fit CLAP's name size"));
         }
         Ok(Self {
@@ -212,7 +146,7 @@ impl TuningInfo {
 }
 
 /// The audio-thread half of the host's tuning (`clap_host_tuning::get_relative` and `should_play`), registered
-/// with [`Host::with_tuning`](crate::host::Host::with_tuning).
+/// with [`Host::with_tuning`](crate::Host::with_tuning).
 ///
 /// Called on the audio thread, so an implementation never allocates, locks or waits. The binding calls it
 /// only when the calling thread is inside the plugin's `process` or one of its thread-pool tasks
@@ -240,7 +174,7 @@ pub trait HostTuning: Send + Sync {
 }
 
 /// The main-thread half of the host's tuning (`clap_host_tuning::get_tuning_count` and `get_info`),
-/// registered with [`Host::with_tuning`](crate::host::Host::with_tuning).
+/// registered with [`Host::with_tuning`](crate::Host::with_tuning).
 pub trait HostTuningPool {
     /// The tunings of the pool, in index order: the binding answers CLAP's count and info from this slice
     /// each time a plugin asks, so the app may change it between calls.

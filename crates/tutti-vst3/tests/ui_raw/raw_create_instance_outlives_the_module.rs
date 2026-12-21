@@ -1,6 +1,4 @@
-use tutti_vst3::id::{ClassId, InterfaceId};
-use tutti_vst3::module::Module;
-use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+use tutti_vst3::{ClassId, InterfaceId, Module, tutti_rt_main_thread::MainThreadMarker};
 
 fn raw_create_instance_outlives_the_module(
     module: Module,

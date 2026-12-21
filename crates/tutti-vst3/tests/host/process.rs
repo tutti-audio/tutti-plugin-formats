@@ -5,15 +5,11 @@ use tutti_buffers::Float;
 use tutti_midi1::channel_voice::NoteNumber;
 
 use tutti_units::{Beat, Bpm, Velocity};
-use tutti_vst3::ErrorKind;
-use tutti_vst3::audio_buffer::SilenceFlags;
-use tutti_vst3::bus::{Direction, MediaType};
-use tutti_vst3::events::{
-    BusChannel, ContextRequirements, Event, EventBody, EventCapacity, EventFlags, NoteId, NoteOff,
-    NoteOn, SignatureNumber, TimeSignature, Transport,
+use tutti_vst3::{
+    BusChannel, ChangeCapacity, ContextRequirements, Direction, ErrorKind, Event, EventBody,
+    EventCapacity, EventFlags, MediaType, NoteId, NoteOff, NoteOn, OutChanges, OutEvents,
+    ProcessMode, SignatureNumber, SilenceFlags, TimeSignature, Transport,
 };
-use tutti_vst3::param_changes::ChangeCapacity;
-use tutti_vst3::process::{OutChanges, OutEvents, ProcessMode};
 use tutti_vst3_sys::Steinberg::{kNotImplemented, kResultFalse};
 use tutti_vst3_test_plugin::{BAD_TRESULT, GAIN_CLASS, INSTRUMENT_CLASS, call, ext, kind};
 
@@ -572,7 +568,7 @@ fn every_refused_block_leaves_the_plugin_uncalled() {
     let unsorted = [point(5, 0.5), point(2, 0.5)];
     let past = [point(FRAMES as u32, 0.5)];
     let many: Vec<_> = (0..9).map(|_| point(0, 0.5)).collect();
-    let cases: Vec<(&str, Vec<tutti_vst3::param_changes::ParamQueue<'_>>)> = vec![
+    let cases: Vec<(&str, Vec<tutti_vst3::ParamQueue<'_>>)> = vec![
         ("unknown id", vec![queue(12345, &one)]),
         ("duplicate id", vec![queue(GAIN, &one), queue(GAIN, &one)]),
         ("unsorted", vec![queue(GAIN, &unsorted)]),

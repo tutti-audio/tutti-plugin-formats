@@ -7,9 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tutti_rt_scope::RealtimeScope;
-use tutti_vst3::ext::data_exchange::{DataDispatch, DataExchangeLimit};
-use tutti_vst3::host::{Changed, Host, HostExtensions};
-use tutti_vst3::plugin::{Active, AudioThread, Inactive, Plugin, Processor};
+use tutti_vst3::{
+    Active, AudioThread, Changed, DataDispatch, DataExchangeLimit, Host, HostExtensions, Inactive,
+    Plugin, Processor,
+};
 use tutti_vst3_sys::Steinberg::{kInvalidArgument, kOutOfMemory, kResultFalse, kResultOk, tresult};
 use tutti_vst3_test_plugin::{
     GAIN_CLASS, INSTRUMENT_CLASS, Record, dx_call, dx_ext, dx_fault, ext, kind, role,
@@ -105,7 +106,7 @@ fn a_queue_opens_and_closes_and_the_receiver_hears_both() {
     );
     assert_eq!(
         info.alignment,
-        tutti_vst3::ext::data_exchange::DEFAULT_ALIGNMENT,
+        tutti_vst3::DEFAULT_ALIGNMENT,
         "an alignment of 0 is the default"
     );
     assert_eq!((info.background, info.pending), (false, 0));

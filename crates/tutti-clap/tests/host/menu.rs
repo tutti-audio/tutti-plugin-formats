@@ -4,12 +4,10 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tutti_clap::ErrorKind;
-use tutti_clap::ext::context_menu::{
-    ContextMenuBuilder, ContextMenuItem, ContextMenuItemKind, ContextMenuTarget, HostContextMenu,
+use tutti_clap::{
+    ContextMenuBuilder, ContextMenuItem, ContextMenuItemKind, ContextMenuTarget, ErrorKind,
+    HostContextMenu, Id, InstanceId,
 };
-use tutti_clap::id::Id;
-use tutti_clap::plugin::InstanceId;
 use tutti_clap_test_plugin::{Record, ext, fault, kind, op};
 use tutti_param::ParamId;
 
@@ -327,12 +325,7 @@ impl HostContextMenu for Menu {
     }
 }
 
-fn menu_plugin(
-    lib: &Lib,
-) -> (
-    tutti_clap::plugin::Plugin<tutti_clap::plugin::Inactive>,
-    Arc<Mutex<Seen>>,
-) {
+fn menu_plugin(lib: &Lib) -> (tutti_clap::Plugin<tutti_clap::Inactive>, Arc<Mutex<Seen>>) {
     let seen = Arc::new(Mutex::new(Seen::default()));
     let menu = Menu {
         seen: Arc::clone(&seen),

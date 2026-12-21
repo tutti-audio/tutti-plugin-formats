@@ -2,21 +2,13 @@
 //! refuses does not deserialize.
 
 use serde_json::{from_str, json, to_string, to_value};
-use tutti_clap::ErrorKind;
-
-use tutti_clap::events::{BeatsTimeline, LoopRange};
-use tutti_clap::events::{
-    EventCapacity, NoteAddress, NoteId, NoteOn, NoteOnAddress, Pan, PortIndex, SecondsTimeline,
-    SignatureNumber, Tempo, TimeSignature, Transport,
+use tutti_clap::{
+    AudioPortInfo, BeatsTimeline, ErrorKind, EventCapacity, Id, LoopRange, NoteAddress, NoteId,
+    NoteOn, NoteOnAddress, Pan, ParamInfo, ParamInfoFlags, PortIndex, PortType,
+    PresetLocationOwned, SecondsTimeline, SignatureNumber, Tempo, TimeSignature, Timestamp,
+    TrackFlags, TrackInfo, Transport, Version, WindowApi,
 };
-use tutti_clap::ext::audio_ports::{AudioPortInfo, PortType};
-use tutti_clap::ext::gui::WindowApi;
-use tutti_clap::ext::params::{ParamInfo, ParamInfoFlags};
-use tutti_clap::ext::preset_load::PresetLocationOwned;
-use tutti_clap::ext::track_info::{TrackFlags, TrackInfo};
-use tutti_clap::id::Id;
-use tutti_clap::timestamp::Timestamp;
-use tutti_clap::version::Version;
+
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_param::ParamId;
@@ -64,7 +56,7 @@ fn a_plugins_descriptor_and_ports_round_trip() {
 
     let ports = plugin.audio_ports().expect("the plugin has audio ports");
     let info: AudioPortInfo = ports
-        .ports(tutti_clap::ext::audio_ports::Direction::Output)
+        .ports(tutti_clap::Direction::Output)
         .next()
         .unwrap()
         .unwrap();

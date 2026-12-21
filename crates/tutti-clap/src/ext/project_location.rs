@@ -1,50 +1,3 @@
-//! `project-location.h` (draft, `clap.project-location/2`): where a plugin sits in the host's project.
-//!
-//! The host tells a plugin its place in the project as a path of elements from the project down to the
-//! plugin's device: a project, a track group, a track, a nested device chain, the device. A plugin uses it
-//! to label itself in its own gui ("Drums / Kick / Reverb") or to colour itself like its track. This is a
-//! draft: it may change in any CLAP release.
-//!
-//! # Using it
-//!
-//! 1. Build the path as a slice of [`ProjectLocationElement`]s, the project first and the device itself
-//!    last. An element has a [`LocationKind`], the host's own id, a shown name and, optionally, an index
-//!    within its parent, a colour and (for a track) a [`TrackKind`].
-//! 2. Take the view with [`Plugin::project_location`](crate::plugin::Plugin::project_location) on an
-//!    inactive or an active plugin (`[main-thread]`; `None` when the plugin has no such extension) and call
-//!    [`set`](PluginProjectLocation::set).
-//! 3. Call `set` again whenever the location changes: the plugin is moved, renamed or recoloured.
-//!
-//! The host has no duty: the extension is the plugin's only. CLAP's `set` returns nothing, so the plugin
-//! cannot refuse a location; the `Result` of [`set`](PluginProjectLocation::set) reports only an argument
-//! the binding could not turn into C ([`ErrorKind::InvalidInput`]) or a plugin that has no `set`
-//! ([`ErrorKind::Malformed`]).
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use tutti_clap::ext::project_location::{
-//!     LocationKind, ProjectLocationElement, TrackKind,
-//! };
-//! use tutti_clap::plugin::{Inactive, Plugin};
-//! use tutti_clap::color::Rgba8;
-//!
-//! fn place(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
-//!     let path = [
-//!         ProjectLocationElement::new(LocationKind::Project, "song", "My song"),
-//!         ProjectLocationElement::new(LocationKind::Track, "t3", "Lead")
-//!             .with_track_kind(TrackKind::InstrumentTrack)
-//!             .with_index(2)
-//!             .with_color(Rgba8 { r: 200, g: 60, b: 40, a: 255 }),
-//!         ProjectLocationElement::new(LocationKind::Device, "d1", "Synth").with_index(0),
-//!     ];
-//!     if let Some(mut location) = plugin.project_location() {
-//!         location.set(&path)?;
-//!     }
-//!     Ok(())
-//! }
-//! # let _ = place;
-//! ```
 use std::marker::PhantomData;
 
 use clap_sys::ext::draft::project_location::{
@@ -61,7 +14,7 @@ use crate::clap_color;
 use crate::error::{Error, ErrorKind};
 use crate::ext::{View, write_field};
 use crate::plugin::{Main, PluginPtr};
-use crate::string_sizes::{NAME_SIZE, PATH_SIZE};
+use crate::string_sizes::{CLAP_NAME_SIZE, CLAP_PATH_SIZE};
 
 /// What a path element is (`clap_project_location_kind`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -166,9 +119,9 @@ pub struct ProjectLocationElement {
     pub track_kind: Option<TrackKind>,
     /// The index within the parent element.
     pub index: Option<u32>,
-    /// The host's internal id, for lookups; under [`PATH_SIZE`] bytes.
+    /// The host's internal id, for lookups; under [`CLAP_PATH_SIZE`] bytes.
     pub id: String,
-    /// The name shown to the user; under [`NAME_SIZE`] bytes.
+    /// The name shown to the user; under [`CLAP_NAME_SIZE`] bytes.
     pub name: String,
     /// The element's colour.
     pub color: Option<Rgba8>,
@@ -224,9 +177,9 @@ impl ProjectLocationElement {
             kind: self.kind.into(),
             track_kind,
             index: self.index.unwrap_or(0),
-            id: [0; PATH_SIZE],
-            name: [0; NAME_SIZE],
-            color: clap_color::to_c(crate::clap_color::TRANSPARENT),
+            id: [0; CLAP_PATH_SIZE],
+            name: [0; CLAP_NAME_SIZE],
+            color: clap_color::to_c(crate::clap_color::COLOR_TRANSPARENT),
         };
         if self.index.is_some() {
             raw.flags |= CLAP_PROJECT_LOCATION_HAS_INDEX;
@@ -251,8 +204,8 @@ impl ProjectLocationElement {
 /// # Examples
 ///
 /// ```no_run
-/// # use tutti_clap::plugin::{Inactive, Plugin};
-/// # use tutti_clap::ext::project_location::{LocationKind, ProjectLocationElement};
+/// # use tutti_clap::{Inactive, Plugin};
+/// # use tutti_clap::{LocationKind, ProjectLocationElement};
 /// fn place(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
 ///     let project = ProjectLocationElement::new(LocationKind::Project, "p1", "Song");
 ///     if let Some(mut location) = plugin.project_location() { location.set(&[project])?; }
@@ -283,7 +236,7 @@ impl<C: Main> PluginProjectLocation<'_, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, when a string holds a NUL or does not fit
-    /// its field (an id under [`PATH_SIZE`] bytes, a name under [`NAME_SIZE`] bytes, each with its NUL), a
+    /// its field (an id under [`CLAP_PATH_SIZE`] bytes, a name under [`CLAP_NAME_SIZE`] bytes, each with its NUL), a
     /// track has no track kind or another kind has one, or the path has more than `u32::MAX` elements;
     /// [`ErrorKind::Malformed`] when the plugin has no `set`.
     pub fn set(&mut self, path: &[ProjectLocationElement]) -> Result<(), Error> {

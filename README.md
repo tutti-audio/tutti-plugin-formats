@@ -45,13 +45,13 @@ tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev 
 ## Quick start
 
 ```bash
-cargo run -p tutti-clap --example list_plugins -- path/to/plugin.clap
-cargo run -p tutti-clap --example offline_render -- path/to/plugin.clap [plugin-id] [blocks]
-cargo run -p tutti-clap --example realtime_host -- path/to/plugin.clap [plugin-id] [restart]
+cargo run -p tutti-clap --example clap_list_plugins -- path/to/plugin.clap
+cargo run -p tutti-clap --example clap_offline_render -- path/to/plugin.clap [plugin-id] [blocks]
+cargo run -p tutti-clap --example clap_realtime_host -- path/to/plugin.clap [plugin-id] [restart]
 
-cargo run -p tutti-vst3 --example list_plugins -- path/to/Plugin.vst3
-cargo run -p tutti-vst3 --example offline_render -- path/to/Plugin.vst3 [class name] [blocks]
-cargo run -p tutti-vst3 --example realtime_host -- path/to/Plugin.vst3 [class name] [restart]
+cargo run -p tutti-vst3 --example vst3_list_plugins -- path/to/Plugin.vst3
+cargo run -p tutti-vst3 --example vst3_offline_render -- path/to/Plugin.vst3 [class name] [blocks]
+cargo run -p tutti-vst3 --example vst3_realtime_host -- path/to/Plugin.vst3 [class name] [restart]
 ```
 
 `list_plugins` prints a library's descriptors; `offline_render` runs a sine wave through a plugin and prints the peak

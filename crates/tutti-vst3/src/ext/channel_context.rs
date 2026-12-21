@@ -1,41 +1,3 @@
-//! `IInfoListener` (`ivstchannelcontextinfo.h`): the host tells a plugin where it sits: the mixer channel's name,
-//! color and number.
-//!
-//! A plugin that implements the interface wants to know, for example, that it is on the channel "Lead Vocal" so
-//! that it can show it in its title. The host calls [`PluginChannelContext::set`] for every change of the
-//! channel (a new name, a new color, a new index), and gives the whole context each time: a field that is `None`
-//! is not in the list.
-//!
-//! The list is an `IAttributeList` the binding builds and lends for the call. It owns its data and borrows
-//! nothing from the app, so a plugin that keeps it (the header invites it: "do not forget to call addRef () if
-//! you want to keep this list") goes on reading what the call gave it. A list the plugin holds is parked and
-//! never freed while the module lives (nor taken back or changed); one it let go is parked inert and armed
-//! again by the next context, so a plugin that keeps nothing costs one list.
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use tutti_vst3::ext::channel_context::ChannelContext;
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//!
-//! fn name_the_channel(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_vst3::Error> {
-//!     if let Some(mut context) = plugin.channel_context() {
-//!         context.set(&ChannelContext::new().with_name("Lead Vocal"))?;
-//!     }
-//!     Ok(())
-//! }
-//! # let _ = name_the_channel;
-//! ```
-//!
-//! # Errors
-//!
-//! [`ErrorKind::InvalidInput`], without calling the plugin, for a text with a NUL; for an answer other than
-//! `kResultOk` the kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`; see
-//! [`Error`]). Every error is "give the channel context".
-//!
-//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
-//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-
 use std::ffi::CString;
 use std::fmt;
 use std::marker::PhantomData;
@@ -223,7 +185,7 @@ impl ChannelContext {
 }
 
 /// The plugin's channel context (`IInfoListener`): the view
-/// [`Plugin::channel_context`](crate::plugin::Plugin::channel_context) gives. The module docs are the guide.
+/// [`Plugin::channel_context`](crate::Plugin::channel_context) gives. The module docs are the guide.
 ///
 /// The call is `[UI-thread & (Initialized | Connected | Setup Done | Activated | Processing)]`, and the view is
 /// `!Send`.

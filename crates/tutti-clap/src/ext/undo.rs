@@ -1,74 +1,3 @@
-//! `undo.h` (draft, `clap.undo/4`): a plugin's undo history merged into the host's.
-//!
-//! A plugin that edits its own state (a sampler cutting a sample, a sequencer drawing a note) has changes
-//! the user expects to undo with the host's undo command, in order with the host's own. This is a draft: it
-//! may change in any CLAP release.
-//!
-//! Three extensions make it up:
-//!
-//! - `clap.undo/4`, the host's: the plugin reports each change and may ask for an undo or a redo. It
-//!   reaches the app as [`UndoEvent`]s in [`HostEvent::Undo`](crate::host::HostEvent::Undo).
-//! - `clap.undo_delta/4`, the plugin's, [`PluginUndoDelta`]: the plugin describes the deltas it gives and
-//!   takes, and applies one when the host undoes or redoes.
-//! - `clap.undo_context/4`, the plugin's, [`PluginUndoContext`]: the host tells the plugin whether an undo
-//!   or a redo is possible and what it is called, so the plugin can show it. The plugin subscribes first.
-//!
-//! # The host's duty
-//!
-//! Offer `clap.undo/4` with [`HostExtensions::UNDO`](crate::host::HostExtensions::UNDO) in
-//! [`Host::with_extensions`](crate::host::Host::with_extensions), then read [`HostEvent::Undo`](crate::host::HostEvent::Undo)
-//! from [`Plugin::host_events`](crate::plugin::Plugin::host_events), in order, on the main thread:
-//!
-//! - [`BeginChange`](UndoEvent::BeginChange): a long change (a drag) starts. Until a
-//!   [`ChangeMade`](UndoEvent::ChangeMade) or a [`CancelChange`](UndoEvent::CancelChange) the app does not
-//!   undo or redo.
-//! - [`ChangeMade`](UndoEvent::ChangeMade): record an undo step named for the user. The plugin state saved
-//!   now includes the change. With no [`Delta`] the app takes a snapshot of the plugin's state (save it
-//!   before and after); with one it keeps the bytes and the plugin's [`UndoDeltaProperties`] format.
-//! - [`RequestUndo`](UndoEvent::RequestUndo) and [`RequestRedo`](UndoEvent::RequestRedo): do what the host's
-//!   own undo and redo do. Undoing a step of a delta is [`PluginUndoDelta::undo`]; of a snapshot, a state
-//!   load.
-//! - [`WantsContextUpdates`](UndoEvent::WantsContextUpdates): the plugin subscribed or unsubscribed from the
-//!   context. While it is subscribed the app calls [`PluginUndoContext`] as its undo history changes.
-//!
-//! The events share the bounded host-event queue
-//! ([`Host::with_command_capacity`](crate::host::Host::with_command_capacity)), and a change's name and
-//! delta together are bounded by
-//! [`Host::with_max_message_bytes`](crate::host::Host::with_max_message_bytes): what either refuses is
-//! counted in [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost).
-//!
-//! # Errors
-//!
-//! [`ErrorKind::Refused`] is the plugin declining a delta, or a context call before the plugin subscribed;
-//! [`ErrorKind::Malformed`] is a plugin that lacks a function the extension promises;
-//! [`ErrorKind::InvalidInput`] is a name with a NUL, and the plugin is not called.
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use tutti_clap::ext::undo::UndoEvent;
-//! use tutti_clap::host::HostEvent;
-//! use tutti_clap::plugin::{Inactive, Plugin};
-//!
-//! // Keep a stack of step names and tell a subscribed plugin what the next undo is.
-//! fn track(plugin: &mut Plugin<Inactive>, steps: &mut Vec<String>) -> Result<(), tutti_clap::Error> {
-//!     let mut changed = false;
-//!     for event in plugin.host_events() {
-//!         if let HostEvent::Undo(UndoEvent::ChangeMade { name, .. }) = event {
-//!             steps.push(name);
-//!             changed = true;
-//!         }
-//!     }
-//!     if changed && let Some(mut context) = plugin.undo_context() {
-//!         // Refused until the plugin sent `WantsContextUpdates(true)`.
-//!         let _ = context.set_can_undo(true);
-//!         let _ = context.set_undo_name(steps.last().map(String::as_str));
-//!     }
-//!     Ok(())
-//! }
-//! # let _ = track;
-//! ```
-
 use std::ffi::CString;
 use std::fmt;
 use std::marker::PhantomData;
@@ -100,7 +29,7 @@ pub struct Delta {
 /// What a plugin asked of the host's undo history, in order: [`HostEvent::Undo`] carries one. The module
 /// page says what the app does for each.
 ///
-/// [`HostEvent::Undo`]: crate::host::HostEvent::Undo
+/// [`HostEvent::Undo`]: crate::HostEvent::Undo
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum UndoEvent {

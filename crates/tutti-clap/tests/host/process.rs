@@ -1,14 +1,11 @@
 //! `process`: what the plugin saw is exactly what the host passed, and every refusal comes before the call.
 
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
-use tutti_clap::ErrorKind;
-use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput, ConstantMask};
-use tutti_clap::events::{
-    BeatsTimeline, LoopRange, SecondsTimeline, SignatureNumber, Tempo, TimeSignature, Transport,
+use tutti_clap::{
+    Active, AudioBuffer, AudioBufferMut, AudioInput, AudioThread, BEATTIME_FACTOR, BeatsTimeline,
+    ConstantMask, ErrorKind, LoopRange, Plugin, Process, ProcessStatus, Processor, SECTIME_FACTOR,
+    SecondsTimeline, SignatureNumber, Tempo, TimeSignature, Transport,
 };
-use tutti_clap::fixedpoint::{BEATTIME_FACTOR, SECTIME_FACTOR};
-use tutti_clap::plugin::{Active, AudioThread, Plugin, Processor};
-use tutti_clap::process::{Process, ProcessStatus};
 use tutti_clap_test_plugin::{fault, kind};
 use tutti_units::Samples;
 use tutti_units::{Beat, Bpm, Frame, Seconds};

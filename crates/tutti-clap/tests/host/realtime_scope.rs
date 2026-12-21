@@ -8,8 +8,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tutti_clap::ext::thread_pool::HostThreadPool;
-use tutti_clap::plugin::InstanceId;
+use tutti_clap::{HostThreadPool, InstanceId};
 use tutti_clap_test_plugin::{mode, op};
 use tutti_rt_scope::RealtimeScope;
 
@@ -23,7 +22,7 @@ struct Seen {
     outside: AtomicU32,
 }
 
-fn watching() -> (Arc<Seen>, tutti_clap::host::Host) {
+fn watching() -> (Arc<Seen>, tutti_clap::Host) {
     let seen = Arc::new(Seen::default());
     let counted = Arc::clone(&seen);
     let host = host().with_notify(move |_| {

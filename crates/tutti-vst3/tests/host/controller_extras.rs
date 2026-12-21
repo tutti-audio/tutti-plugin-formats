@@ -5,15 +5,11 @@ use std::io::Cursor;
 use std::num::NonZeroU32;
 
 use tutti_param::ParamId;
-use tutti_vst3::ErrorKind;
-use tutti_vst3::color::Rgba8;
-use tutti_vst3::ext::automation_state::AutomationState;
-use tutti_vst3::ext::channel_context::{ChannelContext, ChannelPluginLocation};
-use tutti_vst3::ext::param_names::function_name;
-use tutti_vst3::ext::prefetch::Prefetchable;
-use tutti_vst3::ext::representation::RepresentationInfo;
-use tutti_vst3::id::UnitId;
-use tutti_vst3::plugin::{Inactive, Plugin};
+use tutti_vst3::{
+    AutomationState, ChannelContext, ChannelPluginLocation, ErrorKind,
+    FUNCTION_NAME_COMP_GAIN_REDUCTION, FUNCTION_NAME_DRY_WET_MIX, FUNCTION_NAME_RANDOMIZE,
+    Inactive, Plugin, Prefetchable, RepresentationInfo, UnitId, color::Rgba8,
+};
 use tutti_vst3_sys::Steinberg::kResultOk;
 use tutti_vst3_test_plugin::{
     GAIN_CLASS, INSTRUMENT_CLASS, Record, extra_call, extra_ext, extra_fault, kind,
@@ -350,24 +346,24 @@ fn a_parameter_is_found_by_its_function_in_its_unit() {
     let view = p.param_function().unwrap();
     let unit = |n| UnitId::new(n).unwrap();
     assert_eq!(
-        view.param_for_function(UnitId::ROOT, function_name::COMP_GAIN_REDUCTION)
+        view.param_for_function(UnitId::ROOT, FUNCTION_NAME_COMP_GAIN_REDUCTION)
             .unwrap(),
         ParamId::new(9)
     );
     assert_eq!(
-        view.param_for_function(unit(1), function_name::DRY_WET_MIX)
+        view.param_for_function(unit(1), FUNCTION_NAME_DRY_WET_MIX)
             .unwrap(),
         ParamId::new(17)
     );
     assert_eq!(
-        view.param_for_function(unit(2), function_name::DRY_WET_MIX)
+        view.param_for_function(unit(2), FUNCTION_NAME_DRY_WET_MIX)
             .unwrap_err()
             .kind(),
         ErrorKind::Refused,
         "kResultFalse"
     );
     let e = view
-        .param_for_function(UnitId::ROOT, function_name::RANDOMIZE)
+        .param_for_function(UnitId::ROOT, FUNCTION_NAME_RANDOMIZE)
         .unwrap_err();
     assert_eq!(
         (call_of(&e), e.kind()),
@@ -399,7 +395,7 @@ fn a_parameter_id_the_host_owns_is_malformed_in_both() {
     let e = p
         .param_function()
         .unwrap()
-        .param_for_function(UnitId::new(1).unwrap(), function_name::DRY_WET_MIX)
+        .param_for_function(UnitId::new(1).unwrap(), FUNCTION_NAME_DRY_WET_MIX)
         .unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Malformed);
     let (_lib, mut p) = with(extra_ext::REMAP, extra_fault::REMAP_ID_HIGH);

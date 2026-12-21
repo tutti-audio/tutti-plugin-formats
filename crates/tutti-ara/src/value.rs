@@ -1,5 +1,3 @@
-//! Value types: ids, ranges the spec states as types, time ranges, flags and the channel arrangement.
-
 use std::fmt;
 use std::marker::PhantomData;
 

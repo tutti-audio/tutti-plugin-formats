@@ -2,16 +2,11 @@
 
 use clap_sys::ext::params::CLAP_EXT_PARAMS;
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
-use tutti_clap::audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput};
-use tutti_clap::events::EventCapacity;
-use tutti_clap::events::{
-    Event, EventBody, Expression, NoteAddress, NoteExpression, ParamMod, ParamValue, Tempo,
-    Transport,
+use tutti_clap::{
+    AudioBuffer, AudioBufferMut, AudioInput, AudioThread, Direction, Event, EventBody,
+    EventCapacity, Expression, NoteAddress, NoteExpression, OutEvents, ParamMod, ParamValue,
+    Process, SampleSize, Tempo, Transport,
 };
-use tutti_clap::ext::audio_ports::Direction;
-use tutti_clap::ext::audio_ports_activation::SampleSize;
-use tutti_clap::plugin::AudioThread;
-use tutti_clap::process::{OutEvents, Process};
 use tutti_clap_test_plugin::fault;
 use tutti_events::{Events, Timed};
 use tutti_param::ParamId;

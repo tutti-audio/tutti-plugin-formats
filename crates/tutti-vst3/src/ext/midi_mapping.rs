@@ -1,67 +1,3 @@
-//! `IMidiMapping`, `IMidiMapping2`, `IMidiLearn` and `IMidiLearn2`: which MIDI controller drives which
-//! parameter, and the live MIDI input a plugin may learn from.
-//!
-//! VST 3 has no MIDI controller events: a host turns a controller message into a change of the parameter the
-//! plugin names for it. The plugin names them through [`PluginMidiMapping`]: [`assignment`] asks `IMidiMapping`
-//! for one controller of one channel; [`midi1_assignments`] and [`midi2_assignments`] ask `IMidiMapping2` (VST
-//! 3.8.0) to list every assignment (MIDI 1.0 controllers, and MIDI 2.0 registered and assignable controllers).
-//! Each call needs its own interface and is [`ErrorKind::Unsupported`] without it: a MIDI 2.0 capable host asks
-//! for the 3.8.0 interface first and falls back to the old one, and [`kind`] says which the plugin has.
-//!
-//! [`PluginMidiLearn`] is the other way: the host tells the plugin about live controller input, so that the plugin
-//! can assign a parameter to it. The plugin answers with
-//! [`RestartFlags::MIDI_CC_ASSIGNMENT_CHANGED`](crate::host::RestartFlags::MIDI_CC_ASSIGNMENT_CHANGED); the app
-//! then asks for
-//! the assignments again.
-//!
-//! # Values from the plugin
-//!
-//! A parameter id above `0x7FFFFFFF` is [`ErrorKind::Malformed`] wherever it comes. In an assignment list a
-//! negative bus index, a channel above 15 or (MIDI 1.0) a controller number outside `0..130` is too. The lists
-//! come from one call that fills a buffer the host sized, and each entry is an item of its own: an entry that
-//! breaks a rule is that item's `Err` and the iterator goes on, so a caller that wants every readable
-//! assignment skips the errors. A count above 1,048,576 (2^20) is [`ErrorKind::Malformed`] for the whole call.
-//!
-//! # Errors
-//!
-//! Calls fail with "read the MIDI mapping" or "send live MIDI input to the plugin". [`ErrorKind::Unsupported`] is a
-//! call whose interface the plugin does not have (it has the other generation), [`ErrorKind::InvalidInput`]
-//! the app's argument (a bus or channel that does not fit the header's `int32` and `int16`), and a plugin's
-//! answer other than `kResultOk` is the kind its `tresult` names ([`ErrorKind::Refused`] for `kInvalidArgument`
-//! and `kInternalError`; see [`Error`]).
-//!
-//! # Examples
-//!
-//! The parameter a plugin drives with pitch bend, and every readable MIDI 1.0 assignment of a plugin that has
-//! the 3.8.0 interface:
-//!
-//! ```no_run
-//! use tutti_vst3::bus::Direction;
-//! use tutti_vst3::events::BusChannel;
-//! use tutti_vst3::ext::midi_mapping::CtrlNumber;
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//!
-//! fn pitch_bend_param(plugin: &mut Plugin<Inactive>) -> Option<tutti_param::ParamId> {
-//!     let map = plugin.midi_mapping()?;
-//!     map.assignment(0, BusChannel::new(0), CtrlNumber::PITCH_BEND).ok()
-//! }
-//!
-//! fn readable(plugin: &mut Plugin<Inactive>) -> Result<usize, tutti_vst3::Error> {
-//!     let Some(map) = plugin.midi_mapping() else { return Ok(0) };
-//!     Ok(map.midi1_assignments(Direction::Input)?.filter_map(Result::ok).count())
-//! }
-//! # let _ = (pitch_bend_param, readable);
-//! ```
-//!
-//! [`assignment`]: PluginMidiMapping::assignment
-//! [`midi1_assignments`]: PluginMidiMapping::midi1_assignments
-//! [`midi2_assignments`]: PluginMidiMapping::midi2_assignments
-//! [`kind`]: PluginMidiMapping::kind
-//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
-//! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
-//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
-//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-
 use std::fmt;
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
@@ -91,7 +27,7 @@ use crate::tresult::{Reading, only_ok, read, refusal};
 /// 128 controllers and past them the channel pressure and the pitch bend (`ivstmidicontrollers.h`).
 ///
 /// The numbers from `kCtrlProgramChange` (130) on are "extra for kLegacyMIDICCOutEvent": a mapping never
-/// carries them, so they are the constants of [`LegacyMidiCcOut`](crate::events::LegacyMidiCcOut), and the
+/// carries them, so they are the constants of [`LegacyMidiCcOut`](crate::LegacyMidiCcOut), and the
 /// validator calls a plugin's answer for one "a wrong ControllerNumbers value (bigger than the max)".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
 #[unit(range(min = 0, max = 129))]
@@ -282,7 +218,7 @@ fn param_of(raw: u32) -> Result<ParamId, Error> {
 }
 
 /// The MIDI mapping of the plugin (`IMidiMapping` and `IMidiMapping2`): the view
-/// [`Plugin::midi_mapping`](crate::plugin::Plugin::midi_mapping) gives. The module docs are the guide.
+/// [`Plugin::midi_mapping`](crate::Plugin::midi_mapping) gives. The module docs are the guide.
 ///
 /// Every call is `[UI-thread & Connected]`, and the view is `!Send`.
 pub struct PluginMidiMapping<'a, C> {
@@ -524,7 +460,7 @@ impl ExactSizeIterator for Midi2Assignments {}
 impl FusedIterator for Midi2Assignments {}
 
 /// The MIDI learn of the plugin (`IMidiLearn` and `IMidiLearn2`): the view
-/// [`Plugin::midi_learn`](crate::plugin::Plugin::midi_learn) gives.
+/// [`Plugin::midi_learn`](crate::Plugin::midi_learn) gives.
 ///
 /// Every call is `[UI-thread & (Initialized | Connected)]`, and the view is `!Send`.
 pub struct PluginMidiLearn<'a, C> {

@@ -4,18 +4,14 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use tutti_clap::ErrorKind;
-use tutti_clap::ext::audio_ports::PortType;
-use tutti_clap::ext::track_info::TrackInfo;
-use tutti_clap::host::HostExtensions;
-use tutti_clap::plugin::Processor;
+use tutti_clap::{ErrorKind, HostExtensions, PortType, Processor, TrackInfo};
 use tutti_clap_test_plugin::op;
 use tutti_units::Losses;
 
 use crate::fixture::{INSTRUMENT, Lib, activate, host, make_with};
 use crate::host_side::everything;
 
-fn timers_host() -> tutti_clap::host::Host {
+fn timers_host() -> tutti_clap::Host {
     host().with_extensions(HostExtensions::TIMER_SUPPORT | HostExtensions::POSIX_FD_SUPPORT)
 }
 
@@ -37,7 +33,7 @@ fn while_the_app_holds_the_timers_the_plugins_registrations_are_refused_and_coun
     assert_eq!(plugin.counts().host_events_lost, Losses::ZERO);
     assert_eq!(
         plugin.take_notices().changed,
-        tutti_clap::host::Changed::empty(),
+        tutti_clap::Changed::empty(),
         "a refusal changed nothing"
     );
     let second = lib.host_call(1, op::TIMER_REGISTER, 10);
@@ -51,7 +47,7 @@ fn while_the_app_holds_the_timers_the_plugins_registrations_are_refused_and_coun
 #[cfg(unix)]
 #[test]
 fn while_the_app_holds_the_descriptors_the_plugins_changes_are_refused_and_counted() {
-    use tutti_clap::ext::posix_fd_support::PosixFdFlags;
+    use tutti_clap::PosixFdFlags;
 
     let lib = Lib::plain();
     let plugin = make_with(&lib, &timers_host(), INSTRUMENT, None);

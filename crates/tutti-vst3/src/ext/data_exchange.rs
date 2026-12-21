@@ -1,152 +1,3 @@
-//! `IDataExchangeHandler` and `IDataExchangeReceiver` (`ivstdataexchange.h`): blocks of data the plugin's
-//! audio processor sends to its edit controller without the main thread in between.
-//!
-//! The header makes the host the carrier: the processor *opens a queue* of fixed-size blocks, *locks* a block
-//! in its `process` call, fills it, and *frees* it to send (or discard) it; the host later hands the sent
-//! blocks to the controller's `IDataExchangeReceiver`. The binding is the host of that exchange. The app does
-//! not read the blocks (they are the plugin's own, between its two halves). What the app does is:
-//!
-//! 1. **offer it**: [`HostExtensions::DATA_EXCHANGE`](crate::host::HostExtensions::DATA_EXCHANGE) (and,
-//!    optionally, [`Host::with_data_exchange_limit`]). Without it the host context does not answer
-//!    `queryInterface` for `IDataExchangeHandler`, which is the signal the SDK's own helper
-//!    (`DataExchangeHandler`) takes to send its blocks as `IMessage`s instead (see below);
-//! 2. **drive the delivery**: the binding starts no thread. When a plugin sent a block,
-//!    [`Changed::DATA_BLOCKS`] is raised and the [`with_notify`](crate::host::Host::with_notify) wake runs: on
-//!    the audio thread that sent the block, so the closure must not allocate, lock or wait, and once per drain
-//!    of [`Plugin::take_notices`] however many blocks were sent. The app then calls [`Plugin::dispatch_data`]
-//!    on the main thread, which hands the waiting blocks of every queue whose receiver asked for the main
-//!    thread to that receiver, and, for a queue whose receiver asked for a background thread,
-//!    [`Plugin::data_job`], whose [`DataJob`] the app runs on a thread of its choice.
-//!
-//! # Threads
-//!
-//! | Call | Thread | What the binding does |
-//! |---|---|---|
-//! | `openQueue`, `closeQueue` | main thread, plugin not active | anywhere else: `kResultFalse`, counted in [`Counts::wrong_thread_calls`] (a thread) or [`Counts::data_requests_lost`] (an active plugin) |
-//! | `lockBlock`, `freeBlock` | the thread that holds the plugin's audio-thread role | wait-free, no allocation, no lock (a sending `freeBlock` also runs the app's wake); from another thread: `kResultFalse`, counted in [`Counts::wrong_thread_calls`] |
-//! | `queueOpened`, `queueClosed` | main thread | called inside `openQueue` and `closeQueue` |
-//! | `onDataExchangeBlocksReceived` | main thread, or the thread that runs a [`DataJob`] when `queueOpened` asked for it | under the queue's delivery lock |
-//!
-//! "Not active" is from the plugin's point of view: the plugin may open a queue anywhere before `setActive(true)`
-//! answered (including inside it, as the SDK's helper does), and close it anywhere after `setActive(false)` was
-//! called (including inside it).
-//!
-//! # Queues
-//!
-//! `openQueue(processor, blockSize, numBlocks, alignment, userContextID, &id)` is answered `kResultOk` with the
-//! queue's id (never `InvalidDataExchangeQueueID`) when:
-//!
-//! - the call is on the main thread and the plugin is not active;
-//! - the plugin's edit controller (the component itself in a single-component plugin) answers
-//!   `IDataExchangeReceiver`; `processor` is not null and is otherwise not compared with anything (this host has
-//!   one plugin per context, and any face of the plugin's processor object is as good as another);
-//! - `blockSize` and `numBlocks` are at least 1, `numBlocks` is at most [`MAX_BLOCKS`], `alignment` is 0 (the
-//!   platform default, [`DEFAULT_ALIGNMENT`]) or a power of two of at most [`MAX_ALIGNMENT`], and `id` is
-//!   not null: otherwise the call is *malformed* (`kInvalidArgument`);
-//! - the app's limit holds: the memory of the queue (each block padded to the alignment, times `numBlocks`)
-//!   at most [`DataExchangeLimit::bytes`] and fewer than [`DataExchangeLimit::queues`] queues open: otherwise
-//!   the call is *refused* (`kOutOfMemory`).
-//!
-//! Every block is allocated and zeroed when the queue opens, `alignment`-aligned, and never moves or grows. The
-//! receiver's `queueOpened` is called before the call answers; its answer decides whether the blocks are
-//! delivered on the main thread (the default) or a background thread.
-//!
-//! `lockBlock` answers `kResultOk` with a free block or `kOutOfMemory` when every block is locked or waiting
-//! for its delivery (counted in [`Counts::data_blocks_lost`]); `freeBlock(.., true)` queues the block for the
-//! receiver, and `freeBlock(.., false)` discards it. A block id that is not locked (freed twice, never locked,
-//! out of range) is *malformed* (`kResultFalse`); an unknown queue is `kInvalidArgument`. After a block is
-//! delivered it is free again: the receiver's pointer is valid only inside the call.
-//!
-//! A queue's id is valid from `openQueue` to `closeQueue`: the first free id is given out, so a queue opened
-//! after another closed may get the same id (as in the SDK's reference host), and a `closeQueue` of an id
-//! the plugin has already closed closes whatever queue has it now.
-//!
-//! `closeQueue` calls `queueClosed`, then frees the queue: a block the plugin still holds locked is made
-//! invalid, as the header says. A queue the plugin leaves open when the [`Plugin`] ends is closed by the
-//! binding **without** calling `queueClosed` (the plugin's objects are being terminated).
-//!
-//! # Delivery and `deactivate`
-//!
-//! The header promises that "all blocks are sent before the plug-in is deactivated". [`Plugin::deactivate`]
-//! therefore delivers every block that is still waiting, of every queue, on the calling thread, **before**
-//! `setActive(false)` and with `onBackgroundThread` false even for a background queue (a job the app has not
-//! run cannot be awaited without a thread; the plugin sees the blocks on the main thread then). A [`DataJob`]
-//! made before the deactivation and run after it finds nothing: the blocks were delivered already.
-//!
-//! A job holds the [`Module`] (the library cannot unload under it) and the queues, and
-//! no reference into the plugin: the receiver pointers are released on the main thread, when a queue closes or
-//! the plugin ends, never by a job. A job that runs after its queue closed delivers nothing. A job may hold the
-//! last reference to a queue, and then frees its blocks when it drops, on the thread that drops it: never
-//! drop one on the audio thread.
-//!
-//! # When the host does not offer it
-//!
-//! A plugin whose host context has no `IDataExchangeHandler` (the SDK's `DataExchangeHandler` helper checks
-//! with `queryInterface`) falls back to `IMessage`: the processor makes `DataExchange` messages with a
-//! `UserContextID` and a `Data` binary attribute, and sends them to its controller through `IConnectionPoint`
-//! from a timer on the main thread, announced by `DataExchangeQueueOpened` and `DataExchangeQueueClosed`
-//! messages. The binding carries those messages between the two halves like any other
-//! ([`messaging`](crate::ext::messaging)): the app **does not see them**, no [`Changed::DATA_BLOCKS`] is
-//! raised, [`Plugin::dispatch_data`] returns nothing and no counter moves. What the app must provide is
-//! what the plugin's timer needs: on Linux, [`RunLoop`](crate::ext::run_loop::RunLoop) with
-//! [`HostExtensions::RUN_LOOP`](crate::host::HostExtensions::RUN_LOOP). A message is made on the main thread
-//! only (`createInstance` from another thread is refused and counted in [`Counts::wrong_thread_calls`]), which is why
-//! the SDK's helper sends from a timer.
-//!
-//! | Host | The plugin sends | The app sees |
-//! |---|---|---|
-//! | offers `DATA_EXCHANGE` | blocks through `lockBlock`/`freeBlock` | [`Changed::DATA_BLOCKS`], then [`Plugin::dispatch_data`] / [`Plugin::data_job`]; the counters; [`Plugin::data_queues`] |
-//! | does not | `IMessage`s through its connection | nothing; the run loop's timers |
-//!
-//! # Counters
-//!
-//! All cumulative and never reset: [`Counts::data_requests_lost`] (a well-formed call the binding declined: an
-//! active plugin, the limit, no receiver, or a `closeQueue` from inside its own queue's delivery),
-//! [`Counts::malformed_data_calls`] (a call that broke the header: an unknown queue, a block freed twice, a size of
-//! 0, a null out-parameter), [`Counts::data_blocks_lost`] (a `lockBlock` that found no free block) and, for a
-//! call from the wrong thread, [`Counts::wrong_thread_calls`].
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use tutti_vst3::ext::data_exchange::DataExchangeLimit;
-//! use tutti_vst3::host::{Changed, Host, HostExtensions};
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//!
-//! # fn demo(main: tutti_vst3::tutti_rt_main_thread::MainThreadMarker) -> Result<(), tutti_vst3::Error> {
-//! // Offer the exchange, with room for 4 queues of 1 MiB each.
-//! let host = Host::new(main, "my host")?
-//!     .with_extensions(HostExtensions::DATA_EXCHANGE)
-//!     .with_data_exchange_limit(DataExchangeLimit::new(1 << 20, 4));
-//! # let _ = host;
-//! # Ok(()) }
-//!
-//! // On the main thread, when the wake says a plugin raised something:
-//! fn on_wake(plugin: &mut Plugin<Inactive>) {
-//!     if plugin.take_notices().changed.contains(Changed::DATA_BLOCKS) {
-//!         let delivered = plugin.dispatch_data();
-//!         println!("{} blocks in {} queues", delivered.blocks, delivered.queues);
-//!         if let Some(job) = plugin.data_job() {
-//!             // Any thread of the app's choice:
-//!             std::thread::spawn(move || job.run());
-//!         }
-//!     }
-//! }
-//! # let _ = on_wake;
-//! ```
-//!
-//! [`Changed::DATA_BLOCKS`]: crate::host::Changed::DATA_BLOCKS
-//! [`Plugin`]: crate::plugin::Plugin
-//! [`Plugin::deactivate`]: crate::plugin::Plugin::deactivate
-//! [`Plugin::dispatch_data`]: crate::plugin::Plugin::dispatch_data
-//! [`Plugin::data_job`]: crate::plugin::Plugin::data_job
-//! [`Plugin::data_queues`]: crate::plugin::Plugin::data_queues
-//! [`Counts::data_requests_lost`]: crate::plugin::Counts::data_requests_lost
-//! [`Counts::malformed_data_calls`]: crate::plugin::Counts::malformed_data_calls
-//! [`Counts::data_blocks_lost`]: crate::plugin::Counts::data_blocks_lost
-//! [`Counts::wrong_thread_calls`]: crate::plugin::Counts::wrong_thread_calls
-//! [`Plugin::take_notices`]: crate::plugin::Plugin::take_notices
-
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -170,7 +21,7 @@ pub const DEFAULT_ALIGNMENT: u32 = 16;
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::ext::data_exchange::DataExchangeLimit;
+/// use tutti_vst3::DataExchangeLimit;
 ///
 /// let limit = DataExchangeLimit::new(1 << 16, 2).with_queues(3);
 /// assert_eq!((limit.bytes, limit.queues), (1 << 16, 3));
@@ -223,7 +74,7 @@ impl Default for DataExchangeLimit {
 impl Host {
     /// Sets what a plugin may open through the data exchange (the default is
     /// [`DataExchangeLimit::default`]). It has an effect only when
-    /// [`HostExtensions::DATA_EXCHANGE`](crate::host::HostExtensions::DATA_EXCHANGE) is offered.
+    /// [`HostExtensions::DATA_EXCHANGE`](crate::HostExtensions::DATA_EXCHANGE) is offered.
     #[must_use]
     pub fn with_data_exchange_limit(mut self, limit: DataExchangeLimit) -> Host {
         self.data_exchange_limit = limit;
@@ -268,14 +119,14 @@ pub struct DataQueueInfo {
     /// The alignment of each block, in bytes.
     pub alignment: u32,
     /// Whether the receiver asked for its blocks on a background thread: the app runs a [`DataJob`] for
-    /// them ([`Plugin::data_job`](crate::plugin::Plugin::data_job)); the others are delivered by
-    /// [`Plugin::dispatch_data`](crate::plugin::Plugin::dispatch_data).
+    /// them ([`Plugin::data_job`](crate::Plugin::data_job)); the others are delivered by
+    /// [`Plugin::dispatch_data`](crate::Plugin::dispatch_data).
     pub background: bool,
     /// How many blocks were sent and wait for their delivery.
     pub pending: usize,
 }
 
-/// The open queues of a plugin, by id: [`Plugin::data_queues`](crate::plugin::Plugin::data_queues).
+/// The open queues of a plugin, by id: [`Plugin::data_queues`](crate::Plugin::data_queues).
 ///
 /// Not fused: a queue the plugin opens after the iterator ended has an id past the ones it walked, so `next`
 /// can answer `Some` after a `None`. Its length is unknown (the lower bound is 0).
@@ -341,7 +192,7 @@ impl DataDispatch {
 
 /// The delivery of the blocks a background queue's receiver asked to get off the main thread: an inert value
 /// the app runs ([`run`](Self::run)) on a thread of its choice.
-/// [`Plugin::data_job`](crate::plugin::Plugin::data_job) makes it.
+/// [`Plugin::data_job`](crate::Plugin::data_job) makes it.
 ///
 /// It is `Send`. It holds the library (it cannot unload under a job that has not run) and the queues it
 /// delivers, and no reference into the plugin: a job that runs after its queue closed, after the plugin was

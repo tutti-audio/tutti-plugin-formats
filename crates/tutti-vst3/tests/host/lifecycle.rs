@@ -3,8 +3,7 @@
 
 use std::sync::mpsc;
 
-use tutti_vst3::process::ProcessMode;
-use tutti_vst3::{Error, ErrorKind};
+use tutti_vst3::{Error, ErrorKind, ProcessMode};
 use tutti_vst3_sys::Steinberg::{
     kInternalError, kInvalidArgument, kNotImplemented, kNotInitialized, kOutOfMemory, kResultFalse,
     kResultOk,
@@ -245,8 +244,8 @@ fn a_refused_setactive_true_returns_the_plugin_set_up_and_it_can_try_again() {
 #[test]
 fn an_activation_capacity_beyond_what_the_binding_reserves_is_refused_before_the_plugin_is_called()
 {
-    use tutti_vst3::events::EventCapacity;
-    use tutti_vst3::param_changes::ChangeCapacity;
+    use tutti_vst3::ChangeCapacity;
+    use tutti_vst3::EventCapacity;
     let lib = Lib::new();
     let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
     let _ = lib.records();
@@ -285,7 +284,7 @@ fn a_refused_setactive_false_still_yields_the_plugin_set_up_and_counts_the_refus
     assert_eq!(plugin.take_notices().deactivate_refused, None);
     // The activation is over whatever the plugin said: the processor is gone, the plugin is `SetUp`.
     assert_eq!(processor.enter().unwrap_err().kind(), ErrorKind::Gone);
-    let _: tutti_vst3::plugin::Plugin<tutti_vst3::plugin::SetUp> = plugin;
+    let _: tutti_vst3::Plugin<tutti_vst3::SetUp> = plugin;
 }
 
 #[test]
@@ -872,10 +871,10 @@ fn a_close_that_did_not_happen_names_its_cause_once_and_gives_the_plugin_back() 
     assert_eq!(error.kind(), ErrorKind::Busy);
     std::mem::forget(plugin);
     // `?` in a function returning `Error` converts it (dropping the plugin).
-    fn convert<S: tutti_vst3::plugin::State>(failed: tutti_vst3::Failed<S>) -> Error {
+    fn convert<S: tutti_vst3::State>(failed: tutti_vst3::Failed<S>) -> Error {
         failed.into()
     }
-    let _ = convert::<tutti_vst3::plugin::Active>;
+    let _ = convert::<tutti_vst3::Active>;
 }
 
 #[test]
@@ -903,7 +902,7 @@ fn a_two_component_plugin_whose_parts_lack_the_connection_interface_is_malformed
 
 #[test]
 fn an_interface_asked_for_by_id_is_a_counted_pointer_and_an_unknown_one_is_none() {
-    use tutti_vst3::id::InterfaceId;
+    use tutti_vst3::InterfaceId;
     let lib = Lib::new();
     let mut plugin = make(&lib, GAIN_CLASS);
     let processor = InterfaceId::from_bytes(

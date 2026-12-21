@@ -1,25 +1,3 @@
-//! `gain-adjustment-metering.h` (draft, `clap.gain-adjustment-metering/0`): the gain a plugin is applying.
-//!
-//! A compressor, limiter or gate reports how much it is turning the signal down (or up) so a host can draw
-//! a gain-reduction meter next to the strip. The host polls one number, in dB, as often as it paints. This
-//! is a draft: it may change in any CLAP release.
-//!
-//! # Using it
-//!
-//! 1. Take the view from the audio thread of an activation with
-//!    [`AudioThread::gain_adjustment_metering`](crate::plugin::AudioThread::gain_adjustment_metering):
-//!    `None` when the plugin has no such extension. The view exists in the [`Audio`] context only, so
-//!    `get` is `[audio-thread]` by construction.
-//! 2. Call [`get`](PluginGainAdjustmentMetering::get) after a block was processed and hand the number to
-//!    the thread that paints through a lock-free latest-value cell (an atomic `f64`, say): the audio thread
-//!    never waits.
-//!
-//! The host has no duty: the extension is the plugin's only, and there is no host flag or notice for it.
-//!
-//! The number is the plugin's raw answer. Zero is no adjustment (or a plugin that is not processing),
-//! negative is a reduction, positive an expansion. A plugin may answer a NaN or an infinity; the caller
-//! decides what to paint then.
-
 use std::marker::PhantomData;
 
 use clap_sys::ext::draft::gain_adjustment_metering::{
@@ -35,7 +13,7 @@ use crate::plugin::{Audio, PluginPtr};
 /// # Examples
 ///
 /// ```no_run
-/// # use tutti_clap::plugin::AudioThread;
+/// # use tutti_clap::AudioThread;
 /// # use tutti_units::Db;
 /// fn reduction(audio: &mut AudioThread<'_>) -> Option<Db> {
 ///     let db = audio.gain_adjustment_metering()?.get();

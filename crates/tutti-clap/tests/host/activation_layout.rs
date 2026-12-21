@@ -2,9 +2,7 @@
 //! pair the plugin did not declare.
 
 use tutti_buffers::{ChannelCount, PlanesMut};
-use tutti_clap::ErrorKind;
-use tutti_clap::audio_buffer::{AudioBufferMut, AudioInput};
-use tutti_clap::process::Process;
+use tutti_clap::{AudioBufferMut, AudioInput, ErrorKind, Process};
 use tutti_clap_test_plugin::{kind, ports_fault};
 use tutti_units::Samples;
 
@@ -12,8 +10,8 @@ use crate::fixture::{EFFECT, FRAMES, INSTRUMENT, Lib, activate, capacity, make};
 use crate::process::start_here;
 
 fn try_activate(
-    plugin: tutti_clap::plugin::Plugin<tutti_clap::plugin::Inactive>,
-) -> Result<(), tutti_clap::Failed<tutti_clap::plugin::Inactive>> {
+    plugin: tutti_clap::Plugin<tutti_clap::Inactive>,
+) -> Result<(), tutti_clap::Failed<tutti_clap::Inactive>> {
     plugin
         .activate(
             tutti_units::SampleRate::new(48_000.0).unwrap(),

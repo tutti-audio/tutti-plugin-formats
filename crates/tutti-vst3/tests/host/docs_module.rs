@@ -2,7 +2,7 @@
 
 #[cfg(unix)]
 use tutti_vst3::ErrorKind;
-use tutti_vst3::module::Module;
+use tutti_vst3::Module;
 
 use crate::fixture::{Lib, marker};
 

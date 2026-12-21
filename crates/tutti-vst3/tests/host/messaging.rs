@@ -1,7 +1,6 @@
 //! Messages the app sends to a plugin's halves, and replies a half sends from inside the call.
 
-use tutti_vst3::ErrorKind;
-use tutti_vst3::ext::messaging::{Attributes, Message, Side, Value};
+use tutti_vst3::{Attributes, ErrorKind, Message, Side, Value};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, Record, ext, fault, kind, role};
 
 use crate::fixture::{Lib, call_of, make};

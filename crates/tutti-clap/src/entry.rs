@@ -1,17 +1,3 @@
-//! `clap_plugin_entry` (entry.h): a loaded `.clap` library.
-//!
-//! A plugin library is native code that runs when it is loaded and whenever it is called: opening one trusts
-//! it to follow CLAP, as running any program does. [`Entry::open`] is safe on that understanding.
-//!
-//! The library is initialized once per file, however many [`Entry`] values and plugins share it: `init` runs
-//! when the first is opened and `deinit` when the last `Entry` and the last plugin made from it are gone,
-//! after which the library is unloaded. An [`Entry`] is `Send + Sync` and cheap to clone. On macOS the path may
-//! be a `.clap` bundle directory; elsewhere it is the library file.
-//!
-//! From an entry the app takes [`plugin_factory`](Entry::plugin_factory) (the plugins) and
-//! [`preset_discovery_factory`](Entry::preset_discovery_factory) (the presets), then creates a plugin with a
-//! [`Host`](crate::host::Host): see the [crate docs](crate#quick-start) for the whole path.
-
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
@@ -76,7 +62,7 @@ unsafe impl Sync for EntryData {}
 /// # Examples
 ///
 /// ```no_run
-/// use tutti_clap::entry::Entry;
+/// use tutti_clap::Entry;
 ///
 /// let entry = Entry::open("/usr/lib/clap/example.clap")?;
 /// let factory = entry.plugin_factory().expect("a plugin library has a plugin factory");
@@ -121,7 +107,7 @@ fn io_error(
 ///
 /// // A path that is not a bundle directory is the library.
 /// let file = Path::new("/no/such/dir/example.clap");
-/// assert_eq!(tutti_clap::entry::module_file(file), file);
+/// assert_eq!(tutti_clap::module_file(file), file);
 /// ```
 #[must_use]
 pub fn module_file(path: &Path) -> PathBuf {
@@ -146,8 +132,8 @@ pub fn module_file(path: &Path) -> PathBuf {
 ///
 /// ```
 /// use std::path::Path;
-/// use tutti_clap::entry::module_file_for;
-/// use tutti_clap::search::Os;
+/// use tutti_clap::module_file_for;
+/// use tutti_clap::Os;
 ///
 /// let bundle = Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap");
 /// assert_eq!(

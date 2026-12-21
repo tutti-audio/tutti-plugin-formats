@@ -1,8 +1,6 @@
 //! The claims of the parameter change guide (`tutti_vst3::param_changes`) that no other test pins.
 
-use tutti_vst3::ErrorKind;
-use tutti_vst3::param_changes::ChangeCapacity;
-use tutti_vst3::process::OutChanges;
+use tutti_vst3::{ChangeCapacity, ErrorKind, OutChanges};
 use tutti_vst3_test_plugin::{GAIN_CLASS, kind};
 
 use crate::blocks::{self, GAIN, Io, Opts, point, queue};

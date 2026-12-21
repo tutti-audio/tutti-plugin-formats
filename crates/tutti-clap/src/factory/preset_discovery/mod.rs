@@ -1,49 +1,3 @@
-//! `clap_preset_discovery_factory` (factory/preset-discovery.h): the presets a library offers.
-//!
-//! A host indexes presets through a [`Provider`]: it creates one from the [`PresetDiscoveryFactory`], runs
-//! [`init`](Provider::init) to learn what it declared (filetypes, locations, sound packs), then asks it for the
-//! metadata of each file with [`metadata`](Provider::metadata). The indexer and the metadata receiver are
-//! callbacks the host gives the provider; the binding builds them, collects what the provider declares, and
-//! passes the metadata on to a [`MetadataReceiver`].
-//!
-//! A provider's extension is reachable only after `init` (the header forbids the call before):
-//!
-//! ```compile_fail,E0599
-//! use tutti_clap::factory::preset_discovery::{Created, Provider};
-//!
-//! fn before_init(provider: &mut Provider<Created>) {
-//!     provider.raw_extension(c"example.extension");
-//! }
-//! ```
-//!
-//! and so is reading metadata:
-//!
-//! ```compile_fail,E0599
-//! use tutti_clap::factory::preset_discovery::{Created, MetadataReceiver, Provider};
-//! use tutti_clap::ext::preset_load::PresetLocation;
-//!
-//! fn before_init(provider: &mut Provider<Created>, receiver: &mut dyn MetadataReceiver) {
-//!     provider.metadata(PresetLocation::Plugin, receiver).ok();
-//! }
-//! ```
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use tutti_clap::entry::Entry;
-//! use tutti_clap::factory::preset_discovery::IndexerInfo;
-//!
-//! let entry = Entry::open("/usr/lib/clap/example.clap")?;
-//! let factory = entry.preset_discovery_factory().expect("a preset discovery factory");
-//! let indexer = IndexerInfo::new("my host");
-//! for descriptor in factory.descriptors() {
-//!     let descriptor = descriptor?;
-//!     let (_provider, declarations) = factory.create(&indexer, &descriptor.id)?.init()?;
-//!     println!("{}: {} locations", descriptor.name, declarations.locations.len());
-//! }
-//! # Ok::<(), tutti_clap::Error>(())
-//! ```
-
 mod indexer;
 mod metadata;
 
@@ -91,7 +45,7 @@ unsafe fn text<'a>(p: *const c_char) -> Result<Option<&'a str>, Utf8Error> {
 /// # Examples
 ///
 /// ```no_run
-/// # use tutti_clap::entry::Entry;
+/// # use tutti_clap::Entry;
 /// # let entry = Entry::open("/usr/lib/clap/example.clap")?;
 /// let factory = entry.preset_discovery_factory().unwrap();
 /// for descriptor in factory.descriptors() {
@@ -225,8 +179,8 @@ impl<'a> PresetDiscoveryFactory<'a> {
     /// # Examples
     ///
     /// ```no_run
-    /// use tutti_clap::entry::Entry;
-    /// use tutti_clap::factory::preset_discovery::IndexerInfo;
+    /// use tutti_clap::Entry;
+    /// use tutti_clap::IndexerInfo;
     ///
     /// let entry = Entry::open("/usr/lib/clap/example.clap")?;
     /// let factory = entry.preset_discovery_factory().expect("a preset discovery factory");
@@ -391,8 +345,8 @@ impl Provider<Created> {
     /// # Examples
     ///
     /// ```no_run
-    /// # use tutti_clap::entry::Entry;
-    /// # use tutti_clap::factory::preset_discovery::IndexerInfo;
+    /// # use tutti_clap::Entry;
+    /// # use tutti_clap::IndexerInfo;
     /// # let entry = Entry::open("/usr/lib/clap/example.clap")?;
     /// # let factory = entry.preset_discovery_factory().unwrap();
     /// # let indexer = IndexerInfo::new("my host");
@@ -450,10 +404,10 @@ impl Provider<Ready> {
     /// # Examples
     ///
     /// ```no_run
-    /// # use tutti_clap::entry::Entry;
-    /// # use tutti_clap::factory::preset_discovery::{IndexerInfo, MetadataReceiver};
+    /// # use tutti_clap::Entry;
+    /// # use tutti_clap::{IndexerInfo, MetadataReceiver};
     /// use std::path::Path;
-    /// use tutti_clap::ext::preset_load::PresetLocation;
+    /// use tutti_clap::PresetLocation;
     ///
     /// struct Names(Vec<String>);
     ///
@@ -539,8 +493,8 @@ impl Provider<Ready> {
     /// # Examples
     ///
     /// ```no_run
-    /// # use tutti_clap::entry::Entry;
-    /// # use tutti_clap::factory::preset_discovery::IndexerInfo;
+    /// # use tutti_clap::Entry;
+    /// # use tutti_clap::IndexerInfo;
     /// # let entry = Entry::open("/usr/lib/clap/example.clap")?;
     /// # let factory = entry.preset_discovery_factory().unwrap();
     /// # let indexer = IndexerInfo::new("my host");

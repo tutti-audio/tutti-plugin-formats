@@ -1,53 +1,3 @@
-//! `scratch-memory.h` (draft, `clap.scratch-memory/1`): memory the host lends a plugin for the length of one
-//! call, shared across plugins.
-//!
-//! A plugin that needs a large work buffer inside `process` (an FFT, a convolution block) would otherwise
-//! keep one per instance. With this extension it asks the host once, when it is activated, for the size it
-//! may need, and in each call it borrows that much memory that every plugin of the host shares. This is a
-//! draft: it may change in any CLAP release.
-//!
-//! # The host's duty
-//!
-//! Make a [`ScratchPool`] and offer it with [`Host::with_scratch`](crate::host::Host::with_scratch); the
-//! extension is then offered to every plugin made with that host, and the plugins share the pool. There is
-//! no [`HostExtensions`](crate::host::HostExtensions) flag and no event to read: the binding answers the
-//! plugin's `reserve` and `access` itself. Size the pool for the largest request a plugin may make
-//! (`bytes`, which a larger `reserve` is refused for) and the most threads that are inside a plugin call at
-//! once (`slots`: the audio thread, plus a thread-pool task for each worker).
-//!
-//! A `reserve` above the pool's size is answered false, and the plugin decides what it does without the
-//! memory. There is no plugin-side view to call: the reservation belongs to the plugin's `activate`, run by
-//! [`Plugin::activate`](crate::plugin::Plugin::activate) or a background activation.
-//!
-//! # What a plugin gets
-//!
-//! - `reserve` (`[main-thread & being-activated]`, so inside `activate`, or a background activation's
-//!   [`ActivateJob::run`](crate::ext::background_activation::ActivateJob::run)) answers true for a request
-//!   within the pool's size and false above it; the last call invalidates the ones before, a refused one
-//!   included, and deactivating releases the request. The `max_concurrency_hint` is not used: the pool's slot
-//!   count is the app's.
-//! - `access` (`[audio-thread]`) gives the calling thread a slot for the length of the plugin's call (one
-//!   `process`, or one thread-pool task): a slot is claimed with an atomic and released when the call
-//!   returns, with no allocation and no lock. A thread past the slot count, one outside such a call, and a
-//!   plugin that reserved nothing get null, which CLAP allows (scratch-memory.h).
-//!
-//! The memory is zeroed once when the pool is made; whatever a call leaves in it, the next may find.
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use tutti_clap::ext::scratch_memory::ScratchPool;
-//! use tutti_clap::host::Host;
-//! use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
-//!
-//! // One mebibyte of scratch for the audio thread and three thread-pool workers.
-//! fn host(main: MainThreadMarker) -> Result<Host, tutti_clap::Error> {
-//!     let pool = ScratchPool::new(1 << 20, 4)?;
-//!     Ok(Host::new(main, "demo", "1")?.with_scratch(pool))
-//! }
-//! # let _ = host;
-//! ```
-
 use std::cell::UnsafeCell;
 use std::sync::Arc;
 
@@ -81,7 +31,7 @@ unsafe impl Sync for PoolInner {}
 // SAFETY: as above; nothing in the pool is tied to a thread.
 unsafe impl Send for PoolInner {}
 
-/// The scratch memory a [`Host`](crate::host::Host) lends its plugins: a fixed number of slots of a fixed
+/// The scratch memory a [`Host`](crate::Host) lends its plugins: a fixed number of slots of a fixed
 /// size, never reallocated, so no pointer a plugin holds for a call dangles. Cloning shares the pool.
 ///
 /// It is `Send + Sync`: clones share one pool that any thread may take a slot from. The module page says how
@@ -90,7 +40,7 @@ unsafe impl Send for PoolInner {}
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::ext::scratch_memory::ScratchPool;
+/// use tutti_clap::ScratchPool;
 ///
 /// let pool = ScratchPool::new(64 * 1024, 4)?;
 /// assert_eq!((pool.bytes(), pool.slots()), (64 * 1024, 4));

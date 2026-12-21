@@ -8,13 +8,13 @@
 //! call gives which kind is in the [crate docs](crate#errors); each fallible function's `# Errors` is exact.
 //!
 //! A call that consumes a plugin and fails gives it back in [`Failed`]: `Failed<Inactive>` from
-//! [`activate`](crate::plugin::Plugin::activate), `Failed<Active>` from
-//! [`deactivate`](crate::plugin::Plugin::deactivate), `Failed<S>` from [`close`](crate::plugin::Plugin::close).
+//! [`activate`](Plugin::activate), `Failed<Active>` from
+//! [`deactivate`](Plugin::deactivate), `Failed<S>` from [`close`](Plugin::close).
 //! It holds a plugin, so it is `!Send`; [`into_parts`](Failed::into_parts) keeps the `Send + Sync` [`Error`].
 //!
 //! ```
 //! use std::error::Error as _;
-//! use tutti_clap::entry::Entry;
+//! use tutti_clap::Entry;
 //! use tutti_clap::ErrorKind;
 //!
 //! let error = Entry::open("/no/such/library.clap").unwrap_err();
@@ -56,13 +56,13 @@ pub enum ErrorKind {
     /// An argument breaks a rule CLAP or this crate states: out of range, a NUL, a buffer that does not
     /// match the declared ports, an event outside CLAP's range, a call off the main thread.
     InvalidInput,
-    /// [`Processor::enter`](crate::plugin::Processor::enter) on the plugin's own main thread. It is a setup
+    /// [`Processor::enter`](crate::Processor::enter) on the plugin's own main thread. It is a setup
     /// error, not a transient one: take the role on this thread with
-    /// [`Plugin::enter_on_main_thread`](crate::plugin::Plugin::enter_on_main_thread)`(&mut processor)`, or run the audio callback on
+    /// [`Plugin::enter_on_main_thread`](Plugin::enter_on_main_thread)`(&mut processor)`, or run the audio callback on
     /// another thread.
     MainThread,
     /// The library is not one this crate can use because of its CLAP version: the entry's or a
-    /// descriptor's `clap_version` is not [compatible](crate::version::Version::is_compatible). The error's
+    /// descriptor's `clap_version` is not [compatible](Version::is_compatible). The error's
     /// [`plugin_version`](Error::plugin_version) is that version.
     Incompatible,
     /// The call names an id or an index that does not exist: a port index the plugin does not have, or the
@@ -114,7 +114,7 @@ impl fmt::Display for ErrorKind {
 ///
 /// ```
 /// use tutti_clap::IncompatibleVersion;
-/// use tutti_clap::version::Version;
+/// use tutti_clap::Version;
 ///
 /// let draft = Version { major: 0, minor: 9, revision: 0 };
 /// let found = IncompatibleVersion::new(draft);
@@ -161,7 +161,7 @@ impl StdError for IncompatibleVersion {}
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::entry::Entry;
+/// use tutti_clap::Entry;
 /// use tutti_clap::ErrorKind;
 ///
 /// let error = Entry::open("/no/such/library.clap").unwrap_err();
@@ -248,7 +248,7 @@ impl Error {
     /// # Examples
     ///
     /// ```no_run
-    /// # use tutti_clap::entry::Entry;
+    /// # use tutti_clap::Entry;
     /// # use tutti_clap::ErrorKind;
     /// let error = Entry::open("/usr/lib/clap/old.clap").unwrap_err();
     /// if error.kind() == ErrorKind::Incompatible {

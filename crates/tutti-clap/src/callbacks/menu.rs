@@ -1,4 +1,4 @@
-//! `clap_host_context_menu`: the plugin asks the app's [`HostContextMenu`](crate::ext::context_menu::HostContextMenu)
+//! `clap_host_context_menu`: the plugin asks the app's [`HostContextMenu`](HostContextMenu)
 //! on the main thread; the plugin's own builder is wrapped as the same builder trait the app implements.
 
 use clap_sys::ext::context_menu::{

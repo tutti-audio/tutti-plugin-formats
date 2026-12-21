@@ -2,9 +2,9 @@
 //! objects stay valid and answer as an empty, refusing object once the block is over.
 
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_vst3::events::{BusChannel, Event, EventBody, EventCapacity, NoteOn};
-use tutti_vst3::param_changes::ChangeCapacity;
-use tutti_vst3::process::{OutChanges, OutEvents};
+use tutti_vst3::{
+    BusChannel, ChangeCapacity, Event, EventBody, EventCapacity, NoteOn, OutChanges, OutEvents,
+};
 use tutti_vst3_sys::Steinberg::{kInvalidArgument, kResultFalse};
 use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, ext, fault, kind, retained};
 

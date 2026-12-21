@@ -1,31 +1,3 @@
-//! `IAutomationState` (`ivstautomationstate.h`): what the host tells the plugin about the automation it is
-//! playing back or recording.
-//!
-//! [`PluginAutomationState::set`] tells the plugin whether the host is reading, writing or both (the plugin
-//! may show it).
-//!
-//! # Errors
-//!
-//! The kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) for an answer other than
-//! `kResultOk`; the error is "set the automation state".
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use tutti_vst3::ext::automation_state::AutomationState;
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//!
-//! fn recording(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_vst3::Error> {
-//!     if let Some(mut state) = plugin.automation_state() {
-//!         state.set(AutomationState::READ | AutomationState::WRITE)?;
-//!     }
-//!     Ok(())
-//! }
-//! # let _ = recording;
-//! ```
-//!
-//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -51,7 +23,7 @@ bitflags! {
 }
 
 /// The automation state of the plugin (`IAutomationState`): the view
-/// [`Plugin::automation_state`](crate::plugin::Plugin::automation_state) gives.
+/// [`Plugin::automation_state`](crate::Plugin::automation_state) gives.
 ///
 /// The call is `[UI-thread & Connected]`, and the view is `!Send`.
 pub struct PluginAutomationState<'a, C> {

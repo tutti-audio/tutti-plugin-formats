@@ -5,6 +5,9 @@
 //! that API: it is not made, endorsed or certified by Celemony Software GmbH, and says nothing about whether
 //! software built on it is compatible with ARA plug-ins.
 //!
+//! Every item is named from the crate root except the format glue, which lives in the public modules `clap` and
+//! `vst3` (each behind its feature), the format namespaces, like `std::os::unix`.
+//!
 //! ARA lets a host share its document with a plug-in: the host mirrors its arrangement (musical contexts,
 //! region sequences, audio sources, audio modifications, playback regions) into the plug-in's **document
 //! controller**, answers the plug-in's calls for audio and archives, and binds plug-in instances to the
@@ -66,7 +69,7 @@
 //! # Errors
 //!
 //! Every fallible call returns [`Error`], with an [`ErrorKind`]. The binding's own refusals happen before the
-//! plug-in is reached; see [`error`](mod@error).
+//! plug-in is reached; see [Error details](#error-details).
 //!
 //! # Plug-in instances and realtime threads
 //!
@@ -84,6 +87,7 @@
 //! `dealloc` (this crate's tests install one; an app may). [`Counts`]' render-thread fields (`rt_reads`,
 //! `rt_requests`) count what the plug-in asks of this crate from such a thread. A thread the app runs a
 //! plug-in's processing on outside the bindings' calls must mark itself with a scope.
+#![doc = include_str!("../docs/reference.md")]
 
 #[cfg(not(target_pointer_width = "64"))]
 compile_error!(
@@ -97,11 +101,11 @@ mod audio;
 mod content;
 mod controller;
 mod counts;
-pub mod error;
+mod error;
 mod events;
 mod factory;
 mod head_tail;
-pub mod host;
+mod host;
 mod host_content;
 mod license;
 mod model;

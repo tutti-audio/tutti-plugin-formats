@@ -1,22 +1,13 @@
 //! The plugin side of the draft extensions: each call reaches the plugin as the header says, and the
 //! binding's argument checks refuse before the plugin is called.
 
-use tutti_clap::ErrorKind;
-use tutti_clap::color::Rgba8;
-use tutti_clap::events::EventCapacity;
-use tutti_clap::events::{EventBody, NoteAddress, NoteId, PortIndex, RawEvent, space};
-use tutti_clap::ext::audio_ports::{Direction, PortType};
-use tutti_clap::ext::configurable_audio_ports::PortDetails;
-use tutti_clap::ext::gui::{Embedding, WindowApi};
-use tutti_clap::ext::mini_curve_display::{CurveData, CurveKind};
-use tutti_clap::ext::params::{ParamInfo, ParamInfoFlags};
-use tutti_clap::ext::project_location::{LocationKind, ProjectLocationElement, TrackKind};
-use tutti_clap::ext::resource_directory::{Collect, DirectoryAccess};
-use tutti_clap::ext::triggers::{TriggerEvent, TriggerInfoFlags};
-use tutti_clap::ext::tuning::TuningEvent;
-use tutti_clap::host::{Host, HostExtensions};
-use tutti_clap::id::Id;
-use tutti_clap::process::OutEvents;
+use tutti_clap::{
+    Collect, CurveData, CurveKind, Direction, DirectoryAccess, EVENT_SPACE_TRIGGERS,
+    EVENT_SPACE_TUNING, Embedding, ErrorKind, EventBody, EventCapacity, Host, HostExtensions, Id,
+    LocationKind, NoteAddress, NoteId, OutEvents, ParamInfo, ParamInfoFlags, PortDetails,
+    PortIndex, PortType, ProjectLocationElement, RawEvent, TrackKind, TriggerEvent,
+    TriggerInfoFlags, TuningEvent, WindowApi, color::Rgba8,
+};
 use tutti_clap_test_plugin::drafts::{TRIGGER_COOKIE, ext, fault, kind, mode, op};
 use tutti_clap_test_plugin::kind as base_kind;
 use tutti_events::Events;
@@ -30,7 +21,7 @@ use crate::fixture::{FRAMES, INSTRUMENT, Lib, activate, host, make_with};
 use crate::host_side::pack;
 use crate::process::start_here;
 
-fn rig() -> (Lib, tutti_clap::plugin::Plugin) {
+fn rig() -> (Lib, tutti_clap::Plugin) {
     let lib = Lib::plain();
     lib.set_draft_exts(ext::ALL);
     let plugin = make_with(&lib, &host(), INSTRUMENT, None);
@@ -379,7 +370,7 @@ fn a_trigger_event_carries_its_cookie_until_a_rescan_all_ends_the_trigger_epoch(
     let trigger = TriggerEvent::new(Id::new(10).unwrap())
         .with_cookie(cookie)
         .with_address(trigger_address());
-    let send = |plugin: &mut tutti_clap::plugin::Plugin, body: TriggerEvent| {
+    let send = |plugin: &mut tutti_clap::Plugin, body: TriggerEvent| {
         let items = [at(1, event(EventBody::Trigger(body)))];
         let mut out = OutEvents::with_capacity(EventCapacity::new(4, 0));
         plugin
@@ -456,7 +447,7 @@ fn the_draft_events_a_plugin_pushes_come_back_raw_and_decode_to_their_types() {
     };
     assert_eq!(
         (trigger.space_id(), trigger.type_id()),
-        (space::TRIGGERS, 0)
+        (EVENT_SPACE_TRIGGERS, 0)
     );
     let decoded = TriggerEvent::try_from(&trigger).unwrap();
     assert_eq!(decoded.trigger_id, Id::new(10).unwrap());
@@ -477,8 +468,8 @@ fn the_draft_events_a_plugin_pushes_come_back_raw_and_decode_to_their_types() {
 
 #[test]
 fn a_draft_event_cannot_be_made_raw() {
-    assert!(RawEvent::new(space::TRIGGERS, 0, &[0; 24]).is_none());
-    assert!(RawEvent::new(space::TUNING, 0, &[0; 8]).is_none());
+    assert!(RawEvent::new(EVENT_SPACE_TRIGGERS, 0, &[0; 24]).is_none());
+    assert!(RawEvent::new(EVENT_SPACE_TUNING, 0, &[0; 8]).is_none());
     assert!(RawEvent::new(7, 0, &[0; 8]).is_some());
 }
 

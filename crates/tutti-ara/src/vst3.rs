@@ -6,7 +6,7 @@
 //! * [`playback_renderer`] and [`playback_renderer_set_up`] make the playback renderer view over the borrow of the
 //!   plug-in in its not-active type.
 //!
-//! # The module outlives what it made
+//! ### The module outlives what it made
 //!
 //! The `IMainFactory` object that gave `getFactory` must live "throughout the lifetime of the object that provided
 //! it", longer than the `ARAFactory` is read: the [`Factory`] made by [`AraFactories::for_class`] keeps a clone of the
@@ -16,7 +16,7 @@
 //! library loaded, and the exit hook runs when the last of them has gone. A factory dropped off the main thread
 //! leaks the object (never released, never touched again) instead of running its `Release` there.
 //!
-//! # Realtime threads
+//! ### Realtime threads
 //!
 //! `tutti-vst3` enters a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) around every audio-thread call it makes
 //! into a plug-in (`process`, `flush`, `setProcessing` and `getTailSamples` on the audio thread), so this
@@ -27,7 +27,7 @@
 //! `tutti-vst3`'s calls must mark itself with a scope. The binding itself never takes a lock or allocates on
 //! those calls.
 //!
-//! # Latency
+//! ### Latency
 //!
 //! "The latency must be read after the bind": read `getLatencySamples` after [`bind`] (and after the first
 //! region is added to a playback renderer) and not before.
@@ -37,10 +37,7 @@ use std::marker::PhantomData;
 
 use tutti_ara_sys as sys;
 use tutti_rt_main_thread::{MainThreadId, MainThreadMarker};
-use tutti_vst3::factory::Category;
-use tutti_vst3::id::{ClassId, InterfaceId};
-use tutti_vst3::module::Module;
-use tutti_vst3::plugin::{Inactive, Plugin, RawInterface, SetUp};
+use tutti_vst3::{Category, ClassId, Inactive, InterfaceId, Module, Plugin, RawInterface, SetUp};
 
 use crate::controller::DocumentController;
 use crate::error::{Error, ErrorKind};
@@ -142,9 +139,9 @@ impl AraClass {
 /// The ARA classes of a VST 3 module: each main factory class (category `ARA Main Factory Class`) that has an
 /// audio class of the same name, and the [`Factory`] of each.
 ///
-/// It keeps the module loaded, and so does every [`Factory`] it gives. The CLAP side's equal is the `AraFactories`
-/// of the `clap` glue, whose lookup is by plug-in id; a VST 3 plug-in is found by the class pair, which
-/// [`classes`](Self::classes) lists.
+/// It keeps the module loaded, and so does every [`Factory`] it gives. The CLAP side's equal is
+/// [`AraFactories`], whose lookup is by plug-in id; a VST 3 plug-in is found by the
+/// class pair, which [`classes`](Self::classes) lists.
 #[derive(Clone, Debug)]
 pub struct AraFactories {
     module: Module,
@@ -213,7 +210,7 @@ impl AraFactories {
 
     /// The ARA [`Factory`] of `class`, read from its `IMainFactory` object.
     ///
-    /// The factory keeps the object and a clone of the module alive (see the [module docs](self)).
+    /// The factory keeps the object and a clone of the module alive (see the module docs).
     ///
     /// # Errors
     ///

@@ -1,31 +1,3 @@
-//! Plug-in instance roles: what a plug-in instance bound to a document controller does for it.
-//!
-//! A format glue (the `clap` and `vst3` modules of the cargo features of those names) binds a plug-in instance to a controller
-//! with the `known` and `assigned` [`Roles`], and gets a [`Bound`]: the handle of the instance's role
-//! interfaces. The binding checks what the plug-in answers (see [`Roles`]) before it gives the handle.
-//!
-//! # The views
-//!
-//! * [`PlaybackRenderer`]: which playback regions the instance renders. The calls "must only be made when the
-//!   plug-in is not in render-state" (`ARAInterface.h` line 3484), which is *not active*, so the view holds the
-//!   `&mut` borrow of the plug-in in its not-active type for as long as it lives: `activate` takes the plug-in
-//!   by value, so it cannot run while a view exists. It is made by the glue's `playback_renderer` function.
-//! * [`EditorRenderer`] (`Bound::editor_renderer`): regions or sequences, "may be called while active"
-//!   (line 3542), so it needs no such borrow. Regions and sequences are not mixed on one instance
-//!   ("Hosts should not mix both types of call on a single plug-in instance", line 3537): a mix is refused.
-//! * [`EditorView`] (`Bound::editor_view`): the selection and the hidden sequences, for the plug-in's editor.
-//!
-//! A region or a sequence an instance names cannot be destroyed (`Busy`) until the instance stops naming it; "the
-//! host is not required to remove the playback regions before destroying the plug-in" (line 3498), so the
-//! memberships are cleared when the bound value drops, which is when the plug-in instance is destroyed.
-//!
-//! # Latency
-//!
-//! "The plug-in's latency must be read after the bind" (the ARA SDK's documentation, section "Rendering"): the
-//! latency a plug-in reports before it is bound can differ, so read it with the format's own query (`tutti-clap`
-//! and `tutti-vst3` say when) after the glue's `bind` and again after the first
-//! [`add_region`](PlaybackRenderer::add_region) of a playback renderer.
-
 use std::any::Any;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -371,12 +343,12 @@ fn read_extension(
 /// A plug-in format's binding glue: `tutti_ara::clap::Clap` or `tutti_ara::vst3::Vst3` (each behind its feature).
 ///
 /// It marks a [`Bound`] with the format that bound it, so a value made by one format's glue cannot be given to the
-/// other's `playback_renderer`: the plug-in ids of the two format crates are numbered alike and would collide.
+/// other's `playback_renderer_*`: the plug-in ids of the two format crates are numbered alike and would collide.
 /// The trait is sealed: only this crate's glue implements it, and it has no items.
 pub trait Format: sealed::Sealed + 'static {}
 
 pub(crate) mod sealed {
-    /// Keeps [`Format`](super::Format) to this crate's glue.
+    /// Keeps [`Format`](Format) to this crate's glue.
     pub trait Sealed {}
 }
 
@@ -387,8 +359,8 @@ pub(crate) mod sealed {
 /// plug-in instance is destroyed (its format crate drops the bound value) every role call answers
 /// [`Gone`](ErrorKind::Gone). The controller cannot be closed while the instance lives.
 ///
-/// Made by the glue's `bind` (`tutti_ara::clap::bind` gives a `Bound<Clap>`, `tutti_ara::vst3::bind` a
-/// `Bound<Vst3>`); each glue's `playback_renderer` takes only its own. The views ([`PlaybackRenderer`],
+/// Made by the glue's `bind` (`tutti_ara::bind` gives a `Bound<Clap>`, `tutti_ara::bind` a
+/// `Bound<Vst3>`); each glue's `playback_renderer_*` takes only its own. The views ([`PlaybackRenderer`],
 /// [`EditorRenderer`], [`EditorView`]) borrow the value without `F`: once they exist the format no longer
 /// matters for soundness.
 pub struct Bound<F: Format> {
@@ -471,7 +443,7 @@ impl std::fmt::Debug for PlaybackRenderer<'_> {
 }
 
 impl<'a> PlaybackRenderer<'a> {
-    /// Called by the glue's `playback_renderer`, from the `&'a mut` of a not-active plug-in it holds (`borrow`
+    /// Called by the glue's `playback_renderer_*`, from the `&'a mut` of a not-active plug-in it holds (`borrow`
     /// stands for it), with that plug-in's id.
     ///
     /// # Errors

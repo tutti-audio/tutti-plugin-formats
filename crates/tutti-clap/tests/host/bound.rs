@@ -8,10 +8,7 @@ use std::thread::ThreadId;
 
 use clap_sys::plugin::clap_plugin;
 use tutti_buffers::MaxBlock;
-use tutti_clap::ErrorKind;
-use tutti_clap::events::EventCapacity;
-use tutti_clap::plugin::{Inactive, Plugin};
-use tutti_clap::process::OutEvents;
+use tutti_clap::{ErrorKind, EventCapacity, Inactive, OutEvents, Plugin};
 use tutti_clap_test_plugin::{ext, kind, mode};
 use tutti_events::Events;
 use tutti_units::{SampleRate, Samples};
@@ -172,18 +169,12 @@ fn state_context_load_closes_the_point() {
     plugin
         .state_context()
         .unwrap()
-        .save(
-            &mut bytes,
-            tutti_clap::ext::state_context::StateContext::ForProject,
-        )
+        .save(&mut bytes, tutti_clap::StateContext::ForProject)
         .unwrap();
     plugin
         .state_context()
         .unwrap()
-        .load(
-            &mut bytes.as_slice(),
-            tutti_clap::ext::state_context::StateContext::ForProject,
-        )
+        .load(&mut bytes.as_slice(), tutti_clap::StateContext::ForProject)
         .unwrap();
     assert_closed(&mut plugin);
 }
@@ -406,7 +397,7 @@ fn raw_plugin_is_the_plugins_clap_plugin() {
 mod drafts {
     use std::io::Cursor;
 
-    use tutti_clap::ext::state_context::StateContext;
+    use tutti_clap::StateContext;
     use tutti_clap_test_plugin::drafts::{ext, mode};
 
     use super::*;

@@ -1,81 +1,3 @@
-//! `resource-directory.h` (draft, `clap.resource-directory/1`): a directory the host gives a plugin for its
-//! files.
-//!
-//! A plugin with files of its own (samples, wavetables, a user's presets) can keep them beside the project
-//! instead of in a global folder, so a project moves with its resources. The plugin asks the host for a
-//! directory; the host answers with a path it owns, and later asks the plugin to collect its files into it
-//! or to list the ones it uses there. Two directories exist: a *shared* one, common to every instance of
-//! the plugin (read-only content), and an *exclusive* one, the instance's own (read-write content, copied
-//! with the instance). This is a draft: it may change in any CLAP release.
-//!
-//! # The host's duty
-//!
-//! 1. Offer the extension with
-//!    [`Host::with_resource_directories`](crate::host::Host::with_resource_directories), naming the
-//!    [`DirectoryAccesses`] the app serves. A plugin's request for an access the app never offered is
-//!    answered false and is not queued.
-//! 2. Read [`HostEvent::RequestDirectory`](crate::host::HostEvent::RequestDirectory) and
-//!    [`HostEvent::ReleaseDirectory`](crate::host::HostEvent::ReleaseDirectory) from
-//!    [`Plugin::host_events`](crate::plugin::Plugin::host_events), on the main thread.
-//! 3. Answer a request with [`set_directory`](PluginResourceDirectory::set_directory): create the directory
-//!    (the path must be absolute) and give it to the plugin. A release means the plugin is done with the
-//!    directory, so the app may clean it up. The directory stays valid until the app sets another or the
-//!    plugin is destroyed; `None` clears it.
-//!
-//! # Using the plugin side
-//!
-//! Take the view with [`Plugin::resource_directory`](crate::plugin::Plugin::resource_directory) on an
-//! inactive or an active plugin (`[main-thread]`; `None` when the plugin has no such extension). Before the
-//! project is saved or the instance is copied, call [`collect`](PluginResourceDirectory::collect) so the
-//! plugin puts its resources into the directory; [`files`](PluginResourceDirectory::files) lists, relative
-//! to the shared directory, the files the plugin uses there, which the app may delete when no plugin
-//! needs them.
-//!
-//! The host-event queue is bounded
-//! ([`Host::with_command_capacity`](crate::host::Host::with_command_capacity)); what it refuses is counted
-//! in [`Counts::host_events_lost`](crate::plugin::Counts::host_events_lost).
-//!
-//! # Errors
-//!
-//! [`set_directory`](PluginResourceDirectory::set_directory) is [`ErrorKind::InvalidInput`] for a path that
-//! is not absolute or holds a NUL and [`ErrorKind::Malformed`] for a plugin with no `set_directory`; an item
-//! of [`files`](PluginResourceDirectory::files) is [`ErrorKind::Malformed`].
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use std::path::Path;
-//!
-//! use tutti_clap::ext::resource_directory::{Collect, DirectoryAccess};
-//! use tutti_clap::host::HostEvent;
-//! use tutti_clap::plugin::{Inactive, Plugin};
-//!
-//! // Serve each directory the plugin asks for under `root`, and list the shared files it uses.
-//! fn serve(plugin: &mut Plugin<Inactive>, root: &Path) -> Result<(), tutti_clap::Error> {
-//!     let events: Vec<_> = plugin.host_events().collect(); // the loop below calls the plugin again
-//!     for event in events {
-//!         if let HostEvent::RequestDirectory { access } = event {
-//!             let dir = root.join(match access {
-//!                 DirectoryAccess::Shared => "shared",
-//!                 _ => "exclusive",
-//!             });
-//!             let _ = std::fs::create_dir_all(&dir);
-//!             if let Some(mut resources) = plugin.resource_directory() {
-//!                 resources.set_directory(Some(&dir), access)?;
-//!                 resources.collect(Collect::UserContent);
-//!             }
-//!         }
-//!     }
-//!     if let Some(mut resources) = plugin.resource_directory() {
-//!         for file in resources.files() {
-//!             println!("uses {}", file?.display());
-//!         }
-//!     }
-//!     Ok(())
-//! }
-//! # let _ = serve;
-//! ```
-
 use std::ffi::CString;
 use std::fmt;
 use std::iter::FusedIterator;
@@ -135,7 +57,7 @@ pub enum Collect {
 bitflags::bitflags! {
     /// A set of [`DirectoryAccess`]es: the ones the app serves ([`Host::with_resource_directories`]).
     ///
-    /// [`Host::with_resource_directories`]: crate::host::Host::with_resource_directories
+    /// [`Host::with_resource_directories`]: crate::Host::with_resource_directories
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct DirectoryAccesses: u8 {
@@ -161,8 +83,8 @@ impl DirectoryAccess {
 /// Every call is `[main-thread]`, in an inactive or an active plugin.
 ///
 /// What the plugin asks of the host arrives as
-/// [`HostEvent::RequestDirectory`](crate::host::HostEvent::RequestDirectory) and
-/// [`HostEvent::ReleaseDirectory`](crate::host::HostEvent::ReleaseDirectory); the app answers a request with
+/// [`HostEvent::RequestDirectory`](crate::HostEvent::RequestDirectory) and
+/// [`HostEvent::ReleaseDirectory`](crate::HostEvent::ReleaseDirectory); the app answers a request with
 /// [`set_directory`](Self::set_directory).
 #[derive(Debug)]
 pub struct PluginResourceDirectory<'a, C> {

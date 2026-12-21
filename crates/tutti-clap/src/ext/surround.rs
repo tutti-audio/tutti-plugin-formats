@@ -1,60 +1,3 @@
-//! `surround.h`: the channel map of a surround port.
-//!
-//! A port of type [`PortType::Surround`] says only how many channels it has; this extension says which speaker
-//! each channel feeds. A channel is a [`SurroundChannel`] (`CLAP_SURROUND_FL`, `..._LFE`, ...), a set of them is
-//! a [`ChannelMask`], and a port's channel map is one id per channel, in the order the buffer holds them.
-//! [`arrangement`] turns a map into a [`SpeakerArrangement`].
-//!
-//! # Using it
-//!
-//! 1. [`Plugin::audio_ports`](crate::plugin::Plugin::audio_ports) finds the ports whose type is
-//!    [`PortType::Surround`]; the channel count is there.
-//! 2. [`Plugin::surround`](crate::plugin::Plugin::surround) answers `None` when the plugin has no surround
-//!    extension. [`is_channel_mask_supported`](PluginSurround::is_channel_mask_supported) asks whether the
-//!    plugin takes a set of channels, which an app does before it builds a track for the plugin.
-//! 3. [`channel_map`](PluginSurround::channel_map) fills a buffer with the ids of one port's channels.
-//!
-//! Both calls are `[main-thread]`, and the view exists for an [`Inactive`](crate::plugin::Inactive) and an
-//! [`Active`](crate::plugin::Active) plugin: surround.h states no `!active` rule for them. To change a port's
-//! channels, use [`configurable_audio_ports`](crate::ext::configurable_audio_ports) with
-//! [`PortDetails::Surround`](crate::ext::configurable_audio_ports::PortDetails::Surround), which takes a
-//! channel map.
-//!
-//! # The host's side
-//!
-//! A plugin tells the host its channel map changed with `clap_host_surround::changed`. The app offers it with
-//! [`Host::with_extensions`](crate::host::Host::with_extensions) and [`HostExtensions::SURROUND`]; the plugin is deactivated when
-//! it calls. The app's duty is to read the channel maps again when [`Notices::changed`] holds
-//! [`Changed::SURROUND`], and [deactivate](crate::plugin::Plugin::deactivate) and activate the plugin if it
-//! uses the new layout.
-//!
-//! [`HostExtensions::SURROUND`]: crate::host::HostExtensions::SURROUND
-//! [`Notices::changed`]: crate::host::Notices::changed
-//! [`Changed::SURROUND`]: crate::host::Changed::SURROUND
-//! [`PortType::Surround`]: crate::ext::audio_ports::PortType::Surround
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use tutti_clap::ext::audio_ports::Direction;
-//! use tutti_clap::ext::surround::arrangement;
-//! use tutti_clap::plugin::{Inactive, Plugin};
-//! use tutti_buffers::SpeakerArrangement;
-//!
-//! /// The speaker arrangement of the first output port, when the plugin says one.
-//! fn output_arrangement(
-//!     plugin: &mut Plugin<Inactive>,
-//! ) -> Result<Option<SpeakerArrangement>, tutti_clap::Error> {
-//!     let Some(surround) = plugin.surround() else {
-//!         return Ok(None);
-//!     };
-//!     let mut map = [0u8; 32];
-//!     let stored = surround.channel_map(Direction::Output, 0, &mut map)?;
-//!     Ok(arrangement(&map[..stored]))
-//! }
-//! # let _ = output_arrangement;
-//! ```
-
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -82,7 +25,7 @@ use crate::plugin::{Main, PluginPtr};
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::ext::surround::{ChannelMask, SurroundChannel};
+/// use tutti_clap::{ChannelMask, SurroundChannel};
 ///
 /// assert_eq!(SurroundChannel::try_from(2), Ok(SurroundChannel::FC));
 /// assert_eq!(SurroundChannel::try_from(20), Err(20));
@@ -304,14 +247,14 @@ bitflags! {
 ///
 /// ```
 /// use tutti_buffers::SpeakerArrangement;
-/// use tutti_clap::ext::surround::arrangement;
+/// use tutti_clap::speaker_arrangement;
 ///
-/// assert_eq!(arrangement(&[0, 1]), Some(SpeakerArrangement::STEREO));
-/// assert_eq!(arrangement(&[0, 0]), None);
-/// assert_eq!(arrangement(&[0, 99]), None);
+/// assert_eq!(speaker_arrangement(&[0, 1]), Some(SpeakerArrangement::STEREO));
+/// assert_eq!(speaker_arrangement(&[0, 0]), None);
+/// assert_eq!(speaker_arrangement(&[0, 99]), None);
 /// ```
 #[must_use]
-pub fn arrangement(map: &[u8]) -> Option<SpeakerArrangement> {
+pub fn speaker_arrangement(map: &[u8]) -> Option<SpeakerArrangement> {
     let speakers = map
         .iter()
         .map(|&b| SurroundChannel::try_from(b).map(Speaker::from))
@@ -322,8 +265,8 @@ pub fn arrangement(map: &[u8]) -> Option<SpeakerArrangement> {
 
 /// A plugin's surround channel maps (`clap_plugin_surround`).
 ///
-/// Taken with [`Plugin::surround`](crate::plugin::Plugin::surround). Both methods are `[main-thread]` and exist
-/// for an inactive and an active plugin. See the [module](self). The same ABI answers to the stable id and to its `_COMPAT` id.
+/// Taken with [`Plugin::surround`](crate::Plugin::surround). Both methods are `[main-thread]` and exist
+/// for an inactive and an active plugin. See the module. The same ABI answers to the stable id and to its `_COMPAT` id.
 #[derive(Debug)]
 pub struct PluginSurround<'a, C> {
     view: View<'a, clap_plugin_surround>,
@@ -360,7 +303,7 @@ impl<C: Main> PluginSurround<'_, C> {
 
     /// Stores the surround identifier of each channel of a port into `out` and returns how many it stored
     /// (`[main-thread]`, in any state: surround.h states no `!active` rule); the identifiers are
-    /// [`SurroundChannel`] ids, and [`arrangement`] reads them.
+    /// [`SurroundChannel`] ids, and [`arrangement`](crate::speaker_arrangement) reads them.
     ///
     /// The port's channel count comes from the plugin's own `audio-ports` extension.
     ///
@@ -377,8 +320,8 @@ impl<C: Main> PluginSurround<'_, C> {
     /// # Examples
     ///
     /// ```no_run
-    /// use tutti_clap::ext::audio_ports::Direction;
-    /// use tutti_clap::plugin::{Inactive, Plugin};
+    /// use tutti_clap::Direction;
+    /// use tutti_clap::{Inactive, Plugin};
     ///
     /// # fn demo(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
     /// if let Some(surround) = plugin.surround() {

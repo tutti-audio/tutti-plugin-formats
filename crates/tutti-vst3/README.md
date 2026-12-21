@@ -12,7 +12,7 @@ or is refused with a named error, and the binding holds no policy: it starts no 
 no audio device.
 
 ```rust,no_run
-use tutti_vst3::module::Module;
+use tutti_vst3::Module;
 
 # fn demo(main: tutti_vst3::tutti_rt_main_thread::MainThreadMarker) -> Result<(), tutti_vst3::Error> {
 let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
@@ -26,16 +26,16 @@ for class in factory.class_infos()? {
 
 The crate documentation has an "I want to..." index, the full lifecycle, the threading model, the lent-object rule,
 the host-side poll loop, how to act on each of a plugin's requests (restart included), the counters, the error table
-and a runnable first host. See `examples/list_plugins.rs`, `examples/offline_render.rs` and the two-thread
-`examples/realtime_host.rs`.
+and a runnable first host. See `examples/vst3_list_plugins.rs`, `examples/vst3_offline_render.rs` and the two-thread
+`examples/vst3_realtime_host.rs`.
 
-Beyond the lifecycle and processing, the crate covers the edit controller's parameters (`ext::controller`), the two
-state blobs (`ext::state`), messages between a plugin's halves (`ext::messaging`), the editor (`ext::gui`: `IPlugView`
-and its frame, keys from `keyboard_types`, windows from `raw_window_handle`), context menus (`ext::context_menu`), units
-and programs (`ext::unit`), note expressions and key switches (`ext::note_expression`), MIDI mapping and learn
-(`ext::midi_mapping`), the small controller interfaces (`ext::channel_context`, `ext::representation`,
-`ext::automation_state`, `ext::prefetch`, `ext::param_names`), the blocks a plugin's processor sends its controller
-(`ext::data_exchange`) and, on Linux, the run loop (`ext::run_loop`). Wayland editors are not hosted yet: a Wayland
+Beyond the lifecycle and processing, the crate covers the edit controller's parameters (`PluginParams`), the two
+state blobs (`PluginState`), messages between a plugin's halves (`PluginMessaging`), the editor (`PluginGui`: `IPlugView`
+and its frame, keys from `keyboard_types`, windows from `raw_window_handle`), context menus (`HostContextMenu`), units
+and programs (`PluginUnits`), note expressions and key switches (`PluginNoteExpressions`), MIDI mapping and learn
+(`PluginMidiMapping`), the small controller interfaces (channel context, representation, automation state, prefetch,
+parameter function names), the blocks a plugin's processor sends its controller (`DataQueues`) and, on Linux, the run
+loop (`RunLoop`). Every item is named from the crate root. Wayland editors are not hosted yet: a Wayland
 window is refused, and X11 embedding covers Linux.
 
 Not yet on crates.io: depend on the repository by commit, with Rust 1.100 or newer (edition 2024); see "Installing" in

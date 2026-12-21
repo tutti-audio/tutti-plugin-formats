@@ -1,4 +1,4 @@
-//! Lists the plugins of a CLAP library: `cargo run --example list_plugins -- path/to/plugin.clap`.
+//! Lists the plugins of a CLAP library: `cargo run --example clap_list_plugins -- path/to/plugin.clap`.
 //!
 //! It opens the library, prints the CLAP version it implements, and prints each descriptor of its plugin
 //! factory with the features it declares. A descriptor the binding cannot read (a string that is not UTF-8,
@@ -8,8 +8,7 @@
 use std::error::Error as _;
 use std::process::ExitCode;
 
-use tutti_clap::Error;
-use tutti_clap::entry::Entry;
+use tutti_clap::{Entry, Error};
 
 /// An error with the chain of its causes, as `Display` of [`Error`] omits the source.
 fn describe(error: &Error) -> String {

@@ -3,16 +3,11 @@
 use std::ffi::CStr;
 use std::path::{Path, PathBuf};
 
-use tutti_clap::ErrorKind;
-use tutti_clap::entry::Entry;
-use tutti_clap::ext::preset_load::{PresetLocation, PresetLocationOwned};
-use tutti_clap::factory::preset_discovery::{
-    Declarations, IndexerInfo, MetadataReceiver, PresetDiscoveryFactory, PresetFlags, Provider,
-    Ready,
+use tutti_clap::{
+    Declarations, Entry, ErrorKind, IndexerInfo, MetadataReceiver, PresetDiscoveryFactory,
+    PresetFlags, PresetLocation, PresetLocationOwned, Provider, Ready, Timestamp,
+    UniversalPluginId, Version,
 };
-use tutti_clap::timestamp::Timestamp;
-use tutti_clap::universal_plugin_id::UniversalPluginId;
-use tutti_clap::version::Version;
 use tutti_clap_test_plugin::discovery::{
     DESCRIPTOR_COUNT, FACTORY_COMPAT, FACTORY_STABLE, PROVIDER, PROVIDER_EXTENSION,
     PROVIDER_INVALID, PROVIDER_REFUSES, UNKNOWN_FLAG, fault,

@@ -1,31 +1,3 @@
-//! Content the host gives the plug-in: the song's timeline (tempo map, bar signatures, key signatures, chords
-//! of a musical context) and what the host knows of an audio source (a known tempo or key).
-//!
-//! The app implements [`ContentAccess`] and offers it with
-//! [`HostServicesBuilder::with_content_access`](crate::HostServicesBuilder::with_content_access); without it
-//! the plug-in sees a null interface, which the header allows ("plug-in must check").
-//!
-//! # Threads
-//!
-//! "Its functions may only be called from `create...()` or `update...()` for the object currently
-//! created/updated, or from `endEditing()` for any object": always the model thread, inside a plug-in call.
-//! A callback on another thread, or outside a call, is refused and counted in
-//! [`outside_model_call`](crate::Counts::outside_model_call); a thread inside a realtime scope is refused
-//! before any lookup and counted in [`misthreaded`](crate::Counts::misthreaded). The access is called with no binding lock held other than its own.
-//!
-//! # What the binding checks
-//!
-//! An event the app gives is checked before the plug-in sees it, and one that is not valid is answered
-//! `NULL` and counted in [`bad_content`](crate::Counts::bad_content): a number that is not finite, a name
-//! with a NUL, a chord interval byte the header does not list (`0`, `1..=13`, `255`), or an event of another
-//! content type than the reader's. (A volume outside `0..=1` and a bar signature with a zero side cannot be
-//! written: the types refuse them.) A tempo map read whole with fewer than two points ("there must always be
-//! at least 2 sync points") or whose first point is not at quarter 0 ("a tempo sync point given at quarter
-//! 0") is refused when the reader is made, and counted the same; so is a reader of the bar signatures, key
-//! signatures or chords of a musical context whose tempo map (asked of the app whole) is not valid ("a valid
-//! tempo map must be provided"). An event that is out of order is delivered and counted ("Event sort order is
-//! by ...").
-
 use std::ffi::{CString, c_void};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

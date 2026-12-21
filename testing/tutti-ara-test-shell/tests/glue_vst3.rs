@@ -11,10 +11,7 @@ use tutti_ara::vst3::{
 use tutti_ara::{Bound, DocumentController, ErrorKind, HostServices, Initialized, Roles};
 use tutti_buffers::MaxBlock;
 use tutti_units::{SampleRate, Samples};
-use tutti_vst3::host::Host;
-use tutti_vst3::module::Module;
-use tutti_vst3::plugin::{Inactive, Plugin, SetUp};
-use tutti_vst3::process::ProcessSetup;
+use tutti_vst3::{Host, Inactive, Module, Plugin, ProcessSetup, SetUp};
 
 use support::*;
 
@@ -424,14 +421,14 @@ fn a_callback_from_inside_a_process_call_is_a_render_thread_call_without_the_app
     let plugin: Plugin<SetUp> = plugin;
     let (mut plugin, mut processor) = plugin
         .activate(
-            tutti_vst3::events::EventCapacity::new(4, 0),
-            tutti_vst3::param_changes::ChangeCapacity::new(4, 4),
+            tutti_vst3::EventCapacity::new(4, 0),
+            tutti_vst3::ChangeCapacity::new(4, 4),
         )
         .expect("activate");
-    let block = |audio: &mut tutti_vst3::plugin::AudioThread<'_>| {
+    let block = |audio: &mut tutti_vst3::AudioThread<'_>| {
         audio.start_processing().expect("start");
         audio
-            .process(tutti_vst3::process::Process::<f32>::new(Samples::new(64)))
+            .process(tutti_vst3::Process::<f32>::new(Samples::new(64)))
             .expect("process");
         audio.stop_processing().expect("stop");
     };

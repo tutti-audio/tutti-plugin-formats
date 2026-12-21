@@ -83,8 +83,8 @@ pub(super) fn extension(block: &HostBlock, id: &CStr) -> *const c_void {
 
 /// The names of the draft event spaces the host's `event_registry` answers.
 pub(super) const EVENT_SPACES: [(&CStr, u16); 2] = [
-    (c"clap.triggers/1", crate::events::space::TRIGGERS),
-    (c"clap.tuning/2", crate::events::space::TUNING),
+    (c"clap.triggers/1", crate::events::EVENT_SPACE_TRIGGERS),
+    (c"clap.tuning/2", crate::events::EVENT_SPACE_TUNING),
 ];
 
 // ---- background-progress ----

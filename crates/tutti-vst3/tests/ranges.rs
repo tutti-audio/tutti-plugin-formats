@@ -2,10 +2,10 @@
 //! `From` and `TryFrom` agree, and the error carries the number it refused.
 
 use tutti_test_support::range_contract::{RangeContract, check_range_contract};
-use tutti_vst3::events::{ChordMask, NoteExpressionTypeId, NoteId, SignatureNumber, Tuning};
-use tutti_vst3::ext::data_exchange::DataQueueId;
-use tutti_vst3::ext::midi_mapping::{CtrlNumber, Midi2Controller};
-use tutti_vst3::id::{ProgramListId, UnitId};
+use tutti_vst3::{
+    ChordMask, CtrlNumber, DataQueueId, Midi2Controller, NoteExpressionTypeId, NoteId,
+    ProgramListId, SignatureNumber, Tuning, UnitId,
+};
 
 #[test]
 fn the_ids_refuse_what_vst3_reserves() {

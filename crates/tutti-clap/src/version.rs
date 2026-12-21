@@ -1,23 +1,3 @@
-//! `clap_version` (version.h): the CLAP version a library or a host implements.
-//!
-//! A library, a plugin descriptor and a host each carry the CLAP version they were built against.
-//! [`Version::CURRENT`] is the one this crate implements; [`Entry::clap_version`](crate::entry::Entry::clap_version)
-//! and [`Descriptor::clap_version`](crate::plugin::Descriptor::clap_version) give a library's and a
-//! plugin's. [`is_compatible`](Version::is_compatible) is the rule CLAP gives a host for using them, and the
-//! binding applies it when a library is opened and a descriptor read: a failure is an
-//! [`ErrorKind::Incompatible`](crate::ErrorKind::Incompatible) error, whose
-//! [`plugin_version`](crate::Error::plugin_version) is the version that failed.
-//!
-//! # Examples
-//!
-//! ```
-//! use tutti_clap::version::Version;
-//!
-//! let library = Version::new(1, 1, 0);
-//! assert!(library.is_compatible());
-//! assert!(library < Version::CURRENT);
-//! ```
-
 use std::fmt;
 
 /// A CLAP version, `major.minor.revision`: a closed record, as `clap_version` is fixed by CLAP's ABI.
@@ -27,7 +7,7 @@ use std::fmt;
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::version::Version;
+/// use tutti_clap::Version;
 ///
 /// assert_eq!(Version::CURRENT.to_string(), "1.2.10");
 /// assert!(Version::CURRENT.is_compatible());

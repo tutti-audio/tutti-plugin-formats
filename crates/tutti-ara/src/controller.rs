@@ -1,32 +1,3 @@
-//! The document controller: its life and the edit-cycle guard.
-//!
-//! # Lifecycle
-//!
-//! [`Initialized::create_controller`] makes a [`DocumentController`] on the main thread. It is `!Send`. The
-//! model is changed inside an edit cycle, [`DocumentController::edit`], whose guard [`Edit`] holds the
-//! controller `&mut`: a model change outside a cycle, a second cycle and a `store` while one is open do not
-//! compile.
-//!
-//! The controller's core is shared. The handle and every bound plug-in instance (what the format glue stores
-//! in the plug-in it bound, see [`Bound`](crate::Bound)) hold it, so "rendering the plug-in, accessing its state or
-//! showing its UI is only valid as long as the ARA document controller it has been bound is still alive".
-//! [`close`](DocumentController::close) destroys it when no bound instance lives and gives the controller back
-//! (with [`ErrorKind::Busy`]) while one does; a drop releases the handle's hold, and the **last** hold released
-//! destroys the controller, on the thread it was made on (off it, the controller leaks and is counted).
-//!
-//! Objects still in the tables at that point are destroyed by the binding, **leaf-first** (regions,
-//! modifications, sources, sequences, contexts) inside one edit cycle, before `destroyDocumentController`: the
-//! header makes that the host's duty ("The host must delete all objects associated with the document graph
-//! before making this call").
-//!
-//! # Forgotten guards
-//!
-//! `mem::forget` of an [`Edit`] is safe Rust and leaks: the plug-in stays inside `beginEditing`. The binding
-//! records the open cycle, so [`edit`](DocumentController::edit) and
-//! [`notify_model_updates`](DocumentController::notify_model_updates) answer [`ErrorKind::Busy`] and the plug-in
-//! is never put into an illegal state; [`close`](DocumentController::close) and `Drop` end the pending cycle
-//! before they destroy anything.
-
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 

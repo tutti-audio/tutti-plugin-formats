@@ -2,9 +2,7 @@
 //! panic in the app's trait is caught and counted, and a run loop's registrations are listed one each.
 
 use tutti_param::ParamId;
-use tutti_vst3::ext::context_menu::{HostContextMenu, HostMenu};
-use tutti_vst3::ext::gui::{HostGui, ViewRect};
-use tutti_vst3::plugin::InstanceId;
+use tutti_vst3::{HostContextMenu, HostGui, HostMenu, InstanceId, ViewRect};
 use tutti_vst3_sys::Steinberg::{kResultFalse as FALSE, kResultOk as OK};
 use tutti_vst3_test_plugin::{GAIN_CLASS, view_call, view_ext};
 
@@ -63,7 +61,7 @@ fn a_panic_in_the_apps_menu_request_is_caught_answered_null_and_counted() {
 
 #[cfg(target_os = "linux")]
 mod run_loop {
-    use tutti_vst3::host::HostExtensions;
+    use tutti_vst3::HostExtensions;
 
     use super::*;
 

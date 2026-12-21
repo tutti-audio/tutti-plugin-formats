@@ -1,58 +1,3 @@
-//! `triggers.h` (draft, `clap.triggers/1`): events a plugin exposes that fire something, such as an envelope.
-//!
-//! A parameter holds a value; a trigger has none, it is an instant: "fire the envelope", "reset the
-//! sequence", "randomise". A plugin lists its triggers with an id, a name and a module path so a host can
-//! offer them for automation and mapping, and the host fires one by sending a [`TriggerEvent`] in the
-//! plugin's input events. This is a draft: it may change in any CLAP release.
-//!
-//! The trigger event lives in its own event space, [`space::TRIGGERS`](crate::events::space::TRIGGERS).
-//!
-//! # Using it
-//!
-//! 1. Offer the extension with [`HostExtensions::TRIGGERS`](crate::host::HostExtensions::TRIGGERS) in
-//!    [`Host::with_extensions`](crate::host::Host::with_extensions).
-//! 2. Take the view with [`Plugin::triggers`](crate::plugin::Plugin::triggers) on an inactive or an active
-//!    plugin (`[main-thread]`; `None` when the plugin has no such extension).
-//! 3. Walk the triggers with [`iter`](PluginTriggers::iter): each is a [`TriggerInfo`] with an id, flags
-//!    that say what an event can address (a note id, a key, a channel, a port), a name and a module path.
-//! 4. To fire one, put a [`TriggerEvent`] ([`EventBody::Trigger`](crate::events::EventBody::Trigger)) in the
-//!    input events of the next `process` or flush, with the [`cookie`](TriggerInfo::cookie) the info gave.
-//!
-//! # The host's duty
-//!
-//! A plugin changes its list with `clap_host_triggers::rescan`, which arrives as
-//! [`Notices::triggers`](crate::host::Notices::triggers) (the flags of every call, ORed). After one the app
-//! walks the triggers again: [`TriggerRescan::INFO`] means a name or module changed and the new info is in
-//! force at once; [`TriggerRescan::ALL`] means everything known about triggers is invalid, every cookie
-//! issued before included (the binding then sends such a cookie to the plugin as null). A plugin removes
-//! what the app holds for a trigger with `clear`, which arrives as
-//! [`HostEvent::TriggersClear`](crate::host::HostEvent::TriggersClear) with a [`TriggerClear`]: the app
-//! removes every reference to the trigger ([`TriggerClear::ALL`]) or its automation only
-//! ([`TriggerClear::AUTOMATIONS`]).
-//!
-//! # Errors
-//!
-//! An item of [`iter`](PluginTriggers::iter) is [`ErrorKind::Malformed`] when the plugin refuses an index
-//! it counted, has no `get_info`, or answers an invalid id or a text that is not UTF-8.
-//!
-//! # Examples
-//!
-//! List the triggers, then build the event that fires the first one on every note:
-//!
-//! ```no_run
-//! use tutti_clap::events::{Event, EventBody};
-//! use tutti_clap::ext::triggers::TriggerEvent;
-//! use tutti_clap::plugin::{Inactive, Plugin};
-//!
-//! fn first_trigger_event(plugin: &mut Plugin<Inactive>) -> Option<Event<'static>> {
-//!     let mut triggers = plugin.triggers()?;
-//!     let info = triggers.iter().find_map(Result::ok)?;
-//!     let event = TriggerEvent::new(info.id).with_cookie(info.cookie);
-//!     Some(Event::new(EventBody::Trigger(event)))
-//! }
-//! # let _ = first_trigger_event;
-//! ```
-
 use std::fmt;
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
@@ -134,7 +79,7 @@ pub struct TriggerInfo {
     pub module: String,
 }
 
-/// A trigger event (`clap_event_trigger`), sent as [`EventBody::Trigger`](crate::events::EventBody::Trigger)
+/// A trigger event (`clap_event_trigger`), sent as [`EventBody::Trigger`](crate::EventBody::Trigger)
 /// in a plugin's input events.
 ///
 /// The cookie is the one [`TriggerInfo::cookie`] gave. One read from a plugin's output (see
@@ -185,7 +130,7 @@ impl TryFrom<&RawEvent<'_>> for TriggerEvent {
     type Error = DecodeError;
 
     /// Reads a trigger event a plugin pushed, which arrives as a raw event of
-    /// [`space::TRIGGERS`](crate::events::space::TRIGGERS); its `cookie` is `None`.
+    /// [`EVENT_SPACE_TRIGGERS`](crate::EVENT_SPACE_TRIGGERS); its `cookie` is `None`.
     fn try_from(raw: &RawEvent<'_>) -> Result<Self, DecodeError> {
         crate::codec::decode_trigger(raw)
     }
@@ -197,7 +142,7 @@ impl TryFrom<&RawEvent<'_>> for TriggerEvent {
 /// # Examples
 ///
 /// ```no_run
-/// # use tutti_clap::plugin::{Inactive, Plugin};
+/// # use tutti_clap::{Inactive, Plugin};
 /// fn names(plugin: &mut Plugin<Inactive>) -> Vec<String> {
 ///     let Some(mut triggers) = plugin.triggers() else { return Vec::new() };
 ///     triggers.iter().filter_map(Result::ok).map(|t| t.name).collect()

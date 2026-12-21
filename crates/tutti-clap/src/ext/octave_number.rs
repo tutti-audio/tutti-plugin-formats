@@ -1,16 +1,3 @@
-//! `octave-number.h` (draft, `clap.octave-number/1`): the octave number of MIDI note 60.
-//!
-//! Hosts disagree on whether MIDI note 60 is "C3", "C4" or "C5". A plugin that prints note names (a piano
-//! roll, a key-range field) asks the host's convention so it prints the one the user sees elsewhere. In
-//! this extension the host tells the plugin. This is a draft: it may change in any CLAP release.
-//!
-//! # Using it
-//!
-//! Take the view with [`Plugin::octave_number`](crate::plugin::Plugin::octave_number) on an inactive or an
-//! active plugin (`[main-thread]`; `None` when the plugin has no such extension) and call
-//! [`set_note60_octave`](PluginOctaveNumber::set_note60_octave) with the octave number note 60 has in the
-//! host. Call it again whenever the user changes the host's convention. The host has no duty: the
-//! extension is the plugin's only, and the call returns nothing to act on.
 use std::marker::PhantomData;
 
 use clap_sys::ext::draft::octave_number::{CLAP_EXT_OCTAVE_NUMBER, clap_plugin_octave_number};
@@ -24,7 +11,7 @@ use crate::plugin::{Main, PluginPtr};
 /// # Examples
 ///
 /// ```no_run
-/// # use tutti_clap::plugin::{Inactive, Plugin};
+/// # use tutti_clap::{Inactive, Plugin};
 /// // The host names note 60 "C3".
 /// fn name_middle_c(plugin: &mut Plugin<Inactive>) {
 ///     if let Some(mut octave) = plugin.octave_number() {

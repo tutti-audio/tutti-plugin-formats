@@ -1,6 +1,5 @@
 use tutti_ara::Bound;
-use tutti_vst3::plugin::{Inactive, Plugin};
-use tutti_vst3::process::ProcessSetup;
+use tutti_vst3::{Inactive, Plugin, ProcessSetup};
 
 // The view holds the plug-in's `&mut` for as long as it lives: `configure` takes the plug-in by value.
 fn configure_under_a_view(mut plugin: Plugin<Inactive>, mut bound: Bound<tutti_ara::vst3::Vst3>, setup: ProcessSetup) {

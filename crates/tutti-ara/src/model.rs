@@ -1,23 +1,3 @@
-//! The model changes of an edit cycle: create, update and destroy of every object the header has.
-//!
-//! The binding keeps no model of its own. The plug-in owns what an object means; the app owns identity and
-//! tells the plug-in what changed. What the binding tracks per object is the table entry (the plug-in's ref,
-//! the state) and the dependency counts the header's lifetime rules make mandatory:
-//!
-//! * a musical context is destroyed only when no region sequence refers to it, a region sequence when no
-//!   playback region and no renderer membership names it, an audio source when no audio modification
-//!   refers to it, an audio modification when no playback region does, a playback region when no renderer
-//!   names it. A destroy with dependents is [`Busy`](ErrorKind::Busy) and never reaches the plug-in.
-//! * the counts follow `update_*` calls that move an object to another parent.
-//! * an audio source's access is `Disabled`, `Enabled` or `Disabling`; its sample count, rate and channel
-//!   count change only while access is disabled; deactivation for the undo history is ordered (modifications
-//!   before their source, regions before their modification).
-//!
-//! Every refusal happens **before the plug-in is reached**: a duplicate id or persistent id, an unknown id
-//! ([`NotFound`](ErrorKind::NotFound)), an argument the header forbids. `create` calls whose plug-in ref is
-//! null or `-1` are [`Malformed`](ErrorKind::Malformed) and leave nothing behind. The calls themselves return
-//! nothing in ARA, so the plug-in gives no refusal.
-
 use std::hash::Hash;
 
 use tutti_ara_sys as sys;

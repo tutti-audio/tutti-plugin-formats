@@ -1,14 +1,9 @@
 //! What the public values print as: the names CLAP uses, so a host's log lines read the same everywhere.
 
-use tutti_clap::events::{NoteId, PortIndex};
-use tutti_clap::ext::audio_ports::{Direction, PortType};
-use tutti_clap::ext::gui::WindowApi;
-use tutti_clap::ext::note_ports::NoteDialect;
-use tutti_clap::ext::render::RenderMode;
-use tutti_clap::ext::surround::SurroundChannel;
-use tutti_clap::id::Id;
-use tutti_clap::process::ProcessStatus;
-use tutti_clap::timestamp::Timestamp;
+use tutti_clap::{
+    Direction, Id, NoteDialect, NoteId, PortIndex, PortType, ProcessStatus, RenderMode,
+    SurroundChannel, Timestamp, WindowApi,
+};
 
 use crate::fixture::Lib;
 

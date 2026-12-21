@@ -2,10 +2,10 @@
 
 use std::io::{Cursor, Seek, SeekFrom, Write};
 
-use tutti_vst3::ErrorKind;
-use tutti_vst3::compat::PluginCompatibility;
-use tutti_vst3::factory::{Cardinality, Category, ClassFlags, FactoryFlags, InfoSource};
-use tutti_vst3::module::{Module, bundle};
+use tutti_vst3::{
+    Cardinality, Category, ClassFlags, ErrorKind, FactoryFlags, InfoSource, Module,
+    PluginCompatibility, bundle_architecture, module_binary, module_info_path,
+};
 use tutti_vst3_test_plugin::factory::COMPAT_JSON;
 use tutti_vst3_test_plugin::{
     COMPAT_CLASS, GAIN_CLASS, GAIN_CONTROLLER_CLASS, INSTRUMENT_CLASS, UNKNOWN_CLASS, fault, kind,
@@ -240,13 +240,13 @@ fn the_exit_hook_runs_when_the_last_holder_drops_on_the_hosts_main_thread() {
 fn the_bundle_layout_is_the_one_of_this_os() {
     let lib = Lib::new();
     assert_eq!(
-        bundle::module_binary(&lib.bundle).unwrap(),
+        module_binary(&lib.bundle).unwrap(),
         binary_in(&lib.bundle, BUNDLE)
     );
     assert_eq!(lib.binary, binary_in(&lib.bundle, BUNDLE));
     assert!(lib.binary.is_file());
     assert_eq!(
-        bundle::module_info_path(&lib.bundle),
+        module_info_path(&lib.bundle),
         lib.bundle
             .join("Contents")
             .join("Resources")
@@ -254,12 +254,12 @@ fn the_bundle_layout_is_the_one_of_this_os() {
     );
     // A macOS bundle has no architecture directory; the others name one.
     assert_eq!(
-        bundle::architecture().is_none(),
+        bundle_architecture().is_none(),
         cfg!(target_os = "macos"),
         "{:?}",
-        bundle::architecture()
+        bundle_architecture()
     );
-    let error = bundle::module_binary(std::path::Path::new("/")).unwrap_err();
+    let error = module_binary(std::path::Path::new("/")).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
 }
 

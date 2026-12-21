@@ -1,59 +1,3 @@
-//! `ipluginbase.h`: the plugin factory: what a module can create.
-//!
-//! One module holds one factory. It describes itself ([`Factory::info`]), lists its classes with a [`ClassInfo`]
-//! each ([`Factory::class_infos`]) and creates the plugin of a class ([`Factory::create_plugin`]).
-//!
-//! # Using it
-//!
-//! 1. [`Module::factory`] gives the [`Factory`] of a loaded module. It borrows the module and is read on the main
-//!    thread.
-//! 2. [`class_infos`](Factory::class_infos) walks the classes in the factory's order. The count is read once;
-//!    each item asks the best of `IPluginFactory3`, `2` and `1` the factory has (the item's [`source`](ClassInfo::source)
-//!    says which answered), and falls back to the next older one for a class the newer call does not answer
-//!    `kResultOk` for. An item the factory refuses or finds malformed is that item's `Err`, and the walk goes on
-//!    with the next class.
-//! 3. A [`ClassInfo`] says what a class is; classifying it (an instrument, an effect) is the app's:
-//!    [`ClassInfo::sub_categories`] splits the `'|'`-separated field, and [`plug_type`] names the strings the
-//!    headers define. A [`Category::AudioEffect`] class is a component; the others are its controller and
-//!    compatibility classes.
-//! 4. [`create_plugin`](Factory::create_plugin) makes the plugin of a component class for a
-//!    [`Host`]. A class read from a bundle's `moduleinfo.json` has [`InfoSource::ModuleInfo`] and
-//!    needs no module at all.
-//!
-//! # Errors
-//!
-//! Reading a class list fails with "read a class", the factory's own description with
-//! "read the factory's information" and creating a plugin with "create the plugin". The plugin side that breaks
-//! the header is [`ErrorKind::Malformed`] (a negative count, text that is not text), a call it declines is
-//! [`ErrorKind::Refused`], and a class it cannot make is [`ErrorKind::NotFound`] or [`ErrorKind::Unsupported`].
-//! Each call lists its own.
-//!
-//! # Examples
-//!
-//! List the classes, and keep what failed to read in the list:
-//!
-//! ```no_run
-//! use tutti_vst3::factory::Category;
-//! use tutti_vst3::module::Module;
-//! use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
-//!
-//! let main = MainThreadMarker::new().expect("on the main thread");
-//! let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
-//! let factory = module.factory(main);
-//! println!("by {}", factory.info()?.vendor);
-//! for class in factory.class_infos()? {
-//!     match class {
-//!         Ok(class) if class.category == Category::AudioEffect => {
-//!             println!("{} ({})", class.name, class.sub_categories_text());
-//!         }
-//!         Ok(_) => {}
-//!         // One bad class is one `Err`; the next class is read.
-//!         Err(error) => eprintln!("a class was skipped: {error}"),
-//!     }
-//! }
-//! # Ok::<(), tutti_vst3::Error>(())
-//! ```
-
 use std::fmt;
 
 use bitflags::bitflags;
@@ -74,33 +18,31 @@ use crate::plugin::{Inactive, Plugin, RawInterface};
 use crate::text;
 use crate::tresult::{Reading, read};
 
-/// The sub-category strings the headers define (`ivstaudioprocessor.h`, `PlugType`).
-pub mod plug_type {
-    /// `kFx`.
-    pub const FX: &str = "Fx";
-    /// `kInstrument`.
-    pub const INSTRUMENT: &str = "Instrument";
-    /// `kInstrumentSynth`.
-    pub const INSTRUMENT_SYNTH: &str = "Instrument|Synth";
-    /// `kSpatial`.
-    pub const SPATIAL: &str = "Spatial";
-    /// `kAnalyzer`.
-    pub const ANALYZER: &str = "Analyzer";
-    /// `kOnlyRT`.
-    pub const ONLY_REALTIME: &str = "OnlyRT";
-    /// `kOnlyOfflineProcess`.
-    pub const ONLY_OFFLINE_PROCESS: &str = "OnlyOfflineProcess";
-    /// `kNoOfflineProcess`.
-    pub const NO_OFFLINE_PROCESS: &str = "NoOfflineProcess";
-    /// `kUpDownMix`.
-    pub const UP_DOWN_MIX: &str = "Up-Downmix";
-    /// `kSurround`.
-    pub const SURROUND: &str = "Surround";
-    /// `kStereo`.
-    pub const STEREO: &str = "Stereo";
-    /// `kMono`.
-    pub const MONO: &str = "Mono";
-}
+// The sub-category strings the headers define (`ivstaudioprocessor.h`, `PlugType`).
+/// `kFx`.
+pub const PLUG_TYPE_FX: &str = "Fx";
+/// `kInstrument`.
+pub const PLUG_TYPE_INSTRUMENT: &str = "Instrument";
+/// `kInstrumentSynth`.
+pub const PLUG_TYPE_INSTRUMENT_SYNTH: &str = "Instrument|Synth";
+/// `kSpatial`.
+pub const PLUG_TYPE_SPATIAL: &str = "Spatial";
+/// `kAnalyzer`.
+pub const PLUG_TYPE_ANALYZER: &str = "Analyzer";
+/// `kOnlyRT`.
+pub const PLUG_TYPE_ONLY_REALTIME: &str = "OnlyRT";
+/// `kOnlyOfflineProcess`.
+pub const PLUG_TYPE_ONLY_OFFLINE_PROCESS: &str = "OnlyOfflineProcess";
+/// `kNoOfflineProcess`.
+pub const PLUG_TYPE_NO_OFFLINE_PROCESS: &str = "NoOfflineProcess";
+/// `kUpDownMix`.
+pub const PLUG_TYPE_UP_DOWN_MIX: &str = "Up-Downmix";
+/// `kSurround`.
+pub const PLUG_TYPE_SURROUND: &str = "Surround";
+/// `kStereo`.
+pub const PLUG_TYPE_STEREO: &str = "Stereo";
+/// `kMono`.
+pub const PLUG_TYPE_MONO: &str = "Mono";
 
 bitflags! {
     /// What the factory says of itself (`PFactoryInfo::FactoryFlags`).
@@ -262,8 +204,8 @@ pub enum InfoSource {
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::factory::{Cardinality, ClassInfo, InfoSource};
-/// use tutti_vst3::id::inline_uid;
+/// use tutti_vst3::{Cardinality, ClassInfo, InfoSource};
+/// use tutti_vst3::inline_uid;
 ///
 /// let class = ClassInfo::new(inline_uid(1, 2, 3, 4), "Synth", InfoSource::ClassInfo)
 ///     .with_cardinality(Cardinality::Limited(1))
@@ -403,7 +345,7 @@ fn malformed(operation: Call, reason: &'static str) -> Error {
 /// A module's factory: what the module says of itself and the classes it can create.
 ///
 /// It borrows the [`Module`] it came from ([`Module::factory`]) and is read on the main thread. See the
-/// [module docs](self).
+/// module docs.
 pub struct Factory<'m> {
     pub(crate) module: &'m Module,
     pub(crate) main: MainThreadMarker,
@@ -453,7 +395,7 @@ impl<'m> Factory<'m> {
     /// # Examples
     ///
     /// ```no_run
-    /// # use tutti_vst3::module::Module;
+    /// # use tutti_vst3::Module;
     /// # let main = tutti_vst3::tutti_rt_main_thread::MainThreadMarker::new().unwrap();
     /// # let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
     /// let info = module.factory(main).info()?;
@@ -502,8 +444,8 @@ impl<'m> Factory<'m> {
     /// # Examples
     ///
     /// ```no_run
-    /// use tutti_vst3::factory::Category;
-    /// # use tutti_vst3::module::Module;
+    /// use tutti_vst3::Category;
+    /// # use tutti_vst3::Module;
     /// # let main = tutti_vst3::tutti_rt_main_thread::MainThreadMarker::new().unwrap();
     /// # let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
     /// let factory = module.factory(main);
@@ -560,7 +502,7 @@ impl<'m> Factory<'m> {
     ///
     /// When `io_mode` is `Some`, `setIoMode` runs between `createInstance` and `initialize`; its
     /// `kNotImplemented` is success. A plugin without an edit controller is legal
-    /// ([`Plugin::has_controller`](crate::plugin::Plugin::has_controller)).
+    /// ([`Plugin::has_controller`](Plugin::has_controller)).
     ///
     /// # Errors
     ///
@@ -587,8 +529,8 @@ impl<'m> Factory<'m> {
     /// # Examples
     ///
     /// ```no_run
-    /// use tutti_vst3::host::Host;
-    /// # use tutti_vst3::module::Module;
+    /// use tutti_vst3::Host;
+    /// # use tutti_vst3::Module;
     /// # let main = tutti_vst3::tutti_rt_main_thread::MainThreadMarker::new().unwrap();
     /// # let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
     /// let factory = module.factory(main);

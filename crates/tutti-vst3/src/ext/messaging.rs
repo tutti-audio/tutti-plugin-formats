@@ -1,56 +1,3 @@
-//! `ivstmessage.h` and `ivstattributes.h`: the messages a plugin's two halves send each other, and the
-//! host's part in the connection.
-//!
-//! A two-component plugin has an audio component and an edit controller that talk through
-//! `IConnectionPoint::notify`, passing an `IMessage`: an id and an `IAttributeList`. They never talk to each
-//! other directly: [`Factory::create_plugin`](crate::factory::Factory::create_plugin) connects them through
-//! a proxy of the binding on each side (the SDK host does the same). A half may answer from inside its own
-//! `connect` or `notify`: the proxy is free during the call, so the reply goes through.
-//!
-//! A plugin makes its messages with the host's `IHostApplication::createInstance`, which the binding answers on
-//! the main thread only: a request from another thread (the audio thread, say) is refused and counted in
-//! [`Counts::wrong_thread_calls`](crate::plugin::Counts::wrong_thread_calls). A half that calls its peer's `notify` (the
-//! proxy) from another thread is answered `kResultFalse`, its message is discarded and the call is counted there
-//! too. The app does not see what the halves say to
-//! each other. What it can do is [`send`](PluginMessaging::send)
-//! a [`Message`] of its own to either half, for a plugin that takes commands that way.
-//!
-//! A [`Message`] is plain data: an id and an [`Attributes`] list of [`Value`]s (`setInt`, `setFloat`,
-//! `setString`, `setBinary`). It is turned into the plugin's `IMessage` when it is sent, and that object is
-//! lent for the one call: it is inert afterwards and parked, never freed, while the module lives (see
-//! [`Counts::parked`](crate::plugin::Counts::parked)).
-//!
-//! # Errors
-//!
-//! Building a message or an attribute list fails with "build a message" and [`ErrorKind::InvalidInput`]
-//! (an empty or NUL-holding id or key, a string with a NUL). [`send`](PluginMessaging::send) fails with
-//! "send a message": [`ErrorKind::Unsupported`] when the half has no `IConnectionPoint`, and the kind
-//! the plugin's answer names when it does not answer `kResultOk` ([`ErrorKind::Refused`] for `kResultFalse`,
-//! `kInvalidArgument` and `kInternalError`; [`ErrorKind::WrongState`] for `kNotInitialized`;
-//! [`ErrorKind::OutOfMemory`] for `kOutOfMemory`; [`ErrorKind::Malformed`] for a code no header defines).
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use tutti_vst3::ext::messaging::{Message, Side};
-//! use tutti_vst3::plugin::{Inactive, Plugin};
-//!
-//! fn ping(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_vst3::Error> {
-//!     let mut message = Message::new("ping")?;
-//!     message.attributes_mut().set("count", 3_i64)?;
-//!     message.attributes_mut().set("who", "host")?;
-//!     plugin.messaging().send(Side::Controller, &message)
-//! }
-//! # let _ = ping;
-//! ```
-//!
-//! [`ErrorKind::InvalidInput`]: crate::ErrorKind::InvalidInput
-//! [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
-//! [`ErrorKind::Refused`]: crate::ErrorKind::Refused
-//! [`ErrorKind::WrongState`]: crate::ErrorKind::WrongState
-//! [`ErrorKind::OutOfMemory`]: crate::ErrorKind::OutOfMemory
-//! [`ErrorKind::Malformed`]: crate::ErrorKind::Malformed
-
 use std::ffi::CString;
 use std::fmt;
 use std::marker::PhantomData;
@@ -331,7 +278,7 @@ pub enum Side {
 }
 
 /// The connection to a plugin's two halves (`IConnectionPoint`): the view
-/// [`Plugin::messaging`](crate::plugin::Plugin::messaging) gives. The module docs are the guide.
+/// [`Plugin::messaging`](crate::Plugin::messaging) gives. The module docs are the guide.
 ///
 /// Every call is `[UI-thread & Connected]`, and the view is `!Send`.
 pub struct PluginMessaging<'a, C> {
@@ -363,7 +310,7 @@ impl<'a, C: Main> PluginMessaging<'a, C> {
     /// (`addRef`, `queryInterface`, or a `release` it does not own) may hold it, and a thread of the plugin may
     /// call it at any time, so the binding parks the small object instead of freeing it (the next message takes
     /// it back when the plugin's count is at the owner's and never when the plugin still holds it; see
-    /// [`Counts::parked`](crate::plugin::Counts::parked)).
+    /// [`Counts::parked`](crate::Counts::parked)).
     ///
     /// # Errors
     ///

@@ -1,28 +1,3 @@
-//! The crate's error: what sort of failure it was, and why.
-//!
-//! [`Error`] is the shape of `tutti-clap`'s: an [`ErrorKind`] (match on it to decide what to do), a reason
-//! (`"<call>: <what happened>"`, a sentence that names the call and the rule it broke) and, when there is
-//! one, a source. `Display` is the reason and omits the source.
-//!
-//! A refusal the binding makes itself happens **before** the plug-in is reached and is
-//! [`InvalidInput`](ErrorKind::InvalidInput) (a duplicate id, an argument the header forbids) or
-//! [`Busy`](ErrorKind::Busy) (a destroy with dependents, a close while a bound value lives, a model call
-//! while an edit cycle is left open). [`Malformed`](ErrorKind::Malformed) is the plug-in's fault. ARA's
-//! edit-cycle calls return nothing, so the plug-in gives no refusal: [`Refused`](ErrorKind::Refused) is only
-//! for the two calls that answer a boolean or a null.
-//!
-//! ```
-//! use tutti_ara::ErrorKind;
-//!
-//! // Match on the kind to decide what to do; its text is for people.
-//! fn worth_retrying_after_the_reader_is_closed(kind: ErrorKind) -> bool {
-//!     matches!(kind, ErrorKind::Busy)
-//! }
-//! assert!(worth_retrying_after_the_reader_is_closed(ErrorKind::Busy));
-//! assert!(!worth_retrying_after_the_reader_is_closed(ErrorKind::NotFound));
-//! assert_eq!(ErrorKind::NotFound.to_string(), "not found");
-//! ```
-
 use std::borrow::Cow;
 use std::error::Error as StdError;
 use std::fmt;

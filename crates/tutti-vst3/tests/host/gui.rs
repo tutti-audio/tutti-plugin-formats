@@ -4,14 +4,11 @@ use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
-use tutti_vst3::ErrorKind;
-use tutti_vst3::ext::gui::{HostGui, PlatformType, ViewRect};
-use tutti_vst3::host::Host;
-use tutti_vst3::keyboard_types::{
-    Code, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey,
+use tutti_vst3::{
+    ErrorKind, Host, HostGui, InstanceId, PlatformType, ViewRect,
+    keyboard_types::{Code, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey},
+    raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle},
 };
-use tutti_vst3::plugin::InstanceId;
-use tutti_vst3::raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
 use tutti_vst3_test_plugin::{GAIN_CLASS, Record, kind, view_call, view_ext, view_fault};
 
 use crate::fixture::{Lib, call_of, capacities, host, make_with, marker, setup};
@@ -754,12 +751,8 @@ fn the_view_types_are_not_send() {
     impl<T: ?Sized + Sync> AmbiguousIfSync<u8> for T {}
     // A bound that holds for both impls makes the call ambiguous, so this compiles only when `PluginGui` is
     // neither `Send` nor `Sync`.
-    <tutti_vst3::ext::gui::PluginGui<'static, tutti_vst3::plugin::Inactive> as AmbiguousIfSend<
-        _,
-    >>::check();
-    <tutti_vst3::ext::gui::PluginGui<'static, tutti_vst3::plugin::Inactive> as AmbiguousIfSync<
-        _,
-    >>::check();
+    <tutti_vst3::PluginGui<'static, tutti_vst3::Inactive> as AmbiguousIfSend<_>>::check();
+    <tutti_vst3::PluginGui<'static, tutti_vst3::Inactive> as AmbiguousIfSync<_>>::check();
     let _ = marker;
 }
 

@@ -1,18 +1,3 @@
-//! The assert function: the one global the plug-in may call from any thread.
-//!
-//! `ARAInterfaceConfiguration::assertFunctionAddress` points to a **writable cell**: "Be aware that this is a
-//! pointer to a function pointer ... This indirection is necessary so that plug-ins can inject their debug
-//! code if needed. The pointer must be the same for all instances that use the same API generation." So there
-//! is one cell per generation, a `static` of atomic type, holding this module's handler (or null when the
-//! app turned asserts off). The last `uninitialize` of a generation puts the handler back, so another
-//! plug-in's later assert never calls into a library that is unloaded.
-//!
-//! The handler may run on a render thread: it counts with atomics, keeps the first diagnosis in a fixed
-//! buffer of atomic words (no lock: a `Mutex` allocates its OS lock on first use on macOS), and logs only when the thread is not inside a realtime scope. A panic inside it
-//! is caught and counted; nothing unwinds into C. The assert is a **debug facility, never a failure
-//! channel**: "it must never be used for flow control in a shipping product", and a release plug-in does not
-//! call it. This binding never asserts to the plug-in.
-
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU64, AtomicUsize, Ordering};

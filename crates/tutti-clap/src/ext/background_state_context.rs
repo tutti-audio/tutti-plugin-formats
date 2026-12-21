@@ -1,65 +1,3 @@
-//! `background-state-context.h` (draft, `clap.background-state-context/1`): saving and loading a plugin's
-//! state from a background thread.
-//!
-//! A plugin with a large state (sample data, a long history) can take long to save or load, and the main
-//! thread is the one the user is typing on. A plugin with this extension has a second pair of state calls
-//! that the host may make from a background thread. This is a draft: it may change in any CLAP release.
-//!
-//! The binding starts no thread. A save or a load is an inert job value, [`SaveJob`] or [`LoadJob`], that
-//! owns the stream and the plugin's state slot; the app runs it where it likes with `run(self)`.
-//!
-//! # Using it
-//!
-//! 1. On the main thread, call [`Plugin::save_in_background`](crate::plugin::Plugin::save_in_background)
-//!    with a [`Write`] that is `Send + 'static`, or
-//!    [`Plugin::load_in_background`](crate::plugin::Plugin::load_in_background) with a [`Read`], and a
-//!    [`StateContext`]. The plugin may be inactive or active. The call fails with
-//!    [`ErrorKind::Unsupported`] when the plugin has no `clap.background-state-context/1`,
-//!    [`ErrorKind::Malformed`] when it lacks the function, and [`ErrorKind::Busy`] when another background
-//!    save or load holds the state slot.
-//! 2. Move the job to a thread of the app's choice and call [`SaveJob::run`] or [`LoadJob::run`]. It
-//!    **blocks** that thread for the length of the plugin's call, and gives back the stream with the
-//!    result as a tuple `(stream, Result<(), Error>)`: the writer or reader is the app's again whether the
-//!    call succeeded or not.
-//! 3. Meanwhile the main thread may read [`Plugin::state_progress`](crate::plugin::Plugin::state_progress)
-//!    and ask the plugin to stop with [`Plugin::cancel_state`](crate::plugin::Plugin::cancel_state) (see
-//!    [`background_progress`](crate::ext::background_progress)).
-//!
-//! # While a job is out
-//!
-//! Background save and load must not run concurrently with a main-thread one (CLAP). So while a job is out
-//! (made and not yet run to its end, or dropped) `state().save`, `state().load` and the contextual ones
-//! answer [`ErrorKind::Busy`], and so does a second `save_in_background` or `load_in_background`. Every
-//! other call of the plugin is unaffected. A job dropped without running frees the slot; one that ran
-//! frees it when `run` returns.
-//!
-//! The job holds a lease on the instance as the activation jobs do (see
-//! [`background_activation`](crate::ext::background_activation)): dropping or closing the plugin cancels
-//! the job and waits for a call it is in, and a job that runs after the plugin was closed or dropped
-//! returns [`ErrorKind::Gone`] without calling the plugin.
-//!
-//! The stream is valid on the thread that runs the job only: the plugin using it from another thread is
-//! [`ErrorKind::Malformed`].
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use std::thread;
-//!
-//! use tutti_clap::ext::state_context::StateContext;
-//! use tutti_clap::plugin::{Inactive, Plugin};
-//!
-//! // Save a project's state on a worker thread, and take the bytes back.
-//! fn save(plugin: &mut Plugin<Inactive>) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-//!     let job = plugin.save_in_background(Vec::new(), StateContext::ForProject)?;
-//!     let worker = thread::spawn(move || job.run());
-//!     let (bytes, result) = worker.join().expect("the save thread panicked");
-//!     result?;
-//!     Ok(bytes)
-//! }
-//! # let _ = save;
-//! ```
-
 use std::fmt;
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -105,7 +43,7 @@ fn gone(call: &'static str) -> Error {
 }
 
 /// A state save to run on a background thread, writing to a `W`: made by
-/// [`Plugin::save_in_background`](crate::plugin::Plugin::save_in_background), inert until
+/// [`Plugin::save_in_background`](crate::Plugin::save_in_background), inert until
 /// [`run`](Self::run). `Send + Sync` when `W` is. Dropping it unrun frees the state slot.
 pub struct SaveJob<W> {
     pub(crate) writer: W,
@@ -175,7 +113,7 @@ impl<W: Write + Send> SaveJob<W> {
 }
 
 /// A state load to run on a background thread, reading from an `R`: made by
-/// [`Plugin::load_in_background`](crate::plugin::Plugin::load_in_background), inert until
+/// [`Plugin::load_in_background`](crate::Plugin::load_in_background), inert until
 /// [`run`](Self::run). `Send + Sync` when `R` is. Dropping it unrun frees the state slot.
 pub struct LoadJob<R> {
     pub(crate) reader: R,

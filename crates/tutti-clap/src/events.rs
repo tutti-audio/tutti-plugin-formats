@@ -1,90 +1,3 @@
-//! The events of events.h: what a host sends a plugin in `process`, and what the plugin sends back.
-//!
-//! A stream of input events is a slice of [`Timed<Event>`](tutti_events::Timed) (an offset in frames from the
-//! block's start and an [`Event`]: flags and an [`EventBody`]) that `tutti_events::Events::new(&items, frames)`
-//! checks is sorted and inside the block. Pass it with [`Process::in_events`](crate::process::Process::in_events).
-//! What the plugin sends back is read with [`OutEvents::iter`](crate::process::OutEvents::iter). Events are
-//! typed (`NoteOn`, `ParamValue`, `Midi`, ...); an event of a space the crate does not know is
-//! [`RawEvent`]. Ranges CLAP states (a velocity, a pan, a note id) are range-checked types: building one
-//! outside its range is not possible.
-//!
-//! ```
-//! use tutti_clap::events::{Event, EventBody, ParamValue};
-//! use tutti_clap::tutti_events::{Events, Timed};
-//! use tutti_clap::tutti_units::Samples;
-//! use tutti_clap::tutti_param::ParamId;
-//!
-//! let items = [Timed::new(
-//!     Samples::new(0),
-//!     Event::new(EventBody::ParamValue(ParamValue::new(ParamId::new(3), 0.25))),
-//! )];
-//! let events = Events::new(&items, Samples::new(32))?;
-//! assert_eq!(events.len(), 1);
-//! # Ok::<(), tutti_clap::tutti_events::EventsError>(())
-//! ```
-//!
-//! An event's header time is the [`Timed`](tutti_events::Timed) offset it travels with, so an
-//! [`Event`] holds the flags and the body.
-//!
-//! # Building a block's events without allocating
-//!
-//! The audio thread must not allocate, so a block's list is not a `Vec` made per block. Allocate one list
-//! with the thread, with room for the most events a block takes (the same number the activation reserved in
-//! its [`EventCapacity`]), and reuse it: `clear` keeps the room, and pushing below it allocates nothing. The
-//! main thread reaches the audio thread through a bounded queue that was allocated before the first block:
-//! any wait-free or lock-free queue that never allocates when it pushes or pops (a bounded
-//! `std::sync::mpsc::sync_channel` as below; an SPSC ring such as `rtrb` is the usual choice in production). A
-//! full queue refuses the push and gives the change back: the main thread retries or counts it, and never
-//! waits.
-//!
-//! ```
-//! use std::sync::mpsc::{self, Receiver};
-//! use tutti_clap::events::{Event, EventBody, ParamValue};
-//! use tutti_clap::tutti_events::{Events, EventsError, Timed};
-//! use tutti_clap::tutti_units::Samples;
-//! use tutti_clap::tutti_param::ParamId;
-//!
-//! /// What the main thread sends: a change and the frame of the block it should land on, in time order.
-//! struct Change {
-//!     frame: usize,
-//!     id: ParamId,
-//!     value: f64,
-//! }
-//!
-//! /// Fills `items` (allocated once, with its capacity) from the queue, without allocating.
-//! fn fill(items: &mut Vec<Timed<Event<'static>>>, queue: &Receiver<Change>, frames: usize) {
-//!     items.clear();
-//!     while items.len() < items.capacity() {
-//!         let Ok(change) = queue.try_recv() else { break };
-//!         // Past the block's end the change lands on its last frame; a later change never sorts before it.
-//!         let at = Samples::new(change.frame.min(frames - 1));
-//!         items.push(Timed::new(
-//!             at,
-//!             Event::new(EventBody::ParamValue(ParamValue::new(change.id, change.value))),
-//!         ));
-//!     }
-//! }
-//!
-//! # fn main() -> Result<(), EventsError> {
-//! let (to_audio, queue) = mpsc::sync_channel(64); // allocated here, on the main thread
-//! let mut items = Vec::with_capacity(16); // allocated with the audio thread
-//!
-//! // Main thread: `try_send` never waits; a full queue gives the change back.
-//! let change = Change { frame: 10, id: ParamId::new(3), value: 0.25 };
-//! assert!(to_audio.try_send(change).is_ok());
-//!
-//! // Audio thread, each block:
-//! fill(&mut items, &queue, 64);
-//! let events = Events::new(&items, Samples::new(64))?;
-//! assert_eq!(events.len(), 1);
-//! // ... `Process::<f32>::new(frames).in_events(events)`
-//! # Ok(())
-//! # }
-//! ```
-//!
-//! [`examples/realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/realtime_host.rs)
-//! runs this beside a real audio thread.
-
 use bitflags::bitflags;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::{Message, MidiChannel};
@@ -104,7 +17,7 @@ use crate::plugin::InstanceId;
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::events::NoteId;
+/// use tutti_clap::NoteId;
 ///
 /// assert_eq!(NoteId::new(5).map(NoteId::get), Some(5));
 /// assert_eq!(NoteId::new(-1), None);
@@ -126,7 +39,7 @@ impl std::fmt::Display for NoteId {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::events::PortIndex;
+/// use tutti_clap::PortIndex;
 ///
 /// assert_eq!(PortIndex::new(2).map(PortIndex::get), Some(2));
 /// assert_eq!(PortIndex::new(-1), None);
@@ -149,7 +62,7 @@ impl std::fmt::Display for PortIndex {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::events::Pan;
+/// use tutti_clap::Pan;
 /// use tutti_units::RoundFrom;
 ///
 /// assert_eq!(Pan::round_from(tutti_units::Pan::LEFT), Pan::new(0.0).unwrap());
@@ -223,22 +136,22 @@ impl Cookie {
     }
 }
 
-/// The ids of the draft event spaces the host's `event_registry` answers (`query`), so a draft event is
-/// built and read with no lookup.
-///
-/// Each space is named by its extension's id: `"clap.triggers/1"` and `"clap.tuning/2"`. The host's
-/// `event_registry` also answers the name `"clap.core"` for the core space 0: that name is the binding's own,
-/// since events.h gives the core space none.
+// The ids of the draft event spaces the host's `event_registry` answers (`query`), so a draft event is
+// built and read with no lookup.
+//
+// Each space is named by its extension's id: `"clap.triggers/1"` and `"clap.tuning/2"`. The host's
+// `event_registry` also answers the name `"clap.core"` for the core space 0: that name is the binding's own,
+// since events.h gives the core space none.
 #[cfg(feature = "unstable-drafts")]
-pub mod space {
-    /// The space of [`TriggerEvent`](crate::ext::triggers::TriggerEvent) (`clap.triggers/1`).
-    pub const TRIGGERS: u16 = 1;
-    /// The space of [`TuningEvent`](crate::ext::tuning::TuningEvent) (`clap.tuning/2`).
-    pub const TUNING: u16 = 2;
+/// The space of [`TriggerEvent`](crate::TriggerEvent) (`clap.triggers/1`).
+pub const EVENT_SPACE_TRIGGERS: u16 = 1;
+#[cfg(feature = "unstable-drafts")]
+/// The space of [`TuningEvent`](crate::TuningEvent) (`clap.tuning/2`).
+pub const EVENT_SPACE_TUNING: u16 = 2;
 
-    pub(crate) fn is_typed(space_id: u16) -> bool {
-        space_id == TRIGGERS || space_id == TUNING
-    }
+#[cfg(feature = "unstable-drafts")]
+pub(crate) fn is_typed(space_id: u16) -> bool {
+    space_id == EVENT_SPACE_TRIGGERS || space_id == EVENT_SPACE_TUNING
 }
 
 /// Why a [`RawEvent`] is not the draft event it was asked to be.
@@ -322,7 +235,7 @@ impl NoteAddress {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::events::{NoteAddress, NoteOnAddress, PortIndex};
+/// use tutti_clap::{NoteAddress, NoteOnAddress, PortIndex};
 /// use tutti_midi1::MidiChannel;
 /// use tutti_midi1::channel_voice::NoteNumber;
 ///
@@ -382,7 +295,7 @@ impl From<NoteOnAddress> for NoteAddress {
 /// A note-on: where, and how hard. Its address has no wildcard, so an invalid note-on cannot be built:
 ///
 /// ```compile_fail,E0308
-/// use tutti_clap::events::{NoteOn, NoteOnAddress};
+/// use tutti_clap::{NoteOn, NoteOnAddress};
 /// use tutti_units::Velocity;
 ///
 /// let _ = NoteOn::new(NoteOnAddress::new(None, None, None), Velocity::new(0.5).unwrap());
@@ -498,7 +411,7 @@ impl ParamValue {
         }
     }
 
-    /// The event with the parameter's `cookie`, which a [`ParamInfo`](crate::ext::params::ParamInfo) gave, if it gave one.
+    /// The event with the parameter's `cookie`, which a [`ParamInfo`](crate::ParamInfo) gave, if it gave one.
     #[must_use]
     pub const fn with_cookie(mut self, cookie: Option<Cookie>) -> Self {
         self.cookie = cookie;
@@ -544,7 +457,7 @@ impl ParamMod {
         }
     }
 
-    /// The event with the parameter's `cookie`, which a [`ParamInfo`](crate::ext::params::ParamInfo) gave, if it gave one.
+    /// The event with the parameter's `cookie`, which a [`ParamInfo`](crate::ParamInfo) gave, if it gave one.
     #[must_use]
     pub const fn with_cookie(mut self, cookie: Option<Cookie>) -> Self {
         self.cookie = cookie;
@@ -568,7 +481,7 @@ impl ParamMod {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::events::SignatureNumber;
+/// use tutti_clap::SignatureNumber;
 ///
 /// assert_eq!(SignatureNumber::new(3).map(SignatureNumber::get), Some(3));
 /// assert!(SignatureNumber::new(0).is_none());
@@ -589,7 +502,7 @@ impl std::fmt::Display for SignatureNumber {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::events::{SignatureNumber, TimeSignature};
+/// use tutti_clap::{SignatureNumber, TimeSignature};
 ///
 /// let waltz = TimeSignature::new(SignatureNumber::new(3).unwrap(), SignatureNumber::new(4).unwrap());
 /// assert_eq!((waltz.numerator.get(), waltz.denominator.get()), (3, 4));
@@ -620,7 +533,7 @@ impl TimeSignature {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::events::TempoIncrement;
+/// use tutti_clap::TempoIncrement;
 ///
 /// assert_eq!(TempoIncrement::new(0.001).map(TempoIncrement::get), Some(0.001));
 /// assert!(TempoIncrement::new(f64::NAN).is_none());
@@ -641,7 +554,7 @@ impl TempoIncrement {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::events::{Tempo, TempoIncrement};
+/// use tutti_clap::{Tempo, TempoIncrement};
 /// use tutti_units::Bpm;
 ///
 /// let tempo = Tempo::new(Bpm::new(120.0).unwrap()).with_increment(TempoIncrement::new(0.5).unwrap());
@@ -686,7 +599,7 @@ impl Tempo {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::events::LoopRange;
+/// use tutti_clap::LoopRange;
 /// use tutti_units::Beat;
 ///
 /// let cycle = LoopRange::new(Beat::new(4.0), Beat::new(12.0)).unwrap();
@@ -746,7 +659,7 @@ impl<'de, T: serde::Deserialize<'de> + PartialOrd + Copy> serde::Deserialize<'de
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::events::{BeatsTimeline, LoopRange};
+/// use tutti_clap::{BeatsTimeline, LoopRange};
 /// use tutti_units::Beat;
 ///
 /// let timeline = BeatsTimeline::new(Beat::new(9.5), Beat::new(8.0), 2)
@@ -795,7 +708,7 @@ impl BeatsTimeline {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::events::{LoopRange, SecondsTimeline};
+/// use tutti_clap::{LoopRange, SecondsTimeline};
 /// use tutti_units::Seconds;
 ///
 /// let timeline = SecondsTimeline::new(Seconds::new(2.5))
@@ -848,8 +761,8 @@ pub enum TransportError {
 /// told so by its flag (`HAS_TEMPO`, `HAS_BEATS_TIMELINE`, `HAS_SECONDS_TIMELINE`, `HAS_TIME_SIGNATURE`).
 ///
 /// The playing, recording, loop and pre-roll states are flags of their own. A position is a [`Beat`] or
-/// [`Seconds`] and travels as CLAP's 31-bit fixed point ([`BeatTime`](crate::fixedpoint::BeatTime),
-/// [`SecTime`](crate::fixedpoint::SecTime)):
+/// [`Seconds`] and travels as CLAP's 31-bit fixed point ([`BeatTime`](crate::BeatTime),
+/// [`SecTime`](crate::SecTime)):
 ///
 /// - sending rounds to the nearest `1 / 2^31` (exact for a multiple of it, which a position read from a
 ///   plugin always is) and refuses, with [`TransportError::Time`], a position that is not finite or does not
@@ -864,7 +777,7 @@ pub enum TransportError {
 /// # Examples
 ///
 /// ```
-/// use tutti_clap::events::{BeatsTimeline, SignatureNumber, Tempo, TimeSignature, Transport};
+/// use tutti_clap::{BeatsTimeline, SignatureNumber, Tempo, TimeSignature, Transport};
 /// use tutti_units::{Beat, Bpm};
 ///
 /// let transport = Transport::default()
@@ -984,7 +897,7 @@ impl Midi {
     /// # Examples
     ///
     /// ```
-    /// use tutti_clap::events::{Midi, PortIndex};
+    /// use tutti_clap::{Midi, PortIndex};
     /// use tutti_midi1::data_format::parse_exact;
     ///
     /// let message = parse_exact(&[0xC3, 7]).unwrap();
@@ -1011,7 +924,7 @@ impl Midi {
 }
 
 /// A SysEx event (`clap_event_midi_sysex`): the whole message, `0xF0` first and `0xF7` last, and the bytes
-/// borrowed from the caller or from an [`OutEvents`](crate::process::OutEvents).
+/// borrowed from the caller or from an [`OutEvents`](crate::OutEvents).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct MidiSysex<'a> {
@@ -1092,7 +1005,7 @@ impl<'a> RawEvent<'a> {
     /// # Examples
     ///
     /// ```
-    /// use tutti_clap::events::RawEvent;
+    /// use tutti_clap::RawEvent;
     ///
     /// assert!(RawEvent::new(7, 99, &[1, 2, 3]).is_some());
     /// assert!(RawEvent::new(0, 5, &[]).is_none());
@@ -1169,10 +1082,10 @@ pub enum EventBody<'a> {
     MidiSysex(MidiSysex<'a>),
     /// A MIDI 2.0 UMP.
     Midi2(Midi2),
-    /// A draft trigger (`clap.triggers/1`), in [`space::TRIGGERS`].
+    /// A draft trigger (`clap.triggers/1`), in [`EVENT_SPACE_TRIGGERS`].
     #[cfg(feature = "unstable-drafts")]
     Trigger(crate::ext::triggers::TriggerEvent),
-    /// A draft tuning change (`clap.tuning/2`), in [`space::TUNING`].
+    /// A draft tuning change (`clap.tuning/2`), in [`EVENT_SPACE_TUNING`].
     #[cfg(feature = "unstable-drafts")]
     Tuning(crate::ext::tuning::TuningEvent),
     /// Another event space, or a type this crate does not decode.
@@ -1208,7 +1121,7 @@ impl<'a> Event<'a> {
 }
 
 /// How many events, and how many bytes of raw events, one `process` takes: reserved at
-/// [`activate`](crate::plugin::Plugin::activate), so the audio thread allocates nothing.
+/// [`activate`](crate::Plugin::activate), so the audio thread allocates nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

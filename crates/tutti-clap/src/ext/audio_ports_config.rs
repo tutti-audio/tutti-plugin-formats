@@ -1,60 +1,3 @@
-//! `audio-ports-config.h`: the port configurations a plugin offers, and the host's rescan.
-//!
-//! A plugin whose port layout can change offers a list of named configurations ("Stereo", "5.1", ...), each
-//! giving how many input and output ports it has and the main ports. The host picks one and the plugin switches
-//! its ports to it. This is the plugin-driven way to change the layout: the plugin lists what it can be, and the
-//! app selects. Its two siblings answer other questions:
-//!
-//! - [`configurable_audio_ports`](crate::ext::configurable_audio_ports): the app has a layout in mind (a track
-//!   of six channels) and asks the plugin to take it, with no list.
-//! - [`audio_ports_activation`](crate::ext::audio_ports_activation): the layout stays and a single port is
-//!   switched on or off.
-//!
-//! # Selecting a configuration
-//!
-//! 1. [`Plugin::audio_ports_config`](crate::plugin::Plugin::audio_ports_config) answers `None` when the plugin
-//!    has no configurations. The view of an [`Inactive`] plugin has [`configs`](PluginAudioPortsConfig::configs)
-//!    and [`select`](PluginAudioPortsConfig::select); the scan and `select` are `[main-thread &
-//!    plugin-deactivated]`, so the view of an active plugin has neither (the accessor still answers `Some`, and the
-//!    view has no methods).
-//! 2. [`select`](PluginAudioPortsConfig::select) one by its [`AudioPortsConfig::id`].
-//! 3. Read the ports again with [`audio_ports`](crate::ext::audio_ports) before activating: the configuration
-//!    gives the counts and the main ports, and the ports themselves are what the plugin now reports.
-//!    [`PluginAudioPortsConfigInfo`] gives the exact ports of a configuration without selecting it, and the
-//!    selected one ([`current_config`](PluginAudioPortsConfigInfo::current_config)).
-//!
-//! # What the plugin may ask of the host
-//!
-//! A plugin whose list changed calls `clap_host_audio_ports_config::rescan`. The host side exists only after
-//! [`Host::with_extensions`](crate::host::Host::with_extensions) with [`HostExtensions::AUDIO_PORTS_CONFIG`]; the app's duty is
-//! then to scan the list again once [`Notices::changed`](crate::host::Notices::changed) holds
-//! [`Changed::AUDIO_PORTS_CONFIG`], while the plugin is inactive.
-//!
-//! [`HostExtensions::AUDIO_PORTS_CONFIG`]: crate::host::HostExtensions::AUDIO_PORTS_CONFIG
-//! [`Changed::AUDIO_PORTS_CONFIG`]: crate::host::Changed::AUDIO_PORTS_CONFIG
-//!
-//! # Examples
-//!
-//! ```no_run
-//! use tutti_clap::plugin::{Inactive, Plugin};
-//!
-//! /// Selects the first configuration with a stereo main output, if the plugin has one.
-//! fn select_stereo(plugin: &mut Plugin<Inactive>) -> Result<bool, tutti_clap::Error> {
-//!     let Some(configs) = plugin.audio_ports_config() else {
-//!         return Ok(false);
-//!     };
-//!     for config in configs.configs() {
-//!         let config = config?;
-//!         if config.main_output.as_ref().is_some_and(|main| main.channel_count == 2) {
-//!             configs.select(config.id)?;
-//!             return Ok(true);
-//!         }
-//!     }
-//!     Ok(false)
-//! }
-//! # let _ = select_stereo;
-//! ```
-
 use std::fmt;
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
@@ -104,9 +47,9 @@ pub struct AudioPortsConfig {
 
 /// The port configurations of a plugin (`clap_plugin_audio_ports_config`).
 ///
-/// Taken with [`Plugin::audio_ports_config`](crate::plugin::Plugin::audio_ports_config). "The audio ports config
+/// Taken with [`Plugin::audio_ports_config`](crate::Plugin::audio_ports_config). "The audio ports config
 /// scan has to be done while the plugin is deactivated", and `select` is `[main-thread &
-/// plugin-deactivated]`: the methods exist on the view of an [`Inactive`] plugin. See the [module](self).
+/// plugin-deactivated]`: the methods exist on the view of an [`Inactive`] plugin. See the module.
 #[derive(Debug)]
 pub struct PluginAudioPortsConfig<'a, C> {
     view: View<'a, clap_plugin_audio_ports_config>,
@@ -210,7 +153,7 @@ impl<'a> PluginAudioPortsConfig<'a, Inactive> {
     }
 
     /// Selects the configuration `id` (`[main-thread & plugin-deactivated]`); the ports are then to be
-    /// scanned again with [`audio_ports`](crate::plugin::Plugin::audio_ports).
+    /// scanned again with [`audio_ports`](crate::Plugin::audio_ports).
     ///
     /// # Errors
     ///
@@ -275,15 +218,15 @@ impl FusedIterator for Configs<'_, '_> {}
 
 /// The exact port layout of each configuration (`clap_plugin_audio_ports_config_info`).
 ///
-/// Taken with [`Plugin::audio_ports_config_info`](crate::plugin::Plugin::audio_ports_config_info); both calls
-/// are `[main-thread]` and exist on the view of an [`Inactive`] or an [`Active`](crate::plugin::Active)
+/// Taken with [`Plugin::audio_ports_config_info`](crate::Plugin::audio_ports_config_info); both calls
+/// are `[main-thread]` and exist on the view of an [`Inactive`] or an [`Active`](crate::Active)
 /// plugin. The same ABI answers to the stable id and to its `_COMPAT` id.
 ///
 /// # Examples
 ///
 /// ```no_run
-/// # use tutti_clap::plugin::{Inactive, Plugin};
-/// use tutti_clap::ext::audio_ports::Direction;
+/// # use tutti_clap::{Inactive, Plugin};
+/// use tutti_clap::Direction;
 ///
 /// fn selected_main_output(plugin: &mut Plugin<Inactive>) -> Result<Option<u32>, tutti_clap::Error> {
 ///     let Some(info) = plugin.audio_ports_config_info() else {
@@ -326,7 +269,7 @@ impl<C: Main> PluginAudioPortsConfigInfo<'_, C> {
     }
 
     /// The port `port_index` of configuration `config_id` (`[main-thread]`), as
-    /// [`PluginAudioPorts::port`](crate::ext::audio_ports::PluginAudioPorts::port) answers.
+    /// [`PluginAudioPorts::port`](crate::PluginAudioPorts::port) answers.
     ///
     /// # Errors
     ///

@@ -9,10 +9,7 @@ use tutti_ara::{
     ViewSelection,
 };
 use tutti_buffers::MaxBlock;
-use tutti_clap::entry::Entry;
-use tutti_clap::events::EventCapacity;
-use tutti_clap::host::Host;
-use tutti_clap::plugin::{Inactive, Plugin};
+use tutti_clap::{Entry, EventCapacity, Host, Inactive, Plugin};
 use tutti_units::{SampleRate, Samples, Seconds};
 
 use support::*;
@@ -531,10 +528,10 @@ fn a_plug_in_whose_extension_names_another_factory_is_refused_and_holds_nothing(
 }
 
 /// One `process` block of the shell, through the binding.
-fn process_block(audio: &mut tutti_clap::plugin::AudioThread<'_>) {
+fn process_block(audio: &mut tutti_clap::AudioThread<'_>) {
     audio.start_processing().expect("start");
     audio
-        .process(tutti_clap::process::Process::<f32>::new(Samples::new(64)))
+        .process(tutti_clap::Process::<f32>::new(Samples::new(64)))
         .expect("process");
     audio.stop_processing().expect("stop");
 }
