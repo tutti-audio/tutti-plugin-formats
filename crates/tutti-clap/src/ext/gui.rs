@@ -236,10 +236,10 @@ pub struct Closed {
 /// What a plugin asked about its gui from a thread other than the main one, or told the app, since the last
 /// [`take_notices`](crate::Plugin::take_notices).
 ///
-/// Each field is a level: the last request wins (`closed` keeps `was_destroyed` once it was true). The three
-/// requests ([`resize`](Self::resize), [`visible`](Self::visible)) are recorded only when they are made off
-/// the main thread, where a call to the app's [`HostGui`] would run app code on the plugin's thread; on the
-/// main thread they reach the [`HostGui`] and are not recorded.
+/// Each field is a level: the last request wins (`closed` keeps `was_destroyed` once it was true). A
+/// [`resize`](Self::resize) is recorded only when it is made off the main thread, where a call to the app's
+/// [`HostGui`] would run app code on the plugin's thread; on the main thread it reaches the [`HostGui`] and is not
+/// recorded. [`PluginGui::destroy`] forgets a `resize` and a `closed` not taken yet: they were about the gui it ends.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -249,8 +249,8 @@ pub struct GuiNotices {
     /// [`PluginGui::set_size`] to revert it if it cannot be satisfied). A request with a side above
     /// `i32::MAX` is not recorded and answers false.
     pub resize: Option<GuiSize>,
-    /// `request_show` (`Some(true)`) or `request_hide` (`Some(false)`), off the main thread: the last one. They
-    /// answered true: the binding's own choice, since gui.h states no rule for them.
+    /// `request_show` (`Some(true)`) or `request_hide` (`Some(false)`): the last one answered true. On the main thread
+    /// that is the [`HostGui`]'s answer; off it the binding answers true, its own choice, since gui.h states no rule.
     pub visible: Option<bool>,
     /// `closed`.
     pub closed: Option<Closed>,
@@ -329,6 +329,7 @@ impl GuiSlot {
         shared
             .gui_webview
             .store(false, std::sync::atomic::Ordering::Release);
+        shared.forget_gui();
         // After `destroy` returned: the plugin no longer holds the handle.
         self.window = None;
     }
@@ -456,6 +457,12 @@ impl<'a, C> PluginGui<'a, C> {
 }
 
 impl<C: Main> PluginGui<'_, C> {
+    /// Whether a gui was [created](Self::create) and not [destroyed](Self::destroy). The plugin is not called.
+    #[must_use]
+    pub fn is_created(&self) -> bool {
+        self.slot.is_created()
+    }
+
     /// Whether the plugin supports `api`, in a floating or an embedded window (`is_api_supported`).
     ///
     /// # Errors

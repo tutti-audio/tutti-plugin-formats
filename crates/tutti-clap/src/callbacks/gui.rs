@@ -54,15 +54,16 @@ unsafe extern "C" fn request_resize(host: *const clap_host, width: u32, height: 
     })
 }
 
-/// A `request_show` or `request_hide`: the app's answer on the main thread, a recorded level and true elsewhere.
+/// A `request_show` or `request_hide`: the app's answer on the main thread and true elsewhere, recorded as a level when
+/// it is true.
 fn request_visible(
     block: &HostBlock,
     shown: bool,
     ask: impl FnOnce(&mut dyn crate::ext::gui::HostGui) -> bool,
 ) -> bool {
     block.shared.guarded(false, || {
-        if block.shared.is_main_context() {
-            return app_trait(block, &block.gui, false, |gui| ask(gui));
+        if block.shared.is_main_context() && !app_trait(block, &block.gui, false, |gui| ask(gui)) {
+            return false;
         }
         let due = block
             .shared

@@ -677,11 +677,33 @@ fn a_resize_request_on_the_main_thread_reaches_the_trait_with_its_answer() {
         (&[id][..], &[id][..])
     );
     let notices = plugin.take_notices();
+    assert_eq!(notices.gui.resize, None, "the trait has the size");
     assert_eq!(
-        notices.gui,
-        Default::default(),
-        "a request the trait answered is not also a notice"
+        notices.gui.visible,
+        Some(true),
+        "the show was accepted and the hide was not"
     );
+}
+
+#[test]
+fn destroying_the_gui_forgets_what_was_said_of_it() {
+    let lib = Lib::plain();
+    let (mut plugin, _calls) = gui_plugin(&lib);
+    let mut gui = plugin.gui().unwrap();
+    assert!(!gui.is_created());
+    gui.create(Some(WindowApi::X11), Embedding::Embedded)
+        .unwrap();
+    assert!(gui.is_created());
+    lib.host_call(1, op::GUI_CLOSED, 1);
+    lib.host_call_elsewhere(op::GUI_REQUEST_RESIZE, (640 << 32) | 360);
+    lib.host_call_elsewhere(op::GUI_REQUEST_SHOW, 0);
+    gui.destroy();
+    assert!(!gui.is_created());
+    gui.create(Some(WindowApi::X11), Embedding::Embedded)
+        .unwrap();
+    let said = plugin.take_notices().gui;
+    assert_eq!((said.closed, said.resize), (None, None));
+    assert_eq!(said.visible, Some(true), "a request to show outlives a gui");
 }
 
 #[test]

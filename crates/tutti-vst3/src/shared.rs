@@ -297,6 +297,12 @@ impl Shared {
         self.wake_due()
     }
 
+    /// Forgets a size asked for by a view that has now ended.
+    pub(crate) fn forget_view_resize(&self) {
+        self.notifier.take_word(Word::Resize as usize);
+        self.view_resize.lock().take();
+    }
+
     pub(crate) fn take_notices(&self) -> Notices {
         self.begin_drain();
         let word = |w: Word| self.notifier.take_word(w as usize);

@@ -289,6 +289,8 @@ impl GuiSlot {
             );
         }
         state.frame.end(main);
+        // After the frame is inert: a call the view makes from now on records nothing.
+        shared.forget_view_resize();
         let ViewState {
             view,
             frame,

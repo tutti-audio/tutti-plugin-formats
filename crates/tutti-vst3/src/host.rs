@@ -412,7 +412,8 @@ pub struct Notices {
     /// [`PluginGui::set_size`](crate::PluginGui::set_size) (after
     /// [`adjust_size`](crate::PluginGui::adjust_size) if it constrains the size). A request on the
     /// main thread goes to [`HostGui::resize_view`] instead. The carrier never waits: a request that finds it
-    /// held is dropped and counted in [`Counts::view_resizes_lost`](crate::Counts::view_resizes_lost).
+    /// held is dropped and counted in [`Counts::view_resizes_lost`](crate::Counts::view_resizes_lost). A size not taken
+    /// when its view ends is forgotten.
     pub view_resize: Option<ViewRect>,
 }
 

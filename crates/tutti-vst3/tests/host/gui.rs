@@ -474,6 +474,19 @@ fn a_resize_from_another_thread_is_refused_counted_and_kept_as_the_latest_reques
 }
 
 #[test]
+fn a_size_asked_for_by_a_view_that_ended_is_forgotten() {
+    let lib = lib_with_view(0);
+    let (host, _calls) = gui_host(true);
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    let mut gui = plugin.gui().unwrap();
+    gui.create_editor().unwrap();
+    lib.view_call_elsewhere(view_call::RESIZE_VIEW, 333, 222, 0);
+    gui.destroy();
+    gui.create_editor().unwrap();
+    assert_eq!(plugin.take_notices().view_resize, None);
+}
+
+#[test]
 fn a_frame_a_plugin_keeps_is_inert_after_the_view_ends_and_the_next_view_works() {
     let lib = lib_with_view(0);
     lib.set_view_fault(view_fault::KEEP_FRAME);

@@ -450,6 +450,12 @@ impl Shared {
         self.wake_due()
     }
 
+    /// Forgets what the plugin said of the gui that has now ended: a size it wanted, and that it was closed.
+    pub(crate) fn forget_gui(&self) {
+        self.notifier.take_wide(WIDE_SIZE);
+        self.notifier.take_word(Word::GuiClosed as usize);
+    }
+
     /// Counts a panic the binding caught outside a host callback (a state stream's `Write` or `Read`).
     pub(crate) fn count_panic(&self) {
         self.panics.add(1);
