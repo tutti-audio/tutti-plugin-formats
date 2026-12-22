@@ -14,6 +14,20 @@ pub const fn inline_uid(a: u32, b: u32, c: u32, d: u32) -> ClassId {
     ClassId::from_tuid(tutti_vst3_sys::uid(a, b, c, d))
 }
 
+/// Exchanges the in-memory and the printed (`FUID::toString`) order of a `TUID`'s bytes. On Windows the
+/// `GUID`'s three leading fields are little-endian integers in memory and are printed as integers; elsewhere the
+/// two orders are the same. It is its own inverse.
+const fn swap_guid(b: [u8; 16]) -> [u8; 16] {
+    if cfg!(windows) {
+        [
+            b[3], b[2], b[1], b[0], b[5], b[4], b[7], b[6], b[8], b[9], b[10], b[11], b[12], b[13],
+            b[14], b[15],
+        ]
+    } else {
+        b
+    }
+}
+
 // `c_char` is `i8` on some targets and `u8` on others.
 #[allow(clippy::unnecessary_cast)]
 const fn tuid_bytes(tuid: TUID) -> [u8; 16] {
@@ -43,6 +57,23 @@ impl ClassId {
         Self(tuid_bytes(tuid))
     }
 
+    /// A class id from its 16 bytes in the order they are printed (`FUID::toString`, `moduleinfo.json`):
+    /// the big-endian bytes of the four `u32`s [`inline_uid`] takes. The same bytes give the same id on
+    /// every platform, as the same text does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::ClassId;
+    ///
+    /// let id = ClassId::from_be_bytes(0xE831FF31_F2D54301_928EBBEE_25697802_u128.to_be_bytes());
+    /// assert_eq!(id.to_string(), "E831FF31F2D54301928EBBEE25697802");
+    /// ```
+    #[must_use]
+    pub const fn from_be_bytes(bytes: [u8; 16]) -> Self {
+        Self(swap_guid(bytes))
+    }
+
     /// The bytes of the `TUID`, as they are in memory on this platform.
     #[must_use]
     pub const fn to_bytes(self) -> [u8; 16] {
@@ -54,20 +85,6 @@ impl ClassId {
     pub(crate) fn to_tuid(self) -> TUID {
         self.0.map(|b| b as std::ffi::c_char)
     }
-
-    /// The 16 bytes in `FUID::toString` order: on Windows the `GUID`'s three leading fields are printed as
-    /// the integers they are, elsewhere the bytes are printed as they lie.
-    fn text_order(self) -> [u8; 16] {
-        let b = self.0;
-        if cfg!(windows) {
-            [
-                b[3], b[2], b[1], b[0], b[5], b[4], b[7], b[6], b[8], b[9], b[10], b[11], b[12],
-                b[13], b[14], b[15],
-            ]
-        } else {
-            b
-        }
-    }
 }
 
 impl fmt::Debug for ClassId {
@@ -78,7 +95,7 @@ impl fmt::Debug for ClassId {
 
 impl fmt::Display for ClassId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for byte in self.text_order() {
+        for byte in swap_guid(self.0) {
             write!(f, "{byte:02X}")?;
         }
         Ok(())
@@ -132,15 +149,7 @@ impl FromStr for ClassId {
         for (i, byte) in printed.iter_mut().enumerate() {
             *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| ParseIdError)?;
         }
-        let p = printed;
-        Ok(Self(if cfg!(windows) {
-            [
-                p[3], p[2], p[1], p[0], p[5], p[4], p[7], p[6], p[8], p[9], p[10], p[11], p[12],
-                p[13], p[14], p[15],
-            ]
-        } else {
-            p
-        }))
+        Ok(Self::from_be_bytes(printed))
     }
 }
 
@@ -317,6 +326,18 @@ mod tests {
         let id = inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
         assert_eq!(id.to_string(), "E831FF31F2D54301928EBBEE25697802");
         assert_eq!(id.to_string().parse::<ClassId>(), Ok(id));
+    }
+
+    #[test]
+    fn printed_bytes_are_the_id_the_text_names() {
+        let printed: [u8; 16] = [
+            0xE8, 0x31, 0xFF, 0x31, 0xF2, 0xD5, 0x43, 0x01, 0x92, 0x8E, 0xBB, 0xEE, 0x25, 0x69,
+            0x78, 0x02,
+        ];
+        assert_eq!(
+            ClassId::from_be_bytes(printed),
+            inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802)
+        );
     }
 
     #[test]
