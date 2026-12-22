@@ -28,10 +28,12 @@ pub mod ext {
     /// The controllers (the gain controller and the instrument's controller face) answer
     /// `IEditControllerHostEditing`.
     pub const HOST_EDITING: u32 = 64;
-    /// Every bit.
     /// `process` calls the host's `requestOpenEditor` (`IComponentHandler2`), a `[UI-thread]` call. Not in `ALL`.
     pub const PROCESS_HOST_CALL: u32 = 128;
+    /// Every bit but the two that change what a call does.
     pub const ALL: u32 = 127;
+    /// `setBusArrangements` also accepts `kEmpty`, so a bus can be given no channels. Not in `ALL`.
+    pub const EMPTY_ARRANGEMENTS: u32 = 256;
 }
 
 /// Bits of `tutti_test_set_fault`: answers that break a rule. All are off by default.

@@ -457,7 +457,10 @@ fn run_checked<F: Float>(
         for (output, &i) in outputs.iter_mut().zip(&layout.idx_out) {
             let ptrs = &mut tables.out_ptrs[i];
             let channels = output.planes.channels().count();
-            if channels != layout.audio_out[i] as usize || output.planes.frames().get() != n {
+            // A bus of no channels has no samples, so its view has no frame count to check.
+            if channels != layout.audio_out[i] as usize
+                || (channels != 0 && output.planes.frames().get() != n)
+            {
                 return Err(invalid(
                     "an output buffer differs from its bus in channels or frames",
                 ));
@@ -475,7 +478,9 @@ fn run_checked<F: Float>(
                 AudioInput::Buffer(b) => {
                     let ptrs = &mut tables.in_ptrs[i];
                     let channels = b.planes.channels().count();
-                    if channels != layout.audio_in[i] as usize || b.planes.frames().get() != n {
+                    if channels != layout.audio_in[i] as usize
+                        || (channels != 0 && b.planes.frames().get() != n)
+                    {
                         return Err(invalid(
                             "an input buffer differs from its bus in channels or frames",
                         ));

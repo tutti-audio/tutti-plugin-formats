@@ -1,14 +1,15 @@
 //! A block through the gain effect and the instrument: the figures the plugin must produce from what the
 //! host sent, what the plugin saw, and every block the host refuses before calling the plugin.
 
-use tutti_buffers::Float;
+use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_midi1::channel_voice::NoteNumber;
 
-use tutti_units::{Beat, Bpm, Velocity};
+use tutti_units::{Beat, Bpm, Samples, Velocity};
 use tutti_vst3::{
-    BusChannel, ChangeCapacity, ContextRequirements, Direction, ErrorKind, Event, EventBody,
-    EventCapacity, EventFlags, MediaType, NoteId, NoteOff, NoteOn, OutChanges, OutEvents,
-    ProcessMode, SignatureNumber, SilenceFlags, TimeSignature, Transport,
+    AudioBuffer, AudioBufferMut, AudioInput, BusChannel, ChangeCapacity, ContextRequirements,
+    Direction, ErrorKind, Event, EventBody, EventCapacity, EventFlags, MediaType, NoteId, NoteOff,
+    NoteOn, OutChanges, OutEvents, Process, ProcessMode, ProposalReply, SignatureNumber,
+    SilenceFlags, SpeakerMask, TimeSignature, Transport,
 };
 use tutti_vst3_sys::Steinberg::{kNotImplemented, kResultFalse};
 use tutti_vst3_test_plugin::{BAD_TRESULT, GAIN_CLASS, INSTRUMENT_CLASS, call, ext, kind};
@@ -876,4 +877,61 @@ fn an_output_list_the_app_did_not_give_refuses_the_plugins_writes_and_counts_the
         rig.processor.counts().changes_lost,
         tutti_units::Losses::refused(2)
     );
+}
+
+/// A bus of no channels (`kEmpty`) has a view of no frames, and the block goes through.
+#[test]
+fn a_bus_of_no_channels_takes_a_view_of_no_frames() {
+    let lib = Lib::new();
+    lib.set_exts(ext::CONNECTION_POINT | ext::EMPTY_ARRANGEMENTS);
+    for (aux, out) in [
+        (SpeakerMask::EMPTY, SpeakerMask::STEREO),
+        (SpeakerMask::MONO, SpeakerMask::EMPTY),
+    ] {
+        let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+        let reply = plugin
+            .set_bus_arrangements(&[SpeakerMask::STEREO, aux], &[out])
+            .unwrap();
+        assert_eq!(reply, ProposalReply::Accepted);
+        plugin.activate_default_buses().unwrap();
+        plugin
+            .activate_bus(MediaType::Audio, Direction::Input, 1)
+            .unwrap();
+        let (events, changes) = capacities();
+        let (mut plugin, mut processor) = plugin.activate(events, changes).unwrap();
+        let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
+        audio.start_processing().unwrap();
+
+        let input: Vec<f32> = (0..2 * FRAMES).map(|i| i as f32 / 512.0).collect();
+        let silent = [0.0f32; FRAMES];
+        let aux_view = if aux == SpeakerMask::EMPTY {
+            Planes::new(&silent[..0], ChannelCount::EMPTY)
+        } else {
+            Planes::new(&silent[..], ChannelCount::MONO)
+        };
+        let inputs = [
+            AudioInput::Buffer(AudioBuffer::from(
+                Planes::new(&input, ChannelCount::STEREO).unwrap(),
+            )),
+            AudioInput::Buffer(AudioBuffer::from(aux_view.unwrap())),
+        ];
+        let mut data = [9.0f32; 2 * FRAMES];
+        let view = if out == SpeakerMask::EMPTY {
+            PlanesMut::new(&mut data[..0], ChannelCount::EMPTY)
+        } else {
+            PlanesMut::new(&mut data, ChannelCount::STEREO)
+        };
+        let mut outputs = [AudioBufferMut::from(view.unwrap())];
+        audio
+            .process(
+                Process::<f32>::new(Samples::new(FRAMES))
+                    .audio_inputs(&inputs)
+                    .audio_outputs(&mut outputs),
+            )
+            .unwrap();
+        if out != SpeakerMask::EMPTY {
+            // Gain 1 and an aux bus that adds nothing.
+            assert_eq!(&data[..], &input[..]);
+        }
+    }
 }

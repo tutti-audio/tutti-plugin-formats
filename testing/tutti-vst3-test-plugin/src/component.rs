@@ -10,7 +10,7 @@ use tutti_vst3_sys::Steinberg::Vst::IProcessContextRequirements_::Flags_::{
     kNeedSystemTime, kNeedTempo, kNeedTransportState,
 };
 use tutti_vst3_sys::Steinberg::Vst::MediaTypes_::{kAudio, kEvent};
-use tutti_vst3_sys::Steinberg::Vst::SpeakerArr::{kMono, kStereo};
+use tutti_vst3_sys::Steinberg::Vst::SpeakerArr::{kEmpty, kMono, kStereo};
 use tutti_vst3_sys::Steinberg::Vst::{
     BusInfo, IAudioPresentationLatency, IAudioPresentationLatencyTrait, IAudioProcessor,
     IAudioProcessorTrait, IComponent, IComponentTrait, IConnectionPoint, IConnectionPointTrait,
@@ -387,7 +387,7 @@ impl IComponentTrait for Comp {
 }
 
 fn is_supported(arr: SpeakerArrangement) -> bool {
-    arr == kMono || arr == kStereo
+    arr == kMono || arr == kStereo || (arr == kEmpty && ext_on(ext::EMPTY_ARRANGEMENTS))
 }
 
 impl IAudioProcessorTrait for Comp {

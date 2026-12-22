@@ -613,3 +613,34 @@ fn a_plugin_without_process_is_malformed_not_refused() {
     assert_eq!(error.kind(), ErrorKind::Malformed);
     assert_eq!(error.reason(), "process a block: the plugin has no process");
 }
+
+/// A port of no channels has a view of no frames, and the block reaches the plugin.
+#[test]
+fn a_port_of_no_channels_takes_a_view_of_no_frames() {
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    lib.set_port_shape(0, u64::MAX);
+    let (mut plugin, mut processor) = activate(make(&entry, EFFECT));
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
+    let input = [AudioInput::Buffer(AudioBuffer::from(
+        Planes::<f32>::new(&[], ChannelCount::EMPTY).unwrap(),
+    ))];
+    let mut out = [AudioBufferMut::from(
+        PlanesMut::<f32>::new(&mut [], ChannelCount::EMPTY).unwrap(),
+    )];
+    audio
+        .process(
+            Process::<f32>::new(frames())
+                .audio_inputs(&input)
+                .audio_outputs(&mut out),
+        )
+        .unwrap();
+    let ports: Vec<_> = lib
+        .of_kind(kind::BUFFER)
+        .iter()
+        .map(|r| (r.i[0], r.i[2]))
+        .collect();
+    // (is-input, channel count) of the one port each way.
+    assert_eq!(ports, [(1, 0), (0, 0)]);
+    lib.set_port_shape(2, u64::MAX);
+}

@@ -13,7 +13,7 @@ use clap_sys::process::{
     CLAP_PROCESS_SLEEP, CLAP_PROCESS_TAIL, clap_process,
 };
 use std::sync::MutexGuard;
-use tutti_buffers::{Float, FloatWidth};
+use tutti_buffers::{ChannelCount, Float, FloatWidth};
 use tutti_events::{Events, Timed};
 use tutti_rt_metrics::{Counter, CounterWriter};
 use tutti_units::Samples;
@@ -590,6 +590,12 @@ fn not_pair() -> Error {
     )
 }
 
+/// Whether a port's buffer lacks the block's frames. A port of no channels has no samples, so its view has no
+/// frame count to check: every safe zero-channel view reads 0 frames.
+fn short(channels: ChannelCount, held: Samples, frames: Samples) -> bool {
+    channels != ChannelCount::EMPTY && held != frames
+}
+
 /// The output an in-place input shares: the one it names, which names it back.
 fn pair_of(layout: &PortLayout, input: &PortDecl) -> Option<usize> {
     if input.pair == clap_sys::id::CLAP_INVALID_ID {
@@ -720,7 +726,7 @@ pub(crate) fn run_process<F: Float>(
                 "an output's channel count differs from the declared one"
             ));
         }
-        if buffer.planes.frames() != frames {
+        if short(buffer.planes.channels(), buffer.planes.frames(), frames) {
             return Err(process_error!(
                 ErrorKind::InvalidInput,
                 "an output buffer does not hold the block's frames"
@@ -739,7 +745,7 @@ pub(crate) fn run_process<F: Float>(
                         "an input's channel count differs from the declared one"
                     ));
                 }
-                if buffer.planes.frames() != frames {
+                if short(buffer.planes.channels(), buffer.planes.frames(), frames) {
                     return Err(process_error!(
                         ErrorKind::InvalidInput,
                         "an input buffer does not hold the block's frames"

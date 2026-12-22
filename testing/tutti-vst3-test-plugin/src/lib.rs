@@ -54,7 +54,8 @@
 //! `IProcessContextRequirements` ([`ext::PROCESS_CONTEXT_REQUIREMENTS`]; it asks for the system time, the
 //! tempo and the transport state), `IAudioPresentationLatency` ([`ext::PRESENTATION_LATENCY`]) and
 //! `IConnectionPoint` ([`ext::CONNECTION_POINT`], on by default). `setBusArrangements` accepts mono and
-//! stereo for each bus and answers `kResultFalse` and keeps its own arrangement for anything else.
+//! stereo for each bus (and `kEmpty` under [`ext::EMPTY_ARRANGEMENTS`]) and answers `kResultFalse` and keeps its
+//! own arrangement for anything else.
 //! `process` records everything it was given before it does anything ([`kind::PROCESS`] and its
 //! siblings); the gain effect writes `input * gain` (plus the aux input when its bus is active) where the
 //! gain follows parameter 7 sample-accurately, and the block's peak to parameter 9 at offset 0; the instrument
