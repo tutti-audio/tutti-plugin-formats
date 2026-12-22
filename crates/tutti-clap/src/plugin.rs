@@ -819,8 +819,10 @@ impl<S: State> Plugin<S> {
     }
 
     /// Calls `on_main_thread` (`[main-thread]`): the host's answer to a
-    /// [`CALLBACK`](crate::Requests::CALLBACK) request.
+    /// [`CALLBACK`](crate::Requests::CALLBACK) request, which it ends. A request the plugin makes from inside
+    /// it is another one.
     pub fn on_main_thread(&mut self) {
+        self.inner.shared.callback_answered();
         if let Some(call) = self.inner.plugin.get().on_main_thread {
             // SAFETY: the plugin's own call, on the main thread (`Plugin` is `!Send`).
             unsafe { call(self.inner.plugin.0.as_ptr()) };
@@ -846,7 +848,9 @@ impl<S: State> Plugin<S> {
         self.inner.shared.id
     }
 
-    /// What the plugin told the host since the last take, and clears it. Wait-free apart from freeing the
+    /// What the plugin told the host since the last take, and clears it, except a
+    /// [`CALLBACK`](crate::Requests::CALLBACK) request, which stands until
+    /// [`on_main_thread`](Self::on_main_thread) is called. Wait-free apart from freeing the
     /// panic payloads caught on realtime threads, which it does here, on the thread that may free.
     ///
     /// Call it after every call into the plugin on the main thread, after every block, and when the
@@ -863,7 +867,7 @@ impl<S: State> Plugin<S> {
     ///     if notices.requests.contains(Requests::CALLBACK) {
     ///         plugin.on_main_thread();
     ///     }
-    ///     // A second take with nothing raised in between is empty: a notice is a level, read once.
+    ///     // With the callback answered and nothing raised since, a second take names no request.
     ///     assert!(plugin.take_notices().requests.is_empty());
     /// }
     /// # let _ = after_a_call::<tutti_clap::Inactive>;

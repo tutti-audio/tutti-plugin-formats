@@ -611,6 +611,7 @@ fn menus_the_plugin_keeps_are_bounded_inert_and_freed_at_unload() {
         .create_plugin(&class(GAIN_CLASS), &host, None)
         .expect("create the plugin");
     drop(host);
+    let created = plugin.counts().parked;
     let kept = |lib: &Lib| lib.view_call(view_call::MENU_CREATE_KEEP, 7, 0, 0).1.c;
     let served: i64 = (0..20).map(|_| kept(&lib)).sum();
     assert_eq!(
@@ -618,7 +619,11 @@ fn menus_the_plugin_keeps_are_bounded_inert_and_freed_at_unload() {
         "the registry's cap bounds what a plugin may hold"
     );
     assert_eq!(plugin.counts().menus_lost.lost, 12);
-    assert_eq!(plugin.counts().parked, 0, "held menus stay registered");
+    assert_eq!(
+        plugin.counts().parked,
+        created,
+        "held menus stay registered"
+    );
     drop(plugin);
     assert_eq!(
         log.borrow().dropped,

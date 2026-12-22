@@ -168,8 +168,13 @@ fn a_plugin_that_refuses_the_context_is_refused() {
 #[test]
 fn a_list_the_plugin_keeps_stays_readable_and_is_parked_not_freed() {
     let (lib, mut p) = with(extra_ext::INFO_LISTENER, extra_fault::CHANNEL_KEEP);
+    let created = p.counts().parked;
     p.channel_context().unwrap().set(&full()).unwrap();
-    assert_eq!(p.counts().parked, 1, "the plugin took a reference");
+    assert_eq!(
+        p.counts().parked,
+        created + 1,
+        "the plugin took a reference"
+    );
     assert_eq!(lib.extra_kept(0), kResultOk, "the kept list still answers");
     assert_eq!(lib.extra_kept(2), 2, "with the channel index it was given");
     // A later context is another list: the kept one is never taken back or changed.
@@ -177,21 +182,22 @@ fn a_list_the_plugin_keeps_stays_readable_and_is_parked_not_freed() {
         .unwrap()
         .set(&ChannelContext::new().with_index(nz(7), "Input", nz(1)))
         .unwrap();
-    assert_eq!(p.counts().parked, 2);
+    assert_eq!(p.counts().parked, created + 2);
     assert_eq!(lib.extra_kept(2), 7, "the plugin now keeps the second list");
     assert_eq!(lib.extra_kept(1), 0);
     for round in 0..20u64 {
         p.channel_context().unwrap().set(&full()).unwrap();
-        assert_eq!(p.counts().parked, 3 + round);
+        assert_eq!(p.counts().parked, created + 3 + round);
     }
 }
 
 #[test]
 fn a_list_nobody_kept_is_taken_back_by_the_next_call() {
     let (_lib, mut p) = with(extra_ext::INFO_LISTENER, 0);
+    let created = p.counts().parked;
     for _ in 0..50 {
         p.channel_context().unwrap().set(&full()).unwrap();
-        assert_eq!(p.counts().parked, 1);
+        assert_eq!(p.counts().parked, created + 1);
     }
 }
 

@@ -500,6 +500,12 @@ impl<'m> Factory<'m> {
     /// Creates the plugin of class `class`: the component, its controller (a separate class or the component
     /// itself), the connection between them and the component handler.
     ///
+    /// The order is `createInstance`, `initialize` of the component, then of a separate controller,
+    /// `setComponentHandler` and, for a two-component plugin, `connect` of both sides. A two-component
+    /// plugin's creation ends with the component's state given to its controller (`IComponent::getState`,
+    /// then `IEditController::setComponentState` with those bytes). A component that refuses or writes nothing
+    /// leaves the controller uncalled; neither side's refusal is an error here.
+    ///
     /// When `io_mode` is `Some`, `setIoMode` runs between `createInstance` and `initialize`; its
     /// `kNotImplemented` is success. A plugin without an edit controller is legal
     /// ([`Plugin::has_controller`](Plugin::has_controller)).

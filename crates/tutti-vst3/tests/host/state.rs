@@ -7,14 +7,16 @@ use tutti_vst3_sys::Steinberg::{
     kInternalError, kInvalidArgument, kNotImplemented, kResultFalse, kResultOk,
 };
 use tutti_vst3_test_plugin::{
-    CONTROLLER_STATE, GAIN_CLASS, INSTRUMENT_CLASS, call, fault, kind, which,
+    CONTROLLER_STATE, GAIN_CLASS, INSTRUMENT_CLASS, Record, call, fault, kind, which,
 };
 
 use crate::fixture::{Lib, call_of, make};
 
+/// The gain plugin, with what it recorded of its creation taken: a test reads the records of its own calls.
 fn gain() -> (Lib, Plugin<Inactive>) {
     let lib = Lib::new();
     let plugin = make(&lib, GAIN_CLASS);
+    let _ = lib.records();
     (lib, plugin)
 }
 
@@ -852,6 +854,7 @@ fn a_plugin_that_touches_the_streams_count_leaves_it_inert_and_parked() {
 #[test]
 fn a_thousand_contextual_saves_by_a_plugin_that_queries_for_stream_attributes_park_one_object() {
     let (lib, mut plugin) = gain();
+    let created = plugin.counts().parked;
     let full = StateContext::new(StateType::Project)
         .with_name("Lead")
         .with_file_stem("lead");
@@ -862,7 +865,7 @@ fn a_thousand_contextual_saves_by_a_plugin_that_queries_for_stream_attributes_pa
             .save_component(&mut Cursor::new(Vec::new()))
             .unwrap();
     }
-    assert_eq!(plugin.counts().parked, 1);
+    assert_eq!(plugin.counts().parked, created + 1);
     // The parked stream is re-armed with each call's context: nothing of the earlier one is left.
     let _ = lib.records();
     while lib.take_text().is_some() {}
@@ -874,7 +877,7 @@ fn a_thousand_contextual_saves_by_a_plugin_that_queries_for_stream_attributes_pa
     let attrs = lib.of_kind(kind::STREAM_CONTEXT_ATTR);
     assert_eq!(attrs.len(), 4);
     assert_eq!(attrs.iter().filter(|r| r.b == 0).count(), 1, "{attrs:?}");
-    assert_eq!(plugin.counts().parked, 1);
+    assert_eq!(plugin.counts().parked, created + 1);
 }
 
 #[test]
@@ -896,12 +899,13 @@ fn the_objects_of_a_dropped_plugin_are_freed_when_its_modules_last_holder_drops(
         .create_plugin(&crate::fixture::class(GAIN_CLASS), &host, None)
         .unwrap();
     drop(host);
+    let created = plugin.counts().parked;
     plugin
         .state()
         .in_context(&StateContext::new(StateType::Project).with_name("x"))
         .save_component(&mut Cursor::new(Vec::new()))
         .unwrap();
-    assert_eq!(plugin.counts().parked, 1);
+    assert_eq!(plugin.counts().parked, created + 1);
     drop(plugin);
     // The parked stream is still allocated (it holds the plugin's shared state, which holds the app's
     // closure): a pointer a plugin kept stays valid while the library is loaded.
@@ -955,4 +959,99 @@ fn a_plugin_that_only_calls_its_streams_parks_them_for_reuse() {
         1,
         "plain streams, parked and armed again"
     );
+}
+
+/// The kinds of the connection and state calls among `records`, oldest first.
+fn creation_calls(records: &[Record]) -> Vec<u32> {
+    records
+        .iter()
+        .map(|r| r.kind)
+        .filter(|k| {
+            [
+                kind::CONNECT,
+                kind::COMP_GET_STATE,
+                kind::CTRL_SET_COMPONENT_STATE,
+            ]
+            .contains(k)
+        })
+        .collect()
+}
+
+#[test]
+fn creating_a_two_component_plugin_gives_its_controller_the_components_bytes() {
+    let lib = Lib::new();
+    // Not the bytes the component writes of its own: a gain of 1.5 and three more.
+    let blob = [0, 0, 0xC0, 0x3F, 7, 8, 9];
+    lib.set_state(0, &blob);
+    let plugin = make(&lib, GAIN_CLASS);
+    let records = lib.records();
+    assert_eq!(
+        creation_calls(&records),
+        [
+            kind::CONNECT,
+            kind::CONNECT,
+            kind::COMP_GET_STATE,
+            kind::CTRL_SET_COMPONENT_STATE
+        ],
+        "after both connects, and part of the creation"
+    );
+    assert_eq!(
+        lib.received_state(which::CONTROLLER_COMPONENT).unwrap(),
+        blob
+    );
+    assert_eq!(plugin.counts().parked, 1, "one stream served both calls");
+}
+
+#[test]
+fn creating_a_single_component_plugin_calls_neither_state_method() {
+    let lib = Lib::new();
+    let plugin = make(&lib, INSTRUMENT_CLASS);
+    assert_eq!(creation_calls(&lib.records()), [] as [u32; 0]);
+    assert_eq!(plugin.counts().parked, 0, "no stream was made");
+}
+
+#[test]
+fn a_component_without_a_state_to_give_is_created_and_its_controller_is_not_called() {
+    // The first two write before they answer; the last writes and then reads the stream it saves into.
+    type Script = fn(&Lib);
+    let cases: [(&str, Script); 4] = [
+        ("getState refuses", |lib| {
+            lib.set_result(call::COMP_GET_STATE, kResultFalse);
+        }),
+        ("getState is not implemented", |lib| {
+            lib.set_result(call::COMP_GET_STATE, kNotImplemented);
+        }),
+        ("getState writes nothing", |lib| {
+            lib.set_state(0, &[]);
+        }),
+        ("getState misuses the stream", |lib| {
+            lib.state_script(&[[1, READ, 4, 0]]);
+        }),
+    ];
+    for (case, script) in cases {
+        let lib = Lib::new();
+        script(&lib);
+        let _plugin = make(&lib, GAIN_CLASS);
+        assert_eq!(
+            creation_calls(&lib.records()),
+            [kind::CONNECT, kind::CONNECT, kind::COMP_GET_STATE],
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_controller_that_refuses_the_components_state_is_created_all_the_same() {
+    let lib = Lib::new();
+    lib.set_result(call::CTRL_SET_COMPONENT_STATE, kResultFalse);
+    let _plugin = make(&lib, GAIN_CLASS);
+    assert_eq!(lib.of_kind(kind::CTRL_SET_COMPONENT_STATE).len(), 1);
+}
+
+#[test]
+fn the_bind_point_is_open_after_the_controller_was_given_the_components_state() {
+    let lib = Lib::new();
+    let mut plugin = make(&lib, GAIN_CLASS);
+    assert_eq!(lib.of_kind(kind::CTRL_SET_COMPONENT_STATE).len(), 1);
+    plugin.set_bound_value(Box::new(())).unwrap();
 }

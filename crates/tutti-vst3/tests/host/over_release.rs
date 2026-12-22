@@ -234,16 +234,17 @@ fn objects_the_plugin_still_holds_when_the_activation_ends_are_parked_inert_and_
         plugin,
         lib,
     } = rig;
-    assert_eq!(plugin.counts().parked, 0);
+    let created = plugin.counts().parked;
+    assert_eq!(plugin.counts().parked, created);
     let plugin = plugin.deactivate().expect("deactivate").plugin;
     assert_eq!(
         plugin.counts().parked,
-        0,
+        created,
         "the processor still holds the role"
     );
     drop(processor);
     // The plugin still holds the input and output lists of both kinds: the set stays allocated, parked.
-    assert_eq!(plugin.counts().parked, 1);
+    assert_eq!(plugin.counts().parked, created + 1);
     // They are inert: a call outside a block touches nothing and answers a refusal.
     for call in [
         retained::IN_CHANGES_COUNT,
@@ -288,27 +289,29 @@ fn run_one_block(exts: u32, faults: u64) -> Rig {
     rig
 }
 
-/// Ends the activation (plugin first deactivated, then the processor dropped) and reads the leak count.
-fn parked_after_the_activation(rig: Rig) -> u64 {
+/// Ends the activation (plugin first deactivated, then the processor dropped) and reads how many more objects
+/// are parked than before it ended.
+fn parked_by_the_activation(rig: Rig) -> u64 {
     let Rig {
         processor, plugin, ..
     } = rig;
+    let before = plugin.counts().parked;
     let plugin = plugin.deactivate().unwrap().plugin;
     drop(processor);
-    plugin.counts().parked
+    plugin.counts().parked - before
 }
 
 #[test]
 fn a_plugin_that_only_calls_the_objects_parks_one_set() {
     let rig = run_one_block(0, 0);
-    assert_eq!(parked_after_the_activation(rig), 1, "the set, parked inert");
+    assert_eq!(parked_by_the_activation(rig), 1, "the set, parked inert");
 }
 
 #[test]
 fn a_plugin_that_asks_for_an_interface_and_gives_it_back_parks_the_object() {
     // The count is back at its start, but a counted reference existed: the object is not freed.
     let rig = run_one_block(0, fault::QUERY_IN_PROCESS);
-    assert_eq!(parked_after_the_activation(rig), 1, "the input event list");
+    assert_eq!(parked_by_the_activation(rig), 1, "the input event list");
 }
 
 #[test]
@@ -316,7 +319,7 @@ fn an_add_ref_and_a_stray_release_that_bring_the_count_back_to_one_still_park() 
     let rig = run_one_block(ext::RETAIN, 0);
     // One release of the five kept references: the count reads one again for each object.
     rig.lib.over_release(0);
-    assert_eq!(parked_after_the_activation(rig), 1, "the set of four lists");
+    assert_eq!(parked_by_the_activation(rig), 1, "the set of four lists");
 }
 
 #[test]
@@ -326,9 +329,10 @@ fn a_set_the_plugin_still_holds_is_never_reused_and_stays_inert() {
         plugin,
         lib,
     } = retaining_rig();
+    let created = plugin.counts().parked;
     let plugin = plugin.deactivate().unwrap().plugin;
     drop(processor);
-    assert_eq!(plugin.counts().parked, 1);
+    assert_eq!(plugin.counts().parked, created + 1);
     let mut plugin = plugin;
     for round in 0..20u64 {
         let (input, output) = crate::fixture::capacities();
@@ -352,7 +356,11 @@ fn a_set_the_plugin_still_holds_is_never_reused_and_stays_inert() {
         let back = active.deactivate().unwrap().plugin;
         drop(processor);
         plugin = back;
-        assert_eq!(plugin.counts().parked, 2 + round, "a new set each time");
+        assert_eq!(
+            plugin.counts().parked,
+            created + 2 + round,
+            "a new set each time"
+        );
     }
     // The kept pointers still answer a refusal between blocks.
     let (answer, _) = lib.retained_call(retained::IN_CHANGES_COUNT, 0);
@@ -366,16 +374,17 @@ fn a_set_the_plugin_gave_every_reference_back_is_reused_by_the_next_activation()
     let Rig {
         processor, plugin, ..
     } = run_one_block(0, fault::QUERY_IN_PROCESS);
+    let created = plugin.counts().parked;
     let mut plugin = plugin.deactivate().unwrap().plugin;
     drop(processor);
-    assert_eq!(plugin.counts().parked, 1);
+    assert_eq!(plugin.counts().parked, created + 1);
     for _ in 0..20 {
         let (input, output) = crate::fixture::capacities();
         let (active, processor) = plugin.activate(input, output).unwrap();
         let back = active.deactivate().unwrap().plugin;
         drop(processor);
         plugin = back;
-        assert_eq!(plugin.counts().parked, 1, "the same set, again");
+        assert_eq!(plugin.counts().parked, created + 1, "the same set, again");
     }
 }
 

@@ -366,7 +366,8 @@ bitflags! {
         const RESTART = 1;
         /// `request_process`: the plugin wants `process` to be called (it is asleep).
         const PROCESS = 2;
-        /// `request_callback`: call [`on_main_thread`](Plugin::on_main_thread).
+        /// `request_callback`: call [`on_main_thread`](Plugin::on_main_thread). Every take says so until that
+        /// call.
         const CALLBACK = 4;
         /// `params.request_flush`: call `flush` on the plugin's parameters, or `process`.
         const PARAMS_FLUSH = 8;
@@ -607,7 +608,9 @@ pub enum HostEvent {
 
 /// What a plugin told the host since the last [`take_notices`](crate::Plugin::take_notices).
 ///
-/// A notice is a level, not a count: raising one twice before a take is one notice.
+/// A notice is a level, not a count: raising one twice before a take is one notice. A take clears what it
+/// names, except [`Requests::CALLBACK`], which every take names until
+/// [`Plugin::on_main_thread`](crate::Plugin::on_main_thread) is called.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]

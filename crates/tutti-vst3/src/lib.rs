@@ -723,7 +723,10 @@
 //! **component's** class id to [`create_plugin`](Factory::create_plugin); the binding creates the
 //! controller class itself, initializes both with the host context, connects the two halves
 //! (`IConnectionPoint`, through proxies that deliver on the main thread) and gives the controller the component
-//! handler. A two-component plugin whose halves lack `IConnectionPoint` is [`ErrorKind::Malformed`]
+//! handler. Creation ends with the component's state given to the controller (`IComponent::getState`, then
+//! `IEditController::setComponentState` with those bytes), as the SDK's `basewrapper.cpp` does, so the
+//! controller's parameters are the component's from the start. A component that refuses or writes nothing
+//! leaves the controller uncalled, and neither side's refusal fails the creation. A two-component plugin whose halves lack `IConnectionPoint` is [`ErrorKind::Malformed`]
 //! and nothing is left behind. What this means for the app:
 //!
 //! - [`Plugin::has_controller`] (a plugin without one is legal:
@@ -731,7 +734,8 @@
 //!   [`Plugin::has_separate_controller`] say which case it is.
 //! - **State is two blobs.** [`ext::state`](#state) saves the component's and, for a separate controller, the
 //!   controller's own; a load gives the component's bytes to `setState` and to the controller's
-//!   `setComponentState`, so the controller's parameters follow. A single-component plugin has one blob.
+//!   `setComponentState`, so the controller's parameters follow. A single-component plugin has one blob, and
+//!   its creation calls neither.
 //! - **The halves talk to each other** through [`ext::messaging`](#messaging) (messages the connection delivers) and
 //!   [`ext::data_exchange`](#data-exchange) (blocks from the processor to the controller). The app can send a message to
 //!   either half; it does not see the plugin's own traffic.

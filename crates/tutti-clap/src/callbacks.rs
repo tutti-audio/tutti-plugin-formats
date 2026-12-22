@@ -69,7 +69,7 @@ use crate::host::{
     Changed, Host, HostEvent, HostExtensions, LOG_MESSAGE_CAPACITY, LogSeverity, Notify,
 };
 use crate::id::Id;
-use crate::shared::{CALLBACK, PARAMS_FLUSH, PROCESS, RESTART, Shared, Word};
+use crate::shared::{PARAMS_FLUSH, PROCESS, RESTART, Shared, Word};
 
 /// What the app fixed before the plugin was made: read from any thread, never written.
 struct Facts {
@@ -400,7 +400,9 @@ unsafe extern "C" fn request_process(host: *const clap_host) {
 unsafe extern "C" fn request_callback(host: *const clap_host) {
     // SAFETY: as above.
     if let Some(block) = unsafe { block(host) } {
-        raise(block, CALLBACK);
+        block
+            .shared
+            .guarded((), || wake(block, block.shared.owe_callback()));
     }
 }
 

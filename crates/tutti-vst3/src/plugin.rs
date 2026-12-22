@@ -4,6 +4,7 @@ pub use audio::{AudioThread, Processing, Processor, ProcessorCounts};
 
 use std::any::Any;
 use std::fmt;
+use std::io::Cursor;
 use std::marker::PhantomData;
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
@@ -61,6 +62,7 @@ use crate::module::{Module, drain_pending};
 use crate::objects::{Fit, Scratch};
 use crate::process::{OutChanges, OutEvents, Process, ProcessMode, ProcessSetup, Tail};
 use crate::shared::Shared;
+use crate::stream::StreamHandle;
 use crate::text;
 use crate::tresult::{Reading, only_ok, read, refusal};
 
@@ -580,9 +582,35 @@ impl Inner {
             self.controller.as_ref().is_none_or(|c| c.single),
             self.controller.as_ref(),
         ) {
-            self.connect(&component, &controller.ptr.clone())?;
+            let controller = controller.ptr.clone();
+            self.connect(&component, &controller)?;
+            self.tell_component_state(&component, &controller);
         }
         Ok(())
+    }
+
+    /// Gives a separate controller the component's state, so that its parameters are the component's from the start, as
+    /// the SDK's own wrapper does (`basewrapper.cpp`). As there, a side that refuses is no failure of the creation.
+    ///
+    /// The bind point stays open: no companion API forbids these calls before its bind.
+    fn tell_component_state(
+        &self,
+        component: &ComPtr<IComponent>,
+        controller: &ComPtr<IEditController>,
+    ) {
+        let main = self.main.thread();
+        let mut bytes = Cursor::new(Vec::new());
+        let stream = StreamHandle::writer(&mut bytes, main, Some(Arc::clone(&self.shared)), None);
+        // SAFETY: `[UI-thread & Connected]`; the stream lives for the length of the call.
+        let saved = read(unsafe { component.getState(stream.as_ptr()) }) == Reading::Ok;
+        let written = stream.finish(Call::CreatePlugin, saved, Default::default());
+        if written.is_err() || bytes.get_ref().is_empty() {
+            return;
+        }
+        bytes.set_position(0);
+        let stream = StreamHandle::reader(&mut bytes, main, Some(Arc::clone(&self.shared)), None);
+        // SAFETY: as above.
+        unsafe { controller.setComponentState(stream.as_ptr()) };
     }
 
     /// The SDK's `connectComponents`: each side behind a proxy, the destination stored before `connect`.
@@ -1846,8 +1874,9 @@ impl Plugin<Inactive> {
     /// [`enter_on_main_thread`](Plugin::enter_on_main_thread). It is dropped exactly once.
     ///
     /// The bind point is open from the plugin's creation (`createInstance`, `initialize`, the controller, the
-    /// connection) until a call that the header of a companion API forbids before its bind: a state load
-    /// (`setState`, `setComponentState`), the editor's `createView` ([`create_editor`]), and
+    /// connection, and the component's state given to a separate controller) until a call that the header of a
+    /// companion API forbids before its bind: a state load of the app's ([`load`](crate::PluginState::load)),
+    /// the editor's `createView` ([`create_editor`]), and
     /// [`configure`](Plugin::configure) (`setupProcessing`): a refused `configure` hands the plugin back past
     /// the point, and so does [`into_inactive`](Plugin::into_inactive) on a plugin that was set up. `setActive` and `getProcessContextRequirements`
     /// need a configured plugin, so they are past it by their types. [`activate_bus`](Plugin::activate_bus)

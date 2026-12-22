@@ -971,6 +971,9 @@ preset code does, and [`PluginState`] does it for the app:
    gives the same bytes to the controller's `setComponentState`, and gives the controller's own blob to the
    controller's `setState`. There is no public way to call `setComponentState` alone: calling it is part of
    loading a component's state, and a host that forgot it would show the old parameters.
+   [`Factory::create_plugin`] makes the same pair of calls with the component's own state
+   (`IComponent::getState`, then `setComponentState`), so a new plugin's controller shows its component's
+   parameters too. A side that refuses there is no error.
 
 A single-component plugin (its controller is its component, [`Plugin::has_separate_controller`] is
 `false`) has one object and one state: [`save_controller`](PluginState::save_controller) and a controller

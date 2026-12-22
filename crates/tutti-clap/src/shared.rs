@@ -34,7 +34,6 @@ use tutti_units::Losses;
 
 pub(crate) const RESTART: RequestFlag = RequestFlag::new(0).unwrap();
 pub(crate) const PROCESS: RequestFlag = RequestFlag::new(1).unwrap();
-pub(crate) const CALLBACK: RequestFlag = RequestFlag::new(2).unwrap();
 pub(crate) const PARAMS_FLUSH: RequestFlag = RequestFlag::new(3).unwrap();
 #[cfg(feature = "unstable-drafts")]
 pub(crate) const FLUSH_EVENTS: RequestFlag = RequestFlag::new(4).unwrap();
@@ -131,6 +130,8 @@ pub(crate) struct Shared {
     /// Whether a call the plugin's bind point ends has reached the plugin: set by those calls, never cleared,
     /// read only by `Plugin::set_bound_value`.
     bind_closed: AtomicBool,
+    /// `request_callback` was called and `on_main_thread` has not been since.
+    callback_owed: AtomicBool,
     /// Where `clap.log` sends, from any thread.
     pub(crate) log: LogSender,
     /// `clap.log` messages the callback could not read: null, or not UTF-8.
@@ -202,6 +203,7 @@ impl Shared {
             #[cfg(feature = "unstable-drafts")]
             jobs: crate::ext::background_progress::Jobs::default(),
             bind_closed: AtomicBool::new(false),
+            callback_owed: AtomicBool::new(false),
             ports_off: Mutex::new_initialized(PortsOff::default()),
             log,
             logs_refused: SharedCounter::new(),
@@ -377,6 +379,17 @@ impl Shared {
         self.wake_due()
     }
 
+    /// Records a `request_callback`; the caller must wake the app if this returns true (once per take).
+    pub(crate) fn owe_callback(&self) -> bool {
+        self.callback_owed.swap(true, Ordering::Release);
+        self.wake_due()
+    }
+
+    /// `on_main_thread` is about to be called: a request made from now on is another one.
+    pub(crate) fn callback_answered(&self) {
+        self.callback_owed.swap(false, Ordering::Acquire);
+    }
+
     /// The parameter cookie epoch now.
     pub(crate) fn param_epoch(&self) -> u64 {
         self.epoch.now()
@@ -461,14 +474,17 @@ impl Shared {
         self.panics.add(1);
     }
 
-    /// Everything raised since the last take, cleared.
+    /// Everything raised since the last take, cleared; an owed callback is named and stays owed.
     pub(crate) fn take_notices(&self) -> Notices {
         self.notifier.begin_take();
         let taken: RequestFlags = self.requests.take();
         let mut requests = Requests::empty();
         requests.set(Requests::RESTART, taken.contains(RESTART));
         requests.set(Requests::PROCESS, taken.contains(PROCESS));
-        requests.set(Requests::CALLBACK, taken.contains(CALLBACK));
+        requests.set(
+            Requests::CALLBACK,
+            self.callback_owed.load(Ordering::Acquire),
+        );
         requests.set(Requests::PARAMS_FLUSH, taken.contains(PARAMS_FLUSH));
         #[cfg(feature = "unstable-drafts")]
         requests.set(Requests::FLUSH_EVENTS, taken.contains(FLUSH_EVENTS));

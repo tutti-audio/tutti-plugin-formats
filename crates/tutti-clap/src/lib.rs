@@ -359,7 +359,8 @@
 //!   a fact that something needs attention ([`Requests`]: restart, process, callback,
 //!   params flush; [`Changed`]: latency, tail, state, timers, ...; and the flags of a rescan,
 //!   ORed). Raising one twice before a take is one notice, and raising is wait-free from any thread, the audio
-//!   thread included.
+//!   thread included. A take clears what it names, except [`Requests::CALLBACK`]: every take names it until
+//!   [`Plugin::on_main_thread`] is called.
 //! - **Commands** ([`HostEvent`], read one at a time by
 //!   [`Plugin::host_events`]): a main-thread call whose data and order
 //!   matter (`params.clear`, preset load results, and with the drafts undo and transport requests). They go

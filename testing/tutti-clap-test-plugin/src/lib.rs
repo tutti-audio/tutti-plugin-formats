@@ -439,6 +439,8 @@ pub mod mode {
     pub const FAIL_INIT: u32 = 1_048_576;
     /// `on_timer` unregisters the timer whose id is one more.
     pub const TIMER_ENDS_NEXT: u32 = 2_097_152;
+    /// `on_main_thread` calls the host's `request_callback`.
+    pub const CALLBACK_IN_ON_MAIN_THREAD: u32 = 4_194_304;
 }
 
 /// Operations of [`tutti_test_host_call`].
@@ -1325,6 +1327,10 @@ unsafe extern "C" fn plugin_on_main_thread(plugin: *const clap_plugin) {
         kind::ON_MAIN_THREAD,
         unsafe { instance(plugin) }.serial,
     ));
+    if MODE.load(Ordering::SeqCst) & mode::CALLBACK_IN_ON_MAIN_THREAD != 0 {
+        let host = unsafe { instance(plugin) }.host;
+        unsafe { ((*host).request_callback.unwrap())(host) };
+    }
 }
 
 fn port_info(id: u32, flags: u32, pair: u32, info: &mut clap_audio_port_info) {

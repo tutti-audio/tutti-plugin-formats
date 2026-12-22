@@ -58,7 +58,7 @@ fn a_request_from_another_thread_wakes_the_app_once_per_take() {
     let lib = Lib::plain();
     let entry = lib.entry();
     let woken = Arc::new(AtomicUsize::new(0));
-    let plugin = entry
+    let mut plugin = entry
         .plugin_factory()
         .unwrap()
         .create_plugin(&counted_host(&woken), INSTRUMENT, None)
@@ -70,9 +70,36 @@ fn a_request_from_another_thread_wakes_the_app_once_per_take() {
         plugin.take_notices().requests,
         Requests::CALLBACK | Requests::RESTART
     );
+    plugin.on_main_thread();
     call_elsewhere(&lib, op::REQUEST_PROCESS, 0);
     assert_eq!(woken.load(Ordering::SeqCst), 2, "a take re-arms the wake");
     assert_eq!(plugin.take_notices().requests, Requests::PROCESS);
+}
+
+#[test]
+fn a_callback_request_stands_until_on_main_thread_is_called() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    lib.host_call(1, op::REQUEST_CALLBACK, 0);
+    assert_eq!(plugin.take_notices().requests, Requests::CALLBACK);
+    assert_eq!(plugin.take_notices().requests, Requests::CALLBACK);
+    plugin.on_main_thread();
+    assert_eq!(plugin.take_notices().requests, Requests::empty());
+    // One made after the call, before a take, is another one.
+    lib.host_call(1, op::REQUEST_CALLBACK, 0);
+    plugin.on_main_thread();
+    lib.host_call(1, op::REQUEST_CALLBACK, 0);
+    assert_eq!(plugin.take_notices().requests, Requests::CALLBACK);
+}
+
+#[test]
+fn a_callback_requested_from_inside_on_main_thread_stands() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    lib.set_mode(mode::CALLBACK_IN_ON_MAIN_THREAD);
+    lib.host_call(1, op::REQUEST_CALLBACK, 0);
+    plugin.on_main_thread();
+    assert_eq!(plugin.take_notices().requests, Requests::CALLBACK);
 }
 
 #[test]
