@@ -762,6 +762,20 @@ fn a_port_with_more_channels_than_a_count_holds_is_malformed() {
 }
 
 #[test]
+fn a_main_port_with_more_channels_than_a_count_holds_is_malformed() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    let configs = plugin.audio_ports_config().unwrap();
+    let first = || configs.configs().next().unwrap();
+    lib.set_port_shape(65_535, u64::MAX);
+    let main = first().unwrap().main_output.unwrap();
+    assert_eq!(main.channel_count, ChannelCount::from_count(u16::MAX));
+    lib.set_port_shape(65_536, u64::MAX);
+    assert_eq!(first().unwrap_err().kind(), ErrorKind::Malformed);
+    lib.set_port_shape(2, u64::MAX);
+}
+
+#[test]
 fn a_request_made_from_a_map_reaches_the_plugin_as_that_map() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);

@@ -262,7 +262,12 @@ impl IComponentTrait for Comp {
         let (r, channels) = match (self.slot(media, dir, index), bus.is_null()) {
             (Some(slot), false) => {
                 let audio = media as u32 == kAudio as u32;
-                let mut channels = if audio { self.channels(slot) } else { 16 };
+                let events = if ext_on(ext::HUGE_EVENT_CHANNELS) {
+                    1 << 16
+                } else {
+                    16
+                };
+                let mut channels = if audio { self.channels(slot) } else { events };
                 if audio && slot == SLOT_AUDIO_OUT0 && fault(fault::BUS_CHANNEL_DISAGREES) {
                     channels += 1;
                 }

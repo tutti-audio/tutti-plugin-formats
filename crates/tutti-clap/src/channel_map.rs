@@ -202,6 +202,66 @@ mod tests {
     }
 
     #[test]
+    fn each_surround_id_of_surround_h_is_its_speaker() {
+        use Speaker::*;
+        // CLAP_SURROUND_FL (0) to CLAP_SURROUND_TSR (19), in the header's order.
+        let speakers = [
+            FrontLeft,
+            FrontRight,
+            FrontCenter,
+            LowFrequency,
+            BackLeft,
+            BackRight,
+            FrontLeftOfCenter,
+            FrontRightOfCenter,
+            BackCenter,
+            SideLeft,
+            SideRight,
+            TopCenter,
+            TopFrontLeft,
+            TopFrontCenter,
+            TopFrontRight,
+            TopBackLeft,
+            TopBackCenter,
+            TopBackRight,
+            TopSideLeft,
+            TopSideRight,
+        ];
+        for (id, speaker) in (0u8..).zip(speakers) {
+            let channel = SurroundChannel::try_from(speaker).unwrap();
+            assert_eq!(u8::from(channel), id, "{speaker:?}");
+        }
+        for speaker in [LowFrequency2, FrontLeftWide, Unassigned] {
+            assert_eq!(SurroundChannel::try_from(speaker), Err(speaker));
+        }
+    }
+
+    #[test]
+    fn each_ambisonic_format_is_the_config_of_ambisonic_h() {
+        use AmbisonicNormalization as N;
+        use AmbisonicOrdering as O;
+        let order = AmbisonicOrder::new(1).unwrap();
+        // CLAP_AMBISONIC_ORDERING_FUMA 0, ACN 1; NORMALIZATION_MAXN 0, SN3D 1, N3D 2, SN2D 3, N2D 4.
+        for (ordering, ordering_id) in [(O::FuMa, 0), (O::Acn, 1)] {
+            for (normalization, normalization_id) in [
+                (N::MaxN, 0),
+                (N::Sn3d, 1),
+                (N::N3d, 2),
+                (N::Sn2d, 3),
+                (N::N2d, 4),
+            ] {
+                let format = AmbisonicFormat::new(order, ordering, normalization).unwrap();
+                let config = AmbisonicConfig::try_from(format).unwrap();
+                assert_eq!(
+                    (u32::from(config.ordering), u32::from(config.normalization)),
+                    (ordering_id, normalization_id),
+                    "{format:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_map_clap_cannot_say_is_no_request() {
         let order = AmbisonicOrder::new(1).unwrap();
         let fuma_scaled =

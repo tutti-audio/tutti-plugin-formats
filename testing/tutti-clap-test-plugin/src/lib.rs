@@ -1602,10 +1602,10 @@ unsafe extern "C" fn config_get(
             c.input_port_count = 1;
             c.output_port_count = 1;
             c.has_main_input = true;
-            c.main_input_channel_count = 2;
+            c.main_input_channel_count = PORT_CHANNELS.load(Ordering::SeqCst);
             c.main_input_port_type = CLAP_PORT_STEREO.as_ptr();
             c.has_main_output = true;
-            c.main_output_channel_count = 2;
+            c.main_output_channel_count = PORT_CHANNELS.load(Ordering::SeqCst);
             c.main_output_port_type = CLAP_PORT_STEREO.as_ptr();
         }
         1 => {

@@ -103,6 +103,17 @@ fn the_instruments_event_buses_carry_sixteen_channels() {
 }
 
 #[test]
+fn a_bus_with_more_channels_than_a_count_holds_is_malformed() {
+    let lib = Lib::new();
+    lib.set_exts(ext::CONNECTION_POINT | ext::HUGE_EVENT_CHANNELS);
+    let plugin = make(&lib, INSTRUMENT_CLASS);
+    let error = plugin
+        .bus_info(MediaType::Event, Direction::Input, 0)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Malformed);
+}
+
+#[test]
 fn the_default_buses_are_the_ones_the_plugin_flags_and_activation_is_exact() {
     let lib = Lib::new();
     let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();

@@ -205,6 +205,52 @@ mod tests {
     }
 
     #[test]
+    fn each_bit_of_vstspeaker_h_is_its_speaker() {
+        use Speaker::*;
+        // The bit positions `vstspeaker.h` gives L, R, C, Lfe, Ls, Rs, Lc, Rc, Cs, Sl, Sr, Tc, Tfl, Tfc, Tfr,
+        // Trl, Trc, Trr, Lfe2, Tsl, Tsr, Lw and Rw.
+        let table = [
+            (0, FrontLeft),
+            (1, FrontRight),
+            (2, FrontCenter),
+            (3, LowFrequency),
+            (4, BackLeft),
+            (5, BackRight),
+            (6, FrontLeftOfCenter),
+            (7, FrontRightOfCenter),
+            (8, BackCenter),
+            (9, SideLeft),
+            (10, SideRight),
+            (11, TopCenter),
+            (12, TopFrontLeft),
+            (13, TopFrontCenter),
+            (14, TopFrontRight),
+            (15, TopBackLeft),
+            (16, TopBackCenter),
+            (17, TopBackRight),
+            (18, LowFrequency2),
+            (24, TopSideLeft),
+            (25, TopSideRight),
+            (59, FrontLeftWide),
+            (60, FrontRightWide),
+        ];
+        for (bit, speaker) in table {
+            // The centre speaker alone reads as mono, so it is read beside `Lfe`.
+            let bits = if bit == 2 { 1 << 2 | 1 << 3 } else { 1 << bit };
+            assert_eq!(speakers(bits)[0], speaker, "bit {bit}");
+            assert_eq!(
+                SpeakerMask::try_from(arrangement(&[speaker])).map(SpeakerMask::bits),
+                Ok(if speaker == FrontCenter {
+                    1 << 19
+                } else {
+                    1 << bit
+                }),
+                "{speaker:?}"
+            );
+        }
+    }
+
+    #[test]
     fn mono_stereo_and_no_speaker_are_the_maps_of_those_names() {
         assert_eq!(ChannelMap::from(mask(1 << 19)), ChannelMap::MONO);
         assert_eq!(ChannelMap::from(mask(0b11)), ChannelMap::STEREO);
