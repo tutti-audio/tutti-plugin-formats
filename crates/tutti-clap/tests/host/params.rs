@@ -3,9 +3,9 @@
 
 use tutti_clap::{
     Active, ErrorKind, Event, EventBody, EventCapacity, Host, HostExtensions, Midi, NoteAddress,
-    OutEvents, ParamInfoFlags, ParamValue, Plugin, PortIndex, RawEvent,
+    OutEvents, ParamInfo, ParamInfoFlags, ParamValue, Plugin, PortIndex, RawEvent,
 };
-use tutti_clap_test_plugin::{PLUGIN_COOKIE, fault, kind, mode, op, slot};
+use tutti_clap_test_plugin::{PLUGIN_COOKIE, fault, ids_fault, kind, mode, op, slot};
 use tutti_events::{Events, Timed};
 use tutti_param::ParamId;
 use tutti_units::{Losses, Samples};
@@ -61,6 +61,75 @@ fn the_plugins_parameters_are_described_as_it_declared_them() {
     assert!(infos.next().unwrap().is_ok());
     assert!(infos.next().is_none(), "no parameter past the count");
     assert!(infos.next().is_none(), "fused");
+}
+
+/// params.h: a stepped value is an integer, converted by truncating; `/` separates the module's tree.
+#[test]
+fn a_parameters_steps_and_module_path_are_the_headers() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    let params = plugin.params().unwrap();
+    let infos: Vec<_> = params.iter().map(Result::unwrap).collect();
+    let (gain, mode, hidden) = (&infos[0], &infos[1], &infos[2]);
+    assert_eq!(gain.step_count(), None, "Gain is not stepped");
+    assert_eq!(mode.step_count(), Some(3), "0 to 3");
+    assert!(mode.has_integer_bounds());
+    assert_eq!(gain.module_path().collect::<Vec<_>>(), ["Mix", "Main"]);
+    assert_eq!(mode.module_path().collect::<Vec<_>>(), ["Mix"]);
+    assert_eq!(hidden.module_path().count(), 0);
+}
+
+#[test]
+fn a_stepped_range_counts_the_integers_its_values_truncate_to() {
+    let stepped = |min, max| {
+        ParamInfo::new(gain(), "Mode", min, max, min).with_flags(ParamInfoFlags::IS_STEPPED)
+    };
+    // (min, max, steps, integer ends): trunc is toward zero, so -0.5..0.5 is the one value 0.
+    for (min, max, steps, whole) in [
+        (1.0, 4.0, 3, true),
+        (2.0, 2.0, 0, true),
+        (-2.0, 1.0, 3, true),
+        (0.0, 3.5, 3, false),
+        (0.5, 3.5, 3, false),
+        (-0.5, 0.5, 0, false),
+        (-1.5, 0.0, 1, false),
+        (0.0, 5e9, 5_000_000_000, true),
+        (0.0, 1e30, u64::MAX, true),
+    ] {
+        let info = stepped(min, max);
+        assert_eq!(info.step_count(), Some(steps), "{min}..{max}");
+        assert_eq!(info.has_integer_bounds(), whole, "{min}..{max}");
+    }
+}
+
+#[test]
+fn an_empty_name_in_a_module_path_names_no_group() {
+    let info = ParamInfo::new(gain(), "Gain", 0.0, 1.0, 0.0).with_module("/a//b/");
+    assert_eq!(info.module_path().collect::<Vec<_>>(), ["a", "b"]);
+    assert_eq!(info.module_path().next_back(), Some("b"));
+}
+
+/// params.h: the id is the parameter's stable identifier.
+#[test]
+fn a_parameter_with_an_earlier_id_is_malformed_and_the_walk_goes_on() {
+    let lib = Lib::plain();
+    lib.set_ids_fault(ids_fault::DUPLICATE_PARAM);
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    let params = plugin.params().unwrap();
+    // Twice: each walk starts with no ids seen.
+    for _ in 0..2 {
+        let mut infos = params.iter();
+        assert_eq!(infos.next().unwrap().unwrap().id, gain());
+        assert!(infos.next().unwrap().is_ok());
+        let mut rest = infos.clone();
+        for walk in [&mut infos, &mut rest] {
+            assert_eq!(
+                walk.next().unwrap().unwrap_err().kind(),
+                ErrorKind::Malformed
+            );
+            assert!(walk.next().is_none());
+        }
+    }
 }
 
 #[test]

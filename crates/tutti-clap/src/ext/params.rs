@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ffi::CString;
 use std::fmt;
 use std::iter::FusedIterator;
@@ -167,6 +168,49 @@ impl ParamInfo {
         self.module = module.into();
         self
     }
+
+    /// How many steps a stepped parameter has: `None` unless it has [`IS_STEPPED`](ParamInfoFlags::IS_STEPPED).
+    ///
+    /// A stepped value is an integer, converted by truncating (params.h), so the values are the integers from
+    /// `trunc(min_value)` to `trunc(max_value)` and the steps are their difference: `Some(0)` is one value.
+    /// A difference above `u64::MAX` saturates.
+    ///
+    /// A range whose ends are not integers is counted the same way; a host that refuses it asks
+    /// [`has_integer_bounds`](Self::has_integer_bounds), and one with a ceiling of its own converts the count
+    /// (`u32::try_from`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_clap::tutti_param::ParamId;
+    /// use tutti_clap::{ParamInfo, ParamInfoFlags};
+    ///
+    /// let mode = ParamInfo::new(ParamId::new(0), "Mode", 0.0, 3.0, 0.0)
+    ///     .with_flags(ParamInfoFlags::IS_STEPPED);
+    /// assert_eq!(mode.step_count(), Some(3));
+    /// assert!(mode.has_integer_bounds());
+    /// ```
+    #[must_use]
+    pub fn step_count(&self) -> Option<u64> {
+        // `as` saturates, and takes a negative or NaN difference (an app-built record) to 0.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        self.flags
+            .contains(ParamInfoFlags::IS_STEPPED)
+            .then(|| (self.max_value.trunc() - self.min_value.trunc()) as u64)
+    }
+
+    /// Whether `min_value` and `max_value` are both integers, as the ends of a stepped parameter are meant
+    /// to be.
+    #[must_use]
+    pub fn has_integer_bounds(&self) -> bool {
+        self.min_value.fract() == 0.0 && self.max_value.fract() == 0.0
+    }
+
+    /// The names of the [`module`](Self::module) path, outermost first: the text between its `/`s. An empty
+    /// name (from a leading, trailing or doubled `/`, or an empty path) is none.
+    pub fn module_path(&self) -> impl DoubleEndedIterator<Item = &str> {
+        self.module.split('/').filter(|name| !name.is_empty())
+    }
 }
 
 pub(crate) enum Flush<'a> {
@@ -222,17 +266,24 @@ impl<C> fmt::Debug for PluginParams<'_, C> {
 }
 
 /// The parameters of a [`PluginParams`] view: see [`PluginParams::iter`].
-pub struct ParamInfos<'v, 'a, C>(Walk<'v, PluginParams<'a, C>>);
+pub struct ParamInfos<'v, 'a, C> {
+    walk: Walk<'v, PluginParams<'a, C>>,
+    /// The ids of the records read so far.
+    seen: HashSet<u32>,
+}
 
 impl<C> Clone for ParamInfos<'_, '_, C> {
     fn clone(&self) -> Self {
-        Self(self.0.clone())
+        Self {
+            walk: self.walk.clone(),
+            seen: self.seen.clone(),
+        }
     }
 }
 
 impl<C> fmt::Debug for ParamInfos<'_, '_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("ParamInfos").field(&self.0).finish()
+        f.debug_tuple("ParamInfos").field(&self.walk).finish()
     }
 }
 
@@ -240,12 +291,12 @@ impl<C: Main> Iterator for ParamInfos<'_, '_, C> {
     type Item = Result<ParamInfo, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let (view, index) = self.0.step()?;
-        Some(view.read(index))
+        let (view, index) = self.walk.step()?;
+        Some(view.read(index, &mut self.seen))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.0.hint()
+        self.walk.hint()
     }
 }
 
@@ -274,17 +325,21 @@ impl<'a, C: Main> PluginParams<'a, C> {
     ///
     /// An item is an [`ErrorKind::Malformed`] error when the plugin has no `get_info` or answers false for
     /// an index below its count, a `min_value`, `max_value` or `default_value` is not finite, the default
-    /// is outside `[min_value, max_value]`, or the name or module is not UTF-8.
+    /// is outside `[min_value, max_value]`, the name or module is not UTF-8, or the id is an earlier
+    /// parameter's (the id is the parameter's identity).
     #[must_use]
     pub fn iter(&self) -> ParamInfos<'_, 'a, C> {
         let len = self.view.ext().count.map_or(0, |count| {
             // SAFETY: the plugin's own function, with its pointer, on the main thread.
             unsafe { count(self.view.plugin()) }
         });
-        ParamInfos(Walk::new(self, len))
+        ParamInfos {
+            walk: Walk::new(self, len),
+            seen: HashSet::new(),
+        }
     }
 
-    fn read(&self, index: u32) -> Result<ParamInfo, Error> {
+    fn read(&self, index: u32, seen: &mut HashSet<u32>) -> Result<ParamInfo, Error> {
         let malformed = |what| Error::malformed("read a parameter", what);
         let get =
             self.view.ext().get_info.ok_or_else(|| {
@@ -308,6 +363,9 @@ impl<'a, C: Main> PluginParams<'a, C> {
             return Err(malformed(
                 "the plugin has no parameter for an index below its count",
             ));
+        }
+        if !seen.insert(raw.id) {
+            return Err(malformed("two parameters have the same id"));
         }
         let range = raw.min_value..=raw.max_value;
         let finite = raw.min_value.is_finite() && raw.max_value.is_finite();

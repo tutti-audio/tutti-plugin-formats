@@ -760,6 +760,22 @@ pub extern "C" fn tutti_test_set_ports_fault(bits: u32) {
     PORTS_FAULT.store(bits, Ordering::SeqCst);
 }
 
+/// Bits of [`tutti_test_set_ids_fault`]: what breaks a parameter's or a plugin's identity.
+pub mod ids_fault {
+    /// Param index 2 has index 0's id.
+    pub const DUPLICATE_PARAM: u32 = 1;
+    /// The factory's `create_plugin` answers null for every id, listed or not.
+    pub const CREATE_NULL: u32 = 2;
+}
+
+static IDS_FAULT: AtomicU32 = AtomicU32::new(0);
+
+/// Sets the [`ids_fault`] bits.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_ids_fault(bits: u32) {
+    IDS_FAULT.store(bits, Ordering::SeqCst);
+}
+
 fn faulty(bit: u32) -> bool {
     FAULTS.load(Ordering::SeqCst) & bit != 0
 }
@@ -1145,7 +1161,7 @@ unsafe extern "C" fn factory_create(
     let mut r = rec(kind::CREATE, 0);
     r.i[0] = index;
     record(r);
-    if index < 0 {
+    if index < 0 || IDS_FAULT.load(Ordering::SeqCst) & ids_fault::CREATE_NULL != 0 {
         return ptr::null();
     }
     let serial = SERIAL.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1922,7 +1938,11 @@ unsafe extern "C" fn params_get_info(
             (info.min_value, info.max_value, info.default_value) = (0.0, 3.0, default);
         }
         2 => {
-            info.id = 11;
+            info.id = if IDS_FAULT.load(Ordering::SeqCst) & ids_fault::DUPLICATE_PARAM != 0 {
+                7
+            } else {
+                11
+            };
             info.flags = CLAP_PARAM_IS_HIDDEN;
             info.cookie = (PLUGIN_COOKIE + 8) as *mut c_void;
             if faulty(fault::PARAM_BAD_NAME) {

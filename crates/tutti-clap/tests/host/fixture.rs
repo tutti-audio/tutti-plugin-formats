@@ -280,6 +280,11 @@ impl Lib {
         self.call_u32(b"tutti_test_set_ports_fault\0", bits);
     }
 
+    /// Which identities the plugin breaks (`ids_fault` bits).
+    pub(crate) fn set_ids_fault(&self, bits: u32) {
+        self.call_u32(b"tutti_test_set_ids_fault\0", bits);
+    }
+
     /// What the plugin logs: the severity `mode::LOG_IN_PROCESS` uses and the message kind (0 text, 1 null, 2
     /// not UTF-8).
     pub(crate) fn set_log(&self, severity: i32, kind: u32) {
