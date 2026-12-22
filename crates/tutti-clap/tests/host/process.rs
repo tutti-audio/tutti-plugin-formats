@@ -70,6 +70,8 @@ pub(crate) fn run_silent_block(audio: &mut AudioThread<'_>) {
         PlanesMut::new(&mut data, stereo()).unwrap(),
     )];
     audio
+        .start_processing()
+        .unwrap()
         .process(Process::<f32>::new(frames()).audio_outputs(&mut out))
         .unwrap();
 }
@@ -91,6 +93,8 @@ fn the_instrument_sees_the_block_it_was_given_and_its_pointers() {
         PlanesMut::new(&mut data, stereo()).unwrap(),
     )];
     let status = audio
+        .start_processing()
+        .unwrap()
         .process(
             Process::<f32>::new(frames())
                 .steady_time(Frame::new(1000))
@@ -151,6 +155,8 @@ fn f64_blocks_fill_data64_only() {
         PlanesMut::new(&mut data, stereo()).unwrap(),
     )];
     audio
+        .start_processing()
+        .unwrap()
         .process(Process::<f64>::new(frames()).audio_outputs(&mut out))
         .unwrap();
     let buffer = rig.lib.of_kind(kind::BUFFER);
@@ -173,6 +179,8 @@ fn the_effect_reads_a_separate_input_and_writes_a_separate_output() {
         PlanesMut::new(&mut output_data, stereo()).unwrap(),
     )];
     audio
+        .start_processing()
+        .unwrap()
         .process(
             Process::<f32>::new(frames())
                 .audio_inputs(&inputs)
@@ -212,6 +220,8 @@ fn an_in_place_input_shares_the_outputs_pointers() {
         PlanesMut::new(&mut data, stereo()).unwrap(),
     )];
     audio
+        .start_processing()
+        .unwrap()
         .process(
             Process::<f32>::new(frames())
                 .audio_inputs(&[AudioInput::InPlace])
@@ -251,7 +261,12 @@ fn every_refusal_comes_before_the_plugin_is_called() {
     let mut short = [0f32; 2 * (FRAMES - 1)];
     let mut mono = [0f32; FRAMES];
     let run = |audio: &mut AudioThread<'_>, process: Process<'_, '_, '_, f32>| {
-        audio.process(process).unwrap_err().kind()
+        audio
+            .start_processing()
+            .unwrap()
+            .process(process)
+            .unwrap_err()
+            .kind()
     };
 
     // The frame count is outside the activation's range.
@@ -316,6 +331,8 @@ fn every_refusal_comes_before_the_plugin_is_called() {
         PlanesMut::new(&mut data64, stereo()).unwrap(),
     )];
     let error = audio
+        .start_processing()
+        .unwrap()
         .process(
             Process::<f64>::new(frames())
                 .audio_inputs(&inputs64)
@@ -341,6 +358,8 @@ fn an_in_place_input_with_no_pair_is_refused_before_the_plugin_is_called() {
     )];
     // The instrument declares no input port at all, so a slot for one is a count mismatch.
     let error = audio
+        .start_processing()
+        .unwrap()
         .process(
             Process::<f32>::new(frames())
                 .audio_inputs(&[AudioInput::InPlace])
@@ -348,26 +367,6 @@ fn an_in_place_input_with_no_pair_is_refused_before_the_plugin_is_called() {
         )
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
-    drop(audio);
-    no_process_call(&rig.lib);
-}
-
-#[test]
-fn processing_before_start_is_not_processing_and_the_plugin_is_not_called() {
-    let mut rig = rig(INSTRUMENT);
-    let mut audio = rig
-        .plugin
-        .enter_on_main_thread(&mut rig.processor)
-        .unwrap()
-        .0;
-    let mut data = [0f32; 2 * FRAMES];
-    let mut out = [AudioBufferMut::from(
-        PlanesMut::new(&mut data, stereo()).unwrap(),
-    )];
-    let error = audio
-        .process(Process::<f32>::new(frames()).audio_outputs(&mut out))
-        .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::NotProcessing);
     drop(audio);
     no_process_call(&rig.lib);
 }
@@ -382,7 +381,12 @@ fn steady(audio: &mut AudioThread<'_>, time: Option<u64>) -> Result<(), ErrorKin
         Some(t) => process.steady_time(Frame::new(t)),
         None => process,
     };
-    audio.process(process).map(|_| ()).map_err(|e| e.kind())
+    audio
+        .start_processing()
+        .unwrap()
+        .process(process)
+        .map(|_| ())
+        .map_err(|e| e.kind())
 }
 
 #[test]
@@ -420,7 +424,7 @@ fn steady_time_never_goes_backward_except_after_reset_or_at_a_new_activation() {
         "unset left the last time"
     );
     // Stopping and starting again is not a reset.
-    audio.stop_processing().unwrap();
+    audio.stop_processing();
     audio.start_processing().unwrap();
     assert_eq!(
         steady(&mut audio, Some(0)),
@@ -457,6 +461,8 @@ fn the_transport_reaches_the_plugin_field_for_field() {
         PlanesMut::new(&mut data, stereo()).unwrap(),
     )];
     audio
+        .start_processing()
+        .unwrap()
         .process(
             Process::<f32>::new(frames())
                 .transport(&transport)
@@ -499,6 +505,8 @@ fn a_transport_that_cannot_be_sent_is_refused_before_the_plugin_is_called() {
             PlanesMut::new(&mut data, stereo()).unwrap(),
         )];
         let error = audio
+            .start_processing()
+            .unwrap()
             .process(
                 Process::<f32>::new(frames())
                     .transport(&transport)
@@ -534,7 +542,10 @@ fn the_process_status_maps_and_an_error_status_is_an_error() {
         let mut out = [AudioBufferMut::from(
             PlanesMut::new(&mut data, stereo()).unwrap(),
         )];
-        let result = audio.process(Process::<f32>::new(frames()).audio_outputs(&mut out));
+        let result = audio
+            .start_processing()
+            .unwrap()
+            .process(Process::<f32>::new(frames()).audio_outputs(&mut out));
         match expected {
             Some(status) => assert_eq!(result.unwrap(), status, "status {raw}"),
             None => assert_eq!(result.unwrap_err().kind(), ErrorKind::Refused),
@@ -546,6 +557,8 @@ fn the_process_status_maps_and_an_error_status_is_an_error() {
         PlanesMut::new(&mut data, stereo()).unwrap(),
     )];
     let error = audio
+        .start_processing()
+        .unwrap()
         .process(Process::<f32>::new(frames()).audio_outputs(&mut out))
         .unwrap_err();
     assert_eq!(
@@ -608,6 +621,8 @@ fn a_plugin_without_process_is_malformed_not_refused() {
         PlanesMut::new(&mut data, stereo()).unwrap(),
     )];
     let error = audio
+        .start_processing()
+        .unwrap()
         .process(Process::<f32>::new(frames()).audio_outputs(&mut out))
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
@@ -629,6 +644,8 @@ fn a_port_of_no_channels_takes_a_view_of_no_frames() {
         PlanesMut::<f32>::new(&mut [], ChannelCount::EMPTY).unwrap(),
     )];
     audio
+        .start_processing()
+        .unwrap()
         .process(
             Process::<f32>::new(frames())
                 .audio_inputs(&input)

@@ -42,9 +42,17 @@ fn a_flush_takes_offset_zero_and_refuses_a_later_offset() {
     audio.start_processing().unwrap();
     let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
     let at_zero = [point(0, 0.25)];
-    audio.flush(&[queue(GAIN, &at_zero)], &mut out).unwrap();
+    audio
+        .start_processing()
+        .unwrap()
+        .flush(&[queue(GAIN, &at_zero)], &mut out)
+        .unwrap();
     let later = [point(1, 0.25)];
-    let error = audio.flush(&[queue(GAIN, &later)], &mut out).unwrap_err();
+    let error = audio
+        .start_processing()
+        .unwrap()
+        .flush(&[queue(GAIN, &later)], &mut out)
+        .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     drop(audio);
     assert_eq!(

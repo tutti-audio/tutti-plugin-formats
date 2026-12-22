@@ -21,7 +21,7 @@ use clap_sys::ext::params::{
 use tutti_events::Events;
 use tutti_param::ParamId;
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, static_error};
 use crate::events::{Cookie, Event, EventCapacity};
 use crate::ext::{View, Walk, field};
 use crate::plugin::{Audio, Inactive, Main, PluginPtr, RoleState};
@@ -460,8 +460,12 @@ impl<'a, C: Main> PluginParams<'a, C> {
     }
 }
 
-fn no_flush(kind: ErrorKind, what: &'static str) -> Error {
-    Error::new(kind, "flush the parameters", what)
+/// A `flush` that cannot reach the plugin. A macro, so the reason is a literal and the audio thread's
+/// error allocates nothing.
+macro_rules! no_flush {
+    ($kind:expr, $what:literal $(,)?) => {
+        static_error!($kind, "flush the parameters", $what)
+    };
 }
 
 impl PluginParams<'_, Inactive> {
@@ -485,10 +489,10 @@ impl PluginParams<'_, Inactive> {
         output: &mut OutEvents,
     ) -> Result<(), Error> {
         let Some(flush) = self.view.ext().flush else {
-            return Err(no_flush(ErrorKind::Malformed, "the plugin has no flush"));
+            return Err(no_flush!(ErrorKind::Malformed, "the plugin has no flush"));
         };
         let Flush::Inactive(flusher) = &mut self.flush else {
-            return Err(no_flush(
+            return Err(no_flush!(
                 ErrorKind::InvalidInput,
                 "this view has no flush adapters",
             ));
@@ -522,10 +526,10 @@ impl PluginParams<'_, Audio> {
         output: &mut OutEvents,
     ) -> Result<(), Error> {
         let Some(flush) = self.view.ext().flush else {
-            return Err(no_flush(ErrorKind::Malformed, "the plugin has no flush"));
+            return Err(no_flush!(ErrorKind::Malformed, "the plugin has no flush"));
         };
         let Flush::Audio { capacity, state } = &mut self.flush else {
-            return Err(no_flush(
+            return Err(no_flush!(
                 ErrorKind::InvalidInput,
                 "this view has no flush adapters",
             ));

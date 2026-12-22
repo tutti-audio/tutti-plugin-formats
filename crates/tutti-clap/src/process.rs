@@ -81,7 +81,7 @@ impl fmt::Display for ProcessStatus {
 ///     .steady_time(Frame::new(0))
 ///     .audio_outputs(&mut out)
 ///     .out_events(&mut events);
-/// // `AudioThread::process(block)` is what runs it; the `Debug` form names the frame count.
+/// // `Processing::process(block)` is what runs it; the `Debug` form names the frame count.
 /// assert!(format!("{block:?}").contains("64"));
 /// # Ok::<(), tutti_clap::tutti_buffers::BufferError>(())
 /// ```
@@ -638,19 +638,13 @@ fn write_buffer<F: Float>(
     Ok(())
 }
 
-/// One `process` call, as `AudioThread::process` documents it.
+/// One `process` call, as `Processing::process` documents it.
 pub(crate) fn run_process<F: Float>(
     role: &Role,
     guard: &mut MutexGuard<'_, RoleState>,
     process: Process<'_, '_, '_, F>,
 ) -> Result<ProcessStatus, Error> {
     let state: &mut RoleState = guard;
-    if !state.processing {
-        return Err(process_error!(
-            ErrorKind::NotProcessing,
-            "the plugin is not processing"
-        ));
-    }
     let Process {
         frames,
         steady_time,

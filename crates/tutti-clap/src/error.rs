@@ -49,10 +49,6 @@ pub enum ErrorKind {
     /// The audio-thread role is held: by another thread (transient) or by an `AudioThread` that was forgotten
     /// (permanent).
     Busy,
-    /// The plugin is not processing.
-    NotProcessing,
-    /// The plugin is already processing.
-    AlreadyProcessing,
     /// An argument breaks a rule CLAP or this crate states: out of range, a NUL, a buffer that does not
     /// match the declared ports, an event outside CLAP's range, a call off the main thread.
     InvalidInput,
@@ -93,8 +89,6 @@ impl fmt::Display for ErrorKind {
             Self::Refused => "refused",
             Self::Gone => "gone",
             Self::Busy => "busy",
-            Self::NotProcessing => "not processing",
-            Self::AlreadyProcessing => "already processing",
             Self::InvalidInput => "invalid input",
             Self::MainThread => "main thread",
             Self::Incompatible => "incompatible",

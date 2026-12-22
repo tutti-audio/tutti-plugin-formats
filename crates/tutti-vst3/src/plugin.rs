@@ -1,6 +1,6 @@
 mod audio;
 
-pub use audio::{AudioThread, Processor, ProcessorCounts};
+pub use audio::{AudioThread, Processing, Processor, ProcessorCounts};
 
 use std::any::Any;
 use std::fmt;
@@ -1400,13 +1400,10 @@ impl Inner {
         changes: ChangeCapacity,
     ) -> Result<Arc<Role>, Error> {
         let op = Call::Activate;
-        let Some(configured) = self.configured else {
-            return Err(Error::new(
-                op,
-                ErrorKind::WrongState,
-                "the plugin is not set up",
-            ));
-        };
+        // `activate` is a method of `Plugin<SetUp>`, which only `configure` makes, after storing this.
+        let configured = self
+            .configured
+            .expect("a set up plugin has its configuration");
         if events.count > (1 << 20)
             || events.raw_bytes > (1 << 30)
             || changes.queues > (1 << 16)
@@ -2038,10 +2035,8 @@ impl Plugin<Active> {
     ///
     /// fn block(plugin: &mut Plugin<Active>, processor: &mut Processor) -> Result<(), tutti_vst3::Error> {
     ///     let (mut audio, plugin) = plugin.enter_on_main_thread(processor)?;
-    ///     if !audio.is_processing() {
-    ///         audio.start_processing()?;
-    ///     }
-    ///     // audio.process(..)?;
+    ///     let processing = audio.start_processing()?;
+    ///     // processing.process(..)?;
     ///     plugin.host_events().for_each(drop); // a main-thread call, through the returned borrow
     ///     Ok(())
     /// }

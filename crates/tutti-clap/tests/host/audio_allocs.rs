@@ -3,11 +3,11 @@
 use clap_sys::ext::params::CLAP_EXT_PARAMS;
 use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_clap::{
-    AudioBuffer, AudioBufferMut, AudioInput, AudioThread, Direction, Event, EventBody,
+    AudioBuffer, AudioBufferMut, AudioInput, AudioThread, Direction, ErrorKind, Event, EventBody,
     EventCapacity, Expression, NoteAddress, NoteExpression, OutEvents, ParamMod, ParamValue,
     Process, SampleSize, Tempo, Transport,
 };
-use tutti_clap_test_plugin::fault;
+use tutti_clap_test_plugin::{fault, mode};
 use tutti_events::{Events, Timed};
 use tutti_param::ParamId;
 use tutti_rt_scope::RealtimeScope;
@@ -39,6 +39,8 @@ fn effect_with_inputs(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
         PlanesMut::new(&mut data, stereo()).unwrap(),
     )];
     audio
+        .start_processing()
+        .unwrap()
         .process(
             Process::<f32>::new(frames())
                 .audio_inputs(&inputs)
@@ -53,6 +55,8 @@ fn effect_in_place(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
         PlanesMut::new(&mut data, stereo()).unwrap(),
     )];
     audio
+        .start_processing()
+        .unwrap()
         .process(
             Process::<f32>::new(frames())
                 .audio_inputs(&[AudioInput::InPlace])
@@ -67,6 +71,8 @@ fn instrument_f64(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
         PlanesMut::new(&mut data, stereo()).unwrap(),
     )];
     audio
+        .start_processing()
+        .unwrap()
         .process(Process::<f64>::new(frames()).audio_outputs(&mut out))
         .unwrap();
 }
@@ -80,6 +86,8 @@ fn instrument_with_transport(audio: &mut AudioThread<'_>, _events: &mut OutEvent
         PlanesMut::new(&mut data, stereo()).unwrap(),
     )];
     audio
+        .start_processing()
+        .unwrap()
         .process(
             Process::<f32>::new(frames())
                 .transport(&transport)
@@ -111,6 +119,8 @@ fn instrument_with_parameter_and_expression_events(
         PlanesMut::new(&mut data, stereo()).unwrap(),
     )];
     audio
+        .start_processing()
+        .unwrap()
         .process(
             Process::<f32>::new(frames())
                 .in_events(Events::new(&items, frames()).unwrap())
@@ -125,13 +135,16 @@ fn a_refused_block(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
     let mut out = [AudioBufferMut::from(
         PlanesMut::new(&mut data, stereo()).unwrap(),
     )];
-    let refused = audio.process(Process::<f32>::new(Samples::new(0)).audio_outputs(&mut out));
+    let refused = audio
+        .start_processing()
+        .unwrap()
+        .process(Process::<f32>::new(Samples::new(0)).audio_outputs(&mut out));
     assert!(refused.is_err(), "zero frames are refused");
     // The refusal is dropped inside the scope too: freeing its error is part of the path.
 }
 
 fn stop_reset_and_start(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
-    audio.stop_processing().unwrap();
+    audio.stop_processing();
     audio.reset();
     audio.start_processing().unwrap();
 }
@@ -180,6 +193,60 @@ fn assert_allocates_nothing(name: &str, audio: &mut AudioThread<'_>, path: Path)
         (0, 0),
         "{name} allocated or freed: {counts:?}"
     );
+}
+
+/// The refusals the audio thread can get from the calls that are not `process`: the binding's (the plugin
+/// cannot switch ports while active), the plugin's (it has one port) and a broken extension's (no `flush`).
+/// Each error is made and dropped inside the scope.
+fn set_active_of_a_port_the_plugin_refuses(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
+    let refused = audio.audio_ports_activation().unwrap().set_active(
+        Direction::Output,
+        1,
+        true,
+        SampleSize::F32,
+    );
+    assert_eq!(refused.unwrap_err().kind(), ErrorKind::Refused);
+}
+
+fn params_flush_without_the_function(audio: &mut AudioThread<'_>, events: &mut OutEvents) {
+    let refused = audio
+        .params()
+        .unwrap()
+        .flush(Events::new(&[], Samples::new(4)).unwrap(), events);
+    assert_eq!(refused.unwrap_err().kind(), ErrorKind::Malformed);
+}
+
+#[test]
+fn audio_thread_error_paths_allocate_nothing() {
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    // The plugin does not say it can switch ports while active: the binding refuses.
+    let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
+    assert_allocates_nothing(
+        "set_active the binding refuses",
+        &mut audio,
+        set_active_of_a_port_the_plugin_refuses,
+    );
+    drop(audio);
+
+    lib.set_fault(fault::CAN_ACTIVATE_WHILE_PROCESSING);
+    lib.set_mode(mode::NULL_FLUSH);
+    let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
+    let paths: [(&str, Path); 2] = [
+        (
+            "set_active the plugin refuses",
+            set_active_of_a_port_the_plugin_refuses,
+        ),
+        (
+            "params flush without flush",
+            params_flush_without_the_function,
+        ),
+    ];
+    for (name, path) in paths {
+        assert_allocates_nothing(name, &mut audio, path);
+    }
 }
 
 #[test]

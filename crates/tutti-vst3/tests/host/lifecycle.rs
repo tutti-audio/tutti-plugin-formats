@@ -321,7 +321,7 @@ fn a_refused_setactive_false_still_yields_the_plugin_set_up_and_counts_the_refus
 }
 
 #[test]
-fn start_and_stop_processing_twice_are_refused_without_calling_the_plugin() {
+fn starting_and_stopping_processing_reach_the_plugin_once_each_change() {
     let Rig {
         mut processor,
         mut plugin,
@@ -329,26 +329,57 @@ fn start_and_stop_processing_twice_are_refused_without_calling_the_plugin() {
     } = rig::<f32>(GAIN_CLASS);
     let _ = lib.records();
     let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
-    let not_processing = audio.stop_processing().unwrap_err();
-    assert_eq!(not_processing.kind(), ErrorKind::NotProcessing);
-    assert_eq!(call_of(&not_processing), "stop processing");
+    audio.stop_processing().unwrap();
     assert!(!audio.is_processing());
     audio.start_processing().unwrap();
     assert!(audio.is_processing());
-    let again = audio.start_processing().unwrap_err();
-    assert_eq!(again.kind(), ErrorKind::AlreadyProcessing);
-    assert_eq!(call_of(&again), "start processing");
+    audio.start_processing().unwrap();
+    drop(audio);
+    // Processing is the plugin's state, not the role holder's: the next holder finds it on.
+    let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
+    assert!(audio.is_processing());
+    audio.start_processing().unwrap();
+    audio.stop_processing().unwrap();
     audio.stop_processing().unwrap();
     assert_eq!(
-        audio.stop_processing().unwrap_err().kind(),
-        ErrorKind::NotProcessing
+        set_processing(&lib),
+        [1, 0],
+        "the plugin saw each change once"
     );
-    let calls: Vec<i64> = lib
-        .of_kind(kind::SET_PROCESSING)
+}
+
+/// The `setProcessing` arguments the plugin saw since its records were last read, in order.
+fn set_processing(lib: &Lib) -> Vec<i64> {
+    lib.records()
         .iter()
+        .filter(|r| r.kind == kind::SET_PROCESSING)
         .map(|r| r.a)
-        .collect();
-    assert_eq!(calls, [1, 0], "the plugin saw each change once");
+        .collect()
+}
+
+#[test]
+fn reset_stops_and_restarts_a_processing_plugin_and_calls_nothing_otherwise() {
+    let Rig {
+        mut processor,
+        mut plugin,
+        lib,
+    } = rig::<f32>(GAIN_CLASS);
+    let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
+    let _ = lib.records();
+    audio.reset().unwrap();
+    assert_eq!(set_processing(&lib), [0i64; 0]);
+    audio.start_processing().unwrap();
+    audio.reset().unwrap();
+    assert!(audio.is_processing(), "as before the reset");
+    assert_eq!(set_processing(&lib), [1, 0, 1]);
+
+    lib.set_result(call::SET_PROCESSING, kResultFalse);
+    assert_eq!(audio.reset().unwrap_err().kind(), ErrorKind::Refused);
+    assert!(
+        audio.is_processing(),
+        "the stop was refused: nothing changed"
+    );
+    assert_eq!(set_processing(&lib), [0], "no restart after a refused stop");
 }
 
 #[test]

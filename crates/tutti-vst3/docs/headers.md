@@ -289,8 +289,9 @@ create_plugin ─► Plugin<Inactive> ──configure──► Plugin<SetUp> ─
 ```
 
 `Inactive` is the state after creation: initialized and connected. `SetUp` is Setup Done (after
-`setupProcessing`); `Active` is Activated. Processing is not a typestate: it is the audio role's flag
-([`AudioThread::start_processing`]). Each call is where its header annotation puts it; where the binding
+`setupProcessing`); `Active` is Activated. Processing is the plugin's own flag, not a state of
+[`Plugin`]: [`AudioThread::start_processing`] turns it on and gives the [`Processing`] handle, the only
+way to process or flush a block, and it stays on until [`AudioThread::stop_processing`] or deactivation. Each call is where its header annotation puts it; where the binding
 allows more, the method's doc says so.
 
 [`activate`](Plugin::activate) splits the plugin into the `Plugin<Active>` (main thread) and a
@@ -479,7 +480,7 @@ match plugin.set_bus_arrangements(&stereo, &stereo)? {
 
 A block is a [`Process`] value: the frame count, the audio buffers of each bus, the input events and
 parameter changes, a place for what the plugin writes and the transport.
-[`AudioThread::process`] checks it against what the plugin declared,
+[`Processing::process`] checks it against what the plugin declared,
 calls the plugin and returns `()`: VST3's `process` answers `kResultOk` or an error.
 
 - **Frames** are within `0..=max_block`; `0` is the flush form. Every buffer holds exactly `frames`.
@@ -500,7 +501,7 @@ calls the plugin and returns `()`: VST3's `process` answers `kResultOk` or an er
 
 ### Errors
 
-[`process`](AudioThread::process) refuses a block that does not match what the plugin
+[`process`](Processing::process) refuses a block that does not match what the plugin
 declared before it calls the plugin, with [`ErrorKind::InvalidInput`] and
 a reason that starts with "process a block"; the plugin's own
 refusal is [`ErrorKind::Refused`]. Both are counted in
@@ -525,7 +526,7 @@ fn block(audio: &mut AudioThread<'_>, input: &[f32], output: &mut [f32]) -> Resu
     // A point at offset 0 sets the parameter for the whole block.
     let points = [ParamPoint::new(0, Normalized::new(0.5).expect("in range"))];
     let changes = [ParamQueue::new(ParamId::new(7), &points)];
-    audio.process(
+    audio.start_processing()?.process(
         Process::<f32>::new(Samples::new(64))
             .audio_inputs(&inputs)
             .audio_outputs(&mut outputs)
@@ -734,8 +735,7 @@ The kinds name who is at fault:
   `kNotInitialized`, `kOutOfMemory`);
 - [`Malformed`](ErrorKind::Malformed): the plugin *broke* the ABI or the spec (a `tresult` outside the
   set, a count below zero, a value out of its range, text that is not text);
-- [`InvalidInput`](ErrorKind::InvalidInput), [`Busy`](ErrorKind::Busy), [`Gone`](ErrorKind::Gone),
-  [`NotProcessing`](ErrorKind::NotProcessing) and [`AlreadyProcessing`](ErrorKind::AlreadyProcessing):
+- [`InvalidInput`](ErrorKind::InvalidInput), [`Busy`](ErrorKind::Busy) and [`Gone`](ErrorKind::Gone):
   the *caller* called it wrong or at the wrong time;
 - [`Incompatible`](ErrorKind::Incompatible), [`NotFound`](ErrorKind::NotFound),
   [`Panicked`](ErrorKind::Panicked) and [`Io`](ErrorKind::Io): the module, the class, a callback or

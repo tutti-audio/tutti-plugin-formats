@@ -112,7 +112,7 @@
 //! //    the main thread and the audio thread, so the role is taken with `enter_on_main_thread`: the `AudioThread`
 //! //    keeps the plugin borrowed and gives it back beside it (as `split_at_mut` gives two halves).
 //! let (mut audio, active) = plugin.enter_on_main_thread(&mut processor)?;
-//! audio.start_processing()?;
+//! let mut processing = audio.start_processing()?;
 //! let sine: Vec<f32> = (0..2 * BLOCK).map(|i| ((i % BLOCK) as f32 * 0.05).sin()).collect();
 //! let mut out = vec![0.0f32; 2 * BLOCK];
 //! let peak_of = |data: &[f32]| data.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
@@ -125,7 +125,7 @@
 //!
 //!     let input = [AudioInput::Buffer(AudioBuffer::from(Planes::new(&sine, ChannelCount::STEREO)?))];
 //!     let mut output = [AudioBufferMut::from(PlanesMut::new(&mut out, ChannelCount::STEREO)?)];
-//!     audio.process(
+//!     processing.process(
 //!         Process::<f32>::new(Samples::new(BLOCK))
 //!             .audio_inputs(&input)
 //!             .audio_outputs(&mut output)
@@ -188,7 +188,7 @@
 //! | choose the buses | [`activate_bus`](Plugin::activate_bus), [`activate_default_buses`](Plugin::activate_default_buses), [`set_bus_arrangements`](Plugin::set_bus_arrangements) | the layout the next activation reads | main |
 //! | activate | [`Plugin<SetUp>::activate`](Plugin::activate) | a `Plugin<Active>` and a [`Processor`] | main |
 //! | take the role | [`Processor::enter`] | an [`AudioThread`], held for one block | audio |
-//! | process | [`start_processing`](AudioThread::start_processing), [`process`](AudioThread::process) per block, [`stop_processing`](AudioThread::stop_processing) | `()` | audio |
+//! | process | [`start_processing`](AudioThread::start_processing), [`process`](Processing::process) per block, [`stop_processing`](AudioThread::stop_processing) | `()` | audio |
 //! | deactivate | [`Plugin<Active>::deactivate`](Plugin::deactivate) | the `Plugin<SetUp>` again (a refused `setActive(false)` is counted in [`Counts::deactivate_refusals`]) | main |
 //! | destroy | [`Plugin::close`], or drop | | main |
 //!
@@ -267,13 +267,14 @@
 //!             return;
 //!         }
 //!     };
-//!     if !audio.is_processing() && audio.start_processing().is_err() {
+//!     // Reaches the plugin only when it is not processing already.
+//!     let Ok(mut processing) = audio.start_processing() else {
 //!         block.fill(0.0);
 //!         return;
-//!     }
+//!     };
 //!     let Ok(planes) = PlanesMut::new(block, ChannelCount::STEREO) else { return };
 //!     let mut out = [AudioBufferMut::from(planes)];
-//!     let _ = audio.process(Process::<f32>::new(Samples::new(frames)).audio_outputs(&mut out));
+//!     let _ = processing.process(Process::<f32>::new(Samples::new(frames)).audio_outputs(&mut out));
 //! }   // `audio` drops here: the role is released at the end of the block
 //! ```
 //!
@@ -345,8 +346,8 @@
 //! ## What may run while another thread holds the role
 //!
 //! **The binding marks the audio thread.** Every audio-thread call it makes into the plugin
-//! ([`start_processing`](AudioThread::start_processing), [`process`](AudioThread::process),
-//! [`flush`](AudioThread::flush), [`stop_processing`](AudioThread::stop_processing) and
+//! ([`start_processing`](AudioThread::start_processing), [`process`](Processing::process),
+//! [`flush`](Processing::flush), [`stop_processing`](AudioThread::stop_processing) and
 //! [`tail`](AudioThread::tail)) runs inside a [`RealtimeScope`](tutti_rt_scope::RealtimeScope), for exactly
 //! the call and nested in the app's own if it entered one. So `RealtimeScope::is_inside()` is true in the
 //! plugin's processing, and a blocking `tutti_rt_lock` lock or a freed `ControlDrop` there panics in a debug
@@ -768,7 +769,6 @@
 //! | [`Busy`](ErrorKind::Busy) | the audio-thread role is held: by another thread (transient: retry later), or by an `AudioThread` that was forgotten (permanent: it never ends) | retry later; for a forgotten `AudioThread`, fix the code that forgot it | `deactivate`, `close`, `Processor::enter`, `Plugin::enter_on_main_thread` |
 //! | [`MainThread`](ErrorKind::MainThread) | `Processor::enter` on the plugin's own main thread: a setup error, never transient | take the role there with `Plugin::enter_on_main_thread(&mut processor)`, or run the audio callback on another thread | `Processor::enter` |
 //! | [`Gone`](ErrorKind::Gone) | the activation this [`Processor`] belongs to has ended | stop calling it | `Processor::enter` |
-//! | [`NotProcessing`](ErrorKind::NotProcessing), [`AlreadyProcessing`](ErrorKind::AlreadyProcessing) | the call is out of order | fix the call | `stop_processing`, `process`; `start_processing` |
 //!
 //! **Malformed against Refused.** A `Refused` plugin is working and said no; a `Malformed` one answered
 //! something the VST 3 headers say it must never answer. A host retries or reports the first and may stop
@@ -1261,7 +1261,7 @@ pub use moduleinfo::{
 pub use param_changes::{ChangeCapacity, ParamPoint, ParamQueue};
 pub use plugin::{
     Active, Audio, AudioThread, Counts, Edits, Inactive, InstanceId, Main, Plugin, PreActive,
-    Processor, ProcessorCounts, RawInterface, SetUp, State,
+    Processing, Processor, ProcessorCounts, RawInterface, SetUp, State,
 };
 pub use process::{
     OutChanges, OutChangesIter, OutEvents, OutEventsIter, Process, ProcessMode, ProcessSetup, Tail,

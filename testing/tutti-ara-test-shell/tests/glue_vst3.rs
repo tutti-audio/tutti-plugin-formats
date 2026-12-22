@@ -428,6 +428,8 @@ fn a_callback_from_inside_a_process_call_is_a_render_thread_call_without_the_app
     let block = |audio: &mut tutti_vst3::AudioThread<'_>| {
         audio.start_processing().expect("start");
         audio
+            .start_processing()
+            .unwrap()
             .process(tutti_vst3::Process::<f32>::new(Samples::new(64)))
             .expect("process");
         audio.stop_processing().expect("stop");

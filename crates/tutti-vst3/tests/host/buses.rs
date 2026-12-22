@@ -378,7 +378,11 @@ fn a_bus_whose_two_channel_counts_disagree_has_the_count_of_its_bus_info() {
         let block = Process::<f32>::new(Samples::new(FRAMES))
             .audio_inputs(&inputs)
             .audio_outputs(&mut outputs);
-        assert_eq!(audio.process(block).is_ok(), taken, "{channels:?}");
+        assert_eq!(
+            audio.start_processing().unwrap().process(block).is_ok(),
+            taken,
+            "{channels:?}"
+        );
     }
 }
 

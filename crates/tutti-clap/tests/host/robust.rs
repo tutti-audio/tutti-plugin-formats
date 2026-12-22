@@ -201,6 +201,8 @@ fn the_role_is_given_back_when_process_returns_an_error() {
     {
         let mut audio = start_here(&mut rig.plugin, &mut rig.processor, &rig.lib);
         let error = audio
+            .start_processing()
+            .unwrap()
             .process(Process::<f32>::new(Samples::new(FRAMES + 1)))
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
@@ -229,10 +231,6 @@ fn a_plugin_that_refuses_start_processing_leaves_the_host_not_processing() {
             ErrorKind::Refused
         );
         assert!(!audio.is_processing());
-        assert_eq!(
-            block(&mut audio, FRAMES, &[], None),
-            Err(ErrorKind::NotProcessing)
-        );
     }
     assert_eq!(rig.lib.host_call(1, op::IS_AUDIO_THREAD, 0), 0);
     rig.lib.set_fail_start(false);
@@ -255,6 +253,8 @@ fn the_output_constant_mask_is_the_plugins_answer_and_never_last_blocks() {
     )];
     for expected in [ConstantMask::first_n(2), ConstantMask::NONE] {
         audio
+            .start_processing()
+            .unwrap()
             .process(Process::<f32>::new(Samples::new(FRAMES)).audio_outputs(&mut out))
             .unwrap();
         assert_eq!(out[0].constant_mask, expected);

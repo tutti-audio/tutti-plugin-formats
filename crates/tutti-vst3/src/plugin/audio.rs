@@ -104,9 +104,8 @@ pub struct ProcessorCounts {
     pub events_lost: Losses,
     /// The parameter points the plugin wrote that the process lists refused.
     pub changes_lost: Losses,
-    /// The `process` and `flush` calls that returned an error while processing: the binding refused the block
-    /// before calling the plugin (`InvalidInput`), or the plugin answered anything but `kResultOk`. A call
-    /// before `start_processing` (`NotProcessing`) is not counted.
+    /// The `process` and `flush` calls that returned an error: the binding refused the block before calling
+    /// the plugin (`InvalidInput`), or the plugin answered anything but `kResultOk`.
     pub blocks_lost: Losses,
 }
 
@@ -195,8 +194,8 @@ impl Drop for AudioThread<'_> {
     }
 }
 
-impl AudioThread<'_> {
-    /// Whether `start_processing` has run.
+impl<'a> AudioThread<'a> {
+    /// Whether the plugin is processing.
     #[must_use]
     pub fn is_processing(&self) -> bool {
         self.guard.processing
@@ -208,46 +207,42 @@ impl AudioThread<'_> {
         self.role.counts()
     }
 
-    /// `setProcessing(true)`.
+    /// Starts processing (`setProcessing(true)`) unless the plugin is processing already, and gives the
+    /// handle that processes blocks.
+    ///
+    /// The plugin keeps processing after the [`Processing`] drops, and across role holders, until
+    /// [`stop_processing`](Self::stop_processing) or deactivation: a callback calls this once per block, and
+    /// only the first call reaches the plugin.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::AlreadyProcessing`]; [`ErrorKind::Refused`] when the plugin answers anything but
-    /// `kResultOk` or `kNotImplemented`.
-    pub fn start_processing(&mut self) -> Result<(), Error> {
-        let _call = AudioCall::begin(&self.role.shared, self.here);
-        if self.guard.processing {
-            return Err(Error::new(
+    /// [`ErrorKind::Refused`] when the plugin answers anything but `kResultOk` or `kNotImplemented`.
+    pub fn start_processing(&mut self) -> Result<Processing<'_, 'a>, Error> {
+        if !self.guard.processing {
+            let _call = AudioCall::begin(&self.role.shared, self.here);
+            // SAFETY: the role is held and not gone: the pointer is valid.
+            let r = unsafe { self.role.plugin.com().setProcessing(1) };
+            crate::tresult::ok_or_not_implemented(
                 Call::StartProcessing,
-                ErrorKind::AlreadyProcessing,
-                "the plugin is processing already",
-            ));
+                r,
+                "the plugin refused setProcessing(true)",
+            )?;
+            self.guard.processing = true;
         }
-        // SAFETY: the role is held and not gone: the pointer is valid.
-        let r = unsafe { self.role.plugin.com().setProcessing(1) };
-        crate::tresult::ok_or_not_implemented(
-            Call::StartProcessing,
-            r,
-            "the plugin refused setProcessing(true)",
-        )?;
-        self.guard.processing = true;
-        Ok(())
+        Ok(Processing { audio: self })
     }
 
-    /// `setProcessing(false)`. Allowed without a `process` between the two.
+    /// Stops processing (`setProcessing(false)`); nothing when the plugin is not processing. Allowed without
+    /// a `process` between the two.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotProcessing`]; [`ErrorKind::Refused`] as for `start_processing`.
+    /// [`ErrorKind::Refused`] as for `start_processing`; the plugin then counts as processing still.
     pub fn stop_processing(&mut self) -> Result<(), Error> {
-        let _call = AudioCall::begin(&self.role.shared, self.here);
         if !self.guard.processing {
-            return Err(Error::new(
-                Call::StopProcessing,
-                ErrorKind::NotProcessing,
-                "the plugin is not processing",
-            ));
+            return Ok(());
         }
+        let _call = AudioCall::begin(&self.role.shared, self.here);
         // SAFETY: as in `start_processing`.
         let r = unsafe { self.role.plugin.com().setProcessing(0) };
         crate::tresult::ok_or_not_implemented(
@@ -259,6 +254,25 @@ impl AudioThread<'_> {
         Ok(())
     }
 
+    /// Clears the plugin's audio state (its delay lines and tails): `setProcessing(false)` then
+    /// `setProcessing(true)`, which ivstaudioprocessor.h names for this ("this could be used to reset some
+    /// buffers (like Delay line or Reverb)"). The plugin is processing afterwards, as before the call.
+    ///
+    /// Nothing is called when the plugin is not processing: it was told so when it stopped, or never started.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Refused`] when either call is refused. A refused stop leaves the plugin processing and
+    /// nothing cleared; after a refused start it is not processing, and the next
+    /// [`start_processing`](Self::start_processing) asks again.
+    pub fn reset(&mut self) -> Result<(), Error> {
+        if !self.guard.processing {
+            return Ok(());
+        }
+        self.stop_processing()?;
+        self.start_processing().map(drop)
+    }
+
     /// The plugin's tail (`getTailSamples`), asked on the audio thread: `0` is none, `u32::MAX` is unbounded.
     /// The call is the plugin's, made between blocks, never during one: it is the plugin's own cheap reading.
     #[must_use]
@@ -267,13 +281,30 @@ impl AudioThread<'_> {
         // SAFETY: as in `start_processing`.
         tail_of(unsafe { self.role.plugin.com().getTailSamples() })
     }
+}
 
+/// The audio thread's handle while the plugin is processing, from
+/// [`AudioThread::start_processing`]: the only way to [`process`](Self::process) or
+/// [`flush`](Self::flush).
+///
+/// It borrows the [`AudioThread`], so nothing stops the plugin while it lives. Dropping it leaves the plugin
+/// processing: [`AudioThread::stop_processing`] stops it.
+pub struct Processing<'t, 'a> {
+    audio: &'t mut AudioThread<'a>,
+}
+
+impl fmt::Debug for Processing<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Processing").finish_non_exhaustive()
+    }
+}
+
+impl Processing<'_, '_> {
     /// Processes one block.
     ///
     /// # Errors
     ///
-    /// "process a block". [`ErrorKind::NotProcessing`] before `start_processing`.
-    /// [`ErrorKind::InvalidInput`], the plugin not called: a frame count above the largest block; a number
+    /// "process a block". [`ErrorKind::InvalidInput`], the plugin not called: a frame count above the largest block; a number
     /// of buffers that is not the number of active audio buses (an inactive bus is given the binding's own
     /// silent buffer), or channel counts that differ from `getBusInfo`; a buffer that does not hold `frames`; a sample type other
     /// than the configured one; input events for another block length, more than the activation's capacity,
@@ -283,11 +314,12 @@ impl AudioThread<'_> {
     /// increase; prefetch under an offline setup. [`ErrorKind::Refused`] when `process` answers anything but
     /// `kResultOk`.
     pub fn process<F: Float>(&mut self, block: Process<'_, '_, '_, F>) -> Result<(), Error> {
-        let _call = AudioCall::begin(&self.role.shared, self.here);
-        run_process(self.role, &mut self.guard, block, false)
+        let audio = &mut *self.audio;
+        let _call = AudioCall::begin(&audio.role.shared, audio.here);
+        run_process(audio.role, &mut audio.guard, block, false)
     }
 
-    /// Flushes parameters without audio (`numChannels` 0 on every bus). Needs `start_processing`.
+    /// Flushes parameters without audio (`numChannels` 0 on every bus).
     ///
     /// # Errors
     ///
@@ -300,8 +332,9 @@ impl AudioThread<'_> {
         let block = Process::<f32>::new(Samples::ZERO)
             .in_changes(in_changes)
             .out_changes(out_changes);
-        let _call = AudioCall::begin(&self.role.shared, self.here);
-        run_process(self.role, &mut self.guard, block, true)
+        let audio = &mut *self.audio;
+        let _call = AudioCall::begin(&audio.role.shared, audio.here);
+        run_process(audio.role, &mut audio.guard, block, true)
     }
 }
 
@@ -326,13 +359,6 @@ fn run_process<F: Float>(
     process: Process<'_, '_, '_, F>,
     flush: bool,
 ) -> Result<(), Error> {
-    if !guard.processing {
-        return Err(Error::new(
-            Call::Process,
-            ErrorKind::NotProcessing,
-            "the plugin is not processing",
-        ));
-    }
     let result = run_checked(role, guard, process, flush);
     if result.is_err() {
         guard.refused.add(Losses::refused(1));

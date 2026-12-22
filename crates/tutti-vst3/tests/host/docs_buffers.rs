@@ -28,6 +28,8 @@ fn an_outputs_silence_flags_are_not_sent_to_the_plugin() {
     )];
     assert_eq!(outs[0].silence, SilenceFlags::first(2));
     audio
+        .start_processing()
+        .unwrap()
         .process(
             Process::<f32>::new(Samples::new(FRAMES))
                 .audio_inputs(&inputs)
@@ -72,6 +74,8 @@ fn a_buffer_of_another_shape_than_its_bus_or_the_block_is_refused_uncalled() {
             PlanesMut::new(&mut out, out_channels).unwrap(),
         )];
         let error = audio
+            .start_processing()
+            .unwrap()
             .process(
                 Process::<f32>::new(Samples::new(FRAMES))
                     .audio_inputs(&inputs)

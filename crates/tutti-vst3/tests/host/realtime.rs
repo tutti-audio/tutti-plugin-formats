@@ -57,7 +57,11 @@ fn a_gain_block_with_changes_in_and_out_and_a_transport_allocates_nothing() {
                 },
             )
             .unwrap();
-            audio.flush(&flush_queues, &mut out).unwrap();
+            audio
+                .start_processing()
+                .unwrap()
+                .flush(&flush_queues, &mut out)
+                .unwrap();
         }
     });
     assert_eq!((counted.allocs, counted.frees), (0, 0));

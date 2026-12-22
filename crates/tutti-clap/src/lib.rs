@@ -86,13 +86,13 @@
 //! //    keeps the plugin borrowed and gives it back beside it (as `split_at_mut` gives two halves). The
 //! //    plugin declares one stereo input and one stereo output; a host reads `plugin.audio_ports()` before it activates and builds the buffers from what it finds.
 //! let (mut audio, active) = plugin.enter_on_main_thread(&mut processor)?;
-//! audio.start_processing()?;
+//! let mut processing = audio.start_processing()?;
 //! let sine: Vec<f32> = (0..2 * BLOCK).map(|i| ((i % BLOCK) as f32 * 0.05).sin()).collect();
 //! let mut out = vec![0.0f32; 2 * BLOCK];
 //! for block in 0..4 {
 //!     let input = [AudioInput::Buffer(AudioBuffer::from(Planes::new(&sine, ChannelCount::STEREO)?))];
 //!     let mut output = [AudioBufferMut::from(PlanesMut::new(&mut out, ChannelCount::STEREO)?)];
-//!     audio.process(
+//!     processing.process(
 //!         Process::<f32>::new(Samples::new(BLOCK))
 //!             .steady_time(Frame::new(block * BLOCK as u64))
 //!             .audio_inputs(&input)
@@ -116,7 +116,7 @@
 //! //    returns `Box<dyn Error>`, and in a function that returns `tutti_clap::Error` (`From<Failed>`). Into
 //! //    `anyhow` or a `Box<dyn Error + Send + Sync>`, write `.map_err(|failed| failed.into_parts().1)?`
 //! //    (see "Errors" below).
-//! audio.stop_processing()?;
+//! audio.stop_processing();
 //! drop(audio);
 //! let plugin = plugin.deactivate()?;
 //! plugin.close()?;
@@ -146,7 +146,7 @@
 //! | inspect | `plugin.audio_ports()`, `params()`, `state()` and the other [extension accessors](#extensions) | views, valid while inactive | main |
 //! | activate | [`Plugin::activate`] | a `Plugin<Active>` and a [`Processor`] | main |
 //! | take the role | [`Processor::enter`] | an [`AudioThread`], held for one block | audio |
-//! | process | [`AudioThread::start_processing`], [`process`](AudioThread::process) per block, [`stop_processing`](AudioThread::stop_processing) | a [`ProcessStatus`] | audio |
+//! | process | [`AudioThread::start_processing`], [`process`](Processing::process) per block, [`stop_processing`](AudioThread::stop_processing) | a [`ProcessStatus`] | audio |
 //! | deactivate | [`Plugin::deactivate`] | the `Plugin<Inactive>` again | main |
 //! | destroy | [`Plugin::close`], or drop | | main |
 //!
@@ -206,13 +206,14 @@
 //!             return;
 //!         }
 //!     };
-//!     if !audio.is_processing() && audio.start_processing().is_err() {
+//!     // Reaches the plugin only when it is not processing already.
+//!     let Ok(mut processing) = audio.start_processing() else {
 //!         block.fill(0.0);
 //!         return;
-//!     }
+//!     };
 //!     let Ok(planes) = PlanesMut::new(block, ChannelCount::STEREO) else { return };
 //!     let mut out = [AudioBufferMut::from(planes)];
-//!     let _ = audio.process(Process::<f32>::new(Samples::new(frames)).audio_outputs(&mut out));
+//!     let _ = processing.process(Process::<f32>::new(Samples::new(frames)).audio_outputs(&mut out));
 //! }   // `audio` drops here: the role is released at the end of the block
 //! ```
 //!
@@ -223,7 +224,7 @@
 //! the stream stopped: it releases the activation's scratch if the plugin is already gone.
 //!
 //! **The binding marks the audio thread.** Every audio-thread call it makes into the plugin
-//! ([`start_processing`](AudioThread::start_processing), [`process`](AudioThread::process),
+//! ([`start_processing`](AudioThread::start_processing), [`process`](Processing::process),
 //! [`stop_processing`](AudioThread::stop_processing), [`reset`](AudioThread::reset), and the
 //! `[audio-thread]` calls of the views [`AudioThread`] hands out: `params` and `flush_events`
 //! `flush`, `tail` `get`, `audio_ports_activation` `set_active`, `gain_adjustment_metering` `get`) runs inside a
@@ -547,7 +548,6 @@
 //! | [`Busy`](ErrorKind::Busy) | the audio-thread role is held: by another thread (transient: retry later), or by an `AudioThread` that was forgotten (permanent: it never ends), or a background job holds the slot | retry later; for a forgotten `AudioThread`, fix the code that forgot it | `deactivate`, `close`, `Processor::enter`, `Plugin::enter_on_main_thread`, the state calls (only with drafts, while a background job holds the slot) |
 //! | [`MainThread`](ErrorKind::MainThread) | `Processor::enter` on the plugin's own main thread: a setup error, never transient | take the role there with `Plugin::enter_on_main_thread(&mut processor)`, or run the audio callback on another thread | `Processor::enter` |
 //! | [`Gone`](ErrorKind::Gone) | the activation this [`Processor`] belongs to has ended | stop calling it | `Processor::enter` |
-//! | [`NotProcessing`](ErrorKind::NotProcessing), [`AlreadyProcessing`](ErrorKind::AlreadyProcessing) | the call is out of order | fix the call | `stop_processing`, `process`; `start_processing` |
 //! | [`Unsupported`](ErrorKind::Unsupported) | the plugin does not offer the extension a call builds on (an accessor itself answers `None`) | do without | `ext::surround`, the draft background jobs |
 //!
 //! **Malformed against Refused.** A `Refused` plugin is working and said no; a `Malformed` one answered
@@ -954,8 +954,8 @@ pub use id::Id;
 #[cfg(feature = "unstable-drafts")]
 pub use plugin::{Activating, Deactivating, Transition, Unfinished};
 pub use plugin::{
-    Active, Audio, AudioThread, Counts, Descriptor, Inactive, InstanceId, Main, Plugin, Processor,
-    ProcessorCounts, RawInterface, State,
+    Active, Audio, AudioThread, Counts, Descriptor, Inactive, InstanceId, Main, Plugin, Processing,
+    Processor, ProcessorCounts, RawInterface, State,
 };
 pub use plugin_features::{
     PLUGIN_FEATURE_AMBISONIC, PLUGIN_FEATURE_ANALYZER, PLUGIN_FEATURE_AUDIO_EFFECT,

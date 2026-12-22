@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 use clap_sys::ext::draft::flush_events::{CLAP_EXT_FLUSH_EVENTS, clap_plugin_flush_events};
 use tutti_events::Events;
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, static_error};
 use crate::events::Event;
 use crate::ext::View;
 use crate::ext::params::Flush;
@@ -47,8 +47,12 @@ impl<'a, C> PluginFlushEvents<'a, C> {
     }
 }
 
-fn no_flush(kind: ErrorKind, what: &'static str) -> Error {
-    Error::new(kind, "flush the events", what)
+/// A `flush` that cannot reach the plugin. A macro, so the reason is a literal and the audio thread's
+/// error allocates nothing.
+macro_rules! no_flush {
+    ($kind:expr, $what:literal $(,)?) => {
+        static_error!($kind, "flush the events", $what)
+    };
 }
 
 impl PluginFlushEvents<'_, Inactive> {
@@ -69,10 +73,10 @@ impl PluginFlushEvents<'_, Inactive> {
         output: &mut OutEvents,
     ) -> Result<(), Error> {
         let Some(flush) = self.view.ext().flush else {
-            return Err(no_flush(ErrorKind::Malformed, "the plugin has no flush"));
+            return Err(no_flush!(ErrorKind::Malformed, "the plugin has no flush"));
         };
         let Flush::Inactive(flusher) = &mut self.flush else {
-            return Err(no_flush(
+            return Err(no_flush!(
                 ErrorKind::InvalidInput,
                 "this view has no flush adapters",
             ));
@@ -103,10 +107,10 @@ impl PluginFlushEvents<'_, Audio> {
         output: &mut OutEvents,
     ) -> Result<(), Error> {
         let Some(flush) = self.view.ext().flush else {
-            return Err(no_flush(ErrorKind::Malformed, "the plugin has no flush"));
+            return Err(no_flush!(ErrorKind::Malformed, "the plugin has no flush"));
         };
         let Flush::Audio { capacity, state } = &mut self.flush else {
-            return Err(no_flush(
+            return Err(no_flush!(
                 ErrorKind::InvalidInput,
                 "this view has no flush adapters",
             ));

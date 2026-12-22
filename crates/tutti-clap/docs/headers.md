@@ -198,7 +198,7 @@ one block at a time.
 ```text
                 activate                  enter (per block), or enter_on_main_thread
   Plugin<Inactive> ─────▶ Plugin<Active> + Processor ─────▶ AudioThread
-        ▲                        │                              │ start_processing / process / stop_processing
+        ▲                        │                              │ start_processing ▶ Processing: process
         └────── deactivate ──────┘                              ▼
                                                          released at the end of the block
 ```
@@ -209,7 +209,7 @@ one block at a time.
 | `Plugin<Active>` | [`deactivate`](Plugin::deactivate), [`enter_on_main_thread`](Plugin::enter_on_main_thread); the same scans where CLAP allows them while active; `latency`, `voice_info` |
 | any `Plugin<S>` | [`take_notices`](Plugin::take_notices), [`host_events`](Plugin::host_events), [`on_main_thread`](Plugin::on_main_thread), [`close`](Plugin::close), [`descriptor`](Plugin::descriptor), the counters |
 | [`Processor`] | [`enter`](Processor::enter) (never waits; refused on the plugin's own thread), [`counts`](Processor::counts) |
-| [`AudioThread`] | [`start_processing`](AudioThread::start_processing), [`process`](AudioThread::process), [`stop_processing`](AudioThread::stop_processing), [`reset`](AudioThread::reset), the `Audio` views |
+| [`AudioThread`] | [`start_processing`](AudioThread::start_processing), [`process`](Processing::process) (on the [`Processing`] it gives), [`stop_processing`](AudioThread::stop_processing), [`reset`](AudioThread::reset), the `Audio` views |
 
 With the `unstable-drafts` feature a plugin is also `Activating` or `Deactivating` while a background job
 runs (`Plugin::activate_in_background`); those states have only the calls that cannot race the job.
@@ -311,7 +311,7 @@ holds the state it needs, a [`Timers`] or
 `clap_process` (process.h): one block of audio and events.
 
 A block is a [`Process`] value: the frame count, the audio buffers of each port, the input events, a place
-for the plugin's output events and the transport. [`AudioThread::process`]
+for the plugin's output events and the transport. [`Processing::process`]
 checks it against what the plugin declared, calls the plugin and returns a [`ProcessStatus`].
 
 - **Frames.** `frames` is within the `[min, max]` of the activation. Every buffer holds exactly `frames`
@@ -332,7 +332,7 @@ checks it against what the plugin declared, calls the plugin and returns a [`Pro
   [`reset`](AudioThread::reset) and at a new activation.
 
 What is refused before the plugin is called is listed in the `# Errors` of
-[`AudioThread::process`].
+[`Processing::process`].
 
 ```
 use tutti_clap::{Event, EventBody, ParamValue};

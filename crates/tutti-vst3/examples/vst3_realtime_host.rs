@@ -200,10 +200,7 @@ fn audio_thread(
         // The role is held for this block only; a plugin being deactivated would make `enter` answer `Busy`.
         {
             let mut audio = processor.enter()?;
-            if !audio.is_processing() {
-                audio.start_processing()?;
-            }
-            audio.process(
+            audio.start_processing()?.process(
                 Process::<f32>::new(Samples::new(BLOCK))
                     .audio_inputs(inputs.as_ref().map_or(&[], |slots| &slots[..]))
                     .audio_outputs(outputs.as_mut().map_or(&mut [], |slots| &mut slots[..]))

@@ -1,8 +1,9 @@
-//! The borrow of `Plugin::enter_on_main_thread` is checked by rustc: each program under `tests/ui` fails to compile
-//! with E0505 (a move out of the plugin while the `AudioThread` borrows it), pinned by its `.stderr`.
+//! What rustc checks of the audio thread: each program under `tests/ui` fails to compile, pinned by its
+//! `.stderr`. A move out of the plugin while the `AudioThread` of `Plugin::enter_on_main_thread` borrows it is
+//! E0505; a block without the `Processing` of `start_processing` is E0599; `stop_processing` under one is E0499.
 
 #[test]
-fn the_audio_thread_keeps_the_plugin_from_being_dropped_closed_deactivated_or_moved_by_name() {
+fn the_audio_threads_borrows_and_the_processing_handle_are_checked() {
     let cases = trybuild::TestCases::new();
     cases.compile_fail("tests/ui/*.rs");
 }

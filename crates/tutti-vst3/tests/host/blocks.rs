@@ -138,7 +138,7 @@ pub(crate) fn gain<F: Float>(
     if let Some(transport) = opts.transport {
         block = block.transport(transport);
     }
-    audio.process(block)?;
+    audio.start_processing().unwrap().process(block)?;
     Ok(outs[0].silence)
 }
 
@@ -194,7 +194,7 @@ impl<F: Float> Synth<'_, '_, F> {
         if let Some(c) = self.out_changes {
             block = block.out_changes(c);
         }
-        audio.process(block)?;
+        audio.start_processing().unwrap().process(block)?;
         Ok(outs[0].silence)
     }
 }

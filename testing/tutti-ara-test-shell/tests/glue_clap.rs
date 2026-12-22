@@ -531,9 +531,11 @@ fn a_plug_in_whose_extension_names_another_factory_is_refused_and_holds_nothing(
 fn process_block(audio: &mut tutti_clap::AudioThread<'_>) {
     audio.start_processing().expect("start");
     audio
+        .start_processing()
+        .unwrap()
         .process(tutti_clap::Process::<f32>::new(Samples::new(64)))
         .expect("process");
-    audio.stop_processing().expect("stop");
+    audio.stop_processing();
 }
 
 #[test]

@@ -82,7 +82,7 @@ impl<'a, F: Float> From<Planes<'a, F>> for AudioBuffer<'a, F> {
 }
 
 /// An output bus's buffer. The plugin is given no silence flag for it; after
-/// [`process`](crate::AudioThread::process), `silence` is what the plugin set.
+/// [`process`](crate::Processing::process), `silence` is what the plugin set.
 #[non_exhaustive]
 pub struct AudioBufferMut<'a, F: Float> {
     /// The channels, one plane each.

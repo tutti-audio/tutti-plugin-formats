@@ -85,7 +85,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         // One thread is both main and audio thread: `enter_on_main_thread` returns the audio role and the plugin together.
         let (mut audio, plugin) = plugin.enter_on_main_thread(&mut processor)?;
-        audio.start_processing()?;
+        let mut processing = audio.start_processing()?;
         for block in 0..blocks {
             let start = block * BLOCK;
             for data in &mut input_data {
@@ -108,7 +108,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .zip(&outputs)
                 .map(|(data, c)| Ok(AudioBufferMut::from(PlanesMut::new(data, *c)?)))
                 .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
-            audio.process(
+            processing.process(
                 Process::<f32>::new(Samples::new(BLOCK))
                     .steady_time(Frame::new(start as u64))
                     .audio_inputs(&input_ports)
@@ -124,7 +124,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             plugin.host_events().for_each(drop);
         }
-        audio.stop_processing()?;
+        audio.stop_processing();
     }
     println!("peak {peak} over {blocks} block(s)");
     plugin.deactivate().map_err(|error| error.into_parts().1)?;

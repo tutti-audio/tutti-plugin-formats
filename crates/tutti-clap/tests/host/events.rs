@@ -63,7 +63,12 @@ pub(crate) fn block(
     if let Some(out) = out {
         process = process.out_events(out);
     }
-    audio.process(process).map(|_| ()).map_err(|e| e.kind())
+    audio
+        .start_processing()
+        .unwrap()
+        .process(process)
+        .map(|_| ())
+        .map_err(|e| e.kind())
 }
 
 fn events_seen(rig: &Rig) -> Vec<Record> {
@@ -280,6 +285,8 @@ fn input_the_activation_cannot_hold_is_refused_before_the_plugin_is_called() {
     let none: [Timed<Event<'_>>; 0] = [];
     let events = Events::new(&none, Samples::new(FRAMES - 1)).unwrap();
     let error = audio
+        .start_processing()
+        .unwrap()
         .process(
             Process::<f32>::new(Samples::new(FRAMES))
                 .in_events(events)

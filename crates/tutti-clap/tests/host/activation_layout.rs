@@ -97,6 +97,8 @@ fn an_in_place_input_is_refused_unless_the_pair_names_each_other() {
             PlanesMut::new(&mut data, ChannelCount::STEREO).unwrap(),
         )];
         let error = audio
+            .start_processing()
+            .unwrap()
             .process(
                 Process::<f32>::new(Samples::new(FRAMES))
                     .audio_inputs(&[AudioInput::InPlace])

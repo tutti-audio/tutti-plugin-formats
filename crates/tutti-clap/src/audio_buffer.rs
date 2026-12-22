@@ -116,7 +116,7 @@ impl<'a, F: Float> From<Planes<'a, F>> for AudioBuffer<'a, F> {
     }
 }
 
-/// An output port's buffer. After [`process`](crate::AudioThread::process), `constant_mask` is what
+/// An output port's buffer. After [`process`](crate::Processing::process), `constant_mask` is what
 /// the plugin set.
 #[non_exhaustive]
 pub struct AudioBufferMut<'a, F: Float> {

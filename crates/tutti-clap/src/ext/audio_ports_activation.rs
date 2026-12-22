@@ -5,7 +5,7 @@ use clap_sys::ext::audio_ports_activation::{
     clap_plugin_audio_ports_activation,
 };
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, static_error};
 use crate::ext::View;
 use crate::ext::audio_ports::Direction;
 use crate::plugin::{Audio, Inactive, PluginPtr};
@@ -94,10 +94,10 @@ impl<C> PluginAudioPortsActivation<'_, C> {
         sample_size: SampleSize,
     ) -> Result<(), Error> {
         let set = self.view.ext().set_active.ok_or_else(|| {
-            Error::new(
+            static_error!(
                 ErrorKind::Malformed,
                 "set an audio port active",
-                "the plugin has no set_active",
+                "the plugin has no set_active"
             )
         })?;
         // SAFETY: the plugin's own function: the caller is the main thread of a deactivated plugin, or
@@ -114,10 +114,10 @@ impl<C> PluginAudioPortsActivation<'_, C> {
         if done {
             Ok(())
         } else {
-            Err(Error::new(
+            Err(static_error!(
                 ErrorKind::Refused,
                 "set an audio port active",
-                "the plugin refused to change the port",
+                "the plugin refused to change the port"
             ))
         }
     }
@@ -180,10 +180,10 @@ impl PluginAudioPortsActivation<'_, Audio> {
         sample_size: SampleSize,
     ) -> Result<(), Error> {
         if !self.while_processing {
-            return Err(Error::new(
+            return Err(static_error!(
                 ErrorKind::Refused,
                 "set an audio port active",
-                "the plugin cannot activate ports while it is active",
+                "the plugin cannot activate ports while it is active"
             ));
         }
         let _scope = tutti_rt_scope::RealtimeScope::enter();

@@ -226,10 +226,6 @@ pub enum ErrorKind {
     /// The audio-thread role, or a resource the call needs, is held: by another thread (transient) or by an
     /// `AudioThread` that was forgotten (permanent).
     Busy,
-    /// The call needs `start_processing` first.
-    NotProcessing,
-    /// The plugin is processing already.
-    AlreadyProcessing,
     /// The caller's argument is not valid, and the plugin was not called.
     InvalidInput,
     /// [`Processor::enter`](crate::Processor::enter) on the plugin's own main thread. It is a setup
@@ -249,7 +245,8 @@ pub enum ErrorKind {
     /// of its range, a null pointer or object where one is required (also an interface it offers with a call
     /// missing), text that is not text. Never `NotFound`, `Refused` or `Unsupported`.
     Malformed,
-    /// The plugin answered `kNotInitialized`: the call is out of its state.
+    /// The plugin answered `kNotInitialized`: by its own account the call is out of its state. (The
+    /// binding's states make its own calls out of order unrepresentable.)
     WrongState,
     /// The plugin answered `kOutOfMemory`.
     OutOfMemory,
@@ -265,8 +262,6 @@ impl fmt::Display for ErrorKind {
             Self::Refused => "refused",
             Self::Gone => "gone",
             Self::Busy => "busy",
-            Self::NotProcessing => "not processing",
-            Self::AlreadyProcessing => "already processing",
             Self::InvalidInput => "invalid input",
             Self::MainThread => "main thread",
             Self::Incompatible => "incompatible",

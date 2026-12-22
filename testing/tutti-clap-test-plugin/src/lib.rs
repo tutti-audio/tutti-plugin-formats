@@ -429,6 +429,8 @@ pub mod mode {
     pub const BLOCK_STOP: u32 = 32768;
     /// `deactivate` signals the gate and blocks until it is released.
     pub const BLOCK_DEACTIVATE: u32 = 65536;
+    /// The params extension has no `flush`.
+    pub const NULL_FLUSH: u32 = 131072;
 }
 
 /// Operations of [`tutti_test_host_call`].
@@ -1435,7 +1437,11 @@ fn extension_for(id: &CStr) -> *const c_void {
             ext::PARAMS,
             CLAP_EXT_PARAMS,
             None,
-            (&raw const PARAMS).cast(),
+            if MODE.load(Ordering::SeqCst) & mode::NULL_FLUSH == 0 {
+                (&raw const PARAMS).cast()
+            } else {
+                (&raw const PARAMS_NO_FLUSH).cast()
+            },
         ),
         (
             ext::TRACK_INFO,
@@ -1903,6 +1909,12 @@ static PARAMS: clap_plugin_params = clap_plugin_params {
     value_to_text: Some(params_value_to_text),
     text_to_value: Some(params_text_to_value),
     flush: Some(params_flush),
+};
+
+/// [`mode::NULL_FLUSH`]'s params: the same, without `flush`.
+static PARAMS_NO_FLUSH: clap_plugin_params = clap_plugin_params {
+    flush: None,
+    ..PARAMS
 };
 
 unsafe extern "C" fn params_count(_: *const clap_plugin) -> u32 {

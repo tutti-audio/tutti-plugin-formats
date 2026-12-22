@@ -195,10 +195,7 @@ fn audio_thread(
         // The role is held for this block only; a plugin being deactivated would make `enter` answer `Busy`.
         {
             let mut audio = processor.enter()?;
-            if !audio.is_processing() {
-                audio.start_processing()?;
-            }
-            audio.process(
+            audio.start_processing()?.process(
                 Process::<f32>::new(Samples::new(BLOCK))
                     .steady_time(Frame::new(block * BLOCK as u64))
                     .audio_inputs(inputs.as_ref().map_or(&[], |slots| &slots[..]))
@@ -216,7 +213,7 @@ fn audio_thread(
         // Stands for the device: the real callback is called when the device wants a block.
         thread::sleep(Duration::from_micros(1_000));
     }
-    processor.enter()?.stop_processing()?;
+    processor.enter()?.stop_processing();
     Ok((processor, peak))
 }
 

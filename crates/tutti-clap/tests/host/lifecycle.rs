@@ -289,25 +289,20 @@ fn enter_on_main_thread_refuses_the_processor_of_another_plugin_and_of_an_ended_
 }
 
 #[test]
-fn processing_state_is_checked_before_the_plugin_is_called() {
+fn starting_and_stopping_reach_the_plugin_once_each_change() {
     let lib = Lib::plain();
     let entry = lib.entry();
     let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
     let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
     let _ = lib.records();
-    assert_eq!(
-        audio.stop_processing().unwrap_err().kind(),
-        ErrorKind::NotProcessing
-    );
+    audio.stop_processing();
     assert!(!audio.is_processing());
     audio.start_processing().unwrap();
     assert!(audio.is_processing());
-    assert_eq!(
-        audio.start_processing().unwrap_err().kind(),
-        ErrorKind::AlreadyProcessing
-    );
+    audio.start_processing().unwrap();
     audio.reset();
-    audio.stop_processing().unwrap();
+    assert!(audio.is_processing(), "reset keeps processing");
+    audio.stop_processing();
     assert_eq!(
         kinds(&lib),
         [kind::START, kind::RESET, kind::STOP],

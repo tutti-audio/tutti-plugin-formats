@@ -358,7 +358,11 @@ fn a_block_may_flush_parameters_without_audio() {
     let changes = [point(0, 0.25)];
     let queues = [queue(GAIN, &changes)];
     let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
-    audio.flush(&queues, &mut out).unwrap();
+    audio
+        .start_processing()
+        .unwrap()
+        .flush(&queues, &mut out)
+        .unwrap();
     drop(audio);
     let records = rig.lib.records();
     let process: Vec<_> = records.iter().filter(|r| r.kind == kind::PROCESS).collect();
@@ -539,10 +543,7 @@ fn every_refused_block_leaves_the_plugin_uncalled() {
         .enter_on_main_thread(&mut rig.processor)
         .unwrap()
         .0;
-    // Before `start_processing`.
     let mut io = Io::<f32>::new(FRAMES);
-    let error = blocks::gain(&mut audio, &mut io, Opts::default()).unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::NotProcessing);
     audio.start_processing().unwrap();
     // The wrong sample type: an f32 setup given f64 buffers.
     let mut io64 = Io::<f64>::new(FRAMES);
@@ -923,6 +924,8 @@ fn a_bus_of_no_channels_takes_a_view_of_no_frames() {
         };
         let mut outputs = [AudioBufferMut::from(view.unwrap())];
         audio
+            .start_processing()
+            .unwrap()
             .process(
                 Process::<f32>::new(Samples::new(FRAMES))
                     .audio_inputs(&inputs)
