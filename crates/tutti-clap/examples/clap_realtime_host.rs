@@ -98,7 +98,7 @@ struct Running {
 fn start(plugin: Plugin<Inactive>, shape: Shape) -> Result<Running, BoxError> {
     // A refused activation hands the plugin back; this example gives it up and keeps the cause.
     let (plugin, processor) = plugin
-        .activate(
+        .activate::<f32>(
             SampleRate::new(RATE).ok_or("sample rate")?,
             Samples::new(1),
             MaxBlock::new(Samples::new(BLOCK)).ok_or("block size")?,

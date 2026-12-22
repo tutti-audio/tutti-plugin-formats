@@ -9,6 +9,7 @@ use crate::ext::View;
 use crate::ext::audio_ports::{Direction, PortType};
 use crate::ext::configurable_audio_ports::{ConfigurationRequest, PortDetails, build};
 use crate::plugin::{Inactive, Main, PluginPtr};
+use crate::shared::Shared;
 
 /// The plugin's extensible audio ports (`clap_plugin_extensible_audio_ports`); the module page has the
 /// how-to.
@@ -27,13 +28,15 @@ use crate::plugin::{Inactive, Main, PluginPtr};
 #[derive(Debug)]
 pub struct PluginExtensibleAudioPorts<'a, C> {
     view: View<'a, clap_plugin_extensible_audio_ports>,
+    shared: &'a Shared,
     _context: PhantomData<C>,
 }
 
-impl<C: Main> PluginExtensibleAudioPorts<'_, C> {
-    pub(crate) fn new(plugin: PluginPtr) -> Option<Self> {
+impl<'a, C: Main> PluginExtensibleAudioPorts<'a, C> {
+    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_EXTENSIBLE_AUDIO_PORTS])?,
+            shared,
             _context: PhantomData,
         })
     }
@@ -130,6 +133,7 @@ impl PluginExtensibleAudioPorts<'_, Inactive> {
         })?;
         // SAFETY: the plugin's own function, on the main thread of an inactive plugin.
         if unsafe { remove(self.view.plugin(), direction.is_input(), index) } {
+            self.shared.ports_off.lock().remove(direction, index);
             Ok(())
         } else {
             Err(refused())

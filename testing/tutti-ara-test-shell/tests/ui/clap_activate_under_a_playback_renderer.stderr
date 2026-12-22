@@ -5,7 +5,7 @@ error[E0505]: cannot move out of `plugin` because it is borrowed
    |                          ---------- binding `plugin` declared here
  8 |     let view = tutti_ara::clap::playback_renderer(&mut bound, &mut plugin).unwrap();
    |                                                               ----------- borrow of `plugin` occurs here
- 9 |     let _ = plugin.activate(
+ 9 |     let _ = plugin.activate::<f32>(
    |             ^^^^^^ move out of `plugin` occurs here
 ...
 15 |     drop(view);

@@ -316,13 +316,14 @@ checks it against what the plugin declared, calls the plugin and returns a [`Pro
 
 - **Frames.** `frames` is within the `[min, max]` of the activation. Every buffer holds exactly `frames`
   frames per channel.
-- **Ports are positional.** Input slot `i` is input port `i` of the plugin, output slot `j` is output port
-  `j`. A plugin that declares audio ports refuses a block without them (`InvalidInput`): a block built with
+- **One buffer per active port,** in port order: every port is active unless
+  [switched off](PluginAudioPortsActivation), and the binding gives an inactive one zeros of its own. A plugin that declares audio ports refuses a block without them (`InvalidInput`): a block built with
   [`Process::new`] alone is for a plugin with none.
 - **Audio** is planar: a port's channels are one plane each, back to back
   ([`PlanesMut::new`](tutti_buffers::PlanesMut::new) over one slice and a `ChannelCount`). An
   [`AudioInput::InPlace`] input shares the buffer of the output
-  its `in_place_pair` names. `f32` blocks take `f32` buffers and `f64` blocks need `SUPPORTS_64BITS` ports.
+  its `in_place_pair` names. `f32` blocks are always legal; `f64` blocks need an
+  [`activate::<f64>`](Plugin::activate), which needs `SUPPORTS_64BITS` on every active port.
 - **Input events** are [`Events`](tutti_events::Events) over a slice of
   [`Timed<Event>`](tutti_events::Timed): sorted, each offset inside the block, made for this block's length
   (`Events::new(&items, frames)`). At most the activation's [`EventCapacity`].

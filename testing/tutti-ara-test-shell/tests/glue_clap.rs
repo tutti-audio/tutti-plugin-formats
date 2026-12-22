@@ -207,7 +207,7 @@ fn a_plug_in_that_answers_wrongly_is_refused_and_gives_the_controller_back() {
 
 fn past_the_bind_point(plugin: Plugin<Inactive>) -> Plugin<Inactive> {
     let (active, _processor) = plugin
-        .activate(
+        .activate::<f32>(
             SampleRate::new(48_000.0).unwrap(),
             Samples::new(1),
             MaxBlock::new(Samples::new(64)).unwrap(),
@@ -395,7 +395,7 @@ fn an_editor_renderer_holds_regions_or_sequences_never_both_and_may_run_while_ac
     let (mut controller, plugin, mut bound) = bound(&rig, &init, Roles::EDITOR_RENDERER);
     // The editor renderer needs no proof: the plug-in is active here.
     let (active, _processor) = plugin
-        .activate(
+        .activate::<f32>(
             SampleRate::new(48_000.0).unwrap(),
             Samples::new(1),
             MaxBlock::new(Samples::new(64)).unwrap(),
@@ -557,7 +557,7 @@ fn a_callback_from_inside_a_process_call_is_a_render_thread_call_without_the_app
     )
     .expect("bind");
     let (mut plugin, mut processor) = plugin
-        .activate(
+        .activate::<f32>(
             SampleRate::new(48_000.0).unwrap(),
             Samples::new(1),
             MaxBlock::new(Samples::new(64)).unwrap(),

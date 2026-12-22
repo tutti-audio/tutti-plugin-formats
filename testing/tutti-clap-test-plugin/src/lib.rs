@@ -746,6 +746,8 @@ pub mod ports_fault {
     pub const NO_GET: u32 = 2;
     /// The plugin declares a second output port flagged main (audio-ports.h allows one per direction).
     pub const TWO_MAINS: u32 = 4;
+    /// The effect's output port takes 64-bit audio (its input still does not).
+    pub const WIDE_OUTPUT: u32 = 8;
 }
 
 /// Sets the channel count every audio port declares, and the `in_place_pair` the effect's input declares
@@ -1363,7 +1365,13 @@ unsafe extern "C" fn ports_get(
         } else {
             pair
         };
-        port_info(id, CLAP_AUDIO_PORT_IS_MAIN, pair, info);
+        let wide = !is_input && PORTS_FAULT.load(Ordering::SeqCst) & ports_fault::WIDE_OUTPUT != 0;
+        let flags = if wide {
+            CLAP_AUDIO_PORT_IS_MAIN | CLAP_AUDIO_PORT_SUPPORTS_64BITS
+        } else {
+            CLAP_AUDIO_PORT_IS_MAIN
+        };
+        port_info(id, flags, pair, info);
     } else {
         port_info(
             20,

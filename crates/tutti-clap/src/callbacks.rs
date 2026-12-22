@@ -19,7 +19,9 @@ use clap_sys::events::CLAP_CORE_EVENT_SPACE_ID;
 use clap_sys::ext::ambisonic::{
     CLAP_EXT_AMBISONIC, CLAP_EXT_AMBISONIC_COMPAT, clap_host_ambisonic,
 };
-use clap_sys::ext::audio_ports::{CLAP_EXT_AUDIO_PORTS, clap_host_audio_ports};
+use clap_sys::ext::audio_ports::{
+    CLAP_AUDIO_PORTS_RESCAN_LIST, CLAP_EXT_AUDIO_PORTS, clap_host_audio_ports,
+};
 use clap_sys::ext::audio_ports_config::{
     CLAP_EXT_AUDIO_PORTS_CONFIG, clap_host_audio_ports_config,
 };
@@ -491,6 +493,11 @@ unsafe extern "C" fn audio_ports_is_rescan_flag_supported(
 unsafe extern "C" fn audio_ports_rescan(host: *const clap_host, flags: u32) {
     // SAFETY: as above.
     if let Some(block) = unsafe { block(host) } {
+        // A new port list starts with every port active. `[main-thread]`: from another thread the plugin's
+        // call changes nothing here.
+        if flags & CLAP_AUDIO_PORTS_RESCAN_LIST != 0 && block.shared.is_main_context() {
+            block.shared.ports_off.lock().clear();
+        }
         raise_bits(block, Word::AudioPorts, flags);
     }
 }

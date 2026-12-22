@@ -25,7 +25,7 @@ fn activate_passes_the_rate_and_the_frame_range_to_the_plugin() {
     let plugin = make(&entry, INSTRUMENT);
     let _ = lib.records();
     let (_plugin, _processor) = plugin
-        .activate(
+        .activate::<f32>(
             rate(),
             Samples::new(16),
             MaxBlock::new(Samples::new(512)).unwrap(),
@@ -51,7 +51,9 @@ fn activate_refuses_a_frame_range_the_header_forbids_before_calling_the_plugin()
         (Samples::new(1), too_long),
     ];
     for (min, max) in ranges {
-        let error = plugin.activate(rate(), min, max, capacity()).unwrap_err();
+        let error = plugin
+            .activate::<f32>(rate(), min, max, capacity())
+            .unwrap_err();
         assert_eq!(error.error().kind(), ErrorKind::InvalidInput);
         plugin = error.into_inner();
     }
@@ -69,7 +71,7 @@ fn a_plugin_that_refuses_to_activate_comes_back_inactive_and_can_try_again() {
     let plugin = make(&entry, INSTRUMENT);
     lib.set_fail_activate(true);
     let error = plugin
-        .activate(
+        .activate::<f32>(
             rate(),
             Samples::new(1),
             MaxBlock::new(Samples::new(64)).unwrap(),

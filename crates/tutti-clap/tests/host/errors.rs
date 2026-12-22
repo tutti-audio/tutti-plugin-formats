@@ -16,7 +16,7 @@ fn refused_activation() -> tutti_clap::Failed<tutti_clap::Inactive> {
     let plugin = make(&entry, INSTRUMENT);
     lib.set_fail_activate(true);
     plugin
-        .activate(
+        .activate::<f32>(
             SampleRate::new(48_000.0).unwrap(),
             Samples::new(1),
             MaxBlock::new(Samples::new(64)).unwrap(),

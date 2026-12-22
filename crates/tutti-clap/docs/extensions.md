@@ -127,9 +127,9 @@ deactivated first. The view carries `[main-thread]` calls and is `!Send`.
 
 ### Building the buffers
 
-`process` takes one buffer per port, positional (input slot `i` is input port `i`), planar, with the port's
-channel count. [`AudioPortInfo::channel_count`] is the [`ChannelCount`](tutti_buffers::ChannelCount) the buffer
-types take, so the scan feeds the buffers like this:
+`process` takes one buffer per active port, in port order (every port is active unless switched off), planar,
+with the port's channel count. [`AudioPortInfo::channel_count`] is the
+[`ChannelCount`](tutti_buffers::ChannelCount) the buffer types take, so the scan feeds the buffers like this:
 
 ```no_run
 use tutti_clap::Direction;
@@ -247,10 +247,26 @@ The view of an [`Active`] plugin on the main thread has
 
 The extension has no host side.
 
+### Blocks and inactive ports
+
+The binding records each switch the plugin accepts. A block carries buffers for the active ports only, in
+port order: the `i`-th slot is the `i`-th active port. An inactive port is given zeros the binding owns,
+with its `constant_mask` set, as audio-ports-activation.h asks ("they shall be filled with 0 ... and the
+constant_mask shall be set"); its output is discarded. Every port is active until switched off, and again
+after [`select`](PluginAudioPortsConfig::select) or the plugin's `audio_ports.rescan(LIST)`. A switch
+outlives the activation it was made in.
+
+[`activate::<f64>`](Plugin::activate) is [`ErrorKind::Unsupported`] when an *active* port lacks
+`CLAP_AUDIO_PORT_SUPPORTS_64BITS`; every port takes 32-bit ("32 bits support is required for both host and
+plugins. 64 bits audio is optional.", audio-ports.h). In such an activation an inactive port without the
+flag gets 32-bit zeros, also when it has `CLAP_AUDIO_PORT_REQUIRES_COMMON_SAMPLE_SIZE`: that flag binds
+ports that are used with each other, and a deactivated port carries no audio.
+
 ### Errors
 
 [`ErrorKind::Refused`] is the plugin's `false`: it failed, or an argument was invalid (a port index it does
-not have, say). [`ErrorKind::Malformed`] is a plugin that offers the extension without a `set_active`.
+not have, say). [`ErrorKind::Unsupported`] is switching a 32-bit port on in a 64-bit activation, which the
+plugin is not asked about. [`ErrorKind::Malformed`] is a plugin that offers the extension without a `set_active`.
 
 ### Examples
 

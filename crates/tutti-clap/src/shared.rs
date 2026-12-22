@@ -26,6 +26,7 @@ use crate::host::{Changed, Notices, Requests};
 use crate::id::Id;
 use crate::notifier::Notifier;
 use crate::plugin::InstanceId;
+use crate::port_activation::PortsOff;
 use crate::role_token::{ExecGate, HolderToken, VIA_ENTER};
 use crate::thread_id;
 use tutti_units::Losses;
@@ -129,6 +130,8 @@ pub(crate) struct Shared {
     /// Whether a call the plugin's bind point ends has reached the plugin: set by those calls, never cleared,
     /// read only by `Plugin::set_bound_value`.
     bind_closed: AtomicBool,
+    /// The audio ports switched off, between activations.
+    pub(crate) ports_off: Mutex<PortsOff>,
     /// The embedding of the created gui (`GUI_*`): the one fact the gui callbacks read from any thread.
     gui_embedding: AtomicU8,
     /// Whether the thread that holds the role through `Plugin::enter_on_main_thread` (the plugin's own thread) is inside
@@ -153,6 +156,15 @@ pub(crate) struct Shared {
     borrowed: SharedCounter<u64>,
     /// Payloads caught on a realtime thread, which must not free them there.
     ring: [Mutex<Option<Payload>>; RING],
+}
+
+// For the views that borrow it: the instance, not its counters.
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shared")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Shared {
@@ -184,6 +196,7 @@ impl Shared {
             #[cfg(feature = "unstable-drafts")]
             jobs: crate::ext::background_progress::Jobs::default(),
             bind_closed: AtomicBool::new(false),
+            ports_off: Mutex::new_initialized(PortsOff::default()),
             gui_embedding: AtomicU8::new(GUI_NONE),
             audio_call: AtomicBool::new(false),
             processing: AtomicPtr::new(std::ptr::null_mut()),

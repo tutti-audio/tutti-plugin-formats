@@ -74,7 +74,7 @@
 //! // 4. Activate it: this splits the main-thread handle from the audio-thread `Processor`. A refused
 //! //    activation gives the inactive plugin back (`Failed::into_inner`).
 //! const BLOCK: usize = 64;
-//! let (mut plugin, mut processor) = plugin.activate(
+//! let (mut plugin, mut processor) = plugin.activate::<f32>(
 //!     SampleRate::new(48_000.0).ok_or("rate")?,
 //!     Samples::new(1),
 //!     MaxBlock::new(Samples::new(BLOCK)).ok_or("block")?,
@@ -510,7 +510,7 @@
 //!     drop(old); // on a control thread: the old activation is over
 //!     // Here: read `inactive.audio_ports()` again and size the buffers.
 //!     let _ = &mut inactive;
-//!     match inactive.activate(rate, Samples::new(1), max_block, EventCapacity::new(64, 4096)) {
+//!     match inactive.activate::<f32>(rate, Samples::new(1), max_block, EventCapacity::new(64, 4096)) {
 //!         Ok((plugin, processor)) => {
 //!             *slot = Slot::Active(plugin);
 //!             start_audio(processor);
@@ -589,7 +589,7 @@
 //! // The handback error of `activate` converts too, and says which call it was.
 //! fn start(plugin: Plugin<Inactive>) -> Result<(Plugin<Active>, Processor), Error> {
 //!     let max = MaxBlock::new(Samples::new(256)).unwrap();
-//!     Ok(plugin.activate(SampleRate::new(48_000.0).unwrap(), Samples::new(1), max, EventCapacity::new(16, 0))?)
+//!     Ok(plugin.activate::<f32>(SampleRate::new(48_000.0).unwrap(), Samples::new(1), max, EventCapacity::new(16, 0))?)
 //! }
 //! # let _ = start;
 //!
@@ -606,7 +606,7 @@
 //! /// Retries an activation that the plugin refused, with a smaller block.
 //! fn activate(mut plugin: Plugin<Inactive>) -> Option<(Plugin<Active>, Processor)> {
 //!     for block in [4096, 1024, 256] {
-//!         match plugin.activate(
+//!         match plugin.activate::<f32>(
 //!             SampleRate::new(48_000.0)?,
 //!             Samples::new(1),
 //!             MaxBlock::new(Samples::new(block))?,
@@ -734,7 +734,7 @@
 //! ```compile_fail,E0599
 //! use tutti_clap::{Active, Plugin};
 //! fn again(plugin: Plugin<Active>) {
-//!     let _ = plugin.activate(todo!(), todo!(), todo!(), todo!());
+//!     let _ = plugin.activate::<f32>(todo!(), todo!(), todo!(), todo!());
 //! }
 //! ```
 //!
@@ -834,6 +834,7 @@ mod host;
 mod id;
 mod plugin;
 mod plugin_features;
+mod port_activation;
 mod process;
 mod search;
 mod string_sizes;
@@ -1042,7 +1043,7 @@ const _DRAFTS_ARE_ABSENT: () = ();
 /// ```compile_fail,E0599
 /// use tutti_clap::{Activating, Plugin};
 /// fn racing(plugin: Plugin<Activating>) {
-///     let _ = plugin.activate(todo!(), todo!(), todo!(), todo!());
+///     let _ = plugin.activate::<f32>(todo!(), todo!(), todo!(), todo!());
 /// }
 /// ```
 ///

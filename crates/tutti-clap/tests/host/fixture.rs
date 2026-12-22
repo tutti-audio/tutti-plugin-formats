@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use libloading::Library;
+use tutti_buffers::Float;
 use tutti_buffers::MaxBlock;
 use tutti_clap::{Active, Entry, EventCapacity, Host, Inactive, Plugin, Processor, TrackInfo};
 use tutti_clap_test_plugin::Record;
@@ -545,8 +546,13 @@ pub(crate) fn capacity() -> EventCapacity {
 }
 
 pub(crate) fn activate(plugin: Plugin<Inactive>) -> (Plugin<Active>, Processor) {
+    activate_for::<f32>(plugin)
+}
+
+/// As [`activate`], for blocks of `F`.
+pub(crate) fn activate_for<F: Float>(plugin: Plugin<Inactive>) -> (Plugin<Active>, Processor) {
     plugin
-        .activate(
+        .activate::<F>(
             SampleRate::new(48_000.0).unwrap(),
             Samples::new(1),
             MaxBlock::new(Samples::new(FRAMES)).unwrap(),

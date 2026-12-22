@@ -64,7 +64,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         outputs.len()
     );
 
-    let (mut plugin, mut processor) = plugin.activate(
+    let (mut plugin, mut processor) = plugin.activate::<f32>(
         SampleRate::new(f64::from(RATE)).ok_or("sample rate")?,
         Samples::new(1),
         MaxBlock::new(Samples::new(BLOCK)).ok_or("block size")?,

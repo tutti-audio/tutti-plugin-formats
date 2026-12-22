@@ -28,8 +28,9 @@ use crate::entry::Entry;
 use crate::error::{Error, ErrorKind, Failed, static_error};
 use crate::events::EventCapacity;
 use crate::ext::ambisonic::PluginAmbisonic;
+use crate::ext::audio_ports::Direction;
 use crate::ext::audio_ports::PluginAudioPorts;
-use crate::ext::audio_ports_activation::PluginAudioPortsActivation;
+use crate::ext::audio_ports_activation::{PluginAudioPortsActivation, Record};
 use crate::ext::audio_ports_config::{PluginAudioPortsConfig, PluginAudioPortsConfigInfo};
 use crate::ext::configurable_audio_ports::PluginConfigurableAudioPorts;
 use crate::ext::context_menu::PluginContextMenu;
@@ -53,9 +54,11 @@ use crate::ext::track_info::{PluginTrackInfo, TrackInfo};
 use crate::ext::voice_info::PluginVoiceInfo;
 use crate::host::{Host, HostEvent, Notices};
 use crate::parked::Parked;
+use crate::port_activation::ActiveFlags;
 use crate::process::{Flusher, Scratch, run_process};
 use crate::shared::Shared;
 use crate::version::Version;
+use tutti_buffers::{Float, FloatWidth};
 
 /// Names one plugin instance in what the plugin told the host and in the host traits' calls.
 ///
@@ -322,6 +325,16 @@ pub(crate) struct PortLayout {
     pub(crate) outputs: Vec<PortDecl>,
 }
 
+impl PortLayout {
+    pub(crate) fn ports(&self, direction: Direction) -> &[PortDecl] {
+        if direction.is_input() {
+            &self.inputs
+        } else {
+            &self.outputs
+        }
+    }
+}
+
 fn read_layout(plugin: &clap_plugin) -> Result<PortLayout, &'static str> {
     let Some(get_extension) = plugin.get_extension else {
         return Ok(PortLayout::default());
@@ -387,6 +400,7 @@ pub(crate) struct RoleState {
     /// The least steady time the next block may set.
     pub(crate) next_steady: Option<u64>,
     pub(crate) scratch: Scratch,
+    pub(crate) ports: ActiveFlags,
     pub(crate) refused: CounterWriter<Losses>,
 }
 
@@ -400,6 +414,8 @@ pub(crate) struct Role {
     pub(crate) capacity: EventCapacity,
     /// What `audio_ports_activation.can_activate_while_processing` answered at activation.
     pub(crate) can_activate_while_processing: bool,
+    /// Whether the activation is for 64-bit blocks: every active port takes them.
+    pub(crate) f64: bool,
     pub(crate) state: Mutex<RoleState>,
     /// A plugin dropped on its own thread while that thread holds the role through `enter_on_main_thread`, until the
     /// `AudioThread` that holds it ends.
@@ -411,6 +427,8 @@ pub(crate) struct Role {
 pub(crate) struct Ready {
     layout: PortLayout,
     scratch: Scratch,
+    ports: ActiveFlags,
+    f64: bool,
     can_activate_while_processing: bool,
     min: u32,
     max: u32,
@@ -537,7 +555,7 @@ struct Inner {
 /// use tutti_clap::tutti_units::{SampleRate, Samples};
 ///
 /// fn cycle(plugin: Plugin<Inactive>) -> Result<Plugin<Inactive>, Box<dyn std::error::Error>> {
-///     let (active, processor) = plugin.activate(
+///     let (active, processor) = plugin.activate::<f32>(
 ///         SampleRate::new(44_100.0).ok_or("rate")?,
 ///         Samples::new(1),
 ///         MaxBlock::new(Samples::new(512)).ok_or("block")?,
@@ -602,6 +620,7 @@ impl Inner {
         // `gone` first: no `enter` gets in from here on. The role is held only to stop processing, which is
         // `[audio-thread]`; the plugin's `deactivate` is `[main-thread & active]` and runs with none held.
         state.gone = true;
+        state.ports.hand_back(&mut self.shared.ports_off.lock());
         let plugin = self.plugin.0.as_ptr();
         if state.processing {
             self.shared.hold(false);
@@ -959,7 +978,7 @@ impl<S: Main> Plugin<S> {
     /// The plugin's port configurations (`clap.audio-ports-config`), if it has them. Listing and selecting
     /// belong to an inactive plugin: the view of an active one has no methods.
     pub fn audio_ports_config(&mut self) -> Option<PluginAudioPortsConfig<'_, S>> {
-        let view = PluginAudioPortsConfig::new(self.inner.plugin);
+        let view = PluginAudioPortsConfig::new(self.inner.plugin, &self.inner.shared);
         self.close_bind_point_if(view.is_some());
         view
     }
@@ -976,7 +995,11 @@ impl<S: Main> Plugin<S> {
     /// an active plugin the view only reports `can_activate_while_processing`; `set_active` belongs to the
     /// inactive plugin and the audio thread ([`AudioThread::audio_ports_activation`]).
     pub fn audio_ports_activation(&mut self) -> Option<PluginAudioPortsActivation<'_, S>> {
-        let view = PluginAudioPortsActivation::new(self.inner.plugin, false);
+        let view = PluginAudioPortsActivation::new(
+            self.inner.plugin,
+            false,
+            Record::Instance(&self.inner.shared),
+        );
         self.close_bind_point_if(view.is_some());
         view
     }
@@ -1106,7 +1129,10 @@ impl<S: Main> Plugin<S> {
     pub fn extensible_audio_ports(
         &mut self,
     ) -> Option<crate::ext::extensible_audio_ports::PluginExtensibleAudioPorts<'_, S>> {
-        crate::ext::extensible_audio_ports::PluginExtensibleAudioPorts::new(self.inner.plugin)
+        crate::ext::extensible_audio_ports::PluginExtensibleAudioPorts::new(
+            self.inner.plugin,
+            &self.inner.shared,
+        )
     }
 
     /// The plugin's octave number hook (`clap.octave-number/1`), if it has it.
@@ -1638,6 +1664,10 @@ impl Plugin<Inactive> {
     ///
     /// The plugin's audio ports are read here, and every `process` is checked against them.
     ///
+    /// `F` is the widest block the activation takes: `f32` blocks are always legal, and `f64` ones in an
+    /// `activate::<f64>`, which needs `CLAP_AUDIO_PORT_SUPPORTS_64BITS` on every *active* port
+    /// ([`ErrorKind::Unsupported`] otherwise).
+    ///
     /// # Errors
     ///
     /// Gives the plugin back, still inactive, in a `Failed<Inactive>`: [`ErrorKind::InvalidInput`] for a
@@ -1666,12 +1696,12 @@ impl Plugin<Inactive> {
     /// ) -> Result<(Plugin<Active>, Processor), Plugin<Inactive>> {
     ///     let Some(max) = MaxBlock::new(Samples::new(block)) else { return Err(plugin) };
     ///     plugin
-    ///         .activate(rate, Samples::new(1), max, EventCapacity::new(64, 4096))
+    ///         .activate::<f32>(rate, Samples::new(1), max, EventCapacity::new(64, 4096))
     ///         .map_err(|refused| refused.into_inner()) // still inactive: retry with other arguments
     /// }
     /// # let _ = activate_at;
     /// ```
-    pub fn activate(
+    pub fn activate<F: Float>(
         self,
         sample_rate: SampleRate,
         min_frames: Samples,
@@ -1689,7 +1719,7 @@ impl Plugin<Inactive> {
             }
         };
         let mut inner = self.into_inner();
-        match inner.activate_inner(sample_rate, min, max, events) {
+        match inner.activate_inner(F::WIDTH, sample_rate, min, max, events) {
             Ok(processor) => Ok((Plugin::wrap(inner), processor)),
             Err(error) => Err(Failed::new(
                 Plugin::wrap(inner),
@@ -1703,22 +1733,60 @@ impl Plugin<Inactive> {
 impl Inner {
     /// Reads the ports and reserves everything `process` needs, before the plugin is activated, so a
     /// failure leaves it inactive.
-    fn prepare(&self, min: usize, max: usize, capacity: EventCapacity) -> Result<Ready, Error> {
+    fn prepare(
+        &self,
+        width: FloatWidth,
+        min: usize,
+        max: usize,
+        capacity: EventCapacity,
+    ) -> Result<Ready, Error> {
         let malformed = |what: &str| Error::new(ErrorKind::Malformed, "activate", what);
         let layout = read_layout(self.plugin.get()).map_err(malformed)?;
-        let scratch = Scratch::new(&layout, capacity).map_err(|_| {
+        let too_large = || {
             Error::new(
                 ErrorKind::InvalidInput,
                 "activate",
                 "the audio ports and events need more memory than there is",
             )
-        })?;
+        };
+        let ports =
+            ActiveFlags::new(&layout, &self.shared.ports_off.lock()).map_err(|_| too_large())?;
+        let f64 = width == FloatWidth::F64;
+        // The one width check: 32-bit is every port's (audio-ports.h, "32 bits support is required for both
+        // host and plugins. 64 bits audio is optional."), 64-bit is per port, and an inactive port carries no
+        // audio.
+        let narrow = [Direction::Input, Direction::Output]
+            .into_iter()
+            .any(|direction| {
+                layout
+                    .ports(direction)
+                    .iter()
+                    .enumerate()
+                    .any(|(i, port)| ports.is_active(direction, i) && !port.supports_64)
+            });
+        if f64 && narrow {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "activate",
+                "an active port does not support 64-bit audio",
+            ));
+        }
         let can_activate_while_processing =
-            PluginAudioPortsActivation::<Inactive>::new(self.plugin, false)
+            PluginAudioPortsActivation::<Inactive>::new(self.plugin, false, Record::None)
                 .is_some_and(|ports| ports.can_activate_while_processing());
+        let scratch = Scratch::new(
+            &layout,
+            capacity,
+            max,
+            &ports,
+            can_activate_while_processing,
+        )
+        .map_err(|_| too_large())?;
         Ok(Ready {
             layout,
             scratch,
+            ports,
+            f64,
             can_activate_while_processing,
             min: min as u32,
             max: max as u32,
@@ -1728,13 +1796,14 @@ impl Inner {
 
     fn activate_inner(
         &mut self,
+        width: FloatWidth,
         sample_rate: SampleRate,
         min: usize,
         max: usize,
         capacity: EventCapacity,
     ) -> Result<Processor, Error> {
         self.shared.close_bind_point();
-        let ready = self.prepare(min, max, capacity)?;
+        let ready = self.prepare(width, min, max, capacity)?;
         let Some(activate) = self.plugin.get().activate else {
             return Err(Error::new(
                 ErrorKind::Malformed,
@@ -1772,6 +1841,7 @@ impl Inner {
         let (writer, losses) = tutti_rt_metrics::counter::<Losses>();
         let role = Arc::new(Role {
             can_activate_while_processing: ready.can_activate_while_processing,
+            f64: ready.f64,
             plugin: self.plugin,
             shared: Arc::clone(&self.shared),
             min_frames: ready.min,
@@ -1782,6 +1852,7 @@ impl Inner {
                 processing: false,
                 next_steady: None,
                 scratch: ready.scratch,
+                ports: ready.ports,
                 refused: writer,
             }),
             layout: ready.layout,
@@ -1947,7 +2018,7 @@ impl Plugin<Inactive> {
     /// As [`activate`](Self::activate), and [`ErrorKind::Unsupported`] when the plugin has no
     /// background-activation extension, [`ErrorKind::Malformed`] when it lacks
     /// `activate_from_background_thread`.
-    pub fn activate_in_background(
+    pub fn activate_in_background<F: Float>(
         self,
         sample_rate: SampleRate,
         min_frames: Samples,
@@ -1975,7 +2046,7 @@ impl Plugin<Inactive> {
             }
         };
         let mut inner = self.into_inner();
-        match inner.begin_activation(sample_rate, min, max, events) {
+        match inner.begin_activation(F::WIDTH, sample_rate, min, max, events) {
             Ok(job) => Ok((Plugin::wrap(inner), job)),
             Err(error) => Err(Failed::new(
                 Plugin::wrap(inner),
@@ -1990,6 +2061,7 @@ impl Plugin<Inactive> {
 impl Inner {
     fn begin_activation(
         &mut self,
+        width: FloatWidth,
         sample_rate: SampleRate,
         min: usize,
         max: usize,
@@ -2017,7 +2089,7 @@ impl Inner {
             )
         })?;
         self.shared.close_bind_point();
-        let ready = self.prepare(min, max, capacity)?;
+        let ready = self.prepare(width, min, max, capacity)?;
         let job = crate::ext::background_progress::Job::new();
         self.transition = Some(Arc::clone(&job));
         *self.shared.jobs.activation.lock() = Some(Arc::clone(&job));
@@ -2697,7 +2769,16 @@ impl<'a> AudioThread<'a> {
     /// The plugin's port activation in the audio context, if it has it: `set_active` is `[audio-thread]`
     /// here, and refused unless the plugin said it can activate ports while processing.
     pub fn audio_ports_activation(&mut self) -> Option<PluginAudioPortsActivation<'_, Audio>> {
-        PluginAudioPortsActivation::new(self.role.plugin, self.role.can_activate_while_processing)
+        let role = self.role;
+        PluginAudioPortsActivation::new(
+            role.plugin,
+            role.can_activate_while_processing,
+            Record::Activation {
+                layout: &role.layout,
+                flags: &self.guard.ports,
+                f64: role.f64,
+            },
+        )
     }
 
     /// The plugin's flush events in the audio context (`clap.flush-events/1`), if it has them: `flush` is
@@ -2746,15 +2827,17 @@ impl fmt::Debug for Processing<'_, '_> {
 impl Processing<'_, '_> {
     /// Processes one block (`[audio-thread & active & processing]`).
     ///
-    /// Nothing is allocated. Before the plugin is called, the arguments are checked against what the plugin
+    /// Nothing is allocated. A block carries the active ports only (see
+    /// [`PluginAudioPortsActivation`](crate::PluginAudioPortsActivation)); the binding gives an inactive one
+    /// zeros of its own. Before the plugin is called, the arguments are checked against what the plugin
     /// declared at activation, and the call is refused with [`ErrorKind::InvalidInput`] when: the frame
-    /// count is outside the activation's `[min, max]`; the port or channel counts differ (a plugin that
-    /// declares audio ports refuses a block with none); a buffer does not hold exactly `frames`, or its
-    /// latency does not fit a `u32`; `F` is `f64` and a port lacks `SUPPORTS_64BITS`; an `InPlace` input is
-    /// not a declared pair of an output of this call; the input events are for another block length, number
-    /// more than the activation's capacity, hold a value outside CLAP's range, or are a raw event of CLAP's
-    /// core space (with the drafts, one of a draft's space); or the steady time does not fit an `i64` or goes backward (it may only after
-    /// [`reset`](AudioThread::reset) and at a new activation).
+    /// count is outside the activation's `[min, max]`; the buffers differ in number from the active ports, or
+    /// a buffer from its port in channel count; a buffer does not hold exactly `frames`, or its latency does
+    /// not fit a `u32`; `F` is `f64` in an activation for 32-bit audio; an `InPlace` input is not a declared
+    /// pair of an active output of this call; the input events are for another block length, number more than
+    /// the activation's capacity, hold a value outside CLAP's range, or are a raw event of CLAP's core space
+    /// (with the drafts, one of a draft's space); or the steady time does not fit an `i64` or goes backward
+    /// (it may only after [`reset`](AudioThread::reset) and at a new activation).
     ///
     /// # Errors
     ///

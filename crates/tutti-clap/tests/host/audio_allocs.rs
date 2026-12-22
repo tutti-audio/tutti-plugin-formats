@@ -15,7 +15,7 @@ use tutti_units::{Amplitude, Samples};
 
 use crate::alloc_count::count;
 use crate::events::{at, event};
-use crate::fixture::{EFFECT, FRAMES, INSTRUMENT, Lib, activate, make};
+use crate::fixture::{EFFECT, FRAMES, INSTRUMENT, Lib, activate, activate_for, make};
 use crate::process::start_here;
 
 /// A path takes the audio thread and the event list the test built outside the count.
@@ -249,6 +249,35 @@ fn audio_thread_error_paths_allocate_nothing() {
     }
 }
 
+/// A block whose ports are all off: the binding's own zeros.
+fn a_block_with_every_port_off(audio: &mut AudioThread<'_>, _events: &mut OutEvents) {
+    audio
+        .start_processing()
+        .unwrap()
+        .process(Process::<f32>::new(frames()))
+        .unwrap();
+}
+
+#[test]
+fn a_block_with_inactive_ports_allocates_nothing() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), EFFECT);
+    for direction in [Direction::Input, Direction::Output] {
+        plugin
+            .audio_ports_activation()
+            .unwrap()
+            .set_active(direction, 0, false, SampleSize::F32)
+            .unwrap();
+    }
+    let (mut plugin, mut processor) = activate(plugin);
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
+    assert_allocates_nothing(
+        "a block with inactive ports",
+        &mut audio,
+        a_block_with_every_port_off,
+    );
+}
+
 #[test]
 fn audio_thread_paths_allocate_nothing() {
     let lib = Lib::plain();
@@ -268,7 +297,8 @@ fn audio_thread_paths_allocate_nothing() {
     }
     drop(audio);
 
-    let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
+    // For 64-bit audio, which takes the f64 block and the f32 ones.
+    let (mut plugin, mut processor) = activate_for::<f64>(make(&entry, INSTRUMENT));
     let mut audio = start_here(&mut plugin, &mut processor, &lib);
     #[cfg_attr(not(feature = "unstable-drafts"), expect(unused_mut))]
     let mut instrument_paths: Vec<(&str, Path)> = vec![

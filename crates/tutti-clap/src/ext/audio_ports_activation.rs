@@ -8,7 +8,9 @@ use clap_sys::ext::audio_ports_activation::{
 use crate::error::{Error, ErrorKind, static_error};
 use crate::ext::View;
 use crate::ext::audio_ports::Direction;
-use crate::plugin::{Audio, Inactive, PluginPtr};
+use crate::plugin::{Audio, Inactive, PluginPtr, PortLayout};
+use crate::port_activation::ActiveFlags;
+use crate::shared::Shared;
 
 /// The sample size the host will give a port (`sample_size`: CLAP's 0, 32 and 64).
 ///
@@ -68,11 +70,32 @@ pub struct PluginAudioPortsActivation<'a, C> {
     view: View<'a, clap_plugin_audio_ports_activation>,
     /// What `can_activate_while_processing` answered when the plugin was activated.
     while_processing: bool,
+    record: Record<'a>,
     _context: PhantomData<C>,
 }
 
-impl<C> PluginAudioPortsActivation<'_, C> {
-    pub(crate) fn new(plugin: PluginPtr, while_processing: bool) -> Option<Self> {
+/// Where a view records the switches the plugin accepted.
+#[derive(Debug)]
+pub(crate) enum Record<'a> {
+    /// The view only asks: it switches nothing.
+    None,
+    /// The instance's record, between activations.
+    Instance(&'a Shared),
+    /// An activation's flags, on the audio thread.
+    Activation {
+        layout: &'a PortLayout,
+        flags: &'a ActiveFlags,
+        /// Whether the activation processes 64-bit blocks.
+        f64: bool,
+    },
+}
+
+impl<'a, C> PluginAudioPortsActivation<'a, C> {
+    pub(crate) fn new(
+        plugin: PluginPtr,
+        while_processing: bool,
+        record: Record<'a>,
+    ) -> Option<Self> {
         Some(Self {
             view: View::lookup(
                 plugin,
@@ -82,6 +105,7 @@ impl<C> PluginAudioPortsActivation<'_, C> {
                 ],
             )?,
             while_processing,
+            record,
             _context: PhantomData,
         })
     }
@@ -112,6 +136,16 @@ impl<C> PluginAudioPortsActivation<'_, C> {
             )
         };
         if done {
+            match &self.record {
+                Record::None => {}
+                Record::Instance(shared) => {
+                    shared
+                        .ports_off
+                        .lock()
+                        .set(direction, port_index, is_active);
+                }
+                Record::Activation { flags, .. } => flags.switch(direction, port_index, is_active),
+            }
             Ok(())
         } else {
             Err(static_error!(
@@ -144,6 +178,12 @@ impl<C: crate::plugin::Main> PluginAudioPortsActivation<'_, C> {
 impl PluginAudioPortsActivation<'_, Inactive> {
     /// Activates or deactivates a port while the plugin is deactivated (`[main-thread]`).
     ///
+    /// The binding records what the plugin accepts. A block of the next activation carries buffers for the
+    /// active ports only, and the binding gives an inactive one zeroed buffers of its own, constant-masked,
+    /// as audio-ports-activation.h asks ("they shall be filled with 0 ... and the constant_mask shall be
+    /// set"). Every port is active until switched off, and again after
+    /// [`select`](crate::PluginAudioPortsConfig::select) or the plugin's `audio_ports.rescan(LIST)`.
+    ///
     /// `port_index` is the port's index in `direction`, as [`PluginAudioPorts::port`](crate::PluginAudioPorts::port) takes it, and
     /// `sample_size` is what the host will give it (a port that is off ignores it).
     ///
@@ -170,7 +210,8 @@ impl PluginAudioPortsActivation<'_, Audio> {
     /// # Errors
     ///
     /// [`ErrorKind::Refused`] when the plugin said it cannot change ports while processing (the plugin is
-    /// not called), or when the plugin returns false; [`ErrorKind::Malformed`] when the plugin has no
+    /// not called), or when the plugin returns false; [`ErrorKind::Unsupported`] (the plugin is not called)
+    /// for switching on a port without `SUPPORTS_64BITS` in an activation for 64-bit audio; [`ErrorKind::Malformed`] when the plugin has no
     /// `set_active`.
     pub fn set_active(
         &self,
@@ -184,6 +225,21 @@ impl PluginAudioPortsActivation<'_, Audio> {
                 ErrorKind::Refused,
                 "set an audio port active",
                 "the plugin cannot activate ports while it is active"
+            ));
+        }
+        if let Record::Activation {
+            layout, f64: true, ..
+        } = &self.record
+            && is_active
+            && layout
+                .ports(direction)
+                .get(port_index as usize)
+                .is_some_and(|port| !port.supports_64)
+        {
+            return Err(static_error!(
+                ErrorKind::Unsupported,
+                "set an audio port active",
+                "the activation is for 64-bit audio and the port has 32-bit only"
             ));
         }
         let _scope = tutti_rt_scope::RealtimeScope::enter();

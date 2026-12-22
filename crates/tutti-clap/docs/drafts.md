@@ -83,7 +83,7 @@ fn bring_up(
     max: MaxBlock,
     events: EventCapacity,
 ) -> Result<(Plugin<Active>, Processor), Box<dyn std::error::Error>> {
-    let (activating, job) = plugin.activate_in_background(rate, min, max, events)?;
+    let (activating, job) = plugin.activate_in_background::<f32>(rate, min, max, events)?;
     let worker = thread::spawn(move || job.run());
     while !worker.is_finished() {
         if let Some(fraction) = activating.progress().fraction {

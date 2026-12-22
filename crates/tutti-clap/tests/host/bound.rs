@@ -115,7 +115,7 @@ fn what_does_not_reach_the_plugin_leaves_the_point_open() {
     let _ = plugin.take_notices();
     // A refusal before the plugin is reached: a frame range the header forbids.
     let error = plugin
-        .activate(
+        .activate::<f32>(
             rate(),
             Samples::new(0),
             block_of(64),
@@ -141,7 +141,7 @@ fn a_refused_activation_has_reached_the_plugin_and_closed_the_point() {
     let (lib, plugin) = rig();
     lib.set_fail_activate(true);
     let error = plugin
-        .activate(
+        .activate::<f32>(
             rate(),
             Samples::new(1),
             block_of(64),
@@ -314,7 +314,7 @@ fn a_plugin_an_activation_handed_back_drops_its_value_once() {
     plugin.set_bound_value(value).unwrap();
     lib.set_fail_activate(true);
     let error = plugin
-        .activate(
+        .activate::<f32>(
             rate(),
             Samples::new(1),
             block_of(64),
@@ -333,7 +333,7 @@ fn a_plugin_an_activation_handed_back_drops_its_value_once() {
     plugin.set_bound_value(value).unwrap();
     lib.set_fail_activate(true);
     let error = plugin
-        .activate(
+        .activate::<f32>(
             rate(),
             Samples::new(1),
             block_of(64),
@@ -425,7 +425,7 @@ mod drafts {
     fn activate_in_background_closes_the_point() {
         let (lib, plugin) = drafts_rig();
         let (activating, job) = plugin
-            .activate_in_background(
+            .activate_in_background::<f32>(
                 rate(),
                 Samples::new(1),
                 block_of(64),

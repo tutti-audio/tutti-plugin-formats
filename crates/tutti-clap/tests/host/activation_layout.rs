@@ -13,7 +13,7 @@ fn try_activate(
     plugin: tutti_clap::Plugin<tutti_clap::Inactive>,
 ) -> Result<(), tutti_clap::Failed<tutti_clap::Inactive>> {
     plugin
-        .activate(
+        .activate::<f32>(
             tutti_units::SampleRate::new(48_000.0).unwrap(),
             Samples::new(1),
             tutti_buffers::MaxBlock::new(Samples::new(FRAMES)).unwrap(),

@@ -27,7 +27,7 @@ fn activating(
     plugin: Plugin<Inactive>,
 ) -> (Plugin<tutti_clap::Activating>, tutti_clap::ActivateJob) {
     plugin
-        .activate_in_background(
+        .activate_in_background::<f32>(
             SampleRate::new(48_000.0).unwrap(),
             Samples::new(1),
             tutti_buffers::MaxBlock::new(Samples::new(FRAMES)).unwrap(),

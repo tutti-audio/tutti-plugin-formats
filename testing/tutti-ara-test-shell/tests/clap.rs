@@ -229,7 +229,7 @@ fn destroy_and_deinit_are_noted() {
     let entry = Entry::open(&image.path).expect("open");
     let plugin = make(&entry);
     let (active, processor) = plugin
-        .activate(
+        .activate::<f32>(
             tutti_clap::tutti_units::SampleRate::new(48_000.0).unwrap(),
             tutti_clap::tutti_units::Samples::new(1),
             tutti_clap::tutti_buffers::MaxBlock::new(tutti_clap::tutti_units::Samples::new(64))

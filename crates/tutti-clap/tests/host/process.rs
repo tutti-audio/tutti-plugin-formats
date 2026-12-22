@@ -1,6 +1,6 @@
 //! `process`: what the plugin saw is exactly what the host passed, and every refusal comes before the call.
 
-use tutti_buffers::{ChannelCount, Planes, PlanesMut};
+use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_clap::{
     Active, AudioBuffer, AudioBufferMut, AudioInput, AudioThread, BEATTIME_FACTOR, BeatsTimeline,
     ConstantMask, ErrorKind, LoopRange, Plugin, Process, ProcessStatus, Processor, SECTIME_FACTOR,
@@ -10,7 +10,7 @@ use tutti_clap_test_plugin::{fault, kind};
 use tutti_units::Samples;
 use tutti_units::{Beat, Bpm, Frame, Seconds};
 
-use crate::fixture::{EFFECT, FRAMES, INSTRUMENT, Lib, activate, make};
+use crate::fixture::{EFFECT, FRAMES, INSTRUMENT, Lib, activate, activate_for, make};
 
 /// A plugin, activated, with the library's records.
 pub(crate) struct Rig {
@@ -20,9 +20,14 @@ pub(crate) struct Rig {
 }
 
 pub(crate) fn rig(id: &str) -> Rig {
+    rig_for::<f32>(id)
+}
+
+/// As [`rig`], activated for blocks of `F`.
+pub(crate) fn rig_for<F: Float>(id: &str) -> Rig {
     let lib = Lib::plain();
     let entry = lib.entry();
-    let (plugin, processor) = activate(make(&entry, id));
+    let (plugin, processor) = activate_for::<F>(make(&entry, id));
     Rig {
         lib,
         plugin,
@@ -148,7 +153,7 @@ fn the_instrument_sees_the_block_it_was_given_and_its_pointers() {
 
 #[test]
 fn f64_blocks_fill_data64_only() {
-    let mut rig = rig(INSTRUMENT);
+    let mut rig = rig_for::<f64>(INSTRUMENT);
     let mut audio = start_here(&mut rig.plugin, &mut rig.processor, &rig.lib);
     let mut data = [0f64; 2 * FRAMES];
     let mut out = [AudioBufferMut::from(
@@ -322,7 +327,7 @@ fn every_refusal_comes_before_the_plugin_is_called() {
         ErrorKind::InvalidInput,
         "an output of fewer frames"
     );
-    // The effect has no 64-bit port.
+    // The activation is for 32-bit audio.
     let inputs64 = [AudioInput::Buffer(AudioBuffer::from(
         Planes::new(&[1f64; 2 * FRAMES], stereo()).unwrap(),
     ))];
@@ -342,7 +347,7 @@ fn every_refusal_comes_before_the_plugin_is_called() {
     assert_eq!(
         error.kind(),
         ErrorKind::InvalidInput,
-        "f64 for a port without SUPPORTS_64BITS"
+        "f64 in an activation for 32-bit audio"
     );
     drop(audio);
     no_process_call(&rig.lib);

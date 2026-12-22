@@ -30,6 +30,7 @@ mod fixture;
 mod gui;
 mod host_calls;
 mod host_side;
+mod inactive_ports;
 mod lifecycle;
 mod menu;
 mod notices;

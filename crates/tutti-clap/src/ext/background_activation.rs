@@ -203,6 +203,7 @@ impl DeactivateJob {
             job.begin();
             let mut role_state = role.state.lock();
             role_state.gone = true;
+            role_state.ports.hand_back(&mut shared.ports_off.lock());
             if role_state.processing {
                 shared.hold(false);
                 if let Some(stop) = plugin.get().stop_processing {
