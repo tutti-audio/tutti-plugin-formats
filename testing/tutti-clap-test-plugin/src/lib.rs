@@ -437,6 +437,8 @@ pub mod mode {
     pub const LOG_IN_DESTROY: u32 = 524_288;
     /// `init` returns false.
     pub const FAIL_INIT: u32 = 1_048_576;
+    /// `on_timer` unregisters the timer whose id is one more.
+    pub const TIMER_ENDS_NEXT: u32 = 2_097_152;
 }
 
 /// Operations of [`tutti_test_host_call`].

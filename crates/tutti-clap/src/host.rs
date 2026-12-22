@@ -411,9 +411,8 @@ bitflags! {
         const REMOTE_CONTROLS = 1024;
         /// `clap.preset-load/2`: take [`HostEvent::PresetError`] and [`HostEvent::PresetLoaded`].
         const PRESET_LOAD = 2048;
-        /// `clap.timer-support`: schedule the timers in [`Plugin::timers`](Plugin::timers)
-        /// after [`Changed::TIMERS`], and call
-        /// [`on_timer`](PluginTimerSupport::on_timer) when one is due.
+        /// `clap.timer-support`: call [`Plugin::poll_timers`](Plugin::poll_timers) at the deadline of
+        /// [`Plugin::timers`](Plugin::timers), read again after [`Changed::TIMERS`].
         const TIMER_SUPPORT = 4096;
         /// `clap.posix-fd-support` (unix only; a no-op elsewhere): watch the descriptors in
         /// `Plugin::fds` after [`Changed::FDS`], and call `on_fd` when one is ready.

@@ -28,7 +28,7 @@ use clap_sys::ext::timer_support::{clap_host_timer_support, clap_plugin_timer_su
 use clap_sys::host::clap_host;
 use clap_sys::plugin::clap_plugin;
 
-use super::{fault, faulty, host_ext, instance, kind, mode, op, pack, rec, record};
+use super::{MODE, fault, faulty, host_ext, instance, kind, mode, op, pack, rec, record};
 
 /// Operations of a [`kind::GUI`] record's `i[0]`.
 pub mod gui_op {
@@ -607,6 +607,14 @@ unsafe extern "C" fn on_timer(plugin: *const clap_plugin, id: u32) {
     let mut r = rec(kind::TIMER, unsafe { instance(plugin) }.serial);
     r.i[0] = i64::from(id);
     record(r);
+    if MODE.load(Ordering::SeqCst) & mode::TIMER_ENDS_NEXT != 0 {
+        let host = unsafe { instance(plugin) }.host;
+        if let Some(timer) =
+            unsafe { host_ext::<clap_host_timer_support>(host, c"clap.timer-support") }
+        {
+            unsafe { (timer.unregister_timer.unwrap())(host, id + 1) };
+        }
+    }
 }
 
 unsafe extern "C" fn on_fd(plugin: *const clap_plugin, fd: i32, flags: u32) {

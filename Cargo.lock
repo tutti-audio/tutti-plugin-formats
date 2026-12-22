@@ -698,6 +698,7 @@ dependencies = [
  "tutti-test-support",
  "tutti-ump",
  "tutti-units",
+ "web-time",
 ]
 
 [[package]]

@@ -23,6 +23,7 @@ use tutti_rt_metrics::{Counter, CounterWriter};
 use tutti_rt_scope::ControlDrop;
 use tutti_units::Samples;
 use tutti_units::{Losses, SampleRate};
+use web_time::Instant;
 
 use crate::callbacks::{HostHandle, MainState};
 use crate::entry::Entry;
@@ -54,6 +55,7 @@ use crate::ext::timer_support::{PluginTimerSupport, Timers};
 use crate::ext::track_info::{PluginTrackInfo, TrackInfo};
 use crate::ext::voice_info::PluginVoiceInfo;
 use crate::host::{Host, HostEvent, MAX_LOG_CAPACITY, Notices, PluginLog};
+use crate::id::Id;
 use crate::logs::Logs;
 use crate::parked::Parked;
 use crate::port_activation::ActiveFlags;
@@ -1123,8 +1125,8 @@ impl<S: Main> Plugin<S> {
         PluginPosixFdSupport::new(self.inner.plugin)
     }
 
-    /// The timers the plugin registered, in registration order; the app schedules them and calls
-    /// [`timer_support`](Self::timer_support)'s `on_timer` when one is due. Read it again after
+    /// The timers the plugin registered, in registration order. The app calls [`poll_timers`](Self::poll_timers) at
+    /// their [`deadline`](Timers::deadline), and reads it again after each call and after
     /// [`Changed::TIMERS`](crate::Changed::TIMERS).
     ///
     /// The guard holds the table: while it is alive the plugin's `register_timer` and `unregister_timer`
@@ -1145,6 +1147,38 @@ impl<S: Main> Plugin<S> {
         Timers(Ref::map(self.inner.host.block().main.borrow(), |state| {
             state.timers.as_slice()
         }))
+    }
+
+    /// Calls the plugin's `on_timer` for every timer due at `now` (`[main-thread]`), and answers how many were due.
+    /// A timer is called once, and is next due at `now` plus its period. One that a call of this pass unregistered is
+    /// not called.
+    pub fn poll_timers(&mut self, now: Instant) -> usize {
+        let due: Vec<Id> = self
+            .inner
+            .host
+            .block()
+            .main
+            .borrow_mut()
+            .timers
+            .iter_mut()
+            .filter(|t| t.next_due <= now)
+            .map(|t| {
+                if let Some(next) = now.checked_add(t.period) {
+                    t.next_due = next;
+                }
+                t.id
+            })
+            .collect();
+        let mut called = 0;
+        for id in due {
+            if self.timers().iter().any(|t| t.id == id) {
+                if let Some(mut hook) = self.timer_support() {
+                    hook.on_timer(id);
+                }
+                called += 1;
+            }
+        }
+        called
     }
 
     /// The descriptors the plugin registered and the events it wants, in registration order; the app watches

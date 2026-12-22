@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tutti_clap::{Changed, HostExtensions, Id};
-use tutti_clap_test_plugin::{kind, op};
+use tutti_clap_test_plugin::{ext, kind, mode, op};
+use web_time::Instant;
 
 use crate::fixture::{INSTRUMENT, Lib, activate, host, make_with};
 
@@ -65,6 +66,68 @@ fn the_app_calls_on_timer_with_the_id_it_read() {
     let fired = lib.of_kind(kind::TIMER);
     assert_eq!(fired.len(), 1);
     assert_eq!(fired[0].i[0], i64::from(id.get()));
+}
+
+/// The ids `on_timer` was called with since the last call.
+fn fired(lib: &Lib) -> Vec<i64> {
+    let ids = lib.of_kind(kind::TIMER).iter().map(|r| r.i[0]).collect();
+    let _ = lib.records();
+    ids
+}
+
+#[test]
+fn a_timer_is_called_once_each_time_it_is_due() {
+    let lib = Lib::plain();
+    let mut plugin = make_with(&lib, &timers_host(), INSTRUMENT, None);
+    assert_eq!(plugin.timers().deadline(), None);
+    let before = Instant::now();
+    let short = lib.host_call(1, op::TIMER_REGISTER, 20_000);
+    let long = lib.host_call(1, op::TIMER_REGISTER, 50_000);
+    let due = plugin.timers().deadline().unwrap();
+    assert!(
+        due >= before + ms(20_000),
+        "a period after it was registered"
+    );
+    let _ = lib.records();
+
+    assert_eq!(plugin.poll_timers(due - ms(1)), 0);
+    assert!(fired(&lib).is_empty());
+    assert_eq!(plugin.poll_timers(due), 1);
+    assert_eq!(fired(&lib), [short]);
+    assert_eq!(plugin.timers().deadline(), Some(due + ms(20_000)));
+
+    // Several periods late: once each, and next due a period after the poll.
+    let late = due + ms(100_000);
+    assert_eq!(plugin.poll_timers(late), 2);
+    assert_eq!(fired(&lib), [short, long]);
+    assert_eq!(plugin.timers().deadline(), Some(late + ms(20_000)));
+}
+
+#[test]
+fn a_timer_an_earlier_one_unregistered_is_not_called() {
+    let lib = Lib::plain();
+    let mut plugin = make_with(&lib, &timers_host(), INSTRUMENT, None);
+    let first = lib.host_call(1, op::TIMER_REGISTER, 10);
+    lib.host_call(1, op::TIMER_REGISTER, 10);
+    let _ = lib.records();
+    lib.set_mode(mode::TIMER_ENDS_NEXT);
+    assert_eq!(plugin.poll_timers(Instant::now() + ms(60_000)), 1);
+    assert_eq!(fired(&lib), [first]);
+    assert_eq!(plugin.timers().len(), 1);
+}
+
+/// A plugin that registers a timer and has no `on_timer`: its deadline still moves on, so an app that waits for it does
+/// not spin.
+#[test]
+fn a_timer_of_a_plugin_without_the_hook_moves_on() {
+    let lib = Lib::plain();
+    lib.set_exts(ext::ALL & !ext::TIMER_SUPPORT, 0);
+    let mut plugin = make_with(&lib, &timers_host(), INSTRUMENT, None);
+    lib.host_call(1, op::TIMER_REGISTER, 10);
+    let due = plugin.timers().deadline().unwrap();
+    assert_eq!(plugin.poll_timers(due), 1);
+    assert!(fired(&lib).is_empty());
+    assert_eq!(plugin.timers().deadline(), Some(due + ms(10)));
 }
 
 #[test]

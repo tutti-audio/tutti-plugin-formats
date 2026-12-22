@@ -1,7 +1,9 @@
 //! `clap_host_timer_support` and `clap_host_posix_fd_support`: the registrations a plugin makes, kept for the
-//! app to drive. The binding never runs a timer or polls a descriptor.
+//! app to drive: it polls the timers with an instant it gives, and waits on the descriptors itself.
 
 use std::time::Duration;
+
+use web_time::Instant;
 
 use clap_sys::ext::timer_support::clap_host_timer_support;
 use clap_sys::host::clap_host;
@@ -36,13 +38,18 @@ unsafe extern "C" fn register_timer(
     if timer_id.is_null() || period_ms == 0 {
         return false;
     }
+    let period = Duration::from_millis(u64::from(period_ms));
+    let Some(next_due) = Instant::now().checked_add(period) else {
+        return false;
+    };
     let registered = block.shared.guarded(None, || {
         try_main_state(block, |state| {
             let id = Id::new(state.next_timer)?;
             state.next_timer += 1;
             state.timers.push(Timer {
                 id,
-                period: Duration::from_millis(u64::from(period_ms)),
+                period,
+                next_due,
             });
             Some(id)
         })
