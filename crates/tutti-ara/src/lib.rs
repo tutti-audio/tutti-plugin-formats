@@ -19,7 +19,8 @@
 //!
 //! # The path of an app
 //!
-//! 1. A glue crate gives a [`Factory`] (the one `unsafe` entry is [`Factory::from_raw`]).
+//! 1. The glue gives the [`Factory`] of a loaded plug-in (`clap::factory`, `vst3::factory`, or a library's
+//!    `factories`); the one `unsafe` way to make one is [`Factory::from_raw`].
 //! 2. [`Factory::initialize`] picks the newest [`Generation`] both sides speak and gives an [`Initialized`].
 //! 3. [`Initialized::create_controller`] makes a [`DocumentController`] from [`HostServices`] and the
 //!    [`DocumentProperties`].
@@ -152,9 +153,7 @@ pub use properties::{
     MusicalContextProperties, PlaybackRegionProperties, RegionSequenceProperties,
 };
 pub use rgb;
-pub use roles::{
-    Bound, EditorRenderer, EditorView, Format, PlaybackRenderer, Roles, ViewSelection,
-};
+pub use roles::{Bound, EditorRenderer, EditorView, PlaybackRenderer, Roles, ViewSelection};
 pub use value::{
     AnalysisState, AudioModificationId, AudioSourceId, ChannelArrangement, ClapAmbisonic,
     ContentTypeId, ContentUpdateFlags, Generation, InvalidAmbisonic, ModificationTime,

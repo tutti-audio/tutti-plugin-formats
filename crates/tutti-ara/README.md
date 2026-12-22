@@ -39,8 +39,8 @@ plug-in offers, the licence query for headless use, store and restore of archive
 tail time for render threads, and the host's own content for the plug-in to read.
 
 A plug-in reaches its factory through its format: the `clap` and `vst3` cargo features add the public modules `tutti_ara::clap` and `tutti_ara::vst3` (each
-with `factories`, `bind` and `playback_renderer`), each over its one format crate (`tutti-clap`, `tutti-vst3`), to find a
-library's ARA factories and bind an instance. The core depends on no format crate. Cargo features, all off by default: `clap`, `vst3` and
+with `factory`, `factories`, `bind` and `playback_renderer`), each over its one format crate (`tutti-clap`, `tutti-vst3`), to find the
+ARA factory of a loaded plug-in or of a library, and bind an instance. The core depends on no format crate. Cargo features, all off by default: `clap`, `vst3` and
 `serde` (the plain data types).
 
 Not yet on crates.io: depend on the repository by commit, with Rust 1.100 or newer (edition 2024); see "Installing" in

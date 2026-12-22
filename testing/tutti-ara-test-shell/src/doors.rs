@@ -13,12 +13,13 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use tutti_ara_test_plugin as c;
 
 /// How the CLAP shell answers the ARA ids: 0 the final and the `_COMPAT` ids, 1 the final ids only, 2 the
-/// `_COMPAT` ids only, 3 no ARA at all.
+/// `_COMPAT` ids only, 3 no ARA at all, 4 both, with a factory list that names another plug-in only.
 pub(crate) static CLAP_IDS: AtomicI32 = AtomicI32::new(0);
 /// 1: the plug-in's `get_factory` answers a factory whose `factoryID` is not the ARA factory list's.
 pub(crate) static FACTORY_MISMATCH: AtomicI32 = AtomicI32::new(0);
 /// How the VST 3 shell answers: 0 normal, 1 the component has `IPlugInEntryPoint` only (no `IPlugInEntryPoint2`),
-/// 2 the audio class's name is not the factory's `plugInName`, 3 the component has no ARA entry point.
+/// 2 the audio class's name is not the factory's `plugInName`, 3 the component has no ARA entry point,
+/// 4 the module has a second audio class, which has no main factory class.
 pub(crate) static VST3_MODE: AtomicI32 = AtomicI32::new(0);
 
 pub(crate) fn clap_ids() -> i32 {

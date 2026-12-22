@@ -3,7 +3,7 @@
 
 mod support;
 
-use tutti_ara::clap::{AraFactories, Clap, bind, factories, playback_renderer};
+use tutti_ara::clap::{AraFactories, bind, factories, factory, playback_renderer};
 use tutti_ara::{
     Bound, DocumentController, ErrorKind, HostServices, Initialized, Roles, TimeRange,
     ViewSelection,
@@ -97,6 +97,51 @@ fn the_final_id_is_read_first_then_the_draft_id_and_a_library_with_neither_has_n
         factories(&rig.entry).unwrap_err().kind(),
         ErrorKind::NotFound
     );
+}
+
+#[test]
+fn a_loaded_plug_in_gives_its_librarys_factory() {
+    let rig = Rig::new();
+    let plugin = rig.plugin();
+    let found = factory(&plugin).unwrap().expect("the shell has ARA");
+    assert_eq!(found.factory_id(), FACTORY_ID);
+    assert_eq!(found.companion(), tutti_ara::Companion::Clap);
+}
+
+#[test]
+fn a_library_without_ara_and_a_plug_in_the_list_does_not_name_have_no_factory() {
+    // 3: no ARA factory list at all. 4: a list that names another plug-in only.
+    for mode in [3, 4] {
+        let rig = Rig::new();
+        let plugin = rig.plugin();
+        rig.doors.set(b"ara_shell_set_clap_ids\0", mode);
+        assert!(factory(&plugin).unwrap().is_none(), "mode {mode}");
+    }
+}
+
+#[test]
+fn a_plug_ins_factory_keeps_the_library_loaded_after_the_plug_in() {
+    let rig = Rig::new();
+    let plugin = rig.plugin();
+    let found = factory(&plugin).unwrap().expect("the shell has ARA");
+    let Rig {
+        _scratch,
+        doors,
+        entry,
+    } = rig;
+    drop((plugin, entry));
+    let unloaded = || {
+        doors
+            .lines("note")
+            .contains(&"note clap entry deinit".to_owned())
+    };
+    assert!(!unloaded(), "{:?}", doors.log());
+    let init = initialize(&found);
+    controller(&init, HostServices::builder(NoAudio).build())
+        .close(main())
+        .expect("close");
+    drop((init, found));
+    assert!(unloaded(), "{:?}", doors.log());
 }
 
 #[test]
@@ -254,7 +299,7 @@ fn bound(
     rig: &Rig,
     init: &Initialized,
     roles: Roles,
-) -> (DocumentController, Plugin<Inactive>, Bound<Clap>) {
+) -> (DocumentController, Plugin<Inactive>, Bound) {
     let controller = rig.controller(init);
     let mut plugin = rig.plugin();
     let bound = bind(&mut plugin, &controller, Roles::all(), roles).expect("bind");
@@ -327,7 +372,7 @@ fn bound_pair(
     rig: &Rig,
     init: &Initialized,
     roles: Roles,
-) -> (DocumentController, Plugin<Inactive>, Bound<Clap>) {
+) -> (DocumentController, Plugin<Inactive>, Bound) {
     bound(rig, init, roles)
 }
 

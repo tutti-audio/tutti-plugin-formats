@@ -24,6 +24,7 @@ use tutti_ara_test_plugin as c;
 use crate::doors;
 
 const PLUGIN_ID: &CStr = c"org.example.ara-test.clap";
+const OTHER_PLUGIN_ID: &CStr = c"org.example.ara-test.clap.other";
 const OTHER_FACTORY_ID: &CStr = c"org.example.ara-test.factory.other";
 
 /// Wraps a C table of raw pointers to immutable statics so it can be shared.
@@ -62,7 +63,7 @@ fn descriptor() -> &'static clap_plugin_descriptor {
 /// Whether the ARA id `final_id` / `compat_id` pair has `id` answered under `doors::CLAP_IDS`.
 fn answers(id: &CStr, final_id: &CStr, compat_id: &CStr) -> bool {
     match doors::clap_ids() {
-        0 => id == final_id || id == compat_id,
+        0 | 4 => id == final_id || id == compat_id,
         1 => id == final_id,
         2 => id == compat_id,
         _ => false,
@@ -85,10 +86,12 @@ unsafe extern "C" fn factory_get(_: *const clap_ara_factory, index: u32) -> *con
 }
 
 unsafe extern "C" fn factory_id(_: *const clap_ara_factory, index: u32) -> *const c_char {
-    if index == 0 {
-        PLUGIN_ID.as_ptr()
-    } else {
+    if index != 0 {
         ptr::null()
+    } else if doors::clap_ids() == 4 {
+        OTHER_PLUGIN_ID.as_ptr()
+    } else {
+        PLUGIN_ID.as_ptr()
     }
 }
 

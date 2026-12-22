@@ -365,7 +365,8 @@ interfaces. The binding checks what the plug-in answers (see [`Roles`]) before i
 * [`PlaybackRenderer`]: which playback regions the instance renders. The calls "must only be made when the
   plug-in is not in render-state" (`ARAInterface.h` line 3484), which is *not active*, so the view holds the
   `&mut` borrow of the plug-in in its not-active type for as long as it lives: `activate` takes the plug-in
-  by value, so it cannot run while a view exists. It is made by the glue's `clap::playback_renderer` or `vst3::playback_renderer` function.
+  by value, so it cannot run while a view exists. It is made by the glue's `clap::playback_renderer` or `vst3::playback_renderer` function, which refuses a
+  plug-in other than the one bound, the companion API included.
 * [`EditorRenderer`] (`Bound::editor_renderer`): regions or sequences, "may be called while active"
   (line 3542), so it needs no such borrow. Regions and sequences are not mixed on one instance
   ("Hosts should not mix both types of call on a single plug-in instance", line 3537): a mix is refused.

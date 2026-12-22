@@ -8,5 +8,4 @@ fn unwritable_programs_do_not_compile() {
     cases.compile_fail("tests/ui/vst3_configure_under_a_playback_renderer.rs");
     cases.compile_fail("tests/ui/a_view_excludes_the_bound.rs");
     cases.compile_fail("tests/ui/bound_is_not_send.rs");
-    cases.compile_fail("tests/ui/a_bound_belongs_to_its_format.rs");
 }

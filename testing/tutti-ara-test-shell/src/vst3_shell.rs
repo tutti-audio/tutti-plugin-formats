@@ -44,9 +44,12 @@ use crate::doors::vst3_mode;
 pub(crate) const AUDIO_CLASS: TUID = uid(0x4152_4154, 0x4553_5456, 0x3341_5544, 0x494F_0001);
 /// The main factory class's id.
 pub(crate) const MAIN_CLASS: TUID = uid(0x4152_4154, 0x4553_5456, 0x3341_5544, 0x494F_0002);
+/// The id of the audio class with no main factory class.
+pub(crate) const PLAIN_CLASS: TUID = uid(0x4152_4154, 0x4553_5456, 0x3341_5544, 0x494F_0003);
 
 const PLUG_IN_NAME: &str = "Test Plug-In";
 const OTHER_NAME: &str = "Other Name";
+const PLAIN_NAME: &str = "Plain Plug-In";
 const VENDOR: &str = "Tutti Test Vendor";
 
 fn same(a: &TUID, b: &TUID) -> bool {
@@ -213,7 +216,7 @@ unsafe extern "system" fn getFactoryInfo(
 }
 
 unsafe extern "system" fn countClasses(_: *mut IPluginFactory) -> i32 {
-    2
+    if vst3_mode() == 4 { 3 } else { 2 }
 }
 
 /// What the factory says of class `index`: id, category, name, sub categories.
@@ -240,6 +243,16 @@ fn class_def(index: i32) -> Option<(TUID, String, &'static str, &'static str)> {
             PLUG_IN_NAME,
             "",
         )),
+        2 if vst3_mode() == 4 => {
+            // SAFETY: the generated category is a NUL-terminated static string.
+            let category = unsafe { core::ffi::CStr::from_ptr(kVstAudioEffectClass) };
+            Some((
+                PLAIN_CLASS,
+                category.to_string_lossy().into_owned(),
+                PLAIN_NAME,
+                "Fx",
+            ))
+        }
         _ => None,
     }
 }
@@ -318,7 +331,7 @@ unsafe extern "system" fn createInstance(
     // SAFETY: the host passes two TUIDs and a place for a pointer.
     let (cid, iid, obj) = unsafe { (&*cid.cast::<TUID>(), &*iid.cast::<TUID>(), &mut *obj) };
     *obj = ptr::null_mut();
-    let identity: *mut FUnknown = if same(cid, &AUDIO_CLASS) {
+    let identity: *mut FUnknown = if same(cid, &AUDIO_CLASS) || same(cid, &PLAIN_CLASS) {
         Box::into_raw(Box::new(Comp {
             faces: [
                 &COMPONENT_VTBL as *const _ as *const c_void,

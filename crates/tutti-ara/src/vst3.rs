@@ -1,10 +1,12 @@
 //! VST 3's side of ARA: the main factory classes, the component's entry points and the bind.
 //!
+//! * [`factory`] gives the [`Factory`] of a loaded plug-in, read from its own module.
 //! * [`factories`] lists a module's ARA main factory classes, each paired with the audio class of the same
 //!   name ([`AraFactories::classes`]), and [`AraFactories::for_class`] gives the [`Factory`] of one.
 //! * [`bind`] binds a not-yet-configured component to a [`DocumentController`] and gives its [`Bound`].
 //! * [`playback_renderer`] and [`playback_renderer_set_up`] make the playback renderer view over the borrow of the
 //!   plug-in in its not-active type.
+//! * [`entry_point`] says which entry point a bind went through.
 //!
 //! ### The module outlives what it made
 //!
@@ -37,19 +39,14 @@ use std::marker::PhantomData;
 
 use tutti_ara_sys as sys;
 use tutti_rt_main_thread::{MainThreadId, MainThreadMarker};
-use tutti_vst3::{Category, ClassId, Inactive, InterfaceId, Module, Plugin, RawInterface, SetUp};
+use tutti_vst3::{
+    Category, ClassId, Inactive, InterfaceId, Main, Module, Plugin, RawInterface, SetUp,
+};
 
 use crate::controller::DocumentController;
 use crate::error::{Error, ErrorKind};
 use crate::factory::{Companion, Factory};
-use crate::roles::{Bind, Bound, Format, PlaybackRenderer, Roles, check_factory, sealed};
-
-/// The marker of a [`Bound`] made by this module's [`bind`]: only this module's `playback_renderer` takes it.
-#[derive(Debug, Clone, Copy)]
-pub struct Vst3;
-
-impl sealed::Sealed for Vst3 {}
-impl Format for Vst3 {}
+use crate::roles::{Bind, Bound, PlaybackRenderer, Roles, check_factory};
 
 /// `FUnknown`'s three methods, which every interface's table starts with.
 #[repr(C)]
@@ -271,6 +268,26 @@ impl AraFactories {
     }
 }
 
+/// The ARA [`Factory`] of a loaded plug-in, read from its own module: the ARA class whose audio class is the
+/// plug-in's class. `None` when the module has no such class.
+///
+/// The factory keeps the module loaded and may outlive the plug-in.
+///
+/// # Errors
+///
+/// As [`factories`] and [`AraFactories::for_class`].
+pub fn factory<S: Main>(
+    main: MainThreadMarker,
+    plugin: &Plugin<S>,
+) -> Result<Option<Factory>, Error> {
+    let list = factories(plugin.module(), main)?;
+    list.classes()
+        .iter()
+        .find(|class| class.audio_class == *plugin.class_id())
+        .map(|class| list.for_class(main, class))
+        .transpose()
+}
+
 /// What keeps an `IMainFactory` object and its module alive, for as long as the [`Factory`] and everything made
 /// from it.
 struct Keep {
@@ -301,7 +318,7 @@ impl Drop for Keep {
     }
 }
 
-/// The entry point of the component a [`Bound`] was bound through.
+/// The entry point of the component a [`Bound`] was bound through (see [`entry_point`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum EntryPoint {
@@ -311,16 +328,14 @@ pub enum EntryPoint {
     Deprecated,
 }
 
-impl Bound<Vst3> {
-    /// Which entry point the bind went through.
-    #[must_use]
-    pub fn entry_point(&self) -> EntryPoint {
-        if self.deprecated_entry() {
-            EntryPoint::Deprecated
-        } else {
-            EntryPoint::WithRoles
-        }
-    }
+/// Which entry point the bind that made `bound` went through, `None` when it bound a CLAP plug-in.
+#[must_use]
+pub fn entry_point(bound: &Bound) -> Option<EntryPoint> {
+    (bound.companion() == Companion::Vst3).then_some(if bound.deprecated_entry {
+        EntryPoint::Deprecated
+    } else {
+        EntryPoint::WithRoles
+    })
 }
 
 /// Binds `plugin` to `document` with the roles `assigned` among the `known` ones, and gives the instance's
@@ -333,7 +348,7 @@ impl Bound<Vst3> {
 ///
 /// The component's `IPlugInEntryPoint2` is used; a plug-in with only the deprecated `IPlugInEntryPoint` is bound
 /// with its `bindToDocumentController`, which "is equivalent to the new call with no known roles set": it gets
-/// all three roles (`known` and `assigned` are not sent). [`Bound::entry_point`] says which was used.
+/// all three roles (`known` and `assigned` are not sent). [`entry_point`] says which was used.
 ///
 /// The plug-in's bind point is used up as soon as the value is stored, which is before the factory check and
 /// the plug-in's bind: a bind that fails after that (a factory that is not the controller's, a null answer)
@@ -357,7 +372,7 @@ pub fn bind(
     document: &DocumentController,
     known: Roles,
     assigned: Roles,
-) -> Result<Bound<Vst3>, Error> {
+) -> Result<Bound, Error> {
     const CALL: &str = "bind a VST 3 plug-in to a document controller";
     let entry2 = iid(sys::IPlugInEntryPoint2_iid);
     let entry1 = iid(sys::IPlugInEntryPoint_iid);
@@ -441,11 +456,9 @@ pub fn bind(
     })();
     match answered {
         Ok(instance) => {
-            let mut bound: Bound<Vst3> =
+            let mut bound =
                 bind.finish(if deprecated { Roles::empty() } else { known }, instance)?;
-            if deprecated {
-                bound.mark_deprecated_entry();
-            }
+            bound.deprecated_entry = deprecated;
             Ok(bound)
         }
         Err(error) => {
@@ -464,13 +477,13 @@ pub fn bind(
 ///
 /// # Errors
 ///
-/// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for or the role
-/// was not assigned, [`Gone`](ErrorKind::Gone) when the instance was destroyed.
+/// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for (a plug-in of
+/// the other companion API never is) or the role was not assigned, [`Gone`](ErrorKind::Gone) when the instance was destroyed.
 pub fn playback_renderer<'a>(
-    bound: &'a mut Bound<Vst3>,
+    bound: &'a mut Bound,
     plugin: &'a mut Plugin<Inactive>,
 ) -> Result<PlaybackRenderer<'a>, Error> {
-    PlaybackRenderer::new(bound, plugin.id().get(), PhantomData)
+    PlaybackRenderer::new(bound, Companion::Vst3, plugin.id().get(), PhantomData)
 }
 
 /// As [`playback_renderer`], over a plug-in that is set up and not active.
@@ -479,8 +492,8 @@ pub fn playback_renderer<'a>(
 ///
 /// As [`playback_renderer`].
 pub fn playback_renderer_set_up<'a>(
-    bound: &'a mut Bound<Vst3>,
+    bound: &'a mut Bound,
     plugin: &'a mut Plugin<SetUp>,
 ) -> Result<PlaybackRenderer<'a>, Error> {
-    PlaybackRenderer::new(bound, plugin.id().get(), PhantomData)
+    PlaybackRenderer::new(bound, Companion::Vst3, plugin.id().get(), PhantomData)
 }

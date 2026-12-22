@@ -6,7 +6,8 @@ mod support;
 use std::path::PathBuf;
 
 use tutti_ara::vst3::{
-    AraClass, EntryPoint, Vst3, bind, factories, playback_renderer, playback_renderer_set_up,
+    AraClass, EntryPoint, bind, entry_point, factories, factory, playback_renderer,
+    playback_renderer_set_up,
 };
 use tutti_ara::{Bound, DocumentController, ErrorKind, HostServices, Initialized, Roles};
 use tutti_buffers::MaxBlock;
@@ -161,6 +162,148 @@ fn a_factory_keeps_the_module_alive_and_releases_its_object_first() {
     );
 }
 
+fn block_capacity() -> tutti_vst3::BlockCapacity {
+    tutti_vst3::BlockCapacity::new(
+        tutti_vst3::EventCapacity::new(4, 0),
+        tutti_vst3::ChangeCapacity::new(4, 4),
+    )
+}
+
+fn setup() -> ProcessSetup {
+    ProcessSetup::new(
+        MaxBlock::new(Samples::new(64)).unwrap(),
+        SampleRate::new(48_000.0).unwrap(),
+    )
+}
+
+#[test]
+fn a_loaded_plug_in_gives_its_classs_factory_in_every_state() {
+    let rig = Rig::new();
+    let module = rig.module();
+    let plugin = rig.plugin(&module, &rig.class(&module));
+    let found = |factory: Option<tutti_ara::Factory>| {
+        let factory = factory.expect("the class has an ARA pair");
+        assert_eq!(factory.factory_id(), FACTORY_ID);
+        assert_eq!(factory.companion(), tutti_ara::Companion::Vst3);
+    };
+    found(factory(main(), &plugin).unwrap());
+    let plugin = plugin
+        .configure::<f32>(setup())
+        .unwrap_or_else(|failed| panic!("configure: {}", failed.error()));
+    found(factory(main(), &plugin).unwrap());
+    let (plugin, _processor) = plugin
+        .activate(block_capacity(), tutti_vst3::BlockCapacity::default())
+        .expect("activate");
+    found(factory(main(), &plugin).unwrap());
+}
+
+#[test]
+fn a_class_with_no_ara_pair_has_no_factory() {
+    // 2: the main factory class pairs with no audio class. 4: a second audio class, beside the pair.
+    for mode in [2, 4] {
+        let rig = Rig::new();
+        rig.doors.set(b"ara_shell_set_vst3_mode\0", mode);
+        let module = rig.module();
+        let host = Host::new(main(), "ara-glue-tests").expect("a host");
+        let listed = module.factory(main());
+        let last = listed
+            .class_infos()
+            .expect("the classes")
+            .filter_map(Result::ok)
+            .filter(|class| class.category == tutti_vst3::Category::AudioEffect)
+            .last()
+            .expect("an audio class");
+        let plugin = listed
+            .create_plugin(&last.id, &host, None)
+            .expect("a plug-in");
+        assert!(factory(main(), &plugin).unwrap().is_none(), "mode {mode}");
+    }
+}
+
+#[test]
+fn a_plug_ins_factory_keeps_the_module_loaded_after_the_plug_in() {
+    let rig = Rig::new();
+    let module = rig.module();
+    let plugin = rig.plugin(&module, &rig.class(&module));
+    let found = factory(main(), &plugin)
+        .unwrap()
+        .expect("the class has an ARA pair");
+    rig.doors.clear_log();
+    drop((plugin, module));
+    let exited = || {
+        rig.doors
+            .lines("note")
+            .contains(&"note vst3 module exit".to_owned())
+    };
+    assert!(!exited(), "{:?}", rig.doors.log());
+    let init = initialize(&found);
+    controller_with_model(&init).close(main()).expect("close");
+    drop((init, found));
+    assert!(exited(), "{:?}", rig.doors.log());
+}
+
+#[test]
+fn a_bound_value_is_refused_for_the_other_formats_plug_in_of_the_same_instance_id() {
+    let rig = Rig::new();
+    // The CLAP plug-in comes from a copy of the shell of its own: the ARA factory of one image would be
+    // initialized once for both formats.
+    let copy = rig
+        ._scratch
+        .0
+        .join(built_library().file_name().expect("a file name"));
+    std::fs::copy(built_library(), &copy).expect("copy the shell");
+    let _clap_doors = Doors::open(&copy);
+    let entry = tutti_clap::Entry::open(&copy).expect("open the entry");
+    let clap_host = tutti_clap::Host::new(main(), "tests", "0.0.1").expect("a host");
+    let clap_plugin = || {
+        entry
+            .plugin_factory()
+            .expect("a plugin factory")
+            .create_plugin(&clap_host, "org.example.ara-test.clap", None)
+            .expect("create the plugin")
+    };
+    let module = rig.module();
+    let class = rig.class(&module);
+
+    // Each format crate numbers its own instances: make the younger count catch up.
+    let mut clap = clap_plugin();
+    let mut vst = rig.plugin(&module, &class);
+    while clap.id().get() < vst.id().get() {
+        clap = clap_plugin();
+    }
+    while vst.id().get() < clap.id().get() {
+        vst = rig.plugin(&module, &class);
+    }
+    assert_eq!(clap.id().get(), vst.id().get());
+
+    let clap_init = initialize(
+        &tutti_ara::clap::factory(&clap)
+            .unwrap()
+            .expect("the shell has ARA"),
+    );
+    let vst_init = rig.init(&module);
+    let clap_controller = controller_with_model(&clap_init);
+    let vst_controller = controller_with_model(&vst_init);
+    let roles = Roles::PLAYBACK_RENDERER;
+    let mut clap_bound =
+        tutti_ara::clap::bind(&mut clap, &clap_controller, Roles::all(), roles).expect("bind");
+    let mut vst_bound = bind(&mut vst, &vst_controller, Roles::all(), roles).expect("bind");
+    assert_eq!(entry_point(&clap_bound), None);
+    assert_eq!(entry_point(&vst_bound), Some(EntryPoint::WithRoles));
+
+    let refused = |error: tutti_ara::Error| assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    refused(tutti_ara::clap::playback_renderer(&mut vst_bound, &mut clap).unwrap_err());
+    refused(playback_renderer(&mut clap_bound, &mut vst).unwrap_err());
+    tutti_ara::clap::playback_renderer(&mut clap_bound, &mut clap).expect("its own plug-in");
+    playback_renderer(&mut vst_bound, &mut vst).expect("its own plug-in");
+
+    let mut vst = vst
+        .configure::<f32>(setup())
+        .unwrap_or_else(|failed| panic!("configure: {}", failed.error()));
+    refused(playback_renderer_set_up(&mut clap_bound, &mut vst).unwrap_err());
+    playback_renderer_set_up(&mut vst_bound, &mut vst).expect("its own plug-in");
+}
+
 #[test]
 fn a_bind_through_entry_point_2_sends_the_roles_and_pins_the_controller_until_the_plug_in_is_gone()
 {
@@ -179,7 +322,7 @@ fn a_bind_through_entry_point_2_sends_the_roles_and_pins_the_controller_until_th
     let assigned = Roles::PLAYBACK_RENDERER | Roles::EDITOR_RENDERER;
     let bound = bind(&mut plugin, &controller, Roles::all(), assigned).expect("bind");
     assert_eq!(bound.assigned(), assigned);
-    assert_eq!(bound.entry_point(), EntryPoint::WithRoles);
+    assert_eq!(entry_point(&bound), Some(EntryPoint::WithRoles));
     let log = rig.doors.lines("bind");
     assert_eq!(
         (field(&log[0], "known"), field(&log[0], "assigned")),
@@ -243,7 +386,7 @@ fn a_component_with_only_the_deprecated_entry_point_gets_all_three_roles() {
         Roles::all(),
         "\"all ARA 1.x hosts use all three roles\""
     );
-    assert_eq!(bound.entry_point(), EntryPoint::Deprecated);
+    assert_eq!(entry_point(&bound), Some(EntryPoint::Deprecated));
 }
 
 #[test]
@@ -320,7 +463,7 @@ fn bound(
     module: &Module,
     init: &Initialized,
     roles: Roles,
-) -> (DocumentController, Plugin<Inactive>, Bound<Vst3>) {
+) -> (DocumentController, Plugin<Inactive>, Bound) {
     let controller = controller_with_model(init);
     let mut plugin = rig.plugin(module, &rig.class(module));
     let bound = bind(&mut plugin, &controller, Roles::all(), roles).expect("bind");

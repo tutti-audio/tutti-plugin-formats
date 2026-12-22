@@ -1,5 +1,6 @@
 //! CLAP's side of ARA: the plug-in factory list, the plug-in extension and the bind.
 //!
+//! * [`factory`] gives the [`Factory`] of a loaded plug-in, read from its own library.
 //! * [`factories`] reads a library's `clap_ara_factory` ([`Entry::raw_factory`](tutti_clap::Entry::raw_factory)) and [`AraFactories::for_plugin`]
 //!   gives the [`Factory`] of one plug-in id, matched by `get_plugin_id` and never by index.
 //! * [`bind`] binds a not-yet-active plug-in to a [`DocumentController`] and gives its [`Bound`]; the value the
@@ -27,19 +28,12 @@ use std::ffi::CStr;
 use std::marker::PhantomData;
 
 use tutti_ara_sys as sys;
-use tutti_clap::{Entry, Inactive, Plugin};
+use tutti_clap::{Entry, Inactive, Main, Plugin};
 
 use crate::controller::DocumentController;
 use crate::error::{Error, ErrorKind};
 use crate::factory::{Companion, Factory};
-use crate::roles::{Bind, Bound, Format, PlaybackRenderer, Roles, check_factory, sealed};
-
-/// The marker of a [`Bound`] made by this module's [`bind`]: only this module's `playback_renderer` takes it.
-#[derive(Debug, Clone, Copy)]
-pub struct Clap;
-
-impl sealed::Sealed for Clap {}
-impl Format for Clap {}
+use crate::roles::{Bind, Bound, PlaybackRenderer, Roles, check_factory};
 
 /// The feature string of a plug-in that supports ARA (`"ara:supported"`), in its descriptor's features.
 pub const FEATURE_ARA_SUPPORTED: &str = feature(sys::CLAP_PLUGIN_FEATURE_ARA_SUPPORTED);
@@ -84,18 +78,24 @@ impl std::fmt::Debug for AraFactories {
 /// [`NotFound`](ErrorKind::NotFound) when the library has no ARA factory, [`Malformed`](ErrorKind::Malformed)
 /// for a factory with no `get_factory_count`, `get_ara_factory` or `get_plugin_id`.
 pub fn factories(entry: &Entry) -> Result<AraFactories, Error> {
-    const CALL: &str = "read the CLAP library's ARA factory";
+    find_factories(entry)?.ok_or_else(|| {
+        Error::new(
+            ErrorKind::NotFound,
+            READ_LIST,
+            "the library has no ARA factory",
+        )
+    })
+}
+
+const READ_LIST: &str = "read the CLAP library's ARA factory";
+
+/// [`factories`], with `None` for a library that has no ARA factory.
+fn find_factories(entry: &Entry) -> Result<Option<AraFactories>, Error> {
     let (raw, draft_id) = match entry.raw_factory(sys::CLAP_EXT_ARA_FACTORY) {
         Some(raw) => (raw, false),
         None => match entry.raw_factory(sys::CLAP_EXT_ARA_FACTORY_COMPAT) {
             Some(raw) => (raw, true),
-            None => {
-                return Err(Error::new(
-                    ErrorKind::NotFound,
-                    CALL,
-                    "the library has no ARA factory",
-                ));
-            }
+            None => return Ok(None),
         },
     };
     let factory = raw.as_ptr().cast::<sys::clap_ara_factory>().cast_const();
@@ -107,15 +107,32 @@ pub fn factories(entry: &Entry) -> Result<AraFactories, Error> {
         || table.get_plugin_id.is_none()
     {
         return Err(Error::malformed(
-            CALL,
+            READ_LIST,
             "the factory has no get_factory_count, get_ara_factory or get_plugin_id",
         ));
     }
-    Ok(AraFactories {
+    Ok(Some(AraFactories {
         entry: entry.clone(),
         factory,
         draft_id,
-    })
+    }))
+}
+
+/// The ARA [`Factory`] of a loaded plug-in, read from its own library: the one the library's ARA factory list
+/// names by the plug-in's descriptor id. `None` when the library has no ARA factory list or the list has none
+/// for this plug-in.
+///
+/// The factory keeps the library loaded and may outlive the plug-in.
+///
+/// # Errors
+///
+/// [`Malformed`](ErrorKind::Malformed) for a factory list or a factory the header does not allow (see
+/// [`factories`] and [`AraFactories::for_plugin`]).
+pub fn factory<S: Main>(plugin: &Plugin<S>) -> Result<Option<Factory>, Error> {
+    match find_factories(plugin.entry())? {
+        Some(list) => list.find(&plugin.descriptor().id),
+        None => Ok(None),
+    }
 }
 
 impl AraFactories {
@@ -160,10 +177,23 @@ impl AraFactories {
     /// [`Malformed`](ErrorKind::Malformed) for a null id or a factory the header does not allow (see
     /// [`Factory::from_raw`]).
     pub fn for_plugin(&self, plugin_id: &str) -> Result<Factory, Error> {
-        const CALL: &str = "find the ARA factory of a CLAP plug-in";
+        self.find(plugin_id)?.ok_or_else(|| {
+            Error::new(
+                ErrorKind::NotFound,
+                FIND_FACTORY,
+                format_args!("no ARA factory is for the plug-in {plugin_id:?}"),
+            )
+        })
+    }
+
+    /// [`for_plugin`](Self::for_plugin), with `None` for a plug-in the list has no factory for.
+    fn find(&self, plugin_id: &str) -> Result<Option<Factory>, Error> {
         let table = self.table();
         let (Some(get_id), Some(get_factory)) = (table.get_plugin_id, table.get_ara_factory) else {
-            return Err(Error::malformed(CALL, "the factory has no get_plugin_id"));
+            return Err(Error::malformed(
+                FIND_FACTORY,
+                "the factory has no get_plugin_id",
+            ));
         };
         let count = u32::try_from(self.len()).unwrap_or(u32::MAX);
         for index in 0..count {
@@ -171,7 +201,7 @@ impl AraFactories {
             let id = unsafe { get_id(self.factory, index) };
             if id.is_null() {
                 return Err(Error::malformed(
-                    CALL,
+                    FIND_FACTORY,
                     format_args!("the ARA factory {index} has a null plug-in id"),
                 ));
             }
@@ -185,15 +215,14 @@ impl AraFactories {
             // clone guarantees; it is read-only and readable from any thread.
             return unsafe {
                 Factory::from_raw(raw, Box::new(self.entry.clone()), Companion::Clap)
-            };
+            }
+            .map(Some);
         }
-        Err(Error::new(
-            ErrorKind::NotFound,
-            CALL,
-            format_args!("no ARA factory is for the plug-in {plugin_id:?}"),
-        ))
+        Ok(None)
     }
 }
+
+const FIND_FACTORY: &str = "find the ARA factory of a CLAP plug-in";
 
 /// Binds `plugin` to `document` with the roles `assigned` among the `known` ones, and gives the instance's
 /// [`Bound`].
@@ -225,7 +254,7 @@ pub fn bind(
     document: &DocumentController,
     known: Roles,
     assigned: Roles,
-) -> Result<Bound<Clap>, Error> {
+) -> Result<Bound, Error> {
     const CALL: &str = "bind a CLAP plug-in to a document controller";
     let bind = Bind::new(
         document,
@@ -306,11 +335,11 @@ pub fn bind(
 ///
 /// # Errors
 ///
-/// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for or the role
-/// was not assigned, [`Gone`](ErrorKind::Gone) when the instance was destroyed.
+/// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for (a plug-in of
+/// the other companion API never is) or the role was not assigned, [`Gone`](ErrorKind::Gone) when the instance was destroyed.
 pub fn playback_renderer<'a>(
-    bound: &'a mut Bound<Clap>,
+    bound: &'a mut Bound,
     plugin: &'a mut Plugin<Inactive>,
 ) -> Result<PlaybackRenderer<'a>, Error> {
-    PlaybackRenderer::new(bound, plugin.id().get(), PhantomData)
+    PlaybackRenderer::new(bound, Companion::Clap, plugin.id().get(), PhantomData)
 }

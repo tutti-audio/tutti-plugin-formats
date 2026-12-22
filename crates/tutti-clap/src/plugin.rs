@@ -478,7 +478,7 @@ struct Inner {
     // Dropped after `destroy`: the plugin may call the host until then, and the host's library must stay
     // loaded until the plugin is gone.
     host: HostHandle,
-    _entry: Entry,
+    entry: Entry,
 }
 
 /// A plugin instance on the main thread, in the state `S`.
@@ -840,6 +840,12 @@ impl<S: State> Plugin<S> {
         if reached {
             self.inner.shared.close_bind_point();
         }
+    }
+
+    /// The entry of the library the plugin came from.
+    #[must_use]
+    pub fn entry(&self) -> &Entry {
+        &self.inner.entry
     }
 
     /// The id naming this plugin in what it told the host.
@@ -1747,7 +1753,7 @@ impl Plugin<Inactive> {
             transition: None,
             bound: None,
             host: block,
-            _entry: entry.clone(),
+            entry: entry.clone(),
         })))
     }
 

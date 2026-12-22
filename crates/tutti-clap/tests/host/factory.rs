@@ -142,3 +142,15 @@ fn a_created_plugin_is_initialized_and_describes_itself() {
     let init = kinds.iter().position(|k| *k == kind::PLUGIN_INIT).unwrap();
     assert!(create < init, "init follows create: {kinds:?}");
 }
+
+#[test]
+fn a_plugin_gives_the_entry_of_its_library() {
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    let path = entry.path().to_owned();
+    let plugin = crate::fixture::make(&entry, EFFECT);
+    drop(entry);
+    assert_eq!(plugin.entry().path(), path);
+    let again = crate::fixture::make(plugin.entry(), EFFECT);
+    assert_eq!(again.descriptor().id, EFFECT);
+}
