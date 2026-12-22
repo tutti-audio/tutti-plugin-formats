@@ -445,6 +445,7 @@ impl IAudioProcessorTrait for Comp {
     ) -> tresult {
         self.info.check(call::GET_BUS_ARRANGEMENT, &Info::LIVE);
         let (r, v) = match (self.slot(kAudio as i32, dir, index), arr.is_null()) {
+            (Some(_), false) if ext_on(ext::REFUSE_ARRANGEMENTS) => (kResultFalse, 0),
             (Some(slot), false) => {
                 let v = self.arr[slot].load(Ordering::SeqCst);
                 *arr = v;

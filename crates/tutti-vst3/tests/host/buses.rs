@@ -1,17 +1,17 @@
 //! Bus discovery, arrangements, activation, routing, latency, tail and the presentation latency.
 
-use tutti_buffers::ChannelCount;
+use tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_units::{Latency, Samples};
 use tutti_vst3::{
-    BusFlags, BusType, Direction, ErrorKind, MediaType, ProposalReply, RoutingInfo, SpeakerMask,
-    Tail,
+    AudioBuffer, AudioBufferMut, AudioInput, BusFlags, BusType, Direction, ErrorKind, MediaType,
+    Process, ProposalReply, RoutingInfo, SpeakerMask, Tail,
 };
 use tutti_vst3_sys::Steinberg::{kInvalidArgument, kResultFalse};
 use tutti_vst3_test_plugin::{
-    BAD_TRESULT, GAIN_CLASS, INSTRUMENT_CLASS, NO_OVERRIDE, call, ext, kind,
+    BAD_TRESULT, GAIN_CLASS, INSTRUMENT_CLASS, NO_OVERRIDE, call, ext, fault, kind,
 };
 
-use crate::fixture::{Lib, call_of, capacities, make, rig_with, setup};
+use crate::fixture::{FRAMES, Lib, call_of, capacities, make, rig_with, setup};
 
 fn latency(frames: usize) -> Latency {
     Latency::new(Samples::new(frames)).unwrap()
@@ -262,10 +262,6 @@ fn a_proposal_changes_the_named_buses_and_keeps_the_others() {
     );
     let refused = [
         (
-            vec![(Direction::Input, 0, SpeakerMask::EMPTY)],
-            ErrorKind::InvalidInput,
-        ),
-        (
             vec![(Direction::Input, 2, SpeakerMask::MONO)],
             ErrorKind::NotFound,
         ),
@@ -287,7 +283,7 @@ fn a_proposal_changes_the_named_buses_and_keeps_the_others() {
 }
 
 #[test]
-fn a_bus_of_no_channels_is_never_offered_an_empty_arrangement() {
+fn a_proposal_fills_in_no_arrangement_of_its_own() {
     let lib = Lib::new();
     lib.set_exts(ext::CONNECTION_POINT | ext::EMPTY_ARRANGEMENTS);
     let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
@@ -297,13 +293,93 @@ fn a_bus_of_no_channels_is_never_offered_an_empty_arrangement() {
             &[SpeakerMask::STEREO],
         )
         .unwrap();
-    let aux = |plugin: &tutti_vst3::Plugin<tutti_vst3::SetUp>| {
-        plugin.bus_arrangement(Direction::Input, 1).unwrap()
+    let arrangement = |plugin: &tutti_vst3::Plugin<tutti_vst3::SetUp>, direction, index| {
+        plugin.bus_arrangement(direction, index).unwrap()
     };
-    assert_eq!(aux(&plugin), SpeakerMask::EMPTY);
+    // The unnamed bus of no channels keeps its empty arrangement.
     let reply = plugin.propose_arrangements(&[]).unwrap();
     assert_eq!(reply, ProposalReply::Accepted);
-    assert_eq!(aux(&plugin), SpeakerMask::MONO);
+    assert_eq!(
+        arrangement(&plugin, Direction::Input, 1),
+        SpeakerMask::EMPTY
+    );
+    // An empty arrangement asked for reaches the plugin.
+    let reply = plugin
+        .propose_arrangements(&[(Direction::Output, 0, SpeakerMask::EMPTY)])
+        .unwrap();
+    assert_eq!(reply, ProposalReply::Accepted);
+    assert_eq!(
+        arrangement(&plugin, Direction::Output, 0),
+        SpeakerMask::EMPTY
+    );
+}
+
+#[test]
+fn a_bus_whose_arrangement_is_refused_is_still_read_and_activated() {
+    let lib = Lib::new();
+    lib.set_exts(ext::CONNECTION_POINT | ext::REFUSE_ARRANGEMENTS);
+    let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let bus = plugin
+        .bus_info(MediaType::Audio, Direction::Input, 0)
+        .unwrap();
+    assert_eq!(bus.channels, ChannelCount::STEREO);
+    assert_eq!(bus.arrangement, None);
+    // A proposal needs an arrangement for every bus, and there is none to send for the unnamed ones.
+    let _ = lib.records();
+    let error = plugin
+        .propose_arrangements(&[(Direction::Output, 0, SpeakerMask::MONO)])
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Refused);
+    assert!(lib.of_kind(kind::SET_BUS_ARRANGEMENTS).is_empty());
+
+    plugin.activate_default_buses().unwrap();
+    let (events, changes) = capacities();
+    let (plugin, _processor) = plugin.activate(events, changes).unwrap();
+    let layout = plugin.bus_layout();
+    let input = layout.audio(Direction::Input)[0];
+    assert_eq!(input.channels(), ChannelCount::STEREO);
+    assert_eq!(input.arrangement(), None);
+    let error = plugin.bus_arrangement(Direction::Input, 0).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Refused);
+}
+
+#[test]
+fn a_bus_whose_two_channel_counts_disagree_has_the_count_of_its_bus_info() {
+    let lib = Lib::new();
+    let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    // `getBusInfo` of the output says one channel more than its stereo arrangement.
+    lib.set_fault(fault::BUS_CHANNEL_DISAGREES);
+    let three = ChannelCount::from_count(3);
+    let bus = plugin
+        .bus_info(MediaType::Audio, Direction::Output, 0)
+        .unwrap();
+    assert_eq!(bus.channels, three);
+    assert_eq!(bus.arrangement, Some(SpeakerMask::STEREO));
+    plugin.activate_default_buses().unwrap();
+    let (events, changes) = capacities();
+    let (mut plugin, mut processor) = plugin.activate(events, changes).unwrap();
+    let output = plugin.bus_layout().audio(Direction::Output)[0];
+    assert_eq!(output.channels(), three);
+    assert_eq!(output.arrangement(), Some(SpeakerMask::STEREO));
+
+    let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
+    audio.start_processing().unwrap();
+    let input = [0.0f32; 2 * FRAMES];
+    let inputs = [AudioInput::Buffer(AudioBuffer::from(
+        Planes::new(&input, ChannelCount::STEREO).unwrap(),
+    ))];
+    // A block carries the three channels of `BusInfo`, and the arrangement's two are refused.
+    for (channels, taken) in [(three, true), (ChannelCount::STEREO, false)] {
+        let mut data = [0.0f32; 3 * FRAMES];
+        let view = &mut data[..channels.count() * FRAMES];
+        let mut outputs = [AudioBufferMut::from(
+            PlanesMut::new(view, channels).unwrap(),
+        )];
+        let block = Process::<f32>::new(Samples::new(FRAMES))
+            .audio_inputs(&inputs)
+            .audio_outputs(&mut outputs);
+        assert_eq!(audio.process(block).is_ok(), taken, "{channels:?}");
+    }
 }
 
 #[test]
@@ -314,7 +390,7 @@ fn the_active_plugin_reports_the_layout_it_read_at_activation() {
         layout
             .audio(direction)
             .iter()
-            .map(|b| b.arrangement())
+            .map(|b| b.arrangement().unwrap())
             .collect()
     };
     assert_eq!(

@@ -36,6 +36,8 @@ pub mod ext {
     pub const EMPTY_ARRANGEMENTS: u32 = 256;
     /// `getBusInfo` of an event bus writes 65536 channels. Not in `ALL`.
     pub const HUGE_EVENT_CHANNELS: u32 = 512;
+    /// `getBusArrangement` answers `kResultFalse`. Not in `ALL`.
+    pub const REFUSE_ARRANGEMENTS: u32 = 1024;
 }
 
 /// Bits of `tutti_test_set_fault`: answers that break a rule. All are off by default.

@@ -255,21 +255,6 @@ fn a_bus_name_that_is_not_text_is_malformed_for_that_bus_only() {
 }
 
 #[test]
-fn a_bus_whose_channel_count_disagrees_with_its_arrangement_cannot_be_activated() {
-    let lib = Lib::new();
-    let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
-    lib.set_fault(fault::BUS_CHANNEL_DISAGREES);
-    let (events, changes) = capacities();
-    let failed = plugin.activate(events, changes).unwrap_err();
-    assert_eq!(failed.error().kind(), ErrorKind::Malformed);
-    assert_eq!(call_of(failed.error()), "read a bus");
-    assert!(
-        lib.of_kind(kind::SET_ACTIVE).is_empty(),
-        "the plugin was never activated"
-    );
-}
-
-#[test]
 fn a_negative_parameter_count_fails_the_create() {
     let lib = Lib::new();
     lib.set_fault(fault::PARAM_COUNT_NEGATIVE);

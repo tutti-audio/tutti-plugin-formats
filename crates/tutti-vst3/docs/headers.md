@@ -412,13 +412,28 @@ A component has audio and event buses, input and output.
 [`SpeakerMask`] per audio bus, one for each input and output bus the plugin has. The answer is
 [`ProposalReply::Accepted`] (the plugin now has the proposal) or [`ProposalReply::Adapted`] (the plugin kept or
 chose other arrangements: read them back with
-[`bus_arrangement`](Plugin::bus_arrangement), and propose again or accept them). An
-arrangement whose channel count differs from its bus's channels cannot be activated.
+[`bus_arrangement`](Plugin::bus_arrangement), and propose again or accept them).
 
 [`propose_arrangements`](Plugin::propose_arrangements) changes only the buses it names and offers every other
-bus the arrangement it has, never an empty one. [`BusInfo`] carries an audio bus's arrangement, and a
+bus the arrangement it has. [`BusInfo`] carries an audio bus's arrangement, and a
 [`SpeakerMask`] converts to and from a [`ChannelMap`](tutti_buffers::ChannelMap), which names the speaker each
 channel feeds.
+
+The binding does with these what the SDK's hosting code does, and nothing more (paths are under
+`public.sdk/source/vst`):
+
+- A bus's buffers have `BusInfo::channelCount` channels (`hosting/processdata.cpp`,
+  `HostProcessData::createBuffers`), which asks for no arrangement. `ivstaudioprocessor.h` says `getBusInfo` and
+  `getBusArrangement` "should be always return the same information", and the validator fails a plugin whose counts
+  differ (`testsuite/bus/checkaudiobusarrangement.cpp`), but the host side does not compare them: the arrangement is
+  reported as read.
+- A plugin that declines `getBusArrangement` still has its buses used, without one (`auwrapper/auwrapper.mm`,
+  `AUWrapper::Initialize`).
+- The unnamed buses of a proposal are offered their current arrangements
+  (`testsuite/bus/sidechainarrangement.cpp`); the header: "The host should always deliver the same number of input
+  and output busses than the plug-in needs". No arrangement is substituted, so a bus of no channels is offered the
+  empty one, which the wrappers also send (`auwrapper/auwrapper.mm`, `numChannelsToSpeakerArrangement`). The SDK
+  does not say what to send for a bus whose arrangement cannot be read, so such a proposal is an error.
 
 ### Examples
 

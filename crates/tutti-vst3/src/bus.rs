@@ -74,8 +74,9 @@ pub struct BusInfo {
     pub direction: Direction,
     /// The channel count: audio channels, or the channels of an event bus (16 for a MIDI-like one).
     pub channels: ChannelCount,
-    /// An audio bus's speaker arrangement, as `getBusArrangement` answered it; its channel count is
-    /// [`channels`](Self::channels). `None` for an event bus.
+    /// An audio bus's speaker arrangement, as `getBusArrangement` answered it. `None` for an event bus, and for
+    /// an audio bus whose plugin declined to give one. A plugin's arrangement may count other than
+    /// [`channels`](Self::channels), which is what the bus's buffer carries.
     pub arrangement: Option<SpeakerMask>,
     /// The bus's name.
     pub name: String,
@@ -217,24 +218,31 @@ pub struct BusLayout {
     event_outputs: Vec<u32>,
 }
 
-/// One audio bus of a [`BusLayout`]: its arrangement and whether it was active at activation.
+/// One audio bus of a [`BusLayout`]: its channels, its arrangement and whether it was active at activation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AudioBusLayout {
-    arrangement: SpeakerMask,
+    channels: ChannelCount,
+    arrangement: Option<SpeakerMask>,
     active: bool,
 }
 
 impl AudioBusLayout {
-    pub(crate) const fn new(arrangement: SpeakerMask, active: bool) -> Self {
+    pub(crate) const fn new(
+        channels: ChannelCount,
+        arrangement: Option<SpeakerMask>,
+        active: bool,
+    ) -> Self {
         Self {
+            channels,
             arrangement,
             active,
         }
     }
 
-    /// The bus's speaker arrangement.
+    /// The bus's speaker arrangement, `None` when the plugin declined to give one
+    /// ([`BusInfo::arrangement`]).
     #[must_use]
-    pub const fn arrangement(&self) -> SpeakerMask {
+    pub const fn arrangement(&self) -> Option<SpeakerMask> {
         self.arrangement
     }
 
@@ -244,10 +252,11 @@ impl AudioBusLayout {
         self.active
     }
 
-    /// The channels of the bus's buffer.
+    /// The channels of the bus's buffer: `BusInfo::channelCount`, as the SDK's host sizes it
+    /// (hosting/processdata.cpp).
     #[must_use]
     pub const fn channels(&self) -> ChannelCount {
-        self.arrangement.channels()
+        self.channels
     }
 }
 

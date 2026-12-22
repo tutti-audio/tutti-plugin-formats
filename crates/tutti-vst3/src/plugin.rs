@@ -1249,17 +1249,15 @@ impl Inner {
         if media != MediaType::Audio {
             return Ok(info);
         }
-        // `getBusInfo` and `getBusArrangement` "should be always return the same information"
-        // (ivstaudioprocessor.h), and the SDK validator fails a plugin whose two channel counts differ
-        // ("channelCount is inconsistent!", testsuite/bus/checkaudiobusarrangement.cpp).
-        let arrangement = self.arrangement(direction, index)?;
-        if arrangement.channels() != channels {
-            return Err(Error::malformed(
-                op,
-                "a bus's channel count disagrees with its arrangement",
-            ));
-        }
-        Ok(info.with_arrangement(arrangement))
+        // The SDK's host sizes a bus's buffers from `BusInfo::channelCount` and never asks for the arrangement
+        // (hosting/processdata.cpp), and its AU wrapper uses a bus whose arrangement is refused
+        // (auwrapper/auwrapper.mm, `AUWrapper::Initialize`). So a refusal leaves the bus without one, and the two
+        // counts are not compared, although they "should be always return the same information"
+        // (ivstaudioprocessor.h).
+        Ok(match self.arrangement(direction, index) {
+            Ok(arrangement) => info.with_arrangement(arrangement),
+            Err(_) => info,
+        })
     }
 
     fn arrangement(&self, direction: Direction, index: usize) -> Result<SpeakerMask, Error> {
@@ -1296,30 +1294,21 @@ impl Inner {
         let audio_out = read(MediaType::Audio, Direction::Output)?;
         let event_in = read(MediaType::Event, Direction::Input)?;
         let event_out = read(MediaType::Event, Direction::Output)?;
-        let masks = |n: usize, direction| -> Result<Vec<SpeakerMask>, Error> {
-            (0..n).map(|i| self.arrangement(direction, i)).collect()
-        };
         let active = |output: bool, n: usize| -> Vec<bool> {
             (0..n)
                 .map(|i| self.bus_active.contains(&(output, i)))
                 .collect()
         };
-        let records = |output: bool, n: usize| -> Result<Vec<AudioBusLayout>, Error> {
-            let direction = if output {
-                Direction::Output
-            } else {
-                Direction::Input
-            };
-            let masks = masks(n, direction)?;
-            Ok(masks
-                .into_iter()
-                .zip(active(output, n))
-                .map(|(mask, on)| AudioBusLayout::new(mask, on))
-                .collect())
+        let records = |output: bool, buses: &[BusInfo]| -> Vec<AudioBusLayout> {
+            buses
+                .iter()
+                .zip(active(output, buses.len()))
+                .map(|(bus, on)| AudioBusLayout::new(bus.channels, bus.arrangement, on))
+                .collect()
         };
         let public = BusLayout::new(
-            records(false, audio_in.len())?,
-            records(true, audio_out.len())?,
+            records(false, &audio_in),
+            records(true, &audio_out),
             event_in.iter().map(|b| u32::from(b.channels)).collect(),
             event_out.iter().map(|b| u32::from(b.channels)).collect(),
         );
@@ -1649,17 +1638,19 @@ impl<S: PreActive> Plugin<S> {
 
     /// Offers the plugin new arrangements for some of its audio buses, of either direction
     /// (`setBusArrangements`): the call carries one arrangement per bus, each `changes` names and, for every other
-    /// bus, the one it has now. It never carries an empty arrangement, which crashes some plugins: a bus that
-    /// declares no channels, and that `changes` does not name, is offered [`SpeakerMask::MONO`].
+    /// bus, the one `getBusArrangement` answers now, as the SDK's side chain test does
+    /// (testsuite/bus/sidechainarrangement.cpp). Nothing is filled in or altered: an empty arrangement, asked for
+    /// or current, is offered as it is (the SDK's wrappers send one for a bus of no channels).
     ///
     /// What the plugin did is read back with [`bus_info`](Self::bus_info) or
     /// [`bus_arrangement`](Self::bus_arrangement), whatever the reply.
     ///
     /// # Errors
     ///
-    /// Before the plugin is offered anything: [`ErrorKind::InvalidInput`] for an empty arrangement in `changes`
-    /// or a bus named twice, [`ErrorKind::NotFound`] for a bus the plugin does not have,
-    /// [`ErrorKind::Refused`] and [`ErrorKind::Malformed`] for a bus whose arrangement cannot be read. Then as
+    /// Before the plugin is offered anything: [`ErrorKind::InvalidInput`] for a bus named twice,
+    /// [`ErrorKind::NotFound`] for a bus the plugin does not have, [`ErrorKind::Refused`] and
+    /// [`ErrorKind::Malformed`] for an unnamed bus whose arrangement cannot be read (the call takes one for every
+    /// bus, so give it one in `changes`). Then as
     /// [`set_bus_arrangements`](Self::set_bus_arrangements).
     ///
     /// # Examples
@@ -1689,12 +1680,6 @@ impl<S: PreActive> Plugin<S> {
         let mut inputs = buses(Direction::Input)?;
         let mut outputs = buses(Direction::Output)?;
         for &(direction, index, mask) in changes {
-            if mask == SpeakerMask::EMPTY {
-                return Err(error(
-                    ErrorKind::InvalidInput,
-                    "an empty arrangement is never proposed",
-                ));
-            }
             let list = match direction {
                 Direction::Input => &mut inputs,
                 Direction::Output => &mut outputs,
@@ -1713,15 +1698,7 @@ impl<S: PreActive> Plugin<S> {
             list.into_iter()
                 .enumerate()
                 .map(|(index, asked)| {
-                    let mask = match asked {
-                        Some(mask) => mask,
-                        None => self.inner.arrangement(direction, index)?,
-                    };
-                    Ok(if mask == SpeakerMask::EMPTY {
-                        SpeakerMask::MONO
-                    } else {
-                        mask
-                    })
+                    asked.map_or_else(|| self.inner.arrangement(direction, index), Ok)
                 })
                 .collect::<Result<Vec<_>, Error>>()
         };
@@ -2158,21 +2135,23 @@ impl Plugin<Active> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotFound`] for a bus the plugin does not have.
+    /// [`ErrorKind::NotFound`] for a bus the plugin does not have, [`ErrorKind::Refused`] for one whose
+    /// arrangement it declined to give.
     pub fn bus_arrangement(
         &self,
         direction: Direction,
         index: usize,
     ) -> Result<SpeakerMask, Error> {
+        let error = |kind, what| Error::new(Call::SetBusArrangements, kind, what);
         self.bus_layout()
             .audio(direction)
             .get(index)
-            .map(AudioBusLayout::arrangement)
+            .ok_or_else(|| error(ErrorKind::NotFound, "the plugin has no such bus"))?
+            .arrangement()
             .ok_or_else(|| {
-                Error::new(
-                    Call::SetBusArrangements,
-                    ErrorKind::NotFound,
-                    "the plugin has no such bus",
+                error(
+                    ErrorKind::Refused,
+                    "the plugin declined to give a bus arrangement",
                 )
             })
     }
