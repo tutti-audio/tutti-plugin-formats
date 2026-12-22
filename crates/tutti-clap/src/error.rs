@@ -28,6 +28,10 @@ use std::borrow::Cow;
 use std::error::Error as StdError;
 use std::fmt;
 
+use tutti_units::Losses;
+
+use crate::host::PluginLog;
+use crate::logs::Logs;
 use crate::plugin::{Plugin, State};
 use crate::version::Version;
 
@@ -168,6 +172,15 @@ pub struct Error {
     kind: ErrorKind,
     reason: Cow<'static, str>,
     source: Option<Box<dyn StdError + Send + Sync>>,
+    /// What a plugin that was never handed out logged; `None` for no message and none lost. Boxed, to keep
+    /// the error small.
+    logs: Option<Box<Logged>>,
+}
+
+#[derive(Debug)]
+struct Logged {
+    messages: Vec<PluginLog>,
+    lost: Losses,
 }
 
 impl Error {
@@ -178,6 +191,7 @@ impl Error {
             kind,
             reason: Cow::Owned(format!("{call}: {what}")),
             source: None,
+            logs: None,
         }
     }
 
@@ -188,6 +202,7 @@ impl Error {
             kind,
             reason: Cow::Borrowed(reason),
             source: None,
+            logs: None,
         }
     }
 
@@ -221,6 +236,36 @@ impl Error {
             what,
             IncompatibleVersion::new(found),
         )
+    }
+
+    /// The error of a plugin that was never handed out, with what it logged.
+    pub(crate) fn with_logs(mut self, logs: &Logs) -> Self {
+        let logged = Logged {
+            messages: logs.drain(),
+            lost: logs.lost(),
+        };
+        if !logged.messages.is_empty() || logged.lost != Losses::ZERO {
+            self.logs = Some(Box::new(logged));
+        }
+        self
+    }
+
+    /// The `clap.log` messages of a plugin that failed to be made, oldest first: often why it failed. They are
+    /// those of a [`create_plugin`](crate::PluginFactory::create_plugin) that failed, up to and including the
+    /// plugin's `destroy`; every other error has none, as its plugin keeps its own
+    /// ([`Plugin::plugin_logs`]).
+    #[must_use]
+    pub fn plugin_logs(&self) -> &[PluginLog] {
+        self.logs.as_deref().map_or(&[], |logged| &logged.messages)
+    }
+
+    /// The messages of that plugin that [`plugin_logs`](Self::plugin_logs) does not hold, as
+    /// [`Counts::plugin_logs_lost`](crate::Counts::plugin_logs_lost) counts them.
+    #[must_use]
+    pub fn plugin_logs_lost(&self) -> Losses {
+        self.logs
+            .as_deref()
+            .map_or(Losses::ZERO, |logged| logged.lost)
     }
 
     /// What kind of failure it was.

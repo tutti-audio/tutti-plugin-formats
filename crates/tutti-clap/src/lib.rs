@@ -423,21 +423,19 @@
 //!
 //! | Extension | What the plugin gets |
 //! |---|---|
-//! | `clap.log` | its messages are queued for [`Plugin::plugin_logs`] (see below) |
+//! | `clap.log` | its messages are held for [`Plugin::plugin_logs`] (see below) |
 //! | `clap.thread-check` | `is_main_thread` is true on the plugin's main thread (also while that thread holds the role offline, where both answers are true); `is_audio_thread` is true on the thread that holds the plugin's [`AudioThread`], and on the main thread while it holds the role to deactivate |
 //! | `clap.event-registry` | the id of an event space by name: `clap.core` is space 0, and with the drafts, the draft event spaces; any other name answers `false` and `UINT16_MAX` |
 //! | `clap.background-progress` (drafts) | the progress and cancel of a background job |
 //!
-//! **Where a plugin's log goes.** The binding logs nothing itself. A message logged off the audio thread is
-//! a [`PluginLog`] (its [`LogSeverity`] and text), queued per plugin and taken with
-//! [`Plugin::plugin_logs`]; one past [`Host::with_log_capacity`] or [`Host::with_max_message_bytes`], null or
-//! not UTF-8 is counted in [`Counts::plugin_logs_lost`]. A message logged on a thread that holds the role
-//! through [`enter`](Processor::enter) (the audio thread) is never queued, which would allocate: it goes into
-//! the thread's real-time log of [`tutti_rt_log`](https://github.com/tutti-audio/tutti-rt), with the target
-//! `tutti_clap::plugin`, the fields `instance` and `severity` (CLAP's value) and the text cut at 1024 bytes.
-//! The app's audio thread sets that log's level (`tutti_rt_log::set_max_level`; a thread starts at `OFF`, so
-//! without it nothing is kept), flushes it into a ring (`Sender::flush`) after its call, and a control thread
-//! reads each record.
+//! **Where a plugin's log goes.** The binding logs nothing itself. A message, logged from any thread, the
+//! audio thread included, is a [`PluginLog`] (its [`LogSeverity`] and text), held per plugin until the app
+//! takes it with [`Plugin::plugin_logs`], or gets it back from [`Plugin::close`] ([`PluginClosed`]). Logging never
+//! allocates, locks or waits: the slots are allocated with the plugin ([`Host::with_log_capacity`]). One
+//! logged while they are full, or longer than [`LOG_MESSAGE_CAPACITY`], is counted lost, and a null or
+//! non-UTF-8 one refused, both in [`Counts::plugin_logs_lost`]. What a plugin logged while its
+//! [`create_plugin`](PluginFactory::create_plugin) failed is on the error ([`Error::plugin_logs`]). A plugin
+//! that is dropped takes what it still holds with it.
 //!
 //! **What the app must answer** is a host trait: [`HostGui`],
 //! [`HostContextMenu`] and
@@ -818,6 +816,7 @@ mod codec;
 mod completion;
 mod cookie_epoch;
 mod error;
+mod logs;
 mod notifier;
 mod parked;
 mod role_token;
@@ -951,14 +950,15 @@ pub use fixedpoint::{BEATTIME_FACTOR, BeatTime, OutOfFixedRange, SECTIME_FACTOR,
 pub use host::Hover;
 pub use host::{
     DEFAULT_COMMAND_CAPACITY, DEFAULT_FLUSH_CAPACITY, DEFAULT_LOG_CAPACITY,
-    DEFAULT_MAX_MESSAGE_BYTES, Host, HostEvent, LogSeverity, Notices, PluginLog,
+    DEFAULT_MAX_MESSAGE_BYTES, Host, HostEvent, LOG_MESSAGE_CAPACITY, LogSeverity,
+    MAX_LOG_CAPACITY, Notices, PluginLog,
 };
 pub use id::Id;
 #[cfg(feature = "unstable-drafts")]
 pub use plugin::{Activating, Deactivating, Transition, Unfinished};
 pub use plugin::{
-    Active, Audio, AudioThread, Counts, Descriptor, Inactive, InstanceId, Main, Plugin, Processing,
-    Processor, ProcessorCounts, RawInterface, State,
+    Active, Audio, AudioThread, Counts, Descriptor, Inactive, InstanceId, Main, Plugin,
+    PluginClosed, Processing, Processor, ProcessorCounts, RawInterface, State,
 };
 pub use plugin_features::{
     PLUGIN_FEATURE_AMBISONIC, PLUGIN_FEATURE_ANALYZER, PLUGIN_FEATURE_AUDIO_EFFECT,

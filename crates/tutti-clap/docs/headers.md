@@ -258,7 +258,7 @@ from the plugin to the app, and **pull**: the binding records what a plugin call
 | a rescan of audio ports, note ports, parameters | level: the flags ORed in [`Notices`] | the same |
 | `params.clear`, preset results, drafts' undo and transport requests | ordered queue: [`HostEvent`] | [`Plugin::host_events`] |
 | a gui, context-menu or thread-pool request that needs an answer | a trait the app registered: [`HostGui`], [`HostContextMenu`], [`HostThreadPool`] | called by the binding on the thread CLAP names |
-| a log message | ordered queue: [`PluginLog`], or the real-time log of `tutti_rt_log` on the audio thread | [`Plugin::plugin_logs`] |
+| a log message | ordered queue, of fixed slots: [`PluginLog`] | [`Plugin::plugin_logs`], [`Plugin::close`], [`Error::plugin_logs`] |
 
 ### Offering extensions
 
@@ -286,14 +286,12 @@ The extensions whose duty is the binding's own are offered whatever the app says
 `clap.thread-check`, `clap.event-registry` and, with the `unstable-drafts` feature,
 `clap.background-progress`.
 
-- **Logging.** A message from a thread that does not hold the audio-thread role is queued as a [`PluginLog`]
-  (its [`LogSeverity`] and text), and the app takes it with [`Plugin::plugin_logs`]; the binding logs nothing
-  itself. A message past [`Host::with_log_capacity`] or [`Host::with_max_message_bytes`], null or not UTF-8 is
-  counted in [`Counts::plugin_logs_lost`]. A message from a thread inside
-  `process` goes to the real-time log of `tutti_rt_log` instead (the audio thread must not call a
-  subscriber), with the same target and fields and at most 1024 bytes of text. The app's audio thread
-  sets its level with `tutti_rt_log::set_max_level` (a thread starts at `OFF`), flushes it into a ring
-  after its call, and a control thread emits the records. A null or non-UTF-8 message is dropped.
+- **Logging.** A message, from any thread, is held as a [`PluginLog`] (its [`LogSeverity`] and text) in the
+  plugin's ring of fixed slots, and the app takes it with [`Plugin::plugin_logs`]; the binding logs nothing
+  itself, and `clap.log` never allocates, locks or waits. A message past [`Host::with_log_capacity`] or longer
+  than [`LOG_MESSAGE_CAPACITY`] is counted lost, a null or non-UTF-8 one refused
+  ([`Counts::plugin_logs_lost`]). [`Plugin::close`] returns what is still held, the `destroy` included, and a
+  failed [`create_plugin`](PluginFactory::create_plugin) puts what the plugin logged on its error.
 - **Thread checks.** `is_main_thread` is true on the plugin's main thread (also while that thread holds the role
   offline, where both answers are true); `is_audio_thread` is true on the thread that holds the role.
 

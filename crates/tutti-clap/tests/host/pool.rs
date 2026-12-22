@@ -126,48 +126,25 @@ impl HostThreadPool for Concurrent {
     }
 }
 
-/// Runs every task on a thread of its own, which has no role and no scope of the app's, and reports what that
-/// thread logged to its realtime batch.
-struct Elsewhere(Arc<Mutex<Option<Logged>>>);
-
-/// The texts of a pool thread's realtime batch.
-type Logged = Vec<String>;
+/// Runs every task on a thread of its own, which has no role and no scope of the app's.
+struct Elsewhere;
 
 impl HostThreadPool for Elsewhere {
     fn request_exec(&self, _: InstanceId, tasks: u32, task: &(dyn Fn(u32) + Sync)) -> bool {
-        let batch = std::thread::scope(|scope| {
-            scope
-                .spawn(|| {
-                    // The level is per thread: this pool thread logs at it, as the app's would.
-                    tutti_rt_log::set_max_level(tutti_rt_log::LevelFilter::DEBUG);
-                    (0..tasks).for_each(task);
-                    let (mut tx, mut rx) = tutti_rt_log::channel(8);
-                    tx.flush(1, 0);
-                    rx.try_iter()
-                        .filter_map(|r| r.text().map(str::to_owned))
-                        .collect::<Vec<_>>()
-                })
-                .join()
-                .unwrap()
+        std::thread::scope(|scope| {
+            scope.spawn(|| (0..tasks).for_each(task));
         });
-        *self.0.lock().unwrap() = Some(batch);
         true
     }
 }
 
 #[test]
-fn a_plugins_log_from_a_pool_thread_takes_the_realtime_path_like_its_panics() {
-    let reported = Arc::new(Mutex::new(None));
-    let (lib, mut plugin, mut processor) = rig(Elsewhere(Arc::clone(&reported)));
+fn a_plugins_log_from_a_pool_thread_is_taken_like_any_other() {
+    let (lib, mut plugin, mut processor) = rig(Elsewhere);
     block_asking(&lib, &mut plugin, &mut processor, 2, mode::EXEC_LOGS);
     assert_eq!(lib.exec_answer(0), 1);
-    let batch = reported.lock().unwrap().take().unwrap();
-    assert_eq!(
-        plugin.plugin_logs().count(),
-        0,
-        "nothing allocating on a pool thread"
-    );
-    assert_eq!(batch, [LOG_TEXT.to_str().unwrap(); 2]);
+    let texts: Vec<_> = plugin.plugin_logs().map(|log| log.text).collect();
+    assert_eq!(texts, [LOG_TEXT.to_str().unwrap(); 2]);
 }
 
 struct Panicking;

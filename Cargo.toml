@@ -53,7 +53,6 @@ tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "87004
 tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "870049428acf06553fdebe460280c9522e4b7699", version = "0.1.0" }
 tutti-rt-scope = { git = "https://github.com/tutti-audio/tutti-rt", rev = "870049428acf06553fdebe460280c9522e4b7699", version = "0.1.0" }
 tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "870049428acf06553fdebe460280c9522e4b7699", version = "0.1.0" }
-tutti-rt-log = { git = "https://github.com/tutti-audio/tutti-rt", rev = "870049428acf06553fdebe460280c9522e4b7699", version = "0.1.0" }
 tutti-rt-request-flags = { git = "https://github.com/tutti-audio/tutti-rt", rev = "870049428acf06553fdebe460280c9522e4b7699", version = "0.1.0" }
 # Windows' known folders for `SearchEnv::from_process`: Local AppData and Common Program Files.
 known-folders = "1"
@@ -69,6 +68,9 @@ keyboard-types = { version = "0.8.3", default-features = false, features = ["std
 # The clock of the run loop: `web_time::Instant`, which is std's on native targets.
 web-time = "1"
 libloading = "0.8"
+# The fixed-size text slots of a plugin's log ring, and the ring.
+arrayvec = "0.7"
+crossbeam-queue = "0.3.12"
 bitflags = "2"
 rgb = { version = "0.8", default-features = false }
 serde = { version = "1", default-features = false, features = ["derive", "std"] }

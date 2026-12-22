@@ -53,7 +53,7 @@ use crate::ext::tail::PluginTail;
 use crate::ext::timer_support::{PluginTimerSupport, Timers};
 use crate::ext::track_info::{PluginTrackInfo, TrackInfo};
 use crate::ext::voice_info::PluginVoiceInfo;
-use crate::host::{Host, HostEvent, Notices, PluginLog};
+use crate::host::{Host, HostEvent, MAX_LOG_CAPACITY, Notices, PluginLog};
 use crate::parked::Parked;
 use crate::port_activation::ActiveFlags;
 use crate::process::{Flusher, Scratch, run_process};
@@ -777,6 +777,17 @@ impl Inner {
     }
 }
 
+/// What [`Plugin::close`] found when it tore the plugin down.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PluginClosed {
+    /// The `clap.log` messages the app had not taken, oldest first: those the plugin logged while it was
+    /// deactivated and destroyed are among them.
+    pub logs: Vec<PluginLog>,
+    /// The plugin's [`Counts::plugin_logs_lost`], with what was lost while it was destroyed.
+    pub logs_lost: Losses,
+}
+
 impl<S: State> Drop for Plugin<S> {
     fn drop(&mut self) {
         // SAFETY: `inner` is taken once: here, or by `into_inner`, which never runs this drop.
@@ -888,15 +899,15 @@ impl<S: State> Plugin<S> {
         std::iter::from_fn(move || host.block().main.borrow_mut().pop())
     }
 
-    /// The messages the plugin logged through `clap.log` off the realtime threads and the app has not taken,
-    /// oldest first. The iterator drains as it goes, so one that is dropped early leaves the rest queued.
+    /// The messages the plugin logged through `clap.log`, from any thread, and the app has not taken, oldest
+    /// first. The iterator drains as it goes, so one that is dropped early leaves the rest held.
     ///
-    /// The queue holds up to [`Host::with_log_capacity`] messages; one past it, or longer than
-    /// [`Host::with_max_message_bytes`], is counted in [`Counts::plugin_logs_lost`]. A message logged from a
-    /// thread inside `process` is in `tutti_rt_log` instead. The queue goes with the plugin.
+    /// Up to [`Host::with_log_capacity`] messages are held; one past that, or longer than
+    /// [`LOG_MESSAGE_CAPACITY`](crate::LOG_MESSAGE_CAPACITY), is counted in [`Counts::plugin_logs_lost`].
+    /// [`close`](Plugin::close) returns what is still held; a plugin that is dropped takes it with it.
     pub fn plugin_logs(&mut self) -> impl Iterator<Item = PluginLog> + '_ {
         let shared = &self.inner.shared;
-        std::iter::from_fn(move || shared.logs.lock().pop_front())
+        std::iter::from_fn(move || shared.logs.pop())
     }
 
     /// The plugin's counters: cumulative since it was created, never reset on read.
@@ -907,7 +918,7 @@ impl<S: State> Plugin<S> {
             panics: self.inner.shared.main_panicked(),
             busy_calls: self.inner.shared.refused_while_borrowed(),
             host_events_lost: self.inner.shared.commands_lost.get(),
-            plugin_logs_lost: self.inner.shared.logs_lost.get(),
+            plugin_logs_lost: self.inner.shared.logs.lost(),
             flush_events_lost: self.inner.flush_refused.get(),
         }
     }
@@ -937,10 +948,15 @@ impl<S: State> Plugin<S> {
     /// }
     /// # let _ = shut::<tutti_clap::Inactive>;
     /// ```
-    pub fn close(self) -> Result<(), Failed<S>> {
+    pub fn close(self) -> Result<PluginClosed, Failed<S>> {
         let inner = self.into_inner();
+        // The ring outlives the teardown: what the plugin logs while it is destroyed is in it.
+        let shared = Arc::clone(&inner.shared);
         match inner.finish(false) {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(PluginClosed {
+                logs: shared.logs.drain(),
+                logs_lost: shared.logs.lost(),
+            }),
             Err(inner) => Err(Failed::new(
                 Self::wrap(inner),
                 Error::new(
@@ -1588,14 +1604,23 @@ impl Plugin<Inactive> {
             )
         })?;
         let main = MainState::new(host.command_capacity(), stored);
+        if host.log_capacity() > MAX_LOG_CAPACITY {
+            return Err(fail(
+                ErrorKind::InvalidInput,
+                "the log capacity is above MAX_LOG_CAPACITY",
+            ));
+        }
         #[cfg_attr(not(feature = "unstable-drafts"), allow(unused_mut))]
-        let mut shared = Shared::new(InstanceId::next(), host.main.thread());
+        let mut shared = Shared::new(InstanceId::next(), host.main.thread())
+            .with_log_capacity(host.log_capacity());
         #[cfg(feature = "unstable-drafts")]
         {
             shared = shared.with_scratch(host.scratch.clone());
         }
         let shared = Arc::new(shared);
         let block = HostHandle::new(host, Arc::clone(&shared), main);
+        // From here the plugin may log: every failure carries what it did.
+        let failed = |error: Error| error.with_logs(&shared.logs);
         // SAFETY: CLAP makes `create_plugin` thread-safe; the host block outlives the plugin (it is dropped
         // after `destroy`) and `id` is NUL-terminated.
         let raw = unsafe { create(factory.as_ptr(), block.clap_host(), id.as_ptr()) };
@@ -1603,16 +1628,16 @@ impl Plugin<Inactive> {
             // CLAP answers null both for an id the factory does not have and for a plugin it could not make.
             // SAFETY: the factory lives as long as the entry, which the caller borrows.
             if !unsafe { has_plugin(factory, &id) } {
-                return Err(fail(
+                return Err(failed(fail(
                     ErrorKind::NotFound,
                     "the factory has no plugin with this id",
-                ));
+                )));
             }
-            return Err(Error::new(
+            return Err(failed(Error::new(
                 ErrorKind::Refused,
                 "create the plugin",
                 "the factory refused to create the plugin",
-            ));
+            )));
         };
         let destroy = || {
             if let Some(destroy) = plugin.get().destroy {
@@ -1622,35 +1647,35 @@ impl Plugin<Inactive> {
         };
         let Some(init) = plugin.get().init else {
             destroy();
-            return Err(Error::new(
+            return Err(failed(Error::new(
                 ErrorKind::Malformed,
                 "create the plugin",
                 "the plugin has no init",
-            ));
+            )));
         };
         // SAFETY: the plugin's own `init`, on the main thread, right after creation.
         if !unsafe { init(plugin.0.as_ptr()) } {
             destroy();
-            return Err(Error::new(
+            return Err(failed(Error::new(
                 ErrorKind::Refused,
                 "create the plugin",
                 "the plugin's init returned false",
-            ));
+            )));
         }
         // SAFETY: `desc` is the plugin's descriptor, valid while the plugin lives.
         let descriptor = match unsafe { read_descriptor(plugin.get().desc) } {
             Ok(Some(descriptor)) => descriptor,
             Ok(None) => {
                 destroy();
-                return Err(Error::new(
+                return Err(failed(Error::new(
                     ErrorKind::Malformed,
                     "create the plugin",
                     "the plugin has no descriptor",
-                ));
+                )));
             }
             Err(error) => {
                 destroy();
-                return Err(error);
+                return Err(failed(error));
             }
         };
         Ok(Self::wrap(Box::new(Inner {
@@ -2436,7 +2461,7 @@ pub struct Counts {
     /// [`Host::with_max_message_bytes`], or the binding could not read it (a location kind CLAP does not
     /// define, a string that is not UTF-8).
     pub host_events_lost: Losses,
-    /// `clap.log` messages off the realtime threads that [`plugin_logs`](Plugin::plugin_logs) does not hold:
+    /// `clap.log` messages that [`plugin_logs`](Plugin::plugin_logs) does not hold:
     /// `lost` to a full queue or the host's message limit, `refused` for a null or non-UTF-8 message.
     pub plugin_logs_lost: Losses,
     /// Events the plugin pushed that a [`flush`](PluginParams::flush) on the inactive

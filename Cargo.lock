@@ -12,6 +12,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arrayvec"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
+
+[[package]]
 name = "atomic"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -82,6 +88,21 @@ name = "clap-sys"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8506185e2773e968286c74ba5460a278e4c4604a224aef4d2a595383efd7d7c5"
+
+[[package]]
+name = "crossbeam-queue"
+version = "0.3.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03e8bd762f7479489c70ed6c768ddca99d7296857de437a68dcb2a94365b3fae"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-utils"
+version = "0.8.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "equivalent"
@@ -320,12 +341,6 @@ checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
 dependencies = [
  "serde",
 ]
-
-[[package]]
-name = "rtrb"
-version = "0.3.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "342e1478a6e1c839e7405033eabfdc954d4d5dabd39f34e83420a43a95acfb04"
 
 [[package]]
 name = "rustversion"
@@ -663,8 +678,10 @@ dependencies = [
 name = "tutti-clap"
 version = "0.1.0"
 dependencies = [
+ "arrayvec",
  "bitflags",
  "clap-sys",
+ "crossbeam-queue",
  "known-folders",
  "libloading",
  "loom",
@@ -680,7 +697,6 @@ dependencies = [
  "tutti-midi1",
  "tutti-param",
  "tutti-rt-lock",
- "tutti-rt-log",
  "tutti-rt-main-thread",
  "tutti-rt-metrics",
  "tutti-rt-panic",
@@ -756,19 +772,6 @@ name = "tutti-rt-lock"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-rt?rev=870049428acf06553fdebe460280c9522e4b7699#870049428acf06553fdebe460280c9522e4b7699"
 dependencies = [
- "tutti-rt-scope",
-]
-
-[[package]]
-name = "tutti-rt-log"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-rt?rev=870049428acf06553fdebe460280c9522e4b7699#870049428acf06553fdebe460280c9522e4b7699"
-dependencies = [
- "rtrb",
- "tracing",
- "tutti-rt-lock",
- "tutti-rt-metrics",
- "tutti-rt-panic",
  "tutti-rt-scope",
 ]
 

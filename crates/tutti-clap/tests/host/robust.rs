@@ -13,7 +13,6 @@ use tutti_clap::{
 };
 use tutti_clap_test_plugin::{LOG_TEXT, kind, mode, op};
 use tutti_events::{Events, Timed};
-use tutti_rt_log::{LevelFilter, channel};
 use tutti_rt_scope::RealtimeScope;
 use tutti_units::Samples;
 
@@ -39,7 +38,7 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
         .unwrap()
         .create_plugin(&host, INSTRUMENT, None)
         .unwrap();
-    let (plugin, mut processor) = activate(plugin);
+    let (mut plugin, mut processor) = activate(plugin);
     let sysex = [0xF0u8, 0x7D, 0x01, 0xF7];
     let items: Vec<Timed<Event<'_>>> = vec![
         at(
@@ -64,10 +63,9 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
     let mut out = OutEvents::with_capacity(EventCapacity::new(16, 256));
     let quiet = mode::QUIET | mode::PUSH_OUT;
     lib.set_mode(quiet);
-    let (counts, pushed, logged) = std::thread::scope(|scope| {
+    let (counts, pushed) = std::thread::scope(|scope| {
         scope
             .spawn(|| {
-                tutti_rt_log::set_max_level(LevelFilter::DEBUG);
                 let mut audio = start(&mut processor, &lib);
                 // A first block takes the thread's one-time setup out of the counted one.
                 block(&mut audio, FRAMES, &items, Some(&mut out)).unwrap();
@@ -99,10 +97,7 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
                     result
                 });
                 result.unwrap();
-                let (mut tx, mut rx) = channel(8);
-                tx.flush(1, 0);
-                let logged = rx.try_recv().ok().and_then(|r| r.text().map(str::to_owned));
-                (counts, out.len(), logged)
+                (counts, out.len())
             })
             .join()
             .unwrap()
@@ -113,10 +108,11 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
         "the block allocated or freed: {counts:?}"
     );
     assert_eq!(pushed, 5, "the plugin's five events were taken");
+    let logged: Vec<_> = plugin.plugin_logs().map(|log| log.text).collect();
     assert_eq!(
-        logged.as_deref(),
-        LOG_TEXT.to_str().ok(),
-        "the log call ran on the realtime path"
+        logged,
+        [LOG_TEXT.to_str().unwrap()],
+        "the log call in the counted block"
     );
     assert_eq!(
         woken.load(Ordering::SeqCst),

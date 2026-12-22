@@ -3,9 +3,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tutti_clap::{Host, LogSeverity, Requests};
+use tutti_clap::{ErrorKind, Host, LOG_MESSAGE_CAPACITY, LogSeverity, MAX_LOG_CAPACITY, Requests};
 use tutti_clap_test_plugin::{LOG_TEXT, mode, op};
-use tutti_rt_log::{Level, LevelFilter, channel};
 use tutti_units::Losses;
 
 use crate::fixture::{INSTRUMENT, Lib, activate, host, make, make_with};
@@ -146,7 +145,7 @@ fn the_thread_holding_the_audio_role_is_the_audio_thread_and_stays_the_main_thre
 }
 
 #[test]
-fn a_plugin_log_off_the_audio_thread_is_the_plugins_to_be_taken_once() {
+fn a_plugin_log_is_the_plugins_to_be_taken_once() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     // CLAP_LOG_WARNING is 2 (DEBUG 0, INFO 1, WARNING 2, ERROR 3). From the main thread and from another.
@@ -169,7 +168,7 @@ fn a_plugin_log_off_the_audio_thread_is_the_plugins_to_be_taken_once() {
 }
 
 #[test]
-fn a_log_past_the_queue_or_the_message_limit_is_counted_lost() {
+fn a_log_past_the_ring_or_the_slot_is_counted_lost() {
     let lib = Lib::plain();
     let make_with_host = |host: Host| make_with(&lib, &host, INSTRUMENT, None);
     let mut plugin = make_with_host(host().with_log_capacity(2));
@@ -181,68 +180,130 @@ fn a_log_past_the_queue_or_the_message_limit_is_counted_lost() {
     assert_eq!(plugin.counts().plugin_logs_lost, Losses::lost(1));
 
     let lib = Lib::plain();
-    let length = LOG_TEXT.to_bytes().len();
-    for (limit, kept) in [(length, 1), (length - 1, 0)] {
-        let mut plugin = make_with(
-            &lib,
-            &host().with_max_message_bytes(limit),
-            INSTRUMENT,
-            None,
-        );
-        let serial = if kept == 1 { 1 } else { 2 };
-        lib.host_call(serial, op::LOG, 2);
-        assert_eq!(plugin.plugin_logs().count(), kept, "limit {limit}");
-        assert_eq!(
-            plugin.counts().plugin_logs_lost,
-            Losses::lost(1 - kept as u64)
-        );
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    // Kind 3 is the longest a slot holds, kind 4 one byte more.
+    for (kind, kept) in [(3, vec![LOG_MESSAGE_CAPACITY]), (4, vec![])] {
+        lib.set_log(2, kind);
+        lib.host_call(1, op::LOG, 2);
+        let lengths: Vec<_> = plugin.plugin_logs().map(|log| log.text.len()).collect();
+        assert_eq!(lengths, kept, "message kind {kind}");
     }
+    assert_eq!(plugin.counts().plugin_logs_lost, Losses::lost(1));
 }
 
 #[test]
-fn a_plugin_log_during_process_goes_through_the_realtime_log_not_the_queue() {
+fn a_host_with_no_log_slots_counts_every_message_and_one_with_too_many_is_refused() {
     let lib = Lib::plain();
-    let entry = lib.entry();
-    let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
+    let mut plugin = make_with(&lib, &host().with_log_capacity(0), INSTRUMENT, None);
+    lib.host_call(1, op::LOG, 2);
+    assert_eq!(plugin.plugin_logs().count(), 0);
+    assert_eq!(plugin.counts().plugin_logs_lost, Losses::lost(1));
+
+    let error = lib
+        .entry()
+        .plugin_factory()
+        .unwrap()
+        .create_plugin(
+            &host().with_log_capacity(MAX_LOG_CAPACITY + 1),
+            INSTRUMENT,
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+}
+
+#[test]
+fn a_plugin_log_during_process_is_taken_like_any_other() {
+    let lib = Lib::plain();
+    let (mut plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
     lib.set_mode(mode::LOG_IN_PROCESS);
-    tutti_rt_log::set_max_level(LevelFilter::DEBUG);
     {
         let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
         audio.start_processing().unwrap();
         crate::process::run_silent_block(&mut audio);
     }
-    assert_eq!(plugin.plugin_logs().count(), 0);
-    let (mut tx, mut rx) = channel(8);
-    tx.flush(1, 0);
-    let record = rx
-        .try_recv()
-        .expect("the realtime log holds the plugin's message");
-    assert_eq!(record.text(), Some(LOG_TEXT.to_str().unwrap()));
-    assert_eq!(record.level(), Level::WARN);
-    tutti_rt_log::set_max_level(LevelFilter::OFF);
+    let logs: Vec<_> = plugin.plugin_logs().collect();
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].severity, LogSeverity::Warning);
+    assert_eq!(logs[0].text, LOG_TEXT.to_str().unwrap());
+}
+
+#[test]
+fn a_log_from_another_audio_thread_allocates_nothing_kept_or_lost() {
+    let lib = Lib::plain();
+    let mut plugin = make_with(&lib, &host().with_log_capacity(2), INSTRUMENT, None);
+    // Kept, kept, full, too long, null, not UTF-8: every way a message can go.
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let _scope = tutti_rt_scope::RealtimeScope::enter();
+            // The first call takes the plugin's one-time setup out of the count.
+            lib.host_call(1, op::LOG, 0);
+            let ((), counts) = crate::alloc_count::count(|| {
+                for kind in [0, 0, 4, 1, 2] {
+                    lib.set_log(2, kind);
+                    lib.host_call(1, op::LOG, 2);
+                }
+            });
+            assert_eq!((counts.allocs, counts.frees), (0, 0), "{counts:?}");
+        });
+    });
+    assert_eq!(plugin.plugin_logs().count(), 2);
+    let mut lost = Losses::lost(2);
+    lost += Losses::refused(2);
+    assert_eq!(plugin.counts().plugin_logs_lost, lost);
+}
+
+#[test]
+fn what_a_plugin_logs_while_it_fails_to_be_made_is_on_the_error() {
+    let lib = Lib::plain();
+    let entry = lib.entry();
+    let factory = entry.plugin_factory().unwrap();
+    lib.set_mode(mode::LOG_IN_INIT | mode::FAIL_INIT | mode::LOG_IN_DESTROY);
+    let error = factory
+        .create_plugin(&host(), INSTRUMENT, None)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Refused);
+    let texts: Vec<_> = error
+        .plugin_logs()
+        .iter()
+        .map(|l| l.text.as_str())
+        .collect();
+    assert_eq!(texts, [LOG_TEXT.to_str().unwrap(); 2], "init and destroy");
+    assert_eq!(error.plugin_logs_lost(), Losses::ZERO);
+
+    lib.set_log(2, 2);
+    let error = factory
+        .create_plugin(&host(), INSTRUMENT, None)
+        .unwrap_err();
+    assert_eq!(error.plugin_logs().len(), 0);
+    assert_eq!(error.plugin_logs_lost(), Losses::refused(2));
+}
+
+#[test]
+fn close_returns_what_was_not_taken_with_what_the_plugin_logs_while_destroyed() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    lib.host_call(1, op::LOG, 0);
+    assert_eq!(plugin.plugin_logs().count(), 1, "taken before close");
+    lib.host_call(1, op::LOG, 1);
+    lib.set_log(4, 0);
+    lib.set_mode(mode::LOG_IN_DESTROY);
+    let closed = plugin.close().unwrap();
+    let seen: Vec<_> = closed.logs.iter().map(|log| log.severity).collect();
+    assert_eq!(seen, [LogSeverity::Info, LogSeverity::Fatal]);
+    assert_eq!(closed.logs_lost, Losses::ZERO);
 }
 
 /// CLAP's severities: DEBUG 0, INFO 1, WARNING 2, ERROR 3, FATAL 4, HOST_MISBEHAVING 5, PLUGIN_MISBEHAVING 6;
-/// a value past them is no severity CLAP defines and logs as an error.
-const SEVERITIES: [(i32, Level); 10] = [
-    (0, Level::DEBUG),
-    (1, Level::INFO),
-    (2, Level::WARN),
-    (3, Level::ERROR),
-    (4, Level::ERROR),
-    (5, Level::ERROR),
-    (6, Level::ERROR),
-    (7, Level::ERROR),
-    (-1, Level::ERROR),
-    (i32::MAX, Level::ERROR),
-];
+/// a value past them is no severity CLAP defines.
+const SEVERITIES: [i32; 10] = [0, 1, 2, 3, 4, 5, 6, 7, -1, i32::MAX];
 
 #[test]
-fn every_severity_off_the_audio_thread_keeps_claps_meaning() {
+fn every_severity_keeps_claps_meaning() {
     use LogSeverity as S;
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
-    for (severity, _) in SEVERITIES {
+    for severity in SEVERITIES {
         assert_eq!(lib.host_call(1, op::LOG, i64::from(severity)), 0);
     }
     let seen: Vec<_> = plugin.plugin_logs().map(|log| log.severity).collect();
@@ -264,7 +325,7 @@ fn every_severity_off_the_audio_thread_keeps_claps_meaning() {
 }
 
 #[test]
-fn a_log_message_that_is_null_or_not_utf8_is_counted_refused_off_the_audio_thread() {
+fn a_log_message_that_is_null_or_not_utf8_is_counted_refused() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     for (n, kind) in [(1, 1), (2, 2)] {
@@ -273,53 +334,4 @@ fn a_log_message_that_is_null_or_not_utf8_is_counted_refused_off_the_audio_threa
         assert_eq!(plugin.plugin_logs().count(), 0, "message kind {kind}");
         assert_eq!(plugin.counts().plugin_logs_lost, Losses::refused(n));
     }
-}
-
-#[test]
-fn every_severity_on_the_audio_thread_reaches_the_realtime_log_at_its_level() {
-    let lib = Lib::plain();
-    let (mut plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
-    lib.set_mode(mode::LOG_IN_PROCESS);
-    tutti_rt_log::set_max_level(LevelFilter::DEBUG);
-    let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
-    audio.start_processing().unwrap();
-    let (mut tx, mut rx) = channel(32);
-    let mut seen = Vec::new();
-    for (severity, _) in SEVERITIES {
-        lib.set_log(severity, 0);
-        crate::process::run_silent_block(&mut audio);
-        // The realtime log's ring is small: drain it after each block.
-        tx.flush(1, 0);
-        while let Ok(record) = rx.try_recv() {
-            seen.push((record.level(), record.text().map(str::to_owned)));
-        }
-    }
-    let expected: Vec<_> = SEVERITIES
-        .iter()
-        .map(|(_, level)| (*level, Some(LOG_TEXT.to_str().unwrap().to_owned())))
-        .collect();
-    assert_eq!(seen, expected);
-    tutti_rt_log::set_max_level(LevelFilter::OFF);
-}
-
-#[test]
-fn a_log_message_that_is_null_or_not_utf8_is_dropped_on_the_audio_thread_and_the_next_one_arrives()
-{
-    let lib = Lib::plain();
-    let (mut plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
-    lib.set_mode(mode::LOG_IN_PROCESS);
-    tutti_rt_log::set_max_level(LevelFilter::DEBUG);
-    let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
-    audio.start_processing().unwrap();
-    for kind in [1, 2, 0] {
-        lib.set_log(2, kind);
-        crate::process::run_silent_block(&mut audio);
-    }
-    let (mut tx, mut rx) = channel(8);
-    tx.flush(1, 0);
-    let texts: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
-        .map(|r| r.text().map(str::to_owned))
-        .collect();
-    assert_eq!(texts, [Some(LOG_TEXT.to_str().unwrap().to_owned())]);
-    tutti_rt_log::set_max_level(LevelFilter::OFF);
 }

@@ -29,9 +29,7 @@ use clap_sys::ext::context_menu::{CLAP_EXT_CONTEXT_MENU, CLAP_EXT_CONTEXT_MENU_C
 use clap_sys::ext::event_registry::{CLAP_EXT_EVENT_REGISTRY, clap_host_event_registry};
 use clap_sys::ext::gui::CLAP_EXT_GUI;
 use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_host_latency};
-use clap_sys::ext::log::{
-    CLAP_EXT_LOG, CLAP_LOG_DEBUG, CLAP_LOG_INFO, CLAP_LOG_WARNING, clap_host_log, clap_log_severity,
-};
+use clap_sys::ext::log::{CLAP_EXT_LOG, clap_host_log, clap_log_severity};
 use clap_sys::ext::note_name::{CLAP_EXT_NOTE_NAME, clap_host_note_name};
 use clap_sys::ext::note_ports::{CLAP_EXT_NOTE_PORTS, clap_host_note_ports};
 use clap_sys::ext::params::{CLAP_EXT_PARAMS, CLAP_PARAM_RESCAN_ALL, clap_host_params};
@@ -54,7 +52,6 @@ use clap_sys::ext::voice_info::{CLAP_EXT_VOICE_INFO, clap_host_voice_info};
 use clap_sys::host::clap_host;
 use clap_sys::id::clap_id;
 use tutti_param::ParamId;
-use tutti_rt_log::{Level, Value};
 use tutti_rt_request_flags::RequestFlag;
 use tutti_units::Losses;
 
@@ -67,7 +64,7 @@ use crate::ext::preset_load::{PresetLocationOwned, optional_c_text};
 use crate::ext::thread_pool::HostThreadPool;
 use crate::ext::timer_support::Timer;
 use crate::ext::track_info::StoredTrackInfo;
-use crate::host::{Changed, Host, HostEvent, HostExtensions, LogSeverity, Notify, PluginLog};
+use crate::host::{Changed, Host, HostEvent, HostExtensions, LOG_MESSAGE_CAPACITY, Notify};
 use crate::id::Id;
 use crate::shared::{CALLBACK, PARAMS_FLUSH, PROCESS, RESTART, Shared, Word};
 
@@ -75,7 +72,6 @@ use crate::shared::{CALLBACK, PARAMS_FLUSH, PROCESS, RESTART, Shared, Word};
 struct Facts {
     extensions: HostExtensions,
     max_message_bytes: usize,
-    log_capacity: usize,
     audio_rescans: Option<AudioPortsRescan>,
     note_dialects: Option<NoteDialects>,
     thread_pool: Option<Arc<dyn HostThreadPool>>,
@@ -260,7 +256,6 @@ impl HostHandle {
             facts: Facts {
                 extensions: host.extensions,
                 max_message_bytes: host.max_message_bytes(),
-                log_capacity: host.log_capacity(),
                 audio_rescans: host.audio_rescans,
                 note_dialects: host.note_dialects,
                 thread_pool: host.thread_pool.clone(),
@@ -901,11 +896,6 @@ unsafe extern "C" fn is_audio_thread(host: *const clap_host) -> bool {
         .guarded(false, || block.shared.is_audio_thread())
 }
 
-const TARGET: &str = "tutti_clap::plugin";
-
-/// The most bytes of a message the realtime log path reads: the scan for the NUL and for UTF-8 is bounded.
-const REALTIME_LOG_BYTES: usize = 1024;
-
 /// The total length of the C strings `texts` (null counts 0), each scanned up to `cap + 1` bytes: more than
 /// `cap` in all means the command is past the cap.
 ///
@@ -936,91 +926,30 @@ pub(super) unsafe fn bounded_text<'a>(text: *const c_char, cap: usize) -> &'a [u
     unsafe { std::slice::from_raw_parts(text.cast::<u8>(), len) }
 }
 
-fn level_of(severity: clap_log_severity) -> Level {
-    match severity {
-        CLAP_LOG_DEBUG => Level::DEBUG,
-        CLAP_LOG_INFO => Level::INFO,
-        CLAP_LOG_WARNING => Level::WARN,
-        // ERROR, FATAL, HOST_MISBEHAVING, PLUGIN_MISBEHAVING and anything else: `severity` keeps CLAP's value.
-        _ => Level::ERROR,
-    }
-}
-
-/// A plugin's log message as text: strings from a plugin are never repaired, so a message that is not UTF-8
-/// is dropped whole, on the realtime path and off it. A message the realtime scan cut at its cap (`cut`) may
-/// end inside a character, which the cap did and not the plugin: it keeps its valid prefix.
-fn log_text(bytes: &[u8], cut: bool) -> Option<&str> {
-    match std::str::from_utf8(bytes) {
-        Ok(text) => Some(text),
-        Err(e) if cut && e.error_len().is_none() => {
-            std::str::from_utf8(&bytes[..e.valid_up_to()]).ok()
-        }
-        Err(_) => None,
-    }
-}
-
+/// `clap.log`, from any thread, the audio thread included: the message goes into the plugin's ring, or is
+/// counted. Strings from a plugin are never repaired, so one that is not UTF-8 is refused whole. The scan is
+/// bounded, and nothing here allocates.
 unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, msg: *const c_char) {
     // SAFETY: as above.
     let Some(block) = (unsafe { block(host) }) else {
         return;
     };
     block.shared.guarded((), || {
-        if block.shared.is_realtime() {
-            realtime_log(block, severity, msg);
-        } else {
-            queue_log(block, severity, msg);
+        let logs = &block.shared.logs;
+        if msg.is_null() {
+            return logs.refuse();
+        }
+        // SAFETY: the plugin passes a NUL-terminated message; the scan stops at the NUL or one byte past
+        // the most a slot holds.
+        let bytes = unsafe { bounded_text(msg, LOG_MESSAGE_CAPACITY + 1) };
+        if bytes.len() > LOG_MESSAGE_CAPACITY {
+            return logs.lose();
+        }
+        match std::str::from_utf8(bytes) {
+            Ok(text) => logs.push(severity, text),
+            Err(_) => logs.refuse(),
         }
     });
-}
-
-/// A message from a thread inside `process`: into the thread's realtime log, which never allocates.
-fn realtime_log(block: &HostBlock, severity: clap_log_severity, msg: *const c_char) {
-    if msg.is_null() {
-        return;
-    }
-    let level = level_of(severity);
-    // SAFETY: the plugin passes a NUL-terminated message; the scan stops at the NUL or the cap.
-    let bytes = unsafe { bounded_text(msg, REALTIME_LOG_BYTES) };
-    let Some(text) = log_text(bytes, bytes.len() == REALTIME_LOG_BYTES) else {
-        return;
-    };
-    if tutti_rt_log::enabled(level) {
-        tutti_rt_log::log(
-            tutti_rt_log::Record::new(level, TARGET, "plugin log")
-                .with_fields([
-                    ("instance", Value::from(block.shared.id.get())),
-                    ("severity", Value::from(severity)),
-                ])
-                .with_text(text),
-        );
-    }
-}
-
-/// A message from any other thread: queued for [`Plugin::plugin_logs`](crate::Plugin::plugin_logs), or counted.
-fn queue_log(block: &HostBlock, severity: clap_log_severity, msg: *const c_char) {
-    let refused = || block.shared.logs_lost.add(Losses::refused(1));
-    let lost = || block.shared.logs_lost.add(Losses::lost(1));
-    if msg.is_null() {
-        return refused();
-    }
-    let most = block.facts.max_message_bytes;
-    // SAFETY: the plugin passes a NUL-terminated message; the scan stops at the NUL or one byte past the most.
-    let bytes = unsafe { bounded_text(msg, most.saturating_add(1)) };
-    if bytes.len() > most {
-        return lost();
-    }
-    let Some(text) = log_text(bytes, false) else {
-        return refused();
-    };
-    let mut queue = block.shared.logs.lock();
-    if queue.len() < block.facts.log_capacity {
-        queue.push_back(PluginLog {
-            severity: LogSeverity::from_clap(severity),
-            text: text.to_owned(),
-        });
-    } else {
-        lost();
-    }
 }
 
 #[cfg(test)]
@@ -1040,7 +969,10 @@ mod tests {
         assert_eq!(scan(text, 3), b"hel");
         assert_eq!(scan(text, 0), b"");
         let long = CString::new(vec![b'a'; 5000]).unwrap();
-        assert_eq!(scan(&long, REALTIME_LOG_BYTES).len(), REALTIME_LOG_BYTES);
+        assert_eq!(
+            scan(&long, LOG_MESSAGE_CAPACITY).len(),
+            LOG_MESSAGE_CAPACITY
+        );
     }
 
     #[test]

@@ -27,8 +27,12 @@ use crate::plugin::InstanceId;
 /// The default capacity of a plugin's command queue, in commands: [`Host::with_command_capacity`].
 pub const DEFAULT_COMMAND_CAPACITY: usize = 256;
 
-/// The default capacity of a plugin's log queue, in messages: [`Host::with_log_capacity`].
+/// The default capacity of a plugin's log ring, in messages: [`Host::with_log_capacity`].
 pub const DEFAULT_LOG_CAPACITY: usize = 256;
+/// The most messages [`Host::with_log_capacity`] may ask for: the ring is allocated whole.
+pub const MAX_LOG_CAPACITY: usize = 65_536;
+/// The most bytes of one `clap.log` message: a longer one is counted lost.
+pub const LOG_MESSAGE_CAPACITY: usize = 1024;
 
 /// The default most bytes of plugin data one queued command may copy: [`Host::with_max_message_bytes`], 64 KiB.
 pub const DEFAULT_MAX_MESSAGE_BYTES: usize = 64 * 1024;
@@ -195,9 +199,11 @@ impl Host {
     }
 
     /// Sets how many `clap.log` messages each plugin made with this host holds until the app takes them with
-    /// [`plugin_logs`](crate::Plugin::plugin_logs) (the default is [`DEFAULT_LOG_CAPACITY`]). A message logged
-    /// while the queue is full is lost and counted in
-    /// [`plugin_logs_lost`](crate::Counts::plugin_logs_lost).
+    /// [`plugin_logs`](crate::Plugin::plugin_logs) (the default is [`DEFAULT_LOG_CAPACITY`]). Each is a slot of
+    /// [`LOG_MESSAGE_CAPACITY`] bytes, all allocated when the plugin is made, so that logging never allocates:
+    /// the default takes about 256 KiB a plugin. A message logged while the ring is full is lost and counted
+    /// in [`plugin_logs_lost`](crate::Counts::plugin_logs_lost). Above [`MAX_LOG_CAPACITY`],
+    /// [`create_plugin`](crate::PluginFactory::create_plugin) is refused.
     #[must_use]
     pub fn with_log_capacity(mut self, capacity: usize) -> Host {
         self.log_capacity = capacity;
@@ -229,9 +235,8 @@ impl Host {
     ///
     /// The binding always offers `clap.log` and `clap.thread-check`, which carry no duty, and
     /// `clap.event-registry` (and, with the `unstable-drafts` feature, `clap.background-progress`): they are
-    /// not flags. A plugin's log messages are values the app takes with
-    /// [`plugin_logs`](crate::Plugin::plugin_logs); a message logged from a thread inside `process` goes instead
-    /// to the real-time log of `tutti_rt_log`, which the app drains.
+    /// not flags. A plugin's log messages, from any thread, are values the app takes with
+    /// [`plugin_logs`](crate::Plugin::plugin_logs).
     ///
     /// Offering an extension promises the plugin that the app acts on it (it re-reads the parameters after
     /// [`Notices::params`], say). Each call adds to what was offered before.
@@ -481,7 +486,7 @@ bitflags! {
     }
 }
 
-/// One message a plugin logged through `clap.log` from a thread outside `process`, read with
+/// One message a plugin logged through `clap.log`, read with
 /// [`Plugin::plugin_logs`](crate::Plugin::plugin_logs).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]

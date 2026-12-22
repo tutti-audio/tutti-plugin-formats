@@ -431,6 +431,12 @@ pub mod mode {
     pub const BLOCK_DEACTIVATE: u32 = 65536;
     /// The params extension has no `flush`.
     pub const NULL_FLUSH: u32 = 131072;
+    /// The plugin calls the host's `log` in `init`.
+    pub const LOG_IN_INIT: u32 = 262_144;
+    /// The plugin calls the host's `log` in `destroy`.
+    pub const LOG_IN_DESTROY: u32 = 524_288;
+    /// `init` returns false.
+    pub const FAIL_INIT: u32 = 1_048_576;
 }
 
 /// Operations of [`tutti_test_host_call`].
@@ -554,16 +560,35 @@ pub const PLUGIN_COOKIE: usize = 0xC00C_1E00;
 /// The text of the plugin's own log call.
 pub const LOG_TEXT: &CStr = c"hello from the plugin";
 
+/// The length of the long log message (kind 3); kind 4 is one byte longer.
+pub const LONG_LOG: usize = 1024;
+static LONG: [u8; LONG_LOG + 2] = {
+    let mut bytes = [b'a'; LONG_LOG + 2];
+    bytes[LONG_LOG + 1] = 0;
+    bytes
+};
+
 static LOG_SEVERITY: AtomicU32 = AtomicU32::new(CLAP_LOG_WARNING as u32);
 static LOG_KIND: AtomicU32 = AtomicU32::new(0);
 
 /// Sets what `mode::LOG_IN_PROCESS` logs: the severity (any `i32`) and the message, `kind` 0 the text
-/// [`LOG_TEXT`], 1 a null message, 2 a message that is not UTF-8 (`ab\xFFcd`). `op::LOG` takes its severity
-/// from its argument and its message from `kind`.
+/// [`LOG_TEXT`], 1 a null message, 2 a message that is not UTF-8 (`ab\xFFcd`), 3 [`LONG_LOG`] bytes of `a`,
+/// 4 one byte more. `op::LOG` takes its severity from its argument and its message from `kind`.
 #[unsafe(no_mangle)]
 pub extern "C" fn tutti_test_set_log(severity: i32, kind: u32) {
     LOG_SEVERITY.store(severity as u32, Ordering::SeqCst);
     LOG_KIND.store(kind, Ordering::SeqCst);
+}
+
+/// Calls the `log` of `host`, if it has one, as `tutti_test_set_log` chose, when the mode holds `when`.
+unsafe fn log_when(host: *const clap_host, when: u32) {
+    if MODE.load(Ordering::SeqCst) & when == 0 {
+        return;
+    }
+    let ext = unsafe { ((*host).get_extension.unwrap())(host, CLAP_EXT_LOG.as_ptr()) };
+    if let Some(log) = unsafe { ext.cast::<clap_host_log>().as_ref() } {
+        unsafe { log_to_host(log, host, LOG_SEVERITY.load(Ordering::SeqCst) as i32) };
+    }
 }
 
 /// Calls the host's `log` with the message `tutti_test_set_log` chose.
@@ -571,6 +596,8 @@ unsafe fn log_to_host(log: &clap_host_log, host: *const clap_host, severity: i32
     let message = match LOG_KIND.load(Ordering::SeqCst) {
         0 => LOG_TEXT.as_ptr(),
         1 => ptr::null(),
+        3 => LONG[1..].as_ptr().cast(),
+        4 => LONG.as_ptr().cast(),
         _ => c"ab\xFFcd".as_ptr(),
     };
     unsafe { (log.log.unwrap())(host, severity, message) };
@@ -1224,12 +1251,14 @@ unsafe extern "C" fn plugin_init(plugin: *const clap_plugin) -> bool {
     record(r);
     // A plugin reads the track "when the plugin is created".
     unsafe { read_track_info(me.host, me.serial) };
-    true
+    unsafe { log_when(me.host, mode::LOG_IN_INIT) };
+    MODE.load(Ordering::SeqCst) & mode::FAIL_INIT == 0
 }
 
 unsafe extern "C" fn plugin_destroy(plugin: *const clap_plugin) {
     let serial = unsafe { instance(plugin) }.serial;
     drafts::in_destroy(serial);
+    unsafe { log_when(instance(plugin).host, mode::LOG_IN_DESTROY) };
     record(rec(kind::DESTROY, serial));
     HOSTS.lock().unwrap().retain(|(s, _)| *s != serial);
     drop(unsafe { Box::from_raw(plugin.cast_mut().cast::<Instance>()) });

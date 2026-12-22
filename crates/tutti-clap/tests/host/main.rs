@@ -1,7 +1,7 @@
 //! The host binding against `tutti-clap-test-plugin`, an independent CLAP plugin that records what the
 //! host did. Every test loads its own copy of the library, so its globals are the test's alone.
 //!
-//! A few tests set process-global state (`std::panic::set_hook`, `tutti_rt_log::set_max_level`) and leave it
+//! A few tests set process-global state (`std::panic::set_hook`) and leave it
 //! set when they fail: nextest runs each test in a process of its own, as the repository's rules require, so
 //! nothing leaks to another test; `cargo test` would share it, and is not how this suite runs.
 

@@ -2,7 +2,6 @@
 //!
 //! It holds no app-supplied closure or trait object, so dropping it on the audio thread runs no app code.
 
-use std::collections::VecDeque;
 use std::mem;
 #[cfg(feature = "unstable-drafts")]
 use std::sync::atomic::AtomicUsize;
@@ -23,9 +22,9 @@ use crate::ext::audio_ports::AudioPortsRescan;
 use crate::ext::gui::{Closed, GuiNotices, GuiSize};
 use crate::ext::note_ports::NotePortsRescan;
 use crate::ext::params::ParamRescan;
-use crate::host::PluginLog;
 use crate::host::{Changed, Notices, Requests};
 use crate::id::Id;
+use crate::logs::Logs;
 use crate::notifier::Notifier;
 use crate::plugin::InstanceId;
 use crate::port_activation::PortsOff;
@@ -132,10 +131,8 @@ pub(crate) struct Shared {
     /// Whether a call the plugin's bind point ends has reached the plugin: set by those calls, never cleared,
     /// read only by `Plugin::set_bound_value`.
     bind_closed: AtomicBool,
-    /// What the plugin logged off the realtime threads and the app has not taken.
-    pub(crate) logs: Mutex<VecDeque<PluginLog>>,
-    /// Log messages lost (a full queue, or a message over the host's limit) or refused (null, not UTF-8).
-    pub(crate) logs_lost: SharedCounter<Losses>,
+    /// What the plugin logged and the app has not taken.
+    pub(crate) logs: Logs,
     /// The audio ports switched off, between activations.
     pub(crate) ports_off: Mutex<PortsOff>,
     /// The embedding of the created gui (`GUI_*`): the one fact the gui callbacks read from any thread.
@@ -174,6 +171,12 @@ impl std::fmt::Debug for Shared {
 }
 
 impl Shared {
+    /// The same, with a log ring of `capacity` messages ([`new`](Self::new) holds none).
+    pub(crate) fn with_log_capacity(mut self, capacity: usize) -> Self {
+        self.logs = Logs::new(capacity);
+        self
+    }
+
     pub(crate) fn new(id: InstanceId, main: MainThreadId) -> Self {
         let panics = SharedCounter::new();
         Self {
@@ -203,8 +206,7 @@ impl Shared {
             jobs: crate::ext::background_progress::Jobs::default(),
             bind_closed: AtomicBool::new(false),
             ports_off: Mutex::new_initialized(PortsOff::default()),
-            logs: Mutex::new_initialized(VecDeque::new()),
-            logs_lost: SharedCounter::new(),
+            logs: Logs::new(0),
             gui_embedding: AtomicU8::new(GUI_NONE),
             audio_call: AtomicBool::new(false),
             processing: AtomicPtr::new(std::ptr::null_mut()),
