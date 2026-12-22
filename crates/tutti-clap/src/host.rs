@@ -415,7 +415,7 @@ bitflags! {
         /// [`Plugin::timers`](Plugin::timers), read again after [`Changed::TIMERS`].
         const TIMER_SUPPORT = 4096;
         /// `clap.posix-fd-support` (unix only; a no-op elsewhere): watch the descriptors in
-        /// `Plugin::fds` after [`Changed::FDS`], and call `on_fd` when one is ready.
+        /// `Plugin::fds` after [`Changed::FDS`], and call `Plugin::fd_ready` when one is ready.
         const POSIX_FD_SUPPORT = 8192;
         /// `clap.param-hovered/1` (draft): show the parameter [`Notices::hovered`] names.
         #[cfg(feature = "unstable-drafts")]

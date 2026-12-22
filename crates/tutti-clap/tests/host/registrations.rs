@@ -220,6 +220,24 @@ mod fds {
     }
 
     #[test]
+    fn a_ready_descriptor_reaches_the_plugin_only_while_it_is_registered() {
+        let lib = Lib::plain();
+        let mut plugin = make_with(&lib, &timers_host(), INSTRUMENT, None);
+        lib.host_call(1, op::FD_REGISTER, fd(9, READ));
+        let _ = lib.records();
+        assert!(!plugin.fd_ready(5, PosixFdFlags::READ));
+        assert!(plugin.fd_ready(9, PosixFdFlags::READ | PosixFdFlags::ERROR));
+        lib.host_call(1, op::FD_UNREGISTER, fd(9, 0));
+        assert!(!plugin.fd_ready(9, PosixFdFlags::READ));
+        let called: Vec<_> = lib
+            .of_kind(kind::FD)
+            .iter()
+            .map(|r| (r.i[0], r.i[1]))
+            .collect();
+        assert_eq!(called, [(9, 5)]);
+    }
+
+    #[test]
     fn descriptors_are_main_thread_only() {
         let lib = Lib::plain();
         let plugin = make_with(&lib, &timers_host(), INSTRUMENT, None);

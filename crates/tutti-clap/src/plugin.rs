@@ -4,6 +4,8 @@ use std::ffi::{CStr, c_char, c_void};
 use std::fmt;
 use std::marker::PhantomData;
 use std::mem::ManuallyDrop;
+#[cfg(unix)]
+use std::os::fd::RawFd;
 use std::ptr::{self, NonNull};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,7 +45,7 @@ use crate::ext::note_ports::PluginNotePorts;
 use crate::ext::param_indication::PluginParamIndication;
 use crate::ext::params::{Flush, PluginParams};
 #[cfg(unix)]
-use crate::ext::posix_fd_support::{Fds, PluginPosixFdSupport};
+use crate::ext::posix_fd_support::{Fds, PluginPosixFdSupport, PosixFdFlags};
 use crate::ext::preset_load::PluginPresetLoad;
 use crate::ext::remote_controls::PluginRemoteControls;
 use crate::ext::render::PluginRender;
@@ -1181,8 +1183,20 @@ impl<S: Main> Plugin<S> {
         called
     }
 
+    /// Calls the plugin's `on_fd` for `fd`, which has the events `flags` (`[main-thread]`), and answers whether `fd` is
+    /// registered. The plugin is not called for a descriptor it does not have now, so an app may go through a list of
+    /// ready ones it read before the last call.
+    #[cfg(unix)]
+    pub fn fd_ready(&mut self, fd: RawFd, flags: PosixFdFlags) -> bool {
+        let registered = self.fds().iter().any(|&(known, _)| known == fd);
+        if registered && let Some(mut hook) = self.posix_fd_support() {
+            hook.on_fd(fd, flags);
+        }
+        registered
+    }
+
     /// The descriptors the plugin registered and the events it wants, in registration order; the app watches
-    /// them and calls [`posix_fd_support`](Self::posix_fd_support)'s `on_fd` when one is ready. Read it again
+    /// them and calls [`fd_ready`](Self::fd_ready) when one is ready. Read it again
     /// after [`Changed::FDS`](crate::Changed::FDS). The guard holds the table as [`Timers`] does.
     #[cfg(unix)]
     #[must_use]

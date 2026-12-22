@@ -101,6 +101,8 @@ impl<C: Main> PluginPosixFdSupport<'_, C> {
 
     /// Tells the plugin descriptor `fd` has the events `flags` (`on_fd`, `[main-thread]`). The descriptor is
     /// one of [`Plugin::fds`](crate::Plugin::fds); a plugin with no `on_fd` is not called.
+    ///
+    /// [`Plugin::fd_ready`](crate::Plugin::fd_ready) calls it only for a descriptor that is registered.
     pub fn on_fd(&mut self, fd: RawFd, flags: PosixFdFlags) {
         if let Some(call) = self.view.ext().on_fd {
             // SAFETY: the plugin's own function, on the main thread.
