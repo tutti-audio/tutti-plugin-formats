@@ -384,8 +384,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// Sets the parameter's normalized value (`setParamNormalized`).
     ///
     /// The controller must not echo the change to the host through the component handler: a `performEdit` of
-    /// this parameter that arrives during this call is dropped and counted in
-    /// [`Counts::edits_lost`](crate::Counts::edits_lost). A `performEdit` of another parameter (one the
+    /// this parameter that arrives during this call is not an edit and is dropped. A `performEdit` of another parameter (one the
     /// controller moved as a consequence) is the plugin's own edit and is recorded. The host brackets the
     /// values of a parameter that is not automatable with [`begin_edit`](Self::begin_edit) and
     /// [`end_edit`](Self::end_edit).

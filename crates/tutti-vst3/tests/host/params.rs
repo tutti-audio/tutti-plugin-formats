@@ -265,7 +265,7 @@ fn a_controller_that_echoes_the_hosts_value_is_not_an_edit() {
     lib.set_fault(fault::ECHO_EDIT_IN_SET);
     plugin.params().unwrap().set_value(id(7), n(0.5)).unwrap();
     assert_eq!(plugin.take_edits().len(), 0, "the echo is dropped");
-    assert_eq!(plugin.counts().edits_lost.refused, 1, "and counted");
+    assert_eq!(plugin.counts().edits_lost.refused, 0, "and is no loss");
     // Outside a `set_value`, the same call is an edit.
     lib.set_fault(0);
     lib.host_call(host_call::PERFORM_EDIT, 7, 0.5);
@@ -285,7 +285,7 @@ fn the_echo_guard_holds_on_a_thread_that_holds_the_role_through_enter_on_main_th
     let (audio, half) = plugin.enter_on_main_thread(&mut processor).unwrap();
     half.params().unwrap().set_value(id(7), n(0.5)).unwrap();
     assert_eq!(half.take_edits().len(), 0, "the echo is dropped");
-    assert_eq!(half.counts().edits_lost.refused, 1, "and counted");
+    assert_eq!(half.counts().edits_lost.refused, 0, "and is no loss");
     assert_eq!(half.counts().wrong_thread_calls, 0);
     lib.set_fault(0);
     lib.host_call(host_call::PERFORM_EDIT, 7, 0.5);
@@ -632,10 +632,11 @@ fn the_echo_flag_is_back_after_set_value_even_when_it_is_refused() {
     params.set_value(id(7), n(0.25)).unwrap();
     params.set_value(id(7), n(0.75)).unwrap();
     assert_eq!(
-        plugin.counts().edits_lost.refused,
-        2,
+        plugin.take_edits().len(),
+        0,
         "each call dropped its own echo"
     );
+    assert_eq!(plugin.counts().edits_lost.refused, 0);
 }
 
 #[test]

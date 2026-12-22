@@ -614,8 +614,8 @@
 //! `(id, value)` to the audio thread through the bounded queue
 //! ([above](#sending-a-block-its-events-and-changes)), and let the audio thread put it in the next block's
 //! [`in_changes`](Process::in_changes). An edit the app's own
-//! [`set_value`](PluginParams::set_value) provoked (the controller echoing it) is not an edit:
-//! it is dropped and counted in [`Counts::edits_lost`].
+//! [`set_value`](PluginParams::set_value) provoked (the controller echoing it) is not an edit
+//! and is dropped.
 //!
 //! **Restarting.** `deactivate` and `activate` consume the plugin, and the old
 //! [`Processor`] lives on the audio thread. So the app stores the plugin by state, in an
@@ -703,7 +703,7 @@
 //! | [`Counts::busy_calls`] | calls refused because the app held the state they need | a plugin called back from inside an app call, or an app trait was running: the call answered the refusal |
 //! | [`Counts::panics`] | host callbacks that panicked (in app code the callback ran), off the realtime threads | a bug in the app's `notify`, `HostGui` or `HostContextMenu`; the panic never reached C |
 //! | [`Counts::host_events_lost`] | commands the queue could not take (`lost`) | the app polls too rarely, or too small a [`command_capacity`](Host::command_capacity) |
-//! | [`Counts::edits_lost`] | edits the carrier could not take, that were out of range, or that echoed the app's own `set_value` (`refused`) | an unknown parameter id past the slack ([`edit_capacity`](Host::edit_capacity)), or a plugin sending a bad value |
+//! | [`Counts::edits_lost`] | edits the carrier could not take, or that were out of range (`refused`) | an unknown parameter id past the slack ([`edit_capacity`](Host::edit_capacity)), or a plugin sending a bad value |
 //! | [`Counts::menus_lost`] | context menus and menu items refused at the caps (`lost`) | a plugin building more than [`MAX_MENUS`] menus or [`MAX_ITEMS`] items |
 //! | [`Counts::data_requests_lost`] | well-formed data-exchange calls the binding declined | a queue opened while active, over the [limit](DataExchangeLimit), or to a controller that cannot receive |
 //! | [`Counts::malformed_data_calls`] | data-exchange calls that broke the header | a size of 0, a block freed twice, a null argument: the plugin has a bug |

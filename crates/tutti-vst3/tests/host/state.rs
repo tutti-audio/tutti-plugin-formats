@@ -669,6 +669,10 @@ fn a_set_component_state_that_answers_not_implemented_is_fine_and_false_is_refus
         (e.kind(), e.tresult()),
         (ErrorKind::Refused, Some(kResultFalse))
     );
+    assert_eq!(
+        e.reason(),
+        "load the state: the controller refused the component's state (setComponentState)"
+    );
     let calls: Vec<u32> = lib
         .records()
         .iter()
@@ -698,8 +702,27 @@ fn a_component_that_refuses_its_blob_is_not_followed_by_the_controller() {
         .load(&mut [3u8; 4].as_slice(), Some(&mut [4u8; 4].as_slice()))
         .unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Refused);
+    assert_eq!(
+        e.reason(),
+        "load the state: the component refused its state (setState)"
+    );
     assert!(lib.of_kind(kind::CTRL_SET_COMPONENT_STATE).is_empty());
     assert!(lib.of_kind(kind::CTRL_SET_STATE).is_empty());
+}
+
+#[test]
+fn a_controller_that_refuses_its_own_state_is_named() {
+    let (lib, mut plugin) = gain();
+    lib.set_result(call::CTRL_SET_STATE, kResultFalse);
+    let e = plugin
+        .state()
+        .load(&mut [3u8; 4].as_slice(), Some(&mut [4u8; 4].as_slice()))
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Refused);
+    assert_eq!(
+        e.reason(),
+        "load the state: the controller refused its state (setState)"
+    );
 }
 
 #[test]

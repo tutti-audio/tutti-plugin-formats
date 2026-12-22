@@ -360,7 +360,8 @@ impl Processing<'_, '_> {
         run_process(audio.role, &mut audio.guard, block, false)
     }
 
-    /// Flushes parameters without audio (`numChannels` 0 on every bus).
+    /// Flushes parameters without audio (`numChannels` 0 on every bus), whatever sample type the plugin is configured
+    /// for.
     ///
     /// # Errors
     ///
@@ -370,7 +371,18 @@ impl Processing<'_, '_> {
         in_changes: &[crate::param_changes::ParamQueue<'_>],
         out_changes: &mut OutChanges,
     ) -> Result<(), Error> {
-        let block = Process::<f32>::new(Samples::ZERO)
+        match self.audio.role.width {
+            FloatWidth::F32 => self.flush_as::<f32>(in_changes, out_changes),
+            FloatWidth::F64 => self.flush_as::<f64>(in_changes, out_changes),
+        }
+    }
+
+    fn flush_as<F: Float>(
+        &mut self,
+        in_changes: &[crate::param_changes::ParamQueue<'_>],
+        out_changes: &mut OutChanges,
+    ) -> Result<(), Error> {
+        let block = Process::<F>::new(Samples::ZERO)
             .in_changes(in_changes)
             .out_changes(out_changes);
         let audio = &mut *self.audio;

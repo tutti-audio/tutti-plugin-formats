@@ -1061,8 +1061,7 @@ impl IComponentHandlerTrait for Handler {
     unsafe fn performEdit(&self, id: ParamID, value: ParamValue) -> tresult {
         self.on_main(kResultFalse, |st| {
             if st.setting.get() == Some(id) {
-                // The controller echoing the app's own `set_value`: not an edit.
-                self.shared.edits_lost.add(Losses::refused(1));
+                // The controller echoing the app's own `set_value`: not an edit, so nothing is lost.
                 return kResultOk;
             }
             let Some(_) = param_id(id) else {

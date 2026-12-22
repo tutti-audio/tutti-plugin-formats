@@ -1082,8 +1082,7 @@ pub struct Counts {
     /// and [`MAX_ITEMS`](crate::MAX_ITEMS)), and the host's items cut to the cap.
     pub menus_lost: Losses,
     /// The edits the carrier could not take, or the plugin sent out of range. A `performEdit` the controller
-    /// sends while the app's own `set_value` is running (the controller echoing it) is counted here too, and
-    /// is not an edit.
+    /// sends while the app's own `set_value` is running (the controller echoing it) is not an edit and is not counted.
     pub edits_lost: Losses,
     /// The sizes an editor asked for off the main thread ([`Notices::view_resize`](Notices::view_resize))
     /// that were dropped because the cell was held at that moment: the carrier never waits. Those made on a

@@ -347,7 +347,12 @@ fn the_meter_is_written_out_as_a_parameter_change_at_the_blocks_peak() {
 
 #[test]
 fn a_block_may_flush_parameters_without_audio() {
-    let mut rig = rig::<f32>(GAIN_CLASS);
+    flushes_without_audio::<f32>();
+    flushes_without_audio::<f64>();
+}
+
+fn flushes_without_audio<F: tutti_buffers::Float>() {
+    let mut rig = rig::<F>(GAIN_CLASS);
     let mut audio = rig
         .plugin
         .enter_on_main_thread(&mut rig.processor)
@@ -376,7 +381,7 @@ fn a_block_may_flush_parameters_without_audio() {
         "every bus has no channels"
     );
     // The flushed value is what the next block starts from.
-    let mut io = Io::<f32>::new(FRAMES);
+    let mut io = Io::<F>::new(FRAMES);
     gain_block(&mut rig, &mut io, Opts::default());
     assert_eq!(io.out(0, 3), main_in(0, 3) * 0.5);
 }

@@ -167,10 +167,9 @@ const SAVE_REASONS: (&str, &str, &str) = (
     "the writer panicked while the plugin saved its state",
     "the plugin refused to save its state",
 );
-const LOAD_REASONS: (&str, &str, &str) = (
+const LOAD_REASONS: (&str, &str) = (
     "the reader failed while the plugin loaded its state",
     "the reader panicked while the plugin loaded its state",
-    "the plugin refused the state",
 );
 const READ_REASONS: (&str, &str, &str) = (
     LOAD_REASONS.0,
@@ -279,7 +278,7 @@ impl<'a, C: Main> PluginState<'a, C> {
     /// the plugin when `controller` is given and the plugin has no separate controller, or a blob is over
     /// [`MAX_BLOB_LEN`]; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for a reader (the plugin is not called);
     /// [`ErrorKind::Malformed`] when the plugin misuses the stream; [`ErrorKind::Refused`] (or the kind the
-    /// answer names) when the plugin answers anything but `kResultOk` and `kNotImplemented`. The first call to
+    /// answer names) when the plugin answers anything but `kResultOk` and `kNotImplemented`; the reason names the call. The first call to
     /// fail ends the load: a component that refuses its blob is not followed by the controller.
     pub fn load(
         &self,
@@ -298,20 +297,23 @@ impl<'a, C: Main> PluginState<'a, C> {
             None => Vec::new(),
         };
         if !component_bytes.is_empty() {
-            self.replay(&component_bytes, context, |raw| {
+            let refused = "the component refused its state (setState)";
+            self.replay(&component_bytes, context, refused, |raw| {
                 // SAFETY: `[UI-thread & (Initialized | Connected | Setup Done | Activated | Processing)]`, on
                 // the main thread; `raw` is a live stream for the length of the call.
                 unsafe { self.parts.component.setState(raw) }
             })?;
             if let (Some(controller), false) = (self.parts.controller, self.parts.single) {
-                self.replay(&component_bytes, context, |raw| {
+                let refused = "the controller refused the component's state (setComponentState)";
+                self.replay(&component_bytes, context, refused, |raw| {
                     // SAFETY: `[UI-thread & Connected]`, as above.
                     unsafe { controller.setComponentState(raw) }
                 })?;
             }
         }
         if let (Some(controller), false) = (own_controller, controller_bytes.is_empty()) {
-            self.replay(&controller_bytes, context, |raw| {
+            let refused = "the controller refused its state (setState)";
+            self.replay(&controller_bytes, context, refused, |raw| {
                 // SAFETY: `[UI-thread & Connected]`, as above.
                 unsafe { controller.setState(raw) }
             })?;
@@ -319,11 +321,12 @@ impl<'a, C: Main> PluginState<'a, C> {
         Ok(())
     }
 
-    /// Gives `bytes` to one call of the plugin as a stream it reads.
+    /// Gives `bytes` to one call of the plugin as a stream it reads; `refused` is the reason when it refuses them.
     fn replay(
         &self,
         bytes: &[u8],
         context: Option<&StateContext>,
+        refused: &'static str,
         call: impl FnOnce(*mut IBStream) -> tutti_vst3_sys::Steinberg::tresult,
     ) -> Result<(), Error> {
         let op = Call::StateLoad;
@@ -336,7 +339,7 @@ impl<'a, C: Main> PluginState<'a, C> {
         );
         self.parts.shared.close_bind_point();
         let answer = call(stream.as_ptr());
-        stream.finish(op, true, LOAD_REASONS)?;
-        ok_or_not_implemented(op, answer, LOAD_REASONS.2)
+        stream.finish(op, true, (LOAD_REASONS.0, LOAD_REASONS.1, refused))?;
+        ok_or_not_implemented(op, answer, refused)
     }
 }
