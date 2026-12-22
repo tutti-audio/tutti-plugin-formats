@@ -29,8 +29,6 @@ serde = ["dep:serde", "bitflags/serde", "rgb/serde", "tutti-units/serde", "tutti
 
 [dependencies]
 clap-sys.workspace = true
-arrayvec.workspace = true
-crossbeam-queue.workspace = true
 libloading.workspace = true
 bitflags.workspace = true
 rgb.workspace = true
@@ -45,6 +43,7 @@ tutti-ump.workspace = true
 tutti-rt-main-thread.workspace = true
 tutti-rt-panic.workspace = true
 tutti-rt-lock.workspace = true
+tutti-rt-log.workspace = true
 tutti-rt-scope.workspace = true
 tutti-rt-metrics.workspace = true
 tutti-rt-request-flags.workspace = true

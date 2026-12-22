@@ -24,7 +24,7 @@ use crate::ext::note_ports::NotePortsRescan;
 use crate::ext::params::ParamRescan;
 use crate::host::{Changed, Notices, Requests};
 use crate::id::Id;
-use crate::logs::Logs;
+use crate::logs::LogSender;
 use crate::notifier::Notifier;
 use crate::plugin::InstanceId;
 use crate::port_activation::PortsOff;
@@ -131,8 +131,10 @@ pub(crate) struct Shared {
     /// Whether a call the plugin's bind point ends has reached the plugin: set by those calls, never cleared,
     /// read only by `Plugin::set_bound_value`.
     bind_closed: AtomicBool,
-    /// What the plugin logged and the app has not taken.
-    pub(crate) logs: Logs,
+    /// Where `clap.log` sends, from any thread.
+    pub(crate) log: LogSender,
+    /// `clap.log` messages the callback could not read: null, or not UTF-8.
+    pub(crate) logs_refused: SharedCounter<Losses>,
     /// The audio ports switched off, between activations.
     pub(crate) ports_off: Mutex<PortsOff>,
     /// The embedding of the created gui (`GUI_*`): the one fact the gui callbacks read from any thread.
@@ -171,13 +173,8 @@ impl std::fmt::Debug for Shared {
 }
 
 impl Shared {
-    /// The same, with a log ring of `capacity` messages ([`new`](Self::new) holds none).
-    pub(crate) fn with_log_capacity(mut self, capacity: usize) -> Self {
-        self.logs = Logs::new(capacity);
-        self
-    }
-
-    pub(crate) fn new(id: InstanceId, main: MainThreadId) -> Self {
+    /// The state of the instance `id`, whose `clap.log` messages go into `log`.
+    pub(crate) fn new(id: InstanceId, main: MainThreadId, log: LogSender) -> Self {
         let panics = SharedCounter::new();
         Self {
             id,
@@ -206,7 +203,8 @@ impl Shared {
             jobs: crate::ext::background_progress::Jobs::default(),
             bind_closed: AtomicBool::new(false),
             ports_off: Mutex::new_initialized(PortsOff::default()),
-            logs: Logs::new(0),
+            log,
+            logs_refused: SharedCounter::new(),
             gui_embedding: AtomicU8::new(GUI_NONE),
             audio_call: AtomicBool::new(false),
             processing: AtomicPtr::new(std::ptr::null_mut()),
@@ -675,7 +673,7 @@ mod tests {
         std::panic::set_hook(Box::new(|_| {}));
         // SAFETY: the test is the main thread of its own `Shared`.
         let main = unsafe { MainThreadMarker::new_unchecked() }.thread();
-        let shared = Shared::new(InstanceId::next(), main);
+        let shared = Shared::new(InstanceId::next(), main, tutti_rt_log::channel(0).0);
         let during = std::thread::scope(|s| {
             s.spawn(|| frees_during(|| shared.guarded_parked((), || panic!("a pool task panics"))))
                 .join()
@@ -700,7 +698,7 @@ mod tests {
         std::panic::set_hook(Box::new(|_| {}));
         // SAFETY: the test is the main thread of its own `Shared`.
         let main = unsafe { MainThreadMarker::new_unchecked() }.thread();
-        let shared = Shared::new(InstanceId::next(), main);
+        let shared = Shared::new(InstanceId::next(), main, tutti_rt_log::channel(0).0);
         let panics = RING + 2;
         let during = frees_during(|| {
             let _scope = RealtimeScope::enter();

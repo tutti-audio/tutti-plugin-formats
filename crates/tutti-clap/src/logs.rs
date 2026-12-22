@@ -1,61 +1,43 @@
 //! Private: what one plugin logged through `clap.log` and the app has not taken.
 //!
-//! `clap.log` is `[thread-safe]`, and a plugin logs from the audio thread too, so every thread writes into one
-//! ring of fixed-size slots, allocated whole when the plugin is made: writing into it never allocates, locks or
-//! waits for room. A message that does not fit is counted and not written.
+//! `clap.log` is `[thread-safe]`, and a plugin logs from the audio thread too, so every thread sends into one
+//! `tutti_rt_log` ring of fixed-size records, allocated whole when the plugin is made: sending never allocates,
+//! locks or waits for room. A message the ring does not take is counted, and so is one the callback refuses.
 
-use arrayvec::ArrayString;
-use crossbeam_queue::ArrayQueue;
-use tutti_rt_metrics::SharedCounter;
+use std::sync::Arc;
+
+use tutti_rt_log::{Receiver, Sender};
 use tutti_units::Losses;
 
 use crate::host::{LOG_MESSAGE_CAPACITY, LogSeverity, PluginLog};
+use crate::shared::Shared;
 
-struct Slot {
-    severity: i32,
-    text: ArrayString<LOG_MESSAGE_CAPACITY>,
-}
+/// The end of a plugin's log ring its callbacks send into.
+pub(crate) type LogSender = Sender<LogSeverity, LOG_MESSAGE_CAPACITY>;
 
+/// The control side of a plugin's log: the other end of the ring, and the instance whose callback counts what
+/// it refused.
 pub(crate) struct Logs {
-    /// `None` for a capacity of no messages.
-    ring: Option<ArrayQueue<Slot>>,
-    lost: SharedCounter<Losses>,
+    receiver: Receiver<LogSeverity, LOG_MESSAGE_CAPACITY>,
+    shared: Arc<Shared>,
 }
 
 impl Logs {
-    /// A ring of `capacity` messages.
-    pub(crate) fn new(capacity: usize) -> Self {
-        Self {
-            ring: (capacity > 0).then(|| ArrayQueue::new(capacity)),
-            lost: SharedCounter::new(),
-        }
-    }
-
-    /// Writes `text` behind the messages held, or counts it lost: it is longer than a slot, or no slot is free.
-    pub(crate) fn push(&self, severity: i32, text: &str) {
-        let written = self.ring.as_ref().is_some_and(|ring| {
-            ArrayString::from(text).is_ok_and(|text| ring.push(Slot { severity, text }).is_ok())
-        });
-        if !written {
-            self.lose();
-        }
-    }
-
-    pub(crate) fn lose(&self) {
-        self.lost.add(Losses::lost(1));
-    }
-
-    /// Counts a message that could not be read: null, or not UTF-8.
-    pub(crate) fn refuse(&self) {
-        self.lost.add(Losses::refused(1));
+    /// Reads `receiver`, whose [`LogSender`] is the one `shared` holds.
+    pub(crate) fn new(
+        receiver: Receiver<LogSeverity, LOG_MESSAGE_CAPACITY>,
+        shared: Arc<Shared>,
+    ) -> Self {
+        Self { receiver, shared }
     }
 
     /// The oldest message held. It allocates the message's text: for the control side.
     pub(crate) fn pop(&self) -> Option<PluginLog> {
-        let slot = self.ring.as_ref()?.pop()?;
+        let record = self.receiver.try_recv().ok()?;
         Some(PluginLog {
-            severity: LogSeverity::from_clap(slot.severity),
-            text: slot.text.as_str().to_owned(),
+            severity: record.severity(),
+            // Every record of this ring is sent with its text.
+            text: record.text().unwrap_or_default().to_owned(),
         })
     }
 
@@ -63,7 +45,12 @@ impl Logs {
         std::iter::from_fn(|| self.pop()).collect()
     }
 
+    /// The messages the ring had no room or no slot long enough for, lost, and those the callback could not
+    /// read, refused. The ring's `batch_full` is of the logging macros, which this ring is not sent to by.
     pub(crate) fn lost(&self) -> Losses {
-        self.lost.get()
+        let ring = self.receiver.lost();
+        let mut lost = self.shared.logs_refused.get();
+        lost += Losses::lost(ring.ring_full.saturating_add(ring.too_long));
+        lost
     }
 }

@@ -54,6 +54,7 @@ use crate::ext::timer_support::{PluginTimerSupport, Timers};
 use crate::ext::track_info::{PluginTrackInfo, TrackInfo};
 use crate::ext::voice_info::PluginVoiceInfo;
 use crate::host::{Host, HostEvent, MAX_LOG_CAPACITY, Notices, PluginLog};
+use crate::logs::Logs;
 use crate::parked::Parked;
 use crate::port_activation::ActiveFlags;
 use crate::process::{Flusher, Scratch, run_process};
@@ -456,6 +457,8 @@ struct Inner {
     plugin: PluginPtr,
     descriptor: Descriptor,
     shared: Arc<Shared>,
+    /// What the plugin logged and the app has not taken. [`Plugin::close`] reads it after the teardown.
+    logs: Arc<Logs>,
     role: Option<Arc<Role>>,
     /// The adapters of a `flush` on the inactive plugin, and what it refused.
     flusher: Flusher,
@@ -906,8 +909,8 @@ impl<S: State> Plugin<S> {
     /// [`LOG_MESSAGE_CAPACITY`](crate::LOG_MESSAGE_CAPACITY), is counted in [`Counts::plugin_logs_lost`].
     /// [`close`](Plugin::close) returns what is still held; a plugin that is dropped takes it with it.
     pub fn plugin_logs(&mut self) -> impl Iterator<Item = PluginLog> + '_ {
-        let shared = &self.inner.shared;
-        std::iter::from_fn(move || shared.logs.pop())
+        let logs = &self.inner.logs;
+        std::iter::from_fn(move || logs.pop())
     }
 
     /// The plugin's counters: cumulative since it was created, never reset on read.
@@ -918,7 +921,7 @@ impl<S: State> Plugin<S> {
             panics: self.inner.shared.main_panicked(),
             busy_calls: self.inner.shared.refused_while_borrowed(),
             host_events_lost: self.inner.shared.commands_lost.get(),
-            plugin_logs_lost: self.inner.shared.logs.lost(),
+            plugin_logs_lost: self.inner.logs.lost(),
             flush_events_lost: self.inner.flush_refused.get(),
         }
     }
@@ -951,11 +954,11 @@ impl<S: State> Plugin<S> {
     pub fn close(self) -> Result<PluginClosed, Failed<S>> {
         let inner = self.into_inner();
         // The ring outlives the teardown: what the plugin logs while it is destroyed is in it.
-        let shared = Arc::clone(&inner.shared);
+        let logs = Arc::clone(&inner.logs);
         match inner.finish(false) {
             Ok(()) => Ok(PluginClosed {
-                logs: shared.logs.drain(),
-                logs_lost: shared.logs.lost(),
+                logs: logs.drain(),
+                logs_lost: logs.lost(),
             }),
             Err(inner) => Err(Failed::new(
                 Self::wrap(inner),
@@ -1610,17 +1613,18 @@ impl Plugin<Inactive> {
                 "the log capacity is above MAX_LOG_CAPACITY",
             ));
         }
+        let (log, receiver) = tutti_rt_log::channel(host.log_capacity());
         #[cfg_attr(not(feature = "unstable-drafts"), allow(unused_mut))]
-        let mut shared = Shared::new(InstanceId::next(), host.main.thread())
-            .with_log_capacity(host.log_capacity());
+        let mut shared = Shared::new(InstanceId::next(), host.main.thread(), log);
         #[cfg(feature = "unstable-drafts")]
         {
             shared = shared.with_scratch(host.scratch.clone());
         }
         let shared = Arc::new(shared);
+        let logs = Arc::new(Logs::new(receiver, Arc::clone(&shared)));
         let block = HostHandle::new(host, Arc::clone(&shared), main);
         // From here the plugin may log: every failure carries what it did.
-        let failed = |error: Error| error.with_logs(&shared.logs);
+        let failed = |error: Error| error.with_logs(&logs);
         // SAFETY: CLAP makes `create_plugin` thread-safe; the host block outlives the plugin (it is dropped
         // after `destroy`) and `id` is NUL-terminated.
         let raw = unsafe { create(factory.as_ptr(), block.clap_host(), id.as_ptr()) };
@@ -1682,6 +1686,7 @@ impl Plugin<Inactive> {
             plugin,
             descriptor,
             shared,
+            logs,
             role: None,
             flusher,
             flush_refused,

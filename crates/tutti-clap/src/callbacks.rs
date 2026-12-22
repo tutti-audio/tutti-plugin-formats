@@ -52,6 +52,7 @@ use clap_sys::ext::voice_info::{CLAP_EXT_VOICE_INFO, clap_host_voice_info};
 use clap_sys::host::clap_host;
 use clap_sys::id::clap_id;
 use tutti_param::ParamId;
+use tutti_rt_log::Record;
 use tutti_rt_request_flags::RequestFlag;
 use tutti_units::Losses;
 
@@ -64,7 +65,9 @@ use crate::ext::preset_load::{PresetLocationOwned, optional_c_text};
 use crate::ext::thread_pool::HostThreadPool;
 use crate::ext::timer_support::Timer;
 use crate::ext::track_info::StoredTrackInfo;
-use crate::host::{Changed, Host, HostEvent, HostExtensions, LOG_MESSAGE_CAPACITY, Notify};
+use crate::host::{
+    Changed, Host, HostEvent, HostExtensions, LOG_MESSAGE_CAPACITY, LogSeverity, Notify,
+};
 use crate::id::Id;
 use crate::shared::{CALLBACK, PARAMS_FLUSH, PROCESS, RESTART, Shared, Word};
 
@@ -926,7 +929,7 @@ pub(super) unsafe fn bounded_text<'a>(text: *const c_char, cap: usize) -> &'a [u
     unsafe { std::slice::from_raw_parts(text.cast::<u8>(), len) }
 }
 
-/// `clap.log`, from any thread, the audio thread included: the message goes into the plugin's ring, or is
+/// `clap.log`, from any thread, the audio thread included: the message is sent into the plugin's ring, or is
 /// counted. Strings from a plugin are never repaired, so one that is not UTF-8 is refused whole. The scan is
 /// bounded, and nothing here allocates.
 unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, msg: *const c_char) {
@@ -935,20 +938,25 @@ unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, ms
         return;
     };
     block.shared.guarded((), || {
-        let logs = &block.shared.logs;
+        let shared = &block.shared;
+        let refuse = || shared.logs_refused.add(Losses::refused(1));
         if msg.is_null() {
-            return logs.refuse();
+            return refuse();
         }
         // SAFETY: the plugin passes a NUL-terminated message; the scan stops at the NUL or one byte past
-        // the most a slot holds.
+        // the most a record holds.
         let bytes = unsafe { bounded_text(msg, LOG_MESSAGE_CAPACITY + 1) };
         if bytes.len() > LOG_MESSAGE_CAPACITY {
-            return logs.lose();
+            // The cut need not be at a `char` boundary, so the ring is told rather than given the text.
+            return shared.log.count_too_long();
         }
-        match std::str::from_utf8(bytes) {
-            Ok(text) => logs.push(severity, text),
-            Err(_) => logs.refuse(),
-        }
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return refuse();
+        };
+        let severity = LogSeverity::from_clap(severity);
+        let record = Record::new_sized(severity, "tutti_clap", "clap.log");
+        // A full ring has counted the message, and a ring with no receiver has no one left to tell.
+        let _ = shared.log.try_send_text(record, text);
     });
 }
 

@@ -51,6 +51,7 @@ tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "86e
 tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
 tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
 tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
+tutti-rt-log = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
 tutti-rt-scope = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
 tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
 tutti-rt-request-flags = { git = "https://github.com/tutti-audio/tutti-rt", rev = "c90818439e3319179ac7bab0d792039285adb2f2", version = "0.1.0" }
@@ -68,9 +69,6 @@ keyboard-types = { version = "0.8.3", default-features = false, features = ["std
 # The clock of the run loop: `web_time::Instant`, which is std's on native targets.
 web-time = "1"
 libloading = "0.8"
-# The fixed-size text slots of a plugin's log ring, and the ring.
-arrayvec = "0.7"
-crossbeam-queue = "0.3.12"
 bitflags = "2"
 rgb = { version = "0.8", default-features = false }
 serde = { version = "1", default-features = false, features = ["derive", "std"] }

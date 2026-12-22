@@ -12,12 +12,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arrayvec"
-version = "0.7.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
-
-[[package]]
 name = "atomic"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -678,10 +672,8 @@ dependencies = [
 name = "tutti-clap"
 version = "0.1.0"
 dependencies = [
- "arrayvec",
  "bitflags",
  "clap-sys",
- "crossbeam-queue",
  "known-folders",
  "libloading",
  "loom",
@@ -697,6 +689,7 @@ dependencies = [
  "tutti-midi1",
  "tutti-param",
  "tutti-rt-lock",
+ "tutti-rt-log",
  "tutti-rt-main-thread",
  "tutti-rt-metrics",
  "tutti-rt-panic",
@@ -772,6 +765,18 @@ name = "tutti-rt-lock"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-rt?rev=c90818439e3319179ac7bab0d792039285adb2f2#c90818439e3319179ac7bab0d792039285adb2f2"
 dependencies = [
+ "tutti-rt-scope",
+]
+
+[[package]]
+name = "tutti-rt-log"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=c90818439e3319179ac7bab0d792039285adb2f2#c90818439e3319179ac7bab0d792039285adb2f2"
+dependencies = [
+ "crossbeam-queue",
+ "tracing-core",
+ "tutti-rt-metrics",
+ "tutti-rt-panic",
  "tutti-rt-scope",
 ]
 
