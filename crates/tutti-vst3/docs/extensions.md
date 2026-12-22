@@ -292,6 +292,7 @@ for "an answer but `kResultOk`", the kind follows the answer (the `tresult` stay
 List the parameters with their values and their texts:
 
 ```no_run
+use tutti_units::Normalized;
 use tutti_vst3::{Inactive, Plugin};
 
 fn describe(plugin: &mut Plugin<Inactive>) -> Result<Vec<String>, tutti_vst3::Error> {
@@ -299,7 +300,8 @@ fn describe(plugin: &mut Plugin<Inactive>) -> Result<Vec<String>, tutti_vst3::Er
     let mut lines = Vec::new();
     for info in params.iter() {
         let info = info?;
-        let value = params.value(info.id)?;
+        // The controller's answer is unchecked; its text takes a value in `0..=1`.
+        let value = Normalized::clamped(params.value(info.id)?);
         let text = params.value_to_text(info.id, value).unwrap_or_default();
         lines.push(format!("{}: {text} {}", info.title, info.units));
     }
@@ -328,14 +330,14 @@ fn readable(plugin: &mut Plugin<Inactive>) -> Vec<String> {
 # let _ = readable;
 ```
 
-Set a value and read it back:
+Set a value and read it back, as the plugin answers it (it may be outside `0..=1`):
 
 ```no_run
 use tutti_units::Normalized;
 use tutti_param::ParamId;
 use tutti_vst3::{Inactive, Plugin};
 
-fn half(plugin: &mut Plugin<Inactive>, id: ParamId) -> Result<Normalized, tutti_vst3::Error> {
+fn half(plugin: &mut Plugin<Inactive>, id: ParamId) -> Result<f64, tutti_vst3::Error> {
     let mut params = plugin.params().expect("the plugin has an edit controller");
     params.set_value(id, Normalized::new(0.5).unwrap())?;
     params.value(id)

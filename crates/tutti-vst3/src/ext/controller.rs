@@ -366,25 +366,19 @@ impl<'a, C: Main> PluginParams<'a, C> {
         ))
     }
 
-    /// The parameter's current normalized value (`getParamNormalized`).
+    /// The parameter's current normalized value as the controller answers it (`getParamNormalized`): nothing
+    /// checks it, so it may be outside `0..=1` or NaN.
     ///
     /// The header gives no answer for an id the controller does not have (the SDK's answers `0`): use
     /// [`info`](Self::info) to know the id exists.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves; [`ErrorKind::Malformed`] when the plugin's value
-    /// is outside `0..=1` or NaN.
-    pub fn value(&self, id: ParamId) -> Result<Normalized, Error> {
+    /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves.
+    pub fn value(&self, id: ParamId) -> Result<f64, Error> {
         let id = Self::id(Call::ParamsValue, id)?;
         // SAFETY: `[UI-thread & Connected]`, a plain query.
-        let value = unsafe { self.controller.getParamNormalized(id) };
-        Normalized::new(value).ok_or_else(|| {
-            Error::malformed(
-                Call::ParamsValue,
-                "the controller's value is outside 0..=1 or not a number",
-            )
-        })
+        Ok(unsafe { self.controller.getParamNormalized(id) })
     }
 
     /// Sets the parameter's normalized value (`setParamNormalized`).

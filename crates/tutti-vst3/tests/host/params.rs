@@ -221,30 +221,25 @@ fn info_skips_a_malformed_item_it_is_not_looking_for() {
 fn set_value_reaches_the_plugin_and_value_reads_it_back() {
     let (lib, mut plugin) = gain();
     let mut params = plugin.params().unwrap();
-    assert_eq!(params.value(id(7)).unwrap(), n(0.5));
+    assert_eq!(params.value(id(7)).unwrap(), 0.5);
     params.set_value(id(7), n(0.75)).unwrap();
-    assert_eq!(params.value(id(7)).unwrap(), n(0.75));
+    assert_eq!(params.value(id(7)).unwrap(), 0.75);
     let set = lib.of_kind(kind::SET_PARAM_NORMALIZED);
     assert_eq!(set.len(), 1);
     assert_eq!((set[0].a, set[0].y), (7, 0.75));
 }
 
 #[test]
-fn a_value_the_plugin_refuses_is_refused_and_one_out_of_range_is_malformed() {
+fn a_value_the_plugin_refuses_is_refused_and_one_out_of_range_is_read_as_it_is() {
     let (lib, mut plugin) = gain();
     let mut params = plugin.params().unwrap();
     let e = params.set_value(id(1234), n(0.5)).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Refused);
     assert_eq!(call_of(&e), "set a parameter's value");
     lib.set_fault(fault::PARAM_NORMALIZED_NAN);
-    let e = params.value(id(7)).unwrap_err();
-    assert_eq!(e.kind(), ErrorKind::Malformed);
-    assert_eq!(call_of(&e), "read a parameter's value");
+    assert!(params.value(id(7)).unwrap().is_nan());
     lib.set_fault(fault::PARAM_NORMALIZED_OUT_OF_RANGE);
-    assert_eq!(
-        params.value(id(7)).unwrap_err().kind(),
-        ErrorKind::Malformed
-    );
+    assert_eq!(params.value(id(7)).unwrap(), 1.5);
 }
 
 #[test]
@@ -555,7 +550,7 @@ fn the_value_of_an_id_the_controller_does_not_have_is_what_it_answers() {
     );
     assert_eq!(
         params.value(id(1234)).unwrap(),
-        n(0.0),
+        0.0,
         "the test plugin answers 0"
     );
 }
@@ -682,7 +677,7 @@ fn the_views_work_on_a_plugin_that_is_set_up_and_one_that_is_active() {
     let mut plugin = plugin.configure::<f32>(setup()).unwrap();
     assert_eq!(plugin.params().unwrap().iter().len(), 7);
     plugin.params().unwrap().set_value(id(7), n(0.75)).unwrap();
-    assert_eq!(plugin.params().unwrap().value(id(7)).unwrap(), n(0.75));
+    assert_eq!(plugin.params().unwrap().value(id(7)).unwrap(), 0.75);
     plugin
         .state()
         .save_component(&mut Cursor::new(Vec::new()))
@@ -691,7 +686,7 @@ fn the_views_work_on_a_plugin_that_is_set_up_and_one_that_is_active() {
     let mut params = active.plugin.params().unwrap();
     assert_eq!(params.iter().len(), 7);
     params.set_value(id(7), n(0.75)).unwrap();
-    assert_eq!(params.value(id(7)).unwrap(), n(0.75));
+    assert_eq!(params.value(id(7)).unwrap(), 0.75);
     // `getState` is callable while processing (`ivstcomponent.h`).
     let (mut audio, half) = active
         .plugin
