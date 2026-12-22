@@ -142,8 +142,9 @@ impl<'a> PluginFactory<'a> {
     /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) when `plugin_id` holds a NUL, the call
     /// is off the host's thread, `track_info` cannot be given to a plugin (a NUL, a name of 256 bytes or
     /// more, a channel count above `i32::MAX`), or the host's flush capacity needs more memory than there is;
-    /// [`ErrorKind::Refused`](crate::ErrorKind::Refused) when the factory returns no plugin (an id it does not
-    /// know) or the plugin's `init` returns false; [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when
+    /// [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) when the factory returns no plugin and none of its
+    /// descriptors has `plugin_id`; [`ErrorKind::Refused`](crate::ErrorKind::Refused) when it returns no plugin
+    /// for an id it lists, or the plugin's `init` returns false; [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when
     /// the factory has no `create_plugin`, the plugin has no `init` or no descriptor, or its descriptor is
     /// malformed as [`descriptors`](Self::descriptors) says;
     /// [`ErrorKind::Incompatible`](crate::ErrorKind::Incompatible) when the plugin's descriptor has an

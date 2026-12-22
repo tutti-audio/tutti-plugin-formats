@@ -82,7 +82,7 @@ fn every_descriptor_is_valid_unless_the_path_asks_otherwise() {
 }
 
 #[test]
-fn an_unknown_plugin_id_is_refused() {
+fn an_unlisted_plugin_id_is_not_found() {
     let lib = Lib::plain();
     let entry = lib.entry();
     let error = entry
@@ -90,7 +90,25 @@ fn an_unknown_plugin_id_is_refused() {
         .unwrap()
         .create_plugin(&host(), "no.such.plugin", None)
         .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+}
+
+/// `create_plugin` answers null for an unknown id and for a plugin it could not make (plugin-factory.h):
+/// the factory's own list tells them apart.
+#[test]
+fn a_listed_plugin_the_factory_does_not_make_is_refused() {
+    let lib = Lib::plain();
+    lib.set_ids_fault(tutti_clap_test_plugin::ids_fault::CREATE_NULL);
+    let entry = lib.entry();
+    let factory = entry.plugin_factory().unwrap();
+    let error = factory
+        .create_plugin(&host(), INSTRUMENT, None)
+        .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
+    let error = factory
+        .create_plugin(&host(), "no.such.plugin", None)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound);
 }
 
 #[test]

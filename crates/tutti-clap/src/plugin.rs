@@ -159,6 +159,29 @@ unsafe fn optional(s: *const c_char) -> Result<Option<String>, Error> {
         .map_err(utf8_error)
 }
 
+/// Whether a descriptor of `factory` has the id `id`. The ids are compared as bytes, so a descriptor that
+/// [`read_descriptor`] refuses still counts.
+///
+/// # Safety
+///
+/// `factory` is a plugin factory of a loaded library.
+unsafe fn has_plugin(factory: NonNull<clap_plugin_factory>, id: &CStr) -> bool {
+    // SAFETY: the caller's contract.
+    let vtable = unsafe { factory.as_ref() };
+    let (Some(count), Some(get)) = (vtable.get_plugin_count, vtable.get_plugin_descriptor) else {
+        return false;
+    };
+    // SAFETY: the factory's own functions with its own pointer; CLAP makes them thread-safe.
+    (0..unsafe { count(factory.as_ptr()) }).any(|index| {
+        // SAFETY: as above; the descriptor is null or a static of the library.
+        let descriptor = unsafe { get(factory.as_ptr(), index).as_ref() };
+        descriptor.is_some_and(|d| {
+            // SAFETY: a descriptor's id is null or a NUL-terminated static of the library.
+            !d.id.is_null() && unsafe { CStr::from_ptr(d.id) } == id
+        })
+    })
+}
+
 /// # Safety
 ///
 /// `d` is null or a descriptor whose strings are valid for the call.
@@ -1536,6 +1559,14 @@ impl Plugin<Inactive> {
         // after `destroy`) and `id` is NUL-terminated.
         let raw = unsafe { create(factory.as_ptr(), block.clap_host(), id.as_ptr()) };
         let Some(plugin) = NonNull::new(raw.cast_mut()).map(PluginPtr) else {
+            // CLAP answers null both for an id the factory does not have and for a plugin it could not make.
+            // SAFETY: the factory lives as long as the entry, which the caller borrows.
+            if !unsafe { has_plugin(factory, &id) } {
+                return Err(fail(
+                    ErrorKind::NotFound,
+                    "the factory has no plugin with this id",
+                ));
+            }
             return Err(Error::new(
                 ErrorKind::Refused,
                 "create the plugin",
