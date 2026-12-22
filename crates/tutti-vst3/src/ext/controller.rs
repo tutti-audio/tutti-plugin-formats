@@ -1,5 +1,6 @@
 use std::fmt;
 use std::marker::PhantomData;
+use std::ops::RangeInclusive;
 
 use bitflags::bitflags;
 use tutti_param::ParamId;
@@ -509,6 +510,20 @@ impl<'a, C: Main> PluginParams<'a, C> {
                 "the controller's plain value is not finite",
             ))
         }
+    }
+
+    /// The plain values the parameter runs between: the plugin's conversions of the normalized values 0 and 1
+    /// ([`to_plain`](Self::to_plain)), the lesser first. A parameter whose plain value falls as the normalized
+    /// one rises (`plain(0) > plain(1)`) has its ends in order too, so the range says nothing of the direction.
+    ///
+    /// # Errors
+    ///
+    /// As [`to_plain`](Self::to_plain): [`ErrorKind::InvalidInput`] for an id VST 3 reserves;
+    /// [`ErrorKind::Malformed`] when an end is not finite.
+    pub fn plain_range(&self, id: ParamId) -> Result<RangeInclusive<f64>, Error> {
+        let at_min = self.to_plain(id, Normalized::MIN)?;
+        let at_max = self.to_plain(id, Normalized::MAX)?;
+        Ok(at_min.min(at_max)..=at_min.max(at_max))
     }
 
     /// The normalized value of a plain one (`plainParamToNormalized`).

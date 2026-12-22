@@ -211,6 +211,8 @@ pub mod extra_fault {
     pub const NE_COUNT_ABOVE_CAP: u64 = 1 << 59;
     /// `getKeyswitchCount` answers 1048577 (one above the most a host lists).
     pub const KS_COUNT_ABOVE_CAP: u64 = 1 << 60;
+    /// "Phase" falls: its plain value is `360 - normalized * 360`.
+    pub const PHASE_FALLS: u64 = 1 << 61;
 }
 
 /// The values of the `a` of an [`kind::EXTRA_CALL`] record.

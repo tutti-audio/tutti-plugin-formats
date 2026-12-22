@@ -334,6 +334,9 @@ fn plain(id: ParamID, norm: f64) -> f64 {
         param::MODE => (norm * 3.0).round(),
         param::PROGRAM => (norm * 4.0).round(),
         param::BYPASS => norm.round(),
+        param::PHASE if crate::extras::fault(crate::extras::extra_fault::PHASE_FALLS) => {
+            360.0 - norm * 360.0
+        }
         param::PHASE => norm * 360.0,
         _ => norm,
     }

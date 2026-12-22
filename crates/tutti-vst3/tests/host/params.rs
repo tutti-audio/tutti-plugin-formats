@@ -5,7 +5,9 @@ use tutti_units::Normalized;
 use tutti_vst3::{
     Error, ErrorKind, HostEvent, Inactive, KnobMode, ParamFlags, ParamInfo, Plugin, UnitId,
 };
-use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, ext, fault, host_call, kind, param};
+use tutti_vst3_test_plugin::{
+    GAIN_CLASS, INSTRUMENT_CLASS, ext, extra_fault, fault, host_call, kind, param,
+};
 
 use crate::fixture::{Lib, Rig, call_of, make, rig_with_exts};
 
@@ -357,6 +359,23 @@ fn text_the_plugin_gets_wrong_is_malformed_and_text_the_host_cannot_send_is_refu
         ErrorKind::Refused
     );
     assert_eq!(lib.of_kind(kind::GET_PARAM_VALUE_BY_STRING).len(), 1);
+}
+
+#[test]
+fn a_plain_range_is_the_plugins_ends_lesser_first() {
+    let (lib, mut plugin) = gain();
+    let params = plugin.params().unwrap();
+    assert_eq!(params.plain_range(id(7)).unwrap(), 0.0..=2.0);
+    assert_eq!(params.plain_range(id(19)).unwrap(), 0.0..=360.0);
+    // A falling map: plain(0) is 360 and plain(1) is 0.
+    lib.set_extra_fault(extra_fault::PHASE_FALLS);
+    assert_eq!(params.to_plain(id(19), n(0.0)).unwrap(), 360.0);
+    assert_eq!(params.plain_range(id(19)).unwrap(), 0.0..=360.0);
+    lib.set_fault(fault::PLAIN_NOT_FINITE);
+    assert_eq!(
+        params.plain_range(id(7)).unwrap_err().kind(),
+        ErrorKind::Malformed
+    );
 }
 
 #[test]
