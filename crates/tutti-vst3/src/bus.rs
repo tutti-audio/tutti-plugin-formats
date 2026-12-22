@@ -73,7 +73,10 @@ pub struct BusInfo {
     /// In or out.
     pub direction: Direction,
     /// The channel count: audio channels, or the channels of an event bus (16 for a MIDI-like one).
-    pub channels: u32,
+    pub channels: ChannelCount,
+    /// An audio bus's speaker arrangement, as `getBusArrangement` answered it; its channel count is
+    /// [`channels`](Self::channels). `None` for an event bus.
+    pub arrangement: Option<SpeakerMask>,
     /// The bus's name.
     pub name: String,
     /// Main or auxiliary.
@@ -83,22 +86,30 @@ pub struct BusInfo {
 }
 
 impl BusInfo {
-    /// A bus of `channels` channels, main, with no flags.
+    /// A bus of `channels` channels, main, with no flags and no arrangement.
     #[must_use]
     pub fn new(
         media: MediaType,
         direction: Direction,
-        channels: u32,
+        channels: ChannelCount,
         name: impl Into<String>,
     ) -> Self {
         Self {
             media,
             direction,
             channels,
+            arrangement: None,
             name: name.into(),
             kind: BusType::Main,
             flags: BusFlags::empty(),
         }
+    }
+
+    /// The bus's speaker arrangement.
+    #[must_use]
+    pub fn with_arrangement(mut self, arrangement: SpeakerMask) -> Self {
+        self.arrangement = Some(arrangement);
+        self
     }
 
     /// The bus's role.
@@ -172,7 +183,11 @@ impl fmt::Display for BusInfo {
         write!(
             f,
             "{} ({} {}, {}, {} channels)",
-            self.name, self.direction, self.media, self.kind, self.channels
+            self.name,
+            self.direction,
+            self.media,
+            self.kind,
+            self.channels.count()
         )
     }
 }

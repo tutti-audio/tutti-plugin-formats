@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use std::sync::MutexGuard;
-use tutti_buffers::{Float, FloatWidth};
+use tutti_buffers::{ChannelCount, Float, FloatWidth};
 use tutti_param::ParamId;
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadMarker;
@@ -1235,6 +1235,8 @@ impl Inner {
         let Ok(channels) = u32::try_from(raw.channelCount) else {
             return Err(Error::malformed(op, "a bus has a negative channel count"));
         };
+        let channels = ChannelCount::try_from(channels)
+            .map_err(|_| Error::malformed(op, "a bus has more channels than a host can hold"))?;
         let name = text::utf16(&raw.name)
             .ok_or_else(|| Error::malformed(op, "a bus's name has an unpaired surrogate"))?;
         let info = BusInfo::new(media, direction, channels, name)
@@ -1244,15 +1246,20 @@ impl Inner {
                 BusType::Main
             })
             .with_flags(BusFlags::from_bits_retain(raw.flags));
-        if media == MediaType::Audio
-            && self.arrangement(direction, index)?.channels().count() != channels as usize
-        {
+        if media != MediaType::Audio {
+            return Ok(info);
+        }
+        // `getBusInfo` and `getBusArrangement` "should be always return the same information"
+        // (ivstaudioprocessor.h), and the SDK validator fails a plugin whose two channel counts differ
+        // ("channelCount is inconsistent!", testsuite/bus/checkaudiobusarrangement.cpp).
+        let arrangement = self.arrangement(direction, index)?;
+        if arrangement.channels() != channels {
             return Err(Error::malformed(
                 op,
                 "a bus's channel count disagrees with its arrangement",
             ));
         }
-        Ok(info)
+        Ok(info.with_arrangement(arrangement))
     }
 
     fn arrangement(&self, direction: Direction, index: usize) -> Result<SpeakerMask, Error> {
@@ -1313,18 +1320,18 @@ impl Inner {
         let public = BusLayout::new(
             records(false, audio_in.len())?,
             records(true, audio_out.len())?,
-            event_in.iter().map(|b| b.channels).collect(),
-            event_out.iter().map(|b| b.channels).collect(),
+            event_in.iter().map(|b| u32::from(b.channels)).collect(),
+            event_out.iter().map(|b| u32::from(b.channels)).collect(),
         );
         let active_in = active(false, audio_in.len());
         let active_out = active(true, audio_out.len());
         let indexes =
             |flags: &[bool]| -> Vec<usize> { (0..flags.len()).filter(|&i| flags[i]).collect() };
         Ok(Layout {
-            audio_in: audio_in.iter().map(|b| b.channels).collect(),
-            audio_out: audio_out.iter().map(|b| b.channels).collect(),
-            event_in: event_in.iter().map(|b| b.channels).collect(),
-            event_out: event_out.iter().map(|b| b.channels).collect(),
+            audio_in: audio_in.iter().map(|b| u32::from(b.channels)).collect(),
+            audio_out: audio_out.iter().map(|b| u32::from(b.channels)).collect(),
+            event_in: event_in.iter().map(|b| u32::from(b.channels)).collect(),
+            event_out: event_out.iter().map(|b| u32::from(b.channels)).collect(),
             idx_in: indexes(&active_in),
             idx_out: indexes(&active_out),
             active_in,
@@ -1638,6 +1645,89 @@ impl<S: PreActive> Plugin<S> {
         index: usize,
     ) -> Result<SpeakerMask, Error> {
         self.inner.arrangement(direction, index)
+    }
+
+    /// Offers the plugin new arrangements for some of its audio buses, of either direction
+    /// (`setBusArrangements`): the call carries one arrangement per bus, each `changes` names and, for every other
+    /// bus, the one it has now. It never carries an empty arrangement, which crashes some plugins: a bus that
+    /// declares no channels, and that `changes` does not name, is offered [`SpeakerMask::MONO`].
+    ///
+    /// What the plugin did is read back with [`bus_info`](Self::bus_info) or
+    /// [`bus_arrangement`](Self::bus_arrangement), whatever the reply.
+    ///
+    /// # Errors
+    ///
+    /// Before the plugin is offered anything: [`ErrorKind::InvalidInput`] for an empty arrangement in `changes`
+    /// or a bus named twice, [`ErrorKind::NotFound`] for a bus the plugin does not have,
+    /// [`ErrorKind::Refused`] and [`ErrorKind::Malformed`] for a bus whose arrangement cannot be read. Then as
+    /// [`set_bus_arrangements`](Self::set_bus_arrangements).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_vst3::{Direction, Error, Inactive, Plugin, SpeakerMask};
+    /// # fn demo(plugin: &mut Plugin<Inactive>) -> Result<(), Error> {
+    /// plugin.propose_arrangements(&[(Direction::Output, 0, SpeakerMask::MONO)])?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn propose_arrangements(
+        &mut self,
+        changes: &[(Direction, usize, SpeakerMask)],
+    ) -> Result<ProposalReply, Error> {
+        let error = |kind, what| Error::new(Call::SetBusArrangements, kind, what);
+        let buses = |direction| -> Result<Vec<Option<SpeakerMask>>, Error> {
+            let count = self.inner.bus_count(MediaType::Audio, direction)?;
+            if count > MAX_BUSES {
+                return Err(Error::malformed(
+                    Call::BusInfo,
+                    "the component counted more buses than any host supports",
+                ));
+            }
+            Ok(vec![None; count])
+        };
+        let mut inputs = buses(Direction::Input)?;
+        let mut outputs = buses(Direction::Output)?;
+        for &(direction, index, mask) in changes {
+            if mask == SpeakerMask::EMPTY {
+                return Err(error(
+                    ErrorKind::InvalidInput,
+                    "an empty arrangement is never proposed",
+                ));
+            }
+            let list = match direction {
+                Direction::Input => &mut inputs,
+                Direction::Output => &mut outputs,
+            };
+            let slot = list
+                .get_mut(index)
+                .ok_or_else(|| error(ErrorKind::NotFound, "no such audio bus"))?;
+            if slot.replace(mask).is_some() {
+                return Err(error(
+                    ErrorKind::InvalidInput,
+                    "a bus is given two arrangements",
+                ));
+            }
+        }
+        let complete = |direction, list: Vec<Option<SpeakerMask>>| {
+            list.into_iter()
+                .enumerate()
+                .map(|(index, asked)| {
+                    let mask = match asked {
+                        Some(mask) => mask,
+                        None => self.inner.arrangement(direction, index)?,
+                    };
+                    Ok(if mask == SpeakerMask::EMPTY {
+                        SpeakerMask::MONO
+                    } else {
+                        mask
+                    })
+                })
+                .collect::<Result<Vec<_>, Error>>()
+        };
+        let inputs = complete(Direction::Input, inputs)?;
+        let outputs = complete(Direction::Output, outputs)?;
+        self.set_bus_arrangements(&inputs, &outputs)
     }
 
     /// Offers the plugin an arrangement per audio bus (`setBusArrangements`): [`ProposalReply::Accepted`] when

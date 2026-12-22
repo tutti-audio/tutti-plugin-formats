@@ -1,5 +1,6 @@
 //! Bus discovery, arrangements, activation, routing, latency, tail and the presentation latency.
 
+use tutti_buffers::ChannelCount;
 use tutti_units::{Latency, Samples};
 use tutti_vst3::{
     BusFlags, BusType, Direction, ErrorKind, MediaType, ProposalReply, RoutingInfo, SpeakerMask,
@@ -26,9 +27,13 @@ fn the_gain_effects_buses_are_what_the_plugin_declares() {
     assert_eq!(
         inputs
             .iter()
-            .map(|b| (b.name.as_str(), b.channels, b.kind))
+            .map(|b| (b.name.as_str(), b.channels.count(), b.kind))
             .collect::<Vec<_>>(),
         [("Main In", 2, BusType::Main), ("Aux In", 1, BusType::Aux)]
+    );
+    assert_eq!(
+        inputs.iter().map(|b| b.arrangement).collect::<Vec<_>>(),
+        [Some(SpeakerMask::STEREO), Some(SpeakerMask::MONO)]
     );
     assert_eq!(inputs[0].flags, BusFlags::DEFAULT_ACTIVE);
     assert_eq!(inputs[1].flags, BusFlags::empty());
@@ -44,7 +49,7 @@ fn the_gain_effects_buses_are_what_the_plugin_declares() {
         .collect();
     assert_eq!(outputs.len(), 1);
     assert_eq!(
-        (outputs[0].name.as_str(), outputs[0].channels),
+        (outputs[0].name.as_str(), outputs[0].channels.count()),
         ("Main Out", 2)
     );
     assert_eq!(outputs[0].flags, BusFlags::DEFAULT_ACTIVE);
@@ -75,12 +80,13 @@ fn the_instruments_event_buses_carry_sixteen_channels() {
     let notes = plugin
         .bus_info(MediaType::Event, Direction::Input, 0)
         .unwrap();
-    assert_eq!((notes.name.as_str(), notes.channels), ("Notes", 16));
+    assert_eq!((notes.name.as_str(), notes.channels.count()), ("Notes", 16));
+    assert_eq!(notes.arrangement, None, "an event bus has no arrangement");
     assert_eq!(notes.flags, BusFlags::DEFAULT_ACTIVE);
     let out = plugin
         .bus_info(MediaType::Event, Direction::Output, 0)
         .unwrap();
-    assert_eq!((out.name.as_str(), out.channels), ("Notes Out", 16));
+    assert_eq!((out.name.as_str(), out.channels.count()), ("Notes Out", 16));
     assert_eq!(out.flags, BusFlags::empty(), "not active by default");
     assert_eq!(
         plugin
@@ -92,7 +98,8 @@ fn the_instruments_event_buses_carry_sixteen_channels() {
     let audio = plugin
         .bus_info(MediaType::Audio, Direction::Output, 0)
         .unwrap();
-    assert_eq!(audio.channels, 2);
+    assert_eq!(audio.channels, ChannelCount::STEREO);
+    assert_eq!(audio.arrangement, Some(SpeakerMask::STEREO));
 }
 
 #[test]
@@ -214,6 +221,78 @@ fn a_proposal_the_plugin_refuses_or_answers_badly_is_an_error() {
         plugin.set_bus_arrangements(&stereo, &out).unwrap(),
         ProposalReply::Accepted
     );
+}
+
+#[test]
+fn a_proposal_changes_the_named_buses_and_keeps_the_others() {
+    let lib = Lib::new();
+    let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let masks = |plugin: &tutti_vst3::Plugin<tutti_vst3::SetUp>| {
+        [
+            (Direction::Input, 0),
+            (Direction::Input, 1),
+            (Direction::Output, 0),
+        ]
+        .map(|(direction, index)| plugin.bus_arrangement(direction, index).unwrap())
+    };
+    let reply = plugin
+        .propose_arrangements(&[(Direction::Output, 0, SpeakerMask::MONO)])
+        .unwrap();
+    assert_eq!(reply, ProposalReply::Accepted);
+    assert_eq!(
+        masks(&plugin),
+        [SpeakerMask::STEREO, SpeakerMask::MONO, SpeakerMask::MONO]
+    );
+    let sent = lib.of_kind(kind::SET_BUS_ARRANGEMENTS);
+    // Two inputs and one output, each with an arrangement: the first of each is recorded.
+    assert_eq!(
+        sent.iter().map(|r| (r.a, r.b, r.y)).collect::<Vec<_>>(),
+        [(2 | 1 << 16, 0b11, f64::from(1u32 << 19))]
+    );
+    let refused = [
+        (
+            vec![(Direction::Input, 0, SpeakerMask::EMPTY)],
+            ErrorKind::InvalidInput,
+        ),
+        (
+            vec![(Direction::Input, 2, SpeakerMask::MONO)],
+            ErrorKind::NotFound,
+        ),
+        (
+            vec![(Direction::Output, 1, SpeakerMask::MONO)],
+            ErrorKind::NotFound,
+        ),
+        (
+            vec![(Direction::Input, 0, SpeakerMask::MONO); 2],
+            ErrorKind::InvalidInput,
+        ),
+    ];
+    let _ = lib.records();
+    for (changes, kind) in refused {
+        let error = plugin.propose_arrangements(&changes).unwrap_err();
+        assert_eq!(error.kind(), kind, "{changes:?}");
+    }
+    assert!(lib.of_kind(kind::SET_BUS_ARRANGEMENTS).is_empty());
+}
+
+#[test]
+fn a_bus_of_no_channels_is_never_offered_an_empty_arrangement() {
+    let lib = Lib::new();
+    lib.set_exts(ext::CONNECTION_POINT | ext::EMPTY_ARRANGEMENTS);
+    let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    plugin
+        .set_bus_arrangements(
+            &[SpeakerMask::STEREO, SpeakerMask::EMPTY],
+            &[SpeakerMask::STEREO],
+        )
+        .unwrap();
+    let aux = |plugin: &tutti_vst3::Plugin<tutti_vst3::SetUp>| {
+        plugin.bus_arrangement(Direction::Input, 1).unwrap()
+    };
+    assert_eq!(aux(&plugin), SpeakerMask::EMPTY);
+    let reply = plugin.propose_arrangements(&[]).unwrap();
+    assert_eq!(reply, ProposalReply::Accepted);
+    assert_eq!(aux(&plugin), SpeakerMask::MONO);
 }
 
 #[test]

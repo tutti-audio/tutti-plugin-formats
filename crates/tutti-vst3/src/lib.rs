@@ -1061,6 +1061,7 @@ mod param_changes;
 mod plugin;
 mod process;
 mod search;
+mod speakers;
 mod stream;
 
 pub use audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput, SilenceFlags};
@@ -1266,6 +1267,7 @@ pub use process::{
     OutChanges, OutChangesIter, OutEvents, OutEventsIter, Process, ProcessMode, ProcessSetup, Tail,
 };
 pub use search::{BUNDLE_EXTENSION, Level, Os, SearchEnv, SearchPath, search_paths};
+pub use speakers::TryFromChannelMapError;
 
 pub use bus::BusFlags;
 pub use error::{Error, ErrorKind, Failed};

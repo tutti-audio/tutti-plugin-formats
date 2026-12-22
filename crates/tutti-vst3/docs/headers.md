@@ -415,6 +415,11 @@ chose other arrangements: read them back with
 [`bus_arrangement`](Plugin::bus_arrangement), and propose again or accept them). An
 arrangement whose channel count differs from its bus's channels cannot be activated.
 
+[`propose_arrangements`](Plugin::propose_arrangements) changes only the buses it names and offers every other
+bus the arrangement it has, never an empty one. [`BusInfo`] carries an audio bus's arrangement, and a
+[`SpeakerMask`] converts to and from a [`ChannelMap`](tutti_buffers::ChannelMap), which names the speaker each
+channel feeds.
+
 ### Examples
 
 Activate the buses the plugin flags active by default, then list the audio inputs:
@@ -427,7 +432,7 @@ plugin.activate_default_buses()?;
 for (index, bus) in plugin.buses(MediaType::Audio, Direction::Input)?.enumerate() {
     // A bus the plugin could not describe is this item's `Err`; the next one is read.
     match bus {
-        Ok(bus) => println!("input {index}: {} ({} channels)", bus.name, bus.channels),
+        Ok(bus) => println!("input {index}: {} ({} channels)", bus.name, bus.channels.count()),
         Err(error) => eprintln!("input {index}: {error}"),
     }
 }

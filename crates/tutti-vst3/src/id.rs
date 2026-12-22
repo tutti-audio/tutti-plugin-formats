@@ -247,7 +247,9 @@ impl fmt::Debug for InterfaceId {
 ///
 /// The bits in ascending order are the channels in order. The binding names only [`EMPTY`](Self::EMPTY),
 /// [`LEFT`](Self::LEFT), [`MONO`](Self::MONO) and [`STEREO`](Self::STEREO); any other arrangement is its bits,
-/// from `from_bits`. A mask of 0 is no speaker.
+/// from `from_bits`. A mask of 0 is no speaker. A mask and a
+/// [`ChannelMap`](tutti_buffers::ChannelMap) convert into each other (`From` and `TryFrom`), which is how to read
+/// which speaker each channel feeds.
 ///
 /// # Examples
 ///

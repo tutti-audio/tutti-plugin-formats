@@ -1,5 +1,6 @@
 //! The text of the plain data types, and the conversions of the ids.
 
+use tutti_buffers::ChannelCount;
 use tutti_param::ParamId;
 use tutti_units::Normalized;
 use tutti_vst3::{
@@ -69,7 +70,12 @@ fn a_class_names_its_kind_by_its_sub_categories() {
 
 #[test]
 fn a_bus_a_channel_a_mask_and_a_parameter_print_what_names_them() {
-    let bus = BusInfo::new(MediaType::Audio, Direction::Input, 2, "Main In");
+    let bus = BusInfo::new(
+        MediaType::Audio,
+        Direction::Input,
+        ChannelCount::STEREO,
+        "Main In",
+    );
     assert_eq!(bus.to_string(), "Main In (input audio, main, 2 channels)");
     assert_eq!(BusChannel::new(3).to_string(), "channel 3");
     assert_eq!(SpeakerMask::STEREO.to_string(), "0x3");
