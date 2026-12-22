@@ -182,6 +182,19 @@ impl From<SurroundChannel> for Speaker {
     }
 }
 
+impl TryFrom<Speaker> for SurroundChannel {
+    type Error = Speaker;
+
+    /// The channel of a speaker, or the speaker back when CLAP has no channel for it.
+    fn try_from(speaker: Speaker) -> Result<Self, Speaker> {
+        CHANNELS
+            .iter()
+            .find(|&&(.., s)| s == speaker)
+            .map(|&(c, ..)| c)
+            .ok_or(speaker)
+    }
+}
+
 impl SurroundChannel {
     /// The channel's bit in a [`ChannelMask`].
     #[must_use]

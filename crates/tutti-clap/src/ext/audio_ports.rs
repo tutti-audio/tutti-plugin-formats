@@ -17,6 +17,7 @@ use clap_sys::ext::audio_ports::{
 };
 use clap_sys::ext::surround::CLAP_PORT_SURROUND;
 use clap_sys::id::CLAP_INVALID_ID;
+use tutti_buffers::ChannelCount;
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::{View, Walk, field};
@@ -254,7 +255,7 @@ pub struct AudioPortInfo {
     /// The port's flags.
     pub flags: AudioPortFlags,
     /// The number of channels.
-    pub channel_count: u32,
+    pub channel_count: ChannelCount,
     /// What the port carries; `None` is unspecified (arbitrary audio).
     pub port_type: Option<PortType>,
     /// The port whose buffer this one may share, for in-place processing.
@@ -271,8 +272,12 @@ pub(crate) const EMPTY_INFO: clap_audio_port_info = clap_audio_port_info {
 };
 
 impl AudioPortInfo {
+    /// Whether a port is active before the host has said anything: "Audio ports are initially in the active state
+    /// after creating the plugin instance" (audio-ports-activation.h).
+    pub const DEFAULT_ACTIVE: bool = true;
+
     /// Reads what the plugin wrote; [`ErrorKind::Malformed`] when the id is
-    /// `CLAP_INVALID_ID` or a string is not UTF-8.
+    /// `CLAP_INVALID_ID`, a string is not UTF-8 or the port has more channels than a [`ChannelCount`] holds.
     pub(crate) fn read(raw: &clap_audio_port_info) -> Result<AudioPortInfo, Error> {
         let malformed = |what| Error::malformed("read an audio port", what);
         // SAFETY: a plugin's `port_type` is null or a NUL-terminated string it keeps for the call.
@@ -282,7 +287,8 @@ impl AudioPortInfo {
             id: Id::new(raw.id).ok_or_else(|| malformed("a port id is CLAP_INVALID_ID"))?,
             name: field(&raw.name).ok_or_else(|| malformed("a port name is not UTF-8"))?,
             flags: AudioPortFlags::from_bits_retain(raw.flags),
-            channel_count: raw.channel_count,
+            channel_count: ChannelCount::try_from(raw.channel_count)
+                .map_err(|_| malformed("a port has more channels than a host can hold"))?,
             port_type,
             in_place_pair: Id::new(raw.in_place_pair),
         })
@@ -307,7 +313,10 @@ impl AudioPortInfo {
 /// # use tutti_clap::{Inactive, Plugin};
 /// use tutti_clap::Direction;
 ///
-/// fn main_output_channels(plugin: &mut Plugin<Inactive>) -> Result<Option<u32>, tutti_clap::Error> {
+/// # use tutti_clap::tutti_buffers::ChannelCount;
+/// fn main_output_channels(
+///     plugin: &mut Plugin<Inactive>,
+/// ) -> Result<Option<ChannelCount>, tutti_clap::Error> {
 ///     let Some(ports) = plugin.audio_ports() else {
 ///         return Ok(None);
 ///     };
@@ -340,7 +349,7 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
     ///
     /// An item is an [`ErrorKind::Malformed`] error when the plugin has no
     /// `get` or answers false for an index below its count, a port's id is `CLAP_INVALID_ID`, a string
-    /// is not UTF-8, or the port is a second one flagged [`IS_MAIN`](AudioPortFlags::IS_MAIN) in this
+    /// is not UTF-8, a port has more than `u16::MAX` channels, or the port is a second one flagged [`IS_MAIN`](AudioPortFlags::IS_MAIN) in this
     /// direction (audio-ports.h: at most one main port per direction). The walk continues after an error.
     #[must_use]
     pub fn ports(&self, direction: Direction) -> AudioPortInfos<'_, 'a, C> {
@@ -362,8 +371,8 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::NotFound`] when the plugin has no such port;
-    /// [`ErrorKind::Malformed`] when the plugin has no `get`, the port's id is `CLAP_INVALID_ID` or a
-    /// string is not UTF-8.
+    /// [`ErrorKind::Malformed`] when the plugin has no `get`, the port's id is `CLAP_INVALID_ID`, a
+    /// string is not UTF-8 or the port has more than `u16::MAX` channels.
     ///
     /// # Examples
     ///
@@ -374,7 +383,7 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
     /// # fn demo(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
     /// if let Some(ports) = plugin.audio_ports() {
     ///     if let Ok(port) = ports.port(0, Direction::Input) {
-    ///         println!("{}: {} channels", port.name, port.channel_count);
+    ///         println!("{}: {} channels", port.name, port.channel_count.count());
     ///     }
     /// }
     /// # Ok(())

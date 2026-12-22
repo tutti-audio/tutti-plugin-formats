@@ -3,6 +3,8 @@ use std::iter::FusedIterator;
 use std::marker::PhantomData;
 
 use bitflags::bitflags;
+use tutti_buffers::ChannelCount;
+
 use clap_sys::ext::note_ports::{
     CLAP_EXT_NOTE_PORTS, CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_MIDI,
     CLAP_NOTE_DIALECT_MIDI_MPE, CLAP_NOTE_DIALECT_MIDI2, CLAP_NOTE_PORTS_RESCAN_ALL,
@@ -124,6 +126,11 @@ pub struct NotePortInfo {
     pub preferred_dialect: NoteDialect,
     /// The displayable name.
     pub name: String,
+}
+
+impl NotePortInfo {
+    /// The channels of every note port: a note's channel is "0..15, same as MIDI1 Channel Number" (events.h).
+    pub const CHANNELS: ChannelCount = ChannelCount::from_count(16);
 }
 
 /// The note ports a plugin describes (`clap_plugin_note_ports`).

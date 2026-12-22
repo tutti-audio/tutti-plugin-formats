@@ -670,7 +670,7 @@
 //! | Type | Crate | Made with |
 //! |---|---|---|
 //! | `SampleRate`, `Samples`, `Frame`, `ParamId`, `Seconds` | [`tutti_units`] | `SampleRate::new(48_000.0)` (an `Option`), `Samples::new(64)` |
-//! | `MaxBlock`, `ChannelCount`, `Planes`, `PlanesMut` | [`tutti_buffers`] | `MaxBlock::new(Samples::new(512))`; `ChannelCount::try_from(port.channel_count)` from a port scan (it has no `new`; `STEREO`, `from_count(u16)` and `clamped(usize)` exist too); `PlanesMut::new(&mut data, channels)` (planar: one plane per channel, back to back) |
+//! | `MaxBlock`, `ChannelCount`, `Planes`, `PlanesMut` | [`tutti_buffers`] | `MaxBlock::new(Samples::new(512))`; `port.channel_count` from a port scan is one (it has no `new`; `STEREO`, `from_count(u16)` and `clamped(usize)` exist too); `PlanesMut::new(&mut data, channels)` (planar: one plane per channel, back to back) |
 //! | `Events`, `Timed` | [`tutti_events`] | an event stream over a block's length ([`Process::in_events`]) |
 //! | `MainThreadMarker` | [`tutti_rt_main_thread`] | `MainThreadMarker::new()` on the main thread |
 //!
@@ -811,6 +811,7 @@ mod busy;
 #[cfg(feature = "unstable-drafts")]
 mod call_scope;
 mod callbacks;
+mod channel_map;
 mod codec;
 mod completion;
 mod cookie_epoch;

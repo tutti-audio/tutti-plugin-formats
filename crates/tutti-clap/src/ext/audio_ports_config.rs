@@ -9,6 +9,8 @@ use clap_sys::ext::audio_ports_config::{
     clap_plugin_audio_ports_config, clap_plugin_audio_ports_config_info,
 };
 
+use tutti_buffers::ChannelCount;
+
 use crate::error::{Error, ErrorKind};
 use crate::ext::audio_ports::{AudioPortInfo, Direction, EMPTY_INFO, PortType};
 use crate::ext::{View, Walk, field};
@@ -21,7 +23,7 @@ use crate::plugin::{Inactive, Main, PluginPtr};
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MainPort {
     /// The main port's channel count.
-    pub channel_count: u32,
+    pub channel_count: ChannelCount,
     /// What it carries; `None` is unspecified.
     pub port_type: Option<PortType>,
 }
@@ -81,7 +83,12 @@ fn main_port(
         )
     })?;
     Ok(Some(MainPort {
-        channel_count: channels,
+        channel_count: ChannelCount::try_from(channels).map_err(|_| {
+            Error::malformed(
+                "read an audio ports configuration",
+                "a main port has more channels than a host can hold",
+            )
+        })?,
         port_type,
     }))
 }
@@ -95,7 +102,8 @@ impl<'a> PluginAudioPortsConfig<'a, Inactive> {
     /// # Errors
     ///
     /// An item is an [`ErrorKind::Malformed`] error when the plugin has no `get` or answers false for an
-    /// index below its count, an id is `CLAP_INVALID_ID`, or a string is not UTF-8.
+    /// index below its count, an id is `CLAP_INVALID_ID`, a string is not UTF-8, or a main port has more than
+    /// `u16::MAX` channels.
     ///
     /// The walk continues after an `Err` item: the next item is still read, so a caller that wants every
     /// readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the first with `?`.
@@ -227,15 +235,21 @@ impl FusedIterator for Configs<'_, '_> {}
 /// ```no_run
 /// # use tutti_clap::{Inactive, Plugin};
 /// use tutti_clap::Direction;
+/// use tutti_clap::tutti_buffers::ChannelCount;
 ///
-/// fn selected_main_output(plugin: &mut Plugin<Inactive>) -> Result<Option<u32>, tutti_clap::Error> {
+/// fn selected_main_output(
+///     plugin: &mut Plugin<Inactive>,
+/// ) -> Result<Option<ChannelCount>, tutti_clap::Error> {
 ///     let Some(info) = plugin.audio_ports_config_info() else {
 ///         return Ok(None);
 ///     };
 ///     let Some(config) = info.current_config() else {
 ///         return Ok(None);
 ///     };
-///     Ok(info.port(config, 0, Direction::Output).ok().map(|port| port.channel_count))
+///     Ok(info
+///         .port(config, 0, Direction::Output)
+///         .ok()
+///         .map(|port| port.channel_count))
 /// }
 /// # let _ = selected_main_output;
 /// ```

@@ -128,9 +128,8 @@ deactivated first. The view carries `[main-thread]` calls and is `!Send`.
 ### Building the buffers
 
 `process` takes one buffer per port, positional (input slot `i` is input port `i`), planar, with the port's
-channel count. [`AudioPortInfo::channel_count`] is a bare `u32`, and the buffer types take a
-[`ChannelCount`](tutti_buffers::ChannelCount) (which has no `new`: it has `STEREO`, `from_count`, `clamped` and
-`TryFrom<u32>`), so the scan feeds the buffers like this:
+channel count. [`AudioPortInfo::channel_count`] is the [`ChannelCount`](tutti_buffers::ChannelCount) the buffer
+types take, so the scan feeds the buffers like this:
 
 ```no_run
 use tutti_clap::Direction;
@@ -148,8 +147,7 @@ fn output_buffers(
     ports
         .ports(Direction::Output)
         .map(|port| {
-            let count = port?.channel_count;
-            let channels = ChannelCount::try_from(count).map_err(|_| format!("{count} channels"))?;
+            let channels = port?.channel_count;
             Ok((channels, vec![0.0; channels.count() * frames]))
         })
         .collect()
@@ -167,6 +165,9 @@ does this for inputs and outputs.
 [`PortType::Surround`] or [`PortType::Ambisonic`] for the ports whose channel layout comes from the
 [`surround`](#surround-extension) and [`ambisonic`](#ambisonic-extension) extensions. `None` is
 "unspecified": arbitrary audio. A name CLAP does not define reads as [`PortType::Other`].
+
+[`Plugin::port_channel_map`] puts the port type and what the extensions say together as a
+[`ChannelMap`](tutti_buffers::ChannelMap), and [`ConfigurationRequest::from_channel_map`] asks for one.
 
 [`AudioPortInfo::in_place_pair`] names the port of the other direction whose buffer this port may share
 (`None` is `CLAP_INVALID_ID`: no sharing), so a plugin that can process in place says so there. A port's
@@ -207,7 +208,7 @@ fn print_ports(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
             let port = port?;
             println!(
                 "{direction} {}: {} ({} ch, {:?}, in place with {:?})",
-                port.id, port.name, port.channel_count, port.port_type, port.in_place_pair,
+                port.id, port.name, port.channel_count.count(), port.port_type, port.in_place_pair,
             );
         }
     }
@@ -309,6 +310,7 @@ then to scan the list again once [`Notices::changed`] holds
 ### Examples
 
 ```no_run
+use tutti_clap::tutti_buffers::ChannelCount;
 use tutti_clap::{Inactive, Plugin};
 
 /// Selects the first configuration with a stereo main output, if the plugin has one.
@@ -318,7 +320,7 @@ fn select_stereo(plugin: &mut Plugin<Inactive>) -> Result<bool, tutti_clap::Erro
     };
     for config in configs.configs() {
         let config = config?;
-        if config.main_output.as_ref().is_some_and(|main| main.channel_count == 2) {
+        if config.main_output.as_ref().is_some_and(|main| main.channel_count == ChannelCount::STEREO) {
             configs.select(config.id)?;
             return Ok(true);
         }

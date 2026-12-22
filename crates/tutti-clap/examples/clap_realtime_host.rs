@@ -78,9 +78,7 @@ impl Shape {
                 return Err("this example takes at most one port per direction".into());
             }
             if let Some(port) = found.next() {
-                let count = port?.channel_count;
-                *slot =
-                    Some(ChannelCount::try_from(count).map_err(|_| format!("{count} channels"))?);
+                *slot = Some(port?.channel_count);
             }
         }
         Ok(shape)

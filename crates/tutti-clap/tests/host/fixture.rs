@@ -275,6 +275,11 @@ impl Lib {
         }
     }
 
+    /// The port type every audio port declares: 0 stereo (the default), 1 mono, 2 surround, 3 ambisonic, 4 none.
+    pub(crate) fn set_port_type(&self, port_type: u32) {
+        self.call_u32(b"tutti_test_set_port_type\0", port_type);
+    }
+
     /// Which answers of the plugin's audio-ports extension break a rule (`ports_fault` bits).
     pub(crate) fn set_ports_fault(&self, bits: u32) {
         self.call_u32(b"tutti_test_set_ports_fault\0", bits);

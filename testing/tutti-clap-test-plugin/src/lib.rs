@@ -91,7 +91,7 @@ use clap_sys::ext::ambisonic::{
 };
 use clap_sys::ext::audio_ports::clap_host_audio_ports;
 use clap_sys::ext::audio_ports::{
-    CLAP_AUDIO_PORT_IS_MAIN, CLAP_AUDIO_PORT_SUPPORTS_64BITS, CLAP_EXT_AUDIO_PORTS,
+    CLAP_AUDIO_PORT_IS_MAIN, CLAP_AUDIO_PORT_SUPPORTS_64BITS, CLAP_EXT_AUDIO_PORTS, CLAP_PORT_MONO,
     CLAP_PORT_STEREO, clap_audio_port_info, clap_plugin_audio_ports,
 };
 use clap_sys::ext::audio_ports_activation::{
@@ -754,6 +754,15 @@ pub extern "C" fn tutti_test_set_port_shape(channels: u32, input_pair: u64) {
     PORT_INPUT_PAIR.store(input_pair, Ordering::SeqCst);
 }
 
+/// The port type every audio port declares: 0 stereo, 1 mono, 2 surround, 3 ambisonic, 4 none.
+static PORT_TYPE: AtomicU32 = AtomicU32::new(0);
+
+/// Sets the port type every audio port declares: 0 stereo (the default), 1 mono, 2 surround, 3 ambisonic, 4 none.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_port_type(port_type: u32) {
+    PORT_TYPE.store(port_type, Ordering::SeqCst);
+}
+
 /// Sets the [`ports_fault`] bits.
 #[unsafe(no_mangle)]
 pub extern "C" fn tutti_test_set_ports_fault(bits: u32) {
@@ -1296,7 +1305,13 @@ fn port_info(id: u32, flags: u32, pair: u32, info: &mut clap_audio_port_info) {
     }
     info.flags = flags;
     info.channel_count = PORT_CHANNELS.load(Ordering::SeqCst);
-    info.port_type = CLAP_PORT_STEREO.as_ptr();
+    info.port_type = match PORT_TYPE.load(Ordering::SeqCst) {
+        1 => CLAP_PORT_MONO.as_ptr(),
+        2 => CLAP_PORT_SURROUND.as_ptr(),
+        3 => CLAP_PORT_AMBISONIC.as_ptr(),
+        4 => ptr::null(),
+        _ => CLAP_PORT_STEREO.as_ptr(),
+    };
     info.in_place_pair = pair;
 }
 

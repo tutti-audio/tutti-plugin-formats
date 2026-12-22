@@ -2,10 +2,13 @@
 //! each call is allowed.
 
 use clap_sys::ext::surround::CLAP_EXT_SURROUND;
+use tutti_buffers::{
+    AmbisonicFormat, AmbisonicOrder, ChannelCount, ChannelMap, MAX_CHANNELS, SoundSystem,
+};
 use tutti_clap::{
     AmbisonicConfig, AmbisonicNormalization, AmbisonicOrdering, AudioPortFlags, AudioPortInfo,
     ChannelMask, ConfigurationRequest, Direction, ErrorKind, Id, NoteDialect, NoteDialects,
-    NotePortInfo, PortDetails, PortType, SampleSize, speaker_arrangement,
+    NotePortInfo, Plugin, PortDetails, PortType, SampleSize, speaker_arrangement,
 };
 use tutti_clap_test_plugin::{ext, fault, kind};
 
@@ -75,7 +78,7 @@ fn audio_ports_are_described_as_the_plugin_declared_them() {
             info.id,
             info.name.clone(),
             info.flags,
-            info.channel_count,
+            info.channel_count.count(),
             info.port_type.clone(),
             info.in_place_pair,
         )
@@ -192,7 +195,7 @@ fn port_configurations_are_listed_selected_and_read_back() {
     for main in [&stereo.main_input, &stereo.main_output] {
         let main = main.as_ref().expect("a main port");
         assert_eq!(
-            (main.channel_count, &main.port_type),
+            (main.channel_count.count(), &main.port_type),
             (2, &Some(PortType::Stereo))
         );
     }
@@ -201,7 +204,7 @@ fn port_configurations_are_listed_selected_and_read_back() {
     assert_eq!(mono.main_input, None, "has_main_input is false");
     let mono_out = mono.main_output.as_ref().expect("a main output");
     assert_eq!(
-        (mono_out.channel_count, &mono_out.port_type),
+        (mono_out.channel_count.count(), &mono_out.port_type),
         (1, &Some(PortType::Mono))
     );
     assert!(walk.next().is_none());
@@ -217,7 +220,7 @@ fn port_configurations_are_listed_selected_and_read_back() {
     let info = plugin.audio_ports_config_info().unwrap();
     assert_eq!(info.current_config(), Some(id(200)));
     let port = info.port(id(200), 0, Direction::Output).unwrap();
-    assert_eq!((port.id, port.channel_count), (id(2), 1));
+    assert_eq!((port.id, port.channel_count), (id(2), ChannelCount::MONO));
     assert_eq!(port.port_type, Some(PortType::Mono));
     assert_eq!(
         info.port(id(200), 0, Direction::Input).unwrap_err().kind(),
@@ -392,6 +395,8 @@ fn note_ports_are_described_as_the_plugin_declared_them() {
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     let ports = plugin.note_ports().unwrap();
     assert_eq!(ports.ports(Direction::Input).len(), 1);
+    // MIDI's 16 channels (events.h: "0..15").
+    assert_eq!(NotePortInfo::CHANNELS.count(), 16);
     let fields = |info: &NotePortInfo| {
         (
             info.id,
@@ -694,4 +699,82 @@ fn the_stable_id_is_used_when_the_plugin_answers_both_ids() {
             .is_channel_mask_supported(ChannelMask::FL | ChannelMask::FR)
             .unwrap()
     );
+}
+
+#[test]
+fn a_ports_channel_map_is_read_from_its_type_and_the_extension_that_says_more() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    let ambix =
+        |order| ChannelMap::Ambisonic(AmbisonicFormat::ambix(AmbisonicOrder::new(order).unwrap()));
+    let discrete = |count| ChannelMap::Discrete(ChannelCount::from_count(count));
+    // (port type, channels, map): 0 stereo, 1 mono, 2 surround, 3 ambisonic, 4 none.
+    let cases = [
+        (0, 2, ChannelMap::STEREO),
+        (0, 3, discrete(3)),
+        (1, 1, ChannelMap::MONO),
+        (1, 2, discrete(2)),
+        // The plugin's surround map is FL, FR.
+        (2, 2, ChannelMap::STEREO),
+        (3, 4, ambix(1)),
+        (3, 9, ambix(2)),
+        (3, 5, discrete(5)),
+        (4, 2, discrete(2)),
+    ];
+    for (port_type, channels, map) in cases {
+        lib.set_port_type(port_type);
+        lib.set_port_shape(channels, u64::MAX);
+        assert_eq!(
+            plugin.port_channel_map(Direction::Output, 0).unwrap(),
+            map,
+            "type {port_type}, {channels} channels"
+        );
+    }
+    // A surround or ambisonic port of a plugin without the extension is channels and no more.
+    lib.set_exts(ext::AUDIO_PORTS, 0);
+    for (port_type, channels) in [(2, 2), (3, 4)] {
+        lib.set_port_type(port_type);
+        lib.set_port_shape(channels, u64::MAX);
+        let map = plugin.port_channel_map(Direction::Output, 0).unwrap();
+        assert_eq!(map, discrete(channels as u16));
+    }
+    lib.set_exts(0, 0);
+    let error = plugin.port_channel_map(Direction::Output, 0).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unsupported);
+    lib.set_exts(ext::ALL, 0);
+    lib.set_port_type(0);
+    lib.set_port_shape(2, u64::MAX);
+}
+
+#[test]
+fn a_port_with_more_channels_than_a_count_holds_is_malformed() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    let read = |plugin: &mut Plugin| plugin.audio_ports().unwrap().port(0, Direction::Output);
+    lib.set_port_shape(65_535, u64::MAX);
+    assert_eq!(
+        read(&mut plugin).unwrap().channel_count,
+        ChannelCount::from_count(u16::MAX)
+    );
+    lib.set_port_shape(65_536, u64::MAX);
+    assert_eq!(read(&mut plugin).unwrap_err().kind(), ErrorKind::Malformed);
+    lib.set_port_shape(2, u64::MAX);
+}
+
+#[test]
+fn a_request_made_from_a_map_reaches_the_plugin_as_that_map() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    let five_one = ChannelMap::from(SoundSystem::Surround51);
+    let mut surround = [0; MAX_CHANNELS];
+    let request =
+        ConfigurationRequest::from_channel_map(Direction::Output, 0, &five_one, &mut surround)
+            .unwrap();
+    let _ = lib.records();
+    let configurable = plugin.configurable_audio_ports().unwrap();
+    let _ = configurable.can_apply_configuration(&[request]).unwrap();
+    let records = lib.of_kind(kind::CONFIG_REQUEST);
+    let sent: Vec<_> = records.iter().map(|r| (r.i[2], r.i[4])).collect();
+    // Six channels, and the bytes FL FR FC LFE SL SR (0 to 3, 9, 10), packed low byte first.
+    assert_eq!(sent, [(6, 0x0A09_0302_0100)]);
 }

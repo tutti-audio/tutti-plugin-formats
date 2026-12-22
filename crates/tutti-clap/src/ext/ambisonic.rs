@@ -170,6 +170,29 @@ impl AmbisonicConfig {
     }
 }
 
+/// The configuration that says a format's ordering and scaling, or the format back when CLAP has none for it
+/// (Furse-Malham scaling).
+impl TryFrom<AmbisonicFormat> for AmbisonicConfig {
+    type Error = AmbisonicFormat;
+
+    fn try_from(format: AmbisonicFormat) -> Result<Self, AmbisonicFormat> {
+        use tutti_buffers::{AmbisonicNormalization as N, AmbisonicOrdering as O};
+        let ordering = match format.ordering() {
+            O::FuMa => AmbisonicOrdering::FuMa,
+            O::Acn => AmbisonicOrdering::Acn,
+        };
+        let normalization = match format.normalization() {
+            N::MaxN => AmbisonicNormalization::MaxN,
+            N::Sn3d => AmbisonicNormalization::Sn3d,
+            N::N3d => AmbisonicNormalization::N3d,
+            N::Sn2d => AmbisonicNormalization::Sn2d,
+            N::N2d => AmbisonicNormalization::N2d,
+            N::FuMa => return Err(format),
+        };
+        Ok(Self::new(ordering, normalization))
+    }
+}
+
 /// The ambisonic format of a plugin's ports (`clap_plugin_ambisonic`).
 ///
 /// Taken with [`Plugin::ambisonic`](crate::Plugin::ambisonic). Both methods are `[main-thread]` and

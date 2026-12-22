@@ -53,10 +53,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
         ports
             .ports(direction)
-            .map(|port| {
-                let count = port?.channel_count;
-                ChannelCount::try_from(count).map_err(|_| format!("{count} channels").into())
-            })
+            .map(|port| Ok(port?.channel_count))
             .collect()
     };
     let inputs = channels(Direction::Input)?;
