@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::fmt;
 use std::io::{Read, Seek, Write};
@@ -67,6 +67,83 @@ impl UnitInfo {
     pub fn with_program_list(mut self, program_list: Option<ProgramListId>) -> Self {
         self.program_list = program_list;
         self
+    }
+}
+
+/// The units as a tree, to resolve the path of a unit: collected from [`PluginUnits::units`], so the plugin is
+/// read once for any number of lookups. The empty tree (a plugin with no `IUnitInfo`) has the root alone.
+///
+/// Of two units with one id the first is kept.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::{UnitId, UnitInfo, UnitTree};
+///
+/// let voices = UnitId::new(1).unwrap();
+/// let tree: UnitTree = [
+///     UnitInfo::new(UnitId::ROOT, "Synth"),
+///     UnitInfo::new(voices, "Voices").with_parent(Some(UnitId::ROOT)),
+/// ]
+/// .into_iter()
+/// .collect();
+/// assert_eq!(tree.path(voices)?, ["Voices"]);
+/// assert!(tree.path(UnitId::ROOT)?.is_empty());
+/// # Ok::<(), tutti_vst3::Error>(())
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UnitTree {
+    units: HashMap<UnitId, UnitInfo>,
+}
+
+impl FromIterator<UnitInfo> for UnitTree {
+    fn from_iter<I: IntoIterator<Item = UnitInfo>>(units: I) -> Self {
+        let mut tree = Self::default();
+        for unit in units {
+            tree.units.entry(unit.id).or_insert(unit);
+        }
+        tree
+    }
+}
+
+impl UnitTree {
+    /// The names of the units from the root's child down to `unit`, outermost first. The root is the component
+    /// itself (`IUnitInfo`), so its name, the plugin's own and optional, is not part of a path, and its path is
+    /// empty.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::NotFound`] when the tree has no unit `unit` other than the root; [`ErrorKind::Malformed`]
+    /// when a unit on the way up has a parent the tree does not have or none at all, or the parents loop.
+    pub fn path(&self, unit: UnitId) -> Result<Vec<&str>, Error> {
+        let mut path = Vec::new();
+        if unit == UnitId::ROOT {
+            return Ok(path);
+        }
+        let mut at = self.units.get(&unit).ok_or_else(|| {
+            Error::new(
+                Call::Units,
+                ErrorKind::NotFound,
+                "the plugin has no unit with this id",
+            )
+        })?;
+        // A chain longer than the tree has a unit twice.
+        for _ in 0..self.units.len() {
+            path.push(at.name.as_str());
+            match at.parent {
+                Some(UnitId::ROOT) => {
+                    path.reverse();
+                    return Ok(path);
+                }
+                Some(parent) => {
+                    at = self.units.get(&parent).ok_or_else(|| {
+                        units_malformed("a unit's parent is a unit the plugin does not have")
+                    })?;
+                }
+                None => return Err(units_malformed("a unit other than the root has no parent")),
+            }
+        }
+        Err(units_malformed("a unit's parents loop"))
     }
 }
 

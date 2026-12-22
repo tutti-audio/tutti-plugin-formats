@@ -1234,7 +1234,7 @@ pub use ext::unit::values::{
 };
 pub use ext::unit::{
     MAX_PROGRAM_DATA_LEN, PluginProgramData, PluginUnitData, PluginUnits, ProgramInfo,
-    ProgramListInfo, UnitInfo,
+    ProgramListInfo, UnitInfo, UnitTree,
 };
 pub use factory::{
     Cardinality, Category, ClassInfo, Factory, FactoryInfo, InfoSource, PLUG_TYPE_ANALYZER,

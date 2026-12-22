@@ -6,6 +6,7 @@ use tutti_midi1::channel_voice::NoteNumber;
 use tutti_vst3::{
     BusChannel, Direction, Error, ErrorKind, Inactive, MediaType, PRESET_ATTRIBUTE_INSTRUMENT,
     PRESET_ATTRIBUTE_STYLE, Plugin, ProgramInfo, ProgramListId, ProgramListInfo, UnitId, UnitInfo,
+    UnitTree,
 };
 use tutti_vst3_test_plugin::{
     GAIN_CLASS, INSTRUMENT_CLASS, extra_call, extra_ext, extra_fault, kind,
@@ -62,6 +63,43 @@ fn the_units_are_the_tree_the_plugin_describes() {
     assert_eq!(all[3].parent, Some(unit(1)));
     assert_eq!(view.unit(unit(2)).unwrap().name, "Keys");
     assert_eq!(view.unit(unit(9)).unwrap_err().kind(), ErrorKind::NotFound);
+}
+
+/// ivstunits.h: the root is the component itself, and a unit's `parentUnitId` makes the tree.
+#[test]
+fn a_units_path_is_the_names_from_the_roots_child_down() {
+    let (_lib, mut plugin) = gain();
+    let tree: UnitTree = units(&mut plugin).into_iter().map(Result::unwrap).collect();
+    assert_eq!(tree.path(unit(3)).unwrap(), ["Strings", "Soft"]);
+    assert_eq!(tree.path(unit(2)).unwrap(), ["Keys"]);
+    assert!(tree.path(UnitId::ROOT).unwrap().is_empty());
+    assert_eq!(tree.path(unit(9)).unwrap_err().kind(), ErrorKind::NotFound);
+}
+
+#[test]
+fn a_tree_with_a_loop_or_a_missing_parent_has_no_path() {
+    let child = |id, parent| UnitInfo::new(unit(id), "U").with_parent(Some(unit(parent)));
+    let tree: UnitTree = [
+        child(1, 2),
+        child(2, 1),
+        child(3, 9),
+        UnitInfo::new(unit(4), "Loose"),
+        child(5, 3),
+        // A second unit with the id 1 is not the unit 1.
+        child(1, 0),
+    ]
+    .into_iter()
+    .collect();
+    for id in 1..=5 {
+        assert_eq!(
+            tree.path(unit(id)).unwrap_err().kind(),
+            ErrorKind::Malformed,
+            "unit {id}"
+        );
+    }
+    let empty = UnitTree::default();
+    assert!(empty.path(UnitId::ROOT).unwrap().is_empty());
+    assert_eq!(empty.path(unit(1)).unwrap_err().kind(), ErrorKind::NotFound);
 }
 
 #[test]
