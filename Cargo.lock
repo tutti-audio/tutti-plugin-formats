@@ -651,7 +651,7 @@ dependencies = [
 [[package]]
 name = "tutti-buffers"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-buffers?rev=15c0ffcab3153b03d690ac690188686a3bff6e8d#15c0ffcab3153b03d690ac690188686a3bff6e8d"
+source = "git+https://github.com/tutti-audio/tutti-buffers?rev=2407572fd3efed75424408abd887114fba5fbdc8#2407572fd3efed75424408abd887114fba5fbdc8"
 dependencies = [
  "bytemuck",
  "libm",
@@ -703,7 +703,7 @@ dependencies = [
 [[package]]
 name = "tutti-events"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-buffers?rev=15c0ffcab3153b03d690ac690188686a3bff6e8d#15c0ffcab3153b03d690ac690188686a3bff6e8d"
+source = "git+https://github.com/tutti-audio/tutti-buffers?rev=2407572fd3efed75424408abd887114fba5fbdc8#2407572fd3efed75424408abd887114fba5fbdc8"
 dependencies = [
  "bytemuck",
  "thiserror",

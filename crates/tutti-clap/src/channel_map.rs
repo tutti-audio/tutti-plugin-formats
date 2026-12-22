@@ -10,13 +10,6 @@ use crate::ext::configurable_audio_ports::{ConfigurationRequest, PortDetails};
 use crate::ext::surround::{SurroundChannel, speaker_arrangement};
 use crate::plugin::{Main, Plugin};
 
-/// The order whose `(order + 1)²` channels `count` is, if there is one.
-fn ambisonic_order(count: ChannelCount) -> Option<AmbisonicOrder> {
-    (0..=AmbisonicOrder::MAX.get())
-        .filter_map(AmbisonicOrder::new)
-        .find(|order| order.channels() == count)
-}
-
 impl<C: Main> Plugin<C> {
     /// What the channels of the port at `index` of `direction` are (`[main-thread]`): its port type and, for a
     /// surround or ambisonic port, what that extension says of it.
@@ -63,7 +56,7 @@ impl<C: Main> Plugin<C> {
             Some(PortType::Ambisonic) => self
                 .ambisonic()
                 .and_then(|ambisonic| ambisonic.config(direction, index))
-                .zip(ambisonic_order(count))
+                .zip(AmbisonicOrder::from_channels(count))
                 .and_then(|(config, order)| config.format(order))
                 .map_or(discrete, ChannelMap::Ambisonic),
             _ => discrete,
@@ -131,17 +124,6 @@ mod tests {
     use crate::{
         AmbisonicNormalization as Scaling, AmbisonicOrdering as Order, ConfigurationRequest,
     };
-
-    #[test]
-    fn an_ambisonic_order_is_the_one_whose_square_the_count_is() {
-        for (count, order) in [(1, 0), (4, 1), (9, 2), (16, 3), (25, 4), (49, 6), (64, 7)] {
-            let found = ambisonic_order(ChannelCount::from_count(count)).map(AmbisonicOrder::get);
-            assert_eq!(found, Some(order), "{count}");
-        }
-        for count in [0, 2, 3, 5, 8, 15, 63, 65, 81] {
-            assert_eq!(ambisonic_order(ChannelCount::from_count(count)), None);
-        }
-    }
 
     #[test]
     fn a_map_is_the_request_of_its_count_type_and_details() {
