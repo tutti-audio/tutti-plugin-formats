@@ -596,7 +596,7 @@ the transport.
 An [`Event`] is the event's bus, its position in the project, its flags and an [`EventBody`]. Input events
 are a borrowed, sorted [`Events`](tutti_events::Events) view; the binding copies them, with every payload
 they point to, into the plugin-facing list during the call. Output events come back through
-[`OutEvents`].
+[`OutEvents`], each with its offset.
 
 Note pitches are MIDI note numbers (`0..=127`), passed to the plugin as they are. VST3 names note 69 A3 where
 MIDI names it A4: the number is the same, only the name differs. A note id of `-1` is none; ids in
@@ -619,7 +619,8 @@ wrong value is refused where it is built, not at `process`. A project position i
 (a quarter note, VST3's `TQuarterNotes`), which takes any number: a position that is not finite is refused at
 `process` (`InvalidInput`), and one a plugin sends is dropped.
 
-The plugin's output events come back as [`Event`]s of the app's [`OutEvents`]; a
+The plugin's output events come back as [`Timed<Event>`](tutti_events::Timed)s of the app's [`OutEvents`], in offset
+order; a
 plugin event that breaks these rules is refused to the plugin and counted
 ([`ProcessorCounts::events_lost`]).
 

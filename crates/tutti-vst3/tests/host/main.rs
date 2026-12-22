@@ -26,6 +26,7 @@ mod faults;
 mod fixture;
 mod gui;
 mod host_calls;
+mod legacy_midi;
 mod lifecycle;
 mod messaging;
 mod midi_mapping;

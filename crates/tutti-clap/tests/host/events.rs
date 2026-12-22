@@ -581,3 +581,17 @@ fn process_empties_the_out_list_when_it_starts() {
     );
     assert_eq!(rig.processor.counts().events_lost, Losses::ZERO);
 }
+
+#[test]
+fn an_expression_says_whether_the_header_allows_its_value() {
+    let volume = |raw| Expression::Volume(Amplitude::new(raw).unwrap()).is_in_range();
+    assert_eq!(
+        [0.0, 0.001, 4.0, 4.001].map(volume),
+        [false, true, true, false]
+    );
+    let tuning = |raw| Expression::Tuning(Semitones::new(raw)).is_in_range();
+    assert_eq!(
+        [-120.1, -120.0, 120.0, 120.1, f64::NAN].map(tuning),
+        [false, true, true, false, false]
+    );
+}

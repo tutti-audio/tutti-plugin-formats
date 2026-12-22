@@ -2,7 +2,7 @@ use std::fmt;
 
 use tutti_buffers::Float;
 use tutti_buffers::MaxBlock;
-use tutti_events::Events;
+use tutti_events::{Events, Timed};
 use tutti_units::{Frame, Losses, SampleRate, Samples};
 
 use crate::audio_buffer::{AudioBufferMut, AudioInput};
@@ -243,7 +243,8 @@ impl OutEvents {
         self.lost
     }
 
-    /// The events, in order. The binding stored only events it had checked, so every one is yielded.
+    /// The events, each at its offset in the block, in offset order. The binding stored only events it had checked,
+    /// so every one is yielded.
     #[must_use]
     pub fn iter(&self) -> OutEventsIter<'_> {
         OutEventsIter { list: self, at: 0 }
@@ -263,7 +264,7 @@ impl fmt::Debug for OutEvents {
 }
 
 impl<'a> IntoIterator for &'a OutEvents {
-    type Item = Event<'a>;
+    type Item = Timed<Event<'a>>;
     type IntoIter = OutEventsIter<'a>;
 
     fn into_iter(self) -> OutEventsIter<'a> {
@@ -271,7 +272,7 @@ impl<'a> IntoIterator for &'a OutEvents {
     }
 }
 
-/// The events of an [`OutEvents`], in order: an `ExactSizeIterator`. An event's data and text borrow the list.
+/// The events of an [`OutEvents`], in offset order: an `ExactSizeIterator`. An event's data and text borrow the list.
 #[derive(Clone)]
 pub struct OutEventsIter<'a> {
     list: &'a OutEvents,
@@ -287,12 +288,15 @@ impl std::fmt::Debug for OutEventsIter<'_> {
 }
 
 impl<'a> Iterator for OutEventsIter<'a> {
-    type Item = Event<'a>;
+    type Item = Timed<Event<'a>>;
 
-    fn next(&mut self) -> Option<Event<'a>> {
+    fn next(&mut self) -> Option<Timed<Event<'a>>> {
         let (raw, payload) = self.list.items.get(self.at)?;
         self.at += 1;
-        crate::events::codec::view(&raw.0, *payload, &self.list.arena)
+        let event = crate::events::codec::view(&raw.0, *payload, &self.list.arena)?;
+        // The offset was checked to be inside the block when the plugin wrote the event.
+        let offset = usize::try_from(raw.0.sampleOffset).ok()?;
+        Some(Timed::new(Samples::new(offset), event))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {

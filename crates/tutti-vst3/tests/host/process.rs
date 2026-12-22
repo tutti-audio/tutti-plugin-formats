@@ -719,10 +719,12 @@ fn the_instrument_hands_back_every_event_it_was_given() {
     assert_eq!(out_events.lost().total(), 0);
     let mut it = out_events.iter();
     let first = it.next().unwrap();
-    assert!(matches!(first.body, EventBody::NoteOn(n) if n.pitch.get() == 60));
-    assert_eq!(first.bus, 0);
+    assert_eq!(first.offset.get(), 2);
+    assert!(matches!(first.value.body, EventBody::NoteOn(n) if n.pitch.get() == 60));
+    assert_eq!(first.value.bus, 0);
     let second = it.next().unwrap();
-    assert!(matches!(second.body, EventBody::NoteOff(n) if n.pitch.get() == 60));
+    assert_eq!(second.offset.get(), 9);
+    assert!(matches!(second.value.body, EventBody::NoteOff(n) if n.pitch.get() == 60));
 }
 
 #[test]

@@ -2,8 +2,9 @@ use std::fmt;
 
 use crate::param_changes::ChangeCapacity;
 use bitflags::bitflags;
-use tutti_midi1::channel_voice::NoteNumber;
-use tutti_midi1::{MidiChannel, U7};
+use tutti_midi1::channel_voice::{Message, NoteNumber};
+use tutti_midi1::control_change::ControllerNumber;
+use tutti_midi1::{MidiChannel, U7, U14};
 use tutti_units::{
     Amplitude, Beat, Bpm, Normalized, RoundFrom, Samples, Semitones, TryRoundFrom, Unit, Velocity,
 };
@@ -591,6 +592,10 @@ pub struct LegacyMidiCcOut {
 }
 
 impl LegacyMidiCcOut {
+    /// Channel pressure (`kAfterTouch`: `value` only).
+    pub const AFTER_TOUCH: u8 = 128;
+    /// Pitch bend (`kPitchBend`: `value` is the low seven bits, `value2` the high).
+    pub const PITCH_BEND: u8 = 129;
     /// Program change (`kCtrlProgramChange`: "use `value` only"); the numbers from here on are the "extra for
     /// kLegacyMIDICCOutEvent" of `ivstmidicontrollers.h`, which `IMidiMapping` never carries.
     pub const PROGRAM_CHANGE: u8 = 130;
@@ -624,6 +629,24 @@ impl LegacyMidiCcOut {
             value,
             value2,
         }
+    }
+
+    /// The Channel Voice message this is, on [`channel`](Self::channel): a control change for the controllers
+    /// `0..=127`, channel pressure (`kAfterTouch`), pitch bend (`kPitchBend`, `value` the low seven bits and `value2`
+    /// the high), program change and polyphonic key pressure. `None` for the system messages and for a number the
+    /// header does not define.
+    #[must_use]
+    pub fn message(&self) -> Option<Message> {
+        Some(match self.control {
+            Self::AFTER_TOUCH => Message::ChannelPressure(self.value),
+            Self::PITCH_BEND => Message::PitchBend(U14::from_msb_lsb(self.value2, self.value)),
+            Self::PROGRAM_CHANGE => Message::ProgramChange(self.value),
+            Self::POLY_PRESSURE => Message::PolyphonicKeyPressure {
+                note: NoteNumber::from(self.value),
+                pressure: self.value2,
+            },
+            control => Message::control_change(ControllerNumber::new(control)?, self.value),
+        })
     }
 }
 

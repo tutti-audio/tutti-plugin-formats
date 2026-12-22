@@ -358,6 +358,24 @@ pub enum Expression {
     Pressure(Normalized),
 }
 
+impl Expression {
+    /// Whether the value is in the range the header gives it (`events.h`): a volume above 0 and at most 4, a tuning
+    /// of at most 120 semitones either way. The other types carry only values in range. A `process` with one out of
+    /// range is refused.
+    #[must_use]
+    pub fn is_in_range(&self) -> bool {
+        match *self {
+            Self::Volume(volume) => volume.get() > 0.0 && volume.get() <= 4.0,
+            Self::Tuning(tuning) => (-120.0..=120.0).contains(&tuning.get()),
+            Self::Pan(_)
+            | Self::Vibrato(_)
+            | Self::Expression(_)
+            | Self::Brightness(_)
+            | Self::Pressure(_) => true,
+        }
+    }
+}
+
 /// A note expression on a note.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]

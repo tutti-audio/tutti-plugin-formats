@@ -119,14 +119,12 @@ fn cookie_ptr(cookie: Option<Cookie>, key: CookieKey, kind: CookieKind) -> *mut 
 }
 
 fn expression(e: &Expression) -> Result<(i32, f64), Fault> {
+    if !e.is_in_range() {
+        return Err(Fault::OutOfRange);
+    }
     Ok(match *e {
-        Expression::Volume(v) if v.get() > 0.0 && v.get() <= 4.0 => {
-            (CLAP_NOTE_EXPRESSION_VOLUME, v.get())
-        }
-        Expression::Tuning(t) if (-120.0..=120.0).contains(&t.get()) => {
-            (CLAP_NOTE_EXPRESSION_TUNING, t.get())
-        }
-        Expression::Volume(_) | Expression::Tuning(_) => return Err(Fault::OutOfRange),
+        Expression::Volume(v) => (CLAP_NOTE_EXPRESSION_VOLUME, v.get()),
+        Expression::Tuning(t) => (CLAP_NOTE_EXPRESSION_TUNING, t.get()),
         Expression::Pan(p) => (CLAP_NOTE_EXPRESSION_PAN, p.get()),
         Expression::Vibrato(n) => (CLAP_NOTE_EXPRESSION_VIBRATO, n.get()),
         Expression::Expression(n) => (CLAP_NOTE_EXPRESSION_EXPRESSION, n.get()),
@@ -742,20 +740,17 @@ fn read_cookie(raw: *mut c_void, key: CookieKey) -> Option<Cookie> {
 }
 
 fn read_expression(id: i32, value: f64) -> Option<Expression> {
-    Some(match id {
-        CLAP_NOTE_EXPRESSION_VOLUME if value > 0.0 && value <= 4.0 => {
-            Expression::Volume(Amplitude::new(value)?)
-        }
+    let expression = match id {
+        CLAP_NOTE_EXPRESSION_VOLUME => Expression::Volume(Amplitude::new(value)?),
         CLAP_NOTE_EXPRESSION_PAN => Expression::Pan(Pan::new(value)?),
-        CLAP_NOTE_EXPRESSION_TUNING if (-120.0..=120.0).contains(&value) => {
-            Expression::Tuning(Semitones::new(value))
-        }
+        CLAP_NOTE_EXPRESSION_TUNING => Expression::Tuning(Semitones::new(value)),
         CLAP_NOTE_EXPRESSION_VIBRATO => Expression::Vibrato(Normalized::new(value)?),
         CLAP_NOTE_EXPRESSION_EXPRESSION => Expression::Expression(Normalized::new(value)?),
         CLAP_NOTE_EXPRESSION_BRIGHTNESS => Expression::Brightness(Normalized::new(value)?),
         CLAP_NOTE_EXPRESSION_PRESSURE => Expression::Pressure(Normalized::new(value)?),
         _ => return None,
-    })
+    };
+    expression.is_in_range().then_some(expression)
 }
 
 /// Reads one event the plugin pushed: its time, flags and what it is; `None` when a field is outside the
