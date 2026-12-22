@@ -235,8 +235,7 @@ fn objects_the_plugin_still_holds_when_the_activation_ends_are_parked_inert_and_
         lib,
     } = rig;
     assert_eq!(plugin.counts().parked, 0);
-    let plugin = plugin.deactivate().expect("deactivate");
-    assert_eq!(plugin.counts().deactivate_refusals, 0);
+    let plugin = plugin.deactivate().expect("deactivate").plugin;
     assert_eq!(
         plugin.counts().parked,
         0,
@@ -294,7 +293,7 @@ fn parked_after_the_activation(rig: Rig) -> u64 {
     let Rig {
         processor, plugin, ..
     } = rig;
-    let plugin = plugin.deactivate().unwrap();
+    let plugin = plugin.deactivate().unwrap().plugin;
     drop(processor);
     plugin.counts().parked
 }
@@ -327,13 +326,13 @@ fn a_set_the_plugin_still_holds_is_never_reused_and_stays_inert() {
         plugin,
         lib,
     } = retaining_rig();
-    let plugin = plugin.deactivate().unwrap();
+    let plugin = plugin.deactivate().unwrap().plugin;
     drop(processor);
     assert_eq!(plugin.counts().parked, 1);
     let mut plugin = plugin;
     for round in 0..20u64 {
-        let (events, changes) = crate::fixture::capacities();
-        let (mut active, mut processor) = plugin.activate(events, changes).unwrap();
+        let (input, output) = crate::fixture::capacities();
+        let (mut active, mut processor) = plugin.activate(input, output).unwrap();
         {
             let mut io = Io::<f32>::new(FRAMES);
             let changes = [point(0, 0.25)];
@@ -350,7 +349,7 @@ fn a_set_the_plugin_still_holds_is_never_reused_and_stays_inert() {
             )
             .unwrap();
         }
-        let back = active.deactivate().unwrap();
+        let back = active.deactivate().unwrap().plugin;
         drop(processor);
         plugin = back;
         assert_eq!(plugin.counts().parked, 2 + round, "a new set each time");
@@ -367,13 +366,13 @@ fn a_set_the_plugin_gave_every_reference_back_is_reused_by_the_next_activation()
     let Rig {
         processor, plugin, ..
     } = run_one_block(0, fault::QUERY_IN_PROCESS);
-    let mut plugin = plugin.deactivate().unwrap();
+    let mut plugin = plugin.deactivate().unwrap().plugin;
     drop(processor);
     assert_eq!(plugin.counts().parked, 1);
     for _ in 0..20 {
-        let (events, changes) = crate::fixture::capacities();
-        let (active, processor) = plugin.activate(events, changes).unwrap();
-        let back = active.deactivate().unwrap();
+        let (input, output) = crate::fixture::capacities();
+        let (active, processor) = plugin.activate(input, output).unwrap();
+        let back = active.deactivate().unwrap().plugin;
         drop(processor);
         plugin = back;
         assert_eq!(plugin.counts().parked, 1, "the same set, again");

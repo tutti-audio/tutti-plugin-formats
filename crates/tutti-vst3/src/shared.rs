@@ -34,11 +34,17 @@ pub(crate) enum Word {
     Unit = 2,
     /// A size an editor asked for off the main thread is waiting in `Shared::view_resize`.
     Resize = 3,
-    /// The `tresult` of the latest refused `setActive(false)` (a refusal is never 0, `kResultOk`).
-    DeactivateRefused = 4,
 }
 
-const WORDS: usize = 5;
+const WORDS: usize = 4;
+
+/// What [`Shared::realtime_totals`] reads.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RealtimeTotals {
+    pub(crate) wrong_thread_calls: u64,
+    pub(crate) panics: u64,
+    pub(crate) view_resizes_lost: Losses,
+}
 
 /// Panic payloads kept for the control side to drop: a caught payload is never freed where it was caught on
 /// a realtime thread.
@@ -76,8 +82,6 @@ pub(crate) struct Shared {
     /// `resizeView` requests dropped because the cell was held (off the realtime threads, and on them).
     view_resizes_lost: SharedCounter<Losses>,
     view_resizes_lost_realtime: SharedCounter<Losses>,
-    /// `setActive(false)` calls the plugin answered with a refusal.
-    deactivate_refused: SharedCounter<u64>,
     /// Data-exchange calls the binding declined though they were well formed.
     pub(crate) refused_data: SharedCounter<u64>,
     /// Data-exchange calls that broke the header.
@@ -110,7 +114,6 @@ impl Shared {
             misthreaded_realtime: SharedCounter::new(),
             view_resizes_lost: SharedCounter::new(),
             view_resizes_lost_realtime: SharedCounter::new(),
-            deactivate_refused: SharedCounter::new(),
             refused_data: SharedCounter::new(),
             malformed_data: SharedCounter::new(),
             data_full: SharedCounter::new(),
@@ -200,20 +203,18 @@ impl Shared {
         self.lot.len() as u64
     }
 
-    pub(crate) fn deactivate_refusals(&self) -> u64 {
-        self.deactivate_refused.get()
-    }
-
-    /// Counts a `setActive(false)` the plugin refused and keeps its `tresult` as a notice (the latest wins).
-    pub(crate) fn refuse_deactivate(&self, tresult: i32) {
-        self.deactivate_refused.add(1);
-        self.notifier
-            .store_word(Word::DeactivateRefused as usize, tresult as u32);
-    }
-
     /// The calls refused for their thread that came from a thread that is not realtime.
     pub(crate) fn misthreaded(&self) -> u64 {
         self.misthreaded.get()
+    }
+
+    /// The realtime side's running totals: refused calls, panics, lost resize requests.
+    pub(crate) fn realtime_totals(&self) -> RealtimeTotals {
+        RealtimeTotals {
+            wrong_thread_calls: self.misthreaded_realtime(),
+            panics: self.panicked_realtime(),
+            view_resizes_lost: self.view_resizes_lost_realtime(),
+        }
     }
 
     /// The resize requests dropped because the cell was held, off the realtime threads.
@@ -305,7 +306,6 @@ impl Shared {
             unit: word(Word::Unit)
                 .checked_sub(1)
                 .and_then(|id| UnitId::new(id as i32)),
-            deactivate_refused: Some(word(Word::DeactivateRefused) as i32).filter(|&t| t != 0),
             view_resize: (word(Word::Resize) != 0)
                 .then(|| self.view_resize.lock().take())
                 .flatten(),

@@ -398,3 +398,21 @@ fn a_plugin_without_the_thread_pool_extension_is_refused() {
     assert_eq!(lib.exec_answer(0), 0);
     assert_eq!(asked.calls.load(Ordering::SeqCst), 0);
 }
+
+/// The processor's audio-side counts are its activation's: nothing from before it, and nothing after it.
+#[test]
+fn the_processors_counts_are_one_activations() {
+    let (lib, plugin, first) = rig(Inline(asked()));
+    // `request_exec` outside `process`: an `[audio-thread]` call, refused and counted.
+    let refused = || assert_eq!(lib.host_call(1, op::REQUEST_EXEC, 1), 0);
+    refused();
+    refused();
+    assert_eq!(first.counts().wrong_thread_calls, 2);
+    let inactive = plugin.deactivate().unwrap();
+    refused();
+    let (_plugin, second) = activate(inactive);
+    assert_eq!(second.counts().wrong_thread_calls, 0, "a new activation");
+    refused();
+    assert_eq!(second.counts().wrong_thread_calls, 1);
+    assert_eq!(first.counts().wrong_thread_calls, 2, "final");
+}

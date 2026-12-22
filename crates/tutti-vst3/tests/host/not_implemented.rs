@@ -116,8 +116,8 @@ fn a_single_component_found_through_a_null_answer_is_not_a_controller() {
     );
     // It is a plugin all the same.
     let plugin = plugin.configure::<f32>(setup()).unwrap();
-    let (events, changes) = capacities();
-    let (plugin, _processor) = plugin.activate(events, changes).unwrap();
+    let (input, output) = capacities();
+    let (plugin, _processor) = plugin.activate(input, output).unwrap();
     drop(plugin);
     assert_eq!(lib.counts().instances_alive, 0);
 }
@@ -191,11 +191,10 @@ fn a_restart_is_stop_deactivate_setup_activate_start_in_that_order() {
         audio.start_processing().unwrap();
     }
     let _ = lib.records();
-    let plugin = plugin.deactivate().expect("deactivate");
-    assert_eq!(plugin.counts().deactivate_refusals, 0);
+    let plugin = plugin.deactivate().expect("deactivate").plugin;
     let plugin = plugin.configure::<f32>(setup()).unwrap();
-    let (events, changes) = capacities();
-    let (mut plugin, mut processor) = plugin.activate(events, changes).unwrap();
+    let (input, output) = capacities();
+    let (mut plugin, mut processor) = plugin.activate(input, output).unwrap();
     plugin
         .enter_on_main_thread(&mut processor)
         .unwrap()

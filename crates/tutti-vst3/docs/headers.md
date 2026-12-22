@@ -310,8 +310,7 @@ loop; this module's items are the types and calls it names.
 The states in types: each call consumes the plugin and gives it back in the next state.
 
 ```no_run
-use tutti_vst3::EventCapacity;
-use tutti_vst3::ChangeCapacity;
+use tutti_vst3::BlockCapacity;
 use tutti_vst3::{Inactive, Plugin, Processor};
 use tutti_vst3::ProcessSetup;
 
@@ -319,7 +318,7 @@ fn start(plugin: Plugin<Inactive>, setup: ProcessSetup) -> Result<Processor, tut
     let mut plugin = plugin.configure::<f32>(setup)?;
     plugin.activate_default_buses()?;
     let (_plugin, processor) =
-        plugin.activate(EventCapacity::default(), ChangeCapacity::default())?;
+        plugin.activate(BlockCapacity::default(), BlockCapacity::default())?;
     Ok(processor) // a real host keeps `_plugin` (it is `!Send`) and moves the `Processor` away
 }
 # let _ = start;
@@ -504,8 +503,7 @@ calls the plugin and returns `()`: VST3's `process` answers `kResultOk` or an er
 [`process`](Processing::process) refuses a block that does not match what the plugin
 declared before it calls the plugin, with [`ErrorKind::InvalidInput`] and
 a reason that starts with "process a block"; the plugin's own
-refusal is [`ErrorKind::Refused`]. Both are counted in
-[`ProcessorCounts::blocks_lost`].
+refusal is [`ErrorKind::Refused`]. The error is the report: no counter repeats it.
 
 ### Examples
 

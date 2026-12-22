@@ -421,8 +421,11 @@ fn a_callback_from_inside_a_process_call_is_a_render_thread_call_without_the_app
     let plugin: Plugin<SetUp> = plugin;
     let (mut plugin, mut processor) = plugin
         .activate(
-            tutti_vst3::EventCapacity::new(4, 0),
-            tutti_vst3::ChangeCapacity::new(4, 4),
+            tutti_vst3::BlockCapacity::new(
+                tutti_vst3::EventCapacity::new(4, 0),
+                tutti_vst3::ChangeCapacity::new(4, 4),
+            ),
+            tutti_vst3::BlockCapacity::default(),
         )
         .expect("activate");
     let block = |audio: &mut tutti_vst3::AudioThread<'_>| {

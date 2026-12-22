@@ -39,15 +39,16 @@ impl<'a> ParamQueue<'a> {
 }
 
 /// What a block's parameter change lists can hold, reserved at activation so the audio thread allocates nothing.
-/// It bounds the app's input queues and the plugin's output queues alike
-/// ([`OutChanges::with_capacity`](crate::OutChanges::with_capacity) takes one).
+/// One bounds the app's input queues, or the plugin's output queues (see
+/// [`BlockCapacity`](crate::BlockCapacity); [`OutChanges::with_capacity`](crate::OutChanges::with_capacity)
+/// takes one).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ChangeCapacity {
-    /// The parameters that change in one block, in each direction.
+    /// The parameters that change in one block.
     pub queues: usize,
-    /// The points of one parameter in one block, in each direction.
+    /// The points of one parameter in one block.
     pub points: usize,
 }
 

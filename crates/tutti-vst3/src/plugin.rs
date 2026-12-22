@@ -37,7 +37,7 @@ use crate::callbacks::{
     ConnectionProxy, ContextObject, Handler, HostContext, MainState, Plain, WithExchange,
 };
 use crate::error::{Call, Error, ErrorKind, Failed};
-use crate::events::{ContextRequirements, EventCapacity};
+use crate::events::{BlockCapacity, ContextRequirements};
 use crate::exchange::Exchange;
 use crate::ext::automation_state::PluginAutomationState;
 use crate::ext::channel_context::PluginChannelContext;
@@ -59,7 +59,6 @@ use crate::id::{ClassId, InterfaceId, MAX_PARAM_ID, SpeakerMask};
 use crate::main_cell::MainCell;
 use crate::module::{Module, drain_pending};
 use crate::objects::{Fit, Scratch};
-use crate::param_changes::ChangeCapacity;
 use crate::process::{OutChanges, OutEvents, Process, ProcessMode, ProcessSetup, Tail};
 use crate::shared::Shared;
 use crate::text;
@@ -209,7 +208,6 @@ pub(crate) struct RoleState {
     last_system_time: Option<i64>,
     scratch: Scratch,
     tables: Tables,
-    refused: tutti_rt_metrics::SharedCounter<Losses>,
 }
 
 // SAFETY: the raw pointers of `Tables` point into the tables' own boxes; the state is touched only under the
@@ -223,10 +221,11 @@ pub(crate) struct Role {
     setup: ProcessSetup,
     width: FloatWidth,
     params: Box<[u32]>,
-    change_capacity: ChangeCapacity,
+    /// What one block's input lists hold.
+    input: BlockCapacity,
+    span: audio::Span,
     refused_events: tutti_rt_metrics::SharedCounter<Losses>,
     refused_changes: tutti_rt_metrics::SharedCounter<Losses>,
-    refused_blocks: tutti_rt_metrics::SharedCounter<Losses>,
     state: Mutex<RoleState>,
     /// A plugin dropped on its own thread while that thread holds the role through `enter_on_main_thread`, until the
     /// `AudioThread` that holds it ends.
@@ -732,6 +731,7 @@ impl Inner {
             self.shared.release();
         }
         drop(state);
+        role.span.close(self.shared.realtime_totals());
         // "The host guarantees that all blocks are send before the plug-in is deactivated": no block is
         // running (the role was taken), so what the plugin sent is delivered now, on this thread, and
         // the plugin may close its queues from here on, `setActive(false)` included.
@@ -791,8 +791,14 @@ impl Inner {
             }
             return Ok(());
         }
-        if self.role.is_some() && self.deactivate(wait, held.take()).is_err() {
-            return Err(self);
+        if self.role.is_some() {
+            match self.deactivate(wait, held.take()) {
+                // A drop or a `close` has no result to carry the refusal. Both run on the plugin's main thread
+                // (`Plugin` is `!Send`), never an audio thread.
+                Ok(Some(refused)) => tracing::warn!(%refused, "a torn-down plugin stayed active"),
+                Ok(None) => {}
+                Err(_) => return Err(self),
+            }
         }
         drop(held);
         self.destroy();
@@ -887,7 +893,6 @@ impl<S: State> Plugin<S> {
             data_requests_lost: Losses::refused(shared.refused_data.get()),
             data_blocks_lost: shared.data_full.get(),
             malformed_data_calls: shared.malformed_data.get(),
-            deactivate_refusals: shared.deactivate_refusals(),
             parked: shared.parked_objects(),
         }
     }
@@ -1097,9 +1102,6 @@ pub struct Counts {
     /// misaligned or null argument, an unknown queue or block, a block freed twice. (A call from the wrong
     /// thread is counted in [`wrong_thread_calls`](Self::wrong_thread_calls).)
     pub malformed_data_calls: u64,
-    /// The times the plugin answered `setActive(false)` with anything but `kResultOk`. The plugin is
-    /// deactivated all the same: [`Plugin::deactivate`] gave it back as [`SetUp`].
-    pub deactivate_refusals: u64,
     /// **Not cumulative**: the objects lent to this plugin that are parked now (a state stream or its
     /// attribute list, a message, or the event and parameter-change lists of a block).
     ///
@@ -1396,19 +1398,21 @@ impl Inner {
 
     fn activate(
         &mut self,
-        events: EventCapacity,
-        changes: ChangeCapacity,
+        input: BlockCapacity,
+        output: BlockCapacity,
     ) -> Result<Arc<Role>, Error> {
         let op = Call::Activate;
         // `activate` is a method of `Plugin<SetUp>`, which only `configure` makes, after storing this.
         let configured = self
             .configured
             .expect("a set up plugin has its configuration");
-        if events.count > (1 << 20)
-            || events.raw_bytes > (1 << 30)
-            || changes.queues > (1 << 16)
-            || changes.points > (1 << 20)
-        {
+        let too_large = |capacity: BlockCapacity| {
+            capacity.events.count > (1 << 20)
+                || capacity.events.raw_bytes > (1 << 30)
+                || capacity.changes.queues > (1 << 16)
+                || capacity.changes.points > (1 << 20)
+        };
+        if too_large(input) || too_large(output) {
             return Err(Error::new(
                 op,
                 ErrorKind::InvalidInput,
@@ -1422,8 +1426,8 @@ impl Inner {
         };
         let scratch = Scratch::new(
             Arc::clone(&self.shared),
-            events,
-            changes,
+            input,
+            output,
             &layout.event_in,
             &layout.event_out,
         );
@@ -1461,7 +1465,6 @@ impl Inner {
                     .collect::<Box<[_]>>()
             })
             .collect::<Box<[_]>>();
-        let refused_blocks = tutti_rt_metrics::SharedCounter::<Losses>::new();
         // SAFETY: `[UI-thread & Setup Done]`.
         let r = unsafe { self.component().setActive(1) };
         only_ok(op, r, "the plugin refused setActive(true)")?;
@@ -1476,10 +1479,10 @@ impl Inner {
             setup: configured.setup,
             width: configured.width,
             params: params.into_boxed_slice(),
-            change_capacity: changes,
+            input,
+            span: audio::Span::open(self.shared.realtime_totals()),
             refused_events: (*scratch.refused_events).clone(),
             refused_changes: (*scratch.refused_changes).clone(),
-            refused_blocks: refused_blocks.clone(),
             state: Mutex::new_initialized(RoleState {
                 gone: false,
                 processing: false,
@@ -1493,7 +1496,6 @@ impl Inner {
                     silent_in,
                     silent_out,
                 },
-                refused: refused_blocks,
             }),
             layout: layout.clone(),
             parked: crate::parked::Parked::new(self.shared.main),
@@ -1502,6 +1504,15 @@ impl Inner {
         self.role = Some(Arc::clone(&role));
         Ok(role)
     }
+}
+
+/// What [`Plugin::deactivate`] gives back.
+#[derive(Debug)]
+pub struct Deactivated {
+    /// The plugin, set up again.
+    pub plugin: Plugin<SetUp>,
+    /// The plugin's refusal of `setActive(false)`, which ended the activation all the same.
+    pub refused: Option<Error>,
 }
 
 walk_type! {
@@ -1987,7 +1998,7 @@ impl Plugin<SetUp> {
     /// [`Processor`].
     ///
     /// Reserves, before `setActive(true)`, everything `process` needs, so the audio thread allocates
-    /// nothing. No bus is activated here ([`activate_default_buses`](Self::activate_default_buses) does).
+    /// nothing: lists for blocks of `input` from the app and of `output` from the plugin. No bus is activated here ([`activate_default_buses`](Self::activate_default_buses) does).
     ///
     /// # Errors
     ///
@@ -1996,11 +2007,11 @@ impl Plugin<SetUp> {
     /// for a bus or parameter the plugin described badly. The plugin comes back as [`SetUp`].
     pub fn activate(
         self,
-        events: EventCapacity,
-        changes: ChangeCapacity,
+        input: BlockCapacity,
+        output: BlockCapacity,
     ) -> Result<(Plugin<Active>, Processor), Failed<SetUp>> {
         let mut this = self;
-        match this.inner.activate(events, changes) {
+        match this.inner.activate(input, output) {
             Ok(role) => Ok((this.cast(), Processor::new(role))),
             Err(error) => Err(Failed {
                 plugin: this,
@@ -2068,26 +2079,20 @@ impl Plugin<Active> {
     /// Deactivates the plugin: takes the role itself, so no block is running, stops processing if it is on
     /// and calls `setActive(false)`.
     ///
-    /// A plugin that refuses `setActive(false)` is deactivated all the same: the plugin comes back as [`SetUp`]
-    /// and the refusal is counted in [`Counts::deactivate_refusals`] and its `tresult` kept as
-    /// [`Notices::deactivate_refused`](Notices::deactivate_refused), so the app can tell which
-    /// deactivation was refused and log the plugin's answer.
+    /// A plugin that refuses `setActive(false)` is deactivated all the same: it comes back set up in
+    /// [`Deactivated::plugin`], and [`Deactivated::refused`] holds its answer.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::Busy`] when the calling thread forgot (`mem::forget`) an [`AudioThread`] of this plugin: one of
     /// [`enter_on_main_thread`](Self::enter_on_main_thread) keeps the plugin borrowed, so the call does not compile while it lives.
-    pub fn deactivate(self) -> Result<Plugin<SetUp>, Failed<Active>> {
+    pub fn deactivate(self) -> Result<Deactivated, Failed<Active>> {
         let mut this = self;
         match this.inner.deactivate(true, None) {
-            Ok(refusal) => {
-                if let Some(refusal) = refusal {
-                    this.inner
-                        .shared
-                        .refuse_deactivate(refusal.tresult().unwrap_or(1));
-                }
-                Ok(this.cast())
-            }
+            Ok(refused) => Ok(Deactivated {
+                plugin: this.cast(),
+                refused,
+            }),
             Err(error) => Err(Failed {
                 plugin: this,
                 error,

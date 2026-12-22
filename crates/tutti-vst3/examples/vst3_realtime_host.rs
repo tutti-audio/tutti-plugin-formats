@@ -26,9 +26,9 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use tutti_vst3::{
-    Active, AudioBuffer, AudioBufferMut, AudioInput, Category, ChangeCapacity, Direction, Error,
-    EventCapacity, Host, HostExtensions, Module, ParamPoint, ParamQueue, Plugin, Process,
-    ProcessSetup, Processor, SetUp,
+    Active, AudioBuffer, AudioBufferMut, AudioInput, BlockCapacity, Category, ChangeCapacity,
+    Direction, Error, EventCapacity, Host, HostExtensions, Module, ParamPoint, ParamQueue, Plugin,
+    Process, ProcessSetup, Processor, SetUp,
     tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut},
     tutti_param::ParamId,
     tutti_rt_main_thread::MainThreadMarker,
@@ -95,8 +95,11 @@ fn start(plugin: Plugin<SetUp>) -> Result<Running, BoxError> {
     // A refused activation hands the plugin back; this example gives it up and keeps the cause.
     let (plugin, processor) = plugin
         .activate(
-            EventCapacity::default(),
-            ChangeCapacity::new(CHANGES_PER_BLOCK, 4),
+            BlockCapacity::new(
+                EventCapacity::default(),
+                ChangeCapacity::new(CHANGES_PER_BLOCK, 4),
+            ),
+            BlockCapacity::default(),
         )
         .map_err(Error::from)?;
     let shape = Shape::read(&plugin)?;
@@ -124,11 +127,12 @@ fn stop(running: Running) -> Result<(Plugin<SetUp>, f32), BoxError> {
         .join()
         .map_err(|_| "the audio thread panicked")??;
     // `deactivate` waits for no block: the audio thread has ended, so the role is free. A plugin that
-    // refused `setActive(false)` still comes back set up, and is counted.
-    let plugin = running.plugin.deactivate().map_err(Error::from)?;
-    if plugin.counts().deactivate_refusals > 0 {
-        eprintln!("the plugin refused to deactivate");
+    // refused `setActive(false)` still comes back set up, with the refusal beside it.
+    let stopped = running.plugin.deactivate().map_err(Error::from)?;
+    if let Some(refused) = stopped.refused {
+        eprintln!("the plugin refused to deactivate: {refused}");
     }
+    let plugin = stopped.plugin;
     // The processor of the ended activation is dropped here, on a control thread.
     drop(processor);
     Ok((plugin, peak))

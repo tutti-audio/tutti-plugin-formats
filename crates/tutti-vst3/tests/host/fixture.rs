@@ -9,8 +9,8 @@ use tutti_buffers::{Float, MaxBlock};
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::{SampleRate, Samples};
 use tutti_vst3::{
-    Active, ChangeCapacity, ClassId, EventCapacity, Factory, Host, Inactive, Module, Plugin,
-    ProcessSetup, Processor,
+    Active, BlockCapacity, ChangeCapacity, ClassId, EventCapacity, Factory, Host, Inactive, Module,
+    Plugin, ProcessSetup, Processor,
 };
 use tutti_vst3_test_plugin::{Counts, Record, ext};
 
@@ -613,8 +613,9 @@ pub(crate) fn setup() -> ProcessSetup {
     )
 }
 
-pub(crate) fn capacities() -> (EventCapacity, ChangeCapacity) {
-    (EventCapacity::new(32, 1024), ChangeCapacity::new(4, 8))
+pub(crate) fn capacities() -> (BlockCapacity, BlockCapacity) {
+    let block = BlockCapacity::new(EventCapacity::new(32, 1024), ChangeCapacity::new(4, 8));
+    (block, block)
 }
 
 /// An activated plugin and its audio side, with the plugin's script of the test.
@@ -634,10 +635,9 @@ pub(crate) fn rig_with<F: Float>(
     let plugin = make(&lib, class_bytes);
     let mut plugin = plugin.configure::<F>(setup).expect("configure the plugin");
     plugin.activate_default_buses().expect("default buses");
-    let (events, _) = capacities();
-    let (plugin, processor) = plugin
-        .activate(events, change_capacity)
-        .expect("activate the plugin");
+    let (mut block, _) = capacities();
+    block.changes = change_capacity;
+    let (plugin, processor) = plugin.activate(block, block).expect("activate the plugin");
     Rig {
         processor,
         plugin,
@@ -646,14 +646,14 @@ pub(crate) fn rig_with<F: Float>(
 }
 
 pub(crate) fn rig<F: Float>(class_bytes: [u8; 16]) -> Rig {
-    rig_with::<F>(Lib::new(), class_bytes, setup(), capacities().1)
+    rig_with::<F>(Lib::new(), class_bytes, setup(), capacities().1.changes)
 }
 
 /// The rig with the script `exts` already chosen (the bits `process` reads are read per block).
 pub(crate) fn rig_with_exts<F: Float>(class_bytes: [u8; 16], exts: u32) -> Rig {
     let lib = Lib::new();
     lib.set_exts(ext::CONNECTION_POINT | exts);
-    rig_with::<F>(lib, class_bytes, setup(), capacities().1)
+    rig_with::<F>(lib, class_bytes, setup(), capacities().1.changes)
 }
 
 /// The call an error names: the text before the first colon of its reason.

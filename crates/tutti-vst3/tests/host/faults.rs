@@ -225,8 +225,8 @@ fn a_negative_bus_count_is_malformed_and_ends_every_walk_of_the_buses() {
         configured.activate_default_buses().unwrap_err().kind(),
         ErrorKind::Malformed
     );
-    let (events, changes) = capacities();
-    let failed = configured.activate(events, changes).unwrap_err();
+    let (input, output) = capacities();
+    let failed = configured.activate(input, output).unwrap_err();
     assert_eq!(failed.error().kind(), ErrorKind::Malformed);
     assert_eq!(
         call_of(failed.error()),
@@ -234,7 +234,7 @@ fn a_negative_bus_count_is_malformed_and_ends_every_walk_of_the_buses() {
         "the failing read names itself"
     );
     lib.set_fault(0);
-    let (_plugin, _processor) = failed.into_inner().activate(events, changes).unwrap();
+    let (_plugin, _processor) = failed.into_inner().activate(input, output).unwrap();
 }
 
 #[test]

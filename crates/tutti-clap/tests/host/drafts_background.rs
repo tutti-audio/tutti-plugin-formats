@@ -437,7 +437,8 @@ fn a_scratch_reservation_inside_the_job_is_accepted_and_one_past_the_pool_is_not
 #[test]
 fn a_deactivation_runs_on_the_apps_thread_and_finish_gives_the_inactive_plugin() {
     let lib = lib();
-    let (plugin, _processor) = activate(make_with(&lib, &host(), INSTRUMENT, None));
+    let host = host().with_scratch(ScratchPool::new(64, 1).unwrap());
+    let (plugin, processor) = activate(make_with(&lib, &host, INSTRUMENT, None));
     let (plugin, job) = plugin.deactivate_in_background().unwrap();
     let main_hash = lib.host_call(1, op::THREAD_HASH, 0);
     let done = std::thread::scope(|s| s.spawn(move || job.run()).join().unwrap());
@@ -445,6 +446,9 @@ fn a_deactivation_runs_on_the_apps_thread_and_finish_gives_the_inactive_plugin()
     assert_ne!(r.i[0], main_hash);
     assert_eq!(r.i[1], 0, "the app's thread is not the audio thread");
     let plugin = plugin.finish(done).unwrap();
+    // The ended activation's counts are final: a scratch access outside any call is no processor's.
+    assert_eq!(lib.host_call(1, op::SCRATCH_ACCESS, 0), 0);
+    assert_eq!(processor.counts().wrong_thread_calls, 0);
     // Inactive again: it activates the ordinary way.
     let (_plugin, _processor) = activate(plugin);
 }

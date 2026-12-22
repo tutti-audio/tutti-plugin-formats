@@ -44,8 +44,8 @@ pub(crate) fn instrument(lib: &Lib, host: &Host) -> Plugin<Inactive> {
 pub(crate) fn activate(plugin: Plugin<Inactive>) -> (Plugin<Active>, Processor) {
     let mut plugin = plugin.configure::<f32>(setup()).expect("configure");
     plugin.activate_default_buses().expect("default buses");
-    let (events, changes) = capacities();
-    plugin.activate(events, changes).expect("activate")
+    let (input, output) = capacities();
+    plugin.activate(input, output).expect("activate")
 }
 
 /// Runs `blocks` instrument blocks on the audio thread (a thread that is not the plugin's own).
@@ -265,8 +265,7 @@ fn deactivating_delivers_what_waits_on_the_main_thread_even_for_a_background_que
         let mut plugin = plugin;
         let job = plugin.data_job().expect("blocks wait");
         let _ = lib.records();
-        let plugin = plugin.deactivate().expect("deactivate");
-        assert_eq!(plugin.counts().deactivate_refusals, 0);
+        let plugin = plugin.deactivate().expect("deactivate").plugin;
         let records = lib.records();
         let calls = of(&records, kind::DX_BLOCKS);
         assert_eq!(calls.len(), 1);
@@ -606,8 +605,7 @@ fn a_receiver_cannot_close_its_queue_from_the_delivery_that_called_it() {
     let (mut plugin, mut processor) = activate(plugin);
     process_here(&mut plugin, &mut processor, 2);
     let _ = lib.records();
-    let plugin = plugin.deactivate().expect("deactivate");
-    assert_eq!(plugin.counts().deactivate_refusals, 0);
+    let plugin = plugin.deactivate().expect("deactivate").plugin;
     let records = lib.records();
     assert_eq!(
         of(&records, kind::DX_BLOCKS).len(),
@@ -650,8 +648,7 @@ fn deactivate_delivers_before_set_active_off_so_a_plugin_that_closes_there_loses
     let (mut plugin, mut processor) = activate(plugin);
     process_here(&mut plugin, &mut processor, 2);
     let _ = lib.records();
-    let plugin = plugin.deactivate().expect("deactivate");
-    assert_eq!(plugin.counts().deactivate_refusals, 0);
+    let plugin = plugin.deactivate().expect("deactivate").plugin;
     let records = lib.records();
     let at = |wanted: &dyn Fn(&Record) -> bool| records.iter().position(wanted);
     let blocks = at(&|r| r.kind == kind::DX_BLOCKS).expect("the blocks were delivered");
@@ -688,9 +685,8 @@ fn a_plugin_that_opens_in_setup_and_closes_with_set_active_off_works_as_the_sdk_
     process_here(&mut plugin, &mut processor, 1);
     let mut plugin2 = {
         assert_eq!(plugin.dispatch_data().blocks, 1);
-        plugin.deactivate().expect("deactivate")
+        plugin.deactivate().expect("deactivate").plugin
     };
-    assert_eq!(plugin2.counts().deactivate_refusals, 0);
     let records = lib.records();
     let closes: Vec<_> = of(&records, kind::DX_CALL)
         .into_iter()
@@ -836,8 +832,7 @@ fn every_path_of_the_audio_thread_allocates_nothing() {
     drop(audio);
 
     // A plugin that is no longer active: the caller holds no audio-thread role.
-    let mut plugin = plugin.deactivate().expect("deactivate");
-    assert_eq!(plugin.counts().deactivate_refusals, 0);
+    let mut plugin = plugin.deactivate().expect("deactivate").plugin;
     let misthreaded = plugin.counts().wrong_thread_calls;
     let ((), counts) = count(|| {
         let _scope = RealtimeScope::enter();
@@ -972,7 +967,7 @@ fn a_separate_controller_that_answers_the_receiver_gets_the_queue_and_its_blocks
     assert_eq!((calls[0].b, calls[0].thread), (2, lib.current_thread()));
     assert!(delivered(&records).iter().all(|b| b.1));
     drop(processor);
-    let mut plugin = plugin.deactivate().expect("deactivate");
+    let mut plugin = plugin.deactivate().expect("deactivate").plugin;
     assert_eq!(plugin.dispatch_data(), DataDispatch::default());
     assert_eq!(lib.dx_call(dx_call::CLOSE, -1).0, kResultOk);
     let closed = of(&lib.records(), kind::DX_CLOSED);

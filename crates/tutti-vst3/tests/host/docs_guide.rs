@@ -4,7 +4,7 @@ use std::error::Error as _;
 use std::sync::mpsc;
 
 use tutti_param::ParamId;
-use tutti_vst3::{ErrorKind, HostEvent, HostExtensions, Module};
+use tutti_vst3::{BlockCapacity, ErrorKind, HostEvent, HostExtensions, Module};
 use tutti_vst3_test_plugin::{GAIN_CLASS, call, ext, fault, host_call, kind};
 
 use crate::blocks::{Io, Opts, gain};
@@ -28,8 +28,8 @@ fn the_handback_errors_print_a_fixed_text_and_the_cause_is_their_source() {
     let lib = Lib::new();
     let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
     lib.set_result(call::SET_ACTIVE, tutti_vst3_sys::Steinberg::kResultFalse);
-    let (events, changes) = capacities();
-    let failed = plugin.activate(events, changes).unwrap_err();
+    let (input, output) = capacities();
+    let failed = plugin.activate(input, output).unwrap_err();
     assert_eq!(failed.to_string(), "the plugin was not activated");
     assert_eq!(
         failed.source().unwrap().to_string(),
@@ -116,7 +116,7 @@ fn the_main_thread_works_while_the_audio_thread_holds_the_role_and_deactivate_wa
 }
 
 #[test]
-fn a_block_the_plugin_refuses_is_counted() {
+fn a_block_the_plugin_refuses_is_the_calls_error() {
     use tutti_vst3_sys::Steinberg::kResultFalse;
     let Rig {
         mut processor,
@@ -130,7 +130,6 @@ fn a_block_the_plugin_refuses_is_counted() {
     let refused = gain(&mut audio, &mut io, Opts::default()).unwrap_err();
     assert_eq!(refused.kind(), ErrorKind::Refused);
     drop(audio);
-    assert_eq!(processor.counts().blocks_lost.total(), 1);
 }
 
 #[test]
@@ -147,8 +146,8 @@ fn the_app_drains_while_its_thread_holds_the_audio_role_and_a_plugin_callback_th
     .configure::<f32>(setup())
     .unwrap();
     plugin.activate_default_buses().unwrap();
-    let (events, changes) = capacities();
-    let (mut plugin, mut processor) = plugin.activate(events, changes).unwrap();
+    let (input, output) = capacities();
+    let (mut plugin, mut processor) = plugin.activate(input, output).unwrap();
     // A command and an edit queued before the block, on the main thread.
     assert_eq!(
         lib.host_call(host_call::REQUEST_OPEN_EDITOR, 0, 0.0).0,
@@ -253,9 +252,8 @@ fn what_the_plugin_writes_past_the_activation_capacity_is_refused_to_it_and_coun
         .configure::<f32>(setup())
         .unwrap();
     plugin.activate_default_buses().unwrap();
-    let (mut plugin, mut processor) = plugin
-        .activate(EventCapacity::new(1, 64), ChangeCapacity::new(4, 8))
-        .unwrap();
+    let one = BlockCapacity::new(EventCapacity::new(1, 64), ChangeCapacity::new(4, 8));
+    let (mut plugin, mut processor) = plugin.activate(one, one).unwrap();
     let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 64));
     let mut samples = Vec::<f32>::new();
     let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;

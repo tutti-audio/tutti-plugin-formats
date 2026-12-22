@@ -20,10 +20,10 @@ use tutti_vst3_sys::Steinberg::Vst::{
 use tutti_vst3_sys::Steinberg::{int32, kResultFalse, kResultOk, tresult};
 use tutti_vst3_sys::{Class, PinnedWrapper};
 
+use crate::events::BlockCapacity;
 use crate::events::Event as PubEvent;
-use crate::events::EventCapacity;
 use crate::events::codec::{self, Arena, Payload, PlainEvent, Refusal};
-use crate::param_changes::{ChangeCapacity, ParamPoint, ParamQueue};
+use crate::param_changes::{ParamPoint, ParamQueue};
 use crate::parking::{Fate, retire, standing};
 use crate::process::{OutChanges, OutEvents};
 use crate::shared::Shared;
@@ -486,8 +486,8 @@ pub(crate) enum Fit {
 /// What a set of process-time objects is built for: a parked set is taken back only for the same shape.
 #[derive(PartialEq)]
 struct Shape {
-    events: EventCapacity,
-    changes: ChangeCapacity,
+    input: BlockCapacity,
+    output: BlockCapacity,
     event_in: Box<[u32]>,
     event_out: Box<[u32]>,
 }
@@ -540,14 +540,14 @@ impl Drop for Scratch {
 impl Scratch {
     pub(crate) fn new(
         shared: Arc<Shared>,
-        events: EventCapacity,
-        changes: ChangeCapacity,
+        input: BlockCapacity,
+        output: BlockCapacity,
         event_in: &[u32],
         event_out: &[u32],
     ) -> Self {
         let shape = Shape {
-            events,
-            changes,
+            input,
+            output,
             event_in: event_in.into(),
             event_out: event_out.into(),
         };
@@ -581,46 +581,46 @@ impl Bundle {
 
     fn build(shared: &Arc<Shared>, shape: Shape) -> Self {
         let Shape {
-            events,
-            changes,
+            input,
+            output,
             event_in,
             event_out,
         } = &shape;
-        let (events, changes) = (*events, *changes);
+        let (input, output) = (*input, *output);
         let gate = Gate::new(Arc::clone(shared));
         let refused_events = Arc::new(SharedCounter::new());
         let refused_changes = Arc::new(SharedCounter::new());
-        let queues_in = (0..changes.queues)
+        let queues_in = (0..input.changes.queues)
             .map(|_| {
                 PinnedWrapper::new(QueueIn {
                     gate: Arc::clone(&gate),
                     id: Guarded::new(u32::MAX),
-                    points: Guarded::new(Vec::with_capacity(changes.points)),
+                    points: Guarded::new(Vec::with_capacity(input.changes.points)),
                 })
             })
             .collect();
-        let queues_out = (0..changes.queues)
+        let queues_out = (0..output.changes.queues)
             .map(|_| {
                 PinnedWrapper::new(QueueOut {
                     gate: Arc::clone(&gate),
                     refused: Arc::clone(&refused_changes),
                     id: Guarded::new(u32::MAX),
-                    points: Guarded::new(Vec::with_capacity(changes.points)),
-                    capacity: changes.points,
+                    points: Guarded::new(Vec::with_capacity(output.changes.points)),
+                    capacity: output.changes.points,
                 })
             })
             .collect();
         Self {
             in_events: PinnedWrapper::new(InEvents {
                 gate: Arc::clone(&gate),
-                items: Guarded::new(Vec::with_capacity(events.count)),
+                items: Guarded::new(Vec::with_capacity(input.events.count)),
             }),
             out_events: PinnedWrapper::new(OutEventsObject {
                 gate: Arc::clone(&gate),
                 state: Guarded::new(OutEventsState {
-                    items: Vec::with_capacity(events.count),
-                    arena: Arena::new(events.raw_bytes),
-                    capacity: events.count,
+                    items: Vec::with_capacity(output.events.count),
+                    arena: Arena::new(output.events.raw_bytes),
+                    capacity: output.events.count,
                 }),
                 buses: u32::try_from(event_out.len()).unwrap_or(u32::MAX),
                 channels: event_out.clone(),
@@ -637,10 +637,10 @@ impl Bundle {
                 used: Guarded::new(0),
                 refused: Arc::clone(&refused_changes),
             }),
-            event_capacity: events.count,
+            event_capacity: input.events.count,
             refused_events,
             refused_changes,
-            arena_in: Guarded::new(Arena::new(events.raw_bytes)),
+            arena_in: Guarded::new(Arena::new(input.events.raw_bytes)),
             event_buses: u32::try_from(event_in.len()).unwrap_or(u32::MAX),
             event_channels: event_in.clone(),
             gate,

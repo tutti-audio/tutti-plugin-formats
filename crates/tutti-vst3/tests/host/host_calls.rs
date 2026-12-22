@@ -839,8 +839,8 @@ fn a_restart_raised_from_inside_set_active_reaches_the_app() {
     plugin.activate_default_buses().unwrap();
     let (plugin, _processor): (Plugin<Active>, _) = plugin
         .activate(
-            tutti_vst3::EventCapacity::default(),
-            tutti_vst3::ChangeCapacity::default(),
+            tutti_vst3::BlockCapacity::default(),
+            tutti_vst3::BlockCapacity::default(),
         )
         .unwrap();
     let notices = plugin.take_notices();

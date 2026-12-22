@@ -406,11 +406,6 @@ pub struct Notices {
     pub changed: Changed,
     /// The latest `notifyUnitSelection`.
     pub unit: Option<UnitId>,
-    /// The raw `tresult` of the latest `setActive(false)` the plugin refused (the platform's own value, as
-    /// [`Error::tresult`](Error::tresult) gives). The plugin was deactivated all the same:
-    /// [`Plugin::deactivate`](crate::Plugin::deactivate) returned it set up. The call is the one of the
-    /// field's name; [`Counts::deactivate_refusals`](crate::Counts::deactivate_refusals) counts them.
-    pub deactivate_refused: Option<i32>,
     /// The latest size the plugin's editor asked for (`IPlugFrame::resizeView`) from a thread other than the
     /// main thread, where the host answered `kResultFalse` and did not resize. The app that wants the editor
     /// to have it applies it on the main thread with

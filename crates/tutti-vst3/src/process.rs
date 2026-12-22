@@ -3,7 +3,7 @@ use std::fmt;
 use tutti_buffers::Float;
 use tutti_buffers::MaxBlock;
 use tutti_events::Events;
-use tutti_units::{Losses, SampleRate, Samples};
+use tutti_units::{Frame, Losses, SampleRate, Samples};
 
 use crate::audio_buffer::{AudioBufferMut, AudioInput};
 use crate::events::codec::{Arena, Payload, PlainEvent};
@@ -86,6 +86,7 @@ pub struct Process<'a, 'b, 'c, F: Float> {
     pub(crate) in_changes: &'a [ParamQueue<'a>],
     pub(crate) out_changes: Option<&'b mut OutChanges>,
     pub(crate) transport: Option<&'a Transport>,
+    pub(crate) steady_time: Option<Frame>,
     pub(crate) prefetch: bool,
 }
 
@@ -102,6 +103,7 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
             in_changes: &[],
             out_changes: None,
             transport: None,
+            steady_time: None,
             prefetch: false,
         }
     }
@@ -145,6 +147,14 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
     #[must_use]
     pub fn out_changes(mut self, out: &'b mut OutChanges) -> Self {
         self.out_changes = Some(out);
+        self
+    }
+
+    /// The samples since the start of the project, not counting loops (`continousTimeSamples`, marked valid
+    /// by `kContTimeValid`); unset, the plugin is told it has none. A time past `i64::MAX` refuses the block.
+    #[must_use]
+    pub fn steady_time(mut self, time: Frame) -> Self {
+        self.steady_time = Some(time);
         self
     }
 

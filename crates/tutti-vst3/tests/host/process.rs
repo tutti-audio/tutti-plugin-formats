@@ -4,12 +4,12 @@
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_midi1::channel_voice::NoteNumber;
 
-use tutti_units::{Beat, Bpm, Samples, Velocity};
+use tutti_units::{Beat, Bpm, Frame, Samples, Velocity};
 use tutti_vst3::{
-    AudioBuffer, AudioBufferMut, AudioInput, BusChannel, ChangeCapacity, ContextRequirements,
-    Direction, ErrorKind, Event, EventBody, EventCapacity, EventFlags, MediaType, NoteId, NoteOff,
-    NoteOn, OutChanges, OutEvents, Process, ProcessMode, ProposalReply, SignatureNumber,
-    SilenceFlags, SpeakerMask, TimeSignature, Transport,
+    AudioBuffer, AudioBufferMut, AudioInput, BlockCapacity, BusChannel, ChangeCapacity,
+    ContextRequirements, Direction, ErrorKind, Event, EventBody, EventCapacity, EventFlags,
+    MediaType, NoteId, NoteOff, NoteOn, OutChanges, OutEvents, Process, ProcessMode, ProposalReply,
+    SignatureNumber, SilenceFlags, SpeakerMask, TimeSignature, Transport,
 };
 use tutti_vst3_sys::Steinberg::{kNotImplemented, kResultFalse};
 use tutti_vst3_test_plugin::{BAD_TRESULT, GAIN_CLASS, INSTRUMENT_CLASS, call, ext, kind};
@@ -155,8 +155,8 @@ fn the_aux_bus_is_added_only_when_it_is_active_and_an_inactive_one_is_given_a_si
             plugin.deactivate_bus(MediaType::Audio, Direction::Input, 1)
         }
         .unwrap();
-        let (events, changes) = capacities();
-        let (plugin, processor) = plugin.activate(events, changes).unwrap();
+        let (input, output) = capacities();
+        let (plugin, processor) = plugin.activate(input, output).unwrap();
         let mut rig = Rig {
             processor,
             plugin,
@@ -212,8 +212,8 @@ fn a_block_must_carry_a_buffer_for_each_active_bus_and_none_for_an_inactive_one(
             plugin.deactivate_bus(MediaType::Audio, Direction::Input, 1)
         }
         .unwrap();
-        let (events, changes) = capacities();
-        let (plugin, processor) = plugin.activate(events, changes).unwrap();
+        let (input, output) = capacities();
+        let (plugin, processor) = plugin.activate(input, output).unwrap();
         let mut rig = Rig {
             processor,
             plugin,
@@ -240,7 +240,6 @@ fn a_block_must_carry_a_buffer_for_each_active_bus_and_none_for_an_inactive_one(
         assert_eq!(call_of(&error), "process a block");
         drop(audio);
         assert!(rig.lib.of_kind(kind::PROCESS).is_empty());
-        assert_eq!(rig.processor.counts().blocks_lost.total(), 1);
     }
 }
 
@@ -512,7 +511,7 @@ fn a_prefetch_block_reaches_the_plugin_as_prefetch_and_not_under_an_offline_setu
 
     let lib = Lib::new();
     let offline = setup().with_mode(ProcessMode::Offline);
-    let mut rig = rig_with::<f32>(lib, GAIN_CLASS, offline, capacities().1);
+    let mut rig = rig_with::<f32>(lib, GAIN_CLASS, offline, capacities().1.changes);
     let _ = rig.lib.records();
     let mut audio = rig
         .plugin
@@ -830,8 +829,8 @@ fn an_in_place_input_without_an_output_bus_of_its_index_and_width_is_refused_unc
     plugin
         .activate_bus(MediaType::Audio, Direction::Input, 1)
         .unwrap();
-    let (events, changes) = capacities();
-    let (plugin, processor) = plugin.activate(events, changes).unwrap();
+    let (input, output) = capacities();
+    let (plugin, processor) = plugin.activate(input, output).unwrap();
     let mut rig = Rig {
         processor,
         plugin,
@@ -860,7 +859,6 @@ fn an_in_place_input_without_an_output_bus_of_its_index_and_width_is_refused_unc
     assert_eq!(call_of(&error), "process a block");
     drop(audio);
     assert!(rig.lib.of_kind(kind::PROCESS).is_empty());
-    assert_eq!(rig.processor.counts().blocks_lost.total(), 1);
 }
 
 #[test]
@@ -898,8 +896,8 @@ fn a_bus_of_no_channels_takes_a_view_of_no_frames() {
         plugin
             .activate_bus(MediaType::Audio, Direction::Input, 1)
             .unwrap();
-        let (events, changes) = capacities();
-        let (mut plugin, mut processor) = plugin.activate(events, changes).unwrap();
+        let (send, reserve) = capacities();
+        let (mut plugin, mut processor) = plugin.activate(send, reserve).unwrap();
         let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
         audio.start_processing().unwrap();
 
@@ -937,4 +935,91 @@ fn a_bus_of_no_channels_takes_a_view_of_no_frames() {
             assert_eq!(&data[..], &input[..]);
         }
     }
+}
+
+/// What `activate` reserves for one direction is that direction's: the app's input lists and the plugin's
+/// output lists have their own capacities.
+#[test]
+fn each_direction_of_a_block_has_its_own_capacity() {
+    let run = |input: BlockCapacity, output: BlockCapacity| {
+        let lib = Lib::new();
+        let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+        plugin.activate_default_buses().unwrap();
+        let (mut plugin, mut processor) = plugin.activate(input, output).unwrap();
+        let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
+        let points = [point(0, 0.25)];
+        let changes = [queue(GAIN, &points)];
+        let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
+        let opts = Opts {
+            changes: &changes,
+            out_changes: Some(&mut out),
+            ..Opts::default()
+        };
+        let done = blocks::gain(&mut audio, &mut Io::<f32>::new(FRAMES), opts)
+            .map(drop)
+            .map_err(|e| e.kind());
+        (done, out.iter().len(), audio.counts().changes_lost)
+    };
+    let (full, _) = capacities();
+    let mut none = full;
+    none.changes = ChangeCapacity::new(0, 0);
+    assert_eq!(
+        run(full, none),
+        (Ok(()), 0, tutti_units::Losses::refused(1)),
+        "the plugin has no queue to write; the app's change goes in"
+    );
+    assert_eq!(
+        run(none, full),
+        (Err(ErrorKind::InvalidInput), 0, tutti_units::Losses::ZERO),
+        "the app has no queue to write"
+    );
+}
+
+/// `continousTimeSamples` and `kContTimeValid` (1 << 17) come from the block's steady time, and only from it.
+#[test]
+fn the_steady_time_is_the_continuous_time_of_the_context() {
+    let mut rig = rig::<f32>(GAIN_CLASS);
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
+    let mut data = [0f32; 2 * FRAMES];
+    let input = [0f32; 2 * FRAMES];
+    let mut run = |time: Option<u64>| {
+        let inputs = [AudioInput::Buffer(AudioBuffer::from(
+            Planes::new(&input, ChannelCount::STEREO).unwrap(),
+        ))];
+        let mut outputs = [AudioBufferMut::from(
+            PlanesMut::new(&mut data, ChannelCount::STEREO).unwrap(),
+        )];
+        let mut block = Process::<f32>::new(Samples::new(FRAMES))
+            .audio_inputs(&inputs)
+            .audio_outputs(&mut outputs);
+        if let Some(time) = time {
+            block = block.steady_time(Frame::new(time));
+        }
+        let done = audio.start_processing().unwrap().process(block);
+        done.map_err(|e| e.kind())
+    };
+    let _ = rig.lib.records();
+    run(Some(54_321)).unwrap();
+    run(None).unwrap();
+    assert_eq!(
+        run(Some(i64::MAX as u64 + 1)),
+        Err(ErrorKind::InvalidInput),
+        "past i64"
+    );
+    let records = rig.lib.records();
+    let of = |k: u32| records.iter().filter(move |r| r.kind == k);
+    let valid: Vec<bool> = of(kind::PROCESS_CONTEXT)
+        .map(|r| r.a & (1 << 17) != 0)
+        .collect();
+    assert_eq!(
+        valid,
+        [true, false],
+        "the refused block never reached the plugin"
+    );
+    let times: Vec<i64> = of(kind::PROCESS_CONTEXT2).map(|r| r.a).collect();
+    assert_eq!(times, [54_321, 0]);
 }

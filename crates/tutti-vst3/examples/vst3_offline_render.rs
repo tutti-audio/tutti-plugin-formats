@@ -13,8 +13,8 @@ use std::error::Error;
 use std::f32::consts::TAU;
 
 use tutti_vst3::{
-    AudioBuffer, AudioBufferMut, AudioInput, Category, ChangeCapacity, Direction, EventCapacity,
-    Host, Module, Process, ProcessMode, ProcessSetup,
+    AudioBuffer, AudioBufferMut, AudioInput, BlockCapacity, Category, Direction, Host, Module,
+    Process, ProcessMode, ProcessSetup,
     tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut},
     tutti_rt_main_thread::MainThreadMarker,
     tutti_units::{SampleRate, Samples},
@@ -57,7 +57,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map_err(tutti_vst3::Error::from)?;
     plugin.activate_default_buses()?;
     let (mut plugin, mut processor) = plugin
-        .activate(EventCapacity::default(), ChangeCapacity::default())
+        .activate(BlockCapacity::default(), BlockCapacity::default())
         .map_err(tutti_vst3::Error::from)?;
 
     // A block carries one buffer for each *active* audio bus: the layout says which, and how wide.
@@ -128,16 +128,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     // call and is not counted; a host callback the plugin made inside `process` would be (the header puts them
     // on the UI thread), so a plugin that does shows up as a `wrong_thread_calls` count.
     println!(
-        "blocks lost {:?}, events lost {:?}, host events lost {:?}, wrong-thread calls {}",
-        processor.counts().blocks_lost.total(),
+        "events lost {:?}, host events lost {:?}, wrong-thread calls {}",
         processor.counts().events_lost.total(),
         plugin.counts().host_events_lost.total(),
         plugin.counts().wrong_thread_calls
     );
-    let plugin = plugin.deactivate().map_err(tutti_vst3::Error::from)?;
-    if plugin.counts().deactivate_refusals > 0 {
-        println!("the plugin refused to deactivate");
+    let stopped = plugin.deactivate().map_err(tutti_vst3::Error::from)?;
+    if let Some(refused) = stopped.refused {
+        println!("the plugin refused to deactivate: {refused}");
     }
-    plugin.close().map_err(tutti_vst3::Error::from)?;
+    stopped.plugin.close().map_err(tutti_vst3::Error::from)?;
     Ok(())
 }

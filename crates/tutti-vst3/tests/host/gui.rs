@@ -288,8 +288,8 @@ fn a_view_opened_on_a_thread_that_holds_the_role_through_enter_on_main_thread_is
     let plugin = make_with(&lib, GAIN_CLASS, &host);
     let mut plugin = plugin.configure::<f32>(setup()).unwrap();
     plugin.activate_default_buses().unwrap();
-    let (events, changes) = capacities();
-    let (mut plugin, mut processor) = plugin.activate(events, changes).unwrap();
+    let (input, output) = capacities();
+    let (mut plugin, mut processor) = plugin.activate(input, output).unwrap();
     let id = plugin.id();
     let (audio, half) = plugin.enter_on_main_thread(&mut processor).unwrap();
     {

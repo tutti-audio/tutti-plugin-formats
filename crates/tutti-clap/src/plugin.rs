@@ -16,6 +16,7 @@ use clap_sys::factory::plugin_factory::clap_plugin_factory;
 use clap_sys::id::CLAP_INVALID_ID;
 use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
 use std::sync::MutexGuard;
+use std::sync::OnceLock;
 use tutti_buffers::MaxBlock;
 use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{Counter, CounterWriter};
@@ -416,6 +417,7 @@ pub(crate) struct Role {
     pub(crate) can_activate_while_processing: bool,
     /// Whether the activation is for 64-bit blocks: every active port takes them.
     pub(crate) f64: bool,
+    pub(crate) span: Span,
     pub(crate) state: Mutex<RoleState>,
     /// A plugin dropped on its own thread while that thread holds the role through `enter_on_main_thread`, until the
     /// `AudioThread` that holds it ends.
@@ -631,6 +633,7 @@ impl Inner {
             state.processing = false;
             self.shared.release();
         }
+        role.span.close(self.shared.audio_totals());
         drop(state);
         #[cfg(feature = "unstable-drafts")]
         self.shared.release_scratch();
@@ -1842,6 +1845,7 @@ impl Inner {
         let role = Arc::new(Role {
             can_activate_while_processing: ready.can_activate_while_processing,
             f64: ready.f64,
+            span: Span::open(self.shared.audio_totals()),
             plugin: self.plugin,
             shared: Arc::clone(&self.shared),
             min_frames: ready.min,
@@ -2426,8 +2430,9 @@ pub struct Counts {
     pub flush_events_lost: Losses,
 }
 
-/// The counters of a [`Processor`], from [`Processor::counts`]: cumulative over the plugin's life, never reset
-/// on read. The audio-thread readings are here and only here; [`Counts`] holds the main-thread ones.
+/// The counters of one activation, from [`Processor::counts`]: cumulative from [`activate`](Plugin::activate)
+/// to the deactivation, never reset on read, and final from then on. The audio-thread readings are here and
+/// only here; [`Counts`] holds the main-thread ones. A call made while no activation lives is in neither.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ProcessorCounts {
@@ -2441,6 +2446,45 @@ pub struct ProcessorCounts {
     /// Events the plugin pushed that [`OutEvents`](crate::OutEvents) refused: a full list, or an
     /// event out of order, at or past the block, or outside CLAP's ranges.
     pub events_lost: Losses,
+}
+
+/// One activation's part of the instance's audio-side totals: from the totals at activation to those at
+/// deactivation.
+#[derive(Debug)]
+pub(crate) struct Span {
+    from: [u64; 2],
+    to: OnceLock<[u64; 2]>,
+}
+
+impl Span {
+    pub(crate) fn open(totals: [u64; 2]) -> Self {
+        Self {
+            from: totals,
+            to: OnceLock::new(),
+        }
+    }
+
+    /// Ends the span at `totals`; only the first end counts.
+    pub(crate) fn close(&self, totals: [u64; 2]) {
+        let _ = self.to.set(totals);
+    }
+
+    /// What was counted inside the span, when the totals are `now`.
+    fn within(&self, now: [u64; 2]) -> [u64; 2] {
+        let to = self.to.get().copied().unwrap_or(now);
+        [0, 1].map(|i| to[i].saturating_sub(self.from[i]))
+    }
+}
+
+impl Role {
+    fn counts(&self, refused: &Counter<Losses>) -> ProcessorCounts {
+        let [wrong_thread_calls, panics] = self.span.within(self.shared.audio_totals());
+        ProcessorCounts {
+            wrong_thread_calls,
+            panics,
+            events_lost: refused.get(),
+        }
+    }
 }
 
 /// The audio-thread half of an activated plugin: `Send + Sync`, so it moves to the audio callback.
@@ -2554,11 +2598,7 @@ impl Processor {
     /// The counters of this activation: cumulative, never reset on read.
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
-        ProcessorCounts {
-            wrong_thread_calls: self.role.shared.audio_misthreaded(),
-            panics: self.role.shared.audio_panicked(),
-            events_lost: self.refused.get(),
-        }
+        self.role.counts(&self.refused)
     }
 }
 
@@ -2733,11 +2773,7 @@ impl<'a> AudioThread<'a> {
     /// The counters of the [`Processor`] this guard borrows, as [`Processor::counts`].
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
-        ProcessorCounts {
-            wrong_thread_calls: self.role.shared.audio_misthreaded(),
-            panics: self.role.shared.audio_panicked(),
-            events_lost: self.refused.get(),
-        }
+        self.role.counts(self.refused)
     }
 
     /// What `get_extension` gives for `id`, with the contract of [`Plugin::raw_extension`]; the extension's

@@ -59,11 +59,11 @@
 //! ```
 //! use tutti_vst3::{AudioBuffer, AudioBufferMut, AudioInput};
 //! use tutti_vst3::Direction;
-//! use tutti_vst3::EventCapacity;
+//! use tutti_vst3::BlockCapacity;
 //! use tutti_vst3::Host;
 //! use tutti_vst3::Module;
 //! use tutti_vst3::PLUG_TYPE_FX;
-//! use tutti_vst3::{ChangeCapacity, ParamPoint, ParamQueue};
+//! use tutti_vst3::{ParamPoint, ParamQueue};
 //! use tutti_vst3::{Process, ProcessSetup};
 //! use tutti_vst3::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 //! use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
@@ -99,7 +99,7 @@
 //! let mut plugin = plugin.configure::<f32>(setup)?;
 //! plugin.activate_default_buses()?; // policy the app opts into: the buses the plugin flags default-active
 //! let (mut plugin, mut processor) =
-//!     plugin.activate(EventCapacity::default(), ChangeCapacity::default())?;
+//!     plugin.activate(BlockCapacity::default(), BlockCapacity::default())?;
 //!
 //! // 5. A block carries one buffer for each *active* audio bus. The effect declares a stereo main input,
 //! //    a mono aux input (not default-active) and a stereo main output; a host reads the layout and builds
@@ -149,9 +149,9 @@
 //! //    `.map_err(tutti_vst3::Error::from)?` (see "Errors" below).
 //! audio.stop_processing()?;
 //! drop(audio);
-//! let plugin = plugin.deactivate()?;
-//! assert_eq!(plugin.counts().deactivate_refusals, 0, "the plugin accepted setActive(false)");
-//! plugin.close()?;
+//! let stopped = plugin.deactivate()?;
+//! assert!(stopped.refused.is_none(), "the plugin accepted setActive(false)");
+//! stopped.plugin.close()?;
 //! # Ok(())
 //! # }
 //! ```
@@ -189,7 +189,7 @@
 //! | activate | [`Plugin<SetUp>::activate`](Plugin::activate) | a `Plugin<Active>` and a [`Processor`] | main |
 //! | take the role | [`Processor::enter`] | an [`AudioThread`], held for one block | audio |
 //! | process | [`start_processing`](AudioThread::start_processing), [`process`](Processing::process) per block, [`stop_processing`](AudioThread::stop_processing) | `()` | audio |
-//! | deactivate | [`Plugin<Active>::deactivate`](Plugin::deactivate) | the `Plugin<SetUp>` again (a refused `setActive(false)` is counted in [`Counts::deactivate_refusals`]) | main |
+//! | deactivate | [`Plugin<Active>::deactivate`](Plugin::deactivate) | a [`Deactivated`]: the `Plugin<SetUp>` again, and the refusal of `setActive(false)` if there was one | main |
 //! | destroy | [`Plugin::close`], or drop | | main |
 //!
 //! `Inactive` is the state after creation (initialized and connected, not active; `setupProcessing` must run
@@ -205,9 +205,10 @@
 //! **Deactivating** takes the audio role itself, so no block is running when `setActive(false)` is called
 //! (it waits for a block in flight), stops processing if it is on, and returns the plugin as `SetUp`. A
 //! plugin that refuses `setActive(false)` is still deactivated as far as the binding is concerned: it comes
-//! back as `SetUp`, the refusal is counted in [`Counts::deactivate_refusals`]
-//! and the plugin's answer is kept as [`Notices::deactivate_refused`], so no arm
-//! loses the plugin and the app can tell which deactivation was refused. It fails (and gives the `Active` plugin back) only with [`ErrorKind::Busy`], when the calling
+//! back as `SetUp` in [`Deactivated::plugin`] with the plugin's answer in [`Deactivated::refused`], so no arm
+//! loses the plugin and the app can log which deactivation was refused. A drop or a
+//! [`close`](Plugin::close) has no result to carry it and logs it (`tracing`, on the plugin's main thread).
+//! It fails (and gives the `Active` plugin back) only with [`ErrorKind::Busy`], when the calling
 //! thread forgot (`mem::forget`) an [`AudioThread`] (the wait could never end); one
 //! of [`enter_on_main_thread`](Plugin::enter_on_main_thread) keeps the plugin borrowed, so the call does not compile while it lives.
 //!
@@ -314,10 +315,9 @@
 //! [`Timed<Event>`](tutti_events::Timed) and the input parameter changes are a slice of
 //! [`ParamQueue`]s over a slice of [`ParamPoint`]s: the
 //! audio thread keeps one `Vec` of each, sized at its start to the activation's
-//! [`EventCapacity`] and [`ChangeCapacity`], clears
+//! input [`BlockCapacity`], clears
 //! them at the start of a block and pushes below the capacity, which never allocates. A block that carries more
-//! than the activation reserved is refused before the plugin is called (`InvalidInput`, counted in
-//! [`ProcessorCounts::blocks_lost`]). A change made on the main thread (the
+//! than the activation reserved is refused before the plugin is called (`InvalidInput`). A change made on the main thread (the
 //! app's own, or an edit the plugin's editor made: [`Plugin::take_edits`]) travels in a
 //! bounded queue whose `try_send` refuses when full. The example does exactly this; its audio thread merges
 //! what the queue holds into one point per parameter.
@@ -626,8 +626,7 @@
 //!
 //! ```no_run
 //! use tutti_vst3::Error;
-//! use tutti_vst3::EventCapacity;
-//! use tutti_vst3::ChangeCapacity;
+//! use tutti_vst3::BlockCapacity;
 //! use tutti_vst3::{Active, Plugin, Processor, SetUp};
 //!
 //! /// The plugin, in the state it is in. A transition takes it out by value and puts what comes back in.
@@ -651,8 +650,8 @@
 //!         return Ok(());
 //!     };
 //!     let old = end_audio();
-//!     let mut set_up = match plugin.deactivate() {
-//!         Ok(set_up) => set_up,
+//!     let stopped = match plugin.deactivate() {
+//!         Ok(stopped) => stopped,
 //!         Err(failed) => {
 //!             // Still active; the audio thread would need its `Processor` back to go on.
 //!             let (plugin, error) = failed.into_parts();
@@ -661,16 +660,17 @@
 //!         }
 //!     };
 //!     drop(old); // on a control thread: the old activation is over
-//!     if set_up.counts().deactivate_refusals > 0 {
+//!     if let Some(refused) = stopped.refused {
 //!         // The plugin refused `setActive(false)` but is `SetUp`: report it, and go on.
-//!         eprintln!("the plugin refused setActive(false)");
+//!         eprintln!("{refused}");
 //!     }
+//!     let mut set_up = stopped.plugin;
 //!     // Here: read the buses again, `configure` again for a new rate, and choose the active buses.
 //!     if let Err(error) = set_up.activate_default_buses() {
 //!         *slot = Slot::SetUp(set_up);
 //!         return Err(error);
 //!     }
-//!     match set_up.activate(EventCapacity::default(), ChangeCapacity::default()) {
+//!     match set_up.activate(BlockCapacity::default(), BlockCapacity::default()) {
 //!         Ok((plugin, processor)) => {
 //!             *slot = Slot::Active(plugin);
 //!             start_audio(processor);
@@ -691,7 +691,9 @@
 //! # The counters
 //!
 //! Everything the binding refuses, drops or survives is a count, never a silent loss and never a panic. A
-//! count is **cumulative** and is never reset by a read; read it between blocks, off the audio thread. The
+//! count is **cumulative** and is never reset by a read; read it between blocks, off the audio thread.
+//! [`Counts`] run over the plugin's life, [`ProcessorCounts`] over one activation, final once it ends. A
+//! block `process` refuses is not counted: the call's error is the report. The
 //! types are `u64` for a count of calls and [`tutti_units::Losses`] for a count of things lost (its `lost`
 //! field is what a full queue dropped, `refused` what the binding declined).
 //!
@@ -706,10 +708,8 @@
 //! | [`Counts::data_requests_lost`] | well-formed data-exchange calls the binding declined | a queue opened while active, over the [limit](DataExchangeLimit), or to a controller that cannot receive |
 //! | [`Counts::malformed_data_calls`] | data-exchange calls that broke the header | a size of 0, a block freed twice, a null argument: the plugin has a bug |
 //! | [`Counts::data_blocks_lost`] | `lockBlock` calls that found every block taken (`lost`) | the controller's receiver is slower than the processor: more blocks in the queue |
-//! | [`Counts::deactivate_refusals`] | `setActive(false)` calls the plugin refused (the plugin is deactivated anyway) | a plugin bug; the plugin came back as `SetUp` |
 //! | [`Counts::parked`] | **not cumulative**: the objects parked now | what the plugin keeps ([the lent-object rule](#the-lent-object-rule)) |
 //! | [`ProcessorCounts::wrong_thread_calls`], [`ProcessorCounts::panics`] | the same two, for what happened on a realtime thread (a plugin's call from `process`) | the plugin called the host from `process`; read them from the processor side. Each event is counted once, where it happens, so the two readings never add a call twice |
-//! | [`ProcessorCounts::blocks_lost`] | `process` and `flush` calls that returned an error while processing (`refused`) | the app built a block that does not match the plugin, or the plugin refused it: read the `process` error |
 //! | [`ProcessorCounts::events_lost`], [`ProcessorCounts::changes_lost`] | events and parameter points the plugin wrote that the process lists refused (`refused`) | the plugin wrote more than the activation's capacity, or something VST 3 does not allow |
 //! | [`OutEvents::lost`], [`OutChanges::lost`] | the same, per list | read after a block, with the lists the app owns |
 //!
@@ -797,13 +797,14 @@
 //!
 //! ```
 //! # use tutti_vst3::{ErrorKind, Failed};
-//! # use tutti_vst3::EventCapacity;
-//! # use tutti_vst3::ChangeCapacity;
+//! # use tutti_vst3::{BlockCapacity, ChangeCapacity};
 //! # use tutti_vst3::{Active, Plugin, Processor, SetUp};
 //! /// Retries an activation that the plugin refused, with smaller lists.
 //! fn activate(mut plugin: Plugin<SetUp>) -> Option<(Plugin<Active>, Processor)> {
 //!     for queues in [128, 32, 8] {
-//!         match plugin.activate(EventCapacity::default(), ChangeCapacity::new(queues, 16)) {
+//!         let mut lists = BlockCapacity::default();
+//!         lists.changes = ChangeCapacity::new(queues, 16);
+//!         match plugin.activate(lists, lists) {
 //!             Ok(active) => return Some(active),
 //!             Err(failed) if failed.error().kind() == ErrorKind::Refused => plugin = failed.into_inner(),
 //!             Err(_) => return None,
@@ -1071,7 +1072,7 @@ pub use bus::{
 };
 pub use compat::PluginCompatibility;
 pub use events::{
-    BusChannel, ChordEvent, ChordMask, DataKind, Event, EventBody, EventCapacity,
+    BlockCapacity, BusChannel, ChordEvent, ChordMask, DataKind, Event, EventBody, EventCapacity,
     ExpressionOutOfRange, ExpressionPan, ExpressionTuning, ExpressionVolume, FrameRate,
     LegacyMidiCcOut, LoopRange, NoteExpression, NoteExpressionTypeId, NoteId, NoteOff, NoteOn,
     PolyPressure, ScaleEvent, SignatureNumber, Smpte, TimeSignature, Transport, TransportChord,
@@ -1260,8 +1261,8 @@ pub use moduleinfo::{
 };
 pub use param_changes::{ChangeCapacity, ParamPoint, ParamQueue};
 pub use plugin::{
-    Active, Audio, AudioThread, Counts, Edits, Inactive, InstanceId, Main, Plugin, PreActive,
-    Processing, Processor, ProcessorCounts, RawInterface, SetUp, State,
+    Active, Audio, AudioThread, Counts, Deactivated, Edits, Inactive, InstanceId, Main, Plugin,
+    PreActive, Processing, Processor, ProcessorCounts, RawInterface, SetUp, State,
 };
 pub use process::{
     OutChanges, OutChangesIter, OutEvents, OutEventsIter, Process, ProcessMode, ProcessSetup, Tail,

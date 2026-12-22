@@ -1,6 +1,8 @@
 //! The audio-thread half of an activated plugin: the [`Processor`] and the [`AudioThread`] it hands out.
 
 use super::*;
+use crate::shared::RealtimeTotals;
+use std::sync::OnceLock;
 
 /// The audio-thread half of an activated plugin: `Send` and `Sync`, holds nothing of the app's and nothing
 /// main-thread. `Sync` so the counters ([`counts`](Self::counts)) read from any thread through `&self`; the role itself is taken with `&mut self`
@@ -85,8 +87,9 @@ impl Processor {
     }
 }
 
-/// The counts of one activation, read with [`Processor::counts`] or [`AudioThread::counts`]: each a
-/// [`Losses`], cumulative over the activation and never reset.
+/// The counts of one activation, read with [`Processor::counts`] or [`AudioThread::counts`]: each cumulative
+/// from [`activate`](Plugin::activate) to the deactivation, never reset, and final from then on. A call made
+/// while no activation lives is in [`Counts`].
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ProcessorCounts {
@@ -104,20 +107,58 @@ pub struct ProcessorCounts {
     pub events_lost: Losses,
     /// The parameter points the plugin wrote that the process lists refused.
     pub changes_lost: Losses,
-    /// The `process` and `flush` calls that returned an error: the binding refused the block before calling
-    /// the plugin (`InvalidInput`), or the plugin answered anything but `kResultOk`.
-    pub blocks_lost: Losses,
+}
+
+/// One activation's part of the instance's realtime totals: from the totals at activation to those at
+/// deactivation.
+#[derive(Debug)]
+pub(super) struct Span {
+    from: RealtimeTotals,
+    to: OnceLock<RealtimeTotals>,
+}
+
+impl Span {
+    pub(super) fn open(totals: RealtimeTotals) -> Self {
+        Self {
+            from: totals,
+            to: OnceLock::new(),
+        }
+    }
+
+    /// Ends the span at `totals`; only the first end counts.
+    pub(super) fn close(&self, totals: RealtimeTotals) {
+        let _ = self.to.set(totals);
+    }
+
+    /// What was counted inside the span, when the totals are `now`.
+    fn within(&self, now: impl FnOnce() -> RealtimeTotals) -> RealtimeTotals {
+        let from = self.from;
+        let to = self.to.get().copied().unwrap_or_else(now);
+        RealtimeTotals {
+            wrong_thread_calls: to
+                .wrong_thread_calls
+                .saturating_sub(from.wrong_thread_calls),
+            panics: to.panics.saturating_sub(from.panics),
+            view_resizes_lost: since(to.view_resizes_lost, from.view_resizes_lost),
+        }
+    }
+}
+
+fn since(to: Losses, from: Losses) -> Losses {
+    let mut lost = Losses::lost(to.lost.saturating_sub(from.lost));
+    lost += Losses::refused(to.refused.saturating_sub(from.refused));
+    lost
 }
 
 impl Role {
     pub(super) fn counts(&self) -> ProcessorCounts {
+        let within = self.span.within(|| self.shared.realtime_totals());
         ProcessorCounts {
-            wrong_thread_calls: self.shared.misthreaded_realtime(),
-            panics: self.shared.panicked_realtime(),
-            view_resizes_lost: self.shared.view_resizes_lost_realtime(),
+            wrong_thread_calls: within.wrong_thread_calls,
+            panics: within.panics,
+            view_resizes_lost: within.view_resizes_lost,
             events_lost: self.refused_events.get(),
             changes_lost: self.refused_changes.get(),
-            blocks_lost: self.refused_blocks.get(),
         }
     }
 }
@@ -355,19 +396,6 @@ fn fit_error(fit: Fit) -> Error {
 /// One `process` call.
 fn run_process<F: Float>(
     role: &Role,
-    guard: &mut MutexGuard<'_, RoleState>,
-    process: Process<'_, '_, '_, F>,
-    flush: bool,
-) -> Result<(), Error> {
-    let result = run_checked(role, guard, process, flush);
-    if result.is_err() {
-        guard.refused.add(Losses::refused(1));
-    }
-    result
-}
-
-fn run_checked<F: Float>(
-    role: &Role,
     state: &mut RoleState,
     process: Process<'_, '_, '_, F>,
     flush: bool,
@@ -381,6 +409,7 @@ fn run_checked<F: Float>(
         in_changes,
         mut out_changes,
         transport,
+        steady_time,
         prefetch,
     } = process;
     if F::WIDTH != role.width {
@@ -400,7 +429,7 @@ fn run_checked<F: Float>(
             "the input events were made for another block length",
         ));
     }
-    if in_changes.len() > role.change_capacity.queues {
+    if in_changes.len() > role.input.changes.queues {
         return Err(invalid(
             "more parameter queues than the activation's capacity",
         ));
@@ -414,7 +443,7 @@ fn run_checked<F: Float>(
         if in_changes[..i].iter().any(|q| q.id == queue.id) {
             return Err(invalid("a parameter id has more than one queue"));
         }
-        if queue.points.len() > role.change_capacity.points
+        if queue.points.len() > role.input.changes.points
             || queue.points.windows(2).any(|w| w[0].offset > w[1].offset)
             || queue.points.iter().any(|p| p.offset as usize >= n.max(1))
         {
@@ -556,10 +585,17 @@ fn run_checked<F: Float>(
     let system_time =
         crate::host::system_time().max(state.last_system_time.map_or(i64::MIN, |t| t + 1));
     state.last_system_time = Some(system_time);
+    let steady = match steady_time {
+        None => None,
+        Some(time) => Some(
+            i64::try_from(time.get()).map_err(|_| invalid("the steady time does not fit i64"))?,
+        ),
+    };
     let mut context: ProcessContext = crate::events::codec::context(
         transport.unwrap_or(&crate::events::Transport::new()),
         sample_rate,
         system_time,
+        steady,
     )
     .ok_or_else(|| invalid("the transport has a position that is not finite"))?;
     let mut data = ProcessData {
@@ -596,12 +632,14 @@ fn run_checked<F: Float>(
     }
     match (out_events.as_mut(), out_changes.as_mut()) {
         (Some(e), Some(c)) => state.scratch.copy_out(e, c),
-        (Some(e), None) => state
-            .scratch
-            .copy_out(e, &mut OutChanges::with_capacity(ChangeCapacity::new(0, 0))),
-        (None, Some(c)) => state
-            .scratch
-            .copy_out(&mut OutEvents::with_capacity(EventCapacity::new(0, 0)), c),
+        (Some(e), None) => state.scratch.copy_out(
+            e,
+            &mut OutChanges::with_capacity(crate::ChangeCapacity::new(0, 0)),
+        ),
+        (None, Some(c)) => state.scratch.copy_out(
+            &mut OutEvents::with_capacity(crate::EventCapacity::new(0, 0)),
+            c,
+        ),
         (None, None) => {}
     }
     if read(r) != Reading::Ok {
@@ -612,4 +650,33 @@ fn run_checked<F: Float>(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod span_tests {
+    use super::*;
+
+    fn totals(calls: u64, panics: u64, resizes: u64) -> RealtimeTotals {
+        RealtimeTotals {
+            wrong_thread_calls: calls,
+            panics,
+            view_resizes_lost: Losses::lost(resizes),
+        }
+    }
+
+    #[test]
+    fn every_total_is_counted_from_the_activation_to_its_end() {
+        let span = Span::open(totals(1, 2, 3));
+        let read = |now| {
+            let within = span.within(|| now);
+            (
+                within.wrong_thread_calls,
+                within.panics,
+                within.view_resizes_lost,
+            )
+        };
+        assert_eq!(read(totals(11, 22, 33)), (10, 20, Losses::lost(30)));
+        span.close(totals(5, 7, 9));
+        assert_eq!(read(totals(11, 22, 33)), (4, 5, Losses::lost(6)));
+    }
 }

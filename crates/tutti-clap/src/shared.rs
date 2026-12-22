@@ -301,6 +301,11 @@ impl Shared {
         }
     }
 
+    /// The audio side's running totals: refused `[audio-thread]` callbacks, then panics.
+    pub(crate) fn audio_totals(&self) -> [u64; 2] {
+        [self.audio_misthreaded(), self.audio_panicked()]
+    }
+
     /// Panics caught on the audio side (inside a realtime path or on a pool thread).
     pub(crate) fn audio_panicked(&self) -> u64 {
         self.audio_panics.get()

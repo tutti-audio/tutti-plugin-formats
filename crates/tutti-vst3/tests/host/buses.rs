@@ -475,8 +475,8 @@ fn latency_and_tail_are_read_when_asked() {
     let (mut activated, mut processor) = {
         let mut plugin = plugin;
         plugin.activate_default_buses().unwrap();
-        let (events, changes) = capacities();
-        plugin.activate(events, changes).unwrap()
+        let (input, output) = capacities();
+        plugin.activate(input, output).unwrap()
     };
     assert_eq!(
         activated.latency().unwrap(),
@@ -496,7 +496,7 @@ fn latency_and_tail_are_read_when_asked() {
 fn the_presentation_latency_reaches_the_plugin_only_when_it_has_the_interface() {
     let lib = Lib::new();
     lib.set_exts(ext::CONNECTION_POINT | ext::PRESENTATION_LATENCY);
-    let mut rig = rig_with::<f32>(lib, GAIN_CLASS, setup(), capacities().1);
+    let mut rig = rig_with::<f32>(lib, GAIN_CLASS, setup(), capacities().1.changes);
     let _ = rig.lib.records();
     rig.plugin
         .set_presentation_latency(Direction::Output, 0, latency(256))

@@ -3,16 +3,22 @@
 
 use std::sync::mpsc;
 
-use tutti_vst3::{Error, ErrorKind, ProcessMode};
+use crate::blocks::{Io, Opts, gain};
+use tutti_vst3::{
+    Active, BlockCapacity, Deactivated, Error, ErrorKind, HostExtensions, Plugin, ProcessMode,
+    Processor,
+};
 use tutti_vst3_sys::Steinberg::{
     kInternalError, kInvalidArgument, kNotImplemented, kNotInitialized, kOutOfMemory, kResultFalse,
     kResultOk,
 };
 use tutti_vst3_test_plugin::{
-    BAD_TRESULT, GAIN_CLASS, INSTRUMENT_CLASS, NO_OVERRIDE, Record, call, fault, kind, role,
+    BAD_TRESULT, GAIN_CLASS, INSTRUMENT_CLASS, NO_OVERRIDE, Record, call, ext, fault, kind, role,
 };
 
-use crate::fixture::{Lib, Rig, call_of, capacities, class, host, make, marker, rig, setup};
+use crate::fixture::{
+    Lib, Rig, call_of, capacities, class, host, make, make_with, marker, rig, setup,
+};
 
 fn object_role(r: &Record) -> i64 {
     r.c & 0xFF
@@ -49,15 +55,14 @@ fn a_plugin_goes_through_every_state_and_back_with_only_legal_calls() {
     let plugin = make(&lib, GAIN_CLASS);
     let plugin = plugin.configure::<f32>(setup()).unwrap();
     let plugin = plugin.configure::<f32>(setup()).unwrap();
-    let (events, changes) = capacities();
-    let (mut plugin, mut processor) = plugin.activate(events, changes).unwrap();
+    let (input, output) = capacities();
+    let (mut plugin, mut processor) = plugin.activate(input, output).unwrap();
     {
         let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
         audio.start_processing().unwrap();
         audio.stop_processing().unwrap();
     }
-    let plugin = plugin.deactivate().expect("deactivate");
-    assert_eq!(plugin.counts().deactivate_refusals, 0);
+    let plugin = plugin.deactivate().expect("deactivate").plugin;
     let plugin = plugin.configure::<f64>(setup()).unwrap();
     plugin.close().unwrap();
     let records = lib.records();
@@ -116,9 +121,9 @@ fn a_plugin_goes_through_every_state_and_back_with_only_legal_calls() {
 fn a_deactivated_plugin_made_inactive_is_set_up_and_activated_again_and_takes_the_inactive_calls() {
     let lib = Lib::new();
     let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
-    let (events, changes) = capacities();
-    let (plugin, _processor) = plugin.activate(events, changes).unwrap();
-    let plugin = plugin.deactivate().expect("deactivate");
+    let (input, output) = capacities();
+    let (plugin, _processor) = plugin.activate(input, output).unwrap();
+    let plugin = plugin.deactivate().expect("deactivate").plugin;
     let _ = lib.records();
     let mut plugin = plugin.into_inactive();
     assert!(
@@ -137,8 +142,8 @@ fn a_deactivated_plugin_made_inactive_is_set_up_and_activated_again_and_takes_th
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     // It is configured again with another sample size, and activated again.
     let plugin = plugin.configure::<f64>(setup()).unwrap();
-    let (events, changes) = capacities();
-    let (plugin, _processor) = plugin.activate(events, changes).unwrap();
+    let (input, output) = capacities();
+    let (plugin, _processor) = plugin.activate(input, output).unwrap();
     let setups = lib.of_kind(kind::SETUP_PROCESSING);
     assert_eq!(setups.iter().map(|r| r.a).collect::<Vec<_>>(), [1 << 8]);
     plugin.close().unwrap();
@@ -246,8 +251,8 @@ fn a_refused_setupprocessing_from_setup_returns_the_plugin_set_up() {
     let failed = plugin.configure::<f32>(setup()).unwrap_err();
     assert_eq!(failed.error().kind(), ErrorKind::Refused);
     lib.set_result(call::SETUP_PROCESSING, NO_OVERRIDE);
-    let (events, changes) = capacities();
-    let _ = failed.into_inner().activate(events, changes).unwrap();
+    let (input, output) = capacities();
+    let _ = failed.into_inner().activate(input, output).unwrap();
 }
 
 #[test]
@@ -262,13 +267,13 @@ fn a_refused_setactive_true_returns_the_plugin_set_up_and_it_can_try_again() {
         let lib = Lib::new();
         let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
         lib.set_result(call::SET_ACTIVE, result);
-        let (events, changes) = capacities();
-        let failed = plugin.activate(events, changes).unwrap_err();
+        let (input, output) = capacities();
+        let failed = plugin.activate(input, output).unwrap_err();
         assert_eq!(failed.error().kind(), expected, "tresult {result}");
         assert_eq!(call_of(failed.error()), "activate");
         assert_eq!(failed.error().tresult(), Some(result));
         lib.set_result(call::SET_ACTIVE, NO_OVERRIDE);
-        let (plugin, _processor) = failed.into_inner().activate(events, changes).unwrap();
+        let (plugin, _processor) = failed.into_inner().activate(input, output).unwrap();
         plugin.deactivate().unwrap();
         assert_no_illegal(&lib.records());
     }
@@ -288,11 +293,15 @@ fn an_activation_capacity_beyond_what_the_binding_reserves_is_refused_before_the
         (EventCapacity::new(1, 1), ChangeCapacity::new(1 << 17, 1)),
         (EventCapacity::new(1, 1), ChangeCapacity::new(1, 1 << 21)),
     ];
+    let (fits, _) = capacities();
     for (events, changes) in too_many {
-        let failed = plugin.activate(events, changes).unwrap_err();
-        assert_eq!(failed.error().kind(), ErrorKind::InvalidInput);
-        assert_eq!(call_of(failed.error()), "activate");
-        plugin = failed.into_inner();
+        let big = BlockCapacity::new(events, changes);
+        for (input, output) in [(big, fits), (fits, big)] {
+            let failed = plugin.activate(input, output).unwrap_err();
+            assert_eq!(failed.error().kind(), ErrorKind::InvalidInput);
+            assert_eq!(call_of(failed.error()), "activate");
+            plugin = failed.into_inner();
+        }
     }
     assert!(
         lib.of_kind(kind::SET_ACTIVE).is_empty(),
@@ -301,23 +310,62 @@ fn an_activation_capacity_beyond_what_the_binding_reserves_is_refused_before_the
 }
 
 #[test]
-fn a_refused_setactive_false_still_yields_the_plugin_set_up_and_counts_the_refusal() {
+fn a_refused_setactive_false_still_yields_the_plugin_set_up_with_the_refusal() {
     let Rig {
         mut processor,
         plugin,
         lib,
     } = rig::<f32>(GAIN_CLASS);
     lib.set_result(call::SET_ACTIVE, kResultFalse);
-    assert_eq!(plugin.counts().deactivate_refusals, 0);
-    assert_eq!(plugin.take_notices().deactivate_refused, None);
-    let plugin = plugin.deactivate().unwrap();
-    assert_eq!(plugin.counts().deactivate_refusals, 1);
-    // The refusal is a notice with the plugin's own answer, taken once.
-    assert_eq!(plugin.take_notices().deactivate_refused, Some(kResultFalse));
-    assert_eq!(plugin.take_notices().deactivate_refused, None);
+    let Deactivated { plugin, refused } = plugin.deactivate().unwrap();
+    let refused = refused.expect("the plugin's answer");
+    assert_eq!(
+        (refused.kind(), refused.tresult()),
+        (ErrorKind::Refused, Some(kResultFalse))
+    );
     // The activation is over whatever the plugin said: the processor is gone, the plugin is `SetUp`.
     assert_eq!(processor.enter().unwrap_err().kind(), ErrorKind::Gone);
     let _: tutti_vst3::Plugin<tutti_vst3::SetUp> = plugin;
+
+    let Rig { plugin, .. } = rig::<f32>(GAIN_CLASS);
+    assert!(plugin.deactivate().unwrap().refused.is_none(), "accepted");
+}
+
+/// The counts are the activation's: what the instance counted before it, and after it, is not in them.
+#[test]
+fn the_processors_counts_are_one_activations() {
+    let lib = Lib::new();
+    let mut plugin = make_with(
+        &lib,
+        GAIN_CLASS,
+        &host().with_extensions(HostExtensions::COMPONENT_HANDLER_2),
+    )
+    .configure::<f32>(setup())
+    .unwrap();
+    plugin.activate_default_buses().unwrap();
+    let (input, output) = capacities();
+    let (mut plugin, mut processor) = plugin.activate(input, output).unwrap();
+    // The plugin calls a `[UI-thread]` host callback from inside `process`: refused on the audio thread.
+    lib.set_exts(ext::CONNECTION_POINT | ext::PROCESS_HOST_CALL);
+    let block = |plugin: &mut Plugin<Active>, processor: &mut Processor| {
+        let mut io = Io::<f32>::new(64);
+        let mut audio = plugin.enter_on_main_thread(processor).unwrap().0;
+        gain(&mut audio, &mut io, Opts::default()).unwrap();
+    };
+    block(&mut plugin, &mut processor);
+    block(&mut plugin, &mut processor);
+    assert_eq!(processor.counts().wrong_thread_calls, 2);
+    let (input, output) = capacities();
+    let (mut plugin, mut second) = plugin
+        .deactivate()
+        .unwrap()
+        .plugin
+        .activate(input, output)
+        .unwrap();
+    assert_eq!(second.counts().wrong_thread_calls, 0, "a new activation");
+    block(&mut plugin, &mut second);
+    assert_eq!(second.counts().wrong_thread_calls, 1);
+    assert_eq!(processor.counts().wrong_thread_calls, 2, "final");
 }
 
 #[test]
@@ -617,12 +665,11 @@ fn enter_on_main_thread_refuses_the_processor_of_another_plugin_and_of_an_earlie
         plugin,
         lib: _old_lib,
     } = rig::<f32>(GAIN_CLASS);
-    let plugin = plugin.deactivate().expect("deactivate");
-    assert_eq!(plugin.counts().deactivate_refusals, 0);
+    let plugin = plugin.deactivate().expect("deactivate").plugin;
     let mut plugin = plugin.configure::<f32>(setup()).unwrap();
     plugin.activate_default_buses().unwrap();
-    let (events, changes) = capacities();
-    let (mut plugin, _new) = plugin.activate(events, changes).unwrap();
+    let (input, output) = capacities();
+    let (mut plugin, _new) = plugin.activate(input, output).unwrap();
     assert_eq!(
         plugin.enter_on_main_thread(&mut old).unwrap_err().kind(),
         ErrorKind::InvalidInput
@@ -662,8 +709,7 @@ fn enter_after_deactivation_and_after_the_plugin_is_gone_answers_gone() {
         plugin,
         lib: _lib,
     } = rig::<f32>(GAIN_CLASS);
-    let plugin = plugin.deactivate().expect("deactivate");
-    assert_eq!(plugin.counts().deactivate_refusals, 0);
+    let plugin = plugin.deactivate().expect("deactivate").plugin;
     let gone = processor.enter().unwrap_err();
     assert_eq!(gone.kind(), ErrorKind::Gone);
     assert_eq!(call_of(&gone), "take the audio-thread role");
@@ -683,8 +729,7 @@ fn deactivating_a_processing_plugin_stops_it_first() {
         audio.start_processing().unwrap();
     }
     let _ = lib.records();
-    let _plugin = plugin.deactivate().expect("deactivate");
-    assert_eq!(_plugin.counts().deactivate_refusals, 0);
+    let _plugin = plugin.deactivate().expect("deactivate").plugin;
     let records = lib.records();
     let calls = calls_of(
         &records,
@@ -1016,8 +1061,8 @@ fn a_plugin_names_the_class_it_was_created_from_in_every_state() {
     assert_eq!(plugin.class_info(), &listed);
     let plugin = plugin.configure::<f32>(setup()).unwrap();
     assert_eq!(plugin.class_info(), &listed);
-    let (events, changes) = capacities();
-    let (plugin, _processor) = plugin.activate(events, changes).unwrap();
+    let (input, output) = capacities();
+    let (plugin, _processor) = plugin.activate(input, output).unwrap();
     assert_eq!(plugin.class_id(), &class(INSTRUMENT_CLASS));
 }
 

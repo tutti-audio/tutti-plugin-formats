@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::param_changes::ChangeCapacity;
 use bitflags::bitflags;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::{MidiChannel, U7};
@@ -726,10 +727,10 @@ impl<'a> Event<'a> {
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EventCapacity {
-    /// The events one block carries, in each direction.
+    /// The events one list carries in one block.
     pub count: usize,
-    /// The bytes of payload (system exclusive data, chord and scale names, text) one block carries, in each
-    /// direction. An input's data bytes and its UTF-16 text (two bytes a unit, and one unit of terminator per
+    /// The bytes of payload (system exclusive data, chord and scale names, text) one list carries in one
+    /// block. An input's data bytes and its UTF-16 text (two bytes a unit, and one unit of terminator per
     /// text) are each this many bytes; an output's data bytes and text, stored as UTF-8, share this many.
     pub raw_bytes: usize,
 }
@@ -746,6 +747,25 @@ impl Default for EventCapacity {
     /// 2048 events (the hostchecker's limit) and 64 KiB of payload.
     fn default() -> Self {
         Self::new(2048, 64 * 1024)
+    }
+}
+
+/// What one direction of a block can carry, reserved at activation so the audio thread allocates nothing:
+/// [`activate`](crate::Plugin::activate) takes one for what the app sends and one for what the plugin writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct BlockCapacity {
+    /// The events and their payload.
+    pub events: EventCapacity,
+    /// The parameter queues and their points.
+    pub changes: ChangeCapacity,
+}
+
+impl BlockCapacity {
+    /// A capacity of `events` and `changes`.
+    #[must_use]
+    pub const fn new(events: EventCapacity, changes: ChangeCapacity) -> Self {
+        Self { events, changes }
     }
 }
 
@@ -1004,8 +1024,6 @@ pub struct Transport {
     pub cycle_active: bool,
     /// The transport is recording.
     pub recording: bool,
-    /// The continuous time in samples.
-    pub continuous_time: Option<i64>,
     /// The project time in quarter notes.
     pub project_time_music: Option<Beat>,
     /// The position of the last bar start in quarter notes.
@@ -1039,7 +1057,6 @@ impl Transport {
             playing: false,
             cycle_active: false,
             recording: false,
-            continuous_time: None,
             project_time_music: None,
             bar_position: None,
             cycle: None,
@@ -1647,6 +1664,7 @@ pub(crate) mod codec {
         t: &Transport,
         sample_rate: f64,
         system_time: i64,
+        steady_time: Option<i64>,
     ) -> Option<ProcessContext> {
         let finite = |p: Option<Beat>| p.is_none_or(|b| b.get().is_finite());
         if !(finite(t.project_time_music) && finite(t.bar_position)) {
@@ -1662,7 +1680,7 @@ pub(crate) mod codec {
         flag(t.cycle_active, sf::kCycleActive as u32);
         flag(t.recording, sf::kRecording as u32);
         flag(true, sf::kSystemTimeValid as u32);
-        flag(t.continuous_time.is_some(), sf::kContTimeValid as u32);
+        flag(steady_time.is_some(), sf::kContTimeValid as u32);
         flag(
             t.project_time_music.is_some(),
             sf::kProjectTimeMusicValid as u32,
@@ -1701,7 +1719,7 @@ pub(crate) mod codec {
             sampleRate: sample_rate,
             projectTimeSamples: t.project_time_samples,
             systemTime: system_time,
-            continousTimeSamples: t.continuous_time.unwrap_or(0),
+            continousTimeSamples: steady_time.unwrap_or(0),
             projectTimeMusic: t.project_time_music.map_or(0.0, Beat::get),
             barPositionMusic: t.bar_position.map_or(0.0, Beat::get),
             cycleStartMusic: cycle_start,
@@ -1906,7 +1924,6 @@ mod tests {
         t.cycle_active = true;
         t.recording = true;
         t.project_time_samples = 12_345;
-        t.continuous_time = Some(54_321);
         t.project_time_music = Some(Beat::new(8.5));
         t.bar_position = Some(Beat::new(8.0));
         t.cycle = Some(LoopRange::new(Beat::new(4.0), Beat::new(12.0)).unwrap());
@@ -1922,7 +1939,7 @@ mod tests {
             note(62),
             ChordMask::new(0x0FFF).unwrap(),
         ));
-        let c = context(&t, 44_100.0, 99).unwrap();
+        let c = context(&t, 44_100.0, 99, Some(54_321)).unwrap();
         for flag in [
             sf::kPlaying,
             sf::kCycleActive,
@@ -1964,10 +1981,16 @@ mod tests {
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let mut t = Transport::new();
             t.project_time_music = Some(Beat::new(bad));
-            assert!(context(&t, 48_000.0, 1).is_none(), "project time {bad}");
+            assert!(
+                context(&t, 48_000.0, 1, None).is_none(),
+                "project time {bad}"
+            );
             let mut t = Transport::new();
             t.bar_position = Some(Beat::new(bad));
-            assert!(context(&t, 48_000.0, 1).is_none(), "bar position {bad}");
+            assert!(
+                context(&t, 48_000.0, 1, None).is_none(),
+                "bar position {bad}"
+            );
             assert!(LoopRange::new(Beat::new(bad), Beat::new(1.0)).is_none());
             assert!(LoopRange::new(Beat::new(0.0), Beat::new(bad)).is_none());
             let event = Event::new(EventBody::NoteOff(NoteOff::new(
@@ -1991,9 +2014,9 @@ mod tests {
         let big = SignatureNumber::new(i32::MAX).unwrap();
         let mut t = Transport::new();
         t.time_signature = Some(TimeSignature::new(big, SignatureNumber::new(1).unwrap()));
-        let c = context(&t, 48_000.0, 1).unwrap();
+        let c = context(&t, 48_000.0, 1, Some(54_321)).unwrap();
         assert_eq!((c.timeSigNumerator, c.timeSigDenominator), (i32::MAX, 1));
-        let c = context(&Transport::new(), 48_000.0, 1).unwrap();
+        let c = context(&Transport::new(), 48_000.0, 1, None).unwrap();
         assert_eq!((c.timeSigNumerator, c.timeSigDenominator), (4, 4));
         assert_eq!(c.state & sf::kTimeSigValid as u32, 0);
     }
@@ -2011,9 +2034,12 @@ mod tests {
             rate.pull_down = pull_down;
             rate.drop_frame = drop_frame;
             t.smpte = Some(Smpte::new(0, rate));
-            assert_eq!(context(&t, 48_000.0, 1).unwrap().frameRate.flags, flags);
+            assert_eq!(
+                context(&t, 48_000.0, 1, None).unwrap().frameRate.flags,
+                flags
+            );
         }
-        let c = context(&Transport::new(), 48_000.0, 1).unwrap();
+        let c = context(&Transport::new(), 48_000.0, 1, None).unwrap();
         assert_ne!(c.state & sf::kSystemTimeValid as u32, 0, "the binding's");
         let valid = [
             sf::kContTimeValid,

@@ -213,6 +213,7 @@ impl DeactivateJob {
                 role_state.processing = false;
                 shared.release();
             }
+            role.span.close(shared.audio_totals());
             drop(role_state);
             shared.release_scratch();
             // SAFETY: the plugin's own function, `[background-thread]`, with the role released and the
