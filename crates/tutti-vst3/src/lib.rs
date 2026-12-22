@@ -229,7 +229,7 @@
 //! and dropped while the role is held is torn down when the role ends: the `AudioThread`'s drop, on that
 //! thread, stops processing if it was started, deactivates and destroys it in the usual order. An
 //! `AudioThread` forgotten with `mem::forget` never ends, so the plugin it was waiting to tear down is leaked
-//! (a `tracing` error names it when the activation's last handle goes). A `Plugin` dropped from inside one of its own
+//! (silently: [`close`](Plugin::close) is the call that reports a held role). A `Plugin` dropped from inside one of its own
 //! host callbacks panics, unless the thread is already panicking, and the instance is **leaked** instead of
 //! destroyed under a live call. A [`Processor`] is dropped on a control thread (see the next
 //! section). A panic in a host callback is caught and counted

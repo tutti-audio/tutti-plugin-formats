@@ -53,9 +53,8 @@ use clap_sys::ext::track_info::{
 use clap_sys::ext::voice_info::{CLAP_EXT_VOICE_INFO, clap_host_voice_info};
 use clap_sys::host::clap_host;
 use clap_sys::id::clap_id;
-use tracing::Level;
 use tutti_param::ParamId;
-use tutti_rt_log::Value;
+use tutti_rt_log::{Level, Value};
 use tutti_rt_request_flags::RequestFlag;
 use tutti_units::Losses;
 
@@ -68,7 +67,7 @@ use crate::ext::preset_load::{PresetLocationOwned, optional_c_text};
 use crate::ext::thread_pool::HostThreadPool;
 use crate::ext::timer_support::Timer;
 use crate::ext::track_info::StoredTrackInfo;
-use crate::host::{Changed, Host, HostEvent, HostExtensions, Notify};
+use crate::host::{Changed, Host, HostEvent, HostExtensions, LogSeverity, Notify, PluginLog};
 use crate::id::Id;
 use crate::shared::{CALLBACK, PARAMS_FLUSH, PROCESS, RESTART, Shared, Word};
 
@@ -76,6 +75,7 @@ use crate::shared::{CALLBACK, PARAMS_FLUSH, PROCESS, RESTART, Shared, Word};
 struct Facts {
     extensions: HostExtensions,
     max_message_bytes: usize,
+    log_capacity: usize,
     audio_rescans: Option<AudioPortsRescan>,
     note_dialects: Option<NoteDialects>,
     thread_pool: Option<Arc<dyn HostThreadPool>>,
@@ -260,6 +260,7 @@ impl HostHandle {
             facts: Facts {
                 extensions: host.extensions,
                 max_message_bytes: host.max_message_bytes(),
+                log_capacity: host.log_capacity(),
                 audio_rescans: host.audio_rescans,
                 note_dialects: host.note_dialects,
                 thread_pool: host.thread_pool.clone(),
@@ -964,45 +965,62 @@ unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, ms
         return;
     };
     block.shared.guarded((), || {
-        if msg.is_null() {
-            return;
-        }
-        let level = level_of(severity);
-        let instance = block.shared.id.get();
         if block.shared.is_realtime() {
-            // SAFETY: the plugin passes a NUL-terminated message; the scan stops at the NUL or the cap.
-            let bytes = unsafe { bounded_text(msg, REALTIME_LOG_BYTES) };
-            let Some(text) = log_text(bytes, bytes.len() == REALTIME_LOG_BYTES) else {
-                return;
-            };
-            if tutti_rt_log::enabled(level) {
-                tutti_rt_log::log(
-                    tutti_rt_log::Record::new(level, TARGET, "plugin log")
-                        .with_fields([
-                            ("instance", Value::from(instance)),
-                            ("severity", Value::from(severity)),
-                        ])
-                        .with_text(text),
-                );
-            }
+            realtime_log(block, severity, msg);
         } else {
-            // SAFETY: the plugin passes a NUL-terminated message.
-            let Some(text) = log_text(unsafe { CStr::from_ptr(msg) }.to_bytes(), false) else {
-                return;
-            };
-            macro_rules! emit {
-                ($level:expr) => {
-                    tracing::event!(target: "tutti_clap::plugin", $level, instance, severity, "{text}")
-                };
-            }
-            match level {
-                Level::DEBUG => emit!(Level::DEBUG),
-                Level::INFO => emit!(Level::INFO),
-                Level::WARN => emit!(Level::WARN),
-                _ => emit!(Level::ERROR),
-            }
+            queue_log(block, severity, msg);
         }
     });
+}
+
+/// A message from a thread inside `process`: into the thread's realtime log, which never allocates.
+fn realtime_log(block: &HostBlock, severity: clap_log_severity, msg: *const c_char) {
+    if msg.is_null() {
+        return;
+    }
+    let level = level_of(severity);
+    // SAFETY: the plugin passes a NUL-terminated message; the scan stops at the NUL or the cap.
+    let bytes = unsafe { bounded_text(msg, REALTIME_LOG_BYTES) };
+    let Some(text) = log_text(bytes, bytes.len() == REALTIME_LOG_BYTES) else {
+        return;
+    };
+    if tutti_rt_log::enabled(level) {
+        tutti_rt_log::log(
+            tutti_rt_log::Record::new(level, TARGET, "plugin log")
+                .with_fields([
+                    ("instance", Value::from(block.shared.id.get())),
+                    ("severity", Value::from(severity)),
+                ])
+                .with_text(text),
+        );
+    }
+}
+
+/// A message from any other thread: queued for [`Plugin::plugin_logs`](crate::Plugin::plugin_logs), or counted.
+fn queue_log(block: &HostBlock, severity: clap_log_severity, msg: *const c_char) {
+    let refused = || block.shared.logs_lost.add(Losses::refused(1));
+    let lost = || block.shared.logs_lost.add(Losses::lost(1));
+    if msg.is_null() {
+        return refused();
+    }
+    let most = block.facts.max_message_bytes;
+    // SAFETY: the plugin passes a NUL-terminated message; the scan stops at the NUL or one byte past the most.
+    let bytes = unsafe { bounded_text(msg, most.saturating_add(1)) };
+    if bytes.len() > most {
+        return lost();
+    }
+    let Some(text) = log_text(bytes, false) else {
+        return refused();
+    };
+    let mut queue = block.shared.logs.lock();
+    if queue.len() < block.facts.log_capacity {
+        queue.push_back(PluginLog {
+            severity: LogSeverity::from_clap(severity),
+            text: text.to_owned(),
+        });
+    } else {
+        lost();
+    }
 }
 
 #[cfg(test)]

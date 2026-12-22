@@ -53,7 +53,7 @@ use crate::ext::tail::PluginTail;
 use crate::ext::timer_support::{PluginTimerSupport, Timers};
 use crate::ext::track_info::{PluginTrackInfo, TrackInfo};
 use crate::ext::voice_info::PluginVoiceInfo;
-use crate::host::{Host, HostEvent, Notices};
+use crate::host::{Host, HostEvent, Notices, PluginLog};
 use crate::parked::Parked;
 use crate::port_activation::ActiveFlags;
 use crate::process::{Flusher, Scratch, run_process};
@@ -541,8 +541,8 @@ struct Inner {
 /// taken out of the returned `&mut Plugin`) is not torn down there: it waits, and the [`AudioThread`]'s drop
 /// stops processing if it was started, deactivates and destroys it in the usual order, on this thread. If
 /// that [`AudioThread`] was forgotten with `mem::forget`, the plugin is leaked (destroying it under a role
-/// that is still held would be a use after free), and a `tracing` error names the leak when the activation's
-/// last handle goes. Another thread's forgotten [`AudioThread`] leaves the role held for good, and the drop
+/// that is still held would be a use after free), silently: [`close`](Self::close) is the call that reports a
+/// held role. Another thread's forgotten [`AudioThread`] leaves the role held for good, and the drop
 /// waits for it as it waits for a block in flight, so use [`close`](Self::close) where an
 /// [`AudioThread`] may have leaked.
 ///
@@ -888,6 +888,17 @@ impl<S: State> Plugin<S> {
         std::iter::from_fn(move || host.block().main.borrow_mut().pop())
     }
 
+    /// The messages the plugin logged through `clap.log` off the realtime threads and the app has not taken,
+    /// oldest first. The iterator drains as it goes, so one that is dropped early leaves the rest queued.
+    ///
+    /// The queue holds up to [`Host::with_log_capacity`] messages; one past it, or longer than
+    /// [`Host::with_max_message_bytes`], is counted in [`Counts::plugin_logs_lost`]. A message logged from a
+    /// thread inside `process` is in `tutti_rt_log` instead. The queue goes with the plugin.
+    pub fn plugin_logs(&mut self) -> impl Iterator<Item = PluginLog> + '_ {
+        let shared = &self.inner.shared;
+        std::iter::from_fn(move || shared.logs.lock().pop_front())
+    }
+
     /// The plugin's counters: cumulative since it was created, never reset on read.
     #[must_use]
     pub fn counts(&self) -> Counts {
@@ -896,6 +907,7 @@ impl<S: State> Plugin<S> {
             panics: self.inner.shared.main_panicked(),
             busy_calls: self.inner.shared.refused_while_borrowed(),
             host_events_lost: self.inner.shared.commands_lost.get(),
+            plugin_logs_lost: self.inner.shared.logs_lost.get(),
             flush_events_lost: self.inner.flush_refused.get(),
         }
     }
@@ -2424,6 +2436,9 @@ pub struct Counts {
     /// [`Host::with_max_message_bytes`], or the binding could not read it (a location kind CLAP does not
     /// define, a string that is not UTF-8).
     pub host_events_lost: Losses,
+    /// `clap.log` messages off the realtime threads that [`plugin_logs`](Plugin::plugin_logs) does not hold:
+    /// `lost` to a full queue or the host's message limit, `refused` for a null or non-UTF-8 message.
+    pub plugin_logs_lost: Losses,
     /// Events the plugin pushed that a [`flush`](PluginParams::flush) on the inactive
     /// plugin refused. (The events a `process` or an audio flush refused are in
     /// [`ProcessorCounts::events_lost`].)

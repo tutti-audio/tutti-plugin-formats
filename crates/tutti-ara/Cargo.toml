@@ -28,7 +28,6 @@ vst3 = ["dep:tutti-vst3"]
 [dependencies]
 tutti-ara-sys.workspace = true
 bitflags.workspace = true
-tracing.workspace = true
 tutti-units.workspace = true
 rgb.workspace = true
 tutti-music.workspace = true

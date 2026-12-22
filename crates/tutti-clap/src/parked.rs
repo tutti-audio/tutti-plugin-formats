@@ -10,7 +10,7 @@ use std::mem::ManuallyDrop;
 use tutti_rt_main_thread::MainThreadId;
 
 /// A value only the plugin's own thread touches. It is never dropped with the slot: what is still in it when
-/// the last owner goes is leaked (and reported), because tearing a plugin down is the owner's call, in order
+/// the last owner goes is leaked, silently, because tearing a plugin down is the owner's call, in order
 /// and on the plugin's own thread, and the slot may go on another.
 pub(crate) struct Parked<T> {
     main: MainThreadId,
@@ -18,7 +18,7 @@ pub(crate) struct Parked<T> {
 }
 
 // SAFETY: the slot is touched only by `park` and `take`, each after seeing that the calling thread is the
-// plugin's own thread; `Drop` never reads it. So no two threads touch it, whatever thread owns the cell.
+// plugin's own thread; dropping the slot never reads it. So no two threads touch it, whatever thread owns the cell.
 unsafe impl<T> Send for Parked<T> {}
 // SAFETY: as above.
 unsafe impl<T> Sync for Parked<T> {}
@@ -49,17 +49,5 @@ impl<T> Parked<T> {
         }
         // SAFETY: as in `park`.
         unsafe { (*self.slot.get()).take() }.map(ManuallyDrop::into_inner)
-    }
-}
-
-impl<T> Drop for Parked<T> {
-    fn drop(&mut self) {
-        if self.slot.get_mut().is_some() {
-            tracing::error!(
-                target: "tutti_clap::plugin",
-                "a plugin dropped under the audio-thread role was never torn down: the `AudioThread` that held \
-                 the role was forgotten, so the plugin instance is leaked"
-            );
-        }
     }
 }

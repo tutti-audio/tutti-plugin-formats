@@ -1,15 +1,14 @@
 //! What a plugin tells the host: requests, the wake, panics in the app's closure, thread-check and log.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
-use tracing::field::{Field, Visit};
-use tracing::{Event, Level, Metadata, span};
-use tutti_clap::{Host, Requests};
+use tutti_clap::{Host, LogSeverity, Requests};
 use tutti_clap_test_plugin::{LOG_TEXT, mode, op};
-use tutti_rt_log::{LevelFilter, channel};
+use tutti_rt_log::{Level, LevelFilter, channel};
+use tutti_units::Losses;
 
-use crate::fixture::{INSTRUMENT, Lib, activate, host, make};
+use crate::fixture::{INSTRUMENT, Lib, activate, host, make, make_with};
 
 const RESTART: u32 = op::REQUEST_RESTART;
 
@@ -146,102 +145,80 @@ fn the_thread_holding_the_audio_role_is_the_audio_thread_and_stays_the_main_thre
     assert_eq!(lib.host_call(1, op::IS_MAIN_THREAD, 0), 1);
 }
 
-/// What a `tracing` event carried: its target, level and message.
-#[derive(Default, Clone)]
-pub(crate) struct Seen(pub(crate) Arc<Mutex<Vec<Logged>>>);
-
-/// A logged event: target, level, message and the other fields.
-type Logged = (String, Level, String, Vec<(String, String)>);
-
-pub(crate) struct Capture(pub(crate) Seen);
-
-struct Fields {
-    message: String,
-    rest: Vec<(String, String)>,
-}
-
-impl Visit for Fields {
-    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-        if field.name() == "message" {
-            self.message = format!("{value:?}");
-        } else {
-            self.rest
-                .push((field.name().to_owned(), format!("{value:?}")));
-        }
-    }
-}
-
-impl tracing::Subscriber for Capture {
-    fn enabled(&self, _: &Metadata<'_>) -> bool {
-        true
-    }
-    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
-        span::Id::from_u64(1)
-    }
-    fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
-    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
-    fn event(&self, event: &Event<'_>) {
-        let mut fields = Fields {
-            message: String::new(),
-            rest: Vec::new(),
-        };
-        event.record(&mut fields);
-        let meta = event.metadata();
-        (self.0).0.lock().unwrap().push((
-            meta.target().to_owned(),
-            *meta.level(),
-            fields.message,
-            fields.rest,
-        ));
-    }
-    fn enter(&self, _: &span::Id) {}
-    fn exit(&self, _: &span::Id) {}
-}
-
 #[test]
-fn a_plugin_log_off_the_audio_thread_goes_to_tracing_at_its_severity() {
+fn a_plugin_log_off_the_audio_thread_is_the_plugins_to_be_taken_once() {
     let lib = Lib::plain();
-    let entry = lib.entry();
-    let _plugin = make(&entry, INSTRUMENT);
-    let seen = Seen::default();
-    tracing::subscriber::with_default(Capture(seen.clone()), || {
-        // CLAP_LOG_WARNING is 2 (DEBUG 0, INFO 1, WARNING 2, ERROR 3).
-        assert_eq!(lib.host_call(1, op::LOG, 2), 0);
-    });
-    let events = seen.0.lock().unwrap();
-    assert_eq!(events.len(), 1);
-    let (target, level, message, _) = &events[0];
-    assert_eq!(target, "tutti_clap::plugin");
-    assert_eq!(*level, Level::WARN);
-    assert_eq!(message, LOG_TEXT.to_str().unwrap());
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    // CLAP_LOG_WARNING is 2 (DEBUG 0, INFO 1, WARNING 2, ERROR 3). From the main thread and from another.
+    assert_eq!(lib.host_call(1, op::LOG, 2), 0);
+    assert_eq!(call_elsewhere(&lib, op::LOG, 0), 0);
+    let text = LOG_TEXT.to_str().unwrap();
+    let logs: Vec<_> = plugin
+        .plugin_logs()
+        .map(|log| (log.severity, log.text))
+        .collect();
+    assert_eq!(
+        logs,
+        [
+            (LogSeverity::Warning, text.to_owned()),
+            (LogSeverity::Debug, text.to_owned())
+        ]
+    );
+    assert_eq!(plugin.plugin_logs().count(), 0);
+    assert_eq!(plugin.counts().plugin_logs_lost, Losses::ZERO);
 }
 
 #[test]
-fn a_plugin_log_during_process_goes_through_the_realtime_log_not_tracing() {
+fn a_log_past_the_queue_or_the_message_limit_is_counted_lost() {
+    let lib = Lib::plain();
+    let make_with_host = |host: Host| make_with(&lib, &host, INSTRUMENT, None);
+    let mut plugin = make_with_host(host().with_log_capacity(2));
+    for severity in 0..3 {
+        lib.host_call(1, op::LOG, severity);
+    }
+    let kept: Vec<_> = plugin.plugin_logs().map(|log| log.severity).collect();
+    assert_eq!(kept, [LogSeverity::Debug, LogSeverity::Info], "the oldest");
+    assert_eq!(plugin.counts().plugin_logs_lost, Losses::lost(1));
+
+    let lib = Lib::plain();
+    let length = LOG_TEXT.to_bytes().len();
+    for (limit, kept) in [(length, 1), (length - 1, 0)] {
+        let mut plugin = make_with(
+            &lib,
+            &host().with_max_message_bytes(limit),
+            INSTRUMENT,
+            None,
+        );
+        let serial = if kept == 1 { 1 } else { 2 };
+        lib.host_call(serial, op::LOG, 2);
+        assert_eq!(plugin.plugin_logs().count(), kept, "limit {limit}");
+        assert_eq!(
+            plugin.counts().plugin_logs_lost,
+            Losses::lost(1 - kept as u64)
+        );
+    }
+}
+
+#[test]
+fn a_plugin_log_during_process_goes_through_the_realtime_log_not_the_queue() {
     let lib = Lib::plain();
     let entry = lib.entry();
     let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
     lib.set_mode(mode::LOG_IN_PROCESS);
     tutti_rt_log::set_max_level(LevelFilter::DEBUG);
-    let seen = Seen::default();
     {
         let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
         audio.start_processing().unwrap();
-        tracing::subscriber::with_default(Capture(seen.clone()), || {
-            crate::process::run_silent_block(&mut audio);
-        });
+        crate::process::run_silent_block(&mut audio);
     }
-    assert!(
-        seen.0.lock().unwrap().is_empty(),
-        "nothing went to tracing on the realtime path"
-    );
+    assert_eq!(plugin.plugin_logs().count(), 0);
     let (mut tx, mut rx) = channel(8);
     tx.flush(1, 0);
     let record = rx
         .try_recv()
         .expect("the realtime log holds the plugin's message");
     assert_eq!(record.text(), Some(LOG_TEXT.to_str().unwrap()));
-    assert_eq!(record.level(), tracing::Level::WARN);
+    assert_eq!(record.level(), Level::WARN);
     tutti_rt_log::set_max_level(LevelFilter::OFF);
 }
 
@@ -261,32 +238,40 @@ const SEVERITIES: [(i32, Level); 10] = [
 ];
 
 #[test]
-fn every_severity_off_the_audio_thread_logs_at_its_level_and_keeps_its_value() {
+fn every_severity_off_the_audio_thread_keeps_claps_meaning() {
+    use LogSeverity as S;
     let lib = Lib::plain();
-    let _plugin = make(&lib.entry(), INSTRUMENT);
-    let seen = Seen::default();
-    tracing::subscriber::with_default(Capture(seen.clone()), || {
-        for (severity, _) in SEVERITIES {
-            assert_eq!(lib.host_call(1, op::LOG, i64::from(severity)), 0);
-        }
-    });
-    let events = seen.0.lock().unwrap();
-    let levels: Vec<Level> = events.iter().map(|e| e.1).collect();
-    assert_eq!(levels, SEVERITIES.map(|(_, level)| level));
-    assert!(events.iter().all(|e| e.2 == LOG_TEXT.to_str().unwrap()));
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    for (severity, _) in SEVERITIES {
+        assert_eq!(lib.host_call(1, op::LOG, i64::from(severity)), 0);
+    }
+    let seen: Vec<_> = plugin.plugin_logs().map(|log| log.severity).collect();
+    assert_eq!(
+        seen,
+        [
+            S::Debug,
+            S::Info,
+            S::Warning,
+            S::Error,
+            S::Fatal,
+            S::HostMisbehaving,
+            S::PluginMisbehaving,
+            S::Other(7),
+            S::Other(-1),
+            S::Other(i32::MAX),
+        ]
+    );
 }
 
 #[test]
-fn a_log_message_that_is_null_or_not_utf8_is_dropped_off_the_audio_thread() {
+fn a_log_message_that_is_null_or_not_utf8_is_counted_refused_off_the_audio_thread() {
     let lib = Lib::plain();
-    let _plugin = make(&lib.entry(), INSTRUMENT);
-    for kind in [1, 2] {
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    for (n, kind) in [(1, 1), (2, 2)] {
         lib.set_log(2, kind);
-        let seen = Seen::default();
-        tracing::subscriber::with_default(Capture(seen.clone()), || {
-            assert_eq!(lib.host_call(1, op::LOG, 2), 0);
-        });
-        assert!(seen.0.lock().unwrap().is_empty(), "message kind {kind}");
+        assert_eq!(lib.host_call(1, op::LOG, 2), 0);
+        assert_eq!(plugin.plugin_logs().count(), 0, "message kind {kind}");
+        assert_eq!(plugin.counts().plugin_logs_lost, Losses::refused(n));
     }
 }
 

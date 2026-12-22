@@ -1,3 +1,7 @@
+use clap_sys::ext::log::{
+    CLAP_LOG_DEBUG, CLAP_LOG_ERROR, CLAP_LOG_FATAL, CLAP_LOG_HOST_MISBEHAVING, CLAP_LOG_INFO,
+    CLAP_LOG_PLUGIN_MISBEHAVING, CLAP_LOG_WARNING,
+};
 use std::cell::RefCell;
 use std::ffi::CString;
 use std::fmt;
@@ -22,6 +26,9 @@ use crate::plugin::InstanceId;
 
 /// The default capacity of a plugin's command queue, in commands: [`Host::with_command_capacity`].
 pub const DEFAULT_COMMAND_CAPACITY: usize = 256;
+
+/// The default capacity of a plugin's log queue, in messages: [`Host::with_log_capacity`].
+pub const DEFAULT_LOG_CAPACITY: usize = 256;
 
 /// The default most bytes of plugin data one queued command may copy: [`Host::with_max_message_bytes`], 64 KiB.
 pub const DEFAULT_MAX_MESSAGE_BYTES: usize = 64 * 1024;
@@ -74,6 +81,7 @@ pub struct Host {
     pub(crate) version: CString,
     pub(crate) notify: Option<Notify>,
     command_capacity: usize,
+    log_capacity: usize,
     max_message_bytes: usize,
     pub(crate) flush_capacity: EventCapacity,
     pub(crate) extensions: HostExtensions,
@@ -122,6 +130,7 @@ impl Host {
             version: c_string(version)?,
             notify: None,
             command_capacity: DEFAULT_COMMAND_CAPACITY,
+            log_capacity: DEFAULT_LOG_CAPACITY,
             max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
             flush_capacity: DEFAULT_FLUSH_CAPACITY,
             extensions: HostExtensions::empty(),
@@ -185,6 +194,16 @@ impl Host {
         self
     }
 
+    /// Sets how many `clap.log` messages each plugin made with this host holds until the app takes them with
+    /// [`plugin_logs`](crate::Plugin::plugin_logs) (the default is [`DEFAULT_LOG_CAPACITY`]). A message logged
+    /// while the queue is full is lost and counted in
+    /// [`plugin_logs_lost`](crate::Counts::plugin_logs_lost).
+    #[must_use]
+    pub fn with_log_capacity(mut self, capacity: usize) -> Host {
+        self.log_capacity = capacity;
+        self
+    }
+
     /// Sets the most bytes of plugin data one queued command may copy (the default is
     /// [`DEFAULT_MAX_MESSAGE_BYTES`]): a webview message, an undo change's name and delta, a preset
     /// location's strings. A plugin call past it is refused (it answers false where CLAP lets it) and counted
@@ -210,10 +229,9 @@ impl Host {
     ///
     /// The binding always offers `clap.log` and `clap.thread-check`, which carry no duty, and
     /// `clap.event-registry` (and, with the `unstable-drafts` feature, `clap.background-progress`): they are
-    /// not flags. A plugin's log messages go to `tracing` with the target `tutti_clap::plugin` and the fields
-    /// `instance` and `severity` (CLAP's value), at `DEBUG`, `INFO` or `WARN` for the severities of those
-    /// names and `ERROR` for every other; a message logged from a thread inside `process` goes instead to
-    /// the realtime log of `tutti_rt_log`, which the app drains, with the same target and fields.
+    /// not flags. A plugin's log messages are values the app takes with
+    /// [`plugin_logs`](crate::Plugin::plugin_logs); a message logged from a thread inside `process` goes instead
+    /// to the real-time log of `tutti_rt_log`, which the app drains.
     ///
     /// Offering an extension promises the plugin that the app acts on it (it re-reads the parameters after
     /// [`Notices::params`], say). Each call adds to what was offered before.
@@ -302,6 +320,10 @@ impl Host {
 
     pub(crate) fn max_message_bytes(&self) -> usize {
         self.max_message_bytes
+    }
+
+    pub(crate) fn log_capacity(&self) -> usize {
+        self.log_capacity
     }
 
     pub(crate) fn command_capacity(&self) -> usize {
@@ -456,6 +478,54 @@ bitflags! {
         /// `params_origin.changed` (draft): read the parameters' origins again.
         #[cfg(feature = "unstable-drafts")]
         const PARAMS_ORIGIN = 4096;
+    }
+}
+
+/// One message a plugin logged through `clap.log` from a thread outside `process`, read with
+/// [`Plugin::plugin_logs`](crate::Plugin::plugin_logs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PluginLog {
+    /// How severe the plugin says it is.
+    pub severity: LogSeverity,
+    /// The message, as the plugin wrote it.
+    pub text: String,
+}
+
+/// CLAP's `clap_log_severity` (ext/log.h).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LogSeverity {
+    /// `CLAP_LOG_DEBUG`.
+    Debug,
+    /// `CLAP_LOG_INFO`.
+    Info,
+    /// `CLAP_LOG_WARNING`.
+    Warning,
+    /// `CLAP_LOG_ERROR`.
+    Error,
+    /// `CLAP_LOG_FATAL`.
+    Fatal,
+    /// `CLAP_LOG_HOST_MISBEHAVING`: the plugin says the host broke a rule.
+    HostMisbehaving,
+    /// `CLAP_LOG_PLUGIN_MISBEHAVING`: the plugin says a plugin broke a rule.
+    PluginMisbehaving,
+    /// A value CLAP does not define.
+    Other(i32),
+}
+
+impl LogSeverity {
+    pub(crate) fn from_clap(value: i32) -> Self {
+        match value {
+            CLAP_LOG_DEBUG => Self::Debug,
+            CLAP_LOG_INFO => Self::Info,
+            CLAP_LOG_WARNING => Self::Warning,
+            CLAP_LOG_ERROR => Self::Error,
+            CLAP_LOG_FATAL => Self::Fatal,
+            CLAP_LOG_HOST_MISBEHAVING => Self::HostMisbehaving,
+            CLAP_LOG_PLUGIN_MISBEHAVING => Self::PluginMisbehaving,
+            other => Self::Other(other),
+        }
     }
 }
 

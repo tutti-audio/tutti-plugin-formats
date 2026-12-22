@@ -6,7 +6,7 @@ mod support;
 use std::path::PathBuf;
 
 use tutti_ara::vst3::{
-    AraClass, Vst3, bind, factories, playback_renderer, playback_renderer_set_up,
+    AraClass, EntryPoint, Vst3, bind, factories, playback_renderer, playback_renderer_set_up,
 };
 use tutti_ara::{Bound, DocumentController, ErrorKind, HostServices, Initialized, Roles};
 use tutti_buffers::MaxBlock;
@@ -179,6 +179,7 @@ fn a_bind_through_entry_point_2_sends_the_roles_and_pins_the_controller_until_th
     let assigned = Roles::PLAYBACK_RENDERER | Roles::EDITOR_RENDERER;
     let bound = bind(&mut plugin, &controller, Roles::all(), assigned).expect("bind");
     assert_eq!(bound.assigned(), assigned);
+    assert_eq!(bound.entry_point(), EntryPoint::WithRoles);
     let log = rig.doors.lines("bind");
     assert_eq!(
         (field(&log[0], "known"), field(&log[0], "assigned")),
@@ -242,6 +243,7 @@ fn a_component_with_only_the_deprecated_entry_point_gets_all_three_roles() {
         Roles::all(),
         "\"all ARA 1.x hosts use all three roles\""
     );
+    assert_eq!(bound.entry_point(), EntryPoint::Deprecated);
 }
 
 #[test]

@@ -333,7 +333,7 @@ returned `&mut Plugin` (`mem::replace`, `mem::swap`) and dropped while the role 
 the role ends: the [`AudioThread`]'s drop, on that thread, stops processing if it was started, deactivates
 and destroys it in the usual order. An `AudioThread` forgotten with `mem::forget` never ends, so the plugin
 it was waiting to tear down is leaked (destroying the instance under a held role would be a use after
-free), and a `tracing` error names the leak when the activation's last handle goes. Dropping a `Plugin`
+free), silently: [`close`](Plugin::close) is the call that reports a held role. Dropping a `Plugin`
 from inside one of its own host callbacks still leaks and panics.
 
 ```compile_fail,E0505

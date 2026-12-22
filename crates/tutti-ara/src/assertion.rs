@@ -6,7 +6,6 @@ use tutti_ara_sys as sys;
 use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::SharedCounter;
 use tutti_rt_panic::PanicCounter;
-use tutti_rt_scope::RealtimeScope;
 
 use crate::record::Operation;
 use crate::value::Generation;
@@ -277,14 +276,6 @@ unsafe extern "C" fn handler<const GENERATION: usize>(
             &bytes[..bytes.len().min(DIAGNOSIS_CAPACITY)]
         };
         let operation = Operation::current();
-        if !RealtimeScope::is_inside() {
-            tracing::error!(
-                category,
-                operation,
-                "an ARA plug-in asserted: {}",
-                String::from_utf8_lossy(bytes)
-            );
-        }
         cell.first.record(category, operation, bytes);
     });
 }

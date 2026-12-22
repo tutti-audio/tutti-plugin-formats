@@ -445,6 +445,7 @@ impl Factory {
         }
         let inner = Arc::new(InitInner {
             factory: ManuallyDrop::new(self.clone()),
+            ended: false,
             generation: picked,
             thread: main.thread(),
             key,
@@ -474,38 +475,56 @@ pub(crate) struct InitInner {
     /// The thread that initialized.
     thread: MainThreadId,
     key: usize,
+    /// Whether [`end`](Self::end) has run.
+    ended: bool,
 }
 
-impl Drop for InitInner {
-    fn drop(&mut self) {
+impl InitInner {
+    /// Ends the initialization; the value is a panic in the plug-in's `uninitializeARA`.
+    fn end(&mut self) -> Option<Error> {
+        self.ended = true;
         if !self.thread.is_current() {
             // The initialization and the library are leaked: a deinitialization is a main-thread act and
             // the plug-in's memory stays valid. The slot says so, so that another `initialize` of the factory
             // is refused and never calls `initializeARAWithConfiguration` a second time with no
             // `uninitializeARA` between.
             SLOTS.lock().insert(self.key, Slot::Leaked);
-            return;
+            return None;
         }
         let mut slots = SLOTS.lock();
         if matches!(slots.get(&self.key), Some(Slot::Live(weak)) if weak.strong_count() == 0) {
             slots.remove(&self.key);
         }
-        if let Some(uninitialize) = { self.factory.inner.table.uninitializeARA } {
-            let called = FACTORY_GUARD.run(|| {
+        let panicked = { self.factory.inner.table.uninitializeARA }.and_then(|uninitialize| {
+            guard_uninitialize(|| {
                 // SAFETY: the plug-in's function, valid while the factory is; it is called once, after the
                 // last controller has been destroyed (each holds a clone of this initialization).
                 unsafe { uninitialize() }
-            });
-            if let Err(payload) = called {
-                tracing::error!(
-                    "the plug-in's uninitializeARA panicked: {}",
-                    payload.message()
-                );
-            }
-        }
+            })
+        });
         assertion::release(self.generation);
-        // SAFETY: dropped once, here; nothing reads the factory afterwards.
+        // SAFETY: dropped once, here (`ended` is set); nothing reads the factory afterwards.
         unsafe { ManuallyDrop::drop(&mut self.factory) };
+        panicked
+    }
+}
+
+/// Runs the plug-in's deinitialization under the panic guard.
+fn guard_uninitialize(call: impl FnOnce()) -> Option<Error> {
+    let payload = FACTORY_GUARD.run(call).err()?;
+    Some(Error::new(
+        ErrorKind::Panicked,
+        "uninitialize ARA",
+        payload.message(),
+    ))
+}
+
+impl Drop for InitInner {
+    fn drop(&mut self) {
+        if !self.ended {
+            // A drop says nothing: `Initialized::close` is the call that reports.
+            let _ = self.end();
+        }
     }
 }
 
@@ -562,17 +581,31 @@ impl Initialized {
     /// main thread (`main` is the proof, and is not stored). Gives the initialization back while it is still in
     /// use, as [`Arc::try_unwrap`] does.
     ///
+    /// The value is a panic in the plug-in's `uninitializeARA` ([`ErrorKind::Panicked`]); the initialization
+    /// is over all the same. When a controller's end, or a drop, is what runs `uninitializeARA`, a panic there
+    /// is caught and says nothing.
+    ///
     /// # Errors
     ///
     /// `Err(self)` while another clone or a controller holds the initialization.
-    pub fn close(self, main: MainThreadMarker) -> Result<(), Self> {
+    pub fn close(self, main: MainThreadMarker) -> Result<Option<Error>, Self> {
         let _ = main;
         match Arc::try_unwrap(self.inner) {
-            Ok(inner) => {
-                drop(inner);
-                Ok(())
-            }
+            Ok(mut inner) => Ok(inner.end()),
             Err(inner) => Err(Self { inner }),
         }
+    }
+}
+
+#[cfg(test)]
+mod uninitialize_tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_in_the_deinitialization_is_the_error_and_a_return_is_none() {
+        let error = guard_uninitialize(|| panic!("the plug-in blew up")).expect("the panic");
+        assert_eq!(error.kind(), ErrorKind::Panicked);
+        assert!(error.to_string().contains("the plug-in blew up"), "{error}");
+        assert!(guard_uninitialize(|| {}).is_none());
     }
 }

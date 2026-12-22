@@ -301,6 +301,28 @@ impl Drop for Keep {
     }
 }
 
+/// The entry point of the component a [`Bound`] was bound through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EntryPoint {
+    /// `IPlugInEntryPoint2`, which takes the roles.
+    WithRoles,
+    /// The deprecated `IPlugInEntryPoint`: the instance has all three roles.
+    Deprecated,
+}
+
+impl Bound<Vst3> {
+    /// Which entry point the bind went through.
+    #[must_use]
+    pub fn entry_point(&self) -> EntryPoint {
+        if self.deprecated_entry() {
+            EntryPoint::Deprecated
+        } else {
+            EntryPoint::WithRoles
+        }
+    }
+}
+
 /// Binds `plugin` to `document` with the roles `assigned` among the `known` ones, and gives the instance's
 /// [`Bound`].
 ///
@@ -311,7 +333,7 @@ impl Drop for Keep {
 ///
 /// The component's `IPlugInEntryPoint2` is used; a plug-in with only the deprecated `IPlugInEntryPoint` is bound
 /// with its `bindToDocumentController`, which "is equivalent to the new call with no known roles set": it gets
-/// all three roles (`known` and `assigned` are not sent), and a warning is logged.
+/// all three roles (`known` and `assigned` are not sent). [`Bound::entry_point`] says which was used.
 ///
 /// The plug-in's bind point is used up as soon as the value is stored, which is before the factory check and
 /// the plug-in's bind: a bind that fails after that (a factory that is not the controller's, a null answer)
@@ -372,9 +394,6 @@ pub fn bind(
     })?;
     let answered = (|| {
         if deprecated {
-            tracing::warn!(
-                "the VST 3 plug-in has only IPlugInEntryPoint: bound with the deprecated call, as all three roles"
-            );
             let interface = plugin
                 .raw_component_interface(&entry1)
                 .ok_or_else(|| Error::malformed(CALL, "the component lost IPlugInEntryPoint"))?;
@@ -421,7 +440,14 @@ pub fn bind(
         }
     })();
     match answered {
-        Ok(instance) => bind.finish(if deprecated { Roles::empty() } else { known }, instance),
+        Ok(instance) => {
+            let mut bound: Bound<Vst3> =
+                bind.finish(if deprecated { Roles::empty() } else { known }, instance)?;
+            if deprecated {
+                bound.mark_deprecated_entry();
+            }
+            Ok(bound)
+        }
         Err(error) => {
             bind.abandon();
             Err(error)

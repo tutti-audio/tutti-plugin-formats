@@ -199,6 +199,7 @@ impl Bind {
                         instance: Arc::downgrade(&self.instance),
                         assigned: self.assigned,
                         plugin: self.plugin,
+                        deprecated_entry: false,
                         _not_send: std::ptr::null(),
                     },
                     _format: PhantomData,
@@ -373,6 +374,8 @@ struct Binding {
     instance: Weak<Instance>,
     assigned: Roles,
     plugin: u64,
+    /// The bind went through a format's deprecated entry point.
+    deprecated_entry: bool,
     _not_send: *const (),
 }
 
@@ -385,6 +388,15 @@ impl<F: Format> std::fmt::Debug for Bound<F> {
 }
 
 impl<F: Format> Bound<F> {
+    /// Records that the bind went through the format's deprecated entry point.
+    pub(crate) fn mark_deprecated_entry(&mut self) {
+        self.binding.deprecated_entry = true;
+    }
+
+    pub(crate) fn deprecated_entry(&self) -> bool {
+        self.binding.deprecated_entry
+    }
+
     /// The roles this instance was assigned.
     #[must_use]
     pub fn assigned(&self) -> Roles {

@@ -35,7 +35,6 @@ thiserror.workspace = true
 tutti-units.workspace = true
 tutti-param.workspace = true
 tutti-buffers.workspace = true
-tracing.workspace = true
 tutti-events.workspace = true
 tutti-midi1.workspace = true
 tutti-rt-main-thread.workspace = true

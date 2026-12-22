@@ -12,7 +12,6 @@ use tutti_rt_scope::RealtimeScope;
 
 use crate::alloc_count::count;
 use crate::fixture::{INSTRUMENT, Lib, activate, host, make_with};
-use crate::notices::{Capture, Seen};
 use crate::process::{run_silent_block, start, start_here};
 
 /// What a pool was asked.
@@ -128,23 +127,20 @@ impl HostThreadPool for Concurrent {
 }
 
 /// Runs every task on a thread of its own, which has no role and no scope of the app's, and reports what that
-/// thread logged: what went to `tracing`, and what its realtime log batch held.
+/// thread logged to its realtime batch.
 struct Elsewhere(Arc<Mutex<Option<Logged>>>);
 
-/// What a pool thread logged: the events `tracing` got, and the texts of its realtime batch.
-type Logged = (usize, Vec<String>);
+/// The texts of a pool thread's realtime batch.
+type Logged = Vec<String>;
 
 impl HostThreadPool for Elsewhere {
     fn request_exec(&self, _: InstanceId, tasks: u32, task: &(dyn Fn(u32) + Sync)) -> bool {
-        let seen = Seen::default();
         let batch = std::thread::scope(|scope| {
             scope
                 .spawn(|| {
                     // The level is per thread: this pool thread logs at it, as the app's would.
                     tutti_rt_log::set_max_level(tutti_rt_log::LevelFilter::DEBUG);
-                    tracing::subscriber::with_default(Capture(seen.clone()), || {
-                        (0..tasks).for_each(task);
-                    });
+                    (0..tasks).for_each(task);
                     let (mut tx, mut rx) = tutti_rt_log::channel(8);
                     tx.flush(1, 0);
                     rx.try_iter()
@@ -154,8 +150,7 @@ impl HostThreadPool for Elsewhere {
                 .join()
                 .unwrap()
         });
-        let to_tracing = seen.0.lock().unwrap().len();
-        *self.0.lock().unwrap() = Some((to_tracing, batch));
+        *self.0.lock().unwrap() = Some(batch);
         true
     }
 }
@@ -166,8 +161,12 @@ fn a_plugins_log_from_a_pool_thread_takes_the_realtime_path_like_its_panics() {
     let (lib, mut plugin, mut processor) = rig(Elsewhere(Arc::clone(&reported)));
     block_asking(&lib, &mut plugin, &mut processor, 2, mode::EXEC_LOGS);
     assert_eq!(lib.exec_answer(0), 1);
-    let (to_tracing, batch) = reported.lock().unwrap().take().unwrap();
-    assert_eq!(to_tracing, 0, "nothing allocating on a pool thread");
+    let batch = reported.lock().unwrap().take().unwrap();
+    assert_eq!(
+        plugin.plugin_logs().count(),
+        0,
+        "nothing allocating on a pool thread"
+    );
     assert_eq!(batch, [LOG_TEXT.to_str().unwrap(); 2]);
 }
 

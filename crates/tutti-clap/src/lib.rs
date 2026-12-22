@@ -169,7 +169,7 @@
 //! and dropped while the role is held is torn down when the role ends: the `AudioThread`'s drop, on that
 //! thread, stops processing if it was started, deactivates and destroys it in the usual order. An
 //! `AudioThread` forgotten with `mem::forget` never ends, so the plugin it was waiting to tear down is
-//! leaked (a `tracing` error names it when the activation's last handle goes). A [`Processor`] panics when
+//! leaked, silently ([`close`](Plugin::close) is the call that reports a held role). A [`Processor`] panics when
 //! dropped inside a real-time scope in a debug build (`tutti_rt_scope::RtScope`: the app's audio block); it
 //! is not reachable from code that holds an [`AudioThread`] for one block only, which is
 //! the rule below. A panic in a plugin callback of the host side is caught and counted
@@ -379,7 +379,8 @@
 //! 1. [`take_notices`](Plugin::take_notices), and act on what it names;
 //! 2. on [`Requests::CALLBACK`], call
 //!    [`on_main_thread`](Plugin::on_main_thread);
-//! 3. drain [`host_events`](Plugin::host_events) until it answers `None`.
+//! 3. drain [`host_events`](Plugin::host_events) and [`plugin_logs`](Plugin::plugin_logs) until they answer
+//!    `None` (a log raises no wake: it is read with the next poll).
 //!
 //! ```
 //! use tutti_clap::{Changed, HostEvent, Notices, Requests};
@@ -403,6 +404,9 @@
 //!             _ => {}
 //!         }
 //!     }
+//!     for log in plugin.plugin_logs() {
+//!         println!("{:?}: {}", log.severity, log.text);
+//!     }
 //!     // What else a plugin lost is a count, not an event.
 //!     let _lost = plugin.counts().host_events_lost;
 //!     notices
@@ -419,23 +423,21 @@
 //!
 //! | Extension | What the plugin gets |
 //! |---|---|
-//! | `clap.log` | its messages go to `tracing` (see below) |
+//! | `clap.log` | its messages are queued for [`Plugin::plugin_logs`] (see below) |
 //! | `clap.thread-check` | `is_main_thread` is true on the plugin's main thread (also while that thread holds the role offline, where both answers are true); `is_audio_thread` is true on the thread that holds the plugin's [`AudioThread`], and on the main thread while it holds the role to deactivate |
 //! | `clap.event-registry` | the id of an event space by name: `clap.core` is space 0, and with the drafts, the draft event spaces; any other name answers `false` and `UINT16_MAX` |
 //! | `clap.background-progress` (drafts) | the progress and cancel of a background job |
 //!
-//! **Where a plugin's log goes.** A message logged off the audio thread becomes a `tracing` event with the
-//! target `tutti_clap::plugin` and the fields `instance` (the plugin's [`InstanceId`])
-//! and `severity` (CLAP's value), at `DEBUG`, `INFO` or `WARN` for those severities and `ERROR` for every
-//! other. A message logged on a thread that holds the role through
-//! [`enter`](Processor::enter) (the audio thread) never reaches `tracing`, whose subscriber may
-//! allocate, lock or write a file: it goes into the thread's real-time log of
-//! [`tutti_rt_log`](https://github.com/tutti-audio/tutti-rt), with the same target and fields and the text
-//! cut at 1024 bytes. The app's audio thread sets that log's level
-//! (`tutti_rt_log::set_max_level`; a thread starts at `OFF`, so without it nothing is kept), flushes it into a
-//! ring (`Sender::flush`) after its call, and a control thread emits each record
-//! (`tutti_rt_log::emit`). With only a `tracing` subscriber installed, the audio thread's messages are not
-//! seen. A message that is null or not UTF-8 is dropped.
+//! **Where a plugin's log goes.** The binding logs nothing itself. A message logged off the audio thread is
+//! a [`PluginLog`] (its [`LogSeverity`] and text), queued per plugin and taken with
+//! [`Plugin::plugin_logs`]; one past [`Host::with_log_capacity`] or [`Host::with_max_message_bytes`], null or
+//! not UTF-8 is counted in [`Counts::plugin_logs_lost`]. A message logged on a thread that holds the role
+//! through [`enter`](Processor::enter) (the audio thread) is never queued, which would allocate: it goes into
+//! the thread's real-time log of [`tutti_rt_log`](https://github.com/tutti-audio/tutti-rt), with the target
+//! `tutti_clap::plugin`, the fields `instance` and `severity` (CLAP's value) and the text cut at 1024 bytes.
+//! The app's audio thread sets that log's level (`tutti_rt_log::set_max_level`; a thread starts at `OFF`, so
+//! without it nothing is kept), flushes it into a ring (`Sender::flush`) after its call, and a control thread
+//! reads each record.
 //!
 //! **What the app must answer** is a host trait: [`HostGui`],
 //! [`HostContextMenu`] and
@@ -948,8 +950,8 @@ pub use fixedpoint::{BEATTIME_FACTOR, BeatTime, OutOfFixedRange, SECTIME_FACTOR,
 #[cfg(feature = "unstable-drafts")]
 pub use host::Hover;
 pub use host::{
-    DEFAULT_COMMAND_CAPACITY, DEFAULT_FLUSH_CAPACITY, DEFAULT_MAX_MESSAGE_BYTES, Host, HostEvent,
-    Notices,
+    DEFAULT_COMMAND_CAPACITY, DEFAULT_FLUSH_CAPACITY, DEFAULT_LOG_CAPACITY,
+    DEFAULT_MAX_MESSAGE_BYTES, Host, HostEvent, LogSeverity, Notices, PluginLog,
 };
 pub use id::Id;
 #[cfg(feature = "unstable-drafts")]
