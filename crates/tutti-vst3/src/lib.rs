@@ -190,7 +190,7 @@
 //! | take the role | [`Processor::enter`] | an [`AudioThread`], held for one block | audio |
 //! | process | [`start_processing`](AudioThread::start_processing), [`process`](Processing::process) per block, [`stop_processing`](AudioThread::stop_processing) | `()` | audio |
 //! | deactivate | [`Plugin<Active>::deactivate`](Plugin::deactivate) | a [`Deactivated`]: the `Plugin<SetUp>` again, and the refusal of `setActive(false)` if there was one | main |
-//! | destroy | [`Plugin::close`], or drop | | main |
+//! | destroy | [`Plugin::close`], or drop | [`Closed`] from `close`: the refusal of `setActive(false)` if it was still active and refused | main |
 //!
 //! `Inactive` is the state after creation (initialized and connected, not active; `setupProcessing` must run
 //! before activation), `SetUp` is VST 3's "Setup Done" (after `setupProcessing`) and
@@ -206,8 +206,8 @@
 //! (it waits for a block in flight), stops processing if it is on, and returns the plugin as `SetUp`. A
 //! plugin that refuses `setActive(false)` is still deactivated as far as the binding is concerned: it comes
 //! back as `SetUp` in [`Deactivated::plugin`] with the plugin's answer in [`Deactivated::refused`], so no arm
-//! loses the plugin and the app can log which deactivation was refused. A drop or a
-//! [`close`](Plugin::close) has no result to carry it and logs it (`tracing`, on the plugin's main thread).
+//! loses the plugin and the app knows which deactivation was refused. [`close`](Plugin::close) on an active
+//! plugin answers the same in [`Closed::refused`]; a drop says nothing.
 //! It fails (and gives the `Active` plugin back) only with [`ErrorKind::Busy`], when the calling
 //! thread forgot (`mem::forget`) an [`AudioThread`] (the wait could never end); one
 //! of [`enter_on_main_thread`](Plugin::enter_on_main_thread) keeps the plugin borrowed, so the call does not compile while it lives.
@@ -1261,8 +1261,8 @@ pub use moduleinfo::{
 };
 pub use param_changes::{ChangeCapacity, ParamPoint, ParamQueue};
 pub use plugin::{
-    Active, Audio, AudioThread, Counts, Deactivated, Edits, Inactive, InstanceId, Main, Plugin,
-    PreActive, Processing, Processor, ProcessorCounts, RawInterface, SetUp, State,
+    Active, Audio, AudioThread, Closed, Counts, Deactivated, Edits, Inactive, InstanceId, Main,
+    Plugin, PreActive, Processing, Processor, ProcessorCounts, RawInterface, SetUp, State,
 };
 pub use process::{
     OutChanges, OutChangesIter, OutEvents, OutEventsIter, Process, ProcessMode, ProcessSetup, Tail,

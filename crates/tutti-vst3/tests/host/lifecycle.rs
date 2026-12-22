@@ -331,6 +331,23 @@ fn a_refused_setactive_false_still_yields_the_plugin_set_up_with_the_refusal() {
     assert!(plugin.deactivate().unwrap().refused.is_none(), "accepted");
 }
 
+/// `close` on an active plugin reports the refusal as `deactivate` does.
+#[test]
+fn close_on_an_active_plugin_answers_a_refused_setactive_false() {
+    let Rig { plugin, lib, .. } = rig::<f32>(GAIN_CLASS);
+    lib.set_result(call::SET_ACTIVE, kResultFalse);
+    let closed = plugin.close().unwrap();
+    let refused = closed.refused.expect("the plugin's answer");
+    assert_eq!(
+        (refused.kind(), refused.tresult()),
+        (ErrorKind::Refused, Some(kResultFalse))
+    );
+
+    lib.set_result(call::SET_ACTIVE, kResultOk);
+    let Rig { plugin, .. } = rig::<f32>(GAIN_CLASS);
+    assert!(plugin.close().unwrap().refused.is_none(), "accepted");
+}
+
 /// The counts are the activation's: what the instance counted before it, and after it, is not in them.
 #[test]
 fn the_processors_counts_are_one_activations() {

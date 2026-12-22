@@ -750,7 +750,9 @@ impl Inner {
         }))
     }
 
-    fn finish(mut self: Box<Self>, wait: bool) -> Result<(), Box<Inner>> {
+    /// Tears the plugin down. The value is the plugin's refusal of `setActive(false)`, which ended the
+    /// activation all the same.
+    fn finish(mut self: Box<Self>, wait: bool) -> Result<Option<Error>, Box<Inner>> {
         // Without waiting, the role's lock is taken here and kept until the plugin is deactivated, so no
         // other thread can enter between the probe and the deactivation.
         let role = self.role.clone();
@@ -766,7 +768,7 @@ impl Inner {
                 std::thread::panicking(),
                 "a Plugin was dropped from inside one of its own host callbacks"
             );
-            return Ok(());
+            return Ok(None);
         }
         if !wait && let Some(role) = &role {
             if self.shared.holds_via_enter() {
@@ -789,14 +791,12 @@ impl Inner {
                 // Another thread than the plugin's cannot hold a `Plugin` (it is `!Send`): leak, never free.
                 std::mem::forget(inner);
             }
-            return Ok(());
+            return Ok(None);
         }
+        let mut refused = None;
         if self.role.is_some() {
             match self.deactivate(wait, held.take()) {
-                // A drop or a `close` has no result to carry the refusal. Both run on the plugin's main thread
-                // (`Plugin` is `!Send`), never an audio thread.
-                Ok(Some(refused)) => tracing::warn!(%refused, "a torn-down plugin stayed active"),
-                Ok(None) => {}
+                Ok(answer) => refused = answer,
                 Err(_) => return Err(self),
             }
         }
@@ -805,7 +805,7 @@ impl Inner {
         // The bound value goes after the plugin objects it may use, on this (the plugin's) thread, and before
         // the host context, the exchange and the module.
         drop(self.bound.take());
-        Ok(())
+        Ok(refused)
     }
 }
 
@@ -1504,6 +1504,13 @@ impl Inner {
         self.role = Some(Arc::clone(&role));
         Ok(role)
     }
+}
+
+/// What [`Plugin::close`] gives back.
+#[derive(Debug)]
+pub struct Closed {
+    /// The plugin's refusal of `setActive(false)`, when it was still active and refused.
+    pub refused: Option<Error>,
 }
 
 /// What [`Plugin::deactivate`] gives back.
@@ -2205,6 +2212,9 @@ impl Plugin<Active> {
 impl<S: Main> Plugin<S> {
     /// Ends the plugin without waiting: deactivates if needed, terminates and releases.
     ///
+    /// A plugin that refuses `setActive(false)` is torn down all the same, and [`Closed::refused`] holds its
+    /// answer. A drop ends the plugin the same way and says nothing: `close` is the call that reports.
+    ///
     /// # Errors
     ///
     /// A [`Failed`] ("close the plugin", [`ErrorKind::Busy`]) giving the plugin back while another thread
@@ -2226,13 +2236,13 @@ impl<S: Main> Plugin<S> {
     /// }
     /// # let _ = shut::<tutti_vst3::Inactive>;
     /// ```
-    pub fn close(self) -> Result<(), Failed<S>> {
+    pub fn close(self) -> Result<Closed, Failed<S>> {
         let inner = self.into_inner();
         let main = inner.main;
         match inner.finish(false) {
-            Ok(()) => {
+            Ok(refused) => {
                 drain_pending(main);
-                Ok(())
+                Ok(Closed { refused })
             }
             Err(inner) => Err(Failed {
                 plugin: Plugin::wrap(inner),
