@@ -372,7 +372,9 @@
 //! thread (`request_process` and `request_callback` come from `process`, so the wake may run on the audio
 //! thread and must not allocate, lock or wait: unpark a thread, write an eventfd). It fires at most once
 //! between two takes. A notice raised on the main thread, which includes every call the app's own thread
-//! makes into the plugin, has no wake: the app reads after the call returns.
+//! makes into the plugin, has no wake: the app reads after the call returns. The one exception is a
+//! `request_callback` made inside [`on_main_thread`](Plugin::on_main_thread): it wakes when that call returns, so
+//! an app that calls once per take comes back for it.
 //!
 //! So the app's loop is, **after every call into the plugin on the main thread and after every block**
 //! (and when the wake fires):

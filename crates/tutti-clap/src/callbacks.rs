@@ -293,6 +293,14 @@ impl HostHandle {
         unsafe { self.0.as_ref() }
     }
 
+    /// Wakes the app if the plugin asked for another `on_main_thread` from inside the one that just returned.
+    pub(crate) fn on_main_thread_returned(&self) {
+        let block = self.block();
+        block
+            .shared
+            .guarded((), || wake(block, block.shared.callback_wake_due()));
+    }
+
     /// The `clap_host` to give the plugin; it is the block's first field, and the pointer is the block's.
     pub(crate) fn clap_host(&self) -> *const clap_host {
         self.0.as_ptr().cast_const().cast()

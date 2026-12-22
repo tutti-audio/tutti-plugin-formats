@@ -820,12 +820,13 @@ impl<S: State> Plugin<S> {
 
     /// Calls `on_main_thread` (`[main-thread]`): the host's answer to a
     /// [`CALLBACK`](crate::Requests::CALLBACK) request, which it ends. A request the plugin makes from inside
-    /// it is another one.
+    /// it is another one, and the wake runs for it ([`Host::with_notify`](crate::Host::with_notify)).
     pub fn on_main_thread(&mut self) {
         self.inner.shared.callback_answered();
         if let Some(call) = self.inner.plugin.get().on_main_thread {
             // SAFETY: the plugin's own call, on the main thread (`Plugin` is `!Send`).
             unsafe { call(self.inner.plugin.0.as_ptr()) };
+            self.inner.host.on_main_thread_returned();
         }
     }
 

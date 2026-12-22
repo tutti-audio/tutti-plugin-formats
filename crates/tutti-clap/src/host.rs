@@ -174,7 +174,8 @@ impl Host {
 
     /// Sets the wake the app gets when a plugin raises a notice off the main thread: `f` is called with the
     /// plugin's id after a notice is raised, at most once between two
-    /// [`take_notices`](crate::Plugin::take_notices).
+    /// [`take_notices`](crate::Plugin::take_notices). It is also called, on the main thread, when a plugin asks for
+    /// another [`on_main_thread`](crate::Plugin::on_main_thread) from inside one.
     ///
     /// `f` may run on the audio thread (`request_process` and `request_callback` come from `process`), so
     /// it must not allocate, lock or wait: unpark a thread, write an eventfd. A panic in `f` is caught and

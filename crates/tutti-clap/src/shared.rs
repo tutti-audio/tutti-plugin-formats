@@ -390,6 +390,11 @@ impl Shared {
         self.callback_owed.swap(false, Ordering::Acquire);
     }
 
+    /// Whether the app is to be woken for a callback owed when `on_main_thread` returns.
+    pub(crate) fn callback_wake_due(&self) -> bool {
+        self.callback_owed.load(Ordering::Acquire) && self.notifier.wake_due(true)
+    }
+
     /// The parameter cookie epoch now.
     pub(crate) fn param_epoch(&self) -> u64 {
         self.epoch.now()

@@ -93,13 +93,21 @@ fn a_callback_request_stands_until_on_main_thread_is_called() {
 }
 
 #[test]
-fn a_callback_requested_from_inside_on_main_thread_stands() {
+fn a_callback_requested_from_inside_on_main_thread_stands_and_wakes_once_per_take() {
     let lib = Lib::plain();
-    let mut plugin = make(&lib.entry(), INSTRUMENT);
-    lib.set_mode(mode::CALLBACK_IN_ON_MAIN_THREAD);
+    let woken = Arc::new(AtomicUsize::new(0));
+    let mut plugin = make_with(&lib, &counted_host(&woken), INSTRUMENT, None);
     lib.host_call(1, op::REQUEST_CALLBACK, 0);
     plugin.on_main_thread();
-    assert_eq!(plugin.take_notices().requests, Requests::CALLBACK);
+    assert_eq!(woken.load(Ordering::SeqCst), 0, "it asked for no other");
+    lib.set_mode(mode::CALLBACK_IN_ON_MAIN_THREAD);
+    lib.host_call(1, op::REQUEST_CALLBACK, 0);
+    for wakes in 1..=3 {
+        plugin.on_main_thread();
+        plugin.on_main_thread();
+        assert_eq!(woken.load(Ordering::SeqCst), wakes);
+        assert_eq!(plugin.take_notices().requests, Requests::CALLBACK);
+    }
 }
 
 #[test]
