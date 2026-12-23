@@ -27,12 +27,6 @@ use crate::main_cell::MainCell;
 use super::states::Main;
 use super::{Inner, Plugin};
 
-// Named by the docs.
-#[cfg(doc)]
-use crate::error::ErrorKind;
-#[cfg(doc)]
-use crate::host::Notices;
-
 /// What a view of the controller, the state or the connection needs of a plugin, borrowed from it.
 #[derive(Clone, Copy)]
 pub(crate) struct Parts<'a> {
@@ -181,6 +175,12 @@ impl<S: Main> Plugin<S> {
     /// }
     /// # let _ = picked::<tutti_vst3::Active>;
     /// ```
+    ///
+    /// [`ErrorKind::Gone`]: crate::error::ErrorKind::Gone
+    /// [`ErrorKind::NotFound`]: crate::error::ErrorKind::NotFound
+    /// [`ErrorKind::InvalidInput`]: crate::error::ErrorKind::InvalidInput
+    /// [`ErrorKind::Refused`]: crate::error::ErrorKind::Refused
+    /// [`ErrorKind::Busy`]: crate::error::ErrorKind::Busy
     pub fn run_menu_item(&mut self, index: usize) -> Result<(), Error> {
         let inner = &*self.inner;
         crate::menu::run(&inner.state, &inner.host_state, inner.main, index)
@@ -229,6 +229,8 @@ impl<S: Main> Plugin<S> {
     /// waiting it does nothing. The receivers run on this thread, inside this call. A queue whose receiver
     /// asked for a background thread is delivered by a [`DataJob`] ([`data_job`](Self::data_job)).
     /// See [Data exchange](#data-exchange).
+    ///
+    /// [`Notices::changed`]: crate::host::Notices::changed
     pub fn dispatch_data(&mut self) -> DataDispatch {
         self.inner.exchange.dispatch()
     }

@@ -11,10 +11,6 @@ mod views;
 
 pub(crate) use activation::Activation;
 use activation::Configured;
-
-// Named by the docs.
-#[cfg(doc)]
-use crate::host::Host;
 pub use audio::{AudioThread, Processing, Processor, ProcessorCounts};
 pub use buses::Buses;
 pub(crate) use buses::{bus_index, direction_raw, media_raw};
@@ -48,6 +44,8 @@ use crate::main_cell::MainCell;
 use crate::module::Module;
 
 /// The id of a plugin instance, unique in the process; the wake [`Host::with_notify`] gets names it.
+///
+/// [`Host::with_notify`]: crate::host::Host::with_notify
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct InstanceId(u64);
 

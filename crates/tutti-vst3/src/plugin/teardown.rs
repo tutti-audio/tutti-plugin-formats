@@ -11,10 +11,6 @@ use crate::module::drain_pending;
 use super::states::{Main, State};
 use super::{Inner, Plugin};
 
-// Named by the docs.
-#[cfg(doc)]
-use super::audio::AudioThread;
-
 impl Inner {
     /// Ends the plugin objects: the handler cleared, the proxies disconnected, `terminate` on the component and
     /// on a separate controller, both released, the main-only payloads taken.
@@ -178,6 +174,8 @@ impl<S: Main> Plugin<S> {
     /// }
     /// # let _ = shut::<tutti_vst3::Inactive>;
     /// ```
+    ///
+    /// [`AudioThread`]: super::audio::AudioThread
     pub fn close(self) -> Result<PluginClosed, Failed<S>> {
         let inner = self.into_inner();
         let main = inner.main;

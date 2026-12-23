@@ -12,10 +12,6 @@ use crate::tresult::{Reading, read};
 use super::Plugin;
 use super::states::State;
 
-// Named by the docs.
-#[cfg(doc)]
-use super::audio::AudioThread;
-
 impl<S: State> Plugin<S> {
     /// Asks the component for an interface by id (`queryInterface`), as an opaque ref-counted pointer with no
     /// safe method on it: `None` when the component does not offer the interface. The function is safe; using
@@ -28,6 +24,8 @@ impl<S: State> Plugin<S> {
     ///   [`AudioThread`] of this plugin runs on another thread unless the header allows it.
     ///
     /// `queryInterface` runs plugin code, so it takes `&mut self`.
+    ///
+    /// [`AudioThread`]: super::audio::AudioThread
     pub fn raw_component_interface(&mut self, iid: &InterfaceId) -> Option<RawInterface<'_>> {
         let component = self.inner.component.as_ref()?;
         let bytes: [std::ffi::c_char; 16] = iid.to_bytes().map(|b| b as std::ffi::c_char);
@@ -69,6 +67,8 @@ impl<S: State> Plugin<S> {
     ///
     /// Never for a plugin the binding made: its component lives until the plugin is torn down, and every
     /// COM object answers `queryInterface` for `FUnknown`.
+    ///
+    /// [`AudioThread`]: super::audio::AudioThread
     #[must_use]
     pub unsafe fn raw_plugin(&self) -> RawInterface<'_> {
         let unknown = self

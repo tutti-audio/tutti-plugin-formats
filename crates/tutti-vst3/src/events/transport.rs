@@ -4,10 +4,6 @@ use bitflags::bitflags;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_units::{Beat, Bpm, Unit};
 
-// Named by the docs.
-#[cfg(doc)]
-use super::ChordEvent;
-
 bitflags! {
     /// What the app tells the plugin about the clock.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -57,6 +53,8 @@ pub struct ChordMask(u16);
 /// A chord in the transport (`ProcessContext::Chord`): not the [`ChordEvent`] of an event list.
 ///
 /// Its mask has no bit for the key note, which is always present.
+///
+/// [`ChordEvent`]: super::ChordEvent
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

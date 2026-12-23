@@ -20,12 +20,6 @@ use crate::tresult::{Reading, read, refusal};
 use super::activation::{Activation, ActivationState, Tables};
 use super::buses::Layout;
 
-// Named by the docs.
-#[cfg(doc)]
-use super::Plugin;
-#[cfg(doc)]
-use super::reads::Counts;
-
 /// The audio-thread half of an activated plugin: `Send` and `Sync`, holds nothing of the app's and nothing
 /// main-thread. `Sync` so the counters ([`counts`](Self::counts)) read from any thread through `&self`; the role itself is taken with `&mut self`
 /// ([`enter`](Self::enter)), so one holder at a time. See the crate docs' [Threads](crate#threads) section.
@@ -34,6 +28,8 @@ use super::reads::Counts;
 /// lives frees nothing and runs no app code. When it is the last holder (the `Plugin` is gone) dropping it
 /// frees the activation and the app's `notify` closure on the dropping thread, so the app drops it off the
 /// audio thread.
+///
+/// [`Plugin`]: super::Plugin
 pub struct Processor {
     pub(super) activation: Arc<Activation>,
     _control: ControlDrop<Processor>,
@@ -110,20 +106,29 @@ impl Processor {
 }
 
 /// The counts of one activation, read with [`Processor::counts`] or [`AudioThread::counts`]: each cumulative
-/// from [`activate`](Plugin::activate) to the deactivation, never reset, and final from then on. A call made
+/// from [`activate`] to the deactivation, never reset, and final from then on. A call made
 /// while no activation lives is in [`Counts`].
+///
+/// [`Counts`]: super::reads::Counts
+/// [`activate`]: super::Plugin::activate
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ProcessorCounts {
     /// Host callbacks refused for the thread they came from, made from a realtime thread (the plugin called
-    /// a main-thread callback from `process`). [`Counts::wrong_thread_calls`](Counts::wrong_thread_calls)
+    /// a main-thread callback from `process`). [`Counts::wrong_thread_calls`]
     /// counts the others, so the two never add a call twice.
+    ///
+    /// [`Counts::wrong_thread_calls`]: super::reads::Counts::wrong_thread_calls
     pub wrong_thread_calls: u64,
     /// Host callbacks that panicked on a realtime thread (an app trait the plugin called from `process`; the
-    /// panic never reached C). [`Counts::panics`](Counts::panics) counts the others.
+    /// panic never reached C). [`Counts::panics`] counts the others.
+    ///
+    /// [`Counts::panics`]: super::reads::Counts::panics
     pub panics: u64,
     /// The sizes an editor asked for from a realtime thread that were dropped because the cell was held: the
-    /// carrier never waits. [`Counts::view_resizes_lost`](Counts::view_resizes_lost) counts the others.
+    /// carrier never waits. [`Counts::view_resizes_lost`] counts the others.
+    ///
+    /// [`Counts::view_resizes_lost`]: super::reads::Counts::view_resizes_lost
     pub view_resizes_lost: Losses,
     /// The events the plugin wrote that the process lists refused.
     pub events_lost: Losses,
@@ -190,6 +195,8 @@ impl Activation {
 /// Made by [`Processor::enter`] (on another thread than the plugin's) or [`Plugin::enter_on_main_thread`] (on the
 /// plugin's own, borrowing it), released when dropped. Forgetting it leaves the role held for good (a
 /// deadlock, not undefined behaviour). It is `!Send`.
+///
+/// [`Plugin::enter_on_main_thread`]: super::Plugin::enter_on_main_thread
 pub struct AudioThread<'a> {
     pub(super) activation: &'a Activation,
     pub(super) guard: ManuallyDrop<MutexGuard<'a, ActivationState>>,

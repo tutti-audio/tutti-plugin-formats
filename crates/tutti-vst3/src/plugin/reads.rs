@@ -10,12 +10,6 @@ use crate::host::{HostEvent, Notices};
 use super::Plugin;
 use super::states::State;
 
-// Named by the docs.
-#[cfg(doc)]
-use super::audio::ProcessorCounts;
-#[cfg(doc)]
-use crate::module::Module;
-
 impl<S: State> Plugin<S> {
     /// Every count of the plugin in one value: cumulative except [`Counts::parked_objects`]. See [`Counts`].
     #[must_use]
@@ -140,15 +134,21 @@ impl<S: State> Plugin<S> {
 /// Each event is counted once, where it happens. What happened on a realtime thread (a plugin's call from
 /// `process`) is in [`ProcessorCounts`], and what happened anywhere else is here, so adding the two
 /// readings never counts a call twice.
+///
+/// [`ProcessorCounts`]: super::audio::ProcessorCounts
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Counts {
     /// Host callbacks refused for the thread they came from, made off the realtime threads (those are
     /// [`ProcessorCounts::wrong_thread_calls`]). A plugin that makes such a call has a bug (the header marks
     /// each callback's thread): nothing was acted on.
+    ///
+    /// [`ProcessorCounts::wrong_thread_calls`]: super::audio::ProcessorCounts::wrong_thread_calls
     pub wrong_thread_calls: u64,
     /// Host callbacks that panicked (in app code the callback ran) off the realtime threads (those are
     /// [`ProcessorCounts::panics`]). The panic never reached C.
+    ///
+    /// [`ProcessorCounts::panics`]: super::audio::ProcessorCounts::panics
     pub panics: u64,
     /// Calls refused because the app held the state they need, or because they were re-entrant: the call
     /// answered the interface's refusal.
@@ -167,6 +167,8 @@ pub struct Counts {
     /// The sizes an editor asked for off the main thread ([`Notices::view_resize`](Notices::view_resize))
     /// that were dropped because the cell was held at that moment: the carrier never waits. Those made on a
     /// realtime thread are [`ProcessorCounts::view_resizes_lost`].
+    ///
+    /// [`ProcessorCounts::view_resizes_lost`]: super::audio::ProcessorCounts::view_resizes_lost
     pub view_resizes_lost: Losses,
     /// The data-exchange calls the binding declined though they were well formed (`refused`): an `openQueue`
     /// or `closeQueue` while the plugin is active, one over the host's
@@ -197,6 +199,8 @@ pub struct Counts {
     ///
     /// The parked objects are freed when the plugin's [`Module`] has no holder left, after its exit hook has
     /// run and the library is unloaded.
+    ///
+    /// [`Module`]: crate::module::Module
     pub parked_objects: u64,
 }
 
