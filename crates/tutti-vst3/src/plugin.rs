@@ -38,6 +38,7 @@ use crate::callbacks::{ConnectionProxy, ContextObject, Handler, MainState};
 use crate::exchange::Exchange;
 use crate::ext::gui::GuiSlot;
 use crate::factory::ClassInfo;
+use crate::host_run_loop::Registrations;
 use crate::host_state::HostState;
 use crate::id::ClassId;
 use crate::main_cell::MainCell;
@@ -94,9 +95,8 @@ struct Inner {
     component_initialized: bool,
     state: Arc<MainCell<MainState>>,
     gui: GuiSlot,
-    /// The run loop's registrations (Linux).
-    #[cfg(target_os = "linux")]
-    run: std::rc::Rc<std::cell::RefCell<crate::ext::run_loop::Tables>>,
+    /// The run loop's registrations; there are none off Linux.
+    run: Registrations,
     activation: Option<Arc<Activation>>,
     configured: Option<Configured>,
     layout: Option<BusLayout>,

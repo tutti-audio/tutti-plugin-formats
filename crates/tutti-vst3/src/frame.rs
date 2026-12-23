@@ -22,13 +22,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_rt_main_thread::{MainThreadId, MainThreadMarker};
 use tutti_vst3_sys::Steinberg::{
-    IPlugFrame, IPlugFrameTrait, IPlugView, IPlugViewTrait, ViewRect as RawRect, kInternalError,
+    IPlugFrameTrait, IPlugView, IPlugViewTrait, ViewRect as RawRect, kInternalError,
     kInvalidArgument, kResultFalse, kResultOk, tresult,
 };
-use tutti_vst3_sys::{Class, ComRef, PinnedWrapper};
+use tutti_vst3_sys::{ComRef, PinnedWrapper};
 
 use crate::ext::gui::ViewRect;
 use crate::host::GuiHost;
+use crate::host_run_loop::{Registrar, RegistrarCell};
 use crate::host_state::HostState;
 use crate::main_cell::MainCell;
 use crate::tresult::{Reading, read};
@@ -41,11 +42,10 @@ pub(crate) struct Core {
 }
 
 pub(crate) struct Frame {
-    host_state: Arc<HostState>,
+    pub(crate) host_state: Arc<HostState>,
     ended: AtomicBool,
     core: MainCell<Core>,
-    #[cfg(target_os = "linux")]
-    run: MainCell<Option<crate::ext::run_loop::Registrar>>,
+    pub(crate) run: RegistrarCell,
 }
 
 impl Frame {
@@ -54,14 +54,13 @@ impl Frame {
         host_state: &Arc<HostState>,
         main: MainThreadId,
         core: Core,
-        #[cfg(target_os = "linux")] run: Option<crate::ext::run_loop::Registrar>,
+        run: Option<Registrar>,
     ) -> PinnedWrapper<Frame> {
         PinnedWrapper::new(Frame {
             host_state: Arc::clone(host_state),
             ended: AtomicBool::new(false),
             core: MainCell::new(main, core),
-            #[cfg(target_os = "linux")]
-            run: MainCell::new(main, run),
+            run: RegistrarCell::new(main, run),
         })
     }
 
@@ -70,16 +69,11 @@ impl Frame {
         &self,
         main: MainThreadMarker,
         core: Core,
-        #[cfg(target_os = "linux")] run: Option<crate::ext::run_loop::Registrar>,
+        run: Option<Registrar>,
     ) -> Result<(), Core> {
         drop(self.core.take(main));
         self.core.put(main, core)?;
-        #[cfg(target_os = "linux")]
-        {
-            drop(self.run.take(main));
-            // An emptied cell takes a value unless a `with` runs on it, which `core` just showed it does not.
-            let _ = self.run.put(main, run);
-        }
+        self.run.rearm(main, run);
         self.ended.store(false, Ordering::Release);
         Ok(())
     }
@@ -89,20 +83,12 @@ impl Frame {
     pub(crate) fn end(&self, main: MainThreadMarker) {
         self.ended.store(true, Ordering::Release);
         self.core.end(main);
-        #[cfg(target_os = "linux")]
         self.run.end(main);
     }
 
-    fn live(&self) -> bool {
+    pub(crate) fn live(&self) -> bool {
         !self.ended.load(Ordering::Acquire)
     }
-}
-
-impl Class for Frame {
-    #[cfg(not(target_os = "linux"))]
-    type Interfaces = (IPlugFrame,);
-    #[cfg(target_os = "linux")]
-    type Interfaces = (IPlugFrame, tutti_vst3_sys::Steinberg::Linux::IRunLoop);
 }
 
 /// The app's answer to a resize, with the frame's cell borrowed for exactly that call: a `resizeView` that
@@ -215,65 +201,5 @@ impl IPlugFrameTrait for Frame {
                 }
             }
         })
-    }
-}
-
-#[cfg(target_os = "linux")]
-mod linux {
-    use tutti_vst3_sys::Steinberg::Linux::{
-        FileDescriptor, IEventHandler, IRunLoopTrait, ITimerHandler, TimerInterval,
-    };
-
-    use super::{Frame, kResultFalse, tresult};
-    use crate::ext::run_loop::{register_fd, register_timer, unregister_fd, unregister_timer};
-
-    impl IRunLoopTrait for Frame {
-        unsafe fn registerEventHandler(
-            &self,
-            handler: *mut IEventHandler,
-            fd: FileDescriptor,
-        ) -> tresult {
-            if !self.live() {
-                return kResultFalse;
-            }
-            self.host_state.guarded(kResultFalse, || {
-                // SAFETY: the plugin's handler, null or valid.
-                unsafe { register_fd(&self.host_state, &self.run, handler, fd) }
-            })
-        }
-
-        unsafe fn unregisterEventHandler(&self, handler: *mut IEventHandler) -> tresult {
-            if !self.live() {
-                return kResultFalse;
-            }
-            self.host_state.guarded(kResultFalse, || {
-                // SAFETY: the plugin's handler, null or valid.
-                unsafe { unregister_fd(&self.host_state, &self.run, handler) }
-            })
-        }
-
-        unsafe fn registerTimer(
-            &self,
-            handler: *mut ITimerHandler,
-            milliseconds: TimerInterval,
-        ) -> tresult {
-            if !self.live() {
-                return kResultFalse;
-            }
-            self.host_state.guarded(kResultFalse, || {
-                // SAFETY: the plugin's handler, null or valid.
-                unsafe { register_timer(&self.host_state, &self.run, handler, milliseconds) }
-            })
-        }
-
-        unsafe fn unregisterTimer(&self, handler: *mut ITimerHandler) -> tresult {
-            if !self.live() {
-                return kResultFalse;
-            }
-            self.host_state.guarded(kResultFalse, || {
-                // SAFETY: the plugin's handler, null or valid.
-                unsafe { unregister_timer(&self.host_state, &self.run, handler) }
-            })
-        }
     }
 }

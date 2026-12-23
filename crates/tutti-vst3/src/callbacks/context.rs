@@ -5,9 +5,8 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use tutti_vst3_sys::Steinberg::Vst::{
-    DataExchangeBlock, IAudioProcessor, IDataExchangeHandler, IDataExchangeHandlerTrait,
-    IHostApplication, IHostApplicationTrait, IPlugInterfaceSupport, IPlugInterfaceSupportTrait,
-    String128,
+    DataExchangeBlock, IAudioProcessor, IDataExchangeHandlerTrait, IHostApplication,
+    IHostApplicationTrait, IPlugInterfaceSupportTrait, String128,
 };
 use tutti_vst3_sys::Steinberg::{
     FUnknown, TBool, TUID, kInvalidArgument, kResultFalse, kResultOk, tresult, uint32,
@@ -16,9 +15,8 @@ use tutti_vst3_sys::{Class, ComWrapper, InterfaceList};
 
 use crate::exchange::Exchange;
 use crate::host::HostExtensions;
+use crate::host_run_loop::{Registrar, RegistrarCell};
 use crate::host_state::HostState;
-#[cfg(target_os = "linux")]
-use crate::main_cell::MainCell;
 
 use super::attributes::{Own, create_instance, write_name};
 
@@ -68,48 +66,14 @@ pub(crate) struct Plain;
 /// The context of an app that offered the data exchange.
 pub(crate) struct WithExchange;
 
-#[cfg(not(target_os = "linux"))]
-impl Faces for Plain {
-    type List = (IHostApplication, IPlugInterfaceSupport);
-}
-
-#[cfg(not(target_os = "linux"))]
-impl Faces for WithExchange {
-    type List = (
-        IHostApplication,
-        IPlugInterfaceSupport,
-        IDataExchangeHandler,
-    );
-}
-
-#[cfg(target_os = "linux")]
-impl Faces for Plain {
-    type List = (
-        IHostApplication,
-        IPlugInterfaceSupport,
-        tutti_vst3_sys::Steinberg::Linux::IRunLoop,
-    );
-}
-
-#[cfg(target_os = "linux")]
-impl Faces for WithExchange {
-    type List = (
-        IHostApplication,
-        IPlugInterfaceSupport,
-        tutti_vst3_sys::Steinberg::Linux::IRunLoop,
-        IDataExchangeHandler,
-    );
-}
-
 /// The context a plugin is initialized with: `IHostApplication`, `IPlugInterfaceSupport`, on Linux
 /// `IRunLoop`, and `IDataExchangeHandler` when the app offered it.
 pub(crate) struct HostContext<F: Faces> {
-    host_state: Arc<HostState>,
+    pub(crate) host_state: Arc<HostState>,
     name: String,
     extensions: HostExtensions,
     exchange: Arc<Exchange>,
-    #[cfg(target_os = "linux")]
-    run: MainCell<Option<crate::ext::run_loop::Registrar>>,
+    pub(crate) run: RegistrarCell,
     _faces: PhantomData<fn() -> F>,
 }
 
@@ -119,11 +83,10 @@ impl<F: Faces> HostContext<F> {
         name: String,
         extensions: HostExtensions,
         exchange: Arc<Exchange>,
-        #[cfg(target_os = "linux")] run: Option<crate::ext::run_loop::Registrar>,
+        run: Option<Registrar>,
     ) -> Self {
         Self {
-            #[cfg(target_os = "linux")]
-            run: MainCell::new(host_state.threads.main, run),
+            run: RegistrarCell::new(host_state.threads.main, run),
             host_state,
             name,
             extensions,
@@ -134,11 +97,7 @@ impl<F: Faces> HostContext<F> {
 
     /// The plugin has ended: the run loop answers `kNotImplemented` from here and holds nothing.
     pub(crate) fn end(&self) {
-        #[cfg(target_os = "linux")]
-        {
-            let released = self.run.with(&self.host_state, Option::take);
-            drop(released);
-        }
+        self.run.release(&self.host_state);
     }
 }
 
@@ -161,58 +120,6 @@ impl<F: Faces> ContextObject for ComWrapper<HostContext<F>> {
 
     fn end(&self) {
         HostContext::end(self);
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl<F: Faces> tutti_vst3_sys::Steinberg::Linux::IRunLoopTrait for HostContext<F> {
-    unsafe fn registerEventHandler(
-        &self,
-        handler: *mut tutti_vst3_sys::Steinberg::Linux::IEventHandler,
-        fd: tutti_vst3_sys::Steinberg::Linux::FileDescriptor,
-    ) -> tresult {
-        self.host_state.guarded(kResultFalse, || {
-            // SAFETY: the plugin's handler, null or valid.
-            unsafe { crate::ext::run_loop::register_fd(&self.host_state, &self.run, handler, fd) }
-        })
-    }
-
-    unsafe fn unregisterEventHandler(
-        &self,
-        handler: *mut tutti_vst3_sys::Steinberg::Linux::IEventHandler,
-    ) -> tresult {
-        self.host_state.guarded(kResultFalse, || {
-            // SAFETY: as above.
-            unsafe { crate::ext::run_loop::unregister_fd(&self.host_state, &self.run, handler) }
-        })
-    }
-
-    unsafe fn registerTimer(
-        &self,
-        handler: *mut tutti_vst3_sys::Steinberg::Linux::ITimerHandler,
-        milliseconds: tutti_vst3_sys::Steinberg::Linux::TimerInterval,
-    ) -> tresult {
-        self.host_state.guarded(kResultFalse, || {
-            // SAFETY: as above.
-            unsafe {
-                crate::ext::run_loop::register_timer(
-                    &self.host_state,
-                    &self.run,
-                    handler,
-                    milliseconds,
-                )
-            }
-        })
-    }
-
-    unsafe fn unregisterTimer(
-        &self,
-        handler: *mut tutti_vst3_sys::Steinberg::Linux::ITimerHandler,
-    ) -> tresult {
-        self.host_state.guarded(kResultFalse, || {
-            // SAFETY: as above.
-            unsafe { crate::ext::run_loop::unregister_timer(&self.host_state, &self.run, handler) }
-        })
     }
 }
 

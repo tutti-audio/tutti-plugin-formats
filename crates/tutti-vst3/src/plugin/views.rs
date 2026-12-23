@@ -210,7 +210,7 @@ impl<S: Main> Plugin<S> {
     #[cfg(target_os = "linux")]
     #[cfg_attr(docsrs, doc(cfg(target_os = "linux")))]
     pub fn run_loop(&mut self) -> crate::ext::run_loop::RunLoop<'_, S> {
-        crate::ext::run_loop::RunLoop::new(&self.inner.run)
+        crate::ext::run_loop::RunLoop::new(self.inner.run.tables())
     }
 
     /// The plugin's state: the component's blob and the controller's. See [State](#state).

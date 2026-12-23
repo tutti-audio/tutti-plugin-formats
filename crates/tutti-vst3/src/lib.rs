@@ -1048,6 +1048,10 @@ pub use tutti_units;
 mod callbacks;
 mod exchange;
 mod frame;
+// The run loop as the host's objects keep it: real on Linux, empty types elsewhere.
+#[cfg_attr(target_os = "linux", path = "host_run_loop/linux.rs")]
+#[cfg_attr(not(target_os = "linux"), path = "host_run_loop/other.rs")]
+mod host_run_loop;
 mod host_state;
 mod keys;
 mod main_cell;

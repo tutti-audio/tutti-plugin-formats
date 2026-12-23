@@ -21,6 +21,7 @@ use crate::callbacks::MainState;
 use crate::error::{Call, Error, ErrorKind};
 use crate::frame::{Core, Frame};
 use crate::host::GuiHost;
+use crate::host_run_loop::Registrations;
 use crate::host_state::HostState;
 use crate::id::param_id;
 use crate::keys;
@@ -226,9 +227,8 @@ pub trait HostGui {
 /// What the instance gives a view.
 pub(crate) struct GuiEnv {
     pub(crate) gui: Option<GuiHost>,
-    /// The run loop's tables, when the app offered [`HostExtensions::RUN_LOOP`](HostExtensions).
-    #[cfg(target_os = "linux")]
-    pub(crate) run: Option<std::rc::Rc<std::cell::RefCell<crate::ext::run_loop::Tables>>>,
+    /// The run loop's registrations, where a view's own are made.
+    pub(crate) run: Registrations,
 }
 
 /// The view an instance has: the plugin's `IPlugView`, its frame and the window it was attached to.
@@ -236,7 +236,6 @@ struct ViewState {
     view: ComPtr<IPlugView>,
     frame: PinnedWrapper<Frame>,
     /// Which view this is: the run loop's registrations name it.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     serial: u64,
     attached: bool,
     /// The window the plugin was attached to: the plugin holds its handle, so it outlives `removed`.
@@ -282,15 +281,8 @@ impl GuiSlot {
         // A target is called only while the view exists, so the waiting menu ends here, one the plugin popped up
         // in `removed` too.
         crate::menu::dismiss(handler, host_state, main);
-        #[cfg(target_os = "linux")]
-        if let Some(tables) = &self.env.run {
-            // The view's registrations end here, and their handlers are released on this thread.
-            crate::ext::run_loop::end_owner(
-                host_state,
-                tables,
-                crate::ext::run_loop::Owner::View(state.serial),
-            );
-        }
+        // The view's registrations end here, and their handlers are released on this thread.
+        self.env.run.end_view(host_state, state.serial);
         state.frame.end(main);
         // After the frame is inert: a call the view makes from now on records nothing.
         host_state.notices.forget_view_resize();
@@ -496,39 +488,17 @@ impl<'a, C: Main> PluginGui<'a, C> {
         };
         self.slot.serials += 1;
         let serial = self.slot.serials;
-        #[cfg(target_os = "linux")]
-        let run = self
-            .slot
-            .env
-            .run
-            .as_ref()
-            .map(|tables| crate::ext::run_loop::Registrar {
-                tables: tables.clone(),
-                owner: crate::ext::run_loop::Owner::View(serial),
-            });
+        let run = self.slot.env.run.view_registrar(serial);
         let frame = match host_state.lot.take::<PinnedWrapper<Frame>>() {
-            Some(frame) => {
-                match frame.rearm(
-                    main,
-                    core,
-                    #[cfg(target_os = "linux")]
-                    run,
-                ) {
-                    Ok(()) => frame,
-                    Err(_) => {
-                        let fate = standing(&frame);
-                        retire(Some(&host_state.lot), frame, fate);
-                        return Err(Error::malformed(op, "a parked frame was busy"));
-                    }
+            Some(frame) => match frame.rearm(main, core, run) {
+                Ok(()) => frame,
+                Err(_) => {
+                    let fate = standing(&frame);
+                    retire(Some(&host_state.lot), frame, fate);
+                    return Err(Error::malformed(op, "a parked frame was busy"));
                 }
-            }
-            None => Frame::new(
-                host_state,
-                host_state.threads.main,
-                core,
-                #[cfg(target_os = "linux")]
-                run,
-            ),
+            },
+            None => Frame::new(host_state, host_state.threads.main, core, run),
         };
         let face = frame
             .as_com_ref::<IPlugFrame>()

@@ -57,8 +57,7 @@ impl Inner {
             unsafe { base.terminate() };
         }
         // The handlers the plugin registered are released before the plugin objects are.
-        #[cfg(target_os = "linux")]
-        crate::ext::run_loop::end_all(&self.host_state, &self.run);
+        self.run.end_all(&self.host_state);
         // The context stays referenced by the plugin, which may still call it: it refuses from here, so a
         // registration made while the plugin objects are released leaves nothing behind.
         self._context.end();

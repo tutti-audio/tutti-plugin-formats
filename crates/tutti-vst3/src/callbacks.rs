@@ -12,6 +12,6 @@ mod proxy;
 mod raised;
 
 pub(crate) use attributes::{Attributes, Item, LentList, LentMessage, Own};
-pub(crate) use context::{ContextObject, FactoryContext, HostContext, Plain, WithExchange};
+pub(crate) use context::{ContextObject, Faces, FactoryContext, HostContext, Plain, WithExchange};
 pub(crate) use handler::{Handler, MainState};
 pub(crate) use proxy::ConnectionProxy;

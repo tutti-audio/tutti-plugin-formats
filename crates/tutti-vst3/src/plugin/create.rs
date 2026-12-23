@@ -17,7 +17,8 @@ use crate::error::{Call, Error, ErrorKind};
 use crate::exchange::Exchange;
 use crate::ext::gui::{GuiEnv, GuiSlot};
 use crate::factory::Factory;
-use crate::host::Host;
+use crate::host::{Host, HostExtensions};
+use crate::host_run_loop::{Registrar, Registrations};
 use crate::host_state::HostState;
 use crate::id::{ClassId, MAX_PARAM_ID};
 use crate::main_cell::MainCell;
@@ -81,8 +82,7 @@ fn set_io_mode(component: &ComPtr<IComponent>, mode: IoMode) -> Result<(), Error
 }
 
 fn offers_data_exchange(host: &Host) -> bool {
-    host.extensions
-        .contains(crate::host::HostExtensions::DATA_EXCHANGE)
+    host.extensions.contains(HostExtensions::DATA_EXCHANGE)
 }
 
 /// The context object `initialize` is given. It offers data exchange only when the host does.
@@ -90,25 +90,15 @@ fn host_context(
     host: &Host,
     host_state: &Arc<HostState>,
     exchange: &Arc<Exchange>,
-    #[cfg(target_os = "linux")] run: Option<
-        std::rc::Rc<std::cell::RefCell<crate::ext::run_loop::Tables>>,
-    >,
+    run: Option<Registrar>,
 ) -> Box<dyn ContextObject> {
-    #[cfg(target_os = "linux")]
-    let registrar = || {
-        run.map(|tables| crate::ext::run_loop::Registrar {
-            tables,
-            owner: crate::ext::run_loop::Owner::Context,
-        })
-    };
     if offers_data_exchange(host) {
         Box::new(ComWrapper::new(HostContext::<WithExchange>::new(
             Arc::clone(host_state),
             host.name.clone(),
             host.extensions,
             Arc::clone(exchange),
-            #[cfg(target_os = "linux")]
-            registrar(),
+            run,
         )))
     } else {
         Box::new(ComWrapper::new(HostContext::<Plain>::new(
@@ -116,8 +106,7 @@ fn host_context(
             host.name.clone(),
             host.extensions,
             Arc::clone(exchange),
-            #[cfg(target_os = "linux")]
-            registrar(),
+            run,
         )))
     }
 }
@@ -170,26 +159,13 @@ pub(crate) fn create(
     let mut main_state = MainState::new();
     main_state.menu_host = host.context_menu.clone();
     let state = Arc::new(MainCell::new(factory.main.thread(), main_state));
-    #[cfg(target_os = "linux")]
-    let run = std::rc::Rc::new(std::cell::RefCell::new(
-        crate::ext::run_loop::Tables::default(),
-    ));
-    #[cfg(target_os = "linux")]
-    let run_offered = host
-        .extensions
-        .contains(crate::host::HostExtensions::RUN_LOOP);
+    let run = Registrations::new(host.extensions.contains(HostExtensions::RUN_LOOP));
     let exchange = Arc::new(Exchange::new(
         Arc::clone(&host_state),
         factory.main.thread(),
         offers_data_exchange(host).then_some(host.data_exchange_limit),
     ));
-    let context = host_context(
-        host,
-        &host_state,
-        &exchange,
-        #[cfg(target_os = "linux")]
-        run_offered.then(|| std::rc::Rc::clone(&run)),
-    );
+    let context = host_context(host, &host_state, &exchange, run.context_registrar());
     let handler = ComWrapper::new(Handler::new(
         Arc::clone(&host_state),
         host.extensions,
@@ -230,10 +206,8 @@ pub(crate) fn create(
         state,
         gui: GuiSlot::new(GuiEnv {
             gui: host.gui.clone(),
-            #[cfg(target_os = "linux")]
-            run: run_offered.then(|| std::rc::Rc::clone(&run)),
+            run: run.clone(),
         }),
-        #[cfg(target_os = "linux")]
         run,
         activation: None,
         configured: None,
