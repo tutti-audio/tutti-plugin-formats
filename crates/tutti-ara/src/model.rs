@@ -14,7 +14,7 @@ use crate::properties::{
     AudioModificationProperties, AudioSourceProperties, DocumentProperties,
     MusicalContextProperties, PlaybackRegionProperties, RegionSequenceProperties,
 };
-use crate::table::{Entry, Handle, Kind, ObjectTable};
+use crate::table::{Handle, Kind, ObjectTable};
 use crate::value::{
     AudioModificationId, AudioSourceId, ChannelArrangement, ContentUpdateFlags, ModificationTime,
     MusicalContextId, PlaybackRegionId, PlaybackTime, RegionSequenceId, TimeRange,
@@ -288,25 +288,12 @@ impl Edit<'_> {
         const CALL: &str = "destroy a musical context";
         let state = self.state();
         let (controller, destroy) = callback!(state, CALL, destroyMusicalContext)?;
-        destroy_object(
-            state,
-            CALL,
-            "musical context",
-            id,
-            |t| &t.contexts,
-            |t| &mut t.contexts,
-            |entry| match entry.meta.sequences {
-                0 => Ok(()),
-                n => Err(busy(CALL, "musical context", n, "region sequences")),
-            },
-            |_, plugin_ref| {
-                state.call(CALL, || {
-                    // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
-                    unsafe { destroy(controller, from_raw(plugin_ref)) }
-                })
-            },
-            |_, _| {},
-        )
+        destroy_object(state, CALL, &MUSICAL_CONTEXT, id, |_, plugin_ref| {
+            state.call(CALL, || {
+                // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
+                unsafe { destroy(controller, from_raw(plugin_ref)) }
+            })
+        })
     }
 
     // ---- region sequences ----
@@ -444,30 +431,12 @@ impl Edit<'_> {
         const CALL: &str = "destroy a region sequence";
         let state = self.state();
         let (controller, destroy) = callback!(state, CALL, destroyRegionSequence)?;
-        destroy_object(
-            state,
-            CALL,
-            "region sequence",
-            id,
-            |t| &t.sequences,
-            |t| &mut t.sequences,
-            |entry| match (entry.meta.regions, entry.meta.members) {
-                (0, 0) => Ok(()),
-                (0, n) => Err(busy(CALL, "region sequence", n, "renderers")),
-                (n, _) => Err(busy(CALL, "region sequence", n, "playback regions")),
-            },
-            |_, plugin_ref| {
-                state.call(CALL, || {
-                    // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
-                    unsafe { destroy(controller, from_raw(plugin_ref)) }
-                })
-            },
-            |tables, entry| {
-                if let Some((_, c)) = tables.contexts.live_mut(entry.meta.context) {
-                    c.meta.sequences = c.meta.sequences.saturating_sub(1);
-                }
-            },
-        )
+        destroy_object(state, CALL, &REGION_SEQUENCE, id, |_, plugin_ref| {
+            state.call(CALL, || {
+                // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
+                unsafe { destroy(controller, from_raw(plugin_ref)) }
+            })
+        })
     }
 
     // ---- audio sources ----
@@ -734,29 +703,12 @@ impl Edit<'_> {
         const CALL: &str = "destroy an audio source";
         let state = self.state();
         let (controller, destroy) = callback!(state, CALL, destroyAudioSource)?;
-        destroy_object(
-            state,
-            CALL,
-            "audio source",
-            id,
-            |t| &t.sources,
-            |t| &mut t.sources,
-            |entry| match entry.meta.modifications {
-                0 => Ok(()),
-                n => Err(busy(CALL, "audio source", n, "audio modifications")),
-            },
-            |_, plugin_ref| {
-                state.call(CALL, || {
-                    // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
-                    unsafe { destroy(controller, from_raw(plugin_ref)) }
-                })
-            },
-            |tables, entry| {
-                tables
-                    .source_persistent_ids
-                    .remove(&entry.meta.persistent_id);
-            },
-        )?;
+        destroy_object(state, CALL, &AUDIO_SOURCE, id, |_, plugin_ref| {
+            state.call(CALL, || {
+                // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
+                unsafe { destroy(controller, from_raw(plugin_ref)) }
+            })
+        })?;
         state.pending.lock().forget(Target::Source(id));
         // The plug-in destroys its readers before the source; one it forgot goes with the source.
         state.drop_readers_of(id);
@@ -973,35 +925,12 @@ impl Edit<'_> {
         const CALL: &str = "destroy an audio modification";
         let state = self.state();
         let (controller, destroy) = callback!(state, CALL, destroyAudioModification)?;
-        destroy_object(
-            state,
-            CALL,
-            "audio modification",
-            id,
-            |t| &t.modifications,
-            |t| &mut t.modifications,
-            |entry| match entry.meta.regions {
-                0 => Ok(()),
-                n => Err(busy(CALL, "audio modification", n, "playback regions")),
-            },
-            |_, plugin_ref| {
-                state.call(CALL, || {
-                    // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
-                    unsafe { destroy(controller, from_raw(plugin_ref)) }
-                })
-            },
-            |tables, entry| {
-                tables
-                    .modification_persistent_ids
-                    .remove(&entry.meta.persistent_id);
-                if let Some((_, s)) = tables.sources.live_mut(entry.meta.source) {
-                    s.meta.modifications = s.meta.modifications.saturating_sub(1);
-                    if !entry.meta.deactivated {
-                        s.meta.active_modifications = s.meta.active_modifications.saturating_sub(1);
-                    }
-                }
-            },
-        )?;
+        destroy_object(state, CALL, &AUDIO_MODIFICATION, id, |_, plugin_ref| {
+            state.call(CALL, || {
+                // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
+                unsafe { destroy(controller, from_raw(plugin_ref)) }
+            })
+        })?;
         state.pending.lock().forget(Target::Modification(id));
         Ok(())
     }
@@ -1170,36 +1099,16 @@ impl Edit<'_> {
         const CALL: &str = "destroy a playback region";
         let state = self.state();
         let (controller, destroy) = callback!(state, CALL, destroyPlaybackRegion)?;
-        destroy_object(
-            state,
-            CALL,
-            "playback region",
-            id,
-            |t| &t.regions,
-            |t| &mut t.regions,
-            |entry| match entry.meta.members {
-                0 => Ok(()),
-                n => Err(busy(CALL, "playback region", n, "renderers")),
-            },
-            |handle, plugin_ref| {
-                // No render thread is inside the plug-in's head and tail call for this region from here on.
-                if let Some(shared) = state.head_tail.get() {
-                    shared.retire(handle.slot, handle.generation);
-                }
-                state.call(CALL, || {
-                    // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
-                    unsafe { destroy(controller, from_raw(plugin_ref)) }
-                })
-            },
-            |tables, entry| {
-                if let Some((_, m)) = tables.modifications.live_mut(entry.meta.modification) {
-                    m.meta.regions = m.meta.regions.saturating_sub(1);
-                }
-                if let Some((_, s)) = tables.sequences.live_mut(entry.meta.sequence) {
-                    s.meta.regions = s.meta.regions.saturating_sub(1);
-                }
-            },
-        )?;
+        destroy_object(state, CALL, &PLAYBACK_REGION, id, |handle, plugin_ref| {
+            // No render thread is inside the plug-in's head and tail call for this region from here on.
+            if let Some(shared) = state.head_tail.get() {
+                shared.retire(handle.slot, handle.generation);
+            }
+            state.call(CALL, || {
+                // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
+                unsafe { destroy(controller, from_raw(plugin_ref)) }
+            })
+        })?;
         state.pending.lock().forget(Target::Region(id));
         Ok(())
     }
@@ -1382,40 +1291,120 @@ fn finish_modification(
     }
 }
 
-/// The destroy of one object: refuse with dependents before the plug-in is reached, mark the entry
+/// What the destroy of one kind of model object differs in.
+struct ObjectKind<I, M> {
+    /// The kind as an error names it.
+    name: &'static str,
+    /// The table its objects are in.
+    table: fn(&mut Tables) -> &mut ObjectTable<I, M>,
+    /// What still refers to an object, and how many: the destroy is refused while there is any.
+    referrers: fn(&M) -> Option<(u32, &'static str)>,
+    /// Takes a destroyed object out of what it referred to.
+    unlink: fn(&mut Tables, &M),
+}
+
+const MUSICAL_CONTEXT: ObjectKind<MusicalContextId, ContextMeta> = ObjectKind {
+    name: "musical context",
+    table: |tables| &mut tables.contexts,
+    referrers: |context| match context.sequences {
+        0 => None,
+        n => Some((n, "region sequences")),
+    },
+    unlink: |_, _| {},
+};
+
+const REGION_SEQUENCE: ObjectKind<RegionSequenceId, SequenceMeta> = ObjectKind {
+    name: "region sequence",
+    table: |tables| &mut tables.sequences,
+    referrers: |sequence| match (sequence.regions, sequence.members) {
+        (0, 0) => None,
+        (0, n) => Some((n, "renderers")),
+        (n, _) => Some((n, "playback regions")),
+    },
+    unlink: |tables, sequence| {
+        if let Some((_, context)) = tables.contexts.live_mut(sequence.context) {
+            context.meta.sequences = context.meta.sequences.saturating_sub(1);
+        }
+    },
+};
+
+const AUDIO_SOURCE: ObjectKind<AudioSourceId, SourceMeta> = ObjectKind {
+    name: "audio source",
+    table: |tables| &mut tables.sources,
+    referrers: |source| match source.modifications {
+        0 => None,
+        n => Some((n, "audio modifications")),
+    },
+    unlink: |tables, source| {
+        tables.source_persistent_ids.remove(&source.persistent_id);
+    },
+};
+
+const AUDIO_MODIFICATION: ObjectKind<AudioModificationId, ModificationMeta> = ObjectKind {
+    name: "audio modification",
+    table: |tables| &mut tables.modifications,
+    referrers: |modification| match modification.regions {
+        0 => None,
+        n => Some((n, "playback regions")),
+    },
+    unlink: |tables, modification| {
+        tables
+            .modification_persistent_ids
+            .remove(&modification.persistent_id);
+        if let Some((_, source)) = tables.sources.live_mut(modification.source) {
+            source.meta.modifications = source.meta.modifications.saturating_sub(1);
+            if !modification.deactivated {
+                source.meta.active_modifications =
+                    source.meta.active_modifications.saturating_sub(1);
+            }
+        }
+    },
+};
+
+const PLAYBACK_REGION: ObjectKind<PlaybackRegionId, RegionMeta> = ObjectKind {
+    name: "playback region",
+    table: |tables| &mut tables.regions,
+    referrers: |region| match region.members {
+        0 => None,
+        n => Some((n, "renderers")),
+    },
+    unlink: |tables, region| {
+        if let Some((_, modification)) = tables.modifications.live_mut(region.modification) {
+            modification.meta.regions = modification.meta.regions.saturating_sub(1);
+        }
+        if let Some((_, sequence)) = tables.sequences.live_mut(region.sequence) {
+            sequence.meta.regions = sequence.meta.regions.saturating_sub(1);
+        }
+    },
+};
+
+/// The destroy of one object: refuse with referrers before the plug-in is reached, mark the entry
 /// `Destroying` for the duration of the call (the plug-in may call back while it tears down), then free the
 /// slot.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one body for the five destroy calls, which differ in these"
-)]
 fn destroy_object<I: Copy + Eq + Hash + Into<u64>, M>(
     state: &ControllerState,
     call: &'static str,
-    what: &str,
+    kind: &ObjectKind<I, M>,
     id: I,
-    select_ref: fn(&Tables) -> &ObjectTable<I, M>,
-    select: fn(&mut Tables) -> &mut ObjectTable<I, M>,
-    dependents: impl FnOnce(&Entry<I, M>) -> Result<(), Error>,
     plugin: impl FnOnce(Handle, usize) -> Result<(), Error>,
-    after: impl FnOnce(&mut Tables, Entry<I, M>),
 ) -> Result<(), Error> {
     let (handle, plugin_ref) = {
         let mut tables = state.tables.lock();
-        let Some((handle, entry)) = select_ref(&tables).live(id) else {
-            return Err(not_found(call, what, id.into()));
+        let table = (kind.table)(&mut tables);
+        let Some((handle, entry)) = table.live(id) else {
+            return Err(not_found(call, kind.name, id.into()));
         };
-        dependents(entry)?;
-        let entry = select(&mut tables)
-            .get_mut(handle)
-            .expect("the entry was just found");
+        if let Some((count, referrers)) = (kind.referrers)(&entry.meta) {
+            return Err(busy(call, kind.name, count, referrers));
+        }
+        let entry = table.get_mut(handle).expect("the entry was just found");
         entry.state = crate::table::State::Destroying;
         (handle, entry.plugin_ref)
     };
     let called = plugin(handle, plugin_ref);
     let mut tables = state.tables.lock();
-    if let Some(entry) = select(&mut tables).remove(handle) {
-        after(&mut tables, entry);
+    if let Some(entry) = (kind.table)(&mut tables).remove(handle) {
+        (kind.unlink)(&mut tables, &entry.meta);
     }
     called
 }
