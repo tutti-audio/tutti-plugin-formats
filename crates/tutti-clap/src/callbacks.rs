@@ -1,11 +1,35 @@
 //! Private: the `clap_host` a plugin calls, and the host extensions the binding always offers.
 
 #[cfg(feature = "unstable-drafts")]
-mod drafts;
+mod background_progress;
+#[cfg(feature = "unstable-drafts")]
+mod draft_lookup;
+#[cfg(feature = "unstable-drafts")]
+mod flush_events;
 mod gui;
 mod menu;
+#[cfg(feature = "unstable-drafts")]
+mod mini_curve_display;
+#[cfg(feature = "unstable-drafts")]
+mod param_hovered;
+#[cfg(feature = "unstable-drafts")]
+mod params_origin;
 mod pool;
 mod registrations;
+#[cfg(feature = "unstable-drafts")]
+mod resource_directory;
+#[cfg(feature = "unstable-drafts")]
+mod scratch_memory;
+#[cfg(feature = "unstable-drafts")]
+mod transport_control;
+#[cfg(feature = "unstable-drafts")]
+mod triggers;
+#[cfg(feature = "unstable-drafts")]
+mod tuning;
+#[cfg(feature = "unstable-drafts")]
+mod undo;
+#[cfg(feature = "unstable-drafts")]
+mod webview;
 
 use crate::error::{Error, ErrorKind};
 use std::cell::RefCell;
@@ -822,7 +846,7 @@ unsafe extern "C" fn get_extension(host: *const clap_host, id: *const c_char) ->
         } else {
             #[cfg(feature = "unstable-drafts")]
             {
-                let draft = drafts::extension(block, id);
+                let draft = draft_lookup::extension(block, id);
                 if !draft.is_null() {
                     return draft;
                 }
@@ -882,7 +906,7 @@ unsafe extern "C" fn event_registry_query(
         // SAFETY: the plugin passes a NUL-terminated name.
         let name = unsafe { CStr::from_ptr(space_name) };
         #[cfg(feature = "unstable-drafts")]
-        let known = EVENT_SPACES.iter().chain(drafts::EVENT_SPACES.iter());
+        let known = EVENT_SPACES.iter().chain(draft_lookup::EVENT_SPACES.iter());
         #[cfg(not(feature = "unstable-drafts"))]
         let known = EVENT_SPACES.iter();
         match known.into_iter().find(|(known, _)| *known == name) {
