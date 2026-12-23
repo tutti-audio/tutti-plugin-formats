@@ -1200,7 +1200,7 @@ impl fmt::Debug for RawInterface<'_> {
 // ---- reading the buses ----
 
 /// A bus index as the C ABI's `int32`.
-fn bus_index(operation: Call, index: usize) -> Result<int32, Error> {
+pub(crate) fn bus_index(operation: Call, index: usize) -> Result<int32, Error> {
     int32::try_from(index).map_err(|_| {
         Error::new(
             operation,

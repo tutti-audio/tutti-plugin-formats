@@ -82,7 +82,7 @@ fn an_argument_that_does_not_fit_is_the_apps_error() {
     let map = p.midi_mapping().unwrap();
     let c = CtrlNumber::new(1).unwrap();
     assert_eq!(
-        map.assignment(u32::MAX, BusChannel::new(0), c)
+        map.assignment(usize::MAX, BusChannel::new(0), c)
             .unwrap_err()
             .kind(),
         ErrorKind::InvalidInput

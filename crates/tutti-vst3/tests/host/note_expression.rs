@@ -95,7 +95,7 @@ fn a_channel_the_plugin_has_nothing_for_lists_nothing() {
 fn a_bus_or_channel_that_does_not_fit_is_the_apps_error() {
     let (_lib, mut p) = plugin(0);
     let view = p.note_expressions().unwrap();
-    let e = view.list(u32::MAX, CH0).err().unwrap();
+    let e = view.list(usize::MAX, CH0).err().unwrap();
     assert_eq!(
         (call_of(&e), e.kind()),
         ("read the note expressions", ErrorKind::InvalidInput)

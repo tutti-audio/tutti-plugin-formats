@@ -1350,7 +1350,7 @@ impl IComponentHandlerBusActivationTrait for Handler {
                 1 => Direction::Output,
                 _ => return kInvalidArgument,
             };
-            let Ok(index) = u32::try_from(index) else {
+            let Ok(index) = usize::try_from(index) else {
                 return kInvalidArgument;
             };
             self.raised.lock().push(

@@ -18,6 +18,7 @@ use crate::events::BusChannel;
 use crate::ext::io::{self, Reasons};
 use crate::ext::walk::{MAX_ITEMS, Reader, Source, checked_count, index_raw, walk_type};
 use crate::id::{ProgramListId, UnitId};
+use crate::plugin::bus_index;
 use crate::plugin::{Main, Parts, direction_raw, media_raw};
 use crate::text::field;
 use crate::tresult::{Reading, only_ok, read, refusal};
@@ -624,11 +625,11 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         &self,
         media: MediaType,
         direction: Direction,
-        bus: u32,
+        bus: usize,
         channel: BusChannel,
     ) -> Result<UnitId, Error> {
         let op = Call::Units;
-        let bus = index_raw(op, bus)?;
+        let bus = bus_index(op, bus)?;
 
         let mut unit = 0;
         // SAFETY: `[UI-thread & (Initialized | Connected)]`; `unit` is the plugin's out-parameter.

@@ -18,8 +18,9 @@ use tutti_vst3_sys::Steinberg::tresult;
 use crate::bus::Direction;
 use crate::error::{Call, Error, ErrorKind};
 use crate::events::BusChannel;
-use crate::ext::walk::{MAX_ITEMS, channel_raw, index_raw};
+use crate::ext::walk::{MAX_ITEMS, channel_raw};
 use crate::id::param_id;
+use crate::plugin::bus_index;
 use crate::plugin::{Main, Parts, direction_raw};
 use crate::tresult::{Reading, only_ok, read, refusal};
 
@@ -272,7 +273,7 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
     /// `kResultOk` (`kResultFalse`: no assignment); [`ErrorKind::Malformed`] for a parameter id above `0x7FFFFFFF`.
     pub fn assignment(
         &self,
-        bus: u32,
+        bus: usize,
         channel: BusChannel,
         controller: CtrlNumber,
     ) -> Result<ParamId, Error> {
@@ -281,7 +282,7 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
             .legacy
             .as_ref()
             .ok_or_else(|| no_interface(op, "the plugin has no IMidiMapping"))?;
-        let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
+        let (bus, channel) = (bus_index(op, bus)?, channel_raw(op, channel)?);
         let mut id = 0;
         // SAFETY: `[UI-thread & Connected]`; `id` is the plugin's out-parameter.
         let r =
@@ -511,7 +512,7 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
     /// `kResultFalse`.
     pub fn live_input(
         &mut self,
-        bus: u32,
+        bus: usize,
         channel: BusChannel,
         controller: CtrlNumber,
     ) -> Result<bool, Error> {
@@ -520,7 +521,7 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
             .legacy
             .as_ref()
             .ok_or_else(|| no_interface(op, "the plugin has no IMidiLearn"))?;
-        let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
+        let (bus, channel) = (bus_index(op, bus)?, channel_raw(op, channel)?);
         // SAFETY: `[UI-thread & (Initialized | Connected)]`, on the main thread.
         let r = unsafe { legacy.onLiveMIDIControllerInput(bus, channel, controller.get()) };
         learned(op, r, "the plugin refused the live MIDI controller input")
@@ -534,7 +535,7 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
     /// [`MidiChannel`] fits); `true` and `false` as there.
     pub fn live_midi1(
         &mut self,
-        bus: u32,
+        bus: usize,
         channel: MidiChannel,
         controller: CtrlNumber,
     ) -> Result<bool, Error> {
@@ -543,7 +544,7 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
             .current
             .as_ref()
             .ok_or_else(|| no_interface(op, "the plugin has no IMidiLearn2"))?;
-        let bus = index_raw(op, bus)?;
+        let bus = bus_index(op, bus)?;
         // SAFETY: `[UI-thread & (Initialized | Connected)]`, on the main thread.
         let r = unsafe { current.onLiveMidi1ControllerInput(bus, channel.get(), controller.get()) };
         learned(
@@ -561,7 +562,7 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
     /// As [`live_midi1`](Self::live_midi1).
     pub fn live_midi2(
         &mut self,
-        bus: u32,
+        bus: usize,
         channel: MidiChannel,
         controller: Midi2Controller,
     ) -> Result<bool, Error> {
@@ -570,7 +571,7 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
             .current
             .as_ref()
             .ok_or_else(|| no_interface(op, "the plugin has no IMidiLearn2"))?;
-        let bus = index_raw(op, bus)?;
+        let bus = bus_index(op, bus)?;
         // SAFETY: `[UI-thread & (Initialized | Connected)]`, on the main thread.
         let r = unsafe { current.onLiveMidi2ControllerInput(bus, channel.get(), controller.raw()) };
         learned(

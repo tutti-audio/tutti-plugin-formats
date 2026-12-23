@@ -348,8 +348,8 @@ pub enum HostEvent {
         media: MediaType,
         /// Input or output.
         direction: Direction,
-        /// The bus.
-        index: u32,
+        /// The bus, as [`activate_bus`](crate::Plugin::activate_bus) takes it.
+        index: usize,
         /// Whether to activate it.
         state: bool,
     },

@@ -18,10 +18,9 @@ use tutti_vst3_sys::Steinberg::Vst::{
 
 use crate::error::{Call, Error, ErrorKind};
 use crate::events::{BusChannel, NoteExpressionTypeId};
-use crate::ext::walk::{
-    MAX_ITEMS, Reader, Source, channel_raw, checked_count, index_raw, walk_type,
-};
+use crate::ext::walk::{MAX_ITEMS, Reader, Source, channel_raw, checked_count, walk_type};
 use crate::id::{UnitId, param_id};
+use crate::plugin::bus_index;
 use crate::plugin::{Main, Parts};
 use crate::text::field;
 use crate::tresult::{Reading, read, refusal};
@@ -412,9 +411,9 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
     /// count is negative, or its associated parameter is above `0x7FFFFFFF`; an item is the kind the plugin's
     /// `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) when it answers other than `kResultOk` for
     /// an index below its count.
-    pub fn list(&self, bus: u32, channel: BusChannel) -> Result<Expressions<'_, 'a, C>, Error> {
+    pub fn list(&self, bus: usize, channel: BusChannel) -> Result<Expressions<'_, 'a, C>, Error> {
         let op = Call::NoteExpression;
-        let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
+        let (bus, channel) = (bus_index(op, bus)?, channel_raw(op, channel)?);
         // SAFETY: `[UI-thread & Connected]`, a plain query.
         let count = unsafe { self.controller.getNoteExpressionCount(bus, channel) };
         let count = checked_count(
@@ -440,13 +439,13 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
     /// `kResultOk`; [`ErrorKind::Malformed`] for text that is not text.
     pub fn value_to_text(
         &self,
-        bus: u32,
+        bus: usize,
         channel: BusChannel,
         id: NoteExpressionTypeId,
         value: Normalized,
     ) -> Result<String, Error> {
         let op = Call::NoteExpression;
-        let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
+        let (bus, channel) = (bus_index(op, bus)?, channel_raw(op, channel)?);
         let mut text: String128 = [0; 128];
         // SAFETY: `[UI-thread & Connected]`; `text` is the plugin's out-parameter.
         let r = unsafe {
@@ -481,13 +480,13 @@ impl<'a, C: Main> PluginNoteExpressions<'a, C> {
     /// outside `[0, 1]`.
     pub fn text_to_value(
         &self,
-        bus: u32,
+        bus: usize,
         channel: BusChannel,
         id: NoteExpressionTypeId,
         text: &str,
     ) -> Result<Normalized, Error> {
         let op = Call::NoteExpression;
-        let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
+        let (bus, channel) = (bus_index(op, bus)?, channel_raw(op, channel)?);
         let mut units: Vec<u16> = text.encode_utf16().collect();
         if units.contains(&0) {
             return Err(Error::new(
@@ -560,9 +559,9 @@ impl<'a, C: Main> PluginKeyswitches<'a, C> {
     /// `-1`), a text is not text or the unit id is below `-1`; an item is the kind the plugin's `tresult`
     /// names ([`ErrorKind::Refused`] for `kResultFalse`) when it answers other than `kResultOk` for an index
     /// below its count.
-    pub fn list(&self, bus: u32, channel: BusChannel) -> Result<Keyswitches<'_, 'a, C>, Error> {
+    pub fn list(&self, bus: usize, channel: BusChannel) -> Result<Keyswitches<'_, 'a, C>, Error> {
         let op = Call::Keyswitch;
-        let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
+        let (bus, channel) = (bus_index(op, bus)?, channel_raw(op, channel)?);
         // SAFETY: `[UI-thread & Connected]`, a plain query.
         let count = unsafe { self.controller.getKeyswitchCount(bus, channel) };
         let count = checked_count(
@@ -690,9 +689,9 @@ impl<'a, C: Main> PluginPhysicalUi<'a, C> {
     /// [`ErrorKind::InvalidInput`] for a `bus` or `channel` that does not fit; the kind the plugin's `tresult`
     /// names ([`ErrorKind::Unsupported`] for `kNotImplemented`, [`ErrorKind::Refused`] for `kInvalidArgument`)
     /// ([`ErrorKind::Refused`] for `kResultFalse`: no mapping) when it answers other than `kResultOk`.
-    pub fn mapping(&self, bus: u32, channel: BusChannel) -> Result<PhysicalUiMapping, Error> {
+    pub fn mapping(&self, bus: usize, channel: BusChannel) -> Result<PhysicalUiMapping, Error> {
         let op = Call::PhysicalUi;
-        let (bus, channel) = (index_raw(op, bus)?, channel_raw(op, channel)?);
+        let (bus, channel) = (bus_index(op, bus)?, channel_raw(op, channel)?);
         let mut map: Vec<PhysicalUIMap> = PhysicalUiType::ALL
             .iter()
             .map(|t| PhysicalUIMap {
