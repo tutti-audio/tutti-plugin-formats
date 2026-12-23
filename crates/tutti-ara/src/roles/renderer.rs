@@ -101,7 +101,7 @@ impl<'a> PlaybackRenderer<'a> {
         let function = { table.removePlaybackRegion }.ok_or_else(|| {
             Error::malformed(CALL, "the playback renderer has no removePlaybackRegion")
         })?;
-        let (handle, region) = held_region(&instance, id, CALL, |m| &m.playback)?;
+        let (handle, region) = member_region(&instance, id, CALL, |m| &m.playback)?;
         let called = instance.state.call(CALL, || {
             // SAFETY: as for `add_region`.
             unsafe { function(from_raw(renderer), from_raw(region)) }
@@ -193,7 +193,7 @@ impl EditorRenderer<'_> {
         let function = { table.removePlaybackRegion }.ok_or_else(|| {
             Error::malformed(CALL, "the editor renderer has no removePlaybackRegion")
         })?;
-        let (handle, region) = held_region(&instance, id, CALL, |m| &m.editor_regions)?;
+        let (handle, region) = member_region(&instance, id, CALL, |m| &m.editor_regions)?;
         let called = instance.state.call(CALL, || {
             // SAFETY: as for `add_region`.
             unsafe { function(from_raw(renderer), from_raw(region)) }
@@ -301,13 +301,13 @@ fn refuse_mix(
     instance: &Instance,
     call: &'static str,
     other: impl FnOnce(&Memberships) -> bool,
-    held: &str,
+    kind: &str,
 ) -> Result<(), Error> {
     if other(&instance.members.lock()) {
         Err(Error::invalid(
             call,
             format_args!(
-                "the editor renderer holds {held}: playback regions and region sequences are not mixed on one instance"
+                "the editor renderer holds {kind}: playback regions and region sequences are not mixed on one instance"
             ),
         ))
     } else {
@@ -332,14 +332,14 @@ fn take_region(
     })?;
     let region = entry.plugin_ref;
     let mut members = instance.members.lock();
-    let held = list(&mut members);
-    if held.contains(&handle) {
+    let listed = list(&mut members);
+    if listed.contains(&handle) {
         return Err(Error::invalid(
             call,
             "the renderer holds the region already",
         ));
     }
-    held.push(handle);
+    listed.push(handle);
     drop(members);
     if let Some(entry) = tables.regions.get_mut(handle) {
         entry.meta.members += 1;
@@ -348,7 +348,7 @@ fn take_region(
 }
 
 /// The region `id` when the renderer holds it.
-fn held_region(
+fn member_region(
     instance: &Instance,
     id: PlaybackRegionId,
     call: &'static str,
@@ -378,9 +378,9 @@ fn give_back_region(
 ) {
     let mut tables = instance.state.tables.lock();
     let mut members = instance.members.lock();
-    let held = list(&mut members);
-    if let Some(at) = held.iter().position(|h| *h == handle) {
-        held.swap_remove(at);
+    let listed = list(&mut members);
+    if let Some(at) = listed.iter().position(|h| *h == handle) {
+        listed.swap_remove(at);
         drop(members);
         if let Some(entry) = tables.regions.get_mut(handle) {
             entry.meta.members = entry.meta.members.saturating_sub(1);
