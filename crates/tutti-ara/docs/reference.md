@@ -227,7 +227,8 @@ but not from more than one thread per reader at the same time". So:
 - a second thread inside one reader is refused (the read answers `kARAFalse` with silence) and counted in
   [`concurrent_reads`](Counts::concurrent_reads);
 - a read on a thread inside a realtime scope is answered silence before any lookup, and counted in
-  [`rt_reads`](Counts::rt_reads) (process-wide: a controller cannot be looked up without a lock). The header allows a read in
+  [`rt_reads`](Counts::rt_reads) (process-wide: a controller cannot be looked up without a lock) and in
+  [`thread_rt_reads`], from which a host tells the plug-in whose `process` it ran. The header allows a read in
   offline rendering, where `tutti-clap` and `tutti-vst3` enter no scope;
 - a reader is created only on the model thread; a creation on another is refused and counted in
   [`off_model_thread`](Counts::off_model_thread). The header names the "audio source management" calls and `endEditing`,

@@ -145,7 +145,7 @@ pub use content::{
     KeySignature, Note, TempoEntry, Tuning,
 };
 pub use controller::{DocumentController, Edit};
-pub use counts::Counts;
+pub use counts::{Counts, thread_rt_reads};
 pub use error::{CloseError, CreateError, Error, ErrorKind};
 pub use events::{
     AnalysisNotice, Event, EventQueue, Events, MAX_READ_FAILURES, ModelUpdate, Notices,

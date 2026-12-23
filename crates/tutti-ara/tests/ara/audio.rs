@@ -249,14 +249,19 @@ fn a_read_on_a_render_thread_is_silence_counted_and_never_allocates_or_locks() {
     let reader = unsafe { ara_test_held_reader(0) };
     let mut out = vec![-1.0_f32; 2 * 4];
     let before = crate::alloc::IN_SCOPE.load(Ordering::Relaxed);
+    assert_eq!(tutti_ara::thread_rt_reads(), 0);
     let scope = tutti_rt_scope::RealtimeScope::enter();
     // A lock taken here would panic in a debug build: the scope refuses `Mutex::lock`.
     let ok = unsafe { ara_test_audio_read(0, reader, 0, 4, 2, 0, out.as_mut_ptr().cast()) };
     let created = unsafe { ara_test_audio_create_reader(0, 0x3000_0001_0000_0000, 0) };
     unsafe { ara_test_notify_document_data(0) };
+    let mine = tutti_ara::thread_rt_reads();
     drop(scope);
     assert_eq!(ok, 0);
     assert_eq!(created, 0);
+    assert_eq!(mine, 1);
+    let others = std::thread::spawn(tutti_ara::thread_rt_reads);
+    assert_eq!(others.join().unwrap(), 0, "another thread made none");
     assert!(out.iter().all(|sample| *sample == 0.0));
     assert_eq!(crate::alloc::IN_SCOPE.load(Ordering::Relaxed), before);
     let counts = controller.counts();

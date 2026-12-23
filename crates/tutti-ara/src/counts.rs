@@ -1,5 +1,6 @@
 //! What the binding counts: refusals, losses and panics, which are counts an app can act on.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tutti_rt_metrics::SharedCounter;
@@ -50,7 +51,7 @@ pub struct Counts {
     /// [`host_content`](crate::ContentAccess)), and a tempo map with fewer than two points.
     pub bad_content: u64,
     /// Audio reads that arrived on a thread inside a realtime scope: answered silence before any lookup
-    /// (process-wide: finding the controller takes a lock).
+    /// (process-wide: finding the controller takes a lock; [`thread_rt_reads`] tells one plug-in's).
     pub rt_reads: u64,
     /// Playback requests that arrived on a thread inside a realtime scope: dropped before any lookup
     /// (process-wide).
@@ -90,6 +91,21 @@ pub(crate) fn rt_request() {
 
 pub(crate) fn rt_read() {
     RT_READS.fetch_add(1, Ordering::Relaxed);
+    let _ = THREAD_RT_READS.try_with(|reads| reads.set(reads.get() + 1));
+}
+
+thread_local! {
+    static THREAD_RT_READS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many of [`Counts::rt_reads`] the calling thread made: cumulative, and read without a lock or an allocation.
+///
+/// A plug-in's `process` runs on the thread that calls it, so what this grows by over the call is that plug-in's own
+/// reads, where [`Counts::rt_reads`] is every plug-in's of the process. A read a plug-in makes on another thread
+/// inside a realtime scope (a task of CLAP's thread pool) is that thread's.
+#[must_use]
+pub fn thread_rt_reads() -> u64 {
+    THREAD_RT_READS.try_with(Cell::get).unwrap_or(0)
 }
 
 pub(crate) fn late_call() {
