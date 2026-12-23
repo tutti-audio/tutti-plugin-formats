@@ -2,9 +2,12 @@
 //! `From` and `TryFrom` agree, and the error carries the number it refused.
 
 use tutti_test_support::range_contract::{RangeContract, check_range_contract};
+use tutti_vst3::tutti_param::ParamId;
+use tutti_vst3::tutti_units::Normalized;
 use tutti_vst3::{
     ChordMask, CtrlNumber, DataQueueId, ExpressionPan, ExpressionTuning, ExpressionVolume,
-    Midi2Controller, NoteExpressionTypeId, NoteId, ProgramListId, SignatureNumber, Tuning, UnitId,
+    Midi2Controller, NoteExpressionTypeId, NoteId, ParamInfo, ProgramListId, SignatureNumber,
+    Tuning, UnitId,
 };
 
 #[test]
@@ -117,4 +120,39 @@ fn a_time_signature_number_is_a_positive_int32() {
         valid: &[1, 4, 8, i32::MAX],
         invalid: &[0, -1, i32::MIN],
     });
+}
+
+/// `futils.h`: the values of `n` steps divide 0 to 1 into `n + 1` equal parts, and a step's own value is `step / n`.
+#[test]
+fn a_parameters_steps_are_the_sdks() {
+    let steps =
+        |count| ParamInfo::new(ParamId::new(1), "Program", Normalized::MIN).with_step_count(count);
+    let value = |raw| Normalized::new(raw).unwrap();
+
+    let four = steps(3);
+    for (raw, step) in [
+        (0.0, 0),
+        (0.249, 0),
+        (0.25, 1),
+        (0.5, 2),
+        (0.749, 2),
+        (0.75, 3),
+        (1.0, 3),
+    ] {
+        assert_eq!(four.step(value(raw)), step, "{raw}");
+    }
+    assert_eq!(four.step_value(0), value(0.0));
+    assert_eq!(four.step_value(3), value(1.0));
+    assert_eq!(four.step_value(9), value(1.0));
+
+    for count in [1, 3, 127, 16_383] {
+        let info = steps(count);
+        for step in 0..=count {
+            assert_eq!(info.step(info.step_value(step)), step, "{step} of {count}");
+        }
+    }
+
+    let continuous = steps(0);
+    assert_eq!(continuous.step(value(1.0)), 0);
+    assert_eq!(continuous.step_value(5), value(0.0));
 }

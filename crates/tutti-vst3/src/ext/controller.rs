@@ -147,6 +147,43 @@ impl ParamInfo {
         self
     }
 
+    /// Returns the step that `value` is on, from `0` to [`step_count`](Self::step_count) (`FromNormalized`,
+    /// `futils.h`).
+    ///
+    /// For a program change parameter ([`IS_PROGRAM_CHANGE`](ParamFlags::IS_PROGRAM_CHANGE)) this is the index of
+    /// the program in the list of the parameter's unit. A continuous parameter has one step, `0`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::ParamInfo;
+    /// use tutti_vst3::tutti_param::ParamId;
+    /// use tutti_vst3::tutti_units::Normalized;
+    ///
+    /// // Four programs: three steps from the first to the last.
+    /// let programs = ParamInfo::new(ParamId::new(1), "Program", Normalized::MIN).with_step_count(3);
+    /// let third = programs.step_value(2);
+    /// assert_eq!(programs.step(third), 2);
+    /// assert_eq!(programs.step(Normalized::MAX), 3);
+    /// ```
+    #[must_use]
+    pub fn step(&self, value: Normalized) -> u32 {
+        // `as` rounds down and saturates; the product is not negative.
+        let step = (value.get() * (f64::from(self.step_count) + 1.0)) as u32;
+        step.min(self.step_count)
+    }
+
+    /// Returns the value of the step `step`, the reverse of [`step`](Self::step) (`ToNormalized`, `futils.h`).
+    ///
+    /// A step past [`step_count`](Self::step_count) is the last one.
+    #[must_use]
+    pub fn step_value(&self, step: u32) -> Normalized {
+        if self.step_count == 0 {
+            return Normalized::MIN;
+        }
+        Normalized::clamped(f64::from(step) / f64::from(self.step_count))
+    }
+
     /// The parameter in `unit`.
     #[must_use]
     pub fn with_unit(mut self, unit: Option<UnitId>) -> Self {
