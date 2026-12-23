@@ -5,14 +5,13 @@
 //! and no trait object. When a `Processor` is the last holder, dropping it frees the activation and, with it,
 //! that closure, on the thread that drops the `Processor`: the app drops a `Processor` off the audio thread.
 
-use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::{MainThreadId, current_thread_id};
 use tutti_rt_metrics::SharedCounter;
-use tutti_rt_panic::{PanicCounter, Payload};
+use tutti_rt_panic::{PanicCounter, Payload, PayloadBin};
 use tutti_rt_scope::RealtimeScope;
 use tutti_units::Losses;
 
@@ -44,10 +43,6 @@ pub(crate) struct RealtimeTotals {
     pub(crate) panics: u64,
     pub(crate) view_resizes_lost: Losses,
 }
-
-/// Panic payloads kept for the control side to drop: a caught payload is never freed where it was caught on
-/// a realtime thread.
-const RING: usize = 4;
 
 pub(crate) struct HostState {
     pub(crate) id: InstanceId,
@@ -89,7 +84,9 @@ pub(crate) struct HostState {
     pub(crate) data_full: SharedCounter<Losses>,
     lot: Arc<Lot>,
     borrowed: SharedCounter<u64>,
-    ring: [Mutex<Option<Payload>>; RING],
+    /// Payloads caught on a realtime thread, kept for the control side to drop: a caught payload is never freed
+    /// where it was caught there.
+    bin: PayloadBin,
 }
 
 impl HostState {
@@ -122,7 +119,7 @@ impl HostState {
             panics,
             guard_realtime: PanicCounter::new(panics_realtime.clone()),
             panics_realtime,
-            ring: std::array::from_fn(|_| Mutex::new_initialized(None)),
+            bin: PayloadBin::new(),
         }
     }
 
@@ -144,29 +141,16 @@ impl HostState {
     }
 
     fn dispose(&self, payload: Payload) {
-        if !self.is_realtime() {
+        if self.is_realtime() {
+            self.bin.put(payload);
+        } else {
             drop(payload);
-            return;
         }
-        let mut payload = Some(payload);
-        for slot in &self.ring {
-            if let Some(mut held) = slot.try_lock()
-                && held.is_none()
-            {
-                *held = payload.take();
-                return;
-            }
-        }
-        // The ring is full: leaking one payload is the price of never freeing here.
-        mem::forget(payload);
     }
 
-    /// Drops the payloads parked by callbacks that ran on a realtime thread. Control side only.
+    /// Drops the payloads kept from callbacks that ran on a realtime thread. Control side only.
     pub(crate) fn drain_panics(&self) {
-        for slot in &self.ring {
-            let taken = slot.lock().take();
-            drop(taken);
-        }
+        self.bin.clear();
     }
 
     /// Wakes the app: calls its `notify` closure under the guard.
