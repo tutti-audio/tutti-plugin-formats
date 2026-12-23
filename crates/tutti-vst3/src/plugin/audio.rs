@@ -456,7 +456,7 @@ fn run_process<F: Float>(
         }
         if queue.points.len() > role.input.changes.points
             || queue.points.windows(2).any(|w| w[0].offset > w[1].offset)
-            || queue.points.iter().any(|p| p.offset as usize >= n.max(1))
+            || queue.points.iter().any(|p| p.offset.get() >= n.max(1))
         {
             return Err(invalid(
                 "a parameter queue is unsorted, outside the block or over capacity",

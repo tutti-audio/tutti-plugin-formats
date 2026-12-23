@@ -1,5 +1,5 @@
 use tutti_param::ParamId;
-use tutti_units::Normalized;
+use tutti_units::{Normalized, Samples};
 
 /// One point of a parameter's change: its value at a frame of the block.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -7,7 +7,7 @@ use tutti_units::Normalized;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ParamPoint {
     /// The frame in the block, `0..frames` (a block of no frames takes offset 0).
-    pub offset: u32,
+    pub offset: Samples,
     /// The value, normalized.
     pub value: Normalized,
 }
@@ -15,7 +15,7 @@ pub struct ParamPoint {
 impl ParamPoint {
     /// A point at `offset` frames into the block.
     #[must_use]
-    pub const fn new(offset: u32, value: Normalized) -> Self {
+    pub const fn new(offset: Samples, value: Normalized) -> Self {
         Self { offset, value }
     }
 }

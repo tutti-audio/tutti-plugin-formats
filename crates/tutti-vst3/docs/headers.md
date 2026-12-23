@@ -520,7 +520,7 @@ fn block(audio: &mut AudioThread<'_>, input: &[f32], output: &mut [f32]) -> Resu
     let inputs = [AudioInput::from(Planes::new(input, ChannelCount::STEREO)?)];
     let mut outputs = [AudioBufferMut::from(PlanesMut::new(output, ChannelCount::STEREO)?)];
     // A point at offset 0 sets the parameter for the whole block.
-    let points = [ParamPoint::new(0, Normalized::new(0.5).expect("in range"))];
+    let points = [ParamPoint::new(Samples::new(0), Normalized::new(0.5).expect("in range"))];
     let changes = [ParamQueue::new(ParamId::new(7), &points)];
     audio.start_processing()?.process(
         Process::<f32>::new(Samples::new(64))
@@ -659,10 +659,10 @@ The values are [`Normalized`](tutti_units::Normalized): `0..=1` by construction.
 
 ```
 use tutti_vst3::{ParamPoint, ParamQueue};
-use tutti_vst3::tutti_units::Normalized;
+use tutti_vst3::tutti_units::{Normalized, Samples};
 use tutti_vst3::tutti_param::ParamId;
 
-let points = [ParamPoint::new(0, Normalized::new(0.25).unwrap())];
+let points = [ParamPoint::new(Samples::new(0), Normalized::new(0.25).unwrap())];
 let queue = ParamQueue::new(ParamId::new(7), &points);
 assert_eq!(queue.points.len(), 1);
 ```

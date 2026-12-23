@@ -150,8 +150,8 @@ pub(crate) fn plain<F: Float>(audio: &mut AudioThread<'_>, io: &mut Io<F>) -> Re
     gain(audio, io, Opts::default()).map(|_| ())
 }
 
-pub(crate) fn point(offset: u32, value: f64) -> ParamPoint {
-    ParamPoint::new(offset, Normalized::new(value).unwrap())
+pub(crate) fn point(offset: usize, value: f64) -> ParamPoint {
+    ParamPoint::new(Samples::new(offset), Normalized::new(value).unwrap())
 }
 
 pub(crate) fn queue(id: u32, points: &[ParamPoint]) -> ParamQueue<'_> {

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use tutti_rt_metrics::SharedCounter;
-use tutti_units::Losses;
+use tutti_units::{Losses, Samples};
 use tutti_vst3_sys::Steinberg::Vst::{
     Event, IEventList, IEventListTrait, IParamValueQueue, IParamValueQueueTrait, IParameterChanges,
     IParameterChangesTrait, ParamID, ParamValue,
@@ -736,7 +736,7 @@ impl Bundle {
                 queue
                     .points
                     .iter()
-                    .map(|p| (p.offset as i32, p.value.get())),
+                    .map(|p| (p.offset.get() as i32, p.value.get())),
             );
             // SAFETY: as above.
             unsafe { *slot.id.get() = queue.id.get() };
@@ -800,7 +800,8 @@ impl Bundle {
             let room = slot.1.capacity();
             for &(offset, value) in points.iter().take(room) {
                 if let Some(value) = Normalized::new(value) {
-                    slot.1.push(ParamPoint::new(offset as u32, value));
+                    slot.1
+                        .push(ParamPoint::new(Samples::new(offset as usize), value));
                 }
             }
             changes.used += 1;

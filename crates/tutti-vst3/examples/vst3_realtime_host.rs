@@ -172,10 +172,10 @@ fn audio_thread(
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
-        let mut points = [ParamPoint::new(0, Normalized::MIN); CHANGES_PER_BLOCK];
+        let mut points = [ParamPoint::new(Samples::new(0), Normalized::MIN); CHANGES_PER_BLOCK];
         let mut queues = [ParamQueue::new(ParamId::new(0), &[]); CHANGES_PER_BLOCK];
         for (i, change) in drained[..count].iter().flatten().enumerate() {
-            points[i] = ParamPoint::new(0, change.value);
+            points[i] = ParamPoint::new(Samples::new(0), change.value);
         }
         for (i, change) in drained[..count].iter().flatten().enumerate() {
             queues[i] = ParamQueue::new(change.id, &points[i..=i]);

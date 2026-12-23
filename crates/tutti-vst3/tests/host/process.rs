@@ -327,7 +327,7 @@ fn the_meter_is_written_out_as_a_parameter_change_at_the_blocks_peak() {
             id.get(),
             points
                 .iter()
-                .map(|p| (p.offset, p.value.get()))
+                .map(|p| (p.offset.get(), p.value.get()))
                 .collect::<Vec<_>>(),
         ));
     }
@@ -599,7 +599,7 @@ fn every_refused_block_leaves_the_plugin_uncalled() {
     // queues, too many points.
     let one = [point(0, 0.5)];
     let unsorted = [point(5, 0.5), point(2, 0.5)];
-    let past = [point(FRAMES as u32, 0.5)];
+    let past = [point(FRAMES, 0.5)];
     let many: Vec<_> = (0..9).map(|_| point(0, 0.5)).collect();
     let cases: Vec<(&str, Vec<tutti_vst3::ParamQueue<'_>>)> = vec![
         ("unknown id", vec![queue(12345, &one)]),

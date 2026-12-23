@@ -121,7 +121,7 @@
 //! for block in 0..2 {
 //!     // A parameter change is a queue of points for the block: the second block sets the gain
 //!     // parameter (the test plugin's id 7, plain value = normalized * 2) to 0.25, which is a gain of 0.5.
-//!     let points = [ParamPoint::new(0, Normalized::new(0.25).ok_or("value")?)];
+//!     let points = [ParamPoint::new(Samples::new(0), Normalized::new(0.25).ok_or("value")?)];
 //!     let queues = [ParamQueue::new(ParamId::new(7), &points)];
 //!     let changes = if block == 1 { &queues[..] } else { &[] };
 //!

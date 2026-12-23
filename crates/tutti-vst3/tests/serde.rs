@@ -1,7 +1,7 @@
 //! The plain-data records round-trip through a serde format.
 #![cfg(feature = "serde")]
 
-use tutti_units::{Beat, Bpm, Normalized, Velocity};
+use tutti_units::{Beat, Bpm, Normalized, Samples, Velocity};
 use tutti_vst3::{
     BusChannel, ChangeCapacity, ChordMask, EventCapacity, FrameRate, LoopRange, NoteId, NoteOff,
     Notices, ParamPoint, PolyPressure, SignatureNumber, Smpte, TimeSignature, Transport,
@@ -30,7 +30,10 @@ fn the_records_round_trip() {
     );
     round_trip(&EventCapacity::new(3, 4));
     round_trip(&ChangeCapacity::new(3, 4));
-    round_trip(&ParamPoint::new(5, Normalized::new(0.5).unwrap()));
+    round_trip(&ParamPoint::new(
+        Samples::new(5),
+        Normalized::new(0.5).unwrap(),
+    ));
     round_trip(&Notices::default());
     let mut transport = Transport::new();
     transport.playing = true;
