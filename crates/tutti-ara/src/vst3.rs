@@ -318,7 +318,7 @@ impl Drop for Keep {
     }
 }
 
-/// The entry point of the component a [`ExtensionInstance`] was bound through (see [`entry_point`]).
+/// The entry point of the component an [`ExtensionInstance`] was bound through (see [`entry_point`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum EntryPoint {

@@ -93,7 +93,7 @@
 //!
 //! # Plug-in instances and realtime threads
 //!
-//! `clap::bind` and `vst3::bind` (the glue) bind a plug-in instance and give a [`ExtensionInstance`] with its [`Roles`]:
+//! `clap::bind` and `vst3::bind` (the glue) bind a plug-in instance and give an [`ExtensionInstance`] with its [`Roles`]:
 //! the [`PlaybackRenderer`], [`EditorRenderer`] and [`EditorView`] views (see [`Roles`]). A
 //! render thread asks for a region's head and tail time through a [`HeadTailTimes`] handle, which takes no lock
 //! and allocates nothing.

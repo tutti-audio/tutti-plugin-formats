@@ -360,7 +360,7 @@ They do not cover the chunk-free table (there is none: the cells are a fixed sli
 Plug-in instance roles: what a plug-in instance bound to a document controller does for it.
 
 A format glue (the `clap` and `vst3` modules of the cargo features of those names) binds a plug-in instance to a controller
-with the `known` and `assigned` [`Roles`], and gets a [`ExtensionInstance`]: the handle of the instance's role
+with the `known` and `assigned` [`Roles`], and gets an [`ExtensionInstance`]: the handle of the instance's role
 interfaces. The binding checks what the plug-in answers (see [`Roles`]) before it gives the handle.
 
 ### The views

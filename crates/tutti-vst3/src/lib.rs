@@ -171,9 +171,9 @@
 //!
 //! ```text
 //! create_plugin ─► Plugin<Inactive> ──setup_processing──► Plugin<SetUp> ──activate──► (Plugin<Active>, Processor)
-//!                                                    ▲  │ setup_processing             │
-//!                                                    │  ▼                              │ deactivate
-//!                                                    └── Plugin<SetUp> ◄───────────────┘
+//!                                                       ▲  │ setup_processing              │
+//!                                                       │  ▼                               │ deactivate
+//!                                                       └── Plugin<SetUp> ◄────────────────┘
 //! ```
 //!
 //! | Step | Call | Gives | Thread |

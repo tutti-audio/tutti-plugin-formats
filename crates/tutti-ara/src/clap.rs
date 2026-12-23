@@ -236,7 +236,7 @@ const FIND_FACTORY: &str = "find the ARA factory of a CLAP plug-in";
 ///
 /// The plug-in counts as used for a bind as soon as the value is stored, which is before the factory check and
 /// the plug-in's bind: a bind that fails after that (a factory that is not the controller's, a null answer)
-/// leaves the plug-in holding a [`ExtensionInstance`] value that never bound, and the plug-in cannot be bound again; drop
+/// leaves the plug-in holding an [`ExtensionInstance`] value that never bound, and the plug-in cannot be bound again; drop
 /// it and load another.
 ///
 /// The controller outlives the plug-in: the plug-in keeps a hold on it until it is destroyed, and
