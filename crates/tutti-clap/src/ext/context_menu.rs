@@ -22,8 +22,8 @@ use crate::id::Id;
 use crate::plugin::{InstanceId, Main, PluginPtr};
 use crate::shared::Shared;
 
-/// What a context menu is for: the plugin as a whole, or one parameter. A `None` target is CLAP's null
-/// target, "assume global context".
+/// What a context menu is for: the plugin as a whole, or one parameter. A plugin that names no target (CLAP's
+/// null target, "assume global context") names [`Global`](Self::Global).
 ///
 /// # Examples
 ///
@@ -220,18 +220,13 @@ pub trait HostContextMenu {
     fn populate(
         &mut self,
         plugin: InstanceId,
-        target: Option<ContextMenuTarget>,
+        target: ContextMenuTarget,
         builder: &mut dyn ContextMenuBuilder,
     ) -> bool;
 
     /// Performs the host's action `action_id`, which an earlier [`populate`](Self::populate) gave the
     /// plugin. True on success.
-    fn perform(
-        &mut self,
-        plugin: InstanceId,
-        target: Option<ContextMenuTarget>,
-        action_id: Id,
-    ) -> bool;
+    fn perform(&mut self, plugin: InstanceId, target: ContextMenuTarget, action_id: Id) -> bool;
 
     /// Whether the host can show a popup menu for the plugin.
     fn can_popup(&self, plugin: InstanceId) -> bool;
@@ -240,7 +235,7 @@ pub trait HostContextMenu {
     fn popup(
         &mut self,
         plugin: InstanceId,
-        target: Option<ContextMenuTarget>,
+        target: ContextMenuTarget,
         screen: i32,
         x: i32,
         y: i32,
@@ -355,24 +350,20 @@ impl ContextMenuBuilder for PluginBuilder<'_> {
     }
 }
 
-/// The target of a call: `Ok(None)` for the null target, `Err(())` for a kind CLAP does not define.
+/// The target of a call: [`ContextMenuTarget::Global`] for the null target, `Err(())` for a kind CLAP does not
+/// define.
 ///
 /// # Safety
 ///
 /// `target` is null or a target valid for the call.
 pub(crate) unsafe fn target_of(
     target: *const clap_context_menu_target,
-) -> Result<Option<ContextMenuTarget>, ()> {
+) -> Result<ContextMenuTarget, ()> {
     // SAFETY: the caller's contract.
     match unsafe { target.as_ref() } {
-        None => Ok(None),
-        Some(target) => ContextMenuTarget::from_c(target).map(Some).ok_or(()),
+        None => Ok(ContextMenuTarget::Global),
+        Some(target) => ContextMenuTarget::from_c(target).ok_or(()),
     }
-}
-
-/// A C target for an optional one; null for `None`.
-pub(crate) fn target_to_c(target: Option<ContextMenuTarget>) -> Option<clap_context_menu_target> {
-    target.map(ContextMenuTarget::to_c)
 }
 
 /// The app's builder behind the plugin's C builder, with the shared state that guards the app's code.
@@ -518,8 +509,7 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
         })
     }
 
-    /// Asks the plugin to add its items for `target` to `builder` (`populate`, `[main-thread]`); a `None`
-    /// target is CLAP's null target, "assume global context".
+    /// Asks the plugin to add its items for `target` to `builder` (`populate`, `[main-thread]`).
     ///
     /// A panic in `builder` is caught and counted: the item it was adding is refused to the plugin, and the
     /// call goes on.
@@ -529,7 +519,7 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
     /// [`ErrorKind::Refused`] when the plugin returns false; [`ErrorKind::Malformed`] when it has no `populate`.
     pub fn populate(
         &mut self,
-        target: Option<ContextMenuTarget>,
+        target: ContextMenuTarget,
         builder: &mut dyn ContextMenuBuilder,
     ) -> Result<(), Error> {
         let Some(call) = self.view.ext().populate else {
@@ -548,13 +538,13 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
             add_item: Some(builder_add_item),
             supports: Some(builder_supports),
         };
-        let c_target = target_to_c(target);
-        // SAFETY: the plugin's own function, on the main thread; the target is null or `c_target`, and the
+        let c_target = target.to_c();
+        // SAFETY: the plugin's own function, on the main thread; the target is `c_target`, and the
         // builder's context lives until the call returns.
         let done = unsafe {
             call(
                 self.view.plugin(),
-                c_target.as_ref().map_or(ptr::null(), ptr::from_ref),
+                &raw const c_target,
                 &raw const c_builder,
             )
         };
@@ -573,12 +563,8 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::Refused`] when the plugin returns false; [`ErrorKind::Malformed`] when it has no `perform`.
-    pub fn perform(
-        &mut self,
-        target: Option<ContextMenuTarget>,
-        action_id: Id,
-    ) -> Result<(), Error> {
-        let c_target = target_to_c(target);
+    pub fn perform(&mut self, target: ContextMenuTarget, action_id: Id) -> Result<(), Error> {
+        let c_target = target.to_c();
         let call = self.view.ext().perform.ok_or_else(|| {
             Error::new(
                 ErrorKind::Malformed,
@@ -586,14 +572,8 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
                 "the plugin has no perform",
             )
         })?;
-        // SAFETY: the plugin's own function, on the main thread; the target is null or `c_target`.
-        let done = unsafe {
-            call(
-                self.view.plugin(),
-                c_target.as_ref().map_or(ptr::null(), ptr::from_ref),
-                action_id.get(),
-            )
-        };
+        // SAFETY: the plugin's own function, on the main thread; the target is `c_target`.
+        let done = unsafe { call(self.view.plugin(), &raw const c_target, action_id.get()) };
         done.then_some(()).ok_or_else(|| {
             Error::new(
                 ErrorKind::Refused,

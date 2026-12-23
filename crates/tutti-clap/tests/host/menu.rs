@@ -90,11 +90,11 @@ fn the_plugin_adds_every_item_kind_to_the_apps_builder_and_sees_its_answers() {
     plugin
         .context_menu()
         .unwrap()
-        .populate(None, &mut builder)
+        .populate(ContextMenuTarget::Global, &mut builder)
         .unwrap();
     assert_eq!(builder.items, expected_items());
     let done = populated(&lib);
-    assert_eq!(done.i[0], -1, "a null target");
+    assert_eq!(done.i[0], 0, "the global target");
     assert_eq!(
         done.i[2], 0b111_0111,
         "the separator, the fourth item, was refused: the plugin saw false for it alone"
@@ -114,7 +114,7 @@ fn an_item_added_from_another_thread_is_refused_and_never_reaches_the_builder() 
     plugin
         .context_menu()
         .unwrap()
-        .populate(None, &mut builder)
+        .populate(ContextMenuTarget::Global, &mut builder)
         .unwrap();
     assert_eq!(
         populated(&lib).i[4],
@@ -134,9 +134,8 @@ fn the_target_reaches_the_plugin_as_global_param_or_null() {
     let mut plugin = make_with(&lib, &host(), INSTRUMENT, None);
     let mut menu = plugin.context_menu().unwrap();
     for (target, expected) in [
-        (None, (-1, 0)),
-        (Some(ContextMenuTarget::Global), (0, 0)),
-        (Some(ContextMenuTarget::Param(ParamId::new(7))), (1, 7)),
+        (ContextMenuTarget::Global, (0, 0)),
+        (ContextMenuTarget::Param(ParamId::new(7)), (1, 7)),
     ] {
         menu.populate(target, &mut Collect::default()).unwrap();
         let done = populated(&lib);
@@ -156,7 +155,9 @@ fn a_refused_action_is_an_error() {
     let mut plugin = make_with(&lib, &host(), INSTRUMENT, None);
     let mut menu = plugin.context_menu().unwrap();
     assert_eq!(
-        menu.perform(None, id(99)).unwrap_err().kind(),
+        menu.perform(ContextMenuTarget::Global, id(99))
+            .unwrap_err()
+            .kind(),
         ErrorKind::Refused
     );
 }
@@ -170,7 +171,7 @@ fn a_label_that_is_not_utf8_is_refused_to_the_plugin_and_never_reaches_the_build
     plugin
         .context_menu()
         .unwrap()
-        .populate(None, &mut builder)
+        .populate(ContextMenuTarget::Global, &mut builder)
         .unwrap();
     assert_eq!(builder.items.len(), 6);
     assert!(!builder.items.iter().any(|item| item.contains("Open")));
@@ -193,7 +194,7 @@ fn a_panic_in_the_apps_builder_is_caught_counted_and_refused_to_the_plugin() {
     plugin
         .context_menu()
         .unwrap()
-        .populate(None, &mut builder)
+        .populate(ContextMenuTarget::Global, &mut builder)
         .unwrap();
     let _ = std::panic::take_hook();
     assert_eq!(plugin.counts().panics, 2, "the two entries");
@@ -218,9 +219,9 @@ fn the_compat_id_and_a_missing_extension_are_found_or_not() {
 
 #[derive(Default)]
 struct Seen {
-    populate: Vec<(InstanceId, Option<ContextMenuTarget>)>,
-    perform: Vec<(Option<ContextMenuTarget>, u32)>,
-    popup: Vec<(Option<ContextMenuTarget>, i32, i32, i32)>,
+    populate: Vec<(InstanceId, ContextMenuTarget)>,
+    perform: Vec<(ContextMenuTarget, u32)>,
+    popup: Vec<(ContextMenuTarget, i32, i32, i32)>,
     /// What the plugin's builder said it supports, bit n for kind n, and what it answered to each item.
     supports: u32,
     accepted: Vec<bool>,
@@ -236,7 +237,7 @@ impl HostContextMenu for Menu {
     fn populate(
         &mut self,
         plugin: InstanceId,
-        target: Option<ContextMenuTarget>,
+        target: ContextMenuTarget,
         builder: &mut dyn ContextMenuBuilder,
     ) -> bool {
         let mut seen = self.seen.lock().unwrap();
@@ -294,12 +295,7 @@ impl HostContextMenu for Menu {
         true
     }
 
-    fn perform(
-        &mut self,
-        _plugin: InstanceId,
-        target: Option<ContextMenuTarget>,
-        action_id: Id,
-    ) -> bool {
+    fn perform(&mut self, _plugin: InstanceId, target: ContextMenuTarget, action_id: Id) -> bool {
         self.seen
             .lock()
             .unwrap()
@@ -315,7 +311,7 @@ impl HostContextMenu for Menu {
     fn popup(
         &mut self,
         _plugin: InstanceId,
-        target: Option<ContextMenuTarget>,
+        target: ContextMenuTarget,
         screen: i32,
         x: i32,
         y: i32,
@@ -364,7 +360,7 @@ fn the_hosts_items_reach_the_plugins_builder_with_every_kind_and_the_plugins_ans
     let seen = seen.lock().unwrap();
     assert_eq!(
         seen.populate,
-        [(plugin.id(), Some(ContextMenuTarget::Param(ParamId::new(7))))]
+        [(plugin.id(), ContextMenuTarget::Param(ParamId::new(7)))]
     );
     assert_eq!(
         seen.supports, 0b01_1111,
@@ -392,11 +388,14 @@ fn perform_popup_and_can_popup_reach_the_trait_with_their_targets() {
     let seen = seen.lock().unwrap();
     assert_eq!(
         seen.perform,
-        [(None, 3), (Some(ContextMenuTarget::Global), 5)]
+        [
+            (ContextMenuTarget::Global, 3),
+            (ContextMenuTarget::Global, 5)
+        ]
     );
     assert_eq!(
         seen.popup,
-        [(Some(ContextMenuTarget::Param(ParamId::new(7))), 2, 30, 40)]
+        [(ContextMenuTarget::Param(ParamId::new(7)), 2, 30, 40)]
     );
 }
 
@@ -455,13 +454,13 @@ impl HostContextMenu for PanickingMenu {
     fn populate(
         &mut self,
         _: InstanceId,
-        _: Option<ContextMenuTarget>,
+        _: ContextMenuTarget,
         _: &mut dyn ContextMenuBuilder,
     ) -> bool {
         true
     }
 
-    fn perform(&mut self, _: InstanceId, _: Option<ContextMenuTarget>, _: Id) -> bool {
+    fn perform(&mut self, _: InstanceId, _: ContextMenuTarget, _: Id) -> bool {
         panic!("the app's perform panics")
     }
 
@@ -469,14 +468,7 @@ impl HostContextMenu for PanickingMenu {
         panic!("the app's can_popup panics")
     }
 
-    fn popup(
-        &mut self,
-        _: InstanceId,
-        _: Option<ContextMenuTarget>,
-        _: i32,
-        _: i32,
-        _: i32,
-    ) -> bool {
+    fn popup(&mut self, _: InstanceId, _: ContextMenuTarget, _: i32, _: i32, _: i32) -> bool {
         panic!("the app's popup panics")
     }
 }

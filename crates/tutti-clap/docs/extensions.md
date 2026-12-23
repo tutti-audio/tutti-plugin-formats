@@ -416,7 +416,7 @@ The plugin's items, in the app's menu:
 1. [`Plugin::context_menu`] gives the view on an
    [`Inactive`] or an [`Active`] plugin (`[main-thread]`),
    `None` when the plugin has no menu.
-2. [`populate`](PluginContextMenu::populate) with a [`ContextMenuTarget`] (`None` is the plugin as a
+2. [`populate`](PluginContextMenu::populate) with a [`ContextMenuTarget`] ([`ContextMenuTarget::Global`] is the plugin as a
    whole) and an app builder: the plugin calls [`ContextMenuBuilder::add_item`] once per
    [`ContextMenuItem`], and [`supports`](ContextMenuBuilder::supports) to ask which kinds the app can
    show. Each entry carries an action id.
@@ -468,7 +468,7 @@ impl ContextMenuBuilder for Labels {
 fn entries(plugin: &mut Plugin<Inactive>) -> Result<Vec<String>, tutti_clap::Error> {
     let Some(mut menu) = plugin.context_menu() else { return Ok(Vec::new()) };
     let mut labels = Labels::default();
-    menu.populate(Some(ContextMenuTarget::Param(ParamId::new(0))), &mut labels)?;
+    menu.populate(ContextMenuTarget::Param(ParamId::new(0)), &mut labels)?;
     Ok(labels.0)
 }
 ```
