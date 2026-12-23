@@ -10,7 +10,7 @@ use clap_sys::ext::draft::undo::{
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::id::Id;
 use crate::plugin::{Main, PluginPtr};
 
@@ -200,7 +200,7 @@ impl<C: Main> PluginUndoDelta<'_, C> {
 /// ([`UndoEvent::WantsContextUpdates`]), and after it unsubscribed.
 pub struct PluginUndoContext<'a, C> {
     view: View<'a, clap_plugin_undo_context>,
-    shared: &'a Shared,
+    host_state: &'a HostState,
     _context: PhantomData<C>,
 }
 
@@ -213,16 +213,16 @@ impl<C> fmt::Debug for PluginUndoContext<'_, C> {
 }
 
 impl<'a, C: Main> PluginUndoContext<'a, C> {
-    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
+    pub(crate) fn new(plugin: PluginPtr, host_state: &'a HostState) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_UNDO_CONTEXT])?,
-            shared,
+            host_state,
             _context: PhantomData,
         })
     }
 
     fn subscribed(&self) -> Result<(), Error> {
-        if self.shared.undo_subscribed.load(Ordering::Acquire) {
+        if self.host_state.undo_subscribed.load(Ordering::Acquire) {
             Ok(())
         } else {
             Err(Error::new(

@@ -10,7 +10,7 @@ use tutti_rt_log::{Receiver, Sender};
 use tutti_units::Losses;
 
 use crate::host::{LogSeverity, MAX_LOG_MESSAGE_BYTES, PluginLog};
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 
 /// The end of a plugin's log ring its callbacks send into.
 pub(crate) type LogSender = Sender<LogSeverity, MAX_LOG_MESSAGE_BYTES>;
@@ -19,16 +19,19 @@ pub(crate) type LogSender = Sender<LogSeverity, MAX_LOG_MESSAGE_BYTES>;
 /// it refused.
 pub(crate) struct Logs {
     receiver: Receiver<LogSeverity, MAX_LOG_MESSAGE_BYTES>,
-    shared: Arc<Shared>,
+    host_state: Arc<HostState>,
 }
 
 impl Logs {
-    /// Reads `receiver`, whose [`LogSender`] is the one `shared` holds.
+    /// Reads `receiver`, whose [`LogSender`] is the one `host_state` holds.
     pub(crate) fn new(
         receiver: Receiver<LogSeverity, MAX_LOG_MESSAGE_BYTES>,
-        shared: Arc<Shared>,
+        host_state: Arc<HostState>,
     ) -> Self {
-        Self { receiver, shared }
+        Self {
+            receiver,
+            host_state,
+        }
     }
 
     /// The oldest message held. It allocates the message's text: for the control side.
@@ -49,7 +52,7 @@ impl Logs {
     /// read, refused. The ring's `batch_full` is of the logging macros, which this ring is not sent to by.
     pub(crate) fn lost(&self) -> Losses {
         let ring = self.receiver.lost();
-        let mut lost = self.shared.logs_refused.get();
+        let mut lost = self.host_state.logs_refused.get();
         lost += Losses::lost(ring.ring_full.saturating_add(ring.too_long));
         lost
     }

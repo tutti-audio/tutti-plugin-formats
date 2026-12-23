@@ -12,7 +12,7 @@ use clap_sys::factory::preset_discovery::{
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::plugin::{Main, PluginPtr};
 
 /// Where a preset is (`clap_preset_discovery_location_kind` and its location string), borrowed.
@@ -142,15 +142,15 @@ pub(crate) fn path_to_c(call: &'static str, path: &Path) -> Result<CString, Erro
 #[derive(Debug)]
 pub struct PluginPresetLoad<'a, C> {
     view: View<'a, clap_plugin_preset_load>,
-    shared: &'a Shared,
+    host_state: &'a HostState,
     _context: PhantomData<C>,
 }
 
 impl<'a, C: Main> PluginPresetLoad<'a, C> {
-    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
+    pub(crate) fn new(plugin: PluginPtr, host_state: &'a HostState) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_PRESET_LOAD, CLAP_EXT_PRESET_LOAD_COMPAT])?,
-            shared,
+            host_state,
             _context: PhantomData,
         })
     }
@@ -197,7 +197,7 @@ impl<'a, C: Main> PluginPresetLoad<'a, C> {
                 "the plugin has no from_location",
             ));
         };
-        self.shared.mark_used();
+        self.host_state.mark_used();
         // SAFETY: the plugin's own function, on the main thread; the strings, when given, outlive the call.
         let loaded = unsafe {
             from_location(

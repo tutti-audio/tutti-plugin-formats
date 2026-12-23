@@ -60,7 +60,7 @@ use crate::ext::timer_support::{PluginTimerSupport, Timers};
 use crate::ext::track_info::{PluginTrackInfo, TrackInfo};
 use crate::ext::voice_info::PluginVoiceInfo;
 use crate::host::{Host, HostEvent, MAX_LOG_CAPACITY, Notices, PluginLog};
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::id::Id;
 use crate::logs::Logs;
 use crate::port_activation::ActiveFlags;
@@ -445,7 +445,7 @@ pub(crate) struct RoleState {
 pub(crate) struct Role {
     pub(crate) plugin: PluginPtr,
     extensions: Extensions,
-    pub(crate) shared: Arc<Shared>,
+    pub(crate) host_state: Arc<HostState>,
     pub(crate) layout: PortLayout,
     pub(crate) min_frames: u32,
     pub(crate) max_frames: u32,
@@ -493,7 +493,7 @@ struct Inner {
     plugin: PluginPtr,
     extensions: Extensions,
     descriptor: Descriptor,
-    shared: Arc<Shared>,
+    host_state: Arc<HostState>,
     /// What the plugin logged and the app has not taken. [`Plugin::close`] reads it after the teardown.
     logs: Arc<Logs>,
     role: Option<Arc<Role>>,
@@ -616,7 +616,7 @@ pub struct Plugin<S: State = Inactive> {
 impl<S: State> fmt::Debug for Plugin<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Plugin")
-            .field("id", &self.inner.shared.id)
+            .field("id", &self.inner.host_state.id)
             .field("plugin", &self.inner.descriptor.id)
             .field("active", &self.inner.role.is_some())
             .finish()
@@ -650,7 +650,7 @@ impl Inner {
                 "the audio-thread role is held",
             )
         };
-        if self.shared.holds_via_enter() {
+        if self.host_state.holds_via_enter() {
             // This thread forgot an `AudioThread`: waiting for it could never end.
             return Err(busy());
         }
@@ -662,21 +662,21 @@ impl Inner {
         // `gone` first: no `enter` gets in from here on. The role is held only to stop processing, which is
         // `[audio-thread]`; the plugin's `deactivate` is `[main-thread & active]` and runs with none held.
         state.gone = true;
-        state.ports.hand_back(&mut self.shared.ports_off.lock());
+        state.ports.hand_back(&mut self.host_state.ports_off.lock());
         let plugin = self.plugin.0.as_ptr();
         if state.processing {
-            self.shared.hold(false);
+            self.host_state.hold(false);
             if let Some(stop) = self.plugin.get().stop_processing {
                 // SAFETY: the plugin's own call; this thread holds the role, so it is the audio thread.
                 unsafe { stop(plugin) };
             }
             state.processing = false;
-            self.shared.release();
+            self.host_state.release();
         }
-        role.span.close(self.shared.audio_totals());
+        role.span.close(self.host_state.audio_totals());
         drop(state);
         #[cfg(feature = "unstable-drafts")]
-        self.shared.release_scratch();
+        self.host_state.release_scratch();
         if let Some(deactivate) = self.plugin.get().deactivate {
             // SAFETY: the plugin's own call, `[main-thread & active]`, with the role released.
             unsafe { deactivate(plugin) };
@@ -694,7 +694,7 @@ impl Inner {
     #[cfg(feature = "unstable-drafts")]
     fn settle_transition(&mut self, wait: bool) -> bool {
         use crate::ext::background_activation::Outcome;
-        let state_job = self.shared.jobs.state.lock().clone();
+        let state_job = self.host_state.jobs.state.lock().clone();
         let transition = self.transition.clone();
         if wait {
             // Canceled first, so a call in progress can end and release its lease.
@@ -738,7 +738,7 @@ impl Inner {
             }
         }
         if state_job.is_some() {
-            *self.shared.jobs.state.lock() = None;
+            *self.host_state.jobs.state.lock() = None;
         }
         drop(state_guard);
         let Some(guard) = transition_guard.as_mut() else {
@@ -747,16 +747,16 @@ impl Inner {
         let outcome = guard.outcome.take();
         drop(transition_guard);
         self.transition = None;
-        *self.shared.jobs.activation.lock() = None;
+        *self.host_state.jobs.activation.lock() = None;
         match outcome {
             Some(Outcome::Activated(Ok(_))) => {
-                self.shared.release_scratch();
+                self.host_state.release_scratch();
                 if let Some(deactivate) = self.plugin.get().deactivate {
                     // SAFETY: the plugin's own call; the job activated it and nobody else has the role.
                     unsafe { deactivate(self.plugin.0.as_ptr()) };
                 }
             }
-            Some(Outcome::Activated(Err(_))) => self.shared.release_scratch(),
+            Some(Outcome::Activated(Err(_))) => self.host_state.release_scratch(),
             Some(Outcome::Deactivated(Ok(()))) => self.role = None,
             _ => {}
         }
@@ -771,7 +771,7 @@ impl Inner {
         let role = self.role.clone();
         let mut held = None;
         if !wait && let Some(role) = &role {
-            if self.shared.holds_via_enter() {
+            if self.host_state.holds_via_enter() {
                 return Err(self);
             }
             match role.state.try_lock() {
@@ -779,7 +779,7 @@ impl Inner {
                 None => return Err(self),
             }
         }
-        if wait && self.role.is_some() && self.shared.holds_via_enter() {
+        if wait && self.role.is_some() && self.host_state.holds_via_enter() {
             // This thread holds the role through `enter_on_main_thread` and the plugin was taken out of the `&mut Plugin`
             // that came with it (`mem::replace`, `mem::swap`): waiting for the role could never end, and
             // destroying the instance under a live `AudioThread` would be a use after free. The teardown is
@@ -800,7 +800,7 @@ impl Inner {
             return Err(self);
         }
         // CLAP's order: the gui first, then the activation, then the plugin.
-        self.gui.destroy(self.plugin, &self.shared);
+        self.gui.destroy(self.plugin, &self.host_state);
         if self.role.is_some() {
             if self.deactivate(wait, held.take()).is_err() {
                 return Err(self);
@@ -812,7 +812,7 @@ impl Inner {
         // The kept value goes after the plugin that may use what it holds, on this (the plugin's) thread, and
         // before the host block and the entry.
         drop(self.kept.take());
-        self.shared.drain_panics();
+        self.host_state.drain_panics();
         Ok(())
     }
 }
@@ -855,7 +855,7 @@ impl<S: State> Plugin<S> {
     /// [`CALLBACK`](crate::Requests::CALLBACK) request, which it ends. A request the plugin makes from inside
     /// it is another one, and the wake runs for it ([`Host::with_notify`](crate::Host::with_notify)).
     pub fn on_main_thread(&mut self) {
-        self.inner.shared.callback_answered();
+        self.inner.host_state.callback_answered();
         if let Some(call) = self.inner.plugin.get().on_main_thread {
             // SAFETY: the plugin's own call, on the main thread (`Plugin` is `!Send`).
             unsafe { call(self.inner.plugin.0.as_ptr()) };
@@ -872,7 +872,7 @@ impl<S: State> Plugin<S> {
     /// Marks the plugin used when `reached`: the calls that use it call this once they hold the plugin's view.
     fn mark_used_if(&self, reached: bool) {
         if reached {
-            self.inner.shared.mark_used();
+            self.inner.host_state.mark_used();
         }
     }
 
@@ -885,7 +885,7 @@ impl<S: State> Plugin<S> {
     /// The id naming this plugin in what it told the host.
     #[must_use]
     pub fn id(&self) -> InstanceId {
-        self.inner.shared.id
+        self.inner.host_state.id
     }
 
     /// What the plugin told the host since the last take, and clears it, except a
@@ -914,8 +914,8 @@ impl<S: State> Plugin<S> {
     /// ```
     #[must_use]
     pub fn take_notices(&self) -> Notices {
-        self.inner.shared.drain_panics();
-        self.inner.shared.take_notices()
+        self.inner.host_state.drain_panics();
+        self.inner.host_state.take_notices()
     }
 
     /// The commands the plugin asked of the app and the app has not taken, oldest first. The iterator drains
@@ -965,10 +965,10 @@ impl<S: State> Plugin<S> {
     #[must_use]
     pub fn counts(&self) -> Counts {
         Counts {
-            wrong_thread_calls: self.inner.shared.misthreaded(),
-            panics: self.inner.shared.main_panicked(),
-            busy_calls: self.inner.shared.refused_while_borrowed(),
-            host_events_lost: self.inner.shared.commands_lost.get(),
+            wrong_thread_calls: self.inner.host_state.misthreaded(),
+            panics: self.inner.host_state.main_panicked(),
+            busy_calls: self.inner.host_state.refused_while_borrowed(),
+            host_events_lost: self.inner.host_state.commands_lost.get(),
             plugin_logs_lost: self.inner.logs.lost(),
             flush_events_lost: self.inner.flush_refused.get(),
         }
@@ -1060,7 +1060,7 @@ impl<S: Main> Plugin<S> {
     /// The plugin's port configurations (`clap.audio-ports-config`), if it has them. Listing and selecting
     /// belong to an inactive plugin: the view of an active one has no methods.
     pub fn audio_ports_config(&mut self) -> Option<PluginAudioPortsConfig<'_, S>> {
-        let view = PluginAudioPortsConfig::new(self.inner.plugin, &self.inner.shared);
+        let view = PluginAudioPortsConfig::new(self.inner.plugin, &self.inner.host_state);
         self.mark_used_if(view.is_some());
         view
     }
@@ -1080,7 +1080,7 @@ impl<S: Main> Plugin<S> {
         let view = PluginAudioPortsActivation::new(
             self.inner.plugin,
             false,
-            Record::Instance(&self.inner.shared),
+            Record::Instance(&self.inner.host_state),
         );
         self.mark_used_if(view.is_some());
         view
@@ -1116,12 +1116,12 @@ impl<S: Main> Plugin<S> {
 
     /// The plugin's state (`clap.state`), if it has it.
     pub fn state(&mut self) -> Option<PluginState<'_, S>> {
-        PluginState::new(self.inner.plugin, &self.inner.shared)
+        PluginState::new(self.inner.plugin, &self.inner.host_state)
     }
 
     /// The plugin's contextual state (`clap.state-context/2`), if it has it.
     pub fn state_context(&mut self) -> Option<PluginStateContext<'_, S>> {
-        PluginStateContext::new(self.inner.plugin, &self.inner.shared)
+        PluginStateContext::new(self.inner.plugin, &self.inner.host_state)
     }
 
     /// The plugin's tail (`clap.tail`), if it has it: `None` is a plugin that says nothing about one.
@@ -1129,13 +1129,13 @@ impl<S: Main> Plugin<S> {
         PluginTail::new(
             self.inner.plugin,
             self.inner.extensions.tail,
-            &self.inner.shared,
+            &self.inner.host_state,
         )
     }
 
     /// The plugin's render hook (`clap.render`), if it has it.
     pub fn render(&mut self) -> Option<PluginRender<'_, S>> {
-        PluginRender::new(self.inner.plugin, &self.inner.shared)
+        PluginRender::new(self.inner.plugin, &self.inner.host_state)
     }
 
     /// The plugin's note names (`clap.note-name`), if it has them.
@@ -1150,18 +1150,18 @@ impl<S: Main> Plugin<S> {
 
     /// The plugin's preset loading (`clap.preset-load/2`, or its compat id), if it has it.
     pub fn preset_load(&mut self) -> Option<PluginPresetLoad<'_, S>> {
-        PluginPresetLoad::new(self.inner.plugin, &self.inner.shared)
+        PluginPresetLoad::new(self.inner.plugin, &self.inner.host_state)
     }
 
     /// The plugin's gui (`clap.gui`), if it has one.
     pub fn gui(&mut self) -> Option<PluginGui<'_, S>> {
         let inner = &mut *self.inner;
-        PluginGui::new(inner.plugin, &inner.shared, &mut inner.gui)
+        PluginGui::new(inner.plugin, &inner.host_state, &mut inner.gui)
     }
 
     /// The plugin's context menu (`clap.context-menu/1`, or its compat id), if it has one.
     pub fn context_menu(&mut self) -> Option<PluginContextMenu<'_, S>> {
-        PluginContextMenu::new(self.inner.plugin, &self.inner.shared)
+        PluginContextMenu::new(self.inner.plugin, &self.inner.host_state)
     }
 
     /// The plugin's timer hook (`clap.timer-support`), if it has it.
@@ -1261,7 +1261,7 @@ impl<S: Main> Plugin<S> {
     ) -> Option<crate::ext::extensible_audio_ports::PluginExtensibleAudioPorts<'_, S>> {
         crate::ext::extensible_audio_ports::PluginExtensibleAudioPorts::new(
             self.inner.plugin,
-            &self.inner.shared,
+            &self.inner.host_state,
         )
     }
 
@@ -1300,13 +1300,13 @@ impl<S: Main> Plugin<S> {
     /// The plugin's webview (`clap.webview/3`), if it has one.
     #[cfg(feature = "unstable-drafts")]
     pub fn webview(&mut self) -> Option<crate::ext::webview::PluginWebview<'_, S>> {
-        crate::ext::webview::PluginWebview::new(self.inner.plugin, &self.inner.shared)
+        crate::ext::webview::PluginWebview::new(self.inner.plugin, &self.inner.host_state)
     }
 
     /// The plugin's triggers (`clap.triggers/1`), if it has them.
     #[cfg(feature = "unstable-drafts")]
     pub fn triggers(&mut self) -> Option<crate::ext::triggers::PluginTriggers<'_, S>> {
-        crate::ext::triggers::PluginTriggers::new(self.inner.plugin, &self.inner.shared)
+        crate::ext::triggers::PluginTriggers::new(self.inner.plugin, &self.inner.host_state)
     }
 
     /// The plugin's tuning hook (`clap.tuning/2`), if it has it.
@@ -1322,7 +1322,7 @@ impl<S: Main> Plugin<S> {
     ) -> Option<crate::ext::mini_curve_display::PluginMiniCurveDisplay<'_, S>> {
         crate::ext::mini_curve_display::PluginMiniCurveDisplay::new(
             self.inner.plugin,
-            &self.inner.shared,
+            &self.inner.host_state,
         )
     }
 
@@ -1335,7 +1335,7 @@ impl<S: Main> Plugin<S> {
     /// The plugin's undo context (`clap.undo_context/4`), if it has it.
     #[cfg(feature = "unstable-drafts")]
     pub fn undo_context(&mut self) -> Option<crate::ext::undo::PluginUndoContext<'_, S>> {
-        crate::ext::undo::PluginUndoContext::new(self.inner.plugin, &self.inner.shared)
+        crate::ext::undo::PluginUndoContext::new(self.inner.plugin, &self.inner.host_state)
     }
 
     /// The hints for the plugin's mini curves of `kind`, which the plugin reads with the host's `get_hints`
@@ -1445,7 +1445,7 @@ impl<S: Main> Plugin<S> {
             )
         })?;
         let (slot, job) = self.state_job(LOAD)?;
-        self.inner.shared.mark_used();
+        self.inner.host_state.mark_used();
         Ok(crate::ext::background_state_context::LoadJob {
             reader,
             context,
@@ -1467,7 +1467,7 @@ impl<S: Main> Plugin<S> {
         ),
         Error,
     > {
-        let slot = crate::ext::background_state_context::StateSlot::take(&self.inner.shared)
+        let slot = crate::ext::background_state_context::StateSlot::take(&self.inner.host_state)
             .ok_or_else(|| {
                 Error::new(
                     ErrorKind::Busy,
@@ -1476,7 +1476,7 @@ impl<S: Main> Plugin<S> {
                 )
             })?;
         let job = crate::ext::background_progress::Job::new();
-        *self.inner.shared.jobs.state.lock() = Some(Arc::clone(&job));
+        *self.inner.host_state.jobs.state.lock() = Some(Arc::clone(&job));
         Ok((slot, job))
     }
 
@@ -1485,7 +1485,7 @@ impl<S: Main> Plugin<S> {
     #[must_use]
     pub fn state_progress(&self) -> crate::ext::background_progress::Progress {
         self.inner
-            .shared
+            .host_state
             .jobs
             .state
             .lock()
@@ -1497,7 +1497,7 @@ impl<S: Main> Plugin<S> {
     /// Cancels the background save or load (`background_progress.is_canceled` then answers true).
     #[cfg(feature = "unstable-drafts")]
     pub fn cancel_state(&self) {
-        if let Some(job) = &*self.inner.shared.jobs.state.lock() {
+        if let Some(job) = &*self.inner.host_state.jobs.state.lock() {
             job.cancel();
         }
     }
@@ -1599,7 +1599,7 @@ impl Plugin<Inactive> {
         PluginParams::new(
             inner.plugin,
             inner.extensions.params,
-            &inner.shared,
+            &inner.host_state,
             Flush::Inactive(&mut inner.flusher),
         )
     }
@@ -1613,7 +1613,7 @@ impl Plugin<Inactive> {
         let inner = &mut *self.inner;
         crate::ext::flush_events::PluginFlushEvents::new(
             inner.plugin,
-            &inner.shared,
+            &inner.host_state,
             Flush::Inactive(&mut inner.flusher),
         )
     }
@@ -1646,7 +1646,7 @@ impl Plugin<Inactive> {
     /// `value` is dropped on this thread in both cases.
     pub fn keep_until_destroyed(&mut self, value: Box<dyn Any + Send>) -> Result<(), Error> {
         const SET: &str = "keep a value until destroyed";
-        if self.inner.shared.is_used() {
+        if self.inner.host_state.is_used() {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
                 SET,
@@ -1713,14 +1713,14 @@ impl Plugin<Inactive> {
         }
         let (log, receiver) = tutti_rt_log::channel(host.log_capacity());
         #[cfg_attr(not(feature = "unstable-drafts"), allow(unused_mut))]
-        let mut shared = Shared::new(InstanceId::next(), host.main.thread(), log);
+        let mut host_state = HostState::new(InstanceId::next(), host.main.thread(), log);
         #[cfg(feature = "unstable-drafts")]
         {
-            shared = shared.with_scratch(host.scratch.clone());
+            host_state = host_state.with_scratch(host.scratch.clone());
         }
-        let shared = Arc::new(shared);
-        let logs = Arc::new(Logs::new(receiver, Arc::clone(&shared)));
-        let block = HostHandle::new(host, Arc::clone(&shared), main);
+        let host_state = Arc::new(host_state);
+        let logs = Arc::new(Logs::new(receiver, Arc::clone(&host_state)));
+        let block = HostHandle::new(host, Arc::clone(&host_state), main);
         // From here the plugin may log: every failure carries what it did.
         let failed = |error: Error| error.with_logs(&logs);
         // SAFETY: CLAP makes `create_plugin` thread-safe; the host block outlives the plugin (it is dropped
@@ -1784,7 +1784,7 @@ impl Plugin<Inactive> {
             plugin,
             extensions: Extensions::lookup(plugin),
             descriptor,
-            shared,
+            host_state,
             logs,
             role: None,
             flusher,
@@ -1893,8 +1893,8 @@ impl Inner {
                 "the audio ports and events need more memory than there is",
             )
         };
-        let ports =
-            ActiveFlags::new(&layout, &self.shared.ports_off.lock()).map_err(|_| too_large())?;
+        let ports = ActiveFlags::new(&layout, &self.host_state.ports_off.lock())
+            .map_err(|_| too_large())?;
         let f64 = width == FloatWidth::F64;
         // The one width check: 32-bit is every port's (audio-ports.h, "32 bits support is required for both
         // host and plugins. 64 bits audio is optional."), 64-bit is per port, and an inactive port carries no
@@ -1946,7 +1946,7 @@ impl Inner {
         max: usize,
         capacity: EventCapacity,
     ) -> Result<Processor, Error> {
-        self.shared.mark_used();
+        self.host_state.mark_used();
         let ready = self.prepare(width, min, max, capacity)?;
         let Some(activate) = self.plugin.get().activate else {
             return Err(Error::new(
@@ -1956,7 +1956,7 @@ impl Inner {
             ));
         };
         #[cfg(feature = "unstable-drafts")]
-        self.shared.set_activating(true);
+        self.host_state.set_activating(true);
         // SAFETY: the plugin's own call, `[main-thread & !active]`; the frame counts fit `u32` (checked).
         let accepted = unsafe {
             activate(
@@ -1967,10 +1967,10 @@ impl Inner {
             )
         };
         #[cfg(feature = "unstable-drafts")]
-        self.shared.set_activating(false);
+        self.host_state.set_activating(false);
         if !accepted {
             #[cfg(feature = "unstable-drafts")]
-            self.shared.release_scratch();
+            self.host_state.release_scratch();
             return Err(Error::new(
                 ErrorKind::Refused,
                 "activate",
@@ -1986,10 +1986,10 @@ impl Inner {
         let role = Arc::new(Role {
             can_activate_while_processing: ready.can_activate_while_processing,
             f64: ready.f64,
-            span: Span::open(self.shared.audio_totals()),
+            span: Span::open(self.host_state.audio_totals()),
             plugin: self.plugin,
             extensions: self.extensions,
-            shared: Arc::clone(&self.shared),
+            host_state: Arc::clone(&self.host_state),
             min_frames: ready.min,
             max_frames: ready.max,
             capacity: ready.capacity,
@@ -2002,7 +2002,7 @@ impl Inner {
                 refused: writer,
             }),
             layout: ready.layout,
-            parked: MainThreadCell::new(self.shared.main),
+            parked: MainThreadCell::new(self.host_state.main),
         });
         self.role = Some(Arc::clone(&role));
         Processor {
@@ -2074,7 +2074,7 @@ impl Plugin<Active> {
         PluginParams::new(
             self.inner.plugin,
             self.inner.extensions.params,
-            &self.inner.shared,
+            &self.inner.host_state,
             Flush::None,
         )
     }
@@ -2239,14 +2239,14 @@ impl Inner {
                 "the plugin has no activate_from_background_thread",
             )
         })?;
-        self.shared.mark_used();
+        self.host_state.mark_used();
         let ready = self.prepare(width, min, max, capacity)?;
         let job = crate::ext::background_progress::Job::new();
         self.transition = Some(Arc::clone(&job));
-        *self.shared.jobs.activation.lock() = Some(Arc::clone(&job));
+        *self.host_state.jobs.activation.lock() = Some(Arc::clone(&job));
         Ok(crate::ext::background_activation::ActivateJob {
             plugin: self.plugin,
-            shared: Arc::clone(&self.shared),
+            host_state: Arc::clone(&self.host_state),
             job,
             call,
             rate: sample_rate.get(),
@@ -2309,7 +2309,7 @@ impl Plugin<Activating> {
             }
         };
         inner.transition = None;
-        *inner.shared.jobs.activation.lock() = None;
+        *inner.host_state.jobs.activation.lock() = None;
         let outcome = own.call.lock().outcome.take();
         let failed = |inner: Box<Inner>, error| {
             Unfinished::Failed(Failed::new(
@@ -2324,7 +2324,7 @@ impl Plugin<Activating> {
                 Ok((Plugin::wrap(inner), processor))
             }
             Some(Outcome::Activated(Err(error))) => {
-                inner.shared.release_scratch();
+                inner.host_state.release_scratch();
                 Err(failed(inner, error))
             }
             _ => Err(failed(
@@ -2434,7 +2434,7 @@ impl Plugin<Active> {
             CLAP_EXT_BACKGROUND_ACTIVATION, clap_plugin_background_activation,
         };
         let mut inner = self.into_inner();
-        let refusal = if inner.shared.holds_via_enter() {
+        let refusal = if inner.host_state.holds_via_enter() {
             Some((
                 ErrorKind::Busy,
                 "this thread holds the plugin's audio-thread role",
@@ -2472,10 +2472,10 @@ impl Plugin<Active> {
         };
         let job = crate::ext::background_progress::Job::new();
         inner.transition = Some(Arc::clone(&job));
-        *inner.shared.jobs.activation.lock() = Some(Arc::clone(&job));
+        *inner.host_state.jobs.activation.lock() = Some(Arc::clone(&job));
         let deactivation = crate::ext::background_activation::DeactivateJob {
             plugin: inner.plugin,
-            shared: Arc::clone(&inner.shared),
+            host_state: Arc::clone(&inner.host_state),
             role,
             job,
             call,
@@ -2518,7 +2518,7 @@ impl Plugin<Deactivating> {
             }
         };
         inner.transition = None;
-        *inner.shared.jobs.activation.lock() = None;
+        *inner.host_state.jobs.activation.lock() = None;
         // A job that never ran is closed here, so it never will.
         own.close(true);
         let outcome = own.call.lock().outcome.take();
@@ -2628,7 +2628,7 @@ impl Span {
 
 impl Role {
     fn counts(&self, refused: &Counter<Losses>) -> ProcessorCounts {
-        let [wrong_thread_calls, panics] = self.span.within(self.shared.audio_totals());
+        let [wrong_thread_calls, panics] = self.span.within(self.host_state.audio_totals());
         ProcessorCounts {
             wrong_thread_calls,
             panics,
@@ -2734,14 +2734,14 @@ impl Processor {
                 "the plugin was deactivated"
             ));
         }
-        if thread == Thread::Audio && role.shared.main.is_current() {
+        if thread == Thread::Audio && role.host_state.main.is_current() {
             return Err(static_error!(
                 ErrorKind::WrongThread,
                 "take the audio-thread role",
                 "this is the plugin's own thread; take the role here with Plugin::enter_on_main_thread(&mut processor), or run the audio callback on another thread"
             ));
         }
-        role.shared.hold(true);
+        role.host_state.hold(true);
         Ok(guard)
     }
 
@@ -2807,7 +2807,7 @@ impl fmt::Debug for AudioThread<'_> {
 
 impl Drop for AudioThread<'_> {
     fn drop(&mut self) {
-        self.role.shared.release();
+        self.role.host_state.release();
         // SAFETY: dropped once, here, and `self.guard` is not used again.
         unsafe { ManuallyDrop::drop(&mut self.guard) };
         // A plugin dropped on this thread while it held the role (one taken out of the `&mut Plugin` that
@@ -2835,7 +2835,7 @@ impl<'a> AudioThread<'a> {
     /// `start_processing`.
     pub fn start_processing(&mut self) -> Result<Processing<'_, 'a>, Error> {
         if !self.guard.processing {
-            let _call = self.role.shared.audio_call();
+            let _call = self.role.host_state.audio_call();
             let plugin = self.role.plugin;
             let Some(start) = plugin.get().start_processing else {
                 return Err(static_error!(
@@ -2863,7 +2863,7 @@ impl<'a> AudioThread<'a> {
         if !self.guard.processing {
             return;
         }
-        let _call = self.role.shared.audio_call();
+        let _call = self.role.host_state.audio_call();
         let plugin = self.role.plugin;
         if let Some(stop) = plugin.get().stop_processing {
             // SAFETY: the plugin's own call; this thread holds the audio-thread role.
@@ -2875,7 +2875,7 @@ impl<'a> AudioThread<'a> {
     /// `reset` (`[audio-thread & active]`): clears the plugin's state, and lets the next block's steady time
     /// go backward (plugin.h:87).
     pub fn reset(&mut self) {
-        let _call = self.role.shared.audio_call();
+        let _call = self.role.host_state.audio_call();
         let plugin = self.role.plugin;
         if let Some(reset) = plugin.get().reset {
             // SAFETY: the plugin's own call; this thread holds the audio-thread role.
@@ -2910,7 +2910,7 @@ impl<'a> AudioThread<'a> {
         PluginParams::new(
             role.plugin,
             role.extensions.params,
-            &role.shared,
+            &role.host_state,
             Flush::Audio {
                 capacity: role.capacity,
                 state,
@@ -2923,7 +2923,7 @@ impl<'a> AudioThread<'a> {
         PluginTail::new(
             self.role.plugin,
             self.role.extensions.tail,
-            &self.role.shared,
+            &self.role.host_state,
         )
     }
 
@@ -2935,7 +2935,7 @@ impl<'a> AudioThread<'a> {
             role.plugin,
             role.can_activate_while_processing,
             Record::Activation {
-                shared: &role.shared,
+                host_state: &role.host_state,
                 layout: &role.layout,
                 flags: &self.guard.ports,
                 f64: role.f64,
@@ -2953,7 +2953,7 @@ impl<'a> AudioThread<'a> {
         let state: &mut RoleState = &mut self.guard;
         crate::ext::flush_events::PluginFlushEvents::new(
             role.plugin,
-            &role.shared,
+            &role.host_state,
             Flush::Audio {
                 capacity: role.capacity,
                 state,
@@ -2969,7 +2969,7 @@ impl<'a> AudioThread<'a> {
     ) -> Option<crate::ext::gain_adjustment_metering::PluginGainAdjustmentMetering<'_, Audio>> {
         crate::ext::gain_adjustment_metering::PluginGainAdjustmentMetering::new(
             self.role.plugin,
-            &self.role.shared,
+            &self.role.host_state,
         )
     }
 }
@@ -3048,7 +3048,7 @@ impl Processing<'_, '_> {
         process: crate::process::Process<'_, '_, '_, F>,
     ) -> Result<crate::process::ProcessStatus, Error> {
         let audio = &mut *self.audio;
-        let _call = audio.role.shared.audio_call();
+        let _call = audio.role.host_state.audio_call();
         run_process(audio.role, &mut audio.guard, process)
     }
 }

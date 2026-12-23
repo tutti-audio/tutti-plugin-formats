@@ -42,7 +42,7 @@ unsafe extern "C" fn register_timer(
     let Some(next_due) = Instant::now().checked_add(period) else {
         return false;
     };
-    let registered = block.shared.guarded(None, || {
+    let registered = block.host_state.guarded(None, || {
         try_main_state(block, |state| {
             let id = Id::new(state.next_timer)?;
             state.next_timer += 1;
@@ -70,7 +70,7 @@ unsafe extern "C" fn unregister_timer(host: *const clap_host, timer_id: clap_id)
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    let removed = block.shared.guarded(false, || {
+    let removed = block.host_state.guarded(false, || {
         try_main_state(block, |state| {
             match state.timers.iter().position(|t| t.id.get() == timer_id) {
                 Some(at) => {
@@ -116,7 +116,7 @@ mod fds {
         let Some(block) = (unsafe { block(host) }) else {
             return false;
         };
-        let done = block.shared.guarded(false, || {
+        let done = block.host_state.guarded(false, || {
             try_main_state(block, |state| {
                 let at = state.fds.iter().position(|(known, _)| *known == fd);
                 match (change, at) {

@@ -8,7 +8,7 @@ use crate::error::{Error, ErrorKind, static_error};
 use crate::events::Event;
 use crate::ext::View;
 use crate::ext::params::Flush;
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::plugin::{Audio, Inactive, PluginPtr};
 use crate::process::{OutEvents, flush_audio, flush_inactive};
 
@@ -23,7 +23,7 @@ use crate::process::{OutEvents, flush_audio, flush_inactive};
 /// [`PluginParams::flush`]: crate::PluginParams
 pub struct PluginFlushEvents<'a, C> {
     view: View<'a, clap_plugin_flush_events>,
-    shared: &'a Shared,
+    host_state: &'a HostState,
     flush: Flush<'a>,
     _context: PhantomData<C>,
 }
@@ -37,10 +37,14 @@ impl<C> fmt::Debug for PluginFlushEvents<'_, C> {
 }
 
 impl<'a, C> PluginFlushEvents<'a, C> {
-    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared, flush: Flush<'a>) -> Option<Self> {
+    pub(crate) fn new(
+        plugin: PluginPtr,
+        host_state: &'a HostState,
+        flush: Flush<'a>,
+    ) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_FLUSH_EVENTS])?,
-            shared,
+            host_state,
             flush,
             _context: PhantomData,
         })
@@ -84,7 +88,7 @@ impl PluginFlushEvents<'_, Inactive> {
         flush_inactive(
             self.view.plugin_ptr(),
             flush,
-            self.shared,
+            self.host_state,
             flusher,
             input,
             output,
@@ -118,7 +122,7 @@ impl PluginFlushEvents<'_, Audio> {
         flush_audio(
             self.view.plugin_ptr(),
             flush,
-            self.shared,
+            self.host_state,
             *capacity,
             state,
             input,

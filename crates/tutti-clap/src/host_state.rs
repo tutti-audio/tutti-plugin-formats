@@ -73,7 +73,7 @@ const WIDE_HOVERED: usize = 1;
 #[cfg(feature = "unstable-drafts")]
 const HOVERED_PRESENT: u64 = 1 << 62;
 
-/// What the gui's embedding is, in [`Shared::gui_embedding`]: no gui created.
+/// What the gui's embedding is, in [`HostState::gui_embedding`]: no gui created.
 pub(crate) const GUI_NONE: u8 = 0;
 /// An embedded gui was created.
 pub(crate) const GUI_EMBEDDED: u8 = 1;
@@ -88,7 +88,7 @@ pub(crate) const SIZE_SIDE_MAX: u32 = i32::MAX as u32;
 /// How many caught panic payloads wait for the main thread to free them.
 const RING: usize = 4;
 
-pub(crate) struct Shared {
+pub(crate) struct HostState {
     pub(crate) id: InstanceId,
     pub(crate) main: MainThreadId,
     requests: AtomicRequestFlags,
@@ -166,15 +166,15 @@ pub(crate) struct Shared {
 }
 
 // For the views that borrow it: the instance, not its counters.
-impl std::fmt::Debug for Shared {
+impl std::fmt::Debug for HostState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Shared")
+        f.debug_struct("HostState")
             .field("id", &self.id)
             .finish_non_exhaustive()
     }
 }
 
-impl Shared {
+impl HostState {
     /// The state of the instance `id`, whose `clap.log` messages go into `log`.
     pub(crate) fn new(id: InstanceId, main: MainThreadId, log: LogSender) -> Self {
         let panics = SharedCounter::new();
@@ -623,7 +623,7 @@ impl Shared {
     pub(crate) fn audio_call(&self) -> AudioCall<'_> {
         self.audio_call.store(true, Ordering::Relaxed);
         AudioCall {
-            shared: self,
+            host_state: self,
             _scope: self.realtime_scope(),
         }
     }
@@ -663,12 +663,12 @@ impl Shared {
     }
 }
 
-/// A call into the plugin as the audio thread, from [`Shared::audio_call`]. It is inside a
+/// A call into the plugin as the audio thread, from [`HostState::audio_call`]. It is inside a
 /// [`RealtimeScope`] (nested in the app's own, if it entered one) unless the plugin renders offline, and a
 /// host callback the plugin makes on its own thread meanwhile (`enter_on_main_thread`) is the audio thread's,
 /// not the main thread's.
 pub(crate) struct AudioCall<'a> {
-    shared: &'a Shared,
+    host_state: &'a HostState,
     // Dropped after the mark is cleared (`Drop::drop` runs before the fields drop).
     _scope: Option<RealtimeScope>,
 }
@@ -676,7 +676,7 @@ pub(crate) struct AudioCall<'a> {
 impl Drop for AudioCall<'_> {
     #[inline]
     fn drop(&mut self) {
-        self.shared.audio_call.store(false, Ordering::Relaxed);
+        self.host_state.audio_call.store(false, Ordering::Relaxed);
     }
 }
 
@@ -735,15 +735,17 @@ mod tests {
     #[test]
     fn a_parked_panic_on_another_thread_is_freed_only_by_the_drain() {
         std::panic::set_hook(Box::new(|_| {}));
-        // SAFETY: the test is the main thread of its own `Shared`.
+        // SAFETY: the test is the main thread of its own `HostState`.
         let main = unsafe { MainThreadMarker::new_unchecked() }.thread();
-        let shared = Shared::new(InstanceId::next(), main, tutti_rt_log::channel(0).0);
+        let host_state = HostState::new(InstanceId::next(), main, tutti_rt_log::channel(0).0);
         let during = std::thread::scope(|s| {
-            s.spawn(|| frees_during(|| shared.guarded_parked((), || panic!("a pool task panics"))))
-                .join()
-                .unwrap()
+            s.spawn(|| {
+                frees_during(|| host_state.guarded_parked((), || panic!("a pool task panics")))
+            })
+            .join()
+            .unwrap()
         });
-        assert_eq!(shared.panicked(), 1);
+        assert_eq!(host_state.panicked(), 1);
         // The unwinder's own frees are the baseline; a dropped payload would add to them.
         let baseline = unwinder_frees();
         assert!(
@@ -751,7 +753,7 @@ mod tests {
             "the payload was freed on the pool thread: {during}"
         );
         assert_eq!(
-            frees_during(|| shared.drain_panics()),
+            frees_during(|| host_state.drain_panics()),
             1,
             "freed by the drain"
         );
@@ -760,24 +762,24 @@ mod tests {
     #[test]
     fn more_panics_than_the_ring_holds_are_never_freed_on_a_realtime_thread_and_never_wait() {
         std::panic::set_hook(Box::new(|_| {}));
-        // SAFETY: the test is the main thread of its own `Shared`.
+        // SAFETY: the test is the main thread of its own `HostState`.
         let main = unsafe { MainThreadMarker::new_unchecked() }.thread();
-        let shared = Shared::new(InstanceId::next(), main, tutti_rt_log::channel(0).0);
+        let host_state = HostState::new(InstanceId::next(), main, tutti_rt_log::channel(0).0);
         let panics = RING + 2;
         let during = frees_during(|| {
             let _scope = RealtimeScope::enter();
             for _ in 0..panics {
-                shared.guarded((), || panic!("a callback panics"));
+                host_state.guarded((), || panic!("a callback panics"));
             }
         });
-        assert_eq!(shared.panicked(), panics as u64);
+        assert_eq!(host_state.panicked(), panics as u64);
         // The unwinder's own frees per caught panic are the baseline; a payload freed would add to them.
         let baseline = unwinder_frees();
         assert!(
             during <= baseline * panics as u64,
             "a payload was freed under the scope: {during}"
         );
-        let drained = frees_during(|| shared.drain_panics());
+        let drained = frees_during(|| host_state.drain_panics());
         assert_eq!(
             drained, RING as u64,
             "the ring held its capacity of payloads; the rest were forgotten"

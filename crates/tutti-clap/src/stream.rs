@@ -20,7 +20,7 @@ use tutti_rt_main_thread::current_thread_id;
 use tutti_rt_panic::{Fuse, Fused};
 
 use crate::error::{Error, ErrorKind};
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 
 /// What a panic in the app's `Write` or `Read` said.
 #[derive(Debug)]
@@ -52,27 +52,27 @@ struct Core<'a> {
     /// The thread the stream belongs to; 0 is the instance's main thread.
     owner: usize,
     /// The instance's counters; `None` for a stream with no instance (a state converter's).
-    shared: Option<&'a Shared>,
+    host_state: Option<&'a HostState>,
 }
 
 impl<'a> Core<'a> {
-    fn new(shared: &'a Shared) -> Self {
+    fn new(host_state: &'a HostState) -> Self {
         Self {
             fuse: Fuse::new(),
             failure: RefCell::new(None),
             foreign: AtomicBool::new(false),
             owner: 0,
-            shared: Some(shared),
+            host_state: Some(host_state),
         }
     }
 
     /// A core for a stream that belongs to the calling thread, which is not the main thread (a background
     /// save or load).
     #[cfg(feature = "unstable-drafts")]
-    fn on_current_thread(shared: &'a Shared) -> Self {
+    fn on_current_thread(host_state: &'a HostState) -> Self {
         Self {
             owner: current_thread_id().get(),
-            ..Self::new(shared)
+            ..Self::new(host_state)
         }
     }
 
@@ -84,7 +84,7 @@ impl<'a> Core<'a> {
             failure: RefCell::new(None),
             foreign: AtomicBool::new(false),
             owner: current_thread_id().get(),
-            shared: None,
+            host_state: None,
         }
     }
 
@@ -92,13 +92,14 @@ impl<'a> Core<'a> {
     /// nothing else of the stream.
     fn off_thread(&self) -> bool {
         let off = if self.owner == 0 {
-            self.shared.is_some_and(|shared| !shared.main.is_current())
+            self.host_state
+                .is_some_and(|state| !state.main.is_current())
         } else {
             self.owner != current_thread_id().get()
         };
         if off {
-            if let Some(shared) = self.shared {
-                shared.refuse_thread();
+            if let Some(host_state) = self.host_state {
+                host_state.refuse_thread();
             }
             self.foreign.store(true, Ordering::Release);
         }
@@ -136,8 +137,8 @@ impl<'a> Core<'a> {
                 None
             }
             Fused::Panicked(payload) | Fused::AlsoPanicked(payload) => {
-                if let Some(shared) = self.shared {
-                    shared.count_panic();
+                if let Some(host_state) = self.host_state {
+                    host_state.count_panic();
                 }
                 self.fail(Failure::Panicked(PanicMessage(
                     payload.message().to_owned(),
@@ -187,19 +188,19 @@ pub(crate) struct OutStream<'a> {
 }
 
 impl<'a> OutStream<'a> {
-    pub(crate) fn new(writer: &'a mut dyn Write, shared: &'a Shared) -> Self {
+    pub(crate) fn new(writer: &'a mut dyn Write, host_state: &'a HostState) -> Self {
         Self {
             writer: RefCell::new(writer),
-            core: Core::new(shared),
+            core: Core::new(host_state),
         }
     }
 
     /// A stream that belongs to the calling thread, which is not the main thread.
     #[cfg(feature = "unstable-drafts")]
-    pub(crate) fn on_current_thread(writer: &'a mut dyn Write, shared: &'a Shared) -> Self {
+    pub(crate) fn on_current_thread(writer: &'a mut dyn Write, host_state: &'a HostState) -> Self {
         Self {
             writer: RefCell::new(writer),
-            core: Core::on_current_thread(shared),
+            core: Core::on_current_thread(host_state),
         }
     }
 
@@ -285,19 +286,19 @@ pub(crate) struct InStream<'a> {
 }
 
 impl<'a> InStream<'a> {
-    pub(crate) fn new(reader: &'a mut dyn Read, shared: &'a Shared) -> Self {
+    pub(crate) fn new(reader: &'a mut dyn Read, host_state: &'a HostState) -> Self {
         Self {
             reader: RefCell::new(reader),
-            core: Core::new(shared),
+            core: Core::new(host_state),
         }
     }
 
     /// A stream that belongs to the calling thread, which is not the main thread.
     #[cfg(feature = "unstable-drafts")]
-    pub(crate) fn on_current_thread(reader: &'a mut dyn Read, shared: &'a Shared) -> Self {
+    pub(crate) fn on_current_thread(reader: &'a mut dyn Read, host_state: &'a HostState) -> Self {
         Self {
             reader: RefCell::new(reader),
-            core: Core::on_current_thread(shared),
+            core: Core::on_current_thread(host_state),
         }
     }
 

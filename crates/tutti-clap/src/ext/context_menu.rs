@@ -18,7 +18,7 @@ use tutti_param::ParamId;
 
 use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::View;
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::id::Id;
 use crate::plugin::{InstanceId, Main, PluginPtr};
 
@@ -369,10 +369,10 @@ pub(crate) unsafe fn target_of(
 /// The app's builder behind the plugin's C builder, with the shared state that guards the app's code.
 ///
 /// The app's builder sits in an `UnsafeCell`, so the plugin's C context is only ever a shared reference: the
-/// thread check reads `shared` through it before any `&mut` to the app's builder exists.
+/// thread check reads `host_state` through it before any `&mut` to the app's builder exists.
 struct AppBuilder<'a> {
     app: UnsafeCell<&'a mut dyn ContextMenuBuilder>,
-    shared: &'a Shared,
+    host_state: &'a HostState,
 }
 
 /// Reads an item of `kind` out of its C struct: `None` when the data is missing, a string is not UTF-8, or
@@ -446,12 +446,12 @@ unsafe extern "C" fn builder_add_item(
     }) else {
         return false;
     };
-    let shared = ctx.shared;
+    let host_state = ctx.host_state;
     // The builder is used on the thread it was provided on, checked before the app's builder is borrowed.
-    if !shared.require_main_context() {
+    if !host_state.require_main_context() {
         return false;
     }
-    shared.guarded(false, || {
+    host_state.guarded(false, || {
         let Ok(kind) = ContextMenuItemKind::try_from(item_kind) else {
             return false;
         };
@@ -477,10 +477,10 @@ unsafe extern "C" fn builder_supports(
     }) else {
         return false;
     };
-    if !ctx.shared.require_main_context() {
+    if !ctx.host_state.require_main_context() {
         return false;
     }
-    ctx.shared.guarded(false, || {
+    ctx.host_state.guarded(false, || {
         ContextMenuItemKind::try_from(item_kind).is_ok_and(|kind| {
             // SAFETY: as in `builder_add_item`.
             unsafe { &**ctx.app.get() }.supports(kind)
@@ -493,18 +493,18 @@ unsafe extern "C" fn builder_supports(
 /// the guide.
 pub struct PluginContextMenu<'a, C> {
     view: View<'a, clap_plugin_context_menu>,
-    shared: &'a Shared,
+    host_state: &'a HostState,
     _context: PhantomData<C>,
 }
 
 impl<'a, C: Main> PluginContextMenu<'a, C> {
-    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
+    pub(crate) fn new(plugin: PluginPtr, host_state: &'a HostState) -> Option<Self> {
         Some(Self {
             view: View::lookup(
                 plugin,
                 &[CLAP_EXT_CONTEXT_MENU, CLAP_EXT_CONTEXT_MENU_COMPAT],
             )?,
-            shared,
+            host_state,
             _context: PhantomData,
         })
     }
@@ -531,7 +531,7 @@ impl<'a, C: Main> PluginContextMenu<'a, C> {
         };
         let ctx = AppBuilder {
             app: UnsafeCell::new(builder),
-            shared: self.shared,
+            host_state: self.host_state,
         };
         let c_builder = clap_context_menu_builder {
             ctx: ptr::from_ref(&ctx).cast_mut().cast(),

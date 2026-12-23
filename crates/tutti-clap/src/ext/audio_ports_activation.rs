@@ -8,7 +8,7 @@ use clap_sys::ext::audio_ports_activation::{
 use crate::error::{Error, ErrorKind, UnknownValue, static_error};
 use crate::ext::View;
 use crate::ext::audio_ports::Direction;
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::plugin::{Audio, Inactive, PluginPtr, PortLayout};
 use crate::port_activation::ActiveFlags;
 
@@ -80,10 +80,10 @@ pub(crate) enum Record<'a> {
     /// The view only asks: it switches nothing.
     None,
     /// The instance's record, between activations.
-    Instance(&'a Shared),
+    Instance(&'a HostState),
     /// An activation's flags, on the audio thread.
     Activation {
-        shared: &'a Shared,
+        host_state: &'a HostState,
         layout: &'a PortLayout,
         flags: &'a ActiveFlags,
         /// Whether the activation processes 64-bit blocks.
@@ -96,7 +96,9 @@ impl Record<'_> {
     fn is_on(&self, direction: Direction, port_index: u32) -> bool {
         match self {
             Record::None => false,
-            Record::Instance(shared) => !shared.ports_off.lock().is_off(direction, port_index),
+            Record::Instance(host_state) => {
+                !host_state.ports_off.lock().is_off(direction, port_index)
+            }
             Record::Activation { flags, .. } => flags.is_active(direction, port_index as usize),
         }
     }
@@ -150,8 +152,8 @@ impl<'a, C> PluginAudioPortsActivation<'a, C> {
         if done {
             match &self.record {
                 Record::None => {}
-                Record::Instance(shared) => {
-                    shared
+                Record::Instance(host_state) => {
+                    host_state
                         .ports_off
                         .lock()
                         .set(direction, port_index, is_active);
@@ -258,7 +260,7 @@ impl PluginAudioPortsActivation<'_, Audio> {
             ));
         }
         let _call = match &self.record {
-            Record::Activation { shared, .. } => Some(shared.audio_call()),
+            Record::Activation { host_state, .. } => Some(host_state.audio_call()),
             Record::None | Record::Instance(_) => None,
         };
         self.call(direction, port_index, is_active, sample_size)

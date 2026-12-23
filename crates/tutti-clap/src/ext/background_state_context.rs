@@ -8,7 +8,7 @@ use clap_sys::stream::{clap_istream, clap_ostream};
 use crate::error::{Error, ErrorKind};
 use crate::ext::background_progress::Job;
 use crate::ext::state_context::StateContext;
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::plugin::PluginPtr;
 use crate::stream::{InStream, OutStream};
 
@@ -16,15 +16,15 @@ pub(crate) type SaveFn = unsafe extern "C" fn(*const clap_plugin, *const clap_os
 pub(crate) type LoadFn = unsafe extern "C" fn(*const clap_plugin, *const clap_istream, u32) -> bool;
 
 /// The state slot a background job holds; the slot is free again when this drops.
-pub(crate) struct StateSlot(pub(crate) Arc<Shared>);
+pub(crate) struct StateSlot(pub(crate) Arc<HostState>);
 
 impl StateSlot {
     /// Takes the slot, or `None` when a job already holds it.
-    pub(crate) fn take(shared: &Arc<Shared>) -> Option<StateSlot> {
-        shared
+    pub(crate) fn take(host_state: &Arc<HostState>) -> Option<StateSlot> {
+        host_state
             .state_busy
             .claim()
-            .then(|| StateSlot(Arc::clone(shared)))
+            .then(|| StateSlot(Arc::clone(host_state)))
     }
 }
 

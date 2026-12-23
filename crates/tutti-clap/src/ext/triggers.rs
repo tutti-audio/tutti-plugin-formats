@@ -15,7 +15,7 @@ use crate::error::{Error, ErrorKind};
 use crate::events::{Cookie, DecodeError, NoteAddress, RawEvent};
 use crate::ext::Indices;
 use crate::ext::{View, field};
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::id::Id;
 use crate::plugin::{Main, PluginPtr};
 
@@ -152,7 +152,7 @@ impl TryFrom<&RawEvent<'_>> for TriggerEvent {
 /// ```
 pub struct PluginTriggers<'a, C> {
     view: View<'a, clap_plugin_triggers>,
-    shared: &'a Shared,
+    host_state: &'a HostState,
     _context: PhantomData<C>,
 }
 
@@ -165,10 +165,10 @@ impl<C> fmt::Debug for PluginTriggers<'_, C> {
 }
 
 impl<'a, C: Main> PluginTriggers<'a, C> {
-    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
+    pub(crate) fn new(plugin: PluginPtr, host_state: &'a HostState) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_TRIGGERS])?,
-            shared,
+            host_state,
             _context: PhantomData,
         })
     }
@@ -188,7 +188,7 @@ impl<'a, C: Main> PluginTriggers<'a, C> {
         Triggers {
             plugin: self.view.plugin(),
             ext: self.view.ext(),
-            shared: self.shared,
+            host_state: self.host_state,
             indices: Indices::new(end, "read a trigger"),
             _borrow: PhantomData,
         }
@@ -199,7 +199,7 @@ impl<'a, C: Main> PluginTriggers<'a, C> {
 pub struct Triggers<'a> {
     plugin: *const clap_sys::plugin::clap_plugin,
     ext: &'a clap_plugin_triggers,
-    shared: &'a Shared,
+    host_state: &'a HostState,
     indices: Indices,
     _borrow: PhantomData<&'a mut ()>,
 }
@@ -228,7 +228,7 @@ impl Iterator for Triggers<'_> {
             )));
         };
         // Read before the plugin is called, as for parameters.
-        let epoch = self.shared.trigger_epoch();
+        let epoch = self.host_state.trigger_epoch();
         let mut raw = clap_trigger_info {
             id: 0,
             flags: 0,
@@ -250,7 +250,7 @@ impl Iterator for Triggers<'_> {
                 id: Id::new(raw.id)?,
                 flags: TriggerInfoFlags::from_bits_retain(raw.flags),
                 cookie: (!raw.cookie.is_null())
-                    .then(|| Cookie::issue_trigger(raw.cookie as usize, self.shared.id, epoch)),
+                    .then(|| Cookie::issue_trigger(raw.cookie as usize, self.host_state.id, epoch)),
                 name: field(&raw.name)?,
                 module: field(&raw.module)?,
             })

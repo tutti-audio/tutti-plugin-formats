@@ -22,7 +22,7 @@ unsafe extern "C" fn resize_hints_changed(host: *const clap_host) {
     // SAFETY: the plugin passes the `clap_host` it was given.
     if let Some(block) = unsafe { block(host) }
         // `[thread-safe & !floating]`: a floating gui has no hints to read.
-        && block.shared.gui_embedding() != GUI_FLOATING
+        && block.host_state.gui_embedding() != GUI_FLOATING
     {
         raise_bits(block, Word::Changed, Changed::GUI_RESIZE_HINTS.bits());
     }
@@ -33,18 +33,18 @@ unsafe extern "C" fn request_resize(host: *const clap_host, width: u32, height: 
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    block.shared.guarded(false, || {
+    block.host_state.guarded(false, || {
         // `[thread-safe & !floating]`: a floating gui's request is refused, unrecorded.
-        if block.shared.gui_embedding() == GUI_FLOATING {
+        if block.host_state.gui_embedding() == GUI_FLOATING {
             return false;
         }
         let size = GuiSize { width, height };
-        if block.shared.is_main_context() {
-            let id = block.shared.id;
+        if block.host_state.is_main_context() {
+            let id = block.host_state.id;
             return app_trait(block, &block.gui, false, |gui| gui.request_resize(id, size));
         }
         // Off the main thread the call only has to be acknowledged (gui.h).
-        match block.shared.store_size(size) {
+        match block.host_state.store_size(size) {
             Some(due) => {
                 wake(block, due);
                 true
@@ -61,12 +61,14 @@ fn request_visible(
     shown: bool,
     ask: impl FnOnce(&mut dyn crate::ext::gui::HostGui) -> bool,
 ) -> bool {
-    block.shared.guarded(false, || {
-        if block.shared.is_main_context() && !app_trait(block, &block.gui, false, |gui| ask(gui)) {
+    block.host_state.guarded(false, || {
+        if block.host_state.is_main_context()
+            && !app_trait(block, &block.gui, false, |gui| ask(gui))
+        {
             return false;
         }
         let due = block
-            .shared
+            .host_state
             .store_latest(Word::GuiVisible, if shown { 2 } else { 1 });
         wake(block, due);
         true
@@ -78,7 +80,7 @@ unsafe extern "C" fn request_show(host: *const clap_host) -> bool {
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    let id = block.shared.id;
+    let id = block.host_state.id;
     request_visible(block, true, |gui| gui.request_show(id))
 }
 
@@ -87,7 +89,7 @@ unsafe extern "C" fn request_hide(host: *const clap_host) -> bool {
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    let id = block.shared.id;
+    let id = block.host_state.id;
     request_visible(block, false, |gui| gui.request_hide(id))
 }
 

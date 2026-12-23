@@ -27,7 +27,7 @@ unsafe extern "C" fn populate(
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    block.shared.guarded(false, || {
+    block.host_state.guarded(false, || {
         // SAFETY: the plugin passes null or a target valid for the call.
         let Ok(target) = (unsafe { target_of(target) }) else {
             return false;
@@ -36,7 +36,7 @@ unsafe extern "C" fn populate(
         let Some(builder) = (unsafe { builder.as_ref() }) else {
             return false;
         };
-        let id = block.shared.id;
+        let id = block.host_state.id;
         // SAFETY: the builder is the plugin's for the length of this call, which the wrapper lives in.
         let mut wrapped = unsafe { PluginBuilder::new(builder) };
         app_trait(block, &block.context_menu, false, |menu| {
@@ -54,7 +54,7 @@ unsafe extern "C" fn perform(
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    block.shared.guarded(false, || {
+    block.host_state.guarded(false, || {
         // SAFETY: the plugin passes null or a target valid for the call.
         let Ok(target) = (unsafe { target_of(target) }) else {
             return false;
@@ -62,7 +62,7 @@ unsafe extern "C" fn perform(
         let Some(action) = Id::new(action_id) else {
             return false;
         };
-        let id = block.shared.id;
+        let id = block.host_state.id;
         app_trait(block, &block.context_menu, false, |menu| {
             menu.perform(id, target, action)
         })
@@ -74,8 +74,8 @@ unsafe extern "C" fn can_popup(host: *const clap_host) -> bool {
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    block.shared.guarded(false, || {
-        let id = block.shared.id;
+    block.host_state.guarded(false, || {
+        let id = block.host_state.id;
         app_trait(block, &block.context_menu, false, |menu| menu.can_popup(id))
     })
 }
@@ -91,12 +91,12 @@ unsafe extern "C" fn popup(
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    block.shared.guarded(false, || {
+    block.host_state.guarded(false, || {
         // SAFETY: the plugin passes null or a target valid for the call.
         let Ok(target) = (unsafe { target_of(target) }) else {
             return false;
         };
-        let id = block.shared.id;
+        let id = block.host_state.id;
         app_trait(block, &block.context_menu, false, |menu| {
             menu.popup(id, target, screen_index, x, y)
         })

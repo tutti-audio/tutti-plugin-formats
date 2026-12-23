@@ -14,7 +14,7 @@ use tutti_buffers::ChannelCount;
 use crate::error::{Error, ErrorKind};
 use crate::ext::audio_ports::{AudioPortInfo, Direction, EMPTY_INFO, PortType};
 use crate::ext::{View, Walk, field};
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::id::Id;
 use crate::plugin::{Inactive, Main, PluginPtr};
 
@@ -56,15 +56,15 @@ pub struct AudioPortsConfig {
 #[derive(Debug)]
 pub struct PluginAudioPortsConfig<'a, C> {
     view: View<'a, clap_plugin_audio_ports_config>,
-    shared: &'a Shared,
+    host_state: &'a HostState,
     _context: PhantomData<C>,
 }
 
 impl<'a, C: Main> PluginAudioPortsConfig<'a, C> {
-    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
+    pub(crate) fn new(plugin: PluginPtr, host_state: &'a HostState) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_AUDIO_PORTS_CONFIG])?,
-            shared,
+            host_state,
             _context: PhantomData,
         })
     }
@@ -189,7 +189,7 @@ impl<'a> PluginAudioPortsConfig<'a, Inactive> {
         // exists only for an `Inactive` plugin).
         if unsafe { select(self.view.plugin(), id.get()) } {
             // A selected configuration starts with every port active (audio-ports-activation.h:24-25).
-            self.shared.ports_off.lock().clear();
+            self.host_state.ports_off.lock().clear();
             Ok(())
         } else {
             Err(refused())

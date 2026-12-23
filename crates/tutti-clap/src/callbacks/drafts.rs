@@ -46,7 +46,7 @@ use crate::ext::triggers::TriggerClear;
 use crate::ext::undo::{Delta, UndoEvent};
 use crate::ext::write_field;
 use crate::host::{Changed, HostEvent, HostExtensions};
-use crate::host_state::{FLUSH_EVENTS, Shared, Word};
+use crate::host_state::{FLUSH_EVENTS, HostState, Word};
 use crate::id::Id;
 
 /// The extension a draft id names, or null: the binding offers each only when the app took its duty.
@@ -70,7 +70,7 @@ pub(super) fn extension(block: &HostBlock, id: &CStr) -> *const c_void {
         ptr::from_ref(&MINI_CURVE_DISPLAY).cast()
     } else if id == CLAP_EXT_RESOURCE_DIRECTORY && !block.facts.resource_directories.is_empty() {
         ptr::from_ref(&RESOURCE_DIRECTORY).cast()
-    } else if id == CLAP_EXT_SCRATCH_MEMORY && block.shared.scratch.is_some() {
+    } else if id == CLAP_EXT_SCRATCH_MEMORY && block.host_state.scratch.is_some() {
         ptr::from_ref(&SCRATCH_MEMORY).cast()
     } else if id == CLAP_EXT_WEBVIEW && offered(HostExtensions::WEBVIEW) {
         ptr::from_ref(&WEBVIEW).cast()
@@ -100,13 +100,13 @@ unsafe extern "C" fn is_canceled(host: *const clap_host) -> bool {
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    block.shared.guarded(false, || {
+    block.host_state.guarded(false, || {
         // A background call is never on a realtime path: refused there, with no lock and no `Arc` clone.
-        if block.shared.is_realtime() || block.shared.is_audio_thread() {
-            return block.shared.refuse_thread();
+        if block.host_state.is_realtime() || block.host_state.is_audio_thread() {
+            return block.host_state.refuse_thread();
         }
         block
-            .shared
+            .host_state
             .jobs
             .current()
             .is_some_and(|job| job.is_canceled())
@@ -118,12 +118,12 @@ unsafe extern "C" fn progress(host: *const clap_host, progress: f64, msg: *const
     let Some(block) = (unsafe { block(host) }) else {
         return;
     };
-    block.shared.guarded((), || {
-        if block.shared.is_realtime() || block.shared.is_audio_thread() {
-            block.shared.refuse_thread();
+    block.host_state.guarded((), || {
+        if block.host_state.is_realtime() || block.host_state.is_audio_thread() {
+            block.host_state.refuse_thread();
             return;
         }
-        let Some(job) = block.shared.jobs.current() else {
+        let Some(job) = block.host_state.jobs.current() else {
             return;
         };
         let cap = block.facts.max_command_bytes;
@@ -154,8 +154,8 @@ unsafe extern "C" fn param_hovered_update(host: *const clap_host, hovered: clap_
         return;
     };
     let hovered = (hovered != CLAP_INVALID_ID).then_some(hovered);
-    block.shared.guarded((), || {
-        wake(block, block.shared.store_hovered(hovered));
+    block.host_state.guarded((), || {
+        wake(block, block.host_state.store_hovered(hovered));
     });
 }
 
@@ -350,7 +350,7 @@ unsafe extern "C" fn set_wants_context_updates(host: *const clap_host, subscribe
     // SAFETY: as above.
     if let Some(block) = unsafe { block(host) } {
         block
-            .shared
+            .host_state
             .undo_subscribed
             .store(subscribed, Ordering::Release);
     }
@@ -370,11 +370,11 @@ unsafe extern "C" fn triggers_rescan(host: *const clap_host, flags: u32) {
         return;
     };
     // The epoch moves first, so whoever reads the notice finds the cookies already invalid.
-    block.shared.guarded((), || {
+    block.host_state.guarded((), || {
         wake(
             block,
             block
-                .shared
+                .host_state
                 .rescan_triggers(flags & CLAP_TRIGGER_RESCAN_ALL != 0, flags),
         );
     });
@@ -441,10 +441,10 @@ unsafe extern "C" fn mini_curve_set_dynamic(host: *const clap_host, is_dynamic: 
         return;
     };
     let value = 1 + u32::from(is_dynamic);
-    block.shared.guarded((), || {
+    block.host_state.guarded((), || {
         wake(
             block,
-            block.shared.store_latest(Word::MiniCurveDynamic, value),
+            block.host_state.store_latest(Word::MiniCurveDynamic, value),
         );
     });
 }
@@ -503,16 +503,16 @@ unsafe extern "C" fn scratch_reserve(host: *const clap_host, bytes: u32, _hint: 
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    block.shared.guarded(false, || {
-        let shared: &Shared = &block.shared;
-        let Some(pool) = &shared.scratch else {
+    block.host_state.guarded(false, || {
+        let host_state: &HostState = &block.host_state;
+        let Some(pool) = &host_state.scratch else {
             return false;
         };
-        if !shared.is_activating_here() {
-            return shared.refuse_thread();
+        if !host_state.is_activating_here() {
+            return host_state.refuse_thread();
         }
         let fits = bytes != 0 && bytes as usize <= pool.bytes();
-        shared
+        host_state
             .scratch_reserved
             .store(if fits { bytes } else { 0 }, Ordering::Release);
         fits
@@ -526,19 +526,19 @@ unsafe extern "C" fn scratch_access(host: *const clap_host) -> *mut c_void {
     let Some(block) = (unsafe { block(host) }) else {
         return ptr::null_mut();
     };
-    block.shared.guarded(ptr::null_mut(), || {
-        let shared: &Shared = &block.shared;
-        let Some(pool) = &shared.scratch else {
+    block.host_state.guarded(ptr::null_mut(), || {
+        let host_state: &HostState = &block.host_state;
+        let Some(pool) = &host_state.scratch else {
             return ptr::null_mut();
         };
-        if !crate::call_scope::inside(shared.id) {
-            shared.refuse_audio_thread();
+        if !crate::call_scope::inside(host_state.id) {
+            host_state.refuse_audio_thread();
             return ptr::null_mut();
         }
-        if shared.scratch_reserved.load(Ordering::Acquire) == 0 {
+        if host_state.scratch_reserved.load(Ordering::Acquire) == 0 {
             return ptr::null_mut();
         }
-        crate::call_scope::slot(shared.id, pool).cast()
+        crate::call_scope::slot(host_state.id, pool).cast()
     })
 }
 
@@ -558,7 +558,7 @@ unsafe extern "C" fn webview_send(
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    if !block.shared.gui_webview.load(Ordering::Acquire) || (buffer.is_null() && size != 0) {
+    if !block.host_state.gui_webview.load(Ordering::Acquire) || (buffer.is_null() && size != 0) {
         return false;
     }
     queue_command_sized(block, size as usize, || {
@@ -603,15 +603,15 @@ unsafe extern "C" fn tuning_get_relative(
     let Some(block) = (unsafe { block(host) }) else {
         return 0.0;
     };
-    block.shared.guarded(0.0, || {
+    block.host_state.guarded(0.0, || {
         let Some(tuning) = &block.facts.tuning else {
             return 0.0;
         };
         let Some((channel, key)) = tuning_key(channel, key) else {
             return 0.0;
         };
-        if !crate::call_scope::inside(block.shared.id) {
-            block.shared.refuse_audio_thread();
+        if !crate::call_scope::inside(block.host_state.id) {
+            block.host_state.refuse_audio_thread();
             return 0.0;
         }
         tuning.relative(
@@ -634,15 +634,15 @@ unsafe extern "C" fn tuning_should_play(
     let Some(block) = (unsafe { block(host) }) else {
         return true;
     };
-    block.shared.guarded(true, || {
+    block.host_state.guarded(true, || {
         let Some(tuning) = &block.facts.tuning else {
             return true;
         };
         let Some((channel, key)) = tuning_key(channel, key) else {
             return true;
         };
-        if !crate::call_scope::inside(block.shared.id) {
-            block.shared.refuse_audio_thread();
+        if !crate::call_scope::inside(block.host_state.id) {
+            block.host_state.refuse_audio_thread();
             return true;
         }
         tuning.should_play(Id::new(tuning_id), channel, key)
@@ -654,7 +654,7 @@ unsafe extern "C" fn tuning_count(host: *const clap_host) -> u32 {
     let Some(block) = (unsafe { block(host) }) else {
         return 0;
     };
-    block.shared.guarded(0, || {
+    block.host_state.guarded(0, || {
         app_trait(block, &block.tuning_pool, 0, |pool| {
             u32::try_from(pool.tunings().len()).unwrap_or(u32::MAX)
         })
@@ -670,7 +670,7 @@ unsafe extern "C" fn tuning_info(
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    block.shared.guarded(false, || {
+    block.host_state.guarded(false, || {
         app_trait(block, &block.tuning_pool, false, |pool| {
             let Some(found) = pool.tunings().get(index as usize) else {
                 return false;

@@ -12,7 +12,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
-use crate::host_state::{GUI_EMBEDDED, GUI_FLOATING, GUI_NONE, Shared};
+use crate::host_state::{GUI_EMBEDDED, GUI_FLOATING, GUI_NONE, HostState};
 use crate::plugin::{InstanceId, Main, PluginPtr};
 
 /// The windowing API a gui is made for (`CLAP_WINDOW_API_*`).
@@ -309,7 +309,7 @@ impl GuiSlot {
     }
 
     /// Calls the plugin's `destroy` if a gui exists, then drops the window.
-    pub(crate) fn destroy(&mut self, plugin: PluginPtr, shared: &Shared) {
+    pub(crate) fn destroy(&mut self, plugin: PluginPtr, host_state: &HostState) {
         if self.embedding.take().is_none() {
             return;
         }
@@ -324,12 +324,12 @@ impl GuiSlot {
             // SAFETY: the plugin's own function, on the main thread, with a gui created.
             unsafe { destroy(view.plugin()) };
         }
-        shared.set_gui_embedding(GUI_NONE);
+        host_state.set_gui_embedding(GUI_NONE);
         #[cfg(feature = "unstable-drafts")]
-        shared
+        host_state
             .gui_webview
             .store(false, std::sync::atomic::Ordering::Release);
-        shared.forget_gui();
+        host_state.forget_gui();
         // After `destroy` returned: the plugin no longer holds the handle.
         self.window = None;
     }
@@ -359,7 +359,7 @@ impl GuiSlot {
 pub struct PluginGui<'a, C> {
     view: View<'a, clap_plugin_gui>,
     slot: &'a mut GuiSlot,
-    shared: &'a Shared,
+    host_state: &'a HostState,
     _context: PhantomData<C>,
 }
 
@@ -448,13 +448,13 @@ fn clap_window_of(
 impl<'a, C> PluginGui<'a, C> {
     pub(crate) fn new(
         plugin: PluginPtr,
-        shared: &'a Shared,
+        host_state: &'a HostState,
         slot: &'a mut GuiSlot,
     ) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_GUI])?,
             slot,
-            shared,
+            host_state,
             _context: PhantomData,
         })
     }
@@ -561,15 +561,15 @@ impl<C: Main> PluginGui<'_, C> {
         // The plugin may call the host's gui requests (and `webview.send`) from `create`: they see the
         // embedding and the webview.
         #[cfg(feature = "unstable-drafts")]
-        self.shared.gui_webview.store(
+        self.host_state.gui_webview.store(
             matches!(api, Some(WindowApi::Webview)),
             std::sync::atomic::Ordering::Release,
         );
-        self.shared.set_gui_embedding(match embedding {
+        self.host_state.set_gui_embedding(match embedding {
             Embedding::Embedded => GUI_EMBEDDED,
             Embedding::Floating => GUI_FLOATING,
         });
-        self.shared.mark_used();
+        self.host_state.mark_used();
         // SAFETY: the plugin's own function, on the main thread; the name is null or NUL-terminated.
         let made = unsafe {
             call(
@@ -579,9 +579,9 @@ impl<C: Main> PluginGui<'_, C> {
             )
         };
         if !made {
-            self.shared.set_gui_embedding(GUI_NONE);
+            self.host_state.set_gui_embedding(GUI_NONE);
             #[cfg(feature = "unstable-drafts")]
-            self.shared
+            self.host_state
                 .gui_webview
                 .store(false, std::sync::atomic::Ordering::Release);
             return Err(refused(CREATE, "the plugin refused to create its gui"));
@@ -594,7 +594,7 @@ impl<C: Main> PluginGui<'_, C> {
     /// Frees the gui's resources (`destroy`), then drops the window the plugin was given. Nothing happens
     /// when no gui exists. The next [`create`](Self::create) may pick another api and embedding.
     pub fn destroy(&mut self) {
-        self.slot.destroy(self.view.plugin_ptr(), self.shared);
+        self.slot.destroy(self.view.plugin_ptr(), self.host_state);
     }
 
     /// Sets the absolute scale, `2.0` being 200% (`set_scale`).

@@ -8,7 +8,7 @@ use clap_sys::host::clap_host;
 use super::block;
 use crate::completion::Completion;
 use crate::ext::thread_pool::PluginThreadPool;
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::plugin::PluginPtr;
 
 pub(super) static THREAD_POOL: clap_host_thread_pool = clap_host_thread_pool {
@@ -16,7 +16,7 @@ pub(super) static THREAD_POOL: clap_host_thread_pool = clap_host_thread_pool {
 };
 
 /// Frees the claim on `request_exec` however the call ends.
-struct Claim<'a>(&'a Shared);
+struct Claim<'a>(&'a HostState);
 
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
@@ -33,24 +33,24 @@ unsafe extern "C" fn request_exec(host: *const clap_host, tasks: u32) -> bool {
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    let shared = &*block.shared;
-    shared.guarded(false, || {
+    let host_state = &*block.host_state;
+    host_state.guarded(false, || {
         let Some(pool) = &block.facts.thread_pool else {
             return false;
         };
-        let Some(plugin) = shared
+        let Some(plugin) = host_state
             .processing_here()
             .and_then(|p| NonNull::new(p.cast_mut()))
         else {
-            return shared.refuse_audio_thread();
+            return host_state.refuse_audio_thread();
         };
         let Some(hook) = PluginThreadPool::new(PluginPtr(plugin)) else {
             return false;
         };
-        if !shared.begin_exec() {
+        if !host_state.begin_exec() {
             return false;
         }
-        let _claim = Claim(shared);
+        let _claim = Claim(host_state);
         if tasks == 0 {
             return true;
         }
@@ -58,15 +58,15 @@ unsafe extern "C" fn request_exec(host: *const clap_host, tasks: u32) -> bool {
         let task = |index: u32| {
             // A plugin task is audio-thread work wherever the pool runs it: its logs and panics take the
             // realtime paths (no allocation, no lock).
-            let _realtime = shared.realtime_scope();
+            let _realtime = host_state.realtime_scope();
             // An index the pool invents is not one of the plugin's tasks; a task that panics did not complete.
             #[cfg(feature = "unstable-drafts")]
-            let _scope = crate::call_scope::CallScope::enter(shared.id);
-            if index < tasks && shared.guarded_parked(false, || hook.exec(index)) {
+            let _scope = crate::call_scope::CallScope::enter(host_state.id);
+            if index < tasks && host_state.guarded_parked(false, || hook.exec(index)) {
                 completed.done();
             }
         };
-        let accepted = pool.request_exec(shared.id, tasks, &task);
+        let accepted = pool.request_exec(host_state.id, tasks, &task);
         accepted && completed.all(tasks)
     })
 }

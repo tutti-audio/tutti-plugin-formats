@@ -24,7 +24,7 @@ use tutti_param::ParamId;
 use crate::error::{Error, ErrorKind, static_error};
 use crate::events::{Cookie, Event, EventCapacity};
 use crate::ext::{View, Vtable, Walk, field};
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::plugin::{Audio, Inactive, Main, PluginPtr, RoleState};
 use crate::process::{Flusher, OutEvents, flush_audio, flush_inactive};
 use crate::string_sizes::CLAP_NAME_SIZE;
@@ -253,7 +253,7 @@ pub(crate) enum Flush<'a> {
 /// ```
 pub struct PluginParams<'a, C> {
     view: View<'a, clap_plugin_params>,
-    shared: &'a Shared,
+    host_state: &'a HostState,
     flush: Flush<'a>,
     _context: PhantomData<C>,
 }
@@ -309,12 +309,12 @@ impl<'a, C> PluginParams<'a, C> {
     pub(crate) fn new(
         plugin: PluginPtr,
         table: Vtable<clap_plugin_params>,
-        shared: &'a Shared,
+        host_state: &'a HostState,
         flush: Flush<'a>,
     ) -> Option<Self> {
         Some(Self {
             view: table.view(plugin)?,
-            shared,
+            host_state,
             flush,
             _context: PhantomData,
         })
@@ -397,7 +397,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
             })?;
         // Read before the plugin is called: a rescan(ALL) that lands during the call leaves this cookie of the
         // epoch it was asked in, which the new epoch refuses.
-        let epoch = self.shared.param_epoch();
+        let epoch = self.host_state.param_epoch();
         let mut raw = clap_param_info {
             id: 0,
             flags: 0,
@@ -430,7 +430,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
             id: ParamId::new(raw.id),
             flags: ParamInfoFlags::from_bits_retain(raw.flags),
             cookie: (!raw.cookie.is_null())
-                .then(|| Cookie::issue(raw.cookie as usize, self.shared.id, epoch)),
+                .then(|| Cookie::issue(raw.cookie as usize, self.host_state.id, epoch)),
             name: field(&raw.name).ok_or_else(|| malformed("a parameter's name is not UTF-8"))?,
             module: field(&raw.module)
                 .ok_or_else(|| malformed("a parameter's module is not UTF-8"))?,
@@ -576,7 +576,7 @@ impl PluginParams<'_, Inactive> {
         flush_inactive(
             self.view.plugin_ptr(),
             flush,
-            self.shared,
+            self.host_state,
             flusher,
             input,
             output,
@@ -613,7 +613,7 @@ impl PluginParams<'_, Audio> {
         flush_audio(
             self.view.plugin_ptr(),
             flush,
-            self.shared,
+            self.host_state,
             *capacity,
             state,
             input,

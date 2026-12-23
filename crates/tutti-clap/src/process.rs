@@ -24,7 +24,7 @@ use crate::codec::{self, CookieKey, Decoded, Fault, InScratch};
 use crate::error::{Error, ErrorKind, static_error};
 use crate::events::{Event, EventBody, EventCapacity, EventFlags, PortIndex, Transport};
 use crate::ext::audio_ports::Direction;
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::plugin::{PluginPtr, PortDecl, PortLayout, Role, RoleState};
 use crate::port_activation::ActiveFlags;
 
@@ -523,7 +523,7 @@ impl Scratch {
 }
 
 struct InList {
-    shared: *const Shared,
+    host_state: *const HostState,
     pointers: *const *const clap_event_header,
     len: u32,
 }
@@ -531,8 +531,8 @@ struct InList {
 unsafe extern "C" fn in_size(list: *const clap_input_events) -> u32 {
     // SAFETY: `ctx` is the `InList` that `run_process` keeps alive for the call.
     let ctx = unsafe { &*(*list).ctx.cast::<InList>() };
-    // SAFETY: the shared state outlives the call.
-    unsafe { &*ctx.shared }.guarded(0, || ctx.len)
+    // SAFETY: the host state outlives the call.
+    unsafe { &*ctx.host_state }.guarded(0, || ctx.len)
 }
 
 unsafe extern "C" fn in_get(
@@ -542,7 +542,7 @@ unsafe extern "C" fn in_get(
     // SAFETY: as in `in_size`.
     let ctx = unsafe { &*(*list).ctx.cast::<InList>() };
     // SAFETY: as in `in_size`.
-    unsafe { &*ctx.shared }.guarded(ptr::null(), || {
+    unsafe { &*ctx.host_state }.guarded(ptr::null(), || {
         if index < ctx.len {
             // SAFETY: `pointers` holds `len` entries, and `index < len`.
             unsafe { *ctx.pointers.add(index as usize) }
@@ -553,7 +553,7 @@ unsafe extern "C" fn in_get(
 }
 
 struct OutList {
-    shared: *const Shared,
+    host_state: *const HostState,
     events: *mut OutEvents,
     refused: *mut CounterWriter<Losses>,
     key: CookieKey,
@@ -565,8 +565,8 @@ unsafe extern "C" fn out_try_push(
 ) -> bool {
     // SAFETY: `ctx` is the `OutList` that `run_process` keeps alive for the call.
     let ctx = unsafe { &*(*list).ctx.cast::<OutList>() };
-    // SAFETY: the shared state outlives the call.
-    unsafe { &*ctx.shared }.guarded(false, || {
+    // SAFETY: the host state outlives the call.
+    unsafe { &*ctx.host_state }.guarded(false, || {
         // SAFETY: the plugin passes a live event for the call; the list and the counter are the ones
         // `run_process` borrows exclusively for it, and `try_push` is `[audio-thread]`, so no other
         // thread touches them.
@@ -756,7 +756,7 @@ pub(crate) fn run_process<F: Float>(
             "the input events are for another block length"
         ));
     }
-    let key = role.shared.cookie_key();
+    let key = role.host_state.cookie_key();
     let scratch = &mut state.scratch;
     scratch
         .events
@@ -912,7 +912,7 @@ pub(crate) fn run_process<F: Float>(
     }
 
     let in_list = InList {
-        shared: ptr::from_ref(&*role.shared),
+        host_state: ptr::from_ref(&*role.host_state),
         pointers: scratch.events.pointers().as_ptr(),
         // At most `capacity.count`, which `activate` took as a `usize` that `fill` bounded by the slots.
         len: scratch.events.pointers().len() as u32,
@@ -932,7 +932,7 @@ pub(crate) fn run_process<F: Float>(
     };
     out.begin(n as u32);
     let out_list = OutList {
-        shared: ptr::from_ref(&*role.shared),
+        host_state: ptr::from_ref(&*role.host_state),
         events: ptr::from_mut(out),
         refused: ptr::from_mut(&mut state.refused),
         key,
@@ -971,9 +971,9 @@ pub(crate) fn run_process<F: Float>(
             "the plugin has no process"
         ));
     };
-    role.shared.enter_process(plugin.0.as_ptr());
+    role.host_state.enter_process(plugin.0.as_ptr());
     #[cfg(feature = "unstable-drafts")]
-    let scope = crate::call_scope::CallScope::enter(role.shared.id);
+    let scope = crate::call_scope::CallScope::enter(role.host_state.id);
     // SAFETY: the plugin's own `process`, `[audio-thread & active & processing]`: this thread holds the
     // role and the plugin is processing. Every pointer in `c_process` names data that lives until the call
     // returns: the scratch tables point into the caller's buffers, which `process` borrows, and the event
@@ -981,7 +981,7 @@ pub(crate) fn run_process<F: Float>(
     let status = unsafe { call(plugin.0.as_ptr(), &raw const c_process) };
     #[cfg(feature = "unstable-drafts")]
     drop(scope);
-    role.shared.leave_process();
+    role.host_state.leave_process();
     let active = scratch
         .outputs
         .iter()
@@ -1045,7 +1045,7 @@ struct Adapters<'a> {
 fn flush_with(
     plugin: PluginPtr,
     flush: FlushFn,
-    shared: &Shared,
+    host_state: &HostState,
     adapters: Adapters<'_>,
     input: Events<'_, Event<'_>>,
     output: &mut OutEvents,
@@ -1062,12 +1062,12 @@ fn flush_with(
             "the input events' block does not fit u32"
         )
     })?;
-    let key = shared.cookie_key();
+    let key = host_state.cookie_key();
     scratch
         .fill(&input, capacity, key)
         .map_err(|fault| fault_error!("flush the events", fault))?;
     let in_list = InList {
-        shared: ptr::from_ref(shared),
+        host_state: ptr::from_ref(host_state),
         pointers: scratch.pointers().as_ptr(),
         len: scratch.pointers().len() as u32,
     };
@@ -1078,7 +1078,7 @@ fn flush_with(
     };
     output.begin(frames);
     let out_list = OutList {
-        shared: ptr::from_ref(shared),
+        host_state: ptr::from_ref(host_state),
         events: ptr::from_mut(output),
         refused: ptr::from_mut(refused),
         key,
@@ -1087,7 +1087,7 @@ fn flush_with(
         ctx: ptr::from_ref(&out_list).cast_mut().cast(),
         try_push: Some(out_try_push),
     };
-    shared.mark_used();
+    host_state.mark_used();
     // SAFETY: the plugin's own `flush`: on the main thread of an inactive plugin, or with the audio-thread
     // role held (the callers). The event lists point at `in_list`, `out_list` and the scratch, which live
     // until it returns, and `output` and `refused` are borrowed exclusively for the call.
@@ -1099,7 +1099,7 @@ fn flush_with(
 pub(crate) fn flush_inactive(
     plugin: PluginPtr,
     flush: FlushFn,
-    shared: &Shared,
+    host_state: &HostState,
     flusher: &mut Flusher,
     input: Events<'_, Event<'_>>,
     output: &mut OutEvents,
@@ -1107,7 +1107,7 @@ pub(crate) fn flush_inactive(
     flush_with(
         plugin,
         flush,
-        shared,
+        host_state,
         Adapters {
             scratch: &mut flusher.scratch,
             capacity: flusher.capacity,
@@ -1126,17 +1126,17 @@ pub(crate) fn flush_inactive(
 pub(crate) fn flush_audio(
     plugin: PluginPtr,
     flush: FlushFn,
-    shared: &Shared,
+    host_state: &HostState,
     capacity: EventCapacity,
     state: &mut RoleState,
     input: Events<'_, Event<'_>>,
     output: &mut OutEvents,
 ) -> Result<(), Error> {
-    let _call = shared.audio_call();
+    let _call = host_state.audio_call();
     flush_with(
         plugin,
         flush,
-        shared,
+        host_state,
         Adapters {
             scratch: &mut state.scratch.events,
             capacity,

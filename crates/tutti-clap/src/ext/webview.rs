@@ -6,7 +6,7 @@ use clap_sys::ext::draft::webview::{CLAP_EXT_WEBVIEW, clap_plugin_webview};
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::plugin::{Main, PluginPtr};
 use crate::stream::OutStream;
 
@@ -23,7 +23,7 @@ use crate::stream::OutStream;
 /// [`set_parent_webview`](crate::PluginGui::set_parent_webview).
 pub struct PluginWebview<'a, C> {
     view: View<'a, clap_plugin_webview>,
-    shared: &'a Shared,
+    host_state: &'a HostState,
     _context: PhantomData<C>,
 }
 
@@ -36,10 +36,10 @@ impl<C> fmt::Debug for PluginWebview<'_, C> {
 }
 
 impl<'a, C: Main> PluginWebview<'a, C> {
-    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
+    pub(crate) fn new(plugin: PluginPtr, host_state: &'a HostState) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_WEBVIEW])?,
-            shared,
+            host_state,
             _context: PhantomData,
         })
     }
@@ -101,7 +101,7 @@ impl<'a, C: Main> PluginWebview<'a, C> {
         // Two names of 127 bytes, the slash and the NUL.
         let mut mime = [0u8; 256];
         let capacity = 256;
-        let stream = OutStream::new(data, self.shared);
+        let stream = OutStream::new(data, self.host_state);
         let raw = stream.c_stream();
         // SAFETY: the plugin's own function; the path is NUL-terminated, `mime` is writable for `capacity`
         // bytes and the stream outlives the call.

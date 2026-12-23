@@ -7,7 +7,7 @@ use clap_sys::ext::render::{
 
 use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::View;
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::plugin::{Main, PluginPtr};
 
 /// How a plugin is rendered (`clap_plugin_render_mode`).
@@ -66,15 +66,15 @@ impl TryFrom<i32> for RenderMode {
 #[derive(Debug)]
 pub struct PluginRender<'a, C> {
     view: View<'a, clap_plugin_render>,
-    shared: &'a Shared,
+    host_state: &'a HostState,
     _context: PhantomData<C>,
 }
 
 impl<'a, C: Main> PluginRender<'a, C> {
-    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
+    pub(crate) fn new(plugin: PluginPtr, host_state: &'a HostState) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_RENDER])?,
-            shared,
+            host_state,
             _context: PhantomData,
         })
     }
@@ -111,7 +111,7 @@ impl<'a, C: Main> PluginRender<'a, C> {
         })?;
         // SAFETY: the plugin's own function, on the main thread.
         if unsafe { set(self.view.plugin(), mode.into()) } {
-            self.shared.set_offline(mode == RenderMode::Offline);
+            self.host_state.set_offline(mode == RenderMode::Offline);
             Ok(())
         } else {
             Err(Error::new(

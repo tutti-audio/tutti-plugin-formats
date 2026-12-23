@@ -6,7 +6,7 @@ use clap_sys::ext::state::{CLAP_EXT_STATE, clap_plugin_state};
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::plugin::{Main, PluginPtr};
 use crate::stream::{InStream, OutStream};
 
@@ -26,7 +26,7 @@ use crate::stream::{InStream, OutStream};
 /// ```
 pub struct PluginState<'a, C> {
     view: View<'a, clap_plugin_state>,
-    shared: &'a Shared,
+    host_state: &'a HostState,
     _context: PhantomData<C>,
 }
 
@@ -39,10 +39,10 @@ impl<C> fmt::Debug for PluginState<'_, C> {
 }
 
 impl<'a, C: Main> PluginState<'a, C> {
-    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
+    pub(crate) fn new(plugin: PluginPtr, host_state: &'a HostState) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_STATE])?,
-            shared,
+            host_state,
             _context: PhantomData,
         })
     }
@@ -65,7 +65,7 @@ impl<'a, C: Main> PluginState<'a, C> {
 
     fn save_to(&self, out: &mut dyn Write) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
-        if self.shared.state_busy.is_held() {
+        if self.host_state.state_busy.is_held() {
             return Err(Error::new(
                 ErrorKind::Busy,
                 "save the state",
@@ -79,7 +79,7 @@ impl<'a, C: Main> PluginState<'a, C> {
                 "the plugin has no save",
             ));
         };
-        let stream = OutStream::new(out, self.shared);
+        let stream = OutStream::new(out, self.host_state);
         let raw = stream.c_stream();
         // SAFETY: the plugin's own function, on the main thread; `raw` and the `stream` it points at outlive
         // the call.
@@ -105,7 +105,7 @@ impl<'a, C: Main> PluginState<'a, C> {
 
     fn load_from(&self, input: &mut dyn Read) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
-        if self.shared.state_busy.is_held() {
+        if self.host_state.state_busy.is_held() {
             return Err(Error::new(
                 ErrorKind::Busy,
                 "load the state",
@@ -119,9 +119,9 @@ impl<'a, C: Main> PluginState<'a, C> {
                 "the plugin has no load",
             ));
         };
-        let stream = InStream::new(input, self.shared);
+        let stream = InStream::new(input, self.host_state);
         let raw = stream.c_stream();
-        self.shared.mark_used();
+        self.host_state.mark_used();
         // SAFETY: as `save`.
         let accepted = unsafe { load(self.view.plugin(), &raw const raw) };
         stream.finish("load the state", accepted)

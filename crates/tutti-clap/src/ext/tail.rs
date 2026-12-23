@@ -4,7 +4,7 @@ use clap_sys::ext::tail::clap_plugin_tail;
 use tutti_units::{Samples, Tail};
 
 use crate::ext::{View, Vtable};
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::plugin::{Audio, Main, PluginPtr};
 
 /// The [`Tail`] CLAP's frame count stands for: 0 is no tail, "any value greater or equal to `INT32_MAX`
@@ -50,7 +50,7 @@ pub fn tail_from_raw(frames: u32) -> Tail {
 #[derive(Debug)]
 pub struct PluginTail<'a, C> {
     view: View<'a, clap_plugin_tail>,
-    shared: &'a Shared,
+    host_state: &'a HostState,
     _context: PhantomData<C>,
 }
 
@@ -58,11 +58,11 @@ impl<'a, C> PluginTail<'a, C> {
     pub(crate) fn new(
         plugin: PluginPtr,
         table: Vtable<clap_plugin_tail>,
-        shared: &'a Shared,
+        host_state: &'a HostState,
     ) -> Option<Self> {
         Some(Self {
             view: table.view(plugin)?,
-            shared,
+            host_state,
             _context: PhantomData,
         })
     }
@@ -85,7 +85,7 @@ impl PluginTail<'_, Audio> {
     /// [`Tail::None`] when the plugin has no `get`, see [`tail_from_raw`] for the rest.
     #[must_use]
     pub fn get(&self) -> Tail {
-        let _call = self.shared.audio_call();
+        let _call = self.host_state.audio_call();
         self.view.ext().get.map_or(Tail::None, |get| {
             // SAFETY: the plugin's own function, on the audio thread.
             tail_from_raw(unsafe { get(self.view.plugin()) })

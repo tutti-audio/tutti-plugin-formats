@@ -7,7 +7,7 @@ use clap_sys::plugin::clap_plugin;
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::background_progress::Job;
-use crate::host_state::Shared;
+use crate::host_state::HostState;
 use crate::plugin::{PluginPtr, Ready, Role};
 
 /// What a transition job's call came to.
@@ -31,7 +31,7 @@ pub(crate) type DeactivateFn = unsafe extern "C" fn(*const clap_plugin);
 /// It is inert until [`run`](Self::run); the module page has the order of calls.
 pub struct ActivateJob {
     pub(crate) plugin: PluginPtr,
-    pub(crate) shared: Arc<Shared>,
+    pub(crate) host_state: Arc<HostState>,
     pub(crate) job: Arc<Job>,
     pub(crate) call: ActivateFn,
     pub(crate) rate: f64,
@@ -85,7 +85,7 @@ impl ActivateJob {
     pub fn run(self) -> Activated {
         let ActivateJob {
             plugin,
-            shared,
+            host_state,
             job,
             call,
             rate,
@@ -95,7 +95,7 @@ impl ActivateJob {
             ..
         } = self;
         let mut state = job.call.lock();
-        let outcome = if shared.is_audio_thread() {
+        let outcome = if host_state.is_audio_thread() {
             Err(Error::new(
                 ErrorKind::Busy,
                 "activate",
@@ -109,17 +109,17 @@ impl ActivateJob {
             ))
         } else {
             job.begin();
-            shared.set_activating(true);
+            host_state.set_activating(true);
             // SAFETY: the plugin's own function, `[background-thread]`; the lease (`state.closed` is false
             // and the lock is held) keeps the instance from being destroyed during the call.
             let accepted = unsafe { call(plugin.0.as_ptr(), rate, min, max) };
-            shared.set_activating(false);
+            host_state.set_activating(false);
             job.end();
             if accepted {
                 Ok(ready)
             } else {
                 // A refused activation ends the reservation the plugin made on the way.
-                shared.release_scratch();
+                host_state.release_scratch();
                 Err(Error::new(
                     ErrorKind::Refused,
                     "activate",
@@ -139,7 +139,7 @@ impl ActivateJob {
 /// It is inert until [`run`](Self::run); the module page has the order of calls.
 pub struct DeactivateJob {
     pub(crate) plugin: PluginPtr,
-    pub(crate) shared: Arc<Shared>,
+    pub(crate) host_state: Arc<HostState>,
     pub(crate) role: Arc<Role>,
     pub(crate) job: Arc<Job>,
     pub(crate) call: DeactivateFn,
@@ -180,14 +180,14 @@ impl DeactivateJob {
     pub fn run(self) -> Deactivated {
         let DeactivateJob {
             plugin,
-            shared,
+            host_state,
             role,
             job,
             call,
             ..
         } = self;
         let mut state = job.call.lock();
-        let outcome = if shared.is_audio_thread() {
+        let outcome = if host_state.is_audio_thread() {
             Err(Error::new(
                 ErrorKind::Busy,
                 "deactivate",
@@ -203,19 +203,19 @@ impl DeactivateJob {
             job.begin();
             let mut role_state = role.state.lock();
             role_state.gone = true;
-            role_state.ports.hand_back(&mut shared.ports_off.lock());
+            role_state.ports.hand_back(&mut host_state.ports_off.lock());
             if role_state.processing {
-                shared.hold(false);
+                host_state.hold(false);
                 if let Some(stop) = plugin.get().stop_processing {
                     // SAFETY: the plugin's own call; this thread holds the role, so it is the audio thread.
                     unsafe { stop(plugin.0.as_ptr()) };
                 }
                 role_state.processing = false;
-                shared.release();
+                host_state.release();
             }
-            role.span.close(shared.audio_totals());
+            role.span.close(host_state.audio_totals());
             drop(role_state);
-            shared.release_scratch();
+            host_state.release_scratch();
             // SAFETY: the plugin's own function, `[background-thread]`, with the role released and the
             // lease held.
             unsafe { call(plugin.0.as_ptr()) };
