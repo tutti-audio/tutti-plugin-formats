@@ -317,7 +317,7 @@ pub struct PluginUnits<'a, C> {
 impl<C> fmt::Debug for PluginUnits<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PluginUnits")
-            .field("plugin", &self.parts.shared.id)
+            .field("plugin", &self.parts.host_state.id)
             .finish_non_exhaustive()
     }
 }
@@ -718,7 +718,7 @@ pub struct PluginProgramData<'a, C> {
 impl<C> fmt::Debug for PluginProgramData<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PluginProgramData")
-            .field("plugin", &self.parts.shared.id)
+            .field("plugin", &self.parts.host_state.id)
             .finish_non_exhaustive()
     }
 }
@@ -801,7 +801,7 @@ pub struct PluginUnitData<'a, C> {
 impl<C> fmt::Debug for PluginUnitData<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PluginUnitData")
-            .field("plugin", &self.parts.shared.id)
+            .field("plugin", &self.parts.host_state.id)
             .finish_non_exhaustive()
     }
 }

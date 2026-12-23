@@ -223,7 +223,7 @@ pub struct PluginParams<'a, C> {
 impl<C> fmt::Debug for PluginParams<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PluginParams")
-            .field("plugin", &self.parts.shared.id)
+            .field("plugin", &self.parts.host_state.id)
             .finish_non_exhaustive()
     }
 }
@@ -480,14 +480,14 @@ impl<'a, C: Main> PluginParams<'a, C> {
         let was = self
             .parts
             .edits
-            .with(self.parts.shared, |s| s.setting.replace(Some(id)));
+            .with(self.parts.host_state, |s| s.setting.replace(Some(id)));
         // SAFETY: `[UI-thread & Connected]`, on the main thread.
         let r = unsafe { self.controller.setParamNormalized(id, value.get()) };
         if let Some(was) = was {
             let _ = self
                 .parts
                 .edits
-                .with(self.parts.shared, |s| s.setting.set(was));
+                .with(self.parts.host_state, |s| s.setting.set(was));
         }
         only_ok(op, r, "the controller refused the value")
     }

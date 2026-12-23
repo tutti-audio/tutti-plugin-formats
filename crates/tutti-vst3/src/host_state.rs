@@ -31,13 +31,13 @@ pub(crate) enum Word {
     Restart = 1,
     /// The latest `notifyUnitSelection`, stored as the id plus one (0 is none).
     Unit = 2,
-    /// A size an editor asked for off the main thread is waiting in `Shared::view_resize`.
+    /// A size an editor asked for off the main thread is waiting in `HostState::view_resize`.
     Resize = 3,
 }
 
 const WORDS: usize = 4;
 
-/// What [`Shared::realtime_totals`] reads.
+/// What [`HostState::realtime_totals`] reads.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RealtimeTotals {
     pub(crate) wrong_thread_calls: u64,
@@ -49,7 +49,7 @@ pub(crate) struct RealtimeTotals {
 /// a realtime thread.
 const RING: usize = 4;
 
-pub(crate) struct Shared {
+pub(crate) struct HostState {
     pub(crate) id: InstanceId,
     pub(crate) main: MainThreadId,
     notify: Option<Notify>,
@@ -92,7 +92,7 @@ pub(crate) struct Shared {
     ring: [Mutex<Option<Payload>>; RING],
 }
 
-impl Shared {
+impl HostState {
     pub(crate) fn new(id: InstanceId, main: MainThreadId, notify: Option<Notify>) -> Self {
         let panics = SharedCounter::new();
         let panics_realtime = SharedCounter::new();
@@ -404,71 +404,81 @@ impl Shared {
 mod tests {
     use super::*;
 
-    fn shared() -> Shared {
+    fn host_state() -> HostState {
         // SAFETY: a test thread stands in for the main thread; nothing here needs the real one.
         let main = unsafe { tutti_rt_main_thread::MainThreadMarker::new_unchecked() }.thread();
-        Shared::new(InstanceId::next(), main, None)
+        HostState::new(InstanceId::next(), main, None)
     }
 
     #[test]
     fn a_panic_and_a_wrong_thread_call_on_a_realtime_thread_are_the_processors_while_an_activation_is_live()
      {
-        let shared = shared();
+        let host_state = host_state();
         // No activation: a realtime thread's event is counted on the plugin's side.
         {
             let _scope = RealtimeScope::enter();
-            shared.refuse_thread();
-            shared.guarded((), || panic!("a callback of the app"));
+            host_state.refuse_thread();
+            host_state.guarded((), || panic!("a callback of the app"));
         }
-        assert_eq!((shared.misthreaded(), shared.panicked()), (1, 1));
+        assert_eq!((host_state.misthreaded(), host_state.panicked()), (1, 1));
         assert_eq!(
-            (shared.misthreaded_realtime(), shared.panicked_realtime()),
+            (
+                host_state.misthreaded_realtime(),
+                host_state.panicked_realtime()
+            ),
             (0, 0)
         );
-        shared.set_processor_live(true);
+        host_state.set_processor_live(true);
         {
             let _scope = RealtimeScope::enter();
-            shared.refuse_thread();
-            shared.guarded((), || panic!("a callback of the app"));
+            host_state.refuse_thread();
+            host_state.guarded((), || panic!("a callback of the app"));
         }
         assert_eq!(
-            (shared.misthreaded_realtime(), shared.panicked_realtime()),
+            (
+                host_state.misthreaded_realtime(),
+                host_state.panicked_realtime()
+            ),
             (1, 1)
         );
         assert_eq!(
-            (shared.misthreaded(), shared.panicked()),
+            (host_state.misthreaded(), host_state.panicked()),
             (1, 1),
             "once each"
         );
         // Off the realtime threads the event is the plugin's again.
-        shared.refuse_thread();
-        assert_eq!(shared.misthreaded(), 2);
-        assert_eq!(shared.misthreaded_realtime(), 1);
+        host_state.refuse_thread();
+        assert_eq!(host_state.misthreaded(), 2);
+        assert_eq!(host_state.misthreaded_realtime(), 1);
     }
 
     #[test]
     fn a_resize_request_while_the_cell_is_held_does_not_wait_and_is_counted() {
-        let shared = shared();
+        let host_state = host_state();
         let rect = ViewRect::new(0, 0, 640, 480);
         {
-            let _held = shared.view_resize.lock();
+            let _held = host_state.view_resize.lock();
             // Held by the app (or another thread): the request is dropped, counted, and nothing waits.
-            assert!(!shared.store_view_resize(rect));
-            assert_eq!(shared.view_resizes_lost(), Losses::lost(1));
+            assert!(!host_state.store_view_resize(rect));
+            assert_eq!(host_state.view_resizes_lost(), Losses::lost(1));
             // On a realtime thread of a live activation it is the processor's count, and nothing waits there either.
-            shared.set_processor_live(true);
+            host_state.set_processor_live(true);
             let _scope = RealtimeScope::enter();
-            assert!(!shared.store_view_resize(rect));
+            assert!(!host_state.store_view_resize(rect));
         }
-        assert_eq!(shared.view_resizes_lost_realtime(), Losses::lost(1));
-        assert_eq!(shared.view_resizes_lost(), Losses::lost(1), "counted once");
+        assert_eq!(host_state.view_resizes_lost_realtime(), Losses::lost(1));
         assert_eq!(
-            shared.take_notices().view_resize,
+            host_state.view_resizes_lost(),
+            Losses::lost(1),
+            "counted once"
+        );
+        assert_eq!(
+            host_state.take_notices().view_resize,
             None,
             "nothing was stored"
         );
         // Released, the next request is kept.
-        shared.store_view_resize(rect);
-        assert_eq!(shared.take_notices().view_resize, Some(rect));
+        host_state.store_view_resize(rect);
+        assert_eq!(host_state.take_notices().view_resize, Some(rect));
     }
 }

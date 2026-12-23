@@ -39,9 +39,9 @@ use tutti_units::Losses;
 use crate::callbacks::MainState;
 use crate::error::{Call, Error, ErrorKind};
 use crate::ext::context_menu::{ContextMenuItem, HostMenu, ItemFlags, MAX_ITEMS, MAX_MENUS, Popup};
+use crate::host_state::HostState;
 use crate::main_cell::MainCell;
 use crate::parking::{retire, standing};
-use crate::shared::Shared;
 use crate::text::{to_string128, utf16};
 use crate::tresult::only_ok;
 
@@ -60,10 +60,10 @@ pub(crate) struct MenuState {
 }
 
 impl MenuState {
-    pub(crate) fn new(shared: &Shared, mut builder: Box<dyn HostMenu>) -> Self {
+    pub(crate) fn new(host_state: &HostState, mut builder: Box<dyn HostMenu>) -> Self {
         let mut host = builder.host_items();
         if host.len() > MAX_ITEMS {
-            shared
+            host_state
                 .menus_lost
                 .add(Losses::lost((host.len() - MAX_ITEMS) as u64));
             host.truncate(MAX_ITEMS);
@@ -81,7 +81,7 @@ impl MenuState {
 }
 
 pub(crate) struct Menu {
-    shared: Arc<Shared>,
+    host_state: Arc<HostState>,
     ended: AtomicBool,
     /// The address of the menu's own `IContextMenuTarget` face, set once the wrapper exists: the host's items
     /// hand it out. The wrapper is pinned, so the address stays valid.
@@ -107,13 +107,13 @@ fn item_of(item: &ContextMenuItem) -> IContextMenuItem {
 impl Menu {
     /// A menu over `state`.
     pub(crate) fn new(
-        shared: &Arc<Shared>,
+        host_state: &Arc<HostState>,
         main: MainThreadId,
         owner: Weak<MainCell<MainState>>,
         state: MenuState,
     ) -> PinnedWrapper<Menu> {
         let wrapper = PinnedWrapper::new(Menu {
-            shared: Arc::clone(shared),
+            host_state: Arc::clone(host_state),
             ended: AtomicBool::new(false),
             this: AtomicUsize::new(0),
             owner,
@@ -131,7 +131,7 @@ impl Menu {
     /// caller checked the count). False, with the menu left as it was, when the caller is not in the
     /// main-thread context or a call is still running inside the menu.
     fn rearm(&self, state: MenuState) -> Result<(), MenuState> {
-        self.state.put_here(&self.shared, state)?;
+        self.state.put_here(&self.host_state, state)?;
         self.ended.store(false, Ordering::Release);
         Ok(())
     }
@@ -150,7 +150,7 @@ impl Menu {
     /// Ends the menu from a host callback: as [`end`](Self::end), where the caller is in the main-thread
     /// context. False when the call is off the main thread (the menu is left as it was).
     fn end_here(&self) -> bool {
-        if !self.state.end_here(&self.shared) {
+        if !self.state.end_here(&self.host_state) {
             return false;
         }
         self.ended.store(true, Ordering::Release);
@@ -162,8 +162,8 @@ impl Menu {
         if !self.live() {
             return refusal;
         }
-        self.shared.guarded(refusal, || {
-            self.state.with(&self.shared, body).unwrap_or(refusal)
+        self.host_state.guarded(refusal, || {
+            self.state.with(&self.host_state, body).unwrap_or(refusal)
         })
     }
 
@@ -252,7 +252,7 @@ impl IContextMenuTrait for Menu {
         }
         self.on_state(kResultFalse, |s| {
             if s.count() >= MAX_ITEMS {
-                self.shared.menus_lost.add(Losses::lost(1));
+                self.host_state.menus_lost.add(Losses::lost(1));
                 return kOutOfMemory;
             }
             s.plugin.push(Entry {
@@ -275,9 +275,9 @@ impl IContextMenuTrait for Menu {
         let tag = unsafe { (*item).tag };
         // The removed target is released after the menu's cell is free again.
         let removed = if self.live() {
-            self.shared.guarded(None, || {
+            self.host_state.guarded(None, || {
                 self.state
-                    .with(&self.shared, |s| {
+                    .with(&self.host_state, |s| {
                         let at = s.plugin.iter().position(|p| {
                             p.item.tag == tag
                                 && (target.is_null()
@@ -303,8 +303,8 @@ impl IContextMenuTrait for Menu {
         }
         let own = self.own_target();
         // `None`: the menu could not be shown (the wrong thread, a busy cell, an ended menu).
-        let shown = self.shared.guarded(None, || {
-            self.state.with(&self.shared, |s| {
+        let shown = self.host_state.guarded(None, || {
+            self.state.with(&self.host_state, |s| {
                 let host = s.host.iter().map(|item| Entry {
                     item: item.clone(),
                     target: own.clone(),
@@ -338,7 +338,7 @@ impl IContextMenuTrait for Menu {
                 };
                 let waiting = Waiting { menu, items };
                 // What the menu replaces is dropped here, with both cells free.
-                match owner.with(&self.shared, |s| s.menus.wait(waiting)) {
+                match owner.with(&self.host_state, |s| s.menus.wait(waiting)) {
                     Some(_replaced) => kResultOk,
                     None => kResultFalse,
                 }
@@ -346,10 +346,10 @@ impl IContextMenuTrait for Menu {
             Some(Shown::Now(chosen)) => {
                 // The choice is made: a menu that was waiting for it waits no more.
                 let _waited = owner.and_then(|owner| {
-                    owner.with(&self.shared, |s| s.menus.stop_waiting(self.address()))
+                    owner.with(&self.host_state, |s| s.menus.stop_waiting(self.address()))
                 });
                 if let Some((target, tag)) = chosen {
-                    self.shared.guarded(kResultFalse, || {
+                    self.host_state.guarded(kResultFalse, || {
                         // SAFETY: the plugin's own target, kept by the clone, on the main thread, with the
                         // cell free.
                         unsafe { target.executeMenuItem(tag) }
@@ -412,7 +412,7 @@ impl Registry {
     /// loss is counted). A menu the plugin released is armed again; one it still holds is never reused.
     pub(crate) fn make(
         &mut self,
-        shared: &Arc<Shared>,
+        host_state: &Arc<HostState>,
         main: MainThreadId,
         owner: Weak<MainCell<MainState>>,
         state: MenuState,
@@ -424,25 +424,25 @@ impl Registry {
             if self.menus[at].ref_count() <= 1 && self.menus[at].end_here() {
                 let menu = self.menus.swap_remove(at);
                 let fate = standing(&menu);
-                retire(Some(shared.lot()), menu, fate);
+                retire(Some(host_state.lot()), menu, fate);
             } else {
                 at += 1;
             }
         }
         if self.menus.len() >= MAX_MENUS {
-            shared.menus_lost.add(Losses::lost(1));
+            host_state.menus_lost.add(Losses::lost(1));
             return std::ptr::null_mut();
         }
-        let menu = match shared.lot().take::<PinnedWrapper<Menu>>() {
+        let menu = match host_state.lot().take::<PinnedWrapper<Menu>>() {
             Some(parked) => match parked.rearm(state) {
                 Ok(()) => parked,
                 Err(state) => {
                     let fate = standing(&parked);
-                    retire(Some(shared.lot()), parked, fate);
-                    Menu::new(shared, main, owner, state)
+                    retire(Some(host_state.lot()), parked, fate);
+                    Menu::new(host_state, main, owner, state)
                 }
             },
-            None => Menu::new(shared, main, owner, state),
+            None => Menu::new(host_state, main, owner, state),
         };
         let given = menu
             .to_com_ptr::<IContextMenu>()
@@ -525,13 +525,13 @@ impl Registry {
 
     /// Ends every menu when the plugin ends. Each is parked: the plugin owns a count of its own (the one
     /// `createContextMenu` gave it) until it releases it, and a thread of the plugin may be inside a call.
-    pub(crate) fn end_all(&mut self, shared: &Arc<Shared>, main: MainThreadMarker) {
+    pub(crate) fn end_all(&mut self, host_state: &Arc<HostState>, main: MainThreadMarker) {
         // First, so that the binding's own reference does not count as the plugin's.
         drop(self.waiting.take());
         for menu in self.menus.drain(..) {
             menu.end(main);
             let fate = standing(&menu);
-            retire(Some(shared.lot()), menu, fate);
+            retire(Some(host_state.lot()), menu, fate);
         }
     }
 }
@@ -539,7 +539,7 @@ impl Registry {
 /// Runs the item `index` of the waiting menu and ends the menu. The target is called with both cells free.
 pub(crate) fn run(
     state: &MainCell<MainState>,
-    shared: &Shared,
+    host_state: &HostState,
     main: MainThreadMarker,
     index: usize,
 ) -> Result<(), Error> {
@@ -551,19 +551,21 @@ pub(crate) fn run(
         )
     };
     let (waiting, target, tag) = state
-        .with_main(shared, main, |s| s.menus.choose(index))
+        .with_main(host_state, main, |s| s.menus.choose(index))
         .ok_or_else(busy)??;
-    shared.mark_used();
-    let answer = shared.guarded(kResultFalse, || {
+    host_state.mark_used();
+    let answer = host_state.guarded(kResultFalse, || {
         // SAFETY: the item's own target, on the main thread, with both cells free; `waiting` keeps the menu.
         unsafe { target.executeMenuItem(tag) }
     });
-    state.with_main(shared, main, |s| s.menus.finish(waiting.address(), main));
+    state.with_main(host_state, main, |s| {
+        s.menus.finish(waiting.address(), main)
+    });
     only_ok(Call::MenuRun, answer, "the item did not run")
 }
 
 /// Ends the waiting menu, if there is one, without a choice.
-pub(crate) fn dismiss(state: &MainCell<MainState>, shared: &Shared, main: MainThreadMarker) {
+pub(crate) fn dismiss(state: &MainCell<MainState>, host_state: &HostState, main: MainThreadMarker) {
     // Dropped here, with the cell free: the last release of a target runs the plugin's code.
-    let _waiting = state.with_main(shared, main, |s| s.menus.dismiss(main));
+    let _waiting = state.with_main(host_state, main, |s| s.menus.dismiss(main));
 }

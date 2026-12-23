@@ -29,8 +29,8 @@ use tutti_vst3_sys::{Class, ComRef, PinnedWrapper};
 
 use crate::ext::gui::ViewRect;
 use crate::host::GuiHost;
+use crate::host_state::HostState;
 use crate::main_cell::MainCell;
-use crate::shared::Shared;
 use crate::tresult::{Reading, read};
 
 /// What only the main thread touches of a frame: the view it is for, and the app's answer.
@@ -41,7 +41,7 @@ pub(crate) struct Core {
 }
 
 pub(crate) struct Frame {
-    shared: Arc<Shared>,
+    host_state: Arc<HostState>,
     ended: AtomicBool,
     core: MainCell<Core>,
     #[cfg(target_os = "linux")]
@@ -51,13 +51,13 @@ pub(crate) struct Frame {
 impl Frame {
     /// A frame armed for `core` (and, on Linux, the run loop `run`).
     pub(crate) fn new(
-        shared: &Arc<Shared>,
+        host_state: &Arc<HostState>,
         main: MainThreadId,
         core: Core,
         #[cfg(target_os = "linux")] run: Option<crate::ext::run_loop::Registrar>,
     ) -> PinnedWrapper<Frame> {
         PinnedWrapper::new(Frame {
-            shared: Arc::clone(shared),
+            host_state: Arc::clone(host_state),
             ended: AtomicBool::new(false),
             core: MainCell::new(main, core),
             #[cfg(target_os = "linux")]
@@ -112,13 +112,13 @@ impl Class for Frame {
 fn ask_app(frame: &Frame, gui: &GuiHost, wanted: &RawRect) -> bool {
     frame
         .core
-        .with(&frame.shared, |_| match gui.try_borrow_mut() {
+        .with(&frame.host_state, |_| match gui.try_borrow_mut() {
             Ok(mut gui) => gui.resize_view(
-                frame.shared.id,
+                frame.host_state.id,
                 ViewRect::new(wanted.left, wanted.top, wanted.right, wanted.bottom),
             ),
             Err(_) => {
-                frame.shared.refuse_borrowed();
+                frame.host_state.refuse_borrowed();
                 false
             }
         })
@@ -188,11 +188,11 @@ impl IPlugFrameTrait for Frame {
         if !self.live() {
             return kResultFalse;
         }
-        self.shared.guarded(kResultFalse, || {
+        self.host_state.guarded(kResultFalse, || {
             // The cell is borrowed only to read what the frame was armed with.
             let armed = self
                 .core
-                .with(&self.shared, |core| (core.view, core.gui.clone()));
+                .with(&self.host_state, |core| (core.view, core.gui.clone()));
             match armed {
                 // SAFETY: as above.
                 Some(armed) => unsafe { resize(self, view, new_size, armed) },
@@ -202,8 +202,8 @@ impl IPlugFrameTrait for Frame {
                     if !new_size.is_null() {
                         // SAFETY: non-null, the plugin's `ViewRect`.
                         let wanted = ViewRect::from_raw(unsafe { &*new_size });
-                        if wanted.is_valid() && self.shared.store_view_resize(wanted) {
-                            self.shared.notify();
+                        if wanted.is_valid() && self.host_state.store_view_resize(wanted) {
+                            self.host_state.notify();
                         }
                     }
                     kResultFalse
@@ -231,9 +231,9 @@ mod linux {
             if !self.live() {
                 return kResultFalse;
             }
-            self.shared.guarded(kResultFalse, || {
+            self.host_state.guarded(kResultFalse, || {
                 // SAFETY: the plugin's handler, null or valid.
-                unsafe { register_fd(&self.shared, &self.run, handler, fd) }
+                unsafe { register_fd(&self.host_state, &self.run, handler, fd) }
             })
         }
 
@@ -241,9 +241,9 @@ mod linux {
             if !self.live() {
                 return kResultFalse;
             }
-            self.shared.guarded(kResultFalse, || {
+            self.host_state.guarded(kResultFalse, || {
                 // SAFETY: the plugin's handler, null or valid.
-                unsafe { unregister_fd(&self.shared, &self.run, handler) }
+                unsafe { unregister_fd(&self.host_state, &self.run, handler) }
             })
         }
 
@@ -255,9 +255,9 @@ mod linux {
             if !self.live() {
                 return kResultFalse;
             }
-            self.shared.guarded(kResultFalse, || {
+            self.host_state.guarded(kResultFalse, || {
                 // SAFETY: the plugin's handler, null or valid.
-                unsafe { register_timer(&self.shared, &self.run, handler, milliseconds) }
+                unsafe { register_timer(&self.host_state, &self.run, handler, milliseconds) }
             })
         }
 
@@ -265,9 +265,9 @@ mod linux {
             if !self.live() {
                 return kResultFalse;
             }
-            self.shared.guarded(kResultFalse, || {
+            self.host_state.guarded(kResultFalse, || {
                 // SAFETY: the plugin's handler, null or valid.
-                unsafe { unregister_timer(&self.shared, &self.run, handler) }
+                unsafe { unregister_timer(&self.host_state, &self.run, handler) }
             })
         }
     }

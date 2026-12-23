@@ -23,7 +23,11 @@ pub(crate) fn save(
     out: &mut dyn Write,
     call: impl FnOnce(*mut IBStream) -> tresult,
 ) -> Result<(), Error> {
-    let stream = StreamHandle::writer(parts.main.thread(), Some(Arc::clone(parts.shared)), None);
+    let stream = StreamHandle::writer(
+        parts.main.thread(),
+        Some(Arc::clone(parts.host_state)),
+        None,
+    );
     let answer = call(stream.as_ptr());
     let bytes = stream.finish(operation)?;
     only_ok(operation, answer, reasons.2)?;
@@ -49,7 +53,7 @@ pub(crate) fn load(
     let stream = StreamHandle::reader(
         bytes,
         parts.main.thread(),
-        Some(Arc::clone(parts.shared)),
+        Some(Arc::clone(parts.host_state)),
         None,
     );
     let answer = call(stream.as_ptr());

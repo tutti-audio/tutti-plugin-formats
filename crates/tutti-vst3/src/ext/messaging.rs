@@ -350,7 +350,10 @@ impl Message {
     }
 
     /// The plugin-facing object of the message, lent for one call.
-    fn lend(&self, shared: &std::sync::Arc<crate::shared::Shared>) -> Result<LentMessage, Error> {
+    fn lend(
+        &self,
+        host_state: &std::sync::Arc<crate::host_state::HostState>,
+    ) -> Result<LentMessage, Error> {
         let id = name(&self.id, "a message's id is empty or has a NUL")?;
         let mut items = Vec::with_capacity(self.attributes.len());
         for (key, value) in self.attributes.iter() {
@@ -365,7 +368,7 @@ impl Message {
                 },
             ));
         }
-        Ok(LentMessage::new(shared, id, items))
+        Ok(LentMessage::new(host_state, id, items))
     }
 }
 
@@ -392,7 +395,7 @@ pub struct PluginMessaging<'a, C> {
 impl<C> fmt::Debug for PluginMessaging<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PluginMessaging")
-            .field("plugin", &self.parts.shared.id)
+            .field("plugin", &self.parts.host_state.id)
             .finish_non_exhaustive()
     }
 }
@@ -437,7 +440,7 @@ impl<'a, C: Main> PluginMessaging<'a, C> {
             _ => self.parts.component.cast::<IConnectionPoint>(),
         }
         .ok_or_else(unsupported)?;
-        let lent = message.lend(self.parts.shared)?;
+        let lent = message.lend(self.parts.host_state)?;
         // SAFETY: `[UI-thread & Connected]`, on the main thread; the message is live for the call, and a plugin
         // that releases it too often or keeps it cannot free it: it is pinned, and inert once `lent` drops.
         let r = unsafe { point.notify(lent.as_ptr()) };

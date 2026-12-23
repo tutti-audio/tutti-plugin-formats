@@ -109,7 +109,7 @@ pub struct PluginXmlRepresentation<'a, C> {
 impl<C> fmt::Debug for PluginXmlRepresentation<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PluginXmlRepresentation")
-            .field("plugin", &self.parts.shared.id)
+            .field("plugin", &self.parts.host_state.id)
             .finish_non_exhaustive()
     }
 }

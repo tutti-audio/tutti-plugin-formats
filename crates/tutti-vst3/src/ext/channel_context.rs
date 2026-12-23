@@ -10,8 +10,8 @@ use tutti_vst3_sys::Steinberg::Vst::ChannelContext::{IInfoListener, IInfoListene
 
 use crate::callbacks::{Item, LentList};
 use crate::error::{Call, Error, ErrorKind};
+use crate::host_state::HostState;
 use crate::plugin::{Main, Parts};
-use crate::shared::Shared;
 use crate::tresult::only_ok;
 
 /// The color as the `0xAARRGGBB` the header stores in an `int64` (`ColorSpec`: `GetAlpha`, `GetRed`, ...).
@@ -191,14 +191,14 @@ impl ChannelContext {
 /// `!Send`.
 pub struct PluginChannelContext<'a, C> {
     listener: ComPtr<IInfoListener>,
-    shared: &'a Arc<Shared>,
+    host_state: &'a Arc<HostState>,
     _context: PhantomData<(C, *const ())>,
 }
 
 impl<C> fmt::Debug for PluginChannelContext<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PluginChannelContext")
-            .field("plugin", &self.shared.id)
+            .field("plugin", &self.host_state.id)
             .finish_non_exhaustive()
     }
 }
@@ -207,7 +207,7 @@ impl<'a, C: Main> PluginChannelContext<'a, C> {
     pub(crate) fn new(parts: Parts<'a>) -> Option<Self> {
         Some(Self {
             listener: parts.controller?.cast::<IInfoListener>()?,
-            shared: parts.shared,
+            host_state: parts.host_state,
             _context: PhantomData,
         })
     }
@@ -220,7 +220,7 @@ impl<'a, C: Main> PluginChannelContext<'a, C> {
     /// `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) when it answers other than `kResultOk`.
     /// Every error is "give the channel context".
     pub fn set(&mut self, context: &ChannelContext) -> Result<(), Error> {
-        let list = LentList::new(self.shared, context.items()?);
+        let list = LentList::new(self.host_state, context.items()?);
         // SAFETY: `[UI-thread & (Initialized | Connected | Setup Done | Activated | Processing)]`, on the
         // main thread; `list` is a live attribute list for the length of the call and parked after it.
         let r = unsafe { self.listener.setChannelContextInfos(list.as_ptr()) };

@@ -17,9 +17,9 @@ use tutti_vst3_sys::Steinberg::{
 use web_time::Instant;
 
 use crate::host::Changed;
+use crate::host_state::{HostState, Word};
 use crate::main_cell::MainCell;
 use crate::plugin::Main;
-use crate::shared::{Shared, Word};
 
 /// Who registered a handler: it lives until its owner ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,16 +104,16 @@ impl Removed {
 }
 
 /// Ends `owner`'s registrations and releases their handlers with no borrow held; raises what changed.
-pub(crate) fn end_owner(shared: &Shared, tables: &RefCell<Tables>, owner: Owner) {
+pub(crate) fn end_owner(host_state: &HostState, tables: &RefCell<Tables>, owner: Owner) {
     let removed = tables.borrow_mut().end(owner);
-    raise(shared, removed.changed());
+    raise(host_state, removed.changed());
     drop(removed);
 }
 
 /// Releases every registration of the instance.
-pub(crate) fn end_all(shared: &Shared, tables: &RefCell<Tables>) {
+pub(crate) fn end_all(host_state: &HostState, tables: &RefCell<Tables>) {
     let removed = tables.borrow_mut().clear();
-    raise(shared, removed.changed());
+    raise(host_state, removed.changed());
     drop(removed);
 }
 
@@ -126,9 +126,9 @@ pub(crate) struct Registrar {
 /// The cell a run loop face keeps its registrar in.
 pub(crate) type Cell = MainCell<Option<Registrar>>;
 
-fn raise(shared: &Shared, changed: Changed) {
-    if !changed.is_empty() && shared.raise_bits(Word::Changed, changed.bits()) {
-        shared.notify();
+fn raise(host_state: &HostState, changed: Changed) {
+    if !changed.is_empty() && host_state.raise_bits(Word::Changed, changed.bits()) {
+        host_state.notify();
     }
 }
 
@@ -138,7 +138,7 @@ fn raise(shared: &Shared, changed: Changed) {
 ///
 /// `handler` is null or the plugin's valid `ITimerHandler`.
 pub(crate) unsafe fn register_timer(
-    shared: &Shared,
+    host_state: &HostState,
     cell: &Cell,
     handler: *mut ITimerHandler,
     milliseconds: u64,
@@ -151,12 +151,12 @@ pub(crate) unsafe fn register_timer(
         return kInvalidArgument;
     }
     let period = Duration::from_millis(milliseconds);
-    let answer = cell.with(shared, |registrar| {
+    let answer = cell.with(host_state, |registrar| {
         let Some(registrar) = registrar else {
             return kNotImplemented;
         };
         let Ok(mut tables) = registrar.tables.try_borrow_mut() else {
-            shared.refuse_borrowed();
+            host_state.refuse_borrowed();
             return kResultFalse;
         };
         let Some(next_due) = Instant::now().checked_add(period) else {
@@ -185,7 +185,7 @@ pub(crate) unsafe fn register_timer(
     });
     let answer = answer.unwrap_or(kResultFalse);
     if answer == kResultOk {
-        raise(shared, Changed::TIMERS);
+        raise(host_state, Changed::TIMERS);
     }
     answer
 }
@@ -196,7 +196,7 @@ pub(crate) unsafe fn register_timer(
 ///
 /// `handler` is null or the plugin's valid `ITimerHandler`.
 pub(crate) unsafe fn unregister_timer(
-    shared: &Shared,
+    host_state: &HostState,
     cell: &Cell,
     handler: *mut ITimerHandler,
 ) -> tresult {
@@ -204,12 +204,12 @@ pub(crate) unsafe fn unregister_timer(
         return kInvalidArgument;
     }
     // The handlers go out of the cell and the tables before they are released: a release may call the host.
-    let removed = cell.with(shared, |registrar| {
+    let removed = cell.with(host_state, |registrar| {
         let Some(registrar) = registrar else {
             return Err(kNotImplemented);
         };
         let Ok(mut tables) = registrar.tables.try_borrow_mut() else {
-            shared.refuse_borrowed();
+            host_state.refuse_borrowed();
             return Err(kResultFalse);
         };
         let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut tables.timers)
@@ -223,7 +223,7 @@ pub(crate) unsafe fn unregister_timer(
             let found = !gone.is_empty();
             drop(gone);
             if found {
-                raise(shared, Changed::TIMERS);
+                raise(host_state, Changed::TIMERS);
                 kResultOk
             } else {
                 kResultFalse
@@ -240,7 +240,7 @@ pub(crate) unsafe fn unregister_timer(
 ///
 /// `handler` is null or the plugin's valid `IEventHandler`.
 pub(crate) unsafe fn register_fd(
-    shared: &Shared,
+    host_state: &HostState,
     cell: &Cell,
     handler: *mut IEventHandler,
     fd: RawFd,
@@ -252,12 +252,12 @@ pub(crate) unsafe fn register_fd(
     if fd < 0 {
         return kInvalidArgument;
     }
-    let answer = cell.with(shared, |registrar| {
+    let answer = cell.with(host_state, |registrar| {
         let Some(registrar) = registrar else {
             return kNotImplemented;
         };
         let Ok(mut tables) = registrar.tables.try_borrow_mut() else {
-            shared.refuse_borrowed();
+            host_state.refuse_borrowed();
             return kResultFalse;
         };
         let owner = registrar.owner;
@@ -278,7 +278,7 @@ pub(crate) unsafe fn register_fd(
     });
     let answer = answer.unwrap_or(kResultFalse);
     if answer == kResultOk {
-        raise(shared, Changed::FDS);
+        raise(host_state, Changed::FDS);
     }
     answer
 }
@@ -289,19 +289,19 @@ pub(crate) unsafe fn register_fd(
 ///
 /// `handler` is null or the plugin's valid `IEventHandler`.
 pub(crate) unsafe fn unregister_fd(
-    shared: &Shared,
+    host_state: &HostState,
     cell: &Cell,
     handler: *mut IEventHandler,
 ) -> tresult {
     if handler.is_null() {
         return kInvalidArgument;
     }
-    let removed = cell.with(shared, |registrar| {
+    let removed = cell.with(host_state, |registrar| {
         let Some(registrar) = registrar else {
             return Err(kNotImplemented);
         };
         let Ok(mut tables) = registrar.tables.try_borrow_mut() else {
-            shared.refuse_borrowed();
+            host_state.refuse_borrowed();
             return Err(kResultFalse);
         };
         let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut tables.fds)
@@ -315,7 +315,7 @@ pub(crate) unsafe fn unregister_fd(
             let found = !gone.is_empty();
             drop(gone);
             if found {
-                raise(shared, Changed::FDS);
+                raise(host_state, Changed::FDS);
                 kResultOk
             } else {
                 kResultFalse

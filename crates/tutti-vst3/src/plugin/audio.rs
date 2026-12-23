@@ -1,7 +1,7 @@
 //! The audio-thread half of an activated plugin: the [`Processor`] and the [`AudioThread`] it hands out.
 
 use super::*;
-use crate::shared::RealtimeTotals;
+use crate::host_state::RealtimeTotals;
 use std::sync::OnceLock;
 
 /// The audio-thread half of an activated plugin: `Send` and `Sync`, holds nothing of the app's and nothing
@@ -20,7 +20,7 @@ pub struct Processor {
 impl fmt::Debug for Processor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Processor")
-            .field("plugin", &self.role.shared.id)
+            .field("plugin", &self.role.host_state.id)
             .finish_non_exhaustive()
     }
 }
@@ -69,14 +69,14 @@ impl Processor {
                 "the plugin was deactivated",
             ));
         }
-        if thread == Thread::Audio && role.shared.main.is_current() {
+        if thread == Thread::Audio && role.host_state.main.is_current() {
             return Err(Error::new(
                 Call::Enter,
                 ErrorKind::WrongThread,
                 "this is the plugin's own thread, so take the role here with Plugin::enter_on_main_thread(&mut processor) or run the audio callback on another thread",
             ));
         }
-        role.shared.hold(true);
+        role.host_state.hold(true);
         Ok(guard)
     }
 
@@ -152,7 +152,7 @@ fn since(to: Losses, from: Losses) -> Losses {
 
 impl Role {
     pub(super) fn counts(&self) -> ProcessorCounts {
-        let within = self.span.within(|| self.shared.realtime_totals());
+        let within = self.span.within(|| self.host_state.realtime_totals());
         ProcessorCounts {
             wrong_thread_calls: within.wrong_thread_calls,
             panics: within.panics,
@@ -188,19 +188,19 @@ pub(super) enum Thread {
 /// plugin's own thread (`enter_on_main_thread`) it also marks that a host callback the plugin makes there is the
 /// audio thread's, not the main thread's.
 struct AudioCall<'a> {
-    here: Option<&'a Shared>,
+    here: Option<&'a HostState>,
     _scope: Option<tutti_rt_scope::RealtimeScope>,
 }
 
 impl<'a> AudioCall<'a> {
     #[inline]
     fn begin(role: &'a Role, here: bool) -> Self {
-        let shared = &*role.shared;
+        let host_state = &*role.host_state;
         if here {
-            shared.set_audio_call(true);
+            host_state.set_audio_call(true);
         }
         Self {
-            here: here.then_some(shared),
+            here: here.then_some(host_state),
             _scope: (role.setup.mode == ProcessMode::Realtime)
                 .then(tutti_rt_scope::RealtimeScope::enter),
         }
@@ -210,8 +210,8 @@ impl<'a> AudioCall<'a> {
 impl Drop for AudioCall<'_> {
     #[inline]
     fn drop(&mut self) {
-        if let Some(shared) = self.here {
-            shared.set_audio_call(false);
+        if let Some(host_state) = self.here {
+            host_state.set_audio_call(false);
         }
     }
 }
@@ -226,7 +226,7 @@ impl fmt::Debug for AudioThread<'_> {
 
 impl Drop for AudioThread<'_> {
     fn drop(&mut self) {
-        self.role.shared.release();
+        self.role.host_state.release();
         // SAFETY: dropped once, here, and `self.guard` is not used again.
         unsafe { ManuallyDrop::drop(&mut self.guard) };
         // A plugin dropped on this thread while it held the role (one taken out of the `&mut Plugin` that

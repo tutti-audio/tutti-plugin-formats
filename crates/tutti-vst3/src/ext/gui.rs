@@ -21,12 +21,12 @@ use crate::callbacks::MainState;
 use crate::error::{Call, Error, ErrorKind};
 use crate::frame::{Core, Frame};
 use crate::host::GuiHost;
+use crate::host_state::HostState;
 use crate::id::param_id;
 use crate::keys;
 use crate::main_cell::MainCell;
 use crate::parking::{retire, standing};
 use crate::plugin::{InstanceId, Main, Parts};
-use crate::shared::Shared;
 use crate::tresult::{Reading, only_ok, read, refusal};
 
 /// A rectangle in the view's own coordinates (`ViewRect`, `iplugview.h:104-113`): pixels, physical on
@@ -263,7 +263,7 @@ impl GuiSlot {
     /// inert and retired, the view released, the window dropped. Main thread.
     pub(crate) fn end(
         &mut self,
-        shared: &Arc<Shared>,
+        host_state: &Arc<HostState>,
         handler: &MainCell<MainState>,
         main: MainThreadMarker,
     ) {
@@ -271,7 +271,7 @@ impl GuiSlot {
             return;
         };
         // The handler's reading of "the view" goes first: a context menu asked for now names no view.
-        let _ = handler.with(shared, |s| s.view = 0);
+        let _ = handler.with(host_state, |s| s.view = 0);
         // SAFETY: `[UI-thread]`; the plugin's own view, alive until it is released below. The frame goes
         // first, then `removed` (`editorhost.cpp:328-329`).
         unsafe { state.view.setFrame(std::ptr::null_mut()) };
@@ -281,19 +281,19 @@ impl GuiSlot {
         }
         // A target is called only while the view exists, so the waiting menu ends here, one the plugin popped up
         // in `removed` too.
-        crate::menu::dismiss(handler, shared, main);
+        crate::menu::dismiss(handler, host_state, main);
         #[cfg(target_os = "linux")]
         if let Some(tables) = &self.env.run {
             // The view's registrations end here, and their handlers are released on this thread.
             crate::ext::run_loop::end_owner(
-                shared,
+                host_state,
                 tables,
                 crate::ext::run_loop::Owner::View(state.serial),
             );
         }
         state.frame.end(main);
         // After the frame is inert: a call the view makes from now on records nothing.
-        shared.forget_view_resize();
+        host_state.forget_view_resize();
         let ViewState {
             view,
             frame,
@@ -305,7 +305,7 @@ impl GuiSlot {
         // Never freed: a plugin thread may be inside `resizeView`. Released again, parked for the next view;
         // still held (`setFrame(nullptr)` did not release it), parked for good.
         let fate = standing(&frame);
-        retire(Some(shared.lot()), frame, fate);
+        retire(Some(host_state.lot()), frame, fate);
     }
 }
 
@@ -477,7 +477,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
         if self.slot.view.is_some() {
             return Err(invalid(op, "a view exists already"));
         }
-        self.parts.shared.mark_used();
+        self.parts.host_state.mark_used();
         // SAFETY: `[UI-thread & (Initialized | Connected)]`; the name is NUL-terminated and lives for the call.
         let raw = unsafe { self.controller.createView(c"editor".as_ptr()) };
         // SAFETY: the controller gives a reference the caller releases; null is "no view".
@@ -488,7 +488,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
                 "the plugin has no editor view",
             ));
         };
-        let shared = self.parts.shared;
+        let host_state = self.parts.host_state;
         let main = self.parts.main;
         let core = Core {
             view: view.as_ptr() as usize,
@@ -506,7 +506,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
                 tables: tables.clone(),
                 owner: crate::ext::run_loop::Owner::View(serial),
             });
-        let frame = match shared.lot().take::<PinnedWrapper<Frame>>() {
+        let frame = match host_state.lot().take::<PinnedWrapper<Frame>>() {
             Some(frame) => {
                 match frame.rearm(
                     main,
@@ -517,14 +517,14 @@ impl<'a, C: Main> PluginGui<'a, C> {
                     Ok(()) => frame,
                     Err(_) => {
                         let fate = standing(&frame);
-                        retire(Some(shared.lot()), frame, fate);
+                        retire(Some(host_state.lot()), frame, fate);
                         return Err(Error::malformed(op, "a parked frame was busy"));
                     }
                 }
             }
             None => Frame::new(
-                shared,
-                shared.main,
+                host_state,
+                host_state.main,
                 core,
                 #[cfg(target_os = "linux")]
                 run,
@@ -539,11 +539,11 @@ impl<'a, C: Main> PluginGui<'a, C> {
         if read(r) != Reading::Ok {
             frame.end(main);
             let fate = standing(&frame);
-            retire(Some(shared.lot()), frame, fate);
+            retire(Some(host_state.lot()), frame, fate);
             return Err(refusal(op, r, "the plugin refused the view's frame"));
         }
         let address = view.as_ptr() as usize;
-        let _ = self.parts.edits.with(shared, |s| s.view = address);
+        let _ = self.parts.edits.with(host_state, |s| s.view = address);
         self.slot.view = Some(ViewState {
             view,
             frame,
@@ -559,7 +559,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
     /// there is no view. The next [`create_editor`](Self::create_editor) makes another.
     pub fn destroy(&mut self) {
         self.slot
-            .end(self.parts.shared, self.parts.edits, self.parts.main);
+            .end(self.parts.host_state, self.parts.edits, self.parts.main);
     }
 
     /// Whether the view can be attached to a window of `platform` (`isPlatformTypeSupported`); false when

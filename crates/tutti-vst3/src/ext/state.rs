@@ -155,7 +155,7 @@ pub struct PluginState<'a, C> {
 impl<C> fmt::Debug for PluginState<'_, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PluginState")
-            .field("plugin", &self.parts.shared.id)
+            .field("plugin", &self.parts.host_state.id)
             .field("context", &self.context)
             .finish_non_exhaustive()
     }
@@ -307,7 +307,7 @@ impl<'a, C: Main> PluginState<'a, C> {
         };
         let stream = StreamHandle::writer(
             self.parts.main.thread(),
-            Some(Arc::clone(self.parts.shared)),
+            Some(Arc::clone(self.parts.host_state)),
             self.context.as_ref(),
         );
         let raw = stream.as_ptr();
@@ -420,10 +420,10 @@ impl<'a, C: Main> PluginState<'a, C> {
         let stream = StreamHandle::reader(
             bytes,
             self.parts.main.thread(),
-            Some(Arc::clone(self.parts.shared)),
+            Some(Arc::clone(self.parts.host_state)),
             self.context.as_ref(),
         );
-        self.parts.shared.mark_used();
+        self.parts.host_state.mark_used();
         let answer = call(stream.as_ptr());
         let bytes = stream.finish(op)?;
         ok_or_not_implemented(op, answer, refused)?;

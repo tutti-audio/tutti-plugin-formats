@@ -38,8 +38,8 @@ use crate::ext::data_exchange::{
     MAX_BLOCKS, MAX_QUEUES,
 };
 use crate::host::Changed;
+use crate::host_state::{HostState, Word};
 use crate::main_cell::MainCell;
-use crate::shared::{Shared, Word};
 
 mod flow;
 mod table;
@@ -235,7 +235,7 @@ impl Queue {
 
 /// One plugin instance's data-exchange host: the table of its open queues and the rules of its four calls.
 pub(crate) struct Exchange {
-    shared: Arc<Shared>,
+    host_state: Arc<HostState>,
     limit: DataExchangeLimit,
     table: Table<Arc<Queue>>,
     /// The plugin is activated: it may not open or close a queue.
@@ -249,7 +249,7 @@ pub(crate) struct Exchange {
 impl Exchange {
     /// An exchange with room for `limit.queues` queues, or none (`None`: the app did not offer it).
     pub(crate) fn new(
-        shared: Arc<Shared>,
+        host_state: Arc<HostState>,
         main: MainThreadId,
         offered: Option<DataExchangeLimit>,
     ) -> Self {
@@ -260,7 +260,7 @@ impl Exchange {
             0
         };
         Self {
-            shared,
+            host_state,
             limit,
             table: Table::new(slots),
             offered: offered.is_some(),
@@ -277,7 +277,9 @@ impl Exchange {
     /// Records the plugin's receiver, once the controller is known: `openQueue` is answered from here on.
     pub(crate) fn arm(&self, receiver: ComPtr<IDataExchangeReceiver>) {
         let target = Receiver(receiver);
-        let _ = self.target.with(&self.shared, |slot| *slot = Some(target));
+        let _ = self
+            .target
+            .with(&self.host_state, |slot| *slot = Some(target));
     }
 
     /// Sets whether the plugin is activated.
@@ -286,12 +288,12 @@ impl Exchange {
     }
 
     fn malformed(&self, answer: tresult) -> tresult {
-        self.shared.malformed_data.add(1);
+        self.host_state.malformed_data.add(1);
         answer
     }
 
     fn refused(&self, answer: tresult) -> tresult {
-        self.shared.refused_data.add(1);
+        self.host_state.refused_data.add(1);
         answer
     }
 
@@ -309,8 +311,8 @@ impl Exchange {
         user_context: u32,
         out_id: *mut u32,
     ) -> tresult {
-        if !self.shared.is_main_context() {
-            self.shared.refuse_thread();
+        if !self.host_state.is_main_context() {
+            self.host_state.refuse_thread();
             return kResultFalse;
         }
         if out_id.is_null() {
@@ -319,7 +321,7 @@ impl Exchange {
         if self.active.load(Ordering::SeqCst) {
             return self.refused(kResultFalse);
         }
-        let Some(Some(receiver)) = self.target.with(&self.shared, |target| {
+        let Some(Some(receiver)) = self.target.with(&self.host_state, |target| {
             target.as_ref().map(|t| Receiver(t.0.clone()))
         }) else {
             return self.refused(kInvalidArgument);
@@ -396,8 +398,8 @@ impl Exchange {
 
     /// `closeQueue`.
     pub(crate) fn close(&self, queue_id: u32) -> tresult {
-        if !self.shared.is_main_context() {
-            self.shared.refuse_thread();
+        if !self.host_state.is_main_context() {
+            self.host_state.refuse_thread();
             return kResultFalse;
         }
         if self.active.load(Ordering::SeqCst) {
@@ -432,8 +434,8 @@ impl Exchange {
     ///
     /// `block` is null or writable.
     pub(crate) unsafe fn lock(&self, queue_id: u32, block: *mut DataExchangeBlock) -> tresult {
-        if !self.shared.is_audio_thread() {
-            self.shared.refuse_thread();
+        if !self.host_state.is_audio_thread() {
+            self.host_state.refuse_thread();
             return kResultFalse;
         }
         if block.is_null() {
@@ -443,7 +445,7 @@ impl Exchange {
             return self.malformed(kInvalidArgument);
         };
         let Some(id) = queue.flow.lock() else {
-            self.shared.data_full.add(Losses::lost(1));
+            self.host_state.data_full.add(Losses::lost(1));
             return kOutOfMemory;
         };
         // SAFETY: `block` is non-null (checked) and the plugin's to write.
@@ -459,8 +461,8 @@ impl Exchange {
 
     /// `freeBlock`: the audio thread's call.
     pub(crate) fn free(&self, queue_id: u32, block_id: u32, send: bool) -> tresult {
-        if !self.shared.is_audio_thread() {
-            self.shared.refuse_thread();
+        if !self.host_state.is_audio_thread() {
+            self.host_state.refuse_thread();
             return kResultFalse;
         }
         let released = {
@@ -475,10 +477,10 @@ impl Exchange {
         }
         if send
             && self
-                .shared
+                .host_state
                 .raise_bits(Word::Changed, Changed::DATA_BLOCKS.bits())
         {
-            self.shared.notify();
+            self.host_state.notify();
         }
         kResultOk
     }

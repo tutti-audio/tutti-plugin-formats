@@ -40,10 +40,10 @@ use crate::exchange::Exchange;
 use crate::host::{
     Changed, HostEvent, HostExtensions, MenuHost, ProgressKind, RestartFlags, system_time,
 };
+use crate::host_state::{HostState, Word};
 use crate::id::{ProgramListId, UnitId, param_id};
 use crate::main_cell::MainCell;
 use crate::parking::{Fate, retire, standing};
-use crate::shared::{Shared, Word};
 use crate::text;
 use crate::tresult::{Reading, read};
 
@@ -94,24 +94,24 @@ pub(crate) enum Item {
 /// it came from the factory's.
 #[derive(Clone, Default)]
 pub(crate) struct Own {
-    shared: Option<Arc<Shared>>,
+    host_state: Option<Arc<HostState>>,
     /// Set when the call that lent the object ends: the object answers a refusal from then on.
     ended: Option<Arc<AtomicBool>>,
 }
 
 impl Own {
-    pub(crate) fn of(shared: &Arc<Shared>) -> Self {
+    pub(crate) fn of(host_state: &Arc<HostState>) -> Self {
         Own {
-            shared: Some(Arc::clone(shared)),
+            host_state: Some(Arc::clone(host_state)),
             ended: None,
         }
     }
 
     /// For an object lent for one call: the `Own` and the flag that ends it.
-    pub(crate) fn lent(shared: Option<&Arc<Shared>>) -> (Self, Arc<AtomicBool>) {
+    pub(crate) fn lent(host_state: Option<&Arc<HostState>>) -> (Self, Arc<AtomicBool>) {
         let ended = Arc::new(AtomicBool::new(false));
         let own = Own {
-            shared: shared.map(Arc::clone),
+            host_state: host_state.map(Arc::clone),
             ended: Some(Arc::clone(&ended)),
         };
         (own, ended)
@@ -125,12 +125,12 @@ impl Own {
         {
             return refusal;
         }
-        if let Some(shared) = &self.shared {
-            if shared.is_realtime() {
-                shared.refuse_thread();
+        if let Some(host_state) = &self.host_state {
+            if host_state.is_realtime() {
+                host_state.refuse_thread();
                 return refusal;
             }
-            return shared.guarded(refusal, body);
+            return host_state.guarded(refusal, body);
         }
         if RealtimeScope::is_inside() {
             return refusal;
@@ -400,17 +400,17 @@ impl Message {
 pub(crate) struct LentMessage {
     object: Option<PinnedWrapper<Message>>,
     ended: Arc<AtomicBool>,
-    shared: Arc<Shared>,
+    host_state: Arc<HostState>,
 }
 
 impl LentMessage {
     pub(crate) fn new(
-        shared: &Arc<Shared>,
+        host_state: &Arc<HostState>,
         id: CString,
         items: impl IntoIterator<Item = (CString, Item)>,
     ) -> Self {
         let items: Vec<(CString, Item)> = items.into_iter().collect();
-        if let Some(object) = shared.lot().take::<PinnedWrapper<Message>>() {
+        if let Some(object) = host_state.lot().take::<PinnedWrapper<Message>>() {
             *object.id.lock() = id;
             match &object.attributes {
                 Held::Pinned(a) => a.replace(items),
@@ -425,10 +425,10 @@ impl LentMessage {
             return Self {
                 object: Some(object),
                 ended,
-                shared: Arc::clone(shared),
+                host_state: Arc::clone(host_state),
             };
         }
-        let (own, ended) = Own::lent(Some(shared));
+        let (own, ended) = Own::lent(Some(host_state));
         let message = Message {
             id: Mutex::new_initialized(id),
             attributes: Held::Pinned(PinnedWrapper::new(Attributes::new(own.clone()))),
@@ -440,7 +440,7 @@ impl LentMessage {
         Self {
             object: Some(PinnedWrapper::new(message)),
             ended,
-            shared: Arc::clone(shared),
+            host_state: Arc::clone(host_state),
         }
     }
 
@@ -457,7 +457,7 @@ impl Drop for LentMessage {
         self.ended.store(true, Ordering::Release);
         if let Some(object) = self.object.take() {
             let fate = standing(&object).and(object.attributes.fate());
-            retire(Some(self.shared.lot()), object, fate);
+            retire(Some(self.host_state.lot()), object, fate);
         }
     }
 }
@@ -468,32 +468,32 @@ impl Drop for LentMessage {
 pub(crate) struct LentList {
     object: Option<PinnedWrapper<Attributes>>,
     ended: Arc<AtomicBool>,
-    shared: Arc<Shared>,
+    host_state: Arc<HostState>,
 }
 
 impl LentList {
     pub(crate) fn new(
-        shared: &Arc<Shared>,
+        host_state: &Arc<HostState>,
         items: impl IntoIterator<Item = (CString, Item)>,
     ) -> Self {
         let items: Vec<(CString, Item)> = items.into_iter().collect();
-        if let Some(object) = shared.lot().take::<PinnedWrapper<Attributes>>() {
+        if let Some(object) = host_state.lot().take::<PinnedWrapper<Attributes>>() {
             object.replace(items);
             let ended = object.own.ended.clone().expect("a lent list has its flag");
             ended.store(false, Ordering::Release);
             return Self {
                 object: Some(object),
                 ended,
-                shared: Arc::clone(shared),
+                host_state: Arc::clone(host_state),
             };
         }
-        let (own, ended) = Own::lent(Some(shared));
+        let (own, ended) = Own::lent(Some(host_state));
         let list = Attributes::new(own);
         list.replace(items);
         Self {
             object: Some(PinnedWrapper::new(list)),
             ended,
-            shared: Arc::clone(shared),
+            host_state: Arc::clone(host_state),
         }
     }
 
@@ -516,7 +516,7 @@ impl Drop for LentList {
             if fate == Fate::Reusable {
                 self.ended.store(true, Ordering::Release);
             }
-            retire(Some(self.shared.lot()), object, fate);
+            retire(Some(self.host_state.lot()), object, fate);
         }
     }
 }
@@ -652,7 +652,7 @@ impl Faces for WithExchange {
 /// The context a plugin is initialized with: `IHostApplication`, `IPlugInterfaceSupport`, on Linux
 /// `IRunLoop`, and `IDataExchangeHandler` when the app offered it.
 pub(crate) struct HostContext<F: Faces> {
-    shared: Arc<Shared>,
+    host_state: Arc<HostState>,
     name: String,
     extensions: HostExtensions,
     exchange: Arc<Exchange>,
@@ -663,7 +663,7 @@ pub(crate) struct HostContext<F: Faces> {
 
 impl<F: Faces> HostContext<F> {
     pub(crate) fn new(
-        shared: Arc<Shared>,
+        host_state: Arc<HostState>,
         name: String,
         extensions: HostExtensions,
         exchange: Arc<Exchange>,
@@ -671,8 +671,8 @@ impl<F: Faces> HostContext<F> {
     ) -> Self {
         Self {
             #[cfg(target_os = "linux")]
-            run: MainCell::new(shared.main, run),
-            shared,
+            run: MainCell::new(host_state.main, run),
+            host_state,
             name,
             extensions,
             exchange,
@@ -684,7 +684,7 @@ impl<F: Faces> HostContext<F> {
     pub(crate) fn end(&self) {
         #[cfg(target_os = "linux")]
         {
-            let released = self.run.with(&self.shared, Option::take);
+            let released = self.run.with(&self.host_state, Option::take);
             drop(released);
         }
     }
@@ -719,9 +719,9 @@ impl<F: Faces> tutti_vst3_sys::Steinberg::Linux::IRunLoopTrait for HostContext<F
         handler: *mut tutti_vst3_sys::Steinberg::Linux::IEventHandler,
         fd: tutti_vst3_sys::Steinberg::Linux::FileDescriptor,
     ) -> tresult {
-        self.shared.guarded(kResultFalse, || {
+        self.host_state.guarded(kResultFalse, || {
             // SAFETY: the plugin's handler, null or valid.
-            unsafe { crate::ext::run_loop::register_fd(&self.shared, &self.run, handler, fd) }
+            unsafe { crate::ext::run_loop::register_fd(&self.host_state, &self.run, handler, fd) }
         })
     }
 
@@ -729,9 +729,9 @@ impl<F: Faces> tutti_vst3_sys::Steinberg::Linux::IRunLoopTrait for HostContext<F
         &self,
         handler: *mut tutti_vst3_sys::Steinberg::Linux::IEventHandler,
     ) -> tresult {
-        self.shared.guarded(kResultFalse, || {
+        self.host_state.guarded(kResultFalse, || {
             // SAFETY: as above.
-            unsafe { crate::ext::run_loop::unregister_fd(&self.shared, &self.run, handler) }
+            unsafe { crate::ext::run_loop::unregister_fd(&self.host_state, &self.run, handler) }
         })
     }
 
@@ -740,10 +740,15 @@ impl<F: Faces> tutti_vst3_sys::Steinberg::Linux::IRunLoopTrait for HostContext<F
         handler: *mut tutti_vst3_sys::Steinberg::Linux::ITimerHandler,
         milliseconds: tutti_vst3_sys::Steinberg::Linux::TimerInterval,
     ) -> tresult {
-        self.shared.guarded(kResultFalse, || {
+        self.host_state.guarded(kResultFalse, || {
             // SAFETY: as above.
             unsafe {
-                crate::ext::run_loop::register_timer(&self.shared, &self.run, handler, milliseconds)
+                crate::ext::run_loop::register_timer(
+                    &self.host_state,
+                    &self.run,
+                    handler,
+                    milliseconds,
+                )
             }
         })
     }
@@ -752,16 +757,16 @@ impl<F: Faces> tutti_vst3_sys::Steinberg::Linux::IRunLoopTrait for HostContext<F
         &self,
         handler: *mut tutti_vst3_sys::Steinberg::Linux::ITimerHandler,
     ) -> tresult {
-        self.shared.guarded(kResultFalse, || {
+        self.host_state.guarded(kResultFalse, || {
             // SAFETY: as above.
-            unsafe { crate::ext::run_loop::unregister_timer(&self.shared, &self.run, handler) }
+            unsafe { crate::ext::run_loop::unregister_timer(&self.host_state, &self.run, handler) }
         })
     }
 }
 
 impl<F: Faces> IHostApplicationTrait for HostContext<F> {
     unsafe fn getName(&self, name: *mut String128) -> tresult {
-        self.shared
+        self.host_state
             .guarded(kResultFalse, || write_name(&self.name, name))
     }
 
@@ -771,9 +776,9 @@ impl<F: Faces> IHostApplicationTrait for HostContext<F> {
         iid: *mut TUID,
         obj: *mut *mut c_void,
     ) -> tresult {
-        self.shared.guarded(kResultFalse, || {
-            if !self.shared.is_main_context() || self.shared.is_realtime() {
-                self.shared.refuse_thread();
+        self.host_state.guarded(kResultFalse, || {
+            if !self.host_state.is_main_context() || self.host_state.is_realtime() {
+                self.host_state.refuse_thread();
                 if !obj.is_null() {
                     // SAFETY: non-null, the plugin's.
                     unsafe { obj.write(std::ptr::null_mut()) };
@@ -781,14 +786,14 @@ impl<F: Faces> IHostApplicationTrait for HostContext<F> {
                 return kResultFalse;
             }
             // SAFETY: the plugin's pointers, checked inside.
-            unsafe { create_instance(&Own::of(&self.shared), cid, iid, obj) }
+            unsafe { create_instance(&Own::of(&self.host_state), cid, iid, obj) }
         })
     }
 }
 
 impl<F: Faces> IPlugInterfaceSupportTrait for HostContext<F> {
     unsafe fn isPlugInterfaceSupported(&self, iid: *const TUID) -> tresult {
-        self.shared.guarded(kResultFalse, || {
+        self.host_state.guarded(kResultFalse, || {
             if iid.is_null() {
                 return kInvalidArgument;
             }
@@ -812,7 +817,7 @@ impl<F: Faces> IDataExchangeHandlerTrait for HostContext<F> {
         user_context: uint32,
         out_id: *mut uint32,
     ) -> tresult {
-        self.shared.guarded(kResultFalse, || {
+        self.host_state.guarded(kResultFalse, || {
             // SAFETY: the plugin's pointers; `open` only compares `processor` and checks `out_id`.
             unsafe {
                 self.exchange.open(
@@ -828,12 +833,12 @@ impl<F: Faces> IDataExchangeHandlerTrait for HostContext<F> {
     }
 
     unsafe fn closeQueue(&self, queue_id: uint32) -> tresult {
-        self.shared
+        self.host_state
             .guarded(kResultFalse, || self.exchange.close(queue_id))
     }
 
     unsafe fn lockBlock(&self, queue_id: uint32, block: *mut DataExchangeBlock) -> tresult {
-        self.shared.guarded(kResultFalse, || {
+        self.host_state.guarded(kResultFalse, || {
             // SAFETY: the plugin's `block`, null or writable; `lock` checks it.
             unsafe { self.exchange.lock(queue_id, block) }
         })
@@ -845,7 +850,7 @@ impl<F: Faces> IDataExchangeHandlerTrait for HostContext<F> {
         block_id: uint32,
         send_to_controller: TBool,
     ) -> tresult {
-        self.shared.guarded(kResultFalse, || {
+        self.host_state.guarded(kResultFalse, || {
             self.exchange
                 .free(queue_id, block_id, send_to_controller != 0)
         })
@@ -964,7 +969,7 @@ impl Raised {
     }
 
     /// Replaces the edit carrier's table with `ids`, sorted, and `slack` spare slots.
-    pub(crate) fn reset_edit_ids(&mut self, shared: &Shared, ids: &[u32], slack: usize) {
+    pub(crate) fn reset_edit_ids(&mut self, host_state: &HostState, ids: &[u32], slack: usize) {
         let limit = ids.len() + slack;
         let mut table = Vec::with_capacity(limit);
         table.extend_from_slice(ids);
@@ -974,17 +979,17 @@ impl Raised {
         self.edit_values = values;
         self.edit_limit = limit;
         self.edited = Vec::with_capacity(limit);
-        self.flag(shared);
+        self.flag(host_state);
     }
 
     /// Records whether anything is queued, after a change.
-    fn flag(&self, shared: &Shared) {
-        shared.set_queued(!self.commands.is_empty() || !self.edited.is_empty());
+    fn flag(&self, host_state: &HostState) {
+        host_state.set_queued(!self.commands.is_empty() || !self.edited.is_empty());
     }
 
     /// Queues `event`, or counts it lost. The end of a span goes the way of its start: taken past the limit when the
     /// queue took the start, lost when it lost it.
-    fn push(&mut self, shared: &Shared, event: HostEvent) {
+    fn push(&mut self, host_state: &HostState, event: HostEvent) {
         let room = self.commands.len() < self.command_limit;
         let takes = match side(&event) {
             Side::Start(span) => {
@@ -997,18 +1002,18 @@ impl Raised {
         };
         if takes {
             self.commands.push_back(event);
-            self.flag(shared);
+            self.flag(host_state);
         } else {
-            shared.commands_lost.add(Losses::lost(1));
+            host_state.commands_lost.add(Losses::lost(1));
         }
     }
 
     /// Records an edit of `id`; `false`, counted, for a value out of range or an id the carrier has no slot for.
-    fn edit(&mut self, shared: &Shared, id: u32, value: f64) -> bool {
+    fn edit(&mut self, host_state: &HostState, id: u32, value: f64) -> bool {
         let in_range = (0.0..=1.0).contains(&value);
         let edited = Some(Edited {
             value,
-            after: self.reads + u64::from(!shared.main.is_current()),
+            after: self.reads + u64::from(!host_state.main.is_current()),
         });
         let first = match self.edit_ids.binary_search(&id) {
             Ok(at) if in_range => std::mem::replace(&mut self.edit_values[at], edited).is_none(),
@@ -1018,13 +1023,13 @@ impl Raised {
                 true
             }
             _ => {
-                shared.edits_lost.add(Losses::refused(1));
+                host_state.edits_lost.add(Losses::refused(1));
                 return false;
             }
         };
         if first {
             self.edited.push(id);
-            self.flag(shared);
+            self.flag(host_state);
         }
         true
     }
@@ -1036,16 +1041,16 @@ impl Raised {
     }
 
     /// The oldest queued command, removed from the queue.
-    pub(crate) fn pop_command(&mut self, shared: &Shared) -> Option<HostEvent> {
+    pub(crate) fn pop_command(&mut self, host_state: &HostState) -> Option<HostEvent> {
         self.reads += 1;
         let command = self.commands.pop_front();
-        self.flag(shared);
+        self.flag(host_state);
         command
     }
 
     /// The ready edits since the last take, as `(id, value)` in id order, cleared. The others wait for the commands
     /// before them, which the next [`pop_command`](Self::pop_command) gives.
-    pub(crate) fn take_edits(&mut self, shared: &Shared) -> Vec<(u32, f64)> {
+    pub(crate) fn take_edits(&mut self, host_state: &HostState) -> Vec<(u32, f64)> {
         let mut out = Vec::with_capacity(self.edited.len());
         self.edited.sort_unstable();
         self.edited.retain(|&id| {
@@ -1061,7 +1066,7 @@ impl Raised {
             }
         });
         self.reads += 1;
-        self.flag(shared);
+        self.flag(host_state);
         out
     }
 }
@@ -1094,7 +1099,7 @@ impl MainState {
 }
 
 pub(crate) struct Handler {
-    shared: Arc<Shared>,
+    host_state: Arc<HostState>,
     extensions: HostExtensions,
     pub(crate) state: Arc<MainCell<MainState>>,
     pub(crate) raised: Mutex<Raised>,
@@ -1102,14 +1107,14 @@ pub(crate) struct Handler {
 
 impl Handler {
     pub(crate) fn new(
-        shared: Arc<Shared>,
+        host_state: Arc<HostState>,
         extensions: HostExtensions,
         state: Arc<MainCell<MainState>>,
         commands: usize,
         slack: usize,
     ) -> Self {
         Self {
-            shared,
+            host_state,
             extensions,
             state,
             raised: Mutex::new_initialized(Raised::new(commands, slack)),
@@ -1119,9 +1124,9 @@ impl Handler {
     /// Runs `f` on the main-only state under the guard, and wakes the app when it answers `kResultOk`; `refusal` when
     /// it cannot run. The wake runs inside too, so that a plugin the app drops from it is not torn down under its call.
     fn on_main(&self, refusal: tresult, f: impl FnOnce(&mut MainState) -> tresult) -> tresult {
-        self.shared.guarded(refusal, || {
+        self.host_state.guarded(refusal, || {
             self.state
-                .with(&self.shared, |st| self.woken(f(st)))
+                .with(&self.host_state, |st| self.woken(f(st)))
                 .unwrap_or(refusal)
         })
     }
@@ -1129,9 +1134,9 @@ impl Handler {
     /// Runs `f` under the guard on any thread but a realtime one. The header asks for the UI thread, and a JUCE plugin
     /// with no editor open on Linux calls from a thread it runs its messages on.
     fn off_realtime(&self, f: impl FnOnce() -> tresult) -> tresult {
-        self.shared.guarded(kResultFalse, || {
-            if self.shared.is_realtime() {
-                self.shared.refuse_thread();
+        self.host_state.guarded(kResultFalse, || {
+            if self.host_state.is_realtime() {
+                self.host_state.refuse_thread();
                 return kResultFalse;
             }
             f()
@@ -1141,7 +1146,7 @@ impl Handler {
     /// Runs `f` on what the plugin raised, from any thread but a realtime one, and wakes the app when it answers `kResultOk`.
     fn record(&self, f: impl FnOnce(&mut Raised) -> tresult) -> tresult {
         self.off_realtime(|| {
-            if self.shared.main.is_current() {
+            if self.host_state.main.is_current() {
                 return self.on_main(kResultFalse, |_| f(&mut self.raised.lock()));
             }
             let answer = f(&mut self.raised.lock());
@@ -1152,7 +1157,7 @@ impl Handler {
     /// Queues `event`, from any thread but a realtime one.
     fn command(&self, event: HostEvent) -> tresult {
         self.record(|raised| {
-            raised.push(&self.shared, event);
+            raised.push(&self.host_state, event);
             kResultOk
         })
     }
@@ -1160,15 +1165,15 @@ impl Handler {
     /// Raises `bits`, from any thread but a realtime one.
     fn raise(&self, word: Word, bits: u32) -> tresult {
         let raise = || {
-            self.wake(self.shared.raise_bits(word, bits));
+            self.wake(self.host_state.raise_bits(word, bits));
             kResultOk
         };
         self.off_realtime(|| {
-            if self.shared.main.is_current() {
+            if self.host_state.main.is_current() {
                 // Inside the state for the wake, as `on_main`.
                 return self
                     .state
-                    .with(&self.shared, |_| raise())
+                    .with(&self.host_state, |_| raise())
                     .unwrap_or(kResultFalse);
             }
             raise()
@@ -1178,7 +1183,7 @@ impl Handler {
     /// `answer`, after a wake when it is `kResultOk`.
     fn woken(&self, answer: tresult) -> tresult {
         if answer == kResultOk {
-            self.wake(self.shared.wake_due());
+            self.wake(self.host_state.wake_due());
         }
         answer
     }
@@ -1189,13 +1194,13 @@ impl Handler {
 
     /// Whether the app is setting `id` right now, on this thread.
     fn is_setting(&self, id: u32) -> bool {
-        self.shared.is_main_context()
-            && self.state.with(&self.shared, |st| st.setting.get()) == Some(Some(id))
+        self.host_state.is_main_context()
+            && self.state.with(&self.host_state, |st| st.setting.get()) == Some(Some(id))
     }
 
     fn wake(&self, due: bool) {
         if due {
-            self.shared.notify();
+            self.host_state.notify();
         }
     }
 }
@@ -1230,7 +1235,7 @@ impl IComponentHandlerTrait for Handler {
             return kResultOk;
         }
         self.record(|raised| {
-            if raised.edit(&self.shared, id, value) {
+            if raised.edit(&self.host_state, id, value) {
                 kResultOk
             } else {
                 kInvalidArgument
@@ -1244,7 +1249,7 @@ impl IComponentHandlerTrait for Handler {
         };
         self.record(|raised| {
             let last = raised.last(id).and_then(Normalized::new);
-            raised.push(&self.shared, HostEvent::EndEdit { id: pid, last });
+            raised.push(&self.host_state, HostEvent::EndEdit { id: pid, last });
             kResultOk
         })
     }
@@ -1306,7 +1311,7 @@ impl IComponentHandler3Trait for Handler {
         view: *mut IPlugView,
         param: *const ParamID,
     ) -> *mut tutti_vst3_sys::Steinberg::Vst::IContextMenu {
-        self.shared.guarded(std::ptr::null_mut(), || {
+        self.host_state.guarded(std::ptr::null_mut(), || {
             if !self
                 .extensions
                 .contains(HostExtensions::COMPONENT_HANDLER_3)
@@ -1322,9 +1327,9 @@ impl IComponentHandler3Trait for Handler {
                     None => return std::ptr::null_mut(),
                 }
             };
-            let shared = &self.shared;
+            let host_state = &self.host_state;
             self.state
-                .with(shared, |s| {
+                .with(host_state, |s| {
                     // Only the view the binding made may ask (or the whole instance, with a null view).
                     if !view.is_null() && view as usize != s.view {
                         return std::ptr::null_mut();
@@ -1333,18 +1338,18 @@ impl IComponentHandler3Trait for Handler {
                         return std::ptr::null_mut();
                     };
                     let Ok(mut host) = host.try_borrow_mut() else {
-                        shared.refuse_borrowed();
+                        host_state.refuse_borrowed();
                         return std::ptr::null_mut();
                     };
-                    let Some(builder) = host.create_menu(shared.id, param) else {
+                    let Some(builder) = host.create_menu(host_state.id, param) else {
                         return std::ptr::null_mut();
                     };
                     drop(host);
                     s.menus.make(
-                        shared,
-                        shared.main,
+                        host_state,
+                        host_state.main,
                         Arc::downgrade(&self.state),
-                        crate::menu::MenuState::new(shared, builder),
+                        crate::menu::MenuState::new(host_state, builder),
                     )
                 })
                 .unwrap_or(std::ptr::null_mut())
@@ -1378,7 +1383,7 @@ impl IComponentHandlerBusActivationTrait for Handler {
                 return kInvalidArgument;
             };
             self.raised.lock().push(
-                &self.shared,
+                &self.host_state,
                 HostEvent::RequestBusActivation {
                     media,
                     direction,
@@ -1423,7 +1428,7 @@ impl IProgressTrait for Handler {
             // SAFETY: non-null, the plugin's.
             unsafe { out_id.write(id) };
             self.raised.lock().push(
-                &self.shared,
+                &self.host_state,
                 HostEvent::ProgressStart {
                     id,
                     kind,
@@ -1442,11 +1447,11 @@ impl IProgressTrait for Handler {
             Some(value) => {
                 self.raised
                     .lock()
-                    .push(&self.shared, HostEvent::ProgressUpdate { id, value });
+                    .push(&self.host_state, HostEvent::ProgressUpdate { id, value });
                 kResultOk
             }
             None => {
-                self.shared.edits_lost.add(Losses::refused(1));
+                self.host_state.edits_lost.add(Losses::refused(1));
                 kInvalidArgument
             }
         })
@@ -1459,7 +1464,7 @@ impl IProgressTrait for Handler {
         self.on_main(kResultFalse, |_| {
             self.raised
                 .lock()
-                .push(&self.shared, HostEvent::ProgressFinish { id });
+                .push(&self.host_state, HostEvent::ProgressFinish { id });
             kResultOk
         })
     }
@@ -1470,9 +1475,9 @@ impl IComponentHandlerSystemTimeTrait for Handler {
         if !self.offered(HostExtensions::SYSTEM_TIME) {
             return kNotImplemented;
         }
-        self.shared.guarded(kResultFalse, || {
-            if !self.shared.is_main_context() {
-                self.shared.refuse_thread();
+        self.host_state.guarded(kResultFalse, || {
+            if !self.host_state.is_main_context() {
+                self.host_state.refuse_thread();
                 return kResultFalse;
             }
             if out.is_null() {
@@ -1492,7 +1497,7 @@ impl IUnitHandlerTrait for Handler {
         }
         self.on_main(kResultFalse, |_| match UnitId::new(unit) {
             Some(unit) => {
-                let due = self.shared.store_unit(unit);
+                let due = self.host_state.store_unit(unit);
                 self.wake(due);
                 kResultOk
             }
@@ -1515,11 +1520,12 @@ impl IUnitHandlerTrait for Handler {
                     Err(_) => return kInvalidArgument,
                 },
             };
-            self.raised
-                .lock()
-                .push(&self.shared, HostEvent::ProgramListChange { list, program });
+            self.raised.lock().push(
+                &self.host_state,
+                HostEvent::ProgramListChange { list, program },
+            );
             let due = self
-                .shared
+                .host_state
                 .raise_bits(Word::Changed, Changed::PROGRAM_LIST.bits());
             self.wake(due);
             kResultOk
@@ -1534,7 +1540,7 @@ impl IUnitHandler2Trait for Handler {
         }
         self.on_main(kResultFalse, |_| {
             let due = self
-                .shared
+                .host_state
                 .raise_bits(Word::Changed, Changed::UNIT_BY_BUS.bits());
             self.wake(due);
             kResultOk
@@ -1552,19 +1558,19 @@ struct ProxyState {
 /// Sits between the two components: the plugin sees the proxy, never the other component, so the binding can
 /// refuse a message from the wrong thread.
 pub(crate) struct ConnectionProxy {
-    shared: Arc<Shared>,
+    host_state: Arc<HostState>,
     state: MainCell<ProxyState>,
 }
 
 impl ConnectionProxy {
     pub(crate) fn new(
         main: MainThreadId,
-        shared: Arc<Shared>,
+        host_state: Arc<HostState>,
         src: ComPtr<IConnectionPoint>,
     ) -> ComWrapper<ConnectionProxy> {
         ComWrapper::new(ConnectionProxy {
             state: MainCell::new(main, ProxyState { src, dst: None }),
-            shared,
+            host_state,
         })
     }
 
@@ -1579,7 +1585,7 @@ impl ConnectionProxy {
         let _ = main;
         // The destination is stored before `src.connect(this)`, and the cell is released before the call: a
         // plugin whose `connect` answers through this proxy (the SDK's own does) finds it free.
-        let Some(src) = self.state.with(&self.shared, |s| {
+        let Some(src) = self.state.with(&self.host_state, |s| {
             if s.dst.is_some() {
                 return None;
             }
@@ -1594,7 +1600,7 @@ impl ConnectionProxy {
         // SAFETY: `this` is the proxy's own live face; `src` is the plugin's connection point.
         let r = unsafe { src.connect(this) };
         if read(r) != Reading::Ok {
-            let _ = self.state.with(&self.shared, |s| s.dst = None);
+            let _ = self.state.with(&self.host_state, |s| s.dst = None);
         }
         r
     }
@@ -1603,7 +1609,7 @@ impl ConnectionProxy {
     pub(crate) fn unlink(&self, this: *mut IConnectionPoint) {
         let src = self
             .state
-            .with(&self.shared, |s| s.dst.take().map(|_| s.src.clone()))
+            .with(&self.host_state, |s| s.dst.take().map(|_| s.src.clone()))
             .flatten();
         if let Some(src) = src {
             // SAFETY: as in `link`.
@@ -1630,10 +1636,10 @@ impl IConnectionPointTrait for ConnectionProxy {
     }
 
     unsafe fn notify(&self, message: *mut IMessage) -> tresult {
-        self.shared.guarded(kResultFalse, || {
+        self.host_state.guarded(kResultFalse, || {
             // The destination is cloned out of the cell and the cell released before the call: a plugin that
             // answers from inside its `notify` through this proxy finds it free.
-            let Some(Some(dst)) = self.state.with(&self.shared, |s| s.dst.clone()) else {
+            let Some(Some(dst)) = self.state.with(&self.host_state, |s| s.dst.clone()) else {
                 return kResultFalse;
             };
             // SAFETY: `message` is the plugin's, valid for the call.

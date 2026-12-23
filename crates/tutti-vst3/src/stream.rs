@@ -20,8 +20,8 @@ use tutti_vst3_sys::{Class, PinnedWrapper};
 use crate::callbacks::{Attributes, Own};
 use crate::error::{Call, Error, ErrorKind};
 use crate::ext::state::{MAX_BLOB_LEN, StateContext};
+use crate::host_state::HostState;
 use crate::parking::{retire, standing};
-use crate::shared::Shared;
 use crate::text;
 
 #[derive(Debug)]
@@ -53,7 +53,7 @@ struct Core {
     direction: Direction,
     /// The only thread the stream answers on, whether or not an instance's counters watch it.
     main: MainThreadId,
-    shared: Option<Arc<Shared>>,
+    host_state: Option<Arc<HostState>>,
 }
 
 impl Core {
@@ -69,8 +69,8 @@ impl Core {
             return true;
         }
         if !self.main.is_current() {
-            if let Some(shared) = &self.shared {
-                shared.refuse_thread();
+            if let Some(host_state) = &self.host_state {
+                host_state.refuse_thread();
             }
             self.foreign.store(true, Ordering::Release);
             return true;
@@ -301,7 +301,7 @@ impl StreamHandle {
         bytes: Vec<u8>,
         direction: Direction,
         main: MainThreadId,
-        shared: Option<Arc<Shared>>,
+        host_state: Option<Arc<HostState>>,
         context: Option<&StateContext>,
     ) -> Self {
         let core = Arc::new(Core {
@@ -311,9 +311,9 @@ impl StreamHandle {
             io: Mutex::new_initialized(Cursor::new(bytes)),
             direction,
             main,
-            shared: shared.clone(),
+            host_state: host_state.clone(),
         });
-        let lot = shared.as_ref().map(|s| s.lot());
+        let lot = host_state.as_ref().map(|s| s.lot());
         let (object, ended) = match context {
             None => {
                 let object = match lot.and_then(|l| l.take::<PinnedWrapper<Stream<Plain>>>()) {
@@ -342,7 +342,7 @@ impl StreamHandle {
                         parked
                     }
                     None => {
-                        let (own, ended) = Own::lent(shared.as_ref());
+                        let (own, ended) = Own::lent(host_state.as_ref());
                         let attributes = PinnedWrapper::new(Attributes::new(own));
                         for (key, item) in items {
                             attributes.insert(key, item);
@@ -371,20 +371,20 @@ impl StreamHandle {
     /// A stream the plugin writes into; [`finish`](Self::finish) returns what it wrote.
     pub(crate) fn writer(
         main: MainThreadId,
-        shared: Option<Arc<Shared>>,
+        host_state: Option<Arc<HostState>>,
         context: Option<&StateContext>,
     ) -> Self {
-        Self::new(Vec::new(), Direction::Save, main, shared, context)
+        Self::new(Vec::new(), Direction::Save, main, host_state, context)
     }
 
     /// A stream the plugin reads `bytes` from; [`finish`](Self::finish) returns them.
     pub(crate) fn reader(
         bytes: Vec<u8>,
         main: MainThreadId,
-        shared: Option<Arc<Shared>>,
+        host_state: Option<Arc<HostState>>,
         context: Option<&StateContext>,
     ) -> Self {
-        Self::new(bytes, Direction::Load, main, shared, context)
+        Self::new(bytes, Direction::Load, main, host_state, context)
     }
 
     /// The `IBStream` the plugin is given; valid while the handle lives.
@@ -429,7 +429,7 @@ impl StreamHandle {
 impl Drop for StreamHandle {
     fn drop(&mut self) {
         drop(self.end());
-        let lot = self.core.shared.as_ref().map(|s| Arc::clone(s.lot()));
+        let lot = self.core.host_state.as_ref().map(|s| Arc::clone(s.lot()));
         match self.object.take() {
             Some(Object::Plain(o)) => {
                 let fate = standing(&o);

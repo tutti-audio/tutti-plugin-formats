@@ -23,11 +23,11 @@ use tutti_vst3_sys::{Class, PinnedWrapper};
 use crate::events::BlockCapacity;
 use crate::events::Event as PubEvent;
 use crate::events::codec::{self, Arena, Payload, PlainEvent, Refusal};
+use crate::host_state::HostState;
 use crate::param_changes::{ParamPoint, ParamQueue};
 use crate::parking::{Fate, retire, standing};
 use crate::process::{OutChanges, OutEvents};
 use crate::role_token::BlockOpen;
-use crate::shared::Shared;
 use tutti_units::Normalized;
 
 /// The gate and the thread check every process-time object shares.
@@ -36,17 +36,17 @@ pub(crate) struct Gate {
     frames: AtomicU32,
     want_events: std::sync::atomic::AtomicBool,
     want_changes: std::sync::atomic::AtomicBool,
-    shared: Arc<Shared>,
+    host_state: Arc<HostState>,
 }
 
 impl Gate {
-    fn new(shared: Arc<Shared>) -> Arc<Self> {
+    fn new(host_state: Arc<HostState>) -> Arc<Self> {
         Arc::new(Self {
             open: BlockOpen::new(),
             frames: AtomicU32::new(0),
             want_events: std::sync::atomic::AtomicBool::new(false),
             want_changes: std::sync::atomic::AtomicBool::new(false),
-            shared,
+            host_state,
         })
     }
 
@@ -56,8 +56,8 @@ impl Gate {
         if !self.open.get() {
             return false;
         }
-        if !self.shared.is_audio_thread() {
-            self.shared.refuse_thread();
+        if !self.host_state.is_audio_thread() {
+            self.host_state.refuse_thread();
             return false;
         }
         true
@@ -518,7 +518,7 @@ pub(crate) struct Bundle {
 /// above it the set is kept until the module unloads and never reused.
 pub(crate) struct Scratch {
     bundle: Option<Bundle>,
-    shared: Arc<Shared>,
+    host_state: Arc<HostState>,
 }
 
 impl std::ops::Deref for Scratch {
@@ -534,14 +534,14 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         if let Some(bundle) = self.bundle.take() {
             let fate = bundle.fate();
-            retire(Some(self.shared.lot()), bundle, fate);
+            retire(Some(self.host_state.lot()), bundle, fate);
         }
     }
 }
 
 impl Scratch {
     pub(crate) fn new(
-        shared: Arc<Shared>,
+        host_state: Arc<HostState>,
         input: BlockCapacity,
         output: BlockCapacity,
         event_in: &[u32],
@@ -553,13 +553,13 @@ impl Scratch {
             event_in: event_in.into(),
             event_out: event_out.into(),
         };
-        let bundle = match shared.lot().take_if::<Bundle>(|b| b.shape == shape) {
+        let bundle = match host_state.lot().take_if::<Bundle>(|b| b.shape == shape) {
             Some(parked) => parked,
-            None => Bundle::build(&shared, shape),
+            None => Bundle::build(&host_state, shape),
         };
         Self {
             bundle: Some(bundle),
-            shared,
+            host_state,
         }
     }
 }
@@ -581,7 +581,7 @@ impl Bundle {
         .fold(Fate::Reusable, Fate::and)
     }
 
-    fn build(shared: &Arc<Shared>, shape: Shape) -> Self {
+    fn build(host_state: &Arc<HostState>, shape: Shape) -> Self {
         let Shape {
             input,
             output,
@@ -589,7 +589,7 @@ impl Bundle {
             event_out,
         } = &shape;
         let (input, output) = (*input, *output);
-        let gate = Gate::new(Arc::clone(shared));
+        let gate = Gate::new(Arc::clone(host_state));
         let refused_events = Arc::new(SharedCounter::new());
         let refused_changes = Arc::new(SharedCounter::new());
         let queues_in = (0..input.changes.queues)

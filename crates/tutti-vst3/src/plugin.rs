@@ -55,12 +55,12 @@ use crate::ext::unit::{PluginProgramData, PluginUnitData, PluginUnits};
 use crate::ext::walk::{Source, walk_type};
 use crate::factory::{ClassInfo, Factory};
 use crate::host::{Host, HostEvent, Notices};
+use crate::host_state::HostState;
 use crate::id::{ClassId, InterfaceId, MAX_PARAM_ID, SpeakerMask};
 use crate::main_cell::MainCell;
 use crate::module::{Module, drain_pending};
 use crate::objects::{Fit, Scratch};
 use crate::process::{OutChanges, OutEvents, Process, ProcessMode, ProcessSetup, Tail};
-use crate::shared::Shared;
 use crate::stream::StreamHandle;
 use crate::text;
 use crate::tresult::{Reading, only_ok, read, refusal};
@@ -217,7 +217,7 @@ unsafe impl Send for RoleState {}
 
 pub(crate) struct Role {
     plugin: PluginPtr,
-    shared: Arc<Shared>,
+    host_state: Arc<HostState>,
     layout: Layout,
     setup: ProcessSetup,
     width: FloatWidth,
@@ -257,7 +257,7 @@ struct Proxies {
 }
 
 struct Inner {
-    shared: Arc<Shared>,
+    host_state: Arc<HostState>,
     class: ClassInfo,
     main: MainThreadMarker,
     component: Option<ComPtr<IComponent>>,
@@ -297,7 +297,7 @@ pub struct Plugin<S: State = Inactive> {
 impl<S: State> fmt::Debug for Plugin<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Plugin")
-            .field("id", &self.inner.shared.id)
+            .field("id", &self.inner.host_state.id)
             .field("active", &self.inner.role.is_some())
             .finish()
     }
@@ -360,12 +360,12 @@ pub(crate) fn create(
             ),
             _ => error,
         })?;
-    let shared = Arc::new(Shared::new(
+    let host_state = Arc::new(HostState::new(
         InstanceId::next(),
         factory.main.thread(),
         host.notify.clone(),
     ));
-    factory.module.data.adopt(Arc::clone(shared.lot()));
+    factory.module.data.adopt(Arc::clone(host_state.lot()));
     let component = factory.raw_create::<IComponent>(class)?;
     let processor = component.cast::<IAudioProcessor>().ok_or_else(|| {
         creating(
@@ -410,13 +410,13 @@ pub(crate) fn create(
         .extensions
         .contains(crate::host::HostExtensions::DATA_EXCHANGE);
     let exchange = Arc::new(Exchange::new(
-        Arc::clone(&shared),
+        Arc::clone(&host_state),
         factory.main.thread(),
         offered.then_some(host.data_exchange_limit),
     ));
     let context: Box<dyn ContextObject> = if offered {
         Box::new(ComWrapper::new(HostContext::<WithExchange>::new(
-            Arc::clone(&shared),
+            Arc::clone(&host_state),
             host.name.clone(),
             host.extensions,
             Arc::clone(&exchange),
@@ -428,7 +428,7 @@ pub(crate) fn create(
         )))
     } else {
         Box::new(ComWrapper::new(HostContext::<Plain>::new(
-            Arc::clone(&shared),
+            Arc::clone(&host_state),
             host.name.clone(),
             host.extensions,
             Arc::clone(&exchange),
@@ -440,7 +440,7 @@ pub(crate) fn create(
         )))
     };
     let handler = ComWrapper::new(Handler::new(
-        Arc::clone(&shared),
+        Arc::clone(&host_state),
         host.extensions,
         Arc::clone(&state),
         host.command_capacity,
@@ -468,7 +468,7 @@ pub(crate) fn create(
     }
 
     let mut inner = Box::new(Inner {
-        shared: Arc::clone(&shared),
+        host_state: Arc::clone(&host_state),
         class: class_info,
         main: factory.main,
         component: Some(component),
@@ -568,7 +568,7 @@ impl Inner {
             self.handler
                 .raised
                 .lock()
-                .reset_edit_ids(&self.shared, &ids, host.edit_capacity);
+                .reset_edit_ids(&self.host_state, &ids, host.edit_capacity);
             if let Some(handler) = self
                 .handler
                 .as_com_ref::<tutti_vst3_sys::Steinberg::Vst::IComponentHandler>()
@@ -605,14 +605,14 @@ impl Inner {
         controller: &ComPtr<IEditController>,
     ) {
         let main = self.main.thread();
-        let stream = StreamHandle::writer(main, Some(Arc::clone(&self.shared)), None);
+        let stream = StreamHandle::writer(main, Some(Arc::clone(&self.host_state)), None);
         // SAFETY: `[UI-thread & Connected]`; the stream lives for the length of the call.
         let saved = read(unsafe { component.getState(stream.as_ptr()) }) == Reading::Ok;
         let bytes = match stream.finish(Call::CreatePlugin) {
             Ok(bytes) if saved && !bytes.is_empty() => bytes,
             _ => return,
         };
-        let stream = StreamHandle::reader(bytes, main, Some(Arc::clone(&self.shared)), None);
+        let stream = StreamHandle::reader(bytes, main, Some(Arc::clone(&self.host_state)), None);
         // SAFETY: as above.
         unsafe { controller.setComponentState(stream.as_ptr()) };
     }
@@ -636,8 +636,10 @@ impl Inner {
             )
         })?;
         let main = self.main.thread();
-        let proxy_c = ConnectionProxy::new(main, Arc::clone(&self.shared), component_cp.clone());
-        let proxy_k = ConnectionProxy::new(main, Arc::clone(&self.shared), controller_cp.clone());
+        let proxy_c =
+            ConnectionProxy::new(main, Arc::clone(&self.host_state), component_cp.clone());
+        let proxy_k =
+            ConnectionProxy::new(main, Arc::clone(&self.host_state), controller_cp.clone());
         let face = |w: &ComWrapper<ConnectionProxy>| {
             w.as_com_ref::<IConnectionPoint>()
                 .map(|r| r.as_ptr())
@@ -673,14 +675,14 @@ impl Inner {
     /// on a separate controller, both released, the main-only payloads taken.
     fn destroy(&mut self) {
         // The view first: it never outlives its controller, and its plugin calls the frame until it ends.
-        self.gui.end(&self.shared, &self.state, self.main);
+        self.gui.end(&self.host_state, &self.state, self.main);
         // The menus the plugin was lent end with the view: their targets are plugin objects, released before
         // the controller that made them is terminated.
         let menus = self
             .state
-            .with(&self.shared, |s| std::mem::take(&mut s.menus));
+            .with(&self.host_state, |s| std::mem::take(&mut s.menus));
         if let Some(mut menus) = menus {
-            menus.end_all(&self.shared, self.main);
+            menus.end_all(&self.host_state, self.main);
         }
         // A queue the plugin left open is closed here, without a word to its receiver: the plugin objects are
         // about to be terminated.
@@ -715,16 +717,16 @@ impl Inner {
         }
         // The handlers the plugin registered are released before the plugin objects are.
         #[cfg(target_os = "linux")]
-        crate::ext::run_loop::end_all(&self.shared, &self.run);
+        crate::ext::run_loop::end_all(&self.host_state, &self.run);
         // The context stays referenced by the plugin, which may still call it: it refuses from here, so a
         // registration made while the plugin objects are released leaves nothing behind.
         self._context.end();
         self.processor = None;
         self.component = None;
         if let Some(mut state) = self.state.take(self.main) {
-            state.menus.end_all(&self.shared, self.main);
+            state.menus.end_all(&self.host_state, self.main);
         }
-        self.shared.drain_panics();
+        self.host_state.drain_panics();
     }
 
     fn deactivate(
@@ -742,7 +744,7 @@ impl Inner {
                 "the audio-thread role is held",
             )
         };
-        if self.shared.holds_via_enter() {
+        if self.host_state.holds_via_enter() {
             // This thread forgot an `AudioThread`: waiting for it could never end.
             return Err(busy());
         }
@@ -754,16 +756,16 @@ impl Inner {
         // `gone` first: no `enter` gets in from here on. The role is held only to stop processing, which is
         // `[processing-thread]`; `setActive(false)` is `[UI-thread]` and runs with none held.
         state.gone = true;
-        self.shared.set_processor_live(false);
+        self.host_state.set_processor_live(false);
         if state.processing {
-            self.shared.hold(false);
+            self.host_state.hold(false);
             // SAFETY: the plugin's own call; this thread holds the role, so it is the processing thread.
             unsafe { role.plugin.com().setProcessing(0) };
             state.processing = false;
-            self.shared.release();
+            self.host_state.release();
         }
         drop(state);
-        role.span.close(self.shared.realtime_totals());
+        role.span.close(self.host_state.realtime_totals());
         // "The host guarantees that all blocks are send before the plug-in is deactivated": no block is
         // running (the role was taken), so what the plugin sent is delivered now, on this thread, and
         // the plugin may close its queues from here on, `setActive(false)` included.
@@ -803,7 +805,7 @@ impl Inner {
             return Ok(None);
         }
         if !wait && let Some(role) = &role {
-            if self.shared.holds_via_enter() {
+            if self.host_state.holds_via_enter() {
                 return Err(self);
             }
             match role.state.try_lock() {
@@ -811,7 +813,7 @@ impl Inner {
                 None => return Err(self),
             }
         }
-        if wait && self.role.is_some() && self.shared.holds_via_enter() {
+        if wait && self.role.is_some() && self.host_state.holds_via_enter() {
             // This thread holds the role through `enter_on_main_thread` and the plugin was taken out of the `&mut Plugin`
             // that came with it (`mem::replace`, `mem::swap`): waiting for the role could never end, and
             // destroying the instance under a live `AudioThread` would be a use after free. The teardown is
@@ -873,7 +875,7 @@ impl<S: State> Plugin<S> {
     /// The instance's id.
     #[must_use]
     pub fn id(&self) -> InstanceId {
-        self.inner.shared.id
+        self.inner.host_state.id
     }
 
     /// The id of the class the plugin was created from.
@@ -903,19 +905,19 @@ impl<S: State> Plugin<S> {
     /// Every count of the plugin in one value: cumulative except [`Counts::parked_objects`]. See [`Counts`].
     #[must_use]
     pub fn counts(&self) -> Counts {
-        let shared = &self.inner.shared;
+        let host_state = &self.inner.host_state;
         Counts {
-            wrong_thread_calls: shared.misthreaded(),
-            panics: shared.panicked(),
-            busy_calls: shared.refused_while_borrowed(),
-            host_events_lost: shared.commands_lost.get(),
-            menus_lost: shared.menus_lost.get(),
-            edits_lost: shared.edits_lost.get(),
-            view_resizes_lost: shared.view_resizes_lost(),
-            data_requests_lost: Losses::refused(shared.refused_data.get()),
-            data_blocks_lost: shared.data_full.get(),
-            malformed_data_calls: shared.malformed_data.get(),
-            parked_objects: shared.parked_objects(),
+            wrong_thread_calls: host_state.misthreaded(),
+            panics: host_state.panicked(),
+            busy_calls: host_state.refused_while_borrowed(),
+            host_events_lost: host_state.commands_lost.get(),
+            menus_lost: host_state.menus_lost.get(),
+            edits_lost: host_state.edits_lost.get(),
+            view_resizes_lost: host_state.view_resizes_lost(),
+            data_requests_lost: Losses::refused(host_state.refused_data.get()),
+            data_blocks_lost: host_state.data_full.get(),
+            malformed_data_calls: host_state.malformed_data.get(),
+            parked_objects: host_state.parked_objects(),
         }
     }
 
@@ -936,7 +938,7 @@ impl<S: State> Plugin<S> {
     /// ```
     #[must_use]
     pub fn take_notices(&self) -> Notices {
-        self.inner.shared.take_notices()
+        self.inner.host_state.take_notices()
     }
 
     /// The ordered commands the plugin queued, oldest first, each removed from the queue as it is read: read
@@ -962,15 +964,15 @@ impl<S: State> Plugin<S> {
     /// ```
     pub fn host_events(&mut self) -> impl Iterator<Item = HostEvent> + '_ {
         let inner = &self.inner;
-        inner.shared.begin_queue_drain();
+        inner.host_state.begin_queue_drain();
         std::iter::from_fn(move || {
-            if !inner.shared.queued() {
+            if !inner.host_state.queued() {
                 return None;
             }
             inner
                 .state
-                .with_main(&inner.shared, inner.main, |_| {
-                    inner.handler.raised.lock().pop_command(&inner.shared)
+                .with_main(&inner.host_state, inner.main, |_| {
+                    inner.handler.raised.lock().pop_command(&inner.host_state)
                 })
                 .flatten()
         })
@@ -1000,11 +1002,11 @@ impl<S: State> Plugin<S> {
     pub fn take_edits(&mut self) -> Edits<'_> {
         let inner = &self.inner;
         let mut items = Vec::new();
-        if inner.shared.begin_queue_drain() {
+        if inner.host_state.begin_queue_drain() {
             items = inner
                 .state
-                .with_main(&inner.shared, inner.main, |_| {
-                    inner.handler.raised.lock().take_edits(&inner.shared)
+                .with_main(&inner.host_state, inner.main, |_| {
+                    inner.handler.raised.lock().take_edits(&inner.host_state)
                 })
                 .unwrap_or_default();
         }
@@ -1408,7 +1410,7 @@ impl Inner {
             })?,
             sampleRate: setup.sample_rate.get(),
         };
-        self.shared.mark_used();
+        self.host_state.mark_used();
         // SAFETY: `raw` is valid for the call.
         let r = unsafe { self.processor().setupProcessing(&mut raw) };
         only_ok(
@@ -1470,7 +1472,7 @@ impl Inner {
             None => Vec::new(),
         };
         let scratch = Scratch::new(
-            Arc::clone(&self.shared),
+            Arc::clone(&self.host_state),
             input,
             output,
             &layout.event_in,
@@ -1518,18 +1520,18 @@ impl Inner {
         only_ok(op, r, "the plugin refused setActive(true)")?;
         // From here the plugin may not open or close a queue; what it opened inside `setActive(true)` stays.
         self.exchange.set_active(true);
-        self.shared.set_processor_live(true);
+        self.host_state.set_processor_live(true);
         let role = Arc::new(Role {
             plugin: PluginPtr(
                 NonNull::new(self.processor().as_ptr()).expect("a ComPtr is non-null"),
             ),
-            shared: Arc::clone(&self.shared),
+            host_state: Arc::clone(&self.host_state),
             setup: configured.setup,
             width: configured.width,
             params: params.into_boxed_slice(),
             sends_system_time,
             input,
-            span: audio::Span::open(self.shared.realtime_totals()),
+            span: audio::Span::open(self.host_state.realtime_totals()),
             refused_events: (*scratch.refused_events).clone(),
             refused_changes: (*scratch.refused_changes).clone(),
             state: Mutex::new_initialized(RoleState {
@@ -1547,7 +1549,7 @@ impl Inner {
                 },
             }),
             layout: layout.clone(),
-            parked: MainThreadCell::new(self.shared.main),
+            parked: MainThreadCell::new(self.host_state.main),
         });
         self.layout = Some(layout.public);
         self.role = Some(Arc::clone(&role));
@@ -1913,7 +1915,7 @@ impl Plugin<Inactive> {
     /// [`create_editor`]: crate::PluginGui::create_editor
     pub fn keep_until_destroyed(&mut self, value: Box<dyn Any + Send>) -> Result<(), Error> {
         const SET: Call = Call::KeepUntilDestroyed;
-        if self.inner.shared.is_used() {
+        if self.inner.host_state.is_used() {
             return Err(Error::new(
                 SET,
                 ErrorKind::InvalidInput,
@@ -2307,7 +2309,7 @@ impl<S: Main> Plugin<S> {
 pub(crate) struct Parts<'a> {
     pub(crate) component: &'a ComPtr<IComponent>,
     pub(crate) controller: Option<&'a ComPtr<IEditController>>,
-    pub(crate) shared: &'a Arc<Shared>,
+    pub(crate) host_state: &'a Arc<HostState>,
     pub(crate) edits: &'a MainCell<MainState>,
     pub(crate) main: MainThreadMarker,
 }
@@ -2317,7 +2319,7 @@ impl Inner {
         Parts {
             component: self.component(),
             controller: self.controller.as_ref().map(|c| &c.ptr),
-            shared: &self.shared,
+            host_state: &self.host_state,
             edits: &self.state,
             main: self.main,
         }
@@ -2452,13 +2454,13 @@ impl<S: Main> Plugin<S> {
     /// ```
     pub fn run_menu_item(&mut self, index: usize) -> Result<(), Error> {
         let inner = &*self.inner;
-        crate::menu::run(&inner.state, &inner.shared, inner.main, index)
+        crate::menu::run(&inner.state, &inner.host_state, inner.main, index)
     }
 
     /// Ends the context menu that waits for a choice, running nothing. Without one it does nothing.
     pub fn dismiss_menu(&mut self) {
         let inner = &*self.inner;
-        crate::menu::dismiss(&inner.state, &inner.shared, inner.main);
+        crate::menu::dismiss(&inner.state, &inner.host_state, inner.main);
     }
 
     /// The plugin's editor, `None` when the plugin has no edit controller. See [GUI](#gui).
@@ -2468,7 +2470,7 @@ impl<S: Main> Plugin<S> {
         let parts = Parts {
             component: inner.component.as_ref()?,
             controller: Some(controller),
-            shared: &inner.shared,
+            host_state: &inner.host_state,
             edits: &inner.state,
             main: inner.main,
         };
