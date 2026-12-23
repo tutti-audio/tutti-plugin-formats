@@ -235,7 +235,7 @@ fn the_unit_of_a_bus_channel_is_asked_where_the_plugin_knows_it() {
 #[test]
 fn program_data_is_saved_and_loaded_through_the_component() {
     let (lib, mut plugin) = gain();
-    let mut data = plugin.program_data().unwrap();
+    let data = plugin.program_data().unwrap();
     assert!(data.supported(list(1)));
     assert!(!data.supported(list(2)));
     let mut out = Cursor::new(Vec::new());
@@ -264,7 +264,7 @@ fn program_data_is_saved_and_loaded_through_the_component() {
 #[test]
 fn unit_data_is_saved_and_loaded_through_the_component() {
     let (lib, mut plugin) = gain();
-    let mut data = plugin.unit_data().unwrap();
+    let data = plugin.unit_data().unwrap();
     assert!(data.supported(unit(1)));
     assert!(!data.supported(unit(2)));
     let mut out = Cursor::new(Vec::new());
@@ -281,7 +281,7 @@ fn unit_data_is_saved_and_loaded_through_the_component() {
 #[test]
 fn a_preset_is_sent_to_a_list_or_a_unit_through_the_unit_info() {
     let (lib, mut plugin) = gain();
-    let mut view = plugin.units().unwrap();
+    let view = plugin.units().unwrap();
     view.set_program_data(list(1), 2, &mut b"abc".as_slice())
         .unwrap();
     assert_eq!(lib.extra_received().unwrap(), b"abc");
@@ -305,7 +305,7 @@ fn a_preset_is_sent_to_a_list_or_a_unit_through_the_unit_info() {
 #[test]
 fn a_blob_over_the_limit_is_refused_before_the_plugin_is_called() {
     let (lib, mut plugin) = gain();
-    let mut view = plugin.units().unwrap();
+    let view = plugin.units().unwrap();
     struct Endless;
     impl std::io::Read for Endless {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -325,7 +325,7 @@ fn a_blob_over_the_limit_is_refused_before_the_plugin_is_called() {
 #[test]
 fn a_failing_reader_is_the_error_and_the_plugin_is_not_called() {
     let (lib, mut plugin) = gain();
-    let mut view = plugin.units().unwrap();
+    let view = plugin.units().unwrap();
     struct Broken;
     impl std::io::Read for Broken {
         fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {

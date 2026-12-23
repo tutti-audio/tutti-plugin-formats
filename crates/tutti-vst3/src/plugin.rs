@@ -2470,7 +2470,7 @@ impl<S: Main> Plugin<S> {
 
     /// The plugin's state: the component's blob and the controller's. See [State](#state).
     pub fn state(&mut self) -> PluginState<'_, S> {
-        PluginState::new(self.inner.parts())
+        PluginState::new(self.inner.parts(), self.inner.class.id)
     }
 
     /// The connection to the plugin's two halves. See [Messaging](#messaging).

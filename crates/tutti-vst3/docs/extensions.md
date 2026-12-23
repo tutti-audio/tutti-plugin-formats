@@ -1019,6 +1019,8 @@ with no edit controller ([`Plugin::has_controller`] is `false`) has the componen
 
 [`PresetFile`] reads and writes the `.vstpreset` container (`public.sdk/source/vst/vstpresetfile.{h,cpp}`) VST 3
 hosts exchange presets in. Its component and controller chunks are the two blobs above.
+[`save_preset`](PluginState::save_preset) puts them in a preset of the plugin's class, and
+[`load_preset`](PluginState::load_preset) gives a preset's blobs back, refusing another class's.
 
 ### `kNotImplemented`
 
@@ -1081,19 +1083,9 @@ Save both blobs of a plugin, then load them back:
 use tutti_vst3::{Inactive, Plugin};
 
 fn roundtrip(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_vst3::Error> {
-    let has_controller = plugin.has_controller();
     let state = plugin.state();
-    let mut component = Vec::new();
-    state.save_component(&mut component)?;
-    let mut controller = Vec::new();
-    if has_controller {
-        state.save_controller(&mut controller)?;
-    }
-    state.load_component(component.as_slice())?;
-    if has_controller {
-        state.load_controller(controller.as_slice())?;
-    }
-    Ok(())
+    let preset = state.save_preset()?;
+    state.load_preset(&preset)
 }
 ```
 

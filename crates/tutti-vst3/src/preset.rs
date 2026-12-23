@@ -31,8 +31,9 @@ const MAX_ENTRIES: usize = 128;
 ///
 /// The preset belongs to one plugin: [`class_id`](Self::class_id) is the class of the **processor** (the
 /// [`ClassInfo::id`](crate::ClassInfo::id) the plugin was created from), never that of its controller.
-/// Neither [`read`](Self::read) nor [`PluginState::load_component`](crate::PluginState::load_component) compares
-/// it with a plugin: compare it before loading, as the SDK's `PresetFile::loadPreset` does.
+/// [`PluginState::load_preset`](crate::PluginState::load_preset) refuses another class's preset, as the SDK's
+/// `PresetFile::loadPreset` does. Neither [`read`](Self::read) nor
+/// [`PluginState::load_component`](crate::PluginState::load_component) compares it with a plugin.
 ///
 /// # The file
 ///
@@ -72,28 +73,11 @@ const MAX_ENTRIES: usize = 128;
 /// let mut plugin = factory.create_plugin(&host, &class.id)?;
 ///
 /// // The plugin's state, into a preset.
-/// let has_controller = plugin.has_controller();
-/// let state = plugin.state();
-/// let mut preset = PresetFile::new(class.id);
-/// let mut component = Vec::new();
-/// state.save_component(&mut component)?;
-/// preset.component = Some(component);
-/// if has_controller {
-///     let mut controller = Vec::new();
-///     state.save_controller(&mut controller)?;
-///     preset.controller = Some(controller);
-/// }
 /// let mut file = Vec::new(); // or a `std::fs::File`
-/// preset.write(&mut file)?;
+/// plugin.state().save_preset()?.write(&mut file)?;
 ///
 /// // A preset, into the plugin.
-/// let preset = PresetFile::read(file.as_slice())?;
-/// assert_eq!(preset.class_id, class.id, "the preset is another plugin's");
-/// state.load_component(preset.component.as_deref().ok_or("no component state")?)?;
-/// // A plugin with no edit controller takes no controller blob.
-/// if let Some(controller) = preset.controller.as_deref().filter(|_| has_controller) {
-///     state.load_controller(controller)?;
-/// }
+/// plugin.state().load_preset(&PresetFile::read(file.as_slice())?)?;
 /// # Ok(())
 /// # }
 /// ```

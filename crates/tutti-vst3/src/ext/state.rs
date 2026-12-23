@@ -9,7 +9,9 @@ use tutti_vst3_sys::Steinberg::Vst::{IComponentTrait, IEditControllerTrait};
 
 use crate::callbacks::Item;
 use crate::error::{Call, Error, ErrorKind};
+use crate::id::ClassId;
 use crate::plugin::{Main, Parts};
+use crate::preset::PresetFile;
 use crate::stream::{StreamHandle, read_all, write_all};
 use crate::tresult::ok_or_not_implemented;
 
@@ -145,6 +147,7 @@ pub const MAX_BLOB_LEN: usize = 256 << 20;
 /// ```
 pub struct PluginState<'a, C> {
     parts: Parts<'a>,
+    class: ClassId,
     context: Option<StateContext>,
     _context: PhantomData<(C, *const ())>,
 }
@@ -180,9 +183,10 @@ const READ_REASONS: (&str, &str, &str) = (
 );
 
 impl<'a, C: Main> PluginState<'a, C> {
-    pub(crate) fn new(parts: Parts<'a>) -> Self {
+    pub(crate) fn new(parts: Parts<'a>, class: ClassId) -> Self {
         Self {
             parts,
+            class,
             context: None,
             _context: PhantomData,
         }
@@ -193,6 +197,7 @@ impl<'a, C: Main> PluginState<'a, C> {
     pub fn in_context(&self, context: &StateContext) -> PluginState<'a, C> {
         PluginState {
             parts: self.parts,
+            class: self.class,
             context: Some(context.clone()),
             _context: PhantomData,
         }
@@ -224,6 +229,74 @@ impl<'a, C: Main> PluginState<'a, C> {
     /// ([`Plugin::has_controller`](crate::Plugin::has_controller)).
     pub fn save_controller(&self, mut out: impl Write) -> Result<(), Error> {
         self.save(Blob::Controller, &mut out)
+    }
+
+    /// The plugin's state as a preset of its class: the component's blob and, when the plugin has an edit
+    /// controller, the controller's ([`save_component`](Self::save_component),
+    /// [`save_controller`](Self::save_controller)). It holds no program data and no meta info: the app fills those.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`save_component`](Self::save_component) and [`save_controller`](Self::save_controller).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_vst3::{Inactive, Plugin};
+    /// fn preset_file(plugin: &mut Plugin<Inactive>) -> Result<Vec<u8>, tutti_vst3::Error> {
+    ///     let mut file = Vec::new();
+    ///     plugin.state().save_preset()?.write(&mut file)?;
+    ///     Ok(file)
+    /// }
+    /// # let _ = preset_file;
+    /// ```
+    pub fn save_preset(&self) -> Result<PresetFile, Error> {
+        let mut preset = PresetFile::new(self.class);
+        let mut component = Vec::new();
+        self.save_component(&mut component)?;
+        preset.component = Some(component);
+        if self.parts.controller.is_some() {
+            let mut controller = Vec::new();
+            self.save_controller(&mut controller)?;
+            preset.controller = Some(controller);
+        }
+        Ok(preset)
+    }
+
+    /// Gives a preset's state to the plugin: [`load_component`](Self::load_component), then
+    /// [`load_controller`](Self::load_controller) when the preset holds a controller blob and the plugin has an edit
+    /// controller, as the SDK's `PresetFile::loadPreset` does. The preset's program data and meta info are left to
+    /// the app.
+    ///
+    /// # Errors
+    ///
+    /// With "load the state": [`ErrorKind::InvalidInput`], with the plugin not called, for a preset of another
+    /// class or one with no component state; otherwise those of [`load_component`](Self::load_component) and
+    /// [`load_controller`](Self::load_controller).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use tutti_vst3::{Inactive, Plugin, PresetFile};
+    /// fn restore(plugin: &mut Plugin<Inactive>, file: &[u8]) -> Result<(), tutti_vst3::Error> {
+    ///     plugin.state().load_preset(&PresetFile::read(file)?)
+    /// }
+    /// # let _ = restore;
+    /// ```
+    pub fn load_preset(&self, preset: &PresetFile) -> Result<(), Error> {
+        let refuse = |what| Error::new(Call::StateLoad, ErrorKind::InvalidInput, what);
+        if preset.class_id != self.class {
+            return Err(refuse("the preset is for another class"));
+        }
+        let component = preset
+            .component
+            .as_deref()
+            .ok_or_else(|| refuse("the preset holds no component state"))?;
+        self.load_component(component)?;
+        match preset.controller.as_deref() {
+            Some(controller) if self.parts.controller.is_some() => self.load_controller(controller),
+            _ => Ok(()),
+        }
     }
 
     fn save(&self, which: Blob, out: &mut dyn Write) -> Result<(), Error> {

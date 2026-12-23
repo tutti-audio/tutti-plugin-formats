@@ -660,7 +660,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     /// plugin is not called); [`ErrorKind::Malformed`] when the plugin misuses the stream;
     /// [`ErrorKind::Refused`] (or the kind the answer names) for any answer but `kResultOk`.
     pub fn set_program_data(
-        &mut self,
+        &self,
         list: ProgramListId,
         index: u32,
         mut data: impl Read,
@@ -675,7 +675,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     /// # Errors
     ///
     /// As [`set_program_data`](Self::set_program_data), without the index.
-    pub fn set_unit_data(&mut self, unit: UnitId, mut data: impl Read) -> Result<(), Error> {
+    pub fn set_unit_data(&self, unit: UnitId, mut data: impl Read) -> Result<(), Error> {
         self.send_data(unit.get(), -1, &mut data)
     }
 
@@ -773,12 +773,7 @@ impl<'a, C: Main> PluginProgramData<'a, C> {
     /// `int32` or a blob over [`MAX_BLOB_LEN`](crate::MAX_BLOB_LEN); [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for the
     /// reader (the plugin is not called); [`ErrorKind::Malformed`] when the plugin misuses the stream;
     /// [`ErrorKind::Refused`] (or the kind the answer names) for any answer but `kResultOk`.
-    pub fn load(
-        &mut self,
-        list: ProgramListId,
-        index: u32,
-        mut data: impl Read,
-    ) -> Result<(), Error> {
+    pub fn load(&self, list: ProgramListId, index: u32, mut data: impl Read) -> Result<(), Error> {
         let index = index_raw(Call::ProgramDataLoad, index)?;
         io::load(
             &self.parts,
@@ -851,7 +846,7 @@ impl<'a, C: Main> PluginUnitData<'a, C> {
     /// # Errors
     ///
     /// As [`PluginProgramData::load`], without the index.
-    pub fn load(&mut self, unit: UnitId, mut data: impl Read) -> Result<(), Error> {
+    pub fn load(&self, unit: UnitId, mut data: impl Read) -> Result<(), Error> {
         io::load(
             &self.parts,
             Call::ProgramDataLoad,
