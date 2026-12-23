@@ -12,7 +12,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
-use crate::host_state::{GUI_EMBEDDED, GUI_FLOATING, GUI_NONE, HostState};
+use crate::host_state::{GuiKind, HostState};
 use crate::plugin::{InstanceId, Main, PluginPtr};
 
 /// The windowing API a gui is made for (`CLAP_WINDOW_API_*`).
@@ -324,12 +324,7 @@ impl GuiSlot {
             // SAFETY: the plugin's own function, on the main thread, with a gui created.
             unsafe { destroy(view.plugin()) };
         }
-        host_state.set_gui_embedding(GUI_NONE);
-        #[cfg(feature = "unstable-drafts")]
-        host_state
-            .drafts
-            .gui_webview
-            .store(false, std::sync::atomic::Ordering::Release);
+        host_state.gui.set(GuiKind::None);
         host_state.notices.forget_gui();
         // After `destroy` returned: the plugin no longer holds the handle.
         self.window = None;
@@ -559,16 +554,12 @@ impl<C: Main> PluginGui<'_, C> {
         let Some(call) = self.view.ext().create else {
             return Err(malformed(CREATE, "the plugin has no create"));
         };
-        // The plugin may call the host's gui requests (and `webview.send`) from `create`: they see the
-        // embedding and the webview.
-        #[cfg(feature = "unstable-drafts")]
-        self.host_state.drafts.gui_webview.store(
-            matches!(api, Some(WindowApi::Webview)),
-            std::sync::atomic::Ordering::Release,
-        );
-        self.host_state.set_gui_embedding(match embedding {
-            Embedding::Embedded => GUI_EMBEDDED,
-            Embedding::Floating => GUI_FLOATING,
+        // The plugin may call the host's gui requests (and `webview.send`) from `create`: they see the kind.
+        self.host_state.gui.set(match (&api, embedding) {
+            #[cfg(feature = "unstable-drafts")]
+            (Some(WindowApi::Webview), _) => GuiKind::Webview,
+            (_, Embedding::Embedded) => GuiKind::Embedded,
+            (_, Embedding::Floating) => GuiKind::Floating,
         });
         self.host_state.mark_used();
         // SAFETY: the plugin's own function, on the main thread; the name is null or NUL-terminated.
@@ -580,12 +571,7 @@ impl<C: Main> PluginGui<'_, C> {
             )
         };
         if !made {
-            self.host_state.set_gui_embedding(GUI_NONE);
-            #[cfg(feature = "unstable-drafts")]
-            self.host_state
-                .drafts
-                .gui_webview
-                .store(false, std::sync::atomic::Ordering::Release);
+            self.host_state.gui.set(GuiKind::None);
             return Err(refused(CREATE, "the plugin refused to create its gui"));
         }
         self.slot.embedding = Some(embedding);

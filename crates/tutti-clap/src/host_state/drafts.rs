@@ -11,8 +11,6 @@ use crate::ext::scratch_memory::ScratchPool;
 pub(crate) struct Drafts {
     /// Whether the plugin subscribed to the host's undo context (`undo.set_wants_context_updates`).
     pub(crate) undo_subscribed: AtomicBool,
-    /// Whether the created gui is a webview (`WindowApi::Webview`).
-    pub(crate) gui_webview: AtomicBool,
     /// Whether the app said the mini curve is observed (`set_observed`); `render` is refused while not.
     pub(crate) mini_curve_observed: AtomicBool,
     /// The OS thread running the plugin's `activate` right now (0 for none): the one thread a
@@ -32,7 +30,6 @@ impl Drafts {
     pub(crate) fn new() -> Self {
         Self {
             undo_subscribed: AtomicBool::new(false),
-            gui_webview: AtomicBool::new(false),
             mini_curve_observed: AtomicBool::new(false),
             activating: AtomicUsize::new(0),
             scratch_reserved: AtomicU32::new(0),

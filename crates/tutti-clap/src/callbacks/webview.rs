@@ -1,13 +1,13 @@
 //! The `clap_host_webview` the binding gives a plugin (`ext/draft`).
 
 use std::ffi::c_void;
-use std::sync::atomic::Ordering;
 
 use clap_sys::ext::draft::webview::clap_host_webview;
 use clap_sys::host::clap_host;
 
 use super::{block, queue_command_sized};
 use crate::host::HostEvent;
+use crate::host_state::GuiKind;
 
 pub(super) static WEBVIEW: clap_host_webview = clap_host_webview {
     send: Some(webview_send),
@@ -23,9 +23,7 @@ unsafe extern "C" fn webview_send(
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
-    if !block.host_state.drafts.gui_webview.load(Ordering::Acquire)
-        || (buffer.is_null() && size != 0)
-    {
+    if block.host_state.gui.kind() != GuiKind::Webview || (buffer.is_null() && size != 0) {
         return false;
     }
     queue_command_sized(block, size as usize, || {

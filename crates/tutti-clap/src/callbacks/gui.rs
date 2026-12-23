@@ -8,7 +8,7 @@ use clap_sys::host::clap_host;
 use super::{HostBlock, app_trait, block, raise_bits, wake};
 use crate::ext::gui::GuiSize;
 use crate::host::Changed;
-use crate::host_state::{GUI_FLOATING, Word};
+use crate::host_state::{GuiKind, Word};
 
 pub(super) static GUI: clap_host_gui = clap_host_gui {
     resize_hints_changed: Some(resize_hints_changed),
@@ -22,7 +22,7 @@ unsafe extern "C" fn resize_hints_changed(host: *const clap_host) {
     // SAFETY: the plugin passes the `clap_host` it was given.
     if let Some(block) = unsafe { block(host) }
         // `[thread-safe & !floating]`: a floating gui has no hints to read.
-        && block.host_state.gui_embedding() != GUI_FLOATING
+        && block.host_state.gui.kind() != GuiKind::Floating
     {
         raise_bits(block, Word::Changed, Changed::GUI_RESIZE_HINTS.bits());
     }
@@ -35,7 +35,7 @@ unsafe extern "C" fn request_resize(host: *const clap_host, width: u32, height: 
     };
     block.host_state.guarded(false, || {
         // `[thread-safe & !floating]`: a floating gui's request is refused, unrecorded.
-        if block.host_state.gui_embedding() == GUI_FLOATING {
+        if block.host_state.gui.kind() == GuiKind::Floating {
             return false;
         }
         let size = GuiSize { width, height };

@@ -2,6 +2,7 @@
 //!
 //! It holds no app-supplied closure or trait object, so dropping it on the audio thread runs no app code.
 
+mod created_gui;
 mod lost;
 mod notices;
 mod panics;
@@ -11,11 +12,12 @@ mod threads;
 #[cfg(feature = "unstable-drafts")]
 mod drafts;
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadId;
 
+pub(crate) use created_gui::{CreatedGui, GuiKind};
 #[cfg(feature = "unstable-drafts")]
 pub(crate) use drafts::Drafts;
 pub(crate) use lost::LostRequests;
@@ -30,13 +32,6 @@ use crate::cookie_epoch::CookieEpochs;
 use crate::logs::LogSender;
 use crate::plugin::InstanceId;
 use crate::port_activation::PortsOff;
-
-/// What the gui's embedding is, in [`HostState::gui_embedding`]: no gui created.
-pub(crate) const GUI_NONE: u8 = 0;
-/// An embedded gui was created.
-pub(crate) const GUI_EMBEDDED: u8 = 1;
-/// A floating gui was created.
-pub(crate) const GUI_FLOATING: u8 = 2;
 
 pub(crate) struct HostState {
     pub(crate) id: InstanceId,
@@ -53,8 +48,7 @@ pub(crate) struct HostState {
     used: AtomicBool,
     /// The audio ports switched off, between activations.
     pub(crate) ports_off: Mutex<PortsOff>,
-    /// The embedding of the created gui (`GUI_*`): the one fact the gui callbacks read from any thread.
-    gui_embedding: AtomicU8,
+    pub(crate) gui: CreatedGui,
     #[cfg(feature = "unstable-drafts")]
     pub(crate) drafts: Drafts,
 }
@@ -82,7 +76,7 @@ impl HostState {
             epochs: CookieEpochs::new(),
             used: AtomicBool::new(false),
             ports_off: Mutex::new_initialized(PortsOff::default()),
-            gui_embedding: AtomicU8::new(GUI_NONE),
+            gui: CreatedGui::new(),
             #[cfg(feature = "unstable-drafts")]
             drafts: Drafts::new(),
         }
@@ -116,15 +110,6 @@ impl HostState {
     /// that is `[main-thread]` and has no other answer on another thread.
     pub(crate) fn require_main_context(&self) -> bool {
         self.threads.is_main_context() || self.refused.refuse_thread()
-    }
-
-    /// The embedding of the created gui, one of the `GUI_*` consts.
-    pub(crate) fn gui_embedding(&self) -> u8 {
-        self.gui_embedding.load(Ordering::Acquire)
-    }
-
-    pub(crate) fn set_gui_embedding(&self, embedding: u8) {
-        self.gui_embedding.store(embedding, Ordering::Release);
     }
 
     /// Marks the plugin used: a call that counts as a use is about to reach it.
