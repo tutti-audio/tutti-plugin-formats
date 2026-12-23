@@ -1137,7 +1137,7 @@ Every call fails with "read or select a unit", "read a program list or a program
 `kNotInitialized`, [`ErrorKind::OutOfMemory`] for `kOutOfMemory`, `Malformed` for a code no header
 defines), and the `tresult` stays on the error. [`ErrorKind::Malformed`] is also the plugin breaking a rule,
 [`ErrorKind::InvalidInput`] the app's argument (an index that does not fit an `int32`, a text with a NUL, a
-blob over [`MAX_PROGRAM_DATA_LEN`]), [`ErrorKind::Io`] and [`ErrorKind::Panicked`] the reader or
+blob over [`MAX_BLOB_LEN`]), [`ErrorKind::Io`] and [`ErrorKind::Panicked`] the reader or
 writer, and [`ErrorKind::NotFound`] a list the plugin does not have.
 
 ### Examples

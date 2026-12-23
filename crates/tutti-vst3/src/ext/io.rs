@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tutti_vst3_sys::Steinberg::{IBStream, tresult};
 
 use crate::error::{Call, Error};
-use crate::ext::unit::MAX_PROGRAM_DATA_LEN;
+use crate::ext::state::MAX_BLOB_LEN;
 use crate::plugin::Parts;
 use crate::stream::{StreamHandle, read_all, write_all};
 use crate::tresult::only_ok;
@@ -30,22 +30,21 @@ pub(crate) fn save(
     write_all(out, &bytes, operation, reasons)
 }
 
-/// Reads `reader` to its end (`MAX_PROGRAM_DATA_LEN` at most) before the plugin is called, then runs `call` with a
+/// Reads `reader` to its end (`MAX_BLOB_LEN` at most) before the plugin is called, then runs `call` with a
 /// stream that replays the bytes, so the plugin may seek in them and a failing reader leaves the plugin as it
-/// was. A blob over `MAX_PROGRAM_DATA_LEN` is `InvalidInput` with `too_long`. Only `kResultOk` is success.
+/// was. A blob over `MAX_BLOB_LEN` is `InvalidInput`. Only `kResultOk` is success.
 pub(crate) fn load(
     parts: &Parts<'_>,
     operation: Call,
     reasons: Reasons,
-    too_long: &'static str,
     reader: &mut dyn Read,
     call: impl FnOnce(*mut IBStream) -> tresult,
 ) -> Result<(), Error> {
     let bytes = read_all(
         reader,
-        MAX_PROGRAM_DATA_LEN,
+        MAX_BLOB_LEN,
         operation,
-        (reasons.0, reasons.1, too_long),
+        (reasons.0, reasons.1, "the data is longer than MAX_BLOB_LEN"),
     )?;
     let stream = StreamHandle::reader(
         bytes,

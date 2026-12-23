@@ -126,7 +126,7 @@ impl StateContext {
 
 /// The most bytes of one blob: 256 MiB. It bounds what [`PluginState::load_component`] and
 /// [`PluginState::load_controller`] read, what [`PresetFile::read`](crate::PresetFile::read) reads of one file,
-/// and what a plugin may write in one save. A reader that holds more is [`ErrorKind::InvalidInput`]; a plugin
+/// what is read of one program's or unit's data, and what a plugin may write in one save. A reader that holds more is [`ErrorKind::InvalidInput`]; a plugin
 /// that writes past it is [`ErrorKind::Malformed`].
 pub const MAX_BLOB_LEN: usize = 256 << 20;
 

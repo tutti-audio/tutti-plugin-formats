@@ -22,10 +22,6 @@ use crate::plugin::{Main, Parts, direction_raw, media_raw};
 use crate::text::field;
 use crate::tresult::{Reading, only_ok, read, refusal};
 
-/// The most bytes of one program's or unit's data a call reads from its reader: 16 MiB. A preset is
-/// small next to a state (`MAX_BLOB_LEN`, 256 MiB), and the reader is read to memory before the plugin is called.
-pub const MAX_PROGRAM_DATA_LEN: usize = 16 << 20;
-
 /// A unit of the plugin (`UnitInfo`): a node of its structure tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -659,7 +655,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     /// # Errors
     ///
     /// With "load the data of a program or a unit", [`ErrorKind::InvalidInput`] for an index that does not fit an `int32` or a
-    /// blob over [`MAX_PROGRAM_DATA_LEN`]; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for the reader (the
+    /// blob over [`MAX_BLOB_LEN`](crate::MAX_BLOB_LEN); [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for the reader (the
     /// plugin is not called); [`ErrorKind::Malformed`] when the plugin misuses the stream;
     /// [`ErrorKind::Refused`] (or the kind the answer names) for any answer but `kResultOk`.
     pub fn set_program_data(
@@ -687,7 +683,6 @@ impl<'a, C: Main> PluginUnits<'a, C> {
             &self.parts,
             Call::ProgramDataLoad,
             LOAD_REASONS,
-            TOO_LONG,
             data,
             |raw| {
                 // SAFETY: `[UI-thread & (Initialized | Connected)]`, on the main thread; `raw` is a live
@@ -708,7 +703,6 @@ const LOAD_REASONS: Reasons = (
     "the reader panicked while the plugin loaded the data",
     "the plugin refused the data",
 );
-const TOO_LONG: &str = "the data is longer than MAX_PROGRAM_DATA_LEN";
 
 /// The data of the programs of a list (`IProgramListData`, on the component): the view
 /// [`Plugin::program_data`](crate::Plugin::program_data) gives.
@@ -775,7 +769,7 @@ impl<'a, C: Main> PluginProgramData<'a, C> {
     /// # Errors
     ///
     /// With "load the data of a program or a unit", [`ErrorKind::InvalidInput`] for an index that does not fit an
-    /// `int32` or a blob over [`MAX_PROGRAM_DATA_LEN`]; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for the
+    /// `int32` or a blob over [`MAX_BLOB_LEN`](crate::MAX_BLOB_LEN); [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for the
     /// reader (the plugin is not called); [`ErrorKind::Malformed`] when the plugin misuses the stream;
     /// [`ErrorKind::Refused`] (or the kind the answer names) for any answer but `kResultOk`.
     pub fn load(
@@ -789,7 +783,6 @@ impl<'a, C: Main> PluginProgramData<'a, C> {
             &self.parts,
             Call::ProgramDataLoad,
             LOAD_REASONS,
-            TOO_LONG,
             &mut data,
             |raw| {
                 // SAFETY: as in `save`.
@@ -862,7 +855,6 @@ impl<'a, C: Main> PluginUnitData<'a, C> {
             &self.parts,
             Call::ProgramDataLoad,
             LOAD_REASONS,
-            TOO_LONG,
             &mut data,
             |raw| {
                 // SAFETY: as in `save`.

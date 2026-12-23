@@ -1125,8 +1125,8 @@ pub use ext::representation::{MAX_FIELD_LEN, PluginXmlRepresentation, Representa
 pub use ext::run_loop::{Fds, RunLoop, Timer, Timers};
 pub use ext::state::{MAX_BLOB_LEN, PluginState, StateContext, StateType};
 pub use ext::unit::{
-    MAX_PROGRAM_DATA_LEN, PluginProgramData, PluginUnitData, PluginUnits, ProgramInfo,
-    ProgramListInfo, UnitInfo, UnitTree,
+    PluginProgramData, PluginUnitData, PluginUnits, ProgramInfo, ProgramListInfo, UnitInfo,
+    UnitTree,
 };
 pub use factory::{Cardinality, Category, ClassInfo, Factory, FactoryInfo, InfoSource};
 pub use host::{
