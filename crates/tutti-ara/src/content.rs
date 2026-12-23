@@ -441,8 +441,8 @@ pub(crate) fn midi_number(note: tutti_music::Note) -> i32 {
 
 event!(Note, sys::ARAContentNote, Notes, |e| Some(Note {
     frequency: {
-        let f = { e.frequency };
-        (f != 0.0).then(|| Hz::new(f64::from(f)))
+        let f = f64::from({ e.frequency });
+        if f == 0.0 { None } else { Some(Hz::finite(f)?) }
     },
     pitch: {
         let p = { e.pitchNumber };
@@ -908,6 +908,27 @@ mod tests {
         assert_eq!(pitch_of(60), Some(tutti_music::Note::C4));
         assert_eq!(pitch_of(i32::MAX), None);
         assert_eq!(pitch_of(-1600), None);
+    }
+
+    #[test]
+    fn a_note_of_a_frequency_that_is_not_finite_is_refused() {
+        let read = |frequency: f32| {
+            let raw = sys::ARAContentNote {
+                frequency,
+                pitchNumber: 69,
+                volume: 1.0,
+                startPosition: 0.0,
+                attackDuration: 0.0,
+                noteDuration: 1.0,
+                signalDuration: 1.0,
+            };
+            // SAFETY: a pointer to the note's own struct.
+            unsafe { <Note as sealed::Event>::read(std::ptr::from_ref(&raw).cast()) }
+        };
+        assert_eq!(read(440.0).unwrap().frequency, Some(Hz::new(440.0)));
+        assert_eq!(read(0.0).unwrap().frequency, None);
+        assert_eq!(read(f32::NAN), None);
+        assert_eq!(read(f32::INFINITY), None);
     }
 
     #[test]
