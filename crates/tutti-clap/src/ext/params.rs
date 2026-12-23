@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::fmt;
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
@@ -27,6 +27,7 @@ use crate::ext::{View, Walk, field};
 use crate::plugin::{Audio, Inactive, Main, PluginPtr, RoleState};
 use crate::process::{Flusher, OutEvents, flush_audio, flush_inactive};
 use crate::shared::Shared;
+use crate::string_sizes::CLAP_NAME_SIZE;
 
 bitflags! {
     /// A parameter's flags (`clap_param_info_flags`).
@@ -388,43 +389,67 @@ impl<'a, C: Main> PluginParams<'a, C> {
         })
     }
 
-    /// The parameter's current plain value (`[main-thread]`); `None` when the plugin has no `get_value` or
-    /// answers false for `id` (no such parameter).
-    #[must_use]
-    pub fn value(&self, id: ParamId) -> Option<f64> {
-        let get = self.view.ext().get_value?;
+    /// The parameter's current plain value (`[main-thread]`).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Refused`] when the plugin answers false (it has no parameter `id`);
+    /// [`ErrorKind::Malformed`] when it has no `get_value`.
+    pub fn value(&self, id: ParamId) -> Result<f64, Error> {
+        const OP: &str = "read a parameter's value";
+        let get = self
+            .view
+            .ext()
+            .get_value
+            .ok_or_else(|| Error::malformed(OP, "the plugin has no get_value"))?;
         let mut value = 0.0;
         // SAFETY: the plugin's own function; `value` is a writable `f64`.
-        unsafe { get(self.view.plugin(), id.get(), &raw mut value) }.then_some(value)
+        unsafe { get(self.view.plugin(), id.get(), &raw mut value) }
+            .then_some(value)
+            .ok_or_else(|| Error::new(ErrorKind::Refused, OP, "the plugin has no value for the id"))
     }
 
-    /// The text the plugin shows for `value` (`[main-thread]`), written into `out`.
+    /// The text the plugin shows for `value` (`[main-thread]`).
     ///
-    /// The text borrows `out`, which is its capacity: a text that does not fit is the plugin's refusal.
-    /// `None` when the plugin has no text for it, `out` is empty, the plugin wrote no terminating NUL within
-    /// `out`, or the text is not UTF-8.
-    #[must_use]
-    pub fn value_to_text<'o>(&self, id: ParamId, value: f64, out: &'o mut [u8]) -> Option<&'o str> {
-        let convert = self.view.ext().value_to_text?;
-        let first = out.first_mut()?;
-        *first = 0;
-        let capacity = u32::try_from(out.len()).unwrap_or(u32::MAX);
-        // SAFETY: the plugin's own function; `out` is writable for `capacity` bytes.
+    /// The plugin writes into a buffer of [`CLAP_NAME_SIZE`] bytes, the terminating NUL included.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Refused`] when the plugin answers false (no text for the value, or one that does not fit);
+    /// [`ErrorKind::Malformed`] when it has no `value_to_text`, writes no terminating NUL within the buffer,
+    /// or its text is not UTF-8.
+    ///
+    /// [`CLAP_NAME_SIZE`]: crate::CLAP_NAME_SIZE
+    pub fn value_to_text(&self, id: ParamId, value: f64) -> Result<String, Error> {
+        const OP: &str = "show a parameter's value";
+        let convert = self
+            .view
+            .ext()
+            .value_to_text
+            .ok_or_else(|| Error::malformed(OP, "the plugin has no value_to_text"))?;
+        let mut out = [0u8; CLAP_NAME_SIZE];
+        // SAFETY: the plugin's own function; `out` is writable for the capacity given.
         let done = unsafe {
             convert(
                 self.view.plugin(),
                 id.get(),
                 value,
                 out.as_mut_ptr().cast(),
-                capacity,
+                CLAP_NAME_SIZE as u32,
             )
         };
         if !done {
-            return None;
+            return Err(Error::new(
+                ErrorKind::Refused,
+                OP,
+                "the plugin has no text for the value",
+            ));
         }
-        let written: &'o [u8] = out;
-        let end = written.iter().position(|&b| b == 0)?;
-        std::str::from_utf8(&written[..end]).ok()
+        CStr::from_bytes_until_nul(&out)
+            .ok()
+            .and_then(|text| text.to_str().ok())
+            .map(str::to_owned)
+            .ok_or_else(|| Error::malformed(OP, "the plugin's text is not a UTF-8 C string"))
     }
 
     /// The plain value `text` stands for (`[main-thread]`).

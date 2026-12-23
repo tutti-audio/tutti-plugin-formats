@@ -137,36 +137,31 @@ fn a_parameters_value_is_read_by_id() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     let params = plugin.params().unwrap();
-    assert_eq!(params.value(gain()), Some(0.25));
-    assert_eq!(params.value(ParamId::new(9)), Some(2.0));
-    assert_eq!(params.value(ParamId::new(99)), None);
+    assert_eq!(params.value(gain()).unwrap(), 0.25);
+    assert_eq!(params.value(ParamId::new(9)).unwrap(), 2.0);
+    assert_eq!(
+        params.value(ParamId::new(99)).unwrap_err().kind(),
+        ErrorKind::Refused
+    );
 }
 
 #[test]
-fn value_text_is_written_in_the_callers_buffer_and_read_back() {
+fn value_text_is_read_from_the_plugin_and_read_back() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     let params = plugin.params().unwrap();
-    let mut buffer = [0u8; 32];
+    assert_eq!(params.value_to_text(gain(), 1.5).unwrap(), "1.50 dB");
     assert_eq!(
-        params.value_to_text(gain(), 1.5, &mut buffer),
-        Some("1.50 dB")
+        params.value_to_text(gain(), 1e300).unwrap_err().kind(),
+        ErrorKind::Refused,
+        "a text of more than 300 digits does not fit a name field: the plugin refuses"
     );
-    let mut short = [0u8; 7];
     assert_eq!(
-        params.value_to_text(gain(), 1.5, &mut short),
-        None,
-        "7 bytes hold the text but not its NUL: the plugin refuses"
-    );
-    let mut exact = [0u8; 8];
-    assert_eq!(
-        params.value_to_text(gain(), 1.5, &mut exact),
-        Some("1.50 dB")
-    );
-    assert_eq!(params.value_to_text(gain(), 1.5, &mut []), None);
-    assert_eq!(
-        params.value_to_text(ParamId::new(9), 1.0, &mut buffer),
-        None
+        params
+            .value_to_text(ParamId::new(9), 1.0)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Refused
     );
 
     assert_eq!(params.text_to_value(gain(), "-3.5 dB").unwrap(), -3.5);

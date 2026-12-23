@@ -820,7 +820,7 @@ The events a flush produces land in the caller's [`OutEvents`]; what `output` re
 ### Errors
 
 [`ErrorKind::Malformed`] is the plugin's fault: a scan item whose record breaks a params.h rule, or a
-`flush` the plugin has no function for. [`ErrorKind::InvalidInput`] is the caller's: a NUL in text, or
+call the plugin has no function for. [`ErrorKind::Refused`] is the plugin answering false. [`ErrorKind::InvalidInput`] is the caller's: a NUL in text, or
 an input event the binding cannot encode (too many events for the flush capacity, a raw event of the
 core space, a value outside CLAP's range).
 
@@ -839,19 +839,17 @@ use tutti_clap::tutti_units::Samples;
 fn demo(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
     let Some(mut params) = plugin.params() else { return Ok(()) };
     let list: Vec<_> = params.iter().collect::<Result<_, _>>()?;
-    let mut text = [0u8; 64];
     for info in &list {
-        if let Some(value) = params.value(info.id) {
-            let shown = params.value_to_text(info.id, value, &mut text);
-            println!("{}: {value} ({shown:?})", info.name);
-        }
+        let value = params.value(info.id)?;
+        let shown = params.value_to_text(info.id, value).ok();
+        println!("{}: {value} ({shown:?})", info.name);
     }
     if let Some(first) = list.first() {
         let set = ParamValue::new(first.id, first.default_value).with_cookie(first.cookie);
         let event = Timed::new(Samples::new(0), Event::new(EventBody::ParamValue(set)));
         let mut out = OutEvents::with_capacity(EventCapacity::new(16, 0));
         params.flush(Events::new(&[event], Samples::new(1)).unwrap(), &mut out)?;
-        assert_eq!(params.value(first.id), Some(first.default_value));
+        assert_eq!(params.value(first.id)?, first.default_value);
     }
     Ok(())
 }

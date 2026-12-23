@@ -778,22 +778,6 @@
 //! }
 //! ```
 //!
-//! A text a view writes into the caller's buffer does not outlive the buffer:
-//!
-//! ```compile_fail,E0597
-//! use tutti_clap::{Inactive, Plugin};
-//! use tutti_param::ParamId;
-//! fn outlives(plugin: &mut Plugin<Inactive>) {
-//!     let params = plugin.params().unwrap();
-//!     let text;
-//!     {
-//!         let mut buffer = [0u8; 32];
-//!         text = params.value_to_text(ParamId::new(1), 0.5, &mut buffer);
-//!     }
-//!     let _ = text;
-//! }
-//! ```
-//!
 //! A view borrows the plugin mutably, so two views of one plugin are never alive together:
 //!
 //! ```compile_fail,E0499
