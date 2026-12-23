@@ -215,16 +215,17 @@ impl Bind {
     }
 }
 
+const READ_CALL: &str = "bind a plug-in instance";
+
 fn read_extension(
     extension: *const sys::ARAPlugInExtensionInstance,
     known: Roles,
     assigned: Roles,
 ) -> Result<Extension, Error> {
-    const CALL: &str = "bind a plug-in instance";
     if extension.is_null() {
         return Err(Error::in_call(
             ErrorKind::Refused,
-            CALL,
+            READ_CALL,
             "the plug-in answered null for the bind",
         ));
     }
@@ -232,7 +233,7 @@ fn read_extension(
     let size = unsafe { extension.cast::<usize>().read_unaligned() };
     if size < sys::kARAPlugInExtensionInstanceMinSize {
         return Err(Error::malformed(
-            CALL,
+            READ_CALL,
             format_args!(
                 "the extension instance's structSize {size} is below the first revision's"
             ),
@@ -249,11 +250,11 @@ fn read_extension(
             interface.is_null(),
         ) {
             (true, _, true) => Err(Error::malformed(
-                CALL,
+                READ_CALL,
                 format_args!("the {name} role is assigned and its interface is null"),
             )),
             (false, true, false) => Err(Error::malformed(
-                CALL,
+                READ_CALL,
                 format_args!(
                     "the {name} role is known and not assigned and its interface is not null"
                 ),
@@ -275,64 +276,22 @@ fn read_extension(
         editor_interface.cast(),
     )?;
     let view = check(Roles::EDITOR_VIEW, "editor view", view_interface.cast())?;
-    let missing = |name: &'static str, function: &str| {
-        Error::malformed(CALL, format_args!("the {name} interface has no {function}"))
-    };
     let playback = if playback {
-        // SAFETY: the interface is non-null, with its `structSize` first and that many bytes readable.
-        let table = unsafe {
-            let size = playback_interface.cast::<usize>().read_unaligned();
-            read_versioned(playback_interface, size)
-        };
-        if { table.addPlaybackRegion }.is_none() {
-            return Err(missing("playback renderer", "addPlaybackRegion"));
-        }
-        if { table.removePlaybackRegion }.is_none() {
-            return Err(missing("playback renderer", "removePlaybackRegion"));
-        }
-        Some((to_raw({ instance.playbackRendererRef }), table))
+        // SAFETY: the role's interface was checked non-null, and it is the plug-in's: `structSize` first and
+        // that many bytes readable.
+        Some(unsafe { read_playback_renderer(&instance) }?)
     } else {
         None
     };
     let editor_renderer = if editor {
         // SAFETY: as above.
-        let table = unsafe {
-            let size = editor_interface.cast::<usize>().read_unaligned();
-            read_versioned(editor_interface, size)
-        };
-        for (present, function) in [
-            ({ table.addPlaybackRegion }.is_some(), "addPlaybackRegion"),
-            (
-                { table.removePlaybackRegion }.is_some(),
-                "removePlaybackRegion",
-            ),
-            ({ table.addRegionSequence }.is_some(), "addRegionSequence"),
-            (
-                { table.removeRegionSequence }.is_some(),
-                "removeRegionSequence",
-            ),
-        ] {
-            if !present {
-                return Err(missing("editor renderer", function));
-            }
-        }
-        Some((to_raw({ instance.editorRendererRef }), table))
+        Some(unsafe { read_editor_renderer(&instance) }?)
     } else {
         None
     };
     let editor_view = if view {
         // SAFETY: as above.
-        let table = unsafe {
-            let size = view_interface.cast::<usize>().read_unaligned();
-            read_versioned(view_interface, size)
-        };
-        if { table.notifySelection }.is_none() {
-            return Err(missing("editor view", "notifySelection"));
-        }
-        if { table.notifyHideRegionSequences }.is_none() {
-            return Err(missing("editor view", "notifyHideRegionSequences"));
-        }
-        Some((to_raw({ instance.editorViewRef }), table))
+        Some(unsafe { read_editor_view(&instance) }?)
     } else {
         None
     };
@@ -341,6 +300,93 @@ fn read_extension(
         editor_renderer,
         editor_view,
     })
+}
+
+/// A role interface of the plug-in's, as far as its `structSize` covers it.
+///
+/// # Safety
+///
+/// `interface` is non-null, with its `structSize` first and that many bytes readable.
+unsafe fn read_interface<T: sys::Versioned>(interface: *const T) -> T {
+    // SAFETY: the caller's contract.
+    unsafe {
+        let size = interface.cast::<usize>().read_unaligned();
+        read_versioned(interface, size)
+    }
+}
+
+fn missing(role: &str, function: &str) -> Error {
+    Error::malformed(
+        READ_CALL,
+        format_args!("the {role} interface has no {function}"),
+    )
+}
+
+/// The playback renderer's ref and interface.
+///
+/// # Safety
+///
+/// `instance.playbackRendererInterface` meets [`read_interface`]'s contract.
+unsafe fn read_playback_renderer(
+    instance: &sys::ARAPlugInExtensionInstance,
+) -> Result<(usize, sys::ARAPlaybackRendererInterface), Error> {
+    // SAFETY: the caller's contract.
+    let table = unsafe { read_interface({ instance.playbackRendererInterface }) };
+    if { table.addPlaybackRegion }.is_none() {
+        return Err(missing("playback renderer", "addPlaybackRegion"));
+    }
+    if { table.removePlaybackRegion }.is_none() {
+        return Err(missing("playback renderer", "removePlaybackRegion"));
+    }
+    Ok((to_raw({ instance.playbackRendererRef }), table))
+}
+
+/// The editor renderer's ref and interface.
+///
+/// # Safety
+///
+/// `instance.editorRendererInterface` meets [`read_interface`]'s contract.
+unsafe fn read_editor_renderer(
+    instance: &sys::ARAPlugInExtensionInstance,
+) -> Result<(usize, sys::ARAEditorRendererInterface), Error> {
+    // SAFETY: the caller's contract.
+    let table = unsafe { read_interface({ instance.editorRendererInterface }) };
+    for (present, function) in [
+        ({ table.addPlaybackRegion }.is_some(), "addPlaybackRegion"),
+        (
+            { table.removePlaybackRegion }.is_some(),
+            "removePlaybackRegion",
+        ),
+        ({ table.addRegionSequence }.is_some(), "addRegionSequence"),
+        (
+            { table.removeRegionSequence }.is_some(),
+            "removeRegionSequence",
+        ),
+    ] {
+        if !present {
+            return Err(missing("editor renderer", function));
+        }
+    }
+    Ok((to_raw({ instance.editorRendererRef }), table))
+}
+
+/// The editor view's ref and interface.
+///
+/// # Safety
+///
+/// `instance.editorViewInterface` meets [`read_interface`]'s contract.
+unsafe fn read_editor_view(
+    instance: &sys::ARAPlugInExtensionInstance,
+) -> Result<(usize, sys::ARAEditorViewInterface), Error> {
+    // SAFETY: the caller's contract.
+    let table = unsafe { read_interface({ instance.editorViewInterface }) };
+    if { table.notifySelection }.is_none() {
+        return Err(missing("editor view", "notifySelection"));
+    }
+    if { table.notifyHideRegionSequences }.is_none() {
+        return Err(missing("editor view", "notifyHideRegionSequences"));
+    }
+    Ok((to_raw({ instance.editorViewRef }), table))
 }
 
 /// The role interfaces of a plug-in instance bound to a [`DocumentController`], made by the `bind` of the
