@@ -109,7 +109,7 @@ impl<S: State> Plugin<S> {
             wrong_thread_calls: self.inner.host_state.refused.off_main_thread.get(),
             panics: self.inner.host_state.panics.on_main(),
             busy_calls: self.inner.host_state.refused.busy.get(),
-            host_events_lost: self.inner.host_state.lost.commands.get(),
+            host_events_lost: self.inner.host_state.commands_lost.get(),
             plugin_logs_lost: self.inner.logs.lost(),
             flush_events_lost: self.inner.flush_refused.get(),
         }

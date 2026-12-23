@@ -20,7 +20,7 @@ struct Claim<'a>(&'a HostState);
 
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
-        self.0.threads.exec.end();
+        self.0.exec.end();
     }
 }
 
@@ -48,7 +48,7 @@ unsafe extern "C" fn request_exec(host: *const clap_host, tasks: u32) -> bool {
         let Some(hook) = PluginThreadPool::new(PluginPtr(plugin)) else {
             return false;
         };
-        if !host_state.threads.exec.begin() {
+        if !host_state.exec.begin() {
             return false;
         }
         let _claim = Claim(host_state);

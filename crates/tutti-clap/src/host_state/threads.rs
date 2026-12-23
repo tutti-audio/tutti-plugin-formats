@@ -9,7 +9,7 @@ use clap_sys::plugin::clap_plugin;
 use tutti_rt_main_thread::{MainThreadId, current_thread_id};
 use tutti_rt_scope::RealtimeScope;
 
-use crate::role_token::{ExecGate, HolderToken, ProcessingMark, VIA_ENTER};
+use crate::role_token::{HolderToken, ProcessingMark, VIA_ENTER};
 
 pub(crate) struct Threads {
     pub(crate) main: MainThreadId,
@@ -26,8 +26,6 @@ pub(crate) struct Threads {
     /// `[main-thread & being-activated]` call is accepted from.
     #[cfg(feature = "unstable-drafts")]
     activating: AtomicUsize,
-    /// Whether a `thread_pool.request_exec` is running.
-    pub(crate) exec: ExecGate,
 }
 
 impl Threads {
@@ -40,7 +38,6 @@ impl Threads {
             processing: ProcessingMark::new(),
             #[cfg(feature = "unstable-drafts")]
             activating: AtomicUsize::new(0),
-            exec: ExecGate::new(),
         }
     }
 

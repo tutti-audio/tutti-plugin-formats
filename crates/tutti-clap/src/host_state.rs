@@ -3,7 +3,6 @@
 //! It holds no app-supplied closure or trait object, so dropping it on the audio thread runs no app code.
 
 mod created_gui;
-mod lost;
 mod notices;
 mod panics;
 mod refused;
@@ -13,9 +12,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadId;
+use tutti_rt_metrics::SharedCounter;
+use tutti_units::Losses;
 
 pub(crate) use created_gui::{CreatedGui, GuiKind};
-pub(crate) use lost::LostRequests;
 #[cfg(feature = "unstable-drafts")]
 pub(crate) use notices::FLUSH_EVENTS;
 pub(crate) use notices::{PARAMS_FLUSH, PROCESS, PendingNotices, RESTART, Word};
@@ -28,9 +28,10 @@ use crate::cookie_epoch::CookieEpochs;
 use crate::ext::background_progress::Jobs;
 #[cfg(feature = "unstable-drafts")]
 use crate::ext::scratch_memory::ScratchReservation;
-use crate::logs::LogSender;
+use crate::logs::{HostLog, LogSender};
 use crate::plugin::InstanceId;
 use crate::port_activation::PortsOff;
+use crate::role_token::ExecGate;
 
 pub(crate) struct HostState {
     pub(crate) id: InstanceId,
@@ -38,9 +39,12 @@ pub(crate) struct HostState {
     pub(crate) notices: PendingNotices,
     pub(crate) panics: Panics,
     pub(crate) refused: RefusedCalls,
-    pub(crate) lost: LostRequests,
-    /// Where `clap.log` sends, from any thread.
-    pub(crate) log: LogSender,
+    /// Main-thread commands lost: queue full, oversize or unreadable. A call refused for its thread or for a
+    /// borrowed state is counted in `refused`, never here.
+    pub(crate) commands_lost: SharedCounter<Losses>,
+    pub(crate) log: HostLog,
+    /// Whether a `thread_pool.request_exec` is running.
+    pub(crate) exec: ExecGate,
     pub(crate) epochs: CookieEpochs,
     /// Whether the plugin has been used: set by the calls that use it, never cleared, read only by
     /// `Plugin::keep_until_destroyed`.
@@ -77,8 +81,9 @@ impl HostState {
             notices: PendingNotices::new(main),
             panics: Panics::new(),
             refused: RefusedCalls::new(),
-            lost: LostRequests::new(),
-            log,
+            commands_lost: SharedCounter::new(),
+            log: HostLog::new(log),
+            exec: ExecGate::new(),
             epochs: CookieEpochs::new(),
             used: AtomicBool::new(false),
             ports_off: Mutex::new_initialized(PortsOff::default()),

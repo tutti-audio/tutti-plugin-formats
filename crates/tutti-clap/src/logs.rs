@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use tutti_rt_log::{Receiver, Sender};
+use tutti_rt_metrics::SharedCounter;
 use tutti_units::Losses;
 
 use crate::host::{LogSeverity, MAX_LOG_MESSAGE_BYTES, PluginLog};
@@ -14,6 +15,22 @@ use crate::host_state::HostState;
 
 /// The end of a plugin's log ring its callbacks send into.
 pub(crate) type LogSender = Sender<LogSeverity, MAX_LOG_MESSAGE_BYTES>;
+
+/// What the `clap.log` callback writes, from any thread.
+pub(crate) struct HostLog {
+    pub(crate) sender: LogSender,
+    /// The messages the callback could not read: null, or not UTF-8. The ring counts the ones it did not take.
+    pub(crate) unreadable: SharedCounter<Losses>,
+}
+
+impl HostLog {
+    pub(crate) fn new(sender: LogSender) -> Self {
+        Self {
+            sender,
+            unreadable: SharedCounter::new(),
+        }
+    }
+}
 
 /// The control side of a plugin's log: the other end of the ring, and the instance whose callback counts what
 /// it refused.
@@ -23,7 +40,7 @@ pub(crate) struct Logs {
 }
 
 impl Logs {
-    /// Reads `receiver`, whose [`LogSender`] is `host_state.log`.
+    /// Reads `receiver`, whose [`LogSender`] is in `host_state.log`.
     pub(crate) fn new(
         receiver: Receiver<LogSeverity, MAX_LOG_MESSAGE_BYTES>,
         host_state: Arc<HostState>,
@@ -52,7 +69,7 @@ impl Logs {
     /// read, refused. The ring's `batch_full` is of the logging macros, which this ring is not sent to by.
     pub(crate) fn lost(&self) -> Losses {
         let ring = self.receiver.lost();
-        let mut lost = self.host_state.lost.logs.get();
+        let mut lost = self.host_state.log.unreadable.get();
         lost += Losses::lost(ring.ring_full.saturating_add(ring.too_long));
         lost
     }

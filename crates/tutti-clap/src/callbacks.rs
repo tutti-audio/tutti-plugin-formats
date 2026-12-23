@@ -707,7 +707,7 @@ fn queue_command_sized(
     make: impl FnOnce() -> Option<HostEvent>,
 ) -> bool {
     if bytes > block.facts.max_command_bytes {
-        block.host_state.lost.commands.add(Losses::lost(1));
+        block.host_state.commands_lost.add(Losses::lost(1));
         return false;
     }
     // `None` is a call refused for its thread or a borrowed state, counted by `try_main_state`.
@@ -715,7 +715,7 @@ fn queue_command_sized(
         try_main_state(block, |state| make().is_some_and(|event| state.push(event)))
     });
     if outcome == Some(false) {
-        block.host_state.lost.commands.add(Losses::lost(1));
+        block.host_state.commands_lost.add(Losses::lost(1));
     }
     outcome == Some(true)
 }
@@ -979,7 +979,7 @@ unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, ms
     };
     block.host_state.guarded((), || {
         let host_state = &block.host_state;
-        let refuse = || host_state.lost.logs.add(Losses::refused(1));
+        let refuse = || host_state.log.unreadable.add(Losses::refused(1));
         if msg.is_null() {
             return refuse();
         }
@@ -988,7 +988,7 @@ unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, ms
         let bytes = unsafe { bounded_text(msg, MAX_LOG_MESSAGE_BYTES + 1) };
         if bytes.len() > MAX_LOG_MESSAGE_BYTES {
             // The cut need not be at a `char` boundary, so the ring is told rather than given the text.
-            return host_state.log.count_too_long();
+            return host_state.log.sender.count_too_long();
         }
         let Ok(text) = std::str::from_utf8(bytes) else {
             return refuse();
@@ -996,7 +996,7 @@ unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, ms
         let severity = LogSeverity::from_clap(severity);
         let record = Record::new_sized(severity, "tutti_clap", "clap.log");
         // A full ring has counted the message, and a ring with no receiver has no one left to tell.
-        let _ = host_state.log.try_send_text(record, text);
+        let _ = host_state.log.sender.try_send_text(record, text);
     });
 }
 
