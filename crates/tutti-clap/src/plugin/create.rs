@@ -1,6 +1,6 @@
 //! Making a plugin: the factory's `create_plugin` and the plugin's `init`.
 
-use super::{Inactive, Inner, InstanceId, Plugin, PluginPtr, read_descriptor};
+use super::{Descriptor, Inactive, Inner, InstanceId, Plugin, PluginPtr, read_descriptor};
 use crate::callbacks::{HostHandle, MainState};
 use crate::entry::Entry;
 use crate::error::{Error, ErrorKind};
@@ -13,7 +13,9 @@ use crate::host_state::HostState;
 use crate::logs::Logs;
 use crate::process::Flusher;
 use clap_sys::factory::plugin_factory::clap_plugin_factory;
-use std::ffi::CStr;
+use clap_sys::host::clap_host;
+use clap_sys::plugin::clap_plugin;
+use std::ffi::{CStr, c_char};
 use std::ptr::NonNull;
 use std::sync::Arc;
 
@@ -41,6 +43,79 @@ unsafe fn has_plugin(factory: NonNull<clap_plugin_factory>, id: &CStr) -> bool {
                 !d.id.is_null() && unsafe { CStr::from_ptr(d.id) } == id
             })
         })
+}
+
+/// The factory's `create_plugin`.
+type CreateFn = unsafe extern "C" fn(
+    *const clap_plugin_factory,
+    *const clap_host,
+    *const c_char,
+) -> *const clap_plugin;
+
+/// Asks the factory for the plugin `id`, made for the host `block`.
+///
+/// # Safety
+///
+/// `create` is the `create_plugin` of `factory`, a plugin factory of a loaded library, and `block` outlives the
+/// plugin.
+unsafe fn new_plugin(
+    factory: NonNull<clap_plugin_factory>,
+    create: CreateFn,
+    block: &HostHandle,
+    id: &CStr,
+) -> Result<PluginPtr, Error> {
+    // SAFETY: CLAP makes `create_plugin` thread-safe; the host block outlives the plugin (the caller's
+    // contract) and `id` is NUL-terminated.
+    let raw = unsafe { create(factory.as_ptr(), block.clap_host(), id.as_ptr()) };
+    if let Some(plugin) = NonNull::new(raw.cast_mut()).map(PluginPtr) {
+        return Ok(plugin);
+    }
+    // CLAP answers null both for an id the factory does not have and for a plugin it could not make.
+    // SAFETY: the caller's contract.
+    if !unsafe { has_plugin(factory, id) } {
+        return Err(Error::new(
+            ErrorKind::NotFound,
+            "create the plugin",
+            "the factory has no plugin with this id",
+        ));
+    }
+    Err(Error::new(
+        ErrorKind::Refused,
+        "create the plugin",
+        "the factory refused to create the plugin",
+    ))
+}
+
+/// The plugin's `init`, then its descriptor. A plugin that fails either is destroyed here.
+///
+/// # Safety
+///
+/// `plugin` was just made by its factory, this is its main thread and nothing else calls it.
+unsafe fn init_plugin(plugin: PluginPtr) -> Result<Descriptor, Error> {
+    let init = || {
+        let error = |kind, what| Error::new(kind, "create the plugin", what);
+        let Some(init) = plugin.get().init else {
+            return Err(error(ErrorKind::Malformed, "the plugin has no init"));
+        };
+        // SAFETY: the plugin's own `init`, on the main thread, right after creation.
+        if !unsafe { init(plugin.0.as_ptr()) } {
+            return Err(error(
+                ErrorKind::Refused,
+                "the plugin's init returned false",
+            ));
+        }
+        // SAFETY: `desc` is the plugin's descriptor, valid while the plugin lives.
+        unsafe { read_descriptor(plugin.get().desc) }?
+            .ok_or_else(|| error(ErrorKind::Malformed, "the plugin has no descriptor"))
+    };
+    let descriptor = init();
+    if descriptor.is_err()
+        && let Some(destroy) = plugin.get().destroy
+    {
+        // SAFETY: the plugin's own `destroy`, once, with no call outstanding.
+        unsafe { destroy(plugin.0.as_ptr()) };
+    }
+    descriptor
 }
 
 impl Plugin<Inactive> {
@@ -103,63 +178,11 @@ impl Plugin<Inactive> {
         let block = HostHandle::new(host, Arc::clone(&host_state), main);
         // From here the plugin may log: every failure carries what it did.
         let failed = |error: Error| error.with_logs(&logs);
-        // SAFETY: CLAP makes `create_plugin` thread-safe; the host block outlives the plugin (it is dropped
-        // after `destroy`) and `id` is NUL-terminated.
-        let raw = unsafe { create(factory.as_ptr(), block.clap_host(), id.as_ptr()) };
-        let Some(plugin) = NonNull::new(raw.cast_mut()).map(PluginPtr) else {
-            // CLAP answers null both for an id the factory does not have and for a plugin it could not make.
-            // SAFETY: the factory lives as long as the entry, which the caller borrows.
-            if !unsafe { has_plugin(factory, &id) } {
-                return Err(failed(fail(
-                    ErrorKind::NotFound,
-                    "the factory has no plugin with this id",
-                )));
-            }
-            return Err(failed(Error::new(
-                ErrorKind::Refused,
-                "create the plugin",
-                "the factory refused to create the plugin",
-            )));
-        };
-        let destroy = || {
-            if let Some(destroy) = plugin.get().destroy {
-                // SAFETY: the plugin's own `destroy`, once, with no call outstanding.
-                unsafe { destroy(plugin.0.as_ptr()) };
-            }
-        };
-        let Some(init) = plugin.get().init else {
-            destroy();
-            return Err(failed(Error::new(
-                ErrorKind::Malformed,
-                "create the plugin",
-                "the plugin has no init",
-            )));
-        };
-        // SAFETY: the plugin's own `init`, on the main thread, right after creation.
-        if !unsafe { init(plugin.0.as_ptr()) } {
-            destroy();
-            return Err(failed(Error::new(
-                ErrorKind::Refused,
-                "create the plugin",
-                "the plugin's init returned false",
-            )));
-        }
-        // SAFETY: `desc` is the plugin's descriptor, valid while the plugin lives.
-        let descriptor = match unsafe { read_descriptor(plugin.get().desc) } {
-            Ok(Some(descriptor)) => descriptor,
-            Ok(None) => {
-                destroy();
-                return Err(failed(Error::new(
-                    ErrorKind::Malformed,
-                    "create the plugin",
-                    "the plugin has no descriptor",
-                )));
-            }
-            Err(error) => {
-                destroy();
-                return Err(failed(error));
-            }
-        };
+        // SAFETY: `create` is this factory's `create_plugin`, and the host block outlives the plugin (it is
+        // dropped after `destroy`).
+        let plugin = unsafe { new_plugin(factory, create, &block, &id) }.map_err(failed)?;
+        // SAFETY: the plugin was made just above, on this, its main thread, and nothing else has it.
+        let descriptor = unsafe { init_plugin(plugin) }.map_err(failed)?;
         Ok(Self::wrap(Box::new(Inner {
             plugin,
             extensions: Extensions::lookup(plugin),
