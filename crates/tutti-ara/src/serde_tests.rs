@@ -337,7 +337,7 @@ fn the_facts_of_audio_archives_algorithms_and_assertions_read_back() {
     });
     round(Counts {
         stale_refs: 1,
-        panicked: 2,
+        panics: 2,
         read_failures: 3,
         concurrent_reads: 4,
         off_model_thread: 5,
@@ -347,11 +347,11 @@ fn the_facts_of_audio_archives_algorithms_and_assertions_read_back() {
         late_archive_calls: 9,
         concurrent_archive_calls: 10,
         bad_content: 11,
-        rt_reads: 12,
-        rt_requests: 13,
+        realtime_reads: 12,
+        realtime_requests: 13,
         playback_requests_lost: Losses::lost(14),
         bad_head_tail_times: 15,
-        misthreaded: 16,
+        wrong_thread_calls: 16,
         late_calls: 17,
         leaked_controllers: 18,
     });

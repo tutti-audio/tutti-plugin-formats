@@ -32,7 +32,7 @@ fn request(
     make: impl FnOnce() -> Option<PlaybackRequest>,
 ) {
     if tutti_rt_scope::RealtimeScope::is_inside() {
-        crate::counts::rt_request();
+        crate::counts::realtime_request();
         return;
     }
     with_record(controller.addr(), Kind::ControllerPlayback, (), |record| {

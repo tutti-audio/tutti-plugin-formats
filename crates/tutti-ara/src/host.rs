@@ -298,7 +298,7 @@ pub(crate) fn with_record<R>(
     body: impl FnOnce(&Record) -> R,
 ) -> R {
     if tutti_rt_scope::RealtimeScope::is_inside() {
-        crate::counts::misthreaded();
+        crate::counts::wrong_thread_call();
         return fallback;
     }
     match registry::lookup(raw, kind) {
@@ -430,7 +430,7 @@ unsafe extern "C" fn read_audio_samples(
         if let Some(named) = &named {
             fill(named);
         }
-        crate::counts::rt_read();
+        crate::counts::realtime_read();
         return sys::kARAFalse;
     }
     let mismatched = std::cell::Cell::new(false);

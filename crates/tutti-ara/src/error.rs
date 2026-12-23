@@ -33,7 +33,7 @@ pub enum ErrorKind {
     /// callback the header makes mandatory, a null or `-1` ref from a `create` call, a string that is not
     /// UTF-8, an enum value the header does not list.
     Malformed,
-    /// A panic was caught: the plug-in's call or the app's callback. It is counted in `panicked`; the
+    /// A panic was caught: the plug-in's call or the app's callback. It is counted in `panics`; the
     /// binding's own state is intact and the controller stays usable (what the plug-in made of the call is its
     /// own).
     Panicked,

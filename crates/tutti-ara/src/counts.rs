@@ -8,10 +8,10 @@ use tutti_units::Losses;
 
 /// The counts of one controller, read with [`DocumentController::counts`](crate::DocumentController::counts).
 ///
-/// Plain data, printable with `{:?}`. The counts only grow. The process-wide ones, `rt_reads`, `rt_requests`,
-/// `misthreaded`, `late_calls` and `leaked_controllers`, are the counts of a callback that was refused before
+/// Plain data, printable with `{:?}`. The counts only grow. The process-wide ones, `realtime_reads`, `realtime_requests`,
+/// `wrong_thread_calls`, `late_calls` and `leaked_controllers`, are the counts of a callback that was refused before
 /// its controller could be looked up (or of a controller that is gone), which a controller cannot hold.
-/// `rt_reads`, `rt_requests` and `misthreaded` count only threads inside a
+/// `realtime_reads`, `realtime_requests` and `wrong_thread_calls` count only threads inside a
 /// [`RealtimeScope`](tutti_rt_scope::RealtimeScope): see [`HostServices`](crate::HostServices).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -21,7 +21,7 @@ pub struct Counts {
     /// were answered with the C fallback.
     pub stale_refs: u64,
     /// Panics caught in a plug-in call or an app callback.
-    pub panicked: u64,
+    pub panics: u64,
     /// Audio reads answered `kARAFalse` (with silence): the app's read failed or panicked, the reader was
     /// stale, busy or broken, or the length was bad.
     pub read_failures: u64,
@@ -51,11 +51,11 @@ pub struct Counts {
     /// [`host_content`](crate::ContentAccess)), and a tempo map with fewer than two points.
     pub bad_content: u64,
     /// Audio reads that arrived on a thread inside a realtime scope: answered silence before any lookup
-    /// (process-wide: finding the controller takes a lock; [`thread_rt_reads`] tells one plug-in's).
-    pub rt_reads: u64,
+    /// (process-wide: finding the controller takes a lock; [`thread_realtime_reads`] tells one plug-in's).
+    pub realtime_reads: u64,
     /// Playback requests that arrived on a thread inside a realtime scope: dropped before any lookup
     /// (process-wide).
-    pub rt_requests: u64,
+    pub realtime_requests: u64,
     /// Playback requests dropped because the app's queue of them was full.
     pub playback_requests_lost: Losses,
     /// Head and tail times the plug-in answered that the header does not allow (not finite, or negative): the
@@ -63,7 +63,7 @@ pub struct Counts {
     pub bad_head_tail_times: u64,
     /// Callbacks other than reads and playback requests that arrived on a thread inside a realtime scope, or
     /// on a thread the header does not allow: refused before any lookup (process-wide).
-    pub misthreaded: u64,
+    pub wrong_thread_calls: u64,
     /// Calls the plug-in made with a controller ref that no controller holds any more (process-wide).
     pub late_calls: u64,
     /// Controllers whose last holder was dropped off the thread they were made on: they are leaked
@@ -75,37 +75,37 @@ pub(crate) static LATE_CALLS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static LEAKED_CONTROLLERS: AtomicU64 = AtomicU64::new(0);
 
 /// Callbacks that arrived on a thread the header does not allow and were refused before any lookup.
-pub(crate) static MISTHREADED: AtomicU64 = AtomicU64::new(0);
+pub(crate) static WRONG_THREAD_CALLS: AtomicU64 = AtomicU64::new(0);
 /// Playback requests on a thread inside a realtime scope.
-pub(crate) static RT_REQUESTS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static REALTIME_REQUESTS: AtomicU64 = AtomicU64::new(0);
 /// Audio reads on a thread inside a realtime scope.
-pub(crate) static RT_READS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static REALTIME_READS: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn misthreaded() {
-    MISTHREADED.fetch_add(1, Ordering::Relaxed);
+pub(crate) fn wrong_thread_call() {
+    WRONG_THREAD_CALLS.fetch_add(1, Ordering::Relaxed);
 }
 
-pub(crate) fn rt_request() {
-    RT_REQUESTS.fetch_add(1, Ordering::Relaxed);
+pub(crate) fn realtime_request() {
+    REALTIME_REQUESTS.fetch_add(1, Ordering::Relaxed);
 }
 
-pub(crate) fn rt_read() {
-    RT_READS.fetch_add(1, Ordering::Relaxed);
-    let _ = THREAD_RT_READS.try_with(|reads| reads.set(reads.get() + 1));
+pub(crate) fn realtime_read() {
+    REALTIME_READS.fetch_add(1, Ordering::Relaxed);
+    let _ = THREAD_REALTIME_READS.try_with(|reads| reads.set(reads.get() + 1));
 }
 
 thread_local! {
-    static THREAD_RT_READS: Cell<u64> = const { Cell::new(0) };
+    static THREAD_REALTIME_READS: Cell<u64> = const { Cell::new(0) };
 }
 
-/// How many of [`Counts::rt_reads`] the calling thread made: cumulative, and read without a lock or an allocation.
+/// How many of [`Counts::realtime_reads`] the calling thread made: cumulative, and read without a lock or an allocation.
 ///
 /// A plug-in's `process` runs on the thread that calls it, so what this grows by over the call is that plug-in's own
-/// reads, where [`Counts::rt_reads`] is every plug-in's of the process. A read a plug-in makes on another thread
+/// reads, where [`Counts::realtime_reads`] is every plug-in's of the process. A read a plug-in makes on another thread
 /// inside a realtime scope (a task of CLAP's thread pool) is that thread's.
 #[must_use]
-pub fn thread_rt_reads() -> u64 {
-    THREAD_RT_READS.try_with(Cell::get).unwrap_or(0)
+pub fn thread_realtime_reads() -> u64 {
+    THREAD_REALTIME_READS.try_with(Cell::get).unwrap_or(0)
 }
 
 pub(crate) fn late_call() {
@@ -116,7 +116,7 @@ pub(crate) fn late_call() {
 #[derive(Debug)]
 pub(crate) struct Counters {
     pub(crate) stale_refs: SharedCounter<u64>,
-    pub(crate) panicked: SharedCounter<u64>,
+    pub(crate) panics: SharedCounter<u64>,
     pub(crate) read_failures: SharedCounter<u64>,
     pub(crate) concurrent_reads: SharedCounter<u64>,
     pub(crate) bad_content: SharedCounter<u64>,
@@ -134,7 +134,7 @@ impl Counters {
     pub(crate) fn new() -> Self {
         Self {
             stale_refs: SharedCounter::new(),
-            panicked: SharedCounter::new(),
+            panics: SharedCounter::new(),
             read_failures: SharedCounter::new(),
             concurrent_reads: SharedCounter::new(),
             bad_content: SharedCounter::new(),
@@ -152,12 +152,12 @@ impl Counters {
     pub(crate) fn snapshot(&self) -> Counts {
         Counts {
             stale_refs: self.stale_refs.get(),
-            panicked: self.panicked.get(),
+            panics: self.panics.get(),
             read_failures: self.read_failures.get(),
             concurrent_reads: self.concurrent_reads.get(),
             bad_content: self.bad_content.get(),
             playback_requests_lost: Losses::lost(self.playback_requests_lost.get()),
-            rt_requests: RT_REQUESTS.load(Ordering::Relaxed),
+            realtime_requests: REALTIME_REQUESTS.load(Ordering::Relaxed),
             off_model_thread: self.off_model_thread.get(),
             model_updates_outside: self.model_updates_outside.get(),
             bad_arguments: self.bad_arguments.get(),
@@ -165,8 +165,8 @@ impl Counters {
             late_archive_calls: self.late_archive_calls.get(),
             concurrent_archive_calls: self.concurrent_archive_calls.get(),
             bad_head_tail_times: self.bad_head_tail_times.get(),
-            rt_reads: RT_READS.load(Ordering::Relaxed),
-            misthreaded: MISTHREADED.load(Ordering::Relaxed),
+            realtime_reads: REALTIME_READS.load(Ordering::Relaxed),
+            wrong_thread_calls: WRONG_THREAD_CALLS.load(Ordering::Relaxed),
             late_calls: LATE_CALLS.load(Ordering::Relaxed),
             leaked_controllers: LEAKED_CONTROLLERS.load(Ordering::Relaxed),
         }

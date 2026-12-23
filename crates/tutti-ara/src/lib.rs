@@ -85,8 +85,8 @@
 //! build, and a host callback checks [`RealtimeScope::is_inside`](tutti_rt_scope::RealtimeScope::is_inside)
 //! before it looks anything up, so the render-thread calls of this crate take no lock. The scope does **not**
 //! catch an allocation: only a checking global allocator does, one that asks `is_inside` in `alloc` and
-//! `dealloc` (this crate's tests install one; an app may). [`Counts`]' render-thread fields (`rt_reads`,
-//! `rt_requests`) count what the plug-in asks of this crate from such a thread. A thread the app runs a
+//! `dealloc` (this crate's tests install one; an app may). [`Counts`]' render-thread fields (`realtime_reads`,
+//! `realtime_requests`) count what the plug-in asks of this crate from such a thread. A thread the app runs a
 //! plug-in's processing on outside the bindings' calls must mark itself with a scope.
 #![doc = include_str!("../docs/reference.md")]
 
@@ -145,7 +145,7 @@ pub use content::{
     KeySignature, Note, TempoEntry, Tuning,
 };
 pub use controller::{DocumentController, Edit};
-pub use counts::{Counts, thread_rt_reads};
+pub use counts::{Counts, thread_realtime_reads};
 pub use error::{CloseError, CreateError, Error, ErrorKind};
 pub use events::{
     AnalysisNotice, Event, EventQueue, Events, MAX_READ_FAILURES, ModelUpdate, Notices,

@@ -317,7 +317,7 @@ fn a_call_off_the_model_thread_or_on_a_render_thread_never_reaches_the_app() {
         crate::alloc::IN_SCOPE.load(std::sync::atomic::Ordering::Relaxed),
         before
     );
-    assert_eq!(controller.counts().misthreaded, 1);
+    assert_eq!(controller.counts().wrong_thread_calls, 1);
     assert!(asked.lock().unwrap().is_empty());
 }
 
@@ -333,7 +333,7 @@ fn a_panic_in_the_apps_content_access_is_caught_and_answers_not_available() {
         lines("hostRead"),
         ["hostRead subject=source#1 type=10 available=0"]
     );
-    assert_eq!(controller.counts().panicked, 1);
+    assert_eq!(controller.counts().panics, 1);
 }
 
 /// The header's rules of the timeline: a whole tempo map has a sync point at quarter 0, and the bar, key and

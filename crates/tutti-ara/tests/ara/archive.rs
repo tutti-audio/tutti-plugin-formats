@@ -346,7 +346,7 @@ fn a_stream_that_panics_is_caught_and_the_controller_stays_usable() {
         let error = edit.restore(&mut spy, pid(ARCHIVE_ID), None).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Panicked, "{error}");
     }
-    assert_eq!(controller.counts().panicked, 1);
+    assert_eq!(controller.counts().panics, 1);
     controller
         .store(&mut Cursor::new(Vec::new()), None)
         .unwrap();

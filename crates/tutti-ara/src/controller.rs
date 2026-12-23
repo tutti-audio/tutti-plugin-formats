@@ -437,7 +437,7 @@ impl Edit<'_> {
     /// ("within the same undo frame"). Dropping the guard instead ends the cycle only.
     pub fn finish(mut self) {
         self.end();
-        // The plug-in gives no refusal; a panic is counted in `counts().panicked`.
+        // The plug-in gives no refusal; a panic is counted in `counts().panics`.
         let _ = self.controller.record.notify();
     }
 
@@ -687,7 +687,7 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::Panicked);
         assert!(error.reason().contains("test call"), "{error}");
         assert!(error.reason().contains("the plug-in blew up"), "{error}");
-        assert_eq!(controller.counts().panicked, 1);
+        assert_eq!(controller.counts().panics, 1);
         // The binding's own state is intact: a cycle still runs.
         controller.edit().unwrap().finish();
     }
@@ -699,7 +699,7 @@ mod tests {
             .record
             .guarded(7, || -> i32 { panic!("the callback blew up") });
         assert_eq!(answer, 7);
-        assert_eq!(controller.counts().panicked, 1);
+        assert_eq!(controller.counts().panics, 1);
         assert_eq!(controller.record.guarded(7, || 9), 9);
     }
 
@@ -712,7 +712,7 @@ mod tests {
             .guarded(1, || -> i32 { panic!("on a render thread") });
         drop(scope);
         assert_eq!(answer, 1);
-        assert_eq!(controller.counts().panicked, 1);
+        assert_eq!(controller.counts().panics, 1);
     }
 
     /// How many times the plug-in logged `destroyDocumentController`.

@@ -585,7 +585,7 @@ fn a_callback_from_inside_a_process_call_is_a_render_thread_call_without_the_app
     };
     // The plug-in's notification from the main thread, outside any call, is accepted.
     rig.doors.notify_document_data();
-    assert_eq!(controller.counts().misthreaded, 0);
+    assert_eq!(controller.counts().wrong_thread_calls, 0);
     rig.doors.set_process_notifies(true);
     std::thread::scope(|scope| {
         scope
@@ -597,15 +597,15 @@ fn a_callback_from_inside_a_process_call_is_a_render_thread_call_without_the_app
             .unwrap();
     });
     assert_eq!(
-        controller.counts().misthreaded,
+        controller.counts().wrong_thread_calls,
         1,
         "the notification from process was refused as a render thread's"
     );
     block(&mut plugin.enter_on_main_thread(&mut processor).unwrap().0);
-    assert_eq!(controller.counts().misthreaded, 2);
+    assert_eq!(controller.counts().wrong_thread_calls, 2);
     rig.doors.notify_document_data();
     assert_eq!(
-        controller.counts().misthreaded,
+        controller.counts().wrong_thread_calls,
         2,
         "a main-thread call is not marked"
     );

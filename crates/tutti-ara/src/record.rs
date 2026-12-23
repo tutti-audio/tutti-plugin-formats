@@ -243,7 +243,7 @@ impl Record {
         services: HostServices,
     ) -> Self {
         let counters = Counters::new();
-        let guard = PanicCounter::new(counters.panicked.clone());
+        let guard = PanicCounter::new(counters.panics.clone());
         Self {
             key: OnceLock::new(),
             generation: init.generation(),

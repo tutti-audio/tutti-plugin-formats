@@ -82,8 +82,8 @@ it can tell a render thread only by a mark: a thread inside a
 audio-thread call they make into a plug-in; **a thread the app runs a plug-in's processing on outside the
 bindings must enter a `RealtimeScope` itself**. A callback from an unmarked render thread takes the registry's and the tables' locks (the header allows
 these calls to block, but the plug-in broke the rule and nothing can detect it), and
-[`rt_reads`](Counts::rt_reads), [`rt_requests`](Counts::rt_requests) and
-[`misthreaded`](Counts::misthreaded) count marked threads only.
+[`realtime_reads`](Counts::realtime_reads), [`realtime_requests`](Counts::realtime_requests) and
+[`wrong_thread_calls`](Counts::wrong_thread_calls) count marked threads only.
 
 ## Host content
 
@@ -101,7 +101,7 @@ created/updated, or from `endEditing()` for any object": always the model thread
 the call, as the SDK's test host does: JUCE plug-ins read the song as they paint.
 A callback on another thread is refused and counted in
 [`off_model_thread`](Counts::off_model_thread); a thread inside a realtime scope is refused
-before any lookup and counted in [`misthreaded`](Counts::misthreaded). The access is called with no binding lock held other than its own.
+before any lookup and counted in [`wrong_thread_calls`](Counts::wrong_thread_calls). The access is called with no binding lock held other than its own.
 
 ### What the binding checks
 
@@ -227,8 +227,8 @@ but not from more than one thread per reader at the same time". So:
 - a second thread inside one reader is refused (the read answers `kARAFalse` with silence) and counted in
   [`concurrent_reads`](Counts::concurrent_reads);
 - a read on a thread inside a realtime scope is answered silence before any lookup, and counted in
-  [`rt_reads`](Counts::rt_reads) (process-wide: a controller cannot be looked up without a lock) and in
-  [`thread_rt_reads`], from which a host tells the plug-in whose `process` it ran. The header allows a read in
+  [`realtime_reads`](Counts::realtime_reads) (process-wide: a controller cannot be looked up without a lock) and in
+  [`thread_realtime_reads`], from which a host tells the plug-in whose `process` it ran. The header allows a read in
   offline rendering, where `tutti-clap` and `tutti-vst3` enter no scope;
 - a reader is created only on the model thread; a creation on another is refused and counted in
   [`off_model_thread`](Counts::off_model_thread). The header names the "audio source management" calls and `endEditing`,
@@ -275,7 +275,7 @@ The header: "The functions in this interface may be called concurrently, but not
 host may choose to ignore any of these requests." So the callback
 
 1. checks for a realtime scope first, before any lookup: such a request is counted in
-   [`rt_requests`](Counts::rt_requests) (process-wide, since finding the controller takes a lock) and
+   [`realtime_requests`](Counts::realtime_requests) (process-wide, since finding the controller takes a lock) and
    dropped, touching neither the registry nor any table;
 2. otherwise finds the controller and queues the request in a queue of the capacity the app chose with
    [`with_playback_requests`](HostServicesBuilder::with_playback_requests). A position and a cycle

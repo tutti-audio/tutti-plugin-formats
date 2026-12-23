@@ -156,8 +156,8 @@ fn a_render_thread_asks_without_allocating_locking_or_looking_up() {
         (
             counts.late_calls,
             counts.stale_refs,
-            counts.misthreaded,
-            counts.panicked
+            counts.wrong_thread_calls,
+            counts.panics
         ),
         (0, 0, 0, 0)
     );

@@ -51,7 +51,7 @@ fn each_request_is_queued_with_its_arguments_the_levels_first_then_the_commands_
     assert_eq!(controller.events().count(), 0, "taken once");
     let counts = controller.counts();
     assert_eq!(counts.playback_requests_lost, Losses::ZERO);
-    assert_eq!((counts.rt_requests, counts.bad_arguments), (0, 0));
+    assert_eq!((counts.realtime_requests, counts.bad_arguments), (0, 0));
 }
 
 #[test]
@@ -152,9 +152,13 @@ fn a_request_on_a_render_thread_is_counted_and_never_allocates_looks_up_or_locks
     drop(scope);
     assert_eq!(crate::alloc::IN_SCOPE.load(Ordering::Relaxed), before);
     let counts = controller.counts();
-    assert_eq!(counts.rt_requests, 3);
+    assert_eq!(counts.realtime_requests, 3);
     assert_eq!(
-        (counts.late_calls, counts.stale_refs, counts.misthreaded),
+        (
+            counts.late_calls,
+            counts.stale_refs,
+            counts.wrong_thread_calls
+        ),
         (0, 0, 0)
     );
     assert!(requests(&mut controller).is_empty());
