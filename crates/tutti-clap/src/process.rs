@@ -741,7 +741,10 @@ pub(crate) fn run_process<F: Float>(
     let frames = process.frames;
     let inputs = process.inputs;
     let events = process.in_events.unwrap_or_default();
-    let key = activation.host_state.cookie_key();
+    let key = activation
+        .host_state
+        .epochs
+        .cookie_key(activation.host_state.id);
     state
         .scratch
         .events
@@ -1190,7 +1193,7 @@ fn flush_with(
             "the input events' block does not fit u32"
         )
     })?;
-    let key = host_state.cookie_key();
+    let key = host_state.epochs.cookie_key(host_state.id);
     scratch
         .fill(&input, capacity, key)
         .map_err(|fault| fault_error!("flush the events", fault))?;

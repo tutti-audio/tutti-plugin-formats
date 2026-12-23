@@ -228,7 +228,7 @@ impl Iterator for Triggers<'_> {
             )));
         };
         // Read before the plugin is called, as for parameters.
-        let epoch = self.host_state.drafts.trigger_epoch.now();
+        let epoch = self.host_state.epochs.triggers.now();
         let mut raw = clap_trigger_info {
             id: 0,
             flags: 0,

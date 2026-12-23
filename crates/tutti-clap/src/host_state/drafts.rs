@@ -4,15 +4,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use tutti_rt_main_thread::current_thread_id;
 
-use super::{PendingNotices, Word};
 use crate::busy::Busy;
-use crate::cookie_epoch::Epoch;
 use crate::ext::background_progress::Jobs;
 use crate::ext::scratch_memory::ScratchPool;
 
 pub(crate) struct Drafts {
-    /// The trigger cookie epoch: bumped by `triggers.rescan(ALL)`.
-    pub(crate) trigger_epoch: Epoch,
     /// Whether the plugin subscribed to the host's undo context (`undo.set_wants_context_updates`).
     pub(crate) undo_subscribed: AtomicBool,
     /// Whether the created gui is a webview (`WindowApi::Webview`).
@@ -35,7 +31,6 @@ pub(crate) struct Drafts {
 impl Drafts {
     pub(crate) fn new() -> Self {
         Self {
-            trigger_epoch: Epoch::new(),
             undo_subscribed: AtomicBool::new(false),
             gui_webview: AtomicBool::new(false),
             mini_curve_observed: AtomicBool::new(false),
@@ -61,11 +56,5 @@ impl Drafts {
     /// Ends the scratch reservation (deactivating releases it).
     pub(crate) fn release_scratch(&self) {
         self.scratch_reserved.store(0, Ordering::Release);
-    }
-
-    /// `triggers.rescan(flags)`: ends the trigger epoch when `ALL` is among them, then raises the flags. The
-    /// caller must wake the app if this returns true (once per take).
-    pub(crate) fn rescan_triggers(&self, notices: &PendingNotices, ends: bool, flags: u32) -> bool {
-        notices.rescan(&self.trigger_epoch, ends, Word::Triggers, flags)
     }
 }

@@ -398,7 +398,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
             })?;
         // Read before the plugin is called: a rescan(ALL) that lands during the call leaves this cookie of the
         // epoch it was asked in, which the new epoch refuses.
-        let epoch = self.host_state.param_epoch.now();
+        let epoch = self.host_state.epochs.params.now();
         let mut raw = clap_param_info {
             id: 0,
             flags: 0,

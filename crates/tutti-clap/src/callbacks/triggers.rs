@@ -7,6 +7,7 @@ use clap_sys::id::clap_id;
 use super::{block, queue_command, wake};
 use crate::ext::triggers::TriggerClear;
 use crate::host::HostEvent;
+use crate::host_state::Word;
 use crate::id::Id;
 
 pub(super) static TRIGGERS: clap_host_triggers = clap_host_triggers {
@@ -23,9 +24,10 @@ unsafe extern "C" fn triggers_rescan(host: *const clap_host, flags: u32) {
     block.host_state.guarded((), || {
         wake(
             block,
-            block.host_state.drafts.rescan_triggers(
-                &block.host_state.notices,
+            block.host_state.notices.rescan(
+                &block.host_state.epochs.triggers,
                 flags & CLAP_TRIGGER_RESCAN_ALL != 0,
+                Word::Triggers,
                 flags,
             ),
         );

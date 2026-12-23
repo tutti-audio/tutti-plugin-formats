@@ -7,13 +7,46 @@
 
 use sync::{AtomicU64, Ordering};
 
+use crate::codec::CookieKey;
 use crate::notifier::Notifier;
+use crate::plugin::InstanceId;
 
 mod sync {
     #[cfg(loom)]
     pub(super) use loom::sync::atomic::{AtomicU64, Ordering};
     #[cfg(not(loom))]
     pub(super) use std::sync::atomic::{AtomicU64, Ordering};
+}
+
+/// The cookie epochs of one instance, which every cookie key reads together.
+pub(crate) struct CookieEpochs {
+    /// The parameter cookie epoch: bumped by `params.rescan(ALL)`, so a cookie issued before it reaches the
+    /// plugin as null.
+    pub(crate) params: Epoch,
+    /// The trigger cookie epoch: bumped by `triggers.rescan(ALL)`.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) triggers: Epoch,
+}
+
+impl CookieEpochs {
+    pub(crate) fn new() -> Self {
+        Self {
+            params: Epoch::new(),
+            #[cfg(feature = "unstable-drafts")]
+            triggers: Epoch::new(),
+        }
+    }
+
+    /// The cookie epochs now: what the cookies a block of `instance` gets must have been issued in.
+    #[inline]
+    pub(crate) fn cookie_key(&self, instance: InstanceId) -> CookieKey {
+        CookieKey {
+            instance,
+            epoch: self.params.now(),
+            #[cfg(feature = "unstable-drafts")]
+            trigger_epoch: self.triggers.now(),
+        }
+    }
 }
 
 /// One cookie epoch, from 0 and only ever rising.

@@ -26,7 +26,7 @@ pub(crate) use panics::Panics;
 pub(crate) use refused::RefusedCalls;
 pub(crate) use threads::Threads;
 
-use crate::cookie_epoch::Epoch;
+use crate::cookie_epoch::CookieEpochs;
 use crate::logs::LogSender;
 use crate::plugin::InstanceId;
 use crate::port_activation::PortsOff;
@@ -47,9 +47,7 @@ pub(crate) struct HostState {
     pub(crate) lost: LostRequests,
     /// Where `clap.log` sends, from any thread.
     pub(crate) log: LogSender,
-    /// The parameter cookie epoch: bumped by `params.rescan(ALL)`, so a cookie issued before it reaches the
-    /// plugin as null.
-    pub(crate) param_epoch: Epoch,
+    pub(crate) epochs: CookieEpochs,
     /// Whether the plugin has been used: set by the calls that use it, never cleared, read only by
     /// `Plugin::keep_until_destroyed`.
     used: AtomicBool,
@@ -81,7 +79,7 @@ impl HostState {
             refused: RefusedCalls::new(),
             lost: LostRequests::new(),
             log,
-            param_epoch: Epoch::new(),
+            epochs: CookieEpochs::new(),
             used: AtomicBool::new(false),
             ports_off: Mutex::new_initialized(PortsOff::default()),
             gui_embedding: AtomicU8::new(GUI_NONE),
@@ -90,22 +88,11 @@ impl HostState {
         }
     }
 
-    /// The cookie epochs now: what the cookies a block gets must have been issued in.
-    #[inline]
-    pub(crate) fn cookie_key(&self) -> crate::codec::CookieKey {
-        crate::codec::CookieKey {
-            instance: self.id,
-            epoch: self.param_epoch.now(),
-            #[cfg(feature = "unstable-drafts")]
-            trigger_epoch: self.drafts.trigger_epoch.now(),
-        }
-    }
-
     /// `params.rescan(flags)`: ends the parameter epoch when `ALL` is among them, then raises the flags. The
     /// caller must wake the app if this returns true (once per take).
     pub(crate) fn rescan_params(&self, ends: bool, flags: u32) -> bool {
         self.notices
-            .rescan(&self.param_epoch, ends, Word::Params, flags)
+            .rescan(&self.epochs.params, ends, Word::Params, flags)
     }
 
     /// Runs a callback body under the panic guard; a panic answers `refusal`.
