@@ -138,8 +138,9 @@ impl<'a> PluginFactory<'a> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) when `plugin_id` holds a NUL, the call
-    /// is off the host's thread, or the host's flush capacity needs more memory than there is;
+    /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) when `plugin_id` holds a NUL or the host's
+    /// flush capacity needs more memory than there is;
+    /// [`ErrorKind::WrongThread`](crate::ErrorKind::WrongThread) when the call is off the host's main thread;
     /// [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) when the factory returns no plugin and none of its
     /// descriptors has `plugin_id`; [`ErrorKind::Refused`](crate::ErrorKind::Refused) when it returns no plugin
     /// for an id it lists, or the plugin's `init` returns false; [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when

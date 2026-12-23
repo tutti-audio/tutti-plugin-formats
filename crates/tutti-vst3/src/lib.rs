@@ -262,10 +262,10 @@
 //!         Ok(audio) => audio,
 //!         Err(error) => {
 //!             // `Gone` or `Busy` is transient (the main thread is deactivating): silence for the block.
-//!             // `MainThread` is a setup error that never clears: this callback runs on the plugin's own
+//!             // `WrongThread` is a setup error that never clears: this callback runs on the plugin's own
 //!             // thread, so the app must take the role there with `Plugin::enter_on_main_thread` or run the callback
 //!             // on another thread. Report it, never swallow it.
-//!             debug_assert!(error.kind() != tutti_vst3::ErrorKind::MainThread, "{error}");
+//!             debug_assert!(error.kind() != tutti_vst3::ErrorKind::WrongThread, "{error}");
 //!             block.fill(0.0);
 //!             return;
 //!         }
@@ -369,7 +369,7 @@
 //!
 //! The audio thread's own [`enter`](Processor::enter) never waits either: it answers `Busy` while the
 //! main thread is deactivating, and `Gone` after. On the plugin's own main thread it answers
-//! [`MainThread`](ErrorKind::MainThread): a thread that is both main and audio thread (an offline bounce)
+//! [`WrongThread`](ErrorKind::WrongThread): a thread that is both main and audio thread (an offline bounce)
 //! takes the role with [`Plugin::enter_on_main_thread`], and calls the plugin's main-thread
 //! methods through the `&mut Plugin` that `enter_on_main_thread` returns beside the `AudioThread`.
 //!
@@ -783,7 +783,7 @@
 //! | [`Io`](ErrorKind::Io) | the library path cannot be resolved or the library cannot be loaded (the source is the loader's error), or a reader or writer the call was given failed (an `io::Error`) | report | `Module::open`, the state, compatibility and unit-data calls |
 //! | [`Panicked`](ErrorKind::Panicked) | a panic was caught in the `Read` or `Write` the call was given | fix that code | the state, compatibility and unit-data calls |
 //! | [`Busy`](ErrorKind::Busy) | the audio-thread role is held: by another thread (transient: retry later), or by an `AudioThread` that was forgotten (permanent: it never ends) | retry later; for a forgotten `AudioThread`, fix the code that forgot it | `deactivate`, `close`, `Processor::enter`, `Plugin::enter_on_main_thread` |
-//! | [`MainThread`](ErrorKind::MainThread) | `Processor::enter` on the plugin's own main thread: a setup error, never transient | take the role there with `Plugin::enter_on_main_thread(&mut processor)`, or run the audio callback on another thread | `Processor::enter` |
+//! | [`WrongThread`](ErrorKind::WrongThread) | `Processor::enter` on the plugin's own main thread: a setup error, never transient | take the role there with `Plugin::enter_on_main_thread(&mut processor)`, or run the audio callback on another thread | `Processor::enter` |
 //! | [`Gone`](ErrorKind::Gone) | the activation this [`Processor`] belongs to has ended, or no context menu waits for a choice | stop calling it; drop the choice | `Processor::enter`, [`Plugin::run_menu_item`] |
 //!
 //! **Malformed against Refused.** A `Refused` plugin is working and said no; a `Malformed` one answered

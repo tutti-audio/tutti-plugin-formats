@@ -1676,7 +1676,7 @@ impl Plugin<Inactive> {
         })?;
         if !host.main.thread().is_current() {
             return Err(fail(
-                ErrorKind::InvalidInput,
+                ErrorKind::WrongThread,
                 "not on the host's main thread",
             ));
         }
@@ -2675,7 +2675,7 @@ impl Processor {
     /// # Errors
     ///
     /// [`ErrorKind::Gone`] when the activation has ended, [`ErrorKind::Busy`] when the role is held (the main
-    /// thread is deactivating), [`ErrorKind::MainThread`] when this is the plugin's own main thread: not
+    /// thread is deactivating), [`ErrorKind::WrongThread`] when this is the plugin's own main thread: not
     /// transient, so a caller that gets it never gets anything else on that thread. A thread that is both
     /// main and audio thread (an offline bounce) takes the role there with
     /// `Plugin::enter_on_main_thread(&mut processor)`, whose [`AudioThread`] also keeps the plugin borrowed; an app
@@ -2729,7 +2729,7 @@ impl Processor {
         }
         if thread == Thread::Audio && role.shared.main.is_current() {
             return Err(static_error!(
-                ErrorKind::MainThread,
+                ErrorKind::WrongThread,
                 "take the audio-thread role",
                 "this is the plugin's own thread; take the role here with Plugin::enter_on_main_thread(&mut processor), or run the audio callback on another thread"
             ));

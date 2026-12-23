@@ -54,13 +54,14 @@ pub enum ErrorKind {
     /// (permanent).
     Busy,
     /// An argument breaks a rule CLAP or this crate states: out of range, a NUL, a buffer that does not
-    /// match the declared ports, an event outside CLAP's range, a call off the main thread.
+    /// match the declared ports, an event outside CLAP's range.
     InvalidInput,
-    /// [`Processor::enter`](crate::Processor::enter) on the plugin's own main thread. It is a setup
-    /// error, not a transient one: take the role on this thread with
-    /// [`Plugin::enter_on_main_thread`](Plugin::enter_on_main_thread)`(&mut processor)`, or run the audio callback on
-    /// another thread.
-    MainThread,
+    /// The call was made on a thread it may not be made on:
+    /// [`Processor::enter`](crate::Processor::enter) on the plugin's own main thread (take the role there with
+    /// [`Plugin::enter_on_main_thread`](Plugin::enter_on_main_thread)`(&mut processor)`, or run the audio
+    /// callback on another thread), or making a plugin off the host's main thread. It is a setup error, not a
+    /// transient one.
+    WrongThread,
     /// The library is not one this crate can use because of its CLAP version: the entry's or a
     /// descriptor's `clap_version` is not [compatible](Version::is_compatible). The error's
     /// [`clap_version`](Error::clap_version) is that version.
@@ -94,7 +95,7 @@ impl fmt::Display for ErrorKind {
             Self::Gone => "gone",
             Self::Busy => "busy",
             Self::InvalidInput => "invalid input",
-            Self::MainThread => "main thread",
+            Self::WrongThread => "wrong thread",
             Self::Incompatible => "incompatible",
             Self::NotFound => "not found",
             Self::Unsupported => "unsupported",

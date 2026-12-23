@@ -237,11 +237,11 @@ pub enum ErrorKind {
     Busy,
     /// The caller's argument is not valid, and the plugin was not called.
     InvalidInput,
-    /// [`Processor::enter`](crate::Processor::enter) on the plugin's own main thread. It is a setup
-    /// error, not a transient one: take the role on this thread with
+    /// The call was made on a thread it may not be made on: [`Processor::enter`](crate::Processor::enter)
+    /// on the plugin's own main thread. It is a setup error, not a transient one: take the role on this thread with
     /// [`Plugin::enter_on_main_thread`](Plugin::enter_on_main_thread)`(&mut processor)`, or run the audio callback on
     /// another thread.
-    MainThread,
+    WrongThread,
     /// The library is not a VST 3 module this binding can use (no entry or exit hook, no `GetPluginFactory`). It ends
     /// `Module::open` before any factory exists, so there is no plugin version to name.
     Incompatible,
@@ -273,7 +273,7 @@ impl fmt::Display for ErrorKind {
             Self::Gone => "gone",
             Self::Busy => "busy",
             Self::InvalidInput => "invalid input",
-            Self::MainThread => "main thread",
+            Self::WrongThread => "wrong thread",
             Self::Incompatible => "incompatible",
             Self::NotFound => "not found",
             Self::Unsupported => "unsupported",

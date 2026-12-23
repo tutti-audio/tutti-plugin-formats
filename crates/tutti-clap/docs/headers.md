@@ -229,7 +229,7 @@ One holder at a time. [`deactivate`](Plugin::deactivate) and the drop of a [`Plu
 flight, so hold the [`AudioThread`] for one block. [`Plugin::close`] never waits and gives the plugin back
 while the role is held. Nothing on the audio thread allocates, frees, locks or waits.
 
-A thread that is the plugin's main thread cannot [`enter`](Processor::enter) ([`ErrorKind::MainThread`]):
+A thread that is the plugin's main thread cannot [`enter`](Processor::enter) ([`ErrorKind::WrongThread`]):
 one thread that is both (an offline bounce) takes the role with [`Plugin::enter_on_main_thread`], whose
 [`AudioThread`] and the plugin come back together, as `split_at_mut` gives two halves: the plugin stays
 mutably borrowed while the [`AudioThread`] is used, and the app's main-thread calls meanwhile go through the

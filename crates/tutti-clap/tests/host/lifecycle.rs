@@ -241,12 +241,13 @@ fn a_plugin_dropped_under_a_forgotten_audio_thread_is_leaked_not_torn_down() {
 }
 
 #[test]
-fn enter_on_the_plugins_own_thread_is_the_named_main_thread_error() {
+fn enter_on_the_plugins_own_thread_is_the_named_wrong_thread_error() {
     let lib = Lib::plain();
     let entry = lib.entry();
     let (mut plugin, mut processor) = activate(make(&entry, INSTRUMENT));
     let error = processor.enter().unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::MainThread);
+    assert_eq!(error.kind(), ErrorKind::WrongThread);
+    assert_eq!(error.kind().to_string(), "wrong thread");
     assert_eq!(
         error.reason(),
         "take the audio-thread role: this is the plugin's own thread; take the role here with Plugin::enter_on_main_thread(&mut processor), or run the audio callback on another thread"

@@ -198,10 +198,10 @@
 //!         Ok(audio) => audio,
 //!         Err(error) => {
 //!             // `Gone` or `Busy` is transient (the main thread is deactivating): silence for the block.
-//!             // `MainThread` is a setup error that never clears: this callback runs on the plugin's own
+//!             // `WrongThread` is a setup error that never clears: this callback runs on the plugin's own
 //!             // thread, so the app must take the role there with `Plugin::enter_on_main_thread` or run the callback
 //!             // on another thread. Report it, never swallow it.
-//!             debug_assert!(error.kind() != tutti_clap::ErrorKind::MainThread, "{error}");
+//!             debug_assert!(error.kind() != tutti_clap::ErrorKind::WrongThread, "{error}");
 //!             block.fill(0.0);
 //!             return;
 //!         }
@@ -292,7 +292,7 @@
 //!
 //! The audio thread's own [`enter`](Processor::enter) never waits either: it answers `Busy` while the
 //! main thread is deactivating, and `Gone` after. On the plugin's own main thread it answers
-//! [`MainThread`](ErrorKind::MainThread): a thread that is both main and audio thread (an offline bounce)
+//! [`WrongThread`](ErrorKind::WrongThread): a thread that is both main and audio thread (an offline bounce)
 //! takes the role with [`Plugin::enter_on_main_thread`], and calls the plugin's main-thread
 //! methods through the `&mut Plugin` that `enter_on_main_thread` returns beside the `AudioThread`.
 //!
@@ -542,7 +542,7 @@
 //!
 //! | Kind | Whose fault | A host's policy | Returned by |
 //! |---|---|---|---|
-//! | [`InvalidInput`](ErrorKind::InvalidInput) | the caller's argument: out of range, a NUL, buffers that do not match the declared ports, an event outside CLAP's range, a call off the main thread, a `Processor` of another plugin | fix the call | `activate`, `process`, `Plugin::enter_on_main_thread`, `create_plugin`, `Host::new`, `Entry::open` (a path that is not UTF-8), `update_track_info`, the extension setters that check ranges |
+//! | [`InvalidInput`](ErrorKind::InvalidInput) | the caller's argument: out of range, a NUL, buffers that do not match the declared ports, an event outside CLAP's range, a `Processor` of another plugin | fix the call | `activate`, `process`, `Plugin::enter_on_main_thread`, `create_plugin`, `Host::new`, `Entry::open` (a path that is not UTF-8), `update_track_info`, the extension setters that check ranges |
 //! | [`Refused`](ErrorKind::Refused) | the plugin or library answered `false` (or null) to a well-formed request, including a header's normal "none" | retry, or tell the user | `Entry::open` (`init` false), `create_plugin` (no plugin for a listed id, `init` false), `activate`, `start_processing`, `process` (`CLAP_PROCESS_ERROR`), the extension calls that answer `false`, `gui.resize_hints` and `params_origin.get` (the plugin gives none) |
 //! | [`Malformed`](ErrorKind::Malformed) | the plugin broke a rule of CLAP's ABI or a header: a null function in an extension the plugin offers, a string that is not UTF-8, a mandatory field that is null or blank, an answer that cannot be | quarantine the plugin | descriptors, port and parameter scans and reads, the extension calls on a plugin whose extension lacks a function, `Entry::open` (a `clap_entry` that lacks `init`, `deinit` or `get_factory`), `start_processing` |
 //! | [`Incompatible`](ErrorKind::Incompatible) | the library's or descriptor's `clap_version` is not compatible ([`Error::clap_version`] has it) | skip the plugin | `Entry::open`, descriptors |
@@ -550,7 +550,7 @@
 //! | [`Io`](ErrorKind::Io) | the library path cannot be resolved, the library cannot be loaded (the source is the loader's error), or a state stream's `Write` or `Read` failed (an `io::Error`) | report | `Entry::open`, the state calls |
 //! | [`Panicked`](ErrorKind::Panicked) | a panic was caught in app code the call runs: the `Write` or `Read` of a state stream, or a preset-discovery receiver | fix the app code | the state calls, preset discovery |
 //! | [`Busy`](ErrorKind::Busy) | the audio-thread role is held: by another thread (transient: retry later), or by an `AudioThread` that was forgotten (permanent: it never ends), or a background job holds the slot | retry later; for a forgotten `AudioThread`, fix the code that forgot it | `deactivate`, `close`, `Processor::enter`, `Plugin::enter_on_main_thread`, the state calls (only with drafts, while a background job holds the slot) |
-//! | [`MainThread`](ErrorKind::MainThread) | `Processor::enter` on the plugin's own main thread: a setup error, never transient | take the role there with `Plugin::enter_on_main_thread(&mut processor)`, or run the audio callback on another thread | `Processor::enter` |
+//! | [`WrongThread`](ErrorKind::WrongThread) | `Processor::enter` on the plugin's own main thread, or a plugin made off the host's: a setup error, never transient | take the role there with `Plugin::enter_on_main_thread(&mut processor)`, or run the audio callback on another thread; make plugins on the main thread | `Processor::enter`, `create_plugin` |
 //! | [`Gone`](ErrorKind::Gone) | the activation this [`Processor`] belongs to has ended | stop calling it | `Processor::enter` |
 //! | [`Unsupported`](ErrorKind::Unsupported) | the plugin does not offer the extension a call builds on (an accessor itself answers `None`) | do without | [`PluginSurround`], the draft background jobs |
 //!
