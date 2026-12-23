@@ -148,3 +148,36 @@ pub unsafe extern "C" fn ara_shell_note(text: *const c_char) {
     // SAFETY: the caller's contract.
     unsafe { c::ara_test_note(text) };
 }
+
+/// The `index`-th reader the plug-in made with `hold_readers` on, or 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_reader(index: i32) -> usize {
+    // SAFETY: a read of the plug-in's table.
+    unsafe { c::ara_test_held_reader(index) }
+}
+
+/// The plug-in reads `count` frames of `channels` channels from `position` into `out`, one channel after another;
+/// what `readAudioSamples` answered.
+///
+/// # Safety
+///
+/// `out` has room for `channels * count` samples of the width.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ara_shell_audio_read(
+    reader: usize,
+    position: i64,
+    count: i64,
+    channels: u32,
+    use64: i32,
+    out: *mut core::ffi::c_void,
+) -> i32 {
+    // SAFETY: the caller's contract.
+    unsafe { c::ara_test_audio_read(0, reader, position, count, channels, use64, out) }
+}
+
+/// The plug-in asks the host for playback (see the C plug-in's `ara_test_playback`).
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_playback(which: i32, a: f64, b: f64) {
+    // SAFETY: as above.
+    unsafe { c::ara_test_playback(0, which, a, b) };
+}
