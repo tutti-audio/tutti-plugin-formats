@@ -548,7 +548,7 @@ exists on an [`Inactive`], a [`SetUp`] and an
 host context a plugin gets at `initialize`. Both need
 [`HostExtensions::RUN_LOOP`] to be offered; without it every
 registration answers `kNotImplemented` and the editor's timers never run. The app drives the registrations
-with [`ext::run_loop`](#run-loop). The run loop of the *factory's* context
+with [Run loop](#run-loop). The run loop of the *factory's* context
 (`IPlugFactory3::setHostContext`, `iplugview.h:270-272`) is **missing work**, like Wayland: it is not
 served, so a plugin that wants timers before it has an instance finds none.
 

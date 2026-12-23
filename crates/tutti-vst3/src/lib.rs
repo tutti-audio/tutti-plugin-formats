@@ -32,14 +32,14 @@
 //! | build the audio buffers from the plugin's buses | [Buses](#buses), [`Plugin::bus_layout`], [Audio buffer](#audio-buffer), [Process](#process) ("Buses are positional") |
 //! | run a plugin in real time, on two threads | [A real-time host](#a-real-time-host), [Threads](#threads), [`examples/vst3_realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-vst3/examples/vst3_realtime_host.rs) |
 //! | send a note or a parameter change to the audio thread without allocating | [Sending a block its events and changes](#sending-a-block-its-events-and-changes), [`examples/vst3_realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-vst3/examples/vst3_realtime_host.rs), [Events](#events), [Parameter changes](#parameter-changes) |
-//! | set, read and list parameters | [`ext::controller`](#controller) |
+//! | set, read and list parameters | [Controller](#controller) |
 //! | follow what the plugin's own editor edits | [Acting on notices](#acting-on-notices) ("Parameter edits"), [`Plugin::take_edits`] |
-//! | save and load a plugin's state | [`ext::state`](#state) |
-//! | open the plugin's window | [`ext::gui`](#gui) |
-//! | answer a plugin's request for a context menu | [`ext::context_menu`](#context-menu) |
-//! | run a plugin's timers and descriptors (Linux) | [`ext::run_loop`](#run-loop) |
-//! | list units, programs, note expressions or MIDI mappings | [`ext::unit`](#unit), [`ext::note_expression`](#note-expression), [`ext::midi_mapping`](#midi-mapping) |
-//! | receive the blocks a plugin's processor sends its controller | [`ext::data_exchange`](#data-exchange) |
+//! | save and load a plugin's state | [State](#state) |
+//! | open the plugin's window | [GUI](#gui) |
+//! | answer a plugin's request for a context menu | [Context menu](#context-menu) |
+//! | run a plugin's timers and descriptors (Linux) | [Run loop](#run-loop) |
+//! | list units, programs, note expressions or MIDI mappings | [Units](#unit), [Note expression](#note-expression), [MIDI mapping](#midi-mapping) |
+//! | receive the blocks a plugin's processor sends its controller | [Data exchange](#data-exchange) |
 //! | handle what a plugin asks of its host (restart, dirty state, edits, ...) | [The host side: a poll loop](#the-host-side-a-poll-loop), [Acting on notices](#acting-on-notices), [Host](#host) |
 //! | restart a plugin (a sample-rate change, a `RELOAD_COMPONENT` or `IO_CHANGED` notice) | [Acting on notices](#acting-on-notices) ("Restarting") |
 //! | host a plugin whose controller is a class of its own | [A plugin with a separate controller](#a-plugin-with-a-separate-controller) |
@@ -452,10 +452,10 @@
 //! once too often, or call it from any thread long after the call it was lent in. The binding therefore never
 //! frees an object it lent a plugin while the plugin's module lives. The objects are:
 //!
-//! - a state stream and its attribute list ([`ext::state`](#state), [`ext::unit`](#unit));
-//! - a message and an attribute list ([`ext::messaging`](#messaging));
+//! - a state stream and its attribute list ([State](#state), [Units](#unit));
+//! - a message and an attribute list ([Messaging](#messaging));
 //! - the event and parameter-change lists of a block ([Process](#process));
-//! - the editor's frame ([`ext::gui`](#gui)) and a context menu ([`ext::context_menu`](#context-menu)).
+//! - the editor's frame ([GUI](#gui)) and a context menu ([Context menu](#context-menu)).
 //!
 //! At the end of its life such an object is **parked**: inert (every call answers a refusal and does nothing),
 //! and kept. If its reference count is the host's own (the plugin never touched it, or its references look
@@ -592,7 +592,7 @@
 //!
 //! | Flag | Offered by | What the app does |
 //! |---|---|---|
-//! | [`STATE_DIRTY`](Changed::STATE_DIRTY) | [`COMPONENT_HANDLER_2`](HostExtensions::COMPONENT_HANDLER_2) | the plugin's state differs from what was saved: mark the project modified, or save the state again ([`ext::state`](#state)) |
+//! | [`STATE_DIRTY`](Changed::STATE_DIRTY) | [`COMPONENT_HANDLER_2`](HostExtensions::COMPONENT_HANDLER_2) | the plugin's state differs from what was saved: mark the project modified, or save the state again ([State](#state)) |
 //! | [`UNIT_BY_BUS`](Changed::UNIT_BY_BUS) | [`UNIT_HANDLER`](HostExtensions::UNIT_HANDLER) | read [`units().by_bus(..)`](PluginUnits::by_bus) again |
 //! | [`PROGRAM_LIST`](Changed::PROGRAM_LIST) | [`UNIT_HANDLER`](HostExtensions::UNIT_HANDLER) | a program list changed: the [`HostEvent::ProgramListChange`] commands say which |
 //! | [`TIMERS`](Changed::TIMERS), [`FDS`](Changed::FDS) | [`RUN_LOOP`](HostExtensions::RUN_LOOP) (Linux) | read the run loop's [`deadline`](RunLoop::deadline) and [`fds`](RunLoop::fds) again, and call [`poll`](RunLoop::poll) and [`fd_ready`](RunLoop::fd_ready) when they are due |
@@ -613,10 +613,10 @@
 //! |---|---|---|
 //! | [`BeginEdit`](HostEvent::BeginEdit), [`EndEdit`](HostEvent::EndEdit) | always | a gesture on a parameter starts and ends: begin and end an automation touch; `last` is the value at the end |
 //! | [`StartGroupEdit`](HostEvent::StartGroupEdit), [`FinishGroupEdit`](HostEvent::FinishGroupEdit) | [`COMPONENT_HANDLER_2`](HostExtensions::COMPONENT_HANDLER_2) | the gestures between them are one undo step |
-//! | [`OpenEditor`](HostEvent::OpenEditor) | [`COMPONENT_HANDLER_2`](HostExtensions::COMPONENT_HANDLER_2) | open the plugin's editor of that view type ([`ext::gui`](#gui)) |
+//! | [`OpenEditor`](HostEvent::OpenEditor) | [`COMPONENT_HANDLER_2`](HostExtensions::COMPONENT_HANDLER_2) | open the plugin's editor of that view type ([GUI](#gui)) |
 //! | [`RequestBusActivation`](HostEvent::RequestBusActivation) | [`BUS_ACTIVATION`](HostExtensions::BUS_ACTIVATION) | activate or deactivate the bus: the plugin must be deactivated first ([`activate_bus`](Plugin::activate_bus) belongs to the states before activation), then activated again: the restart recipe |
 //! | [`ProgressStart`](HostEvent::ProgressStart), `ProgressUpdate`, `ProgressFinish` | [`PROGRESS`](HostExtensions::PROGRESS) | show, advance and remove a progress indicator, keyed by the plugin's `id` |
-//! | [`ProgramListChange`](HostEvent::ProgramListChange) | [`UNIT_HANDLER`](HostExtensions::UNIT_HANDLER) | read the program list again ([`ext::unit`](#unit)) |
+//! | [`ProgramListChange`](HostEvent::ProgramListChange) | [`UNIT_HANDLER`](HostExtensions::UNIT_HANDLER) | read the program list again ([Units](#unit)) |
 //!
 //! **Parameter edits** ([`Plugin::take_edits`]): when the plugin's editor moves a
 //! parameter, the plugin calls `performEdit`, and the host is to carry the value to the plugin's *processor*
@@ -743,12 +743,12 @@
 //! - [`Plugin::has_controller`] (a plugin without one is legal:
 //!   [`params`](Plugin::params) and the other controller views answer `None`) and
 //!   [`Plugin::has_separate_controller`] say which case it is.
-//! - **State is two blobs.** [`ext::state`](#state) saves the component's and, for a separate controller, the
+//! - **State is two blobs.** [State](#state) saves the component's and, for a separate controller, the
 //!   controller's own; a load gives the component's bytes to `setState` and to the controller's
 //!   `setComponentState`, so the controller's parameters follow. A single-component plugin has one blob, and
 //!   its creation calls neither.
-//! - **The halves talk to each other** through [`ext::messaging`](#messaging) (messages the connection delivers) and
-//!   [`ext::data_exchange`](#data-exchange) (blocks from the processor to the controller). The app can send a message to
+//! - **The halves talk to each other** through [Messaging](#messaging) (messages the connection delivers) and
+//!   [Data exchange](#data-exchange) (blocks from the processor to the controller). The app can send a message to
 //!   either half; it does not see the plugin's own traffic.
 //! - **Edits come from the controller.** The editor edits the controller, the controller calls the component
 //!   handler, and the app carries the value to the processor ([Parameter edits](#acting-on-notices)).
@@ -775,7 +775,7 @@
 //! | [`InvalidInput`](ErrorKind::InvalidInput) | the caller's argument: an empty or over-long host name, a directory that names no bundle binary, an id VST 3 reserves, a text with a NUL, a capacity the memory cannot hold, buffers that do not match the plugin's buses, events or changes the plugin cannot be given, a call out of its place (a second view, a controller blob for a single-component plugin, a `Processor` of another plugin passed to `enter_on_main_thread`). The plugin was not called | fix the call | `Host::new`, `Module::open` (only the naming of a bundle's binary), `activate`, `process`, the extension setters and `state` |
 //! | [`Refused`](ErrorKind::Refused) | the plugin answered false to a well-formed request (`kResultFalse`, `kInternalError`, `kInvalidArgument`, or an answer the call does not allow; a method says where false is the normal "none", as `param_at`'s) | retry, or tell the user | `Module::open` (the entry hook said `false`), `create_plugin` (`initialize`), `configure`, `activate`, `start_processing`, `process`, the extension calls |
 //! | [`Malformed`](ErrorKind::Malformed) | the plugin broke the ABI or the spec: a `tresult` outside the set, a count below zero, a value out of its range, a null pointer or object where one is required, text that is not text; never `Refused`, `NotFound` or `Unsupported` | quarantine the plugin | class, bus and parameter reads, `create_plugin`, `Module::open` (a null factory), the extension calls |
-//! | [`Unsupported`](ErrorKind::Unsupported) | the plugin does not offer the extension or interface the call needs (`kNotImplemented`, `kNoInterface`), an editor on a window system this binding does not host (Wayland) | do without | `configure` (a sample type the plugin cannot process), `create_plugin`, `ext::gui`, the controller calls |
+//! | [`Unsupported`](ErrorKind::Unsupported) | the plugin does not offer the extension or interface the call needs (`kNotImplemented`, `kNoInterface`), an editor on a window system this binding does not host (Wayland) | do without | `configure` (a sample type the plugin cannot process), `create_plugin`, [GUI](#gui), the controller calls |
 //! | [`WrongState`](ErrorKind::WrongState), [`OutOfMemory`](ErrorKind::OutOfMemory) | the plugin answered `kNotInitialized` or `kOutOfMemory` | retry, or tell the user | the calls that read the answer |
 //! | [`Incompatible`](ErrorKind::Incompatible) | the library is not a VST 3 module this binding can use: no mandatory entry or exit hook, no `GetPluginFactory` | skip the file | `Module::open` |
 //! | [`NotFound`](ErrorKind::NotFound) | no such id or index: the class, bus, parameter, unit or program named does not exist | skip it | `create_plugin`, `Factory::class_info`, the controller and unit lookups |
@@ -943,7 +943,7 @@
 //!   a module may need it, while `moduleinfo` is a second way to list classes that a host opts into, with a
 //!   JSON5 reader of its own to compile.
 //!
-//! The run loop ([`ext::run_loop`](#run-loop)) exists on Linux only. An editor on Wayland is not hosted: the window is
+//! The run loop ([Run loop](#run-loop)) exists on Linux only. An editor on Wayland is not hosted: the window is
 //! refused with [`ErrorKind::Unsupported`], and X11 embedding covers Linux.
 //!
 //! # The typestate's edges

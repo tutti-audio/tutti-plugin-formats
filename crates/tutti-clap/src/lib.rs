@@ -22,12 +22,12 @@
 //! | list the plugins of a `.clap` file | [Quick start](#quick-start) steps 1 and 2, [`examples/clap_list_plugins.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/clap_list_plugins.rs), [`PluginFactory::descriptors`] |
 //! | know which folders to search for `.clap` files, and which file a bundle opens | [`search_paths`], [`SearchEnv`], [`module_binary`] |
 //! | run a plugin on a block of audio | [Quick start](#quick-start), [`examples/clap_offline_render.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/clap_offline_render.rs), [`process`](#process) |
-//! | build the audio buffers from the plugin's ports | [`ext::audio_ports`](#audio-ports-extension) ("Building the buffers") |
+//! | build the audio buffers from the plugin's ports | [Audio ports](#audio-ports-extension) ("Building the buffers") |
 //! | run a plugin in real time, on two threads | [A real-time host](#a-real-time-host), [Threads](#threads), [`examples/clap_realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/clap_realtime_host.rs) |
 //! | send a parameter change or a note to the audio thread without allocating | [Events](#events) ("Building a block's events without allocating"), [`examples/clap_realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/clap_realtime_host.rs) |
-//! | set, read and list parameters | [`ext::params`](#params-extension) |
-//! | save and load a plugin's state | [`ext::state`](#state-extension) |
-//! | open the plugin's window | [`ext::gui`](#gui-extension) |
+//! | set, read and list parameters | [Parameters](#params-extension) |
+//! | save and load a plugin's state | [State](#state-extension) |
+//! | open the plugin's window | [GUI](#gui-extension) |
 //! | handle what a plugin asks of its host (restart, callback, rescan, ...) | [The host side: a poll loop](#the-host-side-a-poll-loop), [Acting on notices](#acting-on-notices), [Host](#host) |
 //! | restart a plugin (a sample-rate change, a `RESTART` notice) | [Acting on notices](#acting-on-notices) |
 //! | handle an error, or keep the plugin a failed call consumed | [Errors](#errors), [`Error`] |
@@ -552,7 +552,7 @@
 //! | [`Busy`](ErrorKind::Busy) | the audio-thread role is held: by another thread (transient: retry later), or by an `AudioThread` that was forgotten (permanent: it never ends), or a background job holds the slot | retry later; for a forgotten `AudioThread`, fix the code that forgot it | `deactivate`, `close`, `Processor::enter`, `Plugin::enter_on_main_thread`, the state calls (only with drafts, while a background job holds the slot) |
 //! | [`MainThread`](ErrorKind::MainThread) | `Processor::enter` on the plugin's own main thread: a setup error, never transient | take the role there with `Plugin::enter_on_main_thread(&mut processor)`, or run the audio callback on another thread | `Processor::enter` |
 //! | [`Gone`](ErrorKind::Gone) | the activation this [`Processor`] belongs to has ended | stop calling it | `Processor::enter` |
-//! | [`Unsupported`](ErrorKind::Unsupported) | the plugin does not offer the extension a call builds on (an accessor itself answers `None`) | do without | `ext::surround`, the draft background jobs |
+//! | [`Unsupported`](ErrorKind::Unsupported) | the plugin does not offer the extension a call builds on (an accessor itself answers `None`) | do without | [`PluginSurround`], the draft background jobs |
 //!
 //! **Malformed against Refused.** A `Refused` plugin is working and said no; a `Malformed` one answered
 //! something CLAP's header says it must never answer. A host retries or reports the first and may stop

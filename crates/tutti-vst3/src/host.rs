@@ -225,7 +225,7 @@ bitflags! {
         /// its controller; read [`Changed::DATA_BLOCKS`] and deliver them with
         /// [`Plugin::dispatch_data`](Plugin::dispatch_data). Without it the interface is not
         /// answered at all, which is what makes the SDK's helper send its blocks as messages instead. See
-        /// [`ext::data_exchange`](#data-exchange).
+        /// [Data exchange](#data-exchange).
         const DATA_EXCHANGE = 1 << 6;
         /// `IComponentHandlerSystemTime`.
         const SYSTEM_TIME = 1 << 7;

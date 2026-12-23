@@ -1130,7 +1130,7 @@ pub struct Counts {
     /// [limit](crate::DataExchangeLimit), one the plugin's controller cannot receive, and a
     /// `closeQueue` of a queue from inside its own receiver's delivery (answered `kResultFalse`: the delivery
     /// is on the stack, and closing under it would wait for itself). See
-    /// [`ext::data_exchange`](#data-exchange).
+    /// [Data exchange](#data-exchange).
     pub data_requests_lost: Losses,
     /// The times the plugin asked for a block (`lockBlock`) and every block of its queue was taken.
     pub data_blocks_lost: Losses,
@@ -2320,96 +2320,96 @@ impl Inner {
 
 impl<S: Main> Plugin<S> {
     /// The edit controller's parameters, `None` when the plugin has no controller. See
-    /// [`ext::controller`](#controller).
+    /// [Controller](#controller).
     pub fn params(&mut self) -> Option<PluginParams<'_, S>> {
         PluginParams::new(self.inner.parts())
     }
 
     /// The plugin's units and programs, `None` when its controller has no `IUnitInfo`. See
-    /// [`ext::unit`](#unit).
+    /// [Units](#unit).
     pub fn units(&mut self) -> Option<PluginUnits<'_, S>> {
         PluginUnits::new(self.inner.parts())
     }
 
     /// The plugin's note expressions, `None` when its controller has no `INoteExpressionController`. See
-    /// [`ext::note_expression`](#note-expression).
+    /// [Note expression](#note-expression).
     pub fn note_expressions(&mut self) -> Option<PluginNoteExpressions<'_, S>> {
         PluginNoteExpressions::new(self.inner.parts())
     }
 
     /// The plugin's key switches, `None` when its controller has no `IKeyswitchController`. See
-    /// [`ext::note_expression`](#note-expression).
+    /// [Note expression](#note-expression).
     pub fn keyswitches(&mut self) -> Option<PluginKeyswitches<'_, S>> {
         PluginKeyswitches::new(self.inner.parts())
     }
 
     /// The plugin's physical UI mapping, `None` when its controller has no
-    /// `INoteExpressionPhysicalUIMapping`. See [`ext::note_expression`](#note-expression).
+    /// `INoteExpressionPhysicalUIMapping`. See [Note expression](#note-expression).
     pub fn physical_ui(&mut self) -> Option<PluginPhysicalUi<'_, S>> {
         PluginPhysicalUi::new(self.inner.parts())
     }
 
     /// The plugin's MIDI controller mapping, `None` when its controller has neither `IMidiMapping` nor
-    /// `IMidiMapping2`. See [`ext::midi_mapping`](#midi-mapping).
+    /// `IMidiMapping2`. See [MIDI mapping](#midi-mapping).
     pub fn midi_mapping(&mut self) -> Option<PluginMidiMapping<'_, S>> {
         PluginMidiMapping::new(self.inner.parts())
     }
 
     /// The plugin's MIDI learn, `None` when its controller has neither `IMidiLearn` nor `IMidiLearn2`. See
-    /// [`ext::midi_mapping`](#midi-mapping).
+    /// [MIDI mapping](#midi-mapping).
     pub fn midi_learn(&mut self) -> Option<PluginMidiLearn<'_, S>> {
         PluginMidiLearn::new(self.inner.parts())
     }
 
     /// The plugin's channel context listener, `None` when its controller has no `IInfoListener`. See
-    /// [`ext::channel_context`](#channel-context).
+    /// [Channel context](#channel-context).
     pub fn channel_context(&mut self) -> Option<PluginChannelContext<'_, S>> {
         PluginChannelContext::new(self.inner.parts())
     }
 
     /// The plugin's XML representation, `None` when its controller has no `IXmlRepresentationController`.
-    /// See [`ext::representation`](#representation).
+    /// See [Representation](#representation).
     pub fn xml_representation(&mut self) -> Option<PluginXmlRepresentation<'_, S>> {
         PluginXmlRepresentation::new(self.inner.parts())
     }
 
     /// The plugin's automation state listener, `None` when its controller has no `IAutomationState`. See
-    /// [`ext::automation_state`](#automation-state).
+    /// [Automation state](#automation-state).
     pub fn automation_state(&mut self) -> Option<PluginAutomationState<'_, S>> {
         PluginAutomationState::new(self.inner.parts())
     }
 
     /// The plugin's prefetch support, `None` when its component has no `IPrefetchableSupport`. See
-    /// [`ext::prefetch`](#prefetch).
+    /// [Prefetch](#prefetch).
     pub fn prefetchable(&mut self) -> Option<PluginPrefetchable<'_, S>> {
         PluginPrefetchable::new(self.inner.parts())
     }
 
     /// The plugin's parameters by function, `None` when its controller has no `IParameterFunctionName`. See
-    /// [`ext::param_names`](#param-names).
+    /// [Param names](#param-names).
     pub fn param_function(&mut self) -> Option<PluginParamFunction<'_, S>> {
         PluginParamFunction::new(self.inner.parts())
     }
 
     /// The plugin's compatible parameters, `None` when its controller has no `IRemapParamID`. See
-    /// [`ext::param_names`](#param-names).
+    /// [Param names](#param-names).
     pub fn remap_param(&mut self) -> Option<PluginRemapParam<'_, S>> {
         PluginRemapParam::new(self.inner.parts())
     }
 
     /// The data of the plugin's programs, `None` when its component has no `IProgramListData`. See
-    /// [`ext::unit`](#unit).
+    /// [Units](#unit).
     pub fn program_data(&mut self) -> Option<PluginProgramData<'_, S>> {
         PluginProgramData::new(self.inner.parts())
     }
 
     /// The data of the plugin's units, `None` when its component has no `IUnitData`. See
-    /// [`ext::unit`](#unit).
+    /// [Units](#unit).
     pub fn unit_data(&mut self) -> Option<PluginUnitData<'_, S>> {
         PluginUnitData::new(self.inner.parts())
     }
 
-    /// The plugin's editor, `None` when the plugin has no edit controller. See [`ext::gui`](#gui).
+    /// The plugin's editor, `None` when the plugin has no edit controller. See [GUI](#gui).
     pub fn gui(&mut self) -> Option<PluginGui<'_, S>> {
         let inner = &mut *self.inner;
         let controller = &inner.controller.as_ref()?.ptr;
@@ -2424,19 +2424,19 @@ impl<S: Main> Plugin<S> {
         Some(PluginGui::new(parts, controller, &mut inner.gui))
     }
 
-    /// The plugin's run loop, driven by the app. See [`ext::run_loop`](#run-loop).
+    /// The plugin's run loop, driven by the app. See [Run loop](#run-loop).
     #[cfg(target_os = "linux")]
     #[cfg_attr(docsrs, doc(cfg(target_os = "linux")))]
     pub fn run_loop(&mut self) -> crate::ext::run_loop::RunLoop<'_, S> {
         crate::ext::run_loop::RunLoop::new(&self.inner.run)
     }
 
-    /// The plugin's state: the component's blob and the controller's. See [`ext::state`](#state).
+    /// The plugin's state: the component's blob and the controller's. See [State](#state).
     pub fn state(&mut self) -> PluginState<'_, S> {
         PluginState::new(self.inner.parts())
     }
 
-    /// The connection to the plugin's two halves. See [`ext::messaging`](#messaging).
+    /// The connection to the plugin's two halves. See [Messaging](#messaging).
     pub fn messaging(&mut self) -> PluginMessaging<'_, S> {
         PluginMessaging::new(self.inner.parts())
     }
@@ -2446,7 +2446,7 @@ impl<S: Main> Plugin<S> {
     /// [`Changed::DATA_BLOCKS`](crate::Changed::DATA_BLOCKS), or whenever convenient: with nothing
     /// waiting it does nothing. The receivers run on this thread, inside this call. A queue whose receiver
     /// asked for a background thread is delivered by a [`DataJob`] ([`data_job`](Self::data_job)).
-    /// See [`ext::data_exchange`](#data-exchange).
+    /// See [Data exchange](#data-exchange).
     pub fn dispatch_data(&mut self) -> DataDispatch {
         self.inner.exchange.dispatch()
     }
@@ -2456,14 +2456,14 @@ impl<S: Main> Plugin<S> {
     /// block waiting. The binding starts no thread. It makes a job and takes nothing from the plugin.
     ///
     /// A second job made before the first ran covers the same blocks: whichever runs first delivers them
-    /// and the other finds none. See [`ext::data_exchange`](#data-exchange).
+    /// and the other finds none. See [Data exchange](#data-exchange).
     pub fn data_job(&mut self) -> Option<DataJob> {
         let queues = self.inner.exchange.background_pending();
         (!queues.is_empty()).then(|| DataJob::new(queues, self.inner.module.clone()))
     }
 
     /// The queues the plugin has open, with what each asked for and how many blocks wait. See
-    /// [`ext::data_exchange`](#data-exchange).
+    /// [Data exchange](#data-exchange).
     #[must_use]
     pub fn data_queues(&self) -> DataQueues<'_> {
         DataQueues::new(&self.inner.exchange)
