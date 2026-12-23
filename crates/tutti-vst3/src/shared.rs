@@ -64,9 +64,9 @@ pub(crate) struct Shared {
     audio_call: AtomicBool,
     guard: PanicCounter<u64>,
     panics: SharedCounter<u64>,
-    /// Whether a call the plugin's bind point ends has reached the plugin: set by those calls, never cleared,
-    /// read only by `Plugin::set_bound_value`.
-    bind_closed: AtomicBool,
+    /// Whether the plugin has been used: set by the calls that use it, never cleared, read only by
+    /// `Plugin::keep_until_destroyed`.
+    used: AtomicBool,
     /// Whether an activation is live (between `activate` and `deactivate`): only then is there a processor
     /// to read the realtime counts, so only then does a realtime thread's event count there.
     processor_live: AtomicBool,
@@ -105,7 +105,7 @@ impl Shared {
             view_resize: Mutex::new_initialized(None),
             holder: HolderToken::new(),
             audio_call: AtomicBool::new(false),
-            bind_closed: AtomicBool::new(false),
+            used: AtomicBool::new(false),
             processor_live: AtomicBool::new(false),
             commands_lost: SharedCounter::new(),
             menus_lost: SharedCounter::new(),
@@ -357,14 +357,14 @@ impl Shared {
             && (!self.main.is_current() || self.audio_call.load(Ordering::Relaxed))
     }
 
-    /// Closes the plugin's bind point: a call that ends it is about to reach the plugin.
-    pub(crate) fn close_bind_point(&self) {
-        self.bind_closed.store(true, Ordering::Relaxed);
+    /// Marks the plugin used: a call that counts as a use is about to reach it.
+    pub(crate) fn mark_used(&self) {
+        self.used.store(true, Ordering::Relaxed);
     }
 
-    /// Whether a call that ends the bind point has reached the plugin.
-    pub(crate) fn bind_point_closed(&self) -> bool {
-        self.bind_closed.load(Ordering::Relaxed)
+    /// Whether a call that counts as a use has reached the plugin.
+    pub(crate) fn is_used(&self) -> bool {
+        self.used.load(Ordering::Relaxed)
     }
 
     /// Marks an activation live or ended.

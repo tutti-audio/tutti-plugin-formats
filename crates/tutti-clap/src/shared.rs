@@ -127,9 +127,9 @@ pub(crate) struct Shared {
     /// The background jobs of the instance the host's `background_progress` answers for.
     #[cfg(feature = "unstable-drafts")]
     pub(crate) jobs: crate::ext::background_progress::Jobs,
-    /// Whether a call the plugin's bind point ends has reached the plugin: set by those calls, never cleared,
-    /// read only by `Plugin::set_bound_value`.
-    bind_closed: AtomicBool,
+    /// Whether the plugin has been used: set by the calls that use it, never cleared, read only by
+    /// `Plugin::keep_until_destroyed`.
+    used: AtomicBool,
     /// `request_callback` was called and `on_main_thread` has not been since.
     callback_owed: AtomicBool,
     /// Where `clap.log` sends, from any thread.
@@ -204,7 +204,7 @@ impl Shared {
             state_busy: Busy::new(),
             #[cfg(feature = "unstable-drafts")]
             jobs: crate::ext::background_progress::Jobs::default(),
-            bind_closed: AtomicBool::new(false),
+            used: AtomicBool::new(false),
             callback_owed: AtomicBool::new(false),
             ports_off: Mutex::new_initialized(PortsOff::default()),
             log,
@@ -601,14 +601,14 @@ impl Shared {
         self.holder_is_here() == Some(VIA_ENTER)
     }
 
-    /// Closes the plugin's bind point: a call that ends it is about to reach the plugin.
-    pub(crate) fn close_bind_point(&self) {
-        self.bind_closed.store(true, Ordering::Relaxed);
+    /// Marks the plugin used: a call that counts as a use is about to reach it.
+    pub(crate) fn mark_used(&self) {
+        self.used.store(true, Ordering::Relaxed);
     }
 
-    /// Whether a call that ends the bind point has reached the plugin.
-    pub(crate) fn bind_point_closed(&self) -> bool {
-        self.bind_closed.load(Ordering::Relaxed)
+    /// Whether a call that counts as a use has reached the plugin.
+    pub(crate) fn is_used(&self) -> bool {
+        self.used.load(Ordering::Relaxed)
     }
 
     /// Records the render mode the plugin took.

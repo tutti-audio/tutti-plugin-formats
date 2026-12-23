@@ -1049,9 +1049,9 @@ fn a_controller_that_refuses_the_components_state_is_created_all_the_same() {
 }
 
 #[test]
-fn the_bind_point_is_open_after_the_controller_was_given_the_components_state() {
+fn a_plugin_is_unused_after_the_controller_was_given_the_components_state() {
     let lib = Lib::new();
     let mut plugin = make(&lib, GAIN_CLASS);
     assert_eq!(lib.of_kind(kind::CTRL_SET_COMPONENT_STATE).len(), 1);
-    plugin.set_bound_value(Box::new(())).unwrap();
+    plugin.keep_until_destroyed(Box::new(())).unwrap();
 }

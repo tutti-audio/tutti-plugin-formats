@@ -243,7 +243,7 @@ fn a_plug_ins_factory_keeps_the_module_loaded_after_the_plug_in() {
 }
 
 #[test]
-fn a_bound_value_is_refused_for_the_other_formats_plug_in_of_the_same_instance_id() {
+fn a_kept_value_is_refused_for_the_other_formats_plug_in_of_the_same_instance_id() {
     let rig = Rig::new();
     // The CLAP plug-in comes from a copy of the shell of its own: the ARA factory of one image would be
     // initialized once for both formats.

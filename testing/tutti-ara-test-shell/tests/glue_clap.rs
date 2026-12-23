@@ -241,7 +241,7 @@ fn a_plug_in_that_answers_wrongly_is_refused_and_gives_the_controller_back() {
             1,
             "mode {mode}: the plug-in was called once"
         );
-        // The plug-in's call consumed the bind point, and the failed bind holds nothing.
+        // The plug-in's call used the plug-in up, and the failed bind holds nothing.
         let again = bind(&mut plugin, &controller, Roles::all(), Roles::all()).unwrap_err();
         assert_eq!(again.kind(), ErrorKind::InvalidInput, "mode {mode}");
         controller
@@ -250,7 +250,7 @@ fn a_plug_in_that_answers_wrongly_is_refused_and_gives_the_controller_back() {
     }
 }
 
-fn past_the_bind_point(plugin: Plugin<Inactive>) -> Plugin<Inactive> {
+fn used(plugin: Plugin<Inactive>) -> Plugin<Inactive> {
     let (active, _processor) = plugin
         .activate::<f32>(
             SampleRate::new(48_000.0).unwrap(),
@@ -265,11 +265,11 @@ fn past_the_bind_point(plugin: Plugin<Inactive>) -> Plugin<Inactive> {
 }
 
 #[test]
-fn a_plug_in_past_its_bind_point_is_refused_and_not_called() {
+fn a_plug_in_that_has_been_used_is_refused_and_not_called() {
     let rig = Rig::new();
     let init = rig.init();
     let controller = rig.controller(&init);
-    let mut plugin = past_the_bind_point(rig.plugin());
+    let mut plugin = used(rig.plugin());
     rig.doors.clear_log();
     let error = bind(&mut plugin, &controller, Roles::all(), Roles::all()).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);

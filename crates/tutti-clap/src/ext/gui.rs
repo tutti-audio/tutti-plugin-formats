@@ -546,7 +546,7 @@ impl<C: Main> PluginGui<'_, C> {
             Embedding::Embedded => GUI_EMBEDDED,
             Embedding::Floating => GUI_FLOATING,
         });
-        self.shared.close_bind_point();
+        self.shared.mark_used();
         // SAFETY: the plugin's own function, on the main thread; the name is null or NUL-terminated.
         let made = unsafe {
             call(

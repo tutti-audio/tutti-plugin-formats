@@ -14,7 +14,7 @@ newest [generation](Generation) both sides speak and returns an [`Initialized`],
 
 ### Release order
 
-Strong holds, outermost first: each controller holds an `Initialized`, each bound value holds its
+Strong holds, outermost first: each controller holds an `Initialized`, each kept value holds its
 controller, and the app's handle holds the controller. So `uninitializeARA` runs only after the last
 controller is gone, and the owner of the factory (the library) is released after it. `Drop` on the thread
 that initialized is the clean path ([`Initialized::close`] is the same with an answer); a drop of the last
@@ -377,7 +377,7 @@ interfaces. The binding checks what the plug-in answers (see [`Roles`]) before i
 
 A region or a sequence an instance names cannot be destroyed (`Busy`) until the instance stops naming it; "the
 host is not required to remove the playback regions before destroying the plug-in" (line 3498), so the
-memberships are cleared when the bound value drops, which is when the plug-in instance is destroyed.
+memberships are cleared when the kept value drops, which is when the plug-in instance is destroyed.
 
 ### Latency
 
@@ -462,7 +462,7 @@ one, a source. `Display` is the reason and omits the source.
 
 A refusal the binding makes itself happens **before** the plug-in is reached and is
 [`InvalidInput`](ErrorKind::InvalidInput) (a duplicate id, an argument the header forbids) or
-[`Busy`](ErrorKind::Busy) (a destroy with dependents, a close while a bound value lives, a model call
+[`Busy`](ErrorKind::Busy) (a destroy with dependents, a close while a kept value lives, a model call
 while an edit cycle is left open). [`Malformed`](ErrorKind::Malformed) is the plug-in's fault. ARA's
 edit-cycle calls return nothing, so the plug-in gives no refusal: [`Refused`](ErrorKind::Refused) is only
 for the two calls that answer a boolean or a null.

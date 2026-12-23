@@ -32,7 +32,7 @@
 //! | restart a plugin (a sample-rate change, a `RESTART` notice) | [Acting on notices](#acting-on-notices) |
 //! | handle an error, or keep the plugin a failed call consumed | [Errors](#errors), [`Error`] |
 //! | know which thread may call what | [Threads](#threads), [Plugin](#plugin) |
-//! | keep an app's value with a plugin, set before the plugin's first state-changing call | [`Plugin::set_bound_value`] (the bind point and the drop order), [`Plugin::raw_plugin`] |
+//! | keep an app's value with a plugin, set before the plugin's first state-changing call | [`Plugin::keep_until_destroyed`] (before the plugin is used; the drop order), [`Plugin::raw_plugin`] |
 //! | depend on this crate | the repository README ("Installing") |
 //!
 //! # Quick start

@@ -387,7 +387,7 @@ impl DocumentController {
                 error: Error::in_call(
                     ErrorKind::Busy,
                     "close the document controller",
-                    "a bound value still holds the controller",
+                    "a kept value still holds the controller",
                 ),
             });
         }
@@ -541,7 +541,7 @@ impl Record {
             ) {
                 let _ = self.call("destroy the document controller", || {
                     // SAFETY: the plug-in's function with its own controller ref, called once, after every
-                    // object is destroyed and no bound value holds the controller.
+                    // object is destroyed and no kept value holds the controller.
                     unsafe { destroy(controller) }
                 });
             }

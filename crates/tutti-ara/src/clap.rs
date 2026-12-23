@@ -4,8 +4,8 @@
 //! * [`factories`] reads a library's `clap_ara_factory` ([`Entry::raw_factory`](tutti_clap::Entry::raw_factory)) and [`AraFactories::for_plugin`]
 //!   gives the [`Factory`] of one plug-in id, matched by `get_plugin_id` and never by index.
 //! * [`bind`] binds a not-yet-active plug-in to a [`DocumentController`] and gives its [`Bound`]; the value the
-//!   plug-in keeps (and that keeps the controller alive) is stored with `Plugin::set_bound_value`, which also
-//!   refuses a plug-in past its bind point, **before** the plug-in's bind is called.
+//!   plug-in keeps (and that keeps the controller alive) is stored with `Plugin::keep_until_destroyed`, which also
+//!   refuses a plug-in that has been used, **before** the plug-in's bind is called.
 //! * [`playback_renderer`] makes the playback renderer view over the borrow of the not-active plug-in.
 //!
 //! ### Realtime threads
@@ -230,11 +230,11 @@ const FIND_FACTORY: &str = "find the ARA factory of a CLAP plug-in";
 /// Call it on the main thread, on a plug-in that has not been activated and has not loaded state, before
 /// anything else: the header allows the bind "only once during the lifetime of the CLAP plug-in, before the first
 /// call to activate or load or other processing related extensions or the creation of the GUI". The plug-in's
-/// own bind point (`Plugin::set_bound_value`) refuses a plug-in past it, and nothing is then sent to the
+/// own `Plugin::keep_until_destroyed` refuses a plug-in that has been used, and nothing is then sent to the
 /// plug-in. The plug-in's own `bind_to_document_controller` is the plug-in call: even when it answers
-/// null the plug-in has been called and the bind point is closed.
+/// null the plug-in has been called and counts as used.
 ///
-/// The plug-in's bind point is used up as soon as the value is stored, which is before the factory check and
+/// The plug-in counts as used for a bind as soon as the value is stored, which is before the factory check and
 /// the plug-in's bind: a bind that fails after that (a factory that is not the controller's, a null answer)
 /// leaves the plug-in holding a [`Bound`] value that never bound, and the plug-in cannot be bound again; drop
 /// it and load another.
@@ -245,7 +245,7 @@ const FIND_FACTORY: &str = "find the ARA factory of a CLAP plug-in";
 /// # Errors
 ///
 /// [`InvalidInput`](ErrorKind::InvalidInput) when `assigned` is not inside `known`, when the controller was made
-/// for VST 3 or when the plug-in is past its bind point (before the plug-in is reached),
+/// for VST 3 or when the plug-in has been used (before the plug-in is reached),
 /// [`Unsupported`](ErrorKind::Unsupported) when the plug-in has no ARA extension,
 /// [`Malformed`](ErrorKind::Malformed) when its extension, its factory or its answer breaks a rule of the
 /// header ([`Roles`] says which), [`Refused`](ErrorKind::Refused) when it answers null.
@@ -293,21 +293,23 @@ pub fn bind(
         ));
     };
     // SAFETY: the pointer is used for the plug-in's own calls below, on the main thread, and not kept; it does not
-    // close the bind point (only the binding's own entry points do).
+    // count as a use (only the binding's own entry points do).
     let raw = unsafe { plugin.raw_plugin() }
         .as_ptr()
         .cast::<sys::clap_plugin_t>()
         .cast_const();
-    // The value is stored first: the plug-in refuses it past its bind point, and then nothing was sent to it. From
+    // The value is stored first: the plug-in refuses it once used, and then nothing was sent to it. From
     // here on a failure gives the hold on the controller back at once.
-    plugin.set_bound_value(bind.value()).map_err(|source| {
-        Error::with_source(
-            ErrorKind::InvalidInput,
-            CALL,
-            "the plug-in cannot take a bound value (it is past its bind point)",
-            source,
-        )
-    })?;
+    plugin
+        .keep_until_destroyed(bind.value())
+        .map_err(|source| {
+            Error::with_source(
+                ErrorKind::InvalidInput,
+                CALL,
+                "the plug-in cannot take a value to keep (it has already been used)",
+                source,
+            )
+        })?;
     let answered = (|| {
         // SAFETY: the extension's function with the plug-in it came from.
         let factory = bind.call(|| unsafe { get_factory(raw) })?;

@@ -9,7 +9,6 @@ mod activation_layout;
 mod alloc_count;
 mod audio_allocs;
 mod auto_traits;
-mod bound;
 mod conformance;
 mod display;
 #[cfg(feature = "unstable-drafts")]
@@ -31,6 +30,7 @@ mod gui;
 mod host_calls;
 mod host_side;
 mod inactive_ports;
+mod kept;
 mod lifecycle;
 mod menu;
 mod notices;

@@ -337,7 +337,7 @@ impl<'a, C: Main> PluginState<'a, C> {
             Some(Arc::clone(self.parts.shared)),
             context,
         );
-        self.parts.shared.close_bind_point();
+        self.parts.shared.mark_used();
         let answer = call(stream.as_ptr());
         stream.finish(op, true, (LOAD_REASONS.0, LOAD_REASONS.1, refused))?;
         ok_or_not_implemented(op, answer, refused)

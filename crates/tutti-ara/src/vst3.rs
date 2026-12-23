@@ -344,15 +344,15 @@ pub fn entry_point(bound: &Bound) -> Option<EntryPoint> {
 /// Call it on the main thread, on a plug-in that has not been configured or loaded state, before anything else:
 /// the header allows the bind "only once during the lifetime of the IAudioProcessor component, before the first
 /// call to setActive or setState or getProcessContextRequirements or the creation of the GUI". The plug-in's own
-/// bind point (`Plugin::set_bound_value`) refuses a plug-in past it before the plug-in's bind is called.
+/// `Plugin::keep_until_destroyed` refuses a plug-in that has been used before the plug-in's bind is called.
 ///
 /// The component's `IPlugInEntryPoint2` is used; a plug-in with only the deprecated `IPlugInEntryPoint` is bound
 /// with its `bindToDocumentController`, which "is equivalent to the new call with no known roles set": it gets
 /// all three roles (`known` and `assigned` are not sent). [`entry_point`] says which was used.
 ///
-/// The plug-in's bind point is used up as soon as the value is stored, which is before the factory check and
+/// The plug-in counts as used for a bind as soon as the value is stored, which is before the factory check and
 /// the plug-in's bind: a bind that fails after that (a factory that is not the controller's, a null answer)
-/// leaves the plug-in holding a bound value that never bound, and the plug-in cannot be bound again; drop it
+/// leaves the plug-in holding a kept value that never bound, and the plug-in cannot be bound again; drop it
 /// and load another. The instance's factory is matched by its `factoryID`, which the header requires to equal
 /// the controller's; its `plugInName` is not compared again here (it is part of the factory the controller
 /// was made from, whose name `AraFactories::for_class` checks against the class).
@@ -363,7 +363,7 @@ pub fn entry_point(bound: &Bound) -> Option<EntryPoint> {
 /// # Errors
 ///
 /// [`InvalidInput`](ErrorKind::InvalidInput) when `assigned` is not inside `known`, when the controller was made
-/// for CLAP or when the plug-in is past its bind point (before the plug-in is reached),
+/// for CLAP or when the plug-in has been used (before the plug-in is reached),
 /// [`Unsupported`](ErrorKind::Unsupported) when the component has no ARA entry point,
 /// [`Malformed`](ErrorKind::Malformed) when its factory or its answer breaks a rule of the header ([`Roles`]
 /// says which), [`Refused`](ErrorKind::Refused) when it answers null.
@@ -397,16 +397,18 @@ pub fn bind(
         assigned,
     )?;
     let controller = bind.controller_ref()?;
-    // The value is stored first: the plug-in refuses it past its bind point, and then nothing was sent to it. From
+    // The value is stored first: the plug-in refuses it once used, and then nothing was sent to it. From
     // here on a failure gives the hold on the controller back at once.
-    plugin.set_bound_value(bind.value()).map_err(|source| {
-        Error::with_source(
-            ErrorKind::InvalidInput,
-            CALL,
-            "the plug-in cannot take a bound value (it is past its bind point)",
-            source,
-        )
-    })?;
+    plugin
+        .keep_until_destroyed(bind.value())
+        .map_err(|source| {
+            Error::with_source(
+                ErrorKind::InvalidInput,
+                CALL,
+                "the plug-in cannot take a value to keep (it has already been used)",
+                source,
+            )
+        })?;
     let answered = (|| {
         if deprecated {
             let interface = plugin

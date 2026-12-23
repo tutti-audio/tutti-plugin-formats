@@ -9,7 +9,6 @@
 mod alloc_count;
 mod auto_traits;
 mod blocks;
-mod bound;
 mod buses;
 mod context_menu;
 mod controller_extras;
@@ -26,6 +25,7 @@ mod faults;
 mod fixture;
 mod gui;
 mod host_calls;
+mod kept;
 mod legacy_midi;
 mod lifecycle;
 mod messaging;

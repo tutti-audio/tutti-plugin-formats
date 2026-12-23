@@ -141,7 +141,7 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
         };
         let stream = InStream::new(input, self.shared);
         let raw = stream.c_stream();
-        self.shared.close_bind_point();
+        self.shared.mark_used();
         // SAFETY: as `save`.
         let accepted = unsafe { load(self.view.plugin(), &raw const raw, context.into()) };
         stream.finish("load the state for a context", accepted)

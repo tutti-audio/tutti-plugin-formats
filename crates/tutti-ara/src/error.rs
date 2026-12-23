@@ -12,9 +12,9 @@ use crate::host::HostServices;
 pub enum ErrorKind {
     /// The plug-in answered `false` or null to a request that was well formed: it declined.
     Refused,
-    /// The handle belongs to a controller, a bound value or an initialization that has ended.
+    /// The handle belongs to a controller, a kept value or an initialization that has ended.
     Gone,
-    /// The call would break a lifetime rule of the header's: the object has dependents, a bound value
+    /// The call would break a lifetime rule of the header's: the object has dependents, a kept value
     /// still holds the controller, or an edit cycle or a content reader is open (a forgotten guard).
     Busy,
     /// An argument breaks a rule ARA or this crate states: a duplicate id, a range, a NUL in a string, a
@@ -300,7 +300,7 @@ impl StdError for CreateError {
 }
 
 /// [`DocumentController::close`] did not close the controller: it is given back, with the cause
-/// ([`ErrorKind::Busy`] while a bound value lives).
+/// ([`ErrorKind::Busy`] while a kept value lives).
 pub struct CloseError {
     pub(crate) controller: DocumentController,
     pub(crate) error: Error,

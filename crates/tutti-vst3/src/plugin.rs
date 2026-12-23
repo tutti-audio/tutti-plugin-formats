@@ -273,9 +273,9 @@ struct Inner {
     layout: Option<BusLayout>,
     /// The audio buses the app activated: `(is_output, index)`.
     bus_active: std::collections::BTreeSet<(bool, usize)>,
-    /// The value the app bound to the plugin (`Plugin::set_bound_value`): dropped after `destroy`, before the
+    /// The value the app keeps with the plugin (`Plugin::keep_until_destroyed`): dropped after `destroy`, before the
     /// host context, the exchange and the module.
-    bound: Option<Box<dyn Any + Send>>,
+    kept: Option<Box<dyn Any + Send>>,
     // Dropped after `destroy`: the plugin may call the host until then.
     _context: Box<dyn ContextObject>,
     exchange: Arc<Exchange>,
@@ -486,7 +486,7 @@ pub(crate) fn create(
         configured: None,
         layout: None,
         bus_active: std::collections::BTreeSet::new(),
-        bound: None,
+        kept: None,
         _context: context,
         exchange,
         handler,
@@ -595,7 +595,7 @@ impl Inner {
     /// Gives a separate controller the component's state, so that its parameters are the component's from the start, as
     /// the SDK's own wrapper does (`basewrapper.cpp`). As there, a side that refuses is no failure of the creation.
     ///
-    /// The bind point stays open: no companion API forbids these calls before its bind.
+    /// These calls do not count as a use of the plugin: no companion API forbids them before its bind.
     fn tell_component_state(
         &self,
         component: &ComPtr<IComponent>,
@@ -833,9 +833,9 @@ impl Inner {
         }
         drop(held);
         self.destroy();
-        // The bound value goes after the plugin objects it may use, on this (the plugin's) thread, and before
+        // The kept value goes after the plugin objects it may use, on this (the plugin's) thread, and before
         // the host context, the exchange and the module.
-        drop(self.bound.take());
+        drop(self.kept.take());
         Ok(refused)
     }
 }
@@ -1063,7 +1063,7 @@ impl<S: State> Plugin<S> {
     ///   the function callable from any thread, as the binding does not serialize such a call with its own;
     /// - never keep the pointer past the borrow.
     ///
-    /// Calls through it do not close the bind point of [`set_bound_value`](Plugin::set_bound_value), which
+    /// Calls through it do not count as a use for [`keep_until_destroyed`](Plugin::keep_until_destroyed), which
     /// only the binding's own entry points close.
     ///
     /// # Panics
@@ -1412,7 +1412,7 @@ impl Inner {
             })?,
             sampleRate: setup.sample_rate.get(),
         };
-        self.shared.close_bind_point();
+        self.shared.mark_used();
         // SAFETY: `raw` is valid for the call.
         let r = unsafe { self.processor().setupProcessing(&mut raw) };
         only_ok(Call::Configure, r, "the plugin refused setupProcessing")?;
@@ -1874,48 +1874,47 @@ impl<S: PreActive> Plugin<S> {
 }
 
 impl Plugin<Inactive> {
-    /// Stores `value` in the plugin's bound-value slot (once): the app's own value, which the plugin keeps
-    /// until it is torn down. The binding never looks inside it.
+    /// Keeps `value` until the plugin is destroyed: the app's own value, one per plugin, which the binding
+    /// never looks inside.
     ///
     /// The value is dropped after the plugin objects are terminated and released and before the host context,
     /// the data-exchange state and the module, on the plugin's thread, as part of the teardown of
     /// [`close`](Plugin::close), of a drop and of the deferred teardown of a plugin swapped out under
     /// [`enter_on_main_thread`](Plugin::enter_on_main_thread). It is dropped exactly once.
     ///
-    /// The bind point is open from the plugin's creation (`createInstance`, `initialize`, the controller, the
-    /// connection, and the component's state given to a separate controller) until a call that the header of a
-    /// companion API forbids before its bind: a state load of the app's ([`load`](crate::PluginState::load)),
+    /// The value must be given before the plugin is used. The calls that make it (`createInstance`,
+    /// `initialize`, the controller, the connection, and the component's state given to a separate controller)
+    /// do not count. A plugin is used by a call that the header of a companion API forbids before its bind: a state load of the app's ([`load`](crate::PluginState::load)),
     /// the editor's `createView` ([`create_editor`]), and
-    /// [`configure`](Plugin::configure) (`setupProcessing`): a refused `configure` hands the plugin back past
-    /// the point, and so does [`into_inactive`](Plugin::into_inactive) on a plugin that was set up. `setActive` and `getProcessContextRequirements`
-    /// need a configured plugin, so they are past it by their types. [`activate_bus`](Plugin::activate_bus)
-    /// and the reads of a bus or a parameter leave it open. The point closes when the call reaches the
-    /// plugin, not when it succeeds, and never reopens; a call refused before it reaches the plugin leaves it
-    /// open.
+    /// [`configure`](Plugin::configure) (`setupProcessing`): a refused `configure` hands the plugin back used,
+    /// and so does [`into_inactive`](Plugin::into_inactive) on a plugin that was set up. `setActive` and `getProcessContextRequirements`
+    /// need a configured plugin, so it has been used by their types. [`activate_bus`](Plugin::activate_bus)
+    /// and the reads of a bus or a parameter do not count. The plugin is used once the call reaches it, not when
+    /// it succeeds, and stays used; a call refused before it reaches the plugin does not count.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when the plugin is past the bind point, or when it holds a value already.
+    /// [`ErrorKind::InvalidInput`] when the plugin has been used, or when it holds a value already.
     /// `value` is dropped on this thread in both cases.
     ///
     /// [`create_editor`]: crate::PluginGui::create_editor
-    pub fn set_bound_value(&mut self, value: Box<dyn Any + Send>) -> Result<(), Error> {
-        const SET: Call = Call::SetBoundValue;
-        if self.inner.shared.bind_point_closed() {
+    pub fn keep_until_destroyed(&mut self, value: Box<dyn Any + Send>) -> Result<(), Error> {
+        const SET: Call = Call::KeepUntilDestroyed;
+        if self.inner.shared.is_used() {
             return Err(Error::new(
                 SET,
                 ErrorKind::InvalidInput,
-                "the plugin is past its bind point",
+                "the plugin has already been used",
             ));
         }
-        if self.inner.bound.is_some() {
+        if self.inner.kept.is_some() {
             return Err(Error::new(
                 SET,
                 ErrorKind::InvalidInput,
-                "the plugin holds a bound value already",
+                "the plugin holds a value already",
             ));
         }
-        self.inner.bound = Some(value);
+        self.inner.kept = Some(value);
         Ok(())
     }
 
@@ -1957,8 +1956,8 @@ impl Plugin<SetUp> {
     ///
     /// VST 3 lets a host call `setupProcessing` again before activation, which is what
     /// [`Inactive`] to [`SetUp`] does, so every call of an `Inactive` plugin is valid after a setup. The
-    /// binding's records stay as they were: the bind point of
-    /// [`set_bound_value`](Plugin::set_bound_value) is closed and stays closed, the sample widths
+    /// binding's records stay as they were: the plugin stays used for
+    /// [`keep_until_destroyed`](Plugin::keep_until_destroyed), the sample widths
     /// `canProcessSampleSize` answered are asked again by the next `configure`, and the last setup is replaced
     /// by the next one that succeeds (activation is reached only through a successful `configure`).
     #[must_use]

@@ -1,6 +1,6 @@
 //! The controller record: everything the plug-in's callbacks and the app's handle share.
 //!
-//! One `Record` per document controller, held by an `Arc` that the handle, every bound value and the
+//! One `Record` per document controller, held by an `Arc` that the handle, every kept value and the
 //! registry's callbacks clone. It outlives the handle (a late plug-in call finds it) until the last of them
 //! is gone. No lock in it is held across a plug-in call: a callback the plug-in makes from inside a call takes
 //! the same locks, and `tutti_rt_lock::Mutex` is not re-entrant.
@@ -220,7 +220,7 @@ pub(crate) struct Record {
     pub(crate) in_notify: AtomicBool,
     /// Shutdown has begun: no model call is made any more.
     pub(crate) closed: AtomicBool,
-    /// The app's handle and every bound value.
+    /// The app's handle and every kept value.
     pub(crate) holders: AtomicU32,
 }
 

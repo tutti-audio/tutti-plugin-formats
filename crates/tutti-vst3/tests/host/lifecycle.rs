@@ -130,7 +130,7 @@ fn a_deactivated_plugin_made_inactive_is_set_up_and_activated_again_and_takes_th
         lib.records().is_empty(),
         "into_inactive reaches no plugin call"
     );
-    // An `Inactive`-only call: the sample widths are asked of the plugin again, and the bind point stays closed.
+    // An `Inactive`-only call: the sample widths are asked of the plugin again, and the plugin stays used.
     assert!(plugin.can_process::<f32>() && plugin.can_process::<f64>());
     let asked: Vec<_> = lib
         .of_kind(kind::CAN_PROCESS_SAMPLE_SIZE)
@@ -138,7 +138,7 @@ fn a_deactivated_plugin_made_inactive_is_set_up_and_activated_again_and_takes_th
         .map(|r| r.a)
         .collect();
     assert_eq!(asked, [0, 1]);
-    let error = plugin.set_bound_value(Box::new(())).unwrap_err();
+    let error = plugin.keep_until_destroyed(Box::new(())).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     // It is configured again with another sample size, and activated again.
     let plugin = plugin.configure::<f64>(setup()).unwrap();

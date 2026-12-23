@@ -54,7 +54,7 @@ struct Memberships {
     editor_sequences: Vec<Handle>,
 }
 
-/// The bound value a plug-in instance keeps: a hold on the controller, the instance's interfaces and the
+/// The kept value a plug-in instance keeps: a hold on the controller, the instance's interfaces and the
 /// regions and sequences it names. Dropping it (the glue's format crate does, with the plug-in) clears the
 /// memberships and releases the hold.
 pub(crate) struct Instance {
@@ -105,8 +105,8 @@ impl Instance {
 }
 
 /// A bind in progress, made by the glue before it calls the plug-in: the checks that need no plug-in are done and
-/// the controller is held. The glue stores [`value`](Self::value) in the plug-in (which refuses a plug-in past
-/// its bind point), calls the plug-in's bind with [`controller_ref`](Self::controller_ref), and gives
+/// the controller is held. The glue stores [`value`](Self::value) in the plug-in (which refuses a plug-in that has
+/// been used), calls the plug-in's bind with [`controller_ref`](Self::controller_ref), and gives
 /// the extension instance it answered to [`finish`](Self::finish).
 pub(crate) struct Bind {
     instance: Arc<Instance>,
@@ -346,7 +346,7 @@ fn read_extension(
 /// `clap` or `vst3` module (each behind its feature).
 ///
 /// It is `!Send` (the views call the plug-in on the controller's thread) and holds the instance weakly: once the
-/// plug-in instance is destroyed (its format crate drops the bound value) every role call answers
+/// plug-in instance is destroyed (its format crate drops the kept value) every role call answers
 /// [`Gone`](ErrorKind::Gone). The controller cannot be closed while the instance lives.
 ///
 /// It records which plug-in it was made for, the companion API included: the `playback_renderer` functions

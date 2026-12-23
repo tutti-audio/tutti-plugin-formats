@@ -1,4 +1,4 @@
-//! The bind point and the bound-value slot: `Plugin::set_bound_value` is open until a call that reaches the
+//! The value kept with a plugin: `Plugin::keep_until_destroyed` takes it until a call that uses the
 //! plugin ends it, holds one value, and drops it after the plugin's `destroy` on the plugin's thread.
 
 use std::any::Any;
@@ -16,7 +16,7 @@ use tutti_units::{SampleRate, Samples};
 use crate::fixture::{INSTRUMENT, Lib, activate, host, make, make_with};
 use crate::gui::embedded;
 
-/// What a bound value saw when it was dropped.
+/// What a kept value saw when it was dropped.
 #[derive(Default)]
 struct Seen {
     drops: AtomicU32,
@@ -25,7 +25,7 @@ struct Seen {
     thread: Mutex<Option<ThreadId>>,
 }
 
-/// A bound value whose `Drop` reads the plugin's call log, so a test sees what had happened by then.
+/// A kept value whose `Drop` reads the plugin's call log, so a test sees what had happened by then.
 struct Witness {
     lib: Arc<Lib>,
     seen: Arc<Seen>,
@@ -58,20 +58,20 @@ fn rig() -> (Arc<Lib>, Plugin<Inactive>) {
     (lib, plugin)
 }
 
-/// The bind point is closed: the slot refuses with the bind-point reason.
+/// The plugin has been used: the value is refused with that reason.
 fn assert_closed(plugin: &mut Plugin<Inactive>) {
-    let error = plugin.set_bound_value(Box::new(())).unwrap_err();
+    let error = plugin.keep_until_destroyed(Box::new(())).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     assert_eq!(
         error.reason(),
-        "set the bound value: the plugin is past its bind point"
+        "keep a value until destroyed: the plugin has already been used"
     );
 }
 
 fn assert_open(plugin: &mut Plugin<Inactive>) {
     plugin
-        .set_bound_value(Box::new(()))
-        .expect("the bind point is open");
+        .keep_until_destroyed(Box::new(()))
+        .expect("the plugin has not been used");
 }
 
 fn rate() -> SampleRate {
@@ -87,12 +87,12 @@ fn a_fresh_plugin_takes_one_value_and_refuses_a_second() {
     let (lib, mut plugin) = rig();
     let (first, first_seen) = witness(&lib);
     let (second, second_seen) = witness(&lib);
-    plugin.set_bound_value(first).unwrap();
-    let error = plugin.set_bound_value(second).unwrap_err();
+    plugin.keep_until_destroyed(first).unwrap();
+    let error = plugin.keep_until_destroyed(second).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     assert_eq!(
         error.reason(),
-        "set the bound value: the plugin holds a bound value already"
+        "keep a value until destroyed: the plugin holds a value already"
     );
     assert_eq!(drops(&second_seen), 1, "the refused value is dropped");
     assert_eq!(drops(&first_seen), 0, "the held value stays until teardown");
@@ -243,10 +243,10 @@ fn each_audio_ports_accessor_closes_the_point_when_the_plugin_has_the_extension(
 }
 
 #[test]
-fn the_bound_value_is_dropped_after_destroy_on_the_plugins_thread() {
+fn the_kept_value_is_dropped_after_destroy_on_the_plugins_thread() {
     let (lib, mut plugin) = rig();
     let (value, seen) = witness(&lib);
-    plugin.set_bound_value(value).unwrap();
+    plugin.keep_until_destroyed(value).unwrap();
     let _ = lib.records();
     drop(plugin);
     assert_eq!(drops(&seen), 1);
@@ -265,7 +265,7 @@ fn the_bound_value_is_dropped_after_destroy_on_the_plugins_thread() {
 fn an_active_plugin_is_deactivated_then_destroyed_before_the_value_drops() {
     let (lib, mut plugin) = rig();
     let (value, seen) = witness(&lib);
-    plugin.set_bound_value(value).unwrap();
+    plugin.keep_until_destroyed(value).unwrap();
     let (plugin, _processor) = activate(plugin);
     let _ = lib.records();
     drop(plugin);
@@ -280,7 +280,7 @@ fn an_active_plugin_is_deactivated_then_destroyed_before_the_value_drops() {
 fn close_drops_the_value_once_and_a_busy_close_keeps_it() {
     let (lib, mut plugin) = rig();
     let (value, seen) = witness(&lib);
-    plugin.set_bound_value(value).unwrap();
+    plugin.keep_until_destroyed(value).unwrap();
     let (plugin, mut processor) = activate(plugin);
     let (held_tx, held_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
@@ -311,7 +311,7 @@ fn close_drops_the_value_once_and_a_busy_close_keeps_it() {
 fn a_plugin_an_activation_handed_back_drops_its_value_once() {
     let (lib, mut plugin) = rig();
     let (value, seen) = witness(&lib);
-    plugin.set_bound_value(value).unwrap();
+    plugin.keep_until_destroyed(value).unwrap();
     lib.set_fail_activate(true);
     let error = plugin
         .activate::<f32>(
@@ -330,7 +330,7 @@ fn a_plugin_an_activation_handed_back_drops_its_value_once() {
     // The refusal dropped without taking the plugin back takes the plugin with it.
     let (lib, mut plugin) = rig();
     let (value, seen) = witness(&lib);
-    plugin.set_bound_value(value).unwrap();
+    plugin.keep_until_destroyed(value).unwrap();
     lib.set_fail_activate(true);
     let error = plugin
         .activate::<f32>(
@@ -350,7 +350,7 @@ fn the_deferred_teardown_of_a_swapped_out_plugin_drops_the_value_once_after_dest
     let entry = lib.entry();
     let mut first = make(&entry, INSTRUMENT);
     let (value, seen) = witness(&lib);
-    first.set_bound_value(value).unwrap();
+    first.keep_until_destroyed(value).unwrap();
     let (mut first, mut processor) = activate(first);
     let (second, _second_processor) = activate(make(&entry, INSTRUMENT));
     {
