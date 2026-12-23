@@ -2,7 +2,7 @@
 //! `IParamValueQueue`).
 //!
 //! A plugin may `addRef` any of them, keep it and call it later or from any thread. So each owns its arrays
-//! (nothing borrows the app's memory), checks an epoch that is odd only while a block runs, and honours a call
+//! (nothing borrows the app's memory), checks a gate that is open only while a block runs, and honours a call
 //! only on the thread that holds the audio-thread role. Any other call answers the refusal and touches
 //! nothing. They are `PinnedWrapper`s: a count never frees them, [`Scratch`]'s drop does, after the plugin
 //! object is released and the role is gone.
@@ -26,12 +26,13 @@ use crate::events::codec::{self, Arena, Payload, PlainEvent, Refusal};
 use crate::param_changes::{ParamPoint, ParamQueue};
 use crate::parking::{Fate, retire, standing};
 use crate::process::{OutChanges, OutEvents};
+use crate::role_token::BlockOpen;
 use crate::shared::Shared;
 use tutti_units::Normalized;
 
-/// The epoch and the thread check every process-time object shares.
+/// The gate and the thread check every process-time object shares.
 pub(crate) struct Gate {
-    epoch: AtomicU32,
+    open: BlockOpen,
     frames: AtomicU32,
     want_events: std::sync::atomic::AtomicBool,
     want_changes: std::sync::atomic::AtomicBool,
@@ -41,7 +42,7 @@ pub(crate) struct Gate {
 impl Gate {
     fn new(shared: Arc<Shared>) -> Arc<Self> {
         Arc::new(Self {
-            epoch: AtomicU32::new(0),
+            open: BlockOpen::new(),
             frames: AtomicU32::new(0),
             want_events: std::sync::atomic::AtomicBool::new(false),
             want_changes: std::sync::atomic::AtomicBool::new(false),
@@ -52,7 +53,7 @@ impl Gate {
     /// Whether a block is running and the caller is the role holder. A call outside a block is refused
     /// silently; a call from another thread during one is counted.
     fn admit(&self) -> bool {
-        if self.epoch.load(Ordering::Acquire) & 1 == 0 {
+        if !self.open.get() {
             return false;
         }
         if !self.shared.is_audio_thread() {
@@ -492,7 +493,7 @@ struct Shape {
     event_out: Box<[u32]>,
 }
 
-/// The four lists of a block and the epoch that gates them, built at `activate`.
+/// The four lists of a block and the gate over them, built at `activate`.
 pub(crate) struct Bundle {
     shape: Shape,
     gate: Arc<Gate>,
@@ -684,8 +685,8 @@ impl Bundle {
         want_events: bool,
         want_changes: bool,
     ) -> Result<(), Fit> {
-        debug_assert_eq!(self.gate.epoch.load(Ordering::Relaxed) & 1, 0);
-        // SAFETY: the gate is closed (even epoch) and the caller holds the role, so no other reference to
+        debug_assert!(!self.gate.open.get());
+        // SAFETY: the gate is closed and the caller holds the role, so no other reference to
         // these cells is live.
         let items = unsafe { self.in_events.items.get() };
         items.clear();
@@ -751,14 +752,14 @@ impl Bundle {
         Ok(())
     }
 
-    /// Opens the gate: the epoch goes odd.
+    /// Opens the gate.
     pub(crate) fn begin(&self) {
-        self.gate.epoch.fetch_add(1, Ordering::AcqRel);
+        self.gate.open.set(true);
     }
 
-    /// Closes the gate: the epoch goes even.
+    /// Closes the gate.
     pub(crate) fn end(&self) {
-        self.gate.epoch.fetch_add(1, Ordering::AcqRel);
+        self.gate.open.set(false);
     }
 
     /// Copies what the plugin wrote into the app's lists, without allocating: what does not fit is counted in

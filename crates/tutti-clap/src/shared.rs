@@ -5,7 +5,7 @@
 use std::mem;
 #[cfg(feature = "unstable-drafts")]
 use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use clap_sys::plugin::clap_plugin;
 use tutti_rt_lock::Mutex;
@@ -28,7 +28,7 @@ use crate::logs::LogSender;
 use crate::notifier::Notifier;
 use crate::plugin::InstanceId;
 use crate::port_activation::PortsOff;
-use crate::role_token::{ExecGate, HolderToken, VIA_ENTER};
+use crate::role_token::{ExecGate, HolderToken, ProcessingMark, VIA_ENTER};
 use tutti_units::Losses;
 
 pub(crate) const RESTART: RequestFlag = RequestFlag::new(0).unwrap();
@@ -145,7 +145,7 @@ pub(crate) struct Shared {
     /// Whether the plugin took the offline render mode.
     offline: AtomicBool,
     /// The plugin whose `process` the role's holder is inside; null outside `process`.
-    processing: AtomicPtr<clap_plugin>,
+    processing: ProcessingMark,
     /// Whether a `thread_pool.request_exec` is running.
     exec_busy: ExecGate,
     guard: PanicCounter<u64>,
@@ -211,7 +211,7 @@ impl Shared {
             gui_embedding: AtomicU8::new(GUI_NONE),
             audio_call: AtomicBool::new(false),
             offline: AtomicBool::new(false),
-            processing: AtomicPtr::new(std::ptr::null_mut()),
+            processing: ProcessingMark::new(),
             exec_busy: ExecGate::new(),
             commands_lost: SharedCounter::new(),
             misthreaded: SharedCounter::new(),
@@ -551,19 +551,18 @@ impl Shared {
 
     /// Marks the holder of the role as inside `plugin`'s `process`.
     pub(crate) fn enter_process(&self, plugin: *const clap_plugin) {
-        self.processing.store(plugin.cast_mut(), Ordering::SeqCst);
+        self.processing.enter(plugin);
     }
 
     pub(crate) fn leave_process(&self) {
-        self.processing
-            .store(std::ptr::null_mut(), Ordering::SeqCst);
+        self.processing.leave();
     }
 
     /// The plugin whose `process` the calling thread is inside, if it is: it holds the role and is in the
     /// call.
     pub(crate) fn processing_here(&self) -> Option<*const clap_plugin> {
-        let plugin = self.processing.load(Ordering::SeqCst);
-        (!plugin.is_null() && self.is_audio_thread()).then_some(plugin.cast_const())
+        let plugin = self.processing.get();
+        (!plugin.is_null() && self.is_audio_thread()).then_some(plugin)
     }
 
     /// Claims the one `request_exec` there may be at a time; `false` when one is running.
