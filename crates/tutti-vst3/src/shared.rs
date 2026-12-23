@@ -186,14 +186,6 @@ impl Shared {
         self.panics_realtime.get()
     }
 
-    pub(crate) fn count_panic(&self) {
-        if self.counts_as_realtime() {
-            self.panics_realtime.add(1);
-        } else {
-            self.panics.add(1);
-        }
-    }
-
     pub(crate) fn lot(&self) -> &Arc<Lot> {
         &self.lot
     }

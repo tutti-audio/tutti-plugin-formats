@@ -1,15 +1,13 @@
-use std::io::{Seek, Write};
+use std::io::Write;
 
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_vst3_sys::ComPtr;
 use tutti_vst3_sys::Steinberg::{IPluginCompatibility, IPluginCompatibilityTrait};
 
-#[cfg(doc)]
-use crate::error::ErrorKind;
-use crate::error::{Call, Error};
+use crate::error::{Call, Error, ErrorKind};
 use crate::factory::Factory;
 use crate::id::ClassId;
-use crate::stream::StreamHandle;
+use crate::stream::{StreamHandle, write_all};
 
 /// A plugin compatibility class made from a factory.
 pub struct PluginCompatibility {
@@ -48,25 +46,32 @@ impl PluginCompatibility {
         })
     }
 
-    /// Writes the class's compatibility JSON into `out`.
+    /// Writes the class's compatibility JSON to `out`, once the plugin has given all of it: `out` is not
+    /// touched when the plugin fails.
     ///
     /// # Errors
     ///
     /// "read the compatibility information": [`ErrorKind::Io`] when `out` fails (the error is the source),
-    /// [`ErrorKind::Panicked`] when it panics, [`ErrorKind::Malformed`] when the plugin uses the stream from
-    /// another thread, [`ErrorKind::Refused`] when the plugin does not answer `kResultOk`.
-    pub fn json(&mut self, out: &mut (impl Write + Seek)) -> Result<(), Error> {
-        let stream = StreamHandle::writer(out, self.main, None, None);
+    /// [`ErrorKind::Panicked`] when it panics, [`ErrorKind::Malformed`] when the plugin misuses the stream or
+    /// writes more than [`MAX_BLOB_LEN`](crate::MAX_BLOB_LEN) bytes, [`ErrorKind::Refused`] when the plugin
+    /// does not answer `kResultOk`.
+    pub fn json(&mut self, mut out: impl Write) -> Result<(), Error> {
+        let reasons = (
+            "the output stream failed",
+            "the output stream panicked",
+            "the plugin declined to give its compatibility JSON",
+        );
+        let stream = StreamHandle::writer(self.main, None, None);
         // SAFETY: the stream's `IBStream` is valid while `stream` lives.
         let r = unsafe { self.object.getCompatibilityJSON(stream.as_ptr()) };
-        stream.finish(
-            Call::Compatibility,
-            crate::tresult::read(r) == crate::tresult::Reading::Ok,
-            (
-                "the output stream failed",
-                "the output stream panicked",
-                "the plugin declined to give its compatibility JSON",
-            ),
-        )
+        let json = stream.finish(Call::Compatibility)?;
+        if crate::tresult::read(r) != crate::tresult::Reading::Ok {
+            return Err(Error::new(
+                Call::Compatibility,
+                ErrorKind::Refused,
+                reasons.2,
+            ));
+        }
+        write_all(&mut out, &json, Call::Compatibility, reasons)
     }
 }

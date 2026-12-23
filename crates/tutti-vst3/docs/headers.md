@@ -208,21 +208,19 @@ replaces.
 
 A module's `moduleinfo.json` carries the same information, and a host that finds one ignores this class
 (the header says so); applying it is the app's. [`PluginCompatibility::json`] writes the class's JSON
-into a stream; the binding does not parse it.
+to a writer; the binding does not parse it.
 
 ### Using it
 
 1. Find a class whose [`Category`] is [`Category::PluginCompatibility`] among
    [`Factory::class_infos`].
 2. [`PluginCompatibility::new`] creates it from the factory, on the main thread.
-3. [`json`](PluginCompatibility::json) writes the JSON into any `Write + Seek` (a `Cursor<Vec<u8>>`). The
-   plugin writes through the stream during the call only; the call returns when it has written all of it,
-   and may be repeated.
+3. [`json`](PluginCompatibility::json) writes the JSON to any `Write`. The plugin writes into memory during
+   the call, and the writer gets the whole text once the plugin has accepted. The call may be repeated.
 
 ### Examples
 
 ```no_run
-use std::io::Cursor;
 use tutti_vst3::PluginCompatibility;
 use tutti_vst3::Category;
 use tutti_vst3::Module;
@@ -235,9 +233,9 @@ for class in factory.class_infos()? {
     let class = class?;
     if class.category == Category::PluginCompatibility {
         let mut compat = PluginCompatibility::new(&factory, &class.id, main)?;
-        let mut json = Cursor::new(Vec::new());
+        let mut json = Vec::new();
         compat.json(&mut json)?;
-        println!("{}", String::from_utf8_lossy(json.get_ref()));
+        println!("{}", String::from_utf8_lossy(&json));
     }
 }
 # Ok::<(), tutti_vst3::Error>(())
@@ -674,36 +672,31 @@ assert_eq!(queue.points.len(), 1);
 `ibstream.h` and `ivstattributes.h` (`IStreamAttributes`): the stream a plugin saves its state into and
 loads it from.
 
-The streams are private: [`PluginState`] builds an `IBStream` over the
-caller's value for the length of one call, with an optional
-[`StateContext`] that makes it answer `IStreamAttributes`.
+The streams are private: [`PluginState`] builds an `IBStream` over a buffer in memory for the length of one
+call, with an optional [`StateContext`] that makes it answer `IStreamAttributes`. A save writes the buffer to
+the caller's writer after the call; a load fills the buffer from the caller's reader before it.
 
 ### The stream
 
 An `IBStream` is a heap COM object, a [`PinnedWrapper`](tutti_vst3_sys::PinnedWrapper): the plugin gets a pointer for one call, and no
 count frees it under the binding (a plugin that releases the stream it was lent once too often is
-harmless). It is built over a borrowed reader or writer whose lifetime is erased and guarded by a live flag:
-when the call returns, the stream is inert and every later call answers `kResultFalse` without touching the
-(dropped) value. When the handle drops the object is parked, never freed: a plugin may call it from any thread, or
-keep its pointer with or without a count, so the small inert object goes to the plugin's lot (see
+harmless). When the call returns, the stream is inert, its buffer is taken back, and every later call answers
+`kResultFalse`. When the handle drops the object is parked, never freed: a plugin may call it from any
+thread, or keep its pointer with or without a count, so the small inert object goes to the plugin's lot (see
 [`Counts::parked_objects`]). When its count is at the host's own
 (never touched, or balanced) the next stream of its kind takes it back and re-arms it; when the plugin still
 holds it, it is never reused. The module frees what is parked after its library is unloaded.
 
-A Rust I/O error of the app's `read`, `write` or `seek` becomes `kResultFalse` and is kept, as the first
-failure of the stream, as the source of the operation's [`Error`]; `Interrupted` is retried; a panic in the
-app's code is caught, answers `kResultFalse` and ends the stream; after a failure every later call fails
-without reaching the app's value. A plugin that uses the stream from another thread, passes it a negative
-count or a null buffer, reads a write stream or writes a read stream
-breaks the contract: the operation fails with [`ErrorKind::Malformed`]. `setStreamSize` answers
-`kResultFalse`: a `Write + Seek` cannot resize. The app's `Read` is given zeroed buffers, never the
-plugin's memory.
+A plugin that uses the stream from another thread, passes it a negative count or a null buffer, reads a write
+stream, writes a read stream or writes past [`MAX_BLOB_LEN`] breaks the contract: the operation fails with
+[`ErrorKind::Malformed`], and after the first such call every later one answers `kResultFalse`.
+`setStreamSize` answers `kResultFalse`.
 
 ### Positions
 
 A blob's stream is its own: every position the plugin sees (`seek`, `tell`, `getStreamSize`) is relative
-to where the blob starts, which is where the caller's `Write + Seek` stood when the call began. A plugin
-that seeks to 0 to patch the header it wrote cannot reach the caller's bytes before the blob. The readings
+to the blob's start, so a plugin that seeks to 0 to patch the header it wrote cannot reach bytes the caller's
+writer already holds. The readings
 follow the SDK's `MemoryStream` (`public.sdk/source/common/memorystream.cpp`): a seek past the end is
 allowed (`seek`, lines 134-158: the cursor is not clamped to the size; a write then extends the stream and a
 read answers 0 bytes, `read` lines 61-98); `tell` with a null pointer answers `kInvalidArgument` (`tell`,

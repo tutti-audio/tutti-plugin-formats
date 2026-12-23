@@ -47,7 +47,7 @@ fn a_blob_larger_than_a_buffer_arrives_whole() {
     let mut out = Cursor::new(Vec::new());
     plugin.state().save_component(&mut out).unwrap();
     assert_eq!(out.into_inner(), blob);
-    plugin.state().load(&mut blob.as_slice(), None).unwrap();
+    plugin.state().load_component(blob.as_slice()).unwrap();
     assert_eq!(lib.received_state(which::COMPONENT).unwrap(), blob);
 }
 
@@ -56,9 +56,10 @@ fn a_load_gives_the_component_blob_to_both_halves_and_the_controller_blob_to_the
     let (lib, mut plugin) = gain();
     let component = 1.5f32.to_le_bytes();
     let controller = [1u8, 2, 3, 4, 5];
+    plugin.state().load_component(component.as_slice()).unwrap();
     plugin
         .state()
-        .load(&mut component.as_slice(), Some(&mut controller.as_slice()))
+        .load_controller(controller.as_slice())
         .unwrap();
     assert_eq!(lib.received_state(which::COMPONENT).unwrap(), component);
     assert_eq!(
@@ -68,8 +69,37 @@ fn a_load_gives_the_component_blob_to_both_halves_and_the_controller_blob_to_the
     );
     assert_eq!(lib.received_state(which::CONTROLLER).unwrap(), controller);
     // The order: the component, then the controller's sync, then its own state.
-    let order: Vec<u32> = lib
-        .records()
+    assert_eq!(
+        state_calls(&lib.records()),
+        [
+            kind::COMP_SET_STATE,
+            kind::CTRL_SET_COMPONENT_STATE,
+            kind::CTRL_SET_STATE
+        ]
+    );
+}
+
+#[test]
+fn a_controller_state_loaded_first_is_given_first_and_nothing_else_is_called_for_it() {
+    let (lib, mut plugin) = gain();
+    plugin.state().load_controller([5u8, 6].as_slice()).unwrap();
+    plugin
+        .state()
+        .load_component(1.5f32.to_le_bytes().as_slice())
+        .unwrap();
+    assert_eq!(
+        state_calls(&lib.records()),
+        [
+            kind::CTRL_SET_STATE,
+            kind::COMP_SET_STATE,
+            kind::CTRL_SET_COMPONENT_STATE
+        ]
+    );
+}
+
+/// The kinds of the state loading calls among `records`, oldest first.
+fn state_calls(records: &[Record]) -> Vec<u32> {
+    records
         .iter()
         .map(|r| r.kind)
         .filter(|k| {
@@ -80,15 +110,7 @@ fn a_load_gives_the_component_blob_to_both_halves_and_the_controller_blob_to_the
             ]
             .contains(k)
         })
-        .collect();
-    assert_eq!(
-        order,
-        [
-            kind::COMP_SET_STATE,
-            kind::CTRL_SET_COMPONENT_STATE,
-            kind::CTRL_SET_STATE
-        ]
-    );
+        .collect()
 }
 
 #[test]
@@ -96,7 +118,7 @@ fn the_controller_follows_the_component_blob() {
     let (_lib, mut plugin) = gain();
     plugin
         .state()
-        .load(&mut 1.5f32.to_le_bytes().as_slice(), None)
+        .load_component(1.5f32.to_le_bytes().as_slice())
         .unwrap();
     let value = plugin
         .params()
@@ -112,10 +134,8 @@ fn the_controller_follows_the_component_blob() {
 #[test]
 fn an_empty_blob_does_not_call_the_plugin_for_its_part() {
     let (lib, mut plugin) = gain();
-    plugin
-        .state()
-        .load(&mut [].as_slice(), Some(&mut [].as_slice()))
-        .unwrap();
+    plugin.state().load_component(std::io::empty()).unwrap();
+    plugin.state().load_controller(std::io::empty()).unwrap();
     assert!(lib.of_kind(kind::COMP_SET_STATE).is_empty());
     assert!(lib.of_kind(kind::CTRL_SET_COMPONENT_STATE).is_empty());
     assert!(lib.of_kind(kind::CTRL_SET_STATE).is_empty());
@@ -140,21 +160,20 @@ fn not_implemented_from_get_state_is_an_empty_blob() {
 fn not_implemented_from_set_state_is_not_a_failure_and_a_refusal_is() {
     let (lib, mut plugin) = gain();
     lib.set_result(call::COMP_SET_STATE, kNotImplemented);
-    plugin.state().load(&mut [1u8; 4].as_slice(), None).unwrap();
+    plugin.state().load_component([1u8; 4].as_slice()).unwrap();
     lib.set_result(call::COMP_SET_STATE, kResultFalse);
     let e = plugin
         .state()
-        .load(&mut [1u8; 4].as_slice(), None)
+        .load_component([1u8; 4].as_slice())
         .unwrap_err();
     assert_eq!(
         (e.kind(), call_of(&e), e.tresult()),
         (ErrorKind::Refused, "load the state", Some(kResultFalse))
     );
-    lib.set_result(call::COMP_SET_STATE, 0);
     lib.set_result(call::CTRL_SET_STATE, kInternalError);
     let e = plugin
         .state()
-        .load(&mut [1u8; 4].as_slice(), Some(&mut [2u8; 4].as_slice()))
+        .load_controller([2u8; 4].as_slice())
         .unwrap_err();
     assert_eq!(e.tresult(), Some(kInternalError));
     let e = {
@@ -179,16 +198,14 @@ fn a_single_component_plugin_has_one_state() {
         .save_controller(&mut Cursor::new(Vec::new()))
         .unwrap_err();
     assert_eq!(e.kind(), ErrorKind::InvalidInput);
-    let e = plugin
-        .state()
-        .load(&mut [1u8; 4].as_slice(), Some(&mut [1u8; 4].as_slice()))
-        .unwrap_err();
+    // A reader that panics when read: it is not.
+    let e = plugin.state().load_controller(Panicking).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::InvalidInput);
     assert!(
-        lib.of_kind(kind::COMP_SET_STATE).is_empty(),
+        lib.of_kind(kind::CTRL_SET_STATE).is_empty(),
         "the plugin was not called"
     );
-    plugin.state().load(&mut [1u8; 4].as_slice(), None).unwrap();
+    plugin.state().load_component([1u8; 4].as_slice()).unwrap();
     assert_eq!(lib.of_kind(kind::COMP_SET_STATE).len(), 1);
     assert!(
         lib.of_kind(kind::CTRL_SET_COMPONENT_STATE).is_empty(),
@@ -215,7 +232,7 @@ impl Read for Panicking {
 #[test]
 fn a_reader_that_fails_or_panics_leaves_the_plugin_uncalled() {
     let (lib, mut plugin) = gain();
-    let e = plugin.state().load(&mut Failing, None).unwrap_err();
+    let e = plugin.state().load_component(Failing).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Io);
     assert!(
         std::error::Error::source(&e)
@@ -223,14 +240,12 @@ fn a_reader_that_fails_or_panics_leaves_the_plugin_uncalled() {
             .to_string()
             .contains("disk")
     );
-    let e = plugin
-        .state()
-        .load(&mut [1u8; 4].as_slice(), Some(&mut Failing))
-        .unwrap_err();
+    let e = plugin.state().load_controller(Failing).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Io);
-    let e = plugin.state().load(&mut Panicking, None).unwrap_err();
+    let e = plugin.state().load_component(Panicking).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Panicked);
     assert!(lib.of_kind(kind::COMP_SET_STATE).is_empty());
+    assert!(lib.of_kind(kind::CTRL_SET_STATE).is_empty());
 }
 
 struct FailingWriter;
@@ -244,20 +259,85 @@ impl Write for FailingWriter {
     }
 }
 
-impl Seek for FailingWriter {
-    fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
-        Ok(0)
+struct PanickingWriter;
+
+impl Write for PanickingWriter {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        panic!("writer panic")
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
 #[test]
-fn a_writer_that_fails_is_the_cause_whatever_the_plugin_answered() {
+fn a_writer_that_fails_or_panics_is_named() {
     let (_lib, mut plugin) = gain();
-    let e = plugin
-        .state()
-        .save_component(&mut FailingWriter)
-        .unwrap_err();
+    let e = plugin.state().save_component(FailingWriter).unwrap_err();
     assert_eq!((e.kind(), call_of(&e)), (ErrorKind::Io, "save the state"));
+    let e = plugin.state().save_component(PanickingWriter).unwrap_err();
+    assert_eq!(
+        (e.kind(), call_of(&e)),
+        (ErrorKind::Panicked, "save the state")
+    );
+}
+
+#[test]
+fn a_save_takes_a_writer_by_value_or_by_mutable_reference_and_appends_to_it() {
+    let (_lib, mut plugin) = gain();
+    let mut out = b"HEAD".to_vec();
+    plugin.state().save_component(&mut out).unwrap();
+    assert_eq!(out, [b"HEAD".as_slice(), &1.0f32.to_le_bytes()].concat());
+    let mut fixed = [0u8; 4];
+    plugin
+        .state()
+        .save_component(Cursor::new(&mut fixed[..]))
+        .unwrap();
+    assert_eq!(fixed, 1.0f32.to_le_bytes());
+}
+
+#[test]
+fn a_refused_save_writes_nothing() {
+    let (lib, mut plugin) = gain();
+    lib.set_result(call::COMP_GET_STATE, kResultFalse);
+    let mut out = b"HEAD".to_vec();
+    let e = plugin.state().save_component(&mut out).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Refused);
+    assert_eq!(out, b"HEAD", "though the plugin wrote before it answered");
+    // The writer is not even called.
+    let e = plugin.state().save_component(PanickingWriter).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Refused);
+}
+
+#[test]
+fn a_write_past_the_bound_is_malformed_and_writes_nothing() {
+    let max = MAX_BLOB_LEN as i64;
+    // Far out, then one byte; and the first byte that does not fit.
+    for at in [i64::MAX - 8, 1 << 40, max] {
+        let (lib, mut plugin) = gain();
+        lib.state_script(&[[1, SEEK, at, 0], [1, WRITE, 1, 7]]);
+        let mut out = Vec::new();
+        let e = plugin.state().save_component(&mut out).unwrap_err();
+        assert_eq!(
+            e.reason(),
+            "save the state: the plugin wrote past MAX_BLOB_LEN bytes",
+            "{at}"
+        );
+        assert_eq!(e.kind(), ErrorKind::Malformed);
+        assert_eq!(ops(&lib), [(SEEK, kResultOk, at), (WRITE, kResultFalse, 0)]);
+        assert!(out.is_empty());
+    }
+    // The last byte fits, and a write of no bytes past the bound takes nothing.
+    let (lib, mut plugin) = gain();
+    lib.state_script(&[
+        [1, SEEK, max - 1, 0],
+        [1, WRITE, 1, 7],
+        [1, SEEK, max + 1, 0],
+        [1, WRITE, 0, 0],
+        [1, SIZE, 0, 0],
+    ]);
+    plugin.state().save_component(std::io::sink()).unwrap();
+    assert_eq!(ops(&lib)[4], (SIZE, kResultOk, max));
 }
 
 #[test]
@@ -269,7 +349,7 @@ fn a_negative_or_null_read_is_named_and_the_stream_reads_nothing_more() {
         let (lib, mut plugin) = gain();
         lib.set_fault(bit);
         let blob = [7u8, 8, 9, 10];
-        let e = plugin.state().load(&mut blob.as_slice(), None).unwrap_err();
+        let e = plugin.state().load_component(blob.as_slice()).unwrap_err();
         assert_eq!(
             (e.kind(), call_of(&e)),
             (kind, "load the state"),
@@ -300,7 +380,7 @@ fn a_stream_used_from_a_thread_of_the_plugins_own_is_refused_and_malformed() {
     );
     let e = plugin
         .state()
-        .load(&mut [5u8; 4].as_slice(), None)
+        .load_component([5u8; 4].as_slice())
         .unwrap_err();
     assert_eq!(
         (e.kind(), call_of(&e)),
@@ -382,7 +462,12 @@ fn a_context_with_less_leaves_the_other_keys_unset() {
     plugin
         .state()
         .in_context(&context)
-        .load(&mut [1u8; 4].as_slice(), Some(&mut [1u8; 4].as_slice()))
+        .load_component([1u8; 4].as_slice())
+        .unwrap();
+    plugin
+        .state()
+        .in_context(&context)
+        .load_controller([1u8; 4].as_slice())
         .unwrap();
     let attrs = lib.of_kind(kind::STREAM_CONTEXT_ATTR);
     assert_eq!(attrs.len(), 12, "three loads, four keys each");
@@ -481,7 +566,7 @@ fn a_loaded_blobs_positions_are_its_own_and_a_bad_seek_does_not_fail_the_load() 
     ]);
     plugin
         .state()
-        .load(&mut [1u8, 2, 3, 4].as_slice(), None)
+        .load_component([1u8, 2, 3, 4].as_slice())
         .unwrap();
     assert_eq!(
         ops(&lib),
@@ -532,7 +617,7 @@ fn a_plugin_that_reads_a_save_stream_or_writes_a_load_stream_is_malformed() {
     lib.state_script(&[[0, WRITE, 4, 7]]);
     let e = plugin
         .state()
-        .load(&mut [1u8; 4].as_slice(), None)
+        .load_component([1u8; 4].as_slice())
         .unwrap_err();
     assert_eq!(
         (e.kind(), call_of(&e)),
@@ -540,11 +625,10 @@ fn a_plugin_that_reads_a_save_stream_or_writes_a_load_stream_is_malformed() {
     );
 }
 
-/// A writer that takes a few bytes at a time, is interrupted now and then and over-reports once.
+/// A writer that takes a few bytes at a time and is interrupted now and then.
 struct Awkward {
     inner: Vec<u8>,
     calls: u32,
-    over_report: bool,
 }
 
 impl Write for Awkward {
@@ -555,16 +639,10 @@ impl Write for Awkward {
         }
         let n = buf.len().min(3);
         self.inner.extend_from_slice(&buf[..n]);
-        Ok(if self.over_report { n + 5 } else { n })
+        Ok(n)
     }
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
-    }
-}
-
-impl Seek for Awkward {
-    fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
-        Ok(self.inner.len() as u64)
     }
 }
 
@@ -575,7 +653,6 @@ fn a_writer_that_takes_less_or_is_interrupted_is_asked_again() {
     let mut out = Awkward {
         inner: Vec::new(),
         calls: 0,
-        over_report: false,
     };
     plugin.state().save_component(&mut out).unwrap();
     assert_eq!(out.inner, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
@@ -583,24 +660,7 @@ fn a_writer_that_takes_less_or_is_interrupted_is_asked_again() {
     assert_eq!(wrote[0].a, 10, "the plugin was told all ten were written");
 }
 
-#[test]
-fn a_writer_that_reports_more_than_it_was_given_is_clamped() {
-    let (lib, mut plugin) = gain();
-    lib.set_state(0, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    let mut out = Awkward {
-        inner: Vec::new(),
-        calls: 0,
-        over_report: true,
-    };
-    plugin.state().save_component(&mut out).unwrap();
-    assert_eq!(
-        lib.of_kind(kind::COMP_GET_STATE)[0].a,
-        10,
-        "never above what it wrote"
-    );
-}
-
-/// A reader that gives two bytes at a time, is interrupted now and then and over-reports once.
+/// A reader that gives two bytes at a time and is interrupted now and then.
 struct Slow {
     bytes: Vec<u8>,
     at: usize,
@@ -628,7 +688,7 @@ fn a_reader_that_gives_less_or_is_interrupted_is_read_to_its_end() {
         at: 0,
         calls: 0,
     };
-    plugin.state().load(&mut slow, None).unwrap();
+    plugin.state().load_component(&mut slow).unwrap();
     assert_eq!(
         lib.received_state(which::COMPONENT).unwrap(),
         (0..9).collect::<Vec<u8>>()
@@ -638,8 +698,10 @@ fn a_reader_that_gives_less_or_is_interrupted_is_read_to_its_end() {
 #[test]
 fn a_blob_over_the_bound_is_invalid_input_and_the_plugin_is_not_called() {
     let (lib, mut plugin) = gain();
-    let mut endless = std::io::repeat(7);
-    let e = plugin.state().load(&mut endless, None).unwrap_err();
+    let e = plugin
+        .state()
+        .load_component(std::io::repeat(7))
+        .unwrap_err();
     assert_eq!(
         (e.kind(), call_of(&e)),
         (ErrorKind::InvalidInput, "load the state")
@@ -652,10 +714,8 @@ fn a_blob_over_the_bound_is_invalid_input_and_the_plugin_is_not_called() {
 fn a_set_component_state_that_answers_not_implemented_is_fine_and_false_is_refused() {
     let (lib, mut plugin) = gain();
     lib.set_result(call::CTRL_SET_COMPONENT_STATE, kNotImplemented);
-    plugin
-        .state()
-        .load(&mut [1u8; 4].as_slice(), Some(&mut [2u8; 4].as_slice()))
-        .unwrap();
+    plugin.state().load_component([1u8; 4].as_slice()).unwrap();
+    plugin.state().load_controller([2u8; 4].as_slice()).unwrap();
     assert_eq!(
         lib.received_state(which::CONTROLLER).unwrap(),
         [2u8; 4],
@@ -665,7 +725,7 @@ fn a_set_component_state_that_answers_not_implemented_is_fine_and_false_is_refus
     let _ = lib.records();
     let e = plugin
         .state()
-        .load(&mut [3u8; 4].as_slice(), Some(&mut [4u8; 4].as_slice()))
+        .load_component([3u8; 4].as_slice())
         .unwrap_err();
     assert_eq!(
         (e.kind(), e.tresult()),
@@ -675,33 +735,20 @@ fn a_set_component_state_that_answers_not_implemented_is_fine_and_false_is_refus
         e.reason(),
         "load the state: the controller refused the component's state (setComponentState)"
     );
-    let calls: Vec<u32> = lib
-        .records()
-        .iter()
-        .map(|r| r.kind)
-        .filter(|k| {
-            [
-                kind::COMP_SET_STATE,
-                kind::CTRL_SET_COMPONENT_STATE,
-                kind::CTRL_SET_STATE,
-            ]
-            .contains(k)
-        })
-        .collect();
     assert_eq!(
-        calls,
+        state_calls(&lib.records()),
         [kind::COMP_SET_STATE, kind::CTRL_SET_COMPONENT_STATE],
-        "the component kept its blob; the controller's own state was not given"
+        "the component kept its blob"
     );
 }
 
 #[test]
-fn a_component_that_refuses_its_blob_is_not_followed_by_the_controller() {
+fn a_component_that_refuses_its_blob_is_not_followed_by_set_component_state() {
     let (lib, mut plugin) = gain();
     lib.set_result(call::COMP_SET_STATE, kResultFalse);
     let e = plugin
         .state()
-        .load(&mut [3u8; 4].as_slice(), Some(&mut [4u8; 4].as_slice()))
+        .load_component([3u8; 4].as_slice())
         .unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Refused);
     assert_eq!(
@@ -709,7 +756,6 @@ fn a_component_that_refuses_its_blob_is_not_followed_by_the_controller() {
         "load the state: the component refused its state (setState)"
     );
     assert!(lib.of_kind(kind::CTRL_SET_COMPONENT_STATE).is_empty());
-    assert!(lib.of_kind(kind::CTRL_SET_STATE).is_empty());
 }
 
 #[test]
@@ -718,7 +764,7 @@ fn a_controller_that_refuses_its_own_state_is_named() {
     lib.set_result(call::CTRL_SET_STATE, kResultFalse);
     let e = plugin
         .state()
-        .load(&mut [3u8; 4].as_slice(), Some(&mut [4u8; 4].as_slice()))
+        .load_controller([4u8; 4].as_slice())
         .unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Refused);
     assert_eq!(
@@ -730,10 +776,7 @@ fn a_controller_that_refuses_its_own_state_is_named() {
 #[test]
 fn a_controller_state_alone_and_a_controller_state_saved_in_a_context_reach_the_plugin() {
     let (lib, mut plugin) = gain();
-    plugin
-        .state()
-        .load(&mut [].as_slice(), Some(&mut [5u8, 6].as_slice()))
-        .unwrap();
+    plugin.state().load_controller([5u8, 6].as_slice()).unwrap();
     assert_eq!(lib.received_state(which::CONTROLLER).unwrap(), [5, 6]);
     assert!(lib.of_kind(kind::COMP_SET_STATE).is_empty());
     let _ = lib.records();
@@ -804,11 +847,9 @@ fn a_plugin_that_releases_the_stream_once_too_often_leaves_the_host_sound_and_pa
     plugin.state().save_component(&mut out).unwrap();
     plugin
         .state()
-        .load(
-            &mut out.into_inner().as_slice(),
-            Some(&mut [1u8; 4].as_slice()),
-        )
+        .load_component(out.into_inner().as_slice())
         .unwrap();
+    plugin.state().load_controller([1u8; 4].as_slice()).unwrap();
     assert_eq!(
         plugin.counts().parked_objects,
         1,
@@ -958,10 +999,8 @@ fn a_plugin_that_only_calls_its_streams_parks_them_for_reuse() {
     let mut out = Cursor::new(Vec::new());
     plugin.state().save_component(&mut out).unwrap();
     plugin.state().save_controller(&mut out).unwrap();
-    plugin
-        .state()
-        .load(&mut [1u8; 4].as_slice(), Some(&mut [2u8; 4].as_slice()))
-        .unwrap();
+    plugin.state().load_component([1u8; 4].as_slice()).unwrap();
+    plugin.state().load_controller([2u8; 4].as_slice()).unwrap();
     assert_eq!(
         plugin.counts().parked_objects,
         1,

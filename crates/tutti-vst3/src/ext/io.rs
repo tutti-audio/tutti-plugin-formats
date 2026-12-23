@@ -1,6 +1,6 @@
-//! Private: a plugin call that fills or reads one `IBStream`, run over the app's writer or reader.
+//! Private: a plugin call that fills or reads one `IBStream`, then written to or read from the caller's.
 
-use std::io::{Cursor, Read};
+use std::io::{Read, Write};
 use std::sync::Arc;
 
 use tutti_vst3_sys::Steinberg::{IBStream, tresult};
@@ -8,42 +8,26 @@ use tutti_vst3_sys::Steinberg::{IBStream, tresult};
 use crate::error::{Call, Error};
 use crate::ext::unit::MAX_PROGRAM_DATA_LEN;
 use crate::plugin::Parts;
-use crate::stream::{StreamHandle, WriteSeek, read_all};
+use crate::stream::{StreamHandle, read_all, write_all};
 use crate::tresult::only_ok;
 
 /// What the three kinds of failure of a stream say, and a refusal.
 pub(crate) type Reasons = (&'static str, &'static str, &'static str);
 
-/// Runs `call` with a stream the plugin writes into `out`. The first failure of the stream is the error, else
-/// the plugin's answer is the value: the caller reads it.
-pub(crate) fn save_answer(
-    parts: &Parts<'_>,
-    operation: Call,
-    reasons: Reasons,
-    out: &mut dyn WriteSeek,
-    call: impl FnOnce(*mut IBStream) -> tresult,
-) -> Result<tresult, Error> {
-    let stream = StreamHandle::writer(
-        out,
-        parts.main.thread(),
-        Some(Arc::clone(parts.shared)),
-        None,
-    );
-    let answer = call(stream.as_ptr());
-    stream.finish(operation, true, reasons)?;
-    Ok(answer)
-}
-
-/// [`save_answer`], where only `kResultOk` is success.
+/// Runs `call` with a stream the plugin writes into, then writes what it wrote to `out`. Only `kResultOk` is
+/// success, and `out` is written only then.
 pub(crate) fn save(
     parts: &Parts<'_>,
     operation: Call,
     reasons: Reasons,
-    out: &mut dyn WriteSeek,
+    out: &mut dyn Write,
     call: impl FnOnce(*mut IBStream) -> tresult,
 ) -> Result<(), Error> {
-    let answer = save_answer(parts, operation, reasons, out, call)?;
-    only_ok(operation, answer, reasons.2)
+    let stream = StreamHandle::writer(parts.main.thread(), Some(Arc::clone(parts.shared)), None);
+    let answer = call(stream.as_ptr());
+    let bytes = stream.finish(operation)?;
+    only_ok(operation, answer, reasons.2)?;
+    write_all(out, &bytes, operation, reasons)
 }
 
 /// Reads `reader` to its end (`MAX_PROGRAM_DATA_LEN` at most) before the plugin is called, then runs `call` with a
@@ -63,14 +47,13 @@ pub(crate) fn load(
         operation,
         (reasons.0, reasons.1, too_long),
     )?;
-    let mut cursor = Cursor::new(bytes.as_slice());
     let stream = StreamHandle::reader(
-        &mut cursor,
+        bytes,
         parts.main.thread(),
         Some(Arc::clone(parts.shared)),
         None,
     );
     let answer = call(stream.as_ptr());
-    stream.finish(operation, true, reasons)?;
+    stream.finish(operation)?;
     only_ok(operation, answer, reasons.2)
 }

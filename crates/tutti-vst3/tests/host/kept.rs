@@ -142,7 +142,7 @@ fn state_load_closes_the_point() {
     let (_lib, mut plugin) = rig();
     plugin
         .state()
-        .load(&mut 1.5f32.to_le_bytes().as_slice(), None)
+        .load_component(1.5f32.to_le_bytes().as_slice())
         .unwrap();
     assert_closed(&mut plugin);
 }

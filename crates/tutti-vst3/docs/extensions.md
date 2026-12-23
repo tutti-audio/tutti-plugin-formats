@@ -957,7 +957,7 @@ fn xml_for(plugin: &mut Plugin<Inactive>) -> Option<Vec<u8>> {
 ## State
 
 `ivstcomponent.h` and `ivsteditcontroller.h` (`setState`, `getState`, `setComponentState`): a plugin's
-state, saved into any [`Write`](std::io::Write) + [`Seek`](std::io::Seek) and loaded from any [`Read`](std::io::Read).
+state, written to any [`Write`](std::io::Write) and read from any [`Read`](std::io::Read).
 
 A VST 3 plugin has **two** state blobs: the component's (`IComponent::getState`/`setState`: what the audio
 processor needs to come back) and the edit controller's own (`IEditController::getState`/`setState`: what
@@ -966,19 +966,21 @@ the controller what the component's state was, so its parameters follow. A host 
 preset code does, and [`PluginState`] does it for the app:
 
 1. [`save_component`](PluginState::save_component) and [`save_controller`](PluginState::save_controller)
-   write the two blobs, each into a writer of the app's;
-2. [`load`](PluginState::load) reads the component's blob once, gives it to the component's `setState`,
-   gives the same bytes to the controller's `setComponentState`, and gives the controller's own blob to the
-   controller's `setState`. There is no public way to call `setComponentState` alone: calling it is part of
-   loading a component's state, and a host that forgot it would show the old parameters.
-   [`Factory::create_plugin`] makes the same pair of calls with the component's own state
-   (`IComponent::getState`, then `setComponentState`), so a new plugin's controller shows its component's
-   parameters too. A side that refuses there is no error.
+   write the two blobs;
+2. [`load_component`](PluginState::load_component) reads the component's blob once, gives it to the
+   component's `setState` and gives the same bytes to the controller's `setComponentState`. There is no public
+   way to call `setComponentState` alone: calling it is part of loading a component's state, and a host that
+   forgot it would show the old parameters. [`Factory::create_plugin`] makes the same pair of calls with the
+   component's own state (`IComponent::getState`, then `setComponentState`), so a new plugin's controller
+   shows its component's parameters too. A side that refuses there is no error;
+3. [`load_controller`](PluginState::load_controller) then gives the controller's own blob to the controller's
+   `setState`. The component comes first, as in the SDK's `PresetFile::loadPreset`: the controller is told the
+   component's state and then given its own, so that its own has the last word.
 
 A single-component plugin (its controller is its component, [`Plugin::has_separate_controller`] is
-`false`) has one object and one state: [`save_controller`](PluginState::save_controller) and a controller
-blob given to [`load`](PluginState::load) are [`ErrorKind::InvalidInput`], and `load` calls
-`IComponent::setState` once, not `setComponentState` as well. The SDK's `PresetFile::loadPreset` also calls
+`false`) has one object and one state: [`save_controller`](PluginState::save_controller) and
+[`load_controller`](PluginState::load_controller) are [`ErrorKind::InvalidInput`], and `load_component` calls
+`IComponent::setState` only, not `setComponentState` as well. The SDK's `PresetFile::loadPreset` also calls
 `setComponentState` on a single object passed as the controller (`vstpresetfile.cpp:142-150`), and a
 single object has two distinct state methods (`IComponent::setState` and `IEditController::setState`, kept
 apart in `vstsinglecomponenteffect.h:22-28,81-82`): the second blob of such a plugin is unreachable here.
@@ -999,21 +1001,23 @@ error, and an empty blob is a legal state.
 
 ### The stream
 
-The plugin writes and reads through an `IBStream` the binding backs with the caller's value. Its positions
-are the blob's own: a plugin that seeks to 0 to patch the header it wrote patches its blob, not the bytes
-the caller's writer holds before it (a `Cursor` the app already wrote a container header to is safe), and
-`tell` and `getStreamSize` count from where the blob starts. A save needs `Write + Seek` for that reason
-(a `Vec<u8>` is not `Seek`: wrap it in a `Cursor`). A [`StateContext`] makes the stream answer
-`IStreamAttributes`, so the plugin can tell a project from a preset:
+The plugin writes and reads through an `IBStream` over memory, never over the caller's writer or reader. Its
+positions are the blob's own: a plugin that seeks to 0 to patch the header it wrote patches its blob, not the
+bytes the writer got before it, and `tell` and `getStreamSize` count from where the blob starts. When the
+plugin is done and has accepted, the blob is written out with [`write_all`](std::io::Write::write_all), so a
+save needs no `Seek` and a plugin that fails leaves the writer untouched. A [`StateContext`] makes the stream
+answer `IStreamAttributes`, so the plugin can tell a project from a preset:
 [`in_context`](PluginState::in_context) gives a view that passes one. Every stream is lent to the plugin for
-one call: when the call returns it is inert (it answers `kResultFalse` and never reaches the app's value),
-and it is parked, never freed, while the module lives (see
-[`Counts::parked_objects`]).
+one call: when the call returns it is inert (it answers `kResultFalse`), and it is parked, never freed, while
+the module lives (see [`Counts::parked_objects`]).
 
-The loaded blobs are read to the end of their readers, once, and replayed from memory, so a plugin may
-seek in what it reads and the app's reader needs no `Seek`. A reader holding more than one state is
-consumed whole (hand it a `take(len)` of the blob), and a blob longer than [`MAX_BLOB_LEN`] is
-[`ErrorKind::InvalidInput`]: the app's reader may be endless, memory is not.
+A load reads its reader to the end, once, before the plugin is called, so a plugin may seek in what it reads
+and the reader needs no `Seek`. A reader holding more than one state is consumed whole (hand it a `take(len)`
+of the blob).
+
+A blob is [`MAX_BLOB_LEN`] bytes at most, both ways: a reader that holds more is
+[`ErrorKind::InvalidInput`] (a reader may be endless, memory is not), and a plugin that writes past it, by one
+long write or a seek far out followed by a short one, is [`ErrorKind::Malformed`], with nothing allocated.
 
 An empty component blob never calls the plugin (not even `setComponentState`), where the SDK's
 `PresetFile::restoreComponentState` calls `setState` with an empty stream and skips only an empty
@@ -1025,18 +1029,18 @@ its parameters, latency or tail says so there (`restartComponent`).
 ### Errors
 
 Every call fails with "save the state" or "load the state": [`ErrorKind::Io`] (with the
-`io::Error` as its source) and [`ErrorKind::Panicked`] are the app's reader or writer, [`ErrorKind::Refused`]
+`io::Error` as its source) and [`ErrorKind::Panicked`] are the reader or writer, [`ErrorKind::Refused`]
 is the plugin's answer `kResultFalse`, `kInvalidArgument` or `kInternalError` ([`ErrorKind::Unsupported`] for
 `kNoInterface`, [`ErrorKind::WrongState`] for `kNotInitialized`, [`ErrorKind::OutOfMemory`] for
 `kOutOfMemory`, [`ErrorKind::Malformed`] for a code no header defines; the `tresult` stays on the error),
 [`ErrorKind::Malformed`] the plugin misusing the stream (a negative count, a
-null buffer, a call from another thread, a read of a save stream, a write to a load stream), and
-[`ErrorKind::InvalidInput`] the app's argument (a controller blob for a single-component plugin, a blob
-over [`MAX_BLOB_LEN`]). A seek before the blob's start is not a failure: the plugin gets
-`kInvalidArgument`. The first failure of the stream is the cause, whatever the
-plugin answered after it.
+null buffer, a call from another thread, a read of a save stream, a write to a load stream, a write past
+[`MAX_BLOB_LEN`]), and [`ErrorKind::InvalidInput`] the caller's argument (the controller's state of a
+single-component plugin, a blob over [`MAX_BLOB_LEN`]). A seek before the blob's start is not a failure: the
+plugin gets `kInvalidArgument`. The first misuse of the stream is the cause, whatever the plugin answered
+after it.
 
-A load that fails after the component took its blob leaves the plugin with the part that was loaded. A load
+A save whose writer fails or panics may leave part of the blob in it. A load that fails after the component took its blob leaves the plugin with the part that was loaded. A load
 whose reader fails, panics or is too long fails before the plugin is called, and leaves it as it was.
 
 ### Examples
@@ -1044,24 +1048,22 @@ whose reader fails, panics or is too long fails before the plugin is called, and
 Save both blobs of a plugin, then load them back:
 
 ```no_run
-use std::io::Cursor;
 use tutti_vst3::{Inactive, Plugin};
 
 fn roundtrip(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_vst3::Error> {
     let separate = plugin.has_separate_controller();
     let state = plugin.state();
-    let mut component = Cursor::new(Vec::new());
+    let mut component = Vec::new();
     state.save_component(&mut component)?;
-    let mut controller = Cursor::new(Vec::new());
+    let mut controller = Vec::new();
     if separate {
         state.save_controller(&mut controller)?;
     }
-    let (component, controller) = (component.into_inner(), controller.into_inner());
-    let mut controller = controller.as_slice();
-    state.load(
-        &mut component.as_slice(),
-        separate.then_some(&mut controller as &mut dyn std::io::Read),
-    )
+    state.load_component(component.as_slice())?;
+    if separate {
+        state.load_controller(controller.as_slice())?;
+    }
+    Ok(())
 }
 ```
 
@@ -1098,7 +1100,7 @@ a program change selects the program of its unit's list.
    asks. [`by_bus`](PluginUnits::by_bus) asks which unit a bus channel belongs to.
 3. [`Plugin::program_data`] and
    [`Plugin::unit_data`] save and load the data of one program or unit
-   into the app's writers and readers, and [`PluginUnits::set_program_data`] sends a preset to the
+   into a writer and from a reader, and [`PluginUnits::set_program_data`] sends a preset to the
    destination its list or unit names.
 
 ### What the host must do
@@ -1135,7 +1137,7 @@ Every call fails with "read or select a unit", "read a program list or a program
 `kNotInitialized`, [`ErrorKind::OutOfMemory`] for `kOutOfMemory`, `Malformed` for a code no header
 defines), and the `tresult` stays on the error. [`ErrorKind::Malformed`] is also the plugin breaking a rule,
 [`ErrorKind::InvalidInput`] the app's argument (an index that does not fit an `int32`, a text with a NUL, a
-blob over [`MAX_PROGRAM_DATA_LEN`]), [`ErrorKind::Io`] and [`ErrorKind::Panicked`] the app's reader or
+blob over [`MAX_PROGRAM_DATA_LEN`]), [`ErrorKind::Io`] and [`ErrorKind::Panicked`] the reader or
 writer, and [`ErrorKind::NotFound`] a list the plugin does not have.
 
 ### Examples

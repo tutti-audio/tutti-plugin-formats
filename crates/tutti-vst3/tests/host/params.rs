@@ -698,7 +698,7 @@ fn the_views_work_on_a_plugin_that_is_set_up_and_one_that_is_active() {
         .save_component(&mut Cursor::new(Vec::new()))
         .unwrap();
     half.state()
-        .load(&mut 1.0f32.to_le_bytes().as_slice(), None)
+        .load_component(1.0f32.to_le_bytes().as_slice())
         .unwrap();
     half.messaging();
     audio.stop_processing().unwrap();

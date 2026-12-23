@@ -26,14 +26,13 @@ const MAX_ENTRIES: usize = 128;
 
 /// A `.vstpreset` file, the format VST 3 hosts exchange presets in.
 ///
-/// It is a value over bytes: [`read`](Self::read) takes it from any [`Read`] and [`write`](Self::write) puts it
-/// into any [`Write`]; the app opens the file. The parts go straight to and from
-/// [`PluginState`](crate::PluginState).
+/// [`read`](Self::read) reads one from any [`Read`] and [`write`](Self::write) writes it to any [`Write`]. Its
+/// parts go straight to and from [`PluginState`](crate::PluginState).
 ///
 /// The preset belongs to one plugin: [`class_id`](Self::class_id) is the class of the **processor** (the
 /// [`ClassInfo::id`](crate::ClassInfo::id) the plugin was created from), never that of its controller.
-/// Neither [`read`](Self::read) nor [`PluginState::load`](crate::PluginState::load) compares it with a plugin:
-/// compare it before loading, as the SDK's `PresetFile::loadPreset` does.
+/// Neither [`read`](Self::read) nor [`PluginState::load_component`](crate::PluginState::load_component) compares
+/// it with a plugin: compare it before loading, as the SDK's `PresetFile::loadPreset` does.
 ///
 /// # The file
 ///
@@ -60,7 +59,6 @@ const MAX_ENTRIES: usize = 128;
 /// Save a plugin's state as a preset, then load it:
 ///
 /// ```
-/// use std::io::{Cursor, Read};
 /// use tutti_vst3::{Host, Module, PresetFile};
 /// use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
 ///
@@ -77,24 +75,25 @@ const MAX_ENTRIES: usize = 128;
 /// let separate = plugin.has_separate_controller();
 /// let state = plugin.state();
 /// let mut preset = PresetFile::new(class.id);
-/// let mut component = Cursor::new(Vec::new());
+/// let mut component = Vec::new();
 /// state.save_component(&mut component)?;
-/// preset.component = Some(component.into_inner());
+/// preset.component = Some(component);
 /// if separate {
-///     let mut controller = Cursor::new(Vec::new());
+///     let mut controller = Vec::new();
 ///     state.save_controller(&mut controller)?;
-///     preset.controller = Some(controller.into_inner());
+///     preset.controller = Some(controller);
 /// }
 /// let mut file = Vec::new(); // or a `std::fs::File`
 /// preset.write(&mut file)?;
 ///
 /// // A preset, into the plugin.
-/// let preset = PresetFile::read(&mut file.as_slice())?;
+/// let preset = PresetFile::read(file.as_slice())?;
 /// assert_eq!(preset.class_id, class.id, "the preset is another plugin's");
-/// let mut component = preset.component.as_deref().ok_or("no component state")?;
+/// state.load_component(preset.component.as_deref().ok_or("no component state")?)?;
 /// // A single-component plugin has one state: it takes no controller blob.
-/// let mut controller = preset.controller.as_deref().filter(|_| separate);
-/// state.load(&mut component, controller.as_mut().map(|c| c as &mut dyn Read))?;
+/// if let Some(controller) = preset.controller.as_deref().filter(|_| separate) {
+///     state.load_controller(controller)?;
+/// }
 /// # Ok(())
 /// # }
 /// ```
@@ -147,13 +146,13 @@ impl PresetFile {
     /// With "read a preset": [`ErrorKind::Malformed`] for bytes that are not a preset (the reason says what is
     /// wrong), [`ErrorKind::InvalidInput`] for more than [`MAX_BLOB_LEN`] bytes, [`ErrorKind::Io`] or
     /// [`ErrorKind::Panicked`] for `reader`.
-    pub fn read(reader: &mut impl Read) -> Result<Self, Error> {
+    pub fn read(mut reader: impl Read) -> Result<Self, Error> {
         let reasons = (
             "the reader failed",
             "the reader panicked",
             "the preset is longer than MAX_BLOB_LEN",
         );
-        let bytes = read_all(reader, MAX_BLOB_LEN, Call::PresetRead, reasons)?;
+        let bytes = read_all(&mut reader, MAX_BLOB_LEN, Call::PresetRead, reasons)?;
         Self::parse(&bytes)
     }
 
@@ -233,8 +232,8 @@ impl PresetFile {
     /// # Errors
     ///
     /// With "write a preset": [`ErrorKind::InvalidInput`], with nothing written, for a preset with no chunk (no
-    /// reader takes it); [`ErrorKind::Io`] for `out`.
-    pub fn write(&self, out: &mut impl Write) -> Result<(), Error> {
+    /// reader takes it); [`ErrorKind::Io`] for `out`, which may then hold part of the preset.
+    pub fn write(&self, mut out: impl Write) -> Result<(), Error> {
         let program_id = self.program_data.as_ref().map(|p| p.id.to_le_bytes());
         // Each chunk as its id and the two parts of its data; only `Prog` has a first part.
         let chunks: Vec<([u8; 4], &[u8], &[u8])> = [

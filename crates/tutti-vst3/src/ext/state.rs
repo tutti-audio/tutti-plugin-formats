@@ -1,6 +1,6 @@
 use std::ffi::CString;
 use std::fmt;
-use std::io::{Cursor, Read, Seek, Write};
+use std::io::{Read, Write};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -10,7 +10,7 @@ use tutti_vst3_sys::Steinberg::Vst::{IComponentTrait, IEditControllerTrait};
 use crate::callbacks::Item;
 use crate::error::{Call, Error, ErrorKind};
 use crate::plugin::{Main, Parts};
-use crate::stream::{StreamHandle, WriteSeek, read_all};
+use crate::stream::{StreamHandle, read_all, write_all};
 use crate::tresult::ok_or_not_implemented;
 
 /// What a state is for (`PresetAttributes::kStateType`, `vstpresetkeys.h`).
@@ -124,9 +124,10 @@ impl StateContext {
     }
 }
 
-/// The most bytes [`PluginState::load`] reads of one blob, and [`PresetFile::read`](crate::PresetFile::read) of
-/// one file: 256 MiB. A reader that holds more is [`ErrorKind::InvalidInput`], so an endless reader cannot
-/// exhaust memory.
+/// The most bytes of one blob: 256 MiB. It bounds what [`PluginState::load_component`] and
+/// [`PluginState::load_controller`] read, what [`PresetFile::read`](crate::PresetFile::read) reads of one file,
+/// and what a plugin may write in one save. A reader that holds more is [`ErrorKind::InvalidInput`]; a plugin
+/// that writes past it is [`ErrorKind::Malformed`].
 pub const MAX_BLOB_LEN: usize = 256 << 20;
 
 /// A plugin's state: the component's blob and the controller's. The module docs are the guide.
@@ -136,9 +137,9 @@ pub const MAX_BLOB_LEN: usize = 256 << 20;
 /// ```no_run
 /// # use tutti_vst3::{Inactive, Plugin};
 /// fn snapshot(plugin: &mut Plugin<Inactive>) -> Result<Vec<u8>, tutti_vst3::Error> {
-///     let mut bytes = std::io::Cursor::new(Vec::new());
+///     let mut bytes = Vec::new();
 ///     plugin.state().save_component(&mut bytes)?;
-///     Ok(bytes.into_inner())
+///     Ok(bytes)
 /// }
 /// # let _ = snapshot;
 /// ```
@@ -197,20 +198,22 @@ impl<'a, C: Main> PluginState<'a, C> {
         }
     }
 
-    /// Saves the component's state into `out` (`IComponent::getState`), from where `out` stands: the plugin's
-    /// positions are relative to it.
+    /// Writes the component's state to `out` (`IComponent::getState`).
+    ///
+    /// The plugin writes into memory, where it may seek as it likes; `out` then gets the whole blob with
+    /// [`write_all`](Write::write_all). When the plugin fails, `out` is not touched. It is not flushed.
     ///
     /// # Errors
     ///
     /// With "save the state"; see the [module docs](crate#errors): [`ErrorKind::Io`] or
-    /// [`ErrorKind::Panicked`] for `out`, [`ErrorKind::Malformed`] when the plugin misuses the stream,
-    /// [`ErrorKind::Refused`] (or the kind the answer names) when the plugin answers anything but `kResultOk`
-    /// and `kNotImplemented`.
-    pub fn save_component(&self, out: &mut (impl Write + Seek)) -> Result<(), Error> {
-        self.save(Blob::Component, out)
+    /// [`ErrorKind::Panicked`] for `out` (which may then hold part of the blob), [`ErrorKind::Malformed`] when
+    /// the plugin misuses the stream or writes more than [`MAX_BLOB_LEN`] bytes, [`ErrorKind::Refused`] (or the
+    /// kind the answer names) when the plugin answers anything but `kResultOk` and `kNotImplemented`.
+    pub fn save_component(&self, mut out: impl Write) -> Result<(), Error> {
+        self.save(Blob::Component, &mut out)
     }
 
-    /// Saves the edit controller's own state into `out` (`IEditController::getState`).
+    /// Writes the edit controller's own state to `out` (`IEditController::getState`).
     ///
     /// # Errors
     ///
@@ -218,18 +221,17 @@ impl<'a, C: Main> PluginState<'a, C> {
     /// [`ErrorKind::InvalidInput`] when the plugin has no
     /// separate controller ([`Plugin::has_separate_controller`](crate::Plugin::has_separate_controller)):
     /// a single-component plugin has one state, and the plugin is not called.
-    pub fn save_controller(&self, out: &mut (impl Write + Seek)) -> Result<(), Error> {
-        self.save(Blob::Controller, out)
+    pub fn save_controller(&self, mut out: impl Write) -> Result<(), Error> {
+        self.save(Blob::Controller, &mut out)
     }
 
-    fn save(&self, which: Blob, out: &mut dyn WriteSeek) -> Result<(), Error> {
+    fn save(&self, which: Blob, out: &mut dyn Write) -> Result<(), Error> {
         let op = Call::StateSave;
         let controller = match which {
             Blob::Component => None,
             Blob::Controller => Some(self.separate_controller(op)?),
         };
         let stream = StreamHandle::writer(
-            out,
             self.parts.main.thread(),
             Some(Arc::clone(self.parts.shared)),
             self.context.as_ref(),
@@ -242,11 +244,11 @@ impl<'a, C: Main> PluginState<'a, C> {
             // SAFETY: `[UI-thread & Connected]`, as above.
             Some(controller) => unsafe { controller.getState(raw) },
         };
-        // The first failure of the stream is the cause, whatever the plugin answered.
-        stream.finish(op, true, SAVE_REASONS)?;
-        ok_or_not_implemented(op, answer, SAVE_REASONS.2)
+        // A misused stream is the cause, whatever the plugin answered.
+        let bytes = stream.finish(op)?;
+        ok_or_not_implemented(op, answer, SAVE_REASONS.2)?;
+        write_all(out, &bytes, op, SAVE_REASONS)
     }
-
     /// The controller, when it is an object of its own.
     fn separate_controller(
         &self,
@@ -263,84 +265,95 @@ impl<'a, C: Main> PluginState<'a, C> {
         }
     }
 
-    /// Loads a state: `component` is the component's blob, read to its end and given to
-    /// `IComponent::setState` and then, so the controller's parameters follow, to
-    /// `IEditController::setComponentState`; `controller`, when given, is the controller's own blob, read to
-    /// its end and given to `IEditController::setState`.
+    /// Reads the component's state from `reader`, to its end, and gives it to the plugin:
+    /// `IComponent::setState` and then, so that a separate controller's parameters follow,
+    /// `IEditController::setComponentState`. A single-component plugin gets `setState` only.
     ///
-    /// An empty blob never calls the plugin for its part (an empty component blob skips `setComponentState`
-    /// too). A blob longer than [`MAX_BLOB_LEN`] is [`ErrorKind::InvalidInput`]. Both readers are read before
-    /// the plugin is called, so a failing reader leaves the plugin as it was. A single-component plugin takes
-    /// the component's blob with `setState` only.
+    /// Call this before [`load_controller`](Self::load_controller), as the SDK's `PresetFile::loadPreset` does:
+    /// the controller is first told the component's state, then given its own, so that its own has the last
+    /// word.
+    ///
+    /// The reader is read before the plugin is called, so a failing reader leaves the plugin as it was. An
+    /// empty blob does not call the plugin.
     ///
     /// # Errors
     ///
-    /// With "load the state"; see the [module docs](crate#errors): [`ErrorKind::InvalidInput`] without calling
-    /// the plugin when `controller` is given and the plugin has no separate controller, or a blob is over
-    /// [`MAX_BLOB_LEN`]; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for a reader (the plugin is not called);
+    /// With "load the state"; see the [module docs](crate#errors): [`ErrorKind::InvalidInput`] for more than
+    /// [`MAX_BLOB_LEN`] bytes; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for `reader`;
     /// [`ErrorKind::Malformed`] when the plugin misuses the stream; [`ErrorKind::Refused`] (or the kind the
-    /// answer names) when the plugin answers anything but `kResultOk` and `kNotImplemented`; the reason names the call. The first call to
-    /// fail ends the load: a component that refuses its blob is not followed by the controller.
-    pub fn load(
-        &self,
-        component: &mut dyn Read,
-        controller: Option<&mut dyn Read>,
-    ) -> Result<(), Error> {
+    /// answer names) when the plugin answers anything but `kResultOk` and `kNotImplemented`; the reason names
+    /// the call. A component that refuses its state is not followed by `setComponentState`.
+    pub fn load_component(&self, mut reader: impl Read) -> Result<(), Error> {
+        self.load(Blob::Component, &mut reader)
+    }
+
+    /// Reads the edit controller's own state from `reader`, to its end, and gives it to
+    /// `IEditController::setState`. Load the component's state first
+    /// ([`load_component`](Self::load_component)).
+    ///
+    /// # Errors
+    ///
+    /// As [`load_component`](Self::load_component) (`setState` of the controller), and
+    /// [`ErrorKind::InvalidInput`], with `reader` not read, when the plugin has no separate controller
+    /// ([`Plugin::has_separate_controller`](crate::Plugin::has_separate_controller)).
+    pub fn load_controller(&self, mut reader: impl Read) -> Result<(), Error> {
+        self.load(Blob::Controller, &mut reader)
+    }
+
+    fn load(&self, which: Blob, reader: &mut dyn Read) -> Result<(), Error> {
         let op = Call::StateLoad;
-        let context = self.context.as_ref();
-        let own_controller = match controller {
-            Some(_) => Some(self.separate_controller(op)?),
-            None => None,
+        let controller = match which {
+            Blob::Component => None,
+            Blob::Controller => Some(self.separate_controller(op)?),
         };
-        let component_bytes = read_all(component, MAX_BLOB_LEN, op, READ_REASONS)?;
-        let controller_bytes = match controller {
-            Some(reader) => read_all(reader, MAX_BLOB_LEN, op, READ_REASONS)?,
-            None => Vec::new(),
-        };
-        if !component_bytes.is_empty() {
-            let refused = "the component refused its state (setState)";
-            self.replay(&component_bytes, context, refused, |raw| {
-                // SAFETY: `[UI-thread & (Initialized | Connected | Setup Done | Activated | Processing)]`, on
-                // the main thread; `raw` is a live stream for the length of the call.
-                unsafe { self.parts.component.setState(raw) }
-            })?;
-            if let (Some(controller), false) = (self.parts.controller, self.parts.single) {
-                let refused = "the controller refused the component's state (setComponentState)";
-                self.replay(&component_bytes, context, refused, |raw| {
-                    // SAFETY: `[UI-thread & Connected]`, as above.
-                    unsafe { controller.setComponentState(raw) }
-                })?;
-            }
+        let bytes = read_all(reader, MAX_BLOB_LEN, op, READ_REASONS)?;
+        if bytes.is_empty() {
+            return Ok(());
         }
-        if let (Some(controller), false) = (own_controller, controller_bytes.is_empty()) {
+        if let Some(controller) = controller {
             let refused = "the controller refused its state (setState)";
-            self.replay(&controller_bytes, context, refused, |raw| {
-                // SAFETY: `[UI-thread & Connected]`, as above.
+            self.replay(bytes, refused, |raw| {
+                // SAFETY: `[UI-thread & Connected]`, on the main thread; `raw` is a live stream for the
+                // length of the call.
                 unsafe { controller.setState(raw) }
+            })?;
+            return Ok(());
+        }
+        let refused = "the component refused its state (setState)";
+        let bytes = self.replay(bytes, refused, |raw| {
+            // SAFETY: `[UI-thread & (Initialized | Connected | Setup Done | Activated | Processing)]`, on
+            // the main thread; `raw` is a live stream for the length of the call.
+            unsafe { self.parts.component.setState(raw) }
+        })?;
+        if let (Some(controller), false) = (self.parts.controller, self.parts.single) {
+            let refused = "the controller refused the component's state (setComponentState)";
+            self.replay(bytes, refused, |raw| {
+                // SAFETY: `[UI-thread & Connected]`, as above.
+                unsafe { controller.setComponentState(raw) }
             })?;
         }
         Ok(())
     }
 
-    /// Gives `bytes` to one call of the plugin as a stream it reads; `refused` is the reason when it refuses them.
+    /// Gives `bytes` to one call of the plugin as a stream it reads, and returns them; `refused` is the reason
+    /// when it refuses them.
     fn replay(
         &self,
-        bytes: &[u8],
-        context: Option<&StateContext>,
+        bytes: Vec<u8>,
         refused: &'static str,
         call: impl FnOnce(*mut IBStream) -> tutti_vst3_sys::Steinberg::tresult,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<u8>, Error> {
         let op = Call::StateLoad;
-        let mut cursor = Cursor::new(bytes);
         let stream = StreamHandle::reader(
-            &mut cursor,
+            bytes,
             self.parts.main.thread(),
             Some(Arc::clone(self.parts.shared)),
-            context,
+            self.context.as_ref(),
         );
         self.parts.shared.mark_used();
         let answer = call(stream.as_ptr());
-        stream.finish(op, true, (LOAD_REASONS.0, LOAD_REASONS.1, refused))?;
-        ok_or_not_implemented(op, answer, refused)
+        let bytes = stream.finish(op)?;
+        ok_or_not_implemented(op, answer, refused)?;
+        Ok(bytes)
     }
 }

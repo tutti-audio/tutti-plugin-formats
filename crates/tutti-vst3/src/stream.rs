@@ -1,9 +1,9 @@
 use std::error::Error as StdError;
 use std::ffi::c_void;
 use std::fmt;
-use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::sync::Arc;
+use std::io::{BufRead, Cursor, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadId;
@@ -19,39 +19,10 @@ use tutti_vst3_sys::{Class, PinnedWrapper};
 
 use crate::callbacks::{Attributes, Own};
 use crate::error::{Call, Error, ErrorKind};
-use crate::ext::state::StateContext;
+use crate::ext::state::{MAX_BLOB_LEN, StateContext};
 use crate::parking::{retire, standing};
 use crate::shared::Shared;
 use crate::text;
-
-/// A reader or writer the stream was built over.
-pub(crate) trait WriteSeek: Write + Seek {}
-impl<T: Write + Seek + ?Sized> WriteSeek for T {}
-pub(crate) trait ReadSeek: Read + Seek {}
-impl<T: Read + Seek + ?Sized> ReadSeek for T {}
-
-enum Target {
-    Write(*mut (dyn WriteSeek + 'static)),
-    Read(*mut (dyn ReadSeek + 'static)),
-    Ended,
-}
-
-// SAFETY: the pointers are dereferenced only under the `io` lock and only while `live` is set, which the
-// owning `StreamHandle` clears before the borrowed value goes away, on the thread that made the stream.
-unsafe impl Send for Target {}
-
-impl Target {
-    /// The value's `Seek`.
-    fn seeker(&mut self) -> io::Result<&mut dyn Seek> {
-        match self {
-            // SAFETY: live (the caller holds the `io` lock and saw `live`); the pointer is the borrowed value.
-            Target::Write(w) => Ok(unsafe { &mut **w }),
-            // SAFETY: as above.
-            Target::Read(r) => Ok(unsafe { &mut **r }),
-            Target::Ended => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
-        }
-    }
-}
 
 #[derive(Debug)]
 pub(crate) struct PanicMessage(pub(crate) String);
@@ -64,58 +35,31 @@ impl fmt::Display for PanicMessage {
 
 impl StdError for PanicMessage {}
 
-enum Failure {
-    Io(io::Error),
-    Panicked(PanicMessage),
-    Misused(&'static str),
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Direction {
-    /// The plugin writes, the app's `Write` takes it.
+    /// The plugin writes.
     Save,
-    /// The plugin reads, the app's `Read` gives it.
+    /// The plugin reads.
     Load,
 }
 
 struct Core {
-    fuse: Fuse,
     live: AtomicBool,
     foreign: AtomicBool,
-    /// Set with the first failure; read first, without a lock, by every call.
-    failed: AtomicBool,
-    failure: Mutex<Option<Failure>>,
-    io: Mutex<Target>,
+    /// How the plugin first misused the stream; read without a lock by every call.
+    failure: OnceLock<&'static str>,
+    /// The blob, in memory: the plugin never reaches the caller's reader or writer.
+    io: Mutex<Cursor<Vec<u8>>>,
     direction: Direction,
-    /// Where the blob starts in the app's value; every position the plugin sees is relative to it.
-    base: u64,
     /// The only thread the stream answers on, whether or not an instance's counters watch it.
     main: MainThreadId,
     shared: Option<Arc<Shared>>,
 }
 
-/// Where a seek lands: relative to the blob, or before its start.
-enum Landed {
-    At(u64),
-    BeforeStart,
-}
-
-fn retry<T>(mut call: impl FnMut() -> io::Result<T>) -> io::Result<T> {
-    loop {
-        match call() {
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            result => return result,
-        }
-    }
-}
-
 impl Core {
-    fn fail(&self, failure: Failure) {
-        let mut slot = self.failure.lock();
-        if slot.is_none() {
-            *slot = Some(failure);
-            self.failed.store(true, Ordering::Release);
-        }
+    fn fail(&self, what: &'static str) {
+        // The first failure is the one kept.
+        let _ = self.failure.set(what);
     }
 
     /// Whether the call is refused: the stream ended, the caller is not on the main thread, or it failed.
@@ -131,54 +75,7 @@ impl Core {
             self.foreign.store(true, Ordering::Release);
             return true;
         }
-        self.failed.load(Ordering::Acquire)
-    }
-
-    /// Runs `body` over the app's value; `None` on a failure (kept), a panic (kept, counted) or a
-    /// re-entrant call (kept as misuse).
-    fn with_io<T>(&self, body: impl FnOnce(&mut Target) -> io::Result<T>) -> Option<T> {
-        let Some(mut target) = self.io.try_lock() else {
-            self.fail(Failure::Misused(
-                "the plugin called the stream from inside the stream",
-            ));
-            return None;
-        };
-        match self.fuse.run(|| body(&mut target)) {
-            Fused::Ran(Ok(value)) => Some(value),
-            Fused::Ran(Err(error)) => {
-                self.fail(Failure::Io(error));
-                None
-            }
-            Fused::Panicked(payload) | Fused::AlsoPanicked(payload) => {
-                if let Some(shared) = &self.shared {
-                    shared.count_panic();
-                }
-                self.fail(Failure::Panicked(PanicMessage(
-                    payload.message().to_owned(),
-                )));
-                None
-            }
-            Fused::Skipped => None,
-        }
-    }
-
-    /// Moves to `pos` from `mode` (0 start of the blob, 1 here, 2 end of the value), relative to the blob.
-    fn seek_relative(&self, target: &mut Target, pos: i64, mode: i32) -> io::Result<Landed> {
-        let base = i128::from(self.base);
-        let s = target.seeker()?;
-        let here = s.stream_position()?;
-        let wanted = match mode {
-            0 => base + i128::from(pos),
-            1 => i128::from(here) + i128::from(pos),
-            _ => i128::from(s.seek(SeekFrom::End(0))?) + i128::from(pos),
-        };
-        let wanted = u64::try_from(wanted).ok().filter(|&w| w >= self.base);
-        let Some(wanted) = wanted else {
-            s.seek(SeekFrom::Start(here))?;
-            return Ok(Landed::BeforeStart);
-        };
-        let at = s.seek(SeekFrom::Start(wanted))?;
-        Ok(Landed::At(at - self.base))
+        self.failure.get().is_some()
     }
 }
 
@@ -253,43 +150,28 @@ impl<X: Send + Sync + 'static> IBStreamTrait for Stream<X> {
         if self.core().refused() {
             return kResultFalse;
         }
-        if self.core().direction != Direction::Load {
-            self.core().fail(Failure::Misused(
-                "the plugin read from a stream it saves into",
-            ));
+        let core = self.core();
+        if core.direction != Direction::Load {
+            core.fail("the plugin read from a stream it saves into");
             return kNotImplemented;
         }
         let Ok(wanted) = usize::try_from(num_bytes) else {
-            self.core()
-                .fail(Failure::Misused("the plugin read a negative byte count"));
+            core.fail("the plugin read a negative byte count");
             return kInvalidArgument;
         };
         if buffer.is_null() && wanted > 0 {
-            self.core()
-                .fail(Failure::Misused("the plugin read into a null buffer"));
+            core.fail("the plugin read into a null buffer");
             return kInvalidArgument;
         }
-        let mut done = 0usize;
-        let mut chunk = [0u8; 4096];
-        while done < wanted {
-            let n = (wanted - done).min(chunk.len());
-            let got = self.core().with_io(|t| match t {
-                // SAFETY: live; the pointer is the borrowed reader.
-                Target::Read(r) => retry(|| unsafe { (**r).read(&mut chunk[..n]) }),
-                _ => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
-            });
-            let Some(got) = got else { return kResultFalse };
-            // A reader that reports more than it was asked for is clamped: the plugin's buffer has `n` bytes.
-            let got = got.min(n);
-            if got == 0 {
-                break;
-            }
-            // SAFETY: `buffer` has `wanted` bytes of room; `done + got <= wanted`.
-            unsafe {
-                std::ptr::copy_nonoverlapping(chunk.as_ptr(), buffer.cast::<u8>().add(done), got)
-            };
-            done += got;
+        let mut io = core.io.lock();
+        // A cursor over memory: empty at and past the end, and never an error.
+        let rest = io.fill_buf().unwrap_or_default();
+        let done = wanted.min(rest.len());
+        if done > 0 {
+            // SAFETY: `buffer` has `wanted >= done` bytes of room, and `rest` holds `done`.
+            unsafe { std::ptr::copy_nonoverlapping(rest.as_ptr(), buffer.cast::<u8>(), done) };
         }
+        io.consume(done);
         if !num_read.is_null() {
             // SAFETY: non-null, the plugin's.
             unsafe { num_read.write(count(done)) };
@@ -310,93 +192,77 @@ impl<X: Send + Sync + 'static> IBStreamTrait for Stream<X> {
         if self.core().refused() {
             return kResultFalse;
         }
-        if self.core().direction != Direction::Save {
-            self.core().fail(Failure::Misused(
-                "the plugin wrote to a stream it loads from",
-            ));
+        let core = self.core();
+        if core.direction != Direction::Save {
+            core.fail("the plugin wrote to a stream it loads from");
             return kNotImplemented;
         }
         let Ok(len) = usize::try_from(num_bytes) else {
-            self.core()
-                .fail(Failure::Misused("the plugin wrote a negative byte count"));
+            core.fail("the plugin wrote a negative byte count");
             return kInvalidArgument;
         };
         if buffer.is_null() && len > 0 {
-            self.core()
-                .fail(Failure::Misused("the plugin wrote from a null buffer"));
+            core.fail("the plugin wrote from a null buffer");
             return kInvalidArgument;
         }
-        let mut done = 0usize;
-        while done < len {
-            // SAFETY: `buffer` holds `len` readable bytes.
-            let src =
-                unsafe { std::slice::from_raw_parts(buffer.cast::<u8>().add(done), len - done) };
-            let wrote = self.core().with_io(|t| match t {
-                // SAFETY: live; the pointer is the borrowed writer.
-                Target::Write(w) => retry(|| unsafe { (**w).write(src) }),
-                _ => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
-            });
-            let Some(wrote) = wrote else {
-                return kResultFalse;
-            };
-            if wrote == 0 {
-                self.core()
-                    .fail(Failure::Io(io::Error::from(io::ErrorKind::WriteZero)));
+        // A write of no bytes does nothing: the cursor would pad the blob up to its position.
+        if len > 0 {
+            let mut io = core.io.lock();
+            // Checked before the write: the cursor allocates everything up to its position.
+            let end = io.position().checked_add(len as u64);
+            if end.is_none_or(|end| end > MAX_BLOB_LEN as u64) {
+                core.fail("the plugin wrote past MAX_BLOB_LEN bytes");
                 return kResultFalse;
             }
-            // A writer that reports more than it was given is clamped.
-            done += wrote.min(len - done);
+            // SAFETY: `buffer` is non-null and holds `len` readable bytes.
+            let bytes = unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), len) };
+            if io.write_all(bytes).is_err() {
+                return kResultFalse;
+            }
         }
         if !num_written.is_null() {
             // SAFETY: non-null, the plugin's.
-            unsafe { num_written.write(count(done)) };
+            unsafe { num_written.write(count(len)) };
         }
         kResultOk
     }
 
     unsafe fn seek(&self, pos: int64, mode: int32, result: *mut int64) -> tresult {
-        if self.core().refused() {
+        let core = self.core();
+        if core.refused() {
             return kResultFalse;
         }
-        if !(0..=2).contains(&mode) {
+        let mut io = core.io.lock();
+        let from = match mode {
+            0 => 0,
+            1 => io.position(),
+            2 => io.get_ref().len() as u64,
+            _ => return kInvalidArgument,
+        };
+        // Before the blob's start is refused and moves nothing.
+        let Some(at) = from.checked_add_signed(pos) else {
             return kInvalidArgument;
+        };
+        io.set_position(at);
+        if !result.is_null() {
+            // SAFETY: non-null, the plugin's.
+            unsafe { result.write(i64::try_from(at).unwrap_or(i64::MAX)) };
         }
-        let landed = self
-            .core()
-            .with_io(|t| self.core().seek_relative(t, pos, mode));
-        match landed {
-            Some(Landed::At(at)) => {
-                if !result.is_null() {
-                    // SAFETY: non-null, the plugin's.
-                    unsafe { result.write(i64::try_from(at).unwrap_or(i64::MAX)) };
-                }
-                kResultOk
-            }
-            Some(Landed::BeforeStart) => kInvalidArgument,
-            None => kResultFalse,
-        }
+        kResultOk
     }
 
     unsafe fn tell(&self, pos: *mut int64) -> tresult {
+        let core = self.core();
         if pos.is_null() {
             return kInvalidArgument;
         }
-        if self.core().refused() {
+        if core.refused() {
             return kResultFalse;
         }
-        let at = self.core().with_io(|t| {
-            Ok(t.seeker()?
-                .stream_position()?
-                .saturating_sub(self.core().base))
-        });
-        match at {
-            Some(at) => {
-                // SAFETY: non-null, the plugin's.
-                unsafe { pos.write(i64::try_from(at).unwrap_or(i64::MAX)) };
-                kResultOk
-            }
-            None => kResultFalse,
-        }
+        let at = core.io.lock().position();
+        // SAFETY: non-null, the plugin's.
+        unsafe { pos.write(i64::try_from(at).unwrap_or(i64::MAX)) };
+        kResultOk
     }
 }
 
@@ -405,21 +271,10 @@ impl<X: Send + Sync + 'static> ISizeableStreamTrait for Stream<X> {
         if self.core().refused() || size.is_null() {
             return kResultFalse;
         }
-        let end = self.core().with_io(|t| {
-            let s = t.seeker()?;
-            let here = s.stream_position()?;
-            let end = s.seek(SeekFrom::End(0))?;
-            s.seek(SeekFrom::Start(here))?;
-            Ok(end.saturating_sub(self.core().base))
-        });
-        match end {
-            Some(end) => {
-                // SAFETY: non-null, the plugin's.
-                unsafe { size.write(i64::try_from(end).unwrap_or(i64::MAX)) };
-                kResultOk
-            }
-            None => kResultFalse,
-        }
+        let end = self.core().io.lock().get_ref().len();
+        // SAFETY: non-null, the plugin's.
+        unsafe { size.write(i64::try_from(end).unwrap_or(i64::MAX)) };
+        kResultOk
     }
 
     unsafe fn setStreamSize(&self, _size: int64) -> tresult {
@@ -443,25 +298,18 @@ pub(crate) struct StreamHandle {
 
 impl StreamHandle {
     fn new(
-        mut target: Target,
+        bytes: Vec<u8>,
         direction: Direction,
         main: MainThreadId,
         shared: Option<Arc<Shared>>,
         context: Option<&StateContext>,
     ) -> Self {
-        let (base, failure) = match target.seeker().and_then(|s| s.stream_position()) {
-            Ok(base) => (base, None),
-            Err(error) => (0, Some(Failure::Io(error))),
-        };
         let core = Arc::new(Core {
-            fuse: Fuse::new(),
             live: AtomicBool::new(true),
             foreign: AtomicBool::new(false),
-            failed: AtomicBool::new(failure.is_some()),
-            failure: Mutex::new_initialized(failure),
-            io: Mutex::new_initialized(target),
+            failure: OnceLock::new(),
+            io: Mutex::new_initialized(Cursor::new(bytes)),
             direction,
-            base,
             main,
             shared: shared.clone(),
         });
@@ -520,31 +368,23 @@ impl StreamHandle {
         }
     }
 
-    /// A stream the plugin writes into.
+    /// A stream the plugin writes into; [`finish`](Self::finish) returns what it wrote.
     pub(crate) fn writer(
-        writer: &mut (dyn WriteSeek + '_),
         main: MainThreadId,
         shared: Option<Arc<Shared>>,
         context: Option<&StateContext>,
     ) -> Self {
-        let ptr: *mut (dyn WriteSeek + '_) = writer;
-        // SAFETY: the lifetime is erased; the pointer is used only while `live` is set, and `finish` (or
-        // drop) clears it before `writer`'s borrow ends.
-        let ptr: *mut (dyn WriteSeek + 'static) = unsafe { std::mem::transmute(ptr) };
-        Self::new(Target::Write(ptr), Direction::Save, main, shared, context)
+        Self::new(Vec::new(), Direction::Save, main, shared, context)
     }
 
-    /// A stream the plugin reads from.
+    /// A stream the plugin reads `bytes` from; [`finish`](Self::finish) returns them.
     pub(crate) fn reader(
-        reader: &mut (dyn ReadSeek + '_),
+        bytes: Vec<u8>,
         main: MainThreadId,
         shared: Option<Arc<Shared>>,
         context: Option<&StateContext>,
     ) -> Self {
-        let ptr: *mut (dyn ReadSeek + '_) = reader;
-        // SAFETY: as in `writer`.
-        let ptr: *mut (dyn ReadSeek + 'static) = unsafe { std::mem::transmute(ptr) };
-        Self::new(Target::Read(ptr), Direction::Load, main, shared, context)
+        Self::new(bytes, Direction::Load, main, shared, context)
     }
 
     /// The `IBStream` the plugin is given; valid while the handle lives.
@@ -557,26 +397,16 @@ impl StreamHandle {
         .unwrap_or(std::ptr::null_mut())
     }
 
-    /// Makes the stream inert: no call reaches the app's value, and the context's attribute list answers
-    /// refusals.
-    fn end(&self) {
+    /// Makes the stream inert, takes its bytes, and makes the context's attribute list answer refusals.
+    fn end(&self) -> Vec<u8> {
         self.core.live.store(false, Ordering::Release);
         self.ended.store(true, Ordering::Release);
-        // The lock waits for a call another thread has in flight, so the borrow the stream was built over ends
-        // only after the last of them (`with_io` never waits on the handle, so this cannot deadlock).
-        *self.core.io.lock() = Target::Ended;
+        std::mem::take(&mut *self.core.io.lock()).into_inner()
     }
 
-    /// Ends the stream (it becomes inert) and reads its verdict: the first failure is the error, else
-    /// `accepted` decides.
-    pub(crate) fn finish(
-        self,
-        operation: Call,
-        accepted: bool,
-        reasons: (&'static str, &'static str, &'static str),
-    ) -> Result<(), Error> {
-        self.end();
-        let (io_reason, panic_reason, refused_reason) = reasons;
+    /// Ends the stream and returns its bytes, or how the plugin misused it.
+    pub(crate) fn finish(self, operation: Call) -> Result<Vec<u8>, Error> {
+        let bytes = self.end();
         if self.core.foreign.load(Ordering::Acquire) {
             return Err(Error::new(
                 operation,
@@ -584,22 +414,9 @@ impl StreamHandle {
                 "the plugin used the stream from another thread",
             ));
         }
-        match self.core.failure.lock().take() {
-            Some(Failure::Io(error)) => Err(Error::with_source(
-                operation,
-                ErrorKind::Io,
-                io_reason,
-                error,
-            )),
-            Some(Failure::Misused(what)) => Err(Error::new(operation, ErrorKind::Malformed, what)),
-            Some(Failure::Panicked(m)) => Err(Error::with_source(
-                operation,
-                ErrorKind::Panicked,
-                panic_reason,
-                m,
-            )),
-            None if accepted => Ok(()),
-            None => Err(Error::new(operation, ErrorKind::Refused, refused_reason)),
+        match self.core.failure.get() {
+            Some(what) => Err(Error::new(operation, ErrorKind::Malformed, what)),
+            None => Ok(bytes),
         }
     }
 }
@@ -611,7 +428,7 @@ impl StreamHandle {
 /// list), the next call of its kind takes the stream back; above it, it is kept and never reused.
 impl Drop for StreamHandle {
     fn drop(&mut self) {
-        self.end();
+        drop(self.end());
         let lot = self.core.shared.as_ref().map(|s| Arc::clone(s.lot()));
         match self.object.take() {
             Some(Object::Plain(o)) => {
@@ -643,6 +460,32 @@ pub(crate) fn read_all(
             Err(Error::new(operation, ErrorKind::InvalidInput, reasons.2))
         }
         Fused::Ran(Ok(_)) => Ok(bytes),
+        Fused::Ran(Err(error)) => Err(Error::with_source(
+            operation,
+            ErrorKind::Io,
+            reasons.0,
+            error,
+        )),
+        Fused::Panicked(payload) | Fused::AlsoPanicked(payload) => Err(Error::with_source(
+            operation,
+            ErrorKind::Panicked,
+            reasons.1,
+            PanicMessage(payload.message().to_owned()),
+        )),
+        Fused::Skipped => Err(Error::new(operation, ErrorKind::Panicked, reasons.1)),
+    }
+}
+
+/// Writes `bytes` to `writer`, under a panic guard: an I/O error is [`ErrorKind::Io`] with the error as its
+/// source, a panic is [`ErrorKind::Panicked`].
+pub(crate) fn write_all(
+    writer: &mut dyn Write,
+    bytes: &[u8],
+    operation: Call,
+    reasons: (&'static str, &'static str, &'static str),
+) -> Result<(), Error> {
+    match Fuse::new().run(|| writer.write_all(bytes)) {
+        Fused::Ran(Ok(())) => Ok(()),
         Fused::Ran(Err(error)) => Err(Error::with_source(
             operation,
             ErrorKind::Io,

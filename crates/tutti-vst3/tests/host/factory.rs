@@ -1,6 +1,6 @@
 //! The module, its factory, the classes it lists, the plugins it creates and the compatibility class.
 
-use std::io::{Cursor, Seek, SeekFrom, Write};
+use std::io::{Cursor, Write};
 
 use tutti_vst3::{
     Cardinality, Category, ClassFlags, ErrorKind, FactoryFlags, InfoSource, Module,
@@ -326,12 +326,6 @@ impl Write for Failing {
     }
 }
 
-impl Seek for Failing {
-    fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
-        Ok(0)
-    }
-}
-
 struct Panicking;
 
 impl Write for Panicking {
@@ -340,12 +334,6 @@ impl Write for Panicking {
     }
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
-    }
-}
-
-impl Seek for Panicking {
-    fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
-        Ok(0)
     }
 }
 

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::fmt;
-use std::io::{Read, Seek, Write};
+use std::io::{Read, Write};
 use std::marker::PhantomData;
 
 use tutti_midi1::channel_voice::NoteNumber;
@@ -22,7 +22,7 @@ use crate::plugin::{Main, Parts, direction_raw, media_raw};
 use crate::text::field;
 use crate::tresult::{Reading, only_ok, read, refusal};
 
-/// The most bytes of one program's or unit's data a call reads from the app's reader: 16 MiB. A preset is
+/// The most bytes of one program's or unit's data a call reads from its reader: 16 MiB. A preset is
 /// small next to a state (`MAX_BLOB_LEN`, 256 MiB), and the reader is read to memory before the plugin is called.
 pub const MAX_PROGRAM_DATA_LEN: usize = 16 << 20;
 
@@ -666,10 +666,10 @@ impl<'a, C: Main> PluginUnits<'a, C> {
         &mut self,
         list: ProgramListId,
         index: u32,
-        data: &mut dyn Read,
+        mut data: impl Read,
     ) -> Result<(), Error> {
         let index = index_raw(Call::ProgramDataLoad, index)?;
-        self.send_data(list.get(), index, data)
+        self.send_data(list.get(), index, &mut data)
     }
 
     /// Sends a preset to the unit `unit` (`setUnitProgramData` with a program index below zero): the plugin
@@ -678,8 +678,8 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     /// # Errors
     ///
     /// As [`set_program_data`](Self::set_program_data), without the index.
-    pub fn set_unit_data(&mut self, unit: UnitId, data: &mut dyn Read) -> Result<(), Error> {
-        self.send_data(unit.get(), -1, data)
+    pub fn set_unit_data(&mut self, unit: UnitId, mut data: impl Read) -> Result<(), Error> {
+        self.send_data(unit.get(), -1, &mut data)
     }
 
     fn send_data(&self, destination: i32, index: i32, data: &mut dyn Read) -> Result<(), Error> {
@@ -744,27 +744,23 @@ impl<'a, C: Main> PluginProgramData<'a, C> {
         read(unsafe { self.data.programDataSupported(list.get()) }) == Reading::Ok
     }
 
-    /// Saves the data of the program `index` of the list `list` into `out` (`getProgramData`), from where
-    /// `out` stands.
+    /// Writes the data of the program `index` of the list `list` to `out` (`getProgramData`), once the plugin
+    /// has given all of it: `out` is not touched when the call fails before that.
     ///
     /// # Errors
     ///
     /// With "save the data of a program or a unit", [`ErrorKind::InvalidInput`] for an index that does not fit an
     /// `int32`; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for `out`; [`ErrorKind::Malformed`] when the plugin
-    /// misuses the stream (a negative count, a null buffer, a call from another thread);
+    /// misuses the stream (a negative count, a null buffer, a call from another thread, more than
+    /// [`MAX_BLOB_LEN`](crate::MAX_BLOB_LEN) bytes);
     /// [`ErrorKind::Refused`] (or the kind the answer names) for any answer but `kResultOk`.
-    pub fn save(
-        &self,
-        list: ProgramListId,
-        index: u32,
-        out: &mut (impl Write + Seek),
-    ) -> Result<(), Error> {
+    pub fn save(&self, list: ProgramListId, index: u32, mut out: impl Write) -> Result<(), Error> {
         let index = index_raw(Call::ProgramDataSave, index)?;
         io::save(
             &self.parts,
             Call::ProgramDataSave,
             SAVE_REASONS,
-            out,
+            &mut out,
             |raw| {
                 // SAFETY: `[UI-thread & (Initialized | Connected)]`, on the main thread; `raw` is a live
                 // stream for the length of the call.
@@ -786,7 +782,7 @@ impl<'a, C: Main> PluginProgramData<'a, C> {
         &mut self,
         list: ProgramListId,
         index: u32,
-        data: &mut dyn Read,
+        mut data: impl Read,
     ) -> Result<(), Error> {
         let index = index_raw(Call::ProgramDataLoad, index)?;
         io::load(
@@ -794,7 +790,7 @@ impl<'a, C: Main> PluginProgramData<'a, C> {
             Call::ProgramDataLoad,
             LOAD_REASONS,
             TOO_LONG,
-            data,
+            &mut data,
             |raw| {
                 // SAFETY: as in `save`.
                 unsafe { self.data.setProgramData(list.get(), index, raw) }
@@ -837,17 +833,17 @@ impl<'a, C: Main> PluginUnitData<'a, C> {
         read(unsafe { self.data.unitDataSupported(unit.get()) }) == Reading::Ok
     }
 
-    /// Saves the data of the unit `unit` into `out` (`getUnitData`).
+    /// Writes the data of the unit `unit` to `out` (`getUnitData`), once the plugin has given all of it.
     ///
     /// # Errors
     ///
     /// As [`PluginProgramData::save`], without the index.
-    pub fn save(&self, unit: UnitId, out: &mut (impl Write + Seek)) -> Result<(), Error> {
+    pub fn save(&self, unit: UnitId, mut out: impl Write) -> Result<(), Error> {
         io::save(
             &self.parts,
             Call::ProgramDataSave,
             SAVE_REASONS,
-            out,
+            &mut out,
             |raw| {
                 // SAFETY: `[UI-thread & (Initialized | Connected)]`, on the main thread; `raw` is a live
                 // stream for the length of the call.
@@ -861,13 +857,13 @@ impl<'a, C: Main> PluginUnitData<'a, C> {
     /// # Errors
     ///
     /// As [`PluginProgramData::load`], without the index.
-    pub fn load(&mut self, unit: UnitId, data: &mut dyn Read) -> Result<(), Error> {
+    pub fn load(&mut self, unit: UnitId, mut data: impl Read) -> Result<(), Error> {
         io::load(
             &self.parts,
             Call::ProgramDataLoad,
             LOAD_REASONS,
             TOO_LONG,
-            data,
+            &mut data,
             |raw| {
                 // SAFETY: as in `save`.
                 unsafe { self.data.setUnitData(unit.get(), raw) }

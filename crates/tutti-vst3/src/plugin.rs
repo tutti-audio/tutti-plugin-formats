@@ -4,7 +4,6 @@ pub use audio::{AudioThread, Processing, Processor, ProcessorCounts};
 
 use std::any::Any;
 use std::fmt;
-use std::io::Cursor;
 use std::marker::PhantomData;
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
@@ -602,16 +601,14 @@ impl Inner {
         controller: &ComPtr<IEditController>,
     ) {
         let main = self.main.thread();
-        let mut bytes = Cursor::new(Vec::new());
-        let stream = StreamHandle::writer(&mut bytes, main, Some(Arc::clone(&self.shared)), None);
+        let stream = StreamHandle::writer(main, Some(Arc::clone(&self.shared)), None);
         // SAFETY: `[UI-thread & Connected]`; the stream lives for the length of the call.
         let saved = read(unsafe { component.getState(stream.as_ptr()) }) == Reading::Ok;
-        let written = stream.finish(Call::CreatePlugin, saved, Default::default());
-        if written.is_err() || bytes.get_ref().is_empty() {
-            return;
-        }
-        bytes.set_position(0);
-        let stream = StreamHandle::reader(&mut bytes, main, Some(Arc::clone(&self.shared)), None);
+        let bytes = match stream.finish(Call::CreatePlugin) {
+            Ok(bytes) if saved && !bytes.is_empty() => bytes,
+            _ => return,
+        };
+        let stream = StreamHandle::reader(bytes, main, Some(Arc::clone(&self.shared)), None);
         // SAFETY: as above.
         unsafe { controller.setComponentState(stream.as_ptr()) };
     }
@@ -902,7 +899,7 @@ impl<S: State> Plugin<S> {
     /// Whether the plugin's edit controller is an object of its own (a two-component plugin). A
     /// single-component plugin's controller is its component, so it has one state, and a plugin without a
     /// controller has none: [`PluginState::save_controller`] needs this to be `true`, and so does the controller
-    /// blob of [`PluginState::load`]. The second state method of a single object
+    /// blob of [`PluginState::load_controller`]. The second state method of a single object
     /// (`IEditController::setState` on the component itself) is unreachable through the binding.
     #[must_use]
     pub fn has_separate_controller(&self) -> bool {
@@ -1888,7 +1885,7 @@ impl Plugin<Inactive> {
     ///
     /// The value must be given before the plugin is used. The calls that make it (`createInstance`,
     /// `initialize`, the controller, the connection, and the component's state given to a separate controller)
-    /// do not count. A plugin is used by a call that the header of a companion API forbids before its bind: a state load of the app's ([`load`](crate::PluginState::load)),
+    /// do not count. A plugin is used by a call that the header of a companion API forbids before its bind: a state load ([`load_component`](crate::PluginState::load_component), [`load_controller`](crate::PluginState::load_controller)),
     /// the editor's `createView` ([`create_editor`]), and
     /// [`setup_processing`](Plugin::setup_processing) (`setupProcessing`): a refused `setup_processing` hands the plugin back used,
     /// and so does [`into_inactive`](Plugin::into_inactive) on a plugin that was set up. `setActive` and `getProcessContextRequirements`

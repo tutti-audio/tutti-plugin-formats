@@ -1,5 +1,5 @@
 use std::fmt;
-use std::io::{Seek, Write};
+use std::io::Write;
 use std::marker::PhantomData;
 
 use tutti_vst3_sys::ComPtr;
@@ -10,7 +10,6 @@ use tutti_vst3_sys::Steinberg::Vst::{
 use crate::error::{Call, Error, ErrorKind};
 use crate::ext::io::{self, Reasons};
 use crate::plugin::{Main, Parts};
-use crate::tresult::{Reading, read, refusal};
 
 /// The longest text of a [`RepresentationInfo`] field: `kNameSize` is 64, and the C string ends with a NUL.
 pub const MAX_FIELD_LEN: usize = 63;
@@ -125,38 +124,31 @@ impl<'a, C: Main> PluginXmlRepresentation<'a, C> {
     }
 
     /// Writes the plugin's representation for the remote `info` into `out` (`getXmlRepresentationStream`).
-    /// The plugin answers `kResultFalse` when it has none for this remote ([`ErrorKind::Refused`]), and `out` is
-    /// as the plugin left it.
+    /// The plugin answers `kResultFalse` when it has none for this remote ([`ErrorKind::Refused`]). `out` is
+    /// written once, after the plugin has accepted: on any other error it is not touched.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, for a field of `info` that has
     /// a NUL or is longer than [`MAX_FIELD_LEN`] bytes; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for `out`;
-    /// [`ErrorKind::Malformed`] when the plugin misuses the stream (or answers a `tresult` outside the set); for
+    /// [`ErrorKind::Malformed`] when the plugin misuses the stream, writes more than
+    /// [`MAX_BLOB_LEN`](crate::MAX_BLOB_LEN) bytes or answers a `tresult` outside the set; for
     /// any other answer but `kResultOk` the kind the plugin's `tresult` names
     /// ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`). Every error is
     /// "get the XML representation".
-    pub fn write(
-        &self,
-        info: &RepresentationInfo,
-        out: &mut (impl Write + Seek),
-    ) -> Result<(), Error> {
+    pub fn write(&self, info: &RepresentationInfo, mut out: impl Write) -> Result<(), Error> {
         let mut raw = info.raw()?;
         let controller = &self.controller;
-        let answer = io::save_answer(
+        io::save(
             &self.parts,
             Call::XmlRepresentation,
             REASONS,
-            out,
+            &mut out,
             |stream| {
                 // SAFETY: `[UI-thread & Initialized]`, on the main thread; `raw` is the plugin's in-parameter
                 // and `stream` is live for the length of the call.
                 unsafe { controller.getXmlRepresentationStream(&mut raw, stream) }
             },
-        )?;
-        match read(answer) {
-            Reading::Ok => Ok(()),
-            _ => Err(refusal(Call::XmlRepresentation, answer, REASONS.2)),
-        }
+        )
     }
 }
