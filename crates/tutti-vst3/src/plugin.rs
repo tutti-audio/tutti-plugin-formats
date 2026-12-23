@@ -203,7 +203,8 @@ struct Tables {
     silent_out: Box<[SilentChannels]>,
 }
 
-pub(crate) struct RoleState {
+/// What the audio-thread role's lock protects.
+pub(crate) struct ActivationState {
     gone: bool,
     processing: bool,
     last_system_time: Option<i64>,
@@ -213,9 +214,10 @@ pub(crate) struct RoleState {
 
 // SAFETY: the raw pointers of `Tables` point into the tables' own boxes; the state is touched only under the
 // role's lock.
-unsafe impl Send for RoleState {}
+unsafe impl Send for ActivationState {}
 
-pub(crate) struct Role {
+/// The audio-thread half of one activation: shared by the `Plugin` and its `Processor`.
+pub(crate) struct Activation {
     plugin: PluginPtr,
     host_state: Arc<HostState>,
     layout: Layout,
@@ -230,7 +232,7 @@ pub(crate) struct Role {
     span: audio::Span,
     refused_events: tutti_rt_metrics::SharedCounter<Losses>,
     refused_changes: tutti_rt_metrics::SharedCounter<Losses>,
-    state: Mutex<RoleState>,
+    state: Mutex<ActivationState>,
     /// A plugin dropped on its own thread while that thread holds the role through `enter_on_main_thread`, until the
     /// `AudioThread` that holds it ends.
     parked: MainThreadCell<Box<Inner>>,
@@ -270,7 +272,7 @@ struct Inner {
     /// The run loop's registrations (Linux).
     #[cfg(target_os = "linux")]
     run: std::rc::Rc<std::cell::RefCell<crate::ext::run_loop::Tables>>,
-    role: Option<Arc<Role>>,
+    activation: Option<Arc<Activation>>,
     configured: Option<Configured>,
     layout: Option<BusLayout>,
     /// The audio buses the app activated: `(is_output, index)`.
@@ -298,7 +300,7 @@ impl<S: State> fmt::Debug for Plugin<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Plugin")
             .field("id", &self.inner.host_state.id)
-            .field("active", &self.inner.role.is_some())
+            .field("active", &self.inner.activation.is_some())
             .finish()
     }
 }
@@ -484,7 +486,7 @@ pub(crate) fn create(
         }),
         #[cfg(target_os = "linux")]
         run,
-        role: None,
+        activation: None,
         configured: None,
         layout: None,
         bus_active: std::collections::BTreeSet::new(),
@@ -732,9 +734,9 @@ impl Inner {
     fn deactivate(
         &mut self,
         wait: bool,
-        held: Option<MutexGuard<'_, RoleState>>,
+        held: Option<MutexGuard<'_, ActivationState>>,
     ) -> Result<Option<Error>, Error> {
-        let Some(role) = self.role.clone() else {
+        let Some(activation) = self.activation.clone() else {
             return Ok(None);
         };
         let busy = || {
@@ -750,8 +752,8 @@ impl Inner {
         }
         let mut state = match held {
             Some(held) => held,
-            None if wait => role.state.lock(),
-            None => role.state.try_lock().ok_or_else(busy)?,
+            None if wait => activation.state.lock(),
+            None => activation.state.try_lock().ok_or_else(busy)?,
         };
         // `gone` first: no `enter` gets in from here on. The role is held only to stop processing, which is
         // `[processing-thread]`; `setActive(false)` is `[UI-thread]` and runs with none held.
@@ -760,12 +762,12 @@ impl Inner {
         if state.processing {
             self.host_state.threads.hold(false);
             // SAFETY: the plugin's own call; this thread holds the role, so it is the processing thread.
-            unsafe { role.plugin.com().setProcessing(0) };
+            unsafe { activation.plugin.com().setProcessing(0) };
             state.processing = false;
             self.host_state.threads.release();
         }
         drop(state);
-        role.span.close(self.host_state.realtime_totals());
+        activation.span.close(self.host_state.realtime_totals());
         // "The host guarantees that all blocks are send before the plug-in is deactivated": no block is
         // running (the role was taken), so what the plugin sent is delivered now, on this thread, and
         // the plugin may close its queues from here on, `setActive(false)` included.
@@ -773,7 +775,7 @@ impl Inner {
         self.exchange.flush();
         // SAFETY: `[UI-thread & Setup Done]` with the role released.
         let result = unsafe { self.component().setActive(0) };
-        self.role = None;
+        self.activation = None;
         self.layout = None;
         Ok((read(result) != Reading::Ok).then(|| {
             refusal(
@@ -789,7 +791,7 @@ impl Inner {
     fn finish(mut self: Box<Self>, wait: bool) -> Result<Option<Error>, Box<Inner>> {
         // Without waiting, the role's lock is taken here and kept until the plugin is deactivated, so no
         // other thread can enter between the probe and the deactivation.
-        let role = self.role.clone();
+        let activation = self.activation.clone();
         let mut held = None;
         if self.state.is_busy(self.main) {
             // A host callback of this instance is on the stack, inside a call into the plugin: tearing the
@@ -804,23 +806,23 @@ impl Inner {
             );
             return Ok(None);
         }
-        if !wait && let Some(role) = &role {
+        if !wait && let Some(activation) = &activation {
             if self.host_state.threads.holds_via_enter() {
                 return Err(self);
             }
-            match role.state.try_lock() {
+            match activation.state.try_lock() {
                 Some(guard) => held = Some(guard),
                 None => return Err(self),
             }
         }
-        if wait && self.role.is_some() && self.host_state.threads.holds_via_enter() {
+        if wait && self.activation.is_some() && self.host_state.threads.holds_via_enter() {
             // This thread holds the role through `enter_on_main_thread` and the plugin was taken out of the `&mut Plugin`
             // that came with it (`mem::replace`, `mem::swap`): waiting for the role could never end, and
             // destroying the instance under a live `AudioThread` would be a use after free. The teardown is
             // deferred to the end of that `AudioThread`, which runs on this thread. An `AudioThread` that
             // was forgotten (`mem::forget`) never ends: the plugin then stays parked, leaked.
-            if let Some(role) = self.role.clone()
-                && let Err(inner) = role.parked.set(self)
+            if let Some(activation) = self.activation.clone()
+                && let Err(inner) = activation.parked.set(self)
             {
                 // Another thread than the plugin's cannot hold a `Plugin` (it is `!Send`): leak, never free.
                 std::mem::forget(inner);
@@ -828,7 +830,7 @@ impl Inner {
             return Ok(None);
         }
         let mut refused = None;
-        if self.role.is_some() {
+        if self.activation.is_some() {
             match self.deactivate(wait, held.take()) {
                 Ok(answer) => refused = answer,
                 Err(_) => return Err(self),
@@ -1447,7 +1449,7 @@ impl Inner {
         &mut self,
         input: BlockCapacity,
         output: BlockCapacity,
-    ) -> Result<Arc<Role>, Error> {
+    ) -> Result<Arc<Activation>, Error> {
         let op = Call::Activate;
         // `activate` is a method of `Plugin<SetUp>`, which only `setup_processing` makes, after storing this.
         let configured = self
@@ -1521,7 +1523,7 @@ impl Inner {
         // From here the plugin may not open or close a queue; what it opened inside `setActive(true)` stays.
         self.exchange.set_active(true);
         self.host_state.threads.set_processor_live(true);
-        let role = Arc::new(Role {
+        let activation = Arc::new(Activation {
             plugin: PluginPtr(
                 NonNull::new(self.processor().as_ptr()).expect("a ComPtr is non-null"),
             ),
@@ -1534,7 +1536,7 @@ impl Inner {
             span: audio::Span::open(self.host_state.realtime_totals()),
             refused_events: (*scratch.refused_events).clone(),
             refused_changes: (*scratch.refused_changes).clone(),
-            state: Mutex::new_initialized(RoleState {
+            state: Mutex::new_initialized(ActivationState {
                 gone: false,
                 processing: false,
                 last_system_time: None,
@@ -1552,8 +1554,8 @@ impl Inner {
             parked: MainThreadCell::new(self.host_state.threads.main),
         });
         self.layout = Some(layout.public);
-        self.role = Some(Arc::clone(&role));
-        Ok(role)
+        self.activation = Some(Arc::clone(&activation));
+        Ok(activation)
     }
 }
 
@@ -2066,7 +2068,7 @@ impl Plugin<SetUp> {
     ) -> Result<(Plugin<Active>, Processor), Failed<SetUp>> {
         let mut this = self;
         match this.inner.activate(input, output) {
-            Ok(role) => Ok((this.cast(), Processor::new(role))),
+            Ok(activation) => Ok((this.cast(), Processor::new(activation))),
             Err(error) => Err(Failed {
                 plugin: this,
                 error,
@@ -2111,7 +2113,7 @@ impl Plugin<Active> {
         &'a mut self,
         processor: &'a mut Processor,
     ) -> Result<(AudioThread<'a>, &'a mut Plugin<Active>), Error> {
-        let own = matches!(&self.inner.role, Some(role) if Arc::ptr_eq(role, &processor.role));
+        let own = matches!(&self.inner.activation, Some(activation) if Arc::ptr_eq(activation, &processor.activation));
         if !own {
             return Err(Error::new(
                 Call::Enter,
@@ -2122,7 +2124,7 @@ impl Plugin<Active> {
         let guard = processor.take(audio::Thread::Plugin)?;
         Ok((
             AudioThread {
-                role: &processor.role,
+                activation: &processor.activation,
                 guard: ManuallyDrop::new(guard),
                 here: true,
             },

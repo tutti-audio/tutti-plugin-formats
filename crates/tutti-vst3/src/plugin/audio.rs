@@ -13,23 +13,23 @@ use std::sync::OnceLock;
 /// frees the activation and the app's `notify` closure on the dropping thread, so the app drops it off the
 /// audio thread.
 pub struct Processor {
-    pub(super) role: Arc<Role>,
+    pub(super) activation: Arc<Activation>,
     _control: ControlDrop<Processor>,
 }
 
 impl fmt::Debug for Processor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Processor")
-            .field("plugin", &self.role.host_state.id)
+            .field("plugin", &self.activation.host_state.id)
             .finish_non_exhaustive()
     }
 }
 
 impl Processor {
-    pub(super) fn new(role: Arc<Role>) -> Self {
+    pub(super) fn new(activation: Arc<Activation>) -> Self {
         Self {
             _control: ControlDrop::new(),
-            role,
+            activation,
         }
     }
 
@@ -46,16 +46,16 @@ impl Processor {
     pub fn enter(&mut self) -> Result<AudioThread<'_>, Error> {
         let guard = self.take(Thread::Audio)?;
         Ok(AudioThread {
-            role: &self.role,
+            activation: &self.activation,
             guard: ManuallyDrop::new(guard),
             here: false,
         })
     }
 
     /// Takes the role's lock and records the holder, for a thread of the given kind.
-    pub(super) fn take(&self, thread: Thread) -> Result<MutexGuard<'_, RoleState>, Error> {
-        let role = &*self.role;
-        let Some(guard) = role.state.try_lock() else {
+    pub(super) fn take(&self, thread: Thread) -> Result<MutexGuard<'_, ActivationState>, Error> {
+        let activation = &*self.activation;
+        let Some(guard) = activation.state.try_lock() else {
             return Err(Error::new(
                 Call::Enter,
                 ErrorKind::Busy,
@@ -69,21 +69,21 @@ impl Processor {
                 "the plugin was deactivated",
             ));
         }
-        if thread == Thread::Audio && role.host_state.threads.main.is_current() {
+        if thread == Thread::Audio && activation.host_state.threads.main.is_current() {
             return Err(Error::new(
                 Call::Enter,
                 ErrorKind::WrongThread,
                 "this is the plugin's own thread, so take the role here with Plugin::enter_on_main_thread(&mut processor) or run the audio callback on another thread",
             ));
         }
-        role.host_state.threads.hold(true);
+        activation.host_state.threads.hold(true);
         Ok(guard)
     }
 
     /// Every count of the activation in one value, readable from any thread. See [`ProcessorCounts`].
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
-        self.role.counts()
+        self.activation.counts()
     }
 }
 
@@ -150,7 +150,7 @@ fn since(to: Losses, from: Losses) -> Losses {
     lost
 }
 
-impl Role {
+impl Activation {
     pub(super) fn counts(&self) -> ProcessorCounts {
         let within = self.span.within(|| self.host_state.realtime_totals());
         ProcessorCounts {
@@ -169,8 +169,8 @@ impl Role {
 /// plugin's own, borrowing it), released when dropped. Forgetting it leaves the role held for good (a
 /// deadlock, not undefined behaviour). It is `!Send`.
 pub struct AudioThread<'a> {
-    pub(super) role: &'a Role,
-    pub(super) guard: ManuallyDrop<MutexGuard<'a, RoleState>>,
+    pub(super) activation: &'a Activation,
+    pub(super) guard: ManuallyDrop<MutexGuard<'a, ActivationState>>,
     /// Made by `enter_on_main_thread`, on the plugin's own thread.
     pub(super) here: bool,
 }
@@ -194,14 +194,14 @@ struct AudioCall<'a> {
 
 impl<'a> AudioCall<'a> {
     #[inline]
-    fn begin(role: &'a Role, here: bool) -> Self {
-        let host_state = &*role.host_state;
+    fn begin(activation: &'a Activation, here: bool) -> Self {
+        let host_state = &*activation.host_state;
         if here {
             host_state.threads.set_audio_call(true);
         }
         Self {
             here: here.then_some(host_state),
-            _scope: (role.setup.mode == ProcessMode::Realtime)
+            _scope: (activation.setup.mode == ProcessMode::Realtime)
                 .then(tutti_rt_scope::RealtimeScope::enter),
         }
     }
@@ -226,14 +226,14 @@ impl fmt::Debug for AudioThread<'_> {
 
 impl Drop for AudioThread<'_> {
     fn drop(&mut self) {
-        self.role.host_state.threads.release();
+        self.activation.host_state.threads.release();
         // SAFETY: dropped once, here, and `self.guard` is not used again.
         unsafe { ManuallyDrop::drop(&mut self.guard) };
         // A plugin dropped on this thread while it held the role (one taken out of the `&mut Plugin` that
         // `enter_on_main_thread` returned) waits here: the role is free, and this is the plugin's own thread, so its
         // teardown runs now, in the order a drop runs it.
         if self.here
-            && let Some(inner) = self.role.parked.take()
+            && let Some(inner) = self.activation.parked.take()
         {
             let _ = inner.finish(true);
         }
@@ -250,7 +250,7 @@ impl<'a> AudioThread<'a> {
     /// Every count of the activation, as [`Processor::counts`] reads them.
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
-        self.role.counts()
+        self.activation.counts()
     }
 
     /// Starts processing (`setProcessing(true)`) unless the plugin is processing already, and gives the
@@ -265,9 +265,9 @@ impl<'a> AudioThread<'a> {
     /// [`ErrorKind::Refused`] when the plugin answers anything but `kResultOk` or `kNotImplemented`.
     pub fn start_processing(&mut self) -> Result<Processing<'_, 'a>, Error> {
         if !self.guard.processing {
-            let _call = AudioCall::begin(self.role, self.here);
+            let _call = AudioCall::begin(self.activation, self.here);
             // SAFETY: the role is held and not gone: the pointer is valid.
-            let r = unsafe { self.role.plugin.com().setProcessing(1) };
+            let r = unsafe { self.activation.plugin.com().setProcessing(1) };
             crate::tresult::ok_or_not_implemented(
                 Call::StartProcessing,
                 r,
@@ -288,9 +288,9 @@ impl<'a> AudioThread<'a> {
         if !self.guard.processing {
             return Ok(());
         }
-        let _call = AudioCall::begin(self.role, self.here);
+        let _call = AudioCall::begin(self.activation, self.here);
         // SAFETY: as in `start_processing`.
-        let r = unsafe { self.role.plugin.com().setProcessing(0) };
+        let r = unsafe { self.activation.plugin.com().setProcessing(0) };
         crate::tresult::ok_or_not_implemented(
             Call::StopProcessing,
             r,
@@ -352,8 +352,8 @@ impl Processing<'_, '_> {
     /// `kResultOk`.
     pub fn process<F: Float>(&mut self, block: Process<'_, '_, '_, F>) -> Result<(), Error> {
         let audio = &mut *self.audio;
-        let _call = AudioCall::begin(audio.role, audio.here);
-        run_process(audio.role, &mut audio.guard, block, false)
+        let _call = AudioCall::begin(audio.activation, audio.here);
+        run_process(audio.activation, &mut audio.guard, block, false)
     }
 
     /// Flushes parameters without audio (`numChannels` 0 on every bus), whatever sample type the plugin is configured
@@ -367,7 +367,7 @@ impl Processing<'_, '_> {
         in_changes: &[crate::param_changes::ParamQueue<'_>],
         out_changes: &mut OutChanges,
     ) -> Result<(), Error> {
-        match self.audio.role.width {
+        match self.audio.activation.width {
             FloatWidth::F32 => self.flush_as::<f32>(in_changes, out_changes),
             FloatWidth::F64 => self.flush_as::<f64>(in_changes, out_changes),
         }
@@ -382,8 +382,8 @@ impl Processing<'_, '_> {
             .in_changes(in_changes)
             .out_changes(out_changes);
         let audio = &mut *self.audio;
-        let _call = AudioCall::begin(audio.role, audio.here);
-        run_process(audio.role, &mut audio.guard, block, true)
+        let _call = AudioCall::begin(audio.activation, audio.here);
+        run_process(audio.activation, &mut audio.guard, block, true)
     }
 }
 
@@ -403,8 +403,8 @@ fn fit_error(fit: Fit) -> Error {
 
 /// One `process` call.
 fn run_process<F: Float>(
-    role: &Role,
-    state: &mut RoleState,
+    activation: &Activation,
+    state: &mut ActivationState,
     process: Process<'_, '_, '_, F>,
     flush: bool,
 ) -> Result<(), Error> {
@@ -420,14 +420,14 @@ fn run_process<F: Float>(
         steady_time,
         prefetch,
     } = process;
-    if F::WIDTH != role.width {
+    if F::WIDTH != activation.width {
         return Err(invalid("the block's sample type is not the configured one"));
     }
     let n = frames.get();
-    if n > role.setup.max_block.get() {
+    if n > activation.setup.max_block.get() {
         return Err(invalid("the block is longer than the largest block"));
     }
-    if prefetch && role.setup.mode == ProcessMode::Offline {
+    if prefetch && activation.setup.mode == ProcessMode::Offline {
         return Err(invalid("a prefetch block under an offline setup"));
     }
     if let Some(events) = &in_events
@@ -437,7 +437,7 @@ fn run_process<F: Float>(
             "the input events were made for another block length",
         ));
     }
-    if in_changes.len() > role.input.changes.queues {
+    if in_changes.len() > activation.input.changes.queues {
         return Err(invalid(
             "more parameter queues than the activation's capacity",
         ));
@@ -446,7 +446,7 @@ fn run_process<F: Float>(
     let mut ascending = true;
     for (i, queue) in in_changes.iter().enumerate() {
         ascending &= i == 0 || in_changes[i - 1].id.get() < queue.id.get();
-        if role.params.binary_search(&queue.id.get()).is_err() {
+        if activation.params.binary_search(&queue.id.get()).is_err() {
             return Err(invalid(
                 "a parameter queue names an id the plugin does not export",
             ));
@@ -454,7 +454,7 @@ fn run_process<F: Float>(
         if !ascending && in_changes[..i].iter().any(|q| q.id == queue.id) {
             return Err(invalid("a parameter id has more than one queue"));
         }
-        if queue.points.len() > role.input.changes.points
+        if queue.points.len() > activation.input.changes.points
             || queue.points.windows(2).any(|w| w[0].offset > w[1].offset)
             || queue.points.iter().any(|p| p.offset.get() >= n.max(1))
         {
@@ -463,8 +463,8 @@ fn run_process<F: Float>(
             ));
         }
     }
-    let sample_rate = role.setup.sample_rate.get();
-    let layout = &role.layout;
+    let sample_rate = activation.setup.sample_rate.get();
+    let layout = &activation.layout;
     if !flush {
         if audio_inputs.len() != layout.idx_in.len() {
             return Err(invalid(
@@ -594,7 +594,7 @@ fn run_process<F: Float>(
     }
     // Strictly increasing from block to block, on the clock `IComponentHandlerSystemTime` answers; the clock is
     // not read for a plugin that does not ask for it.
-    let system_time = role.sends_system_time.then(|| {
+    let system_time = activation.sends_system_time.then(|| {
         let now =
             crate::host::system_time().max(state.last_system_time.map_or(i64::MIN, |t| t + 1));
         state.last_system_time = Some(now);
@@ -614,12 +614,12 @@ fn run_process<F: Float>(
     )
     .ok_or_else(|| invalid("the transport has a position that is not finite"))?;
     let mut data = ProcessData {
-        processMode: if role.setup.mode == ProcessMode::Offline {
+        processMode: if activation.setup.mode == ProcessMode::Offline {
             2
         } else {
             i32::from(prefetch)
         },
-        symbolicSampleSize: match role.width {
+        symbolicSampleSize: match activation.width {
             FloatWidth::F32 => 0,
             FloatWidth::F64 => 1,
         },
@@ -637,11 +637,11 @@ fn run_process<F: Float>(
     state.scratch.begin();
     // SAFETY: the role is held and the plugin not gone; every pointer of `data` is valid for the call and
     // owned by `state`, the app's buffers (borrowed for the call) or the local context.
-    let r = unsafe { role.plugin.com().process(&mut data) };
+    let r = unsafe { activation.plugin.com().process(&mut data) };
     state.scratch.end();
     // Read back the silence flags the plugin left on the outputs.
     if !flush && let Some(outputs) = audio_outputs.as_mut() {
-        for (output, &i) in outputs.iter_mut().zip(&role.layout.idx_out) {
+        for (output, &i) in outputs.iter_mut().zip(&activation.layout.idx_out) {
             output.silence = SilenceFlags::from_bits(state.tables.outputs[i].silenceFlags);
         }
     }
