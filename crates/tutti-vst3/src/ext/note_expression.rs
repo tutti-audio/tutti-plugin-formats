@@ -137,8 +137,8 @@ impl NoteExpressionInfo {
 
     /// The expression sorted under the unit `unit`.
     #[must_use]
-    pub fn with_unit(mut self, unit: Option<UnitId>) -> Self {
-        self.unit = unit;
+    pub fn with_unit(mut self, unit: UnitId) -> Self {
+        self.unit = Some(unit);
         self
     }
 
@@ -151,8 +151,8 @@ impl NoteExpressionInfo {
 
     /// The expression mirrored by the parameter `param`.
     #[must_use]
-    pub fn with_associated_param(mut self, param: Option<ParamId>) -> Self {
-        self.associated_param = param;
+    pub fn with_associated_param(mut self, param: ParamId) -> Self {
+        self.associated_param = Some(param);
         self
     }
 }
@@ -215,22 +215,22 @@ impl KeyswitchInfo {
 
     /// The key switch with the short title `short_title`.
     #[must_use]
-    pub fn with_short(mut self, short_title: impl Into<String>) -> Self {
+    pub fn with_short_title(mut self, short_title: impl Into<String>) -> Self {
         self.short_title = short_title.into();
         self
     }
 
     /// The key switch with the remapped key `remapped`.
     #[must_use]
-    pub fn with_remapped(mut self, remapped: Option<NoteNumber>) -> Self {
-        self.remapped = remapped;
+    pub fn with_remapped(mut self, remapped: NoteNumber) -> Self {
+        self.remapped = Some(remapped);
         self
     }
 
     /// The key switch under the unit `unit`.
     #[must_use]
-    pub fn with_unit(mut self, unit: Option<UnitId>) -> Self {
-        self.unit = unit;
+    pub fn with_unit(mut self, unit: UnitId) -> Self {
+        self.unit = Some(unit);
         self
     }
 }

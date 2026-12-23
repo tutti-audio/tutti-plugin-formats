@@ -52,15 +52,15 @@ impl UnitInfo {
 
     /// The unit as a child of `parent`.
     #[must_use]
-    pub fn with_parent(mut self, parent: Option<UnitId>) -> Self {
-        self.parent = parent;
+    pub fn with_parent(mut self, parent: UnitId) -> Self {
+        self.parent = Some(parent);
         self
     }
 
     /// The unit using the program list `program_list`.
     #[must_use]
-    pub fn with_program_list(mut self, program_list: Option<ProgramListId>) -> Self {
-        self.program_list = program_list;
+    pub fn with_program_list(mut self, program_list: ProgramListId) -> Self {
+        self.program_list = Some(program_list);
         self
     }
 }
@@ -78,7 +78,7 @@ impl UnitInfo {
 /// let voices = UnitId::new(1).unwrap();
 /// let tree: UnitTree = [
 ///     UnitInfo::new(UnitId::ROOT, "Synth"),
-///     UnitInfo::new(voices, "Voices").with_parent(Some(UnitId::ROOT)),
+///     UnitInfo::new(voices, "Voices").with_parent(UnitId::ROOT),
 /// ]
 /// .into_iter()
 /// .collect();

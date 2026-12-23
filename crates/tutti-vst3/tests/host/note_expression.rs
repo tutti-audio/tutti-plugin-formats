@@ -199,7 +199,8 @@ fn the_keyswitches_of_a_channel_are_what_the_plugin_describes() {
     let all: Vec<_> = switches(&mut p).into_iter().map(Result::unwrap).collect();
     assert_eq!(
         all[0],
-        KeyswitchInfo::new(KeyswitchType::NoteOn, "Staccato", key(24), key(24)).with_short("Stac")
+        KeyswitchInfo::new(KeyswitchType::NoteOn, "Staccato", key(24), key(24))
+            .with_short_title("Stac")
     );
     assert_eq!(all[1].kind, KeyswitchType::OnTheFly);
     assert_eq!((all[1].min, all[1].max), (key(25), key(26)));

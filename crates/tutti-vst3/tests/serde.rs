@@ -66,7 +66,7 @@ fn the_controller_and_state_records_round_trip() {
         .with_short_title("Gn")
         .with_units("dB")
         .with_step_count(3)
-        .with_unit(UnitId::new(1))
+        .with_unit(UnitId::new(1).unwrap())
         .with_flags(ParamFlags::CAN_AUTOMATE | ParamFlags::IS_LIST),
     );
     round_trip(&KnobMode::Linear);
@@ -112,8 +112,8 @@ fn the_unit_and_note_records_round_trip() {
 
     round_trip(
         &UnitInfo::new(UnitId::new(2).unwrap(), "Strings")
-            .with_parent(Some(UnitId::ROOT))
-            .with_program_list(ProgramListId::new(1)),
+            .with_parent(UnitId::ROOT)
+            .with_program_list(ProgramListId::new(1).unwrap()),
     );
     round_trip(&ProgramListInfo::new(
         ProgramListId::new(1).unwrap(),
@@ -126,17 +126,17 @@ fn the_unit_and_note_records_round_trip() {
         &NoteExpressionInfo::new(NoteExpressionTypeId::VOLUME, "Volume")
             .with_short_title("Vol")
             .with_units("dB")
-            .with_unit(UnitId::new(1))
+            .with_unit(UnitId::new(1).unwrap())
             .with_value(ValueDescription::new(half, half, half).with_step_count(2))
-            .with_associated_param(Some(tutti_param::ParamId::new(4)))
+            .with_associated_param(tutti_param::ParamId::new(4))
             .with_flags(NoteExpressionFlags::IS_BIPOLAR),
     );
     let key = NoteNumber::new(24).unwrap();
     round_trip(
         &KeyswitchInfo::new(KeyswitchType::OnTheFly, "Legato", key, key)
-            .with_short("Leg")
-            .with_remapped(NoteNumber::new(100))
-            .with_unit(UnitId::new(1)),
+            .with_short_title("Leg")
+            .with_remapped(NoteNumber::new(100).unwrap())
+            .with_unit(UnitId::new(1).unwrap()),
     );
 }
 

@@ -56,8 +56,8 @@ fn the_units_are_the_tree_the_plugin_describes() {
     assert_eq!(
         all[1],
         UnitInfo::new(unit(1), "Strings")
-            .with_parent(Some(UnitId::ROOT))
-            .with_program_list(Some(list(1)))
+            .with_parent(UnitId::ROOT)
+            .with_program_list(list(1))
     );
     assert_eq!(all[3].parent, Some(unit(1)));
     assert_eq!(view.unit(unit(2)).unwrap().name, "Keys");
@@ -77,7 +77,7 @@ fn a_units_path_is_the_names_from_the_roots_child_down() {
 
 #[test]
 fn a_tree_with_a_loop_or_a_missing_parent_has_no_path() {
-    let child = |id, parent| UnitInfo::new(unit(id), "U").with_parent(Some(unit(parent)));
+    let child = |id, parent| UnitInfo::new(unit(id), "U").with_parent(unit(parent));
     let tree: UnitTree = [
         child(1, 2),
         child(2, 1),

@@ -186,8 +186,8 @@ impl ParamInfo {
 
     /// The parameter in `unit`.
     #[must_use]
-    pub fn with_unit(mut self, unit: Option<UnitId>) -> Self {
-        self.unit = unit;
+    pub fn with_unit(mut self, unit: UnitId) -> Self {
+        self.unit = Some(unit);
         self
     }
 
