@@ -1,7 +1,7 @@
 //! What the plugin's callbacks raised for the app and it has not taken.
 
 #[cfg(feature = "unstable-drafts")]
-mod drafts;
+mod hovered;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

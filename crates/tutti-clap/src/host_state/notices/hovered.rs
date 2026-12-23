@@ -1,4 +1,4 @@
-//! The draft notice that is a value, not bits: the hovered parameter (`unstable-drafts`).
+//! The notice that is a value, not bits: the hovered parameter (`unstable-drafts`).
 
 use tutti_param::ParamId;
 
