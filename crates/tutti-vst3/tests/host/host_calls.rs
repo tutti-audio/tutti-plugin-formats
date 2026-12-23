@@ -4,8 +4,8 @@
 use tutti_param::ParamId;
 use tutti_units::{Losses, Normalized};
 use tutti_vst3::{
-    Changed, Direction, Host, HostEvent, HostExtensions, Inactive, MediaType, Notices, Plugin,
-    ProgramListId, ProgressKind, RestartFlags, UnitId,
+    Changed, DEFAULT_COMMAND_CAPACITY, Direction, Host, HostEvent, HostExtensions, Inactive,
+    MediaType, Notices, Plugin, ProgramListId, ProgressKind, RestartFlags, UnitId,
 };
 use tutti_vst3_sys::Steinberg::{
     kInvalidArgument, kNoInterface, kNotImplemented, kResultFalse, kResultOk,
@@ -518,15 +518,25 @@ fn an_edit_and_a_restart_from_a_thread_of_the_plugins_reach_the_main_thread_in_o
     );
     assert_eq!(plugin.take_edits().collect::<Vec<_>>(), [(id, half)]);
     assert_eq!(plugin.counts().wrong_thread_calls, 0);
-    // A value out of range is refused when it is looked at.
     assert_eq!(
         lib.host_call_elsewhere(host_call::PERFORM_EDIT, gain, 1.5)
             .0,
-        kResultOk
+        kInvalidArgument
     );
     assert!(events(&mut plugin).is_empty());
     assert_eq!(plugin.take_edits().len(), 0);
     assert_eq!(plugin.counts().edits_lost, Losses::refused(1));
+}
+
+#[test]
+fn a_thread_of_the_plugins_fills_the_command_capacity_and_no_more() {
+    let (lib, mut plugin) = with(HostExtensions::COMPONENT_HANDLER_2);
+    let more = 3;
+    for _ in 0..DEFAULT_COMMAND_CAPACITY + more {
+        lib.host_call_elsewhere(host_call::START_GROUP_EDIT, 0, 0.0);
+    }
+    assert_eq!(events(&mut plugin).len(), DEFAULT_COMMAND_CAPACITY);
+    assert_eq!(plugin.counts().host_events_lost, Losses::lost(more as u64));
 }
 
 #[test]
@@ -842,6 +852,16 @@ fn a_plugin_dropped_or_closed_from_the_wake_of_its_own_callback_is_not_torn_down
 
 #[test]
 fn a_plugin_dropped_from_the_wake_of_its_own_callback_is_leaked_and_the_drop_panics() {
+    let gain = i64::from(GAIN);
+    for (call, a) in [
+        (host_call::BEGIN_EDIT, gain),
+        (host_call::HANDLER_RESTART, 1 << 3),
+    ] {
+        drop_from_the_wake_of(call, a);
+    }
+}
+
+fn drop_from_the_wake_of(call: u32, a: i64) {
     let lib = Lib::new();
     let plugin = make_with(
         &lib,
@@ -853,12 +873,12 @@ fn a_plugin_dropped_from_the_wake_of_its_own_callback_is_leaked_and_the_drop_pan
     let _ = lib.records();
     KEPT.with(|kept| *kept.borrow_mut() = Some(plugin));
     // The panic of the drop is caught by the callback's guard: the host never unwinds into the plugin.
-    let _ = lib.host_call(host_call::BEGIN_EDIT, i64::from(GAIN), 0.0);
+    let _ = lib.host_call(call, a, 0.0);
     assert!(
         lib.records()
             .iter()
             .all(|r| r.kind != kind::TERMINATE && r.kind != kind::DESTROY),
-        "the plugin was leaked, not torn down: it is still in its call"
+        "the plugin was leaked, not torn down: it is still in its call {call}"
     );
     assert!(KEPT.with(|kept| kept.borrow().is_none()));
 }

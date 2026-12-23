@@ -393,8 +393,8 @@ pub(crate) fn create(
     let mut separate =
         read(unsafe { component.getControllerClassId(&mut controller_class) }) == Reading::Ok;
 
-    let main_cell_ids = Vec::<u32>::new();
-    let mut main_state = MainState::new(host.command_capacity, main_cell_ids, host.edit_capacity);
+    let mut main_state = MainState::new(host.command_capacity, host.edit_capacity);
+    let elsewhere = main_state.elsewhere();
     main_state.menu_host = host.context_menu.clone();
     let state = Arc::new(MainCell::new(factory.main.thread(), main_state));
     #[cfg(target_os = "linux")]
@@ -442,6 +442,7 @@ pub(crate) fn create(
         Arc::clone(&shared),
         host.extensions,
         Arc::clone(&state),
+        elsewhere,
     ));
     let context_unknown = context
         .unknown()
@@ -563,7 +564,7 @@ impl Inner {
         if let Some(controller) = &self.controller {
             let ids = read_param_ids(&controller.ptr)?;
             self.state
-                .with(&self.shared, |s| s.reset_edit_ids(ids, host.edit_capacity));
+                .with(&self.shared, |s| s.reset_edit_ids(&ids, host.edit_capacity));
             if let Some(handler) = self
                 ._handler
                 .as_com_ref::<tutti_vst3_sys::Steinberg::Vst::IComponentHandler>()
@@ -1008,7 +1009,7 @@ impl<S: State> Plugin<S> {
             .state
             .with_main(&self.inner.shared, self.inner.main, |state| {
                 let edits = state.take_edits();
-                // After the take: the commands of these calls go before their edits, in the next `host_events`.
+                // After the take: these edits wait for the commands before them, which the next `host_events` gives.
                 state.catch_up(&self.inner.shared);
                 edits
             })

@@ -16,7 +16,6 @@ use tutti_rt_panic::{PanicCounter, Payload};
 use tutti_rt_scope::RealtimeScope;
 use tutti_units::Losses;
 
-use crate::callbacks::MainState;
 use crate::ext::gui::ViewRect;
 use crate::host::{Changed, Notices, Notify, RestartFlags};
 use crate::id::UnitId;
@@ -90,17 +89,9 @@ pub(crate) struct Shared {
     /// `lockBlock` calls that found every block taken.
     pub(crate) data_full: SharedCounter<Losses>,
     lot: Arc<Lot>,
-    /// What the component handler was called with on other threads of the plugin's, until the main thread's next drain.
-    elsewhere: Mutex<Vec<Elsewhere>>,
     borrowed: SharedCounter<u64>,
     ring: [Mutex<Option<Payload>>; RING],
 }
-
-/// A call of the component handler's from another thread, as the main thread makes it.
-pub(crate) type Elsewhere = Box<dyn FnOnce(&Shared, &mut MainState) + Send>;
-
-/// The most calls that wait for the main thread: far past what a plugin makes between two drains.
-const ELSEWHERE: usize = 4096;
 
 impl Shared {
     pub(crate) fn new(id: InstanceId, main: MainThreadId, notify: Option<Notify>) -> Self {
@@ -127,7 +118,6 @@ impl Shared {
             malformed_data: SharedCounter::new(),
             data_full: SharedCounter::new(),
             lot: Arc::new(Lot::new()),
-            elsewhere: Mutex::new_initialized(Vec::new()),
             borrowed: SharedCounter::new(),
             guard: PanicCounter::new(panics.clone()),
             panics,
@@ -251,23 +241,6 @@ impl Shared {
         self.borrowed.add(1);
     }
 
-    /// Leaves `call` for the main thread's next drain; `false`, counted as a lost command, when [`ELSEWHERE`] wait.
-    /// Not for a realtime thread: it locks and allocates.
-    pub(crate) fn leave(&self, call: Elsewhere) -> bool {
-        let mut calls = self.elsewhere.lock();
-        if calls.len() >= ELSEWHERE {
-            self.commands_lost.add(Losses::lost(1));
-            return false;
-        }
-        calls.push(call);
-        true
-    }
-
-    /// The calls left since the last take, in order.
-    pub(crate) fn take_elsewhere(&self) -> Vec<Elsewhere> {
-        std::mem::take(&mut *self.elsewhere.lock())
-    }
-
     /// Counts a call from the wrong thread.
     pub(crate) fn refuse_thread(&self) {
         if self.counts_as_realtime() {
@@ -281,13 +254,6 @@ impl Shared {
     /// the last drain (`take_notices`, `host_events` or `take_edits`).
     pub(crate) fn wake_due(&self) -> bool {
         self.notifier.wake_due()
-    }
-
-    /// Wakes the app, once a drain.
-    pub(crate) fn wake(&self) {
-        if self.wake_due() {
-            self.notify();
-        }
     }
 
     /// Starts a drain: the next raise wakes the app again.
@@ -416,11 +382,6 @@ impl Shared {
     /// inside a realtime scope.
     pub(crate) fn is_realtime(&self) -> bool {
         self.in_audio_call() || RealtimeScope::is_inside()
-    }
-
-    /// Whether the calling thread is one of the plugin's own that is not realtime.
-    pub(crate) fn is_elsewhere(&self) -> bool {
-        !self.main.is_current() && !self.is_realtime()
     }
 
     /// Whether the calling thread is the host's main thread and not inside an audio call (the plugin's own

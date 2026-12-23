@@ -99,7 +99,8 @@ impl Host {
     /// `f` is called with the plugin's id after the raise, at most once between two drains
     /// ([`take_notices`](crate::Plugin::take_notices),
     /// [`host_events`](crate::Plugin::host_events) or
-    /// [`take_edits`](crate::Plugin::take_edits)). A call from a thread the callback does not allow is refused
+    /// [`take_edits`](crate::Plugin::take_edits)). A plugin's own threads may raise too, and `f` then runs on them (see
+    /// the crate docs' "Threads"). A call from a thread the callback does not allow is refused
     /// and counted, and raises nothing.
     ///
     /// `f` may run on any thread, so it must not allocate, lock or wait: unpark a thread, write an eventfd.

@@ -890,8 +890,8 @@ impl IHostApplicationTrait for FactoryContext {
 
 // ---- the component handler ----
 
-/// What only the main thread touches of a handler.
-pub(crate) struct MainState {
+/// The commands and edits a plugin gave the component handler, until they are taken.
+pub(crate) struct Raised {
     commands: VecDeque<HostEvent>,
     /// The commands the queue holds: a command past it is lost (`0` loses every one).
     command_limit: usize,
@@ -899,6 +899,83 @@ pub(crate) struct MainState {
     edit_ids: Vec<u32>,
     edit_values: Vec<Option<f64>>,
     edit_limit: usize,
+}
+
+impl Raised {
+    /// Room for `commands`, and for the edits of `slack` parameters until [`reset_edit_ids`](Self::reset_edit_ids).
+    fn new(commands: usize, slack: usize) -> Self {
+        Self {
+            commands: VecDeque::with_capacity(commands),
+            command_limit: commands,
+            edit_ids: Vec::with_capacity(slack),
+            edit_values: Vec::with_capacity(slack),
+            edit_limit: slack,
+        }
+    }
+
+    /// Replaces the edit carrier's table with `ids`, sorted, and `slack` spare slots.
+    fn reset_edit_ids(&mut self, ids: &[u32], slack: usize) {
+        let limit = ids.len() + slack;
+        let mut table = Vec::with_capacity(limit);
+        table.extend_from_slice(ids);
+        let mut values = Vec::with_capacity(limit);
+        values.resize(table.len(), None);
+        self.edit_ids = table;
+        self.edit_values = values;
+        self.edit_limit = limit;
+    }
+
+    /// Queues `event`, or counts it lost.
+    fn push(&mut self, shared: &Shared, event: HostEvent) {
+        if self.commands.len() >= self.command_limit {
+            shared.commands_lost.add(Losses::lost(1));
+        } else {
+            self.commands.push_back(event);
+        }
+    }
+
+    /// Records an edit of `id`; `false`, counted, for a value out of range or an id the carrier has no slot for.
+    fn edit(&mut self, shared: &Shared, id: u32, value: f64) -> bool {
+        let in_range = (0.0..=1.0).contains(&value);
+        match self.edit_ids.binary_search(&id) {
+            Ok(at) if in_range => self.edit_values[at] = Some(value),
+            Err(at) if in_range && self.edit_ids.len() < self.edit_limit => {
+                self.edit_ids.insert(at, id);
+                self.edit_values.insert(at, Some(value));
+            }
+            _ => {
+                shared.edits_lost.add(Losses::refused(1));
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The value of `id` not yet taken.
+    fn last(&self, id: u32) -> Option<f64> {
+        self.edit_ids
+            .binary_search(&id)
+            .ok()
+            .and_then(|at| self.edit_values[at])
+    }
+
+    /// The edits since the last take, as `(id, value)`, cleared.
+    fn take_edits(&mut self) -> Vec<(u32, f64)> {
+        let mut out = Vec::new();
+        for (id, value) in self.edit_ids.iter().zip(self.edit_values.iter_mut()) {
+            if let Some(v) = value.take() {
+                out.push((*id, v));
+            }
+        }
+        out
+    }
+}
+
+/// What only the main thread touches of a handler.
+pub(crate) struct MainState {
+    raised: Raised,
+    /// What the plugin's other threads raised since the last [`catch_up`](Self::catch_up).
+    elsewhere: Arc<Mutex<Raised>>,
     /// The parameter the app's own `set_value` is setting, while it runs: a `performEdit` of that parameter then
     /// is the controller echoing it. An edit of another parameter (a dependent one the controller moved) is
     /// the plugin's own and is recorded.
@@ -913,21 +990,10 @@ pub(crate) struct MainState {
 }
 
 impl MainState {
-    pub(crate) fn new(commands: usize, ids: impl IntoIterator<Item = u32>, slack: usize) -> Self {
-        let mut edit_ids: Vec<u32> = ids.into_iter().collect();
-        edit_ids.sort_unstable();
-        edit_ids.dedup();
-        let edit_limit = edit_ids.len() + slack;
-        let mut ids_vec = Vec::with_capacity(edit_limit);
-        ids_vec.extend(edit_ids);
-        let mut values = Vec::with_capacity(edit_limit);
-        values.resize(ids_vec.len(), None);
+    pub(crate) fn new(commands: usize, slack: usize) -> Self {
         Self {
-            commands: VecDeque::with_capacity(commands),
-            command_limit: commands,
-            edit_ids: ids_vec,
-            edit_values: values,
-            edit_limit,
+            raised: Raised::new(commands, slack),
+            elsewhere: Arc::new(Mutex::new_initialized(Raised::new(commands, slack))),
             setting: Cell::new(None),
             next_progress: 1,
             view: 0,
@@ -936,82 +1002,35 @@ impl MainState {
         }
     }
 
-    /// Replaces the edit carrier's table with `ids` and `slack` spare slots.
-    pub(crate) fn reset_edit_ids(&mut self, ids: Vec<u32>, slack: usize) {
-        let limit = ids.len() + slack;
-        let mut table = Vec::with_capacity(limit);
-        table.extend(ids);
-        let mut values = Vec::with_capacity(limit);
-        values.resize(table.len(), None);
-        self.edit_ids = table;
-        self.edit_values = values;
-        self.edit_limit = limit;
+    /// Gives the edit carriers a slot for each of `ids`, sorted, and `slack` spare ones.
+    pub(crate) fn reset_edit_ids(&mut self, ids: &[u32], slack: usize) {
+        self.raised.reset_edit_ids(ids, slack);
+        self.elsewhere.lock().reset_edit_ids(ids, slack);
     }
 
-    /// Records an edit of `id`; `false` when the carrier has no slot for it.
-    fn edit(&mut self, id: u32, value: f64) -> bool {
-        match self.edit_ids.binary_search(&id) {
-            Ok(at) => {
-                self.edit_values[at] = Some(value);
-                true
-            }
-            Err(at) if self.edit_ids.len() < self.edit_limit => {
-                self.edit_ids.insert(at, id);
-                self.edit_values.insert(at, Some(value));
-                true
-            }
-            Err(_) => false,
-        }
+    /// Where the handler records what other threads raise.
+    pub(crate) fn elsewhere(&self) -> Arc<Mutex<Raised>> {
+        Arc::clone(&self.elsewhere)
     }
 
-    fn last(&self, id: u32) -> Option<f64> {
-        self.edit_ids
-            .binary_search(&id)
-            .ok()
-            .and_then(|at| self.edit_values[at])
-    }
-
-    /// Makes the calls that came from other threads since the last time.
+    /// Takes over what the plugin's other threads raised.
     pub(crate) fn catch_up(&mut self, shared: &Shared) {
-        for call in shared.take_elsewhere() {
-            call(shared, self);
+        let mut elsewhere = self.elsewhere.lock();
+        while let Some(event) = elsewhere.commands.pop_front() {
+            self.raised.push(shared, event);
+        }
+        for (id, value) in elsewhere.take_edits() {
+            self.raised.edit(shared, id, value);
         }
     }
 
-    /// Queues `event`, or counts it lost.
-    fn push(&mut self, shared: &Shared, event: HostEvent) {
-        if self.commands.len() >= self.command_limit {
-            shared.commands_lost.add(Losses::lost(1));
-        } else {
-            self.commands.push_back(event);
-            shared.wake();
-        }
-    }
-
-    /// `performEdit`, of an id and a value not yet checked.
-    fn perform(&mut self, shared: &Shared, id: u32, value: f64) -> tresult {
-        if !(0.0..=1.0).contains(&value) || !self.edit(id, value) {
-            shared.edits_lost.add(Losses::refused(1));
-            return kInvalidArgument;
-        }
-        shared.wake();
-        kResultOk
-    }
-
-    /// The edits since the last take, as `(id, value)`, cleared.
     pub(crate) fn take_edits(&mut self) -> Vec<(u32, f64)> {
-        let mut out = Vec::new();
-        for (id, value) in self.edit_ids.iter().zip(self.edit_values.iter_mut()) {
-            if let Some(v) = value.take() {
-                out.push((*id, v));
-            }
-        }
-        out
+        self.raised.take_edits()
     }
 
     /// The oldest queued command, removed from the queue.
     pub(crate) fn pop_command(&mut self) -> Option<HostEvent> {
-        self.commands.pop_front()
+        self.raised.commands.pop_front()
     }
 }
 
@@ -1019,6 +1038,8 @@ pub(crate) struct Handler {
     shared: Arc<Shared>,
     extensions: HostExtensions,
     pub(crate) state: Arc<MainCell<MainState>>,
+    /// [`MainState::elsewhere`].
+    elsewhere: Arc<Mutex<Raised>>,
 }
 
 impl Handler {
@@ -1026,60 +1047,91 @@ impl Handler {
         shared: Arc<Shared>,
         extensions: HostExtensions,
         state: Arc<MainCell<MainState>>,
+        elsewhere: Arc<Mutex<Raised>>,
     ) -> Self {
         Self {
             shared,
             extensions,
             state,
+            elsewhere,
         }
     }
 
-    /// Runs `f` on the main-only state under the guard; `refusal` when it cannot.
+    /// Runs `f` on the main-only state under the guard, and wakes the app when it answers `kResultOk`; `refusal` when
+    /// it cannot run. The wake runs inside too, so that a plugin the app drops from it is not torn down under its call.
     fn on_main(&self, refusal: tresult, f: impl FnOnce(&mut MainState) -> tresult) -> tresult {
         self.shared.guarded(refusal, || {
-            self.state.with(&self.shared, f).unwrap_or(refusal)
+            self.state
+                .with(&self.shared, |st| self.woken(f(st)))
+                .unwrap_or(refusal)
         })
     }
 
-    /// Runs `f` as [`on_main`](Self::on_main) does, or from another thread of the plugin's at the main thread's next
-    /// drain, answering `kResultOk` before it ran. The header asks for the UI thread, and a JUCE plugin with no editor
-    /// open on Linux calls from a thread it runs its messages on. A realtime thread is refused.
-    fn on_main_or_later(
-        &self,
-        f: impl FnOnce(&Shared, &mut MainState) -> tresult + Send + 'static,
-    ) -> tresult {
-        let shared = &*self.shared;
-        if shared.is_elsewhere() {
-            return shared.guarded(kResultFalse, || {
-                let left = shared.leave(Box::new(|shared, st| {
-                    f(shared, st);
-                }));
-                if !left {
-                    return kResultFalse;
-                }
-                shared.wake();
-                kResultOk
-            });
-        }
-        self.on_main(kResultFalse, |st| f(shared, st))
-    }
-
-    /// Raises `bits`, from any thread but a realtime one.
-    fn raise(&self, word: Word, bits: u32) -> tresult {
+    /// Runs `f` under the guard on any thread but a realtime one. The header asks for the UI thread, and a JUCE plugin
+    /// with no editor open on Linux calls from a thread it runs its messages on.
+    fn off_realtime(&self, f: impl FnOnce() -> tresult) -> tresult {
         self.shared.guarded(kResultFalse, || {
             if self.shared.is_realtime() {
                 self.shared.refuse_thread();
                 return kResultFalse;
             }
-            if self.shared.raise_bits(word, bits) {
-                self.shared.notify();
+            f()
+        })
+    }
+
+    /// Runs `f` on what the calling thread raises into, and wakes the app when it answers `kResultOk`.
+    fn record(&self, f: impl FnOnce(&mut Raised) -> tresult) -> tresult {
+        self.off_realtime(|| {
+            if self.shared.main.is_current() {
+                return self.on_main(kResultFalse, |st| f(&mut st.raised));
             }
+            let answer = f(&mut self.elsewhere.lock());
+            self.woken(answer)
+        })
+    }
+
+    /// Queues `event`, from any thread but a realtime one.
+    fn command(&self, event: HostEvent) -> tresult {
+        self.record(|raised| {
+            raised.push(&self.shared, event);
             kResultOk
         })
     }
 
+    /// Raises `bits`, from any thread but a realtime one.
+    fn raise(&self, word: Word, bits: u32) -> tresult {
+        let raise = || {
+            self.wake(self.shared.raise_bits(word, bits));
+            kResultOk
+        };
+        self.off_realtime(|| {
+            if self.shared.main.is_current() {
+                // Inside the state for the wake, as `on_main`.
+                return self
+                    .state
+                    .with(&self.shared, |_| raise())
+                    .unwrap_or(kResultFalse);
+            }
+            raise()
+        })
+    }
+
+    /// `answer`, after a wake when it is `kResultOk`.
+    fn woken(&self, answer: tresult) -> tresult {
+        if answer == kResultOk {
+            self.wake(self.shared.wake_due());
+        }
+        answer
+    }
+
     fn offered(&self, flag: HostExtensions) -> bool {
         self.extensions.contains(flag)
+    }
+
+    /// Whether the app is setting `id` right now, on this thread.
+    fn is_setting(&self, id: u32) -> bool {
+        self.shared.is_main_context()
+            && self.state.with(&self.shared, |st| st.setting.get()) == Some(Some(id))
     }
 
     fn wake(&self, due: bool) {
@@ -1104,25 +1156,26 @@ impl Class for Handler {
 
 impl IComponentHandlerTrait for Handler {
     unsafe fn beginEdit(&self, id: ParamID) -> tresult {
-        let Some(id) = param_id(id) else {
-            return kInvalidArgument;
-        };
-        self.on_main_or_later(move |shared, st| {
-            st.push(shared, HostEvent::BeginEdit(id));
-            kResultOk
-        })
+        match param_id(id) {
+            Some(id) => self.command(HostEvent::BeginEdit(id)),
+            None => kInvalidArgument,
+        }
     }
 
     unsafe fn performEdit(&self, id: ParamID, value: ParamValue) -> tresult {
         if param_id(id).is_none() {
             return kInvalidArgument;
         }
-        self.on_main_or_later(move |shared, st| {
-            if st.setting.get() == Some(id) {
-                // The controller echoing the app's own `set_value`: not an edit, so nothing is lost.
-                return kResultOk;
+        if self.is_setting(id) {
+            // The controller echoing the app's own `set_value`: not an edit, so nothing is lost.
+            return kResultOk;
+        }
+        self.record(|raised| {
+            if raised.edit(&self.shared, id, value) {
+                kResultOk
+            } else {
+                kInvalidArgument
             }
-            st.perform(shared, id, value)
         })
     }
 
@@ -1130,9 +1183,9 @@ impl IComponentHandlerTrait for Handler {
         let Some(pid) = param_id(id) else {
             return kInvalidArgument;
         };
-        self.on_main_or_later(move |shared, st| {
-            let last = st.last(id).and_then(Normalized::new);
-            st.push(shared, HostEvent::EndEdit { id: pid, last });
+        self.record(|raised| {
+            let last = raised.last(id).and_then(Normalized::new);
+            raised.push(&self.shared, HostEvent::EndEdit { id: pid, last });
             kResultOk
         })
     }
@@ -1160,20 +1213,16 @@ impl IComponentHandler2Trait for Handler {
         if !self.offered(HostExtensions::COMPONENT_HANDLER_2) {
             return kNotImplemented;
         }
-        let name = if name.is_null() {
-            c"editor"
-        } else {
-            // SAFETY: non-null, NUL-terminated by the header's contract.
-            unsafe { CStr::from_ptr(name) }
-        };
-        if self.shared.is_realtime() {
-            self.shared.refuse_thread();
-            return kResultFalse;
-        }
-        let name = name.to_string_lossy().into_owned();
-        self.on_main_or_later(move |shared, st| {
-            st.push(shared, HostEvent::OpenEditor { name });
-            kResultOk
+        self.off_realtime(|| {
+            let name = if name.is_null() {
+                "editor".to_owned()
+            } else {
+                // SAFETY: non-null, NUL-terminated by the header's contract.
+                unsafe { CStr::from_ptr(name) }
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            self.command(HostEvent::OpenEditor { name })
         })
     }
 
@@ -1181,20 +1230,14 @@ impl IComponentHandler2Trait for Handler {
         if !self.offered(HostExtensions::COMPONENT_HANDLER_2) {
             return kNotImplemented;
         }
-        self.on_main_or_later(|shared, st| {
-            st.push(shared, HostEvent::StartGroupEdit);
-            kResultOk
-        })
+        self.command(HostEvent::StartGroupEdit)
     }
 
     unsafe fn finishGroupEdit(&self) -> tresult {
         if !self.offered(HostExtensions::COMPONENT_HANDLER_2) {
             return kNotImplemented;
         }
-        self.on_main_or_later(|shared, st| {
-            st.push(shared, HostEvent::FinishGroupEdit);
-            kResultOk
-        })
+        self.command(HostEvent::FinishGroupEdit)
     }
 }
 
@@ -1274,7 +1317,7 @@ impl IComponentHandlerBusActivationTrait for Handler {
             let Ok(index) = u32::try_from(index) else {
                 return kInvalidArgument;
             };
-            st.push(
+            st.raised.push(
                 &self.shared,
                 HostEvent::RequestBusActivation {
                     media,
@@ -1319,7 +1362,7 @@ impl IProgressTrait for Handler {
             let kind = ProgressKind::from(kind);
             // SAFETY: non-null, the plugin's.
             unsafe { out_id.write(id) };
-            st.push(
+            st.raised.push(
                 &self.shared,
                 HostEvent::ProgressStart {
                     id,
@@ -1337,7 +1380,8 @@ impl IProgressTrait for Handler {
         }
         self.on_main(kResultFalse, |st| match Normalized::new(value) {
             Some(value) => {
-                st.push(&self.shared, HostEvent::ProgressUpdate { id, value });
+                st.raised
+                    .push(&self.shared, HostEvent::ProgressUpdate { id, value });
                 kResultOk
             }
             None => {
@@ -1352,7 +1396,8 @@ impl IProgressTrait for Handler {
             return kNotImplemented;
         }
         self.on_main(kResultFalse, |st| {
-            st.push(&self.shared, HostEvent::ProgressFinish { id });
+            st.raised
+                .push(&self.shared, HostEvent::ProgressFinish { id });
             kResultOk
         })
     }
@@ -1408,7 +1453,8 @@ impl IUnitHandlerTrait for Handler {
                     Err(_) => return kInvalidArgument,
                 },
             };
-            st.push(&self.shared, HostEvent::ProgramListChange { list, program });
+            st.raised
+                .push(&self.shared, HostEvent::ProgramListChange { list, program });
             let due = self
                 .shared
                 .raise_bits(Word::Changed, Changed::PROGRAM_LIST.bits());

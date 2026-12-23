@@ -241,16 +241,16 @@ fn audio_ports_activation_passes_the_arguments_and_the_plugin_may_refuse() {
     let calls = lib.of_kind(kind::SET_ACTIVE);
     assert_eq!(calls.len(), 1);
     assert_eq!(&calls[0].i[..4], &[0, 0, 0, 32]);
-    assert!(!ports.is_active(Direction::Output, 0));
     let refused = ports
-        .set_active(Direction::Input, 1, true, SampleSize::Unspecified)
+        .set_active(Direction::Input, 1, false, SampleSize::Unspecified)
         .unwrap_err();
     assert_eq!(refused.kind(), ErrorKind::Refused);
     assert_eq!(lib.of_kind(kind::SET_ACTIVE)[0].i[3], 0, "unspecified is 0");
-    assert!(
-        ports.is_active(Direction::Input, 1),
-        "a refusal switches nothing"
-    );
+    // The plugin refuses this one too, and the port is on already.
+    ports
+        .set_active(Direction::Input, 1, true, SampleSize::F32)
+        .unwrap();
+    assert_eq!(lib.of_kind(kind::SET_ACTIVE).len(), 1);
 }
 
 #[test]

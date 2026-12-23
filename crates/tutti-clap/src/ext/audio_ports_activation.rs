@@ -90,6 +90,17 @@ pub(crate) enum Record<'a> {
     },
 }
 
+impl Record<'_> {
+    /// Whether the record has the port on.
+    fn is_on(&self, direction: Direction, port_index: u32) -> bool {
+        match self {
+            Record::None => false,
+            Record::Instance(shared) => !shared.ports_off.lock().is_off(direction, port_index),
+            Record::Activation { flags, .. } => flags.is_active(direction, port_index as usize),
+        }
+    }
+}
+
 impl<'a, C> PluginAudioPortsActivation<'a, C> {
     pub(crate) fn new(
         plugin: PluginPtr,
@@ -147,6 +158,8 @@ impl<'a, C> PluginAudioPortsActivation<'a, C> {
                 Record::Activation { flags, .. } => flags.switch(direction, port_index, is_active),
             }
             Ok(())
+        } else if is_active && self.record.is_on(direction, port_index) {
+            Ok(())
         } else {
             Err(static_error!(
                 ErrorKind::Refused,
@@ -176,20 +189,6 @@ impl<C: crate::plugin::Main> PluginAudioPortsActivation<'_, C> {
 }
 
 impl PluginAudioPortsActivation<'_, Inactive> {
-    /// Whether the port is active, as the binding records it: CLAP has no call that reads it. Every port is, until
-    /// [`set_active`](Self::set_active) switches it off.
-    ///
-    /// A plugin may answer false to a port that is switched on while it is active already. That refusal changes
-    /// nothing, and this tells it from one that does.
-    #[must_use]
-    pub fn is_active(&self, direction: Direction, port_index: u32) -> bool {
-        match &self.record {
-            Record::Instance(shared) => !shared.ports_off.lock().is_off(direction, port_index),
-            // An inactive plugin's view records in the instance.
-            Record::None | Record::Activation { .. } => true,
-        }
-    }
-
     /// Activates or deactivates a port while the plugin is deactivated (`[main-thread]`).
     ///
     /// The binding records what the plugin accepts. A block of the next activation carries buffers for the
@@ -203,7 +202,8 @@ impl PluginAudioPortsActivation<'_, Inactive> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin returns false: it failed, or the arguments are invalid;
+    /// [`ErrorKind::Refused`] when the plugin returns false: it failed, or the arguments are invalid. A false for a port
+    /// switched on that is on already is no error, since the port is as asked: some plugins answer false to every call.
     /// [`ErrorKind::Malformed`] when the plugin has no `set_active`.
     pub fn set_active(
         &self,

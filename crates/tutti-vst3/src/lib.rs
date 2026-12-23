@@ -385,8 +385,7 @@
 //! one, as other hosts take them: a JUCE plugin on Linux with no editor open runs its messages on a thread of its
 //! own, and tells its latency changes and edits from there. A restart and a dirty state are notices at once. An edit or
 //! a command waits, in order, for the main thread's next [`host_events`](Plugin::host_events) or
-//! [`take_edits`](Plugin::take_edits), and is answered `kResultOk` before it is looked at. From `process` they are
-//! refused and counted.
+//! [`take_edits`](Plugin::take_edits), within the same capacities. From `process` they are refused and counted.
 //!
 //! The other exceptions are the calls VST 3 puts on the audio thread (the data-exchange
 //! `lockBlock` and `freeBlock`, answered on the thread that holds the role) and a view's `resizeView`, which
