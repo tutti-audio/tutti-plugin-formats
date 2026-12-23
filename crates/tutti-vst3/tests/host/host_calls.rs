@@ -166,6 +166,52 @@ fn the_command_queue_keeps_its_capacity_and_counts_what_it_drops() {
 }
 
 #[test]
+fn a_full_queue_takes_the_ends_of_the_starts_it_took_and_loses_the_others() {
+    let lib = Lib::new();
+    let host = Host::new(marker(), "tests")
+        .unwrap()
+        .with_extensions(HostExtensions::COMPONENT_HANDLER_2)
+        .with_command_capacity(2);
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    let id = ParamId::new(1);
+    lib.host_call(host_call::START_GROUP_EDIT, 0, 0.0);
+    lib.host_call(host_call::BEGIN_EDIT, 1, 0.0);
+    // No room for this start, so its end is lost with it, though there is room for it by then.
+    lib.host_call(host_call::BEGIN_EDIT, 2, 0.0);
+    // One start is ended from another thread.
+    lib.host_call_elsewhere(host_call::END_EDIT, 1, 0.0);
+    lib.host_call(host_call::FINISH_GROUP_EDIT, 0, 0.0);
+    assert_eq!(plugin.counts().host_events_lost, Losses::lost(1));
+    assert_eq!(
+        events(&mut plugin),
+        [
+            HostEvent::StartGroupEdit,
+            HostEvent::BeginEdit(id),
+            HostEvent::EndEdit { id, last: None },
+            HostEvent::FinishGroupEdit,
+        ]
+    );
+    lib.host_call(host_call::END_EDIT, 2, 0.0);
+    assert!(events(&mut plugin).is_empty());
+    assert_eq!(plugin.counts().host_events_lost, Losses::lost(2));
+}
+
+#[test]
+fn a_gesture_begun_on_another_thread_and_ended_on_main_keeps_its_order() {
+    let (lib, mut plugin) = plain();
+    let id = ParamId::new(GAIN);
+    lib.host_call_elsewhere(host_call::BEGIN_EDIT, i64::from(GAIN), 0.0);
+    lib.host_call(host_call::END_EDIT, i64::from(GAIN), 0.0);
+    assert_eq!(
+        events(&mut plugin),
+        [
+            HostEvent::BeginEdit(id),
+            HostEvent::EndEdit { id, last: None }
+        ]
+    );
+}
+
+#[test]
 fn a_command_capacity_of_zero_keeps_no_command_and_counts_every_one() {
     let lib = Lib::new();
     let host = Host::new(marker(), "tests")

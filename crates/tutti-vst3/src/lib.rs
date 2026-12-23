@@ -492,7 +492,9 @@
 //!   parameter gesture's `BeginEdit` and `EndEdit`, a request to open the editor, a bus activation, a
 //!   progress, a program list change). They go in a bounded queue of
 //!   [`Host::command_capacity`] slots; a command made while it is full is
-//!   **lost**, counted in [`Counts::host_events_lost`], never waited on.
+//!   **lost**, counted in [`Counts::host_events_lost`], never waited on. An end (`EndEdit`,
+//!   `FinishGroupEdit`, `ProgressFinish`) is lost only with its start: a full queue still takes the end of what it
+//!   took the start of.
 //! - **Edits** ([`Plugin::take_edits`]): the latest value of each parameter the plugin's
 //!   editor changed (`performEdit`), one per parameter id, so many intermediate values are one. They go in a
 //!   carrier with a slot per parameter of the plugin plus [`Host::edit_capacity`]

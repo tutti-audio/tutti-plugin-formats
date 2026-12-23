@@ -116,6 +116,8 @@ impl Host {
     ///
     /// A command made while the queue is full is lost and counted in
     /// [`Counts::host_events_lost`](crate::Counts::host_events_lost); with `0` every command is.
+    /// The end of a gesture, a group edit or a progress goes the way of its start: a full queue takes it when it took
+    /// the start, and loses it when it lost the start.
     #[must_use]
     pub fn with_command_capacity(mut self, capacity: usize) -> Host {
         self.command_capacity = capacity;

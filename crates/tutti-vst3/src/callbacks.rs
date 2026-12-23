@@ -890,14 +890,57 @@ impl IHostApplicationTrait for FactoryContext {
 
 // ---- the component handler ----
 
-/// The commands and edits a plugin gave the component handler, until they are taken.
+/// Something the plugin starts and later ends, by a command each.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Span {
+    /// `beginEdit` to `endEdit` of a parameter.
+    Gesture(ParamId),
+    /// `startGroupEdit` to `finishGroupEdit`.
+    Group,
+    /// `IProgress::start` to `finish`.
+    Progress(u64),
+}
+
+/// Which side of a [`Span`] a command is.
+enum Side {
+    Start(Span),
+    End(Span),
+    /// A command on its own.
+    Neither,
+}
+
+fn side(event: &HostEvent) -> Side {
+    match *event {
+        HostEvent::BeginEdit(id) => Side::Start(Span::Gesture(id)),
+        HostEvent::EndEdit { id, .. } => Side::End(Span::Gesture(id)),
+        HostEvent::StartGroupEdit => Side::Start(Span::Group),
+        HostEvent::FinishGroupEdit => Side::End(Span::Group),
+        HostEvent::ProgressStart { id, .. } => Side::Start(Span::Progress(id)),
+        HostEvent::ProgressFinish { id } => Side::End(Span::Progress(id)),
+        _ => Side::Neither,
+    }
+}
+
+/// An edited value not yet taken.
+#[derive(Clone, Copy)]
+struct Edited {
+    value: f64,
+    /// Whether a take gives it. An edit from another thread of the plugin's is not ready until the commands before it
+    /// can have been read.
+    ready: bool,
+}
+
+/// The commands and edits a plugin gave the component handler, from any thread, until they are taken.
 pub(crate) struct Raised {
     commands: VecDeque<HostEvent>,
-    /// The commands the queue holds: a command past it is lost (`0` loses every one).
+    /// The commands the queue takes: a command past it is lost (`0` loses every one), but for the end of a span whose
+    /// start it took.
     command_limit: usize,
+    /// The spans started and not ended, and whether the queue took the start.
+    open: HashMap<Span, bool>,
     /// The edit carrier: the latest value per parameter id the table has a slot for.
     edit_ids: Vec<u32>,
-    edit_values: Vec<Option<f64>>,
+    edit_values: Vec<Option<Edited>>,
     edit_limit: usize,
 }
 
@@ -907,6 +950,7 @@ impl Raised {
         Self {
             commands: VecDeque::with_capacity(commands),
             command_limit: commands,
+            open: HashMap::new(),
             edit_ids: Vec::with_capacity(slack),
             edit_values: Vec::with_capacity(slack),
             edit_limit: slack,
@@ -914,7 +958,7 @@ impl Raised {
     }
 
     /// Replaces the edit carrier's table with `ids`, sorted, and `slack` spare slots.
-    fn reset_edit_ids(&mut self, ids: &[u32], slack: usize) {
+    pub(crate) fn reset_edit_ids(&mut self, ids: &[u32], slack: usize) {
         let limit = ids.len() + slack;
         let mut table = Vec::with_capacity(limit);
         table.extend_from_slice(ids);
@@ -925,23 +969,38 @@ impl Raised {
         self.edit_limit = limit;
     }
 
-    /// Queues `event`, or counts it lost.
+    /// Queues `event`, or counts it lost. The end of a span goes the way of its start: taken past the limit when the
+    /// queue took the start, lost when it lost it.
     fn push(&mut self, shared: &Shared, event: HostEvent) {
-        if self.commands.len() >= self.command_limit {
-            shared.commands_lost.add(Losses::lost(1));
-        } else {
+        let room = self.commands.len() < self.command_limit;
+        let takes = match side(&event) {
+            Side::Start(span) => {
+                let taken = self.open.entry(span).or_default();
+                *taken |= room;
+                room
+            }
+            Side::End(span) => self.open.remove(&span).unwrap_or(room),
+            Side::Neither => room,
+        };
+        if takes {
             self.commands.push_back(event);
+        } else {
+            shared.commands_lost.add(Losses::lost(1));
         }
     }
 
     /// Records an edit of `id`; `false`, counted, for a value out of range or an id the carrier has no slot for.
     fn edit(&mut self, shared: &Shared, id: u32, value: f64) -> bool {
         let in_range = (0.0..=1.0).contains(&value);
+        let edited = Some(Edited {
+            value,
+            ready: shared.main.is_current(),
+        });
         match self.edit_ids.binary_search(&id) {
-            Ok(at) if in_range => self.edit_values[at] = Some(value),
+            Ok(at) if in_range => self.edit_values[at] = edited,
             Err(at) if in_range && self.edit_ids.len() < self.edit_limit => {
                 self.edit_ids.insert(at, id);
-                self.edit_values.insert(at, Some(value));
+                self.edit_values.insert(at, edited);
             }
             _ => {
                 shared.edits_lost.add(Losses::refused(1));
@@ -953,29 +1012,38 @@ impl Raised {
 
     /// The value of `id` not yet taken.
     fn last(&self, id: u32) -> Option<f64> {
-        self.edit_ids
-            .binary_search(&id)
-            .ok()
-            .and_then(|at| self.edit_values[at])
+        let at = self.edit_ids.binary_search(&id).ok()?;
+        self.edit_values[at].map(|edited| edited.value)
     }
 
-    /// The edits since the last take, as `(id, value)`, cleared.
-    fn take_edits(&mut self) -> Vec<(u32, f64)> {
+    /// The oldest queued command, removed from the queue.
+    pub(crate) fn pop_command(&mut self) -> Option<HostEvent> {
+        self.make_ready();
+        self.commands.pop_front()
+    }
+
+    /// The ready edits since the last take, as `(id, value)`, cleared. The others wait for the commands before them,
+    /// which the next [`pop_command`](Self::pop_command) gives.
+    pub(crate) fn take_edits(&mut self) -> Vec<(u32, f64)> {
         let mut out = Vec::new();
         for (id, value) in self.edit_ids.iter().zip(self.edit_values.iter_mut()) {
-            if let Some(v) = value.take() {
-                out.push((*id, v));
+            if let Some(edited) = value.take_if(|edited| edited.ready) {
+                out.push((*id, edited.value));
             }
         }
+        self.make_ready();
         out
+    }
+
+    fn make_ready(&mut self) {
+        for edited in self.edit_values.iter_mut().flatten() {
+            edited.ready = true;
+        }
     }
 }
 
 /// What only the main thread touches of a handler.
 pub(crate) struct MainState {
-    raised: Raised,
-    /// What the plugin's other threads raised since the last [`catch_up`](Self::catch_up).
-    elsewhere: Arc<Mutex<Raised>>,
     /// The parameter the app's own `set_value` is setting, while it runs: a `performEdit` of that parameter then
     /// is the controller echoing it. An edit of another parameter (a dependent one the controller moved) is
     /// the plugin's own and is recorded.
@@ -990,10 +1058,8 @@ pub(crate) struct MainState {
 }
 
 impl MainState {
-    pub(crate) fn new(commands: usize, slack: usize) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            raised: Raised::new(commands, slack),
-            elsewhere: Arc::new(Mutex::new_initialized(Raised::new(commands, slack))),
             setting: Cell::new(None),
             next_progress: 1,
             view: 0,
@@ -1001,45 +1067,13 @@ impl MainState {
             menus: crate::menu::Registry::default(),
         }
     }
-
-    /// Gives the edit carriers a slot for each of `ids`, sorted, and `slack` spare ones.
-    pub(crate) fn reset_edit_ids(&mut self, ids: &[u32], slack: usize) {
-        self.raised.reset_edit_ids(ids, slack);
-        self.elsewhere.lock().reset_edit_ids(ids, slack);
-    }
-
-    /// Where the handler records what other threads raise.
-    pub(crate) fn elsewhere(&self) -> Arc<Mutex<Raised>> {
-        Arc::clone(&self.elsewhere)
-    }
-
-    /// Takes over what the plugin's other threads raised.
-    pub(crate) fn catch_up(&mut self, shared: &Shared) {
-        let mut elsewhere = self.elsewhere.lock();
-        while let Some(event) = elsewhere.commands.pop_front() {
-            self.raised.push(shared, event);
-        }
-        for (id, value) in elsewhere.take_edits() {
-            self.raised.edit(shared, id, value);
-        }
-    }
-
-    pub(crate) fn take_edits(&mut self) -> Vec<(u32, f64)> {
-        self.raised.take_edits()
-    }
-
-    /// The oldest queued command, removed from the queue.
-    pub(crate) fn pop_command(&mut self) -> Option<HostEvent> {
-        self.raised.commands.pop_front()
-    }
 }
 
 pub(crate) struct Handler {
     shared: Arc<Shared>,
     extensions: HostExtensions,
     pub(crate) state: Arc<MainCell<MainState>>,
-    /// [`MainState::elsewhere`].
-    elsewhere: Arc<Mutex<Raised>>,
+    pub(crate) raised: Mutex<Raised>,
 }
 
 impl Handler {
@@ -1047,13 +1081,14 @@ impl Handler {
         shared: Arc<Shared>,
         extensions: HostExtensions,
         state: Arc<MainCell<MainState>>,
-        elsewhere: Arc<Mutex<Raised>>,
+        commands: usize,
+        slack: usize,
     ) -> Self {
         Self {
             shared,
             extensions,
             state,
-            elsewhere,
+            raised: Mutex::new_initialized(Raised::new(commands, slack)),
         }
     }
 
@@ -1079,13 +1114,13 @@ impl Handler {
         })
     }
 
-    /// Runs `f` on what the calling thread raises into, and wakes the app when it answers `kResultOk`.
+    /// Runs `f` on what the plugin raised, from any thread but a realtime one, and wakes the app when it answers `kResultOk`.
     fn record(&self, f: impl FnOnce(&mut Raised) -> tresult) -> tresult {
         self.off_realtime(|| {
             if self.shared.main.is_current() {
-                return self.on_main(kResultFalse, |st| f(&mut st.raised));
+                return self.on_main(kResultFalse, |_| f(&mut self.raised.lock()));
             }
-            let answer = f(&mut self.elsewhere.lock());
+            let answer = f(&mut self.raised.lock());
             self.woken(answer)
         })
     }
@@ -1303,7 +1338,7 @@ impl IComponentHandlerBusActivationTrait for Handler {
         if !self.offered(HostExtensions::BUS_ACTIVATION) {
             return kNotImplemented;
         }
-        self.on_main(kResultFalse, |st| {
+        self.on_main(kResultFalse, |_| {
             let media = match media {
                 0 => MediaType::Audio,
                 1 => MediaType::Event,
@@ -1317,7 +1352,7 @@ impl IComponentHandlerBusActivationTrait for Handler {
             let Ok(index) = u32::try_from(index) else {
                 return kInvalidArgument;
             };
-            st.raised.push(
+            self.raised.lock().push(
                 &self.shared,
                 HostEvent::RequestBusActivation {
                     media,
@@ -1362,7 +1397,7 @@ impl IProgressTrait for Handler {
             let kind = ProgressKind::from(kind);
             // SAFETY: non-null, the plugin's.
             unsafe { out_id.write(id) };
-            st.raised.push(
+            self.raised.lock().push(
                 &self.shared,
                 HostEvent::ProgressStart {
                     id,
@@ -1378,9 +1413,10 @@ impl IProgressTrait for Handler {
         if !self.offered(HostExtensions::PROGRESS) {
             return kNotImplemented;
         }
-        self.on_main(kResultFalse, |st| match Normalized::new(value) {
+        self.on_main(kResultFalse, |_| match Normalized::new(value) {
             Some(value) => {
-                st.raised
+                self.raised
+                    .lock()
                     .push(&self.shared, HostEvent::ProgressUpdate { id, value });
                 kResultOk
             }
@@ -1395,8 +1431,9 @@ impl IProgressTrait for Handler {
         if !self.offered(HostExtensions::PROGRESS) {
             return kNotImplemented;
         }
-        self.on_main(kResultFalse, |st| {
-            st.raised
+        self.on_main(kResultFalse, |_| {
+            self.raised
+                .lock()
                 .push(&self.shared, HostEvent::ProgressFinish { id });
             kResultOk
         })
@@ -1442,7 +1479,7 @@ impl IUnitHandlerTrait for Handler {
         if !self.offered(HostExtensions::UNIT_HANDLER) {
             return kNotImplemented;
         }
-        self.on_main(kResultFalse, |st| {
+        self.on_main(kResultFalse, |_| {
             let Some(list) = ProgramListId::new(list) else {
                 return kInvalidArgument;
             };
@@ -1453,7 +1490,8 @@ impl IUnitHandlerTrait for Handler {
                     Err(_) => return kInvalidArgument,
                 },
             };
-            st.raised
+            self.raised
+                .lock()
                 .push(&self.shared, HostEvent::ProgramListChange { list, program });
             let due = self
                 .shared

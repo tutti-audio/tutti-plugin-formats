@@ -279,7 +279,7 @@ struct Inner {
     // Dropped after `destroy`: the plugin may call the host until then.
     _context: Box<dyn ContextObject>,
     exchange: Arc<Exchange>,
-    _handler: ComWrapper<Handler>,
+    handler: ComWrapper<Handler>,
     // Last: the library stays loaded until the plugin is gone.
     module: Module,
 }
@@ -393,8 +393,7 @@ pub(crate) fn create(
     let mut separate =
         read(unsafe { component.getControllerClassId(&mut controller_class) }) == Reading::Ok;
 
-    let mut main_state = MainState::new(host.command_capacity, host.edit_capacity);
-    let elsewhere = main_state.elsewhere();
+    let mut main_state = MainState::new();
     main_state.menu_host = host.context_menu.clone();
     let state = Arc::new(MainCell::new(factory.main.thread(), main_state));
     #[cfg(target_os = "linux")]
@@ -442,7 +441,8 @@ pub(crate) fn create(
         Arc::clone(&shared),
         host.extensions,
         Arc::clone(&state),
-        elsewhere,
+        host.command_capacity,
+        host.edit_capacity,
     ));
     let context_unknown = context
         .unknown()
@@ -489,7 +489,7 @@ pub(crate) fn create(
         bound: None,
         _context: context,
         exchange,
-        _handler: handler,
+        handler,
         module: factory.module.clone(),
     });
     if let Err(error) = inner.finish_creation(factory, separate, &controller_class, host) {
@@ -563,10 +563,12 @@ impl Inner {
         }
         if let Some(controller) = &self.controller {
             let ids = read_param_ids(&controller.ptr)?;
-            self.state
-                .with(&self.shared, |s| s.reset_edit_ids(&ids, host.edit_capacity));
+            self.handler
+                .raised
+                .lock()
+                .reset_edit_ids(&ids, host.edit_capacity);
             if let Some(handler) = self
-                ._handler
+                .handler
                 .as_com_ref::<tutti_vst3_sys::Steinberg::Vst::IComponentHandler>()
             {
                 // SAFETY: `[UI-thread & Initialized]`; the handler outlives the controller's use of it
@@ -973,9 +975,8 @@ impl<S: State> Plugin<S> {
         std::iter::from_fn(move || {
             inner
                 .state
-                .with_main(&inner.shared, inner.main, |state| {
-                    state.catch_up(&inner.shared);
-                    state.pop_command()
+                .with_main(&inner.shared, inner.main, |_| {
+                    inner.handler.raised.lock().pop_command()
                 })
                 .flatten()
         })
@@ -1004,14 +1005,11 @@ impl<S: State> Plugin<S> {
     /// ```
     pub fn take_edits(&mut self) -> Edits<'_> {
         self.inner.shared.begin_drain();
-        let items = self
-            .inner
+        let inner = &self.inner;
+        let items = inner
             .state
-            .with_main(&self.inner.shared, self.inner.main, |state| {
-                let edits = state.take_edits();
-                // After the take: these edits wait for the commands before them, which the next `host_events` gives.
-                state.catch_up(&self.inner.shared);
-                edits
+            .with_main(&inner.shared, inner.main, |_| {
+                inner.handler.raised.lock().take_edits()
             })
             .unwrap_or_default();
         Edits {
@@ -1112,7 +1110,9 @@ pub struct Counts {
     /// Calls refused because the app held the state they need, or because they were re-entrant: the call
     /// answered the interface's refusal.
     pub busy_calls: u64,
-    /// The commands the queue could not take. Context menus have a count of their own
+    /// The commands the queue could not take: an end ([`EndEdit`](crate::HostEvent::EndEdit),
+    /// [`FinishGroupEdit`](crate::HostEvent::FinishGroupEdit), [`ProgressFinish`](crate::HostEvent::ProgressFinish))
+    /// is lost only with its start. Context menus have a count of their own
     /// ([`menus_lost`](Self::menus_lost)).
     pub host_events_lost: Losses,
     /// The context menus and menu items refused at the caps ([`MAX_MENUS`](crate::MAX_MENUS)
