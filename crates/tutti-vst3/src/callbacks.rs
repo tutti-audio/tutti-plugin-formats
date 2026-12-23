@@ -971,6 +971,33 @@ impl MainState {
             .and_then(|at| self.edit_values[at])
     }
 
+    /// Makes the calls that came from other threads since the last time.
+    pub(crate) fn catch_up(&mut self, shared: &Shared) {
+        for call in shared.take_elsewhere() {
+            call(shared, self);
+        }
+    }
+
+    /// Queues `event`, or counts it lost.
+    fn push(&mut self, shared: &Shared, event: HostEvent) {
+        if self.commands.len() >= self.command_limit {
+            shared.commands_lost.add(Losses::lost(1));
+        } else {
+            self.commands.push_back(event);
+            shared.wake();
+        }
+    }
+
+    /// `performEdit`, of an id and a value not yet checked.
+    fn perform(&mut self, shared: &Shared, id: u32, value: f64) -> tresult {
+        if !(0.0..=1.0).contains(&value) || !self.edit(id, value) {
+            shared.edits_lost.add(Losses::refused(1));
+            return kInvalidArgument;
+        }
+        shared.wake();
+        kResultOk
+    }
+
     /// The edits since the last take, as `(id, value)`, cleared.
     pub(crate) fn take_edits(&mut self) -> Vec<(u32, f64)> {
         let mut out = Vec::new();
@@ -1014,13 +1041,41 @@ impl Handler {
         })
     }
 
-    fn push(&self, st: &mut MainState, event: HostEvent) {
-        if st.commands.len() >= st.command_limit {
-            self.shared.commands_lost.add(Losses::lost(1));
-        } else {
-            st.commands.push_back(event);
-            self.wake(self.shared.wake_due());
+    /// Runs `f` as [`on_main`](Self::on_main) does, or from another thread of the plugin's at the main thread's next
+    /// drain, answering `kResultOk` before it ran. The header asks for the UI thread, and a JUCE plugin with no editor
+    /// open on Linux calls from a thread it runs its messages on. A realtime thread is refused.
+    fn on_main_or_later(
+        &self,
+        f: impl FnOnce(&Shared, &mut MainState) -> tresult + Send + 'static,
+    ) -> tresult {
+        let shared = &*self.shared;
+        if shared.is_elsewhere() {
+            return shared.guarded(kResultFalse, || {
+                let left = shared.leave(Box::new(|shared, st| {
+                    f(shared, st);
+                }));
+                if !left {
+                    return kResultFalse;
+                }
+                shared.wake();
+                kResultOk
+            });
         }
+        self.on_main(kResultFalse, |st| f(shared, st))
+    }
+
+    /// Raises `bits`, from any thread but a realtime one.
+    fn raise(&self, word: Word, bits: u32) -> tresult {
+        self.shared.guarded(kResultFalse, || {
+            if self.shared.is_realtime() {
+                self.shared.refuse_thread();
+                return kResultFalse;
+            }
+            if self.shared.raise_bits(word, bits) {
+                self.shared.notify();
+            }
+            kResultOk
+        })
     }
 
     fn offered(&self, flag: HostExtensions) -> bool {
@@ -1049,53 +1104,44 @@ impl Class for Handler {
 
 impl IComponentHandlerTrait for Handler {
     unsafe fn beginEdit(&self, id: ParamID) -> tresult {
-        self.on_main(kResultFalse, |st| match param_id(id) {
-            Some(id) => {
-                self.push(st, HostEvent::BeginEdit(id));
-                kResultOk
-            }
-            None => kInvalidArgument,
+        let Some(id) = param_id(id) else {
+            return kInvalidArgument;
+        };
+        self.on_main_or_later(move |shared, st| {
+            st.push(shared, HostEvent::BeginEdit(id));
+            kResultOk
         })
     }
 
     unsafe fn performEdit(&self, id: ParamID, value: ParamValue) -> tresult {
-        self.on_main(kResultFalse, |st| {
+        if param_id(id).is_none() {
+            return kInvalidArgument;
+        }
+        self.on_main_or_later(move |shared, st| {
             if st.setting.get() == Some(id) {
                 // The controller echoing the app's own `set_value`: not an edit, so nothing is lost.
                 return kResultOk;
             }
-            let Some(_) = param_id(id) else {
-                return kInvalidArgument;
-            };
-            if !(0.0..=1.0).contains(&value) || !st.edit(id, value) {
-                self.shared.edits_lost.add(Losses::refused(1));
-                return kInvalidArgument;
-            }
-            self.wake(self.shared.wake_due());
-            kResultOk
+            st.perform(shared, id, value)
         })
     }
 
     unsafe fn endEdit(&self, id: ParamID) -> tresult {
-        self.on_main(kResultFalse, |st| match param_id(id) {
-            Some(pid) => {
-                let last = st.last(id).and_then(Normalized::new);
-                self.push(st, HostEvent::EndEdit { id: pid, last });
-                kResultOk
-            }
-            None => kInvalidArgument,
+        let Some(pid) = param_id(id) else {
+            return kInvalidArgument;
+        };
+        self.on_main_or_later(move |shared, st| {
+            let last = st.last(id).and_then(Normalized::new);
+            st.push(shared, HostEvent::EndEdit { id: pid, last });
+            kResultOk
         })
     }
 
     unsafe fn restartComponent(&self, flags: int32) -> tresult {
-        self.on_main(kResultFalse, |_| {
-            let due = self.shared.raise_bits(
-                Word::Restart,
-                RestartFlags::from_bits_retain(flags as u32).bits(),
-            );
-            self.wake(due);
-            kResultOk
-        })
+        self.raise(
+            Word::Restart,
+            RestartFlags::from_bits_retain(flags as u32).bits(),
+        )
     }
 }
 
@@ -1104,31 +1150,29 @@ impl IComponentHandler2Trait for Handler {
         if !self.offered(HostExtensions::COMPONENT_HANDLER_2) {
             return kNotImplemented;
         }
-        self.on_main(kResultFalse, |_| {
-            if state != 0 {
-                let due = self
-                    .shared
-                    .raise_bits(Word::Changed, Changed::STATE_DIRTY.bits());
-                self.wake(due);
-            }
-            kResultOk
-        })
+        if state == 0 {
+            return kResultOk;
+        }
+        self.raise(Word::Changed, Changed::STATE_DIRTY.bits())
     }
 
     unsafe fn requestOpenEditor(&self, name: FIDString) -> tresult {
         if !self.offered(HostExtensions::COMPONENT_HANDLER_2) {
             return kNotImplemented;
         }
-        self.on_main(kResultFalse, |st| {
-            let name = if name.is_null() {
-                "editor".to_owned()
-            } else {
-                // SAFETY: non-null, NUL-terminated by the header's contract.
-                unsafe { CStr::from_ptr(name) }
-                    .to_string_lossy()
-                    .into_owned()
-            };
-            self.push(st, HostEvent::OpenEditor { name });
+        let name = if name.is_null() {
+            c"editor"
+        } else {
+            // SAFETY: non-null, NUL-terminated by the header's contract.
+            unsafe { CStr::from_ptr(name) }
+        };
+        if self.shared.is_realtime() {
+            self.shared.refuse_thread();
+            return kResultFalse;
+        }
+        let name = name.to_string_lossy().into_owned();
+        self.on_main_or_later(move |shared, st| {
+            st.push(shared, HostEvent::OpenEditor { name });
             kResultOk
         })
     }
@@ -1137,8 +1181,8 @@ impl IComponentHandler2Trait for Handler {
         if !self.offered(HostExtensions::COMPONENT_HANDLER_2) {
             return kNotImplemented;
         }
-        self.on_main(kResultFalse, |st| {
-            self.push(st, HostEvent::StartGroupEdit);
+        self.on_main_or_later(|shared, st| {
+            st.push(shared, HostEvent::StartGroupEdit);
             kResultOk
         })
     }
@@ -1147,8 +1191,8 @@ impl IComponentHandler2Trait for Handler {
         if !self.offered(HostExtensions::COMPONENT_HANDLER_2) {
             return kNotImplemented;
         }
-        self.on_main(kResultFalse, |st| {
-            self.push(st, HostEvent::FinishGroupEdit);
+        self.on_main_or_later(|shared, st| {
+            st.push(shared, HostEvent::FinishGroupEdit);
             kResultOk
         })
     }
@@ -1230,8 +1274,8 @@ impl IComponentHandlerBusActivationTrait for Handler {
             let Ok(index) = u32::try_from(index) else {
                 return kInvalidArgument;
             };
-            self.push(
-                st,
+            st.push(
+                &self.shared,
                 HostEvent::RequestBusActivation {
                     media,
                     direction,
@@ -1275,8 +1319,8 @@ impl IProgressTrait for Handler {
             let kind = ProgressKind::from(kind);
             // SAFETY: non-null, the plugin's.
             unsafe { out_id.write(id) };
-            self.push(
-                st,
+            st.push(
+                &self.shared,
                 HostEvent::ProgressStart {
                     id,
                     kind,
@@ -1293,7 +1337,7 @@ impl IProgressTrait for Handler {
         }
         self.on_main(kResultFalse, |st| match Normalized::new(value) {
             Some(value) => {
-                self.push(st, HostEvent::ProgressUpdate { id, value });
+                st.push(&self.shared, HostEvent::ProgressUpdate { id, value });
                 kResultOk
             }
             None => {
@@ -1308,7 +1352,7 @@ impl IProgressTrait for Handler {
             return kNotImplemented;
         }
         self.on_main(kResultFalse, |st| {
-            self.push(st, HostEvent::ProgressFinish { id });
+            st.push(&self.shared, HostEvent::ProgressFinish { id });
             kResultOk
         })
     }
@@ -1364,7 +1408,7 @@ impl IUnitHandlerTrait for Handler {
                     Err(_) => return kInvalidArgument,
                 },
             };
-            self.push(st, HostEvent::ProgramListChange { list, program });
+            st.push(&self.shared, HostEvent::ProgramListChange { list, program });
             let due = self
                 .shared
                 .raise_bits(Word::Changed, Changed::PROGRAM_LIST.bits());

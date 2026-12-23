@@ -972,7 +972,10 @@ impl<S: State> Plugin<S> {
         std::iter::from_fn(move || {
             inner
                 .state
-                .with_main(&inner.shared, inner.main, MainState::pop_command)
+                .with_main(&inner.shared, inner.main, |state| {
+                    state.catch_up(&inner.shared);
+                    state.pop_command()
+                })
                 .flatten()
         })
     }
@@ -1003,7 +1006,12 @@ impl<S: State> Plugin<S> {
         let items = self
             .inner
             .state
-            .with_main(&self.inner.shared, self.inner.main, MainState::take_edits)
+            .with_main(&self.inner.shared, self.inner.main, |state| {
+                let edits = state.take_edits();
+                // After the take: the commands of these calls go before their edits, in the next `host_events`.
+                state.catch_up(&self.inner.shared);
+                edits
+            })
             .unwrap_or_default();
         Edits {
             items: items.into_iter(),

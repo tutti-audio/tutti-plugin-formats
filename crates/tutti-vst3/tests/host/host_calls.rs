@@ -442,14 +442,6 @@ fn a_call_from_another_thread_is_refused_counted_and_not_acted_on() {
             | HostExtensions::UNIT_HANDLER,
     );
     let calls = [
-        (host_call::HANDLER_RESTART, 1 << 2),
-        (host_call::BEGIN_EDIT, i64::from(GAIN)),
-        (host_call::PERFORM_EDIT, i64::from(GAIN)),
-        (host_call::END_EDIT, i64::from(GAIN)),
-        (host_call::SET_DIRTY, 1),
-        (host_call::REQUEST_OPEN_EDITOR, 0),
-        (host_call::START_GROUP_EDIT, 0),
-        (host_call::FINISH_GROUP_EDIT, 0),
         (host_call::REQUEST_BUS_ACTIVATION, 1 << 32),
         (host_call::PROGRESS_START, 0),
         (host_call::PROGRESS_UPDATE, 0),
@@ -474,6 +466,67 @@ fn a_call_from_another_thread_is_refused_counted_and_not_acted_on() {
     // The main thread is not affected.
     assert_eq!(lib.host_call(host_call::BEGIN_EDIT, 1, 0.0).0, kResultOk);
     assert_eq!(events(&mut plugin).len(), 1);
+}
+
+/// A JUCE plugin with no editor open on Linux calls its handler from a thread it runs its messages on.
+#[test]
+fn an_edit_and_a_restart_from_a_thread_of_the_plugins_reach_the_main_thread_in_order() {
+    let (lib, mut plugin) = with(HostExtensions::COMPONENT_HANDLER_2);
+    let gain = i64::from(GAIN);
+    let calls = [
+        (host_call::HANDLER_RESTART, 1 << 3, 0.0),
+        (host_call::SET_DIRTY, 1, 0.0),
+        (host_call::START_GROUP_EDIT, 0, 0.0),
+        (host_call::BEGIN_EDIT, gain, 0.0),
+        (host_call::PERFORM_EDIT, gain, 0.25),
+        (host_call::PERFORM_EDIT, gain, 0.5),
+        (host_call::END_EDIT, gain, 0.0),
+        (host_call::FINISH_GROUP_EDIT, 0, 0.0),
+        (host_call::REQUEST_OPEN_EDITOR, 0, 0.0),
+    ];
+    for (call, a, x) in calls {
+        assert_eq!(
+            lib.host_call_elsewhere(call, a, x).0,
+            kResultOk,
+            "call {call}"
+        );
+    }
+    let notices = plugin.take_notices();
+    assert_eq!(notices.restart, RestartFlags::LATENCY_CHANGED);
+    assert!(notices.changed.contains(Changed::STATE_DIRTY));
+    assert_eq!(
+        plugin.take_edits().len(),
+        0,
+        "the edits wait for the commands before them"
+    );
+    let id = ParamId::new(GAIN);
+    let half = Normalized::new(0.5).unwrap();
+    assert_eq!(
+        events(&mut plugin),
+        [
+            HostEvent::StartGroupEdit,
+            HostEvent::BeginEdit(id),
+            HostEvent::EndEdit {
+                id,
+                last: Some(half)
+            },
+            HostEvent::FinishGroupEdit,
+            HostEvent::OpenEditor {
+                name: "editor".to_owned()
+            },
+        ]
+    );
+    assert_eq!(plugin.take_edits().collect::<Vec<_>>(), [(id, half)]);
+    assert_eq!(plugin.counts().wrong_thread_calls, 0);
+    // A value out of range is refused when it is looked at.
+    assert_eq!(
+        lib.host_call_elsewhere(host_call::PERFORM_EDIT, gain, 1.5)
+            .0,
+        kResultOk
+    );
+    assert!(events(&mut plugin).is_empty());
+    assert_eq!(plugin.take_edits().len(), 0);
+    assert_eq!(plugin.counts().edits_lost, Losses::refused(1));
 }
 
 #[test]
@@ -712,11 +765,23 @@ fn a_raise_on_the_main_thread_outside_any_host_call_wakes_the_app_once_per_drain
         "an edit wakes it after a drain"
     );
     assert_eq!(plugin.take_edits().count(), 1);
-    // A raise from another thread is refused and counted, and wakes nothing.
-    let (answer, _) = lib.host_call_elsewhere(host_call::HANDLER_RESTART, 1, 0.0);
-    assert_ne!(answer, kResultOk);
-    assert_eq!(woken.load(Ordering::SeqCst), 3);
-    assert_eq!(plugin.counts().wrong_thread_calls, 1);
+    // Another thread of the plugin's wakes it too, and one that is refused does not.
+    let elsewhere = |kind, a, b| lib.host_call_elsewhere(kind, a, b).0;
+    assert_eq!(elsewhere(host_call::HANDLER_RESTART, 1, 0.0), kResultOk);
+    assert_eq!(woken.load(Ordering::SeqCst), 4);
+    assert!(!plugin.take_notices().restart.is_empty());
+    assert_eq!(
+        elsewhere(host_call::PERFORM_EDIT, i64::from(GAIN), 0.25),
+        kResultOk
+    );
+    assert_eq!(woken.load(Ordering::SeqCst), 5);
+    assert_eq!(plugin.host_events().count(), 0);
+    assert_eq!(plugin.take_edits().count(), 1);
+    assert_ne!(
+        elsewhere(host_call::NOTIFY_PROGRAM_LIST_CHANGE, 1, 0.0),
+        kResultOk
+    );
+    assert_eq!(plugin.host_events().count(), 0);
 }
 
 thread_local! {

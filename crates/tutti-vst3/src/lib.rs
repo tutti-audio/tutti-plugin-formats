@@ -372,14 +372,23 @@
 //!
 //! The plugin is C++ code, and plugins commonly break VST 3's annotations. A plugin may call a host callback on
 //! any thread; the binding **records** what it can from any thread (a notice raised is a wait-free atomic
-//! write), and runs the component handler, the host context's `createInstance`, the view frame and the other
+//! write), and runs the host context's `createInstance`, the view frame and the other
 //! `[UI-thread]` callbacks only on the plugin's main thread, outside a block: a call from another thread, or
 //! from inside `process` on the offline path where the main thread also holds the audio role, is refused with
 //! the interface's own refusal (`kResultFalse`, or a null object) and counted in
 //! [`Counts::wrong_thread_calls`]. A plugin that makes such a call has a bug (the header
 //! puts these on the UI thread), and the count is how an app sees it. The app's own calls
 //! ([`host_events`](Plugin::host_events), [`take_edits`](Plugin::take_edits)) are main-thread
-//! calls whatever role their thread also holds, and are never counted. The exceptions are the calls VST 3 puts on the audio thread (the data-exchange
+//! calls whatever role their thread also holds, and are never counted.
+//!
+//! `IComponentHandler` and `IComponentHandler2` are `[UI-thread]` too, and are taken from any thread but a realtime
+//! one, as other hosts take them: a JUCE plugin on Linux with no editor open runs its messages on a thread of its
+//! own, and tells its latency changes and edits from there. A restart and a dirty state are notices at once. An edit or
+//! a command waits, in order, for the main thread's next [`host_events`](Plugin::host_events) or
+//! [`take_edits`](Plugin::take_edits), and is answered `kResultOk` before it is looked at. From `process` they are
+//! refused and counted.
+//!
+//! The other exceptions are the calls VST 3 puts on the audio thread (the data-exchange
 //! `lockBlock` and `freeBlock`, answered on the thread that holds the role) and a view's `resizeView`, which
 //! is refused (`kResultFalse`) and counted when it comes off the main thread. A callback's panic is
 //! caught and counted in [`Counts::panics`].
@@ -492,7 +501,7 @@
 //! A [`Host::with_notify`] wake tells the app that something was raised: it fires at
 //! most once between two drains ([`take_notices`](Plugin::take_notices),
 //! [`host_events`](Plugin::host_events) or [`take_edits`](Plugin::take_edits)), whatever thread
-//! raised it. The component handler is `[UI-thread]`, so nearly every raise is on the main thread, from the
+//! raised it. Nearly every raise is on the main thread, from the
 //! plugin's editor or inside a call the app made; the wake may also run on the audio thread (a data-exchange
 //! block sent from `process`), so it must not allocate, lock or wait: unpark a thread, write an eventfd. A notice
 //! raised inside a call the app made on the main thread has the wake too, and the app reads after the call

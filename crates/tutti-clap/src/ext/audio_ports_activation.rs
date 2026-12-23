@@ -176,6 +176,20 @@ impl<C: crate::plugin::Main> PluginAudioPortsActivation<'_, C> {
 }
 
 impl PluginAudioPortsActivation<'_, Inactive> {
+    /// Whether the port is active, as the binding records it: CLAP has no call that reads it. Every port is, until
+    /// [`set_active`](Self::set_active) switches it off.
+    ///
+    /// A plugin may answer false to a port that is switched on while it is active already. That refusal changes
+    /// nothing, and this tells it from one that does.
+    #[must_use]
+    pub fn is_active(&self, direction: Direction, port_index: u32) -> bool {
+        match &self.record {
+            Record::Instance(shared) => !shared.ports_off.lock().is_off(direction, port_index),
+            // An inactive plugin's view records in the instance.
+            Record::None | Record::Activation { .. } => true,
+        }
+    }
+
     /// Activates or deactivates a port while the plugin is deactivated (`[main-thread]`).
     ///
     /// The binding records what the plugin accepts. A block of the next activation carries buffers for the
