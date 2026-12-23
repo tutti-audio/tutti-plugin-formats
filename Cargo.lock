@@ -647,6 +647,7 @@ dependencies = [
  "trybuild",
  "tutti-ara-sys",
  "tutti-ara-test-plugin",
+ "tutti-buffers",
  "tutti-clap",
  "tutti-music",
  "tutti-rt-lock",

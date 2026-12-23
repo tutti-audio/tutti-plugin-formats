@@ -2,6 +2,7 @@
 //! are refused. The bytes are `postcard`'s, a format that names no field and can lend a string.
 
 use std::fmt::Debug;
+use tutti_buffers::ChannelCount;
 
 use rgb::Rgb;
 use serde::Serialize;
@@ -136,9 +137,9 @@ fn properties_read_back_owned_or_borrowed_from_the_bytes() {
             persistent,
             Samples::new(1234),
             SampleRate::new(96_000.0).unwrap(),
-            2,
-            arrangement,
+            ChannelCount::STEREO,
         )
+        .with_channel_arrangement(arrangement)
         .with_name("take")
         .with_merits_64_bit_samples(true);
         let wire = bytes(&source);
@@ -297,7 +298,7 @@ fn events_and_notices_read_back() {
 #[test]
 fn the_facts_of_audio_archives_algorithms_and_assertions_read_back() {
     round(ReaderFormat {
-        channels: 6,
+        channels: ChannelCount::from_count(6),
         sample_rate: SampleRate::new(44_100.0).unwrap(),
         frames: Samples::new(99),
         is_64_bit: true,

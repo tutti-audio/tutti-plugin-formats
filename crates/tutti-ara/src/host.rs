@@ -1,6 +1,7 @@
 use std::ffi::c_void;
 use std::ptr::{null, null_mut, without_provenance_mut};
 use std::sync::Arc;
+use tutti_buffers::ChannelCount;
 
 use tutti_ara_sys as sys;
 use tutti_units::{FrameOffset, Normalized, SampleRate};
@@ -337,7 +338,7 @@ unsafe extern "C" fn create_audio_reader(
                     .and_then(|entry| {
                         Some((
                             entry.id,
-                            u8::try_from(entry.meta.channel_count).ok()?,
+                            u8::try_from(entry.meta.channel_count.count()).ok()?,
                             SampleRate::new(entry.meta.sample_rate)?,
                             entry.meta.sample_count,
                         ))
@@ -350,7 +351,7 @@ unsafe extern "C" fn create_audio_reader(
             };
             let is_64_bit = use_64_bit != 0;
             let format = ReaderFormat {
-                channels: u32::from(channels),
+                channels: ChannelCount::from_count(u16::from(channels)),
                 sample_rate,
                 frames,
                 is_64_bit,

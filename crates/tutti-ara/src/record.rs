@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use tutti_buffers::ChannelCount;
 
 use tutti_ara_sys as sys;
 use tutti_rt_lock::Mutex;
@@ -112,7 +113,7 @@ pub(crate) struct SourceMeta {
     pub(crate) persistent_id: PersistentIdBuf,
     pub(crate) sample_count: tutti_units::Samples,
     pub(crate) sample_rate: f64,
-    pub(crate) channel_count: u32,
+    pub(crate) channel_count: ChannelCount,
     pub(crate) access: Access,
     pub(crate) deactivated: bool,
     /// Audio modifications of this source.

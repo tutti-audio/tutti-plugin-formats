@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use libloading::Library;
 use tutti_ara::{
     AssertMode, AudioAccess, AudioModificationId, AudioModificationProperties, AudioReader,
-    AudioSourceId, AudioSourceProperties, ChannelArrangement, DocumentController,
-    DocumentProperties, Factory, Generation, HostServices, Initialized, MusicalContextId,
-    MusicalContextProperties, PersistentId, PlaybackRegionId, PlaybackRegionProperties, ReadError,
-    ReaderFormat, RegionSequenceId, RegionSequenceProperties, TimeRange,
+    AudioSourceId, AudioSourceProperties, DocumentController, DocumentProperties, Factory,
+    Generation, HostServices, Initialized, MusicalContextId, MusicalContextProperties,
+    PersistentId, PlaybackRegionId, PlaybackRegionProperties, ReadError, ReaderFormat,
+    RegionSequenceId, RegionSequenceProperties, TimeRange,
 };
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::{SampleRate, Samples, Seconds};
@@ -215,8 +215,7 @@ pub(crate) fn build_model(controller: &mut DocumentController) {
             PersistentId::new("src").unwrap(),
             Samples::new(48_000),
             SampleRate::new(48_000.0).unwrap(),
-            2,
-            ChannelArrangement::Undefined,
+            tutti_ara::tutti_buffers::ChannelCount::STEREO,
         ),
     )
     .unwrap();

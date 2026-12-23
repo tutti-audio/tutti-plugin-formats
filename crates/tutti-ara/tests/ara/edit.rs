@@ -357,8 +357,7 @@ fn source_shape_changes_only_while_access_is_disabled() {
         pid("src"),
         tutti_units::Samples::new(96_000),
         tutti_units::SampleRate::new(48_000.0).unwrap(),
-        2,
-        tutti_ara::ChannelArrangement::Undefined,
+        tutti_ara::tutti_buffers::ChannelCount::STEREO,
     );
     controller.enable_samples_access(SOURCE).unwrap();
     {
@@ -564,16 +563,16 @@ fn an_edit_dropped_during_an_unwind_ends_its_cycle() {
 
 fn arrangement_source(
     id: &str,
-    channels: u32,
+    channels: u16,
     arrangement: tutti_ara::ChannelArrangement,
 ) -> tutti_ara::AudioSourceProperties<'_> {
     tutti_ara::AudioSourceProperties::new(
         pid(id),
         tutti_units::Samples::new(48_000),
         tutti_units::SampleRate::new(48_000.0).unwrap(),
-        channels,
-        arrangement,
+        tutti_ara::tutti_buffers::ChannelCount::from_count(channels),
     )
+    .with_channel_arrangement(arrangement)
 }
 
 #[test]

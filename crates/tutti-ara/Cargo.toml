@@ -19,7 +19,7 @@ workspace = true
 
 [features]
 # `Serialize` and `Deserialize` for the plain value types.
-serde = ["dep:serde", "bitflags/serde", "rgb/serde", "tutti-music/serde", "tutti-units/serde"]
+serde = ["dep:serde", "bitflags/serde", "rgb/serde", "tutti-music/serde", "tutti-units/serde", "tutti-buffers/serde"]
 # The format glue modules: `tutti_ara::clap` (CLAP's ARA factory and extension) and `tutti_ara::vst3` (VST 3's ARA
 # classes and entry points). Each depends on its one format crate; the core modules depend on no format crate.
 clap = ["dep:tutti-clap"]
@@ -29,6 +29,7 @@ vst3 = ["dep:tutti-vst3"]
 tutti-ara-sys.workspace = true
 bitflags.workspace = true
 tutti-units.workspace = true
+tutti-buffers.workspace = true
 rgb.workspace = true
 tutti-music.workspace = true
 tutti-rt-main-thread.workspace = true

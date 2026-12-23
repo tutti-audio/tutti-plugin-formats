@@ -2,6 +2,7 @@ use std::ffi::CString;
 
 use rgb::Rgb;
 use tutti_ara_sys as sys;
+use tutti_buffers::ChannelCount;
 use tutti_units::{SampleRate, Samples};
 
 use crate::error::Error;
@@ -224,21 +225,34 @@ pub struct AudioSourceProperties<'a> {
     pub(crate) persistent_id: PersistentId<'a>,
     pub(crate) sample_count: Samples,
     pub(crate) sample_rate: SampleRate,
-    pub(crate) channel_count: u32,
+    pub(crate) channel_count: ChannelCount,
     pub(crate) merits_64_bit_samples: bool,
     pub(crate) channel_arrangement: ChannelArrangement,
 }
 
 impl<'a> AudioSourceProperties<'a> {
-    /// Properties of a source of `channel_count` channels with no name. The persistent id must be unique
-    /// among the document's audio sources.
+    /// Properties of a source of `channel_count` channels with no name and no channel arrangement
+    /// ([`ChannelArrangement::Undefined`]; [`with_channel_arrangement`](Self::with_channel_arrangement) says
+    /// one). The persistent id must be unique among the document's audio sources.
+    ///
+    /// ```
+    /// use tutti_ara::tutti_buffers::ChannelCount;
+    /// use tutti_ara::tutti_units::{SampleRate, Samples};
+    /// use tutti_ara::{AudioSourceProperties, ChannelArrangement, PersistentId};
+    ///
+    /// let id = PersistentId::try_from("kick")?;
+    /// let source = AudioSourceProperties::new(id, Samples::new(48_000), SampleRate::HZ_48000, ChannelCount::STEREO);
+    /// // A VST 3 speaker arrangement: left and right.
+    /// let arranged = source.clone().with_channel_arrangement(ChannelArrangement::Vst3(0b11));
+    /// assert_ne!(source, arranged);
+    /// # Ok::<(), tutti_ara::PersistentIdError>(())
+    /// ```
     #[must_use]
     pub fn new(
         persistent_id: PersistentId<'a>,
         sample_count: Samples,
         sample_rate: SampleRate,
-        channel_count: u32,
-        channel_arrangement: ChannelArrangement,
+        channel_count: ChannelCount,
     ) -> Self {
         Self {
             name: None,
@@ -247,8 +261,15 @@ impl<'a> AudioSourceProperties<'a> {
             sample_rate,
             channel_count,
             merits_64_bit_samples: false,
-            channel_arrangement,
+            channel_arrangement: ChannelArrangement::Undefined,
         }
+    }
+
+    /// The speaker arrangement of the channels.
+    #[must_use]
+    pub fn with_channel_arrangement(mut self, arrangement: ChannelArrangement) -> Self {
+        self.channel_arrangement = arrangement;
+        self
     }
 
     /// The source's name.
@@ -273,10 +294,10 @@ impl<'a> AudioSourceProperties<'a> {
         let name = c_name(call, self.name)?;
         let id = CString::new(self.persistent_id.as_str())
             .map_err(|_| Error::invalid(call, "the persistent id contains a NUL byte"))?;
-        let channel_count = i32::try_from(self.channel_count)
-            .ok()
-            .filter(|&count| count > 0)
-            .ok_or_else(|| Error::invalid(call, "the channel count is not in 1..=i32::MAX"))?;
+        if self.channel_count == ChannelCount::EMPTY {
+            return Err(Error::invalid(call, "the channel count is 0"));
+        }
+        let channel_count = i32::from(u16::from(self.channel_count));
         let sample_count = i64::try_from(self.sample_count.get())
             .map_err(|_| Error::invalid(call, "the sample count exceeds i64::MAX"))?;
         // A word-aligned scratch for the arrangement data the plug-in reads through a `const void *`.
@@ -301,7 +322,7 @@ impl<'a> AudioSourceProperties<'a> {
                 &[],
             ),
             ChannelArrangement::ClapMap(map) => {
-                if map.len() != self.channel_count as usize {
+                if map.len() != self.channel_count.count() {
                     return Err(Error::invalid(
                         call,
                         "a CLAP channel map has one byte per channel",

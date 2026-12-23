@@ -77,7 +77,7 @@
 //! Every dependency crate whose types the API names is re-exported at the root, so an app gets the revision this
 //! crate was built against: [`tutti_units`] (quantities), [`tutti_music`] (`Note`, `TimeSignature`),
 //! [`tutti_rt_main_thread`] (`MainThreadMarker`), [`tutti_ara_sys`] (the `ARAFactory` of [`Factory::from_raw`]),
-//! [`rgb`] (colors), and `tutti_clap` and `tutti_vst3` with the `clap` and `vst3` features (the plug-ins the glue
+//! [`rgb`] (colors), [`tutti_buffers`] (`ChannelCount`), and `tutti_clap` and `tutti_vst3` with the `clap` and `vst3` features (the plug-ins the glue
 //! binds). [`tutti_rt_scope`] is there for the app's own render threads (below). `bitflags` is not re-exported:
 //! the flag types it generates are used through their own inherent methods and the standard traits.
 //!
@@ -185,6 +185,7 @@ pub use roles::{
     EditorRenderer, EditorView, ExtensionInstance, PlaybackRenderer, Roles, ViewSelection,
 };
 pub use tutti_ara_sys;
+pub use tutti_buffers;
 #[cfg(feature = "clap")]
 pub use tutti_clap;
 pub use tutti_music;

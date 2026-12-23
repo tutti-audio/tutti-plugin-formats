@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::TrySendError;
+use tutti_ara::tutti_buffers::ChannelCount;
 
 use tutti_ara::{
     AudioAccess, AudioBuffers, AudioReader, AudioSourceId, ChannelLengthError, Companion,
@@ -188,13 +189,23 @@ fn the_factorys_facts_are_the_factorys() {
 
 #[test]
 fn a_readers_format_is_made_as_the_app_is_given_it() {
-    let format = ReaderFormat::new(2, SampleRate::HZ_48000, Samples::new(100));
-    assert_eq!((format.channels, format.is_64_bit), (2, false));
+    let format = ReaderFormat::new(
+        ChannelCount::STEREO,
+        SampleRate::HZ_48000,
+        Samples::new(100),
+    );
+    assert_eq!(
+        (format.channels, format.is_64_bit),
+        (ChannelCount::STEREO, false)
+    );
     assert_eq!(format.sample_rate, SampleRate::HZ_48000);
     assert_eq!(format.frames, Samples::new(100));
     let wide = format.with_64_bit();
     assert!(wide.is_64_bit);
-    assert_eq!((wide.channels, wide.frames), (2, Samples::new(100)));
+    assert_eq!(
+        (wide.channels, wide.frames),
+        (ChannelCount::STEREO, Samples::new(100))
+    );
 }
 
 /// Writes the channel's number plus the position into every sample.
@@ -206,7 +217,7 @@ impl AudioReader for Numbered {
         position: FrameOffset,
         buffers: &mut AudioBuffers<'_>,
     ) -> Result<(), ReadError> {
-        for channel in 0..buffers.channels() {
+        for channel in 0..buffers.channels().count() {
             let value = position.get() + channel as i64;
             if let Some(samples) = buffers.channel_f32(channel) {
                 samples[0] += value as f32;
@@ -222,8 +233,11 @@ impl AudioReader for Numbered {
 #[test]
 fn a_reader_reads_into_the_callers_own_memory_which_it_finds_silent() {
     let mut planar = [7.0_f32; 6];
-    let mut buffers = AudioBuffers::from_f32(3, planar.chunks_mut(3)).unwrap();
-    assert_eq!((buffers.frames(), buffers.channels()), (3, 2));
+    let mut buffers = AudioBuffers::from_f32(Samples::new(3), planar.chunks_mut(3)).unwrap();
+    assert_eq!(
+        (buffers.frames(), buffers.channels()),
+        (Samples::new(3), ChannelCount::STEREO)
+    );
     assert!(!buffers.is_64_bit());
     assert!(buffers.channel_f64(0).is_none());
     assert!(buffers.channel_f32(2).is_none());
@@ -231,7 +245,8 @@ fn a_reader_reads_into_the_callers_own_memory_which_it_finds_silent() {
     assert_eq!(planar, [10.0, 0.0, 0.0, 11.0, 0.0, 0.0]);
 
     let (mut left, mut right) = ([7.0_f64; 2], [7.0_f64; 2]);
-    let mut buffers = AudioBuffers::from_f64(2, [&mut left[..], &mut right[..]]).unwrap();
+    let mut buffers =
+        AudioBuffers::from_f64(Samples::new(2), [&mut left[..], &mut right[..]]).unwrap();
     assert!(buffers.is_64_bit());
     assert!(buffers.channel_f32(0).is_none());
     Numbered.read(FrameOffset::new(20), &mut buffers).unwrap();
@@ -241,7 +256,8 @@ fn a_reader_reads_into_the_callers_own_memory_which_it_finds_silent() {
 #[test]
 fn a_channel_of_another_length_is_refused_by_its_index_and_lengths() {
     let (mut four, mut three) = ([0.0_f32; 4], [0.0_f32; 3]);
-    let refused = AudioBuffers::from_f32(4, [&mut four[..], &mut three[..]]).unwrap_err();
+    let refused =
+        AudioBuffers::from_f32(Samples::new(4), [&mut four[..], &mut three[..]]).unwrap_err();
     let ChannelLengthError {
         channel,
         len,
@@ -250,7 +266,7 @@ fn a_channel_of_another_length_is_refused_by_its_index_and_lengths() {
     } = refused;
     assert_eq!((channel, len, frames), (1, 3, 4));
     let mut five = [0.0_f64; 5];
-    let refused = AudioBuffers::from_f64(4, [&mut five[..]]).unwrap_err();
+    let refused = AudioBuffers::from_f64(Samples::new(4), [&mut five[..]]).unwrap_err();
     assert_eq!((refused.channel, refused.len, refused.frames), (0, 5, 4));
 }
 

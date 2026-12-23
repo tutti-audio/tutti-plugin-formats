@@ -3,6 +3,7 @@ use std::error::Error as StdError;
 use std::ffi::c_void;
 use std::fmt;
 use std::sync::Arc;
+use tutti_buffers::ChannelCount;
 
 use tutti_rt_lock::Mutex;
 use tutti_units::{FrameOffset, SampleRate, Samples};
@@ -89,7 +90,7 @@ impl StdError for ReadFailure {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ReaderFormat {
     /// The channels of the source, and of every read.
-    pub channels: u32,
+    pub channels: ChannelCount,
     /// The source's sample rate.
     pub sample_rate: SampleRate,
     /// The length of the source.
@@ -102,7 +103,11 @@ pub struct ReaderFormat {
 impl ReaderFormat {
     /// The format of 32-bit reads of a source, as a test of an [`AudioAccess`] gives it.
     #[must_use]
-    pub const fn new(channels: u32, sample_rate: SampleRate, frames: Samples) -> ReaderFormat {
+    pub const fn new(
+        channels: ChannelCount,
+        sample_rate: SampleRate,
+        frames: Samples,
+    ) -> ReaderFormat {
         ReaderFormat {
             channels,
             sample_rate,
@@ -234,11 +239,15 @@ impl<'a> AudioBuffers<'a> {
     /// # Errors
     ///
     /// A channel that does not have `frames` samples.
+    ///
+    /// # Panics
+    ///
+    /// On more than `u16::MAX` channels.
     pub fn from_f32(
-        frames: usize,
+        frames: Samples,
         channels: impl IntoIterator<Item = &'a mut [f32]>,
     ) -> Result<Self, ChannelLengthError> {
-        Self::over(frames, false, channels)
+        Self::over(frames.get(), false, channels)
     }
 
     /// 64-bit buffers, as [`from_f32`](Self::from_f32).
@@ -246,11 +255,15 @@ impl<'a> AudioBuffers<'a> {
     /// # Errors
     ///
     /// A channel that does not have `frames` samples.
+    ///
+    /// # Panics
+    ///
+    /// On more than `u16::MAX` channels.
     pub fn from_f64(
-        frames: usize,
+        frames: Samples,
         channels: impl IntoIterator<Item = &'a mut [f64]>,
     ) -> Result<Self, ChannelLengthError> {
-        Self::over(frames, true, channels)
+        Self::over(frames.get(), true, channels)
     }
 
     fn over<T: Copy + Default + 'a>(
@@ -273,6 +286,10 @@ impl<'a> AudioBuffers<'a> {
                 Ok(samples.as_mut_ptr().cast::<c_void>())
             })
             .collect::<Result<Vec<_>, _>>()?;
+        assert!(
+            u16::try_from(channels.len()).is_ok(),
+            "more channels than a ChannelCount holds"
+        );
         Ok(Self {
             channels: Cow::Owned(channels),
             frames,
@@ -282,14 +299,15 @@ impl<'a> AudioBuffers<'a> {
 
     /// The samples of each channel.
     #[must_use]
-    pub fn frames(&self) -> usize {
-        self.frames
+    pub fn frames(&self) -> Samples {
+        Samples::new(self.frames)
     }
 
     /// The number of channels.
     #[must_use]
-    pub fn channels(&self) -> usize {
-        self.channels.len()
+    pub fn channels(&self) -> ChannelCount {
+        // A reader's ref says at most 255 channels, and `over` refuses more than `u16::MAX`.
+        ChannelCount::from_count(self.channels.len() as u16)
     }
 
     /// Whether the samples are 64-bit.

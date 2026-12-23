@@ -5,8 +5,8 @@ use std::ffi::{CStr, CString};
 use std::sync::{Mutex, MutexGuard};
 
 use tutti_ara::{
-    AssertMode, AudioSourceProperties, ChannelArrangement, Companion, DocumentController,
-    DocumentProperties, Factory, Generation, HostServices, Initialized, PersistentId,
+    AssertMode, AudioSourceProperties, Companion, DocumentController, DocumentProperties, Factory,
+    Generation, HostServices, Initialized, PersistentId,
 };
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::{SampleRate, Samples};
@@ -117,8 +117,7 @@ pub(crate) fn source_properties(id: &str) -> AudioSourceProperties<'_> {
         pid(id),
         Samples::new(48_000),
         SampleRate::new(48_000.0).unwrap(),
-        2,
-        ChannelArrangement::Undefined,
+        tutti_ara::tutti_buffers::ChannelCount::STEREO,
     )
 }
 
@@ -202,7 +201,7 @@ impl tutti_ara::AudioReader for RampReader {
             return Err(tutti_ara::ReadError::new("the network went away"));
         }
         let frames = i64::try_from(self.format.frames.get()).unwrap();
-        for channel in 0..buffers.channels() {
+        for channel in 0..buffers.channels().count() {
             let value = |i: usize| {
                 let frame = position.get() + i64::try_from(i).unwrap();
                 if (0..frames).contains(&frame) {

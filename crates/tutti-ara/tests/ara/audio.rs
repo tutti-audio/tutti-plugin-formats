@@ -3,6 +3,7 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Barrier};
+use tutti_ara::tutti_buffers::ChannelCount;
 
 use tutti_ara::{AudioSourceId, DocumentController, HostServices};
 
@@ -82,7 +83,7 @@ fn a_read_gets_the_apps_samples_and_what_is_outside_the_source_is_silence() {
     let opened = ramp_access.opened.lock().unwrap().clone();
     assert_eq!(opened.len(), 1);
     assert_eq!(opened[0].0, SOURCE);
-    assert_eq!(opened[0].1.channels, 2);
+    assert_eq!(opened[0].1.channels, ChannelCount::STEREO);
     assert_eq!(opened[0].1.sample_rate.get(), 48_000.0);
     assert_eq!(opened[0].1.frames.get(), 48_000);
     assert!(!opened[0].1.is_64_bit);
