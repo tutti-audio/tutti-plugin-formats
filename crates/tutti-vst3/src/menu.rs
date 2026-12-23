@@ -11,14 +11,21 @@
 //! registry's own is armed again for the next request (the count is evidence, not proof: a stale reference
 //! then reaches a live menu, never freed memory); one the plugin still holds stays registered, and is parked
 //! for good when the plugin ends.
+//!
+//! A menu whose `popup` the host answered with [`Popup::Later`] is *waiting*: the registry keeps the list
+//! `popup` was given, with the targets, and a reference to the menu, so the plugin's `release` does not end it.
+//! One menu at most is waiting. It ends when the app runs an item ([`run`]) or dismisses it ([`dismiss`], which
+//! the end of the view also calls), when a newer menu starts waiting, and with the plugin.
+//!
 //! The menu is also the target of the host's items: `getItem` hands it out for them, and
 //! `executeMenuItem(tag)` runs the menu's [`run_host_item`](HostMenu).
 //!
 //! `popup` calls the builder inside the menu's cell, and the plugin's `executeMenuItem` only after the cell
-//! is free again, so the plugin's target may call the menu.
+//! is free again, so the plugin's target may call the menu. [`run`] does the same, and calls the target with
+//! the registry's cell free too, so the target may ask for another menu.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Weak};
 
 use tutti_vst3_sys::Steinberg::Vst::{
     IContextMenu, IContextMenuItem, IContextMenuTarget, IContextMenuTargetTrait, IContextMenuTrait,
@@ -29,13 +36,17 @@ use tutti_vst3_sys::{Class, ComPtr, ComRef, PinnedWrapper};
 use tutti_rt_main_thread::{MainThreadId, MainThreadMarker};
 use tutti_units::Losses;
 
-use crate::ext::context_menu::{ContextMenuItem, HostMenu, ItemFlags, MAX_ITEMS, MAX_MENUS};
+use crate::callbacks::MainState;
+use crate::error::{Call, Error, ErrorKind};
+use crate::ext::context_menu::{ContextMenuItem, HostMenu, ItemFlags, MAX_ITEMS, MAX_MENUS, Popup};
 use crate::main_cell::MainCell;
 use crate::parking::{retire, standing};
 use crate::shared::Shared;
 use crate::text::{to_string128, utf16};
+use crate::tresult::only_ok;
 
-struct PluginItem {
+#[derive(Clone)]
+struct Entry {
     item: ContextMenuItem,
     /// Absent for a separator or a group item, which have nothing to execute.
     target: Option<ComPtr<IContextMenuTarget>>,
@@ -45,7 +56,7 @@ struct PluginItem {
 pub(crate) struct MenuState {
     builder: Box<dyn HostMenu>,
     host: Vec<ContextMenuItem>,
-    plugin: Vec<PluginItem>,
+    plugin: Vec<Entry>,
 }
 
 impl MenuState {
@@ -75,6 +86,8 @@ pub(crate) struct Menu {
     /// The address of the menu's own `IContextMenuTarget` face, set once the wrapper exists: the host's items
     /// hand it out. The wrapper is pinned, so the address stays valid.
     this: AtomicUsize,
+    /// The instance's main-only state, where the registry is: a menu that starts or stops waiting tells it.
+    owner: Weak<MainCell<MainState>>,
     state: MainCell<MenuState>,
 }
 
@@ -96,12 +109,14 @@ impl Menu {
     pub(crate) fn new(
         shared: &Arc<Shared>,
         main: MainThreadId,
+        owner: Weak<MainCell<MainState>>,
         state: MenuState,
     ) -> PinnedWrapper<Menu> {
         let wrapper = PinnedWrapper::new(Menu {
             shared: Arc::clone(shared),
             ended: AtomicBool::new(false),
             this: AtomicUsize::new(0),
+            owner,
             state: MainCell::new(main, state),
         });
         if let Some(face) = wrapper.as_com_ref::<IContextMenuTarget>() {
@@ -152,9 +167,14 @@ impl Menu {
         })
     }
 
+    /// What names the menu in the registry.
+    fn address(&self) -> usize {
+        self.this.load(Ordering::Acquire)
+    }
+
     /// The host's own target, with a count for the plugin.
     fn own_target(&self) -> Option<ComPtr<IContextMenuTarget>> {
-        let address = self.this.load(Ordering::Acquire) as *mut IContextMenuTarget;
+        let address = self.address() as *mut IContextMenuTarget;
         // SAFETY: set from this menu's own face; `&self` is alive, so the allocation the face points into is.
         unsafe { ComRef::from_raw(address) }.map(|face| face.to_com_ptr())
     }
@@ -235,7 +255,7 @@ impl IContextMenuTrait for Menu {
                 self.shared.menus_lost.add(Losses::lost(1));
                 return kOutOfMemory;
             }
-            s.plugin.push(PluginItem {
+            s.plugin.push(Entry {
                 item: entry,
                 target,
             });
@@ -281,39 +301,72 @@ impl IContextMenuTrait for Menu {
         if !self.live() {
             return kResultFalse;
         }
-        // `None`: the menu could not be shown (the wrong thread, a busy cell, an ended menu). `Some(None)`:
-        // it was shown and nothing was chosen, or the choice ran a host item.
+        let own = self.own_target();
+        // `None`: the menu could not be shown (the wrong thread, a busy cell, an ended menu).
         let shown = self.shared.guarded(None, || {
             self.state.with(&self.shared, |s| {
-                let items: Vec<ContextMenuItem> = s
-                    .host
-                    .iter()
-                    .cloned()
-                    .chain(s.plugin.iter().map(|p| p.item.clone()))
-                    .collect();
-                let at = s.builder.popup(&items, x, y)?;
+                let host = s.host.iter().map(|item| Entry {
+                    item: item.clone(),
+                    target: own.clone(),
+                });
+                let listed: Vec<Entry> = host.chain(s.plugin.iter().cloned()).collect();
+                let items: Vec<ContextMenuItem> = listed.iter().map(|e| e.item.clone()).collect();
+                let at = match s.builder.popup(&items, x, y) {
+                    Popup::Later => return Shown::Later(listed),
+                    Popup::Dismissed => return Shown::Now(None),
+                    Popup::Chosen(at) => at,
+                };
                 // An index outside the list, a disabled item and a separator are a dismissal.
-                let chosen = items.get(at).filter(|i| is_selectable(i.flags))?;
+                let chosen = listed.get(at).filter(|e| is_selectable(e.item.flags));
                 if at < s.host.len() {
-                    s.builder.run_host_item(chosen.tag);
-                    None
+                    if let Some(chosen) = chosen {
+                        s.builder.run_host_item(chosen.item.tag);
+                    }
+                    Shown::Now(None)
                 } else {
-                    let target = s.plugin.get(at - s.host.len())?.target.clone()?;
-                    Some((target, chosen.tag))
+                    Shown::Now(chosen.and_then(|e| Some((e.target.clone()?, e.item.tag))))
                 }
             })
         });
-        let Some(chosen) = shown else {
-            return kResultFalse;
-        };
-        if let Some((target, tag)) = chosen {
-            self.shared.guarded(kResultFalse, || {
-                // SAFETY: the plugin's own target, kept by the clone, on the main thread, with the cell free.
-                unsafe { target.executeMenuItem(tag) }
-            });
+        let owner = self.owner.upgrade();
+        match shown {
+            None => kResultFalse,
+            Some(Shown::Later(items)) => {
+                // The menu may have ended while the app's `popup` ran, and the plugin with it.
+                let (Some(menu), Some(owner), true) = (own, owner, self.live()) else {
+                    return kResultFalse;
+                };
+                let waiting = Waiting { menu, items };
+                // What the menu replaces is dropped here, with both cells free.
+                match owner.with(&self.shared, |s| s.menus.wait(waiting)) {
+                    Some(_replaced) => kResultOk,
+                    None => kResultFalse,
+                }
+            }
+            Some(Shown::Now(chosen)) => {
+                // The choice is made: a menu that was waiting for it waits no more.
+                let _waited = owner.and_then(|owner| {
+                    owner.with(&self.shared, |s| s.menus.stop_waiting(self.address()))
+                });
+                if let Some((target, tag)) = chosen {
+                    self.shared.guarded(kResultFalse, || {
+                        // SAFETY: the plugin's own target, kept by the clone, on the main thread, with the
+                        // cell free.
+                        unsafe { target.executeMenuItem(tag) }
+                    });
+                }
+                kResultOk
+            }
         }
-        kResultOk
     }
+}
+
+/// What the app's `popup` answered, read inside the menu's cell.
+enum Shown {
+    /// Dismissed, or chosen: a host item has run, a plugin item's target and tag are here to run.
+    Now(Option<(ComPtr<IContextMenuTarget>, i32)>),
+    /// The list the app was given, to keep until it chooses.
+    Later(Vec<Entry>),
 }
 
 impl IContextMenuTargetTrait for Menu {
@@ -332,10 +385,26 @@ impl IContextMenuTargetTrait for Menu {
     }
 }
 
+/// A menu the app has yet to choose from.
+pub(crate) struct Waiting {
+    /// The binding's own reference to the menu, which puts the menu's count above the registry's, so that it is
+    /// not reused.
+    menu: ComPtr<IContextMenuTarget>,
+    /// What `popup` was given, in order; a host item's target is the menu itself.
+    items: Vec<Entry>,
+}
+
+impl Waiting {
+    fn address(&self) -> usize {
+        self.menu.as_ptr() as usize
+    }
+}
+
 /// The menus an instance has lent, at most [`MAX_MENUS`].
 #[derive(Default)]
 pub(crate) struct Registry {
     menus: Vec<PinnedWrapper<Menu>>,
+    waiting: Option<Waiting>,
 }
 
 impl Registry {
@@ -345,6 +414,7 @@ impl Registry {
         &mut self,
         shared: &Arc<Shared>,
         main: MainThreadId,
+        owner: Weak<MainCell<MainState>>,
         state: MenuState,
     ) -> *mut IContextMenu {
         // A menu the plugin seems to have released holds only the registry's count: the count decides only
@@ -369,10 +439,10 @@ impl Registry {
                 Err(state) => {
                     let fate = standing(&parked);
                     retire(Some(shared.lot()), parked, fate);
-                    Menu::new(shared, main, state)
+                    Menu::new(shared, main, owner, state)
                 }
             },
-            None => Menu::new(shared, main, state),
+            None => Menu::new(shared, main, owner, state),
         };
         let given = menu
             .to_com_ptr::<IContextMenu>()
@@ -381,13 +451,119 @@ impl Registry {
         given
     }
 
+    fn find(&self, address: usize) -> Option<&PinnedWrapper<Menu>> {
+        self.menus.iter().find(|menu| menu.address() == address)
+    }
+
+    /// Makes `waiting` the waiting menu, ending the one it replaces, which is returned for the caller to drop.
+    fn wait(&mut self, waiting: Waiting) -> Option<Waiting> {
+        let new = waiting.address();
+        let old = self.waiting.replace(waiting);
+        if let Some(old) = &old
+            && old.address() != new
+            && let Some(menu) = self.find(old.address())
+        {
+            menu.end_here();
+        }
+        old
+    }
+
+    /// Stops waiting for a choice from the menu at `address`, which stays as it is.
+    fn stop_waiting(&mut self, address: usize) -> Option<Waiting> {
+        self.waiting.take_if(|w| w.address() == address)
+    }
+
+    /// Takes the waiting menu to run its item `index`, with that item's target and tag. Nothing changes on an
+    /// error.
+    fn choose(
+        &mut self,
+        index: usize,
+    ) -> Result<(Waiting, ComPtr<IContextMenuTarget>, i32), Error> {
+        let error = |kind, what| Error::new(Call::MenuRun, kind, what);
+        let gone = || error(ErrorKind::Gone, "no menu is waiting for a choice");
+        let waiting = self.waiting.take().ok_or_else(gone)?;
+        let chosen = match waiting.items.get(index) {
+            None => Err(error(ErrorKind::NotFound, "the menu has no such item")),
+            Some(entry) => entry
+                .target
+                .clone()
+                .filter(|_| is_selectable(entry.item.flags))
+                .map(|target| (target, entry.item.tag))
+                .ok_or_else(|| {
+                    error(
+                        ErrorKind::InvalidInput,
+                        "the item is disabled, a separator or a group's start or end",
+                    )
+                }),
+        };
+        match chosen {
+            Ok((target, tag)) => Ok((waiting, target, tag)),
+            Err(e) => {
+                self.waiting = Some(waiting);
+                Err(e)
+            }
+        }
+    }
+
+    /// Ends the menu at `address` after its item ran, unless the plugin popped it up again meanwhile.
+    fn finish(&mut self, address: usize, main: MainThreadMarker) {
+        if self.waiting.as_ref().is_none_or(|w| w.address() != address)
+            && let Some(menu) = self.find(address)
+        {
+            menu.end(main);
+        }
+    }
+
+    /// Ends the waiting menu without a choice; it is returned for the caller to drop.
+    fn dismiss(&mut self, main: MainThreadMarker) -> Option<Waiting> {
+        let waiting = self.waiting.take()?;
+        if let Some(menu) = self.find(waiting.address()) {
+            menu.end(main);
+        }
+        Some(waiting)
+    }
+
     /// Ends every menu when the plugin ends. Each is parked: the plugin owns a count of its own (the one
     /// `createContextMenu` gave it) until it releases it, and a thread of the plugin may be inside a call.
     pub(crate) fn end_all(&mut self, shared: &Arc<Shared>, main: MainThreadMarker) {
+        // First, so that the binding's own reference does not count as the plugin's.
+        drop(self.waiting.take());
         for menu in self.menus.drain(..) {
             menu.end(main);
             let fate = standing(&menu);
             retire(Some(shared.lot()), menu, fate);
         }
     }
+}
+
+/// Runs the item `index` of the waiting menu and ends the menu. The target is called with both cells free.
+pub(crate) fn run(
+    state: &MainCell<MainState>,
+    shared: &Shared,
+    main: MainThreadMarker,
+    index: usize,
+) -> Result<(), Error> {
+    let busy = || {
+        Error::new(
+            Call::MenuRun,
+            ErrorKind::Busy,
+            "one of the plugin's host callbacks is running",
+        )
+    };
+    let (waiting, target, tag) = state
+        .with_main(shared, main, |s| s.menus.choose(index))
+        .ok_or_else(busy)??;
+    shared.mark_used();
+    let answer = shared.guarded(kResultFalse, || {
+        // SAFETY: the item's own target, on the main thread, with both cells free; `waiting` keeps the menu.
+        unsafe { target.executeMenuItem(tag) }
+    });
+    state.with_main(shared, main, |s| s.menus.finish(waiting.address(), main));
+    only_ok(Call::MenuRun, answer, "the item did not run")
+}
+
+/// Ends the waiting menu, if there is one, without a choice.
+pub(crate) fn dismiss(state: &MainCell<MainState>, shared: &Shared, main: MainThreadMarker) {
+    // Dropped here, with the cell free: the last release of a target runs the plugin's code.
+    let _waiting = state.with_main(shared, main, |s| s.menus.dismiss(main));
 }

@@ -259,8 +259,8 @@ impl GuiSlot {
         }
     }
 
-    /// Ends the view, if there is one: `setFrame(nullptr)`, `removed`, the frame made inert and retired, the
-    /// view released, the window dropped. Main thread.
+    /// Ends the view, if there is one: `setFrame(nullptr)`, `removed`, the waiting menu dismissed, the frame made
+    /// inert and retired, the view released, the window dropped. Main thread.
     pub(crate) fn end(
         &mut self,
         shared: &Arc<Shared>,
@@ -279,6 +279,9 @@ impl GuiSlot {
             // SAFETY: as above.
             unsafe { state.view.removed() };
         }
+        // A target is called only while the view exists, so the waiting menu ends here, one the plugin popped up
+        // in `removed` too.
+        crate::menu::dismiss(handler, shared, main);
         #[cfg(target_os = "linux")]
         if let Some(tables) = &self.env.run {
             // The view's registrations end here, and their handlers are released on this thread.
@@ -519,8 +522,9 @@ impl<'a, C: Main> PluginGui<'a, C> {
         Ok(())
     }
 
-    /// Ends the view: `setFrame(nullptr)`, `removed`, and the window the plugin was given is dropped. Nothing
-    /// happens when there is no view. The next [`create_editor`](Self::create_editor) makes another.
+    /// Ends the view: `setFrame(nullptr)`, `removed`, and the window the plugin was given is dropped. A context
+    /// menu that waits for a choice ([`Popup::Later`](crate::Popup::Later)) is dismissed. Nothing happens when
+    /// there is no view. The next [`create_editor`](Self::create_editor) makes another.
     pub fn destroy(&mut self) {
         self.slot
             .end(self.parts.shared, self.parts.edits, self.parts.main);

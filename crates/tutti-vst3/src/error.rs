@@ -100,6 +100,8 @@ pub(crate) enum Call {
     ViewSetSize,
     /// Asking the view to fit a size to its constraints (`checkSizeConstraint`).
     ViewAdjustSize,
+    /// Running an item of a context menu (`executeMenuItem`).
+    MenuRun,
     /// Sending the view a key (`onKeyDown`, `onKeyUp`).
     ViewKey,
     /// Sending the view the mouse wheel (`onWheel`).
@@ -192,6 +194,7 @@ impl fmt::Display for Call {
             Self::ViewSize => "read the view's size",
             Self::ViewSetSize => "set the view's size",
             Self::ViewAdjustSize => "fit a size to the view's constraints",
+            Self::MenuRun => "run a context menu item",
             Self::ViewKey => "send the view a key",
             Self::ViewWheel => "send the view the mouse wheel",
             Self::ViewScale => "set the view's scale",
@@ -227,7 +230,7 @@ pub enum ErrorKind {
     /// point), the method says so.
     Refused,
     /// The thing the call needs has ended: a [`Processor`](crate::Processor) whose plugin was
-    /// deactivated.
+    /// deactivated, a context menu that no longer waits for a choice.
     Gone,
     /// The audio-thread role, or a resource the call needs, is held: by another thread (transient) or by an
     /// `AudioThread` that was forgotten (permanent).

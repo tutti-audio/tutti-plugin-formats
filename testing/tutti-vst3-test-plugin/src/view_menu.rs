@@ -8,14 +8,16 @@ use tutti_vst3_sys::Steinberg::Vst::{
     IComponentHandler3, IComponentHandler3Trait, IContextMenu, IContextMenuItem,
     IContextMenuTarget, IContextMenuTargetTrait, IContextMenuTrait,
 };
-use tutti_vst3_sys::Steinberg::{IPlugView, kInvalidArgument, kNoInterface, kResultOk, tresult};
+use tutti_vst3_sys::Steinberg::{
+    IPlugView, kInvalidArgument, kNoInterface, kResultFalse, kResultOk, tresult,
+};
 use tutti_vst3_sys::{Class, ComPtr, ComRef};
 
 use crate::com::{Held, Obj, raw_release};
 use crate::object::handler_get;
 use crate::record::{kind, push, push_text};
 use crate::text::{fill_w, utf16};
-use crate::view::{Alive, Out, out, view_call};
+use crate::view::{Alive, Out, out, view_call, view_fault};
 
 /// The menu `MENU_CREATE` kept.
 static MENU: Mutex<Option<Held<IContextMenu>>> = Mutex::new(None);
@@ -38,7 +40,17 @@ impl Obj for MenuTarget {}
 impl IContextMenuTargetTrait for MenuTarget {
     unsafe fn executeMenuItem(&self, tag: i32) -> tresult {
         push(kind::VIEW_MENU_TARGET, i64::from(tag), 0, 0, 0.0, 0.0);
-        kResultOk
+        if crate::view::fault(view_fault::MENU_TARGET_OPENS_MENU) {
+            menu_call(view_call::MENU_CREATE, 7, 0);
+            menu_call(view_call::MENU_ADD_ITEM, i64::from(tag) + 1, 0);
+            menu_call(view_call::MENU_POPUP, 0, 0);
+            drop(MENU.lock().unwrap_or_else(PoisonError::into_inner).take());
+        }
+        if crate::view::fault(view_fault::MENU_TARGET_FAILS) {
+            kResultFalse
+        } else {
+            kResultOk
+        }
     }
 }
 

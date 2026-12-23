@@ -2413,6 +2413,52 @@ impl<S: Main> Plugin<S> {
         PluginUnitData::new(self.inner.parts())
     }
 
+    /// Runs the item at `index` of the context menu that waits for a choice, and ends that menu. `index` is into
+    /// the list [`HostMenu::popup`](crate::HostMenu::popup) was given when it answered
+    /// [`Popup::Later`](crate::Popup::Later). A host item runs as
+    /// [`run_host_item`](crate::HostMenu::run_host_item), a plugin item as its target's `executeMenuItem`. The
+    /// target may call the host from inside, and may ask for another menu. See
+    /// [Context menu](#context-menu).
+    ///
+    /// # Errors
+    ///
+    /// All "run a context menu item". [`ErrorKind::Gone`] when no menu is waiting (it was run, dismissed or
+    /// replaced, or the view was destroyed); [`ErrorKind::NotFound`] for an index outside the list;
+    /// [`ErrorKind::InvalidInput`] for a disabled item, a separator or a group's start or end. The menu still
+    /// waits after those two. For an answer other than `kResultOk` the kind the `tresult` names
+    /// ([`ErrorKind::Refused`] for `kResultFalse`, also for a host item that did not run or panicked); the
+    /// menu has ended. [`ErrorKind::Busy`] from inside one of the plugin's own host callbacks.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::{ErrorKind, Main, Plugin};
+    ///
+    /// /// What the app's own menu answered, some frames after `popup`.
+    /// fn picked<S: Main>(plugin: &mut Plugin<S>, choice: Option<usize>) -> Result<(), tutti_vst3::Error> {
+    ///     let Some(index) = choice else {
+    ///         plugin.dismiss_menu();
+    ///         return Ok(());
+    ///     };
+    ///     match plugin.run_menu_item(index) {
+    ///         // The plugin's view closed while the menu was on screen.
+    ///         Err(error) if error.kind() == ErrorKind::Gone => Ok(()),
+    ///         result => result,
+    ///     }
+    /// }
+    /// # let _ = picked::<tutti_vst3::Active>;
+    /// ```
+    pub fn run_menu_item(&mut self, index: usize) -> Result<(), Error> {
+        let inner = &*self.inner;
+        crate::menu::run(&inner.state, &inner.shared, inner.main, index)
+    }
+
+    /// Ends the context menu that waits for a choice, running nothing. Without one it does nothing.
+    pub fn dismiss_menu(&mut self) {
+        let inner = &*self.inner;
+        crate::menu::dismiss(&inner.state, &inner.shared, inner.main);
+    }
+
     /// The plugin's editor, `None` when the plugin has no edit controller. See [GUI](#gui).
     pub fn gui(&mut self) -> Option<PluginGui<'_, S>> {
         let inner = &mut *self.inner;

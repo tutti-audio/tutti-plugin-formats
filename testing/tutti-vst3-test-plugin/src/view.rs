@@ -94,6 +94,11 @@ pub mod view_fault {
     /// `terminate` reads `getItemCount()` of the menu `MENU_CREATE` kept and records it as a `VIEW_CALL` record
     /// of the kind 1000 (`b` the count; 0 when the host has ended the menu).
     pub const MENU_COUNT_ON_TERMINATE: u64 = 1 << 18;
+    /// The menu target's `executeMenuItem` answers `kResultFalse`.
+    pub const MENU_TARGET_FAILS: u64 = 1 << 19;
+    /// The menu target's `executeMenuItem` asks for another menu (as `MENU_CREATE`), adds the item of the next
+    /// tag to it, pops it up and releases it.
+    pub const MENU_TARGET_OPENS_MENU: u64 = 1 << 20;
 }
 
 /// The kinds of `tutti_test_view_call`, which run on the calling thread. Every call answers its `tresult`

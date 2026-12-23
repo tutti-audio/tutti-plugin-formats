@@ -1319,6 +1319,7 @@ impl IComponentHandler3Trait for Handler {
                     s.menus.make(
                         shared,
                         shared.main,
+                        Arc::downgrade(&self.state),
                         crate::menu::MenuState::new(shared, builder),
                     )
                 })

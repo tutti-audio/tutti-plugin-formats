@@ -38,6 +38,7 @@
 //! | read or write a `.vstpreset` file | [`PresetFile`] |
 //! | open the plugin's window | [GUI](#gui) |
 //! | answer a plugin's request for a context menu | [Context menu](#context-menu) |
+//! | run what the user chose from a menu after the plugin's call has returned | [`Popup::Later`], [`Plugin::run_menu_item`], [Context menu](#context-menu) |
 //! | run a plugin's timers and descriptors (Linux) | [Run loop](#run-loop) |
 //! | list units, programs, note expressions or MIDI mappings | [Units](#unit), [Note expression](#note-expression), [MIDI mapping](#midi-mapping) |
 //! | receive the blocks a plugin's processor sends its controller | [Data exchange](#data-exchange) |
@@ -784,7 +785,7 @@
 //! | [`Panicked`](ErrorKind::Panicked) | a panic was caught in the `Read` or `Write` the call was given | fix that code | the state, compatibility and unit-data calls |
 //! | [`Busy`](ErrorKind::Busy) | the audio-thread role is held: by another thread (transient: retry later), or by an `AudioThread` that was forgotten (permanent: it never ends) | retry later; for a forgotten `AudioThread`, fix the code that forgot it | `deactivate`, `close`, `Processor::enter`, `Plugin::enter_on_main_thread` |
 //! | [`MainThread`](ErrorKind::MainThread) | `Processor::enter` on the plugin's own main thread: a setup error, never transient | take the role there with `Plugin::enter_on_main_thread(&mut processor)`, or run the audio callback on another thread | `Processor::enter` |
-//! | [`Gone`](ErrorKind::Gone) | the activation this [`Processor`] belongs to has ended | stop calling it | `Processor::enter` |
+//! | [`Gone`](ErrorKind::Gone) | the activation this [`Processor`] belongs to has ended, or no context menu waits for a choice | stop calling it; drop the choice | `Processor::enter`, [`Plugin::run_menu_item`] |
 //!
 //! **Malformed against Refused.** A `Refused` plugin is working and said no; a `Malformed` one answered
 //! something the VST 3 headers say it must never answer. A host retries or reports the first and may stop
@@ -1102,7 +1103,9 @@ pub use events::{
 };
 pub use ext::automation_state::PluginAutomationState;
 pub use ext::channel_context::{ChannelContext, ChannelPluginLocation, PluginChannelContext};
-pub use ext::context_menu::{ContextMenuItem, HostContextMenu, HostMenu, MAX_ITEMS, MAX_MENUS};
+pub use ext::context_menu::{
+    ContextMenuItem, HostContextMenu, HostMenu, MAX_ITEMS, MAX_MENUS, Popup,
+};
 pub use ext::controller::{KnobMode, ParamInfo, PluginParams};
 pub use ext::data_exchange::{
     DEFAULT_ALIGNMENT, DataDispatch, DataExchangeLimit, DataJob, DataQueueId, DataQueueInfo,

@@ -74,6 +74,19 @@ impl ContextMenuItem {
     }
 }
 
+/// What became of a menu the plugin popped up: the answer of [`HostMenu::popup`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Popup {
+    /// The user chose the item at this index of the list `popup` was given. An index outside it, or of a
+    /// disabled item or a separator, is a dismissal.
+    Chosen(usize),
+    /// The menu was closed with nothing chosen.
+    Dismissed,
+    /// The choice comes later: the app makes it with [`Plugin::run_menu_item`](crate::Plugin::run_menu_item),
+    /// or gives up with [`Plugin::dismiss_menu`](crate::Plugin::dismiss_menu).
+    Later,
+}
+
 /// The app's answer to a plugin's request for a context menu, called on the instance's main thread inside
 /// the plugin's call. Register it with [`Host::with_context_menu`](crate::Host::with_context_menu).
 pub trait HostContextMenu {
@@ -88,23 +101,66 @@ pub trait HostContextMenu {
 
 /// The host's side of one context menu: what the app shows and runs for the menu a plugin asked for.
 ///
-/// The trait runs on the main thread inside the plugin's call and must not call the plugin that is calling
-/// it. It is dropped on the main thread, when the menu ends.
+/// The trait runs on the main thread and must not call the plugin from inside [`popup`](Self::popup) or
+/// [`host_items`](Self::host_items), which run inside the plugin's call. It is dropped on the main thread, when
+/// the menu ends.
+///
+/// [`popup`](Self::popup) either waits for the user and answers [`Popup::Chosen`] or [`Popup::Dismissed`], or
+/// opens a menu that does not wait and answers [`Popup::Later`]: the plugin's call returns at once, and the
+/// binding keeps the menu until the app calls [`Plugin::run_menu_item`](crate::Plugin::run_menu_item) or
+/// [`Plugin::dismiss_menu`](crate::Plugin::dismiss_menu). An instance keeps one waiting menu: a newer one that
+/// answers [`Popup::Later`] replaces it. The waiting menu also ends when the plugin's view is destroyed and
+/// with the plugin. Each of these drops the `HostMenu`, so its `Drop` is where an app closes what it still
+/// shows.
+///
+/// # Examples
+///
+/// An app whose own loop draws the menu: `popup` only records what to show.
+///
+/// ```
+/// use std::cell::RefCell;
+/// use std::rc::Rc;
+///
+/// use tutti_vst3::{ContextMenuItem, HostMenu, Main, Plugin, Popup};
+///
+/// /// The menu on screen, which the app's UI draws each frame.
+/// type OnScreen = Rc<RefCell<Option<Vec<ContextMenuItem>>>>;
+///
+/// struct Menu(OnScreen);
+///
+/// impl HostMenu for Menu {
+///     fn run_host_item(&mut self, _tag: i32) -> bool {
+///         false // this host adds no items
+///     }
+///     fn popup(&mut self, items: &[ContextMenuItem], _x: i32, _y: i32) -> Popup {
+///         *self.0.borrow_mut() = Some(items.to_vec());
+///         Popup::Later
+///     }
+/// }
+///
+/// /// The app's loop, when the user clicks the item at `index`.
+/// fn clicked<S: Main>(
+///     plugin: &mut Plugin<S>,
+///     screen: &OnScreen,
+///     index: usize,
+/// ) -> Result<(), tutti_vst3::Error> {
+///     screen.borrow_mut().take();
+///     plugin.run_menu_item(index)
+/// }
+/// # let _ = clicked::<tutti_vst3::Active>;
+/// ```
 pub trait HostMenu {
     /// The items the host adds to the menu, asked once, when the menu is made. The default is none.
     fn host_items(&mut self) -> Vec<ContextMenuItem> {
         Vec::new()
     }
 
-    /// Runs the host item with `tag`: the user chose it in [`popup`](Self::popup) (or the plugin called the
-    /// target `getItem` gave it). True when the item ran.
+    /// Runs the host item with `tag`: the user chose it (in [`popup`](Self::popup), or later with
+    /// [`Plugin::run_menu_item`](crate::Plugin::run_menu_item)), or the plugin called the target `getItem` gave
+    /// it. True when the item ran.
     fn run_host_item(&mut self, tag: i32) -> bool;
 
-    /// Shows `items` at (`x`, `y`) of the view and answers the index of the one the user chose, `None` when
-    /// the menu was dismissed. The host's items come first, in the order of
+    /// Shows `items` at (`x`, `y`) of the view. The host's items come first, in the order of
     /// [`host_items`](Self::host_items), then the plugin's, in the order it added them.
-    ///
-    /// An index outside `items`, or of a disabled item or a separator, is a dismissal: nothing runs, and the
-    /// plugin is answered as for any shown menu.
-    fn popup(&mut self, items: &[ContextMenuItem], x: i32, y: i32) -> Option<usize>;
+    fn popup(&mut self, items: &[ContextMenuItem], x: i32, y: i32) -> Popup;
 }

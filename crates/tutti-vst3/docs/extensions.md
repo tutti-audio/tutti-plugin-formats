@@ -136,9 +136,31 @@ drives the menu from its editor.
 3. [`host_items`](HostMenu::host_items) is asked once, when the menu is made: the items the host adds. The
    plugin may add its own with `addItem` and remove them with `removeItem`.
 4. When the plugin calls `popup`, [`popup`](HostMenu::popup) gets the host's items followed by the plugin's
-   and answers the index the user chose, `None` for a dismissal. A host item is run with
-   [`run_host_item`](HostMenu::run_host_item); a plugin item is run by the plugin's own
+   and answers a [`Popup`]: `Chosen` with the index the user chose, `Dismissed`, or `Later`. A host item is run
+   with [`run_host_item`](HostMenu::run_host_item); a plugin item is run by the plugin's own
    `IContextMenuTarget::executeMenuItem(tag)`, called after the menu's call has returned.
+5. After `Later`, [`Plugin::run_menu_item`] runs the item the user chose, and [`Plugin::dismiss_menu`] ends the
+   menu without one.
+
+### Waiting or later
+
+The SDK's example calls `popup` and then `release`, and says nothing of when `popup` returns. A host that can
+wait for the user inside the call (a native menu with its own event loop) answers `Chosen` or `Dismissed`.
+A host whose own loop draws the menu, or that hosts the plugin for another process, cannot: it opens its menu
+and answers `Later`. The plugin's `popup` returns `kResultOk` at once, and the plugin releases the menu; the
+binding keeps the items, the plugin's targets and its own reference to the menu until the menu ends:
+
+- [`run_menu_item`](Plugin::run_menu_item) runs one of its items. The index is into the list `popup` was given,
+  whatever the plugin adds or removes afterwards.
+- [`dismiss_menu`](Plugin::dismiss_menu) ends it.
+- A newer menu that answers `Later` replaces it: an instance has one waiting menu. A newer menu that is
+  answered at once leaves it waiting, and a waiting menu popped up again stops waiting unless the answer is
+  `Later` once more.
+- Destroying the view ends it, since a target is called only while the plug view exists ("UI-thread &
+  (Initialized | Connected) & plugView"). This holds for a menu asked for with a null view too.
+- Dropping or closing the plugin ends it, before the plugin is terminated.
+
+A menu that ends drops its [`HostMenu`], so the app closes what it still shows in `Drop`.
 
 ### What the host must do
 
@@ -146,8 +168,8 @@ Registering a [`HostContextMenu`] promises these:
 
 - Answer on the main thread, inside the plugin's call, and never call the plugin that is calling. The
   [`HostMenu`] is dropped on the main thread, when the menu ends.
-- [`popup`](HostMenu::popup) answers an index of the list it was given; an index outside it, or of a
-  disabled item or a separator, is read as a dismissal and nothing runs.
+- [`Popup::Chosen`] holds an index of the list [`popup`](HostMenu::popup) was given; an index outside it, or
+  of a disabled item or a separator, is read as a dismissal and nothing runs.
 - [`run_host_item`](HostMenu::run_host_item) answers whether the item ran. A host item that is disabled or a
   separator is not run, whoever asks.
 
@@ -156,12 +178,13 @@ Registering a [`HostContextMenu`] promises these:
 `createContextMenu` is `[UI-thread]`. The binding answers it with a COM menu object that holds the
 [`HostMenu`], the host's items and the items the plugin adds, each with the plugin's `IContextMenuTarget`.
 `popup` answers the plugin `kResultFalse` when the menu could not be shown (another thread, the menu busy, the
-menu ended) and `kResultOk` when it was shown, chosen from or dismissed. A selectable item the plugin adds has
-a target; a separator or a group item (`getItem`: "target could be not assigned") may have none, and
+menu ended) and `kResultOk` when it was shown, chosen from, dismissed or left waiting. A selectable item the
+plugin adds has a target; a separator or a group item (`getItem`: "target could be not assigned") may have none, and
 `addItem` refuses any other item without one (`kInvalidArgument`).
 
 The menu object is lent to the plugin, which may keep it as long as it likes: it is parked, never freed,
-while the module lives, and inert once the plugin ends (every call answers `kResultFalse`). The binding
+while the module lives, and inert once it has ended (every call answers `kResultFalse`): a waiting menu when
+its choice is made or given up, every menu when the plugin ends. The binding
 lends at most [`MAX_MENUS`] at a time: a menu the plugin has released makes room, and a request that would
 exceed the cap answers null. A menu holds [`MAX_ITEMS`] items, the host's and the plugin's together: an
 `addItem` past it answers `kOutOfMemory`, and a [`host_items`](HostMenu::host_items) list longer than the cap
@@ -182,15 +205,21 @@ of menus is full.
 
 ### Errors
 
-No call of this module returns an error: the plugin is answered with a `tresult` or null, and a panic in
-the app's trait is caught and counted in [`Counts::panics`].
+The plugin is answered with a `tresult` or null, and a panic in the app's trait is caught and counted in
+[`Counts::panics`].
+
+[`Plugin::run_menu_item`] fails with "run a context menu item": [`ErrorKind::Gone`] when no menu is waiting,
+[`ErrorKind::NotFound`] for an index outside the list and [`ErrorKind::InvalidInput`] for a disabled item, a
+separator or a group's start or end (the menu still waits after these two), the kind the `tresult` names when
+the item's `executeMenuItem` does not answer `kResultOk` ([`ErrorKind::Refused`] for `kResultFalse`), and
+[`ErrorKind::Busy`] from inside one of the plugin's own host callbacks.
 
 ### Examples
 
 A host that adds a "Reset" item to every menu and has the user choose the first enabled one:
 
 ```no_run
-use tutti_vst3::{ContextMenuItem, HostContextMenu, HostMenu, ItemFlags};
+use tutti_vst3::{ContextMenuItem, HostContextMenu, HostMenu, ItemFlags, Popup};
 use tutti_vst3::Host;
 use tutti_vst3::InstanceId;
 use tutti_vst3::tutti_param::ParamId;
@@ -215,9 +244,10 @@ impl HostMenu for Menu {
     fn run_host_item(&mut self, tag: i32) -> bool {
         tag == 1 // reset the parameter here
     }
-    fn popup(&mut self, items: &[ContextMenuItem], _x: i32, _y: i32) -> Option<usize> {
+    fn popup(&mut self, items: &[ContextMenuItem], _x: i32, _y: i32) -> Popup {
         // A real host shows `items` at (x, y) and answers what the user picked.
-        items.iter().position(|item| !item.flags.contains(ItemFlags::DISABLED))
+        let first = items.iter().position(|item| !item.flags.contains(ItemFlags::DISABLED));
+        first.map_or(Popup::Dismissed, Popup::Chosen)
     }
 }
 
@@ -229,6 +259,8 @@ let host = Host::new(main, "my host")?.with_context_menu(Menus);
 
 [`HostExtensions::COMPONENT_HANDLER_3`]: HostExtensions::COMPONENT_HANDLER_3
 [`create_menu`]: HostContextMenu::create_menu
+[`Plugin::run_menu_item`]: Plugin::run_menu_item
+[`Plugin::dismiss_menu`]: Plugin::dismiss_menu
 
 ## Controller
 

@@ -4,7 +4,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use tutti_param::ParamId;
-use tutti_vst3::{ContextMenuItem, Host, HostContextMenu, HostMenu, InstanceId, ItemFlags};
+use tutti_vst3::{
+    ContextMenuItem, ErrorKind, Host, HostContextMenu, HostMenu, Inactive, InstanceId, ItemFlags,
+    Plugin, Popup,
+};
 use tutti_vst3_test_plugin::{GAIN_CLASS, kind, view_call, view_ext, view_fault};
 
 use crate::fixture::{Lib, class, host, make_with, marker};
@@ -19,19 +22,22 @@ struct Log {
     run: Vec<i32>,
     popups: Vec<(Vec<ContextMenuItem>, i32, i32)>,
     dropped: usize,
+    /// What `popup` answers; `None` is a dismissal.
+    answer: Option<Popup>,
+    /// What `run_host_item` does: answers false, or panics.
+    host_fails: bool,
+    host_panics: bool,
 }
 
 struct Menus {
     log: Rc<RefCell<Log>>,
     items: Vec<ContextMenuItem>,
-    choose: Option<usize>,
     refuse: bool,
 }
 
 struct Builder {
     log: Rc<RefCell<Log>>,
     items: Vec<ContextMenuItem>,
-    choose: Option<usize>,
 }
 
 impl HostContextMenu for Menus {
@@ -45,7 +51,6 @@ impl HostContextMenu for Menus {
             Box::new(Builder {
                 log: Rc::clone(&self.log),
                 items: self.items.clone(),
-                choose: self.choose,
             }) as Box<dyn HostMenu>
         })
     }
@@ -57,13 +62,19 @@ impl HostMenu for Builder {
     }
 
     fn run_host_item(&mut self, tag: i32) -> bool {
-        self.log.borrow_mut().run.push(tag);
-        true
+        let (fails, panics) = {
+            let mut log = self.log.borrow_mut();
+            log.run.push(tag);
+            (log.host_fails, log.host_panics)
+        };
+        assert!(!panics, "the app's item panicked");
+        !fails
     }
 
-    fn popup(&mut self, items: &[ContextMenuItem], x: i32, y: i32) -> Option<usize> {
-        self.log.borrow_mut().popups.push((items.to_vec(), x, y));
-        self.choose
+    fn popup(&mut self, items: &[ContextMenuItem], x: i32, y: i32) -> Popup {
+        let mut log = self.log.borrow_mut();
+        log.popups.push((items.to_vec(), x, y));
+        log.answer.unwrap_or(Popup::Dismissed)
     }
 }
 
@@ -73,15 +84,17 @@ impl Drop for Builder {
     }
 }
 
-fn setup(choose: Option<usize>) -> (Host, Rc<RefCell<Log>>) {
-    let log = Rc::new(RefCell::new(Log::default()));
+fn setup(answer: Option<Popup>) -> (Host, Rc<RefCell<Log>>) {
+    let log = Rc::new(RefCell::new(Log {
+        answer,
+        ..Log::default()
+    }));
     let menus = Menus {
         log: Rc::clone(&log),
         items: vec![
             ContextMenuItem::new("Reset", 100),
             ContextMenuItem::new("Learn", 101).with_flags(ItemFlags::DISABLED),
         ],
-        choose,
         refuse: false,
     };
     (host().with_context_menu(menus), log)
@@ -197,10 +210,10 @@ fn the_plugin_adds_and_removes_items_and_bad_ones_are_refused() {
 #[test]
 fn popup_shows_the_hosts_items_then_the_plugins_and_runs_what_was_chosen() {
     for (choose, host_run, plugin_ran) in [
-        (Some(0), vec![100], vec![]),
-        (Some(1), vec![], vec![]), // "Learn" is disabled: a dismissal
-        (Some(2), vec![], vec![5]),
-        (Some(99), vec![], vec![]), // outside the list: a dismissal
+        (Some(Popup::Chosen(0)), vec![100], vec![]),
+        (Some(Popup::Chosen(1)), vec![], vec![]), // "Learn" is disabled: a dismissal
+        (Some(Popup::Chosen(2)), vec![], vec![5]),
+        (Some(Popup::Chosen(99)), vec![], vec![]), // outside the list: a dismissal
         (None, vec![], vec![]),
     ] {
         let lib = lib();
@@ -240,7 +253,6 @@ fn a_host_that_declines_or_is_absent_answers_no_menu() {
     let menus = Menus {
         log: Rc::clone(&log),
         items: Vec::new(),
-        choose: None,
         refuse: true,
     };
     let _plugin = make_with(&lib, GAIN_CLASS, &host().with_context_menu(menus));
@@ -443,10 +455,10 @@ fn a_menu_asked_for_inside_popup_is_refused_and_counted() {
         fn run_host_item(&mut self, _: i32) -> bool {
             true
         }
-        fn popup(&mut self, _: &[ContextMenuItem], _: i32, _: i32) -> Option<usize> {
+        fn popup(&mut self, _: &[ContextMenuItem], _: i32, _: i32) -> Popup {
             let answer = self.lib.view_call(view_call::MENU_POPUP, 0, 0, 0).0;
             self.answers.borrow_mut().push(answer);
-            None
+            Popup::Dismissed
         }
     }
     struct Make {
@@ -481,7 +493,6 @@ fn host_items_past_the_cap_are_cut_and_counted() {
     let menus = Menus {
         log: Rc::clone(&log),
         items: (0..100).map(|t| ContextMenuItem::new("Item", t)).collect(),
-        choose: None,
         refuse: false,
     };
     let plugin = make_with(&lib, GAIN_CLASS, &host().with_context_menu(menus));
@@ -506,24 +517,24 @@ fn a_request_with_a_bad_parameter_id_is_refused_and_one_with_no_view_is_for_the_
 /// payload on the main thread, as the call returns.
 #[test]
 fn a_plugin_dropped_inside_popup_releases_the_menu_as_the_call_returns() {
-    use tutti_vst3::{Inactive, Plugin};
     type Slot = Rc<RefCell<Option<Plugin<Inactive>>>>;
     struct Dropper {
         slot: Slot,
         log: Rc<RefCell<Log>>,
+        answer: Popup,
     }
     impl HostMenu for Dropper {
         fn run_host_item(&mut self, _: i32) -> bool {
             true
         }
-        fn popup(&mut self, _: &[ContextMenuItem], _: i32, _: i32) -> Option<usize> {
+        fn popup(&mut self, _: &[ContextMenuItem], _: i32, _: i32) -> Popup {
             drop(self.slot.borrow_mut().take());
             assert_eq!(
                 self.log.borrow().dropped,
                 0,
                 "this builder is still running"
             );
-            None
+            self.answer
         }
     }
     impl Drop for Dropper {
@@ -534,33 +545,39 @@ fn a_plugin_dropped_inside_popup_releases_the_menu_as_the_call_returns() {
     struct Make {
         slot: Slot,
         log: Rc<RefCell<Log>>,
+        answer: Popup,
     }
     impl HostContextMenu for Make {
         fn create_menu(&mut self, _: InstanceId, _: Option<ParamId>) -> Option<Box<dyn HostMenu>> {
             Some(Box::new(Dropper {
                 slot: Rc::clone(&self.slot),
                 log: Rc::clone(&self.log),
+                answer: self.answer,
             }))
         }
     }
-    let lib = lib();
-    let log = Rc::new(RefCell::new(Log::default()));
-    let slot: Slot = Rc::new(RefCell::new(None));
-    let host = host().with_context_menu(Make {
-        slot: Rc::clone(&slot),
-        log: Rc::clone(&log),
-    });
-    let module = lib.open();
-    let plugin = module
-        .factory(marker())
-        .create_plugin(&class(GAIN_CLASS), &host, None)
-        .expect("create the plugin");
-    *slot.borrow_mut() = Some(plugin);
-    assert_eq!(create(&lib, 7), 1);
-    let _ = lib.view_call(view_call::MENU_POPUP, 0, 0, 0);
-    assert!(slot.borrow().is_none());
-    assert_eq!(log.borrow().dropped, 1, "released on the main thread");
-    drop(module);
+    // A menu to be chosen from later cannot be kept for a plugin that has ended: it was not shown.
+    for (answer, expected) in [(Popup::Dismissed, OK), (Popup::Later, FALSE)] {
+        let lib = lib();
+        let log = Rc::new(RefCell::new(Log::default()));
+        let slot: Slot = Rc::new(RefCell::new(None));
+        let host = host().with_context_menu(Make {
+            slot: Rc::clone(&slot),
+            log: Rc::clone(&log),
+            answer,
+        });
+        let module = lib.open();
+        let plugin = module
+            .factory(marker())
+            .create_plugin(&class(GAIN_CLASS), &host, None)
+            .expect("create the plugin");
+        *slot.borrow_mut() = Some(plugin);
+        assert_eq!(create(&lib, 7), 1);
+        assert_eq!(lib.view_call(view_call::MENU_POPUP, 0, 0, 0).0, expected);
+        assert!(slot.borrow().is_none());
+        assert_eq!(log.borrow().dropped, 1, "released on the main thread");
+        drop(module);
+    }
 }
 
 /// A plugin that `addRef`s and releases each menu in balance leaves it at the owner's count: the menu is
@@ -595,7 +612,6 @@ fn menus_the_plugin_keeps_are_bounded_inert_and_freed_at_unload() {
         .with_context_menu(Menus {
             log: Rc::clone(&log),
             items: Vec::new(),
-            choose: None,
             refuse: false,
         })
         .with_notify({
@@ -666,4 +682,250 @@ fn menus_end_before_the_plugin_is_terminated() {
     assert_eq!(log.borrow().dropped, 1);
     assert_eq!(lib.view_call(view_call::MENU_RELEASE, 0, 0, 0).0, OK);
     drop(module);
+}
+
+/// The plugin's part of the SDK's example: a menu for a parameter, one item of its own, `popup`, `release`.
+fn pop_up_and_release(lib: &Lib, tag: i64) {
+    assert_eq!(create(lib, 7), 1);
+    assert_eq!(lib.view_call(view_call::MENU_ADD_ITEM, tag, 0, 0).0, OK);
+    assert_eq!(lib.view_call(view_call::MENU_POPUP, 30, 40, 0).0, OK);
+    assert_eq!(lib.view_call(view_call::MENU_RELEASE, 0, 0, 0).0, OK);
+}
+
+/// The tags the plugin's target was run with since the last read.
+fn executed(lib: &Lib) -> Vec<i64> {
+    lib.of_kind(kind::VIEW_MENU_TARGET)
+        .iter()
+        .map(|r| r.a)
+        .collect()
+}
+
+/// The objects the test plugin has alive; with no view, run loop handler or second menu, that is its menu target.
+fn targets(lib: &Lib) -> u32 {
+    lib.counts().view_objects_alive
+}
+
+fn later() -> (Host, Rc<RefCell<Log>>) {
+    setup(Some(Popup::Later))
+}
+
+fn kind_of(result: Result<(), tutti_vst3::Error>) -> Option<ErrorKind> {
+    result.err().map(|e| e.kind())
+}
+
+#[test]
+fn a_menu_answered_later_runs_its_item_after_popup_has_returned_and_the_plugin_released_it() {
+    let lib = lib();
+    let (host, log) = later();
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    pop_up_and_release(&lib, 5);
+    assert_eq!(executed(&lib), [0i64; 0], "nothing is chosen yet");
+    assert_eq!(log.borrow().dropped, 0, "the menu is kept");
+    // Menus the plugin releases are swept at the next request: the waiting one is not among them.
+    for _ in 0..2 {
+        assert_eq!(create(&lib, 7), 1);
+        assert_eq!(lib.view_call(view_call::MENU_RELEASE, 0, 0, 0).0, OK);
+    }
+    let dropped = log.borrow().dropped;
+    assert_eq!(targets(&lib), 1);
+    plugin.run_menu_item(2).unwrap();
+    assert_eq!(executed(&lib), [5]);
+    assert!(log.borrow().run.is_empty());
+    assert_eq!(log.borrow().dropped, dropped + 1, "the menu has ended");
+    assert_eq!(targets(&lib), 0, "and its targets are released");
+    assert_eq!(kind_of(plugin.run_menu_item(2)), Some(ErrorKind::Gone));
+    assert_eq!(executed(&lib), [0i64; 0]);
+}
+
+#[test]
+fn a_host_item_chosen_later_runs_the_builders_item() {
+    let lib = lib();
+    let (host, log) = later();
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    pop_up_and_release(&lib, 5);
+    assert!(log.borrow().run.is_empty());
+    plugin.run_menu_item(0).unwrap();
+    assert_eq!(log.borrow().run, [100]);
+    assert_eq!(executed(&lib), [0i64; 0]);
+    assert_eq!(log.borrow().dropped, 1);
+}
+
+#[test]
+fn the_index_is_into_the_list_popup_was_given() {
+    let lib = lib();
+    let (host, _log) = later();
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    assert_eq!(create(&lib, 7), 1);
+    assert_eq!(lib.view_call(view_call::MENU_ADD_ITEM, 5, 0, 0).0, OK);
+    assert_eq!(lib.view_call(view_call::MENU_POPUP, 0, 0, 0).0, OK);
+    assert_eq!(lib.view_call(view_call::MENU_REMOVE_ITEM, 5, 0, 0).0, OK);
+    assert_eq!(lib.view_call(view_call::MENU_ADD_ITEM, 6, 0, 0).0, OK);
+    assert_eq!(lib.view_call(view_call::MENU_ADD_ITEM, 8, 0, 0).0, OK);
+    assert_eq!(kind_of(plugin.run_menu_item(3)), Some(ErrorKind::NotFound));
+    plugin.run_menu_item(2).unwrap();
+    assert_eq!(executed(&lib), [5]);
+    assert_eq!(
+        lib.view_call(view_call::MENU_ITEM_COUNT, 0, 0, 0).1.c,
+        0,
+        "a menu the plugin still holds is inert once its choice is made"
+    );
+}
+
+#[test]
+fn a_dismissed_menu_runs_nothing_and_releases_its_targets() {
+    let lib = lib();
+    let (host, log) = later();
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    plugin.dismiss_menu();
+    pop_up_and_release(&lib, 5);
+    assert_eq!((log.borrow().dropped, targets(&lib)), (0, 1));
+    plugin.dismiss_menu();
+    assert_eq!((log.borrow().dropped, targets(&lib)), (1, 0));
+    assert_eq!(kind_of(plugin.run_menu_item(2)), Some(ErrorKind::Gone));
+    assert_eq!(executed(&lib), [0i64; 0]);
+    assert!(log.borrow().run.is_empty());
+}
+
+#[test]
+fn a_newer_waiting_menu_replaces_the_older_and_releases_its_targets() {
+    let lib = lib();
+    let (host, log) = later();
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    pop_up_and_release(&lib, 5);
+    // The plugin's `RELEASE` let its target go: the next menu gets a new one.
+    pop_up_and_release(&lib, 6);
+    assert_eq!(log.borrow().dropped, 1, "the older menu has ended");
+    assert_eq!(targets(&lib), 1, "only the newer one's target is left");
+    plugin.run_menu_item(2).unwrap();
+    assert_eq!(executed(&lib), [6]);
+}
+
+#[test]
+fn a_menu_answered_at_once_leaves_the_waiting_one_and_a_second_popup_of_it_does_not() {
+    let lib = lib();
+    let (host, log) = later();
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    pop_up_and_release(&lib, 5);
+    log.borrow_mut().answer = Some(Popup::Dismissed);
+    pop_up_and_release(&lib, 6);
+    plugin.run_menu_item(2).unwrap();
+    assert_eq!(executed(&lib), [5]);
+
+    log.borrow_mut().answer = Some(Popup::Later);
+    assert_eq!(create(&lib, 7), 1);
+    assert_eq!(lib.view_call(view_call::MENU_POPUP, 0, 0, 0).0, OK);
+    log.borrow_mut().answer = Some(Popup::Dismissed);
+    assert_eq!(lib.view_call(view_call::MENU_POPUP, 0, 0, 0).0, OK);
+    assert_eq!(kind_of(plugin.run_menu_item(0)), Some(ErrorKind::Gone));
+}
+
+#[test]
+fn destroying_the_view_ends_the_waiting_menu_and_releases_its_targets() {
+    let lib = lib();
+    let (host, log) = later();
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    plugin.gui().unwrap().create_editor().unwrap();
+    let view = targets(&lib);
+    pop_up_and_release(&lib, 5);
+    assert_eq!(targets(&lib), view + 1);
+    plugin.gui().unwrap().destroy();
+    assert_eq!(log.borrow().dropped, 1);
+    assert_eq!(targets(&lib), 0, "the view and the target");
+    assert_eq!(kind_of(plugin.run_menu_item(2)), Some(ErrorKind::Gone));
+    assert_eq!(executed(&lib), [0i64; 0]);
+}
+
+#[test]
+fn dropping_the_plugin_releases_the_waiting_menus_targets() {
+    let lib = lib();
+    let (host, log) = later();
+    let module = lib.open();
+    let plugin = module
+        .factory(marker())
+        .create_plugin(&class(GAIN_CLASS), &host, None)
+        .expect("create the plugin");
+    pop_up_and_release(&lib, 5);
+    assert_eq!((log.borrow().dropped, targets(&lib)), (0, 1));
+    drop(plugin);
+    assert_eq!((log.borrow().dropped, targets(&lib)), (1, 0));
+    drop(module);
+}
+
+#[test]
+fn what_cannot_be_run_is_an_error_and_the_menu_still_waits() {
+    let lib = lib();
+    let (host, log) = later();
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    assert_eq!(kind_of(plugin.run_menu_item(0)), Some(ErrorKind::Gone));
+    assert_eq!(create(&lib, 7), 1);
+    // Indexes 2, 3 and 4, after the host's two items.
+    for (tag, flags) in [
+        (11, ItemFlags::SEPARATOR),
+        (12, ItemFlags::GROUP_START),
+        (13, ItemFlags::GROUP_END),
+    ] {
+        let flags = i64::from(flags.bits());
+        let added = lib.view_call(view_call::MENU_ADD_ITEM, tag, flags, 0);
+        assert_eq!(added.0, OK);
+    }
+    assert_eq!(lib.view_call(view_call::MENU_POPUP, 0, 0, 0).0, OK);
+    assert_eq!(kind_of(plugin.run_menu_item(5)), Some(ErrorKind::NotFound));
+    for index in 1..5 {
+        let error = plugin.run_menu_item(index).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "item {index}");
+        assert!(error.reason().starts_with("run a context menu item: "));
+    }
+    assert!(log.borrow().run.is_empty());
+    assert_eq!(executed(&lib), [0i64; 0]);
+    plugin.run_menu_item(0).unwrap();
+    assert_eq!(log.borrow().run, [100]);
+}
+
+#[test]
+fn a_target_that_answers_a_failure_is_an_error_and_the_menu_has_ended() {
+    let lib = lib();
+    lib.set_view_fault(view_fault::MENU_TARGET_FAILS);
+    let (host, _log) = later();
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    pop_up_and_release(&lib, 5);
+    let error = plugin.run_menu_item(2).unwrap_err();
+    assert_eq!(
+        (error.kind(), error.tresult()),
+        (ErrorKind::Refused, Some(FALSE))
+    );
+    assert_eq!(executed(&lib), [5]);
+    assert_eq!(kind_of(plugin.run_menu_item(2)), Some(ErrorKind::Gone));
+}
+
+#[test]
+fn a_host_item_that_does_not_run_or_panics_is_refused() {
+    let lib = lib();
+    let (host, log) = later();
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    log.borrow_mut().host_fails = true;
+    pop_up_and_release(&lib, 5);
+    assert_eq!(kind_of(plugin.run_menu_item(0)), Some(ErrorKind::Refused));
+    assert_eq!(plugin.counts().panics, 0);
+    log.borrow_mut().host_panics = true;
+    pop_up_and_release(&lib, 5);
+    assert_eq!(kind_of(plugin.run_menu_item(0)), Some(ErrorKind::Refused));
+    assert_eq!(plugin.counts().panics, 1);
+    assert_eq!(log.borrow().run, [100, 100]);
+    assert_eq!(log.borrow().dropped, 2, "both menus have ended");
+}
+
+#[test]
+fn a_target_that_is_running_may_ask_for_a_menu_which_then_waits() {
+    let lib = lib();
+    lib.set_view_fault(view_fault::MENU_TARGET_OPENS_MENU);
+    let (host, log) = later();
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    pop_up_and_release(&lib, 5);
+    plugin.run_menu_item(2).unwrap();
+    assert_eq!(executed(&lib), [5]);
+    assert_eq!(log.borrow().popups.len(), 2, "the second menu was shown");
+    assert_eq!(log.borrow().dropped, 1, "the first ended, the second waits");
+    assert_eq!(plugin.counts().busy_calls, 0);
+    plugin.run_menu_item(2).unwrap();
+    assert_eq!(executed(&lib), [6]);
 }
