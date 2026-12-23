@@ -3,6 +3,7 @@
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering};
+use tutti_buffers::ChannelCount;
 
 use tutti_clap::{ErrorKind, HostExtensions, PortType, Processor, TrackInfo};
 use tutti_clap_test_plugin::op;
@@ -145,8 +146,9 @@ fn while_the_app_holds_a_guard_the_other_main_thread_calls_are_refused_and_count
 #[test]
 fn a_port_type_pointer_the_plugin_kept_outlives_the_info_that_replaced_it() {
     let lib = Lib::plain();
-    let track =
-        |port_type: &str| TrackInfo::default().with_audio(2, Some(PortType::from(port_type)));
+    let track = |port_type: &str| {
+        TrackInfo::default().with_audio(ChannelCount::STEREO, Some(PortType::from(port_type)))
+    };
     let mut plugin = make_with(&lib, &everything(), INSTRUMENT, Some(track("vendor-A")));
     let pack = |text: &[u8]| {
         let mut word = [0u8; 8];
@@ -171,7 +173,10 @@ fn a_port_type_pointer_the_plugin_kept_outlives_the_info_that_replaced_it() {
 fn the_port_type_strings_a_plugin_may_hold_are_the_distinct_ones_and_capped() {
     let lib = Lib::plain();
     let track = |port_type: String| {
-        TrackInfo::default().with_audio(2, Some(PortType::from(port_type.as_str())))
+        TrackInfo::default().with_audio(
+            ChannelCount::STEREO,
+            Some(PortType::from(port_type.as_str())),
+        )
     };
     let mut plugin = make_with(
         &lib,

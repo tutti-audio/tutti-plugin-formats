@@ -300,11 +300,12 @@ fn a_configuration_reaches_the_plugin_request_by_request() {
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     let ports = plugin.configurable_audio_ports().unwrap();
     let requests = [
-        ConfigurationRequest::new(Direction::Output, 0, 2).with_port_type(PortType::Stereo),
-        ConfigurationRequest::new(Direction::Input, 1, 2)
+        ConfigurationRequest::new(Direction::Output, 0, ChannelCount::STEREO)
+            .with_port_type(PortType::Stereo),
+        ConfigurationRequest::new(Direction::Input, 1, ChannelCount::STEREO)
             .with_port_type(PortType::Surround)
             .with_details(PortDetails::Surround(&[0, 1])),
-        ConfigurationRequest::new(Direction::Output, 2, 4)
+        ConfigurationRequest::new(Direction::Output, 2, ChannelCount::QUAD)
             .with_port_type(PortType::Ambisonic)
             .with_details(PortDetails::Ambisonic(AmbisonicConfig::new(
                 AmbisonicOrdering::Acn,
@@ -341,8 +342,10 @@ fn a_request_the_plugin_cannot_take_is_refused_by_it() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     let ports = plugin.configurable_audio_ports().unwrap();
-    let wide = [ConfigurationRequest::new(Direction::Output, 0, 3)
-        .with_port_type(PortType::from("vendor.wide"))];
+    let wide = [
+        ConfigurationRequest::new(Direction::Output, 0, ChannelCount::from(3u16))
+            .with_port_type(PortType::from("vendor.wide")),
+    ];
     assert!(!ports.can_apply_configuration(&wide).unwrap());
     assert_eq!(
         ports.apply_configuration(&wide).unwrap_err().kind(),
@@ -363,8 +366,12 @@ fn details_that_do_not_match_the_port_type_never_reach_the_plugin() {
     let _ = lib.records();
     let request = |port_type, channel_count, details| {
         [{
-            let mut request = ConfigurationRequest::new(Direction::Output, 0, channel_count)
-                .with_details(details);
+            let mut request = ConfigurationRequest::new(
+                Direction::Output,
+                0,
+                ChannelCount::from_count(channel_count),
+            )
+            .with_details(details);
             request.port_type = port_type;
             request
         }]
@@ -589,11 +596,13 @@ fn a_port_type_name_clap_defines_is_the_same_type_however_it_is_spelled() {
     let ports = plugin.configurable_audio_ports().unwrap();
     let _ = lib.records();
     let request = |name: &str, channel_count, details| {
-        [
-            ConfigurationRequest::new(Direction::Output, 0, channel_count)
-                .with_port_type(PortType::from(name))
-                .with_details(details),
-        ]
+        [ConfigurationRequest::new(
+            Direction::Output,
+            0,
+            ChannelCount::from_count(channel_count),
+        )
+        .with_port_type(PortType::from(name))
+        .with_details(details)]
     };
     // Without details these would put a null `port_details` in front of a plugin that casts it.
     for requests in [
@@ -627,11 +636,13 @@ fn a_request_that_breaks_the_headers_channel_rules_never_reaches_the_plugin() {
     let ports = plugin.configurable_audio_ports().unwrap();
     let _ = lib.records();
     let request = |port_type, channel_count, details| {
-        [
-            ConfigurationRequest::new(Direction::Output, 0, channel_count)
-                .with_port_type(port_type)
-                .with_details(details),
-        ]
+        [ConfigurationRequest::new(
+            Direction::Output,
+            0,
+            ChannelCount::from_count(channel_count),
+        )
+        .with_port_type(port_type)
+        .with_details(details)]
     };
     let bad = [
         request(PortType::Mono, 2, PortDetails::None),

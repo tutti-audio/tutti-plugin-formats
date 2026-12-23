@@ -91,7 +91,7 @@ impl<'a> ConfigurationRequest<'a> {
         map: &ChannelMap,
         surround: &'a mut [u8; MAX_CHANNELS],
     ) -> Option<Self> {
-        let request = Self::new(direction, port_index, u32::from(map.channels()));
+        let request = Self::new(direction, port_index, map.channels());
         Some(match *map {
             ChannelMap::MONO => request.with_port_type(PortType::Mono),
             ChannelMap::STEREO => request.with_port_type(PortType::Stereo),
@@ -142,7 +142,7 @@ mod tests {
         let ambix = AmbisonicFormat::ambix(AmbisonicOrder::new(1).unwrap());
         let three = ChannelMap::Discrete(ChannelCount::from_count(3));
         // CLAP_SURROUND_FL, FR, FC, LFE, BL, BR are 0 to 5, TSR is 19.
-        let cases: [(ChannelMap, u32, Option<PortType>, PortDetails<'_>); 7] = [
+        let cases: [(ChannelMap, u16, Option<PortType>, PortDetails<'_>); 7] = [
             (ChannelMap::MONO, 1, Some(PortType::Mono), PortDetails::None),
             (
                 ChannelMap::STEREO,
@@ -176,7 +176,8 @@ mod tests {
             let request =
                 ConfigurationRequest::from_channel_map(Direction::Input, 3, &map, &mut surround)
                     .unwrap();
-            let mut expected = ConfigurationRequest::new(Direction::Input, 3, count);
+            let mut expected =
+                ConfigurationRequest::new(Direction::Input, 3, ChannelCount::from_count(count));
             expected.port_type = port_type;
             expected.details = details;
             assert_eq!(request, expected, "{map:?}");

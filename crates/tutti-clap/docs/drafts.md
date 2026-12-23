@@ -248,12 +248,13 @@ and the plugin is not called. The methods list their own kinds.
 ```no_run
 use tutti_clap::{Direction, PortType};
 use tutti_clap::PortDetails;
+use tutti_clap::tutti_buffers::ChannelCount;
 use tutti_clap::{Inactive, Plugin};
 
 // Give a mixer plugin one more stereo input, then drop its first input.
 fn grow(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
     if let Some(mut ports) = plugin.extensible_audio_ports() {
-        ports.add_port(Direction::Input, 2, Some(PortType::Stereo), PortDetails::None)?;
+        ports.add_port(Direction::Input, ChannelCount::STEREO, Some(PortType::Stereo), PortDetails::None)?;
         ports.remove_port(Direction::Input, 0)?;
     }
     Ok(())

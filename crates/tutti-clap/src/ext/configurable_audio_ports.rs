@@ -1,6 +1,7 @@
 use std::ffi::{CString, c_void};
 use std::marker::PhantomData;
 use std::ptr;
+use tutti_buffers::ChannelCount;
 
 use clap_sys::ext::ambisonic::clap_ambisonic_config;
 use clap_sys::ext::configurable_audio_ports::{
@@ -46,12 +47,13 @@ pub enum PortDetails<'a> {
 /// ```
 /// use tutti_clap::{Direction, PortType};
 /// use tutti_clap::{ConfigurationRequest, PortDetails};
+/// use tutti_clap::tutti_buffers::ChannelCount;
 ///
 /// let map = [0, 1, 2, 3, 4, 5]; // FL FR FC LFE BL BR
-/// let request = ConfigurationRequest::new(Direction::Output, 0, 6)
+/// let request = ConfigurationRequest::new(Direction::Output, 0, ChannelCount::from(6u16))
 ///     .with_port_type(PortType::Surround)
 ///     .with_details(PortDetails::Surround(&map));
-/// assert_eq!(request.channel_count, 6);
+/// assert_eq!(request.channel_count, ChannelCount::from(6u16));
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -61,7 +63,7 @@ pub struct ConfigurationRequest<'a> {
     /// The port's index.
     pub port_index: u32,
     /// The requested number of channels.
-    pub channel_count: u32,
+    pub channel_count: ChannelCount,
     /// The requested port type; `None` is unspecified.
     pub port_type: Option<PortType>,
     /// What `port_type` needs besides the channel count.
@@ -72,7 +74,7 @@ impl<'a> ConfigurationRequest<'a> {
     /// A request for `channel_count` channels on port `port_index` of `direction`, with no port type and no
     /// details.
     #[must_use]
-    pub const fn new(direction: Direction, port_index: u32, channel_count: u32) -> Self {
+    pub const fn new(direction: Direction, port_index: u32, channel_count: ChannelCount) -> Self {
         Self {
             direction,
             port_index,
@@ -116,7 +118,7 @@ pub(crate) fn build(
         let port_type = request.port_type.clone();
         match (&port_type, request.details) {
             (Some(PortType::Surround), PortDetails::Surround(map)) => {
-                if map.len() != request.channel_count as usize {
+                if map.len() != request.channel_count.count() {
                     return Err(invalid(
                         "a surround request needs one channel id per channel",
                     ));
@@ -140,8 +142,10 @@ pub(crate) fn build(
                 return Err(invalid("the request's details do not match its port type"));
             }
             (_, PortDetails::None) => {
-                if (port_type == Some(PortType::Mono) && request.channel_count != 1)
-                    || (port_type == Some(PortType::Stereo) && request.channel_count != 2)
+                if (port_type == Some(PortType::Mono)
+                    && request.channel_count != ChannelCount::MONO)
+                    || (port_type == Some(PortType::Stereo)
+                        && request.channel_count != ChannelCount::STEREO)
                 {
                     return Err(invalid("the channel count does not match the port type"));
                 }
@@ -178,7 +182,7 @@ pub(crate) fn build(
         built.push(clap_audio_port_configuration_request {
             is_input: request.direction.is_input(),
             port_index: request.port_index,
-            channel_count: request.channel_count,
+            channel_count: u32::from(request.channel_count),
             port_type,
             port_details,
         });

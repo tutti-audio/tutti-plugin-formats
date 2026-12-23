@@ -1,6 +1,7 @@
 use std::ffi::CString;
 use std::marker::PhantomData;
 use std::ptr;
+use tutti_buffers::ChannelCount;
 
 use bitflags::bitflags;
 use clap_sys::ext::track_info::{
@@ -40,11 +41,12 @@ bitflags! {
 ///
 /// ```
 /// use tutti_clap::PortType;
+/// use tutti_clap::tutti_buffers::ChannelCount;
 /// use tutti_clap::{TrackFlags, TrackInfo};
 ///
 /// let track = TrackInfo::default()
 ///     .with_name("Drums")
-///     .with_audio(2, Some(PortType::Stereo))
+///     .with_audio(ChannelCount::STEREO, Some(PortType::Stereo))
 ///     .with_flags(TrackFlags::BUS);
 /// assert!(track.flags.contains(TrackFlags::BUS));
 /// ```
@@ -62,9 +64,9 @@ pub struct TrackInfo {
     pub name: Option<String>,
     /// The track's colour (`HAS_TRACK_COLOR`).
     pub color: Option<RGBA8>,
-    /// The track's audio channel count, up to `i32::MAX`, and port type (`HAS_AUDIO_CHANNEL`; see
+    /// The track's audio channel count and port type (`HAS_AUDIO_CHANNEL`; see
     /// [`AudioPortInfo`](crate::AudioPortInfo)).
-    pub audio: Option<(u32, Option<PortType>)>,
+    pub audio: Option<(ChannelCount, Option<PortType>)>,
     /// The kind of track.
     pub flags: TrackFlags,
 }
@@ -86,7 +88,7 @@ impl TrackInfo {
 
     /// The info with the track's audio channel count and port type.
     #[must_use]
-    pub fn with_audio(mut self, channels: u32, port_type: Option<PortType>) -> Self {
+    pub fn with_audio(mut self, channels: ChannelCount, port_type: Option<PortType>) -> Self {
         self.audio = Some((channels, port_type));
         self
     }
@@ -160,8 +162,7 @@ impl TrackInfo {
         }
         let mut owned = None;
         if let Some((channels, port_type)) = &self.audio {
-            info.audio_channel_count = i32::try_from(*channels)
-                .map_err(|_| invalid("the track's channel count is above i32::MAX"))?;
+            info.audio_channel_count = i32::from(u16::from(*channels));
             flags |= CLAP_TRACK_INFO_HAS_AUDIO_CHANNEL;
             match port_type {
                 None => {}

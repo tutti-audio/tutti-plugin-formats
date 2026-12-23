@@ -178,7 +178,7 @@ impl<'a> PluginFactory<'a> {
     ///
     /// Those of [`create_plugin`](Self::create_plugin), and
     /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) when `track_info` cannot be given to a plugin
-    /// (a NUL, a name of 256 bytes or more, a channel count above `i32::MAX`).
+    /// (a NUL, or a name of 256 bytes or more).
     ///
     /// # Examples
     ///

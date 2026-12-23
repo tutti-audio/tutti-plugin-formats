@@ -3,6 +3,7 @@ use std::marker::PhantomData;
 use clap_sys::ext::draft::extensible_audio_ports::{
     CLAP_EXT_EXTENSIBLE_AUDIO_PORTS, clap_plugin_extensible_audio_ports,
 };
+use tutti_buffers::ChannelCount;
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
@@ -22,7 +23,7 @@ use crate::shared::Shared;
 /// # use tutti_clap::Direction;
 /// # use tutti_clap::PortDetails;
 /// fn add(plugin: &mut Plugin<Active>) {
-///     let _ = plugin.extensible_audio_ports().unwrap().add_port(Direction::Input, 2, None, PortDetails::None);
+///     let _ = plugin.extensible_audio_ports().unwrap().add_port(Direction::Input, tutti_clap::tutti_buffers::ChannelCount::STEREO, None, PortDetails::None);
 /// }
 /// ```
 #[derive(Debug)]
@@ -61,17 +62,18 @@ impl PluginExtensibleAudioPorts<'_, Inactive> {
     /// ```no_run
     /// # use tutti_clap::Direction;
     /// # use tutti_clap::PortDetails;
+    /// use tutti_clap::tutti_buffers::ChannelCount;
     /// # use tutti_clap::{Inactive, Plugin};
     /// fn add_mono_output(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
     ///     let Some(mut ports) = plugin.extensible_audio_ports() else { return Ok(()) };
-    ///     ports.add_port(Direction::Output, 1, None, PortDetails::None)
+    ///     ports.add_port(Direction::Output, ChannelCount::MONO, None, PortDetails::None)
     /// }
     /// # let _ = add_mono_output;
     /// ```
     pub fn add_port(
         &mut self,
         direction: Direction,
-        channel_count: u32,
+        channel_count: ChannelCount,
         port_type: Option<PortType>,
         details: PortDetails<'_>,
     ) -> Result<(), Error> {
@@ -101,7 +103,7 @@ impl PluginExtensibleAudioPorts<'_, Inactive> {
             add(
                 self.view.plugin(),
                 direction.is_input(),
-                channel_count,
+                u32::from(channel_count),
                 c.port_type,
                 c.port_details,
             )

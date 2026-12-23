@@ -1,6 +1,7 @@
 //! The plugin side of the draft extensions: each call reaches the plugin as the header says, and the
 //! binding's argument checks refuse before the plugin is called.
 
+use tutti_buffers::ChannelCount;
 use tutti_clap::{
     Collect, CurveData, CurveKind, Direction, DirectoryAccess, EVENT_SPACE_TRIGGERS,
     EVENT_SPACE_TUNING, Embedding, ErrorKind, EventBody, EventCapacity, Host, HostExtensions, Id,
@@ -57,7 +58,7 @@ fn extensible_ports_are_added_and_removed_as_asked_and_a_mismatch_never_reaches_
     ports
         .add_port(
             Direction::Input,
-            2,
+            ChannelCount::STEREO,
             Some(PortType::Stereo),
             PortDetails::None,
         )
@@ -71,7 +72,7 @@ fn extensible_ports_are_added_and_removed_as_asked_and_a_mismatch_never_reaches_
     let mismatch = ports
         .add_port(
             Direction::Input,
-            2,
+            ChannelCount::STEREO,
             Some(PortType::Stereo),
             PortDetails::Surround(&[1, 2]),
         )

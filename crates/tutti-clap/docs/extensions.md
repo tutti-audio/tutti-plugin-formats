@@ -378,6 +378,7 @@ The extension has no host side: the plugin never asks the host to apply anything
 ```no_run
 use tutti_clap::{Direction, PortType};
 use tutti_clap::ConfigurationRequest;
+use tutti_clap::tutti_buffers::ChannelCount;
 use tutti_clap::{Inactive, Plugin};
 
 /// Asks the plugin to take a stereo main input and a stereo main output.
@@ -386,7 +387,7 @@ fn make_stereo(plugin: &mut Plugin<Inactive>) -> Result<bool, tutti_clap::Error>
         return Ok(false);
     };
     let requests = [Direction::Input, Direction::Output]
-        .map(|direction| ConfigurationRequest::new(direction, 0, 2).with_port_type(PortType::Stereo));
+        .map(|direction| ConfigurationRequest::new(direction, 0, ChannelCount::STEREO).with_port_type(PortType::Stereo));
     if !ports.can_apply_configuration(&requests)? {
         return Ok(false);
     }
@@ -1368,8 +1369,8 @@ not a notice, since the host is the one who knows.
 
 ### Errors
 
-[`ErrorKind::InvalidInput`], and nothing stored, for a name that holds a NUL or is 256 bytes or more, a
-channel count above `i32::MAX`, or a port type that holds a NUL: from
+[`ErrorKind::InvalidInput`], and nothing stored, for a name that holds a NUL or is 256 bytes or more, or a
+port type that holds a NUL: from
 [`create_plugin_with_track_info`](PluginFactory::create_plugin_with_track_info) and from
 `update_track_info`.
 
@@ -1382,12 +1383,13 @@ use tutti_clap::PortType;
 use tutti_clap::{TrackFlags, TrackInfo};
 use tutti_clap::{Inactive, Plugin};
 use tutti_clap::rgb::RGBA8;
+use tutti_clap::tutti_buffers::ChannelCount;
 
 fn move_to_bus(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
     let bus = TrackInfo::default()
         .with_name("Drum bus")
         .with_color(RGBA8 { r: 200, g: 80, b: 40, a: 255 })
-        .with_audio(2, Some(PortType::Stereo))
+        .with_audio(ChannelCount::STEREO, Some(PortType::Stereo))
         .with_flags(TrackFlags::BUS);
     plugin.update_track_info(Some(bus))
 }

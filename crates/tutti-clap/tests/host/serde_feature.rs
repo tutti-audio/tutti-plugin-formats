@@ -2,6 +2,7 @@
 //! refuses does not deserialize.
 
 use serde_json::{from_str, json, to_string, to_value};
+use tutti_buffers::ChannelCount;
 use tutti_clap::{
     AudioPortInfo, BeatsTimeline, ErrorKind, EventCapacity, Id, LoopRange, NoteAddress, NoteId,
     NoteOn, NoteOnAddress, Pan, ParamInfo, ParamInfoFlags, PortIndex, PortType,
@@ -96,7 +97,7 @@ fn records_the_app_builds_round_trip() {
 
     let track = TrackInfo::default()
         .with_name("Drums")
-        .with_audio(2, Some(PortType::from("vendor.quad")))
+        .with_audio(ChannelCount::STEREO, Some(PortType::from("vendor.quad")))
         .with_flags(TrackFlags::BUS | TrackFlags::RETURN);
     assert_eq!(round_trip(&track), track);
 

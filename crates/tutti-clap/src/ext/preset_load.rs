@@ -45,6 +45,25 @@ pub enum PresetLocationOwned {
     Plugin,
 }
 
+/// The borrowed form, as [`PluginPresetLoad::from_location`] and
+/// [`Provider::metadata`](crate::Provider::metadata) take it.
+///
+/// ```
+/// use std::path::Path;
+/// use tutti_clap::{PresetLocation, PresetLocationOwned};
+///
+/// let owned = PresetLocationOwned::File("/presets/pad.fxp".into());
+/// assert_eq!(PresetLocation::from(&owned), PresetLocation::File(Path::new("/presets/pad.fxp")));
+/// ```
+impl<'a> From<&'a PresetLocationOwned> for PresetLocation<'a> {
+    fn from(location: &'a PresetLocationOwned) -> Self {
+        match location {
+            PresetLocationOwned::File(path) => Self::File(path),
+            PresetLocationOwned::Plugin => Self::Plugin,
+        }
+    }
+}
+
 impl PresetLocationOwned {
     /// The location a plugin passed to the host: `None` for a kind CLAP does not define, a file location
     /// that is null (or, off unix, not UTF-8), or a plugin location that is not null (preset-discovery.h: "the location

@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use tutti_buffers::ChannelCount;
 
 use tutti_clap::{
     AudioPortsRescan, Changed, ErrorKind, Host, HostEvent, HostExtensions, Inactive, NoteDialects,
@@ -388,7 +389,7 @@ fn track(name: &str) -> TrackInfo {
             b: 3,
             a: 255,
         })
-        .with_audio(2, Some(PortType::Stereo))
+        .with_audio(ChannelCount::STEREO, Some(PortType::Stereo))
         .with_flags(TrackFlags::BUS | TrackFlags::RETURN)
 }
 
@@ -483,8 +484,7 @@ fn a_track_that_cannot_be_given_to_a_plugin_is_refused_and_changes_nothing() {
     let bad = [
         track("a\0b"),
         track(&"x".repeat(256)),
-        TrackInfo::default().with_audio(u32::MAX, None),
-        TrackInfo::default().with_audio(2, Some(PortType::from("a\0"))),
+        TrackInfo::default().with_audio(ChannelCount::STEREO, Some(PortType::from("a\0"))),
     ];
     for info in bad {
         let error = plugin.update_track_info(Some(info)).unwrap_err();
