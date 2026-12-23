@@ -22,8 +22,6 @@ use crate::plugin::{Main, Parts, direction_raw, media_raw};
 use crate::text::field;
 use crate::tresult::{Reading, only_ok, read, refusal};
 
-pub(crate) mod values;
-
 /// The most bytes of one program's or unit's data a call reads from the app's reader: 16 MiB. A preset is
 /// small next to a state (`MAX_BLOB_LEN`, 256 MiB), and the reader is read to memory before the plugin is called.
 pub const MAX_PROGRAM_DATA_LEN: usize = 16 << 20;
@@ -525,7 +523,7 @@ impl<'a, C: Main> PluginUnits<'a, C> {
     }
 
     /// The value of the attribute `attribute` of a program (`getProgramInfo`): the keys are
-    /// `PRESET_ATTRIBUTE_*` (`PresetAttributes`), such as the instrument or the style. The plugin answers
+    /// [`preset_attribute`](crate::preset_attribute) (`PresetAttributes`), such as the instrument or the style. The plugin answers
     /// `kResultFalse` or `kNotImplemented` when it has no value (an error).
     ///
     /// # Errors

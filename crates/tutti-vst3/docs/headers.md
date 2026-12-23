@@ -160,7 +160,7 @@ each ([`Factory::class_infos`]) and creates the plugin of a class ([`Factory::cr
    `kResultOk` for. An item the factory refuses or finds malformed is that item's `Err`, and the walk goes on
    with the next class.
 3. A [`ClassInfo`] says what a class is; classifying it (an instrument, an effect) is the app's:
-   [`ClassInfo::sub_categories`] splits the `'|'`-separated field, and `PLUG_TYPE_*` names the strings the
+   [`ClassInfo::sub_categories`] splits the `'|'`-separated field, and [`plug_type`](crate::plug_type) names the strings the
    headers define. A [`Category::AudioEffect`] class is a component; the others are its controller and
    compatibility classes.
 4. [`create_plugin`](Factory::create_plugin) makes the plugin of a component class for a

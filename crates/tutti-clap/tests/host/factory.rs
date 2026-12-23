@@ -1,8 +1,6 @@
 //! `PluginFactory`: descriptors read out as owned text, and the ways `create_plugin` refuses.
 
-use tutti_clap::{
-    ErrorKind, PLUGIN_FEATURE_AUDIO_EFFECT, PLUGIN_FEATURE_INSTRUMENT, PLUGIN_FEATURE_STEREO,
-};
+use tutti_clap::{ErrorKind, plugin_feature};
 
 use crate::fixture::{EFFECT, INSTRUMENT, Lib, host};
 
@@ -21,13 +19,13 @@ fn the_factory_lists_the_plugins_with_their_descriptors() {
         instrument
             .features
             .iter()
-            .any(|f| f == PLUGIN_FEATURE_INSTRUMENT)
+            .any(|f| f == plugin_feature::INSTRUMENT)
     );
     assert!(
         instrument
             .features
             .iter()
-            .any(|f| f == PLUGIN_FEATURE_STEREO)
+            .any(|f| f == plugin_feature::STEREO)
     );
     let effect = descriptors.next().unwrap().unwrap();
     assert_eq!(descriptors.len(), 1);
@@ -37,7 +35,7 @@ fn the_factory_lists_the_plugins_with_their_descriptors() {
         effect
             .features
             .iter()
-            .any(|f| f == PLUGIN_FEATURE_AUDIO_EFFECT)
+            .any(|f| f == plugin_feature::AUDIO_EFFECT)
     );
 }
 

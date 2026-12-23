@@ -856,7 +856,7 @@ fn titles(plugin: &mut Plugin<Inactive>) -> Result<Vec<String>, tutti_vst3::Erro
 to find a parameter without knowing its id.
 
 [`PluginParamFunction::param_for_function`] asks "which parameter is the compressor's gain reduction?" by the
-names of `FUNCTION_NAME_*`; [`PluginRemapParam::compatible_param`] asks "which parameter of yours replaces
+names of [`function_name`](crate::function_name); [`PluginRemapParam::compatible_param`] asks "which parameter of yours replaces
 parameter 5 of the plugin I am replacing you for?", so that automation of the old plugin plays on the new.
 
 ### Errors
@@ -875,12 +875,12 @@ Calls fail with "find a parameter by its function" or "find the compatible param
 The parameter that is a compressor's gain reduction, in the plugin's first unit:
 
 ```no_run
-use tutti_vst3::{FUNCTION_NAME_COMP_GAIN_REDUCTION, Inactive, Plugin, UnitId};
+use tutti_vst3::{function_name, Inactive, Plugin, UnitId};
 use tutti_vst3::tutti_param::ParamId;
 
 fn gain_reduction(plugin: &mut Plugin<Inactive>) -> Option<ParamId> {
     let view = plugin.param_function()?;
-    view.param_for_function(UnitId::new(0).unwrap(), FUNCTION_NAME_COMP_GAIN_REDUCTION).ok()
+    view.param_for_function(UnitId::new(0).unwrap(), function_name::COMP_GAIN_REDUCTION).ok()
 }
 # let _ = gain_reduction;
 ```

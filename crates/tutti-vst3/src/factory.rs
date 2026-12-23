@@ -18,32 +18,6 @@ use crate::plugin::{Inactive, Plugin, RawInterface};
 use crate::text;
 use crate::tresult::{Reading, read};
 
-// The sub-category strings the headers define (`ivstaudioprocessor.h`, `PlugType`).
-/// `kFx`.
-pub const PLUG_TYPE_FX: &str = "Fx";
-/// `kInstrument`.
-pub const PLUG_TYPE_INSTRUMENT: &str = "Instrument";
-/// `kInstrumentSynth`.
-pub const PLUG_TYPE_INSTRUMENT_SYNTH: &str = "Instrument|Synth";
-/// `kSpatial`.
-pub const PLUG_TYPE_SPATIAL: &str = "Spatial";
-/// `kAnalyzer`.
-pub const PLUG_TYPE_ANALYZER: &str = "Analyzer";
-/// `kOnlyRT`.
-pub const PLUG_TYPE_ONLY_REALTIME: &str = "OnlyRT";
-/// `kOnlyOfflineProcess`.
-pub const PLUG_TYPE_ONLY_OFFLINE_PROCESS: &str = "OnlyOfflineProcess";
-/// `kNoOfflineProcess`.
-pub const PLUG_TYPE_NO_OFFLINE_PROCESS: &str = "NoOfflineProcess";
-/// `kUpDownMix`.
-pub const PLUG_TYPE_UP_DOWN_MIX: &str = "Up-Downmix";
-/// `kSurround`.
-pub const PLUG_TYPE_SURROUND: &str = "Surround";
-/// `kStereo`.
-pub const PLUG_TYPE_STEREO: &str = "Stereo";
-/// `kMono`.
-pub const PLUG_TYPE_MONO: &str = "Mono";
-
 bitflags! {
     /// What the factory says of itself (`PFactoryInfo::FactoryFlags`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]

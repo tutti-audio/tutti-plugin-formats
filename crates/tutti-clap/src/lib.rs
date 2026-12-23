@@ -46,7 +46,7 @@
 //! use tutti_clap::Entry;
 //! use tutti_clap::EventCapacity;
 //! use tutti_clap::{Host, Requests};
-//! use tutti_clap::PLUGIN_FEATURE_AUDIO_EFFECT;
+//! use tutti_clap::plugin_feature;
 //! use tutti_clap::Process;
 //! use tutti_clap::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 //! use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
@@ -63,7 +63,7 @@
 //! let descriptor = factory
 //!     .descriptors()
 //!     .filter_map(Result::ok)
-//!     .find(|d| d.features.iter().any(|f| f == PLUGIN_FEATURE_AUDIO_EFFECT))
+//!     .find(|d| d.features.iter().any(|f| f == plugin_feature::AUDIO_EFFECT))
 //!     .ok_or("no audio effect")?;
 //!
 //! // 3. Make a host (on the main thread: the marker is the proof) and create the plugin with it.
@@ -838,7 +838,6 @@ mod fixedpoint;
 mod host;
 mod id;
 mod plugin;
-mod plugin_features;
 mod port_activation;
 mod process;
 mod search;
@@ -846,6 +845,8 @@ mod string_sizes;
 mod timestamp;
 mod universal_plugin_id;
 mod version;
+
+pub mod plugin_feature;
 
 pub use audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput, ConstantMask};
 pub use color::COLOR_TRANSPARENT;
@@ -963,21 +964,6 @@ pub use plugin::{Activating, Deactivating, Transition, Unfinished};
 pub use plugin::{
     Active, Audio, AudioThread, Counts, Descriptor, Inactive, InstanceId, Main, Plugin,
     PluginClosed, Processing, Processor, ProcessorCounts, RawInterface, State,
-};
-pub use plugin_features::{
-    PLUGIN_FEATURE_AMBISONIC, PLUGIN_FEATURE_ANALYZER, PLUGIN_FEATURE_AUDIO_EFFECT,
-    PLUGIN_FEATURE_CHORUS, PLUGIN_FEATURE_COMPRESSOR, PLUGIN_FEATURE_DEESSER, PLUGIN_FEATURE_DELAY,
-    PLUGIN_FEATURE_DISTORTION, PLUGIN_FEATURE_DRUM, PLUGIN_FEATURE_DRUM_MACHINE,
-    PLUGIN_FEATURE_EQUALIZER, PLUGIN_FEATURE_EXPANDER, PLUGIN_FEATURE_FILTER,
-    PLUGIN_FEATURE_FLANGER, PLUGIN_FEATURE_FREQUENCY_SHIFTER, PLUGIN_FEATURE_GATE,
-    PLUGIN_FEATURE_GLITCH, PLUGIN_FEATURE_GRANULAR, PLUGIN_FEATURE_INSTRUMENT,
-    PLUGIN_FEATURE_LIMITER, PLUGIN_FEATURE_MASTERING, PLUGIN_FEATURE_MIXING, PLUGIN_FEATURE_MONO,
-    PLUGIN_FEATURE_MULTI_EFFECTS, PLUGIN_FEATURE_NOTE_DETECTOR, PLUGIN_FEATURE_NOTE_EFFECT,
-    PLUGIN_FEATURE_PHASE_VOCODER, PLUGIN_FEATURE_PHASER, PLUGIN_FEATURE_PITCH_CORRECTION,
-    PLUGIN_FEATURE_PITCH_SHIFTER, PLUGIN_FEATURE_RESTORATION, PLUGIN_FEATURE_REVERB,
-    PLUGIN_FEATURE_SAMPLER, PLUGIN_FEATURE_STEREO, PLUGIN_FEATURE_SURROUND,
-    PLUGIN_FEATURE_SYNTHESIZER, PLUGIN_FEATURE_TRANSIENT_SHAPER, PLUGIN_FEATURE_TREMOLO,
-    PLUGIN_FEATURE_UTILITY,
 };
 pub use process::{OutEvents, OutEventsIter, Process, ProcessStatus};
 pub use search::{CLAP_FILE_EXTENSION, Origin, Os, SearchEnv, SearchPath, search_paths};

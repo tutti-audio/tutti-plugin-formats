@@ -91,7 +91,7 @@ A library that declines to make a plugin (an unknown id, say) is
 List a library's plugins, with the features that tell an instrument from an effect:
 
 ```no_run
-use tutti_clap::{Entry, PLUGIN_FEATURE_INSTRUMENT};
+use tutti_clap::{Entry, plugin_feature};
 
 fn list(path: &str) -> Result<(), tutti_clap::Error> {
     let entry = Entry::open(path)?;
@@ -100,7 +100,7 @@ fn list(path: &str) -> Result<(), tutti_clap::Error> {
     };
     for descriptor in factory.descriptors() {
         let descriptor = descriptor?;
-        let kind = if descriptor.features.iter().any(|f| f == PLUGIN_FEATURE_INSTRUMENT) {
+        let kind = if descriptor.features.iter().any(|f| f == plugin_feature::INSTRUMENT) {
             "instrument"
         } else {
             "other"
@@ -530,9 +530,9 @@ The 39 plugin feature strings (plugin-features.h), to compare with [`Descriptor:
 A plugin lists feature strings in its descriptor so a host can file it, filter it and decide how to use it.
 The constants are CLAP's own spellings, in three groups of the header:
 
-- the plugin's type: [`PLUGIN_FEATURE_INSTRUMENT`], [`PLUGIN_FEATURE_AUDIO_EFFECT`], [`PLUGIN_FEATURE_NOTE_EFFECT`], [`PLUGIN_FEATURE_NOTE_DETECTOR`] and [`PLUGIN_FEATURE_ANALYZER`];
-- sub-categories, from [`PLUGIN_FEATURE_SYNTHESIZER`] to [`PLUGIN_FEATURE_MASTERING`]: what kind of instrument or effect it is;
-- audio capabilities: [`PLUGIN_FEATURE_MONO`], [`PLUGIN_FEATURE_STEREO`], [`PLUGIN_FEATURE_SURROUND`] and [`PLUGIN_FEATURE_AMBISONIC`].
+- the plugin's type: [`plugin_feature::INSTRUMENT`], [`plugin_feature::AUDIO_EFFECT`], [`plugin_feature::NOTE_EFFECT`], [`plugin_feature::NOTE_DETECTOR`] and [`plugin_feature::ANALYZER`];
+- sub-categories, from [`plugin_feature::SYNTHESIZER`] to [`plugin_feature::MASTERING`]: what kind of instrument or effect it is;
+- audio capabilities: [`plugin_feature::MONO`], [`plugin_feature::STEREO`], [`plugin_feature::SURROUND`] and [`plugin_feature::AMBISONIC`].
 
 A descriptor holds the strings as the plugin wrote them, in its order. A plugin may list any of them and may
 list strings of its own, so a host matches the ones it knows and ignores the rest; the strings compare
@@ -544,16 +544,16 @@ exactly, in lowercase. The strings are also what a preset's
 Match the type of a descriptor's plugin:
 
 ```
-use tutti_clap::{PLUGIN_FEATURE_AUDIO_EFFECT, PLUGIN_FEATURE_INSTRUMENT, PLUGIN_FEATURE_STEREO};
+use tutti_clap::plugin_feature;
 
 fn has(features: &[String], wanted: &str) -> bool {
     features.iter().any(|f| f == wanted)
 }
 
 let features = ["instrument".to_string(), "synthesizer".to_string(), "stereo".to_string()];
-assert!(has(&features, PLUGIN_FEATURE_INSTRUMENT));
-assert!(has(&features, PLUGIN_FEATURE_STEREO));
-assert!(!has(&features, PLUGIN_FEATURE_AUDIO_EFFECT));
+assert!(has(&features, plugin_feature::INSTRUMENT));
+assert!(has(&features, plugin_feature::STEREO));
+assert!(!has(&features, plugin_feature::AUDIO_EFFECT));
 ```
 
 ## Ids

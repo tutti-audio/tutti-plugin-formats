@@ -4,9 +4,8 @@ use std::io::Cursor;
 
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_vst3::{
-    BusChannel, Direction, Error, ErrorKind, Inactive, MediaType, PRESET_ATTRIBUTE_INSTRUMENT,
-    PRESET_ATTRIBUTE_STYLE, Plugin, ProgramInfo, ProgramListId, ProgramListInfo, UnitId, UnitInfo,
-    UnitTree,
+    BusChannel, Direction, Error, ErrorKind, Inactive, MediaType, Plugin, ProgramInfo,
+    ProgramListId, ProgramListInfo, UnitId, UnitInfo, UnitTree, preset_attribute,
 };
 use tutti_vst3_test_plugin::{
     GAIN_CLASS, INSTRUMENT_CLASS, extra_call, extra_ext, extra_fault, kind,
@@ -157,18 +156,18 @@ fn attributes_and_pitch_names_are_what_the_plugin_has() {
     let (_lib, mut plugin) = gain();
     let view = plugin.units().unwrap();
     assert_eq!(
-        view.program_info(list(1), 0, PRESET_ATTRIBUTE_INSTRUMENT)
+        view.program_info(list(1), 0, preset_attribute::INSTRUMENT)
             .unwrap(),
         "Piano"
     );
     assert_eq!(
-        view.program_info(list(1), 1, PRESET_ATTRIBUTE_INSTRUMENT)
+        view.program_info(list(1), 1, preset_attribute::INSTRUMENT)
             .unwrap_err()
             .kind(),
         ErrorKind::Refused
     );
     assert_eq!(
-        view.program_info(list(1), 0, PRESET_ATTRIBUTE_STYLE)
+        view.program_info(list(1), 0, preset_attribute::STYLE)
             .unwrap_err()
             .kind(),
         ErrorKind::Refused
