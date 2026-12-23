@@ -284,17 +284,17 @@ const FIND_FACTORY: &str = "find the ARA factory of a CLAP plug-in";
 /// Binds `plugin` to `document` with the roles `assigned` among the `known` ones, and gives the instance's
 /// [`ExtensionInstance`].
 ///
-/// Call it on the main thread, on a plug-in that has not been activated and has not loaded state, before
-/// anything else: the header allows the bind "only once during the lifetime of the CLAP plug-in, before the first
-/// call to activate or load or other processing related extensions or the creation of the GUI". The plug-in's
-/// own `Plugin::keep_until_destroyed` refuses a plug-in that has been used, and nothing is then sent to the
-/// plug-in. The plug-in's own `bind_to_document_controller` is the plug-in call: even when it answers
-/// null the plug-in has been called and counts as used.
+/// Call it on the main thread, on a plug-in that has not been activated and has loaded neither state nor a
+/// preset, before anything else: the header allows the bind "only once during the lifetime of the CLAP
+/// plug-in, before the first call to activate or load or other processing related extensions or the creation
+/// of the GUI". The plug-in's own `Plugin::keep_until_destroyed` refuses a plug-in that has been used, and
+/// nothing is then sent to the plug-in. The plug-in's own `bind_to_document_controller` is the plug-in call:
+/// even when it answers null the plug-in has been called and counts as used.
 ///
-/// The plug-in counts as used for a bind as soon as the value is stored, which is before the factory check and
-/// the plug-in's bind: a bind that fails after that (a factory that is not the controller's, a null answer)
-/// leaves the plug-in holding an [`ExtensionInstance`] value that never bound, and the plug-in cannot be bound again; drop
-/// it and load another.
+/// The plug-in counts as used for a bind as soon as the value is stored, which is before the factory check
+/// and the plug-in's bind: a bind that fails after that (a factory that is not the controller's, a null
+/// answer) leaves the plug-in holding an [`ExtensionInstance`] value that never bound, and the plug-in cannot
+/// be bound again; drop it and load another.
 ///
 /// The controller outlives the plug-in: the plug-in keeps a hold on it until it is destroyed, and
 /// [`DocumentController::close`] answers `Busy` meanwhile. Read the plug-in's latency after this call.

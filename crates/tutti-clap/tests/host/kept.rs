@@ -8,7 +8,7 @@ use std::thread::ThreadId;
 
 use clap_sys::plugin::clap_plugin;
 use tutti_buffers::MaxBlock;
-use tutti_clap::{ErrorKind, EventCapacity, Inactive, OutEvents, Plugin};
+use tutti_clap::{ErrorKind, EventCapacity, Inactive, OutEvents, Plugin, PresetLocation};
 use tutti_clap_test_plugin::{ext, kind, mode};
 use tutti_events::Events;
 use tutti_units::{SampleRate, Samples};
@@ -175,6 +175,25 @@ fn state_context_load_closes_the_point() {
         .state_context()
         .unwrap()
         .load(&mut bytes.as_slice(), tutti_clap::StateContext::ForProject)
+        .unwrap();
+    assert_closed(&mut plugin);
+}
+
+#[test]
+fn a_preset_load_closes_the_point() {
+    let (_lib, mut plugin) = rig();
+    // Refused before the plugin: not a use of it.
+    plugin
+        .preset_load()
+        .unwrap()
+        .from_location(PresetLocation::Plugin, Some("k\0"))
+        .unwrap_err();
+    assert_open(&mut plugin);
+    let (_lib, mut plugin) = rig();
+    plugin
+        .preset_load()
+        .unwrap()
+        .from_location(PresetLocation::Plugin, None)
         .unwrap();
     assert_closed(&mut plugin);
 }

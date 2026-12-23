@@ -1143,7 +1143,7 @@ impl<S: Main> Plugin<S> {
 
     /// The plugin's preset loading (`clap.preset-load/2`, or its compat id), if it has it.
     pub fn preset_load(&mut self) -> Option<PluginPresetLoad<'_, S>> {
-        PluginPresetLoad::new(self.inner.plugin)
+        PluginPresetLoad::new(self.inner.plugin, &self.inner.shared)
     }
 
     /// The plugin's gui (`clap.gui`), if it has one.
@@ -1619,18 +1619,19 @@ impl Plugin<Inactive> {
     /// refused activation's dropped plugin and of the deferred teardown of a plugin swapped out under
     /// [`enter_on_main_thread`](Plugin::enter_on_main_thread). It is dropped exactly once.
     ///
-    /// The value must be given before the plugin is used. A plugin is used by any call that reaches it
-    /// beyond its descriptor and extensions lookup: [`activate`](Self::activate) (and
-    /// `activate_in_background` with the `unstable-drafts` feature), a state or state-context `load`, a gui's
-    /// `create`, a `flush` of the params or of the draft flush-events extension, and the accessors of the audio-ports
-    /// family ([`audio_ports`](Plugin::audio_ports), [`audio_ports_config`](Plugin::audio_ports_config),
+    /// The value must be given before the plugin is used. A plugin is used by any call that reaches it beyond
+    /// its descriptor and extensions lookup: [`activate`](Self::activate) (and `activate_in_background` with
+    /// the `unstable-drafts` feature), a state or state-context `load`, a preset load's `from_location`, a
+    /// gui's `create`, a `flush` of the params or of the draft flush-events extension, and the accessors of
+    /// the audio-ports family ([`audio_ports`](Plugin::audio_ports),
+    /// [`audio_ports_config`](Plugin::audio_ports_config),
     /// [`audio_ports_config_info`](Plugin::audio_ports_config_info),
     /// [`audio_ports_activation`](Plugin::audio_ports_activation) and
     /// [`configurable_audio_ports`](Plugin::configurable_audio_ports)) when the plugin has the extension.
-    /// `latency` and `process` need an activated plugin, so it has been used by their types. The plugin
-    /// is used once the call reaches it, not when it succeeds, and stays used: a plugin returned by
-    /// `deactivate` or by a refused activation has been used. A call refused before it reaches the plugin
-    /// (a frame count out of range, a missing extension) does not count.
+    /// `latency` and `process` need an activated plugin, so it has been used by their types. The plugin is
+    /// used once the call reaches it, not when it succeeds, and stays used: a plugin returned by `deactivate`
+    /// or by a refused activation has been used. A call refused before it reaches the plugin (a frame count
+    /// out of range, a missing extension) does not count.
     ///
     /// # Errors
     ///
