@@ -63,7 +63,7 @@ pub enum ErrorKind {
     MainThread,
     /// The library is not one this crate can use because of its CLAP version: the entry's or a
     /// descriptor's `clap_version` is not [compatible](Version::is_compatible). The error's
-    /// [`plugin_version`](Error::plugin_version) is that version.
+    /// [`clap_version`](Error::clap_version) is that version.
     Incompatible,
     /// The call names an id or an index that does not exist: a port index the plugin does not have, or the
     /// `clap_entry` symbol a library does not export. (A plugin that answers false is [`Refused`](Self::Refused),
@@ -106,7 +106,7 @@ impl fmt::Display for ErrorKind {
 }
 
 /// The CLAP version of a library or plugin this crate cannot use: the source of an
-/// [`ErrorKind::Incompatible`] error, found with [`Error::plugin_version`].
+/// [`ErrorKind::Incompatible`] error, found with [`Error::clap_version`].
 ///
 /// # Examples
 ///
@@ -291,11 +291,11 @@ impl Error {
     /// # use tutti_clap::ErrorKind;
     /// let error = Entry::open("/usr/lib/clap/old.clap").unwrap_err();
     /// if error.kind() == ErrorKind::Incompatible {
-    ///     println!("the library speaks CLAP {}", error.plugin_version().unwrap());
+    ///     println!("the library speaks CLAP {}", error.clap_version().unwrap());
     /// }
     /// ```
     #[must_use]
-    pub fn plugin_version(&self) -> Option<Version> {
+    pub fn clap_version(&self) -> Option<Version> {
         self.source
             .as_deref()?
             .downcast_ref::<IncompatibleVersion>()

@@ -586,7 +586,7 @@ and [`Descriptor::clap_version`] give a library's and a
 plugin's. [`is_compatible`](Version::is_compatible) is the rule CLAP gives a host for using them, and the
 binding applies it when a library is opened and a descriptor read: a failure is an
 [`ErrorKind::Incompatible`] error, whose
-[`plugin_version`](Error::plugin_version) is the version that failed.
+[`clap_version`](Error::clap_version) is the version that failed.
 
 ### Examples
 

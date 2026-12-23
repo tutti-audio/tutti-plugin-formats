@@ -106,7 +106,7 @@ impl<'a> PluginFactory<'a> {
     /// not UTF-8 (invalid text is never repaired), or the `id` or the `name`, which plugin.h makes
     /// mandatory, is null or blank; [`ErrorKind::Incompatible`](crate::ErrorKind::Incompatible) when the
     /// descriptor's `clap_version` is not one a host may use
-    /// ([`Error::plugin_version`](Error::plugin_version) has it).
+    /// ([`Error::clap_version`](Error::clap_version) has it).
     ///
     /// The walk continues after an `Err` item: the next item is still read, so a caller that wants every
     /// readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the first with `?`.

@@ -72,7 +72,7 @@ fn an_incompatible_clap_version_is_refused_before_init() {
     let error = Entry::open(&path).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Incompatible);
     assert_eq!(
-        error.plugin_version(),
+        error.clap_version(),
         Some(tutti_clap::Version {
             major: 0,
             minor: 2,

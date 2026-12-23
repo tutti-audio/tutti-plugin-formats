@@ -207,7 +207,7 @@ impl Entry {
     /// [`ErrorKind::Io`] when the path does not exist or the library cannot be loaded,
     /// [`ErrorKind::NotFound`] when it has no `clap_entry` symbol, [`ErrorKind::Malformed`] when `clap_entry`
     /// is null or lacks `init`, `deinit` or `get_factory`, [`ErrorKind::Incompatible`] when its version is not
-    /// compatible ([`Error::plugin_version`] has it), [`ErrorKind::Refused`] when `init` returns false,
+    /// compatible ([`Error::clap_version`] has it), [`ErrorKind::Refused`] when `init` returns false,
     /// [`ErrorKind::InvalidInput`] when the path is not UTF-8 or holds a NUL.
     pub fn open(path: impl AsRef<Path>) -> Result<Entry, Error> {
         // The path as given, made absolute, is what the plugin's `init` and the loader see: a canonical path

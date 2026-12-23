@@ -107,7 +107,7 @@ fn an_incompatible_descriptor_carries_the_plugins_clap_version() {
         minor: 9,
         revision: 0,
     };
-    assert_eq!(error.plugin_version(), Some(old));
+    assert_eq!(error.clap_version(), Some(old));
     let source = error.source().expect("the version is the source");
     assert_eq!(
         source.downcast_ref::<IncompatibleVersion>(),
@@ -116,9 +116,9 @@ fn an_incompatible_descriptor_carries_the_plugins_clap_version() {
 }
 
 #[test]
-fn an_error_of_another_kind_has_no_plugin_version() {
+fn an_error_of_another_kind_has_no_clap_version() {
     let (_plugin, error) = refused_activation().into_parts();
-    assert_eq!(error.plugin_version(), None);
+    assert_eq!(error.clap_version(), None);
 }
 
 #[test]
