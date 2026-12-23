@@ -411,7 +411,8 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves; [`ErrorKind::Malformed`] when the answer is outside
-    /// `0..=1` or NaN (nothing is clamped).
+    /// `0..=1` or NaN. Nothing is clamped: the [source](std::error::Error::source) is the
+    /// [`OutOfRange`](tutti_units::OutOfRange) that holds the number, for an app that brings it into range.
     ///
     /// # Examples
     ///
@@ -425,16 +426,35 @@ impl<'a, C: Main> PluginParams<'a, C> {
     ///     params.value_to_text(id, value)
     /// }
     /// ```
+    ///
+    /// Taking the nearest value in range from a plugin that answers one past it:
+    ///
+    /// ```no_run
+    /// use std::error::Error as _;
+    ///
+    /// use tutti_param::ParamId;
+    /// use tutti_units::{Normalized, OutOfRange};
+    /// use tutti_vst3::{Inactive, Plugin};
+    ///
+    /// fn nearest(plugin: &mut Plugin<Inactive>, id: ParamId) -> Result<Normalized, tutti_vst3::Error> {
+    ///     let params = plugin.params().expect("the plugin has an edit controller");
+    ///     params.value(id).or_else(|error| {
+    ///         let refused = error.source().and_then(|e| e.downcast_ref::<OutOfRange<Normalized>>());
+    ///         refused.map(|e| Normalized::clamped(e.0)).ok_or(error)
+    ///     })
+    /// }
+    /// ```
     pub fn value(&self, id: ParamId) -> Result<Normalized, Error> {
         let op = Call::ParamsValue;
         let id = Self::id(op, id)?;
         // SAFETY: `[UI-thread & Connected]`, a plain query.
         let value = unsafe { self.controller.getParamNormalized(id) };
-        Normalized::new(value).ok_or_else(|| {
-            Error::new(
+        Normalized::try_from(value).map_err(|refused| {
+            Error::with_source(
                 op,
                 ErrorKind::Malformed,
                 "the parameter's value is outside 0..=1 or not a number",
+                refused,
             )
         })
     }

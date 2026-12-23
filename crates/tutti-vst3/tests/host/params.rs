@@ -1,7 +1,9 @@
 //! The controller's parameters: the list, values, text, conversions, the edit flow and the knob calls.
 
+use std::error::Error as _;
+
 use tutti_param::ParamId;
-use tutti_units::Normalized;
+use tutti_units::{Normalized, OutOfRange};
 use tutti_vst3::{
     Error, ErrorKind, HostEvent, Inactive, KnobMode, ParamFlags, ParamInfo, Plugin, UnitId,
 };
@@ -235,12 +237,19 @@ fn a_value_the_plugin_refuses_is_refused_and_one_out_of_range_is_malformed() {
     let e = params.set_value(id(1234), n(0.5)).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Refused);
     assert_eq!(call_of(&e), "set a parameter's value");
-    lib.set_fault(fault::PARAM_NORMALIZED_NAN);
-    let e = params.value(id(7)).unwrap_err();
-    assert_eq!(e.kind(), ErrorKind::Malformed);
-    lib.set_fault(fault::PARAM_NORMALIZED_OUT_OF_RANGE);
-    let e = params.value(id(7)).unwrap_err();
-    assert_eq!(e.kind(), ErrorKind::Malformed);
+    // The error's source holds the number the plugin answered.
+    let refused = |fault| {
+        lib.set_fault(fault);
+        let e = params.value(id(7)).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Malformed);
+        let source = e.source().expect("a source");
+        source
+            .downcast_ref::<OutOfRange<Normalized>>()
+            .expect("the number")
+            .0
+    };
+    assert!(refused(fault::PARAM_NORMALIZED_NAN).is_nan());
+    assert_eq!(refused(fault::PARAM_NORMALIZED_OUT_OF_RANGE), 1.5);
 }
 
 #[test]
