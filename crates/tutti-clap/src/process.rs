@@ -971,7 +971,7 @@ pub(crate) fn run_process<F: Float>(
             "the plugin has no process"
         ));
     };
-    role.host_state.enter_process(plugin.0.as_ptr());
+    role.host_state.threads.processing.enter(plugin.0.as_ptr());
     #[cfg(feature = "unstable-drafts")]
     let scope = crate::call_scope::CallScope::enter(role.host_state.id);
     // SAFETY: the plugin's own `process`, `[audio-thread & active & processing]`: this thread holds the
@@ -981,7 +981,7 @@ pub(crate) fn run_process<F: Float>(
     let status = unsafe { call(plugin.0.as_ptr(), &raw const c_process) };
     #[cfg(feature = "unstable-drafts")]
     drop(scope);
-    role.host_state.leave_process();
+    role.host_state.threads.processing.leave();
     let active = scratch
         .outputs
         .iter()
@@ -1132,7 +1132,7 @@ pub(crate) fn flush_audio(
     input: Events<'_, Event<'_>>,
     output: &mut OutEvents,
 ) -> Result<(), Error> {
-    let _call = host_state.audio_call();
+    let _call = host_state.threads.audio_call();
     flush_with(
         plugin,
         flush,

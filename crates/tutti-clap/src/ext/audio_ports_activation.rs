@@ -260,7 +260,7 @@ impl PluginAudioPortsActivation<'_, Audio> {
             ));
         }
         let _call = match &self.record {
-            Record::Activation { host_state, .. } => Some(host_state.audio_call()),
+            Record::Activation { host_state, .. } => Some(host_state.threads.audio_call()),
             Record::None | Record::Instance(_) => None,
         };
         self.call(direction, port_index, is_active, sample_size)

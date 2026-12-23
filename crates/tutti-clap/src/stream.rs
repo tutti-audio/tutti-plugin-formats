@@ -93,13 +93,13 @@ impl<'a> Core<'a> {
     fn off_thread(&self) -> bool {
         let off = if self.owner == 0 {
             self.host_state
-                .is_some_and(|state| !state.main.is_current())
+                .is_some_and(|state| !state.threads.main.is_current())
         } else {
             self.owner != current_thread_id().get()
         };
         if off {
             if let Some(host_state) = self.host_state {
-                host_state.refuse_thread();
+                host_state.refusals.refuse_thread();
             }
             self.foreign.store(true, Ordering::Release);
         }
@@ -138,7 +138,7 @@ impl<'a> Core<'a> {
             }
             Fused::Panicked(payload) | Fused::AlsoPanicked(payload) => {
                 if let Some(host_state) = self.host_state {
-                    host_state.count_panic();
+                    host_state.panics.count();
                 }
                 self.fail(Failure::Panicked(PanicMessage(
                     payload.message().to_owned(),

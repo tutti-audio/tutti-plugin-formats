@@ -39,12 +39,12 @@ unsafe extern "C" fn request_resize(host: *const clap_host, width: u32, height: 
             return false;
         }
         let size = GuiSize { width, height };
-        if block.host_state.is_main_context() {
+        if block.host_state.threads.is_main_context() {
             let id = block.host_state.id;
             return app_trait(block, &block.gui, false, |gui| gui.request_resize(id, size));
         }
         // Off the main thread the call only has to be acknowledged (gui.h).
-        match block.host_state.store_size(size) {
+        match block.host_state.notices.store_size(size) {
             Some(due) => {
                 wake(block, due);
                 true
@@ -62,13 +62,14 @@ fn request_visible(
     ask: impl FnOnce(&mut dyn crate::ext::gui::HostGui) -> bool,
 ) -> bool {
     block.host_state.guarded(false, || {
-        if block.host_state.is_main_context()
+        if block.host_state.threads.is_main_context()
             && !app_trait(block, &block.gui, false, |gui| ask(gui))
         {
             return false;
         }
         let due = block
             .host_state
+            .notices
             .store_latest(Word::GuiVisible, if shown { 2 } else { 1 });
         wake(block, due);
         true

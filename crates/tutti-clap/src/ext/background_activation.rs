@@ -95,7 +95,7 @@ impl ActivateJob {
             ..
         } = self;
         let mut state = job.call.lock();
-        let outcome = if host_state.is_audio_thread() {
+        let outcome = if host_state.threads.is_audio_thread() {
             Err(Error::new(
                 ErrorKind::Busy,
                 "activate",
@@ -109,17 +109,17 @@ impl ActivateJob {
             ))
         } else {
             job.begin();
-            host_state.set_activating(true);
+            host_state.drafts.set_activating(true);
             // SAFETY: the plugin's own function, `[background-thread]`; the lease (`state.closed` is false
             // and the lock is held) keeps the instance from being destroyed during the call.
             let accepted = unsafe { call(plugin.0.as_ptr(), rate, min, max) };
-            host_state.set_activating(false);
+            host_state.drafts.set_activating(false);
             job.end();
             if accepted {
                 Ok(ready)
             } else {
                 // A refused activation ends the reservation the plugin made on the way.
-                host_state.release_scratch();
+                host_state.drafts.release_scratch();
                 Err(Error::new(
                     ErrorKind::Refused,
                     "activate",
@@ -187,7 +187,7 @@ impl DeactivateJob {
             ..
         } = self;
         let mut state = job.call.lock();
-        let outcome = if host_state.is_audio_thread() {
+        let outcome = if host_state.threads.is_audio_thread() {
             Err(Error::new(
                 ErrorKind::Busy,
                 "deactivate",
@@ -205,17 +205,17 @@ impl DeactivateJob {
             role_state.gone = true;
             role_state.ports.hand_back(&mut host_state.ports_off.lock());
             if role_state.processing {
-                host_state.hold(false);
+                host_state.threads.hold(false);
                 if let Some(stop) = plugin.get().stop_processing {
                     // SAFETY: the plugin's own call; this thread holds the role, so it is the audio thread.
                     unsafe { stop(plugin.0.as_ptr()) };
                 }
                 role_state.processing = false;
-                host_state.release();
+                host_state.threads.release();
             }
             role.span.close(host_state.audio_totals());
             drop(role_state);
-            host_state.release_scratch();
+            host_state.drafts.release_scratch();
             // SAFETY: the plugin's own function, `[background-thread]`, with the role released and the
             // lease held.
             unsafe { call(plugin.0.as_ptr()) };

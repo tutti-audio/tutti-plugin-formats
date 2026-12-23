@@ -45,7 +45,7 @@ impl PluginGainAdjustmentMetering<'_, Audio> {
     /// has no `get` or answers NaN or an infinity.
     #[must_use]
     pub fn get(&mut self) -> Option<Db> {
-        let _call = self.host_state.audio_call();
+        let _call = self.host_state.threads.audio_call();
         let get = self.view.ext().get?;
         // SAFETY: the plugin's own function, with the audio-thread role held.
         Db::finite(unsafe { get(self.view.plugin()) })

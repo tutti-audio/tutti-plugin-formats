@@ -650,7 +650,7 @@ impl Inner {
                 "the audio-thread role is held",
             )
         };
-        if self.host_state.holds_via_enter() {
+        if self.host_state.threads.holds_via_enter() {
             // This thread forgot an `AudioThread`: waiting for it could never end.
             return Err(busy());
         }
@@ -665,18 +665,18 @@ impl Inner {
         state.ports.hand_back(&mut self.host_state.ports_off.lock());
         let plugin = self.plugin.0.as_ptr();
         if state.processing {
-            self.host_state.hold(false);
+            self.host_state.threads.hold(false);
             if let Some(stop) = self.plugin.get().stop_processing {
                 // SAFETY: the plugin's own call; this thread holds the role, so it is the audio thread.
                 unsafe { stop(plugin) };
             }
             state.processing = false;
-            self.host_state.release();
+            self.host_state.threads.release();
         }
         role.span.close(self.host_state.audio_totals());
         drop(state);
         #[cfg(feature = "unstable-drafts")]
-        self.host_state.release_scratch();
+        self.host_state.drafts.release_scratch();
         if let Some(deactivate) = self.plugin.get().deactivate {
             // SAFETY: the plugin's own call, `[main-thread & active]`, with the role released.
             unsafe { deactivate(plugin) };
@@ -694,7 +694,7 @@ impl Inner {
     #[cfg(feature = "unstable-drafts")]
     fn settle_transition(&mut self, wait: bool) -> bool {
         use crate::ext::background_activation::Outcome;
-        let state_job = self.host_state.jobs.state.lock().clone();
+        let state_job = self.host_state.drafts.jobs.state.lock().clone();
         let transition = self.transition.clone();
         if wait {
             // Canceled first, so a call in progress can end and release its lease.
@@ -738,7 +738,7 @@ impl Inner {
             }
         }
         if state_job.is_some() {
-            *self.host_state.jobs.state.lock() = None;
+            *self.host_state.drafts.jobs.state.lock() = None;
         }
         drop(state_guard);
         let Some(guard) = transition_guard.as_mut() else {
@@ -747,16 +747,16 @@ impl Inner {
         let outcome = guard.outcome.take();
         drop(transition_guard);
         self.transition = None;
-        *self.host_state.jobs.activation.lock() = None;
+        *self.host_state.drafts.jobs.activation.lock() = None;
         match outcome {
             Some(Outcome::Activated(Ok(_))) => {
-                self.host_state.release_scratch();
+                self.host_state.drafts.release_scratch();
                 if let Some(deactivate) = self.plugin.get().deactivate {
                     // SAFETY: the plugin's own call; the job activated it and nobody else has the role.
                     unsafe { deactivate(self.plugin.0.as_ptr()) };
                 }
             }
-            Some(Outcome::Activated(Err(_))) => self.host_state.release_scratch(),
+            Some(Outcome::Activated(Err(_))) => self.host_state.drafts.release_scratch(),
             Some(Outcome::Deactivated(Ok(()))) => self.role = None,
             _ => {}
         }
@@ -771,7 +771,7 @@ impl Inner {
         let role = self.role.clone();
         let mut held = None;
         if !wait && let Some(role) = &role {
-            if self.host_state.holds_via_enter() {
+            if self.host_state.threads.holds_via_enter() {
                 return Err(self);
             }
             match role.state.try_lock() {
@@ -779,7 +779,7 @@ impl Inner {
                 None => return Err(self),
             }
         }
-        if wait && self.role.is_some() && self.host_state.holds_via_enter() {
+        if wait && self.role.is_some() && self.host_state.threads.holds_via_enter() {
             // This thread holds the role through `enter_on_main_thread` and the plugin was taken out of the `&mut Plugin`
             // that came with it (`mem::replace`, `mem::swap`): waiting for the role could never end, and
             // destroying the instance under a live `AudioThread` would be a use after free. The teardown is
@@ -812,7 +812,7 @@ impl Inner {
         // The kept value goes after the plugin that may use what it holds, on this (the plugin's) thread, and
         // before the host block and the entry.
         drop(self.kept.take());
-        self.host_state.drain_panics();
+        self.host_state.panics.bin.clear();
         Ok(())
     }
 }
@@ -855,7 +855,7 @@ impl<S: State> Plugin<S> {
     /// [`CALLBACK`](crate::Requests::CALLBACK) request, which it ends. A request the plugin makes from inside
     /// it is another one, and the wake runs for it ([`Host::with_notify`](crate::Host::with_notify)).
     pub fn on_main_thread(&mut self) {
-        self.inner.host_state.callback_answered();
+        self.inner.host_state.notices.callback_answered();
         if let Some(call) = self.inner.plugin.get().on_main_thread {
             // SAFETY: the plugin's own call, on the main thread (`Plugin` is `!Send`).
             unsafe { call(self.inner.plugin.0.as_ptr()) };
@@ -914,8 +914,8 @@ impl<S: State> Plugin<S> {
     /// ```
     #[must_use]
     pub fn take_notices(&self) -> Notices {
-        self.inner.host_state.drain_panics();
-        self.inner.host_state.take_notices()
+        self.inner.host_state.panics.bin.clear();
+        self.inner.host_state.notices.take()
     }
 
     /// The commands the plugin asked of the app and the app has not taken, oldest first. The iterator drains
@@ -965,10 +965,10 @@ impl<S: State> Plugin<S> {
     #[must_use]
     pub fn counts(&self) -> Counts {
         Counts {
-            wrong_thread_calls: self.inner.host_state.misthreaded(),
-            panics: self.inner.host_state.main_panicked(),
-            busy_calls: self.inner.host_state.refused_while_borrowed(),
-            host_events_lost: self.inner.host_state.commands_lost.get(),
+            wrong_thread_calls: self.inner.host_state.refusals.misthreaded(),
+            panics: self.inner.host_state.panics.on_main(),
+            busy_calls: self.inner.host_state.refusals.refused_while_borrowed(),
+            host_events_lost: self.inner.host_state.refusals.commands_lost.get(),
             plugin_logs_lost: self.inner.logs.lost(),
             flush_events_lost: self.inner.flush_refused.get(),
         }
@@ -1476,7 +1476,7 @@ impl<S: Main> Plugin<S> {
                 )
             })?;
         let job = crate::ext::background_progress::Job::new();
-        *self.inner.host_state.jobs.state.lock() = Some(Arc::clone(&job));
+        *self.inner.host_state.drafts.jobs.state.lock() = Some(Arc::clone(&job));
         Ok((slot, job))
     }
 
@@ -1486,6 +1486,7 @@ impl<S: Main> Plugin<S> {
     pub fn state_progress(&self) -> crate::ext::background_progress::Progress {
         self.inner
             .host_state
+            .drafts
             .jobs
             .state
             .lock()
@@ -1497,7 +1498,7 @@ impl<S: Main> Plugin<S> {
     /// Cancels the background save or load (`background_progress.is_canceled` then answers true).
     #[cfg(feature = "unstable-drafts")]
     pub fn cancel_state(&self) {
-        if let Some(job) = &*self.inner.host_state.jobs.state.lock() {
+        if let Some(job) = &*self.inner.host_state.drafts.jobs.state.lock() {
             job.cancel();
         }
     }
@@ -1716,7 +1717,7 @@ impl Plugin<Inactive> {
         let mut host_state = HostState::new(InstanceId::next(), host.main.thread(), log);
         #[cfg(feature = "unstable-drafts")]
         {
-            host_state = host_state.with_scratch(host.scratch.clone());
+            host_state.drafts.scratch = host.scratch.clone();
         }
         let host_state = Arc::new(host_state);
         let logs = Arc::new(Logs::new(receiver, Arc::clone(&host_state)));
@@ -1956,7 +1957,7 @@ impl Inner {
             ));
         };
         #[cfg(feature = "unstable-drafts")]
-        self.host_state.set_activating(true);
+        self.host_state.drafts.set_activating(true);
         // SAFETY: the plugin's own call, `[main-thread & !active]`; the frame counts fit `u32` (checked).
         let accepted = unsafe {
             activate(
@@ -1967,10 +1968,10 @@ impl Inner {
             )
         };
         #[cfg(feature = "unstable-drafts")]
-        self.host_state.set_activating(false);
+        self.host_state.drafts.set_activating(false);
         if !accepted {
             #[cfg(feature = "unstable-drafts")]
-            self.host_state.release_scratch();
+            self.host_state.drafts.release_scratch();
             return Err(Error::new(
                 ErrorKind::Refused,
                 "activate",
@@ -2002,7 +2003,7 @@ impl Inner {
                 refused: writer,
             }),
             layout: ready.layout,
-            parked: MainThreadCell::new(self.host_state.main),
+            parked: MainThreadCell::new(self.host_state.threads.main),
         });
         self.role = Some(Arc::clone(&role));
         Processor {
@@ -2243,7 +2244,7 @@ impl Inner {
         let ready = self.prepare(width, min, max, capacity)?;
         let job = crate::ext::background_progress::Job::new();
         self.transition = Some(Arc::clone(&job));
-        *self.host_state.jobs.activation.lock() = Some(Arc::clone(&job));
+        *self.host_state.drafts.jobs.activation.lock() = Some(Arc::clone(&job));
         Ok(crate::ext::background_activation::ActivateJob {
             plugin: self.plugin,
             host_state: Arc::clone(&self.host_state),
@@ -2309,7 +2310,7 @@ impl Plugin<Activating> {
             }
         };
         inner.transition = None;
-        *inner.host_state.jobs.activation.lock() = None;
+        *inner.host_state.drafts.jobs.activation.lock() = None;
         let outcome = own.call.lock().outcome.take();
         let failed = |inner: Box<Inner>, error| {
             Unfinished::Failed(Failed::new(
@@ -2324,7 +2325,7 @@ impl Plugin<Activating> {
                 Ok((Plugin::wrap(inner), processor))
             }
             Some(Outcome::Activated(Err(error))) => {
-                inner.host_state.release_scratch();
+                inner.host_state.drafts.release_scratch();
                 Err(failed(inner, error))
             }
             _ => Err(failed(
@@ -2434,7 +2435,7 @@ impl Plugin<Active> {
             CLAP_EXT_BACKGROUND_ACTIVATION, clap_plugin_background_activation,
         };
         let mut inner = self.into_inner();
-        let refusal = if inner.host_state.holds_via_enter() {
+        let refusal = if inner.host_state.threads.holds_via_enter() {
             Some((
                 ErrorKind::Busy,
                 "this thread holds the plugin's audio-thread role",
@@ -2472,7 +2473,7 @@ impl Plugin<Active> {
         };
         let job = crate::ext::background_progress::Job::new();
         inner.transition = Some(Arc::clone(&job));
-        *inner.host_state.jobs.activation.lock() = Some(Arc::clone(&job));
+        *inner.host_state.drafts.jobs.activation.lock() = Some(Arc::clone(&job));
         let deactivation = crate::ext::background_activation::DeactivateJob {
             plugin: inner.plugin,
             host_state: Arc::clone(&inner.host_state),
@@ -2518,7 +2519,7 @@ impl Plugin<Deactivating> {
             }
         };
         inner.transition = None;
-        *inner.host_state.jobs.activation.lock() = None;
+        *inner.host_state.drafts.jobs.activation.lock() = None;
         // A job that never ran is closed here, so it never will.
         own.close(true);
         let outcome = own.call.lock().outcome.take();
@@ -2734,14 +2735,14 @@ impl Processor {
                 "the plugin was deactivated"
             ));
         }
-        if thread == Thread::Audio && role.host_state.main.is_current() {
+        if thread == Thread::Audio && role.host_state.threads.main.is_current() {
             return Err(static_error!(
                 ErrorKind::WrongThread,
                 "take the audio-thread role",
                 "this is the plugin's own thread; take the role here with Plugin::enter_on_main_thread(&mut processor), or run the audio callback on another thread"
             ));
         }
-        role.host_state.hold(true);
+        role.host_state.threads.hold(true);
         Ok(guard)
     }
 
@@ -2807,7 +2808,7 @@ impl fmt::Debug for AudioThread<'_> {
 
 impl Drop for AudioThread<'_> {
     fn drop(&mut self) {
-        self.role.host_state.release();
+        self.role.host_state.threads.release();
         // SAFETY: dropped once, here, and `self.guard` is not used again.
         unsafe { ManuallyDrop::drop(&mut self.guard) };
         // A plugin dropped on this thread while it held the role (one taken out of the `&mut Plugin` that
@@ -2835,7 +2836,7 @@ impl<'a> AudioThread<'a> {
     /// `start_processing`.
     pub fn start_processing(&mut self) -> Result<Processing<'_, 'a>, Error> {
         if !self.guard.processing {
-            let _call = self.role.host_state.audio_call();
+            let _call = self.role.host_state.threads.audio_call();
             let plugin = self.role.plugin;
             let Some(start) = plugin.get().start_processing else {
                 return Err(static_error!(
@@ -2863,7 +2864,7 @@ impl<'a> AudioThread<'a> {
         if !self.guard.processing {
             return;
         }
-        let _call = self.role.host_state.audio_call();
+        let _call = self.role.host_state.threads.audio_call();
         let plugin = self.role.plugin;
         if let Some(stop) = plugin.get().stop_processing {
             // SAFETY: the plugin's own call; this thread holds the audio-thread role.
@@ -2875,7 +2876,7 @@ impl<'a> AudioThread<'a> {
     /// `reset` (`[audio-thread & active]`): clears the plugin's state, and lets the next block's steady time
     /// go backward (plugin.h:87).
     pub fn reset(&mut self) {
-        let _call = self.role.host_state.audio_call();
+        let _call = self.role.host_state.threads.audio_call();
         let plugin = self.role.plugin;
         if let Some(reset) = plugin.get().reset {
             // SAFETY: the plugin's own call; this thread holds the audio-thread role.
@@ -3048,7 +3049,7 @@ impl Processing<'_, '_> {
         process: crate::process::Process<'_, '_, '_, F>,
     ) -> Result<crate::process::ProcessStatus, Error> {
         let audio = &mut *self.audio;
-        let _call = audio.role.host_state.audio_call();
+        let _call = audio.role.host_state.threads.audio_call();
         run_process(audio.role, &mut audio.guard, process)
     }
 }

@@ -214,11 +214,11 @@ pub(crate) struct HostBlock {
     pub(crate) host_state: Arc<HostState>,
     notify: Option<Notify>,
     facts: Facts,
-    /// Main-thread state: touched only by a callback that passed [`HostState::is_main_context`], and by the
+    /// Main-thread state: touched only by a callback that passed [`HostState::require_main_context`], and by the
     /// `Plugin` through `&mut self`.
     pub(crate) main: RefCell<MainState>,
     /// The app's main-thread traits, shared by every plugin of the host: each is touched only on the main
-    /// thread, behind [`HostState::is_main_context`], and a re-entrant call finds it borrowed.
+    /// thread, behind [`HostState::require_main_context`], and a re-entrant call finds it borrowed.
     gui: Option<Rc<RefCell<dyn HostGui>>>,
     context_menu: Option<Rc<RefCell<dyn HostContextMenu>>>,
     #[cfg(feature = "unstable-drafts")]
@@ -296,9 +296,9 @@ impl HostHandle {
     /// Wakes the app if the plugin asked for another `on_main_thread` from inside the one that just returned.
     pub(crate) fn on_main_thread_returned(&self) {
         let block = self.block();
-        block
-            .host_state
-            .guarded((), || wake(block, block.host_state.callback_wake_due()));
+        block.host_state.guarded((), || {
+            wake(block, block.host_state.notices.callback_wake_due())
+        });
     }
 
     /// The `clap_host` to give the plugin; it is the block's first field, and the pointer is the block's.
@@ -335,14 +335,14 @@ fn wake(block: &HostBlock, due: bool) {
 fn raise(block: &HostBlock, flag: RequestFlag) {
     block
         .host_state
-        .guarded((), || wake(block, block.host_state.raise(flag)));
+        .guarded((), || wake(block, block.host_state.notices.raise(flag)));
 }
 
 /// ORs `bits` into a notice word, under the panic guard.
 fn raise_bits(block: &HostBlock, word: Word, bits: u32) {
-    block
-        .host_state
-        .guarded((), || wake(block, block.host_state.raise_bits(word, bits)));
+    block.host_state.guarded((), || {
+        wake(block, block.host_state.notices.raise_bits(word, bits))
+    });
 }
 
 /// Runs `body` on the main-thread state; `None` when the call is not on the instance's main thread (or holds
@@ -354,7 +354,7 @@ fn try_main_state<R>(block: &HostBlock, body: impl FnOnce(&mut MainState) -> R) 
         return None;
     }
     let Ok(mut state) = block.main.try_borrow_mut() else {
-        block.host_state.refuse_borrowed();
+        block.host_state.refusals.refuse_borrowed();
         return None;
     };
     Some(body(&mut state))
@@ -385,7 +385,7 @@ fn app_trait<T: ?Sized, R: Copy>(
     match object.try_borrow_mut() {
         Ok(mut object) => body(&mut object),
         Err(_) => {
-            block.host_state.refuse_borrowed();
+            block.host_state.refusals.refuse_borrowed();
             refusal
         }
     }
@@ -410,7 +410,7 @@ unsafe extern "C" fn request_callback(host: *const clap_host) {
     if let Some(block) = unsafe { block(host) } {
         block
             .host_state
-            .guarded((), || wake(block, block.host_state.owe_callback()));
+            .guarded((), || wake(block, block.host_state.notices.owe_callback()));
     }
 }
 
@@ -504,7 +504,7 @@ unsafe extern "C" fn audio_ports_rescan(host: *const clap_host, flags: u32) {
     if let Some(block) = unsafe { block(host) } {
         // A new port list starts with every port active. `[main-thread]`: from another thread the plugin's
         // call changes nothing here.
-        if flags & CLAP_AUDIO_PORTS_RESCAN_LIST != 0 && block.host_state.is_main_context() {
+        if flags & CLAP_AUDIO_PORTS_RESCAN_LIST != 0 && block.host_state.threads.is_main_context() {
             block.host_state.ports_off.lock().clear();
         }
         raise_bits(block, Word::AudioPorts, flags);
@@ -657,7 +657,10 @@ unsafe extern "C" fn remote_controls_suggest_page(host: *const clap_host, page_i
         block.host_state.guarded((), || {
             wake(
                 block,
-                block.host_state.store_latest(Word::SuggestPage, packed),
+                block
+                    .host_state
+                    .notices
+                    .store_latest(Word::SuggestPage, packed),
             );
         });
     }
@@ -680,7 +683,7 @@ fn queue_command_sized(
     make: impl FnOnce() -> Option<HostEvent>,
 ) -> bool {
     if bytes > block.facts.max_command_bytes {
-        block.host_state.commands_lost.add(Losses::lost(1));
+        block.host_state.refusals.commands_lost.add(Losses::lost(1));
         return false;
     }
     // `None` is a call refused for its thread or a borrowed state, counted by `try_main_state`.
@@ -688,7 +691,7 @@ fn queue_command_sized(
         try_main_state(block, |state| make().is_some_and(|event| state.push(event)))
     });
     if outcome == Some(false) {
-        block.host_state.commands_lost.add(Losses::lost(1));
+        block.host_state.refusals.commands_lost.add(Losses::lost(1));
     }
     outcome == Some(true)
 }
@@ -899,7 +902,7 @@ unsafe extern "C" fn is_main_thread(host: *const clap_host) -> bool {
     };
     block
         .host_state
-        .guarded(false, || block.host_state.main.is_current())
+        .guarded(false, || block.host_state.threads.main.is_current())
 }
 
 unsafe extern "C" fn is_audio_thread(host: *const clap_host) -> bool {
@@ -909,7 +912,7 @@ unsafe extern "C" fn is_audio_thread(host: *const clap_host) -> bool {
     };
     block
         .host_state
-        .guarded(false, || block.host_state.is_audio_thread())
+        .guarded(false, || block.host_state.threads.is_audio_thread())
 }
 
 /// The total length of the C strings `texts` (null counts 0), each scanned up to `cap + 1` bytes: more than
@@ -952,7 +955,7 @@ unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, ms
     };
     block.host_state.guarded((), || {
         let host_state = &block.host_state;
-        let refuse = || host_state.logs_refused.add(Losses::refused(1));
+        let refuse = || host_state.log.refused.add(Losses::refused(1));
         if msg.is_null() {
             return refuse();
         }
@@ -961,7 +964,7 @@ unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, ms
         let bytes = unsafe { bounded_text(msg, MAX_LOG_MESSAGE_BYTES + 1) };
         if bytes.len() > MAX_LOG_MESSAGE_BYTES {
             // The cut need not be at a `char` boundary, so the ring is told rather than given the text.
-            return host_state.log.count_too_long();
+            return host_state.log.sender.count_too_long();
         }
         let Ok(text) = std::str::from_utf8(bytes) else {
             return refuse();
@@ -969,7 +972,7 @@ unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, ms
         let severity = LogSeverity::from_clap(severity);
         let record = Record::new_sized(severity, "tutti_clap", "clap.log");
         // A full ring has counted the message, and a ring with no receiver has no one left to tell.
-        let _ = host_state.log.try_send_text(record, text);
+        let _ = host_state.log.sender.try_send_text(record, text);
     });
 }
 

@@ -183,7 +183,12 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
     /// [`ErrorKind::InvalidInput`], without calling the plugin, while the curve is not observed
     /// ([`set_observed`](Self::set_observed)): mini-curve-display.h says `render` can't be called then.
     pub fn render(&mut self, out: &mut [CurveData<'_>]) -> Result<u32, Error> {
-        if !self.host_state.mini_curve_observed.load(Ordering::Acquire) {
+        if !self
+            .host_state
+            .drafts
+            .mini_curve_observed
+            .load(Ordering::Acquire)
+        {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
                 "render the mini curve",
@@ -225,6 +230,7 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
     /// the state changes either way.
     pub fn set_observed(&mut self, observed: bool) {
         self.host_state
+            .drafts
             .mini_curve_observed
             .store(observed, Ordering::Release);
         if let Some(set) = self.view.ext().set_observed {

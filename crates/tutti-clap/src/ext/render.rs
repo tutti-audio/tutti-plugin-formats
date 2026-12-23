@@ -111,7 +111,9 @@ impl<'a, C: Main> PluginRender<'a, C> {
         })?;
         // SAFETY: the plugin's own function, on the main thread.
         if unsafe { set(self.view.plugin(), mode.into()) } {
-            self.host_state.set_offline(mode == RenderMode::Offline);
+            self.host_state
+                .threads
+                .set_offline(mode == RenderMode::Offline);
             Ok(())
         } else {
             Err(Error::new(

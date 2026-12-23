@@ -222,7 +222,12 @@ impl<'a, C: Main> PluginUndoContext<'a, C> {
     }
 
     fn subscribed(&self) -> Result<(), Error> {
-        if self.host_state.undo_subscribed.load(Ordering::Acquire) {
+        if self
+            .host_state
+            .drafts
+            .undo_subscribed
+            .load(Ordering::Acquire)
+        {
             Ok(())
         } else {
             Err(Error::new(

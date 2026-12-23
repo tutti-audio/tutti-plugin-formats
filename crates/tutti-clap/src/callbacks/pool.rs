@@ -20,7 +20,7 @@ struct Claim<'a>(&'a HostState);
 
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
-        self.0.end_exec();
+        self.0.threads.exec.end();
     }
 }
 
@@ -39,15 +39,16 @@ unsafe extern "C" fn request_exec(host: *const clap_host, tasks: u32) -> bool {
             return false;
         };
         let Some(plugin) = host_state
+            .threads
             .processing_here()
             .and_then(|p| NonNull::new(p.cast_mut()))
         else {
-            return host_state.refuse_audio_thread();
+            return host_state.refusals.refuse_audio_thread();
         };
         let Some(hook) = PluginThreadPool::new(PluginPtr(plugin)) else {
             return false;
         };
-        if !host_state.begin_exec() {
+        if !host_state.threads.exec.begin() {
             return false;
         }
         let _claim = Claim(host_state);
@@ -58,7 +59,7 @@ unsafe extern "C" fn request_exec(host: *const clap_host, tasks: u32) -> bool {
         let task = |index: u32| {
             // A plugin task is audio-thread work wherever the pool runs it: its logs and panics take the
             // realtime paths (no allocation, no lock).
-            let _realtime = host_state.realtime_scope();
+            let _realtime = host_state.threads.realtime_scope();
             // An index the pool invents is not one of the plugin's tasks; a task that panics did not complete.
             #[cfg(feature = "unstable-drafts")]
             let _scope = crate::call_scope::CallScope::enter(host_state.id);

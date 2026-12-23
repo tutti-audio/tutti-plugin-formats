@@ -327,9 +327,10 @@ impl GuiSlot {
         host_state.set_gui_embedding(GUI_NONE);
         #[cfg(feature = "unstable-drafts")]
         host_state
+            .drafts
             .gui_webview
             .store(false, std::sync::atomic::Ordering::Release);
-        host_state.forget_gui();
+        host_state.notices.forget_gui();
         // After `destroy` returned: the plugin no longer holds the handle.
         self.window = None;
     }
@@ -561,7 +562,7 @@ impl<C: Main> PluginGui<'_, C> {
         // The plugin may call the host's gui requests (and `webview.send`) from `create`: they see the
         // embedding and the webview.
         #[cfg(feature = "unstable-drafts")]
-        self.host_state.gui_webview.store(
+        self.host_state.drafts.gui_webview.store(
             matches!(api, Some(WindowApi::Webview)),
             std::sync::atomic::Ordering::Release,
         );
@@ -582,6 +583,7 @@ impl<C: Main> PluginGui<'_, C> {
             self.host_state.set_gui_embedding(GUI_NONE);
             #[cfg(feature = "unstable-drafts")]
             self.host_state
+                .drafts
                 .gui_webview
                 .store(false, std::sync::atomic::Ordering::Release);
             return Err(refused(CREATE, "the plugin refused to create its gui"));
