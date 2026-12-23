@@ -340,7 +340,51 @@ impl<'a, C: Main> PluginParams<'a, C> {
         }
     }
 
+    /// The parameter `id`, found by a scan of the plugin's list (`[main-thread]`): the identity of a parameter
+    /// is its id, not its index. The first record with `id` is the answer, and is checked as
+    /// [`iter`](Self::iter) checks it; every other record is skipped unchecked.
+    ///
+    /// ```no_run
+    /// # fn name(params: &tutti_clap::PluginParams<'_, tutti_clap::Inactive>) -> Result<(), tutti_clap::Error> {
+    /// let info = params.info(tutti_clap::tutti_param::ParamId::new(3))?;
+    /// println!("{}", info.name);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::NotFound`] when the plugin has no parameter with `id`; [`ErrorKind::Malformed`] when the
+    /// record with `id` breaks a rule of [`iter`](Self::iter).
+    pub fn info(&self, id: ParamId) -> Result<ParamInfo, Error> {
+        let len = self.iter().len();
+        for index in 0..u32::try_from(len).unwrap_or(u32::MAX) {
+            if let Ok((raw, epoch)) = self.raw_info(index)
+                && raw.id == id.get()
+            {
+                return self.decode(&raw, epoch);
+            }
+        }
+        Err(Error::new(
+            ErrorKind::NotFound,
+            "read a parameter",
+            "the plugin has no parameter with this id",
+        ))
+    }
+
     fn read(&self, index: u32, seen: &mut HashSet<u32>) -> Result<ParamInfo, Error> {
+        let (raw, epoch) = self.raw_info(index)?;
+        if !seen.insert(raw.id) {
+            return Err(Error::malformed(
+                "read a parameter",
+                "two parameters have the same id",
+            ));
+        }
+        self.decode(&raw, epoch)
+    }
+
+    /// The record at `index` as the plugin wrote it, and the epoch it was asked in.
+    fn raw_info(&self, index: u32) -> Result<(clap_param_info, u64), Error> {
         let malformed = |what| Error::malformed("read a parameter", what);
         let get =
             self.view.ext().get_info.ok_or_else(|| {
@@ -365,9 +409,11 @@ impl<'a, C: Main> PluginParams<'a, C> {
                 "the plugin has no parameter for an index below its count",
             ));
         }
-        if !seen.insert(raw.id) {
-            return Err(malformed("two parameters have the same id"));
-        }
+        Ok((raw, epoch))
+    }
+
+    fn decode(&self, raw: &clap_param_info, epoch: u64) -> Result<ParamInfo, Error> {
+        let malformed = |what| Error::malformed("read a parameter", what);
         let range = raw.min_value..=raw.max_value;
         let finite = raw.min_value.is_finite() && raw.max_value.is_finite();
         if !finite || !range.contains(&raw.default_value) {

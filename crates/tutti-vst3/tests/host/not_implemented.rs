@@ -330,7 +330,7 @@ fn output_silence_flags_are_zero_when_the_plugin_is_called() {
         &mut audio,
         &mut io,
         Opts {
-            main_silence: tutti_vst3::SilenceFlags::first(2),
+            main_silence: tutti_vst3::SilenceFlags::first_n(2),
             ..Opts::default()
         },
     )

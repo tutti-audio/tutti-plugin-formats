@@ -1112,7 +1112,7 @@ pub use ext::data_exchange::{
     DataQueues, MAX_ALIGNMENT, MAX_BLOCKS, MAX_QUEUES,
 };
 pub use ext::gui::{HostGui, PlatformType, PluginGui, ViewRect};
-pub use ext::messaging::{Attributes, Message, PluginMessaging, Side, Value};
+pub use ext::messaging::{AttributeIter, Attributes, Message, PluginMessaging, Side, Value};
 pub use ext::midi_mapping::{
     CtrlNumber, MappingKind, Midi1Assignment, Midi1Assignments, Midi2Assignment, Midi2Assignments,
     Midi2Controller, PluginMidiLearn, PluginMidiMapping,
@@ -1125,7 +1125,7 @@ pub use ext::param_names::{PluginParamFunction, PluginRemapParam};
 pub use ext::prefetch::{PluginPrefetchable, Prefetchable};
 pub use ext::representation::{MAX_FIELD_LEN, PluginXmlRepresentation, RepresentationInfo};
 #[cfg(target_os = "linux")]
-pub use ext::run_loop::{Fds, RunLoop, Timer, Timers};
+pub use ext::run_loop::{FdIter, Fds, RunLoop, Timer, TimerIter, Timers};
 pub use ext::state::{MAX_BLOB_LEN, PluginState, StateContext, StateType};
 pub use ext::unit::{
     PluginProgramData, PluginUnitData, PluginUnits, ProgramInfo, ProgramListInfo, UnitInfo,

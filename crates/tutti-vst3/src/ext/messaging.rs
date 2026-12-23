@@ -208,8 +208,8 @@ impl Attributes {
     }
 
     /// The keys and values, in the order the keys were first set.
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&str, &Value)> + '_ {
-        self.items.iter().map(|(k, v)| (k.as_str(), v))
+    pub fn iter(&self) -> AttributeIter<'_> {
+        AttributeIter(self.items.iter())
     }
 
     /// How many values the list holds.
@@ -224,6 +224,41 @@ impl Attributes {
         self.items.is_empty()
     }
 }
+
+impl<'a> IntoIterator for &'a Attributes {
+    type Item = (&'a str, &'a Value);
+    type IntoIter = AttributeIter<'a>;
+
+    fn into_iter(self) -> AttributeIter<'a> {
+        self.iter()
+    }
+}
+
+/// The keys and values of [`Attributes`], in the order they were first set.
+#[derive(Clone, Debug)]
+pub struct AttributeIter<'a>(std::slice::Iter<'a, (String, Value)>);
+
+impl<'a> Iterator for AttributeIter<'a> {
+    type Item = (&'a str, &'a Value);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next().map(|(k, v)| (k.as_str(), v))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl DoubleEndedIterator for AttributeIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.0.next_back().map(|(k, v)| (k.as_str(), v))
+    }
+}
+
+impl ExactSizeIterator for AttributeIter<'_> {}
+
+impl std::iter::FusedIterator for AttributeIter<'_> {}
 
 /// A message (`IMessage`): an id and its attributes.
 ///
@@ -276,10 +311,11 @@ impl Message {
     /// # Errors
     ///
     /// With "build a message", [`ErrorKind::InvalidInput`] when `id` is empty or has a NUL.
-    pub fn new(id: &str) -> Result<Self, Error> {
-        name(id, "a message's id is empty or has a NUL")?;
+    pub fn new(id: impl Into<String>) -> Result<Self, Error> {
+        let id = id.into();
+        name(&id, "a message's id is empty or has a NUL")?;
         Ok(Self {
-            id: id.to_owned(),
+            id,
             attributes: Attributes::new(),
         })
     }
@@ -295,9 +331,10 @@ impl Message {
     /// # Errors
     ///
     /// With "build a message", [`ErrorKind::InvalidInput`] when `id` is empty or has a NUL; the id is kept.
-    pub fn set_id(&mut self, id: &str) -> Result<(), Error> {
-        name(id, "a message's id is empty or has a NUL")?;
-        id.clone_into(&mut self.id);
+    pub fn set_id(&mut self, id: impl Into<String>) -> Result<(), Error> {
+        let id = id.into();
+        name(&id, "a message's id is empty or has a NUL")?;
+        self.id = id;
         Ok(())
     }
 

@@ -26,7 +26,7 @@ fn an_outputs_silence_flags_are_not_sent_to_the_plugin() {
     let mut outs = [AudioBufferMut::silent(
         PlanesMut::new(&mut out, ChannelCount::STEREO).unwrap(),
     )];
-    assert_eq!(outs[0].silence, SilenceFlags::first(2));
+    assert_eq!(outs[0].silence, SilenceFlags::first_n(2));
     audio
         .start_processing()
         .unwrap()

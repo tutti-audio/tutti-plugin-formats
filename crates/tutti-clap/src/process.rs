@@ -858,7 +858,7 @@ pub(crate) fn run_process<F: Float>(
             (
                 silent_width(F::WIDTH, decl),
                 Samples::ZERO,
-                ConstantMask::first_n(decl.channels as usize).raw(),
+                ConstantMask::first_n(decl.channels as usize).bits(),
             )
         };
         write_buffer(
@@ -878,7 +878,7 @@ pub(crate) fn run_process<F: Float>(
                 silent_width(F::WIDTH, decl),
                 decl.offset,
                 Samples::ZERO,
-                ConstantMask::first_n(decl.channels as usize).raw(),
+                ConstantMask::first_n(decl.channels as usize).bits(),
             )
         } else {
             match given.next().ok_or_else(no_silence)? {
@@ -886,7 +886,7 @@ pub(crate) fn run_process<F: Float>(
                     F::WIDTH,
                     decl.offset,
                     buffer.latency,
-                    buffer.constant_mask.raw(),
+                    buffer.constant_mask.bits(),
                 ),
                 AudioInput::InPlace => {
                     let j = pair_of(layout, decl).ok_or_else(not_pair)?;
@@ -980,7 +980,7 @@ pub(crate) fn run_process<F: Float>(
         .enumerate()
         .filter(|(j, _)| state.ports.is_active(Direction::Output, *j));
     for (buffer, (_, c)) in outputs.iter_mut().zip(active) {
-        buffer.constant_mask = ConstantMask::from_raw(c.constant_mask);
+        buffer.constant_mask = ConstantMask::from_bits(c.constant_mask);
     }
     match status {
         CLAP_PROCESS_ERROR => Err(process_error!(

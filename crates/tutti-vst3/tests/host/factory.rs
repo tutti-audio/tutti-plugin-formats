@@ -268,7 +268,7 @@ fn the_compatibility_class_writes_its_json() {
     let lib = Lib::new();
     let module = lib.open();
     let factory = module.factory(marker());
-    let mut compat = PluginCompatibility::new(&factory, &class(COMPAT_CLASS), marker()).unwrap();
+    let mut compat = PluginCompatibility::new(marker(), &factory, &class(COMPAT_CLASS)).unwrap();
     let mut out = Cursor::new(Vec::new());
     compat.json(&mut out).unwrap();
     assert_eq!(String::from_utf8(out.into_inner()).unwrap(), COMPAT_JSON);
@@ -291,7 +291,7 @@ fn the_compatibility_class_is_found_by_its_category_among_the_class_infos() {
         .collect();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].id, class(COMPAT_CLASS));
-    let mut compat = PluginCompatibility::new(&factory, &found[0].id, marker()).unwrap();
+    let mut compat = PluginCompatibility::new(marker(), &factory, &found[0].id).unwrap();
     let mut out = Cursor::new(Vec::new());
     compat.json(&mut out).unwrap();
     assert_eq!(String::from_utf8(out.into_inner()).unwrap(), COMPAT_JSON);
@@ -302,10 +302,10 @@ fn the_compatibility_class_is_not_a_plugin_class_and_a_plugin_class_is_not_compa
     let lib = Lib::new();
     let module = lib.open();
     let factory = module.factory(marker());
-    let error = PluginCompatibility::new(&factory, &class(GAIN_CLASS), marker()).unwrap_err();
+    let error = PluginCompatibility::new(marker(), &factory, &class(GAIN_CLASS)).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Unsupported);
     assert_eq!(call_of(&error), "read the compatibility information");
-    let error = PluginCompatibility::new(&factory, &class(UNKNOWN_CLASS), marker()).unwrap_err();
+    let error = PluginCompatibility::new(marker(), &factory, &class(UNKNOWN_CLASS)).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::NotFound);
     assert_eq!(call_of(&error), "read the compatibility information");
     assert_eq!(
@@ -342,7 +342,7 @@ fn a_sink_that_fails_or_panics_is_named_and_the_error_keeps_its_cause() {
     let lib = Lib::new();
     let module = lib.open();
     let factory = module.factory(marker());
-    let mut compat = PluginCompatibility::new(&factory, &class(COMPAT_CLASS), marker()).unwrap();
+    let mut compat = PluginCompatibility::new(marker(), &factory, &class(COMPAT_CLASS)).unwrap();
     let error = compat.json(&mut Failing).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Io);
     assert_eq!(call_of(&error), "read the compatibility information");
@@ -458,7 +458,7 @@ fn a_plugin_thread_that_writes_into_the_compatibility_stream_is_refused_and_the_
     lib.set_fault(fault::COMPAT_FROM_THREAD);
     let module = lib.open();
     let factory = module.factory(marker());
-    let mut compat = PluginCompatibility::new(&factory, &class(COMPAT_CLASS), marker()).unwrap();
+    let mut compat = PluginCompatibility::new(marker(), &factory, &class(COMPAT_CLASS)).unwrap();
     let mut out = Cursor::new(Vec::new());
     let error = compat.json(&mut out).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);

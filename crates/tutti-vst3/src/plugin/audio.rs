@@ -515,7 +515,7 @@ fn run_process<F: Float>(
             }
             let buf = &mut tables.inputs[i];
             buf.numChannels = channels as i32;
-            buf.silenceFlags = SilenceFlags::first(channels).bits();
+            buf.silenceFlags = SilenceFlags::first_n(channels).bits();
             buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
         }
         let mut empty: [crate::audio_buffer::AudioBufferMut<'_, F>; 0] = [];

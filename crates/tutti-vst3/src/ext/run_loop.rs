@@ -1,5 +1,6 @@
 use std::cell::{Ref, RefCell};
 use std::fmt;
+use std::iter::FusedIterator;
 use std::marker::PhantomData;
 use std::os::fd::RawFd;
 use std::rc::Rc;
@@ -29,6 +30,7 @@ pub(crate) enum Owner {
     View(u64),
 }
 
+#[derive(Debug)]
 struct TimerReg {
     id: u64,
     owner: Owner,
@@ -37,6 +39,7 @@ struct TimerReg {
     handler: ComPtr<ITimerHandler>,
 }
 
+#[derive(Debug)]
 struct FdReg {
     id: u64,
     owner: Owner,
@@ -343,12 +346,8 @@ pub struct Timers<'a>(Ref<'a, Tables>);
 
 impl Timers<'_> {
     /// The timers.
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = Timer> + '_ {
-        self.0.timers.iter().map(|t| Timer {
-            id: t.id,
-            period: t.period,
-            next_due: t.next_due,
-        })
+    pub fn iter(&self) -> TimerIter<'_> {
+        TimerIter(self.0.timers.iter())
     }
 
     /// How many timers there are.
@@ -363,6 +362,51 @@ impl Timers<'_> {
         self.0.timers.is_empty()
     }
 }
+
+impl<'g> IntoIterator for &'g Timers<'_> {
+    type Item = Timer;
+    type IntoIter = TimerIter<'g>;
+
+    fn into_iter(self) -> TimerIter<'g> {
+        self.iter()
+    }
+}
+
+/// The timers of a [`Timers`] guard, in registration order.
+#[derive(Clone, Debug)]
+pub struct TimerIter<'g>(std::slice::Iter<'g, TimerReg>);
+
+impl TimerIter<'_> {
+    fn item(t: &TimerReg) -> Timer {
+        Timer {
+            id: t.id,
+            period: t.period,
+            next_due: t.next_due,
+        }
+    }
+}
+
+impl Iterator for TimerIter<'_> {
+    type Item = Timer;
+
+    fn next(&mut self) -> Option<Timer> {
+        self.0.next().map(Self::item)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl DoubleEndedIterator for TimerIter<'_> {
+    fn next_back(&mut self) -> Option<Timer> {
+        self.0.next_back().map(Self::item)
+    }
+}
+
+impl ExactSizeIterator for TimerIter<'_> {}
+
+impl FusedIterator for TimerIter<'_> {}
 
 impl fmt::Debug for Timers<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -379,8 +423,8 @@ pub struct Fds<'a>(Ref<'a, Tables>);
 
 impl Fds<'_> {
     /// The descriptors.
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = RawFd> + '_ {
-        self.0.fds.iter().map(|f| f.fd)
+    pub fn iter(&self) -> FdIter<'_> {
+        FdIter(self.0.fds.iter())
     }
 
     /// How many registrations there are.
@@ -395,6 +439,47 @@ impl Fds<'_> {
         self.0.fds.is_empty()
     }
 }
+
+impl<'g> IntoIterator for &'g Fds<'_> {
+    type Item = RawFd;
+    type IntoIter = FdIter<'g>;
+
+    fn into_iter(self) -> FdIter<'g> {
+        self.iter()
+    }
+}
+
+/// The descriptors of a [`Fds`] guard, in registration order.
+#[derive(Clone, Debug)]
+pub struct FdIter<'g>(std::slice::Iter<'g, FdReg>);
+
+impl FdIter<'_> {
+    fn item(t: &FdReg) -> RawFd {
+        t.fd
+    }
+}
+
+impl Iterator for FdIter<'_> {
+    type Item = RawFd;
+
+    fn next(&mut self) -> Option<RawFd> {
+        self.0.next().map(Self::item)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl DoubleEndedIterator for FdIter<'_> {
+    fn next_back(&mut self) -> Option<RawFd> {
+        self.0.next_back().map(Self::item)
+    }
+}
+
+impl ExactSizeIterator for FdIter<'_> {}
+
+impl FusedIterator for FdIter<'_> {}
 
 impl fmt::Debug for Fds<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

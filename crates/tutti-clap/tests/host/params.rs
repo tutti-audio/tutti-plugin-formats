@@ -61,6 +61,11 @@ fn the_plugins_parameters_are_described_as_it_declared_them() {
     assert!(infos.next().unwrap().is_ok());
     assert!(infos.next().is_none(), "no parameter past the count");
     assert!(infos.next().is_none(), "fused");
+
+    let by_id = params.info(gain()).expect("Gain has the id");
+    assert_eq!((by_id.id, by_id.name.as_str()), (gain(), "Gain"));
+    let unknown = params.info(ParamId::new(u32::MAX - 1)).unwrap_err();
+    assert_eq!(unknown.kind(), ErrorKind::NotFound);
 }
 
 /// params.h: a stepped value is an integer, converted by truncating; `/` separates the module's tree.

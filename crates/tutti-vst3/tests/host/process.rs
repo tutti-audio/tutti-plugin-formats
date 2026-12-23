@@ -252,7 +252,7 @@ fn input_silence_flags_reach_the_plugin_and_the_output_flags_come_back() {
         &mut rig,
         &mut io,
         Opts {
-            main_silence: SilenceFlags::first(2),
+            main_silence: SilenceFlags::first_n(2),
             ..Opts::default()
         },
     );
@@ -271,7 +271,7 @@ fn input_silence_flags_reach_the_plugin_and_the_output_flags_come_back() {
         &mut rig,
         &mut io,
         Opts {
-            main_silence: SilenceFlags::first(1),
+            main_silence: SilenceFlags::first_n(1),
             ..Opts::default()
         },
     );

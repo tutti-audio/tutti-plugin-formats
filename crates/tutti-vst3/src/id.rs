@@ -154,6 +154,22 @@ impl FromStr for ClassId {
 }
 
 #[cfg(feature = "serde")]
+impl From<InterfaceId> for String {
+    fn from(id: InterfaceId) -> String {
+        id.to_string()
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<String> for InterfaceId {
+    type Error = ParseIdError;
+
+    fn try_from(text: String) -> Result<Self, ParseIdError> {
+        text.parse()
+    }
+}
+
+#[cfg(feature = "serde")]
 impl From<ClassId> for String {
     fn from(id: ClassId) -> String {
         id.to_string()
@@ -172,7 +188,9 @@ impl TryFrom<String> for ClassId {
 /// The id of an interface: 16 bytes (a `TUID`) in the platform's byte order. The generated bindings carry
 /// every interface's id; this type names one to ask a plugin for, as
 /// [`Plugin::raw_component_interface`](crate::Plugin::raw_component_interface) does.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(into = "String", try_from = "String"))]
 pub struct InterfaceId([u8; 16]);
 
 impl InterfaceId {
@@ -195,6 +213,20 @@ impl InterfaceId {
     #[must_use]
     pub const fn from_inline_uid(a: u32, b: u32, c: u32, d: u32) -> Self {
         Self(tuid_bytes(tutti_vst3_sys::uid(a, b, c, d)))
+    }
+
+    /// The interface id of the 16 bytes its text names, in the order of the text (as
+    /// [`ClassId::from_be_bytes`]).
+    ///
+    /// ```
+    /// use tutti_vst3::InterfaceId;
+    ///
+    /// let id = InterfaceId::from_be_bytes(0xE831FF31_F2D54301_928EBBEE_25697802_u128.to_be_bytes());
+    /// assert_eq!(id.to_string(), "E831FF31F2D54301928EBBEE25697802");
+    /// ```
+    #[must_use]
+    pub const fn from_be_bytes(bytes: [u8; 16]) -> Self {
+        Self(swap_guid(bytes))
     }
 
     /// The bytes of the `TUID`, as they are in memory on this platform.

@@ -26,7 +26,7 @@ impl SilenceFlags {
 
     /// The flags whose first `channels` channels are silent.
     #[must_use]
-    pub const fn first(channels: usize) -> Self {
+    pub const fn first_n(channels: usize) -> Self {
         if channels >= 64 {
             Self(u64::MAX)
         } else {
@@ -38,6 +38,24 @@ impl SilenceFlags {
     #[must_use]
     pub const fn is_silent(self, channel: usize) -> bool {
         channel < 64 && self.0 >> channel & 1 == 1
+    }
+
+    /// The flags with channel `channel` flagged silent; unchanged for a channel the flags cannot name.
+    ///
+    /// ```
+    /// use tutti_vst3::SilenceFlags;
+    ///
+    /// let flags = SilenceFlags::NONE.with_silent(1);
+    /// assert_eq!(flags.bits(), 0b10);
+    /// assert_eq!(flags.with_silent(64), flags);
+    /// ```
+    #[must_use]
+    pub const fn with_silent(self, channel: usize) -> Self {
+        if channel < 64 {
+            Self(self.0 | 1 << channel)
+        } else {
+            self
+        }
     }
 }
 
@@ -116,7 +134,7 @@ impl<'a, F: Float> AudioBufferMut<'a, F> {
     #[must_use]
     pub fn silent(mut planes: PlanesMut<'a, F>) -> Self {
         planes.silence();
-        let silence = SilenceFlags::first(planes.channels().count());
+        let silence = SilenceFlags::first_n(planes.channels().count());
         Self { planes, silence }
     }
 }

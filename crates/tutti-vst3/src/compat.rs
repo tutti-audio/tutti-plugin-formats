@@ -33,9 +33,9 @@ impl PluginCompatibility {
     /// [`ErrorKind::Unsupported`] when the class is no `IPluginCompatibility`; for any other failure of
     /// `createInstance` the kind its answer names (as [`Factory::create_plugin`] lists).
     pub fn new(
+        main: MainThreadMarker,
         factory: &Factory<'_>,
         class: &ClassId,
-        main: MainThreadMarker,
     ) -> Result<Self, Error> {
         let object = factory
             .raw_create::<IPluginCompatibility>(class)

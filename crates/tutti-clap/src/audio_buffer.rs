@@ -11,10 +11,10 @@ use tutti_units::Samples;
 /// ```
 /// use tutti_clap::ConstantMask;
 ///
-/// let mask = ConstantMask::from_raw(0b101);
+/// let mask = ConstantMask::from_bits(0b101);
 /// assert!(mask.is_constant(0) && !mask.is_constant(1) && mask.is_constant(2));
 /// assert!(!mask.is_constant(64));
-/// assert_eq!(ConstantMask::first_n(2).raw(), 0b11);
+/// assert_eq!(ConstantMask::first_n(2).bits(), 0b11);
 /// assert_eq!(ConstantMask::NONE, ConstantMask::default());
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -28,13 +28,13 @@ impl ConstantMask {
 
     /// The mask of CLAP's bits (bit `c` is channel `c`).
     #[must_use]
-    pub const fn from_raw(bits: u64) -> Self {
+    pub const fn from_bits(bits: u64) -> Self {
         Self(bits)
     }
 
     /// CLAP's bits.
     #[must_use]
-    pub const fn raw(self) -> u64 {
+    pub const fn bits(self) -> u64 {
         self.0
     }
 
