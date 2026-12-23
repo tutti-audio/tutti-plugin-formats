@@ -93,7 +93,7 @@ fn io_error(
 }
 
 /// The file the OS loader opens for a plugin path (`entry.h:93`: "the path to the DSO (Linux, Windows), or the
-/// bundle (macOS)"): [`module_file_for`] for [`Os::current`].
+/// bundle (macOS)"): [`module_binary_for`] for [`Os::current`].
 ///
 /// A macOS `.clap` directory is a bundle: its binary is in `Contents/MacOS`, named by the `CFBundleExecutable`
 /// of its `Contents/Info.plist`, so on macOS this **reads that file**. A path that is not a directory, and a
@@ -107,21 +107,21 @@ fn io_error(
 ///
 /// // A path that is not a bundle directory is the library.
 /// let file = Path::new("/no/such/dir/example.clap");
-/// assert_eq!(tutti_clap::module_file(file), file);
+/// assert_eq!(tutti_clap::module_binary(file), file);
 /// ```
 #[must_use]
-pub fn module_file(path: &Path) -> PathBuf {
+pub fn module_binary(path: &Path) -> PathBuf {
     if Os::current() == Os::MacOs && path.is_dir() {
         let named = std::fs::read_to_string(path.join("Contents").join("Info.plist"))
             .ok()
             .and_then(|plist| bundle_executable(&plist));
-        module_file_for(Os::MacOs, path, named.as_deref())
+        module_binary_for(Os::MacOs, path, named.as_deref())
     } else {
         path.to_path_buf()
     }
 }
 
-/// [`module_file`] for `os`, from explicit values: a pure function, so every OS's table is testable on any
+/// [`module_binary`] for `os`, from explicit values: a pure function, so every OS's table is testable on any
 /// host.
 ///
 /// On [`Os::MacOs`] `path` is a bundle directory and the answer is `Contents/MacOS/<executable>`, where
@@ -132,22 +132,22 @@ pub fn module_file(path: &Path) -> PathBuf {
 ///
 /// ```
 /// use std::path::Path;
-/// use tutti_clap::module_file_for;
+/// use tutti_clap::module_binary_for;
 /// use tutti_clap::Os;
 ///
 /// let bundle = Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap");
 /// assert_eq!(
-///     module_file_for(Os::MacOs, bundle, Some("SynthBinary")),
+///     module_binary_for(Os::MacOs, bundle, Some("SynthBinary")),
 ///     Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap/Contents/MacOS/SynthBinary"),
 /// );
 /// assert_eq!(
-///     module_file_for(Os::MacOs, bundle, None),
+///     module_binary_for(Os::MacOs, bundle, None),
 ///     Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap/Contents/MacOS/Synth"),
 /// );
-/// assert_eq!(module_file_for(Os::Linux, bundle, Some("x")), bundle);
+/// assert_eq!(module_binary_for(Os::Linux, bundle, Some("x")), bundle);
 /// ```
 #[must_use]
-pub fn module_file_for(os: Os, path: &Path, executable: Option<&str>) -> PathBuf {
+pub fn module_binary_for(os: Os, path: &Path, executable: Option<&str>) -> PathBuf {
     if os != Os::MacOs {
         return path.to_path_buf();
     }
@@ -249,7 +249,7 @@ impl Entry {
                     io_error(ErrorKind::InvalidInput, "the library path holds a NUL", e)
                 })
             })?;
-        let file = module_file(&given);
+        let file = module_binary(&given);
         // SAFETY: loading a library runs its initializers, which a plugin library is trusted to make
         // safe, as the module docs state.
         let library = unsafe { Library::new(&file) }
@@ -393,11 +393,11 @@ mod tests {
         // entry.h:93: the macOS path is the bundle; its binary is `Contents/MacOS/<name>`.
         let bundle = Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap");
         assert_eq!(
-            module_file_for(Os::MacOs, bundle, Some("Other")),
+            module_binary_for(Os::MacOs, bundle, Some("Other")),
             Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap/Contents/MacOS/Other")
         );
         assert_eq!(
-            module_file_for(Os::MacOs, bundle, None),
+            module_binary_for(Os::MacOs, bundle, None),
             Path::new("/Library/Audio/Plug-Ins/CLAP/Synth.clap/Contents/MacOS/Synth")
         );
     }
@@ -407,14 +407,14 @@ mod tests {
         // entry.h:93: "the path to the DSO (Linux, Windows)".
         let file = Path::new("synth.clap");
         for os in [Os::Linux, Os::Windows] {
-            assert_eq!(module_file_for(os, file, Some("x")), file, "{os:?}");
+            assert_eq!(module_binary_for(os, file, Some("x")), file, "{os:?}");
         }
     }
 
     #[test]
     fn a_path_that_is_not_a_directory_is_its_own_module_file() {
         let file = Path::new("/no/such/file.clap");
-        assert_eq!(module_file(file), file);
+        assert_eq!(module_binary(file), file);
     }
 
     #[test]

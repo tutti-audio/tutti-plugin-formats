@@ -20,7 +20,7 @@
 //! | I want to | Read |
 //! |---|---|
 //! | list the plugins of a `.clap` file | [Quick start](#quick-start) steps 1 and 2, [`examples/clap_list_plugins.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/clap_list_plugins.rs), [`PluginFactory::descriptors`] |
-//! | know which folders to search for `.clap` files, and which file a bundle opens | [`search_paths`], [`SearchEnv`], [`module_file`] |
+//! | know which folders to search for `.clap` files, and which file a bundle opens | [`search_paths`], [`SearchEnv`], [`module_binary`] |
 //! | run a plugin on a block of audio | [Quick start](#quick-start), [`examples/clap_offline_render.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/clap_offline_render.rs), [`process`](#process) |
 //! | build the audio buffers from the plugin's ports | [`ext::audio_ports`](#audio-ports-extension) ("Building the buffers") |
 //! | run a plugin in real time, on two threads | [A real-time host](#a-real-time-host), [Threads](#threads), [`examples/clap_realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/clap_realtime_host.rs) |
@@ -850,7 +850,7 @@ pub mod plugin_feature;
 
 pub use audio_buffer::{AudioBuffer, AudioBufferMut, AudioInput, ConstantMask};
 pub use color::COLOR_TRANSPARENT;
-pub use entry::{Entry, module_file, module_file_for};
+pub use entry::{Entry, module_binary, module_binary_for};
 pub use events::{
     BeatsTimeline, Cookie, Event, EventBody, EventCapacity, Expression, LoopRange, Midi, Midi2,
     MidiSysex, Note, NoteAddress, NoteExpression, NoteId, NoteOn, NoteOnAddress, Pan, ParamMod,
