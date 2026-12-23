@@ -58,7 +58,7 @@ impl Inner {
         if let Some(mut state) = self.state.take(self.main) {
             state.menus.end_all(&self.host_state, self.main);
         }
-        self.host_state.panics.drain();
+        self.host_state.panics.bin.clear();
     }
 
     /// Tears the plugin down. The value is the plugin's refusal of `setActive(false)`, which ended the

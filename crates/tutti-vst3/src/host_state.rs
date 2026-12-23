@@ -355,8 +355,8 @@ pub(crate) struct Panics {
     guards: PerSide<PanicCounter<u64>>,
     pub(crate) counts: PerSide<SharedCounter<u64>>,
     /// Payloads caught on a realtime thread, kept for the control side to drop: a caught payload is never freed
-    /// where it was caught there.
-    bin: PayloadBin,
+    /// where it was caught there. The control side clears it.
+    pub(crate) bin: PayloadBin,
 }
 
 impl Panics {
@@ -378,11 +378,6 @@ impl Panics {
         } else {
             drop(payload);
         }
-    }
-
-    /// Drops the payloads kept from callbacks that ran on a realtime thread. Control side only.
-    pub(crate) fn drain(&self) {
-        self.bin.clear();
     }
 }
 
