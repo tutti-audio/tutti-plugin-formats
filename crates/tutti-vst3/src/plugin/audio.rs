@@ -318,15 +318,6 @@ impl<'a> AudioThread<'a> {
         self.stop_processing()?;
         self.start_processing().map(drop)
     }
-
-    /// The plugin's tail (`getTailSamples`), asked on the audio thread: `0` is none, `u32::MAX` is unbounded.
-    /// The call is the plugin's, made between blocks, never during one: it is the plugin's own cheap reading.
-    #[must_use]
-    pub fn tail(&self) -> Tail {
-        let _call = AudioCall::begin(self.role, self.here);
-        // SAFETY: as in `start_processing`.
-        tail_of(unsafe { self.role.plugin.com().getTailSamples() })
-    }
 }
 
 /// The audio thread's handle while the plugin is processing, from

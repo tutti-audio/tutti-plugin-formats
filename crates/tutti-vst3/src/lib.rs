@@ -349,12 +349,12 @@
 //!
 //! **The binding marks the audio thread.** Every audio-thread call it makes into the plugin
 //! ([`start_processing`](AudioThread::start_processing), [`process`](Processing::process),
-//! [`flush`](Processing::flush), [`stop_processing`](AudioThread::stop_processing) and
-//! [`tail`](AudioThread::tail)) runs inside a [`RealtimeScope`](tutti_rt_scope::RealtimeScope), for exactly
-//! the call and nested in the app's own if it entered one. So `RealtimeScope::is_inside()` is true in the
-//! plugin's processing, and a blocking `tutti_rt_lock` lock or a freed `ControlDrop` there panics in a debug
-//! build, with nothing for the app to do. The main-thread calls enter none, and neither do those of an activation
-//! under [`ProcessMode::Offline`]: the plugin may block in its processing.
+//! [`flush`](Processing::flush) and [`stop_processing`](AudioThread::stop_processing)) runs inside a
+//! [`RealtimeScope`](tutti_rt_scope::RealtimeScope), for exactly the call and nested in the app's own if it
+//! entered one. So `RealtimeScope::is_inside()` is true in the plugin's processing, and a blocking
+//! `tutti_rt_lock` lock or a freed `ControlDrop` there panics in a debug build, with nothing for the app to
+//! do. The main-thread calls enter none, and neither do those of an activation under
+//! [`ProcessMode::Offline`]: the plugin may block in its processing.
 //!
 //! While the audio thread holds the role (inside a block), the main thread keeps working. The binding takes the
 //! role's lock in the calls below only; it takes it in nothing else.
