@@ -315,6 +315,7 @@ impl DocumentController {
     }
 
     /// The levels that changed since the last call.
+    #[must_use = "the notices are taken: dropping them loses the changes"]
     pub fn take_notices(&mut self) -> Notices {
         self.record.pending.lock().take_notices()
     }
@@ -411,6 +412,7 @@ impl Drop for DocumentController {
 /// The guard holds the controller `&mut`, so nothing else touches it meanwhile; it can be held across
 /// frames. `mem::forget` of it leaks (the plug-in stays inside `beginEditing`) and every later cycle answers
 /// `Busy`.
+#[must_use = "dropping the cycle ends it"]
 pub struct Edit<'c> {
     pub(crate) controller: &'c mut DocumentController,
     ended: bool,

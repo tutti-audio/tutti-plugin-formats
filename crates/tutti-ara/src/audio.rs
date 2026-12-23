@@ -134,6 +134,47 @@ pub trait AudioAccess: Send + Sync + 'static {
     ) -> Result<Box<dyn AudioReader>, ReadError>;
 }
 
+/// A handle to an app's samples is the samples: [`HostServices::builder`](crate::HostServices::builder) takes an
+/// `Arc` the app keeps a clone of, the `Arc<dyn AudioAccess>` of
+/// [`HostServices::audio_access`](crate::HostServices::audio_access) included.
+///
+/// ```
+/// use std::sync::Arc;
+/// use tutti_ara::{AudioAccess, AudioReader, AudioSourceId, ReadError, ReaderFormat};
+///
+/// struct NoSamples;
+///
+/// impl AudioAccess for NoSamples {
+///     fn open(&self, _: AudioSourceId, _: ReaderFormat) -> Result<Box<dyn AudioReader>, ReadError> {
+///         Err(ReadError::new("no samples"))
+///     }
+/// }
+///
+/// fn takes(_: impl AudioAccess) {}
+/// let shared: Arc<dyn AudioAccess> = Arc::new(NoSamples);
+/// takes(Arc::clone(&shared));
+/// takes(Box::new(NoSamples));
+/// ```
+impl<T: AudioAccess + ?Sized> AudioAccess for Arc<T> {
+    fn open(
+        &self,
+        source: AudioSourceId,
+        format: ReaderFormat,
+    ) -> Result<Box<dyn AudioReader>, ReadError> {
+        (**self).open(source, format)
+    }
+}
+
+impl<T: AudioAccess + ?Sized> AudioAccess for Box<T> {
+    fn open(
+        &self,
+        source: AudioSourceId,
+        format: ReaderFormat,
+    ) -> Result<Box<dyn AudioReader>, ReadError> {
+        (**self).open(source, format)
+    }
+}
+
 /// One reader of one source, called by one thread at a time but any thread.
 pub trait AudioReader: Send {
     /// Writes `buffers.frames()` samples of every channel, starting at `position` (a frame of the source;

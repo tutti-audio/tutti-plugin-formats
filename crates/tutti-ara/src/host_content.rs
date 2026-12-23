@@ -28,6 +28,7 @@ pub enum HostContentSubject {
 /// for a musical context, in the source's for an audio source).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum HostContentRequest {
     /// Events of a musical context.
     MusicalContext {
@@ -143,6 +144,25 @@ pub trait HostContentSource: Send {
     fn event(&mut self, index: usize) -> Option<HostContentEvent>;
 }
 
+/// The events as they are: a reader of a list the app already has.
+///
+/// ```
+/// use tutti_ara::{HostContentEvent, HostContentSource};
+///
+/// let mut source: Box<dyn HostContentSource> = Box::new(Vec::<HostContentEvent>::new());
+/// assert!(source.is_empty());
+/// assert_eq!(source.event(0), None);
+/// ```
+impl HostContentSource for Vec<HostContentEvent> {
+    fn len(&self) -> usize {
+        Vec::len(self)
+    }
+
+    fn event(&mut self, index: usize) -> Option<HostContentEvent> {
+        self.get(index).cloned()
+    }
+}
+
 /// The content the host gives the plug-in. Called from the model thread, inside a plug-in call.
 pub trait ContentAccess: Send + 'static {
     /// The grade of the content of type `content` of `subject`, or `None` when it is not available.
@@ -159,6 +179,24 @@ pub trait ContentAccess: Send + 'static {
         request: HostContentRequest,
         content: ContentTypeId,
     ) -> Option<Box<dyn HostContentSource>>;
+}
+
+impl<T: ContentAccess + ?Sized> ContentAccess for Box<T> {
+    fn grade(
+        &mut self,
+        subject: HostContentSubject,
+        content: ContentTypeId,
+    ) -> Option<ContentGrade> {
+        (**self).grade(subject, content)
+    }
+
+    fn reader(
+        &mut self,
+        request: HostContentRequest,
+        content: ContentTypeId,
+    ) -> Option<Box<dyn HostContentSource>> {
+        (**self).reader(request, content)
+    }
 }
 
 /// The binding's side of the app's access: one lock around it.

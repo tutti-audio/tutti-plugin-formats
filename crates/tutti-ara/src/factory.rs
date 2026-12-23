@@ -324,6 +324,27 @@ impl FactoryInfo {
             .map(String::as_str)
     }
 
+    /// Whether the plug-in reads an archive written under the id `id`: it is
+    /// [`document_archive_id`](Self::document_archive_id) or one of
+    /// [`compatible_document_archive_ids`](Self::compatible_document_archive_ids). Ask before
+    /// [`Edit::restore`](crate::Edit::restore).
+    ///
+    /// ```no_run
+    /// # fn check(factory: &tutti_ara::Factory, stored_id: &str) -> Result<(), &'static str> {
+    /// if !factory.info().reads_archive(stored_id) {
+    ///     return Err("the plug-in cannot read this archive");
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn reads_archive(&self, id: &str) -> bool {
+        id == self.document_archive_id()
+            || self
+                .compatible_document_archive_ids()
+                .any(|compatible| compatible == id)
+    }
+
     /// The content types the plug-in can analyze.
     #[must_use]
     pub fn analyzeable_content_types(&self) -> &[ContentTypeId] {

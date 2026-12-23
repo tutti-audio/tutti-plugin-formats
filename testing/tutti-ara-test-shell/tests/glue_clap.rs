@@ -74,6 +74,7 @@ fn the_factory_is_found_by_the_plugin_id_and_never_by_index() {
     let factory = list.for_plugin(PLUGIN_ID).unwrap();
     assert_eq!(factory.info().factory_id(), FACTORY_ID);
     assert_eq!(factory.info().companion(), tutti_ara::Companion::Clap);
+    assert_eq!(list.plugin_ids().unwrap(), [PLUGIN_ID]);
     let missing = list.for_plugin("org.example.other").unwrap_err();
     assert_eq!(missing.kind(), ErrorKind::NotFound);
 }

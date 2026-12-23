@@ -37,18 +37,6 @@ impl Fixed {
     }
 }
 
-struct Events(Vec<HostContentEvent>);
-
-impl HostContentSource for Events {
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    fn event(&mut self, index: usize) -> Option<HostContentEvent> {
-        self.0.get(index).cloned()
-    }
-}
-
 impl ContentAccess for Fixed {
     fn grade(&mut self, _: HostContentSubject, _: ContentTypeId) -> Option<ContentGrade> {
         assert!(!self.panics, "the app's content access panicked");
@@ -61,13 +49,13 @@ impl ContentAccess for Fixed {
         content: ContentTypeId,
     ) -> Option<Box<dyn HostContentSource>> {
         self.asked.lock().unwrap().push((request, content));
-        let events = self
+        let events: Vec<HostContentEvent> = self
             .events
             .iter()
             .filter(|event| !self.filter || event.content_type() == content)
             .cloned()
             .collect();
-        Some(Box::new(Events(events)))
+        Some(Box::new(events))
     }
 }
 

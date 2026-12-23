@@ -26,6 +26,13 @@ macro_rules! object_id {
             }
         }
 
+        /// The number alone.
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+
         impl From<$name> for u64 {
             fn from(id: $name) -> u64 {
                 id.0
@@ -143,6 +150,30 @@ impl<'a> PersistentId<'a> {
     }
 }
 
+/// The id `text`, as [`PersistentId::new`] checks it.
+///
+/// ```
+/// use tutti_ara::PersistentId;
+///
+/// let id = PersistentId::try_from("song/take 2")?;
+/// assert_eq!(id.as_str(), "song/take 2");
+/// assert!(PersistentId::try_from("").is_err());
+/// # Ok::<(), tutti_ara::PersistentIdError>(())
+/// ```
+impl<'a> TryFrom<&'a str> for PersistentId<'a> {
+    type Error = PersistentIdError;
+
+    fn try_from(text: &'a str) -> Result<Self, PersistentIdError> {
+        Self::new(text).ok_or(PersistentIdError(()))
+    }
+}
+
+impl<'a> From<&'a PersistentIdBuf> for PersistentId<'a> {
+    fn from(id: &'a PersistentIdBuf) -> Self {
+        id.as_id()
+    }
+}
+
 /// An owned [`PersistentId`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -167,6 +198,21 @@ impl PersistentIdBuf {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// The borrowed form, as the calls take an id.
+    ///
+    /// ```
+    /// use tutti_ara::{PersistentId, PersistentIdBuf};
+    ///
+    /// let stored = PersistentIdBuf::new("com.example.archive.v1")?;
+    /// assert_eq!(stored.as_id(), PersistentId::try_from("com.example.archive.v1")?);
+    /// assert_eq!(PersistentId::from(&stored), stored.as_id());
+    /// # Ok::<(), tutti_ara::PersistentIdError>(())
+    /// ```
+    #[must_use]
+    pub fn as_id(&self) -> PersistentId<'_> {
+        PersistentId(&self.0)
     }
 }
 
@@ -466,6 +512,16 @@ impl Generation {
     /// The generations the binding speaks, oldest first.
     pub const ALL: [Generation; 2] = [Self::V2_0Final, Self::V2_3Final];
 
+    /// The newest generation the binding speaks: what to ask [`Factory::initialize`](crate::Factory::initialize)
+    /// for, which takes it as "at most".
+    ///
+    /// ```
+    /// use tutti_ara::Generation;
+    ///
+    /// assert_eq!(Generation::ALL.last(), Some(&Generation::LATEST));
+    /// ```
+    pub const LATEST: Generation = Self::V2_3Final;
+
     /// The value the header gives the generation.
     #[must_use]
     pub const fn to_raw(self) -> i32 {
@@ -483,6 +539,22 @@ impl Generation {
             tutti_ara_sys::kARAAPIGeneration_2_3_Final => Some(Self::V2_3Final),
             _ => None,
         }
+    }
+}
+
+/// The generation with this value, or the value back for one the binding does not speak.
+///
+/// ```
+/// use tutti_ara::Generation;
+///
+/// assert_eq!(Generation::try_from(Generation::V2_0Final.to_raw()), Ok(Generation::V2_0Final));
+/// assert_eq!(Generation::try_from(-1), Err(-1));
+/// ```
+impl TryFrom<i32> for Generation {
+    type Error = i32;
+
+    fn try_from(raw: i32) -> Result<Self, i32> {
+        Self::from_raw(raw).ok_or(raw)
     }
 }
 

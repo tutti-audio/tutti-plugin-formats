@@ -30,6 +30,25 @@ pub enum ContentGrade {
     Approved,
 }
 
+impl ContentGrade {
+    /// The value the header gives the grade.
+    ///
+    /// ```
+    /// use tutti_ara::ContentGrade;
+    ///
+    /// assert_eq!(ContentGrade::try_from(ContentGrade::Adjusted.to_raw()), Ok(ContentGrade::Adjusted));
+    /// ```
+    #[must_use]
+    pub const fn to_raw(self) -> i32 {
+        match self {
+            Self::Initial => 0,
+            Self::Detected => 1,
+            Self::Adjusted => 2,
+            Self::Approved => 3,
+        }
+    }
+}
+
 impl TryFrom<i32> for ContentGrade {
     type Error = i32;
 

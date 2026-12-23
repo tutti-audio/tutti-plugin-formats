@@ -53,6 +53,7 @@ const fn feature(string: &CStr) -> &str {
 /// plug-ins by their ids.
 ///
 /// It keeps the library loaded, and so does every [`Factory`] it gives.
+#[derive(Clone)]
 pub struct AraFactories {
     entry: Entry,
     factory: *const sys::clap_ara_factory,
@@ -151,6 +152,50 @@ impl AraFactories {
         // SAFETY: the library's function with its own factory pointer; `get_factory_count` is
         // `[thread-safe]` by CLAP's convention for factories.
         unsafe { count(self.factory) as usize }
+    }
+
+    /// The ids of the CLAP plug-ins the list has a factory for, in the list's order.
+    ///
+    /// ```no_run
+    /// # fn each(list: &tutti_ara::clap::AraFactories) -> Result<(), tutti_ara::Error> {
+    /// for id in list.plugin_ids()? {
+    ///     let factory = list.for_plugin(&id)?;
+    ///     println!("{id}: {}", factory.info().plug_in_name());
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`Malformed`](ErrorKind::Malformed) for a factory with no `get_plugin_id`, and for an id that is null or
+    /// not UTF-8.
+    pub fn plugin_ids(&self) -> Result<Vec<String>, Error> {
+        let Some(get_id) = self.table().get_plugin_id else {
+            return Err(Error::malformed(
+                FIND_FACTORY,
+                "the factory has no get_plugin_id",
+            ));
+        };
+        let count = u32::try_from(self.len()).unwrap_or(u32::MAX);
+        (0..count)
+            .map(|index| {
+                // SAFETY: the library's function with its own factory pointer and an index below its count.
+                let id = unsafe { get_id(self.factory, index) };
+                let bad = || {
+                    Error::malformed(
+                        FIND_FACTORY,
+                        format_args!("the ARA factory {index} has a null or non-UTF-8 plug-in id"),
+                    )
+                };
+                if id.is_null() {
+                    return Err(bad());
+                }
+                // SAFETY: a non-null id is a NUL-terminated string the library keeps while it is loaded.
+                let id = unsafe { std::ffi::CStr::from_ptr(id) };
+                id.to_str().map(str::to_owned).map_err(|_| bad())
+            })
+            .collect()
     }
 
     /// Whether the library lists none.
