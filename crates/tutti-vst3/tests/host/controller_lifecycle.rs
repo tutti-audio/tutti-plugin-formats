@@ -1,8 +1,7 @@
 //! The edit controller's own lifecycle: a controller that refuses to initialize, and the single-component
 //! probe.
 
-use tutti_vst3::Plugin;
-use tutti_vst3_test_plugin::{GAIN_CLASS, INSTRUMENT_CLASS, fault, kind, role};
+use tutti_vst3_test_plugin::{GAIN_CLASS, fault, kind, role};
 
 use crate::fixture::{Lib, call_of, host, marker};
 
@@ -33,14 +32,4 @@ fn a_controller_that_refuses_to_initialize_fails_the_create_and_nothing_is_left_
     );
     let destroyed = records.iter().filter(|r| r.kind == kind::DESTROY).count();
     assert_eq!(destroyed, 2, "both objects are released");
-}
-
-#[test]
-fn a_plugin_with_a_separate_controller_says_so_and_a_single_component_plugin_does_not() {
-    let lib = Lib::new();
-    let two: Plugin<_> = crate::fixture::make(&lib, GAIN_CLASS);
-    assert!(two.has_separate_controller());
-    let lib = Lib::new();
-    let one: Plugin<_> = crate::fixture::make(&lib, INSTRUMENT_CLASS);
-    assert!(!one.has_separate_controller());
 }

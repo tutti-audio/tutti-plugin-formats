@@ -190,8 +190,65 @@ fn not_implemented_from_set_state_is_not_a_failure_and_a_refusal_is() {
 }
 
 #[test]
-fn a_single_component_plugin_has_one_state() {
+fn a_single_component_plugin_saves_and_loads_its_component_and_editor_states() {
     let lib = Lib::new();
+    let mut plugin = make(&lib, INSTRUMENT_CLASS);
+    let (mut component, mut editor) = (Vec::new(), Vec::new());
+    plugin.state().save_component(&mut component).unwrap();
+    plugin.state().save_controller(&mut editor).unwrap();
+    assert_eq!(component, 1.0f32.to_le_bytes());
+    assert_eq!(editor, CONTROLLER_STATE.to_le_bytes());
+
+    let _ = lib.records();
+    let saved = (0.5f32.to_le_bytes(), [9u8, 8, 7, 6]);
+    plugin.state().load_component(saved.0.as_slice()).unwrap();
+    plugin.state().load_controller(saved.1.as_slice()).unwrap();
+    assert_eq!(
+        state_calls(&lib.records()),
+        [
+            kind::COMP_SET_STATE,
+            kind::CTRL_SET_COMPONENT_STATE,
+            kind::CTRL_SET_STATE
+        ],
+        "the order of `PresetFile::loadPreset`"
+    );
+    for (which, bytes) in [
+        (which::COMPONENT, saved.0),
+        (which::CONTROLLER_COMPONENT, saved.0),
+        (which::CONTROLLER, saved.1),
+    ] {
+        assert_eq!(lib.received_state(which).unwrap(), bytes, "{which}");
+    }
+}
+
+/// The SDK's base `EditController` answers `kNotImplemented` to all three and writes nothing.
+#[test]
+fn a_single_component_plugin_with_no_editor_state_saves_and_loads() {
+    let lib = Lib::new();
+    lib.set_state(1, &[]);
+    for call in [
+        call::CTRL_GET_STATE,
+        call::CTRL_SET_STATE,
+        call::CTRL_SET_COMPONENT_STATE,
+    ] {
+        lib.set_result(call, kNotImplemented);
+    }
+    let mut plugin = make(&lib, INSTRUMENT_CLASS);
+    let (mut component, mut editor) = (Vec::new(), Vec::new());
+    plugin.state().save_component(&mut component).unwrap();
+    plugin.state().save_controller(&mut editor).unwrap();
+    assert!(editor.is_empty());
+    plugin.state().load_component(component.as_slice()).unwrap();
+    plugin.state().load_controller(editor.as_slice()).unwrap();
+    // A blob from elsewhere is offered, and declining it is no failure.
+    plugin.state().load_controller([1u8; 4].as_slice()).unwrap();
+    assert_eq!(lib.of_kind(kind::CTRL_SET_STATE).len(), 1);
+}
+
+#[test]
+fn a_plugin_with_no_edit_controller_has_the_component_state_alone() {
+    let lib = Lib::new();
+    lib.set_fault(fault::QUERY_NULL_OK);
     let mut plugin = make(&lib, INSTRUMENT_CLASS);
     let e = plugin
         .state()
@@ -201,16 +258,8 @@ fn a_single_component_plugin_has_one_state() {
     // A reader that panics when read: it is not.
     let e = plugin.state().load_controller(Panicking).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::InvalidInput);
-    assert!(
-        lib.of_kind(kind::CTRL_SET_STATE).is_empty(),
-        "the plugin was not called"
-    );
     plugin.state().load_component([1u8; 4].as_slice()).unwrap();
-    assert_eq!(lib.of_kind(kind::COMP_SET_STATE).len(), 1);
-    assert!(
-        lib.of_kind(kind::CTRL_SET_COMPONENT_STATE).is_empty(),
-        "one object, one state"
-    );
+    assert_eq!(state_calls(&lib.records()), [kind::COMP_SET_STATE]);
 }
 
 struct Failing;
@@ -548,7 +597,7 @@ fn a_saved_blobs_positions_are_its_own_and_a_patch_at_zero_leaves_the_apps_bytes
 
 #[test]
 fn a_loaded_blobs_positions_are_its_own_and_a_bad_seek_does_not_fail_the_load() {
-    // One object, one `setState`: the script runs once.
+    // The script runs in each call that reads a state: `setState`, then `setComponentState`.
     let lib = Lib::new();
     let mut plugin = make(&lib, INSTRUMENT_CLASS);
     lib.state_script(&[
@@ -568,21 +617,22 @@ fn a_loaded_blobs_positions_are_its_own_and_a_bad_seek_does_not_fail_the_load() 
         .state()
         .load_component([1u8, 2, 3, 4].as_slice())
         .unwrap();
+    let once = [
+        (TELL, kResultOk, 0),
+        (SIZE, kResultOk, 4),
+        (TELL, kResultOk, 4),
+        (SEEK, kResultOk, 2),
+        (READ, kResultOk, 2),
+        (SEEK, kInvalidArgument, 0),
+        (SEEK, kInvalidArgument, 0),
+        (SEEK, kResultOk, 100),
+        (READ, kResultOk, 0),
+        (TELL_NULL, kInvalidArgument, 0),
+        (SET_SIZE, kResultFalse, 0),
+    ];
     assert_eq!(
         ops(&lib),
-        [
-            (TELL, kResultOk, 0),
-            (SIZE, kResultOk, 4),
-            (TELL, kResultOk, 4),
-            (SEEK, kResultOk, 2),
-            (READ, kResultOk, 2),
-            (SEEK, kInvalidArgument, 0),
-            (SEEK, kInvalidArgument, 0),
-            (SEEK, kResultOk, 100),
-            (READ, kResultOk, 0),
-            (TELL_NULL, kInvalidArgument, 0),
-            (SET_SIZE, kResultFalse, 0),
-        ],
+        [once, once].concat(),
         "a read past the end gives 0 bytes, as the SDK's MemoryStream does"
     );
 }
@@ -1054,11 +1104,18 @@ fn creating_a_two_component_plugin_gives_its_controller_the_components_bytes() {
 }
 
 #[test]
-fn creating_a_single_component_plugin_calls_neither_state_method() {
+fn creating_a_single_component_plugin_gives_its_controller_the_component_state() {
     let lib = Lib::new();
-    let plugin = make(&lib, INSTRUMENT_CLASS);
-    assert_eq!(creation_calls(&lib.records()), [] as [u32; 0]);
-    assert_eq!(plugin.counts().parked_objects, 0, "no stream was made");
+    let _plugin = make(&lib, INSTRUMENT_CLASS);
+    assert_eq!(
+        creation_calls(&lib.records()),
+        [kind::COMP_GET_STATE, kind::CTRL_SET_COMPONENT_STATE],
+        "and no connect"
+    );
+    assert_eq!(
+        lib.received_state(which::CONTROLLER_COMPONENT).unwrap(),
+        1.0f32.to_le_bytes()
+    );
 }
 
 #[test]

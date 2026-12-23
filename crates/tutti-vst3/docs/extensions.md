@@ -1009,13 +1009,13 @@ preset code does, and [`PluginState`] does it for the app:
    `setState`. The component comes first, as in the SDK's `PresetFile::loadPreset`: the controller is told the
    component's state and then given its own, so that its own has the last word.
 
-A single-component plugin (its controller is its component, [`Plugin::has_separate_controller`] is
-`false`) has one object and one state: [`save_controller`](PluginState::save_controller) and
-[`load_controller`](PluginState::load_controller) are [`ErrorKind::InvalidInput`], and `load_component` calls
-`IComponent::setState` only, not `setComponentState` as well. The SDK's `PresetFile::loadPreset` also calls
-`setComponentState` on a single object passed as the controller (`vstpresetfile.cpp:142-150`), and a
-single object has two distinct state methods (`IComponent::setState` and `IEditController::setState`, kept
-apart in `vstsinglecomponenteffect.h:22-28,81-82`): the second blob of such a plugin is unreachable here.
+A single-component plugin (one object that is both `IComponent` and `IEditController`) has both blobs too:
+the SDK's `SingleComponentEffect` renames the controller's `setState` and `getState` for that
+(`vstsinglecomponenteffect.h`), and the SDK's preset code makes the same calls whenever there is an edit
+controller, without asking whether it is the component. So does the binding, at creation too. Only a plugin
+with no edit controller ([`Plugin::has_controller`] is `false`) has the component's blob alone:
+[`save_controller`](PluginState::save_controller) and [`load_controller`](PluginState::load_controller) are
+[`ErrorKind::InvalidInput`], and `load_component` calls `IComponent::setState` only.
 
 ### Preset files
 
@@ -1068,7 +1068,7 @@ is the plugin's answer `kResultFalse`, `kInvalidArgument` or `kInternalError` ([
 [`ErrorKind::Malformed`] the plugin misusing the stream (a negative count, a
 null buffer, a call from another thread, a read of a save stream, a write to a load stream, a write past
 [`MAX_BLOB_LEN`]), and [`ErrorKind::InvalidInput`] the caller's argument (the controller's state of a
-single-component plugin, a blob over [`MAX_BLOB_LEN`]). A seek before the blob's start is not a failure: the
+plugin with no edit controller, a blob over [`MAX_BLOB_LEN`]). A seek before the blob's start is not a failure: the
 plugin gets `kInvalidArgument`. The first misuse of the stream is the cause, whatever the plugin answered
 after it.
 
@@ -1083,23 +1083,23 @@ Save both blobs of a plugin, then load them back:
 use tutti_vst3::{Inactive, Plugin};
 
 fn roundtrip(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_vst3::Error> {
-    let separate = plugin.has_separate_controller();
+    let has_controller = plugin.has_controller();
     let state = plugin.state();
     let mut component = Vec::new();
     state.save_component(&mut component)?;
     let mut controller = Vec::new();
-    if separate {
+    if has_controller {
         state.save_controller(&mut controller)?;
     }
     state.load_component(component.as_slice())?;
-    if separate {
+    if has_controller {
         state.load_controller(controller.as_slice())?;
     }
     Ok(())
 }
 ```
 
-[`Plugin::has_separate_controller`]: Plugin::has_separate_controller
+[`Plugin::has_controller`]: Plugin::has_controller
 [`ErrorKind::InvalidInput`]: ErrorKind::InvalidInput
 [`ErrorKind::Refused`]: ErrorKind::Refused
 [`ErrorKind::Unsupported`]: ErrorKind::Unsupported

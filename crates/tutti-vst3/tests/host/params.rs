@@ -79,7 +79,6 @@ fn every_parameter_is_listed_with_what_the_plugin_describes() {
 fn the_listing_is_the_same_for_a_single_component_plugin() {
     let lib = Lib::new();
     let mut plugin = make(&lib, INSTRUMENT_CLASS);
-    assert!(!plugin.has_separate_controller());
     assert_eq!(all(&mut plugin).len(), 7);
 }
 

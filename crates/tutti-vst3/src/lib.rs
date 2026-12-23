@@ -742,13 +742,12 @@
 //! leaves the controller uncalled, and neither side's refusal fails the creation. A two-component plugin whose halves lack `IConnectionPoint` is [`ErrorKind::Malformed`]
 //! and nothing is left behind. What this means for the app:
 //!
-//! - [`Plugin::has_controller`] (a plugin without one is legal:
-//!   [`params`](Plugin::params) and the other controller views answer `None`) and
-//!   [`Plugin::has_separate_controller`] say which case it is.
-//! - **State is two blobs.** [State](#state) saves the component's and, for a separate controller, the
-//!   controller's own; a load gives the component's bytes to `setState` and to the controller's
-//!   `setComponentState`, so the controller's parameters follow. A single-component plugin has one blob, and
-//!   its creation calls neither.
+//! - [`Plugin::has_controller`] says whether there is one (a plugin without one is legal:
+//!   [`params`](Plugin::params) and the other controller views answer `None`).
+//! - **State is two blobs.** [State](#state) saves the component's and the controller's own; a load gives the
+//!   component's bytes to `setState` and to the controller's `setComponentState`, so the controller's
+//!   parameters follow. This is so for a single-component plugin too, whose one object has both sets of state
+//!   methods; only the connection is left out for it.
 //! - **The halves talk to each other** through [Messaging](#messaging) (messages the connection delivers) and
 //!   [Data exchange](#data-exchange) (blocks from the processor to the controller). The app can send a message to
 //!   either half; it does not see the plugin's own traffic.
@@ -774,7 +773,7 @@
 //!
 //! | Kind | Whose fault | A host's policy | Returned by |
 //! |---|---|---|---|
-//! | [`InvalidInput`](ErrorKind::InvalidInput) | the caller's argument: an empty or over-long host name, a directory that names no bundle binary, an id VST 3 reserves, a text with a NUL, a capacity the memory cannot hold, buffers that do not match the plugin's buses, events or changes the plugin cannot be given, a call out of its place (a second view, a controller blob for a single-component plugin, a `Processor` of another plugin passed to `enter_on_main_thread`). The plugin was not called | fix the call | `Host::new`, `Module::open` (only the naming of a bundle's binary), `activate`, `process`, the extension setters and `state` |
+//! | [`InvalidInput`](ErrorKind::InvalidInput) | the caller's argument: an empty or over-long host name, a directory that names no bundle binary, an id VST 3 reserves, a text with a NUL, a capacity the memory cannot hold, buffers that do not match the plugin's buses, events or changes the plugin cannot be given, a call out of its place (a second view, a controller blob for a plugin with no edit controller, a `Processor` of another plugin passed to `enter_on_main_thread`). The plugin was not called | fix the call | `Host::new`, `Module::open` (only the naming of a bundle's binary), `activate`, `process`, the extension setters and `state` |
 //! | [`Refused`](ErrorKind::Refused) | the plugin answered false to a well-formed request (`kResultFalse`, `kInternalError`, `kInvalidArgument`, or an answer the call does not allow; a method says where false is the normal "none", as `param_at`'s) | retry, or tell the user | `Module::open` (the entry hook said `false`), `create_plugin` (`initialize`), `setup_processing`, `activate`, `start_processing`, `process`, the extension calls |
 //! | [`Malformed`](ErrorKind::Malformed) | the plugin broke the ABI or the spec: a `tresult` outside the set, a count below zero, a value out of its range, a null pointer or object where one is required, text that is not text; never `Refused`, `NotFound` or `Unsupported` | quarantine the plugin | class, bus and parameter reads, `create_plugin`, `Module::open` (a null factory), the extension calls |
 //! | [`Unsupported`](ErrorKind::Unsupported) | the plugin does not offer the extension or interface the call needs (`kNotImplemented`, `kNoInterface`), an editor on a window system this binding does not host (Wayland) | do without | `setup_processing` (a sample type the plugin cannot process), `create_plugin`, [GUI](#gui), the controller calls |

@@ -945,7 +945,6 @@ fn a_separate_controller_that_answers_the_receiver_gets_the_queue_and_its_blocks
         0,
     );
     let plugin = make_with(&lib, GAIN_CLASS, &offering());
-    assert!(plugin.has_separate_controller());
     let _ = lib.records();
     assert_eq!(open(&lib).0, kResultOk);
     let opened = of(&lib.records(), kind::DX_OPENED);

@@ -580,18 +580,19 @@ impl Inner {
                 )?;
             }
         }
-        if let (false, Some(controller)) = (
-            self.controller.as_ref().is_none_or(|c| c.single),
-            self.controller.as_ref(),
-        ) {
-            let controller = controller.ptr.clone();
-            self.connect(&component, &controller)?;
+        if let Some(controller) = &self.controller {
+            let (controller, single) = (controller.ptr.clone(), controller.single);
+            // One object is not connected to itself (`PlugProvider`); it is told its component state as any
+            // controller is (`basewrapper.cpp`).
+            if !single {
+                self.connect(&component, &controller)?;
+            }
             self.tell_component_state(&component, &controller);
         }
         Ok(())
     }
 
-    /// Gives a separate controller the component's state, so that its parameters are the component's from the start, as
+    /// Gives the controller the component's state, so that its parameters are the component's from the start, as
     /// the SDK's own wrapper does (`basewrapper.cpp`). As there, a side that refuses is no failure of the creation.
     ///
     /// These calls do not count as a use of the plugin: no companion API forbids them before its bind.
@@ -894,16 +895,6 @@ impl<S: State> Plugin<S> {
     #[must_use]
     pub fn has_controller(&self) -> bool {
         self.inner.controller.is_some()
-    }
-
-    /// Whether the plugin's edit controller is an object of its own (a two-component plugin). A
-    /// single-component plugin's controller is its component, so it has one state, and a plugin without a
-    /// controller has none: [`PluginState::save_controller`] needs this to be `true`, and so does the controller
-    /// blob of [`PluginState::load_controller`]. The second state method of a single object
-    /// (`IEditController::setState` on the component itself) is unreachable through the binding.
-    #[must_use]
-    pub fn has_separate_controller(&self) -> bool {
-        self.inner.controller.as_ref().is_some_and(|c| !c.single)
     }
 
     /// Every count of the plugin in one value: cumulative except [`Counts::parked_objects`]. See [`Counts`].
@@ -2302,8 +2293,6 @@ impl<S: Main> Plugin<S> {
 pub(crate) struct Parts<'a> {
     pub(crate) component: &'a ComPtr<IComponent>,
     pub(crate) controller: Option<&'a ComPtr<IEditController>>,
-    /// The controller is the component itself.
-    pub(crate) single: bool,
     pub(crate) shared: &'a Arc<Shared>,
     pub(crate) edits: &'a MainCell<MainState>,
     pub(crate) main: MainThreadMarker,
@@ -2314,7 +2303,6 @@ impl Inner {
         Parts {
             component: self.component(),
             controller: self.controller.as_ref().map(|c| &c.ptr),
-            single: self.controller.as_ref().is_some_and(|c| c.single),
             shared: &self.shared,
             edits: &self.state,
             main: self.main,
@@ -2466,7 +2454,6 @@ impl<S: Main> Plugin<S> {
         let parts = Parts {
             component: inner.component.as_ref()?,
             controller: Some(controller),
-            single: inner.controller.as_ref().is_some_and(|c| c.single),
             shared: &inner.shared,
             edits: &inner.state,
             main: inner.main,

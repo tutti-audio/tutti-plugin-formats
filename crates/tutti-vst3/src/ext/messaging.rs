@@ -329,9 +329,7 @@ impl<'a, C: Main> PluginMessaging<'a, C> {
             )
         };
         let point = match (to, self.parts.controller) {
-            (Side::Controller, Some(controller)) if !self.parts.single => {
-                controller.cast::<IConnectionPoint>()
-            }
+            (Side::Controller, Some(controller)) => controller.cast::<IConnectionPoint>(),
             (Side::Controller, None) => return Err(unsupported()),
             _ => self.parts.component.cast::<IConnectionPoint>(),
         }

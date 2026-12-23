@@ -72,13 +72,13 @@ const MAX_ENTRIES: usize = 128;
 /// let mut plugin = factory.create_plugin(&class.id, &host, None)?;
 ///
 /// // The plugin's state, into a preset.
-/// let separate = plugin.has_separate_controller();
+/// let has_controller = plugin.has_controller();
 /// let state = plugin.state();
 /// let mut preset = PresetFile::new(class.id);
 /// let mut component = Vec::new();
 /// state.save_component(&mut component)?;
 /// preset.component = Some(component);
-/// if separate {
+/// if has_controller {
 ///     let mut controller = Vec::new();
 ///     state.save_controller(&mut controller)?;
 ///     preset.controller = Some(controller);
@@ -90,8 +90,8 @@ const MAX_ENTRIES: usize = 128;
 /// let preset = PresetFile::read(file.as_slice())?;
 /// assert_eq!(preset.class_id, class.id, "the preset is another plugin's");
 /// state.load_component(preset.component.as_deref().ok_or("no component state")?)?;
-/// // A single-component plugin has one state: it takes no controller blob.
-/// if let Some(controller) = preset.controller.as_deref().filter(|_| separate) {
+/// // A plugin with no edit controller takes no controller blob.
+/// if let Some(controller) = preset.controller.as_deref().filter(|_| has_controller) {
 ///     state.load_controller(controller)?;
 /// }
 /// # Ok(())

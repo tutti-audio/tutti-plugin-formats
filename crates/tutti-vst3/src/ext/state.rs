@@ -213,14 +213,15 @@ impl<'a, C: Main> PluginState<'a, C> {
         self.save(Blob::Component, &mut out)
     }
 
-    /// Writes the edit controller's own state to `out` (`IEditController::getState`).
+    /// Writes the edit controller's own state to `out` (`IEditController::getState`). A single-component
+    /// plugin has it too, beside its component's: the one object has both methods
+    /// (`vstsinglecomponenteffect.h`).
     ///
     /// # Errors
     ///
     /// As [`save_component`](Self::save_component) (`getState` of the controller), and
-    /// [`ErrorKind::InvalidInput`] when the plugin has no
-    /// separate controller ([`Plugin::has_separate_controller`](crate::Plugin::has_separate_controller)):
-    /// a single-component plugin has one state, and the plugin is not called.
+    /// [`ErrorKind::InvalidInput`] when the plugin has no edit controller
+    /// ([`Plugin::has_controller`](crate::Plugin::has_controller)).
     pub fn save_controller(&self, mut out: impl Write) -> Result<(), Error> {
         self.save(Blob::Controller, &mut out)
     }
@@ -229,7 +230,7 @@ impl<'a, C: Main> PluginState<'a, C> {
         let op = Call::StateSave;
         let controller = match which {
             Blob::Component => None,
-            Blob::Controller => Some(self.separate_controller(op)?),
+            Blob::Controller => Some(self.edit_controller(op)?),
         };
         let stream = StreamHandle::writer(
             self.parts.main.thread(),
@@ -249,25 +250,24 @@ impl<'a, C: Main> PluginState<'a, C> {
         ok_or_not_implemented(op, answer, SAVE_REASONS.2)?;
         write_all(out, &bytes, op, SAVE_REASONS)
     }
-    /// The controller, when it is an object of its own.
-    fn separate_controller(
+    /// The edit controller, for a call that needs one.
+    fn edit_controller(
         &self,
         op: Call,
     ) -> Result<&'a tutti_vst3_sys::ComPtr<tutti_vst3_sys::Steinberg::Vst::IEditController>, Error>
     {
-        match self.parts.controller {
-            Some(controller) if !self.parts.single => Ok(controller),
-            _ => Err(Error::new(
+        self.parts.controller.ok_or_else(|| {
+            Error::new(
                 op,
                 ErrorKind::InvalidInput,
-                "the plugin has no separate controller; its one object has one state",
-            )),
-        }
+                "the plugin has no edit controller",
+            )
+        })
     }
 
     /// Reads the component's state from `reader`, to its end, and gives it to the plugin:
-    /// `IComponent::setState` and then, so that a separate controller's parameters follow,
-    /// `IEditController::setComponentState`. A single-component plugin gets `setState` only.
+    /// `IComponent::setState` and then, so that the edit controller's parameters follow,
+    /// `IEditController::setComponentState`, on a single-component plugin's one object too.
     ///
     /// Call this before [`load_controller`](Self::load_controller), as the SDK's `PresetFile::loadPreset` does:
     /// the controller is first told the component's state, then given its own, so that its own has the last
@@ -294,8 +294,8 @@ impl<'a, C: Main> PluginState<'a, C> {
     /// # Errors
     ///
     /// As [`load_component`](Self::load_component) (`setState` of the controller), and
-    /// [`ErrorKind::InvalidInput`], with `reader` not read, when the plugin has no separate controller
-    /// ([`Plugin::has_separate_controller`](crate::Plugin::has_separate_controller)).
+    /// [`ErrorKind::InvalidInput`], with `reader` not read, when the plugin has no edit controller
+    /// ([`Plugin::has_controller`](crate::Plugin::has_controller)).
     pub fn load_controller(&self, mut reader: impl Read) -> Result<(), Error> {
         self.load(Blob::Controller, &mut reader)
     }
@@ -304,7 +304,7 @@ impl<'a, C: Main> PluginState<'a, C> {
         let op = Call::StateLoad;
         let controller = match which {
             Blob::Component => None,
-            Blob::Controller => Some(self.separate_controller(op)?),
+            Blob::Controller => Some(self.edit_controller(op)?),
         };
         let bytes = read_all(reader, MAX_BLOB_LEN, op, READ_REASONS)?;
         if bytes.is_empty() {
@@ -325,7 +325,7 @@ impl<'a, C: Main> PluginState<'a, C> {
             // the main thread; `raw` is a live stream for the length of the call.
             unsafe { self.parts.component.setState(raw) }
         })?;
-        if let (Some(controller), false) = (self.parts.controller, self.parts.single) {
+        if let Some(controller) = self.parts.controller {
             let refused = "the controller refused the component's state (setComponentState)";
             self.replay(bytes, refused, |raw| {
                 // SAFETY: `[UI-thread & Connected]`, as above.
