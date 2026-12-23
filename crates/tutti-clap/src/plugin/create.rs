@@ -199,6 +199,8 @@ impl Plugin<Inactive> {
             flush_refused,
             gui: GuiSlot::default(),
             #[cfg(feature = "unstable-drafts")]
+            mini_curve_observed: false,
+            #[cfg(feature = "unstable-drafts")]
             transition: None,
             kept: None,
             host: block,

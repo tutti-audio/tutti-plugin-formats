@@ -1,7 +1,6 @@
 use std::fmt;
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
-use std::sync::atomic::Ordering;
 
 use bitflags::bitflags;
 use clap_sys::ext::draft::mini_curve_display::{
@@ -18,7 +17,6 @@ use clap_sys::ext::draft::mini_curve_display::{
 use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::Indices;
 use crate::ext::View;
-use crate::host_state::HostState;
 use crate::plugin::{Main, PluginPtr};
 
 /// What a curve shows (`clap_mini_curve_display_curve_kind`).
@@ -140,7 +138,8 @@ impl<'c> CurveData<'c> {
 /// is `[main-thread]`, in an inactive or an active plugin.
 pub struct PluginMiniCurveDisplay<'a, C> {
     view: View<'a, clap_plugin_mini_curve_display>,
-    host_state: &'a HostState,
+    /// What the app last said with [`set_observed`](Self::set_observed), kept by the plugin.
+    observed: &'a mut bool,
     _context: PhantomData<C>,
 }
 
@@ -152,10 +151,10 @@ impl<C> fmt::Debug for PluginMiniCurveDisplay<'_, C> {
 }
 
 impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
-    pub(crate) fn new(plugin: PluginPtr, host_state: &'a HostState) -> Option<Self> {
+    pub(crate) fn new(plugin: PluginPtr, observed: &'a mut bool) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_MINI_CURVE_DISPLAY])?,
-            host_state,
+            observed,
             _context: PhantomData,
         })
     }
@@ -183,12 +182,7 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
     /// [`ErrorKind::InvalidInput`], without calling the plugin, while the curve is not observed
     /// ([`set_observed`](Self::set_observed)): mini-curve-display.h says `render` can't be called then.
     pub fn render(&mut self, out: &mut [CurveData<'_>]) -> Result<u32, Error> {
-        if !self
-            .host_state
-            .drafts
-            .mini_curve_observed
-            .load(Ordering::Acquire)
-        {
+        if !*self.observed {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
                 "render the mini curve",
@@ -229,10 +223,7 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
     /// names. Does nothing to the plugin when it has no `set_observed`, but the binding's own record of
     /// the state changes either way.
     pub fn set_observed(&mut self, observed: bool) {
-        self.host_state
-            .drafts
-            .mini_curve_observed
-            .store(observed, Ordering::Release);
+        *self.observed = observed;
         if let Some(set) = self.view.ext().set_observed {
             // SAFETY: the plugin's own function, on the main thread.
             unsafe { set(self.view.plugin(), observed) };

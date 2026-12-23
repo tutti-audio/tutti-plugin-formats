@@ -66,7 +66,7 @@ impl<S: Main> Plugin<S> {
     ) -> Option<crate::ext::mini_curve_display::PluginMiniCurveDisplay<'_, S>> {
         crate::ext::mini_curve_display::PluginMiniCurveDisplay::new(
             self.inner.plugin,
-            &self.inner.host_state,
+            &mut self.inner.mini_curve_observed,
         )
     }
 

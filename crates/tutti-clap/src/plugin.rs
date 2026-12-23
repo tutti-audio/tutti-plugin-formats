@@ -118,6 +118,9 @@ struct Inner {
     flush_refused: Counter<Losses>,
     /// The gui, if one was created, and the window the plugin was given.
     gui: GuiSlot,
+    /// Whether the app said the mini curve is observed (`set_observed`); `render` is refused while not.
+    #[cfg(feature = "unstable-drafts")]
+    mini_curve_observed: bool,
     /// The background job of the transition the plugin is in, if it is in one.
     #[cfg(feature = "unstable-drafts")]
     transition: Option<Arc<crate::ext::background_progress::Job>>,
