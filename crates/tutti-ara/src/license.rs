@@ -22,7 +22,8 @@ impl ControllerState {
                 format_args!("the plug-in does not analyse {missing:?}"),
             ));
         }
-        let unsupported = transformations.difference(self.supported_transformations);
+        let unsupported =
+            transformations.difference(self.factory.info().supported_transformations());
         if !unsupported.is_empty() {
             return Err(Error::in_call(
                 ErrorKind::Unsupported,

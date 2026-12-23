@@ -488,7 +488,11 @@ impl Edit<'_> {
         const CALL: &str = "create an audio source";
         let state = self.state();
         let (controller, create) = callback!(state, CALL, createAudioSource)?;
-        check_arrangement(CALL, state.companion, &properties.channel_arrangement)?;
+        check_arrangement(
+            CALL,
+            state.factory.info().companion(),
+            &properties.channel_arrangement,
+        )?;
         let persistent = properties.persistent_id.to_owned_id();
         let handle = {
             let mut tables = state.tables.lock();
@@ -564,7 +568,11 @@ impl Edit<'_> {
         const CALL: &str = "update an audio source";
         let state = self.state();
         let (controller, update) = callback!(state, CALL, updateAudioSourceProperties)?;
-        check_arrangement(CALL, state.companion, &properties.channel_arrangement)?;
+        check_arrangement(
+            CALL,
+            state.factory.info().companion(),
+            &properties.channel_arrangement,
+        )?;
         let persistent = properties.persistent_id.to_owned_id();
         let (plugin_ref, old_persistent) = {
             let tables = state.tables.lock();
@@ -1017,7 +1025,7 @@ impl Edit<'_> {
         const CALL: &str = "create a playback region";
         let state = self.state();
         let (controller, create) = callback!(state, CALL, createPlaybackRegion)?;
-        properties.check(CALL, state.supported_transformations)?;
+        properties.check(CALL, state.factory.info().supported_transformations())?;
         let (handle, modification_ref, sequence_ref) = {
             let mut tables = state.tables.lock();
             if let Some(shared) = state.head_tail.get()
@@ -1113,7 +1121,7 @@ impl Edit<'_> {
         const CALL: &str = "update a playback region";
         let state = self.state();
         let (controller, update) = callback!(state, CALL, updatePlaybackRegionProperties)?;
-        properties.check(CALL, state.supported_transformations)?;
+        properties.check(CALL, state.factory.info().supported_transformations())?;
         let (plugin_ref, sequence_ref, old_sequence) = {
             let tables = state.tables.lock();
             let (_, entry) = tables

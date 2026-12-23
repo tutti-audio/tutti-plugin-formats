@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::ffi::{CString, c_char};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::ptr::null;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use tutti_ara_sys as sys;
 use tutti_rt_lock::Mutex;
@@ -13,6 +13,7 @@ use crate::controller_state::{ControllerState, array_ptr, from_raw};
 use crate::error::{Error, ErrorKind};
 use crate::factory::read_text;
 use crate::host::ptr;
+use crate::slot::Guarded;
 use crate::table::{Handle, Kind};
 use crate::value::{AudioModificationId, AudioSourceId, PersistentId, PersistentIdBuf};
 
@@ -77,15 +78,66 @@ impl<W: Write + Seek + Send> Io for WriteIo<'_, W> {
     }
 }
 
-/// What `ControllerState::archive_mode` says when no operation is open, a restore is, or a store is.
-pub(crate) const MODE_NONE: u8 = 0;
-pub(crate) const MODE_READ: u8 = 1;
-pub(crate) const MODE_WRITE: u8 = 2;
+/// What [`ArchiveSlot`] records when no operation is open, a restore is, or a store is.
+const MODE_NONE: u8 = 0;
+const MODE_READ: u8 = 1;
+const MODE_WRITE: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
     Read,
     Write,
+}
+
+impl Mode {
+    fn code(self) -> u8 {
+        match self {
+            Self::Read => MODE_READ,
+            Self::Write => MODE_WRITE,
+        }
+    }
+}
+
+/// The archive operation in progress, if any, as the archiving callbacks reach it.
+pub(crate) struct ArchiveSlot {
+    /// The operation of the `store` or `restore` in progress, lent to the callbacks (see
+    /// [`crate::slot`](#slots)).
+    operation: Guarded<Operation>,
+    /// The kind of the operation open (`MODE_*`), so that a progress callback, which carries no archive ref,
+    /// is accepted only inside the operation the header allows it in.
+    mode: AtomicU8,
+}
+
+impl ArchiveSlot {
+    pub(crate) fn new() -> Self {
+        Self {
+            operation: Guarded::new(),
+            mode: AtomicU8::new(MODE_NONE),
+        }
+    }
+
+    /// Lends `operation` to the callbacks and gives the generation their archive ref names.
+    ///
+    /// # Safety
+    ///
+    /// As [`Guarded::open`]: the slot is closed, and `operation` stays valid until [`close`](Self::close)
+    /// returns.
+    unsafe fn open(&self, operation: &Operation) -> u32 {
+        self.mode.store(operation.mode.code(), Ordering::Release);
+        // SAFETY: the caller keeps `open`'s contract, which is this function's.
+        unsafe { self.operation.open(operation) }
+    }
+
+    /// Ends the operation, waiting for the callbacks inside; true when one was.
+    fn close(&self) -> bool {
+        self.mode.store(MODE_NONE, Ordering::Release);
+        self.operation.close()
+    }
+
+    /// Whether the operation open is of `mode`.
+    fn is_open_for(&self, mode: Mode) -> bool {
+        self.mode.load(Ordering::Acquire) == mode.code()
+    }
 }
 
 enum Failure {
@@ -274,13 +326,6 @@ fn run(
     operation: &Operation,
     plugin: impl FnOnce(usize) -> Result<sys::ARABool, Error>,
 ) -> Result<(), Error> {
-    state.archive_mode.store(
-        match operation.mode {
-            Mode::Read => MODE_READ,
-            Mode::Write => MODE_WRITE,
-        },
-        Ordering::Release,
-    );
     // SAFETY: the slot is closed (an operation takes the controller `&mut`, so there is one at a time), and
     // `operation` outlives the `close` below, which waits for every callback inside.
     let generation = unsafe { state.archive.open(operation) };
@@ -290,7 +335,6 @@ fn run(
     }
     .encode(Kind::Archive);
     let answered = plugin(reference);
-    state.archive_mode.store(MODE_NONE, Ordering::Release);
     if state.archive.close() {
         state.counters.late_archive_calls.add(1);
     }
@@ -607,7 +651,7 @@ impl Edit<'_> {
         state.ensure_open(CALL)?;
         state.ensure_no_readers(CALL)?;
         let (controller, restore) = callback!(state, CALL, restoreObjectsFromArchive)?;
-        if state.cycle.lock().document_data {
+        if state.edit_cycle.restored.lock().document_data {
             return Err(Error::invalid(
                 CALL,
                 "the archive saved with document data is restored last, and one was restored in this cycle",
@@ -637,7 +681,7 @@ impl Edit<'_> {
                 }
             })
         })?;
-        let mut cycle = state.cycle.lock();
+        let mut cycle = state.edit_cycle.restored.lock();
         match (filter, &prepared) {
             (Some(filter), Some(prepared)) => {
                 cycle
@@ -705,7 +749,7 @@ fn prepare(
         "audio modification",
     )?;
     let tables = state.tables.lock();
-    let cycle = state.cycle.lock();
+    let cycle = state.edit_cycle.restored.lock();
     let mut strings = Vec::new();
     let mut c_string = |text: &str| -> Result<*const c_char, Error> {
         let c = CString::new(text)
@@ -780,7 +824,7 @@ impl ControllerState {
             self.counters.late_archive_calls.add(1);
             return fallback;
         };
-        let Some(entry) = self.archive.enter(handle.generation) else {
+        let Some(entry) = self.archive.operation.enter(handle.generation) else {
             self.counters.late_archive_calls.add(1);
             return fallback;
         };
@@ -924,7 +968,7 @@ unsafe extern "C" fn archiving_progress(
         // "This may only be called from storeObjectsToArchive()": a call with no store open is the plug-in's
         // error, counted.
         match Normalized::new(f64::from(value)) {
-            Some(progress) if state.archive_mode.load(Ordering::Acquire) == MODE_WRITE => {
+            Some(progress) if state.archive.is_open_for(Mode::Write) => {
                 state.pending.lock().set_archiving(progress);
             }
             _ => state.counters.bad_arguments.add(1),
@@ -940,7 +984,7 @@ unsafe extern "C" fn unarchiving_progress(
         // "This may only be called from ... restoreObjectsFromArchive()": a call with no restore open is the
         // plug-in's error, counted.
         match Normalized::new(f64::from(value)) {
-            Some(progress) if state.archive_mode.load(Ordering::Acquire) == MODE_READ => {
+            Some(progress) if state.archive.is_open_for(Mode::Read) => {
                 state.pending.lock().set_unarchiving(progress);
             }
             _ => state.counters.bad_arguments.add(1),

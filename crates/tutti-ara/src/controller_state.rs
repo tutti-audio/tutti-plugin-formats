@@ -10,7 +10,7 @@ use crate::HostServices;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tutti_buffers::ChannelCount;
 
 use tutti_ara_sys as sys;
@@ -18,17 +18,17 @@ use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadId;
 use tutti_rt_panic::PanicCounter;
 
-use crate::archive::{Operation as ArchiveOperation, RestoreCycle};
+use crate::archive::ArchiveSlot;
+use crate::controller::{EditCycle, Lifetime};
 use crate::counts::Counters;
 use crate::error::{Error, ErrorKind};
 use crate::events::EventQueue;
-use crate::factory::{Companion, Factory, Initialized};
+use crate::factory::{Factory, Initialized};
 use crate::head_tail::HeadTailShared;
-use crate::slot::Guarded;
 use crate::table::{Handle, ObjectTable, Slab};
 use crate::value::{
     AudioModificationId, AudioSourceId, Generation, MusicalContextId, PersistentIdBuf,
-    PlaybackRegionId, RegionSequenceId, TransformationFlags,
+    PlaybackRegionId, RegionSequenceId,
 };
 
 /// A plug-in's ref as the pointer-sized value the tables keep.
@@ -191,9 +191,7 @@ pub(crate) struct ControllerState {
     /// The initialization this controller lives under; released after `destroyDocumentController`.
     pub(crate) init: Mutex<Option<Initialized>>,
     pub(crate) factory: Factory,
-    pub(crate) companion: Companion,
     pub(crate) generation: Generation,
-    pub(crate) supported_transformations: TransformationFlags,
     /// The thread the controller was made on: the model thread.
     pub(crate) thread: MainThreadId,
     /// The host instance the plug-in holds a pointer to until the controller is destroyed.
@@ -204,26 +202,16 @@ pub(crate) struct ControllerState {
     pub(crate) tables: Mutex<Tables>,
     pub(crate) pending: Mutex<EventQueue>,
     pub(crate) counters: Counters,
-    /// The archive of the `store` or `restore` in progress, lent to the callbacks (see [`crate::slot`](#slots)).
-    pub(crate) archive: Guarded<ArchiveOperation>,
-    /// The kind of the archive operation open (`archive::MODE_*`), so that a progress callback, which carries no
-    /// archive ref, is accepted only inside the operation the header allows it in.
-    pub(crate) archive_mode: AtomicU8,
-    /// What the restores of the open edit cycle did.
-    pub(crate) cycle: Mutex<RestoreCycle>,
+    pub(crate) archive: ArchiveSlot,
+    pub(crate) edit_cycle: EditCycle,
     /// Content readers the app holds open (`mem::forget` leaves them counted).
     pub(crate) open_readers: AtomicU32,
     /// What the app gave: the audio access.
     pub(crate) services: HostServices,
     guard: PanicCounter<u64>,
-    /// An edit cycle is open (or was left open by a forgotten guard).
-    pub(crate) editing: AtomicBool,
     /// `notifyModelUpdates` is running: the only time the plug-in may send model-update notifications.
     pub(crate) in_notify: AtomicBool,
-    /// Shutdown has begun: no model call is made any more.
-    pub(crate) closed: AtomicBool,
-    /// The app's handle and every kept value.
-    pub(crate) holders: AtomicU32,
+    pub(crate) lifetime: Lifetime,
 }
 
 // SAFETY: the raw pointers in a controller state are the plug-in's controller ref and interface (which ARA lets any
@@ -238,8 +226,6 @@ unsafe impl Sync for ControllerState {}
 impl ControllerState {
     pub(crate) fn new(
         init: Initialized,
-        companion: Companion,
-        supported_transformations: TransformationFlags,
         thread: MainThreadId,
         host_instance: Box<sys::ARADocumentControllerHostInstance>,
         services: HostServices,
@@ -251,8 +237,6 @@ impl ControllerState {
             generation: init.generation(),
             factory: init.factory().clone(),
             init: Mutex::new(Some(init)),
-            companion,
-            supported_transformations,
             thread,
             host_instance,
             instance: OnceLock::new(),
@@ -263,16 +247,13 @@ impl ControllerState {
                 services.playback.unwrap_or(0),
             )),
             counters,
-            archive: Guarded::new(),
-            archive_mode: AtomicU8::new(crate::archive::MODE_NONE),
-            cycle: Mutex::new_initialized(RestoreCycle::default()),
+            archive: ArchiveSlot::new(),
+            edit_cycle: EditCycle::new(),
             open_readers: AtomicU32::new(0),
             services,
             guard,
-            editing: AtomicBool::new(false),
             in_notify: AtomicBool::new(false),
-            closed: AtomicBool::new(false),
-            holders: AtomicU32::new(1),
+            lifetime: Lifetime::new(),
         }
     }
 
@@ -312,7 +293,7 @@ impl ControllerState {
 
     /// `Busy` while an edit cycle or a content reader is open: the calls that need the document idle.
     pub(crate) fn ensure_idle(&self, call: &'static str) -> Result<(), Error> {
-        if self.editing() {
+        if self.edit_cycle.is_open() {
             return Err(Error::in_call(
                 ErrorKind::Busy,
                 call,
@@ -342,10 +323,6 @@ impl ControllerState {
 
     pub(crate) fn is_model_thread(&self) -> bool {
         self.thread.is_current()
-    }
-
-    pub(crate) fn editing(&self) -> bool {
-        self.editing.load(Ordering::Acquire)
     }
 }
 

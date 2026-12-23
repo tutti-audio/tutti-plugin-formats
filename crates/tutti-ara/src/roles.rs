@@ -137,19 +137,17 @@ impl Bind {
                 ),
             ));
         }
-        if state.companion != companion {
+        let made_for = state.factory.info().companion();
+        if made_for != companion {
             return Err(Error::invalid(
                 CALL,
                 format_args!(
-                    "the controller was made for {:?} and this plug-in is of the other companion API",
-                    state.companion
+                    "the controller was made for {made_for:?} and this plug-in is of the other companion API"
                 ),
             ));
         }
         state.ensure_open(CALL)?;
-        state
-            .holders
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        state.lifetime.add_holder();
         Ok(Self {
             companion,
             plugin,

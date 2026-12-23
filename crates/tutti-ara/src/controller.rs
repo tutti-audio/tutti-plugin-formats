@@ -1,9 +1,11 @@
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use tutti_ara_sys as sys;
+use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadMarker;
 
+use crate::archive::RestoreCycle;
 use crate::controller_state::{ControllerState, PluginInstance, from_raw, read_versioned, to_raw};
 use crate::counts::{Counts, LEAKED_CONTROLLERS};
 use crate::error::{CloseError, CreateError, Error, ErrorKind};
@@ -65,8 +67,6 @@ impl Initialized {
         let host_instance = host::host_instance(key, &services, self.generation());
         let state = Arc::new(ControllerState::new(
             self.clone(),
-            factory.info().companion(),
-            factory.info().supported_transformations(),
             main.thread(),
             host_instance,
             services.clone(),
@@ -199,6 +199,75 @@ fn read_instance(
     })
 }
 
+/// The `beginEditing` .. `endEditing` cycle of one controller.
+pub(crate) struct EditCycle {
+    /// A cycle is open (or was left open by a forgotten guard).
+    open: AtomicBool,
+    /// What the restores of the open cycle did.
+    pub(crate) restored: Mutex<RestoreCycle>,
+}
+
+impl EditCycle {
+    pub(crate) fn new() -> Self {
+        Self {
+            open: AtomicBool::new(false),
+            restored: Mutex::new_initialized(RestoreCycle::default()),
+        }
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.open.load(Ordering::Acquire)
+    }
+
+    /// Marks a cycle open; false when one already is.
+    fn try_open(&self) -> bool {
+        !self.open.swap(true, Ordering::AcqRel)
+    }
+
+    fn close(&self) {
+        self.open.store(false, Ordering::Release);
+    }
+}
+
+/// How long a controller lasts: who uses it, and whether its shutdown has begun.
+pub(crate) struct Lifetime {
+    /// The app's handle and every kept value.
+    holders: AtomicU32,
+    /// Shutdown has begun: no model call is made any more.
+    closed: AtomicBool,
+}
+
+impl Lifetime {
+    /// One holder: the app's handle.
+    pub(crate) fn new() -> Self {
+        Self {
+            holders: AtomicU32::new(1),
+            closed: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn add_holder(&self) {
+        self.holders.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Takes one holder away; true when it was the last.
+    fn remove_holder(&self) -> bool {
+        self.holders.fetch_sub(1, Ordering::AcqRel) == 1
+    }
+
+    fn has_one_holder(&self) -> bool {
+        self.holders.load(Ordering::Acquire) == 1
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+    }
+}
+
 /// The host's side of the plug-in's document controller.
 ///
 /// `!Send`: the controller and its edit cycles live on the thread that made it, ARA's model thread. See
@@ -253,7 +322,7 @@ impl DocumentController {
         state.ensure_open(CALL)?;
         state.ensure_no_readers(CALL)?;
         let (controller, begin) = callback!(state, CALL, beginEditing)?;
-        if state.editing.swap(true, Ordering::AcqRel) {
+        if !state.edit_cycle.try_open() {
             return Err(Error::in_call(
                 ErrorKind::Busy,
                 CALL,
@@ -265,10 +334,10 @@ impl DocumentController {
             unsafe { begin(controller) }
         });
         if let Err(error) = begun {
-            state.editing.store(false, Ordering::Release);
+            state.edit_cycle.close();
             return Err(error);
         }
-        state.cycle.lock().reset();
+        state.edit_cycle.restored.lock().reset();
         Ok(Edit {
             controller: self,
             ended: false,
@@ -279,7 +348,7 @@ impl DocumentController {
     /// is closing.
     #[must_use = "dropping the guard ends the cycle"]
     pub fn resume_edit(&mut self) -> Option<Edit<'_>> {
-        if !self.state.editing() || self.state.ensure_open("resume editing").is_err() {
+        if !self.state.edit_cycle.is_open() || self.state.ensure_open("resume editing").is_err() {
             return None;
         }
         Some(Edit {
@@ -298,7 +367,7 @@ impl DocumentController {
     pub fn notify_model_updates(&mut self) -> Result<(), Error> {
         const CALL: &str = "notify model updates";
         self.state.ensure_open(CALL)?;
-        if self.state.editing() {
+        if self.state.edit_cycle.is_open() {
             return Err(Error::in_call(
                 ErrorKind::Busy,
                 CALL,
@@ -380,7 +449,7 @@ impl DocumentController {
     /// The controller back with [`Busy`](ErrorKind::Busy) while a bound plug-in instance lives.
     pub fn close(mut self, main: MainThreadMarker) -> Result<Counts, CloseError> {
         let _ = main;
-        if self.state.holders.load(Ordering::Acquire) != 1 {
+        if !self.state.lifetime.has_one_holder() {
             return Err(CloseError {
                 inner: self,
                 error: Error::in_call(
@@ -457,7 +526,7 @@ impl Drop for Edit<'_> {
 
 impl ControllerState {
     pub(crate) fn ensure_open(&self, call: &'static str) -> Result<(), Error> {
-        if self.closed.load(Ordering::Acquire) {
+        if self.lifetime.is_closed() {
             Err(Error::in_call(
                 ErrorKind::Gone,
                 call,
@@ -477,7 +546,7 @@ impl ControllerState {
                 unsafe { end(controller) }
             });
         }
-        self.editing.store(false, Ordering::Release);
+        self.edit_cycle.close();
     }
 
     /// `notifyModelUpdates`, with the window in which the plug-in may send its notifications open.
@@ -495,7 +564,7 @@ impl ControllerState {
 
     /// Releases one hold; the last one destroys the controller on the model thread.
     pub(crate) fn release(self: &Arc<Self>) {
-        if self.holders.fetch_sub(1, Ordering::AcqRel) != 1 {
+        if !self.lifetime.remove_holder() {
             return;
         }
         if self.is_model_thread() {
@@ -528,9 +597,9 @@ impl ControllerState {
         if let Some(shared) = self.head_tail.get() {
             shared.close();
         }
-        self.closed.store(true, Ordering::Release);
+        self.lifetime.close();
         if self.instance.get().is_some() {
-            if self.editing.load(Ordering::Acquire) {
+            if self.edit_cycle.is_open() {
                 self.end_cycle();
             }
             self.destroy_leftovers();
