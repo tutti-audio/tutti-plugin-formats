@@ -11,7 +11,7 @@ use clap_sys::ext::note_ports::{
     CLAP_NOTE_PORTS_RESCAN_NAMES, clap_note_port_info, clap_plugin_note_ports,
 };
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::audio_ports::Direction;
 use crate::ext::{View, Walk, field};
 use crate::id::Id;
@@ -42,7 +42,7 @@ bitflags! {
 ///
 /// assert_eq!(NoteDialects::from(NoteDialect::Midi2), NoteDialects::MIDI2);
 /// assert_eq!(NoteDialect::try_from(4), Ok(NoteDialect::MidiMpe));
-/// assert_eq!(NoteDialect::try_from(3), Err(3), "two bits are not one dialect");
+/// assert_eq!(NoteDialect::try_from(3).map_err(|e| e.value()), Err(3), "two bits are not one dialect");
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -81,15 +81,15 @@ impl From<NoteDialect> for u32 {
 }
 
 impl TryFrom<u32> for NoteDialect {
-    type Error = u32;
+    type Error = UnknownValue;
 
-    fn try_from(raw: u32) -> Result<Self, u32> {
+    fn try_from(raw: u32) -> Result<Self, UnknownValue> {
         match raw {
             CLAP_NOTE_DIALECT_CLAP => Ok(Self::Clap),
             CLAP_NOTE_DIALECT_MIDI => Ok(Self::Midi),
             CLAP_NOTE_DIALECT_MIDI_MPE => Ok(Self::MidiMpe),
             CLAP_NOTE_DIALECT_MIDI2 => Ok(Self::Midi2),
-            other => Err(other),
+            other => Err(UnknownValue::new("note dialect", other)),
         }
     }
 }

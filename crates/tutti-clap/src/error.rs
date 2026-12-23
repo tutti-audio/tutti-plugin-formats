@@ -399,3 +399,40 @@ impl<S: State> StdError for Failed<S> {
         Some(&self.error)
     }
 }
+/// A number CLAP gives no meaning to, from a `TryFrom` of one of CLAP's enums.
+///
+/// ```
+/// use tutti_clap::StateContext;
+///
+/// let unknown = StateContext::try_from(9).unwrap_err();
+/// assert_eq!(unknown.value(), 9);
+/// assert_eq!(unknown.to_string(), "CLAP defines no state context 9");
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct UnknownValue {
+    what: &'static str,
+    value: i64,
+}
+
+impl UnknownValue {
+    pub(crate) fn new(what: &'static str, value: impl Into<i64>) -> Self {
+        Self {
+            what,
+            value: value.into(),
+        }
+    }
+
+    /// The number as it was given.
+    #[must_use]
+    pub fn value(&self) -> i64 {
+        self.value
+    }
+}
+
+impl std::fmt::Display for UnknownValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CLAP defines no {} {}", self.what, self.value)
+    }
+}
+
+impl std::error::Error for UnknownValue {}

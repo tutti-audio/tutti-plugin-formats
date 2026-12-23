@@ -5,7 +5,7 @@ use clap_sys::ext::render::{
     CLAP_EXT_RENDER, CLAP_RENDER_OFFLINE, CLAP_RENDER_REALTIME, clap_plugin_render,
 };
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::View;
 use crate::plugin::{Main, PluginPtr};
 use crate::shared::Shared;
@@ -19,7 +19,7 @@ use crate::shared::Shared;
 ///
 /// assert_eq!(i32::from(RenderMode::Offline), 1);
 /// assert_eq!(RenderMode::try_from(0), Ok(RenderMode::Realtime));
-/// assert_eq!(RenderMode::try_from(2), Err(2));
+/// assert_eq!(RenderMode::try_from(2).map_err(|e| e.value()), Err(2));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -50,13 +50,13 @@ impl From<RenderMode> for i32 {
 }
 
 impl TryFrom<i32> for RenderMode {
-    type Error = i32;
+    type Error = UnknownValue;
 
-    fn try_from(raw: i32) -> Result<Self, i32> {
+    fn try_from(raw: i32) -> Result<Self, UnknownValue> {
         match raw {
             CLAP_RENDER_REALTIME => Ok(Self::Realtime),
             CLAP_RENDER_OFFLINE => Ok(Self::Offline),
-            other => Err(other),
+            other => Err(UnknownValue::new("render mode", other)),
         }
     }
 }

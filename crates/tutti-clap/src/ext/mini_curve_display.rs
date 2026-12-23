@@ -15,7 +15,7 @@ use clap_sys::ext::draft::mini_curve_display::{
     clap_plugin_mini_curve_display,
 };
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::View;
 use crate::plugin::{Main, PluginPtr};
 use crate::shared::Shared;
@@ -53,9 +53,9 @@ impl From<CurveKind> for u32 {
 }
 
 impl TryFrom<u32> for CurveKind {
-    type Error = u32;
+    type Error = UnknownValue;
 
-    fn try_from(raw: u32) -> Result<Self, u32> {
+    fn try_from(raw: u32) -> Result<Self, UnknownValue> {
         match i32::try_from(raw) {
             Ok(CLAP_MINI_CURVE_DISPLAY_CURVE_KIND_UNSPECIFIED) => Ok(Self::Unspecified),
             Ok(CLAP_MINI_CURVE_DISPLAY_CURVE_KIND_GAIN_RESPONSE) => Ok(Self::GainResponse),
@@ -63,7 +63,7 @@ impl TryFrom<u32> for CurveKind {
             Ok(CLAP_MINI_CURVE_DISPLAY_CURVE_KIND_TRANSFER_CURVE) => Ok(Self::TransferCurve),
             Ok(CLAP_MINI_CURVE_DISPLAY_CURVE_KIND_GAIN_REDUCTION) => Ok(Self::GainReduction),
             Ok(CLAP_MINI_CURVE_DISPLAY_CURVE_KIND_TIME_SERIES) => Ok(Self::TimeSeries),
-            _ => Err(raw),
+            _ => Err(UnknownValue::new("curve kind", raw)),
         }
     }
 }

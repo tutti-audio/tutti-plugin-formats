@@ -13,7 +13,7 @@ use tutti_param::ParamId;
 use rgb::RGBA8;
 
 use crate::color;
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::View;
 use crate::plugin::{Main, PluginPtr};
 
@@ -26,7 +26,7 @@ use crate::plugin::{Main, PluginPtr};
 ///
 /// assert_eq!(u32::from(AutomationState::Recording), 3);
 /// assert_eq!(AutomationState::try_from(4), Ok(AutomationState::Overriding));
-/// assert_eq!(AutomationState::try_from(5), Err(5));
+/// assert_eq!(AutomationState::try_from(5).map_err(|e| e.value()), Err(5));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -57,16 +57,16 @@ impl From<AutomationState> for u32 {
 }
 
 impl TryFrom<u32> for AutomationState {
-    type Error = u32;
+    type Error = UnknownValue;
 
-    fn try_from(raw: u32) -> Result<Self, u32> {
+    fn try_from(raw: u32) -> Result<Self, UnknownValue> {
         match raw {
             CLAP_PARAM_INDICATION_AUTOMATION_NONE => Ok(Self::None),
             CLAP_PARAM_INDICATION_AUTOMATION_PRESENT => Ok(Self::Present),
             CLAP_PARAM_INDICATION_AUTOMATION_PLAYING => Ok(Self::Playing),
             CLAP_PARAM_INDICATION_AUTOMATION_RECORDING => Ok(Self::Recording),
             CLAP_PARAM_INDICATION_AUTOMATION_OVERRIDING => Ok(Self::Overriding),
-            other => Err(other),
+            other => Err(UnknownValue::new("automation state", other)),
         }
     }
 }

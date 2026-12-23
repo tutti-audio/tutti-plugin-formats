@@ -7,7 +7,7 @@ use clap_sys::ext::state_context::{
     CLAP_STATE_CONTEXT_FOR_PROJECT, clap_plugin_state_context,
 };
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::View;
 use crate::plugin::{Main, PluginPtr};
 use crate::shared::Shared;
@@ -22,7 +22,7 @@ use crate::stream::{InStream, OutStream};
 ///
 /// assert_eq!(u32::from(StateContext::ForProject), 3);
 /// assert_eq!(StateContext::try_from(1), Ok(StateContext::ForPreset));
-/// assert_eq!(StateContext::try_from(0), Err(0));
+/// assert_eq!(StateContext::try_from(0).map_err(|e| e.value()), Err(0));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -47,14 +47,14 @@ impl From<StateContext> for u32 {
 }
 
 impl TryFrom<u32> for StateContext {
-    type Error = u32;
+    type Error = UnknownValue;
 
-    fn try_from(raw: u32) -> Result<Self, u32> {
+    fn try_from(raw: u32) -> Result<Self, UnknownValue> {
         match raw {
             CLAP_STATE_CONTEXT_FOR_PRESET => Ok(Self::ForPreset),
             CLAP_STATE_CONTEXT_FOR_DUPLICATE => Ok(Self::ForDuplicate),
             CLAP_STATE_CONTEXT_FOR_PROJECT => Ok(Self::ForProject),
-            other => Err(other),
+            other => Err(UnknownValue::new("state context", other)),
         }
     }
 }

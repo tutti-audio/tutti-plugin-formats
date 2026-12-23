@@ -11,7 +11,7 @@ use clap_sys::ext::draft::project_location::{
 use rgb::RGBA8;
 
 use crate::color;
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::{View, write_field};
 use crate::plugin::{Main, PluginPtr};
 use crate::string_sizes::{CLAP_NAME_SIZE, CLAP_PATH_SIZE};
@@ -46,16 +46,16 @@ impl From<LocationKind> for u32 {
 }
 
 impl TryFrom<u32> for LocationKind {
-    type Error = u32;
+    type Error = UnknownValue;
 
-    fn try_from(raw: u32) -> Result<Self, u32> {
+    fn try_from(raw: u32) -> Result<Self, UnknownValue> {
         match raw {
             CLAP_PROJECT_LOCATION_PROJECT => Ok(Self::Project),
             CLAP_PROJECT_LOCATION_TRACK_GROUP => Ok(Self::TrackGroup),
             CLAP_PROJECT_LOCATION_TRACK => Ok(Self::Track),
             CLAP_PROJECT_LOCATION_DEVICE => Ok(Self::Device),
             CLAP_PROJECT_LOCATION_NESTED_DEVICE_CHAIN => Ok(Self::NestedDeviceChain),
-            other => Err(other),
+            other => Err(UnknownValue::new("location kind", other)),
         }
     }
 }
@@ -90,16 +90,16 @@ impl From<TrackKind> for u32 {
 }
 
 impl TryFrom<u32> for TrackKind {
-    type Error = u32;
+    type Error = UnknownValue;
 
-    fn try_from(raw: u32) -> Result<Self, u32> {
+    fn try_from(raw: u32) -> Result<Self, UnknownValue> {
         match raw {
             CLAP_PROJECT_LOCATION_INSTRUMENT_TRACK => Ok(Self::InstrumentTrack),
             CLAP_PROJECT_LOCATION_AUDIO_TRACK => Ok(Self::AudioTrack),
             CLAP_PROJECT_LOCATION_HYBRID_TRACK => Ok(Self::HybridTrack),
             CLAP_PROJECT_LOCATION_RETURN_TRACK => Ok(Self::ReturnTrack),
             CLAP_PROJECT_LOCATION_MASTER_TRACK => Ok(Self::MasterTrack),
-            other => Err(other),
+            other => Err(UnknownValue::new("track kind", other)),
         }
     }
 }

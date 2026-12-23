@@ -16,7 +16,7 @@ use clap_sys::ext::context_menu::{
 };
 use tutti_param::ParamId;
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::View;
 use crate::id::Id;
 use crate::plugin::{InstanceId, Main, PluginPtr};
@@ -77,7 +77,7 @@ impl ContextMenuTarget {
 ///
 /// assert_eq!(u32::from(ContextMenuItemKind::Title), 5);
 /// assert_eq!(ContextMenuItemKind::try_from(2), Ok(ContextMenuItemKind::Separator));
-/// assert_eq!(ContextMenuItemKind::try_from(6), Err(6));
+/// assert_eq!(ContextMenuItemKind::try_from(6).map_err(|e| e.value()), Err(6));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -111,9 +111,9 @@ impl From<ContextMenuItemKind> for u32 {
 }
 
 impl TryFrom<u32> for ContextMenuItemKind {
-    type Error = u32;
+    type Error = UnknownValue;
 
-    fn try_from(raw: u32) -> Result<Self, u32> {
+    fn try_from(raw: u32) -> Result<Self, UnknownValue> {
         match raw {
             CLAP_CONTEXT_MENU_ITEM_ENTRY => Ok(Self::Entry),
             CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY => Ok(Self::CheckEntry),
@@ -121,7 +121,7 @@ impl TryFrom<u32> for ContextMenuItemKind {
             CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU => Ok(Self::BeginSubmenu),
             CLAP_CONTEXT_MENU_ITEM_END_SUBMENU => Ok(Self::EndSubmenu),
             CLAP_CONTEXT_MENU_ITEM_TITLE => Ok(Self::Title),
-            other => Err(other),
+            other => Err(UnknownValue::new("context menu item kind", other)),
         }
     }
 }

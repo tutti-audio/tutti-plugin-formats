@@ -5,7 +5,7 @@ use clap_sys::ext::audio_ports_activation::{
     clap_plugin_audio_ports_activation,
 };
 
-use crate::error::{Error, ErrorKind, static_error};
+use crate::error::{Error, ErrorKind, UnknownValue, static_error};
 use crate::ext::View;
 use crate::ext::audio_ports::Direction;
 use crate::plugin::{Audio, Inactive, PluginPtr, PortLayout};
@@ -21,7 +21,7 @@ use crate::shared::Shared;
 ///
 /// assert_eq!(u32::from(SampleSize::F64), 64);
 /// assert_eq!(SampleSize::try_from(32), Ok(SampleSize::F32));
-/// assert_eq!(SampleSize::try_from(16), Err(16));
+/// assert_eq!(SampleSize::try_from(16).map_err(|e| e.value()), Err(16));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -46,14 +46,14 @@ impl From<SampleSize> for u32 {
 }
 
 impl TryFrom<u32> for SampleSize {
-    type Error = u32;
+    type Error = UnknownValue;
 
-    fn try_from(raw: u32) -> Result<Self, u32> {
+    fn try_from(raw: u32) -> Result<Self, UnknownValue> {
         match raw {
             0 => Ok(SampleSize::Unspecified),
             32 => Ok(SampleSize::F32),
             64 => Ok(SampleSize::F64),
-            other => Err(other),
+            other => Err(UnknownValue::new("sample size", other)),
         }
     }
 }

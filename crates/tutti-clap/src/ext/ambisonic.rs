@@ -8,7 +8,7 @@ use clap_sys::ext::ambisonic::{
 };
 use tutti_buffers::{AmbisonicFormat, AmbisonicOrder};
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::View;
 use crate::ext::audio_ports::Direction;
 use crate::plugin::{Main, PluginPtr};
@@ -22,7 +22,7 @@ use crate::plugin::{Main, PluginPtr};
 ///
 /// assert_eq!(u32::from(AmbisonicOrdering::Acn), 1);
 /// assert_eq!(AmbisonicOrdering::try_from(0), Ok(AmbisonicOrdering::FuMa));
-/// assert_eq!(AmbisonicOrdering::try_from(7), Err(7));
+/// assert_eq!(AmbisonicOrdering::try_from(7).map_err(|e| e.value()), Err(7));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -61,13 +61,13 @@ impl From<AmbisonicOrdering> for u32 {
 }
 
 impl TryFrom<u32> for AmbisonicOrdering {
-    type Error = u32;
+    type Error = UnknownValue;
 
-    fn try_from(raw: u32) -> Result<Self, u32> {
+    fn try_from(raw: u32) -> Result<Self, UnknownValue> {
         match raw {
             CLAP_AMBISONIC_ORDERING_FUMA => Ok(Self::FuMa),
             CLAP_AMBISONIC_ORDERING_ACN => Ok(Self::Acn),
-            other => Err(other),
+            other => Err(UnknownValue::new("ambisonic ordering", other)),
         }
     }
 }
@@ -85,16 +85,16 @@ impl From<AmbisonicNormalization> for u32 {
 }
 
 impl TryFrom<u32> for AmbisonicNormalization {
-    type Error = u32;
+    type Error = UnknownValue;
 
-    fn try_from(raw: u32) -> Result<Self, u32> {
+    fn try_from(raw: u32) -> Result<Self, UnknownValue> {
         match raw {
             CLAP_AMBISONIC_NORMALIZATION_MAXN => Ok(Self::MaxN),
             CLAP_AMBISONIC_NORMALIZATION_SN3D => Ok(Self::Sn3d),
             CLAP_AMBISONIC_NORMALIZATION_N3D => Ok(Self::N3d),
             CLAP_AMBISONIC_NORMALIZATION_SN2D => Ok(Self::Sn2d),
             CLAP_AMBISONIC_NORMALIZATION_N2D => Ok(Self::N2d),
-            other => Err(other),
+            other => Err(UnknownValue::new("ambisonic normalization", other)),
         }
     }
 }

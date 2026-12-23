@@ -964,7 +964,7 @@ pub use tutti_rt_main_thread;
 pub use tutti_ump;
 pub use tutti_units;
 
-pub use error::{Error, ErrorKind, Failed, IncompatibleVersion};
+pub use error::{Error, ErrorKind, Failed, IncompatibleVersion, UnknownValue};
 pub use events::EventFlags;
 pub use ext::audio_ports::{AudioPortFlags, AudioPortsRescan};
 #[cfg(feature = "unstable-drafts")]

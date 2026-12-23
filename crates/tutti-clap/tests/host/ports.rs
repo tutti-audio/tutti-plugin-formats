@@ -546,7 +546,10 @@ fn surround_channel_ids_and_arrangements_follow_the_header() {
         assert_eq!(u8::from(channel), raw);
         assert_eq!(channel.mask().bits(), 1 << raw);
     }
-    assert_eq!(SurroundChannel::try_from(20), Err(20));
+    assert_eq!(
+        SurroundChannel::try_from(20).map_err(|e| e.value()),
+        Err(20)
+    );
     assert!(
         speaker_arrangement(&[0, 1, 2, 3, 4, 5]).is_some(),
         "5.1 in CLAP's order"

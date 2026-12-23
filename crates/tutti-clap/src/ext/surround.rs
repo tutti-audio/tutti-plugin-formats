@@ -13,7 +13,7 @@ use clap_sys::ext::surround::{
 };
 use tutti_buffers::{Speaker, SpeakerArrangement};
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::View;
 use crate::ext::audio_ports::{Direction, EMPTY_INFO};
 use crate::plugin::{Main, PluginPtr};
@@ -28,7 +28,7 @@ use crate::plugin::{Main, PluginPtr};
 /// use tutti_clap::{ChannelMask, SurroundChannel};
 ///
 /// assert_eq!(SurroundChannel::try_from(2), Ok(SurroundChannel::FC));
-/// assert_eq!(SurroundChannel::try_from(20), Err(20));
+/// assert_eq!(SurroundChannel::try_from(20).map_err(|e| e.value()), Err(20));
 /// assert_eq!(u8::from(SurroundChannel::TSR), 19);
 /// assert_eq!(SurroundChannel::LFE.mask(), ChannelMask::LFE);
 /// ```
@@ -162,14 +162,14 @@ impl From<SurroundChannel> for u8 {
 }
 
 impl TryFrom<u8> for SurroundChannel {
-    type Error = u8;
+    type Error = UnknownValue;
 
-    fn try_from(raw: u8) -> Result<Self, u8> {
+    fn try_from(raw: u8) -> Result<Self, UnknownValue> {
         CHANNELS
             .iter()
             .find(|&&(_, id, _)| id == u32::from(raw))
             .map(|&(c, ..)| c)
-            .ok_or(raw)
+            .ok_or_else(|| UnknownValue::new("surround channel", raw))
     }
 }
 
