@@ -124,8 +124,8 @@ fn the_ara_classes_pair_the_main_factory_class_with_the_audio_class_of_its_name(
         .unwrap()
         .for_class(main(), &classes[0])
         .unwrap();
-    assert_eq!(factory.factory_id(), FACTORY_ID);
-    assert_eq!(factory.companion(), tutti_ara::Companion::Vst3);
+    assert_eq!(factory.info().factory_id(), FACTORY_ID);
+    assert_eq!(factory.info().companion(), tutti_ara::Companion::Vst3);
 }
 
 #[test]
@@ -185,8 +185,8 @@ fn a_loaded_plug_in_gives_its_classs_factory_in_every_state() {
     let plugin = rig.plugin(&module, &rig.class(&module));
     let found = |factory: Option<tutti_ara::Factory>| {
         let factory = factory.expect("the class has an ARA pair");
-        assert_eq!(factory.factory_id(), FACTORY_ID);
-        assert_eq!(factory.companion(), tutti_ara::Companion::Vst3);
+        assert_eq!(factory.info().factory_id(), FACTORY_ID);
+        assert_eq!(factory.info().companion(), tutti_ara::Companion::Vst3);
     };
     found(factory(main(), &plugin).unwrap());
     let plugin = plugin

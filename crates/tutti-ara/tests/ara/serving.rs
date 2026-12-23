@@ -183,10 +183,7 @@ fn the_factorys_facts_are_the_factorys() {
     let factory = plug.factory(Companion::Vst3);
     let info = factory.info().clone();
     assert_eq!(info.companion(), Companion::Vst3);
-    assert_eq!(info.factory_id(), factory.factory_id());
-    assert_eq!(info.plug_in_name(), factory.plug_in_name());
     assert_eq!(info.document_archive_id(), ARCHIVE_ID);
-    assert_eq!(info.generations(), factory.generations());
 }
 
 #[test]

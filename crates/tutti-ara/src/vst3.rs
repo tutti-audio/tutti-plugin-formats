@@ -254,12 +254,12 @@ impl AraFactories {
         // SAFETY: `raw` is the object's `ARAFactory`, valid "throughout the lifetime of the object that provided it",
         // which `keep` holds until the factory and everything made from it is gone.
         let made = unsafe { Factory::from_raw(raw, Box::new(keep), Companion::Vst3) }?;
-        if made.plug_in_name() != class.name {
+        if made.info().plug_in_name() != class.name {
             return Err(Error::malformed(
                 CALL,
                 format_args!(
                     "the factory's plugInName {:?} is not the class's name {:?}",
-                    made.plug_in_name(),
+                    made.info().plug_in_name(),
                     class.name
                 ),
             ));

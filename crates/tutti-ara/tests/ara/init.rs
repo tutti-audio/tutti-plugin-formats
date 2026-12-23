@@ -38,7 +38,7 @@ fn the_newest_common_generation_at_most_max_is_picked() {
     let plug = plug();
     let factory = plug.factory(Companion::Clap);
     assert_eq!(
-        factory.generations(),
+        factory.info().generations(),
         [Generation::V2_0Final, Generation::V2_3Final]
     );
     let old = factory
@@ -256,10 +256,10 @@ fn a_factory_without_display_strings_is_read_with_them_empty() {
     // SAFETY: the copy is a whole `ARAFactory`, and its strings are the plug-in's statics or null.
     let factory =
         unsafe { Factory::from_raw(&raw const table, Box::new(()), Companion::Vst3) }.unwrap();
-    assert_eq!(factory.information_url(), "");
-    assert_eq!(factory.version(), "");
-    assert_eq!(factory.manufacturer_name(), "");
-    assert!(!factory.plug_in_name().is_empty());
+    assert_eq!(factory.info().information_url(), "");
+    assert_eq!(factory.info().version(), "");
+    assert_eq!(factory.info().manufacturer_name(), "");
+    assert!(!factory.info().plug_in_name().is_empty());
     // The strings the header does require are still required.
     table.plugInName = null();
     let error =

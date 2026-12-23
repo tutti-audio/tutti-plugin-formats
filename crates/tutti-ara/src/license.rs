@@ -15,7 +15,7 @@ impl Record {
     ) -> Result<bool, Error> {
         self.ensure_open(call)?;
         self.ensure_no_readers(call)?;
-        let offered = self.factory.analyzeable_content_types();
+        let offered = self.factory.info().analyzeable_content_types();
         if let Some(missing) = analysis.iter().find(|ty| !offered.contains(ty)) {
             return Err(Error::invalid(
                 call,
@@ -59,9 +59,9 @@ impl DocumentController {
     /// ([`TransformationFlags::NO_CHANGES`] for none; an empty `analysis` for no analysis). A host that uses
     /// the plug-in as an engine and does not show its UI asks this before it relies on a capability.
     ///
-    /// `analysis` is a subset of [`Factory::analyzeable_content_types`](crate::Factory::analyzeable_content_types)
+    /// `analysis` is a subset of [`FactoryInfo::analyzeable_content_types`](crate::FactoryInfo::analyzeable_content_types)
     /// and `transformations` a subset of
-    /// [`Factory::supported_transformations`](crate::Factory::supported_transformations). A plug-in without the
+    /// [`FactoryInfo::supported_transformations`](crate::FactoryInfo::supported_transformations). A plug-in without the
     /// call answers `true`.
     ///
     /// # Errors

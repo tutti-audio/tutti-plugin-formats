@@ -357,7 +357,7 @@ impl Factory {
     /// callback, a generation range that is empty, a content type the header does not list and
     /// content-based fades enabled for one border only ("must be enabled for either both or neither
     /// border") are [`Malformed`](ErrorKind::Malformed). Fields past the plug-in's `structSize` are absent
-    /// ([`supports_storing_audio_file_chunks`](Self::supports_storing_audio_file_chunks) is `false`).
+    /// ([`supports_storing_audio_file_chunks`](FactoryInfo::supports_storing_audio_file_chunks) is `false`).
     ///
     /// # Errors
     ///
@@ -412,81 +412,10 @@ impl Factory {
         })
     }
 
-    /// The factory's facts, as a value of their own.
+    /// The factory's facts: its names, ids and capabilities.
     #[must_use]
     pub fn info(&self) -> &FactoryInfo {
         &self.inner.info
-    }
-
-    /// [`FactoryInfo::generations`].
-    #[must_use]
-    pub fn generations(&self) -> Vec<Generation> {
-        self.inner.info.generations()
-    }
-
-    /// [`FactoryInfo::factory_id`].
-    #[must_use]
-    pub fn factory_id(&self) -> &str {
-        self.inner.info.factory_id()
-    }
-
-    /// [`FactoryInfo::plug_in_name`].
-    #[must_use]
-    pub fn plug_in_name(&self) -> &str {
-        self.inner.info.plug_in_name()
-    }
-
-    /// [`FactoryInfo::manufacturer_name`].
-    #[must_use]
-    pub fn manufacturer_name(&self) -> &str {
-        self.inner.info.manufacturer_name()
-    }
-
-    /// [`FactoryInfo::information_url`].
-    #[must_use]
-    pub fn information_url(&self) -> &str {
-        self.inner.info.information_url()
-    }
-
-    /// [`FactoryInfo::version`].
-    #[must_use]
-    pub fn version(&self) -> &str {
-        self.inner.info.version()
-    }
-
-    /// [`FactoryInfo::document_archive_id`].
-    #[must_use]
-    pub fn document_archive_id(&self) -> &str {
-        self.inner.info.document_archive_id()
-    }
-
-    /// [`FactoryInfo::compatible_document_archive_ids`].
-    pub fn compatible_document_archive_ids(&self) -> impl ExactSizeIterator<Item = &str> + '_ {
-        self.inner.info.compatible_document_archive_ids()
-    }
-
-    /// [`FactoryInfo::analyzeable_content_types`].
-    #[must_use]
-    pub fn analyzeable_content_types(&self) -> &[ContentTypeId] {
-        self.inner.info.analyzeable_content_types()
-    }
-
-    /// [`FactoryInfo::supported_transformations`].
-    #[must_use]
-    pub fn supported_transformations(&self) -> TransformationFlags {
-        self.inner.info.supported_transformations()
-    }
-
-    /// [`FactoryInfo::supports_storing_audio_file_chunks`].
-    #[must_use]
-    pub fn supports_storing_audio_file_chunks(&self) -> bool {
-        self.inner.info.supports_storing_audio_file_chunks()
-    }
-
-    /// [`FactoryInfo::companion`].
-    #[must_use]
-    pub fn companion(&self) -> Companion {
-        self.inner.info.companion()
     }
 
     /// The plug-in's own factory pointer, which its controllers' `getFactory` answers.

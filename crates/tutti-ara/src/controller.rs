@@ -65,8 +65,8 @@ impl Initialized {
         let host_instance = host::host_instance(key, &services, self.generation());
         let record = Arc::new(Record::new(
             self.clone(),
-            factory.companion(),
-            factory.supported_transformations(),
+            factory.info().companion(),
+            factory.info().supported_transformations(),
             main.thread(),
             host_instance,
             services.clone(),

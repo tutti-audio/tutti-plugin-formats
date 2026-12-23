@@ -492,7 +492,12 @@ fn a_chunk_is_refused_before_the_plug_in_when_the_factory_does_not_support_it() 
     let plug = plug();
     unsafe { ara_test_set_supports_chunks(0) };
     let (_init, mut controller) = graph(&plug);
-    assert!(!controller.factory().supports_storing_audio_file_chunks());
+    assert!(
+        !controller
+            .factory()
+            .info()
+            .supports_storing_audio_file_chunks()
+    );
     let error = controller
         .store_audio_file_chunk(&mut Cursor::new(Vec::new()), SOURCE)
         .unwrap_err();

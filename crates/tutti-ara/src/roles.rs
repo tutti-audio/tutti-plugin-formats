@@ -1014,14 +1014,14 @@ pub(crate) unsafe fn check_factory(
     }
     // SAFETY: a non-null `factoryID` is a NUL-terminated string valid as long as the factory.
     let id = unsafe { std::ffi::CStr::from_ptr(id) };
-    if id.to_bytes() == document.record.factory.factory_id().as_bytes() {
+    if id.to_bytes() == document.record.factory.info().factory_id().as_bytes() {
         Ok(())
     } else {
         Err(Error::malformed(
             call,
             format_args!(
                 "the plug-in instance's factory {id:?} is not the controller's {:?}",
-                document.record.factory.factory_id()
+                document.record.factory.info().factory_id()
             ),
         ))
     }

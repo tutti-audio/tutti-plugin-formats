@@ -147,8 +147,8 @@ pub struct ChunkInfo {
     /// How many bytes the plug-in wrote: the high-water mark of its writes.
     pub bytes: u64,
     /// The `documentArchiveID` the plug-in chose: "likely one of the
-    /// [`compatible_document_archive_ids`](crate::Factory::compatible_document_archive_ids) rather than the
-    /// [`document_archive_id`](crate::Factory::document_archive_id)". The chunk's `documentArchiveID`
+    /// [`compatible_document_archive_ids`](crate::FactoryInfo::compatible_document_archive_ids) rather than the
+    /// [`document_archive_id`](crate::FactoryInfo::document_archive_id)". The chunk's `documentArchiveID`
     /// element, and the id [`Edit::restore`] takes back.
     pub document_archive_id: PersistentIdBuf,
     /// Whether the chunk's `openAutomatically` element is set: the host loads the archive into a new audio
@@ -416,7 +416,7 @@ impl DocumentController {
         })?;
         Ok(ArchiveInfo {
             bytes: io.high,
-            document_archive_id: PersistentIdBuf::new(record.factory.document_archive_id())
+            document_archive_id: PersistentIdBuf::new(record.factory.info().document_archive_id())
                 .map_err(|error| {
                     Error::with_source(
                         ErrorKind::Malformed,
@@ -445,15 +445,15 @@ impl DocumentController {
     /// | `openAutomatically` | [`ChunkInfo::open_automatically`] |
     /// | `persistentID` | [`ChunkInfo::persistent_id`] |
     /// | `archiveData` | the bytes in `sink`, Base64 |
-    /// | `suggestedPlugIn` | [`Factory::plug_in_name`](crate::Factory::plug_in_name), `lowestSupportedVersion` (the app's choice, as the chunk's author; [`Factory::version`](crate::Factory::version) is the plug-in's own), [`manufacturer_name`](crate::Factory::manufacturer_name), [`information_url`](crate::Factory::information_url) |
+    /// | `suggestedPlugIn` | [`FactoryInfo::plug_in_name`](crate::FactoryInfo::plug_in_name), `lowestSupportedVersion` (the app's choice, as the chunk's author; [`FactoryInfo::version`](crate::FactoryInfo::version) is the plug-in's own), [`manufacturer_name`](crate::FactoryInfo::manufacturer_name), [`information_url`](crate::FactoryInfo::information_url) |
     /// | `createDistinctAudioModification` | the app's (the plug-in does not say) |
     ///
     /// # Restoring from a chunk
     ///
     /// Reading a chunk is the ordinary restore: the app finds the `audioSource` entry whose
-    /// `documentArchiveID` is the factory's [`document_archive_id`](crate::Factory::document_archive_id) or one
-    /// of its [`compatible_document_archive_ids`](crate::Factory::compatible_document_archive_ids) (reading
-    /// "is unaffected by" [`supports_storing_audio_file_chunks`](crate::Factory::supports_storing_audio_file_chunks)),
+    /// `documentArchiveID` is the factory's [`document_archive_id`](crate::FactoryInfo::document_archive_id) or one
+    /// of its [`compatible_document_archive_ids`](crate::FactoryInfo::compatible_document_archive_ids) (reading
+    /// "is unaffected by" [`supports_storing_audio_file_chunks`](crate::FactoryInfo::supports_storing_audio_file_chunks)),
     /// decodes `archiveData`, creates the audio source with its properties set first and restores the bytes
     /// into it under the entry's `persistentID`. A modification of the source is created and restored too
     /// when the entry says `openAutomatically`.
@@ -485,7 +485,7 @@ impl DocumentController {
     /// # Errors
     ///
     /// [`Unsupported`](ErrorKind::Unsupported) when the factory's
-    /// [`supports_storing_audio_file_chunks`](crate::Factory::supports_storing_audio_file_chunks) is `false`
+    /// [`supports_storing_audio_file_chunks`](crate::FactoryInfo::supports_storing_audio_file_chunks) is `false`
     /// (the header: "Hosts must check" it; the plug-in is not called), [`Busy`](ErrorKind::Busy) while a
     /// content reader or an edit cycle is open, [`NotFound`](ErrorKind::NotFound) for an unknown source,
     /// [`Io`](ErrorKind::Io) or [`Panicked`](ErrorKind::Panicked) for the stream,
@@ -501,7 +501,7 @@ impl DocumentController {
         let record = &*self.record;
         record.ensure_open(CALL)?;
         record.ensure_idle(CALL)?;
-        if !record.factory.supports_storing_audio_file_chunks() {
+        if !record.factory.info().supports_storing_audio_file_chunks() {
             return Err(Error::in_call(
                 ErrorKind::Unsupported,
                 CALL,
@@ -567,8 +567,8 @@ impl Edit<'_> {
     /// archive; the plug-in reads it back to choose its decoder.
     ///
     /// The app checks the stored id against
-    /// [`Factory::document_archive_id`](crate::Factory::document_archive_id) and
-    /// [`compatible_document_archive_ids`](crate::Factory::compatible_document_archive_ids) before it calls.
+    /// [`FactoryInfo::document_archive_id`](crate::FactoryInfo::document_archive_id) and
+    /// [`compatible_document_archive_ids`](crate::FactoryInfo::compatible_document_archive_ids) before it calls.
     /// The archive that was stored with document data is restored last of a cycle. The binding is
     /// conservative about it: an unfiltered restore (`filter` is `None`) may carry document data, so it counts
     /// as one that did, and any restore after it in the same cycle is refused, though the header allows

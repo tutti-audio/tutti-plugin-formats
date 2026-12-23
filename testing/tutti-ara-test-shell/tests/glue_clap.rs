@@ -72,8 +72,8 @@ fn the_factory_is_found_by_the_plugin_id_and_never_by_index() {
         (1, false, false)
     );
     let factory = list.for_plugin(PLUGIN_ID).unwrap();
-    assert_eq!(factory.factory_id(), FACTORY_ID);
-    assert_eq!(factory.companion(), tutti_ara::Companion::Clap);
+    assert_eq!(factory.info().factory_id(), FACTORY_ID);
+    assert_eq!(factory.info().companion(), tutti_ara::Companion::Clap);
     let missing = list.for_plugin("org.example.other").unwrap_err();
     assert_eq!(missing.kind(), ErrorKind::NotFound);
 }
@@ -89,7 +89,7 @@ fn the_final_id_is_read_first_then_the_draft_id_and_a_library_with_neither_has_n
     let draft = list(&rig);
     assert!(draft.uses_draft_id());
     assert_eq!(
-        draft.for_plugin(PLUGIN_ID).unwrap().factory_id(),
+        draft.for_plugin(PLUGIN_ID).unwrap().info().factory_id(),
         FACTORY_ID
     );
     rig.doors.set(b"ara_shell_set_clap_ids\0", 3);
@@ -104,8 +104,8 @@ fn a_loaded_plug_in_gives_its_librarys_factory() {
     let rig = Rig::new();
     let plugin = rig.plugin();
     let found = factory(&plugin).unwrap().expect("the shell has ARA");
-    assert_eq!(found.factory_id(), FACTORY_ID);
-    assert_eq!(found.companion(), tutti_ara::Companion::Clap);
+    assert_eq!(found.info().factory_id(), FACTORY_ID);
+    assert_eq!(found.info().companion(), tutti_ara::Companion::Clap);
 }
 
 #[test]
@@ -291,7 +291,7 @@ fn a_controller_made_for_vst3_is_refused_for_a_clap_plug_in() {
         .for_plugin(PLUGIN_ID)
         .unwrap();
     // A factory read as the other companion API's.
-    assert_eq!(factory.companion(), tutti_ara::Companion::Clap);
+    assert_eq!(factory.info().companion(), tutti_ara::Companion::Clap);
 }
 
 /// A bound instance with the playback renderer role, over a model of two regions.

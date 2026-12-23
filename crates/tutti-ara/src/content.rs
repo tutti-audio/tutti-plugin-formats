@@ -790,7 +790,7 @@ impl DocumentController {
     /// # Errors
     ///
     /// [`InvalidInput`](ErrorKind::InvalidInput) for an empty list or a type the factory does not list in
-    /// [`analyzeable_content_types`](crate::Factory::analyzeable_content_types) (the header: "a non-empty
+    /// [`analyzeable_content_types`](crate::FactoryInfo::analyzeable_content_types) (the header: "a non-empty
     /// subset"), [`NotFound`](ErrorKind::NotFound) for an unknown source.
     pub fn request_analysis(
         &mut self,
@@ -804,7 +804,7 @@ impl DocumentController {
         if types.is_empty() {
             return Err(Error::invalid(CALL, "the content types are not empty"));
         }
-        let offered = record.factory.analyzeable_content_types();
+        let offered = record.factory.info().analyzeable_content_types();
         if let Some(missing) = types.iter().find(|ty| !offered.contains(ty)) {
             return Err(Error::invalid(
                 CALL,
