@@ -110,7 +110,8 @@ fn io_error(
 /// assert_eq!(tutti_clap::module_binary(file), file);
 /// ```
 #[must_use]
-pub fn module_binary(path: &Path) -> PathBuf {
+pub fn module_binary(path: impl AsRef<Path>) -> PathBuf {
+    let path = path.as_ref();
     if Os::current() == Os::MacOs && path.is_dir() {
         let named = std::fs::read_to_string(path.join("Contents").join("Info.plist"))
             .ok()
@@ -147,7 +148,8 @@ pub fn module_binary(path: &Path) -> PathBuf {
 /// assert_eq!(module_binary_for(Os::Linux, bundle, Some("x")), bundle);
 /// ```
 #[must_use]
-pub fn module_binary_for(os: Os, path: &Path, executable: Option<&str>) -> PathBuf {
+pub fn module_binary_for(os: Os, path: impl AsRef<Path>, executable: Option<&str>) -> PathBuf {
+    let path = path.as_ref();
     if os != Os::MacOs {
         return path.to_path_buf();
     }

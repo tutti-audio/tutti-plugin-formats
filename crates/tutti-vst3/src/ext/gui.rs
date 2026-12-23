@@ -342,8 +342,34 @@ fn checked(operation: Call, raw: &RawRect, reason: &'static str) -> Result<ViewR
     }
 }
 
-/// The platform type and the parent pointer of a window handle.
-fn parent_of(operation: Call, raw: RawWindowHandle) -> Result<(PlatformType, *mut c_void), Error> {
+/// The platform type a window of this handle is, whether or not this OS embeds it
+/// ([`PlatformType::NATIVE`] is the one it does).
+///
+/// ```
+/// use tutti_vst3::PlatformType;
+/// use tutti_vst3::raw_window_handle::{RawWindowHandle, XcbWindowHandle, XlibWindowHandle};
+///
+/// let window = XcbWindowHandle::new(std::num::NonZeroU32::new(7).unwrap());
+/// assert_eq!(PlatformType::try_from(RawWindowHandle::Xcb(window))?, PlatformType::X11EmbedWindowId);
+/// // An Xlib window of 0 is no window.
+/// assert!(PlatformType::try_from(RawWindowHandle::Xlib(XlibWindowHandle::new(0))).is_err());
+/// # Ok::<(), tutti_vst3::Error>(())
+/// ```
+impl TryFrom<RawWindowHandle> for PlatformType {
+    type Error = Error;
+
+    /// [`ErrorKind::Unsupported`] for a Wayland handle; [`ErrorKind::InvalidInput`] for an Xlib window of 0 and
+    /// a handle of a kind no platform type carries.
+    fn try_from(raw: RawWindowHandle) -> Result<Self, Error> {
+        platform_of(Call::ViewAttach, raw).map(|(platform, _)| platform)
+    }
+}
+
+/// The platform type of a window handle and the parent pointer it carries.
+fn platform_of(
+    operation: Call,
+    raw: RawWindowHandle,
+) -> Result<(PlatformType, *mut c_void), Error> {
     let (platform, parent) = match raw {
         RawWindowHandle::Win32(handle) => (PlatformType::Hwnd, handle.hwnd.get() as *mut c_void),
         RawWindowHandle::AppKit(handle) => (PlatformType::NsView, handle.ns_view.as_ptr()),
@@ -374,6 +400,12 @@ fn parent_of(operation: Call, raw: RawWindowHandle) -> Result<(PlatformType, *mu
             ));
         }
     };
+    Ok((platform, parent))
+}
+
+/// The platform type and the parent pointer of a window handle this OS embeds.
+fn parent_of(operation: Call, raw: RawWindowHandle) -> Result<(PlatformType, *mut c_void), Error> {
+    let (platform, parent) = platform_of(operation, raw)?;
     if platform != PlatformType::NATIVE {
         return Err(invalid(
             operation,

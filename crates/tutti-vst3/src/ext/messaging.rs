@@ -24,6 +24,72 @@ pub enum Value {
     Binary(Vec<u8>),
 }
 
+impl Value {
+    /// The integer of an [`Int`](Self::Int), `None` for another kind.
+    ///
+    /// ```
+    /// use tutti_vst3::Value;
+    ///
+    /// assert_eq!(Value::from(3i64).as_int(), Some(3));
+    /// assert_eq!(Value::from(3.0).as_int(), None);
+    /// ```
+    #[must_use]
+    pub fn as_int(&self) -> Option<i64> {
+        match self {
+            Self::Int(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The number of a [`Float`](Self::Float), `None` for another kind.
+    ///
+    /// ```
+    /// use tutti_vst3::Value;
+    ///
+    /// assert_eq!(Value::from(0.5).as_float(), Some(0.5));
+    /// assert_eq!(Value::from("0.5").as_float(), None);
+    /// ```
+    #[must_use]
+    pub fn as_float(&self) -> Option<f64> {
+        match self {
+            Self::Float(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The text of a [`String`](Self::String), `None` for another kind.
+    ///
+    /// ```
+    /// use tutti_vst3::Value;
+    ///
+    /// assert_eq!(Value::from("saw").as_str(), Some("saw"));
+    /// assert_eq!(Value::from(1i64).as_str(), None);
+    /// ```
+    #[must_use]
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::String(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The bytes of a [`Binary`](Self::Binary), `None` for another kind.
+    ///
+    /// ```
+    /// use tutti_vst3::Value;
+    ///
+    /// assert_eq!(Value::from(vec![1, 2]).as_binary(), Some(&[1, 2][..]));
+    /// assert_eq!(Value::from("12").as_binary(), None);
+    /// ```
+    #[must_use]
+    pub fn as_binary(&self) -> Option<&[u8]> {
+        match self {
+            Self::Binary(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
 impl From<i64> for Value {
     fn from(value: i64) -> Self {
         Self::Int(value)

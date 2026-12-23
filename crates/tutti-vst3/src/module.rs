@@ -540,7 +540,7 @@ fn release_slot(key: &SlotKey, slot: &Arc<PathSlot>) {
 /// use tutti_vst3::module_binary_for;
 /// use tutti_vst3::Os;
 ///
-/// let binary = module_binary_for(Os::Linux, Some("x86_64-linux"), Path::new("/p/Synth.vst3"), None)?;
+/// let binary = module_binary_for(Os::Linux, Some("x86_64-linux"), "/p/Synth.vst3", None)?;
 /// assert_eq!(binary.to_str(), Some("/p/Synth.vst3/Contents/x86_64-linux/Synth.so"));
 /// # Ok::<(), tutti_vst3::Error>(())
 /// ```
@@ -640,7 +640,8 @@ pub(crate) mod bundle {
     ///
     /// "open the module": [`ErrorKind::InvalidInput`] when `bundle` has no file name;
     /// [`ErrorKind::Unsupported`] on an architecture the layout does not name.
-    pub fn module_binary(bundle: &Path) -> Result<PathBuf, Error> {
+    pub fn module_binary(bundle: impl AsRef<Path>) -> Result<PathBuf, Error> {
+        let bundle = bundle.as_ref();
         let os = Os::current();
         let executable = (os == Os::MacOs)
             .then(|| {
@@ -676,7 +677,7 @@ pub(crate) mod bundle {
     /// use tutti_vst3::module_binary_candidates;
     /// use tutti_vst3::Os;
     ///
-    /// let list = module_binary_candidates(Os::Windows, "arm64ec", Path::new("C:\\Plugins\\Synth.vst3"), None)?;
+    /// let list = module_binary_candidates(Os::Windows, "arm64ec", "C:\\Plugins\\Synth.vst3", None)?;
     /// assert_eq!(list.len(), 3);
     /// assert_eq!(
     ///     list[1].to_str(),
@@ -687,9 +688,10 @@ pub(crate) mod bundle {
     pub fn module_binary_candidates(
         os: Os,
         target_arch: &str,
-        bundle: &Path,
+        bundle: impl AsRef<Path>,
         executable: Option<&str>,
     ) -> Result<Vec<PathBuf>, Error> {
+        let bundle = bundle.as_ref();
         if os == Os::MacOs {
             return Ok(vec![module_binary_for(os, None, bundle, executable)?]);
         }
@@ -723,16 +725,17 @@ pub(crate) mod bundle {
     /// use tutti_vst3::module_binary_for;
     /// use tutti_vst3::Os;
     ///
-    /// let linux = module_binary_for(Os::Linux, Some("x86_64-linux"), Path::new("/p/Synth.vst3"), None)?;
+    /// let linux = module_binary_for(Os::Linux, Some("x86_64-linux"), "/p/Synth.vst3", None)?;
     /// assert_eq!(linux.to_str(), Some("/p/Synth.vst3/Contents/x86_64-linux/Synth.so"));
     /// # Ok::<(), tutti_vst3::Error>(())
     /// ```
     pub fn module_binary_for(
         os: Os,
         architecture: Option<&str>,
-        bundle: &Path,
+        bundle: impl AsRef<Path>,
         executable: Option<&str>,
     ) -> Result<PathBuf, Error> {
+        let bundle = bundle.as_ref();
         let stem = stem_in(os, bundle).ok_or_else(|| {
             Error::new(
                 Call::Open,
@@ -777,7 +780,8 @@ pub(crate) mod bundle {
     /// `Contents/Resources/moduleinfo.json` of a bundle: the file the opt-in `moduleinfo` feature parses.
     /// The path is joined with the host's separator and need not exist.
     #[must_use]
-    pub fn module_info_path(bundle: &Path) -> PathBuf {
+    pub fn module_info_path(bundle: impl AsRef<Path>) -> PathBuf {
+        let bundle = bundle.as_ref();
         bundle
             .join("Contents")
             .join("Resources")
@@ -847,10 +851,9 @@ pub(crate) mod bundle {
 
         #[test]
         fn a_bundle_without_a_name_is_invalid_input() {
-            let e = module_binary_for(Os::MacOs, None, Path::new("/"), None).unwrap_err();
+            let e = module_binary_for(Os::MacOs, None, "/", None).unwrap_err();
             assert_eq!(e.kind(), ErrorKind::InvalidInput);
-            let e =
-                module_binary_candidates(Os::Linux, "unknown", Path::new("/"), None).unwrap_err();
+            let e = module_binary_candidates(Os::Linux, "unknown", "/", None).unwrap_err();
             assert_eq!(e.kind(), ErrorKind::InvalidInput);
         }
 
@@ -910,8 +913,7 @@ pub(crate) mod bundle {
                 );
             }
             let mac =
-                module_binary_candidates(Os::MacOs, "aarch64", Path::new("/p/S.vst3"), Some("E"))
-                    .unwrap();
+                module_binary_candidates(Os::MacOs, "aarch64", "/p/S.vst3", Some("E")).unwrap();
             assert_eq!(mac.len(), 1);
             assert_eq!(text(&mac[0]), "/p/S.vst3/Contents/MacOS/E");
             let none = module_binary_candidates(Os::Windows, "mips", b, None).unwrap_err();

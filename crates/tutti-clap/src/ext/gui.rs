@@ -375,6 +375,29 @@ fn malformed(call: &'static str, what: &'static str) -> Error {
     Error::new(ErrorKind::Malformed, call, what)
 }
 
+/// The api a window of this handle is embedded with: `set_parent`'s table.
+///
+/// ```
+/// use tutti_clap::WindowApi;
+/// use tutti_clap::raw_window_handle::{RawWindowHandle, XcbWindowHandle, XlibWindowHandle};
+///
+/// let window = XcbWindowHandle::new(std::num::NonZeroU32::new(7).unwrap());
+/// assert_eq!(WindowApi::try_from(RawWindowHandle::Xcb(window))?, WindowApi::X11);
+/// // An Xlib window of 0 is no window.
+/// assert!(WindowApi::try_from(RawWindowHandle::Xlib(XlibWindowHandle::new(0))).is_err());
+/// # Ok::<(), tutti_clap::Error>(())
+/// ```
+impl TryFrom<RawWindowHandle> for WindowApi {
+    type Error = Error;
+
+    /// [`ErrorKind::InvalidInput`] for a Wayland handle (it cannot be embedded), an Xlib window of 0, and a
+    /// handle of a kind no `clap_window` carries.
+    fn try_from(raw: RawWindowHandle) -> Result<Self, Error> {
+        let (api, _) = clap_window_of("name the window api", raw)?;
+        Ok(Self::from(api.to_string_lossy().as_ref()))
+    }
+}
+
 /// The `clap_window` of a raw handle: its api name and the handle's value.
 fn clap_window_of(
     call: &'static str,

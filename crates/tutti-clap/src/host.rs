@@ -499,7 +499,7 @@ pub struct PluginLog {
 }
 
 /// CLAP's `clap_log_severity` (ext/log.h).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum LogSeverity {
     /// `CLAP_LOG_DEBUG`.
@@ -518,6 +518,29 @@ pub enum LogSeverity {
     PluginMisbehaving,
     /// A value CLAP does not define.
     Other(i32),
+}
+
+/// The header's name for the level in lowercase; a value CLAP does not define as `severity N`.
+///
+/// ```
+/// use tutti_clap::LogSeverity;
+///
+/// assert_eq!(LogSeverity::HostMisbehaving.to_string(), "host misbehaving");
+/// assert_eq!(LogSeverity::Other(9).to_string(), "severity 9");
+/// ```
+impl fmt::Display for LogSeverity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(match self {
+            Self::Debug => "debug",
+            Self::Info => "info",
+            Self::Warning => "warning",
+            Self::Error => "error",
+            Self::Fatal => "fatal",
+            Self::HostMisbehaving => "host misbehaving",
+            Self::PluginMisbehaving => "plugin misbehaving",
+            Self::Other(value) => return write!(f, "severity {value}"),
+        })
+    }
 }
 
 impl LogSeverity {
