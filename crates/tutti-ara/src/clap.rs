@@ -79,7 +79,7 @@ impl std::fmt::Debug for AraFactories {
 /// for a factory with no `get_factory_count`, `get_ara_factory` or `get_plugin_id`.
 pub fn factories(entry: &Entry) -> Result<AraFactories, Error> {
     find_factories(entry)?.ok_or_else(|| {
-        Error::new(
+        Error::in_call(
             ErrorKind::NotFound,
             READ_LIST,
             "the library has no ARA factory",
@@ -178,7 +178,7 @@ impl AraFactories {
     /// [`Factory::from_raw`]).
     pub fn for_plugin(&self, plugin_id: &str) -> Result<Factory, Error> {
         self.find(plugin_id)?.ok_or_else(|| {
-            Error::new(
+            Error::in_call(
                 ErrorKind::NotFound,
                 FIND_FACTORY,
                 format_args!("no ARA factory is for the plug-in {plugin_id:?}"),
@@ -273,7 +273,7 @@ pub fn bind(
             .map(|raw| raw.as_ptr());
     }
     let extension = extension.ok_or_else(|| {
-        Error::new(
+        Error::in_call(
             ErrorKind::Unsupported,
             CALL,
             "the plug-in has no ARA plug-in extension",

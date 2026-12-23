@@ -14,6 +14,7 @@ use tutti_units::Losses;
 /// [`RealtimeScope`](tutti_rt_scope::RealtimeScope): see [`HostServices`](crate::HostServices).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Counts {
     /// Callbacks that named an object of this controller by a ref that is stale or of the wrong kind; they
     /// were answered with the C fallback.

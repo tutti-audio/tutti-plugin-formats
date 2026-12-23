@@ -93,7 +93,7 @@ impl Initialized {
             registry::remove(key);
             return Err(fail(
                 services,
-                Error::new(
+                Error::in_call(
                     ErrorKind::Refused,
                     CALL,
                     "the plug-in returned no controller",
@@ -254,7 +254,7 @@ impl DocumentController {
         record.ensure_no_readers(CALL)?;
         let (controller, begin) = callback!(record, CALL, beginEditing)?;
         if record.editing.swap(true, Ordering::AcqRel) {
-            return Err(Error::new(
+            return Err(Error::in_call(
                 ErrorKind::Busy,
                 CALL,
                 "an edit cycle is already open: a guard was forgotten",
@@ -275,6 +275,19 @@ impl DocumentController {
         })
     }
 
+    /// The guard of the cycle an [`Edit::suspend`] left open; `None` when no cycle is open, or the controller
+    /// is closing.
+    #[must_use = "dropping the guard ends the cycle"]
+    pub fn resume_edit(&mut self) -> Option<Edit<'_>> {
+        if !self.record.editing() || self.record.ensure_open("resume editing").is_err() {
+            return None;
+        }
+        Some(Edit {
+            controller: self,
+            ended: false,
+        })
+    }
+
     /// `notifyModelUpdates`: lets the plug-in tell the host what changed (drained with
     /// [`events`](Self::events) and [`take_notices`](Self::take_notices)). It is the app's periodic duty:
     /// "must be called periodically by the host whenever not editing nor restoring the document".
@@ -286,7 +299,11 @@ impl DocumentController {
         const CALL: &str = "notify model updates";
         self.record.ensure_open(CALL)?;
         if self.record.editing() {
-            return Err(Error::new(ErrorKind::Busy, CALL, "an edit cycle is open"));
+            return Err(Error::in_call(
+                ErrorKind::Busy,
+                CALL,
+                "an edit cycle is open",
+            ));
         }
         self.record.notify()
     }
@@ -333,7 +350,7 @@ impl DocumentController {
         })?;
         let tables = self.record.tables.lock();
         let (handle, _) = tables.regions.live(id).ok_or_else(|| {
-            Error::new(
+            Error::in_call(
                 ErrorKind::NotFound,
                 CALL,
                 format_args!("the controller holds no playback region {}", id.get()),
@@ -367,7 +384,7 @@ impl DocumentController {
         if self.record.holders.load(Ordering::Acquire) != 1 {
             return Err(CloseError {
                 controller: self,
-                error: Error::new(
+                error: Error::in_call(
                     ErrorKind::Busy,
                     "close the document controller",
                     "a bound value still holds the controller",
@@ -406,6 +423,16 @@ impl std::fmt::Debug for Edit<'_> {
 }
 
 impl Edit<'_> {
+    /// Gives the guard up and leaves the cycle open, for an app that is handed the calls of one cycle one at a
+    /// time and cannot keep a borrow of the controller between them, such as one that receives them from
+    /// another process. [`DocumentController::resume_edit`] gives the guard again.
+    ///
+    /// Until the cycle ends the controller is as inside it: [`edit`](DocumentController::edit) and what needs
+    /// no open cycle answer [`Busy`](ErrorKind::Busy). Dropping or closing the controller ends it.
+    pub fn suspend(mut self) {
+        self.ended = true;
+    }
+
     /// `endEditing`, then `notifyModelUpdates` right after, as the header asks of a host that reads content
     /// ("within the same undo frame"). Dropping the guard instead ends the cycle only.
     pub fn finish(mut self) {
@@ -431,7 +458,7 @@ impl Drop for Edit<'_> {
 impl Record {
     pub(crate) fn ensure_open(&self, call: &'static str) -> Result<(), Error> {
         if self.closed.load(Ordering::Acquire) {
-            Err(Error::new(
+            Err(Error::in_call(
                 ErrorKind::Gone,
                 call,
                 "the controller is closing",

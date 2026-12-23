@@ -13,7 +13,26 @@ use crate::value::{AudioSourceId, PersistentIdBuf};
 /// Only the plug-in's own list makes one: [`processing_algorithms`](DocumentController::processing_algorithms)
 /// and [`algorithm_for`](DocumentController::algorithm_for).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct AlgorithmIndex(i32);
+
+/// A negative number is no index.
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for AlgorithmIndex {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename = "AlgorithmIndex")]
+        struct Raw(i32);
+
+        let Raw(index) = Raw::deserialize(deserializer)?;
+        if index < 0 {
+            return Err(serde::de::Error::custom(format_args!(
+                "the processing algorithm index {index} is negative"
+            )));
+        }
+        Ok(Self(index))
+    }
+}
 
 impl AlgorithmIndex {
     /// The position in the list, from 0.
@@ -27,6 +46,7 @@ impl AlgorithmIndex {
 /// What the plug-in says of one processing algorithm (`ARAProcessingAlgorithmProperties`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AlgorithmProperties {
     /// The algorithm's id, stable for a version of the plug-in: a document may store it.
     pub persistent_id: PersistentIdBuf,
@@ -298,7 +318,7 @@ impl Edit<'_> {
 /// The algorithm calls of a plug-in that offers algorithms; [`Unsupported`](ErrorKind::Unsupported) for one that does not.
 fn offered(record: &Record, call: &'static str) -> Result<Algorithms, Error> {
     record.algorithms(call)?.ok_or_else(|| {
-        Error::new(
+        Error::in_call(
             ErrorKind::Unsupported,
             call,
             "the plug-in does not offer processing algorithm selection",

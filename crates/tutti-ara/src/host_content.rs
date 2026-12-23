@@ -17,6 +17,7 @@ use tutti_units::Seconds;
 /// What a host content request is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum HostSubject {
     /// The song's timeline.
     MusicalContext(MusicalContextId),
@@ -48,6 +49,7 @@ pub enum HostRequest {
 /// One event of a host content reader.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum HostEvent {
     /// A note.
     Note(Note),
@@ -90,7 +92,11 @@ impl HostEvent {
     }
 
     /// Whether the plug-in may be given this event.
-    fn is_valid(&self) -> bool {
+    /// Whether the binding takes the event: times finite, frequencies finite and above zero, names without a
+    /// NUL, chord intervals the header lists. One it does not take is refused and counted when the plug-in asks
+    /// for it.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
         let finite = |values: &[f64]| values.iter().all(|v| v.is_finite());
         let named = |name: &Option<String>| name.as_ref().is_none_or(|name| !name.contains('\0'));
         match self {

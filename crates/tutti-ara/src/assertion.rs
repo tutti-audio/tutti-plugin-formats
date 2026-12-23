@@ -13,6 +13,7 @@ use crate::value::Generation;
 /// What the app wants of the plug-in's debug asserts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AssertMode {
     /// The binding's handler counts each assert, keeps the first diagnosis and logs it (off the audio thread).
     Count,
@@ -23,6 +24,7 @@ pub enum AssertMode {
 /// How many asserts the plug-ins of one generation raised, by category.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AssertCounts {
     /// `kARAAssertUnspecified`.
     pub unspecified: u64,
@@ -39,6 +41,7 @@ pub struct AssertCounts {
 /// The first assert a plug-in raised.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Assertion {
     /// The header's category value.
     pub category: i32,

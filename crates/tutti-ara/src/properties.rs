@@ -46,7 +46,9 @@ fn color_ptr(color: &Option<sys::ARAColor>) -> *const sys::ARAColor {
 /// The properties of the document (`ARADocumentProperties`).
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DocumentProperties<'a> {
+    #[cfg_attr(feature = "serde", serde(borrow))]
     pub(crate) name: Option<&'a str>,
 }
 
@@ -81,7 +83,9 @@ impl<'a> DocumentProperties<'a> {
 /// The properties of a musical context (`ARAMusicalContextProperties`).
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MusicalContextProperties<'a> {
+    #[cfg_attr(feature = "serde", serde(borrow))]
     pub(crate) name: Option<&'a str>,
     pub(crate) order_index: i32,
     pub(crate) color: Option<Rgb<f32>>,
@@ -137,7 +141,9 @@ impl<'a> MusicalContextProperties<'a> {
 /// The properties of a region sequence (`ARARegionSequenceProperties`).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct RegionSequenceProperties<'a> {
+    #[cfg_attr(feature = "serde", serde(borrow))]
     pub(crate) name: Option<&'a str>,
     pub(crate) order_index: i32,
     pub(crate) musical_context: MusicalContextId,
@@ -210,8 +216,11 @@ struct Ambisonic {
 /// disabled.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AudioSourceProperties<'a> {
+    #[cfg_attr(feature = "serde", serde(borrow))]
     pub(crate) name: Option<&'a str>,
+    #[cfg_attr(feature = "serde", serde(borrow))]
     pub(crate) persistent_id: PersistentId<'a>,
     pub(crate) sample_count: Samples,
     pub(crate) sample_rate: SampleRate,
@@ -330,8 +339,11 @@ impl<'a> AudioSourceProperties<'a> {
 /// The properties of an audio modification (`ARAAudioModificationProperties`).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AudioModificationProperties<'a> {
+    #[cfg_attr(feature = "serde", serde(borrow))]
     pub(crate) name: Option<&'a str>,
+    #[cfg_attr(feature = "serde", serde(borrow))]
     pub(crate) persistent_id: PersistentId<'a>,
 }
 
@@ -377,11 +389,13 @@ impl<'a> AudioModificationProperties<'a> {
 /// passed through ("Plug-ins must deal with durationInModificationTime being 0.0").
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PlaybackRegionProperties<'a> {
     pub(crate) transformation: TransformationFlags,
     pub(crate) modification_time: TimeRange<ModificationTime>,
     pub(crate) playback_time: TimeRange<PlaybackTime>,
     pub(crate) region_sequence: RegionSequenceId,
+    #[cfg_attr(feature = "serde", serde(borrow))]
     pub(crate) name: Option<&'a str>,
     pub(crate) color: Option<Rgb<f32>>,
 }
@@ -440,7 +454,7 @@ impl<'a> PlaybackRegionProperties<'a> {
         }
         let flags = self.transformation;
         if !supported.contains(flags) {
-            return Err(Error::new(
+            return Err(Error::in_call(
                 crate::ErrorKind::Unsupported,
                 call,
                 "the transformation flags are not a subset of the plug-in's supported flags",

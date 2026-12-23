@@ -18,6 +18,7 @@ use crate::value::{ContentTypeId, Generation, TransformationFlags};
 /// The companion API a controller is bound with, which decides the legal channel-arrangement type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Companion {
     /// CLAP.
     Clap,
@@ -33,13 +34,19 @@ struct FactoryInner {
     raw: *const sys::ARAFactory,
     /// The header fields as read once, at `from_raw`.
     table: sys::ARAFactory,
-    companion: Companion,
-    info: Info,
+    info: FactoryInfo,
     _keep: Keep,
 }
 
-#[derive(Clone, Debug)]
-struct Info {
+/// A factory's facts: its names, ids and capabilities, as read once from the plug-in. A value of its own, for
+/// an app that shows them where the plug-in is not loaded ([`Factory::info`]).
+///
+/// With the `serde` feature, reading one back refuses what [`Factory::from_raw`] refuses: an empty
+/// generation range and content-based fades for one border only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct FactoryInfo {
+    companion: Companion,
     lowest: i32,
     highest: i32,
     factory_id: String,
@@ -52,6 +59,68 @@ struct Info {
     analyzeable_content_types: Vec<ContentTypeId>,
     supported_transformations: TransformationFlags,
     supports_storing_audio_file_chunks: bool,
+}
+
+fn check_generations(lowest: i32, highest: i32) -> Result<(), String> {
+    if lowest > highest {
+        return Err(format!(
+            "the lowest generation {lowest} is above the highest {highest}"
+        ));
+    }
+    Ok(())
+}
+
+fn check_fades(supported: TransformationFlags) -> Result<(), &'static str> {
+    let tail = supported.contains(TransformationFlags::CONTENT_BASED_FADE_AT_TAIL);
+    let head = supported.contains(TransformationFlags::CONTENT_BASED_FADE_AT_HEAD);
+    if tail != head {
+        return Err(
+            "content-based fades are supported for one border only: they are both or neither",
+        );
+    }
+    Ok(())
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for FactoryInfo {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename = "FactoryInfo")]
+        struct Wire {
+            companion: Companion,
+            lowest: i32,
+            highest: i32,
+            factory_id: String,
+            plug_in_name: String,
+            manufacturer_name: String,
+            information_url: String,
+            version: String,
+            document_archive_id: String,
+            compatible_document_archive_ids: Vec<String>,
+            analyzeable_content_types: Vec<ContentTypeId>,
+            supported_transformations: TransformationFlags,
+            supports_storing_audio_file_chunks: bool,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        check_generations(wire.lowest, wire.highest).map_err(serde::de::Error::custom)?;
+        check_fades(wire.supported_transformations).map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            companion: wire.companion,
+            lowest: wire.lowest,
+            highest: wire.highest,
+            factory_id: wire.factory_id,
+            plug_in_name: wire.plug_in_name,
+            manufacturer_name: wire.manufacturer_name,
+            information_url: wire.information_url,
+            version: wire.version,
+            document_archive_id: wire.document_archive_id,
+            compatible_document_archive_ids: wire.compatible_document_archive_ids,
+            analyzeable_content_types: wire.analyzeable_content_types,
+            supported_transformations: wire.supported_transformations,
+            supports_storing_audio_file_chunks: wire.supports_storing_audio_file_chunks,
+        })
+    }
 }
 
 // SAFETY: `raw` points to the plug-in's `ARAFactory`, read-only data valid while `_keep` lives; the pointer
@@ -73,7 +142,7 @@ impl std::fmt::Debug for Factory {
         f.debug_struct("Factory")
             .field("factory_id", &self.inner.info.factory_id)
             .field("plug_in_name", &self.inner.info.plug_in_name)
-            .field("companion", &self.inner.companion)
+            .field("companion", &self.inner.info.companion)
             .finish_non_exhaustive()
     }
 }
@@ -134,16 +203,15 @@ fn read_array<'a, T: Copy>(ptr: *const T, count: usize, what: &str) -> Result<&'
     Ok(unsafe { std::slice::from_raw_parts(ptr, count) })
 }
 
-fn read_info(table: &sys::ARAFactory, struct_size: usize) -> Result<Info, Error> {
+fn read_info(
+    table: &sys::ARAFactory,
+    struct_size: usize,
+    companion: Companion,
+) -> Result<FactoryInfo, Error> {
     const CALL: &str = "read the factory";
     let lowest = { table.lowestSupportedApiGeneration };
     let highest = { table.highestSupportedApiGeneration };
-    if lowest > highest {
-        return Err(Error::malformed(
-            CALL,
-            format_args!("the lowest generation {lowest} is above the highest {highest}"),
-        ));
-    }
+    check_generations(lowest, highest).map_err(|what| Error::malformed(CALL, what))?;
     if { table.uninitializeARA }.is_none() || { table.initializeARAWithConfiguration }.is_none() {
         return Err(Error::malformed(
             CALL,
@@ -181,15 +249,9 @@ fn read_info(table: &sys::ARAFactory, struct_size: usize) -> Result<Info, Error>
     .collect::<Result<Vec<_>, _>>()?;
     let supported =
         TransformationFlags::from_bits_truncate({ table.supportedPlaybackTransformationFlags });
-    let tail = supported.contains(TransformationFlags::CONTENT_BASED_FADE_AT_TAIL);
-    let head = supported.contains(TransformationFlags::CONTENT_BASED_FADE_AT_HEAD);
-    if tail != head {
-        return Err(Error::malformed(
-            CALL,
-            "content-based fades are supported for one border only: they are both or neither",
-        ));
-    }
-    Ok(Info {
+    check_fades(supported).map_err(|what| Error::malformed(CALL, what))?;
+    Ok(FactoryInfo {
+        companion,
         lowest,
         highest,
         factory_id: read_text({ table.factoryID }, CALL, "the factoryID")?,
@@ -206,6 +268,85 @@ fn read_info(table: &sys::ARAFactory, struct_size: usize) -> Result<Info, Error>
             "supportsStoringAudioFileChunks",
         ) && { table.supportsStoringAudioFileChunks } != 0,
     })
+}
+
+impl FactoryInfo {
+    /// The generations both the plug-in and this binding speak, oldest first.
+    #[must_use]
+    pub fn generations(&self) -> Vec<Generation> {
+        Generation::ALL
+            .into_iter()
+            .filter(|g| (self.lowest..=self.highest).contains(&g.to_raw()))
+            .collect()
+    }
+
+    /// The plug-in's `factoryID`: it identifies one version of one plug-in, and changes when the plug-in's
+    /// archive ids or capabilities do (a cache key, not an identity across versions). Compare by value.
+    #[must_use]
+    pub fn factory_id(&self) -> &str {
+        &self.factory_id
+    }
+
+    /// The plug-in's name (`plugInName`). Text the plug-in gave, unnormalized.
+    #[must_use]
+    pub fn plug_in_name(&self) -> &str {
+        &self.plug_in_name
+    }
+
+    /// The manufacturer's name; empty when the plug-in gave none.
+    #[must_use]
+    pub fn manufacturer_name(&self) -> &str {
+        &self.manufacturer_name
+    }
+
+    /// The plug-in's information URL; empty when the plug-in gave none.
+    #[must_use]
+    pub fn information_url(&self) -> &str {
+        &self.information_url
+    }
+
+    /// The plug-in's version text; empty when the plug-in gave none.
+    #[must_use]
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    /// The archive id the plug-in writes now (`documentArchiveID`): the host stores it beside the archive.
+    #[must_use]
+    pub fn document_archive_id(&self) -> &str {
+        &self.document_archive_id
+    }
+
+    /// The archive ids the plug-in can still read, in the order of its preference.
+    pub fn compatible_document_archive_ids(&self) -> impl ExactSizeIterator<Item = &str> + '_ {
+        self.compatible_document_archive_ids
+            .iter()
+            .map(String::as_str)
+    }
+
+    /// The content types the plug-in can analyze.
+    #[must_use]
+    pub fn analyzeable_content_types(&self) -> &[ContentTypeId] {
+        &self.analyzeable_content_types
+    }
+
+    /// The transformations a playback region may use.
+    #[must_use]
+    pub fn supported_transformations(&self) -> TransformationFlags {
+        self.supported_transformations
+    }
+
+    /// Whether the plug-in can store an audio source into an audio file chunk.
+    #[must_use]
+    pub fn supports_storing_audio_file_chunks(&self) -> bool {
+        self.supports_storing_audio_file_chunks
+    }
+
+    /// The companion API the factory is read as.
+    #[must_use]
+    pub fn companion(&self) -> Companion {
+        self.companion
+    }
 }
 
 impl Factory {
@@ -260,96 +401,92 @@ impl Factory {
         }
         // SAFETY: the caller guarantees `struct_size` readable bytes at `raw`.
         let table = unsafe { read_versioned(raw, struct_size) };
-        let info = read_info(&table, struct_size)?;
+        let info = read_info(&table, struct_size, companion)?;
         Ok(Self {
             inner: Arc::new(FactoryInner {
                 raw,
                 table,
-                companion,
                 info,
                 _keep: keep,
             }),
         })
     }
 
-    /// The generations both the plug-in and this binding speak, oldest first.
+    /// The factory's facts, as a value of their own.
+    #[must_use]
+    pub fn info(&self) -> &FactoryInfo {
+        &self.inner.info
+    }
+
+    /// [`FactoryInfo::generations`].
     #[must_use]
     pub fn generations(&self) -> Vec<Generation> {
-        let info = &self.inner.info;
-        Generation::ALL
-            .into_iter()
-            .filter(|g| (info.lowest..=info.highest).contains(&g.to_raw()))
-            .collect()
+        self.inner.info.generations()
     }
 
-    /// The plug-in's `factoryID`: it identifies one version of one plug-in, and changes when the plug-in's
-    /// archive ids or capabilities do (a cache key, not an identity across versions). Compare by value.
+    /// [`FactoryInfo::factory_id`].
     #[must_use]
     pub fn factory_id(&self) -> &str {
-        &self.inner.info.factory_id
+        self.inner.info.factory_id()
     }
 
-    /// The plug-in's name (`plugInName`). Text the plug-in gave, unnormalized.
+    /// [`FactoryInfo::plug_in_name`].
     #[must_use]
     pub fn plug_in_name(&self) -> &str {
-        &self.inner.info.plug_in_name
+        self.inner.info.plug_in_name()
     }
 
-    /// The manufacturer's name; empty when the plug-in gave none.
+    /// [`FactoryInfo::manufacturer_name`].
     #[must_use]
     pub fn manufacturer_name(&self) -> &str {
-        &self.inner.info.manufacturer_name
+        self.inner.info.manufacturer_name()
     }
 
-    /// The plug-in's information URL; empty when the plug-in gave none.
+    /// [`FactoryInfo::information_url`].
     #[must_use]
     pub fn information_url(&self) -> &str {
-        &self.inner.info.information_url
+        self.inner.info.information_url()
     }
 
-    /// The plug-in's version text; empty when the plug-in gave none.
+    /// [`FactoryInfo::version`].
     #[must_use]
     pub fn version(&self) -> &str {
-        &self.inner.info.version
+        self.inner.info.version()
     }
 
-    /// The archive id the plug-in writes now (`documentArchiveID`): the host stores it beside the archive.
+    /// [`FactoryInfo::document_archive_id`].
     #[must_use]
     pub fn document_archive_id(&self) -> &str {
-        &self.inner.info.document_archive_id
+        self.inner.info.document_archive_id()
     }
 
-    /// The archive ids the plug-in can still read, in the order of its preference.
+    /// [`FactoryInfo::compatible_document_archive_ids`].
     pub fn compatible_document_archive_ids(&self) -> impl ExactSizeIterator<Item = &str> + '_ {
-        self.inner
-            .info
-            .compatible_document_archive_ids
-            .iter()
-            .map(String::as_str)
+        self.inner.info.compatible_document_archive_ids()
     }
 
-    /// The content types the plug-in can analyze.
+    /// [`FactoryInfo::analyzeable_content_types`].
     #[must_use]
     pub fn analyzeable_content_types(&self) -> &[ContentTypeId] {
-        &self.inner.info.analyzeable_content_types
+        self.inner.info.analyzeable_content_types()
     }
 
-    /// The transformations a playback region may use.
+    /// [`FactoryInfo::supported_transformations`].
     #[must_use]
     pub fn supported_transformations(&self) -> TransformationFlags {
-        self.inner.info.supported_transformations
+        self.inner.info.supported_transformations()
     }
 
-    /// Whether the plug-in can store an audio source into an audio file chunk.
+    /// [`FactoryInfo::supports_storing_audio_file_chunks`].
     #[must_use]
     pub fn supports_storing_audio_file_chunks(&self) -> bool {
-        self.inner.info.supports_storing_audio_file_chunks
+        self.inner.info.supports_storing_audio_file_chunks()
     }
 
-    /// The companion API the factory is read as.
+    /// [`FactoryInfo::companion`].
     #[must_use]
     pub fn companion(&self) -> Companion {
-        self.inner.companion
+        self.inner.info.companion()
     }
 
     /// The plug-in's own factory pointer, which its controllers' `getFactory` answers.
@@ -387,7 +524,7 @@ impl Factory {
             .rev()
             .find(|g| *g <= max && (info.lowest..=info.highest).contains(&g.to_raw()))
             .ok_or_else(|| {
-                Error::new(
+                Error::in_call(
                     ErrorKind::Incompatible,
                     CALL,
                     format_args!(
@@ -399,7 +536,7 @@ impl Factory {
         let key = self.inner.raw as usize;
         let mut slots = SLOTS.lock();
         if matches!(slots.get(&key), Some(Slot::Leaked)) {
-            return Err(Error::new(
+            return Err(Error::in_call(
                 ErrorKind::Busy,
                 CALL,
                 "the factory's last initialization was dropped off the thread that made it and leaked: the plug-in is still initialized and is never uninitialized, so it cannot be initialized again",
@@ -441,7 +578,7 @@ impl Factory {
         });
         if let Err(payload) = called {
             assertion::release(picked);
-            return Err(Error::new(ErrorKind::Panicked, CALL, payload.message()));
+            return Err(Error::in_call(ErrorKind::Panicked, CALL, payload.message()));
         }
         let inner = Arc::new(InitInner {
             factory: ManuallyDrop::new(self.clone()),
@@ -512,7 +649,7 @@ impl InitInner {
 /// Runs the plug-in's deinitialization under the panic guard.
 fn guard_uninitialize(call: impl FnOnce()) -> Option<Error> {
     let payload = FACTORY_GUARD.run(call).err()?;
-    Some(Error::new(
+    Some(Error::in_call(
         ErrorKind::Panicked,
         "uninitialize ARA",
         payload.message(),

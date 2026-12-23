@@ -78,6 +78,51 @@ fn valid_persistent_id(text: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PersistentId<'a>(&'a str);
 
+#[cfg(feature = "serde")]
+impl serde::Serialize for PersistentId<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_newtype_struct("PersistentId", self.0)
+    }
+}
+
+/// Borrows the text from the input, so the format must be able to lend it.
+#[cfg(feature = "serde")]
+impl<'de: 'a, 'a> serde::Deserialize<'de> for PersistentId<'a> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Lent;
+
+        impl<'de> serde::de::Visitor<'de> for Lent {
+            type Value = &'de str;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a persistent id lent by the input")
+            }
+
+            fn visit_newtype_struct<D: serde::Deserializer<'de>>(
+                self,
+                deserializer: D,
+            ) -> Result<&'de str, D::Error> {
+                <&'de str as serde::Deserialize>::deserialize(deserializer)
+            }
+        }
+
+        let text = deserializer.deserialize_newtype_struct("PersistentId", Lent)?;
+        Self::new(text).ok_or_else(|| serde::de::Error::custom(PersistentIdError(())))
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for PersistentIdBuf {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename = "PersistentIdBuf")]
+        struct Text(String);
+
+        let Text(text) = Text::deserialize(deserializer)?;
+        Self::new(text).map_err(serde::de::Error::custom)
+    }
+}
+
 impl<'a> PersistentId<'a> {
     /// The id, or `None` for an empty string, a non-ASCII byte or a NUL.
     #[must_use]
@@ -142,9 +187,12 @@ pub enum PlaybackTime {}
 /// A span of time in one domain: where it starts and how long it lasts (`ARAContentTimeRange`; the end is
 /// not part of it). The domain marker `D` is [`ModificationTime`] or [`PlaybackTime`], so a range of one
 /// domain cannot be passed as the other.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(bound = ""))]
 pub struct TimeRange<D> {
     start: Seconds,
     duration: Seconds,
+    #[cfg_attr(feature = "serde", serde(skip))]
     _domain: PhantomData<fn() -> D>,
 }
 
@@ -325,6 +373,7 @@ impl AnalysisState {
 /// channels or fewer may use [`Undefined`](Self::Undefined).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ChannelArrangement {
     /// No arrangement is given (mono or stereo).
     Undefined,

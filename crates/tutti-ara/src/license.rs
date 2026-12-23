@@ -24,7 +24,7 @@ impl Record {
         }
         let unsupported = transformations.difference(self.supported_transformations);
         if !unsupported.is_empty() {
-            return Err(Error::new(
+            return Err(Error::in_call(
                 ErrorKind::Unsupported,
                 call,
                 format_args!("the plug-in does not support the transformations {unsupported:?}"),

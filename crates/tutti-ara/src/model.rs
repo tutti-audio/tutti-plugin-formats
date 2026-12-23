@@ -21,7 +21,7 @@ use crate::value::{
 };
 
 fn not_found(call: &'static str, what: &str, id: u64) -> Error {
-    Error::new(
+    Error::in_call(
         ErrorKind::NotFound,
         call,
         format_args!("the controller holds no {what} {id}"),
@@ -29,7 +29,7 @@ fn not_found(call: &'static str, what: &str, id: u64) -> Error {
 }
 
 fn busy(call: &'static str, what: &str, count: u32, dependents: &str) -> Error {
-    Error::new(
+    Error::in_call(
         ErrorKind::Busy,
         call,
         format_args!("{count} {dependents} still refer to the {what}"),
@@ -1030,7 +1030,7 @@ impl Edit<'_> {
             if let Some(shared) = record.head_tail.get()
                 && !shared.has_room(tables.regions.next_slot())
             {
-                return Err(Error::new(
+                return Err(Error::in_call(
                     ErrorKind::Busy,
                     CALL,
                     "the controller holds as many playback regions as `max_regions` allows",

@@ -8,6 +8,7 @@ use crate::host::HostServices;
 /// What kind of failure an [`Error`] is, in the style of [`std::io::ErrorKind`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ErrorKind {
     /// The plug-in answered `false` or null to a request that was well formed: it declined.
     Refused,
@@ -57,9 +58,111 @@ impl fmt::Display for ErrorKind {
     }
 }
 
+/// An error that crossed as text: what it said, and the text of its causes.
+#[cfg(feature = "serde")]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Text {
+    message: String,
+    cause: Option<Cause>,
+}
+
+#[cfg(feature = "serde")]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct Cause(String);
+
+#[cfg(feature = "serde")]
+impl Text {
+    pub(crate) fn of_error(error: &(dyn StdError + 'static)) -> Self {
+        Self {
+            message: error.to_string(),
+            cause: Cause::below(error),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl Cause {
+    /// The causes of `error`, joined into one text; `None` when it has none.
+    fn below(error: &(dyn StdError + 'static)) -> Option<Self> {
+        let chain: Vec<String> = std::iter::successors(error.source(), |cause| (*cause).source())
+            .map(ToString::to_string)
+            .collect();
+        (!chain.is_empty()).then(|| Self(chain.join(": ")))
+    }
+}
+
+#[cfg(feature = "serde")]
+impl fmt::Display for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl StdError for Text {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        self.cause.as_ref().map(|cause| cause as _)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl fmt::Display for Cause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl StdError for Cause {}
+
+/// The kind, the reason and the text of the cause; a cause read back is that text.
+#[cfg(feature = "serde")]
+mod wire {
+    use std::error::Error as StdError;
+
+    use serde::{Deserialize, Serialize};
+
+    use super::{Cause, Error, ErrorKind};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename = "Error")]
+    struct Wire {
+        kind: ErrorKind,
+        reason: String,
+        cause: Option<Cause>,
+    }
+
+    impl Serialize for Error {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            Wire {
+                kind: self.kind,
+                reason: self.reason.clone().into_owned(),
+                cause: Cause::below(self),
+            }
+            .serialize(serializer)
+        }
+    }
+
+    impl<'de> Deserialize<'de> for Error {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            let Wire {
+                kind,
+                reason,
+                cause,
+            } = Wire::deserialize(deserializer)?;
+            let mut error = Error::new(kind, reason);
+            error.source = cause.map(|cause| Box::new(cause) as Box<dyn StdError + Send + Sync>);
+            Ok(error)
+        }
+    }
+}
+
 /// A refused ARA call: what kind, why, and the cause underneath when there is one.
 ///
 /// `Display` is the [reason](Self::reason). It is `Send + Sync`.
+///
+/// With the `serde` feature it is written as its kind, its reason and the text of its causes; read back, the
+/// cause is that text and no longer the type it was.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Error {
@@ -69,8 +172,19 @@ pub struct Error {
 }
 
 impl Error {
+    /// An error of `kind` that says `reason`, with no cause: for an app that refuses on this crate's behalf, such
+    /// as one that forwards the calls to another process.
+    #[must_use]
+    pub fn new(kind: ErrorKind, reason: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            kind,
+            reason: reason.into(),
+            source: None,
+        }
+    }
+
     /// An error of `kind` from the call `call`, whose reason reads `"<call>: <what>"`.
-    pub(crate) fn new(kind: ErrorKind, call: &'static str, what: impl fmt::Display) -> Self {
+    pub(crate) fn in_call(kind: ErrorKind, call: &'static str, what: impl fmt::Display) -> Self {
         Self {
             kind,
             reason: Cow::Owned(format!("{call}: {what}")),
@@ -78,7 +192,7 @@ impl Error {
         }
     }
 
-    /// As [`new`](Self::new), with the error that caused it.
+    /// As [`in_call`](Self::in_call), with the error that caused it.
     pub(crate) fn with_source(
         kind: ErrorKind,
         call: &'static str,
@@ -87,18 +201,18 @@ impl Error {
     ) -> Self {
         Self {
             source: Some(Box::new(source)),
-            ..Self::new(kind, call, what)
+            ..Self::in_call(kind, call, what)
         }
     }
 
     /// A plug-in that broke a rule of ARA's ABI or of a header.
     pub(crate) fn malformed(call: &'static str, what: impl fmt::Display) -> Self {
-        Self::new(ErrorKind::Malformed, call, what)
+        Self::in_call(ErrorKind::Malformed, call, what)
     }
 
     /// A refusal of the binding's own, made before the plug-in was reached.
     pub(crate) fn invalid(call: &'static str, what: impl fmt::Display) -> Self {
-        Self::new(ErrorKind::InvalidInput, call, what)
+        Self::in_call(ErrorKind::InvalidInput, call, what)
     }
 
     /// What kind of failure it was.

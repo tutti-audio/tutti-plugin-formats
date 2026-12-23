@@ -129,6 +129,7 @@ impl Operation {
 /// What the app keeps beside the archive it stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ArchiveInfo {
     /// How many bytes the plug-in wrote: the high-water mark of its writes.
     pub bytes: u64,
@@ -141,6 +142,7 @@ pub struct ArchiveInfo {
 /// entry that come from the plug-in or the model, and the length of its `archiveData`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ChunkInfo {
     /// How many bytes the plug-in wrote: the high-water mark of its writes.
     pub bytes: u64,
@@ -160,6 +162,7 @@ pub struct ChunkInfo {
 /// Which objects `store` writes (`ARAStoreObjectsFilter`). `None` for the whole graph is the call without a
 /// filter; an empty filter stores nothing of the objects.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct StoreFilter {
     document_data: bool,
     sources: Vec<AudioSourceId>,
@@ -203,6 +206,7 @@ impl StoreFilter {
 /// is restored by a call that also restores its audio source or after one that did, and the archive saved with
 /// document data is restored last of a cycle.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct RestoreFilter {
     document_data: bool,
     sources: Vec<(PersistentIdBuf, AudioSourceId)>,
@@ -299,12 +303,12 @@ fn run(
             "the archive stream failed",
             error,
         )),
-        Some(Failure::Panicked) => Err(Error::new(
+        Some(Failure::Panicked) => Err(Error::in_call(
             ErrorKind::Panicked,
             call,
             "the archive stream panicked",
         )),
-        None if answered == sys::kARAFalse => Err(Error::new(
+        None if answered == sys::kARAFalse => Err(Error::in_call(
             ErrorKind::Refused,
             call,
             "the plug-in answered false: it could not write or decode the archive",
@@ -314,7 +318,7 @@ fn run(
 }
 
 fn not_found(call: &'static str, what: &str, id: u64) -> Error {
-    Error::new(
+    Error::in_call(
         ErrorKind::NotFound,
         call,
         format_args!("the controller holds no {what} {id}"),
@@ -498,7 +502,7 @@ impl DocumentController {
         record.ensure_open(CALL)?;
         record.ensure_idle(CALL)?;
         if !record.factory.supports_storing_audio_file_chunks() {
-            return Err(Error::new(
+            return Err(Error::in_call(
                 ErrorKind::Unsupported,
                 CALL,
                 "the factory's supportsStoringAudioFileChunks is false",

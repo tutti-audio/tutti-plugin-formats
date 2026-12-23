@@ -18,6 +18,7 @@ use crate::value::{
 /// How reliable the information is (`ARAContentGrade`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ContentGrade {
     /// A placeholder, such as the default tempo of 120 bpm: nothing was analysed yet.
     Initial,
@@ -87,6 +88,7 @@ impl<T: Copy + std::fmt::Debug, E> std::fmt::Debug for Availability<T, E> {
 /// A note (`ARAContentNote`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Note {
     /// The average frequency; `None` for a note with no defined pitch (percussive).
     pub frequency: Option<Hz>,
@@ -108,6 +110,7 @@ pub struct Note {
 /// A point of the tempo map (`ARAContentTempoEntry`): where a position in seconds lies in quarter notes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TempoEntry {
     /// The position in seconds.
     pub time: Seconds,
@@ -118,6 +121,7 @@ pub struct TempoEntry {
 /// A bar signature (`ARAContentBarSignature`): valid until the next one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BarSignature {
     /// The numerator (beats per bar) and the denominator (the note value of a beat).
     pub signature: TimeSignature,
@@ -128,6 +132,7 @@ pub struct BarSignature {
 /// The tuning of the octave (`ARAContentTuning`).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Tuning {
     /// The frequency of the concert pitch A.
     pub concert_pitch: Hz,
@@ -143,6 +148,7 @@ pub struct Tuning {
 /// A key signature (`ARAContentKeySignature`): valid until the next one.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct KeySignature {
     /// The root, as an index in the circle of fifths from C (see [`Tuning::root`]).
     pub root: i32,
@@ -157,6 +163,7 @@ pub struct KeySignature {
 /// A chord of a lead sheet (`ARAContentChord`): valid until the next one.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Chord {
     /// The root, as an index in the circle of fifths from C.
     pub root: i32,
@@ -166,11 +173,26 @@ pub struct Chord {
     /// `7`, `9`, `11` and `13`, the header's `kARAChordDiatonicDegree*`), `255` used with no known degree (any
     /// other byte is not valid and is refused where it is read or given). All unused is the "undefined chord"
     /// that marks a gap.
+    #[cfg_attr(feature = "serde", serde(deserialize_with = "chord_intervals"))]
     pub intervals: [u8; 12],
     /// The name as the provider displays it.
     pub name: Option<String>,
     /// Where it starts, in quarter notes.
     pub position: Beat,
+}
+
+#[cfg(feature = "serde")]
+fn chord_intervals<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<[u8; 12], D::Error> {
+    let intervals = <[u8; 12] as serde::Deserialize>::deserialize(deserializer)?;
+    if intervals.iter().all(|byte| is_chord_interval(*byte)) {
+        Ok(intervals)
+    } else {
+        Err(serde::de::Error::custom(format_args!(
+            "the chord intervals {intervals:?} hold a byte the header does not list"
+        )))
+    }
 }
 
 impl Note {
@@ -512,7 +534,7 @@ impl Record {
     ) -> Result<usize, Error> {
         target.plugin_ref(&self.tables.lock()).ok_or_else(|| {
             let (what, id) = target.describe();
-            Error::new(
+            Error::in_call(
                 ErrorKind::NotFound,
                 call,
                 format_args!("the controller holds no {what} {id}"),
@@ -678,7 +700,7 @@ impl DocumentController {
         let reader =
             record.create_content_reader(CALL, T::which(), plugin_ref, E::TYPE.to_raw(), &range)?;
         if reader == 0 || reader == usize::MAX {
-            return Err(Error::new(
+            return Err(Error::in_call(
                 ErrorKind::Refused,
                 CALL,
                 "the plug-in gave no content reader",

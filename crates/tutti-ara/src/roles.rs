@@ -221,7 +221,7 @@ fn read_extension(
 ) -> Result<Extension, Error> {
     const CALL: &str = "bind a plug-in instance";
     if extension.is_null() {
-        return Err(Error::new(
+        return Err(Error::in_call(
             ErrorKind::Refused,
             CALL,
             "the plug-in answered null for the bind",
@@ -402,7 +402,7 @@ impl Bound {
 
     fn live(&self, call: &'static str) -> Result<Arc<Instance>, Error> {
         let instance = self.instance.upgrade().ok_or_else(|| {
-            Error::new(
+            Error::in_call(
                 ErrorKind::Gone,
                 call,
                 "the plug-in instance this was bound to has been destroyed",
@@ -523,7 +523,7 @@ fn playback_of(
         .extension
         .get()
         .and_then(|extension| extension.playback)
-        .ok_or_else(|| Error::new(ErrorKind::Gone, call, "the bind did not finish"))
+        .ok_or_else(|| Error::in_call(ErrorKind::Gone, call, "the bind did not finish"))
 }
 
 /// The regions or sequences an editor renderer holds: `regions` and `sequences` are never both in use.
@@ -546,7 +546,7 @@ impl EditorRenderer<'_> {
             .extension
             .get()
             .and_then(|extension| extension.editor_renderer)
-            .ok_or_else(|| Error::new(ErrorKind::Gone, call, "the bind did not finish"))
+            .ok_or_else(|| Error::in_call(ErrorKind::Gone, call, "the bind did not finish"))
     }
 
     /// `addPlaybackRegion` of the editor renderer.
@@ -627,7 +627,7 @@ impl EditorRenderer<'_> {
         let (handle, sequence) = {
             let mut tables = instance.record.tables.lock();
             let (handle, entry) = tables.sequences.live(id).ok_or_else(|| {
-                Error::new(
+                Error::in_call(
                     ErrorKind::NotFound,
                     CALL,
                     format_args!("the controller holds no region sequence {}", id.get()),
@@ -675,7 +675,7 @@ impl EditorRenderer<'_> {
         let (handle, sequence) = {
             let tables = instance.record.tables.lock();
             let (handle, entry) = tables.sequences.live(id).ok_or_else(|| {
-                Error::new(
+                Error::in_call(
                     ErrorKind::NotFound,
                     CALL,
                     format_args!("the controller holds no region sequence {}", id.get()),
@@ -704,6 +704,7 @@ impl EditorRenderer<'_> {
 /// [`new`](Self::new) and the `with_*` methods, as the property types are.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ViewSelection {
     pub(crate) regions: Vec<PlaybackRegionId>,
     pub(crate) sequences: Vec<RegionSequenceId>,
@@ -762,7 +763,7 @@ impl EditorView<'_> {
             .extension
             .get()
             .and_then(|extension| extension.editor_view)
-            .ok_or_else(|| Error::new(ErrorKind::Gone, call, "the bind did not finish"))
+            .ok_or_else(|| Error::in_call(ErrorKind::Gone, call, "the bind did not finish"))
     }
 
     /// `notifySelection`: replaces the previous selection. A selected object the app has since destroyed is
@@ -792,7 +793,7 @@ impl EditorView<'_> {
                         .live(*id)
                         .map(|(_, entry)| from_raw(entry.plugin_ref))
                         .ok_or_else(|| {
-                            Error::new(
+                            Error::in_call(
                                 ErrorKind::NotFound,
                                 CALL,
                                 format_args!(
@@ -812,7 +813,7 @@ impl EditorView<'_> {
                         .live(*id)
                         .map(|(_, entry)| from_raw(entry.plugin_ref))
                         .ok_or_else(|| {
-                            Error::new(
+                            Error::in_call(
                                 ErrorKind::NotFound,
                                 CALL,
                                 format_args!(
@@ -864,7 +865,7 @@ impl EditorView<'_> {
                         .live(*id)
                         .map(|(_, entry)| from_raw(entry.plugin_ref))
                         .ok_or_else(|| {
-                            Error::new(
+                            Error::in_call(
                                 ErrorKind::NotFound,
                                 CALL,
                                 format_args!(
@@ -911,7 +912,7 @@ fn take_region(
 ) -> Result<(Handle, usize), Error> {
     let mut tables = instance.record.tables.lock();
     let (handle, entry) = tables.regions.live(id).ok_or_else(|| {
-        Error::new(
+        Error::in_call(
             ErrorKind::NotFound,
             call,
             format_args!("the controller holds no playback region {}", id.get()),
@@ -943,7 +944,7 @@ fn held_region(
 ) -> Result<(Handle, usize), Error> {
     let tables = instance.record.tables.lock();
     let (handle, entry) = tables.regions.live(id).ok_or_else(|| {
-        Error::new(
+        Error::in_call(
             ErrorKind::NotFound,
             call,
             format_args!("the controller holds no playback region {}", id.get()),

@@ -177,7 +177,33 @@ pub struct HeadTail {
     tail: Seconds,
 }
 
+#[cfg(feature = "serde")]
+impl serde::Serialize for HeadTail {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        (self.head, self.tail).serialize(serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for HeadTail {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (head, tail) = <(Seconds, Seconds)>::deserialize(deserializer)?;
+        Self::new(head, tail).ok_or_else(|| {
+            serde::de::Error::custom(format_args!(
+                "the head {head:?} and tail {tail:?} are finite and not negative"
+            ))
+        })
+    }
+}
+
 impl HeadTail {
+    /// A head of `head` and a tail of `tail`, or `None` unless both are finite and not negative.
+    #[must_use]
+    pub fn new(head: Seconds, tail: Seconds) -> Option<Self> {
+        let valid = |time: Seconds| time.get().is_finite() && time.get() >= 0.0;
+        (valid(head) && valid(tail)).then_some(Self { head, tail })
+    }
+
     /// The time before the region's start.
     #[must_use]
     pub fn head(&self) -> Seconds {

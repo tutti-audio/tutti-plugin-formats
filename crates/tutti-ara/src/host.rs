@@ -12,6 +12,9 @@ use crate::registry;
 use crate::table::{Handle, Kind, ReaderRef, decode_reader, reader_ref};
 use crate::value::{AnalysisState, ContentUpdateFlags, Generation};
 
+/// What tells the app that a playback request was queued.
+pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
+
 /// What the app offers the plug-in to call back. Built with [`HostServices::builder`].
 #[derive(Clone)]
 #[non_exhaustive]
@@ -21,11 +24,39 @@ pub struct HostServices {
     pub(crate) content: Option<crate::host_content::SharedAccess>,
     /// The capacity of the queue of playback requests, when they are offered.
     pub(crate) playback: Option<usize>,
+    /// Called after a request is queued.
+    pub(crate) playback_wake: Option<Wake>,
     /// How many playback regions the controller can hold (the cells of the head and tail time).
     pub(crate) max_regions: usize,
 }
 
 impl HostServices {
+    /// What the services offer, without the app's code: what an app that serves the plug-in from another
+    /// process sends there.
+    #[must_use]
+    pub fn facts(&self) -> ServiceFacts {
+        ServiceFacts {
+            model_updates: self.model_updates,
+            content_access: self.content.is_some(),
+            playback_requests: self.playback,
+            max_regions: self.max_regions,
+        }
+    }
+
+    /// The app's audio access.
+    #[must_use]
+    pub fn audio_access(&self) -> &Arc<dyn AudioAccess> {
+        &self.audio
+    }
+
+    /// Calls `f` with the app's content access; `None` when the services have none. The access is locked for the
+    /// call, so `f` must not reach it again.
+    pub fn with_content<R>(&self, f: impl FnOnce(&mut dyn crate::ContentAccess) -> R) -> Option<R> {
+        self.content
+            .as_ref()
+            .map(|content| f(&mut **content.lock()))
+    }
+
     /// A builder: the audio access is the one thing every host gives, the rest is optional.
     #[must_use]
     pub fn builder(audio: impl AudioAccess) -> HostServicesBuilder {
@@ -34,6 +65,7 @@ impl HostServices {
             audio: Arc::new(audio),
             content: None,
             playback: None,
+            playback_wake: None,
             max_regions: HostServicesBuilder::DEFAULT_MAX_REGIONS,
         }
     }
@@ -50,6 +82,79 @@ impl std::fmt::Debug for HostServices {
     }
 }
 
+/// What [`HostServices`] offer, without the app's code (see [`HostServices::facts`]).
+///
+/// With the `serde` feature, reading one back refuses a queue or a region count above the builder's maximum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct ServiceFacts {
+    model_updates: bool,
+    content_access: bool,
+    playback_requests: Option<usize>,
+    max_regions: usize,
+}
+
+impl ServiceFacts {
+    /// Whether the plug-in gets the model update interface.
+    #[must_use]
+    pub fn model_updates(&self) -> bool {
+        self.model_updates
+    }
+
+    /// Whether the plug-in gets the content access interface.
+    #[must_use]
+    pub fn content_access(&self) -> bool {
+        self.content_access
+    }
+
+    /// The capacity of the playback request queue, when the plug-in gets the playback interface.
+    #[must_use]
+    pub fn playback_requests(&self) -> Option<usize> {
+        self.playback_requests
+    }
+
+    /// The most playback regions the controller takes.
+    #[must_use]
+    pub fn max_regions(&self) -> usize {
+        self.max_regions
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for ServiceFacts {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename = "ServiceFacts")]
+        struct Wire {
+            model_updates: bool,
+            content_access: bool,
+            playback_requests: Option<usize>,
+            max_regions: usize,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        if wire
+            .playback_requests
+            .is_some_and(|capacity| capacity > HostServicesBuilder::MAX_PLAYBACK_REQUESTS)
+        {
+            return Err(serde::de::Error::custom(
+                "the playback queue is above HostServicesBuilder::MAX_PLAYBACK_REQUESTS",
+            ));
+        }
+        if wire.max_regions > HostServicesBuilder::MAX_REGIONS {
+            return Err(serde::de::Error::custom(
+                "the region count is above HostServicesBuilder::MAX_REGIONS",
+            ));
+        }
+        Ok(Self {
+            model_updates: wire.model_updates,
+            content_access: wire.content_access,
+            playback_requests: wire.playback_requests,
+            max_regions: wire.max_regions,
+        })
+    }
+}
+
 /// Builds [`HostServices`].
 #[derive(Clone)]
 #[non_exhaustive]
@@ -58,6 +163,7 @@ pub struct HostServicesBuilder {
     audio: Arc<dyn AudioAccess>,
     content: Option<crate::host_content::SharedAccess>,
     playback: Option<usize>,
+    playback_wake: Option<Wake>,
     max_regions: usize,
 }
 
@@ -116,6 +222,16 @@ impl HostServicesBuilder {
         self
     }
 
+    /// Calls `wake` after a playback request is queued, so that an app that sleeps can drain it at once. It
+    /// runs on the plug-in's thread that made the request, never inside a realtime scope (such a request is
+    /// refused), and must not call the controller. Without
+    /// [`with_playback_requests`](Self::with_playback_requests) there is no request and no call.
+    #[must_use]
+    pub fn with_playback_wake(mut self, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        self.playback_wake = Some(Arc::new(wake));
+        self
+    }
+
     /// The most commands [`with_playback_requests`](Self::with_playback_requests) may hold.
     pub const MAX_PLAYBACK_REQUESTS: usize = 65_536;
 
@@ -155,6 +271,7 @@ impl HostServicesBuilder {
             audio: self.audio,
             content: self.content,
             playback: self.playback,
+            playback_wake: self.playback_wake,
             max_regions: self.max_regions,
         }
     }

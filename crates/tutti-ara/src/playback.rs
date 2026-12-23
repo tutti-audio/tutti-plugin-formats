@@ -7,6 +7,7 @@ use crate::table::Kind;
 /// What the plug-in asked the host to do with playback.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PlaybackRequest {
     /// Start playback.
     Start,
@@ -39,8 +40,12 @@ fn request(
             record.counters.bad_arguments.add(1);
             return;
         };
-        if !record.pending.lock().push_request(request) {
+        // The queue's lock is released before the app is woken.
+        let queued = record.pending.lock().push_request(request);
+        if !queued {
             record.counters.playback_requests_lost.add(1);
+        } else if let Some(wake) = &record.services.playback_wake {
+            wake();
         }
     });
 }

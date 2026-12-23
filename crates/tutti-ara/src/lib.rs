@@ -122,6 +122,8 @@ mod registry;
     )
 )]
 mod roles;
+#[cfg(all(test, feature = "serde"))]
+mod serde_tests;
 mod slot;
 mod table;
 mod value;
@@ -134,7 +136,10 @@ pub mod vst3;
 pub use algorithms::{AlgorithmIndex, AlgorithmProperties, ProcessingAlgorithms};
 pub use archive::{ArchiveInfo, ChunkInfo, RestoreFilter, StoreFilter};
 pub use assertion::{AssertCounts, AssertMode, Assertion};
-pub use audio::{AudioAccess, AudioBuffers, AudioReader, ReadError, ReadFailure, ReaderFormat};
+pub use audio::{
+    AudioAccess, AudioBuffers, AudioReader, ChannelLengthError, ReadError, ReadFailure,
+    ReaderFormat,
+};
 pub use content::{
     Availability, BarSignature, Chord, ContentEvent, ContentGrade, ContentReader, ContentTarget,
     KeySignature, Note, TempoEntry, Tuning,
@@ -142,10 +147,12 @@ pub use content::{
 pub use controller::{DocumentController, Edit};
 pub use counts::Counts;
 pub use error::{CloseError, CreateError, Error, ErrorKind};
-pub use events::{AnalysisNotice, Event, Events, MAX_READ_FAILURES, ModelUpdate, Notices};
-pub use factory::{Companion, Factory, Initialized, Keep};
+pub use events::{
+    AnalysisNotice, Event, EventQueue, Events, MAX_READ_FAILURES, ModelUpdate, Notices,
+};
+pub use factory::{Companion, Factory, FactoryInfo, Initialized, Keep};
 pub use head_tail::{HeadTail, HeadTailTimes};
-pub use host::{HostServices, HostServicesBuilder};
+pub use host::{HostServices, HostServicesBuilder, ServiceFacts};
 pub use host_content::{ContentAccess, EventSource, HostEvent, HostRequest, HostSubject};
 pub use playback::PlaybackRequest;
 pub use properties::{

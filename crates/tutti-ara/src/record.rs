@@ -19,7 +19,7 @@ use tutti_rt_panic::PanicCounter;
 use crate::archive::{Operation as ArchiveOperation, RestoreCycle};
 use crate::counts::Counters;
 use crate::error::{Error, ErrorKind};
-use crate::events::Pending;
+use crate::events::EventQueue;
 use crate::factory::{Companion, Factory, Initialized};
 use crate::head_tail::HeadTailShared;
 use crate::slot::Guarded;
@@ -200,7 +200,7 @@ pub(crate) struct Record {
     /// What render threads read of the regions' head and tail time; absent when the plug-in has no such call.
     pub(crate) head_tail: OnceLock<Arc<HeadTailShared>>,
     pub(crate) tables: Mutex<Tables>,
-    pub(crate) pending: Mutex<Pending>,
+    pub(crate) pending: Mutex<EventQueue>,
     pub(crate) counters: Counters,
     /// The archive of the `store` or `restore` in progress, lent to the callbacks (see [`crate::slot`](#slots)).
     pub(crate) archive: Guarded<ArchiveOperation>,
@@ -259,7 +259,7 @@ impl Record {
             head_tail: OnceLock::new(),
             // Both are taken from the plug-in's threads, so built initialized.
             tables: Mutex::new_initialized(Tables::new()),
-            pending: Mutex::new_initialized(Pending::with_request_capacity(
+            pending: Mutex::new_initialized(EventQueue::with_request_capacity(
                 services.playback.unwrap_or(0),
             )),
             counters,
@@ -285,7 +285,7 @@ impl Record {
         self.guard.run(body).map_err(|payload| {
             let reason = payload.message().to_owned();
             dispose(payload);
-            Error::new(ErrorKind::Panicked, call, reason)
+            Error::in_call(ErrorKind::Panicked, call, reason)
         })
     }
 
@@ -315,7 +315,11 @@ impl Record {
     /// `Busy` while an edit cycle or a content reader is open: the calls that need the document idle.
     pub(crate) fn ensure_idle(&self, call: &'static str) -> Result<(), Error> {
         if self.editing() {
-            return Err(Error::new(ErrorKind::Busy, call, "an edit cycle is open"));
+            return Err(Error::in_call(
+                ErrorKind::Busy,
+                call,
+                "an edit cycle is open",
+            ));
         }
         self.ensure_no_readers(call)
     }
@@ -323,7 +327,7 @@ impl Record {
     /// `Busy` while a content reader is open.
     pub(crate) fn ensure_no_readers(&self, call: &'static str) -> Result<(), Error> {
         if self.open_readers.load(Ordering::Acquire) != 0 {
-            return Err(Error::new(
+            return Err(Error::in_call(
                 ErrorKind::Busy,
                 call,
                 "a content reader is open: a guard was forgotten",
@@ -335,7 +339,7 @@ impl Record {
     pub(crate) fn instance(&self, call: &'static str) -> Result<&PluginInstance, Error> {
         self.instance
             .get()
-            .ok_or_else(|| Error::new(ErrorKind::Gone, call, "the controller is not created"))
+            .ok_or_else(|| Error::in_call(ErrorKind::Gone, call, "the controller is not created"))
     }
 
     pub(crate) fn is_model_thread(&self) -> bool {

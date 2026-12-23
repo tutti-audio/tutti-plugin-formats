@@ -378,7 +378,7 @@ pub fn bind(
     let entry1 = iid(sys::IPlugInEntryPoint_iid);
     let deprecated = plugin.raw_component_interface(&entry2).is_none();
     if deprecated && plugin.raw_component_interface(&entry1).is_none() {
-        return Err(Error::new(
+        return Err(Error::in_call(
             ErrorKind::Unsupported,
             CALL,
             "the component has no IPlugInEntryPoint2 or IPlugInEntryPoint",

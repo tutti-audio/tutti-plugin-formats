@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::error::Error as StdError;
 use std::ffi::c_void;
 use std::fmt;
@@ -30,6 +31,21 @@ impl PartialEq for ReadError {
     }
 }
 
+/// Written as what it says and the text of its cause; read back as an error that says the same.
+#[cfg(feature = "serde")]
+impl serde::Serialize for ReadError {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        crate::error::Text::of_error(&*self.source).serialize(serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for ReadError {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self::new(crate::error::Text::deserialize(deserializer)?))
+    }
+}
+
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.source.fmt(f)
@@ -47,6 +63,7 @@ impl StdError for ReadError {
 /// An error whose [`source`](StdError::source) is what the app said.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ReadFailure {
     /// The audio source that could not be read. (Not `source`: [`Error::source`](StdError::source) is the cause.)
     pub audio_source: AudioSourceId,
@@ -69,6 +86,7 @@ impl StdError for ReadFailure {
 /// What a reader reads: the source's format and the width the plug-in asked for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ReaderFormat {
     /// The channels of the source, and of every read.
     pub channels: u32,
@@ -114,13 +132,93 @@ pub trait AudioReader: Send {
 }
 
 /// The channels of one read: `frames()` samples of each, at the width the reader was made with.
+///
+/// The binding makes one over the plug-in's buffers; an app that calls an [`AudioReader`] itself, as one that
+/// serves a plug-in in another process does, makes one over its own with [`from_f32`](Self::from_f32) or
+/// [`from_f64`](Self::from_f64).
 pub struct AudioBuffers<'a> {
-    channels: &'a [*mut c_void],
+    /// Each pointer is null or, for `'a`, the only way to `frames` samples of the width.
+    channels: Cow<'a, [*mut c_void]>,
     frames: usize,
     is_64_bit: bool,
 }
 
-impl AudioBuffers<'_> {
+/// A channel given to [`AudioBuffers::from_f32`] or [`AudioBuffers::from_f64`] is not of the length asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ChannelLengthError {
+    /// The index of the channel.
+    pub channel: usize,
+    /// The samples it has.
+    pub len: usize,
+    /// The samples asked for.
+    pub frames: usize,
+}
+
+impl fmt::Display for ChannelLengthError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "channel {} has {} samples, not {}",
+            self.channel, self.len, self.frames
+        )
+    }
+}
+
+impl StdError for ChannelLengthError {}
+
+impl<'a> AudioBuffers<'a> {
+    /// 32-bit buffers of `frames` samples over `channels`, each made silence, as a reader finds them.
+    ///
+    /// # Errors
+    ///
+    /// A channel that does not have `frames` samples.
+    pub fn from_f32(
+        frames: usize,
+        channels: impl IntoIterator<Item = &'a mut [f32]>,
+    ) -> Result<Self, ChannelLengthError> {
+        Self::over(frames, false, channels)
+    }
+
+    /// 64-bit buffers, as [`from_f32`](Self::from_f32).
+    ///
+    /// # Errors
+    ///
+    /// A channel that does not have `frames` samples.
+    pub fn from_f64(
+        frames: usize,
+        channels: impl IntoIterator<Item = &'a mut [f64]>,
+    ) -> Result<Self, ChannelLengthError> {
+        Self::over(frames, true, channels)
+    }
+
+    fn over<T: Copy + Default + 'a>(
+        frames: usize,
+        is_64_bit: bool,
+        channels: impl IntoIterator<Item = &'a mut [T]>,
+    ) -> Result<Self, ChannelLengthError> {
+        let channels = channels
+            .into_iter()
+            .enumerate()
+            .map(|(channel, samples)| {
+                if samples.len() != frames {
+                    return Err(ChannelLengthError {
+                        channel,
+                        len: samples.len(),
+                        frames,
+                    });
+                }
+                samples.fill(T::default());
+                Ok(samples.as_mut_ptr().cast::<c_void>())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            channels: Cow::Owned(channels),
+            frames,
+            is_64_bit,
+        })
+    }
+
     /// The samples of each channel.
     #[must_use]
     pub fn frames(&self) -> usize {
@@ -147,8 +245,8 @@ impl AudioBuffers<'_> {
         }
         let pointer = self.pointer(index)?.cast::<f32>();
         // SAFETY: the pointer is non-null and aligned (see `pointer`), has room for `frames` samples (the
-        // contract of `readAudioSamples`, checked against the length by the callback), and is borrowed from
-        // `self` mutably: one channel at a time.
+        // contract of `readAudioSamples`, checked against the length by the callback, or the length of the
+        // caller's slice, checked by `over`), and is borrowed from `self` mutably: one channel at a time.
         Some(unsafe { std::slice::from_raw_parts_mut(pointer, self.frames) })
     }
 
@@ -338,7 +436,7 @@ impl Staged {
 
     pub(crate) fn buffers(&self, frames: usize, is_64_bit: bool) -> AudioBuffers<'_> {
         AudioBuffers {
-            channels: &self.pointers[..self.channels],
+            channels: Cow::Borrowed(&self.pointers[..self.channels]),
             frames,
             is_64_bit,
         }

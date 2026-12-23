@@ -19,7 +19,7 @@ workspace = true
 
 [features]
 # `Serialize` and `Deserialize` for the plain value types.
-serde = ["dep:serde", "bitflags/serde", "tutti-units/serde"]
+serde = ["dep:serde", "bitflags/serde", "rgb/serde", "tutti-music/serde", "tutti-units/serde"]
 # The format glue modules: `tutti_ara::clap` (CLAP's ARA factory and extension) and `tutti_ara::vst3` (VST 3's ARA
 # classes and entry points). Each depends on its one format crate; the core modules depend on no format crate.
 clap = ["dep:tutti-clap"]
@@ -48,5 +48,7 @@ loom = "0.7"
 
 [dev-dependencies]
 trybuild.workspace = true
+serde_json.workspace = true
+postcard.workspace = true
 tutti-test-support.workspace = true
 tutti-ara-test-plugin = { path = "../../testing/tutti-ara-test-plugin" }

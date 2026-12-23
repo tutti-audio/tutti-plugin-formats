@@ -429,6 +429,26 @@ Two methods, named for what they do: [`is_licensed`](DocumentController::is_lice
 [`is_licensed_with_activation`](DocumentController::is_licensed_with_activation) lets the plug-in run a
 modal licensing dialog.
 
+## A plug-in in another process
+
+An app that runs the plug-in in one process and its own document in another keeps the binding on the plug-in's
+side and sends it the calls. What this crate gives for that:
+
+- With the `serde` feature, the values that cross implement `Serialize` and `Deserialize`: ids, properties,
+  filters, view selections, content events and grades, events and notices, counts, algorithms, assertions,
+  archive facts, [`ReaderFormat`], [`FactoryInfo`], [`ServiceFacts`], [`HeadTail`] and [`Error`]. A type with
+  an invariant is read back through its check. Properties and [`PersistentId`] borrow their strings from the
+  bytes, so the format must be able to lend them.
+- [`Edit::suspend`] and [`DocumentController::resume_edit`] keep one edit cycle open between messages.
+- [`HostServices::facts`], [`audio_access`](HostServices::audio_access) and
+  [`with_content`](HostServices::with_content) let the app's side send what its services offer and answer the
+  other side's questions; [`HostServicesBuilder::with_playback_wake`] tells the plug-in's side that a
+  playback request waits.
+- [`EventQueue`] queues the events and notices that arrived as the controller queues its own.
+- [`AudioBuffers::from_f32`] and [`from_f64`](AudioBuffers::from_f64) call an [`AudioReader`] on memory of
+  the app's own.
+- [`Error::new`] makes the app's own refusals.
+
 ## Error details
 
 The crate's error: what sort of failure it was, and why.

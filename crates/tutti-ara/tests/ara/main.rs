@@ -19,6 +19,7 @@ mod host_side;
 mod init;
 mod playback;
 mod rig;
+mod serving;
 
 mod alloc {
     //! A global allocator that counts the allocations and frees made on a thread inside a realtime scope.
