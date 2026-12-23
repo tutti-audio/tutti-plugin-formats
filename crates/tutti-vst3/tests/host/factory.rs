@@ -503,3 +503,18 @@ fn the_host_context_of_the_factory_answers_the_host_application_and_no_other_int
         }
     }
 }
+
+/// A collection reserves by an exact iterator's length, and the count is the factory's word.
+#[test]
+fn a_class_count_above_what_a_host_lists_is_one_error_and_no_walk() {
+    let lib = Lib::new();
+    let module = lib.open();
+    let factory = module.factory(marker());
+    for count in [(1 << 20) + 1, i32::MAX] {
+        lib.set_class_count(count);
+        let classes = factory.class_infos().unwrap();
+        assert_eq!(classes.len(), 1, "{count}");
+        let items: Vec<_> = classes.collect();
+        assert_eq!(items[0].as_ref().unwrap_err().kind(), ErrorKind::Malformed);
+    }
+}

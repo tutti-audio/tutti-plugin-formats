@@ -10,7 +10,7 @@ use tutti_vst3_sys::Steinberg::{
 
 use crate::bus::IoMode;
 use crate::error::{Call, Error, ErrorKind};
-use crate::ext::walk::{Source, walk_type};
+use crate::ext::walk::{MAX_ITEMS, Source, checked_count, walk_type};
 use crate::host::Host;
 use crate::id::{ClassId, InterfaceId};
 use crate::module::Module;
@@ -400,7 +400,8 @@ impl<'m> Factory<'m> {
 
     /// The classes, in the factory's order. `len` is `countClasses` read once; an item the factory
     /// refuses or finds malformed is that item's `Err` and the walk goes on. The iterator is exact-sized
-    /// (`len` is what is left to read) and fused.
+    /// (`len` is what is left to read) and fused. A count above 1,048,576 (2^20) is one `Err` item of
+    /// [`ErrorKind::Malformed`] and the end of the walk.
     ///
     /// An item is read with `getClassInfoUnicode` when the factory has `IPluginFactory3`, and where that does
     /// not answer `kResultOk` for the index, with `getClassInfo2` and then `getClassInfo`, as the SDK does.
@@ -434,16 +435,21 @@ impl<'m> Factory<'m> {
     pub fn class_infos(&self) -> Result<ClassInfos<'_, 'm>, Error> {
         // SAFETY: a plain query.
         let count = unsafe { self.factory.countClasses() };
-        let Ok(len) = usize::try_from(count) else {
+        if count < 0 {
             return Err(malformed(
                 Call::ClassInfo,
                 "the factory counted a negative number of classes",
             ));
-        };
+        }
+        let count = checked_count(
+            count.into(),
+            MAX_ITEMS,
+            "the factory counted more classes than a host lists",
+        );
         let vendor = self.info()?.vendor;
         Ok(ClassInfos::new(
             Call::ClassInfo,
-            Ok(len),
+            count,
             ClassSource {
                 factory: self,
                 vendor,

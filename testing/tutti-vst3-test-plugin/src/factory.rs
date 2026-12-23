@@ -1,6 +1,7 @@
 //! The plugin factory: four classes, `IPluginFactory3`, and the compatibility class's object.
 
 use std::ffi::{CStr, c_char, c_void};
+use std::sync::atomic::{AtomicI32, Ordering};
 
 use tutti_vst3_sys::Steinberg::PClassInfo_::ClassCardinality_::kManyInstances;
 use tutti_vst3_sys::Steinberg::PFactoryInfo_::FactoryFlags_::kUnicode;
@@ -25,6 +26,15 @@ use crate::object::{Info, factory_host_set};
 use crate::record::{kind, push, role};
 use crate::state::{FACTORIES_ALIVE, fault, next_seq};
 use crate::text::{fill_c, fill_w, utf16};
+
+/// What `countClasses` answers instead of 4 when not 0.
+static CLASS_COUNT: AtomicI32 = AtomicI32::new(0);
+
+/// Makes `countClasses` answer `count`; 0 gives the factory's own again.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_class_count(count: i32) {
+    CLASS_COUNT.store(count, Ordering::SeqCst);
+}
 
 const VENDOR: &str = "Tutti Test Vendor";
 const URL: &str = "https://example.invalid/tutti-test";
@@ -140,7 +150,10 @@ impl IPluginFactoryTrait for Factory {
         let n = if fault(crate::state::fault::NEGATIVE_COUNT) {
             -1
         } else {
-            4
+            match CLASS_COUNT.load(Ordering::SeqCst) {
+                0 => 4,
+                count => count,
+            }
         };
         push(kind::FACTORY_COUNT, i64::from(n), 0, 0, next_seq(), 0.0);
         n
