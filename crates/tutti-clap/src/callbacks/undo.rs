@@ -85,7 +85,6 @@ unsafe extern "C" fn set_wants_context_updates(host: *const clap_host, subscribe
     if let Some(block) = unsafe { block(host) } {
         block
             .host_state
-            .drafts
             .undo_subscribed
             .store(subscribed, Ordering::Release);
     }

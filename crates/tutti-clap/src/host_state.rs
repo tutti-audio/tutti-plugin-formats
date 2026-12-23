@@ -9,17 +9,12 @@ mod panics;
 mod refused;
 mod threads;
 
-#[cfg(feature = "unstable-drafts")]
-mod drafts;
-
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadId;
 
 pub(crate) use created_gui::{CreatedGui, GuiKind};
-#[cfg(feature = "unstable-drafts")]
-pub(crate) use drafts::Drafts;
 pub(crate) use lost::LostRequests;
 #[cfg(feature = "unstable-drafts")]
 pub(crate) use notices::FLUSH_EVENTS;
@@ -53,8 +48,9 @@ pub(crate) struct HostState {
     /// The audio ports switched off, between activations.
     pub(crate) ports_off: Mutex<PortsOff>,
     pub(crate) gui: CreatedGui,
+    /// Whether the plugin subscribed to the host's undo context (`undo.set_wants_context_updates`).
     #[cfg(feature = "unstable-drafts")]
-    pub(crate) drafts: Drafts,
+    pub(crate) undo_subscribed: AtomicBool,
     /// The background jobs of the instance, which the host's `background_progress` answers for.
     #[cfg(feature = "unstable-drafts")]
     pub(crate) jobs: Jobs,
@@ -88,7 +84,7 @@ impl HostState {
             ports_off: Mutex::new_initialized(PortsOff::default()),
             gui: CreatedGui::new(),
             #[cfg(feature = "unstable-drafts")]
-            drafts: Drafts::new(),
+            undo_subscribed: AtomicBool::new(false),
             #[cfg(feature = "unstable-drafts")]
             jobs: Jobs::default(),
             #[cfg(feature = "unstable-drafts")]
