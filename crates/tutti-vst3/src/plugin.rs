@@ -565,7 +565,7 @@ impl Inner {
             self.handler
                 .raised
                 .lock()
-                .reset_edit_ids(&ids, host.edit_capacity);
+                .reset_edit_ids(&self.shared, &ids, host.edit_capacity);
             if let Some(handler) = self
                 .handler
                 .as_com_ref::<tutti_vst3_sys::Steinberg::Vst::IComponentHandler>()
@@ -958,13 +958,16 @@ impl<S: State> Plugin<S> {
     /// # let _ = drain::<tutti_vst3::Inactive>;
     /// ```
     pub fn host_events(&mut self) -> impl Iterator<Item = HostEvent> + '_ {
-        self.inner.shared.begin_drain();
         let inner = &self.inner;
+        inner.shared.begin_queue_drain();
         std::iter::from_fn(move || {
+            if !inner.shared.queued() {
+                return None;
+            }
             inner
                 .state
                 .with_main(&inner.shared, inner.main, |_| {
-                    inner.handler.raised.lock().pop_command()
+                    inner.handler.raised.lock().pop_command(&inner.shared)
                 })
                 .flatten()
         })
@@ -992,14 +995,16 @@ impl<S: State> Plugin<S> {
     /// # let _ = forward::<tutti_vst3::Inactive>;
     /// ```
     pub fn take_edits(&mut self) -> Edits<'_> {
-        self.inner.shared.begin_drain();
         let inner = &self.inner;
-        let items = inner
-            .state
-            .with_main(&inner.shared, inner.main, |_| {
-                inner.handler.raised.lock().take_edits()
-            })
-            .unwrap_or_default();
+        let mut items = Vec::new();
+        if inner.shared.begin_queue_drain() {
+            items = inner
+                .state
+                .with_main(&inner.shared, inner.main, |_| {
+                    inner.handler.raised.lock().take_edits(&inner.shared)
+                })
+                .unwrap_or_default();
+        }
         Edits {
             items: items.into_iter(),
             _plugin: PhantomData,

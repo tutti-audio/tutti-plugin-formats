@@ -7,8 +7,15 @@
 //! - the taker clears `wake_pending`, fences, then reads the words.
 //!
 //! Either the raiser's claim finds the flag still set (the taker has not cleared it yet, and reads the bits
-//! after), or the taker's reads find the bits: a bit is never lost with no wake coming for it. The `loom_`
-//! tests here check every interleaving of the shipped code (one raiser, two raisers, a latest-value word); the role's holder token (`role_token.rs`) has its own, under the same cfg flag.
+//! after), or the taker's reads find the bits: a bit is never lost with no wake coming for it.
+//!
+//! What is queued apart from the words (the commands and edits, under their own lock) is flagged in `queued`, which
+//! the queue's writers set under that lock. A drain with no wake pending and nothing flagged has nothing to clear and
+//! nothing to read, so it takes no lock and writes nothing. It fences before it reads the two flags: a raise it does
+//! not see gets a wake after it, and what was queued before the drain it does see.
+//!
+//! The `loom_` tests here check every interleaving of the shipped code (one raiser, two raisers, a latest-value word,
+//! a queue); the role's holder token (`role_token.rs`) has its own, under the same cfg flag.
 
 use sync::{AtomicBool, AtomicU32, Ordering, fence};
 
@@ -23,6 +30,8 @@ mod sync {
 pub(crate) struct Notifier<const N: usize> {
     words: [AtomicU32; N],
     wake_pending: AtomicBool,
+    /// Whether the queue beside the words holds anything.
+    queued: AtomicBool,
 }
 
 impl<const N: usize> Notifier<N> {
@@ -30,6 +39,7 @@ impl<const N: usize> Notifier<N> {
         Self {
             words: std::array::from_fn(|_| AtomicU32::new(0)),
             wake_pending: AtomicBool::new(false),
+            queued: AtomicBool::new(false),
         }
     }
 
@@ -59,6 +69,30 @@ impl<const N: usize> Notifier<N> {
         fence(Ordering::SeqCst);
     }
 
+    /// Records whether the queue holds anything: the caller has the queue's lock.
+    pub(crate) fn set_queued(&self, queued: bool) {
+        // Relaxed: the queue's lock orders the writers, and a reader that needs this value is ordered after it, by
+        // that lock, by program order, or by the fences of a raise and a drain.
+        self.queued.store(queued, Ordering::Relaxed);
+    }
+
+    /// Whether the queue holds anything. A raise that is not seen here wakes the app, or already has.
+    pub(crate) fn queued(&self) -> bool {
+        self.queued.load(Ordering::Relaxed)
+    }
+
+    /// Starts a drain of the queue: [`begin_take`](Self::begin_take) when a wake is pending, and whether there is
+    /// anything queued to read.
+    pub(crate) fn begin_queue_take(&self) -> bool {
+        // Pairs with `wake_due`'s fence: a raiser whose claim this load misses claims after it and wakes. With no
+        // claim seen there is no flag to clear.
+        fence(Ordering::SeqCst);
+        if self.wake_pending.load(Ordering::Relaxed) {
+            self.begin_take();
+        }
+        self.queued()
+    }
+
     /// Takes word `index`, cleared.
     pub(crate) fn take_word(&self, index: usize) -> u32 {
         self.words[index].swap(0, Ordering::Acquire)
@@ -67,7 +101,7 @@ impl<const N: usize> Notifier<N> {
 
 #[cfg(all(test, loom))]
 mod tests {
-    use loom::sync::Arc;
+    use loom::sync::{Arc, Mutex};
     use loom::thread;
 
     use super::*;
@@ -143,6 +177,64 @@ mod tests {
                 (1..=2).contains(&wakes),
                 "a wake for the first raise, one more at most after a take"
             );
+        });
+    }
+
+    /// Two raisers of a queued item while the app drains, then drains again when it is woken: no item is lost, and
+    /// whatever the first drain leaves was given a wake.
+    #[test]
+    fn loom_queue_drain() {
+        loom::model(|| {
+            let notifier = Arc::new(Notifier::<1>::new());
+            let queue = Arc::new(Mutex::new(0u32));
+            let raiser = |bit: u32| {
+                let (notifier, queue) = (Arc::clone(&notifier), Arc::clone(&queue));
+                thread::spawn(move || {
+                    {
+                        let mut queue = queue.lock().unwrap();
+                        *queue |= bit;
+                        notifier.set_queued(true);
+                    }
+                    notifier.wake_due()
+                })
+            };
+            let drain = |notifier: &Notifier<1>, queue: &Mutex<u32>| {
+                if !notifier.begin_queue_take() {
+                    return 0;
+                }
+                let mut queue = queue.lock().unwrap();
+                notifier.set_queued(false);
+                std::mem::take(&mut *queue)
+            };
+            let first = raiser(1);
+            let second = raiser(2);
+            let taken = drain(&notifier, &queue);
+            let wakes = usize::from(first.join().unwrap()) + usize::from(second.join().unwrap());
+            if taken != 3 {
+                assert!(wakes >= 1, "what is left has a wake coming");
+            }
+            assert_eq!(taken | drain(&notifier, &queue), 3, "no item is lost");
+        });
+    }
+
+    /// A raise that happens before a drain is read by it, with the wake claimed or not.
+    #[test]
+    fn loom_queue_drain_after_a_raise() {
+        loom::model(|| {
+            let notifier = Arc::new(Notifier::<1>::new());
+            let queue = Arc::new(Mutex::new(0u32));
+            assert!(!notifier.begin_queue_take(), "nothing yet");
+            let raiser = {
+                let (notifier, queue) = (Arc::clone(&notifier), Arc::clone(&queue));
+                thread::spawn(move || {
+                    let mut queue = queue.lock().unwrap();
+                    *queue = 1;
+                    notifier.set_queued(true);
+                })
+            };
+            raiser.join().unwrap();
+            assert!(notifier.begin_queue_take(), "the raise is seen");
+            assert_eq!(*queue.lock().unwrap(), 1);
         });
     }
 

@@ -964,7 +964,7 @@ impl Raised {
     }
 
     /// Replaces the edit carrier's table with `ids`, sorted, and `slack` spare slots.
-    pub(crate) fn reset_edit_ids(&mut self, ids: &[u32], slack: usize) {
+    pub(crate) fn reset_edit_ids(&mut self, shared: &Shared, ids: &[u32], slack: usize) {
         let limit = ids.len() + slack;
         let mut table = Vec::with_capacity(limit);
         table.extend_from_slice(ids);
@@ -974,6 +974,12 @@ impl Raised {
         self.edit_values = values;
         self.edit_limit = limit;
         self.edited = Vec::with_capacity(limit);
+        self.flag(shared);
+    }
+
+    /// Records whether anything is queued, after a change.
+    fn flag(&self, shared: &Shared) {
+        shared.set_queued(!self.commands.is_empty() || !self.edited.is_empty());
     }
 
     /// Queues `event`, or counts it lost. The end of a span goes the way of its start: taken past the limit when the
@@ -991,6 +997,7 @@ impl Raised {
         };
         if takes {
             self.commands.push_back(event);
+            self.flag(shared);
         } else {
             shared.commands_lost.add(Losses::lost(1));
         }
@@ -1017,6 +1024,7 @@ impl Raised {
         };
         if first {
             self.edited.push(id);
+            self.flag(shared);
         }
         true
     }
@@ -1028,14 +1036,16 @@ impl Raised {
     }
 
     /// The oldest queued command, removed from the queue.
-    pub(crate) fn pop_command(&mut self) -> Option<HostEvent> {
+    pub(crate) fn pop_command(&mut self, shared: &Shared) -> Option<HostEvent> {
         self.reads += 1;
-        self.commands.pop_front()
+        let command = self.commands.pop_front();
+        self.flag(shared);
+        command
     }
 
     /// The ready edits since the last take, as `(id, value)` in id order, cleared. The others wait for the commands
     /// before them, which the next [`pop_command`](Self::pop_command) gives.
-    pub(crate) fn take_edits(&mut self) -> Vec<(u32, f64)> {
+    pub(crate) fn take_edits(&mut self, shared: &Shared) -> Vec<(u32, f64)> {
         let mut out = Vec::with_capacity(self.edited.len());
         self.edited.sort_unstable();
         self.edited.retain(|&id| {
@@ -1051,6 +1061,7 @@ impl Raised {
             }
         });
         self.reads += 1;
+        self.flag(shared);
         out
     }
 }

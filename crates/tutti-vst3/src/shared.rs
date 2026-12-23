@@ -247,6 +247,22 @@ impl Shared {
         self.notifier.wake_due()
     }
 
+    /// Records whether commands or edits are queued: the caller has their lock.
+    pub(crate) fn set_queued(&self, queued: bool) {
+        self.notifier.set_queued(queued);
+    }
+
+    /// Whether commands or edits are queued.
+    pub(crate) fn queued(&self) -> bool {
+        self.notifier.queued()
+    }
+
+    /// [`begin_drain`](Self::begin_drain) for the commands and edits, and whether any are queued. It writes nothing
+    /// when there is nothing to take.
+    pub(crate) fn begin_queue_drain(&self) -> bool {
+        self.notifier.begin_queue_take()
+    }
+
     /// Starts a drain: the next raise wakes the app again.
     pub(crate) fn begin_drain(&self) {
         self.notifier.begin_take();
