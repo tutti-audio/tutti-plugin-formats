@@ -41,6 +41,61 @@ pub(super) fn read_param_ids(controller: &ComPtr<IEditController>) -> Result<Vec
     Ok(ids)
 }
 
+/// `setIoMode`: a plugin that does not implement it takes the mode as told.
+fn set_io_mode(component: &ComPtr<IComponent>, mode: IoMode) -> Result<(), Error> {
+    let raw = match mode {
+        IoMode::Simple => 0,
+        IoMode::Advanced => 1,
+        IoMode::OfflineProcessing => 2,
+    };
+    // SAFETY: `[UI-thread & Created]`.
+    let r = unsafe { component.setIoMode(raw) };
+    crate::tresult::ok_or_not_implemented(Call::SetIoMode, r, "the plugin refused the io mode")
+        .map_err(|e| e.in_call(Call::CreatePlugin).with_tresult(r))
+}
+
+fn offers_data_exchange(host: &Host) -> bool {
+    host.extensions
+        .contains(crate::host::HostExtensions::DATA_EXCHANGE)
+}
+
+/// The context object `initialize` is given. It offers data exchange only when the host does.
+fn host_context(
+    host: &Host,
+    host_state: &Arc<HostState>,
+    exchange: &Arc<Exchange>,
+    #[cfg(target_os = "linux")] run: Option<
+        std::rc::Rc<std::cell::RefCell<crate::ext::run_loop::Tables>>,
+    >,
+) -> Box<dyn ContextObject> {
+    #[cfg(target_os = "linux")]
+    let registrar = || {
+        run.map(|tables| crate::ext::run_loop::Registrar {
+            tables,
+            owner: crate::ext::run_loop::Owner::Context,
+        })
+    };
+    if offers_data_exchange(host) {
+        Box::new(ComWrapper::new(HostContext::<WithExchange>::new(
+            Arc::clone(host_state),
+            host.name.clone(),
+            host.extensions,
+            Arc::clone(exchange),
+            #[cfg(target_os = "linux")]
+            registrar(),
+        )))
+    } else {
+        Box::new(ComWrapper::new(HostContext::<Plain>::new(
+            Arc::clone(host_state),
+            host.name.clone(),
+            host.extensions,
+            Arc::clone(exchange),
+            #[cfg(target_os = "linux")]
+            registrar(),
+        )))
+    }
+}
+
 /// Creates the plugin of `class`: see [`Factory::create_plugin`].
 pub(crate) fn create(
     factory: &Factory<'_>,
@@ -76,15 +131,7 @@ pub(crate) fn create(
         .cast::<IPluginBase>()
         .ok_or_else(|| creating(ErrorKind::Unsupported, "the component has no IPluginBase"))?;
     if let Some(mode) = io_mode {
-        let raw = match mode {
-            IoMode::Simple => 0,
-            IoMode::Advanced => 1,
-            IoMode::OfflineProcessing => 2,
-        };
-        // SAFETY: `[UI-thread & Created]`.
-        let r = unsafe { component.setIoMode(raw) };
-        crate::tresult::ok_or_not_implemented(Call::SetIoMode, r, "the plugin refused the io mode")
-            .map_err(|e| e.in_call(Call::CreatePlugin).with_tresult(r))?;
+        set_io_mode(&component, mode)?;
     }
 
     // `getControllerClassId` is `[UI-thread & Created]`: after `setIoMode`, before `initialize`. Only
@@ -105,39 +152,18 @@ pub(crate) fn create(
     let run_offered = host
         .extensions
         .contains(crate::host::HostExtensions::RUN_LOOP);
-    let offered = host
-        .extensions
-        .contains(crate::host::HostExtensions::DATA_EXCHANGE);
     let exchange = Arc::new(Exchange::new(
         Arc::clone(&host_state),
         factory.main.thread(),
-        offered.then_some(host.data_exchange_limit),
+        offers_data_exchange(host).then_some(host.data_exchange_limit),
     ));
-    let context: Box<dyn ContextObject> = if offered {
-        Box::new(ComWrapper::new(HostContext::<WithExchange>::new(
-            Arc::clone(&host_state),
-            host.name.clone(),
-            host.extensions,
-            Arc::clone(&exchange),
-            #[cfg(target_os = "linux")]
-            run_offered.then(|| crate::ext::run_loop::Registrar {
-                tables: std::rc::Rc::clone(&run),
-                owner: crate::ext::run_loop::Owner::Context,
-            }),
-        )))
-    } else {
-        Box::new(ComWrapper::new(HostContext::<Plain>::new(
-            Arc::clone(&host_state),
-            host.name.clone(),
-            host.extensions,
-            Arc::clone(&exchange),
-            #[cfg(target_os = "linux")]
-            run_offered.then(|| crate::ext::run_loop::Registrar {
-                tables: std::rc::Rc::clone(&run),
-                owner: crate::ext::run_loop::Owner::Context,
-            }),
-        )))
-    };
+    let context = host_context(
+        host,
+        &host_state,
+        &exchange,
+        #[cfg(target_os = "linux")]
+        run_offered.then(|| std::rc::Rc::clone(&run)),
+    );
     let handler = ComWrapper::new(Handler::new(
         Arc::clone(&host_state),
         host.extensions,

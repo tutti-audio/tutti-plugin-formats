@@ -92,6 +92,69 @@ pub(super) struct Configured {
     pub(super) width: FloatWidth,
 }
 
+/// Refuses a capacity beyond what the binding reserves.
+fn check_capacity(capacity: BlockCapacity) -> Result<(), Error> {
+    if capacity.events.count > (1 << 20)
+        || capacity.events.raw_bytes > (1 << 30)
+        || capacity.changes.queues > (1 << 16)
+        || capacity.changes.points > (1 << 20)
+    {
+        return Err(Error::new(
+            Call::Activate,
+            ErrorKind::InvalidInput,
+            "a capacity is beyond what the binding reserves",
+        ));
+    }
+    Ok(())
+}
+
+impl Tables {
+    /// The tables for the buses of `layout` and blocks of up to `block` frames.
+    fn new(layout: &Layout, block: usize) -> Self {
+        type Ptrs = Box<[Box<[*mut std::ffi::c_void]>]>;
+        let table = |channels: &[u32]| -> (Box<[AudioBusBuffers]>, Ptrs) {
+            let ptrs: Ptrs = channels
+                .iter()
+                .map(|&c| vec![std::ptr::null_mut(); (c as usize).max(1)].into_boxed_slice())
+                .collect();
+            let buffers = ptrs
+                .iter()
+                .map(|p| AudioBusBuffers {
+                    numChannels: 0,
+                    silenceFlags: 0,
+                    __field0: AudioBusBuffers__type0 {
+                        channelBuffers32: p.as_ptr().cast_mut().cast(),
+                    },
+                })
+                .collect();
+            (buffers, ptrs)
+        };
+        let (inputs, in_ptrs) = table(&layout.audio_in);
+        let (outputs, out_ptrs) = table(&layout.audio_out);
+        // The buffers of the inactive buses: zeroed, sized for the largest block of either sample type.
+        let any_inactive_in = layout.active_in.iter().any(|a| !a);
+        let silent_in = vec![0u64; if any_inactive_in { block } else { 0 }].into_boxed_slice();
+        let silent_out = layout
+            .audio_out
+            .iter()
+            .zip(&layout.active_out)
+            .map(|(&channels, &active)| {
+                (0..if active { 0 } else { channels })
+                    .map(|_| vec![0u64; block].into_boxed_slice())
+                    .collect::<Box<[_]>>()
+            })
+            .collect::<Box<[_]>>();
+        Self {
+            inputs,
+            outputs,
+            in_ptrs,
+            out_ptrs,
+            silent_in,
+            silent_out,
+        }
+    }
+}
+
 impl Inner {
     pub(super) fn can_process(&self, width: FloatWidth) -> bool {
         let size = match width {
@@ -181,19 +244,8 @@ impl Inner {
         let configured = self
             .configured
             .expect("a set up plugin has its configuration");
-        let too_large = |capacity: BlockCapacity| {
-            capacity.events.count > (1 << 20)
-                || capacity.events.raw_bytes > (1 << 30)
-                || capacity.changes.queues > (1 << 16)
-                || capacity.changes.points > (1 << 20)
-        };
-        if too_large(input) || too_large(output) {
-            return Err(Error::new(
-                op,
-                ErrorKind::InvalidInput,
-                "a capacity is beyond what the binding reserves",
-            ));
-        }
+        check_capacity(input)?;
+        check_capacity(output)?;
         let layout = self.read_layout()?;
         let params = match &self.controller {
             Some(c) => read_param_ids(&c.ptr)?,
@@ -206,40 +258,7 @@ impl Inner {
             &layout.event_in,
             &layout.event_out,
         );
-        type Ptrs = Box<[Box<[*mut std::ffi::c_void]>]>;
-        let table = |channels: &[u32]| -> (Box<[AudioBusBuffers]>, Ptrs) {
-            let ptrs: Ptrs = channels
-                .iter()
-                .map(|&c| vec![std::ptr::null_mut(); (c as usize).max(1)].into_boxed_slice())
-                .collect();
-            let buffers = ptrs
-                .iter()
-                .map(|p| AudioBusBuffers {
-                    numChannels: 0,
-                    silenceFlags: 0,
-                    __field0: AudioBusBuffers__type0 {
-                        channelBuffers32: p.as_ptr().cast_mut().cast(),
-                    },
-                })
-                .collect();
-            (buffers, ptrs)
-        };
-        let (inputs, in_ptrs) = table(&layout.audio_in);
-        let (outputs, out_ptrs) = table(&layout.audio_out);
-        // The buffers of the inactive buses: zeroed, sized for the largest block of either sample type.
-        let block = configured.setup.max_block.get();
-        let any_inactive_in = layout.active_in.iter().any(|a| !a);
-        let silent_in = vec![0u64; if any_inactive_in { block } else { 0 }].into_boxed_slice();
-        let silent_out = layout
-            .audio_out
-            .iter()
-            .zip(&layout.active_out)
-            .map(|(&channels, &active)| {
-                (0..if active { 0 } else { channels })
-                    .map(|_| vec![0u64; block].into_boxed_slice())
-                    .collect::<Box<[_]>>()
-            })
-            .collect::<Box<[_]>>();
+        let tables = Tables::new(&layout, configured.setup.max_block.get());
         let sends_system_time = self
             .context_requirements()
             .is_none_or(|needs| needs.contains(ContextRequirements::SYSTEM_TIME));
@@ -267,14 +286,7 @@ impl Inner {
                 processing: false,
                 last_system_time: None,
                 scratch,
-                tables: Tables {
-                    inputs,
-                    outputs,
-                    in_ptrs,
-                    out_ptrs,
-                    silent_in,
-                    silent_out,
-                },
+                tables,
             }),
             layout: layout.clone(),
             parked: MainThreadCell::new(self.host_state.threads.main),
