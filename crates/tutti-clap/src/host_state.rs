@@ -2,7 +2,6 @@
 //!
 //! It holds no app-supplied closure or trait object, so dropping it on the audio thread runs no app code.
 
-use std::mem;
 #[cfg(feature = "unstable-drafts")]
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -11,7 +10,7 @@ use clap_sys::plugin::clap_plugin;
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::{MainThreadId, current_thread_id};
 use tutti_rt_metrics::SharedCounter;
-use tutti_rt_panic::{PanicCounter, Payload};
+use tutti_rt_panic::{PanicCounter, Payload, PayloadBin};
 use tutti_rt_request_flags::{AtomicRequestFlags, RequestFlag, RequestFlags};
 use tutti_rt_scope::RealtimeScope;
 
@@ -84,9 +83,6 @@ pub(crate) const GUI_FLOATING: u8 = 2;
 const SIZE_PRESENT: u64 = 1 << 62;
 /// The largest side a packed size holds.
 pub(crate) const SIZE_SIDE_MAX: u32 = i32::MAX as u32;
-
-/// How many caught panic payloads wait for the main thread to free them.
-const RING: usize = 4;
 
 pub(crate) struct HostState {
     pub(crate) id: InstanceId,
@@ -162,7 +158,7 @@ pub(crate) struct HostState {
     /// Main-thread callbacks refused because the app (or a re-entrant call) held the state they need.
     borrowed: SharedCounter<u64>,
     /// Payloads caught on a realtime thread, which must not free them there.
-    ring: [Mutex<Option<Payload>>; RING],
+    bin: PayloadBin,
 }
 
 // For the views that borrow it: the instance, not its counters.
@@ -220,7 +216,7 @@ impl HostState {
             borrowed: SharedCounter::new(),
             guard: PanicCounter::new(panics.clone()),
             panics,
-            ring: std::array::from_fn(|_| Mutex::new_initialized(None)),
+            bin: PayloadBin::new(),
         }
     }
 
@@ -291,27 +287,14 @@ impl HostState {
     fn dispose(&self, payload: Payload, park: bool) {
         if !park && !self.is_realtime() {
             drop(payload);
-            return;
+        } else {
+            self.bin.put(payload);
         }
-        let mut payload = Some(payload);
-        for slot in &self.ring {
-            if let Some(mut held) = slot.try_lock()
-                && held.is_none()
-            {
-                *held = payload.take();
-                return;
-            }
-        }
-        // The ring is full: leaking one payload is the price of never freeing here.
-        mem::forget(payload);
     }
 
     /// Frees the payloads caught on realtime threads; call on a thread where freeing is allowed.
     pub(crate) fn drain_panics(&self) {
-        for slot in &self.ring {
-            let taken = slot.lock().take();
-            drop(taken);
-        }
+        self.bin.clear();
     }
 
     /// The audio side's running totals: refused `[audio-thread]` callbacks, then panics.
@@ -760,12 +743,12 @@ mod tests {
     }
 
     #[test]
-    fn more_panics_than_the_ring_holds_are_never_freed_on_a_realtime_thread_and_never_wait() {
+    fn more_panics_than_the_bin_holds_are_never_freed_on_a_realtime_thread_and_never_wait() {
         std::panic::set_hook(Box::new(|_| {}));
         // SAFETY: the test is the main thread of its own `HostState`.
         let main = unsafe { MainThreadMarker::new_unchecked() }.thread();
         let host_state = HostState::new(InstanceId::next(), main, tutti_rt_log::channel(0).0);
-        let panics = RING + 2;
+        let panics = PayloadBin::CAPACITY + 2;
         let during = frees_during(|| {
             let _scope = RealtimeScope::enter();
             for _ in 0..panics {
@@ -781,8 +764,9 @@ mod tests {
         );
         let drained = frees_during(|| host_state.drain_panics());
         assert_eq!(
-            drained, RING as u64,
-            "the ring held its capacity of payloads; the rest were forgotten"
+            drained,
+            PayloadBin::CAPACITY as u64,
+            "the bin held its capacity of payloads; the rest were forgotten"
         );
     }
 }
