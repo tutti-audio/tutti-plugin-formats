@@ -100,7 +100,7 @@ fn list(path: &str) -> Result<(), tutti_clap::Error> {
     };
     for descriptor in factory.descriptors() {
         let descriptor = descriptor?;
-        let kind = if descriptor.features.iter().any(|f| f == plugin_feature::INSTRUMENT) {
+        let kind = if descriptor.has_feature(plugin_feature::INSTRUMENT) {
             "instrument"
         } else {
             "other"
@@ -543,17 +543,13 @@ exactly, in lowercase. The strings are also what a preset's
 
 Match the type of a descriptor's plugin:
 
-```
-use tutti_clap::plugin_feature;
+```no_run
+use tutti_clap::{Descriptor, plugin_feature};
 
-fn has(features: &[String], wanted: &str) -> bool {
-    features.iter().any(|f| f == wanted)
+fn is_stereo_instrument(descriptor: &Descriptor) -> bool {
+    descriptor.has_feature(plugin_feature::INSTRUMENT) && descriptor.has_feature(plugin_feature::STEREO)
 }
-
-let features = ["instrument".to_string(), "synthesizer".to_string(), "stereo".to_string()];
-assert!(has(&features, plugin_feature::INSTRUMENT));
-assert!(has(&features, plugin_feature::STEREO));
-assert!(!has(&features, plugin_feature::AUDIO_EFFECT));
+# let _ = is_stereo_instrument;
 ```
 
 ## Ids

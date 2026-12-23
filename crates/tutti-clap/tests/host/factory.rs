@@ -27,6 +27,9 @@ fn the_factory_lists_the_plugins_with_their_descriptors() {
             .iter()
             .any(|f| f == plugin_feature::STEREO)
     );
+    assert!(instrument.has_feature(&instrument.features[0]));
+    assert!(!instrument.has_feature(&instrument.features[0].to_uppercase()));
+    assert!(!instrument.has_feature(tutti_clap::plugin_feature::AUDIO_EFFECT));
     let effect = descriptors.next().unwrap().unwrap();
     assert_eq!(descriptors.len(), 1);
     assert_eq!(effect.id, EFFECT);

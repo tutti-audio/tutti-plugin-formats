@@ -134,6 +134,29 @@ pub struct Descriptor {
     pub features: Vec<String>,
 }
 
+impl Descriptor {
+    /// Whether the plugin lists the feature `name`, compared exactly.
+    ///
+    /// ```no_run
+    /// use tutti_clap::{Entry, plugin_feature};
+    ///
+    /// # fn demo() -> Result<(), Box<dyn std::error::Error>> {
+    /// let entry = Entry::open("/usr/lib/clap/example.clap")?;
+    /// let factory = entry.plugin_factory().ok_or("no plugins")?;
+    /// let effects = factory
+    ///     .descriptors()
+    ///     .filter_map(Result::ok)
+    ///     .filter(|d| d.has_feature(plugin_feature::AUDIO_EFFECT));
+    /// # let _ = effects;
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn has_feature(&self, name: &str) -> bool {
+        self.features.iter().any(|f| f == name)
+    }
+}
+
 impl fmt::Display for Descriptor {
     /// `name (id) version`, or `name (id)` when the plugin gave no version: what a host prints first.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

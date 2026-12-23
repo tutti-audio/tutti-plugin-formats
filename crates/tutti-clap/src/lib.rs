@@ -63,7 +63,7 @@
 //! let descriptor = factory
 //!     .descriptors()
 //!     .filter_map(Result::ok)
-//!     .find(|d| d.features.iter().any(|f| f == plugin_feature::AUDIO_EFFECT))
+//!     .find(|d| d.has_feature(plugin_feature::AUDIO_EFFECT))
 //!     .ok_or("no audio effect")?;
 //!
 //! // 3. Make a host (on the main thread: the marker is the proof) and create the plugin with it.

@@ -1192,6 +1192,99 @@ impl Transport {
             chord: None,
         }
     }
+
+    /// The transport at `samples` samples of project time.
+    #[must_use]
+    pub const fn with_project_time_samples(mut self, samples: i64) -> Self {
+        self.project_time_samples = samples;
+        self
+    }
+
+    /// The transport with `playing` set.
+    ///
+    /// ```
+    /// use tutti_units::Bpm;
+    /// use tutti_vst3::Transport;
+    ///
+    /// let tempo = Bpm::new(120.0).unwrap();
+    /// let transport = Transport::new().with_playing(true).with_tempo(tempo);
+    /// assert_eq!((transport.playing, transport.tempo), (true, Some(tempo)));
+    /// ```
+    #[must_use]
+    pub const fn with_playing(mut self, playing: bool) -> Self {
+        self.playing = playing;
+        self
+    }
+
+    /// The transport with `cycle_active` set.
+    #[must_use]
+    pub const fn with_cycle_active(mut self, cycle_active: bool) -> Self {
+        self.cycle_active = cycle_active;
+        self
+    }
+
+    /// The transport with `recording` set.
+    #[must_use]
+    pub const fn with_recording(mut self, recording: bool) -> Self {
+        self.recording = recording;
+        self
+    }
+
+    /// The transport at `beat` quarter notes of project time.
+    #[must_use]
+    pub const fn with_project_time_music(mut self, beat: Beat) -> Self {
+        self.project_time_music = Some(beat);
+        self
+    }
+
+    /// The transport whose last bar starts at `beat` quarter notes.
+    #[must_use]
+    pub const fn with_bar_position(mut self, beat: Beat) -> Self {
+        self.bar_position = Some(beat);
+        self
+    }
+
+    /// The transport with the cycle's start and end.
+    #[must_use]
+    pub const fn with_cycle(mut self, cycle: LoopRange) -> Self {
+        self.cycle = Some(cycle);
+        self
+    }
+
+    /// The transport with `tempo` set.
+    #[must_use]
+    pub const fn with_tempo(mut self, tempo: Bpm) -> Self {
+        self.tempo = Some(tempo);
+        self
+    }
+
+    /// The transport with `time_signature` set.
+    #[must_use]
+    pub const fn with_time_signature(mut self, time_signature: TimeSignature) -> Self {
+        self.time_signature = Some(time_signature);
+        self
+    }
+
+    /// The transport with `smpte` set.
+    #[must_use]
+    pub const fn with_smpte(mut self, smpte: Smpte) -> Self {
+        self.smpte = Some(smpte);
+        self
+    }
+
+    /// The transport `samples` samples before the next MIDI clock (24 per quarter note).
+    #[must_use]
+    pub const fn with_clock(mut self, samples: i32) -> Self {
+        self.clock = Some(samples);
+        self
+    }
+
+    /// The transport with `chord` set.
+    #[must_use]
+    pub const fn with_chord(mut self, chord: TransportChord) -> Self {
+        self.chord = Some(chord);
+        self
+    }
 }
 
 #[allow(clippy::unnecessary_cast)] // the SDK's enum constants are `c_uint` on unix and `c_int` on Windows
