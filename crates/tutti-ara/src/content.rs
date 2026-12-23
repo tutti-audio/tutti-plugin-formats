@@ -703,7 +703,8 @@ impl DocumentController {
     /// [`NotFound`](ErrorKind::NotFound) for an object the controller does not hold,
     /// [`InvalidInput`](ErrorKind::InvalidInput) for a range that is not finite or has a negative duration,
     /// [`Refused`](ErrorKind::Refused) when the plug-in gave no reader, [`Malformed`](ErrorKind::Malformed)
-    /// for a negative event count, [`Busy`](ErrorKind::Busy) while a reader that was forgotten is open.
+    /// for an event count that is negative or above 1,048,576 (2^20), [`Busy`](ErrorKind::Busy) while a reader
+    /// that was forgotten is open.
     pub fn content_reader<E: ContentEvent, T: ContentTarget>(
         &mut self,
         availability: Availability<T, E>,
@@ -738,12 +739,15 @@ impl DocumentController {
         let (c, f) = callback!(record, COUNT, getContentReaderEventCount)?;
         // SAFETY: the plug-in's function with the reader it gave.
         let count = record.call(COUNT, || unsafe { f(c, from_raw(reader)) })?;
-        guard.count = usize::try_from(count).map_err(|_| {
-            Error::malformed(
-                COUNT,
-                format_args!("the plug-in answered the event count {count}"),
-            )
-        })?;
+        guard.count = usize::try_from(count)
+            .ok()
+            .filter(|&count| count <= MAX_ITEMS)
+            .ok_or_else(|| {
+                Error::malformed(
+                    COUNT,
+                    format_args!("the plug-in answered the event count {count}"),
+                )
+            })?;
         Ok(guard)
     }
 
@@ -840,6 +844,10 @@ impl DocumentController {
         })
     }
 }
+
+/// The most items of one list a host reads, whatever count a plug-in gives: a count above it is
+/// [`Malformed`](ErrorKind::Malformed).
+pub(crate) const MAX_ITEMS: usize = 1 << 20;
 
 /// The events of one content reader, in the order the plug-in gives them. Each item is the event or why it
 /// could not be read; the reader is destroyed when it is dropped.

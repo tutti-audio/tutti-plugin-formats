@@ -30,6 +30,7 @@ use std::marker::PhantomData;
 use tutti_ara_sys as sys;
 use tutti_clap::{Entry, Inactive, Main, Plugin};
 
+use crate::content::MAX_ITEMS;
 use crate::controller::DocumentController;
 use crate::error::{Error, ErrorKind};
 use crate::factory::{Companion, Factory};
@@ -143,15 +144,28 @@ impl AraFactories {
         unsafe { *self.factory }
     }
 
-    /// How many ARA factories the library lists.
+    /// How many ARA factories the library lists: 0 for a list with no `get_factory_count`, and for one that
+    /// counts above 1,048,576 (2^20).
     #[must_use]
     pub fn len(&self) -> usize {
+        self.count().map_or(0, |count| count as usize)
+    }
+
+    /// The library's count of its factories, refused above the most a host lists.
+    fn count(&self) -> Result<u32, Error> {
         let Some(count) = self.table().get_factory_count else {
-            return 0;
+            return Ok(0);
         };
         // SAFETY: the library's function with its own factory pointer; `get_factory_count` is
         // `[thread-safe]` by CLAP's convention for factories.
-        unsafe { count(self.factory) as usize }
+        let count = unsafe { count(self.factory) };
+        if count as usize > MAX_ITEMS {
+            return Err(Error::malformed(
+                FIND_FACTORY,
+                format_args!("the factory list counts {count} ARA factories"),
+            ));
+        }
+        Ok(count)
     }
 
     /// The ids of the CLAP plug-ins the list has a factory for, in the list's order.
@@ -168,8 +182,8 @@ impl AraFactories {
     ///
     /// # Errors
     ///
-    /// [`Malformed`](ErrorKind::Malformed) for a factory with no `get_plugin_id`, and for an id that is null or
-    /// not UTF-8.
+    /// [`Malformed`](ErrorKind::Malformed) for a factory with no `get_plugin_id`, for an id that is null or not
+    /// UTF-8, and for a count above 1,048,576 (2^20).
     pub fn plugin_ids(&self) -> Result<Vec<String>, Error> {
         let Some(get_id) = self.table().get_plugin_id else {
             return Err(Error::malformed(
@@ -177,8 +191,7 @@ impl AraFactories {
                 "the factory has no get_plugin_id",
             ));
         };
-        let count = u32::try_from(self.len()).unwrap_or(u32::MAX);
-        (0..count)
+        (0..self.count()?)
             .map(|index| {
                 // SAFETY: the library's function with its own factory pointer and an index below its count.
                 let id = unsafe { get_id(self.factory, index) };
@@ -240,8 +253,7 @@ impl AraFactories {
                 "the factory has no get_plugin_id",
             ));
         };
-        let count = u32::try_from(self.len()).unwrap_or(u32::MAX);
-        for index in 0..count {
+        for index in 0..self.count()? {
             // SAFETY: the library's function with its own factory pointer and an index below its count.
             let id = unsafe { get_id(self.factory, index) };
             if id.is_null() {

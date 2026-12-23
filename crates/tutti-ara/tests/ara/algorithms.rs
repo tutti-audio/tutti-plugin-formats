@@ -359,3 +359,14 @@ fn a_plug_in_without_the_licence_call_is_licensed_and_is_not_asked() {
     );
     assert!(log().is_empty(), "{:?}", log());
 }
+
+#[test]
+fn an_algorithm_count_above_what_a_host_reads_is_malformed() {
+    for count in [(1 << 20) + 1, i32::MAX] {
+        let plug = plug();
+        let (_init, mut controller) = graph(&plug, services());
+        configure(&mut controller, &format!("algorithms {count}\n"));
+        let error = controller.processing_algorithms().unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
+    }
+}

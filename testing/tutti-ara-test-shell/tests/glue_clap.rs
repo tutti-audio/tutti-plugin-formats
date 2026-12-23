@@ -638,3 +638,21 @@ fn a_callback_from_inside_a_process_call_is_a_render_thread_call_without_the_app
         "a main-thread call is not marked"
     );
 }
+
+#[test]
+fn a_factory_count_above_what_a_host_lists_is_malformed() {
+    let rig = Rig::new();
+    let list = list(&rig);
+    // -1 is CLAP's `UINT32_MAX`.
+    for claimed in [(1 << 20) + 1, -1] {
+        rig.doors.set(b"ara_shell_set_factory_count\0", claimed);
+        assert_eq!((list.len(), list.is_empty()), (0, true));
+        let errors = [
+            list.plugin_ids().unwrap_err(),
+            list.for_plugin(PLUGIN_ID).unwrap_err(),
+        ];
+        for error in errors {
+            assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
+        }
+    }
+}

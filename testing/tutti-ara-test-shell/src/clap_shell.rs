@@ -74,7 +74,10 @@ fn answers(id: &CStr, final_id: &CStr, compat_id: &CStr) -> bool {
 // ---- the ARA factory ----
 
 unsafe extern "C" fn factory_count(_: *const clap_ara_factory) -> u32 {
-    1
+    match doors::factory_count() {
+        0 => 1,
+        count => count.cast_unsigned(),
+    }
 }
 
 unsafe extern "C" fn factory_get(_: *const clap_ara_factory, index: u32) -> *const ARAFactory {

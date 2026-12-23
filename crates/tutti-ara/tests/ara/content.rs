@@ -354,3 +354,34 @@ fn a_plug_in_without_the_preserving_call_is_malformed() {
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
 }
+
+/// The plug-in with one source that claims `count` notes.
+fn claiming(count: i32) -> (Plug, tutti_ara::Initialized, tutti_ara::DocumentController) {
+    let plug = plug();
+    let (init, mut controller) = graph(&plug, services());
+    configure(
+        &mut controller,
+        &format!("content source 1 10 1 2 {count} -1 0\n"),
+    );
+    unsafe { ara_test_log_clear() };
+    (plug, init, controller)
+}
+
+#[test]
+fn an_event_count_above_what_a_host_reads_is_malformed_and_the_reader_is_destroyed() {
+    for count in [(1 << 20) + 1, i32::MAX] {
+        let (_plug, _init, mut controller) = claiming(count);
+        let availability = controller.content::<Note, _>(SOURCE).unwrap().unwrap();
+        let error = controller.content_reader(availability, None).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
+        assert_eq!(lines("destroyContentReader").len(), 1);
+    }
+}
+
+#[test]
+fn an_event_count_of_the_most_a_host_reads_is_read() {
+    let (_plug, _init, mut controller) = claiming(1 << 20);
+    let availability = controller.content::<Note, _>(SOURCE).unwrap().unwrap();
+    let reader = controller.content_reader(availability, None).unwrap();
+    assert_eq!(reader.len(), 1 << 20);
+}

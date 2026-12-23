@@ -2,6 +2,7 @@ use std::ffi::c_char;
 
 use tutti_ara_sys as sys;
 
+use crate::content::MAX_ITEMS;
 use crate::controller::{DocumentController, Edit};
 use crate::error::{Error, ErrorKind};
 use crate::factory::read_text;
@@ -98,8 +99,11 @@ impl Record {
                 format_args!("the plug-in answered the processing algorithm count {count}"),
             )
         })?;
-        if count > i32::MAX as usize {
-            return Err(Error::malformed(call, "the algorithm count overflows"));
+        if count > MAX_ITEMS {
+            return Err(Error::malformed(
+                call,
+                format_args!("the plug-in answered the processing algorithm count {count}"),
+            ));
         }
         Ok((count > 0).then_some(Algorithms {
             controller: instance.controller,
@@ -178,7 +182,7 @@ impl Iterator for ProcessingAlgorithms<'_> {
         if self.next >= algorithms.count {
             return None;
         }
-        let index = i32::try_from(self.next).expect("a count of an i32 is below i32::MAX");
+        let index = i32::try_from(self.next).expect("a count is at most MAX_ITEMS");
         self.next += 1;
         let record = self.record;
         let item = record
@@ -218,7 +222,7 @@ impl DocumentController {
     ///
     /// [`Busy`](ErrorKind::Busy) while a content reader is open, [`Gone`](ErrorKind::Gone) while the controller
     /// closes, [`Malformed`](ErrorKind::Malformed) for a plug-in that implements the count and not all of the
-    /// other three calls or answers a negative count.
+    /// other three calls or answers a count that is negative or above 1,048,576 (2^20).
     pub fn processing_algorithms(&self) -> Result<ProcessingAlgorithms<'_>, Error> {
         const CALL: &str = "list the processing algorithms";
         let record = &*self.record;

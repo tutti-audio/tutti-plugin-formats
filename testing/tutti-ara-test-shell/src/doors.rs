@@ -17,6 +17,8 @@ use tutti_ara_test_plugin as c;
 pub(crate) static CLAP_IDS: AtomicI32 = AtomicI32::new(0);
 /// 1: the plug-in's `get_factory` answers a factory whose `factoryID` is not the ARA factory list's.
 pub(crate) static FACTORY_MISMATCH: AtomicI32 = AtomicI32::new(0);
+/// The count the CLAP shell's ARA factory list claims; 0 for its own.
+pub(crate) static FACTORY_COUNT: AtomicI32 = AtomicI32::new(0);
 /// How the VST 3 shell answers: 0 normal, 1 the component has `IPlugInEntryPoint` only (no `IPlugInEntryPoint2`),
 /// 2 the audio class's name is not the factory's `plugInName`, 3 the component has no ARA entry point,
 /// 4 the module has a second audio class, which has no main factory class.
@@ -30,6 +32,10 @@ pub(crate) fn factory_mismatch() -> bool {
     FACTORY_MISMATCH.load(Ordering::SeqCst) != 0
 }
 
+pub(crate) fn factory_count() -> i32 {
+    FACTORY_COUNT.load(Ordering::SeqCst)
+}
+
 pub(crate) fn vst3_mode() -> i32 {
     VST3_MODE.load(Ordering::SeqCst)
 }
@@ -39,6 +45,7 @@ pub(crate) fn vst3_mode() -> i32 {
 pub extern "C" fn ara_shell_reset() {
     CLAP_IDS.store(0, Ordering::SeqCst);
     FACTORY_MISMATCH.store(0, Ordering::SeqCst);
+    FACTORY_COUNT.store(0, Ordering::SeqCst);
     VST3_MODE.store(0, Ordering::SeqCst);
     PROCESS_NOTIFIES.store(0, Ordering::SeqCst);
     PROCESS_READS.store(0, Ordering::SeqCst);
@@ -199,4 +206,10 @@ pub unsafe extern "C" fn ara_shell_audio_read(
 pub extern "C" fn ara_shell_playback(which: i32, a: f64, b: f64) {
     // SAFETY: as above.
     unsafe { c::ara_test_playback(0, which, a, b) };
+}
+
+/// Makes the ARA factory list claim `count` factories, read as CLAP's `uint32_t` (see `FACTORY_COUNT`).
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_set_factory_count(count: i32) {
+    FACTORY_COUNT.store(count, Ordering::SeqCst);
 }
