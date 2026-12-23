@@ -175,7 +175,7 @@ impl<'a, C: Main> PluginNotePorts<'a, C> {
             // SAFETY: the plugin's own function, with its pointer, on the main thread.
             unsafe { count(self.view.plugin(), direction.is_input()) }
         });
-        NotePortInfos(Walk::new(self, len), direction)
+        NotePortInfos(Walk::new(self, len, "read a note port"), direction)
     }
 
     /// The port `index` in one direction (`[main-thread]`).
@@ -249,15 +249,17 @@ impl<C: Main> Iterator for NotePortInfos<'_, '_, C> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let (view, index) = self.0.step()?;
-        Some(view.port(index, self.1).map_err(|error| {
-            if error.kind() == ErrorKind::NotFound {
-                Error::malformed(
-                    "read a note port",
-                    "the plugin has no port for an index below its count",
-                )
-            } else {
-                error
-            }
+        Some(index.and_then(|index| {
+            view.port(index, self.1).map_err(|error| {
+                if error.kind() == ErrorKind::NotFound {
+                    Error::malformed(
+                        "read a note port",
+                        "the plugin has no port for an index below its count",
+                    )
+                } else {
+                    error
+                }
+            })
         }))
     }
 

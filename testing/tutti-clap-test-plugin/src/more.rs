@@ -281,7 +281,7 @@ pub(super) static NOTE_NAME_EXT: clap_plugin_note_name = clap_plugin_note_name {
 };
 
 unsafe extern "C" fn note_name_count(_: *const clap_plugin) -> u32 {
-    3
+    crate::counted(3)
 }
 
 /// "Kick" for key 36 on every port and channel, "Snare" for key 38 on port 0 channel 9, and "All" for every
@@ -344,7 +344,7 @@ pub(super) static REMOTE_CONTROLS_EXT: clap_plugin_remote_controls = clap_plugin
 };
 
 unsafe extern "C" fn remote_count(_: *const clap_plugin) -> u32 {
-    2
+    crate::counted(2)
 }
 
 /// Page 0, section "Main" (id 1, "Perf"): params 7, 9, none, 11, then four unused. Page 1, section "Preset"

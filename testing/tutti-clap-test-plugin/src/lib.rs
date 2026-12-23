@@ -1066,8 +1066,25 @@ static FACTORY: clap_plugin_factory = clap_plugin_factory {
     create_plugin: Some(factory_create),
 };
 
+/// What every count of a list answers instead of its own when not 0 (`tutti_test_set_count`).
+static COUNT: AtomicU32 = AtomicU32::new(0);
+
+/// Makes every count of a list (descriptors, ports, configs, params, names, pages, and the drafts' and preset
+/// discovery's) answer `count`; 0 gives each its own again.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_set_count(count: u32) {
+    COUNT.store(count, Ordering::SeqCst);
+}
+
+pub(crate) fn counted(own: u32) -> u32 {
+    match COUNT.load(Ordering::SeqCst) {
+        0 => own,
+        count => count,
+    }
+}
+
 unsafe extern "C" fn factory_count(_: *const clap_plugin_factory) -> u32 {
-    DESCRIPTORS.len() as u32
+    counted(DESCRIPTORS.len() as u32)
 }
 
 /// A descriptor whose `id`, `name` or version is broken, as `fault::DESCRIPTOR_*` asks for.
@@ -1373,7 +1390,7 @@ static AUDIO_PORTS_WITHOUT_GET: clap_plugin_audio_ports = clap_plugin_audio_port
 unsafe extern "C" fn ports_count(plugin: *const clap_plugin, is_input: bool) -> u32 {
     let me = unsafe { instance(plugin) };
     let second_main = !is_input && PORTS_FAULT.load(Ordering::SeqCst) & ports_fault::TWO_MAINS != 0;
-    u32::from(me.is_effect || !is_input) + u32::from(second_main)
+    crate::counted(u32::from(me.is_effect || !is_input) + u32::from(second_main))
 }
 
 unsafe extern "C" fn ports_get(
@@ -1633,7 +1650,7 @@ static AUDIO_PORTS_CONFIG_INFO: clap_plugin_audio_ports_config_info =
 /// The two configurations: 100 "Stereo" (one stereo input and output, both main) and 200 "Mono out" (no
 /// input, one mono output that is main).
 unsafe extern "C" fn config_count(_: *const clap_plugin) -> u32 {
-    2
+    crate::counted(2)
 }
 
 unsafe extern "C" fn config_get(
@@ -1832,7 +1849,7 @@ static NOTE_PORTS: clap_plugin_note_ports = clap_plugin_note_ports {
 /// One note input (id 5, "notes in") and one note output (id 6, "notes out"), each speaking CLAP and MIDI and
 /// preferring CLAP.
 unsafe extern "C" fn note_ports_count(_: *const clap_plugin, _: bool) -> u32 {
-    1
+    crate::counted(1)
 }
 
 unsafe extern "C" fn note_ports_get(
@@ -1968,7 +1985,7 @@ static PARAMS_NO_FLUSH: clap_plugin_params = clap_plugin_params {
 };
 
 unsafe extern "C" fn params_count(_: *const clap_plugin) -> u32 {
-    3
+    crate::counted(3)
 }
 
 fn set_text(out: &mut [c_char], text: &[u8]) {

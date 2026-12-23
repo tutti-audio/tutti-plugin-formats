@@ -16,6 +16,7 @@ use clap_sys::ext::draft::mini_curve_display::{
 };
 
 use crate::error::{Error, ErrorKind, UnknownValue};
+use crate::ext::Indices;
 use crate::ext::View;
 use crate::plugin::{Main, PluginPtr};
 use crate::shared::Shared;
@@ -247,8 +248,7 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
         AxisNames {
             plugin: self.view.plugin(),
             get: self.view.ext().get_axis_name,
-            next: 0,
-            end,
+            indices: Indices::new(end, "read an axis name"),
             _borrow: PhantomData,
         }
     }
@@ -279,15 +279,14 @@ type GetAxisName = Option<
 pub struct AxisNames<'a> {
     plugin: *const clap_sys::plugin::clap_plugin,
     get: GetAxisName,
-    next: u32,
-    end: u32,
+    indices: Indices,
     _borrow: PhantomData<&'a mut ()>,
 }
 
 impl fmt::Debug for AxisNames<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AxisNames")
-            .field("remaining", &(self.end - self.next))
+            .field("remaining", &self.indices.len())
             .finish_non_exhaustive()
     }
 }
@@ -343,17 +342,15 @@ impl Iterator for AxisNames<'_> {
     type Item = Result<AxisName, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.next >= self.end {
-            return None;
-        }
-        let index = self.next;
-        self.next += 1;
+        let index = match self.indices.next()? {
+            Ok(index) => index,
+            Err(error) => return Some(Err(error)),
+        };
         Some(self.read(index))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = (self.end - self.next) as usize;
-        (left, Some(left))
+        self.indices.size_hint()
     }
 }
 

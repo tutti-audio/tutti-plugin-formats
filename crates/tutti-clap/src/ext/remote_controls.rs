@@ -75,7 +75,7 @@ impl<'a, C: Main> PluginRemoteControls<'a, C> {
             // SAFETY: the plugin's own function, on the main thread.
             unsafe { count(self.view.plugin()) }
         });
-        Pages(Walk::new(self, len))
+        Pages(Walk::new(self, len, "read a remote controls page"))
     }
 
     fn read(&self, page_index: u32) -> Result<RemoteControlsPage, Error> {
@@ -133,7 +133,7 @@ impl<C: Main> Iterator for Pages<'_, '_, C> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let (view, index) = self.0.step()?;
-        Some(view.read(index))
+        Some(index.and_then(|index| view.read(index)))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {

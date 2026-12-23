@@ -7,6 +7,7 @@ use clap_sys::ext::params::{CLAP_EXT_PARAMS, clap_plugin_params};
 use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_plugin_tail};
 use clap_sys::plugin::clap_plugin;
 
+use crate::error::Error;
 use crate::plugin::PluginPtr;
 
 pub(crate) mod ambisonic;
@@ -89,20 +90,68 @@ pub(crate) mod voice_info;
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
 pub(crate) mod webview;
 
+/// The most items of one list the binding reads, whatever count a plugin gives.
+pub(crate) const MAX_ITEMS: u32 = 1 << 20;
+
+/// The indices of a list the plugin counted: one for each item, or, for a count above [`MAX_ITEMS`], one error
+/// in their place.
+#[derive(Debug, Clone)]
+pub(crate) struct Indices {
+    next: u32,
+    end: u32,
+    too_many: Option<&'static str>,
+}
+
+impl Indices {
+    /// `call` names the list in the error.
+    pub(crate) fn new(count: u32, call: &'static str) -> Self {
+        let too_many = (count > MAX_ITEMS).then_some(call);
+        Self {
+            next: 0,
+            end: if too_many.is_some() { 0 } else { count },
+            too_many,
+        }
+    }
+}
+
+impl Iterator for Indices {
+    type Item = Result<u32, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(call) = self.too_many.take() {
+            return Some(Err(Error::malformed(
+                call,
+                "the plugin counted more items than a host lists",
+            )));
+        }
+        if self.next >= self.end {
+            return None;
+        }
+        let index = self.next;
+        self.next += 1;
+        Some(Ok(index))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = (self.end - self.next) as usize + usize::from(self.too_many.is_some());
+        (left, Some(left))
+    }
+}
+
+impl ExactSizeIterator for Indices {}
+
 /// The position of an index-ordered walk over `len` items of a view `V`: the shared core of the named
 /// iterators (`PluginParams::iter` and its siblings).
 pub(crate) struct Walk<'v, V> {
     view: &'v V,
-    next: u32,
-    len: u32,
+    indices: Indices,
 }
 
 impl<V> Clone for Walk<'_, V> {
     fn clone(&self) -> Self {
         Self {
             view: self.view,
-            next: self.next,
-            len: self.len,
+            indices: self.indices.clone(),
         }
     }
 }
@@ -110,30 +159,27 @@ impl<V> Clone for Walk<'_, V> {
 impl<V> fmt::Debug for Walk<'_, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Walk")
-            .field("next", &self.next)
-            .field("len", &self.len)
+            .field("remaining", &self.indices.len())
             .finish()
     }
 }
 
 impl<'v, V> Walk<'v, V> {
-    pub(crate) fn new(view: &'v V, len: u32) -> Self {
-        Self { view, next: 0, len }
+    pub(crate) fn new(view: &'v V, count: u32, call: &'static str) -> Self {
+        Self {
+            view,
+            indices: Indices::new(count, call),
+        }
     }
 
-    /// The view and the next index, or `None` when the walk is done.
-    pub(crate) fn step(&mut self) -> Option<(&'v V, u32)> {
-        if self.next >= self.len {
-            return None;
-        }
-        let index = self.next;
-        self.next += 1;
+    /// The view and the next index ([`Indices`]), or `None` when the walk is done.
+    pub(crate) fn step(&mut self) -> Option<(&'v V, Result<u32, Error>)> {
+        let index = self.indices.next()?;
         Some((self.view, index))
     }
 
     pub(crate) fn hint(&self) -> (usize, Option<usize>) {
-        let left = (self.len - self.next) as usize;
-        (left, Some(left))
+        self.indices.size_hint()
     }
 }
 

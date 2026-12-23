@@ -13,6 +13,7 @@ use clap_sys::ext::draft::triggers::{
 
 use crate::error::{Error, ErrorKind};
 use crate::events::{Cookie, DecodeError, NoteAddress, RawEvent};
+use crate::ext::Indices;
 use crate::ext::{View, field};
 use crate::id::Id;
 use crate::plugin::{Main, PluginPtr};
@@ -188,8 +189,7 @@ impl<'a, C: Main> PluginTriggers<'a, C> {
             plugin: self.view.plugin(),
             ext: self.view.ext(),
             shared: self.shared,
-            next: 0,
-            end,
+            indices: Indices::new(end, "read a trigger"),
             _borrow: PhantomData,
         }
     }
@@ -200,15 +200,14 @@ pub struct Triggers<'a> {
     plugin: *const clap_sys::plugin::clap_plugin,
     ext: &'a clap_plugin_triggers,
     shared: &'a Shared,
-    next: u32,
-    end: u32,
+    indices: Indices,
     _borrow: PhantomData<&'a mut ()>,
 }
 
 impl fmt::Debug for Triggers<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Triggers")
-            .field("remaining", &(self.end - self.next))
+            .field("remaining", &self.indices.len())
             .finish_non_exhaustive()
     }
 }
@@ -217,11 +216,10 @@ impl Iterator for Triggers<'_> {
     type Item = Result<TriggerInfo, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.next >= self.end {
-            return None;
-        }
-        let index = self.next;
-        self.next += 1;
+        let index = match self.indices.next()? {
+            Ok(index) => index,
+            Err(error) => return Some(Err(error)),
+        };
         let refused = |kind, what| Error::new(kind, "read a trigger", what);
         let Some(get) = self.ext.get_info else {
             return Some(Err(refused(
@@ -261,8 +259,7 @@ impl Iterator for Triggers<'_> {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = (self.end - self.next) as usize;
-        (left, Some(left))
+        self.indices.size_hint()
     }
 }
 

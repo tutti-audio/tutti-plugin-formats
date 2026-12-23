@@ -33,6 +33,7 @@ use crate::entry::Entry;
 use crate::error::{Error, ErrorKind, Failed, static_error};
 use crate::events::EventCapacity;
 use crate::ext::Extensions;
+use crate::ext::MAX_ITEMS;
 use crate::ext::ambisonic::PluginAmbisonic;
 use crate::ext::audio_ports::Direction;
 use crate::ext::audio_ports::PluginAudioPorts;
@@ -205,14 +206,17 @@ unsafe fn has_plugin(factory: NonNull<clap_plugin_factory>, id: &CStr) -> bool {
         return false;
     };
     // SAFETY: the factory's own functions with its own pointer; CLAP makes them thread-safe.
-    (0..unsafe { count(factory.as_ptr()) }).any(|index| {
-        // SAFETY: as above; the descriptor is null or a static of the library.
-        let descriptor = unsafe { get(factory.as_ptr(), index).as_ref() };
-        descriptor.is_some_and(|d| {
-            // SAFETY: a descriptor's id is null or a NUL-terminated static of the library.
-            !d.id.is_null() && unsafe { CStr::from_ptr(d.id) } == id
+    let count = unsafe { count(factory.as_ptr()) };
+    // A count above what a host lists is as broken as a factory with no count: it lists nothing.
+    count <= MAX_ITEMS
+        && (0..count).any(|index| {
+            // SAFETY: as above; the descriptor is null or a static of the library.
+            let descriptor = unsafe { get(factory.as_ptr(), index).as_ref() };
+            descriptor.is_some_and(|d| {
+                // SAFETY: a descriptor's id is null or a NUL-terminated static of the library.
+                !d.id.is_null() && unsafe { CStr::from_ptr(d.id) } == id
+            })
         })
-    })
 }
 
 /// # Safety
@@ -384,6 +388,9 @@ fn read_layout(plugin: &clap_plugin) -> Result<PortLayout, &'static str> {
     let mut read = |is_input: bool| -> Result<Vec<PortDecl>, &'static str> {
         // SAFETY: the plugin's own function, called as CLAP's audio-ports.h says.
         let n = unsafe { count(plugin_ptr, is_input) };
+        if n > MAX_ITEMS {
+            return Err("the plugin declares more audio ports than a host lists");
+        }
         let mut decls = Vec::new();
         decls
             .try_reserve_exact(n as usize)

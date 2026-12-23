@@ -10,6 +10,7 @@ mod alloc_count;
 mod audio_allocs;
 mod auto_traits;
 mod conformance;
+mod counts;
 mod display;
 #[cfg(feature = "unstable-drafts")]
 mod drafts_background;

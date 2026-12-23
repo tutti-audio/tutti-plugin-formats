@@ -705,7 +705,8 @@
 //! - **Iterators.** A list a plugin reports (descriptors, ports, parameters) is a named iterator that is
 //!   `ExactSizeIterator + FusedIterator`; each item is a round trip to the plugin, and an item may be an
 //!   `Err`: the walk continues after it, so `filter_map(Result::ok)` keeps the readable items where `?` in
-//!   a loop stops at the first.
+//!   a loop stops at the first. A list the plugin counts above 1,048,576 (2^20) items is one
+//!   [`Malformed`](ErrorKind::Malformed) `Err` and no more.
 //!
 //! # Feature flags
 //!

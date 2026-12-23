@@ -5,6 +5,7 @@ use clap_sys::factory::plugin_factory::clap_plugin_factory;
 
 use crate::entry::Entry;
 use crate::error::Error;
+use crate::ext::Indices;
 use crate::ext::track_info::TrackInfo;
 use crate::host::Host;
 use crate::plugin::{Descriptor, Inactive, Plugin, read_descriptor};
@@ -13,19 +14,17 @@ use crate::plugin::{Descriptor, Inactive, Plugin, read_descriptor};
 #[derive(Debug, Clone)]
 pub struct PluginDescriptors<'f, 'a> {
     factory: &'f PluginFactory<'a>,
-    next: u32,
-    len: u32,
+    indices: Indices,
 }
 
 impl Iterator for PluginDescriptors<'_, '_> {
     type Item = Result<Descriptor, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.next >= self.len {
-            return None;
-        }
-        let index = self.next;
-        self.next += 1;
+        let index = match self.indices.next()? {
+            Ok(index) => index,
+            Err(error) => return Some(Err(error)),
+        };
         let missing = || {
             Error::malformed(
                 "read a descriptor",
@@ -42,8 +41,7 @@ impl Iterator for PluginDescriptors<'_, '_> {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = (self.len - self.next) as usize;
-        (left, Some(left))
+        self.indices.size_hint()
     }
 }
 
@@ -119,8 +117,7 @@ impl<'a> PluginFactory<'a> {
             .map_or(0, |count| unsafe { count(self.raw.as_ptr()) });
         PluginDescriptors {
             factory: self,
-            next: 0,
-            len,
+            indices: Indices::new(len, "read a descriptor"),
         }
     }
 

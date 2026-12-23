@@ -11,6 +11,7 @@ use clap_sys::factory::draft::plugin_invalidation::{
 
 use crate::entry::Entry;
 use crate::error::{Error, ErrorKind};
+use crate::ext::Indices;
 
 /// A place a library's plugin files are found (`clap_plugin_invalidation_source`): a change in a file there
 /// means the library's plugins may have changed.
@@ -77,8 +78,7 @@ impl<'a> PluginInvalidationFactory<'a> {
         Sources {
             raw: self.raw,
             get: self.vtable().get,
-            next: 0,
-            end,
+            indices: Indices::new(end, READ),
             _borrow: PhantomData,
         }
     }
@@ -105,15 +105,14 @@ pub struct Sources<'a> {
             u32,
         ) -> *const clap_plugin_invalidation_source,
     >,
-    next: u32,
-    end: u32,
+    indices: Indices,
     _borrow: PhantomData<&'a ()>,
 }
 
 impl fmt::Debug for Sources<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Sources")
-            .field("remaining", &(self.end - self.next))
+            .field("remaining", &self.indices.len())
             .finish_non_exhaustive()
     }
 }
@@ -146,11 +145,10 @@ impl Iterator for Sources<'_> {
     type Item = Result<InvalidationSource, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.next >= self.end {
-            return None;
-        }
-        let index = self.next;
-        self.next += 1;
+        let index = match self.indices.next()? {
+            Ok(index) => index,
+            Err(error) => return Some(Err(error)),
+        };
         let malformed = |what| Error::new(ErrorKind::Malformed, READ, what);
         let Some(get) = self.get else {
             return Some(Err(malformed("the factory has no get")));
@@ -180,8 +178,7 @@ impl Iterator for Sources<'_> {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = (self.end - self.next) as usize;
-        (left, Some(left))
+        self.indices.size_hint()
     }
 }
 

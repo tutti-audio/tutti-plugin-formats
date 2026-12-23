@@ -648,7 +648,7 @@ unsafe extern "C" fn collect(plugin: *const clap_plugin, all: bool) {
 }
 
 unsafe extern "C" fn files_count(_: *const clap_plugin) -> u32 {
-    2
+    crate::counted(2)
 }
 
 /// File 0 is "a/one.wav", file 1 is "b.wav" (or what a fault says); a longer index is -1. A capacity too
@@ -684,7 +684,7 @@ static TRIGGERS: clap_plugin_triggers = clap_plugin_triggers {
 };
 
 unsafe extern "C" fn trigger_count(_: *const clap_plugin) -> u32 {
-    2
+    crate::counted(2)
 }
 
 pub const TRIGGER_COOKIE: usize = 0xC0DE0;
@@ -893,7 +893,7 @@ static MINI: clap_plugin_mini_curve_display = clap_plugin_mini_curve_display {
 };
 
 unsafe extern "C" fn curve_count(_: *const clap_plugin) -> u32 {
-    2
+    crate::counted(2)
 }
 
 unsafe extern "C" fn render(
@@ -1588,7 +1588,7 @@ static RELATIVE_SOURCE: clap_plugin_invalidation_source = clap_plugin_invalidati
 };
 
 unsafe extern "C" fn source_count(_: *const clap_plugin_invalidation_factory) -> u32 {
-    2
+    crate::counted(2)
 }
 
 unsafe extern "C" fn source_get(
@@ -1637,7 +1637,7 @@ static CONVERTER_DESCRIPTOR: clap_plugin_state_converter_descriptor =
     };
 
 unsafe extern "C" fn converter_count(_: *const clap_plugin_state_converter_factory) -> u32 {
-    1
+    crate::counted(1)
 }
 
 unsafe extern "C" fn converter_descriptor(

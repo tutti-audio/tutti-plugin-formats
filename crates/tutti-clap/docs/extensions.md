@@ -21,7 +21,8 @@ fn select(plugin: &mut Plugin<Active>, id: Id) {
 ```
 
 The named iterators these views hand out are `ExactSizeIterator + FusedIterator` and not
-`DoubleEndedIterator`: a walk is a round trip to the plugin per item, in index order.
+`DoubleEndedIterator`: a walk is a round trip to the plugin per item, in index order. A list the plugin counts
+above 1,048,576 (2^20) items is one `ErrorKind::Malformed` error and no more.
 
 Every view is `!Send` and `!Sync`, whatever its context: it carries CLAP's thread annotations, which hold only
 on the thread of the handle it was taken from (the crate docs' "Threads" section has the pinned cases).

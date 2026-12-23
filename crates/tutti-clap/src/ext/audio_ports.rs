@@ -358,7 +358,7 @@ impl<'a, C: Main> PluginAudioPorts<'a, C> {
             unsafe { count(self.view.plugin(), direction.is_input()) }
         });
         AudioPortInfos {
-            walk: Walk::new(self, len),
+            walk: Walk::new(self, len, "read an audio port"),
             direction,
             main_seen: false,
         }
@@ -465,7 +465,7 @@ impl<C: Main> Iterator for AudioPortInfos<'_, '_, C> {
     fn next(&mut self) -> Option<Self::Item> {
         let (view, index) = self.walk.step()?;
         let main_seen = &mut self.main_seen;
-        Some(
+        Some(index.and_then(|index| {
             view.port(index, self.direction)
                 .map_err(below_count)
                 .and_then(|port| {
@@ -479,8 +479,8 @@ impl<C: Main> Iterator for AudioPortInfos<'_, '_, C> {
                         *main_seen = true;
                     }
                     Ok(port)
-                }),
-        )
+                })
+        }))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {

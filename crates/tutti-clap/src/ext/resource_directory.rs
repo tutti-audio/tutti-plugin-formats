@@ -9,6 +9,7 @@ use clap_sys::ext::draft::resource_directory::{
 };
 
 use crate::error::{Error, ErrorKind};
+use crate::ext::Indices;
 use crate::ext::View;
 use crate::plugin::{Main, PluginPtr};
 
@@ -177,8 +178,7 @@ impl<C: Main> PluginResourceDirectory<'_, C> {
             plugin: self.view.plugin(),
             get: self.view.ext().get_file_path,
             buffer: vec![0; 256],
-            next: 0,
-            end,
+            indices: Indices::new(end, "read a resource file path"),
             _borrow: PhantomData,
         }
     }
@@ -192,8 +192,7 @@ pub struct Files<'a> {
     plugin: *const clap_sys::plugin::clap_plugin,
     get: GetFilePath,
     buffer: Vec<u8>,
-    next: u32,
-    end: u32,
+    indices: Indices,
     _borrow: PhantomData<&'a mut ()>,
 }
 
@@ -209,7 +208,7 @@ type GetFilePath = Option<
 impl fmt::Debug for Files<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Files")
-            .field("remaining", &(self.end - self.next))
+            .field("remaining", &self.indices.len())
             .finish_non_exhaustive()
     }
 }
@@ -286,17 +285,15 @@ impl Iterator for Files<'_> {
     type Item = Result<PathBuf, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.next >= self.end {
-            return None;
-        }
-        let index = self.next;
-        self.next += 1;
+        let index = match self.indices.next()? {
+            Ok(index) => index,
+            Err(error) => return Some(Err(error)),
+        };
         Some(self.read(index))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = (self.end - self.next) as usize;
-        (left, Some(left))
+        self.indices.size_hint()
     }
 }
 

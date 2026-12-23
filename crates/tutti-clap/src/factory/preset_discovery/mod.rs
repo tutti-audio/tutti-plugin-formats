@@ -17,6 +17,7 @@ use clap_sys::factory::preset_discovery::{
 
 use crate::entry::Entry;
 use crate::error::{Error, ErrorKind};
+use crate::ext::Indices;
 use crate::ext::preset_load::{PresetLocation, path_to_c};
 use crate::plugin::RawInterface;
 use crate::version::Version;
@@ -72,19 +73,17 @@ pub struct ProviderDescriptor {
 #[derive(Debug, Clone)]
 pub struct ProviderDescriptors<'f, 'a> {
     factory: &'f PresetDiscoveryFactory<'a>,
-    next: u32,
-    len: u32,
+    indices: Indices,
 }
 
 impl Iterator for ProviderDescriptors<'_, '_> {
     type Item = Result<ProviderDescriptor, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.next >= self.len {
-            return None;
-        }
-        let index = self.next;
-        self.next += 1;
+        let index = match self.indices.next()? {
+            Ok(index) => index,
+            Err(error) => return Some(Err(error)),
+        };
         let refused = || {
             Error::new(
                 ErrorKind::Malformed,
@@ -103,8 +102,7 @@ impl Iterator for ProviderDescriptors<'_, '_> {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = (self.len - self.next) as usize;
-        (left, Some(left))
+        self.indices.size_hint()
     }
 }
 
@@ -159,8 +157,7 @@ impl<'a> PresetDiscoveryFactory<'a> {
             .map_or(0, |count| unsafe { count(self.raw.as_ptr()) });
         ProviderDescriptors {
             factory: self,
-            next: 0,
-            len,
+            indices: Indices::new(len, "read a descriptor"),
         }
     }
 

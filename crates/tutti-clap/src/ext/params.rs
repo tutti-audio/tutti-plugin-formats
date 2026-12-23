@@ -293,7 +293,7 @@ impl<C: Main> Iterator for ParamInfos<'_, '_, C> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let (view, index) = self.walk.step()?;
-        Some(view.read(index, &mut self.seen))
+        Some(index.and_then(|index| view.read(index, &mut self.seen)))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -340,7 +340,7 @@ impl<'a, C: Main> PluginParams<'a, C> {
             unsafe { count(self.view.plugin()) }
         });
         ParamInfos {
-            walk: Walk::new(self, len),
+            walk: Walk::new(self, len, "read a parameter"),
             seen: HashSet::new(),
         }
     }
@@ -362,8 +362,8 @@ impl<'a, C: Main> PluginParams<'a, C> {
     /// [`ErrorKind::NotFound`] when the plugin has no parameter with `id`; [`ErrorKind::Malformed`] when the
     /// record with `id` breaks a rule of [`iter`](Self::iter).
     pub fn info(&self, id: ParamId) -> Result<ParamInfo, Error> {
-        let len = self.iter().len();
-        for index in 0..u32::try_from(len).unwrap_or(u32::MAX) {
+        for index in self.iter().walk.indices {
+            let index = index?;
             if let Ok((raw, epoch)) = self.raw_info(index)
                 && raw.id == id.get()
             {

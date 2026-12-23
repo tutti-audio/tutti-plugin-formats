@@ -137,7 +137,7 @@ pub(crate) static FACTORY: clap_preset_discovery_factory = clap_preset_discovery
 
 unsafe extern "C" fn factory_count(_: *const clap_preset_discovery_factory) -> u32 {
     // One more than there are descriptors: the last index answers null.
-    DESCRIPTOR_COUNT as u32
+    crate::counted(DESCRIPTOR_COUNT as u32)
 }
 
 unsafe extern "C" fn factory_descriptor(

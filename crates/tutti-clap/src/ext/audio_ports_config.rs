@@ -116,7 +116,7 @@ impl<'a> PluginAudioPortsConfig<'a, Inactive> {
             // SAFETY: the plugin's own function, with its pointer, on the main thread.
             unsafe { count(self.view.plugin()) }
         });
-        Configs(Walk::new(self, len))
+        Configs(Walk::new(self, len, "read an audio ports config"))
     }
 
     fn read(&self, index: u32) -> Result<AudioPortsConfig, Error> {
@@ -217,7 +217,7 @@ impl Iterator for Configs<'_, '_> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let (view, index) = self.0.step()?;
-        Some(view.read(index))
+        Some(index.and_then(|index| view.read(index)))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {

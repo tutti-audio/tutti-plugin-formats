@@ -14,6 +14,7 @@ use tutti_param::ParamId;
 
 use crate::entry::Entry;
 use crate::error::{Error, ErrorKind};
+use crate::ext::Indices;
 use crate::stream::{InStream, OutStream};
 use crate::universal_plugin_id::UniversalPluginId;
 use crate::version::Version;
@@ -107,8 +108,7 @@ impl<'a> PluginStateConverterFactory<'a> {
         ConverterDescriptors {
             raw: self.raw,
             get: self.vtable().get_descriptor,
-            next: 0,
-            end,
+            indices: Indices::new(end, "read a converter descriptor"),
             _borrow: PhantomData,
         }
     }
@@ -162,15 +162,14 @@ pub struct ConverterDescriptors<'a> {
             u32,
         ) -> *const clap_plugin_state_converter_descriptor,
     >,
-    next: u32,
-    end: u32,
+    indices: Indices,
     _borrow: PhantomData<&'a ()>,
 }
 
 impl fmt::Debug for ConverterDescriptors<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ConverterDescriptors")
-            .field("remaining", &(self.end - self.next))
+            .field("remaining", &self.indices.len())
             .finish_non_exhaustive()
     }
 }
@@ -179,11 +178,10 @@ impl Iterator for ConverterDescriptors<'_> {
     type Item = Result<StateConverterDescriptor, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.next >= self.end {
-            return None;
-        }
-        let index = self.next;
-        self.next += 1;
+        let index = match self.indices.next()? {
+            Ok(index) => index,
+            Err(error) => return Some(Err(error)),
+        };
         let malformed =
             |what| Error::new(ErrorKind::Malformed, "read a converter descriptor", what);
         let Some(get) = self.get else {
@@ -228,8 +226,7 @@ impl Iterator for ConverterDescriptors<'_> {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = (self.end - self.next) as usize;
-        (left, Some(left))
+        self.indices.size_hint()
     }
 }
 

@@ -251,6 +251,17 @@ impl Lib {
         }
     }
 
+    /// Makes every count of a list the plugin gives answer `count`.
+    pub(crate) fn set_count(&self, count: u32) {
+        // SAFETY: the symbol is the plugin's `tutti_test_set_count`.
+        unsafe {
+            (*self
+                .library
+                .get::<extern "C" fn(u32)>(b"tutti_test_set_count\0")
+                .expect("tutti_test_set_count"))(count);
+        }
+    }
+
     /// Chooses which of the plugin's answers break a rule (`fault` bits).
     pub(crate) fn set_fault(&self, bits: u32) {
         // SAFETY: the symbol is the plugin's `tutti_test_set_fault`.
