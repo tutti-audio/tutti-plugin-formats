@@ -338,6 +338,8 @@ pub fn entry_point(bound: &ExtensionInstance) -> Option<EntryPoint> {
     })
 }
 
+const BIND_CALL: &str = "bind a VST 3 plug-in to a document controller";
+
 /// Binds `plugin` to `document` with the roles `assigned` among the `known` ones, and gives the instance's
 /// [`ExtensionInstance`].
 ///
@@ -373,14 +375,13 @@ pub fn bind(
     known: Roles,
     assigned: Roles,
 ) -> Result<ExtensionInstance, Error> {
-    const CALL: &str = "bind a VST 3 plug-in to a document controller";
     let entry2 = iid(sys::IPlugInEntryPoint2_iid);
     let entry1 = iid(sys::IPlugInEntryPoint_iid);
     let deprecated = plugin.raw_component_interface(&entry2).is_none();
     if deprecated && plugin.raw_component_interface(&entry1).is_none() {
         return Err(Error::in_call(
             ErrorKind::Unsupported,
-            CALL,
+            BIND_CALL,
             "the component has no IPlugInEntryPoint2 or IPlugInEntryPoint",
         ));
     }
@@ -404,58 +405,16 @@ pub fn bind(
         .map_err(|source| {
             Error::with_source(
                 ErrorKind::InvalidInput,
-                CALL,
+                BIND_CALL,
                 "the plug-in cannot take a value to keep (it has already been used)",
                 source,
             )
         })?;
-    let answered = (|| {
-        if deprecated {
-            let interface = plugin
-                .raw_component_interface(&entry1)
-                .ok_or_else(|| Error::malformed(CALL, "the component lost IPlugInEntryPoint"))?;
-            let this = interface.as_ptr();
-            // SAFETY: an `IPlugInEntryPoint`, whose table is `EntryVtbl`.
-            let vt = unsafe { vtable::<EntryVtbl>(this) };
-            // SAFETY: the interface's `getFactory`.
-            let factory = bind.call(|| unsafe { (vt.get_factory)(this) })?;
-            // SAFETY: the plug-in's factory, valid for the call.
-            unsafe { check_factory(document, factory, CALL) }?;
-            bind.call(|| {
-                // SAFETY: the deprecated bind with the plug-in's own controller ref, once, on the main thread,
-                // before the component's first activation.
-                unsafe { (vt.bind_to_document_controller)(this, controller) }
-            })
-        } else {
-            if let Some(interface) = plugin.raw_component_interface(&entry1) {
-                let this = interface.as_ptr();
-                // SAFETY: an `IPlugInEntryPoint`, whose table is `EntryVtbl`.
-                let vt = unsafe { vtable::<EntryVtbl>(this) };
-                // SAFETY: the interface's `getFactory`.
-                let factory = bind.call(|| unsafe { (vt.get_factory)(this) })?;
-                // SAFETY: the plug-in's factory, valid for the call.
-                unsafe { check_factory(document, factory, CALL) }?;
-            }
-            let interface = plugin
-                .raw_component_interface(&entry2)
-                .ok_or_else(|| Error::malformed(CALL, "the component lost IPlugInEntryPoint2"))?;
-            let this = interface.as_ptr();
-            // SAFETY: an `IPlugInEntryPoint2`, whose table is `Entry2Vtbl`.
-            let vt = unsafe { vtable::<Entry2Vtbl>(this) };
-            bind.call(|| {
-                // SAFETY: the bind with the plug-in's own controller ref and the roles, once, on the main
-                // thread, before the component's first activation; `this` is the interface just queried.
-                unsafe {
-                    (vt.bind_to_document_controller_with_roles)(
-                        this,
-                        controller,
-                        known.bits(),
-                        assigned.bits(),
-                    )
-                }
-            })
-        }
-    })();
+    let answered = if deprecated {
+        bind_deprecated(plugin, document, &bind, controller, &entry1)
+    } else {
+        bind_with_roles(plugin, document, &bind, controller, known, assigned)
+    };
     match answered {
         Ok(instance) => {
             let mut bound =
@@ -468,6 +427,83 @@ pub fn bind(
             Err(error)
         }
     }
+}
+
+/// Checks that the factory `IPlugInEntryPoint` names is the controller's.
+///
+/// # Safety
+///
+/// `this` is a live `IPlugInEntryPoint` of the plug-in, and `vt` its table.
+unsafe fn check_entry_factory(
+    document: &DocumentController,
+    bind: &Bind,
+    this: *mut c_void,
+    vt: &EntryVtbl,
+) -> Result<(), Error> {
+    // SAFETY: the interface's `getFactory`.
+    let factory = bind.call(|| unsafe { (vt.get_factory)(this) })?;
+    // SAFETY: the plug-in's factory, valid for the call.
+    unsafe { check_factory(document, factory, BIND_CALL) }
+}
+
+/// The bind of a component that has only the deprecated `IPlugInEntryPoint`: the plug-in's answer.
+fn bind_deprecated(
+    plugin: &mut Plugin<Inactive>,
+    document: &DocumentController,
+    bind: &Bind,
+    controller: sys::ARADocumentControllerRef,
+    entry1: &InterfaceId,
+) -> Result<*const sys::ARAPlugInExtensionInstance, Error> {
+    let interface = plugin
+        .raw_component_interface(entry1)
+        .ok_or_else(|| Error::malformed(BIND_CALL, "the component lost IPlugInEntryPoint"))?;
+    let this = interface.as_ptr();
+    // SAFETY: an `IPlugInEntryPoint`, whose table is `EntryVtbl`.
+    let vt = unsafe { vtable::<EntryVtbl>(this) };
+    // SAFETY: `this` and `vt` are the interface just queried.
+    unsafe { check_entry_factory(document, bind, this, vt) }?;
+    bind.call(|| {
+        // SAFETY: the deprecated bind with the plug-in's own controller ref, once, on the main thread,
+        // before the component's first activation.
+        unsafe { (vt.bind_to_document_controller)(this, controller) }
+    })
+}
+
+/// The bind through `IPlugInEntryPoint2`, with the roles: the plug-in's answer. The factory is checked first
+/// where the component also has `IPlugInEntryPoint`.
+fn bind_with_roles(
+    plugin: &mut Plugin<Inactive>,
+    document: &DocumentController,
+    bind: &Bind,
+    controller: sys::ARADocumentControllerRef,
+    known: Roles,
+    assigned: Roles,
+) -> Result<*const sys::ARAPlugInExtensionInstance, Error> {
+    if let Some(interface) = plugin.raw_component_interface(&iid(sys::IPlugInEntryPoint_iid)) {
+        let this = interface.as_ptr();
+        // SAFETY: an `IPlugInEntryPoint`, whose table is `EntryVtbl`.
+        let vt = unsafe { vtable::<EntryVtbl>(this) };
+        // SAFETY: `this` and `vt` are the interface just queried.
+        unsafe { check_entry_factory(document, bind, this, vt) }?;
+    }
+    let interface = plugin
+        .raw_component_interface(&iid(sys::IPlugInEntryPoint2_iid))
+        .ok_or_else(|| Error::malformed(BIND_CALL, "the component lost IPlugInEntryPoint2"))?;
+    let this = interface.as_ptr();
+    // SAFETY: an `IPlugInEntryPoint2`, whose table is `Entry2Vtbl`.
+    let vt = unsafe { vtable::<Entry2Vtbl>(this) };
+    bind.call(|| {
+        // SAFETY: the bind with the plug-in's own controller ref and the roles, once, on the main
+        // thread, before the component's first activation; `this` is the interface just queried.
+        unsafe {
+            (vt.bind_to_document_controller_with_roles)(
+                this,
+                controller,
+                known.bits(),
+                assigned.bits(),
+            )
+        }
+    })
 }
 
 /// The playback renderer view of `bound`, over the borrow of `plugin` (inactive or set up, not active), the
