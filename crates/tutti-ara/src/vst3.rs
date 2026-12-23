@@ -4,7 +4,7 @@
 //! * [`factories`] lists a module's ARA main factory classes, each paired with the audio class of the same
 //!   name ([`AraFactories::classes`]), and [`AraFactories::for_class`] gives the [`Factory`] of one.
 //! * [`bind`] binds a not-yet-configured component to a [`DocumentController`] and gives its [`ExtensionInstance`].
-//! * [`playback_renderer`] and [`playback_renderer_set_up`] make the playback renderer view over the borrow of the
+//! * [`playback_renderer`] makes the playback renderer view over the borrow of the
 //!   plug-in in its not-active type.
 //! * [`entry_point`] says which entry point a bind went through.
 //!
@@ -40,7 +40,7 @@ use std::marker::PhantomData;
 use tutti_ara_sys as sys;
 use tutti_rt_main_thread::{MainThreadId, MainThreadMarker};
 use tutti_vst3::{
-    Category, ClassId, Inactive, InterfaceId, Main, Module, Plugin, RawInterface, SetUp,
+    Category, ClassId, Inactive, InterfaceId, Main, Module, Plugin, PreActive, RawInterface,
 };
 
 use crate::controller::DocumentController;
@@ -470,32 +470,19 @@ pub fn bind(
     }
 }
 
-/// The playback renderer view of `bound`, over the borrow of `plugin` (not yet configured), the plug-in `bound`
-/// was made for.
+/// The playback renderer view of `bound`, over the borrow of `plugin` (inactive or set up, not active), the
+/// plug-in `bound` was made for.
 ///
 /// The borrow of `plugin` lasts as long as the view, so the plug-in cannot be activated meanwhile: the header
-/// allows the calls only "when the plug-in is not in render-state". For a plug-in that is set up, see
-/// [`playback_renderer_set_up`].
+/// allows the calls only "when the plug-in is not in render-state".
 ///
 /// # Errors
 ///
 /// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for (a plug-in of
 /// the other companion API never is) or the role was not assigned, [`Gone`](ErrorKind::Gone) when the instance was destroyed.
-pub fn playback_renderer<'a>(
+pub fn playback_renderer<'a, S: PreActive>(
     bound: &'a mut ExtensionInstance,
-    plugin: &'a mut Plugin<Inactive>,
-) -> Result<PlaybackRenderer<'a>, Error> {
-    PlaybackRenderer::new(bound, Companion::Vst3, plugin.id().get(), PhantomData)
-}
-
-/// As [`playback_renderer`], over a plug-in that is set up and not active.
-///
-/// # Errors
-///
-/// As [`playback_renderer`].
-pub fn playback_renderer_set_up<'a>(
-    bound: &'a mut ExtensionInstance,
-    plugin: &'a mut Plugin<SetUp>,
+    plugin: &'a mut Plugin<S>,
 ) -> Result<PlaybackRenderer<'a>, Error> {
     PlaybackRenderer::new(bound, Companion::Vst3, plugin.id().get(), PhantomData)
 }

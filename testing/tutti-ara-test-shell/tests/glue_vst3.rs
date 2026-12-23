@@ -7,7 +7,6 @@ use std::path::PathBuf;
 
 use tutti_ara::vst3::{
     AraClass, EntryPoint, bind, entry_point, factories, factory, playback_renderer,
-    playback_renderer_set_up,
 };
 use tutti_ara::{
     DocumentController, ErrorKind, ExtensionInstance, HostServices, Initialized, Roles,
@@ -302,8 +301,8 @@ fn a_kept_value_is_refused_for_the_other_formats_plug_in_of_the_same_instance_id
     let mut vst = vst
         .configure::<f32>(setup())
         .unwrap_or_else(|failed| panic!("configure: {}", failed.error()));
-    refused(playback_renderer_set_up(&mut clap_bound, &mut vst).unwrap_err());
-    playback_renderer_set_up(&mut vst_bound, &mut vst).expect("its own plug-in");
+    refused(playback_renderer(&mut clap_bound, &mut vst).unwrap_err());
+    playback_renderer(&mut vst_bound, &mut vst).expect("its own plug-in");
 }
 
 #[test]
@@ -504,7 +503,7 @@ fn a_playback_renderer_over_a_plug_in_that_is_not_active_adds_and_removes_region
         ))
         .unwrap_or_else(|failed| panic!("configure: {}", failed.error()));
     let mut plugin: Plugin<SetUp> = plugin;
-    let mut view = playback_renderer_set_up(&mut bound, &mut plugin).expect("the view");
+    let mut view = playback_renderer(&mut bound, &mut plugin).expect("the view");
     view.add_region(SECOND_REGION).unwrap();
     assert_eq!(
         rig.doors.lines("playbackRenderer.addPlaybackRegion").len(),
