@@ -106,13 +106,7 @@ impl<S: State> Plugin<S> {
     #[must_use]
     pub fn counts(&self) -> Counts {
         Counts {
-            wrong_thread_calls: self
-                .inner
-                .host_state
-                .refused
-                .wrong_thread
-                .off_realtime
-                .get(),
+            wrong_thread_calls: self.inner.host_state.refused.off_main_thread.get(),
             panics: self.inner.host_state.panics.on_main(),
             busy_calls: self.inner.host_state.refused.busy.get(),
             host_events_lost: self.inner.host_state.lost.commands.get(),

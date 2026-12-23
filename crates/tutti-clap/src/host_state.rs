@@ -122,13 +122,10 @@ impl HostState {
 
     /// The audio side's running totals: refused `[audio-thread]` callbacks, then panics.
     pub(crate) fn audio_totals(&self) -> [u64; 2] {
-        [
-            self.refused.wrong_thread.realtime.get(),
-            self.panics.on_audio(),
-        ]
+        [self.refused.off_audio_thread.get(), self.panics.on_audio()]
     }
 
-    /// [`Threads::is_main_context`], counting a refusal in [`RefusedCalls::wrong_thread`]: the check of a callback
+    /// [`Threads::is_main_context`], counting a refusal in [`RefusedCalls::off_main_thread`]: the check of a callback
     /// that is `[main-thread]` and has no other answer on another thread.
     pub(crate) fn require_main_context(&self) -> bool {
         self.threads.is_main_context() || self.refused.refuse_thread()
