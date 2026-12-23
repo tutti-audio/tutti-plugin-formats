@@ -925,9 +925,9 @@ fn side(event: &HostEvent) -> Side {
 #[derive(Clone, Copy)]
 struct Edited {
     value: f64,
-    /// Whether a take gives it. An edit from another thread of the plugin's is not ready until the commands before it
-    /// can have been read.
-    ready: bool,
+    /// The take gives it once [`Raised::reads`] has reached this. An edit from another thread of the plugin's waits
+    /// for one more read, so the commands before it can have been read.
+    after: u64,
 }
 
 /// The commands and edits a plugin gave the component handler, from any thread, until they are taken.
@@ -942,6 +942,10 @@ pub(crate) struct Raised {
     edit_ids: Vec<u32>,
     edit_values: Vec<Option<Edited>>,
     edit_limit: usize,
+    /// The ids whose slot holds a value, each once: what a take visits. It has room for `edit_limit` of them.
+    edited: Vec<u32>,
+    /// How often the app has read commands or edits.
+    reads: u64,
 }
 
 impl Raised {
@@ -954,6 +958,8 @@ impl Raised {
             edit_ids: Vec::with_capacity(slack),
             edit_values: Vec::with_capacity(slack),
             edit_limit: slack,
+            edited: Vec::with_capacity(slack),
+            reads: 0,
         }
     }
 
@@ -967,6 +973,7 @@ impl Raised {
         self.edit_ids = table;
         self.edit_values = values;
         self.edit_limit = limit;
+        self.edited = Vec::with_capacity(limit);
     }
 
     /// Queues `event`, or counts it lost. The end of a span goes the way of its start: taken past the limit when the
@@ -994,18 +1001,22 @@ impl Raised {
         let in_range = (0.0..=1.0).contains(&value);
         let edited = Some(Edited {
             value,
-            ready: shared.main.is_current(),
+            after: self.reads + u64::from(!shared.main.is_current()),
         });
-        match self.edit_ids.binary_search(&id) {
-            Ok(at) if in_range => self.edit_values[at] = edited,
+        let first = match self.edit_ids.binary_search(&id) {
+            Ok(at) if in_range => std::mem::replace(&mut self.edit_values[at], edited).is_none(),
             Err(at) if in_range && self.edit_ids.len() < self.edit_limit => {
                 self.edit_ids.insert(at, id);
                 self.edit_values.insert(at, edited);
+                true
             }
             _ => {
                 shared.edits_lost.add(Losses::refused(1));
                 return false;
             }
+        };
+        if first {
+            self.edited.push(id);
         }
         true
     }
@@ -1018,27 +1029,29 @@ impl Raised {
 
     /// The oldest queued command, removed from the queue.
     pub(crate) fn pop_command(&mut self) -> Option<HostEvent> {
-        self.make_ready();
+        self.reads += 1;
         self.commands.pop_front()
     }
 
-    /// The ready edits since the last take, as `(id, value)`, cleared. The others wait for the commands before them,
-    /// which the next [`pop_command`](Self::pop_command) gives.
+    /// The ready edits since the last take, as `(id, value)` in id order, cleared. The others wait for the commands
+    /// before them, which the next [`pop_command`](Self::pop_command) gives.
     pub(crate) fn take_edits(&mut self) -> Vec<(u32, f64)> {
-        let mut out = Vec::new();
-        for (id, value) in self.edit_ids.iter().zip(self.edit_values.iter_mut()) {
-            if let Some(edited) = value.take_if(|edited| edited.ready) {
-                out.push((*id, edited.value));
+        let mut out = Vec::with_capacity(self.edited.len());
+        self.edited.sort_unstable();
+        self.edited.retain(|&id| {
+            let Ok(at) = self.edit_ids.binary_search(&id) else {
+                return false;
+            };
+            match self.edit_values[at].take_if(|edited| edited.after <= self.reads) {
+                Some(edited) => {
+                    out.push((id, edited.value));
+                    false
+                }
+                None => true,
             }
-        }
-        self.make_ready();
+        });
+        self.reads += 1;
         out
-    }
-
-    fn make_ready(&mut self) {
-        for edited in self.edit_values.iter_mut().flatten() {
-            edited.ready = true;
-        }
     }
 }
 

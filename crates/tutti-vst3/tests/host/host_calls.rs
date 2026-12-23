@@ -574,6 +574,48 @@ fn an_edit_and_a_restart_from_a_thread_of_the_plugins_reach_the_main_thread_in_o
     assert_eq!(plugin.counts().edits_lost, Losses::refused(1));
 }
 
+/// The edit of a parameter another one depends on is raised on the main thread and is taken at once; the one
+/// behind a queued command waits for the next read, however often it changes. A take gives the ids in order.
+#[test]
+fn a_dependent_edit_behind_a_queued_command_waits_while_a_ready_one_is_taken() {
+    let (lib, mut plugin) = plain();
+    // Two ids with no parameter of their own: each takes a slack slot.
+    let (low, high) = (1000, 1001);
+    let elsewhere = |kind, a, x| assert_eq!(lib.host_call_elsewhere(kind, a, x).0, kResultOk);
+    let main = |a, x| {
+        assert_eq!(lib.host_call(host_call::PERFORM_EDIT, a, x).0, kResultOk);
+    };
+    let taken = |plugin: &mut Plugin<Inactive>| -> Vec<(u32, f64)> {
+        plugin
+            .take_edits()
+            .map(|(id, v)| (id.get(), v.get()))
+            .collect()
+    };
+    elsewhere(host_call::BEGIN_EDIT, i64::from(GAIN), 0.0);
+    elsewhere(host_call::PERFORM_EDIT, high, 0.25);
+    elsewhere(host_call::PERFORM_EDIT, high, 0.5);
+    main(low, 0.75);
+    assert_eq!(taken(&mut plugin), [(low as u32, 0.75)]);
+    assert_eq!(
+        events(&mut plugin),
+        [HostEvent::BeginEdit(ParamId::new(GAIN))]
+    );
+    assert_eq!(taken(&mut plugin), [(high as u32, 0.5)]);
+    assert_eq!(taken(&mut plugin), []);
+
+    // Again, with no command read between: the second take gives what the first left.
+    elsewhere(host_call::PERFORM_EDIT, high, 0.125);
+    assert_eq!(taken(&mut plugin), []);
+    assert_eq!(taken(&mut plugin), [(high as u32, 0.125)]);
+
+    // Raised from high to low, taken from low to high.
+    main(high, 0.25);
+    main(low, 0.5);
+    main(high, 1.0);
+    assert_eq!(taken(&mut plugin), [(low as u32, 0.5), (high as u32, 1.0)]);
+    assert_eq!(plugin.counts().edits_lost, Losses::default());
+}
+
 #[test]
 fn a_thread_of_the_plugins_fills_the_command_capacity_and_no_more() {
     let (lib, mut plugin) = with(HostExtensions::COMPONENT_HANDLER_2);
