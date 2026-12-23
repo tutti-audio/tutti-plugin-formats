@@ -293,7 +293,7 @@ impl GuiSlot {
         }
         state.frame.end(main);
         // After the frame is inert: a call the view makes from now on records nothing.
-        host_state.forget_view_resize();
+        host_state.notices.forget_view_resize();
         let ViewState {
             view,
             frame,
@@ -305,7 +305,7 @@ impl GuiSlot {
         // Never freed: a plugin thread may be inside `resizeView`. Released again, parked for the next view;
         // still held (`setFrame(nullptr)` did not release it), parked for good.
         let fate = standing(&frame);
-        retire(Some(host_state.lot()), frame, fate);
+        retire(Some(&host_state.lot), frame, fate);
     }
 }
 
@@ -506,7 +506,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
                 tables: tables.clone(),
                 owner: crate::ext::run_loop::Owner::View(serial),
             });
-        let frame = match host_state.lot().take::<PinnedWrapper<Frame>>() {
+        let frame = match host_state.lot.take::<PinnedWrapper<Frame>>() {
             Some(frame) => {
                 match frame.rearm(
                     main,
@@ -517,14 +517,14 @@ impl<'a, C: Main> PluginGui<'a, C> {
                     Ok(()) => frame,
                     Err(_) => {
                         let fate = standing(&frame);
-                        retire(Some(host_state.lot()), frame, fate);
+                        retire(Some(&host_state.lot), frame, fate);
                         return Err(Error::malformed(op, "a parked frame was busy"));
                     }
                 }
             }
             None => Frame::new(
                 host_state,
-                host_state.main,
+                host_state.threads.main,
                 core,
                 #[cfg(target_os = "linux")]
                 run,
@@ -539,7 +539,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
         if read(r) != Reading::Ok {
             frame.end(main);
             let fate = standing(&frame);
-            retire(Some(host_state.lot()), frame, fate);
+            retire(Some(&host_state.lot), frame, fate);
             return Err(refusal(op, r, "the plugin refused the view's frame"));
         }
         let address = view.as_ptr() as usize;

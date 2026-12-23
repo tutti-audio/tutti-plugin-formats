@@ -56,7 +56,7 @@ impl Gate {
         if !self.open.get() {
             return false;
         }
-        if !self.host_state.is_audio_thread() {
+        if !self.host_state.threads.is_audio_thread() {
             self.host_state.refuse_thread();
             return false;
         }
@@ -534,7 +534,7 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         if let Some(bundle) = self.bundle.take() {
             let fate = bundle.fate();
-            retire(Some(self.host_state.lot()), bundle, fate);
+            retire(Some(&self.host_state.lot), bundle, fate);
         }
     }
 }
@@ -553,7 +553,7 @@ impl Scratch {
             event_in: event_in.into(),
             event_out: event_out.into(),
         };
-        let bundle = match host_state.lot().take_if::<Bundle>(|b| b.shape == shape) {
+        let bundle = match host_state.lot.take_if::<Bundle>(|b| b.shape == shape) {
             Some(parked) => parked,
             None => Bundle::build(&host_state, shape),
         };

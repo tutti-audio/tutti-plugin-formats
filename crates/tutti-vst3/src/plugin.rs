@@ -365,7 +365,7 @@ pub(crate) fn create(
         factory.main.thread(),
         host.notify.clone(),
     ));
-    factory.module.data.adopt(Arc::clone(host_state.lot()));
+    factory.module.data.adopt(Arc::clone(&host_state.lot));
     let component = factory.raw_create::<IComponent>(class)?;
     let processor = component.cast::<IAudioProcessor>().ok_or_else(|| {
         creating(
@@ -726,7 +726,7 @@ impl Inner {
         if let Some(mut state) = self.state.take(self.main) {
             state.menus.end_all(&self.host_state, self.main);
         }
-        self.host_state.drain_panics();
+        self.host_state.panics.drain();
     }
 
     fn deactivate(
@@ -744,7 +744,7 @@ impl Inner {
                 "the audio-thread role is held",
             )
         };
-        if self.host_state.holds_via_enter() {
+        if self.host_state.threads.holds_via_enter() {
             // This thread forgot an `AudioThread`: waiting for it could never end.
             return Err(busy());
         }
@@ -756,13 +756,13 @@ impl Inner {
         // `gone` first: no `enter` gets in from here on. The role is held only to stop processing, which is
         // `[processing-thread]`; `setActive(false)` is `[UI-thread]` and runs with none held.
         state.gone = true;
-        self.host_state.set_processor_live(false);
+        self.host_state.threads.set_processor_live(false);
         if state.processing {
-            self.host_state.hold(false);
+            self.host_state.threads.hold(false);
             // SAFETY: the plugin's own call; this thread holds the role, so it is the processing thread.
             unsafe { role.plugin.com().setProcessing(0) };
             state.processing = false;
-            self.host_state.release();
+            self.host_state.threads.release();
         }
         drop(state);
         role.span.close(self.host_state.realtime_totals());
@@ -805,7 +805,7 @@ impl Inner {
             return Ok(None);
         }
         if !wait && let Some(role) = &role {
-            if self.host_state.holds_via_enter() {
+            if self.host_state.threads.holds_via_enter() {
                 return Err(self);
             }
             match role.state.try_lock() {
@@ -813,7 +813,7 @@ impl Inner {
                 None => return Err(self),
             }
         }
-        if wait && self.role.is_some() && self.host_state.holds_via_enter() {
+        if wait && self.role.is_some() && self.host_state.threads.holds_via_enter() {
             // This thread holds the role through `enter_on_main_thread` and the plugin was taken out of the `&mut Plugin`
             // that came with it (`mem::replace`, `mem::swap`): waiting for the role could never end, and
             // destroying the instance under a live `AudioThread` would be a use after free. The teardown is
@@ -907,17 +907,17 @@ impl<S: State> Plugin<S> {
     pub fn counts(&self) -> Counts {
         let host_state = &self.inner.host_state;
         Counts {
-            wrong_thread_calls: host_state.misthreaded(),
-            panics: host_state.panicked(),
-            busy_calls: host_state.refused_while_borrowed(),
-            host_events_lost: host_state.commands_lost.get(),
-            menus_lost: host_state.menus_lost.get(),
-            edits_lost: host_state.edits_lost.get(),
-            view_resizes_lost: host_state.view_resizes_lost(),
-            data_requests_lost: Losses::refused(host_state.refused_data.get()),
-            data_blocks_lost: host_state.data_full.get(),
-            malformed_data_calls: host_state.malformed_data.get(),
-            parked_objects: host_state.parked_objects(),
+            wrong_thread_calls: host_state.refused.wrong_thread.off_realtime.get(),
+            panics: host_state.panics.counts.off_realtime.get(),
+            busy_calls: host_state.refused.busy.get(),
+            host_events_lost: host_state.lost.commands.get(),
+            menus_lost: host_state.lost.menus.get(),
+            edits_lost: host_state.lost.edits.get(),
+            view_resizes_lost: host_state.notices.view_resizes_lost.off_realtime.get(),
+            data_requests_lost: Losses::refused(host_state.data_exchange.refused.get()),
+            data_blocks_lost: host_state.data_exchange.full.get(),
+            malformed_data_calls: host_state.data_exchange.malformed.get(),
+            parked_objects: host_state.lot.len() as u64,
         }
     }
 
@@ -938,7 +938,7 @@ impl<S: State> Plugin<S> {
     /// ```
     #[must_use]
     pub fn take_notices(&self) -> Notices {
-        self.inner.host_state.take_notices()
+        self.inner.host_state.notices.take()
     }
 
     /// The ordered commands the plugin queued, oldest first, each removed from the queue as it is read: read
@@ -964,9 +964,9 @@ impl<S: State> Plugin<S> {
     /// ```
     pub fn host_events(&mut self) -> impl Iterator<Item = HostEvent> + '_ {
         let inner = &self.inner;
-        inner.host_state.begin_queue_drain();
+        inner.host_state.notices.begin_queue_drain();
         std::iter::from_fn(move || {
-            if !inner.host_state.queued() {
+            if !inner.host_state.notices.queued() {
                 return None;
             }
             inner
@@ -1002,7 +1002,7 @@ impl<S: State> Plugin<S> {
     pub fn take_edits(&mut self) -> Edits<'_> {
         let inner = &self.inner;
         let mut items = Vec::new();
-        if inner.host_state.begin_queue_drain() {
+        if inner.host_state.notices.begin_queue_drain() {
             items = inner
                 .state
                 .with_main(&inner.host_state, inner.main, |_| {
@@ -1520,7 +1520,7 @@ impl Inner {
         only_ok(op, r, "the plugin refused setActive(true)")?;
         // From here the plugin may not open or close a queue; what it opened inside `setActive(true)` stays.
         self.exchange.set_active(true);
-        self.host_state.set_processor_live(true);
+        self.host_state.threads.set_processor_live(true);
         let role = Arc::new(Role {
             plugin: PluginPtr(
                 NonNull::new(self.processor().as_ptr()).expect("a ComPtr is non-null"),
@@ -1549,7 +1549,7 @@ impl Inner {
                 },
             }),
             layout: layout.clone(),
-            parked: MainThreadCell::new(self.host_state.main),
+            parked: MainThreadCell::new(self.host_state.threads.main),
         });
         self.layout = Some(layout.public);
         self.role = Some(Arc::clone(&role));

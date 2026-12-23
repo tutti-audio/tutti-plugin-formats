@@ -69,14 +69,14 @@ impl Processor {
                 "the plugin was deactivated",
             ));
         }
-        if thread == Thread::Audio && role.host_state.main.is_current() {
+        if thread == Thread::Audio && role.host_state.threads.main.is_current() {
             return Err(Error::new(
                 Call::Enter,
                 ErrorKind::WrongThread,
                 "this is the plugin's own thread, so take the role here with Plugin::enter_on_main_thread(&mut processor) or run the audio callback on another thread",
             ));
         }
-        role.host_state.hold(true);
+        role.host_state.threads.hold(true);
         Ok(guard)
     }
 
@@ -197,7 +197,7 @@ impl<'a> AudioCall<'a> {
     fn begin(role: &'a Role, here: bool) -> Self {
         let host_state = &*role.host_state;
         if here {
-            host_state.set_audio_call(true);
+            host_state.threads.set_audio_call(true);
         }
         Self {
             here: here.then_some(host_state),
@@ -211,7 +211,7 @@ impl Drop for AudioCall<'_> {
     #[inline]
     fn drop(&mut self) {
         if let Some(host_state) = self.here {
-            host_state.set_audio_call(false);
+            host_state.threads.set_audio_call(false);
         }
     }
 }
@@ -226,7 +226,7 @@ impl fmt::Debug for AudioThread<'_> {
 
 impl Drop for AudioThread<'_> {
     fn drop(&mut self) {
-        self.role.host_state.release();
+        self.role.host_state.threads.release();
         // SAFETY: dropped once, here, and `self.guard` is not used again.
         unsafe { ManuallyDrop::drop(&mut self.guard) };
         // A plugin dropped on this thread while it held the role (one taken out of the `&mut Plugin` that

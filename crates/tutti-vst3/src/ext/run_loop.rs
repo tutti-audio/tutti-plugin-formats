@@ -127,7 +127,7 @@ pub(crate) struct Registrar {
 pub(crate) type Cell = MainCell<Option<Registrar>>;
 
 fn raise(host_state: &HostState, changed: Changed) {
-    if !changed.is_empty() && host_state.raise_bits(Word::Changed, changed.bits()) {
+    if !changed.is_empty() && host_state.notices.raise_bits(Word::Changed, changed.bits()) {
         host_state.notify();
     }
 }
@@ -156,7 +156,7 @@ pub(crate) unsafe fn register_timer(
             return kNotImplemented;
         };
         let Ok(mut tables) = registrar.tables.try_borrow_mut() else {
-            host_state.refuse_borrowed();
+            host_state.refused.busy.add(1);
             return kResultFalse;
         };
         let Some(next_due) = Instant::now().checked_add(period) else {
@@ -209,7 +209,7 @@ pub(crate) unsafe fn unregister_timer(
             return Err(kNotImplemented);
         };
         let Ok(mut tables) = registrar.tables.try_borrow_mut() else {
-            host_state.refuse_borrowed();
+            host_state.refused.busy.add(1);
             return Err(kResultFalse);
         };
         let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut tables.timers)
@@ -257,7 +257,7 @@ pub(crate) unsafe fn register_fd(
             return kNotImplemented;
         };
         let Ok(mut tables) = registrar.tables.try_borrow_mut() else {
-            host_state.refuse_borrowed();
+            host_state.refused.busy.add(1);
             return kResultFalse;
         };
         let owner = registrar.owner;
@@ -301,7 +301,7 @@ pub(crate) unsafe fn unregister_fd(
             return Err(kNotImplemented);
         };
         let Ok(mut tables) = registrar.tables.try_borrow_mut() else {
-            host_state.refuse_borrowed();
+            host_state.refused.busy.add(1);
             return Err(kResultFalse);
         };
         let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut tables.fds)

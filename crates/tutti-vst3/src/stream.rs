@@ -313,7 +313,7 @@ impl StreamHandle {
             main,
             host_state: host_state.clone(),
         });
-        let lot = host_state.as_ref().map(|s| s.lot());
+        let lot = host_state.as_ref().map(|s| &s.lot);
         let (object, ended) = match context {
             None => {
                 let object = match lot.and_then(|l| l.take::<PinnedWrapper<Stream<Plain>>>()) {
@@ -429,7 +429,7 @@ impl StreamHandle {
 impl Drop for StreamHandle {
     fn drop(&mut self) {
         drop(self.end());
-        let lot = self.core.host_state.as_ref().map(|s| Arc::clone(s.lot()));
+        let lot = self.core.host_state.as_ref().map(|s| Arc::clone(&s.lot));
         match self.object.take() {
             Some(Object::Plain(o)) => {
                 let fate = standing(&o);

@@ -288,12 +288,12 @@ impl Exchange {
     }
 
     fn malformed(&self, answer: tresult) -> tresult {
-        self.host_state.malformed_data.add(1);
+        self.host_state.data_exchange.malformed.add(1);
         answer
     }
 
     fn refused(&self, answer: tresult) -> tresult {
-        self.host_state.refused_data.add(1);
+        self.host_state.data_exchange.refused.add(1);
         answer
     }
 
@@ -311,7 +311,7 @@ impl Exchange {
         user_context: u32,
         out_id: *mut u32,
     ) -> tresult {
-        if !self.host_state.is_main_context() {
+        if !self.host_state.threads.is_main_context() {
             self.host_state.refuse_thread();
             return kResultFalse;
         }
@@ -398,7 +398,7 @@ impl Exchange {
 
     /// `closeQueue`.
     pub(crate) fn close(&self, queue_id: u32) -> tresult {
-        if !self.host_state.is_main_context() {
+        if !self.host_state.threads.is_main_context() {
             self.host_state.refuse_thread();
             return kResultFalse;
         }
@@ -434,7 +434,7 @@ impl Exchange {
     ///
     /// `block` is null or writable.
     pub(crate) unsafe fn lock(&self, queue_id: u32, block: *mut DataExchangeBlock) -> tresult {
-        if !self.host_state.is_audio_thread() {
+        if !self.host_state.threads.is_audio_thread() {
             self.host_state.refuse_thread();
             return kResultFalse;
         }
@@ -445,7 +445,7 @@ impl Exchange {
             return self.malformed(kInvalidArgument);
         };
         let Some(id) = queue.flow.lock() else {
-            self.host_state.data_full.add(Losses::lost(1));
+            self.host_state.data_exchange.full.add(Losses::lost(1));
             return kOutOfMemory;
         };
         // SAFETY: `block` is non-null (checked) and the plugin's to write.
@@ -461,7 +461,7 @@ impl Exchange {
 
     /// `freeBlock`: the audio thread's call.
     pub(crate) fn free(&self, queue_id: u32, block_id: u32, send: bool) -> tresult {
-        if !self.host_state.is_audio_thread() {
+        if !self.host_state.threads.is_audio_thread() {
             self.host_state.refuse_thread();
             return kResultFalse;
         }
@@ -478,6 +478,7 @@ impl Exchange {
         if send
             && self
                 .host_state
+                .notices
                 .raise_bits(Word::Changed, Changed::DATA_BLOCKS.bits())
         {
             self.host_state.notify();

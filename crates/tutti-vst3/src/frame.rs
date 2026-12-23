@@ -118,7 +118,7 @@ fn ask_app(frame: &Frame, gui: &GuiHost, wanted: &RawRect) -> bool {
                 ViewRect::new(wanted.left, wanted.top, wanted.right, wanted.bottom),
             ),
             Err(_) => {
-                frame.host_state.refuse_borrowed();
+                frame.host_state.refused.busy.add(1);
                 false
             }
         })
@@ -202,7 +202,12 @@ impl IPlugFrameTrait for Frame {
                     if !new_size.is_null() {
                         // SAFETY: non-null, the plugin's `ViewRect`.
                         let wanted = ViewRect::from_raw(unsafe { &*new_size });
-                        if wanted.is_valid() && self.host_state.store_view_resize(wanted) {
+                        if wanted.is_valid()
+                            && self
+                                .host_state
+                                .notices
+                                .store_view_resize(wanted, &self.host_state.threads)
+                        {
                             self.host_state.notify();
                         }
                     }

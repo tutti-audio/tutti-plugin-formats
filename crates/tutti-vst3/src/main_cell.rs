@@ -42,7 +42,7 @@ impl<T> MainCell<T> {
     /// borrowed. Otherwise runs nothing: a wrong thread is counted in `wrong_thread_calls`, a re-entrant call in
     /// `busy_calls`, and an emptied cell answers nothing and counts nothing (the plugin ended).
     pub(crate) fn with<R>(&self, host_state: &HostState, f: impl FnOnce(&mut T) -> R) -> Option<R> {
-        if !(self.main.is_current() && !host_state.in_audio_call()) {
+        if !(self.main.is_current() && !host_state.threads.in_audio_call()) {
             host_state.refuse_thread();
             return None;
         }
@@ -63,7 +63,7 @@ impl<T> MainCell<T> {
     /// Runs `f` on the value; the caller has proved the main thread.
     fn borrow<R>(&self, host_state: &HostState, f: impl FnOnce(&mut T) -> R) -> Option<R> {
         if self.busy.get() {
-            host_state.refuse_borrowed();
+            host_state.refused.busy.add(1);
             return None;
         }
         // SAFETY: the caller is the main thread, the only thread that touches the cell, and `busy` rules out
@@ -91,7 +91,7 @@ impl<T> MainCell<T> {
     /// As [`end`](Self::end), from a host callback: the caller must be in the main-thread context (else
     /// counted in `wrong_thread_calls`, and nothing ends). Whether the cell ended.
     pub(crate) fn end_here(&self, host_state: &HostState) -> bool {
-        if !(self.main.is_current() && !host_state.in_audio_call()) {
+        if !(self.main.is_current() && !host_state.threads.in_audio_call()) {
             host_state.refuse_thread();
             return false;
         }
@@ -130,7 +130,7 @@ impl<T> MainCell<T> {
     /// As [`put`](Self::put), from a host callback: the caller must be in the main-thread context (else counted
     /// in `wrong_thread_calls`, and `value` comes back).
     pub(crate) fn put_here(&self, host_state: &HostState, value: T) -> Result<(), T> {
-        if !(self.main.is_current() && !host_state.in_audio_call()) {
+        if !(self.main.is_current() && !host_state.threads.in_audio_call()) {
             host_state.refuse_thread();
             return Err(value);
         }

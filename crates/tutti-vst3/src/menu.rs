@@ -64,7 +64,8 @@ impl MenuState {
         let mut host = builder.host_items();
         if host.len() > MAX_ITEMS {
             host_state
-                .menus_lost
+                .lost
+                .menus
                 .add(Losses::lost((host.len() - MAX_ITEMS) as u64));
             host.truncate(MAX_ITEMS);
         }
@@ -252,7 +253,7 @@ impl IContextMenuTrait for Menu {
         }
         self.on_state(kResultFalse, |s| {
             if s.count() >= MAX_ITEMS {
-                self.host_state.menus_lost.add(Losses::lost(1));
+                self.host_state.lost.menus.add(Losses::lost(1));
                 return kOutOfMemory;
             }
             s.plugin.push(Entry {
@@ -424,21 +425,21 @@ impl Registry {
             if self.menus[at].ref_count() <= 1 && self.menus[at].end_here() {
                 let menu = self.menus.swap_remove(at);
                 let fate = standing(&menu);
-                retire(Some(host_state.lot()), menu, fate);
+                retire(Some(&host_state.lot), menu, fate);
             } else {
                 at += 1;
             }
         }
         if self.menus.len() >= MAX_MENUS {
-            host_state.menus_lost.add(Losses::lost(1));
+            host_state.lost.menus.add(Losses::lost(1));
             return std::ptr::null_mut();
         }
-        let menu = match host_state.lot().take::<PinnedWrapper<Menu>>() {
+        let menu = match host_state.lot.take::<PinnedWrapper<Menu>>() {
             Some(parked) => match parked.rearm(state) {
                 Ok(()) => parked,
                 Err(state) => {
                     let fate = standing(&parked);
-                    retire(Some(host_state.lot()), parked, fate);
+                    retire(Some(&host_state.lot), parked, fate);
                     Menu::new(host_state, main, owner, state)
                 }
             },
@@ -531,7 +532,7 @@ impl Registry {
         for menu in self.menus.drain(..) {
             menu.end(main);
             let fate = standing(&menu);
-            retire(Some(host_state.lot()), menu, fate);
+            retire(Some(&host_state.lot), menu, fate);
         }
     }
 }

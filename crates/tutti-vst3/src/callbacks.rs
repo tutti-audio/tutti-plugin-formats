@@ -126,7 +126,7 @@ impl Own {
             return refusal;
         }
         if let Some(host_state) = &self.host_state {
-            if host_state.is_realtime() {
+            if host_state.threads.is_realtime() {
                 host_state.refuse_thread();
                 return refusal;
             }
@@ -410,7 +410,7 @@ impl LentMessage {
         items: impl IntoIterator<Item = (CString, Item)>,
     ) -> Self {
         let items: Vec<(CString, Item)> = items.into_iter().collect();
-        if let Some(object) = host_state.lot().take::<PinnedWrapper<Message>>() {
+        if let Some(object) = host_state.lot.take::<PinnedWrapper<Message>>() {
             *object.id.lock() = id;
             match &object.attributes {
                 Held::Pinned(a) => a.replace(items),
@@ -457,7 +457,7 @@ impl Drop for LentMessage {
         self.ended.store(true, Ordering::Release);
         if let Some(object) = self.object.take() {
             let fate = standing(&object).and(object.attributes.fate());
-            retire(Some(self.host_state.lot()), object, fate);
+            retire(Some(&self.host_state.lot), object, fate);
         }
     }
 }
@@ -477,7 +477,7 @@ impl LentList {
         items: impl IntoIterator<Item = (CString, Item)>,
     ) -> Self {
         let items: Vec<(CString, Item)> = items.into_iter().collect();
-        if let Some(object) = host_state.lot().take::<PinnedWrapper<Attributes>>() {
+        if let Some(object) = host_state.lot.take::<PinnedWrapper<Attributes>>() {
             object.replace(items);
             let ended = object.own.ended.clone().expect("a lent list has its flag");
             ended.store(false, Ordering::Release);
@@ -516,7 +516,7 @@ impl Drop for LentList {
             if fate == Fate::Reusable {
                 self.ended.store(true, Ordering::Release);
             }
-            retire(Some(self.host_state.lot()), object, fate);
+            retire(Some(&self.host_state.lot), object, fate);
         }
     }
 }
@@ -671,7 +671,7 @@ impl<F: Faces> HostContext<F> {
     ) -> Self {
         Self {
             #[cfg(target_os = "linux")]
-            run: MainCell::new(host_state.main, run),
+            run: MainCell::new(host_state.threads.main, run),
             host_state,
             name,
             extensions,
@@ -777,7 +777,7 @@ impl<F: Faces> IHostApplicationTrait for HostContext<F> {
         obj: *mut *mut c_void,
     ) -> tresult {
         self.host_state.guarded(kResultFalse, || {
-            if !self.host_state.is_main_context() || self.host_state.is_realtime() {
+            if !self.host_state.threads.is_main_context() || self.host_state.threads.is_realtime() {
                 self.host_state.refuse_thread();
                 if !obj.is_null() {
                     // SAFETY: non-null, the plugin's.
@@ -984,7 +984,9 @@ impl Raised {
 
     /// Records whether anything is queued, after a change.
     fn flag(&self, host_state: &HostState) {
-        host_state.set_queued(!self.commands.is_empty() || !self.edited.is_empty());
+        host_state
+            .notices
+            .set_queued(!self.commands.is_empty() || !self.edited.is_empty());
     }
 
     /// Queues `event`, or counts it lost. The end of a span goes the way of its start: taken past the limit when the
@@ -1004,7 +1006,7 @@ impl Raised {
             self.commands.push_back(event);
             self.flag(host_state);
         } else {
-            host_state.commands_lost.add(Losses::lost(1));
+            host_state.lost.commands.add(Losses::lost(1));
         }
     }
 
@@ -1013,7 +1015,7 @@ impl Raised {
         let in_range = (0.0..=1.0).contains(&value);
         let edited = Some(Edited {
             value,
-            after: self.reads + u64::from(!host_state.main.is_current()),
+            after: self.reads + u64::from(!host_state.threads.main.is_current()),
         });
         let first = match self.edit_ids.binary_search(&id) {
             Ok(at) if in_range => std::mem::replace(&mut self.edit_values[at], edited).is_none(),
@@ -1023,7 +1025,7 @@ impl Raised {
                 true
             }
             _ => {
-                host_state.edits_lost.add(Losses::refused(1));
+                host_state.lost.edits.add(Losses::refused(1));
                 return false;
             }
         };
@@ -1135,7 +1137,7 @@ impl Handler {
     /// with no editor open on Linux calls from a thread it runs its messages on.
     fn off_realtime(&self, f: impl FnOnce() -> tresult) -> tresult {
         self.host_state.guarded(kResultFalse, || {
-            if self.host_state.is_realtime() {
+            if self.host_state.threads.is_realtime() {
                 self.host_state.refuse_thread();
                 return kResultFalse;
             }
@@ -1146,7 +1148,7 @@ impl Handler {
     /// Runs `f` on what the plugin raised, from any thread but a realtime one, and wakes the app when it answers `kResultOk`.
     fn record(&self, f: impl FnOnce(&mut Raised) -> tresult) -> tresult {
         self.off_realtime(|| {
-            if self.host_state.main.is_current() {
+            if self.host_state.threads.main.is_current() {
                 return self.on_main(kResultFalse, |_| f(&mut self.raised.lock()));
             }
             let answer = f(&mut self.raised.lock());
@@ -1165,11 +1167,11 @@ impl Handler {
     /// Raises `bits`, from any thread but a realtime one.
     fn raise(&self, word: Word, bits: u32) -> tresult {
         let raise = || {
-            self.wake(self.host_state.raise_bits(word, bits));
+            self.wake(self.host_state.notices.raise_bits(word, bits));
             kResultOk
         };
         self.off_realtime(|| {
-            if self.host_state.main.is_current() {
+            if self.host_state.threads.main.is_current() {
                 // Inside the state for the wake, as `on_main`.
                 return self
                     .state
@@ -1183,7 +1185,7 @@ impl Handler {
     /// `answer`, after a wake when it is `kResultOk`.
     fn woken(&self, answer: tresult) -> tresult {
         if answer == kResultOk {
-            self.wake(self.host_state.wake_due());
+            self.wake(self.host_state.notices.wake_due());
         }
         answer
     }
@@ -1194,7 +1196,7 @@ impl Handler {
 
     /// Whether the app is setting `id` right now, on this thread.
     fn is_setting(&self, id: u32) -> bool {
-        self.host_state.is_main_context()
+        self.host_state.threads.is_main_context()
             && self.state.with(&self.host_state, |st| st.setting.get()) == Some(Some(id))
     }
 
@@ -1338,7 +1340,7 @@ impl IComponentHandler3Trait for Handler {
                         return std::ptr::null_mut();
                     };
                     let Ok(mut host) = host.try_borrow_mut() else {
-                        host_state.refuse_borrowed();
+                        host_state.refused.busy.add(1);
                         return std::ptr::null_mut();
                     };
                     let Some(builder) = host.create_menu(host_state.id, param) else {
@@ -1347,7 +1349,7 @@ impl IComponentHandler3Trait for Handler {
                     drop(host);
                     s.menus.make(
                         host_state,
-                        host_state.main,
+                        host_state.threads.main,
                         Arc::downgrade(&self.state),
                         crate::menu::MenuState::new(host_state, builder),
                     )
@@ -1451,7 +1453,7 @@ impl IProgressTrait for Handler {
                 kResultOk
             }
             None => {
-                self.host_state.edits_lost.add(Losses::refused(1));
+                self.host_state.lost.edits.add(Losses::refused(1));
                 kInvalidArgument
             }
         })
@@ -1476,7 +1478,7 @@ impl IComponentHandlerSystemTimeTrait for Handler {
             return kNotImplemented;
         }
         self.host_state.guarded(kResultFalse, || {
-            if !self.host_state.is_main_context() {
+            if !self.host_state.threads.is_main_context() {
                 self.host_state.refuse_thread();
                 return kResultFalse;
             }
@@ -1497,7 +1499,7 @@ impl IUnitHandlerTrait for Handler {
         }
         self.on_main(kResultFalse, |_| match UnitId::new(unit) {
             Some(unit) => {
-                let due = self.host_state.store_unit(unit);
+                let due = self.host_state.notices.store_unit(unit);
                 self.wake(due);
                 kResultOk
             }
@@ -1526,6 +1528,7 @@ impl IUnitHandlerTrait for Handler {
             );
             let due = self
                 .host_state
+                .notices
                 .raise_bits(Word::Changed, Changed::PROGRAM_LIST.bits());
             self.wake(due);
             kResultOk
@@ -1541,6 +1544,7 @@ impl IUnitHandler2Trait for Handler {
         self.on_main(kResultFalse, |_| {
             let due = self
                 .host_state
+                .notices
                 .raise_bits(Word::Changed, Changed::UNIT_BY_BUS.bits());
             self.wake(due);
             kResultOk
