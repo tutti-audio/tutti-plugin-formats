@@ -78,7 +78,7 @@ impl Rig {
     }
 
     fn class(&self, module: &Module) -> AraClass {
-        factories(module, main())
+        factories(main(), module)
             .expect("the classes")
             .classes()
             .last()
@@ -96,7 +96,7 @@ impl Rig {
 
     fn init(&self, module: &Module) -> Initialized {
         initialize(
-            &factories(module, main())
+            &factories(main(), module)
                 .unwrap()
                 .for_class(main(), &self.class(module))
                 .expect("the factory"),
@@ -114,12 +114,12 @@ fn controller_with_model(init: &Initialized) -> DocumentController {
 fn the_ara_classes_pair_the_main_factory_class_with_the_audio_class_of_its_name() {
     let rig = Rig::new();
     let module = rig.module();
-    let list = factories(&module, main()).unwrap();
+    let list = factories(main(), &module).unwrap();
     let classes = list.classes();
     assert_eq!(classes.len(), 1);
     assert_eq!(classes[0].name(), "Test Plug-In");
     assert_ne!(classes[0].main_class(), classes[0].audio_class());
-    let factory = factories(&module, main())
+    let factory = factories(main(), &module)
         .unwrap()
         .for_class(main(), &classes[0])
         .unwrap();
@@ -132,7 +132,7 @@ fn an_audio_class_of_another_name_is_no_pair() {
     let rig = Rig::new();
     rig.doors.set(b"ara_shell_set_vst3_mode\0", 2);
     let module = rig.module();
-    assert!(factories(&module, main()).unwrap().is_empty());
+    assert!(factories(main(), &module).unwrap().is_empty());
 }
 
 #[test]
@@ -310,7 +310,7 @@ fn a_bind_through_entry_point_2_sends_the_roles_and_pins_the_controller_until_th
     let module = rig.module();
     let class = rig.class(&module);
     let init = initialize(
-        &factories(&module, main())
+        &factories(main(), &module)
             .unwrap()
             .for_class(main(), &class)
             .unwrap(),
@@ -360,7 +360,7 @@ fn a_component_with_only_the_deprecated_entry_point_gets_all_three_roles() {
     let module = rig.module();
     let class = rig.class(&module);
     let init = initialize(
-        &factories(&module, main())
+        &factories(main(), &module)
             .unwrap()
             .for_class(main(), &class)
             .unwrap(),
@@ -395,7 +395,7 @@ fn a_component_without_an_ara_entry_point_is_unsupported_and_not_called() {
     let module = rig.module();
     let class = rig.class(&module);
     let init = initialize(
-        &factories(&module, main())
+        &factories(main(), &module)
             .unwrap()
             .for_class(main(), &class)
             .unwrap(),
@@ -414,7 +414,7 @@ fn a_second_bind_is_refused_and_the_plug_in_is_not_called_again() {
     let module = rig.module();
     let class = rig.class(&module);
     let init = initialize(
-        &factories(&module, main())
+        &factories(main(), &module)
             .unwrap()
             .for_class(main(), &class)
             .unwrap(),
@@ -435,7 +435,7 @@ fn an_answer_the_header_forbids_is_refused_and_gives_the_controller_back() {
         let module = rig.module();
         let class = rig.class(&module);
         let init = initialize(
-            &factories(&module, main())
+            &factories(main(), &module)
                 .unwrap()
                 .for_class(main(), &class)
                 .unwrap(),
@@ -515,7 +515,7 @@ fn a_factory_dropped_off_the_main_thread_leaks_its_object_and_never_releases_it_
     let rig = Rig::new();
     let module = rig.module();
     let class = rig.class(&module);
-    let factory = factories(&module, main())
+    let factory = factories(main(), &module)
         .unwrap()
         .for_class(main(), &class)
         .expect("the factory");
@@ -529,7 +529,7 @@ fn a_factory_dropped_off_the_main_thread_leaks_its_object_and_never_releases_it_
         rig.doors.log()
     );
     // On the main thread the same drop releases it first.
-    let factory = factories(&module, main())
+    let factory = factories(main(), &module)
         .unwrap()
         .for_class(main(), &class)
         .expect("the factory");

@@ -3,6 +3,7 @@ use tutti_units::Seconds;
 
 use crate::host::with_record;
 use crate::table::Kind;
+use crate::value::{PlaybackTime, TimeRange};
 
 /// What the plug-in asked the host to do with playback.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,12 +17,7 @@ pub enum PlaybackRequest {
     /// Move the playback position, playing or stopped.
     SetPosition(Seconds),
     /// Set the playback cycle range.
-    SetCycle {
-        /// Where the cycle starts.
-        start: Seconds,
-        /// How long it lasts.
-        duration: Seconds,
-    },
+    SetCycle(TimeRange<PlaybackTime>),
     /// Enable or disable the playback cycle.
     EnableCycle(bool),
 }
@@ -76,10 +72,7 @@ unsafe extern "C" fn set_cycle(
 ) {
     request(controller, || {
         (start.is_finite() && duration.is_finite() && duration >= 0.0).then(|| {
-            PlaybackRequest::SetCycle {
-                start: Seconds::new(start),
-                duration: Seconds::new(duration),
-            }
+            PlaybackRequest::SetCycle(TimeRange::new(Seconds::new(start), Seconds::new(duration)))
         })
     });
 }

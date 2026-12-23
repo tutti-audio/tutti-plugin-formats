@@ -151,7 +151,7 @@ pub struct AraFactories {
 /// # Errors
 ///
 /// The module's own errors when its factory cannot be read.
-pub fn factories(module: &Module, main: MainThreadMarker) -> Result<AraFactories, Error> {
+pub fn factories(main: MainThreadMarker, module: &Module) -> Result<AraFactories, Error> {
     const CALL: &str = "list the module's ARA classes";
     let factory = module.factory(main);
     let infos = factory
@@ -280,7 +280,7 @@ pub fn factory<S: Main>(
     main: MainThreadMarker,
     plugin: &Plugin<S>,
 ) -> Result<Option<Factory>, Error> {
-    let list = factories(plugin.module(), main)?;
+    let list = factories(main, plugin.module())?;
     list.classes()
         .iter()
         .find(|class| class.audio_class == *plugin.class_id())

@@ -384,7 +384,7 @@ impl DocumentController {
         let _ = main;
         if self.record.holders.load(Ordering::Acquire) != 1 {
             return Err(CloseError {
-                controller: self,
+                inner: self,
                 error: Error::in_call(
                     ErrorKind::Busy,
                     "close the document controller",

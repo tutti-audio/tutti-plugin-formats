@@ -244,10 +244,7 @@ fn events_and_notices_read_back() {
         PlaybackRequest::Start,
         PlaybackRequest::Stop,
         PlaybackRequest::SetPosition(seconds(2.0)),
-        PlaybackRequest::SetCycle {
-            start: seconds(1.0),
-            duration: seconds(3.0),
-        },
+        PlaybackRequest::SetCycle(TimeRange::new(seconds(1.0), seconds(3.0))),
         PlaybackRequest::EnableCycle(true),
     ];
     let updates = [

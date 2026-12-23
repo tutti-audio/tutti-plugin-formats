@@ -270,7 +270,7 @@ impl EventQueue {
     pub(crate) fn push_request(&mut self, request: PlaybackRequest) -> bool {
         match request {
             PlaybackRequest::SetPosition(_) => self.position = Some(request),
-            PlaybackRequest::SetCycle { .. } => self.cycle = Some(request),
+            PlaybackRequest::SetCycle(_) => self.cycle = Some(request),
             _ => {
                 if self.requests.len() >= self.request_capacity {
                     return false;

@@ -3,7 +3,7 @@
 
 use std::sync::atomic::Ordering;
 
-use tutti_ara::{Event, PlaybackRequest};
+use tutti_ara::{Event, PlaybackRequest, TimeRange};
 use tutti_units::{Losses, Seconds};
 
 use crate::host_side::graph;
@@ -38,10 +38,7 @@ fn each_request_is_queued_with_its_arguments_the_levels_first_then_the_commands_
         requests(&mut controller),
         [
             PlaybackRequest::SetPosition(Seconds::new(1.5)),
-            PlaybackRequest::SetCycle {
-                start: Seconds::new(2.0),
-                duration: Seconds::new(3.0)
-            },
+            PlaybackRequest::SetCycle(TimeRange::new(Seconds::new(2.0), Seconds::new(3.0))),
             PlaybackRequest::Start,
             PlaybackRequest::EnableCycle(true),
             PlaybackRequest::EnableCycle(false),
@@ -111,10 +108,7 @@ fn a_position_and_a_cycle_range_are_levels_the_latest_of_each_wins() {
         requests(&mut controller),
         [
             PlaybackRequest::SetPosition(Seconds::new(4.0)),
-            PlaybackRequest::SetCycle {
-                start: Seconds::new(4.0),
-                duration: Seconds::new(1.0)
-            },
+            PlaybackRequest::SetCycle(TimeRange::new(Seconds::new(4.0), Seconds::new(1.0))),
             PlaybackRequest::Start,
         ]
     );

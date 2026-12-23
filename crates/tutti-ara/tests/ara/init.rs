@@ -198,7 +198,9 @@ fn closing_on_the_main_thread_uninitializes_and_a_holder_left_refuses() {
     let plug = plug();
     let init = plug.initialize();
     let other = init.clone();
-    let back = init.close(plug.main).unwrap_err();
+    let failed = init.close(plug.main).unwrap_err();
+    assert_eq!(failed.error().kind(), ErrorKind::Busy);
+    let back = failed.into_inner();
     assert_eq!(unsafe { ara_test_uninit_count() }, 0);
     drop(other);
     back.close(plug.main).unwrap();

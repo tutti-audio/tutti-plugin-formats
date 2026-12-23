@@ -11,7 +11,7 @@ use tutti_rt_metrics::SharedCounter;
 use tutti_rt_panic::PanicCounter;
 
 use crate::assertion::{self, AssertCounts, AssertMode, Assertion};
-use crate::error::{Error, ErrorKind};
+use crate::error::{CloseError, Error, ErrorKind};
 use crate::record::read_versioned;
 use crate::value::{ContentTypeId, Generation, TransformationFlags};
 
@@ -674,12 +674,19 @@ impl Initialized {
     ///
     /// # Errors
     ///
-    /// `Err(self)` while another clone or a controller holds the initialization.
-    pub fn close(self, main: MainThreadMarker) -> Result<Option<Error>, Self> {
+    /// The initialization back with [`Busy`](ErrorKind::Busy) while another clone or a controller holds it.
+    pub fn close(self, main: MainThreadMarker) -> Result<Option<Error>, CloseError<Self>> {
         let _ = main;
         match Arc::try_unwrap(self.inner) {
             Ok(mut inner) => Ok(inner.end()),
-            Err(inner) => Err(Self { inner }),
+            Err(inner) => Err(CloseError {
+                inner: Self { inner },
+                error: Error::in_call(
+                    ErrorKind::Busy,
+                    "close the initialization",
+                    "a clone or a controller still holds the initialization",
+                ),
+            }),
         }
     }
 }

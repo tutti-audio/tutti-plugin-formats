@@ -299,24 +299,25 @@ impl StdError for CreateError {
     }
 }
 
-/// [`DocumentController::close`] did not close the controller: it is given back, with the cause
-/// ([`ErrorKind::Busy`] while a kept value lives).
-pub struct CloseError {
-    pub(crate) controller: DocumentController,
+/// A `close` that did not close: the value is given back, with the cause ([`ErrorKind::Busy`] while something
+/// still holds it). [`DocumentController::close`] gives back the controller, and
+/// [`Initialized::close`](crate::Initialized::close) the initialization. `?` turns it into the cause.
+pub struct CloseError<T = DocumentController> {
+    pub(crate) inner: T,
     pub(crate) error: Error,
 }
 
-impl CloseError {
-    /// The controller, still open.
+impl<T> CloseError<T> {
+    /// What was not closed, still open.
     #[must_use]
-    pub fn into_inner(self) -> DocumentController {
-        self.controller
+    pub fn into_inner(self) -> T {
+        self.inner
     }
 
-    /// The controller and the cause.
+    /// What was not closed, and the cause.
     #[must_use]
-    pub fn into_parts(self) -> (DocumentController, Error) {
-        (self.controller, self.error)
+    pub fn into_parts(self) -> (T, Error) {
+        (self.inner, self.error)
     }
 
     /// The cause.
@@ -326,13 +327,13 @@ impl CloseError {
     }
 }
 
-impl From<CloseError> for Error {
-    fn from(failed: CloseError) -> Self {
+impl<T> From<CloseError<T>> for Error {
+    fn from(failed: CloseError<T>) -> Self {
         failed.error
     }
 }
 
-impl fmt::Debug for CloseError {
+impl<T> fmt::Debug for CloseError<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CloseError")
             .field("error", &self.error)
@@ -340,13 +341,13 @@ impl fmt::Debug for CloseError {
     }
 }
 
-impl fmt::Display for CloseError {
+impl<T> fmt::Display for CloseError<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the document controller was not closed")
+        f.write_str("not closed")
     }
 }
 
-impl StdError for CloseError {
+impl<T> StdError for CloseError<T> {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         Some(&self.error)
     }
