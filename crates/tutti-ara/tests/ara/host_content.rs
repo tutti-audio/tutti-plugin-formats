@@ -4,8 +4,9 @@
 use std::sync::{Arc, Mutex};
 
 use tutti_ara::{
-    BarSignature, Chord, ContentAccess, ContentGrade, ContentTypeId, EventSource, HostEvent,
-    HostRequest, HostServices, HostSubject, KeySignature, Note, TempoEntry, Tuning,
+    BarSignature, Chord, ContentAccess, ContentGrade, ContentTypeId, HostContentEvent,
+    HostContentRequest, HostContentSource, HostContentSubject, HostServices, KeySignature, Note,
+    TempoEntry, Tuning,
 };
 use tutti_music::TimeSignature;
 use tutti_units::{Beat, Cents, Hz, Normalized, Seconds};
@@ -17,15 +18,15 @@ use crate::rig::*;
 #[derive(Clone)]
 struct Fixed {
     grade: Option<ContentGrade>,
-    events: Vec<HostEvent>,
+    events: Vec<HostContentEvent>,
     /// Only the events of the asked content type.
     filter: bool,
-    asked: Arc<Mutex<Vec<(HostRequest, ContentTypeId)>>>,
+    asked: Arc<Mutex<Vec<(HostContentRequest, ContentTypeId)>>>,
     panics: bool,
 }
 
 impl Fixed {
-    fn new(events: Vec<HostEvent>) -> Self {
+    fn new(events: Vec<HostContentEvent>) -> Self {
         Self {
             grade: Some(ContentGrade::Approved),
             events,
@@ -36,29 +37,29 @@ impl Fixed {
     }
 }
 
-struct Events(Vec<HostEvent>);
+struct Events(Vec<HostContentEvent>);
 
-impl EventSource for Events {
+impl HostContentSource for Events {
     fn len(&self) -> usize {
         self.0.len()
     }
 
-    fn event(&mut self, index: usize) -> Option<HostEvent> {
+    fn event(&mut self, index: usize) -> Option<HostContentEvent> {
         self.0.get(index).cloned()
     }
 }
 
 impl ContentAccess for Fixed {
-    fn grade(&mut self, _: HostSubject, _: ContentTypeId) -> Option<ContentGrade> {
+    fn grade(&mut self, _: HostContentSubject, _: ContentTypeId) -> Option<ContentGrade> {
         assert!(!self.panics, "the app's content access panicked");
         self.grade
     }
 
     fn reader(
         &mut self,
-        request: HostRequest,
+        request: HostContentRequest,
         content: ContentTypeId,
-    ) -> Option<Box<dyn EventSource>> {
+    ) -> Option<Box<dyn HostContentSource>> {
         self.asked.lock().unwrap().push((request, content));
         let events = self
             .events
@@ -70,11 +71,11 @@ impl ContentAccess for Fixed {
     }
 }
 
-fn tempo(time: f64, quarter: f64) -> HostEvent {
-    HostEvent::Tempo(TempoEntry::new(Seconds::new(time), Beat::new(quarter)))
+fn tempo(time: f64, quarter: f64) -> HostContentEvent {
+    HostContentEvent::Tempo(TempoEntry::new(Seconds::new(time), Beat::new(quarter)))
 }
 
-type Asked = Arc<Mutex<Vec<(HostRequest, ContentTypeId)>>>;
+type Asked = Arc<Mutex<Vec<(HostContentRequest, ContentTypeId)>>>;
 
 fn with(access: Fixed) -> (HostServices, Asked) {
     let asked = Arc::clone(&access.asked);
@@ -123,7 +124,7 @@ fn the_plug_in_reads_the_timeline_of_a_musical_context_in_end_editing() {
     assert!(matches!(
         asked[0],
         (
-            HostRequest::MusicalContext { range: None, .. },
+            HostContentRequest::MusicalContext { range: None, .. },
             ContentTypeId::TempoEntries
         )
     ));
@@ -139,18 +140,18 @@ fn the_plug_in_reads_the_timeline_of_a_musical_context_in_end_editing() {
 fn a_range_reaches_the_app_and_each_event_type_is_read_back_whole() {
     let plug = plug();
     let events = vec![
-        HostEvent::Note(
+        HostContentEvent::Note(
             Note::new(Seconds::new(1.0), Seconds::new(0.25))
                 .with_pitch(Hz::new(440.0), tutti_music::Note::A4)
                 .with_volume(Normalized::new(0.5).unwrap()),
         ),
         tempo(0.0, 0.0),
         tempo(1.0, 2.0),
-        HostEvent::Bar(BarSignature::new(
+        HostContentEvent::Bar(BarSignature::new(
             TimeSignature::from_numbers(7, 8).unwrap(),
             Beat::new(4.0),
         )),
-        HostEvent::Tuning(
+        HostContentEvent::Tuning(
             Tuning::new(
                 Hz::new(432.0),
                 2,
@@ -158,10 +159,10 @@ fn a_range_reaches_the_app_and_each_event_type_is_read_back_whole() {
             )
             .with_name("Just"),
         ),
-        HostEvent::Key(
+        HostContentEvent::Key(
             KeySignature::new(-1, [true; 12], Beat::new(8.0)).with_name("F\u{266D} major"),
         ),
-        HostEvent::Chord(
+        HostContentEvent::Chord(
             Chord::new(
                 3,
                 0,
@@ -178,7 +179,7 @@ fn a_range_reaches_the_app_and_each_event_type_is_read_back_whole() {
         "host_read source 1 10 1 1.5 2\nhost_read context 1 21 0 0 0\nhost_read context 1 31 0 0 0\nhost_read context 1 42 0 0 0\nhost_read context 1 45 0 0 0\n",
     );
     let asked = asked.lock().unwrap().clone();
-    let HostRequest::AudioSource { id, range } = asked[0].0 else {
+    let HostContentRequest::AudioSource { id, range } = asked[0].0 else {
         panic!("{asked:?}")
     };
     assert_eq!(id, crate::host_side::SOURCE);
@@ -201,16 +202,16 @@ fn a_range_reaches_the_app_and_each_event_type_is_read_back_whole() {
 fn an_event_that_is_not_valid_is_never_given_to_the_plug_in_and_is_counted() {
     let plug = plug();
     let mut access = Fixed::new(vec![
-        HostEvent::Note(Note::new(Seconds::new(f64::NAN), Seconds::new(1.0))),
-        HostEvent::Note(
+        HostContentEvent::Note(Note::new(Seconds::new(f64::NAN), Seconds::new(1.0))),
+        HostContentEvent::Note(
             Note::new(Seconds::new(2.0), Seconds::new(1.0))
                 .with_pitch(Hz::new(f64::INFINITY), tutti_music::Note::A4),
         ),
-        HostEvent::Bar(BarSignature::new(
+        HostContentEvent::Bar(BarSignature::new(
             TimeSignature::from_numbers(4, 4).unwrap(),
             Beat::new(0.0),
         )),
-        HostEvent::Note(Note::new(Seconds::new(3.0), Seconds::new(1.0))),
+        HostContentEvent::Note(Note::new(Seconds::new(3.0), Seconds::new(1.0))),
     ]);
     access.filter = false;
     let (services, _asked) = with(access);
@@ -340,7 +341,7 @@ fn a_panic_in_the_apps_content_access_is_caught_and_answers_not_available() {
 #[test]
 fn the_tempo_map_rules_are_held_before_the_plug_in_reads() {
     let signature = TimeSignature::from_numbers(4, 4).unwrap();
-    let bar = HostEvent::Bar(BarSignature::new(signature, Beat::new(0.0)));
+    let bar = HostContentEvent::Bar(BarSignature::new(signature, Beat::new(0.0)));
     // A map whose first point is not at quarter 0, then no map at all, then a valid one.
     for (events, valid) in [
         (vec![tempo(0.5, 1.0), tempo(1.0, 2.0), bar.clone()], false),
@@ -372,13 +373,13 @@ fn a_chord_interval_the_header_does_not_list_is_never_given_to_the_plug_in() {
     let (services, _) = with(Fixed::new(vec![
         tempo(0.0, 0.0),
         tempo(1.0, 2.0),
-        HostEvent::Chord(Chord::new(
+        HostContentEvent::Chord(Chord::new(
             0,
             0,
             [14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             Beat::new(0.0),
         )),
-        HostEvent::Chord(Chord::new(
+        HostContentEvent::Chord(Chord::new(
             0,
             0,
             [13, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0],

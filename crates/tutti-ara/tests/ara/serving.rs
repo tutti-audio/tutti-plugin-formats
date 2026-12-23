@@ -9,9 +9,9 @@ use std::sync::mpsc::TrySendError;
 use tutti_ara::{
     AudioAccess, AudioBuffers, AudioReader, AudioSourceId, ChannelLengthError, Companion,
     ContentAccess, ContentGrade, ContentTypeId, ContentUpdateFlags, ErrorKind, Event, EventQueue,
-    EventSource, HostRequest, HostServices, HostSubject, ModelUpdate, MusicalContextId,
-    MusicalContextProperties, PlaybackRequest, ReadError, ReaderFormat, RegionSequenceId,
-    RegionSequenceProperties, TimeRange,
+    HostContentRequest, HostContentSource, HostContentSubject, HostServices, ModelUpdate,
+    MusicalContextId, MusicalContextProperties, PlaybackRequest, ReadError, ReaderFormat,
+    RegionSequenceId, RegionSequenceProperties, TimeRange,
 };
 use tutti_units::{FrameOffset, SampleRate, Samples, Seconds};
 
@@ -100,11 +100,15 @@ fn a_queued_playback_request_wakes_the_app_and_a_dropped_one_does_not() {
 struct Graded;
 
 impl ContentAccess for Graded {
-    fn grade(&mut self, _: HostSubject, _: ContentTypeId) -> Option<ContentGrade> {
+    fn grade(&mut self, _: HostContentSubject, _: ContentTypeId) -> Option<ContentGrade> {
         Some(ContentGrade::Adjusted)
     }
 
-    fn reader(&mut self, _: HostRequest, _: ContentTypeId) -> Option<Box<dyn EventSource>> {
+    fn reader(
+        &mut self,
+        _: HostContentRequest,
+        _: ContentTypeId,
+    ) -> Option<Box<dyn HostContentSource>> {
         None
     }
 }
@@ -161,7 +165,7 @@ fn the_services_give_their_facts_and_the_apps_own_access() {
 
     let grade = full.with_content(|content| {
         content.grade(
-            HostSubject::AudioSource(AudioSourceId::new(1)),
+            HostContentSubject::AudioSource(AudioSourceId::new(1)),
             ContentTypeId::Notes,
         )
     });

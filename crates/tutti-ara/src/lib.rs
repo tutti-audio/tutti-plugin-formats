@@ -153,7 +153,9 @@ pub use events::{
 pub use factory::{Companion, Factory, FactoryInfo, Initialized, Keep};
 pub use head_tail::{HeadTail, HeadTailTimes};
 pub use host::{HostServices, HostServicesBuilder, ServiceFacts};
-pub use host_content::{ContentAccess, EventSource, HostEvent, HostRequest, HostSubject};
+pub use host_content::{
+    ContentAccess, HostContentEvent, HostContentRequest, HostContentSource, HostContentSubject,
+};
 pub use playback::PlaybackRequest;
 pub use properties::{
     AudioModificationProperties, AudioSourceProperties, DocumentProperties,

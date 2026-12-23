@@ -17,7 +17,7 @@ use tutti_units::Seconds;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum HostSubject {
+pub enum HostContentSubject {
     /// The song's timeline.
     MusicalContext(MusicalContextId),
     /// What the host knows of an audio source.
@@ -28,7 +28,7 @@ pub enum HostSubject {
 /// for a musical context, in the source's for an audio source).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
-pub enum HostRequest {
+pub enum HostContentRequest {
     /// Events of a musical context.
     MusicalContext {
         /// The musical context.
@@ -49,7 +49,7 @@ pub enum HostRequest {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum HostEvent {
+pub enum HostContentEvent {
     /// A note.
     Note(Note),
     /// A point of the tempo map.
@@ -64,7 +64,7 @@ pub enum HostEvent {
     Chord(Chord),
 }
 
-impl HostEvent {
+impl HostContentEvent {
     /// The content type the event belongs to.
     #[must_use]
     pub fn content_type(&self) -> ContentTypeId {
@@ -130,7 +130,7 @@ impl HostEvent {
 }
 
 /// The events of one host content reader. Called from the model thread only.
-pub trait EventSource: Send {
+pub trait HostContentSource: Send {
     /// How many events there are.
     fn len(&self) -> usize;
 
@@ -140,21 +140,25 @@ pub trait EventSource: Send {
     }
 
     /// The event at `index`, below [`len`](Self::len).
-    fn event(&mut self, index: usize) -> Option<HostEvent>;
+    fn event(&mut self, index: usize) -> Option<HostContentEvent>;
 }
 
 /// The content the host gives the plug-in. Called from the model thread, inside a plug-in call.
 pub trait ContentAccess: Send + 'static {
     /// The grade of the content of type `content` of `subject`, or `None` when it is not available.
-    fn grade(&mut self, subject: HostSubject, content: ContentTypeId) -> Option<ContentGrade>;
+    fn grade(
+        &mut self,
+        subject: HostContentSubject,
+        content: ContentTypeId,
+    ) -> Option<ContentGrade>;
 
     /// A reader of the events of type `content` for `request`, or `None` when the host cannot give them (the
     /// plug-in gets a null reader).
     fn reader(
         &mut self,
-        request: HostRequest,
+        request: HostContentRequest,
         content: ContentTypeId,
-    ) -> Option<Box<dyn EventSource>>;
+    ) -> Option<Box<dyn HostContentSource>>;
 }
 
 /// The binding's side of the app's access: one lock around it.
@@ -177,7 +181,7 @@ enum Raw {
 }
 
 struct State {
-    events: Box<dyn EventSource>,
+    events: Box<dyn HostContentSource>,
     content: ContentTypeId,
     count: usize,
     raw: Raw,
@@ -187,7 +191,7 @@ struct State {
 }
 
 // SAFETY: the raw pointers in `Raw` point into the state's own `name` (owned here) or are null; the app's
-// `EventSource` is `Send`. The state is reached only under its lock.
+// `HostContentSource` is `Send`. The state is reached only under its lock.
 unsafe impl Send for State {}
 
 /// One reader the app made for the plug-in.
@@ -196,7 +200,7 @@ pub(crate) struct HostReader {
 }
 
 impl HostReader {
-    fn new(events: Box<dyn EventSource>, content: ContentTypeId) -> Arc<Self> {
+    fn new(events: Box<dyn HostContentSource>, content: ContentTypeId) -> Arc<Self> {
         let count = events.len().min(i32::MAX as usize);
         Arc::new(Self {
             state: Mutex::new_initialized(State {
@@ -232,7 +236,7 @@ impl State {
         }
         self.name = None;
         self.raw = match &event {
-            HostEvent::Note(n) => Raw::Note(sys::ARAContentNote {
+            HostContentEvent::Note(n) => Raw::Note(sys::ARAContentNote {
                 frequency: n.frequency.map_or(0.0, |f| f.get() as f32),
                 pitchNumber: n.pitch.map_or(i32::MIN, crate::content::midi_number),
                 volume: n.volume.get() as f32,
@@ -241,16 +245,16 @@ impl State {
                 noteDuration: n.duration.get(),
                 signalDuration: n.signal_duration.get(),
             }),
-            HostEvent::Tempo(t) => Raw::Tempo(sys::ARAContentTempoEntry {
+            HostContentEvent::Tempo(t) => Raw::Tempo(sys::ARAContentTempoEntry {
                 timePosition: t.time.get(),
                 quarterPosition: t.quarter.get(),
             }),
-            HostEvent::Bar(b) => Raw::Bar(sys::ARAContentBarSignature {
+            HostContentEvent::Bar(b) => Raw::Bar(sys::ARAContentBarSignature {
                 numerator: b.signature.beats_per_bar().get() as i32,
                 denominator: b.signature.note_value().get() as i32,
                 position: b.position.get(),
             }),
-            HostEvent::Tuning(t) => {
+            HostContentEvent::Tuning(t) => {
                 self.name = c_name(t.name.as_ref());
                 Raw::Tuning(sys::ARAContentTuning {
                     concertPitchFrequency: t.concert_pitch.get() as f32,
@@ -259,7 +263,7 @@ impl State {
                     name: self.name.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()),
                 })
             }
-            HostEvent::Key(k) => {
+            HostContentEvent::Key(k) => {
                 self.name = c_name(k.name.as_ref());
                 Raw::Key(sys::ARAContentKeySignature {
                     root: k.root,
@@ -268,7 +272,7 @@ impl State {
                     position: k.position.get(),
                 })
             }
-            HostEvent::Chord(c) => {
+            HostContentEvent::Chord(c) => {
                 self.name = c_name(c.name.as_ref());
                 Raw::Chord(sys::ARAContentChord {
                     root: c.root,
@@ -317,18 +321,18 @@ pub(crate) fn allowed(record: &Record) -> bool {
     true
 }
 
-fn subject_of(record: &Record, raw: usize) -> Option<HostSubject> {
+fn subject_of(record: &Record, raw: usize) -> Option<HostContentSubject> {
     let (kind, handle) = Handle::decode(raw)?;
     let tables = record.tables.lock();
     match kind {
         Kind::MusicalContext => tables
             .contexts
             .get(handle)
-            .map(|entry| HostSubject::MusicalContext(entry.id)),
+            .map(|entry| HostContentSubject::MusicalContext(entry.id)),
         Kind::AudioSource => tables
             .sources
             .get(handle)
-            .map(|entry| HostSubject::AudioSource(entry.id)),
+            .map(|entry| HostContentSubject::AudioSource(entry.id)),
         _ => None,
     }
 }
@@ -437,11 +441,11 @@ unsafe extern "C" fn create_reader<S>(
                 Some((Seconds::new(start), Seconds::new(duration)))
             };
             let request = match subject {
-                HostSubject::MusicalContext(id) => HostRequest::MusicalContext {
+                HostContentSubject::MusicalContext(id) => HostContentRequest::MusicalContext {
                     id,
                     range: range.map(|(s, d)| TimeRange::new(s, d)),
                 },
-                HostSubject::AudioSource(id) => HostRequest::AudioSource {
+                HostContentSubject::AudioSource(id) => HostContentRequest::AudioSource {
                     id,
                     range: range.map(|(s, d)| TimeRange::new(s, d)),
                 },
@@ -464,8 +468,8 @@ unsafe extern "C" fn create_reader<S>(
                 (ContentTypeId::TempoEntries, _) => {
                     range.is_some() || whole_map_is_valid(&mut *events)
                 }
-                (_, HostSubject::MusicalContext(id)) if needs_map => {
-                    let whole = HostRequest::MusicalContext { id, range: None };
+                (_, HostContentSubject::MusicalContext(id)) if needs_map => {
+                    let whole = HostContentRequest::MusicalContext { id, range: None };
                     record
                         .try_guarded(|| {
                             access
@@ -491,11 +495,11 @@ unsafe extern "C" fn create_reader<S>(
 /// Whether a tempo map read whole is valid: "at least 2 sync points" and "a tempo sync point given at
 /// quarter 0, even if there is no actual tempo change at this point in time". (With a range the quarter 0
 /// rule holds only if quarter 0 lies in the range, which the app's reader alone knows: not checked.)
-fn whole_map_is_valid(events: &mut dyn EventSource) -> bool {
+fn whole_map_is_valid(events: &mut dyn HostContentSource) -> bool {
     events.len() >= 2
         && matches!(
             events.event(0),
-            Some(HostEvent::Tempo(first)) if first.quarter.get() == 0.0 && first.time.get().is_finite()
+            Some(HostContentEvent::Tempo(first)) if first.quarter.get() == 0.0 && first.time.get().is_finite()
         )
 }
 

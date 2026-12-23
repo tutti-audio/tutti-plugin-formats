@@ -86,8 +86,8 @@ fn ids_flags_and_plain_enums_read_back() {
     round(Companion::Vst3);
     round(AssertMode::Count);
     round(AssertMode::Off);
-    round(HostSubject::MusicalContext(MusicalContextId::new(5)));
-    round(HostSubject::AudioSource(AudioSourceId::new(6)));
+    round(HostContentSubject::MusicalContext(MusicalContextId::new(5)));
+    round(HostContentSubject::AudioSource(AudioSourceId::new(6)));
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn filters_and_a_view_selection_read_back() {
     round(ViewSelection::new());
 }
 
-fn host_events() -> [HostEvent; 6] {
+fn host_events() -> [HostContentEvent; 6] {
     let mut note = Note::new(seconds(1.0), seconds(2.0))
         .with_pitch(Hz::new(440.0), tutti_music::Note::A4)
         .with_volume(Normalized::new(0.5).unwrap());
@@ -215,15 +215,15 @@ fn host_events() -> [HostEvent; 6] {
     let used = std::array::from_fn(|i| i % 3 == 0);
     let intervals = [0xFF, 0, 3, 0, 5, 0, 0, 7, 0, 9, 11, 13];
     [
-        HostEvent::Note(note),
-        HostEvent::Tempo(TempoEntry::new(seconds(1.5), Beat::new(3.0))),
-        HostEvent::Bar(BarSignature::new(
+        HostContentEvent::Note(note),
+        HostContentEvent::Tempo(TempoEntry::new(seconds(1.5), Beat::new(3.0))),
+        HostContentEvent::Bar(BarSignature::new(
             TimeSignature::from_numbers(7, 8).unwrap(),
             Beat::new(4.0),
         )),
-        HostEvent::Tuning(Tuning::new(Hz::new(442.0), 2, offsets).with_name("just")),
-        HostEvent::Key(KeySignature::new(-1, used, Beat::new(8.0)).with_name("F")),
-        HostEvent::Chord(Chord::new(1, -2, intervals, Beat::new(9.0)).with_name("C13")),
+        HostContentEvent::Tuning(Tuning::new(Hz::new(442.0), 2, offsets).with_name("just")),
+        HostContentEvent::Key(KeySignature::new(-1, used, Beat::new(8.0)).with_name("F")),
+        HostContentEvent::Chord(Chord::new(1, -2, intervals, Beat::new(9.0)).with_name("C13")),
     ]
 }
 
