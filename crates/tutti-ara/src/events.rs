@@ -396,8 +396,6 @@ impl Iterator for Events<'_> {
     }
 }
 
-impl std::iter::FusedIterator for Events<'_> {}
-
 impl std::fmt::Debug for Events<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Events").finish_non_exhaustive()

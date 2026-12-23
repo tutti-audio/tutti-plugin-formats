@@ -1140,7 +1140,7 @@ impl<'a> Event<'a> {
 
 /// How many events, and how many bytes of raw events, one `process` takes: reserved at
 /// [`activate`](crate::Plugin::activate), so the audio thread allocates nothing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EventCapacity {
@@ -1155,5 +1155,12 @@ impl EventCapacity {
     #[must_use]
     pub const fn new(count: usize, raw_bytes: usize) -> Self {
         Self { count, raw_bytes }
+    }
+}
+
+impl Default for EventCapacity {
+    /// 2048 events and 64 KiB of raw event payloads.
+    fn default() -> Self {
+        Self::new(2048, 64 * 1024)
     }
 }

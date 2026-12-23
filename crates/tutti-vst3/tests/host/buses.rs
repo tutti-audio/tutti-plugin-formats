@@ -297,12 +297,13 @@ fn a_proposal_fills_in_no_arrangement_of_its_own() {
     let mut plugin = make(&lib, GAIN_CLASS)
         .setup_processing::<f32>(setup())
         .unwrap();
-    plugin
+    let reply = plugin
         .set_bus_arrangements(
             &[SpeakerMask::STEREO, SpeakerMask::EMPTY],
             &[SpeakerMask::STEREO],
         )
         .unwrap();
+    assert_eq!(reply, ProposalReply::Accepted);
     let arrangement = |plugin: &tutti_vst3::Plugin<tutti_vst3::SetUp>, direction, index| {
         plugin.bus_arrangement(direction, index).unwrap()
     };

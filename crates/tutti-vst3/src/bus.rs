@@ -196,6 +196,7 @@ impl fmt::Display for BusInfo {
 /// The plugin's answer to [`set_bus_arrangements`](crate::Plugin::set_bus_arrangements).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[must_use = "an adapted plugin has other arrangements than the proposed ones"]
 pub enum ProposalReply {
     /// The plugin accepted the proposal (`kResultTrue`): its buses have the proposed arrangements.
     Accepted,

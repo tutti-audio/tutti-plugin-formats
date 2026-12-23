@@ -1,6 +1,6 @@
 //! Events both ways: each field the plugin saw, and what is refused, and counted, instead.
 
-use tutti_buffers::{ChannelCount, PlanesMut};
+use tutti_buffers::{ChannelCount, MaxBlock, PlanesMut};
 use tutti_clap::{
     AudioBufferMut, AudioThread, Cookie, ErrorKind, Event, EventBody, EventCapacity, EventFlags,
     Expression, Midi, Midi2, MidiSysex, Note, NoteAddress, NoteExpression, NoteId, NoteOn,
@@ -12,9 +12,9 @@ use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_param::ParamId;
 use tutti_units::Samples;
-use tutti_units::{Amplitude, Losses, Normalized, Semitones, Velocity};
+use tutti_units::{Amplitude, Losses, Normalized, SampleRate, Semitones, Velocity};
 
-use crate::fixture::{FRAMES, INSTRUMENT};
+use crate::fixture::{FRAMES, INSTRUMENT, Lib, make};
 use crate::process::{Rig, rig, start_here};
 
 // The CLAP event types of events.h.
@@ -73,6 +73,24 @@ pub(crate) fn block(
 
 fn events_seen(rig: &Rig) -> Vec<Record> {
     rig.lib.of_kind(kind::EVENT)
+}
+
+#[test]
+fn an_activation_with_the_default_capacity_takes_events() {
+    let lib = Lib::plain();
+    let (mut plugin, mut processor) = make(&lib.entry(), INSTRUMENT)
+        .activate::<f32>(
+            SampleRate::new(48_000.0).unwrap(),
+            Samples::new(1),
+            MaxBlock::new(Samples::new(FRAMES)).unwrap(),
+            EventCapacity::default(),
+        )
+        .unwrap();
+    let mut audio = start_here(&mut plugin, &mut processor, &lib);
+    let choke = event(EventBody::NoteChoke(NoteAddress::default()));
+    block(&mut audio, FRAMES, &[at(0, choke)], None).unwrap();
+    drop(audio);
+    assert_eq!(lib.of_kind(kind::EVENT).len(), 1);
 }
 
 #[test]
