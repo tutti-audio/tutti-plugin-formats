@@ -1,5 +1,8 @@
 //! What the plugin's callbacks raised for the app and it has not taken.
 
+#[cfg(feature = "unstable-drafts")]
+mod drafts;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_rt_main_thread::MainThreadId;
@@ -49,13 +52,6 @@ const WORDS: usize = 10;
 
 /// The wide word that holds the last requested gui size.
 const WIDE_SIZE: usize = 0;
-/// The wide word that holds the last `param_hovered.update`.
-#[cfg(feature = "unstable-drafts")]
-const WIDE_HOVERED: usize = 1;
-/// A hovered parameter is packed with this bit set so that the parameter 0 is not "none".
-#[cfg(feature = "unstable-drafts")]
-const HOVERED_PRESENT: u64 = 1 << 62;
-
 /// A size is packed with this bit set so that a size of 0 by 0 is not "none".
 const SIZE_PRESENT: u64 = 1 << 62;
 /// The largest side a packed size holds.
@@ -149,16 +145,6 @@ impl PendingNotices {
         Some(self.wake_due())
     }
 
-    /// Replaces the last `param_hovered.update`; the caller must wake the app if this returns true (once per
-    /// take).
-    #[cfg(feature = "unstable-drafts")]
-    pub(crate) fn store_hovered(&self, hovered: Option<u32>) -> bool {
-        // `u32::MAX` (CLAP's invalid id) in the low word is "nothing hovered".
-        let packed = HOVERED_PRESENT | u64::from(hovered.unwrap_or(u32::MAX));
-        self.notifier.store_wide(WIDE_HOVERED, packed);
-        self.wake_due()
-    }
-
     /// Forgets what the plugin said of the gui that has now ended: a size it wanted, and that it was closed.
     pub(crate) fn forget_gui(&self) {
         self.notifier.take_wide(WIDE_SIZE);
@@ -192,20 +178,9 @@ impl PendingNotices {
                 was_destroyed: closed & 2 != 0,
             }),
         };
-        #[cfg(feature = "unstable-drafts")]
-        let hovered = {
-            let packed = self.notifier.take_wide(WIDE_HOVERED);
-            (packed & HOVERED_PRESENT != 0).then(|| {
-                // The low word is a `clap_id`; CLAP's invalid id is "nothing hovered".
-                match (packed & u64::from(u32::MAX)) as u32 {
-                    u32::MAX => crate::host::Hover::Nothing,
-                    id => crate::host::Hover::Param(tutti_param::ParamId::new(id)),
-                }
-            })
-        };
         Notices {
             #[cfg(feature = "unstable-drafts")]
-            hovered,
+            hovered: self.take_hovered(),
             #[cfg(feature = "unstable-drafts")]
             mini_curve: crate::ext::mini_curve_display::MiniCurveChanged::from_bits_retain(word(
                 Word::MiniCurve,

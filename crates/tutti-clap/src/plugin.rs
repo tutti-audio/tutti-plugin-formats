@@ -8,6 +8,8 @@ mod background;
 mod counts;
 mod create;
 pub(crate) mod descriptor;
+#[cfg(feature = "unstable-drafts")]
+mod draft_views;
 pub(crate) mod layout;
 mod states;
 mod teardown;
@@ -35,11 +37,9 @@ use tutti_units::Losses;
 
 pub use audio_thread::{AudioThread, Processing, Processor};
 #[cfg(feature = "unstable-drafts")]
-pub use background::Unfinished;
+pub use background::{Activating, Deactivating, Transition, Unfinished};
 pub use counts::{Counts, ProcessorCounts};
 pub use descriptor::Descriptor;
-#[cfg(feature = "unstable-drafts")]
-pub use states::{Activating, Deactivating, Transition};
 pub use states::{Active, Audio, Inactive, Main, State};
 pub use teardown::PluginClosed;
 pub use views::RawInterface;
