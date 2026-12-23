@@ -85,6 +85,10 @@ fn an_incompatible_clap_version_is_refused_before_init() {
 fn a_missing_library_is_an_io_error() {
     let error = Entry::open("/no/such/dir/missing.clap").unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Io);
+    assert_eq!(
+        error.to_string(),
+        "open the library: the library path cannot be resolved (/no/such/dir/missing.clap)"
+    );
 }
 
 #[test]
@@ -94,6 +98,12 @@ fn a_file_that_is_not_a_library_is_an_io_error() {
     std::fs::write(&text, b"not an ELF, Mach-O or PE file").unwrap();
     let error = Entry::open(&text).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Io);
+    assert!(
+        error
+            .to_string()
+            .ends_with(&format!("({})", text.display())),
+        "{error}"
+    );
 }
 
 #[test]

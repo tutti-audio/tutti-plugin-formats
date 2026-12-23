@@ -206,16 +206,23 @@ impl Entry {
     ///
     /// # Errors
     ///
+    /// The text of each ends with `path`.
+    ///
     /// [`ErrorKind::Io`] when the path does not exist or the library cannot be loaded,
     /// [`ErrorKind::NotFound`] when it has no `clap_entry` symbol, [`ErrorKind::Malformed`] when `clap_entry`
     /// is null or lacks `init`, `deinit` or `get_factory`, [`ErrorKind::Incompatible`] when its version is not
     /// compatible ([`Error::clap_version`] has it), [`ErrorKind::Refused`] when `init` returns false,
     /// [`ErrorKind::InvalidInput`] when the path is not UTF-8 or holds a NUL.
     pub fn open(path: impl AsRef<Path>) -> Result<Entry, Error> {
+        let path = path.as_ref();
+        Self::open_file(path).map_err(|error| error.naming(path))
+    }
+
+    fn open_file(path: &Path) -> Result<Entry, Error> {
         // The path as given, made absolute, is what the plugin's `init` and the loader see: a canonical path
         // on Windows is a `\\?\` verbatim path, which plugins do not expect. The canonical path is the
         // slot's identity only.
-        let given = std::path::absolute(path.as_ref())
+        let given = std::path::absolute(path)
             .map_err(|e| io_error(ErrorKind::Io, "the library path cannot be made absolute", e))?;
         let path = std::fs::canonicalize(&given)
             .map_err(|e| io_error(ErrorKind::Io, "the library path cannot be resolved", e))?;

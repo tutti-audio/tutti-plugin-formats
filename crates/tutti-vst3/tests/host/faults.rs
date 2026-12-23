@@ -192,15 +192,24 @@ fn a_library_without_a_hook_the_os_requires_is_incompatible_and_one_without_an_o
 fn a_path_that_is_not_a_module_is_io_or_incompatible() {
     let lib = Lib::new();
     let missing = lib.dir.join("missing.vst3");
-    assert_eq!(
-        Module::open(marker(), &missing).unwrap_err().kind(),
-        ErrorKind::Io
+    let error = Module::open(marker(), &missing).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Io);
+    assert!(
+        error
+            .to_string()
+            .ends_with(&format!("({})", missing.display())),
+        "{error}"
     );
+    assert_eq!(error.to_string(), error.reason());
     let text = lib.dir.join("not-a-library.bin");
     std::fs::write(&text, b"not a library").unwrap();
-    assert_eq!(
-        Module::open(marker(), &text).unwrap_err().kind(),
-        ErrorKind::Io
+    let error = Module::open(marker(), &text).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Io);
+    assert!(
+        error
+            .to_string()
+            .ends_with(&format!("({})", text.display())),
+        "{error}"
     );
 }
 

@@ -1,5 +1,6 @@
 use std::error::Error as StdError;
 use std::fmt;
+use std::path::Path;
 use std::sync::OnceLock;
 
 use crate::plugin::{Plugin, State};
@@ -352,8 +353,16 @@ impl Error {
         self.kind
     }
 
+    /// The error with `path`, the file the call was about, after its reason.
+    pub(crate) fn naming(mut self, path: &Path) -> Self {
+        let reason = format!("{self} ({})", path.display());
+        self.reason = OnceLock::from(reason.into_boxed_str());
+        self
+    }
+
     /// The text that says which call failed and what went wrong, `"<call>: <what happened>"`: all of what
-    /// `Display` prints.
+    /// `Display` prints. An error of [`Module::open`](crate::Module::open) ends with the path it was
+    /// given: `"<call>: <what happened> (<path>)"`.
     #[must_use]
     pub fn reason(&self) -> &str {
         self.reason
@@ -370,7 +379,10 @@ impl Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.call, self.what)
+        match self.reason.get() {
+            Some(reason) => f.write_str(reason),
+            None => write!(f, "{}: {}", self.call, self.what),
+        }
     }
 }
 

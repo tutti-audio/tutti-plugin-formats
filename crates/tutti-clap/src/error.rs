@@ -21,12 +21,14 @@
 //! assert_eq!(error.kind(), ErrorKind::Io);
 //! // `Display` says what was refused; the cause is the source.
 //! assert!(error.to_string().starts_with("open the library: "));
+//! assert!(error.to_string().ends_with("(/no/such/library.clap)"));
 //! assert!(error.source().is_some());
 //! ```
 
 use std::borrow::Cow;
 use std::error::Error as StdError;
 use std::fmt;
+use std::path::Path;
 
 use tutti_units::Losses;
 
@@ -194,6 +196,12 @@ impl Error {
             source: None,
             logs: None,
         }
+    }
+
+    /// The error with `path`, the file the call was about, after its reason.
+    pub(crate) fn naming(mut self, path: &Path) -> Self {
+        self.reason = Cow::Owned(format!("{} ({})", self.reason, path.display()));
+        self
     }
 
     /// An error whose whole reason is a literal, so that making it allocates nothing: for the audio thread.
