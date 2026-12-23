@@ -9,7 +9,9 @@ use tutti_ara::vst3::{
     AraClass, EntryPoint, bind, entry_point, factories, factory, playback_renderer,
     playback_renderer_set_up,
 };
-use tutti_ara::{Bound, DocumentController, ErrorKind, HostServices, Initialized, Roles};
+use tutti_ara::{
+    DocumentController, ErrorKind, ExtensionInstance, HostServices, Initialized, Roles,
+};
 use tutti_buffers::MaxBlock;
 use tutti_units::{SampleRate, Samples};
 use tutti_vst3::{Host, Inactive, Module, Plugin, ProcessSetup, SetUp};
@@ -463,7 +465,7 @@ fn bound(
     module: &Module,
     init: &Initialized,
     roles: Roles,
-) -> (DocumentController, Plugin<Inactive>, Bound) {
+) -> (DocumentController, Plugin<Inactive>, ExtensionInstance) {
     let controller = controller_with_model(init);
     let mut plugin = rig.plugin(module, &rig.class(module));
     let bound = bind(&mut plugin, &controller, Roles::all(), roles).expect("bind");

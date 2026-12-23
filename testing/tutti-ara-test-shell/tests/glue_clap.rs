@@ -5,7 +5,7 @@ mod support;
 
 use tutti_ara::clap::{AraFactories, bind, factories, factory, playback_renderer};
 use tutti_ara::{
-    Bound, DocumentController, ErrorKind, HostServices, Initialized, Roles, TimeRange,
+    DocumentController, ErrorKind, ExtensionInstance, HostServices, Initialized, Roles, TimeRange,
     ViewSelection,
 };
 use tutti_buffers::MaxBlock;
@@ -299,7 +299,7 @@ fn bound(
     rig: &Rig,
     init: &Initialized,
     roles: Roles,
-) -> (DocumentController, Plugin<Inactive>, Bound) {
+) -> (DocumentController, Plugin<Inactive>, ExtensionInstance) {
     let controller = rig.controller(init);
     let mut plugin = rig.plugin();
     let bound = bind(&mut plugin, &controller, Roles::all(), roles).expect("bind");
@@ -372,7 +372,7 @@ fn bound_pair(
     rig: &Rig,
     init: &Initialized,
     roles: Roles,
-) -> (DocumentController, Plugin<Inactive>, Bound) {
+) -> (DocumentController, Plugin<Inactive>, ExtensionInstance) {
     bound(rig, init, roles)
 }
 

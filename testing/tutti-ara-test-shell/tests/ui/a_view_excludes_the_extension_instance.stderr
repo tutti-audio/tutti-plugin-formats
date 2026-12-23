@@ -1,5 +1,5 @@
 error[E0499]: cannot borrow `bound` as mutable more than once at a time
- --> tests/ui/a_view_excludes_the_bound.rs:7:18
+ --> tests/ui/a_view_excludes_the_extension_instance.rs:7:18
   |
 6 |     let first = tutti_ara::clap::playback_renderer(&mut bound, &mut plugin).unwrap();
   |                                                    ---------- first mutable borrow occurs here

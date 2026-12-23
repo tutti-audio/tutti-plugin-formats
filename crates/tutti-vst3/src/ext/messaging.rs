@@ -310,7 +310,7 @@ impl<'a, C: Main> PluginMessaging<'a, C> {
     /// (`addRef`, `queryInterface`, or a `release` it does not own) may hold it, and a thread of the plugin may
     /// call it at any time, so the binding parks the small object instead of freeing it (the next message takes
     /// it back when the plugin's count is at the owner's and never when the plugin still holds it; see
-    /// [`Counts::parked`](crate::Counts::parked)).
+    /// [`Counts::parked_objects`](crate::Counts::parked_objects)).
     ///
     /// # Errors
     ///

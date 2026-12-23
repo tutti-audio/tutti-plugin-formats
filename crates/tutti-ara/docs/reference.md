@@ -33,7 +33,7 @@ controller `&mut`: a model change outside a cycle, a second cycle and a `store` 
 compile.
 
 The controller's core is shared. The handle and every bound plug-in instance (what the format glue stores
-in the plug-in it bound, see [`Bound`]) hold it, so "rendering the plug-in, accessing its state or
+in the plug-in it bound, see [`ExtensionInstance`]) hold it, so "rendering the plug-in, accessing its state or
 showing its UI is only valid as long as the ARA document controller it has been bound is still alive".
 [`close`](DocumentController::close) destroys it when no bound instance lives and gives the controller back
 (with [`ErrorKind::Busy`]) while one does; a drop releases the handle's hold, and the **last** hold released
@@ -360,7 +360,7 @@ They do not cover the chunk-free table (there is none: the cells are a fixed sli
 Plug-in instance roles: what a plug-in instance bound to a document controller does for it.
 
 A format glue (the `clap` and `vst3` modules of the cargo features of those names) binds a plug-in instance to a controller
-with the `known` and `assigned` [`Roles`], and gets a [`Bound`]: the handle of the instance's role
+with the `known` and `assigned` [`Roles`], and gets a [`ExtensionInstance`]: the handle of the instance's role
 interfaces. The binding checks what the plug-in answers (see [`Roles`]) before it gives the handle.
 
 ### The views
@@ -370,10 +370,10 @@ interfaces. The binding checks what the plug-in answers (see [`Roles`]) before i
   `&mut` borrow of the plug-in in its not-active type for as long as it lives: `activate` takes the plug-in
   by value, so it cannot run while a view exists. It is made by the glue's `clap::playback_renderer` or `vst3::playback_renderer` function, which refuses a
   plug-in other than the one bound, the companion API included.
-* [`EditorRenderer`] (`Bound::editor_renderer`): regions or sequences, "may be called while active"
+* [`EditorRenderer`] (`ExtensionInstance::editor_renderer`): regions or sequences, "may be called while active"
   (line 3542), so it needs no such borrow. Regions and sequences are not mixed on one instance
   ("Hosts should not mix both types of call on a single plug-in instance", line 3537): a mix is refused.
-* [`EditorView`] (`Bound::editor_view`): the selection and the hidden sequences, for the plug-in's editor.
+* [`EditorView`] (`ExtensionInstance::editor_view`): the selection and the hidden sequences, for the plug-in's editor.
 
 A region or a sequence an instance names cannot be destroyed (`Busy`) until the instance stops naming it; "the
 host is not required to remove the playback regions before destroying the plug-in" (line 3498), so the

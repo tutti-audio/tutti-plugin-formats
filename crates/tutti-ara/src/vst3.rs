@@ -3,7 +3,7 @@
 //! * [`factory`] gives the [`Factory`] of a loaded plug-in, read from its own module.
 //! * [`factories`] lists a module's ARA main factory classes, each paired with the audio class of the same
 //!   name ([`AraFactories::classes`]), and [`AraFactories::for_class`] gives the [`Factory`] of one.
-//! * [`bind`] binds a not-yet-configured component to a [`DocumentController`] and gives its [`Bound`].
+//! * [`bind`] binds a not-yet-configured component to a [`DocumentController`] and gives its [`ExtensionInstance`].
 //! * [`playback_renderer`] and [`playback_renderer_set_up`] make the playback renderer view over the borrow of the
 //!   plug-in in its not-active type.
 //! * [`entry_point`] says which entry point a bind went through.
@@ -46,7 +46,7 @@ use tutti_vst3::{
 use crate::controller::DocumentController;
 use crate::error::{Error, ErrorKind};
 use crate::factory::{Companion, Factory};
-use crate::roles::{Bind, Bound, PlaybackRenderer, Roles, check_factory};
+use crate::roles::{Bind, ExtensionInstance, PlaybackRenderer, Roles, check_factory};
 
 /// `FUnknown`'s three methods, which every interface's table starts with.
 #[repr(C)]
@@ -318,7 +318,7 @@ impl Drop for Keep {
     }
 }
 
-/// The entry point of the component a [`Bound`] was bound through (see [`entry_point`]).
+/// The entry point of the component a [`ExtensionInstance`] was bound through (see [`entry_point`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum EntryPoint {
@@ -330,7 +330,7 @@ pub enum EntryPoint {
 
 /// Which entry point the bind that made `bound` went through, `None` when it bound a CLAP plug-in.
 #[must_use]
-pub fn entry_point(bound: &Bound) -> Option<EntryPoint> {
+pub fn entry_point(bound: &ExtensionInstance) -> Option<EntryPoint> {
     (bound.companion() == Companion::Vst3).then_some(if bound.deprecated_entry {
         EntryPoint::Deprecated
     } else {
@@ -339,7 +339,7 @@ pub fn entry_point(bound: &Bound) -> Option<EntryPoint> {
 }
 
 /// Binds `plugin` to `document` with the roles `assigned` among the `known` ones, and gives the instance's
-/// [`Bound`].
+/// [`ExtensionInstance`].
 ///
 /// Call it on the main thread, on a plug-in that has not been configured or loaded state, before anything else:
 /// the header allows the bind "only once during the lifetime of the IAudioProcessor component, before the first
@@ -372,7 +372,7 @@ pub fn bind(
     document: &DocumentController,
     known: Roles,
     assigned: Roles,
-) -> Result<Bound, Error> {
+) -> Result<ExtensionInstance, Error> {
     const CALL: &str = "bind a VST 3 plug-in to a document controller";
     let entry2 = iid(sys::IPlugInEntryPoint2_iid);
     let entry1 = iid(sys::IPlugInEntryPoint_iid);
@@ -482,7 +482,7 @@ pub fn bind(
 /// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for (a plug-in of
 /// the other companion API never is) or the role was not assigned, [`Gone`](ErrorKind::Gone) when the instance was destroyed.
 pub fn playback_renderer<'a>(
-    bound: &'a mut Bound,
+    bound: &'a mut ExtensionInstance,
     plugin: &'a mut Plugin<Inactive>,
 ) -> Result<PlaybackRenderer<'a>, Error> {
     PlaybackRenderer::new(bound, Companion::Vst3, plugin.id().get(), PhantomData)
@@ -494,7 +494,7 @@ pub fn playback_renderer<'a>(
 ///
 /// As [`playback_renderer`].
 pub fn playback_renderer_set_up<'a>(
-    bound: &'a mut Bound,
+    bound: &'a mut ExtensionInstance,
     plugin: &'a mut Plugin<SetUp>,
 ) -> Result<PlaybackRenderer<'a>, Error> {
     PlaybackRenderer::new(bound, Companion::Vst3, plugin.id().get(), PhantomData)

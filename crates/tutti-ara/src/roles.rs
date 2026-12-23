@@ -67,7 +67,7 @@ pub(crate) struct Instance {
 }
 
 // SAFETY: the refs and interface tables in `extension` are the plug-in's, which ARA lets any thread hold; they
-// are called only by `Bound`'s views, which are `!Send` and live on the controller's thread. Everything else
+// are called only by `ExtensionInstance`'s views, which are `!Send` and live on the controller's thread. Everything else
 // is `Send + Sync` by its own type.
 unsafe impl Send for Instance {}
 // SAFETY: as for `Send`: shared access copies or compares them, or reaches the plug-in from that thread.
@@ -192,11 +192,11 @@ impl Bind {
         self,
         known: Roles,
         extension: *const sys::ARAPlugInExtensionInstance,
-    ) -> Result<Bound, Error> {
+    ) -> Result<ExtensionInstance, Error> {
         match read_extension(extension, known, self.assigned) {
             Ok(read) => {
                 let _ = self.instance.extension.set(read);
-                Ok(Bound {
+                Ok(ExtensionInstance {
                     instance: Arc::downgrade(&self.instance),
                     assigned: self.assigned,
                     companion: self.companion,
@@ -351,7 +351,7 @@ fn read_extension(
 ///
 /// It records which plug-in it was made for, the companion API included: the `playback_renderer` functions
 /// refuse any other.
-pub struct Bound {
+pub struct ExtensionInstance {
     instance: Weak<Instance>,
     assigned: Roles,
     /// The companion API of the plug-in, and its format crate's instance id: the two crates number their
@@ -364,16 +364,16 @@ pub struct Bound {
     _not_send: *const (),
 }
 
-impl std::fmt::Debug for Bound {
+impl std::fmt::Debug for ExtensionInstance {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Bound")
+        f.debug_struct("ExtensionInstance")
             .field("companion", &self.companion)
             .field("assigned", &self.assigned)
             .finish_non_exhaustive()
     }
 }
 
-impl Bound {
+impl ExtensionInstance {
     /// The roles this instance was assigned.
     #[must_use]
     pub fn assigned(&self) -> Roles {
@@ -419,7 +419,7 @@ impl Bound {
 /// the plug-in cannot be activated while it does. Made by `clap::playback_renderer` and `vst3::playback_renderer`.
 ///
 pub struct PlaybackRenderer<'a> {
-    bound: &'a mut Bound,
+    bound: &'a mut ExtensionInstance,
     _plugin: PhantomData<&'a mut ()>,
 }
 
@@ -438,7 +438,7 @@ impl<'a> PlaybackRenderer<'a> {
     /// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for or
     /// the role was not assigned, [`Gone`](ErrorKind::Gone) for a destroyed instance.
     pub(crate) fn new(
-        bound: &'a mut Bound,
+        bound: &'a mut ExtensionInstance,
         companion: Companion,
         plugin: u64,
         borrow: PhantomData<&'a mut ()>,
@@ -528,7 +528,7 @@ fn playback_of(
 
 /// The regions or sequences an editor renderer holds: `regions` and `sequences` are never both in use.
 pub struct EditorRenderer<'a> {
-    bound: &'a mut Bound,
+    bound: &'a mut ExtensionInstance,
 }
 
 impl std::fmt::Debug for EditorRenderer<'_> {
@@ -745,7 +745,7 @@ impl ViewSelection {
 /// "The calls should only be made while the plug-in is showing its UI, or before" (`ARAInterface.h`
 /// line 3585): the app sends the selection when the editor is opened (or reopened) and when it changes.
 pub struct EditorView<'a> {
-    bound: &'a mut Bound,
+    bound: &'a mut ExtensionInstance,
 }
 
 impl std::fmt::Debug for EditorView<'_> {

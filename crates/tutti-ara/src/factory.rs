@@ -28,14 +28,14 @@ pub enum Companion {
 
 /// What keeps a factory's memory valid: the library or the factory object that gave it. Dropped after
 /// everything that reads the factory.
-pub type Keep = Box<dyn Any + Send + Sync>;
+pub type KeepAlive = Box<dyn Any + Send + Sync>;
 
 struct FactoryInner {
     raw: *const sys::ARAFactory,
     /// The header fields as read once, at `from_raw`.
     table: sys::ARAFactory,
     info: FactoryInfo,
-    _keep: Keep,
+    _keep: KeepAlive,
 }
 
 /// A factory's facts: its names, ids and capabilities, as read once from the plug-in. A value of its own, for
@@ -380,7 +380,7 @@ impl Factory {
     /// * `companion` is the API the plug-in will be bound with.
     pub unsafe fn from_raw(
         raw: *const sys::ARAFactory,
-        keep: Keep,
+        keep: KeepAlive,
         companion: Companion,
     ) -> Result<Self, Error> {
         const CALL: &str = "read the factory";

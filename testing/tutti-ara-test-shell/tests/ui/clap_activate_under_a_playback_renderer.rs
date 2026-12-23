@@ -1,10 +1,10 @@
-use tutti_ara::Bound;
+use tutti_ara::ExtensionInstance;
 use tutti_buffers::MaxBlock;
 use tutti_clap::{EventCapacity, Inactive, Plugin};
 use tutti_units::{SampleRate, Samples};
 
 // The view holds the plug-in's `&mut` for as long as it lives: `activate` takes the plug-in by value.
-fn activate_under_a_view(mut plugin: Plugin<Inactive>, mut bound: Bound, rate: SampleRate) {
+fn activate_under_a_view(mut plugin: Plugin<Inactive>, mut bound: ExtensionInstance, rate: SampleRate) {
     let view = tutti_ara::clap::playback_renderer(&mut bound, &mut plugin).unwrap();
     let _ = plugin.activate::<f32>(
         rate,

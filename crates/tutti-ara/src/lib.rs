@@ -74,7 +74,7 @@
 //!
 //! # Plug-in instances and realtime threads
 //!
-//! `clap::bind` and `vst3::bind` (the glue) bind a plug-in instance and give a [`Bound`] with its [`Roles`]:
+//! `clap::bind` and `vst3::bind` (the glue) bind a plug-in instance and give a [`ExtensionInstance`] with its [`Roles`]:
 //! the [`PlaybackRenderer`], [`EditorRenderer`] and [`EditorView`] views (see [`Roles`]). A
 //! render thread asks for a region's head and tail time through a [`HeadTailTimes`] handle, which takes no lock
 //! and allocates nothing.
@@ -150,7 +150,7 @@ pub use error::{CloseError, CreateError, Error, ErrorKind};
 pub use events::{
     AnalysisNotice, Event, EventQueue, Events, MAX_READ_FAILURES, ModelUpdate, Notices,
 };
-pub use factory::{Companion, Factory, FactoryInfo, Initialized, Keep};
+pub use factory::{Companion, Factory, FactoryInfo, Initialized, KeepAlive};
 pub use head_tail::{HeadTail, HeadTailTimes};
 pub use host::{HostServices, HostServicesBuilder, ServiceFacts};
 pub use host_content::{
@@ -162,7 +162,9 @@ pub use properties::{
     MusicalContextProperties, PlaybackRegionProperties, RegionSequenceProperties,
 };
 pub use rgb;
-pub use roles::{Bound, EditorRenderer, EditorView, PlaybackRenderer, Roles, ViewSelection};
+pub use roles::{
+    EditorRenderer, EditorView, ExtensionInstance, PlaybackRenderer, Roles, ViewSelection,
+};
 pub use value::{
     AnalysisState, AudioModificationId, AudioSourceId, ChannelArrangement, ClapAmbisonic,
     ContentTypeId, ContentUpdateFlags, Generation, InvalidAmbisonic, ModificationTime,

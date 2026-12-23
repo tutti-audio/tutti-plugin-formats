@@ -502,7 +502,7 @@ fn a_frame_a_plugin_keeps_is_inert_after_the_view_ends_and_the_next_view_works()
     assert!(calls.borrow().sizes.is_empty());
     assert_eq!(plugin.counts().wrong_thread_calls, 0);
     assert!(
-        plugin.counts().parked >= 1,
+        plugin.counts().parked_objects >= 1,
         "a touched frame is parked, never freed"
     );
     let mut gui = plugin.gui().unwrap();
@@ -907,14 +907,14 @@ fn frames_the_plugin_released_are_reused_by_the_next_view() {
     let lib = lib_with_view(0);
     let (host, _calls) = gui_host(true);
     let mut plugin = make_with(&lib, GAIN_CLASS, &host);
-    let created = plugin.counts().parked;
+    let created = plugin.counts().parked_objects;
     for _ in 0..200 {
         let mut gui = plugin.gui().unwrap();
         gui.create_editor().unwrap();
         gui.set_parent(native().0).unwrap();
         gui.destroy();
     }
-    assert_eq!(plugin.counts().parked, created + 1);
+    assert_eq!(plugin.counts().parked_objects, created + 1);
 }
 
 /// A frame the plugin still holds after `setFrame(nullptr)` is never reused: each view makes its own, the held
@@ -940,14 +940,14 @@ fn frames_the_plugin_keeps_are_parked_inert_and_freed_at_unload() {
         .create_plugin(&crate::fixture::class(GAIN_CLASS), &host, None)
         .expect("create the plugin");
     drop(host);
-    let created = plugin.counts().parked;
+    let created = plugin.counts().parked_objects;
     for round in 1..=5u64 {
         let mut gui = plugin.gui().unwrap();
         gui.create_editor().unwrap();
         gui.set_parent(native().0).unwrap();
         gui.destroy();
         assert_eq!(
-            plugin.counts().parked,
+            plugin.counts().parked_objects,
             created + round,
             "a new frame for each view"
         );

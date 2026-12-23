@@ -183,13 +183,13 @@ fn a_message_is_built_from_values_a_plugin_can_carry() {
 fn a_plugin_that_releases_the_message_once_too_often_leaves_the_host_sound() {
     let lib = connected();
     let mut plugin = make(&lib, GAIN_CLASS);
-    let created = plugin.counts().parked;
+    let created = plugin.counts().parked_objects;
     lib.set_fault(fault::MESSAGE_OVER_RELEASE);
     for _ in 0..3 {
         plugin.messaging().send(Side::Controller, &full()).unwrap();
     }
     assert_eq!(
-        plugin.counts().parked,
+        plugin.counts().parked_objects,
         created + 1,
         "the message is parked, never freed, and armed again"
     );
@@ -199,11 +199,11 @@ fn a_plugin_that_releases_the_message_once_too_often_leaves_the_host_sound() {
 fn a_message_the_plugin_keeps_is_inert_after_send_and_parked_not_freed() {
     let lib = connected();
     let mut plugin = make(&lib, GAIN_CLASS);
-    let created = plugin.counts().parked;
+    let created = plugin.counts().parked_objects;
     lib.set_fault(fault::MESSAGE_KEEP);
     plugin.messaging().send(Side::Controller, &full()).unwrap();
     assert_eq!(
-        plugin.counts().parked,
+        plugin.counts().parked_objects,
         created + 1,
         "the plugin took a reference"
     );
@@ -214,11 +214,11 @@ fn a_message_the_plugin_keeps_is_inert_after_send_and_parked_not_freed() {
     assert_eq!(kept[0].a, -1, "the id reads null once the call is over");
     assert_eq!(kept[0].b, 0, "and so does the attribute list");
     lib.kept_message_release();
-    assert_eq!(plugin.counts().parked, created + 1);
+    assert_eq!(plugin.counts().parked_objects, created + 1);
     for round in 0..20u64 {
         plugin.messaging().send(Side::Controller, &full()).unwrap();
         assert_eq!(
-            plugin.counts().parked,
+            plugin.counts().parked_objects,
             created + 2 + round,
             "a message the plugin holds is never taken back: a new one each time"
         );
@@ -235,13 +235,13 @@ fn a_message_the_plugin_keeps_is_inert_after_send_and_parked_not_freed() {
 fn a_message_whose_count_is_back_at_the_owners_is_reused() {
     let lib = connected();
     let mut plugin = make(&lib, GAIN_CLASS);
-    let created = plugin.counts().parked;
+    let created = plugin.counts().parked_objects;
     lib.set_fault(fault::MESSAGE_KEEP | fault::MESSAGE_OVER_RELEASE);
     for _ in 0..1000 {
         plugin.messaging().send(Side::Controller, &full()).unwrap();
     }
     assert_eq!(
-        plugin.counts().parked,
+        plugin.counts().parked_objects,
         created + 1,
         "one message, taken back each time"
     );
@@ -251,12 +251,12 @@ fn a_message_whose_count_is_back_at_the_owners_is_reused() {
 fn a_plugin_that_only_reads_the_message_parks_one() {
     let lib = connected();
     let mut plugin = make(&lib, GAIN_CLASS);
-    let created = plugin.counts().parked;
+    let created = plugin.counts().parked_objects;
     for side in [Side::Component, Side::Controller] {
         plugin.messaging().send(side, &full()).unwrap();
     }
     assert_eq!(
-        plugin.counts().parked,
+        plugin.counts().parked_objects,
         created + 1,
         "one message, armed again"
     );

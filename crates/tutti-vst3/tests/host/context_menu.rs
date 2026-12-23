@@ -304,7 +304,7 @@ fn many_menus_in_a_row_are_served_and_the_registry_is_bounded() {
         log.borrow().dropped >= 30,
         "a released menu's builder is dropped when the next is made"
     );
-    assert!(plugin.counts().parked <= 2);
+    assert!(plugin.counts().parked_objects <= 2);
     assert_eq!(plugin.counts().menus_lost.lost, 0);
 }
 
@@ -576,7 +576,7 @@ fn a_thousand_menus_the_plugin_releases_park_a_fixed_number() {
     }
     assert_eq!(log.borrow().requests.len(), 1000);
     assert!(
-        plugin.counts().parked <= 1,
+        plugin.counts().parked_objects <= 1,
         "one menu, armed again each time"
     );
     assert_eq!(plugin.counts().menus_lost.lost, 0);
@@ -611,7 +611,7 @@ fn menus_the_plugin_keeps_are_bounded_inert_and_freed_at_unload() {
         .create_plugin(&class(GAIN_CLASS), &host, None)
         .expect("create the plugin");
     drop(host);
-    let created = plugin.counts().parked;
+    let created = plugin.counts().parked_objects;
     let kept = |lib: &Lib| lib.view_call(view_call::MENU_CREATE_KEEP, 7, 0, 0).1.c;
     let served: i64 = (0..20).map(|_| kept(&lib)).sum();
     assert_eq!(
@@ -620,7 +620,7 @@ fn menus_the_plugin_keeps_are_bounded_inert_and_freed_at_unload() {
     );
     assert_eq!(plugin.counts().menus_lost.lost, 12);
     assert_eq!(
-        plugin.counts().parked,
+        plugin.counts().parked_objects,
         created,
         "held menus stay registered"
     );

@@ -909,7 +909,7 @@ impl<S: State> Plugin<S> {
         self.inner.controller.as_ref().is_some_and(|c| !c.single)
     }
 
-    /// Every count of the plugin in one value: cumulative except [`Counts::parked`]. See [`Counts`].
+    /// Every count of the plugin in one value: cumulative except [`Counts::parked_objects`]. See [`Counts`].
     #[must_use]
     pub fn counts(&self) -> Counts {
         let shared = &self.inner.shared;
@@ -924,7 +924,7 @@ impl<S: State> Plugin<S> {
             data_requests_lost: Losses::refused(shared.refused_data.get()),
             data_blocks_lost: shared.data_full.get(),
             malformed_data_calls: shared.malformed_data.get(),
-            parked: shared.parked_objects(),
+            parked_objects: shared.parked_objects(),
         }
     }
 
@@ -1090,7 +1090,7 @@ impl std::fmt::Debug for Edits<'_> {
 }
 
 /// The counts of one [`Plugin`], read with [`Plugin::counts`]: each cumulative and never reset, except
-/// [`parked`](Self::parked).
+/// [`parked_objects`](Self::parked_objects).
 ///
 /// A count of items the binding refused or lost is a [`Losses`]; every other count is a `u64`.
 ///
@@ -1154,7 +1154,7 @@ pub struct Counts {
     ///
     /// The parked objects are freed when the plugin's [`Module`] has no holder left, after its exit hook has
     /// run and the library is unloaded.
-    pub parked: u64,
+    pub parked_objects: u64,
 }
 
 /// The edited parameters: `(id, latest value)`.

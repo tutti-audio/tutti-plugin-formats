@@ -3,7 +3,7 @@
 //! * [`factory`] gives the [`Factory`] of a loaded plug-in, read from its own library.
 //! * [`factories`] reads a library's `clap_ara_factory` ([`Entry::raw_factory`](tutti_clap::Entry::raw_factory)) and [`AraFactories::for_plugin`]
 //!   gives the [`Factory`] of one plug-in id, matched by `get_plugin_id` and never by index.
-//! * [`bind`] binds a not-yet-active plug-in to a [`DocumentController`] and gives its [`Bound`]; the value the
+//! * [`bind`] binds a not-yet-active plug-in to a [`DocumentController`] and gives its [`ExtensionInstance`]; the value the
 //!   plug-in keeps (and that keeps the controller alive) is stored with `Plugin::keep_until_destroyed`, which also
 //!   refuses a plug-in that has been used, **before** the plug-in's bind is called.
 //! * [`playback_renderer`] makes the playback renderer view over the borrow of the not-active plug-in.
@@ -33,7 +33,7 @@ use tutti_clap::{Entry, Inactive, Main, Plugin};
 use crate::controller::DocumentController;
 use crate::error::{Error, ErrorKind};
 use crate::factory::{Companion, Factory};
-use crate::roles::{Bind, Bound, PlaybackRenderer, Roles, check_factory};
+use crate::roles::{Bind, ExtensionInstance, PlaybackRenderer, Roles, check_factory};
 
 /// The feature string of a plug-in that supports ARA (`"ara:supported"`), in its descriptor's features.
 pub const FEATURE_ARA_SUPPORTED: &str = feature(sys::CLAP_PLUGIN_FEATURE_ARA_SUPPORTED);
@@ -225,7 +225,7 @@ impl AraFactories {
 const FIND_FACTORY: &str = "find the ARA factory of a CLAP plug-in";
 
 /// Binds `plugin` to `document` with the roles `assigned` among the `known` ones, and gives the instance's
-/// [`Bound`].
+/// [`ExtensionInstance`].
 ///
 /// Call it on the main thread, on a plug-in that has not been activated and has not loaded state, before
 /// anything else: the header allows the bind "only once during the lifetime of the CLAP plug-in, before the first
@@ -236,7 +236,7 @@ const FIND_FACTORY: &str = "find the ARA factory of a CLAP plug-in";
 ///
 /// The plug-in counts as used for a bind as soon as the value is stored, which is before the factory check and
 /// the plug-in's bind: a bind that fails after that (a factory that is not the controller's, a null answer)
-/// leaves the plug-in holding a [`Bound`] value that never bound, and the plug-in cannot be bound again; drop
+/// leaves the plug-in holding a [`ExtensionInstance`] value that never bound, and the plug-in cannot be bound again; drop
 /// it and load another.
 ///
 /// The controller outlives the plug-in: the plug-in keeps a hold on it until it is destroyed, and
@@ -254,7 +254,7 @@ pub fn bind(
     document: &DocumentController,
     known: Roles,
     assigned: Roles,
-) -> Result<Bound, Error> {
+) -> Result<ExtensionInstance, Error> {
     const CALL: &str = "bind a CLAP plug-in to a document controller";
     let bind = Bind::new(
         document,
@@ -340,7 +340,7 @@ pub fn bind(
 /// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for (a plug-in of
 /// the other companion API never is) or the role was not assigned, [`Gone`](ErrorKind::Gone) when the instance was destroyed.
 pub fn playback_renderer<'a>(
-    bound: &'a mut Bound,
+    bound: &'a mut ExtensionInstance,
     plugin: &'a mut Plugin<Inactive>,
 ) -> Result<PlaybackRenderer<'a>, Error> {
     PlaybackRenderer::new(bound, Companion::Clap, plugin.id().get(), PhantomData)

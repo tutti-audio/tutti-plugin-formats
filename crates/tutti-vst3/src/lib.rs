@@ -465,7 +465,7 @@
 //! is bounded by what the plugin itself keeps. The parked objects are freed when the plugin's
 //! [`Module`] has no holder left, after its exit hook has run and the library is unloaded.
 //!
-//! What an app sees of the rule: [`Counts::parked`] says how many are
+//! What an app sees of the rule: [`Counts::parked_objects`] says how many are
 //! parked now, and a plugin that keeps objects or calls them late makes the number grow, which is a plugin
 //! worth quarantining. What it does not see: a use after the plugin's end reaches a live, inert object, never
 //! freed memory. The count is evidence, not proof: a stray `release` that cancelled a real reference makes a
@@ -719,7 +719,7 @@
 //! | [`Counts::data_requests_lost`] | well-formed data-exchange calls the binding declined | a queue opened while active, over the [limit](DataExchangeLimit), or to a controller that cannot receive |
 //! | [`Counts::malformed_data_calls`] | data-exchange calls that broke the header | a size of 0, a block freed twice, a null argument: the plugin has a bug |
 //! | [`Counts::data_blocks_lost`] | `lockBlock` calls that found every block taken (`lost`) | the controller's receiver is slower than the processor: more blocks in the queue |
-//! | [`Counts::parked`] | **not cumulative**: the objects parked now | what the plugin keeps ([the lent-object rule](#the-lent-object-rule)) |
+//! | [`Counts::parked_objects`] | **not cumulative**: the objects parked now | what the plugin keeps ([the lent-object rule](#the-lent-object-rule)) |
 //! | [`ProcessorCounts::wrong_thread_calls`], [`ProcessorCounts::panics`] | the same two, for what happened on a realtime thread (a plugin's call from `process`) | the plugin called the host from `process`; read them from the processor side. Each event is counted once, where it happens, so the two readings never add a call twice |
 //! | [`ProcessorCounts::events_lost`], [`ProcessorCounts::changes_lost`] | events and parameter points the plugin wrote that the process lists refused (`refused`) | the plugin wrote more than the activation's capacity, or something VST 3 does not allow |
 //! | [`OutEvents::lost`], [`OutChanges::lost`] | the same, per list | read after a block, with the lists the app owns |

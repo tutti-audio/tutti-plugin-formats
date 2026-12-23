@@ -26,7 +26,7 @@ Three rules hold for every view:
   [`ErrorKind::InvalidInput`] and the plugin is not called.
 - **An object lent to the plugin is parked, never freed.** The streams of a state, a message, an attribute
   list and the lists of a process block are lent for a call and inert afterwards; a plugin may still hold
-  one, so it is kept while the module lives ([`Counts::parked`]).
+  one, so it is kept while the module lives ([`Counts::parked_objects`]).
 
 - [`controller`](#controller): `IEditController`, `IEditController2`, `IEditControllerHostEditing`: the parameters;
 - [`state`](#state): the component's and the controller's state;
@@ -674,7 +674,7 @@ a [`Message`] of its own to either half, for a plugin that takes commands that w
 A [`Message`] is plain data: an id and an [`Attributes`] list of [`Value`]s (`setInt`, `setFloat`,
 `setString`, `setBinary`). It is turned into the plugin's `IMessage` when it is sent, and that object is
 lent for the one call: it is inert afterwards and parked, never freed, while the module lives (see
-[`Counts::parked`]).
+[`Counts::parked_objects`]).
 
 ### Errors
 
@@ -1003,7 +1003,7 @@ the caller's writer holds before it (a `Cursor` the app already wrote a containe
 [`in_context`](PluginState::in_context) gives a view that passes one. Every stream is lent to the plugin for
 one call: when the call returns it is inert (it answers `kResultFalse` and never reaches the app's value),
 and it is parked, never freed, while the module lives (see
-[`Counts::parked`]).
+[`Counts::parked_objects`]).
 
 The loaded blobs are read to the end of their readers, once, and replayed from memory, so a plugin may
 seek in what it reads and the app's reader needs no `Seek`. A reader holding more than one state is

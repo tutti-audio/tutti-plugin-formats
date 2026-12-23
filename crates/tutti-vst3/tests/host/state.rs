@@ -810,7 +810,7 @@ fn a_plugin_that_releases_the_stream_once_too_often_leaves_the_host_sound_and_pa
         )
         .unwrap();
     assert_eq!(
-        plugin.counts().parked,
+        plugin.counts().parked_objects,
         1,
         "the stream is parked at the owner's count, not freed"
     );
@@ -827,7 +827,7 @@ fn a_plugin_that_touches_the_streams_count_leaves_it_inert_and_parked() {
         .save_component(&mut Cursor::new(Vec::new()))
         .unwrap();
     assert_eq!(
-        plugin.counts().parked,
+        plugin.counts().parked_objects,
         1,
         "a plain stream, parked and armed again"
     );
@@ -837,7 +837,11 @@ fn a_plugin_that_touches_the_streams_count_leaves_it_inert_and_parked() {
         .in_context(&context)
         .save_component(&mut Cursor::new(Vec::new()))
         .unwrap();
-    assert_eq!(plugin.counts().parked, 2, "and a contextual one beside it");
+    assert_eq!(
+        plugin.counts().parked_objects,
+        2,
+        "and a contextual one beside it"
+    );
     lib.set_fault(fault::STATE_OVER_RELEASE | fault::ATTRIBUTES_OVER_RELEASE);
     plugin
         .state()
@@ -845,7 +849,7 @@ fn a_plugin_that_touches_the_streams_count_leaves_it_inert_and_parked() {
         .save_component(&mut Cursor::new(Vec::new()))
         .unwrap();
     assert_eq!(
-        plugin.counts().parked,
+        plugin.counts().parked_objects,
         2,
         "the touched stream is taken back and re-armed, not replaced"
     );
@@ -854,7 +858,7 @@ fn a_plugin_that_touches_the_streams_count_leaves_it_inert_and_parked() {
 #[test]
 fn a_thousand_contextual_saves_by_a_plugin_that_queries_for_stream_attributes_park_one_object() {
     let (lib, mut plugin) = gain();
-    let created = plugin.counts().parked;
+    let created = plugin.counts().parked_objects;
     let full = StateContext::new(StateType::Project)
         .with_name("Lead")
         .with_file_stem("lead");
@@ -865,7 +869,7 @@ fn a_thousand_contextual_saves_by_a_plugin_that_queries_for_stream_attributes_pa
             .save_component(&mut Cursor::new(Vec::new()))
             .unwrap();
     }
-    assert_eq!(plugin.counts().parked, created + 1);
+    assert_eq!(plugin.counts().parked_objects, created + 1);
     // The parked stream is re-armed with each call's context: nothing of the earlier one is left.
     let _ = lib.records();
     while lib.take_text().is_some() {}
@@ -877,7 +881,7 @@ fn a_thousand_contextual_saves_by_a_plugin_that_queries_for_stream_attributes_pa
     let attrs = lib.of_kind(kind::STREAM_CONTEXT_ATTR);
     assert_eq!(attrs.len(), 4);
     assert_eq!(attrs.iter().filter(|r| r.b == 0).count(), 1, "{attrs:?}");
-    assert_eq!(plugin.counts().parked, created + 1);
+    assert_eq!(plugin.counts().parked_objects, created + 1);
 }
 
 #[test]
@@ -899,13 +903,13 @@ fn the_objects_of_a_dropped_plugin_are_freed_when_its_modules_last_holder_drops(
         .create_plugin(&crate::fixture::class(GAIN_CLASS), &host, None)
         .unwrap();
     drop(host);
-    let created = plugin.counts().parked;
+    let created = plugin.counts().parked_objects;
     plugin
         .state()
         .in_context(&StateContext::new(StateType::Project).with_name("x"))
         .save_component(&mut Cursor::new(Vec::new()))
         .unwrap();
-    assert_eq!(plugin.counts().parked, created + 1);
+    assert_eq!(plugin.counts().parked_objects, created + 1);
     drop(plugin);
     // The parked stream is still allocated (it holds the plugin's shared state, which holds the app's
     // closure): a pointer a plugin kept stays valid while the library is loaded.
@@ -926,17 +930,21 @@ fn a_stream_the_plugin_keeps_is_inert_and_parked_not_freed() {
         .state()
         .save_component(&mut Cursor::new(Vec::new()))
         .unwrap();
-    assert_eq!(plugin.counts().parked, 1, "the plugin took a reference");
+    assert_eq!(
+        plugin.counts().parked_objects,
+        1,
+        "the plugin took a reference"
+    );
     assert_ne!(lib.state_late_write(), kResultOk, "and the stream refuses");
     lib.state_release();
-    assert_eq!(plugin.counts().parked, 1);
+    assert_eq!(plugin.counts().parked_objects, 1);
     for round in 0..10u64 {
         plugin
             .state()
             .save_component(&mut Cursor::new(Vec::new()))
             .unwrap();
         assert_eq!(
-            plugin.counts().parked,
+            plugin.counts().parked_objects,
             2 + round,
             "a stream the plugin holds is never taken back"
         );
@@ -955,7 +963,7 @@ fn a_plugin_that_only_calls_its_streams_parks_them_for_reuse() {
         .load(&mut [1u8; 4].as_slice(), Some(&mut [2u8; 4].as_slice()))
         .unwrap();
     assert_eq!(
-        plugin.counts().parked,
+        plugin.counts().parked_objects,
         1,
         "plain streams, parked and armed again"
     );
@@ -999,7 +1007,11 @@ fn creating_a_two_component_plugin_gives_its_controller_the_components_bytes() {
         lib.received_state(which::CONTROLLER_COMPONENT).unwrap(),
         blob
     );
-    assert_eq!(plugin.counts().parked, 1, "one stream served both calls");
+    assert_eq!(
+        plugin.counts().parked_objects,
+        1,
+        "one stream served both calls"
+    );
 }
 
 #[test]
@@ -1007,7 +1019,7 @@ fn creating_a_single_component_plugin_calls_neither_state_method() {
     let lib = Lib::new();
     let plugin = make(&lib, INSTRUMENT_CLASS);
     assert_eq!(creation_calls(&lib.records()), [] as [u32; 0]);
-    assert_eq!(plugin.counts().parked, 0, "no stream was made");
+    assert_eq!(plugin.counts().parked_objects, 0, "no stream was made");
 }
 
 #[test]
