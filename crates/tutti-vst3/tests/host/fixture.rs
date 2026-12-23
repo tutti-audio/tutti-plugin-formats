@@ -633,7 +633,9 @@ pub(crate) fn rig_with<F: Float>(
     change_capacity: ChangeCapacity,
 ) -> Rig {
     let plugin = make(&lib, class_bytes);
-    let mut plugin = plugin.configure::<F>(setup).expect("configure the plugin");
+    let mut plugin = plugin
+        .setup_processing::<F>(setup)
+        .expect("set up processing");
     plugin.activate_default_buses().expect("default buses");
     let (mut block, _) = capacities();
     block.changes = change_capacity;

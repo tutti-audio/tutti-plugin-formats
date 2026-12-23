@@ -17,7 +17,7 @@ fn the_handback_errors_print_a_fixed_text_and_the_cause_is_their_source() {
     let lib = Lib::new();
     lib.set_fault(fault::NO_32_BIT);
     let failed = make(&lib, GAIN_CLASS)
-        .configure::<f32>(setup())
+        .setup_processing::<f32>(setup())
         .unwrap_err();
     assert_eq!(failed.to_string(), "the plugin was not configured");
     assert_eq!(
@@ -26,7 +26,9 @@ fn the_handback_errors_print_a_fixed_text_and_the_cause_is_their_source() {
     );
 
     let lib = Lib::new();
-    let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     lib.set_result(call::SET_ACTIVE, tutti_vst3_sys::Steinberg::kResultFalse);
     let (input, output) = capacities();
     let failed = plugin.activate(input, output).unwrap_err();
@@ -143,7 +145,7 @@ fn the_app_drains_while_its_thread_holds_the_audio_role_and_a_plugin_callback_th
         GAIN_CLASS,
         &host().with_extensions(HostExtensions::COMPONENT_HANDLER_2),
     )
-    .configure::<f32>(setup())
+    .setup_processing::<f32>(setup())
     .unwrap();
     plugin.activate_default_buses().unwrap();
     let (input, output) = capacities();
@@ -249,7 +251,7 @@ fn what_the_plugin_writes_past_the_activation_capacity_is_refused_to_it_and_coun
     let lib = Lib::new();
     lib.set_fault(fault::OUT_EVENT_PPQ_BACKWARDS);
     let mut plugin = make(&lib, INSTRUMENT_CLASS)
-        .configure::<f32>(setup())
+        .setup_processing::<f32>(setup())
         .unwrap();
     plugin.activate_default_buses().unwrap();
     let one = BlockCapacity::new(EventCapacity::new(1, 64), ChangeCapacity::new(4, 8));

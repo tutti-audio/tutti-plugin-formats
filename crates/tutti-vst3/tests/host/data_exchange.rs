@@ -49,7 +49,9 @@ pub(crate) fn activate_with(
     plugin: Plugin<Inactive>,
     setup: tutti_vst3::ProcessSetup,
 ) -> (Plugin<Active>, Processor) {
-    let mut plugin = plugin.configure::<f32>(setup).expect("configure");
+    let mut plugin = plugin
+        .setup_processing::<f32>(setup)
+        .expect("setup_processing");
     plugin.activate_default_buses().expect("default buses");
     let (input, output) = capacities();
     plugin.activate(input, output).expect("activate")

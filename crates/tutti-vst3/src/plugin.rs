@@ -103,7 +103,7 @@ pub trait Main: State {}
 pub trait PreActive: Main {}
 
 /// The state before a (re)configuration: initialized and connected, not active. `setupProcessing` must run
-/// ([`configure`](Plugin::configure)) before the plugin is activated.
+/// ([`setup_processing`](Plugin::setup_processing)) before the plugin is activated.
 ///
 /// A new plugin is `Inactive`, and so is a [`SetUp`] plugin handed back by [`Plugin::into_inactive`]:
 /// VST 3 lets a host call `setupProcessing` again before activation, so every call of this state is valid
@@ -1389,7 +1389,7 @@ impl Inner {
         };
         if !supported {
             return Err(Error::new(
-                Call::Configure,
+                Call::SetupProcessing,
                 ErrorKind::Unsupported,
                 "the plugin does not process samples of this type",
             ));
@@ -1405,7 +1405,7 @@ impl Inner {
             },
             maxSamplesPerBlock: i32::try_from(setup.max_block.get()).map_err(|_| {
                 Error::new(
-                    Call::Configure,
+                    Call::SetupProcessing,
                     ErrorKind::InvalidInput,
                     "the largest block is above i32::MAX",
                 )
@@ -1415,7 +1415,11 @@ impl Inner {
         self.shared.mark_used();
         // SAFETY: `raw` is valid for the call.
         let r = unsafe { self.processor().setupProcessing(&mut raw) };
-        only_ok(Call::Configure, r, "the plugin refused setupProcessing")?;
+        only_ok(
+            Call::SetupProcessing,
+            r,
+            "the plugin refused setupProcessing",
+        )?;
         self.configured = Some(Configured {
             setup,
             f32_ok,
@@ -1438,7 +1442,7 @@ impl Inner {
         output: BlockCapacity,
     ) -> Result<Arc<Role>, Error> {
         let op = Call::Activate;
-        // `activate` is a method of `Plugin<SetUp>`, which only `configure` makes, after storing this.
+        // `activate` is a method of `Plugin<SetUp>`, which only `setup_processing` makes, after storing this.
         let configured = self
             .configured
             .expect("a set up plugin has its configuration");
@@ -1886,7 +1890,7 @@ impl Plugin<Inactive> {
     /// `initialize`, the controller, the connection, and the component's state given to a separate controller)
     /// do not count. A plugin is used by a call that the header of a companion API forbids before its bind: a state load of the app's ([`load`](crate::PluginState::load)),
     /// the editor's `createView` ([`create_editor`]), and
-    /// [`configure`](Plugin::configure) (`setupProcessing`): a refused `configure` hands the plugin back used,
+    /// [`setup_processing`](Plugin::setup_processing) (`setupProcessing`): a refused `setup_processing` hands the plugin back used,
     /// and so does [`into_inactive`](Plugin::into_inactive) on a plugin that was set up. `setActive` and `getProcessContextRequirements`
     /// need a configured plugin, so it has been used by their types. [`activate_bus`](Plugin::activate_bus)
     /// and the reads of a bus or a parameter do not count. The plugin is used once the call reaches it, not when
@@ -1929,10 +1933,10 @@ impl Plugin<Inactive> {
     ///
     /// # Errors
     ///
-    /// "configure the plugin": [`ErrorKind::Unsupported`] when the plugin cannot process `F`;
+    /// "set up processing": [`ErrorKind::Unsupported`] when the plugin cannot process `F`;
     /// [`ErrorKind::Refused`] when `setupProcessing` does not answer `kResultOk`. The plugin comes back in
     /// the [`Failed`].
-    pub fn configure<F: Float>(
+    pub fn setup_processing<F: Float>(
         self,
         setup: ProcessSetup,
     ) -> Result<Plugin<SetUp>, Failed<Inactive>> {
@@ -1952,14 +1956,14 @@ impl Plugin<Inactive> {
 
 impl Plugin<SetUp> {
     /// Marks the plugin [`Inactive`] again, without calling it: the plugin is initialized, connected and not
-    /// active, and `setupProcessing` has to run ([`configure`](Plugin::configure)) before it is activated.
+    /// active, and `setupProcessing` has to run ([`setup_processing`](Plugin::setup_processing)) before it is activated.
     ///
     /// VST 3 lets a host call `setupProcessing` again before activation, which is what
     /// [`Inactive`] to [`SetUp`] does, so every call of an `Inactive` plugin is valid after a setup. The
     /// binding's records stay as they were: the plugin stays used for
     /// [`keep_until_destroyed`](Plugin::keep_until_destroyed), the sample widths
-    /// `canProcessSampleSize` answered are asked again by the next `configure`, and the last setup is replaced
-    /// by the next one that succeeds (activation is reached only through a successful `configure`).
+    /// `canProcessSampleSize` answered are asked again by the next `setup_processing`, and the last setup is replaced
+    /// by the next one that succeeds (activation is reached only through a successful `setup_processing`).
     #[must_use]
     pub fn into_inactive(self) -> Plugin<Inactive> {
         self.cast()
@@ -1969,8 +1973,11 @@ impl Plugin<SetUp> {
     ///
     /// # Errors
     ///
-    /// As for `Plugin<Inactive>::configure`, with the answers `canProcessSampleSize` gave then.
-    pub fn configure<F: Float>(self, setup: ProcessSetup) -> Result<Plugin<SetUp>, Failed<SetUp>> {
+    /// As for `Plugin<Inactive>::setup_processing`, with the answers `canProcessSampleSize` gave then.
+    pub fn setup_processing<F: Float>(
+        self,
+        setup: ProcessSetup,
+    ) -> Result<Plugin<SetUp>, Failed<SetUp>> {
         let mut this = self;
         let (f32_ok, f64_ok) = this
             .inner

@@ -286,7 +286,7 @@ fn a_view_opened_on_a_thread_that_holds_the_role_through_enter_on_main_thread_is
     lib.set_view_fault(view_fault::RESIZE_IN_ATTACHED);
     let (host, calls) = gui_host(true);
     let plugin = make_with(&lib, GAIN_CLASS, &host);
-    let mut plugin = plugin.configure::<f32>(setup()).unwrap();
+    let mut plugin = plugin.setup_processing::<f32>(setup()).unwrap();
     plugin.activate_default_buses().unwrap();
     let (input, output) = capacities();
     let (mut plugin, mut processor) = plugin.activate(input, output).unwrap();

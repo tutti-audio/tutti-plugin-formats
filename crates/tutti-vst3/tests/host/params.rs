@@ -675,7 +675,7 @@ fn the_views_work_on_a_plugin_that_is_set_up_and_one_that_is_active() {
     use tutti_vst3_test_plugin::GAIN_CLASS as GAIN;
     let lib = Lib::new();
     let plugin = make(&lib, GAIN);
-    let mut plugin = plugin.configure::<f32>(setup()).unwrap();
+    let mut plugin = plugin.setup_processing::<f32>(setup()).unwrap();
     assert_eq!(plugin.params().unwrap().iter().len(), 7);
     plugin.params().unwrap().set_value(id(7), n(0.75)).unwrap();
     assert_eq!(plugin.params().unwrap().value(id(7)).unwrap(), 0.75);

@@ -53,8 +53,8 @@ pub(crate) fn assert_no_illegal(records: &[Record]) {
 fn a_plugin_goes_through_every_state_and_back_with_only_legal_calls() {
     let lib = Lib::new();
     let plugin = make(&lib, GAIN_CLASS);
-    let plugin = plugin.configure::<f32>(setup()).unwrap();
-    let plugin = plugin.configure::<f32>(setup()).unwrap();
+    let plugin = plugin.setup_processing::<f32>(setup()).unwrap();
+    let plugin = plugin.setup_processing::<f32>(setup()).unwrap();
     let (input, output) = capacities();
     let (mut plugin, mut processor) = plugin.activate(input, output).unwrap();
     {
@@ -63,7 +63,7 @@ fn a_plugin_goes_through_every_state_and_back_with_only_legal_calls() {
         audio.stop_processing().unwrap();
     }
     let plugin = plugin.deactivate().expect("deactivate").plugin;
-    let plugin = plugin.configure::<f64>(setup()).unwrap();
+    let plugin = plugin.setup_processing::<f64>(setup()).unwrap();
     plugin.close().unwrap();
     let records = lib.records();
     assert_no_illegal(&records);
@@ -120,7 +120,9 @@ fn a_plugin_goes_through_every_state_and_back_with_only_legal_calls() {
 #[test]
 fn a_deactivated_plugin_made_inactive_is_set_up_and_activated_again_and_takes_the_inactive_calls() {
     let lib = Lib::new();
-    let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     let (input, output) = capacities();
     let (plugin, _processor) = plugin.activate(input, output).unwrap();
     let plugin = plugin.deactivate().expect("deactivate").plugin;
@@ -141,7 +143,7 @@ fn a_deactivated_plugin_made_inactive_is_set_up_and_activated_again_and_takes_th
     let error = plugin.keep_until_destroyed(Box::new(())).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     // It is configured again with another sample size, and activated again.
-    let plugin = plugin.configure::<f64>(setup()).unwrap();
+    let plugin = plugin.setup_processing::<f64>(setup()).unwrap();
     let (input, output) = capacities();
     let (plugin, _processor) = plugin.activate(input, output).unwrap();
     let setups = lib.of_kind(kind::SETUP_PROCESSING);
@@ -156,7 +158,7 @@ fn the_setup_carries_its_mode_block_and_rate_to_the_plugin() {
     let plugin = make(&lib, GAIN_CLASS);
     let _ = lib.records();
     let offline = setup().with_mode(ProcessMode::Offline);
-    let _plugin = plugin.configure::<f64>(offline).unwrap();
+    let _plugin = plugin.setup_processing::<f64>(offline).unwrap();
     let setups = lib.of_kind(kind::SETUP_PROCESSING);
     assert_eq!(setups.len(), 1);
     // kOffline is 2, kSample64 is 1; the maximum block and the rate are the setup's.
@@ -175,12 +177,12 @@ fn a_sample_width_the_plugin_cannot_process_hands_the_plugin_back() {
         assert_eq!(plugin.can_process::<f64>(), refused_is_f32);
         let _ = lib.records();
         let failed = if refused_is_f32 {
-            plugin.configure::<f32>(setup()).unwrap_err()
+            plugin.setup_processing::<f32>(setup()).unwrap_err()
         } else {
-            plugin.configure::<f64>(setup()).unwrap_err()
+            plugin.setup_processing::<f64>(setup()).unwrap_err()
         };
         assert_eq!(failed.error().kind(), ErrorKind::Unsupported);
-        assert_eq!(call_of(failed.error()), "configure the plugin");
+        assert_eq!(call_of(failed.error()), "set up processing");
         assert!(
             lib.of_kind(kind::SETUP_PROCESSING).is_empty(),
             "the plugin was not asked to set up"
@@ -188,23 +190,28 @@ fn a_sample_width_the_plugin_cannot_process_hands_the_plugin_back() {
         // The plugin is as it was: the other width configures.
         let plugin = failed.into_inner();
         if refused_is_f32 {
-            plugin.configure::<f64>(setup()).unwrap();
+            plugin.setup_processing::<f64>(setup()).unwrap();
         } else {
-            plugin.configure::<f32>(setup()).unwrap();
+            plugin.setup_processing::<f32>(setup()).unwrap();
         }
     }
 }
 
 #[test]
-fn configure_again_keeps_the_answers_canprocesssamplesize_gave_the_first_time() {
+fn setup_processing_again_keeps_the_answers_canprocesssamplesize_gave_the_first_time() {
     let lib = Lib::new();
     lib.set_fault(fault::NO_64_BIT);
-    let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     lib.set_fault(0);
-    let failed = plugin.configure::<f64>(setup()).unwrap_err();
+    let failed = plugin.setup_processing::<f64>(setup()).unwrap_err();
     assert_eq!(failed.error().kind(), ErrorKind::Unsupported);
     // The plugin comes back set up and can be configured for the width it did accept.
-    failed.into_inner().configure::<f32>(setup()).unwrap();
+    failed
+        .into_inner()
+        .setup_processing::<f32>(setup())
+        .unwrap();
 }
 
 #[test]
@@ -222,13 +229,16 @@ fn a_refused_setupprocessing_names_who_is_at_fault_and_returns_the_plugin() {
         let lib = Lib::new();
         lib.set_result(call::SETUP_PROCESSING, result);
         let failed = make(&lib, GAIN_CLASS)
-            .configure::<f32>(setup())
+            .setup_processing::<f32>(setup())
             .unwrap_err();
         assert_eq!(failed.error().kind(), expected, "tresult {result}");
-        assert_eq!(call_of(failed.error()), "configure the plugin");
+        assert_eq!(call_of(failed.error()), "set up processing");
         assert_eq!(failed.error().tresult(), Some(result));
         lib.set_result(call::SETUP_PROCESSING, NO_OVERRIDE);
-        failed.into_inner().configure::<f32>(setup()).unwrap();
+        failed
+            .into_inner()
+            .setup_processing::<f32>(setup())
+            .unwrap();
     }
 }
 
@@ -237,7 +247,7 @@ fn a_setupprocessing_answer_no_header_defines_is_malformed() {
     let lib = Lib::new();
     lib.set_fault(fault::BAD_SETUP_RESULT);
     let failed = make(&lib, GAIN_CLASS)
-        .configure::<f32>(setup())
+        .setup_processing::<f32>(setup())
         .unwrap_err();
     assert_eq!(failed.error().kind(), ErrorKind::Malformed);
     assert_eq!(failed.error().tresult(), Some(BAD_TRESULT));
@@ -246,9 +256,11 @@ fn a_setupprocessing_answer_no_header_defines_is_malformed() {
 #[test]
 fn a_refused_setupprocessing_from_setup_returns_the_plugin_set_up() {
     let lib = Lib::new();
-    let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     lib.set_result(call::SETUP_PROCESSING, kResultFalse);
-    let failed = plugin.configure::<f32>(setup()).unwrap_err();
+    let failed = plugin.setup_processing::<f32>(setup()).unwrap_err();
     assert_eq!(failed.error().kind(), ErrorKind::Refused);
     lib.set_result(call::SETUP_PROCESSING, NO_OVERRIDE);
     let (input, output) = capacities();
@@ -265,7 +277,9 @@ fn a_refused_setactive_true_returns_the_plugin_set_up_and_it_can_try_again() {
     ];
     for (result, expected) in cases {
         let lib = Lib::new();
-        let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+        let plugin = make(&lib, GAIN_CLASS)
+            .setup_processing::<f32>(setup())
+            .unwrap();
         lib.set_result(call::SET_ACTIVE, result);
         let (input, output) = capacities();
         let failed = plugin.activate(input, output).unwrap_err();
@@ -285,7 +299,9 @@ fn an_activation_capacity_beyond_what_the_binding_reserves_is_refused_before_the
     use tutti_vst3::ChangeCapacity;
     use tutti_vst3::EventCapacity;
     let lib = Lib::new();
-    let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let mut plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     let _ = lib.records();
     let too_many = [
         (EventCapacity::new(1 << 21, 0), ChangeCapacity::new(1, 1)),
@@ -357,7 +373,7 @@ fn the_processors_counts_are_one_activations() {
         GAIN_CLASS,
         &host().with_extensions(HostExtensions::COMPONENT_HANDLER_2),
     )
-    .configure::<f32>(setup())
+    .setup_processing::<f32>(setup())
     .unwrap();
     plugin.activate_default_buses().unwrap();
     let (input, output) = capacities();
@@ -683,7 +699,7 @@ fn enter_on_main_thread_refuses_the_processor_of_another_plugin_and_of_an_earlie
         lib: _old_lib,
     } = rig::<f32>(GAIN_CLASS);
     let plugin = plugin.deactivate().expect("deactivate").plugin;
-    let mut plugin = plugin.configure::<f32>(setup()).unwrap();
+    let mut plugin = plugin.setup_processing::<f32>(setup()).unwrap();
     plugin.activate_default_buses().unwrap();
     let (input, output) = capacities();
     let (mut plugin, _new) = plugin.activate(input, output).unwrap();
@@ -1076,7 +1092,7 @@ fn a_plugin_names_the_class_it_was_created_from_in_every_state() {
         .unwrap();
     assert_eq!(plugin.class_id(), &class(INSTRUMENT_CLASS));
     assert_eq!(plugin.class_info(), &listed);
-    let plugin = plugin.configure::<f32>(setup()).unwrap();
+    let plugin = plugin.setup_processing::<f32>(setup()).unwrap();
     assert_eq!(plugin.class_info(), &listed);
     let (input, output) = capacities();
     let (plugin, _processor) = plugin.activate(input, output).unwrap();

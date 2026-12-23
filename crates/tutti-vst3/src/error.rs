@@ -27,7 +27,7 @@ pub(crate) enum Call {
     /// Storing the app's value in a plugin.
     KeepUntilDestroyed,
     /// `setupProcessing` (and `canProcessSampleSize`).
-    Configure,
+    SetupProcessing,
     /// `setActive(true)`.
     Activate,
     /// `setActive(false)`.
@@ -151,7 +151,7 @@ impl fmt::Display for Call {
             Self::CreatePlugin => "create the plugin",
             Self::CreateInstance => "create an instance",
             Self::KeepUntilDestroyed => "keep a value until destroyed",
-            Self::Configure => "configure the plugin",
+            Self::SetupProcessing => "set up processing",
             Self::Activate => "activate",
             Self::Deactivate => "deactivate",
             Self::ActivateBus => "activate a bus",
@@ -374,7 +374,7 @@ impl StdError for Error {
 
 /// A call that consumed a [`Plugin`] and failed: the plugin, in the state it was in before the call, and why.
 ///
-/// [`configure`](Plugin::configure) and [`close`](Plugin::close) give back the state they were called on,
+/// [`setup_processing`](Plugin::setup_processing) and [`close`](Plugin::close) give back the state they were called on,
 /// [`activate`](Plugin::activate) gives back [`SetUp`](crate::SetUp) and [`deactivate`](Plugin::deactivate) gives back
 /// [`Active`](crate::Active). [`close`](Plugin::close) never waits, so while another thread holds the plugin's
 /// [`AudioThread`](crate::AudioThread) (or this one forgot it) it fails with [`ErrorKind::Busy`]:

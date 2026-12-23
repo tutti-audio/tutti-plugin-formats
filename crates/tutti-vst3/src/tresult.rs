@@ -103,14 +103,14 @@ mod tests {
 
     #[test]
     fn a_refusal_names_who_is_at_fault() {
-        let kind = |t| refusal(Call::Configure, t, "x").kind();
+        let kind = |t| refusal(Call::SetupProcessing, t, "x").kind();
         assert_eq!(kind(kResultFalse), ErrorKind::Refused);
         assert_eq!(kind(kNotImplemented), ErrorKind::Unsupported);
         assert_eq!(kind(kNotInitialized), ErrorKind::WrongState);
         assert_eq!(kind(kOutOfMemory), ErrorKind::OutOfMemory);
         assert_eq!(kind(0x1234_5678), ErrorKind::Malformed);
         assert_eq!(
-            refusal(Call::Configure, kResultFalse, "x").tresult(),
+            refusal(Call::SetupProcessing, kResultFalse, "x").tresult(),
             Some(kResultFalse)
         );
     }

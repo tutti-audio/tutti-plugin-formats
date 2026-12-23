@@ -96,7 +96,7 @@
 //!     MaxBlock::new(Samples::new(BLOCK)).ok_or("block")?,
 //!     SampleRate::new(48_000.0).ok_or("rate")?,
 //! );
-//! let mut plugin = plugin.configure::<f32>(setup)?;
+//! let mut plugin = plugin.setup_processing::<f32>(setup)?;
 //! plugin.activate_default_buses()?; // policy the app opts into: the buses the plugin flags default-active
 //! let (mut plugin, mut processor) =
 //!     plugin.activate(BlockCapacity::default(), BlockCapacity::default())?;
@@ -170,8 +170,8 @@
 //! A plugin goes through VST 3's states, and the state is a type parameter of [`Plugin`]:
 //!
 //! ```text
-//! create_plugin ─► Plugin<Inactive> ──configure──► Plugin<SetUp> ──activate──► (Plugin<Active>, Processor)
-//!                                                    ▲  │ configure                    │
+//! create_plugin ─► Plugin<Inactive> ──setup_processing──► Plugin<SetUp> ──activate──► (Plugin<Active>, Processor)
+//!                                                    ▲  │ setup_processing             │
 //!                                                    │  ▼                              │ deactivate
 //!                                                    └── Plugin<SetUp> ◄───────────────┘
 //! ```
@@ -183,7 +183,7 @@
 //! | describe the host | [`Host::new`] and its `with_*`/`offer*` builders | a [`Host`] | main (marker) |
 //! | create | [`Factory::create_plugin`] | a [`Plugin<Inactive>`](Plugin): initialized and connected | main |
 //! | inspect | [`buses`](Plugin::buses), [`params`](Plugin::params), [`state`](Plugin::state) and the other [extension accessors](#extensions) | views | main |
-//! | set up | [`Plugin<Inactive>::configure`](Plugin::configure) (and again on a `Plugin<SetUp>`) | a `Plugin<SetUp>` | main |
+//! | set up | [`Plugin<Inactive>::setup_processing`](Plugin::setup_processing) (and again on a `Plugin<SetUp>`) | a `Plugin<SetUp>` | main |
 //! | back to inactive | [`Plugin<SetUp>::into_inactive`](Plugin::into_inactive) | a `Plugin<Inactive>`; no call reaches the plugin | main |
 //! | choose the buses | [`activate_bus`](Plugin::activate_bus), [`activate_default_buses`](Plugin::activate_default_buses), [`set_bus_arrangements`](Plugin::set_bus_arrangements) | the layout the next activation reads | main |
 //! | activate | [`Plugin<SetUp>::activate`](Plugin::activate) | a `Plugin<Active>` and a [`Processor`] | main |
@@ -363,7 +363,7 @@
 //! | [`take_notices`](Plugin::take_notices), [`host_events`](Plugin::host_events), [`take_edits`](Plugin::take_edits), [`dispatch_data`](Plugin::dispatch_data), the counters | run at once: they read what the callbacks recorded |
 //! | [`deactivate`](Plugin::deactivate), and dropping the plugin | **wait** for the block in flight to end, then run. A thread that holds an [`AudioThread`] of [`enter_on_main_thread`](Plugin::enter_on_main_thread) cannot call them by name (the `AudioThread` keeps the plugin borrowed); a plugin swapped out of the returned borrow and dropped there is torn down when the `AudioThread` ends |
 //! | [`close`](Plugin::close) | **never waits**: gives the plugin back in a [`Failed`] (`Busy`) while the role is held |
-//! | the calls of an inactive plugin (`configure`, bus activation, `activate`) | do not exist on a `Plugin<Active>`: the types remove them |
+//! | the calls of an inactive plugin (`setup_processing`, bus activation, `activate`) | do not exist on a `Plugin<Active>`: the types remove them |
 //!
 //! The audio thread's own [`enter`](Processor::enter) never waits either: it answers `Busy` while the
 //! main thread is deactivating, and `Gone` after. On the plugin's own main thread it answers
@@ -632,7 +632,7 @@
 //! [`Processor`] lives on the audio thread. So the app stores the plugin by state, in an
 //! enum it can take apart, and the transition is: end the audio thread's use of the `Processor` and get it
 //! back, `deactivate`, read the buses again (a restart may have changed them) and choose the active ones,
-//! `configure` again when the rate or the largest block changed, `activate`, give the new `Processor` to
+//! `setup_processing` again when the rate or the largest block changed, `activate`, give the new `Processor` to
 //! the audio thread. A failed call hands the plugin back, so no arm loses it.
 //!
 //! ```no_run
@@ -676,7 +676,7 @@
 //!         eprintln!("{refused}");
 //!     }
 //!     let mut set_up = stopped.plugin;
-//!     // Here: read the buses again, `configure` again for a new rate, and choose the active buses.
+//!     // Here: read the buses again, `setup_processing` again for a new rate, and choose the active buses.
 //!     if let Err(error) = set_up.activate_default_buses() {
 //!         *slot = Slot::SetUp(set_up);
 //!         return Err(error);
@@ -773,9 +773,9 @@
 //! | Kind | Whose fault | A host's policy | Returned by |
 //! |---|---|---|---|
 //! | [`InvalidInput`](ErrorKind::InvalidInput) | the caller's argument: an empty or over-long host name, a directory that names no bundle binary, an id VST 3 reserves, a text with a NUL, a capacity the memory cannot hold, buffers that do not match the plugin's buses, events or changes the plugin cannot be given, a call out of its place (a second view, a controller blob for a single-component plugin, a `Processor` of another plugin passed to `enter_on_main_thread`). The plugin was not called | fix the call | `Host::new`, `Module::open` (only the naming of a bundle's binary), `activate`, `process`, the extension setters and `state` |
-//! | [`Refused`](ErrorKind::Refused) | the plugin answered false to a well-formed request (`kResultFalse`, `kInternalError`, `kInvalidArgument`, or an answer the call does not allow; a method says where false is the normal "none", as `param_at`'s) | retry, or tell the user | `Module::open` (the entry hook said `false`), `create_plugin` (`initialize`), `configure`, `activate`, `start_processing`, `process`, the extension calls |
+//! | [`Refused`](ErrorKind::Refused) | the plugin answered false to a well-formed request (`kResultFalse`, `kInternalError`, `kInvalidArgument`, or an answer the call does not allow; a method says where false is the normal "none", as `param_at`'s) | retry, or tell the user | `Module::open` (the entry hook said `false`), `create_plugin` (`initialize`), `setup_processing`, `activate`, `start_processing`, `process`, the extension calls |
 //! | [`Malformed`](ErrorKind::Malformed) | the plugin broke the ABI or the spec: a `tresult` outside the set, a count below zero, a value out of its range, a null pointer or object where one is required, text that is not text; never `Refused`, `NotFound` or `Unsupported` | quarantine the plugin | class, bus and parameter reads, `create_plugin`, `Module::open` (a null factory), the extension calls |
-//! | [`Unsupported`](ErrorKind::Unsupported) | the plugin does not offer the extension or interface the call needs (`kNotImplemented`, `kNoInterface`), an editor on a window system this binding does not host (Wayland) | do without | `configure` (a sample type the plugin cannot process), `create_plugin`, [GUI](#gui), the controller calls |
+//! | [`Unsupported`](ErrorKind::Unsupported) | the plugin does not offer the extension or interface the call needs (`kNotImplemented`, `kNoInterface`), an editor on a window system this binding does not host (Wayland) | do without | `setup_processing` (a sample type the plugin cannot process), `create_plugin`, [GUI](#gui), the controller calls |
 //! | [`WrongState`](ErrorKind::WrongState), [`OutOfMemory`](ErrorKind::OutOfMemory) | the plugin answered `kNotInitialized` or `kOutOfMemory` | retry, or tell the user | the calls that read the answer |
 //! | [`Incompatible`](ErrorKind::Incompatible) | the library is not a VST 3 module this binding can use: no mandatory entry or exit hook, no `GetPluginFactory` | skip the file | `Module::open` |
 //! | [`NotFound`](ErrorKind::NotFound) | no such id or index: the class, bus, parameter, unit or program named does not exist | skip it | `create_plugin`, `Factory::class_info`, the controller and unit lookups |
@@ -794,7 +794,7 @@
 //! walk, or is the walk's only item.
 //!
 //! A call that consumes a plugin and fails gives it back in a [`Failed<S>`](Failed): one type for
-//! `configure`, `activate`, `deactivate` and `close`, holding the plugin and the cause, and `!Send` for it.
+//! `setup_processing`, `activate`, `deactivate` and `close`, holding the plugin and the cause, and `!Send` for it.
 //! `into_inner` returns the plugin and `into_parts` the plugin and the [`Error`]; `Error::from` drops the
 //! plugin and keeps the [`Error`] (which is `Send + Sync`, so it goes into an `anyhow::Error`). It prints a fixed
 //! text ("the plugin was not configured", "... activated", "... deactivated", "... closed") and its `source`
@@ -845,7 +845,7 @@
 //! What the binding makes checkable from safe Rust, so a plugin that *mishandles* the API is an error and not
 //! undefined behaviour:
 //!
-//! - every argument of `configure`, `activate` and `process` against what the plugin declared (frame count,
+//! - every argument of `setup_processing`, `activate` and `process` against what the plugin declared (frame count,
 //!   the active buses and their channel counts, buffer lengths, the sample type, in-place pairs, event bus,
 //!   channel, note id and order, parameter queue ids, order and offsets, a transport whose rate and clock
 //!   fit), **before** the plugin is called;
@@ -948,7 +948,7 @@
 //!
 //! # The typestate's edges
 //!
-//! A plugin is `Plugin<Inactive>` until `configure`, which gives a `Plugin<SetUp>`; `activate` gives a
+//! A plugin is `Plugin<Inactive>` until `setup_processing`, which gives a `Plugin<SetUp>`; `activate` gives a
 //! `Plugin<Active>` and the audio-thread [`Processor`]; `deactivate` gives the `SetUp` plugin
 //! back. A call off an edge does not compile, and each block below names one and fails for that reason.
 //!
@@ -981,7 +981,7 @@
 //! use tutti_vst3::{Active, Plugin};
 //! use tutti_vst3::ProcessSetup;
 //! fn reconfigure(plugin: Plugin<Active>, setup: ProcessSetup) {
-//!     let _ = plugin.configure::<f32>(setup);
+//!     let _ = plugin.setup_processing::<f32>(setup);
 //! }
 //! ```
 //!

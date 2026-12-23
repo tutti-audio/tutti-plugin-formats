@@ -147,7 +147,7 @@ fn the_aux_bus_is_added_only_when_it_is_active_and_an_inactive_one_is_given_a_si
     for active in [false, true] {
         let lib = Lib::new();
         let plugin = make(&lib, GAIN_CLASS);
-        let mut plugin = plugin.configure::<f32>(setup()).unwrap();
+        let mut plugin = plugin.setup_processing::<f32>(setup()).unwrap();
         plugin.activate_default_buses().unwrap();
         if active {
             plugin.activate_bus(MediaType::Audio, Direction::Input, 1)
@@ -204,7 +204,7 @@ fn a_block_must_carry_a_buffer_for_each_active_bus_and_none_for_an_inactive_one(
     for (aux_active, pass_aux) in [(true, false), (false, true)] {
         let lib = Lib::new();
         let plugin = make(&lib, GAIN_CLASS);
-        let mut plugin = plugin.configure::<f32>(setup()).unwrap();
+        let mut plugin = plugin.setup_processing::<f32>(setup()).unwrap();
         plugin.activate_default_buses().unwrap();
         if aux_active {
             plugin.activate_bus(MediaType::Audio, Direction::Input, 1)
@@ -478,7 +478,9 @@ fn the_system_time_and_the_rate_are_the_bindings_and_the_system_time_strictly_in
 #[test]
 fn the_context_requirements_are_what_the_plugin_declared() {
     let lib = Lib::new();
-    let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     assert_eq!(
         plugin.context_requirements(),
         None,
@@ -487,7 +489,9 @@ fn the_context_requirements_are_what_the_plugin_declared() {
     drop(plugin);
     let lib = Lib::new();
     lib.set_exts(ext::CONNECTION_POINT | ext::PROCESS_CONTEXT_REQUIREMENTS);
-    let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     assert_eq!(
         plugin.context_requirements(),
         Some(
@@ -831,7 +835,7 @@ fn an_event_the_plugin_must_not_receive_is_refused_before_the_call() {
 fn an_in_place_input_without_an_output_bus_of_its_index_and_width_is_refused_uncalled() {
     let lib = Lib::new();
     let plugin = make(&lib, GAIN_CLASS);
-    let mut plugin = plugin.configure::<f32>(setup()).unwrap();
+    let mut plugin = plugin.setup_processing::<f32>(setup()).unwrap();
     plugin.activate_default_buses().unwrap();
     plugin
         .activate_bus(MediaType::Audio, Direction::Input, 1)
@@ -894,7 +898,9 @@ fn a_bus_of_no_channels_takes_a_view_of_no_frames() {
         (SpeakerMask::EMPTY, SpeakerMask::STEREO),
         (SpeakerMask::MONO, SpeakerMask::EMPTY),
     ] {
-        let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+        let mut plugin = make(&lib, GAIN_CLASS)
+            .setup_processing::<f32>(setup())
+            .unwrap();
         let reply = plugin
             .set_bus_arrangements(&[SpeakerMask::STEREO, aux], &[out])
             .unwrap();
@@ -950,7 +956,9 @@ fn a_bus_of_no_channels_takes_a_view_of_no_frames() {
 fn each_direction_of_a_block_has_its_own_capacity() {
     let run = |input: BlockCapacity, output: BlockCapacity| {
         let lib = Lib::new();
-        let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+        let mut plugin = make(&lib, GAIN_CLASS)
+            .setup_processing::<f32>(setup())
+            .unwrap();
         plugin.activate_default_buses().unwrap();
         let (mut plugin, mut processor) = plugin.activate(input, output).unwrap();
         let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;

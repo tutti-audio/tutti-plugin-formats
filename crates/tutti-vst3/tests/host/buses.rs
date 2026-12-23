@@ -116,7 +116,9 @@ fn a_bus_with_more_channels_than_a_count_holds_is_malformed() {
 #[test]
 fn the_default_buses_are_the_ones_the_plugin_flags_and_activation_is_exact() {
     let lib = Lib::new();
-    let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let mut plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     let _ = lib.records();
     plugin.activate_default_buses().unwrap();
     let activated: Vec<(i64, i64)> = lib
@@ -158,7 +160,9 @@ fn the_default_buses_are_the_ones_the_plugin_flags_and_activation_is_exact() {
 #[test]
 fn an_arrangement_the_plugin_takes_is_accepted_and_one_it_does_not_is_adapted() {
     let lib = Lib::new();
-    let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let mut plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     assert_eq!(
         plugin.bus_arrangement(Direction::Input, 0).unwrap(),
         SpeakerMask::STEREO
@@ -214,7 +218,9 @@ fn an_arrangement_the_plugin_takes_is_accepted_and_one_it_does_not_is_adapted() 
 #[test]
 fn a_proposal_the_plugin_refuses_or_answers_badly_is_an_error() {
     let lib = Lib::new();
-    let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let mut plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     let stereo = [SpeakerMask::STEREO, SpeakerMask::MONO];
     let out = [SpeakerMask::STEREO];
     for (result, kind) in [
@@ -237,7 +243,9 @@ fn a_proposal_the_plugin_refuses_or_answers_badly_is_an_error() {
 #[test]
 fn a_proposal_changes_the_named_buses_and_keeps_the_others() {
     let lib = Lib::new();
-    let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let mut plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     let masks = |plugin: &tutti_vst3::Plugin<tutti_vst3::SetUp>| {
         [
             (Direction::Input, 0),
@@ -286,7 +294,9 @@ fn a_proposal_changes_the_named_buses_and_keeps_the_others() {
 fn a_proposal_fills_in_no_arrangement_of_its_own() {
     let lib = Lib::new();
     lib.set_exts(ext::CONNECTION_POINT | ext::EMPTY_ARRANGEMENTS);
-    let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let mut plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     plugin
         .set_bus_arrangements(
             &[SpeakerMask::STEREO, SpeakerMask::EMPTY],
@@ -318,7 +328,9 @@ fn a_proposal_fills_in_no_arrangement_of_its_own() {
 fn a_bus_whose_arrangement_is_refused_is_still_read_and_activated() {
     let lib = Lib::new();
     lib.set_exts(ext::CONNECTION_POINT | ext::REFUSE_ARRANGEMENTS);
-    let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let mut plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     let bus = plugin
         .bus_info(MediaType::Audio, Direction::Input, 0)
         .unwrap();
@@ -346,7 +358,9 @@ fn a_bus_whose_arrangement_is_refused_is_still_read_and_activated() {
 #[test]
 fn a_bus_whose_two_channel_counts_disagree_has_the_count_of_its_bus_info() {
     let lib = Lib::new();
-    let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let mut plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     // `getBusInfo` of the output says one channel more than its stereo arrangement.
     lib.set_fault(fault::BUS_CHANNEL_DISAGREES);
     let three = ChannelCount::from_count(3);
@@ -434,7 +448,9 @@ fn the_active_plugin_reports_the_layout_it_read_at_activation() {
 #[test]
 fn routing_info_is_the_plugins_answer_or_its_refusal() {
     let lib = Lib::new();
-    let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     let ask = RoutingInfo::new(MediaType::Audio, 0).with_channel(1);
     // The plugin implements `getRoutingInfo` as "not implemented".
     assert_eq!(
@@ -459,7 +475,9 @@ fn routing_info_is_the_plugins_answer_or_its_refusal() {
 #[test]
 fn latency_and_tail_are_read_when_asked() {
     let lib = Lib::new();
-    let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     assert_eq!(plugin.latency().unwrap(), Latency::ZERO);
     assert_eq!(plugin.tail(), Tail::None);
     lib.set_latency(480);
@@ -552,7 +570,9 @@ fn the_presentation_latency_reaches_the_plugin_only_when_it_has_the_interface() 
 #[test]
 fn a_bus_index_that_no_int32_holds_is_refused_before_the_plugin_is_called() {
     let lib = Lib::new();
-    let mut plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let mut plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     let _ = lib.records();
     let error = plugin
         .activate_bus(MediaType::Audio, Direction::Input, usize::MAX)

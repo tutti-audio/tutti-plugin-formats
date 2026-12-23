@@ -19,7 +19,7 @@ pub use tutti_units::Tail;
 pub enum ProcessMode {
     /// Realtime: blocks arrive as the clock runs; a block may be sent as prefetch.
     Realtime,
-    /// Offline: faster or slower than realtime (`kOffline`); changing to or from it is a `configure`.
+    /// Offline: faster or slower than realtime (`kOffline`); changing to or from it takes a new `setup_processing`.
     Offline,
 }
 

@@ -220,7 +220,7 @@ fn a_negative_bus_count_is_malformed_and_ends_every_walk_of_the_buses() {
             .kind(),
         ErrorKind::Malformed
     );
-    let mut configured = plugin.configure::<f32>(setup()).unwrap();
+    let mut configured = plugin.setup_processing::<f32>(setup()).unwrap();
     assert_eq!(
         configured.activate_default_buses().unwrap_err().kind(),
         ErrorKind::Malformed

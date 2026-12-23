@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     )
     .with_mode(ProcessMode::Offline);
     let mut plugin = plugin
-        .configure::<f32>(setup)
+        .setup_processing::<f32>(setup)
         .map_err(tutti_vst3::Error::from)?;
     plugin.activate_default_buses()?;
     let (mut plugin, mut processor) = plugin

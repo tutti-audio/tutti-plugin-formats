@@ -966,7 +966,9 @@ fn a_restart_raised_from_inside_set_active_reaches_the_app() {
     let lib = Lib::new();
     lib.set_fault(fault::RESTART_IN_SET_ACTIVE);
     let plugin = crate::fixture::make_with(&lib, GAIN_CLASS, &host());
-    let mut plugin = plugin.configure::<f32>(crate::fixture::setup()).unwrap();
+    let mut plugin = plugin
+        .setup_processing::<f32>(crate::fixture::setup())
+        .unwrap();
     plugin.activate_default_buses().unwrap();
     let (plugin, _processor): (Plugin<Active>, _) = plugin
         .activate(

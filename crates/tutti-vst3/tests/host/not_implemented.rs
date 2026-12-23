@@ -115,7 +115,7 @@ fn a_single_component_found_through_a_null_answer_is_not_a_controller() {
         "kResultOk with a null pointer is no interface"
     );
     // It is a plugin all the same.
-    let plugin = plugin.configure::<f32>(setup()).unwrap();
+    let plugin = plugin.setup_processing::<f32>(setup()).unwrap();
     let (input, output) = capacities();
     let (plugin, _processor) = plugin.activate(input, output).unwrap();
     drop(plugin);
@@ -161,7 +161,9 @@ fn buses_are_asked_and_activated_before_setup_processing() {
 #[test]
 fn bus_queries_are_allowed_once_set_up_and_after_activation() {
     let lib = Lib::new();
-    let plugin = make(&lib, GAIN_CLASS).configure::<f32>(setup()).unwrap();
+    let plugin = make(&lib, GAIN_CLASS)
+        .setup_processing::<f32>(setup())
+        .unwrap();
     assert_eq!(
         plugin
             .buses(MediaType::Audio, Direction::Output)
@@ -192,7 +194,7 @@ fn a_restart_is_stop_deactivate_setup_activate_start_in_that_order() {
     }
     let _ = lib.records();
     let plugin = plugin.deactivate().expect("deactivate").plugin;
-    let plugin = plugin.configure::<f32>(setup()).unwrap();
+    let plugin = plugin.setup_processing::<f32>(setup()).unwrap();
     let (input, output) = capacities();
     let (mut plugin, mut processor) = plugin.activate(input, output).unwrap();
     plugin

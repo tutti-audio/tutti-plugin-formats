@@ -116,10 +116,10 @@ fn what_does_not_reach_a_closing_call_leaves_the_point_open() {
 }
 
 #[test]
-fn configure_closes_the_point_and_a_refused_configure_hands_back_a_closed_plugin() {
+fn setup_processing_uses_the_plugin_and_a_refusal_hands_back_a_used_one() {
     let (lib, plugin) = rig();
     lib.set_result(call::SETUP_PROCESSING, kResultFalse);
-    let failed = plugin.configure::<f32>(setup()).unwrap_err();
+    let failed = plugin.setup_processing::<f32>(setup()).unwrap_err();
     let mut plugin = failed.into_inner();
     assert_closed(&mut plugin);
 }
@@ -131,7 +131,7 @@ fn a_configure_refused_before_the_plugin_is_reached_leaves_the_point_open() {
     let mut huge = setup();
     huge.max_block =
         tutti_buffers::MaxBlock::new(tutti_units::Samples::new(i32::MAX as usize + 1)).unwrap();
-    let failed = plugin.configure::<f32>(huge).unwrap_err();
+    let failed = plugin.setup_processing::<f32>(huge).unwrap_err();
     assert_eq!(failed.error().kind(), ErrorKind::InvalidInput);
     let mut plugin = failed.into_inner();
     assert_open(&mut plugin);
@@ -190,7 +190,7 @@ fn an_active_plugin_is_deactivated_then_destroyed_before_the_value_drops() {
     let (lib, mut plugin) = rig();
     let (value, seen) = witness(&lib);
     plugin.keep_until_destroyed(value).unwrap();
-    let mut plugin = plugin.configure::<f32>(setup()).unwrap();
+    let mut plugin = plugin.setup_processing::<f32>(setup()).unwrap();
     plugin.activate_default_buses().unwrap();
     let (plugin, _processor) = plugin.activate(capacities().0, capacities().1).unwrap();
     let _ = lib.records();
@@ -207,7 +207,7 @@ fn close_drops_the_value_once_and_a_busy_close_keeps_it() {
     let (lib, mut plugin) = rig();
     let (value, seen) = witness(&lib);
     plugin.keep_until_destroyed(value).unwrap();
-    let mut plugin = plugin.configure::<f32>(setup()).unwrap();
+    let mut plugin = plugin.setup_processing::<f32>(setup()).unwrap();
     plugin.activate_default_buses().unwrap();
     let (plugin, mut processor) = plugin.activate(capacities().0, capacities().1).unwrap();
     let (held_tx, held_rx) = std::sync::mpsc::channel();
@@ -237,12 +237,12 @@ fn close_drops_the_value_once_and_a_busy_close_keeps_it() {
 
 #[test]
 fn a_plugin_a_refused_step_handed_back_drops_its_value_once() {
-    // A refused configure hands the plugin back, with its value.
+    // A refused setup_processing hands the plugin back, with its value.
     let (lib, mut plugin) = rig();
     let (value, seen) = witness(&lib);
     plugin.keep_until_destroyed(value).unwrap();
     lib.set_result(call::SETUP_PROCESSING, kResultFalse);
-    let failed = plugin.configure::<f32>(setup()).unwrap_err();
+    let failed = plugin.setup_processing::<f32>(setup()).unwrap_err();
     assert_eq!(drops(&seen), 0);
     let plugin = failed.into_inner();
     assert_eq!(drops(&seen), 0);
@@ -253,7 +253,7 @@ fn a_plugin_a_refused_step_handed_back_drops_its_value_once() {
     let (lib, mut plugin) = rig();
     let (value, seen) = witness(&lib);
     plugin.keep_until_destroyed(value).unwrap();
-    let mut plugin = plugin.configure::<f32>(setup()).unwrap();
+    let mut plugin = plugin.setup_processing::<f32>(setup()).unwrap();
     plugin.activate_default_buses().unwrap();
     lib.set_result(call::SET_ACTIVE, kResultFalse);
     let failed = plugin.activate(capacities().0, capacities().1).unwrap_err();
@@ -269,7 +269,7 @@ fn the_deferred_teardown_of_a_swapped_out_plugin_drops_the_value_once_after_dest
     let (value, seen) = witness(&lib);
     first.keep_until_destroyed(value).unwrap();
     let activate = |plugin: Plugin<Inactive>| {
-        let mut plugin = plugin.configure::<f32>(setup()).unwrap();
+        let mut plugin = plugin.setup_processing::<f32>(setup()).unwrap();
         plugin.activate_default_buses().unwrap();
         plugin.activate(capacities().0, capacities().1).unwrap()
     };

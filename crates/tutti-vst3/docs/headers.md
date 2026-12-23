@@ -282,8 +282,8 @@ thread.
 A [`Plugin<S>`] owns the component and, when separate, the edit controller. `S` is the state:
 
 ```text
-create_plugin ─► Plugin<Inactive> ──configure──► Plugin<SetUp> ──activate──► (Plugin<Active>, Processor)
-                       (terminate only)             ▲  │ configure                    │
+create_plugin ─► Plugin<Inactive> ──setup_processing──► Plugin<SetUp> ──activate──► (Plugin<Active>, Processor)
+                       (terminate only)             ▲  │ setup_processing             │
                                                     │  ▼                              │ deactivate(self)
                                                     └── Plugin<SetUp> ◄───────────────┘
 ```
@@ -315,7 +315,7 @@ use tutti_vst3::{Inactive, Plugin, Processor};
 use tutti_vst3::ProcessSetup;
 
 fn start(plugin: Plugin<Inactive>, setup: ProcessSetup) -> Result<Processor, tutti_vst3::Error> {
-    let mut plugin = plugin.configure::<f32>(setup)?;
+    let mut plugin = plugin.setup_processing::<f32>(setup)?;
     plugin.activate_default_buses()?;
     let (_plugin, processor) =
         plugin.activate(BlockCapacity::default(), BlockCapacity::default())?;
@@ -741,7 +741,7 @@ The kinds name who is at fault:
   a stream.
 
 A call that consumes a plugin and fails gives it back in [`Failed<S>`](Failed), one type for
-`configure`, `activate`, `deactivate` and `close`. It holds a plugin, so it is `!Send`; `Error::from`
+`setup_processing`, `activate`, `deactivate` and `close`. It holds a plugin, so it is `!Send`; `Error::from`
 (as `io::IntoInnerError` converts to `io::Error`) drops the plugin and keeps the `Send + Sync` [`Error`]. It prints a fixed text ("the plugin was not
 configured", "... activated", "... deactivated", "... closed") and has the [`Error`] as its `source`, so
 a printed chain shows the cause once.

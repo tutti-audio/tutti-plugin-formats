@@ -189,8 +189,8 @@ fn a_loaded_plug_in_gives_its_classs_factory_in_every_state() {
     };
     found(factory(main(), &plugin).unwrap());
     let plugin = plugin
-        .configure::<f32>(setup())
-        .unwrap_or_else(|failed| panic!("configure: {}", failed.error()));
+        .setup_processing::<f32>(setup())
+        .unwrap_or_else(|failed| panic!("setup_processing: {}", failed.error()));
     found(factory(main(), &plugin).unwrap());
     let (plugin, _processor) = plugin
         .activate(block_capacity(), tutti_vst3::BlockCapacity::default())
@@ -299,8 +299,8 @@ fn a_kept_value_is_refused_for_the_other_formats_plug_in_of_the_same_instance_id
     playback_renderer(&mut vst_bound, &mut vst).expect("its own plug-in");
 
     let mut vst = vst
-        .configure::<f32>(setup())
-        .unwrap_or_else(|failed| panic!("configure: {}", failed.error()));
+        .setup_processing::<f32>(setup())
+        .unwrap_or_else(|failed| panic!("setup_processing: {}", failed.error()));
     refused(playback_renderer(&mut clap_bound, &mut vst).unwrap_err());
     playback_renderer(&mut vst_bound, &mut vst).expect("its own plug-in");
 }
@@ -497,11 +497,11 @@ fn a_playback_renderer_over_a_plug_in_that_is_not_active_adds_and_removes_region
     }
     // The same plug-in once set up: the view over the other state.
     let plugin = plugin
-        .configure::<f32>(ProcessSetup::new(
+        .setup_processing::<f32>(ProcessSetup::new(
             MaxBlock::new(Samples::new(64)).unwrap(),
             SampleRate::new(48_000.0).unwrap(),
         ))
-        .unwrap_or_else(|failed| panic!("configure: {}", failed.error()));
+        .unwrap_or_else(|failed| panic!("setup_processing: {}", failed.error()));
     let mut plugin: Plugin<SetUp> = plugin;
     let mut view = playback_renderer(&mut bound, &mut plugin).expect("the view");
     view.add_region(SECOND_REGION).unwrap();
@@ -559,11 +559,11 @@ fn a_callback_from_inside_a_process_call_is_a_render_thread_call_without_the_app
     )
     .expect("bind");
     let plugin = plugin
-        .configure::<f32>(ProcessSetup::new(
+        .setup_processing::<f32>(ProcessSetup::new(
             MaxBlock::new(Samples::new(64)).unwrap(),
             SampleRate::new(48_000.0).unwrap(),
         ))
-        .unwrap_or_else(|failed| panic!("configure: {}", failed.error()));
+        .unwrap_or_else(|failed| panic!("setup_processing: {}", failed.error()));
     let plugin: Plugin<SetUp> = plugin;
     let (mut plugin, mut processor) = plugin
         .activate(

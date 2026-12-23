@@ -14,7 +14,7 @@
 //! buffers on the audio thread in fixed arrays. Opening a module runs its code: use only modules you trust.
 //!
 //! Errors go into `Box<dyn Error + Send + Sync>`. [`Error`] does; the errors that hand a plugin back
-//! (`configure`, `activate`, `deactivate`, `close`) do not, because they hold the plugin, so each of those
+//! (`setup_processing`, `activate`, `deactivate`, `close`) do not, because they hold the plugin, so each of those
 //! calls is followed by `.map_err(Error::from)?`, which drops the plugin and keeps the cause.
 
 use std::error::Error as StdError;
@@ -258,7 +258,7 @@ fn main() -> Result<(), BoxError> {
         MaxBlock::new(Samples::new(BLOCK)).ok_or("block size")?,
         SampleRate::new(RATE).ok_or("sample rate")?,
     );
-    let mut plugin: Plugin<SetUp> = plugin.configure::<f32>(setup).map_err(Error::from)?;
+    let mut plugin: Plugin<SetUp> = plugin.setup_processing::<f32>(setup).map_err(Error::from)?;
     plugin.activate_default_buses()?;
 
     // One parameter to move once, a third of the way in: the first the host may automate.
