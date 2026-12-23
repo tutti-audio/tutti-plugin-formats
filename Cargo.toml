@@ -40,21 +40,21 @@ undocumented_unsafe_blocks = "deny"
 [workspace.dependencies]
 trybuild = "1"
 # The unit, buffer, MIDI and runtime crates, pinned by revision of their repositories until they are on crates.io.
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "8e0c46f0f8d3b17a410f5df9c6326a1d5716e0ed", version = "0.1.0" }
-tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "8e0c46f0f8d3b17a410f5df9c6326a1d5716e0ed", version = "0.1.0" }
-tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "8e0c46f0f8d3b17a410f5df9c6326a1d5716e0ed", version = "0.1.0" }
-tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "8e0c46f0f8d3b17a410f5df9c6326a1d5716e0ed" }
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "b2b8f87ac65355f0a6ada6189565d6fe3006c569", version = "0.1.0" }
-tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "b2b8f87ac65355f0a6ada6189565d6fe3006c569", version = "0.1.0" }
-tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6e152a2b3cec25e49c3bb7db2c18d7a4522b264a", version = "0.1.0" }
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6e152a2b3cec25e49c3bb7db2c18d7a4522b264a", version = "0.1.0" }
-tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "a57769d81d810e9dcd88ff5b24ad6bb658abfd42", version = "0.1.0" }
-tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "a57769d81d810e9dcd88ff5b24ad6bb658abfd42", version = "0.1.0" }
-tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "a57769d81d810e9dcd88ff5b24ad6bb658abfd42", version = "0.1.0" }
-tutti-rt-log = { git = "https://github.com/tutti-audio/tutti-rt", rev = "a57769d81d810e9dcd88ff5b24ad6bb658abfd42", version = "0.1.0" }
-tutti-rt-scope = { git = "https://github.com/tutti-audio/tutti-rt", rev = "a57769d81d810e9dcd88ff5b24ad6bb658abfd42", version = "0.1.0" }
-tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "a57769d81d810e9dcd88ff5b24ad6bb658abfd42", version = "0.1.0" }
-tutti-rt-request-flags = { git = "https://github.com/tutti-audio/tutti-rt", rev = "a57769d81d810e9dcd88ff5b24ad6bb658abfd42", version = "0.1.0" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "0ff6aa07ce3b47aff8c9daa6374da4c527e5d0e4", version = "0.1.0" }
+tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "0ff6aa07ce3b47aff8c9daa6374da4c527e5d0e4", version = "0.1.0" }
+tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "0ff6aa07ce3b47aff8c9daa6374da4c527e5d0e4", version = "0.1.0" }
+tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "0ff6aa07ce3b47aff8c9daa6374da4c527e5d0e4" }
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "30d6a5fc94a73a285779b2146f8e408049533d5b", version = "0.1.0" }
+tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "30d6a5fc94a73a285779b2146f8e408049533d5b", version = "0.1.0" }
+tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "f918076d2defc7009d58dfd0b83701dd1d878851", version = "0.1.0" }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "f918076d2defc7009d58dfd0b83701dd1d878851", version = "0.1.0" }
+tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "761d4eda99a6a15ce1bc90d7bb3a81caec7ae237", version = "0.1.0" }
+tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "761d4eda99a6a15ce1bc90d7bb3a81caec7ae237", version = "0.1.0" }
+tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "761d4eda99a6a15ce1bc90d7bb3a81caec7ae237", version = "0.1.0" }
+tutti-rt-log = { git = "https://github.com/tutti-audio/tutti-rt", rev = "761d4eda99a6a15ce1bc90d7bb3a81caec7ae237", version = "0.1.0" }
+tutti-rt-scope = { git = "https://github.com/tutti-audio/tutti-rt", rev = "761d4eda99a6a15ce1bc90d7bb3a81caec7ae237", version = "0.1.0" }
+tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "761d4eda99a6a15ce1bc90d7bb3a81caec7ae237", version = "0.1.0" }
+tutti-rt-request-flags = { git = "https://github.com/tutti-audio/tutti-rt", rev = "761d4eda99a6a15ce1bc90d7bb3a81caec7ae237", version = "0.1.0" }
 # Windows' known folders for `SearchEnv::from_process`: Local AppData and Common Program Files.
 known-folders = "1"
 # CLAP's C ABI.
