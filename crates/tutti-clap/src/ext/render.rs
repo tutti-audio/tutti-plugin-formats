@@ -8,6 +8,7 @@ use clap_sys::ext::render::{
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
 use crate::plugin::{Main, PluginPtr};
+use crate::shared::Shared;
 
 /// How a plugin is rendered (`clap_plugin_render_mode`).
 ///
@@ -65,13 +66,15 @@ impl TryFrom<i32> for RenderMode {
 #[derive(Debug)]
 pub struct PluginRender<'a, C> {
     view: View<'a, clap_plugin_render>,
+    shared: &'a Shared,
     _context: PhantomData<C>,
 }
 
-impl<C: Main> PluginRender<'_, C> {
-    pub(crate) fn new(plugin: PluginPtr) -> Option<Self> {
+impl<'a, C: Main> PluginRender<'a, C> {
+    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_RENDER])?,
+            shared,
             _context: PhantomData,
         })
     }
@@ -91,6 +94,9 @@ impl<C: Main> PluginRender<'_, C> {
 
     /// Sets the render mode (`[main-thread]`); the plugin keeps it until the next call.
     ///
+    /// While it renders offline, its audio-thread calls run in no [`RealtimeScope`](tutti_rt_scope::RealtimeScope): it may
+    /// block there.
+    ///
     /// # Errors
     ///
     /// [`ErrorKind::Refused`] when the mode could not be applied; [`ErrorKind::Malformed`] when the plugin has
@@ -105,6 +111,7 @@ impl<C: Main> PluginRender<'_, C> {
         })?;
         // SAFETY: the plugin's own function, on the main thread.
         if unsafe { set(self.view.plugin(), mode.into()) } {
+            self.shared.set_offline(mode == RenderMode::Offline);
             Ok(())
         } else {
             Err(Error::new(

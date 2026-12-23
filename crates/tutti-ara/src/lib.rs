@@ -80,7 +80,7 @@
 //! and allocates nothing.
 //!
 //! **The format crates enter a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) around every audio-thread call
-//! they make into a plug-in** (`tutti-clap`'s `AudioThread` and `tutti-vst3`'s). What the scope catches: a
+//! they make into a plug-in that renders in real time** (`tutti-clap`'s `AudioThread` and `tutti-vst3`'s). What the scope catches: a
 //! `tutti_rt_lock` lock taken inside it and the drop of a `tutti_rt_scope::ControlDrop` both panic in a debug
 //! build, and a host callback checks [`RealtimeScope::is_inside`](tutti_rt_scope::RealtimeScope::is_inside)
 //! before it looks anything up, so the render-thread calls of this crate take no lock. The scope does **not**

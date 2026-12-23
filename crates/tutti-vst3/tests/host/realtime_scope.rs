@@ -9,10 +9,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use tutti_rt_scope::RealtimeScope;
-use tutti_vst3::Host;
+use tutti_vst3::{Host, ProcessMode};
 use tutti_vst3_test_plugin::{dx_ext, host_call};
 
-use crate::data_exchange::{activate, instrument, lib_with, offering, open, process, process_here};
+use crate::data_exchange::{
+    activate, activate_with, instrument, lib_with, offering, open, process, process_here,
+};
+use crate::fixture::setup;
 
 /// How often the notify closure ran inside a scope and outside one.
 #[derive(Default)]
@@ -85,5 +88,24 @@ fn a_process_call_on_the_plugins_own_thread_is_inside_a_scope_and_a_main_thread_
         seen.outside.load(Ordering::SeqCst),
         1,
         "a main-thread call is not marked"
+    );
+}
+
+#[test]
+fn a_process_call_of_an_offline_setup_is_outside_a_scope() {
+    let lib = lib_with(dx_ext::RECEIVER | dx_ext::PROCESS_SEND, 0);
+    let (seen, host) = watching();
+    let plugin = instrument(&lib, &host);
+    open(&lib);
+    let (plugin, mut processor) = activate_with(plugin, setup().with_mode(ProcessMode::Offline));
+    let _ = plugin.take_notices();
+    std::thread::scope(|scope| {
+        scope.spawn(|| process(&mut processor, 1)).join().unwrap();
+    });
+    assert_eq!(seen.inside.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        seen.outside.load(Ordering::SeqCst),
+        1,
+        "the plugin may block in its process"
     );
 }

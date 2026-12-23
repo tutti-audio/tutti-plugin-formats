@@ -97,9 +97,10 @@ the plug-in sees a null interface, which the header allows ("plug-in must check"
 ### Threads
 
 "Its functions may only be called from `create...()` or `update...()` for the object currently
-created/updated, or from `endEditing()` for any object": always the model thread, inside a plug-in call.
-A callback on another thread, or outside a call, is refused and counted in
-[`outside_model_call`](Counts::outside_model_call); a thread inside a realtime scope is refused
+created/updated, or from `endEditing()` for any object": always the model thread. The binding checks the thread and not
+the call, as the SDK's test host does: JUCE plug-ins read the song as they paint.
+A callback on another thread is refused and counted in
+[`off_model_thread`](Counts::off_model_thread); a thread inside a realtime scope is refused
 before any lookup and counted in [`misthreaded`](Counts::misthreaded). The access is called with no binding lock held other than its own.
 
 ### What the binding checks
@@ -226,10 +227,11 @@ but not from more than one thread per reader at the same time". So:
 - a second thread inside one reader is refused (the read answers `kARAFalse` with silence) and counted in
   [`concurrent_reads`](Counts::concurrent_reads);
 - a read on a thread inside a realtime scope is answered silence before any lookup, and counted in
-  [`rt_reads`](Counts::rt_reads) (process-wide: a controller cannot be looked up without a lock);
-- a reader is created only inside a plug-in call of the model thread (the header's "audio source
-  management" calls and `endEditing`); a creation anywhere else is refused and counted in
-  [`outside_model_call`](Counts::outside_model_call).
+  [`rt_reads`](Counts::rt_reads) (process-wide: a controller cannot be looked up without a lock). The header allows a read in
+  offline rendering, where `tutti-clap` and `tutti-vst3` enter no scope;
+- a reader is created only on the model thread; a creation on another is refused and counted in
+  [`off_model_thread`](Counts::off_model_thread). The header names the "audio source management" calls and `endEditing`,
+  but JUCE plug-ins make their playback renderer's reader as they are activated, so the call is not checked.
 
 ### Failure
 

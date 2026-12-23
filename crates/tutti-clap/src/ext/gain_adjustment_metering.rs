@@ -6,6 +6,7 @@ use clap_sys::ext::draft::gain_adjustment_metering::{
 
 use crate::ext::View;
 use crate::plugin::{Audio, PluginPtr};
+use crate::shared::Shared;
 
 /// The plugin's gain-adjustment meter (`clap_plugin_gain_adjustment_metering`); it exists in the [`Audio`]
 /// context only.
@@ -24,13 +25,15 @@ use crate::plugin::{Audio, PluginPtr};
 #[derive(Debug)]
 pub struct PluginGainAdjustmentMetering<'a, C> {
     view: View<'a, clap_plugin_gain_adjustment_metering>,
+    shared: &'a Shared,
     _context: PhantomData<C>,
 }
 
-impl<C> PluginGainAdjustmentMetering<'_, C> {
-    pub(crate) fn new(plugin: PluginPtr) -> Option<Self> {
+impl<'a, C> PluginGainAdjustmentMetering<'a, C> {
+    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_GAIN_ADJUSTMENT_METERING])?,
+            shared,
             _context: PhantomData,
         })
     }
@@ -43,7 +46,7 @@ impl PluginGainAdjustmentMetering<'_, Audio> {
     /// float). `0.0` when the plugin has no `get`.
     #[must_use]
     pub fn get(&mut self) -> f64 {
-        let _scope = tutti_rt_scope::RealtimeScope::enter();
+        let _scope = self.shared.realtime_scope();
         self.view.ext().get.map_or(0.0, |get| {
             // SAFETY: the plugin's own function, with the audio-thread role held.
             unsafe { get(self.view.plugin()) }

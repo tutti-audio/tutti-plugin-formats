@@ -1,6 +1,5 @@
 use std::ffi::{CString, c_void};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use tutti_ara_sys as sys;
 use tutti_rt_lock::Mutex;
@@ -306,10 +305,13 @@ enum Refusal {
     OutOfOrder(*const c_void),
 }
 
-/// Whether a content callback may run: on the model thread, inside a plug-in call. Counts what it refuses.
+/// Whether a reader may be made or content be asked for: on the model thread. Counts what it refuses.
+///
+/// The header also names the ARA calls to ask from. The SDK's test host checks the thread alone, and JUCE's plug-ins ask
+/// from others: they make their playback renderer's audio reader as they are activated, and read the song as they paint.
 pub(crate) fn allowed(record: &Record) -> bool {
-    if !record.is_model_thread() || record.in_call.load(Ordering::Acquire) == 0 {
-        record.counters.outside_model_call.add(1);
+    if !record.is_model_thread() {
+        record.counters.off_model_thread.add(1);
         return false;
     }
     true

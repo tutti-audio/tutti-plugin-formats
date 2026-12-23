@@ -291,23 +291,22 @@ fn a_not_available_content_has_no_grade_and_no_reader() {
 }
 
 #[test]
-fn a_call_outside_a_model_call_or_off_the_model_thread_or_on_a_render_thread_never_reaches_the_app()
-{
+fn a_call_off_the_model_thread_or_on_a_render_thread_never_reaches_the_app() {
     let plug = plug();
     let access = Fixed::new(Vec::new());
     let (services, asked) = with(access);
     let (_init, controller) = graph(&plug, services);
     let source = host_ref("audio_source", 1);
-    // On the model thread but outside any plug-in call.
-    assert_eq!(unsafe { ara_test_host_content_available(0, source, 10) }, 0);
-    assert_eq!(controller.counts().outside_model_call, 1);
+    // On the model thread the app is asked, inside a call of the binding's or not: a plug-in reads as it paints.
+    assert_eq!(unsafe { ara_test_host_content_available(0, source, 10) }, 1);
+    assert_eq!(controller.counts().off_model_thread, 0);
     // On another thread.
     std::thread::scope(|scope| {
         scope.spawn(|| {
             assert_eq!(unsafe { ara_test_host_content_available(0, source, 10) }, 0);
         });
     });
-    assert_eq!(controller.counts().outside_model_call, 2);
+    assert_eq!(controller.counts().off_model_thread, 1);
     // On a render thread: refused before any lookup.
     let before = crate::alloc::IN_SCOPE.load(std::sync::atomic::Ordering::Relaxed);
     let scope = tutti_rt_scope::RealtimeScope::enter();

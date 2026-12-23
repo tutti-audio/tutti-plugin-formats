@@ -83,6 +83,7 @@ pub(crate) enum Record<'a> {
     Instance(&'a Shared),
     /// An activation's flags, on the audio thread.
     Activation {
+        shared: &'a Shared,
         layout: &'a PortLayout,
         flags: &'a ActiveFlags,
         /// Whether the activation processes 64-bit blocks.
@@ -256,7 +257,10 @@ impl PluginAudioPortsActivation<'_, Audio> {
                 "the activation is for 64-bit audio and the port has 32-bit only"
             ));
         }
-        let _scope = tutti_rt_scope::RealtimeScope::enter();
+        let _scope = match &self.record {
+            Record::Activation { shared, .. } => shared.realtime_scope(),
+            Record::None | Record::Instance(_) => None,
+        };
         self.call(direction, port_index, is_active, sample_size)
     }
 }

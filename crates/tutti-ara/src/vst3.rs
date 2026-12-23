@@ -21,7 +21,7 @@
 //! ### Realtime threads
 //!
 //! `tutti-vst3` enters a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) around every audio-thread call it makes
-//! into a plug-in (`process`, `flush`, `setProcessing` and `getTailSamples` on the audio thread), so this
+//! into a plug-in not set up offline (`process`, `flush`, `setProcessing` and `getTailSamples` on the audio thread), so this
 //! crate's [`HeadTailTimes`](crate::HeadTailTimes) and other render-thread calls know they are on a render thread
 //! without the app doing anything. A `tutti_rt_lock` lock taken inside a scope and the drop of a `ControlDrop`
 //! panic in a debug build; an allocation is not caught by the scope, only by a checking global allocator that

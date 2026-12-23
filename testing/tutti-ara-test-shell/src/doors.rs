@@ -41,6 +41,7 @@ pub extern "C" fn ara_shell_reset() {
     FACTORY_MISMATCH.store(0, Ordering::SeqCst);
     VST3_MODE.store(0, Ordering::SeqCst);
     PROCESS_NOTIFIES.store(0, Ordering::SeqCst);
+    PROCESS_READS.store(0, Ordering::SeqCst);
     // SAFETY: the test calls the doors one at a time.
     unsafe { c::ara_test_reset() };
 }
@@ -50,12 +51,30 @@ pub extern "C" fn ara_shell_reset() {
 /// `RealtimeScope`.
 pub(crate) static PROCESS_NOTIFIES: AtomicI32 = AtomicI32::new(0);
 
-/// What both shells' `process` does: the plug-in notifies the host when armed.
+/// 1: the shells' `process` reads one 32-bit frame of the first reader the plug-in made with `hold_readers` on, from a
+/// source of one channel, as an ARA plug-in that renders offline may.
+static PROCESS_READS: AtomicI32 = AtomicI32::new(0);
+
+/// What both shells' `process` does: the plug-in notifies the host, or reads, when armed.
 pub(crate) fn process_hook() {
     if PROCESS_NOTIFIES.load(Ordering::SeqCst) != 0 {
         // SAFETY: the plug-in's door; cref 0 is the controller host ref the plug-in was given.
         unsafe { c::ara_test_notify_document_data(0) };
     }
+    if PROCESS_READS.load(Ordering::SeqCst) != 0 {
+        let mut frame = 0_f32;
+        // SAFETY: the plug-in's doors; `frame` has room for the one frame of the source's one channel.
+        unsafe {
+            let reader = c::ara_test_held_reader(0);
+            c::ara_test_audio_read(0, reader, 0, 1, 1, 0, (&raw mut frame).cast());
+        }
+    }
+}
+
+/// Arms (or disarms) the read `process` makes (see `PROCESS_READS`).
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_set_process_reads(on: i32) {
+    PROCESS_READS.store(on, Ordering::SeqCst);
 }
 
 /// Arms (or disarms) the callback `process` makes (see `PROCESS_NOTIFIES`).

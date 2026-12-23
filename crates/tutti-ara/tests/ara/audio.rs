@@ -295,23 +295,37 @@ fn a_read_of_a_destroyed_reader_or_with_a_bad_length_is_silence_and_counted() {
 }
 
 #[test]
-fn a_reader_asked_for_outside_a_model_call_is_refused_and_a_refusing_app_reaches_notices() {
+fn a_reader_asked_for_outside_the_bindings_calls_is_made_and_a_refusing_app_reaches_notices() {
     use tutti_ara::{AudioAccess, AudioReader, ReadError, ReaderFormat};
 
-    struct Refuse;
-    impl AudioAccess for Refuse {
+    /// Opens one reader, and refuses the next.
+    struct Once(std::sync::atomic::AtomicBool);
+    struct Silence;
+    impl AudioReader for Silence {
+        fn read(
+            &mut self,
+            _: tutti_units::FrameOffset,
+            _: &mut tutti_ara::AudioBuffers<'_>,
+        ) -> Result<(), ReadError> {
+            Ok(())
+        }
+    }
+    impl AudioAccess for Once {
         fn open(
             &self,
             _: AudioSourceId,
             _: ReaderFormat,
         ) -> Result<Box<dyn AudioReader>, ReadError> {
+            if self.0.swap(false, Ordering::Relaxed) {
+                return Ok(Box::new(Silence));
+            }
             Err(ReadError::new("no such file"))
         }
     }
 
     let plug = plug();
     let init = plug.initialize();
-    let mut controller = plug.controller(&init, HostServices::builder(Refuse).build());
+    let mut controller = plug.controller(&init, HostServices::builder(Once(true.into())).build());
     configure(&mut controller, "hold_readers 1\n");
     controller
         .edit()
@@ -319,8 +333,8 @@ fn a_reader_asked_for_outside_a_model_call_is_refused_and_a_refusing_app_reaches
         .create_audio_source(SOURCE, &source_properties("src"))
         .unwrap();
     let source = host_ref("audio_source", 1);
-    assert_eq!(unsafe { ara_test_audio_create_reader(0, source, 0) }, 0);
-    assert_eq!(controller.counts().outside_model_call, 1);
+    // As a plug-in that makes its renderer's reader while it is activated.
+    assert_ne!(unsafe { ara_test_audio_create_reader(0, source, 0) }, 0);
     // Inside the plug-in's own call the app is asked, and refuses.
     controller.enable_samples_access(SOURCE).unwrap();
     assert_eq!(unsafe { ara_test_held_reader(0) }, 0);
@@ -329,8 +343,8 @@ fn a_reader_asked_for_outside_a_model_call_is_refused_and_a_refusing_app_reaches
     assert_eq!(notices.read_failures[0].error.to_string(), "no such file");
 }
 
-/// The header lets a reader be made only in the calls of the model thread: a plug-in worker that asks while
-/// the model thread is inside a call is refused, though the call counter is non-zero.
+/// The header lets a reader be made only on the model thread: a plug-in worker that asks while the model thread is
+/// inside a call is refused.
 #[test]
 fn a_reader_asked_for_from_a_worker_thread_during_a_model_call_is_refused() {
     use std::sync::atomic::AtomicUsize;
@@ -391,7 +405,7 @@ fn a_reader_asked_for_from_a_worker_thread_during_a_model_call_is_refused() {
         1,
         "the app was asked once: by the model thread's own request, not the worker's"
     );
-    assert_eq!(controller.counts().outside_model_call, 1);
+    assert_eq!(controller.counts().off_model_thread, 1);
 }
 
 /// The channel count in a reader's ref is the plug-in's word, checked against what the host recorded: a ref

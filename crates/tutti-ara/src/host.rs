@@ -326,7 +326,6 @@ unsafe extern "C" fn create_audio_reader(
         Kind::ControllerAudio,
         null_mut(),
         |record| {
-            // The header: only from the calls of the model thread (the checks of the content callbacks).
             if !crate::host_content::allowed(record) {
                 return null_mut();
             }

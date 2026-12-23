@@ -8,6 +8,7 @@ use std::ptr;
 use std::sync::OnceLock;
 
 use clap_sys::entry::clap_plugin_entry;
+use clap_sys::ext::render::{CLAP_EXT_RENDER, clap_plugin_render, clap_plugin_render_mode};
 use clap_sys::factory::plugin_factory::{CLAP_PLUGIN_FACTORY_ID, clap_plugin_factory};
 use clap_sys::host::clap_host;
 use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
@@ -173,6 +174,19 @@ unsafe extern "C" fn process(_: *const clap_plugin, _: *const clap_process) -> c
 
 unsafe extern "C" fn on_main_thread(_: *const clap_plugin) {}
 
+unsafe extern "C" fn has_hard_realtime_requirement(_: *const clap_plugin) -> bool {
+    false
+}
+
+unsafe extern "C" fn set_render_mode(_: *const clap_plugin, _: clap_plugin_render_mode) -> bool {
+    true
+}
+
+static RENDER: clap_plugin_render = clap_plugin_render {
+    has_hard_realtime_requirement: Some(has_hard_realtime_requirement),
+    set: Some(set_render_mode),
+};
+
 unsafe extern "C" fn get_extension(_: *const clap_plugin, id: *const c_char) -> *const c_void {
     // SAFETY: the host passes a NUL-terminated id.
     let id = unsafe { CStr::from_ptr(id) };
@@ -182,6 +196,8 @@ unsafe extern "C" fn get_extension(_: *const clap_plugin, id: *const c_char) -> 
         CLAP_EXT_ARA_PLUGINEXTENSION_COMPAT,
     ) {
         (&raw const ARA_EXTENSION).cast()
+    } else if id == CLAP_EXT_RENDER {
+        (&raw const RENDER).cast()
     } else {
         ptr::null()
     }

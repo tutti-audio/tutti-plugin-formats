@@ -340,7 +340,7 @@ fn the_facts_of_audio_archives_algorithms_and_assertions_read_back() {
         panicked: 2,
         read_failures: 3,
         concurrent_reads: 4,
-        outside_model_call: 5,
+        off_model_thread: 5,
         model_updates_outside: 6,
         bad_arguments: 7,
         bad_read_lengths: 8,

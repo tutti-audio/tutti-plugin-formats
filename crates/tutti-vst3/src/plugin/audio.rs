@@ -183,22 +183,25 @@ pub(super) enum Thread {
 }
 
 /// Marks the calling thread as inside an audio-thread call into the plugin, for the call's duration: it enters a
-/// [`RealtimeScope`](tutti_rt_scope::RealtimeScope) (nested in the app's own, if it entered one), and on the
+/// [`RealtimeScope`](tutti_rt_scope::RealtimeScope) (nested in the app's own, if it entered one) unless the setup is
+/// offline, and on the
 /// plugin's own thread (`enter_on_main_thread`) it also marks that a host callback the plugin makes there is the
 /// audio thread's, not the main thread's.
 struct AudioCall<'a> {
     here: Option<&'a Shared>,
-    _scope: tutti_rt_scope::RealtimeScope,
+    _scope: Option<tutti_rt_scope::RealtimeScope>,
 }
 
 impl<'a> AudioCall<'a> {
-    fn begin(shared: &'a Shared, here: bool) -> Self {
+    fn begin(role: &'a Role, here: bool) -> Self {
+        let shared = &*role.shared;
         if here {
             shared.set_audio_call(true);
         }
         Self {
             here: here.then_some(shared),
-            _scope: tutti_rt_scope::RealtimeScope::enter(),
+            _scope: (role.setup.mode == ProcessMode::Realtime)
+                .then(tutti_rt_scope::RealtimeScope::enter),
         }
     }
 }
@@ -260,7 +263,7 @@ impl<'a> AudioThread<'a> {
     /// [`ErrorKind::Refused`] when the plugin answers anything but `kResultOk` or `kNotImplemented`.
     pub fn start_processing(&mut self) -> Result<Processing<'_, 'a>, Error> {
         if !self.guard.processing {
-            let _call = AudioCall::begin(&self.role.shared, self.here);
+            let _call = AudioCall::begin(self.role, self.here);
             // SAFETY: the role is held and not gone: the pointer is valid.
             let r = unsafe { self.role.plugin.com().setProcessing(1) };
             crate::tresult::ok_or_not_implemented(
@@ -283,7 +286,7 @@ impl<'a> AudioThread<'a> {
         if !self.guard.processing {
             return Ok(());
         }
-        let _call = AudioCall::begin(&self.role.shared, self.here);
+        let _call = AudioCall::begin(self.role, self.here);
         // SAFETY: as in `start_processing`.
         let r = unsafe { self.role.plugin.com().setProcessing(0) };
         crate::tresult::ok_or_not_implemented(
@@ -318,7 +321,7 @@ impl<'a> AudioThread<'a> {
     /// The call is the plugin's, made between blocks, never during one: it is the plugin's own cheap reading.
     #[must_use]
     pub fn tail(&self) -> Tail {
-        let _call = AudioCall::begin(&self.role.shared, self.here);
+        let _call = AudioCall::begin(self.role, self.here);
         // SAFETY: as in `start_processing`.
         tail_of(unsafe { self.role.plugin.com().getTailSamples() })
     }
@@ -356,7 +359,7 @@ impl Processing<'_, '_> {
     /// `kResultOk`.
     pub fn process<F: Float>(&mut self, block: Process<'_, '_, '_, F>) -> Result<(), Error> {
         let audio = &mut *self.audio;
-        let _call = AudioCall::begin(&audio.role.shared, audio.here);
+        let _call = AudioCall::begin(audio.role, audio.here);
         run_process(audio.role, &mut audio.guard, block, false)
     }
 
@@ -386,7 +389,7 @@ impl Processing<'_, '_> {
             .in_changes(in_changes)
             .out_changes(out_changes);
         let audio = &mut *self.audio;
-        let _call = AudioCall::begin(&audio.role.shared, audio.here);
+        let _call = AudioCall::begin(audio.role, audio.here);
         run_process(audio.role, &mut audio.guard, block, true)
     }
 }

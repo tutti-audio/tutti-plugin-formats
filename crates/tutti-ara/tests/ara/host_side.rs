@@ -250,12 +250,7 @@ fn a_stale_host_ref_answers_the_fallback_and_each_is_counted() {
     unsafe { ara_test_notify_analysis(0, source, 1, 0.5) };
     assert_eq!(stale(&controller), 3);
     assert_eq!(unsafe { ara_test_audio_create_reader(0, source, 0) }, 0);
-    assert_eq!(
-        controller.counts().outside_model_call,
-        1,
-        "a reader asked for outside a model call is refused before its source is looked up"
-    );
-    assert_eq!(stale(&controller), 3);
+    assert_eq!(stale(&controller), 4);
     assert_eq!(controller.events().count(), 0);
     assert!(controller.take_notices().is_empty());
 }

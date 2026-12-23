@@ -121,7 +121,7 @@ impl ReaderFormat {
 
 /// The app's samples. Shared by every reader of the controller and called from any thread.
 pub trait AudioAccess: Send + Sync + 'static {
-    /// A reader of `source`'s samples in `format`, made in a call of the model thread; `Err` refuses it (the
+    /// A reader of `source`'s samples in `format`, asked for on the model thread; `Err` refuses it (the
     /// plug-in gets a null reader and the error reaches the app as a [`ReadFailure`]).
     ///
     /// # Errors

@@ -211,8 +211,6 @@ pub(crate) struct Record {
     pub(crate) cycle: Mutex<RestoreCycle>,
     /// Content readers the app holds open (`mem::forget` leaves them counted).
     pub(crate) open_readers: AtomicU32,
-    /// Plug-in calls the model thread is inside (the audio readers may be made only then).
-    pub(crate) in_call: AtomicU32,
     /// What the app gave: the audio access.
     pub(crate) services: HostServices,
     guard: PanicCounter<u64>,
@@ -267,7 +265,6 @@ impl Record {
             archive_mode: AtomicU8::new(crate::archive::MODE_NONE),
             cycle: Mutex::new_initialized(RestoreCycle::default()),
             open_readers: AtomicU32::new(0),
-            in_call: AtomicU32::new(0),
             services,
             guard,
             editing: AtomicBool::new(false),
@@ -281,7 +278,6 @@ impl Record {
     /// plug-in written in Rust can, and the app's callbacks run inside these calls.
     pub(crate) fn call<R>(&self, call: &'static str, body: impl FnOnce() -> R) -> Result<R, Error> {
         let _operation = Operation::enter(call);
-        let _inside = InCall::enter(&self.in_call);
         self.guard.run(body).map_err(|payload| {
             let reason = payload.message().to_owned();
             dispose(payload);
@@ -348,22 +344,6 @@ impl Record {
 
     pub(crate) fn editing(&self) -> bool {
         self.editing.load(Ordering::Acquire)
-    }
-}
-
-/// Counts a plug-in call of the model thread while it runs.
-struct InCall<'a>(&'a AtomicU32);
-
-impl<'a> InCall<'a> {
-    fn enter(count: &'a AtomicU32) -> Self {
-        count.fetch_add(1, Ordering::AcqRel);
-        Self(count)
-    }
-}
-
-impl Drop for InCall<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 

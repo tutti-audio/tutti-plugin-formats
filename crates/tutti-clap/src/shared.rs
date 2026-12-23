@@ -143,6 +143,8 @@ pub(crate) struct Shared {
     /// Whether the thread that holds the role through `Plugin::enter_on_main_thread` (the plugin's own thread) is inside
     /// one of the `AudioThread`'s calls into the plugin. Read only on that thread.
     audio_call: AtomicBool,
+    /// Whether the plugin took the offline render mode.
+    offline: AtomicBool,
     /// The plugin whose `process` the role's holder is inside; null outside `process`.
     processing: AtomicPtr<clap_plugin>,
     /// Whether a `thread_pool.request_exec` is running.
@@ -209,6 +211,7 @@ impl Shared {
             logs_refused: SharedCounter::new(),
             gui_embedding: AtomicU8::new(GUI_NONE),
             audio_call: AtomicBool::new(false),
+            offline: AtomicBool::new(false),
             processing: AtomicPtr::new(std::ptr::null_mut()),
             exec_busy: ExecGate::new(),
             commands_lost: SharedCounter::new(),
@@ -606,6 +609,17 @@ impl Shared {
     /// Whether a call that ends the bind point has reached the plugin.
     pub(crate) fn bind_point_closed(&self) -> bool {
         self.bind_closed.load(Ordering::Relaxed)
+    }
+
+    /// Records the render mode the plugin took.
+    pub(crate) fn set_offline(&self, offline: bool) {
+        self.offline.store(offline, Ordering::Release);
+    }
+
+    /// The scope an audio-thread call into the plugin runs in: none for a plugin that renders offline, which may block
+    /// there.
+    pub(crate) fn realtime_scope(&self) -> Option<RealtimeScope> {
+        (!self.offline.load(Ordering::Acquire)).then(RealtimeScope::enter)
     }
 
     /// Marks the plugin's own thread as inside (or done with) a call of its `enter_on_main_thread` `AudioThread` into

@@ -42,7 +42,14 @@ pub(crate) fn instrument(lib: &Lib, host: &Host) -> Plugin<Inactive> {
 }
 
 pub(crate) fn activate(plugin: Plugin<Inactive>) -> (Plugin<Active>, Processor) {
-    let mut plugin = plugin.configure::<f32>(setup()).expect("configure");
+    activate_with(plugin, setup())
+}
+
+pub(crate) fn activate_with(
+    plugin: Plugin<Inactive>,
+    setup: tutti_vst3::ProcessSetup,
+) -> (Plugin<Active>, Processor) {
+    let mut plugin = plugin.configure::<f32>(setup).expect("configure");
     plugin.activate_default_buses().expect("default buses");
     let (input, output) = capacities();
     plugin.activate(input, output).expect("activate")

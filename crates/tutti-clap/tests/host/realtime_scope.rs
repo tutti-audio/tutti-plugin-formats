@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tutti_clap::{HostThreadPool, InstanceId};
+use tutti_clap::{HostThreadPool, InstanceId, RenderMode};
 use tutti_clap_test_plugin::{mode, op};
 use tutti_rt_scope::RealtimeScope;
 
@@ -62,6 +62,33 @@ fn a_process_call_on_another_thread_runs_inside_a_scope_the_app_never_entered() 
     );
     assert_eq!(seen.outside.load(Ordering::SeqCst), 0);
     let _ = plugin.take_notices();
+}
+
+#[test]
+fn a_plugin_that_took_the_offline_mode_processes_outside_a_scope_and_inside_one_again_in_realtime()
+{
+    let lib = Lib::plain();
+    let (seen, host) = watching();
+    let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
+    plugin.render().unwrap().set(RenderMode::Offline).unwrap();
+    let (mut plugin, mut processor) = activate(plugin);
+    lib.set_mode(mode::CALLBACK_IN_PROCESS);
+    let mut block = || {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| run_silent_block(&mut start(&mut processor, &lib)))
+                .join()
+                .unwrap();
+        });
+        (
+            seen.inside.load(Ordering::SeqCst),
+            seen.outside.load(Ordering::SeqCst),
+        )
+    };
+    assert_eq!(block(), (0, 1), "the plugin may block in its process");
+    let _ = plugin.take_notices();
+    plugin.render().unwrap().set(RenderMode::Realtime).unwrap();
+    assert_eq!(block(), (1, 1));
 }
 
 /// Records whether the plugin's `request_exec` arrived inside a scope.

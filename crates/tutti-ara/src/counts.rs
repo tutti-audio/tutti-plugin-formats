@@ -27,10 +27,9 @@ pub struct Counts {
     /// Audio reads refused because another thread was inside the same reader (the header allows one thread
     /// per reader).
     pub concurrent_reads: u64,
-    /// Audio readers and content reads the plug-in asked for outside a call of the model thread (on another
-    /// thread, or while no call was running), which the header does not allow; refused (null, or no
-    /// content).
-    pub outside_model_call: u64,
+    /// Audio readers and content reads the plug-in asked for on another thread than the model thread, which the
+    /// header does not allow; refused (null, or no content).
+    pub off_model_thread: u64,
     /// Model-update notifications that arrived outside `notifyModelUpdates`. They are recorded all the
     /// same: a dirty mark is never lost.
     pub model_updates_outside: u64,
@@ -106,7 +105,7 @@ pub(crate) struct Counters {
     pub(crate) concurrent_reads: SharedCounter<u64>,
     pub(crate) bad_content: SharedCounter<u64>,
     pub(crate) playback_requests_lost: SharedCounter<u64>,
-    pub(crate) outside_model_call: SharedCounter<u64>,
+    pub(crate) off_model_thread: SharedCounter<u64>,
     pub(crate) model_updates_outside: SharedCounter<u64>,
     pub(crate) bad_arguments: SharedCounter<u64>,
     pub(crate) bad_read_lengths: SharedCounter<u64>,
@@ -124,7 +123,7 @@ impl Counters {
             concurrent_reads: SharedCounter::new(),
             bad_content: SharedCounter::new(),
             playback_requests_lost: SharedCounter::new(),
-            outside_model_call: SharedCounter::new(),
+            off_model_thread: SharedCounter::new(),
             model_updates_outside: SharedCounter::new(),
             bad_arguments: SharedCounter::new(),
             bad_read_lengths: SharedCounter::new(),
@@ -143,7 +142,7 @@ impl Counters {
             bad_content: self.bad_content.get(),
             playback_requests_lost: Losses::lost(self.playback_requests_lost.get()),
             rt_requests: RT_REQUESTS.load(Ordering::Relaxed),
-            outside_model_call: self.outside_model_call.get(),
+            off_model_thread: self.off_model_thread.get(),
             model_updates_outside: self.model_updates_outside.get(),
             bad_arguments: self.bad_arguments.get(),
             bad_read_lengths: self.bad_read_lengths.get(),

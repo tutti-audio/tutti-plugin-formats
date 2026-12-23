@@ -58,7 +58,7 @@ unsafe extern "C" fn request_exec(host: *const clap_host, tasks: u32) -> bool {
         let task = |index: u32| {
             // A plugin task is audio-thread work wherever the pool runs it: its logs and panics take the
             // realtime paths (no allocation, no lock).
-            let _realtime = tutti_rt_scope::RealtimeScope::enter();
+            let _realtime = shared.realtime_scope();
             // An index the pool invents is not one of the plugin's tasks; a task that panics did not complete.
             #[cfg(feature = "unstable-drafts")]
             let _scope = crate::call_scope::CallScope::enter(shared.id);

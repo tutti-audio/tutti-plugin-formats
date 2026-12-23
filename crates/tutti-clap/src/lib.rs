@@ -231,7 +231,8 @@
 //! [`RealtimeScope`](tutti_rt_scope::RealtimeScope), for exactly the call and nested in the app's own if it
 //! entered one. So `RealtimeScope::is_inside()` is true in the plugin's processing, and a blocking
 //! `tutti_rt_lock` lock or a freed `ControlDrop` there panics in a debug build, with nothing for the app to
-//! do. The main-thread calls enter none. A call made through a raw extension pointer
+//! do. The main-thread calls enter none, and neither does a plugin that took [`RenderMode::Offline`]: it may block in
+//! its processing. A call made through a raw extension pointer
 //! ([`raw_extension`](AudioThread::raw_extension)) is the caller's: it enters a scope itself.
 //!
 //! **Two threads.** The whole arrangement, which

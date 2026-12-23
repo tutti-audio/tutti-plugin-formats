@@ -1093,12 +1093,12 @@ impl<S: Main> Plugin<S> {
 
     /// The plugin's tail (`clap.tail`), if it has it: `None` is a plugin that says nothing about one.
     pub fn tail(&mut self) -> Option<PluginTail<'_, S>> {
-        PluginTail::new(self.inner.plugin)
+        PluginTail::new(self.inner.plugin, &self.inner.shared)
     }
 
     /// The plugin's render hook (`clap.render`), if it has it.
     pub fn render(&mut self) -> Option<PluginRender<'_, S>> {
-        PluginRender::new(self.inner.plugin)
+        PluginRender::new(self.inner.plugin, &self.inner.shared)
     }
 
     /// The plugin's note names (`clap.note-name`), if it has them.
@@ -2752,13 +2752,14 @@ enum Thread {
 }
 
 /// Marks the calling thread as inside an audio-thread call into the plugin, for the call's duration: it enters a
-/// [`RealtimeScope`](tutti_rt_scope::RealtimeScope) (nested in the app's own, if it entered one), and on the
+/// [`RealtimeScope`](tutti_rt_scope::RealtimeScope) (nested in the app's own, if it entered one) unless the plugin
+/// renders offline, and on the
 /// plugin's own thread (`enter_on_main_thread`) it also marks that a host callback the plugin makes there is the
 /// audio thread's, not the main thread's.
 struct AudioCall<'a> {
     here: Option<&'a Shared>,
     // Dropped after `here` is cleared (fields drop in order, and `Drop::drop` runs first).
-    _scope: tutti_rt_scope::RealtimeScope,
+    _scope: Option<tutti_rt_scope::RealtimeScope>,
 }
 
 impl<'a> AudioCall<'a> {
@@ -2768,7 +2769,7 @@ impl<'a> AudioCall<'a> {
         }
         Self {
             here: here.then_some(shared),
-            _scope: tutti_rt_scope::RealtimeScope::enter(),
+            _scope: shared.realtime_scope(),
         }
     }
 }
@@ -2903,7 +2904,7 @@ impl<'a> AudioThread<'a> {
 
     /// The plugin's tail in the audio context (`clap.tail`), if it has it: `get` is `[audio-thread]` here.
     pub fn tail(&mut self) -> Option<PluginTail<'_, Audio>> {
-        PluginTail::new(self.role.plugin)
+        PluginTail::new(self.role.plugin, &self.role.shared)
     }
 
     /// The plugin's port activation in the audio context, if it has it: `set_active` is `[audio-thread]`
@@ -2914,6 +2915,7 @@ impl<'a> AudioThread<'a> {
             role.plugin,
             role.can_activate_while_processing,
             Record::Activation {
+                shared: &role.shared,
                 layout: &role.layout,
                 flags: &self.guard.ports,
                 f64: role.f64,
@@ -2945,7 +2947,10 @@ impl<'a> AudioThread<'a> {
     pub fn gain_adjustment_metering(
         &mut self,
     ) -> Option<crate::ext::gain_adjustment_metering::PluginGainAdjustmentMetering<'_, Audio>> {
-        crate::ext::gain_adjustment_metering::PluginGainAdjustmentMetering::new(self.role.plugin)
+        crate::ext::gain_adjustment_metering::PluginGainAdjustmentMetering::new(
+            self.role.plugin,
+            &self.role.shared,
+        )
     }
 }
 

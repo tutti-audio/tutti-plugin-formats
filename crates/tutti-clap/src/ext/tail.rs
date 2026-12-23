@@ -5,6 +5,7 @@ use tutti_units::{Samples, Tail};
 
 use crate::ext::View;
 use crate::plugin::{Audio, Main, PluginPtr};
+use crate::shared::Shared;
 
 /// The [`Tail`] CLAP's frame count stands for: 0 is no tail, "any value greater or equal to `INT32_MAX`
 /// implies infinite tail" (tail.h) is [`Tail::Unbounded`], anything else is that many frames.
@@ -49,13 +50,15 @@ pub fn tail_from_raw(frames: u32) -> Tail {
 #[derive(Debug)]
 pub struct PluginTail<'a, C> {
     view: View<'a, clap_plugin_tail>,
+    shared: &'a Shared,
     _context: PhantomData<C>,
 }
 
-impl<C> PluginTail<'_, C> {
-    pub(crate) fn new(plugin: PluginPtr) -> Option<Self> {
+impl<'a, C> PluginTail<'a, C> {
+    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
         Some(Self {
             view: View::lookup(plugin, &[CLAP_EXT_TAIL])?,
+            shared,
             _context: PhantomData,
         })
     }
@@ -78,7 +81,7 @@ impl PluginTail<'_, Audio> {
     /// [`Tail::None`] when the plugin has no `get`, see [`tail_from_raw`] for the rest.
     #[must_use]
     pub fn get(&self) -> Tail {
-        let _scope = tutti_rt_scope::RealtimeScope::enter();
+        let _scope = self.shared.realtime_scope();
         self.view.ext().get.map_or(Tail::None, |get| {
             // SAFETY: the plugin's own function, on the audio thread.
             tail_from_raw(unsafe { get(self.view.plugin()) })
