@@ -94,7 +94,7 @@ OS on any host, and an app that wants the real one calls [`SearchEnv::from_proce
 
 ### Using it
 
-1. Build a [`SearchEnv`]: [`SearchEnv::from_process`] reads this process's, or a struct literal names any OS's.
+1. Build a [`SearchEnv`]: [`SearchEnv::from_process`] reads this process's, and the `with_*` setters name any OS's.
 2. [`search_paths`] gives the [`SearchPath`] folders in the order the host scans them. It reads no folder.
 3. The app walks each folder, recursively, for entries that end in [`BUNDLE_EXTENSION`] and opens a bundle with
    [`Module::open`] (the binary inside it is
