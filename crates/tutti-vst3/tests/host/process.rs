@@ -604,6 +604,14 @@ fn every_refused_block_leaves_the_plugin_uncalled() {
     let cases: Vec<(&str, Vec<tutti_vst3::ParamQueue<'_>>)> = vec![
         ("unknown id", vec![queue(12345, &one)]),
         ("duplicate id", vec![queue(GAIN, &one), queue(GAIN, &one)]),
+        (
+            "a duplicate id apart from the first, ids out of order",
+            vec![queue(METER, &one), queue(GAIN, &one), queue(METER, &one)],
+        ),
+        (
+            "a duplicate id apart from the first, after ids in order",
+            vec![queue(GAIN, &one), queue(METER, &one), queue(GAIN, &one)],
+        ),
         ("unsorted", vec![queue(GAIN, &unsorted)]),
         ("offset past the block", vec![queue(GAIN, &past)]),
         ("too many points", vec![queue(GAIN, &many)]),
@@ -626,11 +634,21 @@ fn every_refused_block_leaves_the_plugin_uncalled() {
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{name}");
         assert_eq!(call_of(&error), "process a block", "{name}");
     }
-    drop(audio);
     assert!(
         rig.lib.of_kind(kind::PROCESS).is_empty(),
         "no refused block reached the plugin"
     );
+    // Ids out of order with none repeated are a block the plugin gets.
+    let queues = [queue(METER, &one), queue(GAIN, &one)];
+    blocks::gain(
+        &mut audio,
+        &mut io,
+        Opts {
+            changes: &queues,
+            ..Opts::default()
+        },
+    )
+    .unwrap();
 }
 
 #[test]

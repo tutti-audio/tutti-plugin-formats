@@ -449,13 +449,16 @@ fn run_process<F: Float>(
             "more parameter queues than the activation's capacity",
         ));
     }
+    // Ids that only rise so far cannot repeat, so the queues before are searched only once one does not.
+    let mut ascending = true;
     for (i, queue) in in_changes.iter().enumerate() {
+        ascending &= i == 0 || in_changes[i - 1].id.get() < queue.id.get();
         if role.params.binary_search(&queue.id.get()).is_err() {
             return Err(invalid(
                 "a parameter queue names an id the plugin does not export",
             ));
         }
-        if in_changes[..i].iter().any(|q| q.id == queue.id) {
+        if !ascending && in_changes[..i].iter().any(|q| q.id == queue.id) {
             return Err(invalid("a parameter id has more than one queue"));
         }
         if queue.points.len() > role.input.changes.points
