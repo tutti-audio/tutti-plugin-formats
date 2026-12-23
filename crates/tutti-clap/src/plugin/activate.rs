@@ -212,7 +212,7 @@ impl Inner {
             ));
         };
         #[cfg(feature = "unstable-drafts")]
-        self.host_state.drafts.set_activating(true);
+        self.host_state.threads.set_activating(true);
         // SAFETY: the plugin's own call, `[main-thread & !active]`; the frame counts fit `u32` (checked).
         let accepted = unsafe {
             activate(
@@ -223,7 +223,7 @@ impl Inner {
             )
         };
         #[cfg(feature = "unstable-drafts")]
-        self.host_state.drafts.set_activating(false);
+        self.host_state.threads.set_activating(false);
         if !accepted {
             #[cfg(feature = "unstable-drafts")]
             self.host_state.drafts.release_scratch();

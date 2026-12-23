@@ -111,11 +111,11 @@ impl ActivateJob {
             ))
         } else {
             job.begin();
-            host_state.drafts.set_activating(true);
+            host_state.threads.set_activating(true);
             // SAFETY: the plugin's own function, `[background-thread]`; the lease (`state.closed` is false
             // and the lock is held) keeps the instance from being destroyed during the call.
             let accepted = unsafe { call(plugin.0.as_ptr(), rate, min, max) };
-            host_state.drafts.set_activating(false);
+            host_state.threads.set_activating(false);
             job.end();
             if accepted {
                 Ok(ready)

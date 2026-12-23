@@ -1,6 +1,8 @@
 //! Which thread is which: the main thread, the holder of the audio-thread role, and what the holder is
 //! doing.
 
+#[cfg(feature = "unstable-drafts")]
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use clap_sys::plugin::clap_plugin;
@@ -20,6 +22,10 @@ pub(crate) struct Threads {
     offline: AtomicBool,
     /// The plugin whose `process` the role's holder is inside; null outside `process`.
     pub(crate) processing: ProcessingMark,
+    /// The OS thread running the plugin's `activate` right now (0 for none): the one thread a
+    /// `[main-thread & being-activated]` call is accepted from.
+    #[cfg(feature = "unstable-drafts")]
+    activating: AtomicUsize,
     /// Whether a `thread_pool.request_exec` is running.
     pub(crate) exec: ExecGate,
 }
@@ -32,6 +38,8 @@ impl Threads {
             audio_call: AtomicBool::new(false),
             offline: AtomicBool::new(false),
             processing: ProcessingMark::new(),
+            #[cfg(feature = "unstable-drafts")]
+            activating: AtomicUsize::new(0),
             exec: ExecGate::new(),
         }
     }
@@ -110,6 +118,20 @@ impl Threads {
     /// app calls the plugin's main-thread methods).
     pub(crate) fn is_main_context(&self) -> bool {
         self.main.is_current() && !self.in_audio_call()
+    }
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl Threads {
+    /// Marks the calling thread as the one running the plugin's `activate` (`false` ends it).
+    pub(crate) fn set_activating(&self, on: bool) {
+        let who = if on { current_thread_id().get() } else { 0 };
+        self.activating.store(who, Ordering::SeqCst);
+    }
+
+    /// Whether the calling thread is inside the plugin's `activate`.
+    pub(crate) fn is_activating_here(&self) -> bool {
+        self.activating.load(Ordering::SeqCst) == current_thread_id().get()
     }
 }
 

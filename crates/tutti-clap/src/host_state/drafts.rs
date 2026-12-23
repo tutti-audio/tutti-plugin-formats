@@ -1,8 +1,6 @@
 //! What the draft extensions keep for one instance.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-
-use tutti_rt_main_thread::current_thread_id;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::busy::Busy;
 use crate::ext::background_progress::Jobs;
@@ -13,9 +11,6 @@ pub(crate) struct Drafts {
     pub(crate) undo_subscribed: AtomicBool,
     /// Whether the app said the mini curve is observed (`set_observed`); `render` is refused while not.
     pub(crate) mini_curve_observed: AtomicBool,
-    /// The OS thread running the plugin's `activate` right now (0 for none): the one thread a
-    /// `[main-thread & being-activated]` call is accepted from.
-    activating: AtomicUsize,
     /// The bytes the plugin's last `scratch_memory.reserve` got; 0 for none.
     pub(crate) scratch_reserved: AtomicU32,
     /// The app's scratch pool, if it gave one.
@@ -31,23 +26,11 @@ impl Drafts {
         Self {
             undo_subscribed: AtomicBool::new(false),
             mini_curve_observed: AtomicBool::new(false),
-            activating: AtomicUsize::new(0),
             scratch_reserved: AtomicU32::new(0),
             scratch: None,
             state_busy: Busy::new(),
             jobs: Jobs::default(),
         }
-    }
-
-    /// Marks the calling thread as the one running the plugin's `activate` (`false` ends it).
-    pub(crate) fn set_activating(&self, on: bool) {
-        let who = if on { current_thread_id().get() } else { 0 };
-        self.activating.store(who, Ordering::SeqCst);
-    }
-
-    /// Whether the calling thread is inside the plugin's `activate`.
-    pub(crate) fn is_activating_here(&self) -> bool {
-        self.activating.load(Ordering::SeqCst) == current_thread_id().get()
     }
 
     /// Ends the scratch reservation (deactivating releases it).

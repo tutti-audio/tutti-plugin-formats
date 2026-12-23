@@ -27,7 +27,7 @@ unsafe extern "C" fn scratch_reserve(host: *const clap_host, bytes: u32, _hint: 
         let Some(pool) = &host_state.drafts.scratch else {
             return false;
         };
-        if !host_state.drafts.is_activating_here() {
+        if !host_state.threads.is_activating_here() {
             return host_state.refused.refuse_thread();
         }
         let fits = bytes != 0 && bytes as usize <= pool.bytes();
