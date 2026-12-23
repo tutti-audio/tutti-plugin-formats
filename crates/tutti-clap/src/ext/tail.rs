@@ -81,7 +81,7 @@ impl PluginTail<'_, Audio> {
     /// [`Tail::None`] when the plugin has no `get`, see [`tail_from_raw`] for the rest.
     #[must_use]
     pub fn get(&self) -> Tail {
-        let _scope = self.shared.realtime_scope();
+        let _call = self.shared.audio_call();
         self.view.ext().get.map_or(Tail::None, |get| {
             // SAFETY: the plugin's own function, on the audio thread.
             tail_from_raw(unsafe { get(self.view.plugin()) })

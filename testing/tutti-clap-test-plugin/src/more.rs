@@ -251,7 +251,8 @@ pub(super) static TAIL_EXT: clap_plugin_tail = clap_plugin_tail {
     get: Some(tail_get),
 };
 
-unsafe extern "C" fn tail_get(_: *const clap_plugin) -> u32 {
+unsafe extern "C" fn tail_get(plugin: *const clap_plugin) -> u32 {
+    unsafe { super::clear_in_audio_call(plugin) };
     TAIL.load(Ordering::SeqCst)
 }
 

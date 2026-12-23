@@ -2774,37 +2774,6 @@ enum Thread {
     Plugin,
 }
 
-/// Marks the calling thread as inside an audio-thread call into the plugin, for the call's duration: it enters a
-/// [`RealtimeScope`](tutti_rt_scope::RealtimeScope) (nested in the app's own, if it entered one) unless the plugin
-/// renders offline, and on the
-/// plugin's own thread (`enter_on_main_thread`) it also marks that a host callback the plugin makes there is the
-/// audio thread's, not the main thread's.
-struct AudioCall<'a> {
-    here: Option<&'a Shared>,
-    // Dropped after `here` is cleared (fields drop in order, and `Drop::drop` runs first).
-    _scope: Option<tutti_rt_scope::RealtimeScope>,
-}
-
-impl<'a> AudioCall<'a> {
-    fn begin(shared: &'a Shared, here: bool) -> Self {
-        if here {
-            shared.set_audio_call(true);
-        }
-        Self {
-            here: here.then_some(shared),
-            _scope: shared.realtime_scope(),
-        }
-    }
-}
-
-impl Drop for AudioCall<'_> {
-    fn drop(&mut self) {
-        if let Some(shared) = self.here {
-            shared.set_audio_call(false);
-        }
-    }
-}
-
 impl fmt::Debug for AudioThread<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AudioThread")
@@ -2843,7 +2812,7 @@ impl<'a> AudioThread<'a> {
     /// `start_processing`.
     pub fn start_processing(&mut self) -> Result<Processing<'_, 'a>, Error> {
         if !self.guard.processing {
-            let _call = AudioCall::begin(&self.role.shared, self.here);
+            let _call = self.role.shared.audio_call();
             let plugin = self.role.plugin;
             let Some(start) = plugin.get().start_processing else {
                 return Err(static_error!(
@@ -2871,7 +2840,7 @@ impl<'a> AudioThread<'a> {
         if !self.guard.processing {
             return;
         }
-        let _call = AudioCall::begin(&self.role.shared, self.here);
+        let _call = self.role.shared.audio_call();
         let plugin = self.role.plugin;
         if let Some(stop) = plugin.get().stop_processing {
             // SAFETY: the plugin's own call; this thread holds the audio-thread role.
@@ -2883,7 +2852,7 @@ impl<'a> AudioThread<'a> {
     /// `reset` (`[audio-thread & active]`): clears the plugin's state, and lets the next block's steady time
     /// go backward (plugin.h:87).
     pub fn reset(&mut self) {
-        let _call = AudioCall::begin(&self.role.shared, self.here);
+        let _call = self.role.shared.audio_call();
         let plugin = self.role.plugin;
         if let Some(reset) = plugin.get().reset {
             // SAFETY: the plugin's own call; this thread holds the audio-thread role.
@@ -3051,7 +3020,7 @@ impl Processing<'_, '_> {
         process: crate::process::Process<'_, '_, '_, F>,
     ) -> Result<crate::process::ProcessStatus, Error> {
         let audio = &mut *self.audio;
-        let _call = AudioCall::begin(&audio.role.shared, audio.here);
+        let _call = audio.role.shared.audio_call();
         run_process(audio.role, &mut audio.guard, process)
     }
 }

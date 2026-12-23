@@ -257,8 +257,8 @@ impl PluginAudioPortsActivation<'_, Audio> {
                 "the activation is for 64-bit audio and the port has 32-bit only"
             ));
         }
-        let _scope = match &self.record {
-            Record::Activation { shared, .. } => shared.realtime_scope(),
+        let _call = match &self.record {
+            Record::Activation { shared, .. } => Some(shared.audio_call()),
             Record::None | Record::Instance(_) => None,
         };
         self.call(direction, port_index, is_active, sample_size)

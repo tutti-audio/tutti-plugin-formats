@@ -6,13 +6,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tutti_buffers::ChannelCount;
 
 use tutti_clap::{
-    AudioPortsRescan, Changed, ErrorKind, Host, HostEvent, HostExtensions, Inactive, NoteDialects,
-    NotePortsRescan, Notices, ParamClear, ParamRescan, Plugin, PortType, Requests, TrackFlags,
-    TrackInfo, rgb::RGBA8,
+    AudioPortsRescan, Changed, Direction, ErrorKind, EventCapacity, Host, HostEvent,
+    HostExtensions, Inactive, NoteDialects, NotePortsRescan, Notices, OutEvents, ParamClear,
+    ParamRescan, Plugin, PortType, Requests, SampleSize, TrackFlags, TrackInfo, rgb::RGBA8,
 };
-use tutti_clap_test_plugin::{HOST_EXTS, ext, kind, mode, op};
+use tutti_clap_test_plugin::{HOST_EXTS, ext, fault, kind, mode, op};
+use tutti_events::Events;
 use tutti_param::ParamId;
-use tutti_units::Losses;
+use tutti_units::{Losses, Samples};
 
 use crate::fixture::{INSTRUMENT, Lib, activate, host, make_with};
 use crate::process::start_here;
@@ -536,4 +537,53 @@ fn a_host_string_with_a_nul_is_refused() {
     for error in errors {
         assert_eq!(error.unwrap_err().kind(), ErrorKind::InvalidInput);
     }
+}
+
+/// On the plugin's own thread under `enter_on_main_thread`, every audio-thread call is an audio call, not
+/// `process` alone: a `[main-thread]` callback the plugin makes inside one is refused and counted.
+#[test]
+fn a_main_thread_host_callback_inside_an_audio_call_under_enter_on_main_thread_is_refused() {
+    let lib = Lib::plain();
+    lib.set_fault(fault::CAN_ACTIVATE_WHILE_PROCESSING);
+    #[cfg(feature = "unstable-drafts")]
+    lib.set_draft_exts(tutti_clap_test_plugin::drafts::ext::ALL);
+    let (mut plugin, mut processor) =
+        crate::fixture::activate(make_with(&lib, &everything(), INSTRUMENT, None));
+    let (mut audio, half) = plugin.enter_on_main_thread(&mut processor).unwrap();
+    lib.set_mode(mode::CLEAR_IN_AUDIO_CALLS);
+    let mut refused = 0;
+    let mut expect_refused = |call: &str| {
+        refused += 1;
+        assert_eq!(half.counts().wrong_thread_calls, refused, "{call}");
+        assert_eq!(half.host_events().next(), None, "{call}");
+    };
+    let mut out = OutEvents::with_capacity(EventCapacity::new(4, 0));
+    let no_events = Events::new(&[], Samples::new(8)).unwrap();
+
+    audio.params().unwrap().flush(no_events, &mut out).unwrap();
+    expect_refused("params.flush");
+    let _ = audio.tail().unwrap().get();
+    expect_refused("tail.get");
+    audio
+        .audio_ports_activation()
+        .unwrap()
+        .set_active(Direction::Output, 0, false, SampleSize::F64)
+        .unwrap();
+    expect_refused("audio_ports_activation.set_active");
+    #[cfg(feature = "unstable-drafts")]
+    {
+        audio
+            .flush_events()
+            .unwrap()
+            .flush(no_events, &mut out)
+            .unwrap();
+        expect_refused("flush_events.flush");
+        let _ = audio.gain_adjustment_metering().unwrap().get();
+        expect_refused("gain_adjustment_metering.get");
+    }
+
+    // Between the audio calls the same thread is the main thread again.
+    lib.host_call(1, op::PARAMS_CLEAR, clear(7, ParamClear::ALL));
+    assert!(half.host_events().next().is_some());
+    assert_eq!(half.counts().wrong_thread_calls, refused);
 }

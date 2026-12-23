@@ -537,6 +537,7 @@ unsafe extern "C" fn flush(
     out: *const clap_output_events,
 ) {
     let me = unsafe { instance(plugin) };
+    unsafe { super::clear_in_audio_call(plugin) };
     let count = unsafe { ((*input).size.unwrap())(input) };
     for index in 0..count {
         unsafe { record_event(((*input).get.unwrap())(input, index), me.serial) };
@@ -552,7 +553,8 @@ static GAIN: clap_plugin_gain_adjustment_metering = clap_plugin_gain_adjustment_
     get: Some(gain_get),
 };
 
-unsafe extern "C" fn gain_get(_: *const clap_plugin) -> f64 {
+unsafe extern "C" fn gain_get(plugin: *const clap_plugin) -> f64 {
+    unsafe { super::clear_in_audio_call(plugin) };
     -3.5
 }
 

@@ -441,6 +441,10 @@ pub mod mode {
     pub const TIMER_ENDS_NEXT: u32 = 2_097_152;
     /// `on_main_thread` calls the host's `request_callback`.
     pub const CALLBACK_IN_ON_MAIN_THREAD: u32 = 4_194_304;
+    /// The plugin calls the host's `params.clear` in the calls that are the audio thread's in an active plugin and
+    /// are not `process`: `params.flush`, `tail.get`, `audio_ports_activation.set_active`, `flush_events.flush` and
+    /// `gain_adjustment_metering.get`.
+    pub const CLEAR_IN_AUDIO_CALLS: u32 = 8_388_608;
 }
 
 /// Operations of [`tutti_test_host_call`].
@@ -1741,6 +1745,7 @@ unsafe extern "C" fn set_active(
     is_active: bool,
     sample_size: u32,
 ) -> bool {
+    unsafe { clear_in_audio_call(plugin) };
     let mut r = rec(kind::SET_ACTIVE, unsafe { instance(plugin) }.serial);
     r.i[0] = i64::from(is_input);
     r.i[1] = i64::from(port_index);
@@ -2092,6 +2097,7 @@ unsafe extern "C" fn params_flush(
     out: *const clap_output_events,
 ) {
     unsafe {
+        clear_in_audio_call(plugin);
         let me = instance(plugin);
         let input = &*input;
         let count = (input.size.unwrap())(input);
@@ -2106,6 +2112,18 @@ unsafe extern "C" fn params_flush(
             && let Some(out) = out.as_ref()
         {
             push_events(out, false, me.serial);
+        }
+    }
+}
+
+/// [`mode::CLEAR_IN_AUDIO_CALLS`]'s callback: a `[main-thread]` one, made from where it is called.
+unsafe fn clear_in_audio_call(plugin: *const clap_plugin) {
+    unsafe {
+        let me = instance(plugin);
+        if MODE.load(Ordering::SeqCst) & mode::CLEAR_IN_AUDIO_CALLS != 0
+            && let Some(ext) = host_ext::<clap_host_params>(me.host, CLAP_EXT_PARAMS)
+        {
+            (ext.clear.unwrap())(me.host, 7, CLAP_PARAM_CLEAR_ALL);
         }
     }
 }

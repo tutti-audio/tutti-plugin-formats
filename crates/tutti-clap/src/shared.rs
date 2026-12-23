@@ -139,8 +139,8 @@ pub(crate) struct Shared {
     pub(crate) ports_off: Mutex<PortsOff>,
     /// The embedding of the created gui (`GUI_*`): the one fact the gui callbacks read from any thread.
     gui_embedding: AtomicU8,
-    /// Whether the thread that holds the role through `Plugin::enter_on_main_thread` (the plugin's own thread) is inside
-    /// one of the `AudioThread`'s calls into the plugin. Read only on that thread.
+    /// Whether the thread that holds the role is inside an [`AudioCall`]. Read only when that thread is the
+    /// plugin's own (`Plugin::enter_on_main_thread`), and only by it.
     audio_call: AtomicBool,
     /// Whether the plugin took the offline render mode.
     offline: AtomicBool,
@@ -615,16 +615,20 @@ impl Shared {
         self.offline.store(offline, Ordering::Release);
     }
 
-    /// The scope an audio-thread call into the plugin runs in: none for a plugin that renders offline, which may block
+    /// Marks the calling thread, the role's holder, as inside an audio-thread call into the plugin, until the
+    /// [`AudioCall`] drops: every `[audio-thread]` call the binding makes for the holder goes through this.
+    pub(crate) fn audio_call(&self) -> AudioCall<'_> {
+        self.audio_call.store(true, Ordering::Relaxed);
+        AudioCall {
+            shared: self,
+            _scope: self.realtime_scope(),
+        }
+    }
+
+    /// The scope audio-thread code runs in: none for a plugin that renders offline, which may block
     /// there.
     pub(crate) fn realtime_scope(&self) -> Option<RealtimeScope> {
         (!self.offline.load(Ordering::Acquire)).then(RealtimeScope::enter)
-    }
-
-    /// Marks the plugin's own thread as inside (or done with) a call of its `enter_on_main_thread` `AudioThread` into
-    /// the plugin.
-    pub(crate) fn set_audio_call(&self, inside: bool) {
-        self.audio_call.store(inside, Ordering::Relaxed);
     }
 
     /// Whether the calling thread holds the role through `enter`/`enter_on_main_thread` and is inside a call into the
@@ -653,6 +657,22 @@ impl Shared {
     /// the check of a callback that is `[main-thread]` and has no other answer on another thread.
     pub(crate) fn require_main_context(&self) -> bool {
         self.is_main_context() || self.refuse_thread()
+    }
+}
+
+/// A call into the plugin as the audio thread, from [`Shared::audio_call`]. It is inside a
+/// [`RealtimeScope`] (nested in the app's own, if it entered one) unless the plugin renders offline, and a
+/// host callback the plugin makes on its own thread meanwhile (`enter_on_main_thread`) is the audio thread's,
+/// not the main thread's.
+pub(crate) struct AudioCall<'a> {
+    shared: &'a Shared,
+    // Dropped after the mark is cleared (`Drop::drop` runs before the fields drop).
+    _scope: Option<RealtimeScope>,
+}
+
+impl Drop for AudioCall<'_> {
+    fn drop(&mut self) {
+        self.shared.audio_call.store(false, Ordering::Relaxed);
     }
 }
 

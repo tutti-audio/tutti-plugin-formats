@@ -1124,7 +1124,7 @@ pub(crate) fn flush_audio(
     input: Events<'_, Event<'_>>,
     output: &mut OutEvents,
 ) -> Result<(), Error> {
-    let _scope = shared.realtime_scope();
+    let _call = shared.audio_call();
     flush_with(
         plugin,
         flush,
