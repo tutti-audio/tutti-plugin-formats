@@ -1,7 +1,26 @@
 //! The context object `initialize` is given, and the factory's.
 
-use super::attributes::{create_instance, write_name};
-use super::*;
+use std::ffi::c_void;
+use std::marker::PhantomData;
+use std::sync::Arc;
+
+use tutti_vst3_sys::Steinberg::Vst::{
+    DataExchangeBlock, IAudioProcessor, IDataExchangeHandler, IDataExchangeHandlerTrait,
+    IHostApplication, IHostApplicationTrait, IPlugInterfaceSupport, IPlugInterfaceSupportTrait,
+    String128,
+};
+use tutti_vst3_sys::Steinberg::{
+    FUnknown, TBool, TUID, kInvalidArgument, kResultFalse, kResultOk, tresult, uint32,
+};
+use tutti_vst3_sys::{Class, ComWrapper, InterfaceList};
+
+use crate::exchange::Exchange;
+use crate::host::HostExtensions;
+use crate::host_state::HostState;
+#[cfg(target_os = "linux")]
+use crate::main_cell::MainCell;
+
+use super::attributes::{Own, create_instance, write_name};
 
 /// The interfaces the binding has a safe method for, per piece: what `isPlugInterfaceSupported` says
 /// `kResultTrue` to.

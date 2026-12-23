@@ -10,13 +10,15 @@ mod teardown;
 mod views;
 
 pub(crate) use activation::Activation;
-use activation::{ActivationState, Configured, Tables, tail_of};
+use activation::Configured;
+
+// Named by the docs.
+#[cfg(doc)]
+use crate::host::Host;
 pub use audio::{AudioThread, Processing, Processor, ProcessorCounts};
 pub use buses::Buses;
-use buses::Layout;
 pub(crate) use buses::{bus_index, direction_raw, media_raw};
 pub(crate) use create::create;
-use create::read_param_ids;
 pub use lifecycle::Deactivated;
 pub use raw::RawInterface;
 pub use reads::{Counts, Edits};
@@ -28,64 +30,22 @@ use std::any::Any;
 use std::fmt;
 use std::marker::PhantomData;
 use std::mem::ManuallyDrop;
-use std::ptr::NonNull;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use std::sync::MutexGuard;
-use tutti_buffers::{ChannelCount, Float, FloatWidth};
-use tutti_param::ParamId;
-use tutti_rt_lock::Mutex;
-use tutti_rt_main_thread::{MainThreadCell, MainThreadMarker};
-use tutti_rt_scope::ControlDrop;
-use tutti_units::{Latency, Losses, Normalized, Samples};
-use tutti_vst3_sys::Steinberg::Vst::{
-    AudioBusBuffers, AudioBusBuffers__type0, BusInfo as RawBusInfo, IAudioPresentationLatency,
-    IAudioPresentationLatencyTrait, IAudioProcessor, IAudioProcessorTrait, IComponent,
-    IComponentTrait, IConnectionPoint, IDataExchangeReceiver, IEditController,
-    IEditControllerTrait, IProcessContextRequirements, IProcessContextRequirementsTrait,
-    ParameterInfo, ProcessContext, ProcessData, ProcessSetup as RawSetup,
-    RoutingInfo as RawRouting,
-};
-use tutti_vst3_sys::Steinberg::{FUnknown, IPluginBase, IPluginBaseTrait, int32};
-use tutti_vst3_sys::{ComPtr, ComRef, ComWrapper};
+use tutti_rt_main_thread::MainThreadMarker;
+use tutti_vst3_sys::Steinberg::Vst::{IAudioProcessor, IComponent, IEditController};
+use tutti_vst3_sys::{ComPtr, ComWrapper};
 
-use crate::audio_buffer::{AudioInput, SilenceFlags};
-use crate::bus::{
-    AudioBusLayout, BusFlags, BusInfo, BusLayout, BusType, Direction, IoMode, MediaType,
-    ProposalReply, RoutingInfo,
-};
-use crate::callbacks::{
-    ConnectionProxy, ContextObject, Handler, HostContext, MainState, Plain, WithExchange,
-};
-use crate::error::{Call, Error, ErrorKind, Failed};
-use crate::events::{BlockCapacity, ContextRequirements};
+use crate::bus::BusLayout;
+use crate::callbacks::{ConnectionProxy, ContextObject, Handler, MainState};
 use crate::exchange::Exchange;
-use crate::ext::automation_state::PluginAutomationState;
-use crate::ext::channel_context::PluginChannelContext;
-use crate::ext::controller::PluginParams;
-use crate::ext::data_exchange::{DataDispatch, DataJob, DataQueues};
-use crate::ext::gui::{GuiEnv, GuiSlot, PluginGui};
-use crate::ext::messaging::PluginMessaging;
-use crate::ext::midi_mapping::{PluginMidiLearn, PluginMidiMapping};
-use crate::ext::note_expression::{PluginKeyswitches, PluginNoteExpressions, PluginPhysicalUi};
-use crate::ext::param_names::{PluginParamFunction, PluginRemapParam};
-use crate::ext::prefetch::PluginPrefetchable;
-use crate::ext::representation::PluginXmlRepresentation;
-use crate::ext::state::PluginState;
-use crate::ext::unit::{PluginProgramData, PluginUnitData, PluginUnits};
-use crate::ext::walk::{Source, walk_type};
-use crate::factory::{ClassInfo, Factory};
-use crate::host::{Host, HostEvent, Notices};
+use crate::ext::gui::GuiSlot;
+use crate::factory::ClassInfo;
 use crate::host_state::HostState;
-use crate::id::{ClassId, InterfaceId, MAX_PARAM_ID, SpeakerMask};
+use crate::id::ClassId;
 use crate::main_cell::MainCell;
-use crate::module::{Module, drain_pending};
-use crate::objects::{Fit, Scratch};
-use crate::process::{OutChanges, OutEvents, Process, ProcessMode, ProcessSetup, Tail};
-use crate::stream::StreamHandle;
-use crate::text;
-use crate::tresult::{Reading, only_ok, read, refusal};
+use crate::module::Module;
 
 /// The id of a plugin instance, unique in the process; the wake [`Host::with_notify`] gets names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -110,8 +70,7 @@ impl InstanceId {
     }
 }
 
-/// The most parameters the binding reads from a plugin.
-/// The most parameters a host lists: a count above it is a plugin fault, wherever it is read.
+/// The most parameters the binding reads from a plugin: a higher count is a plugin fault.
 pub(crate) const MAX_PARAMS: usize = 1 << 20;
 
 struct Controller {

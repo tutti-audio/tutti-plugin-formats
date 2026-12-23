@@ -1,6 +1,27 @@
 //! The calls that move a [`Plugin`] from one state to the next, and take the audio-thread role.
 
-use super::*;
+use std::any::Any;
+use std::mem::ManuallyDrop;
+use std::sync::Arc;
+
+use tutti_buffers::{Float, FloatWidth};
+use tutti_units::Latency;
+use tutti_vst3_sys::Steinberg::Vst::{
+    IAudioPresentationLatency, IAudioPresentationLatencyTrait, IAudioProcessorTrait,
+};
+
+use crate::bus::{BusFlags, BusInfo, BusLayout, Direction, MediaType};
+use crate::error::{Call, Error, ErrorKind, Failed};
+use crate::events::{BlockCapacity, ContextRequirements};
+use crate::id::SpeakerMask;
+use crate::process::{ProcessSetup, Tail};
+use crate::tresult::{Reading, read, refusal};
+
+use super::activation::tail_of;
+use super::audio::{AudioThread, Processor};
+use super::buses::{bus_index, direction_raw};
+use super::states::{Active, Inactive, SetUp};
+use super::{Plugin, audio};
 
 /// What [`Plugin::deactivate`] gives back.
 #[derive(Debug)]

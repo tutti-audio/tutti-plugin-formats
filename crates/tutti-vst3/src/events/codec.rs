@@ -1,5 +1,8 @@
 //! The conversion between [`Event`] and the C `Event`, and `Transport` and `ProcessContext`.
 
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_midi1::{MidiChannel, U7};
+use tutti_units::{Beat, Bpm, Normalized, Samples, Velocity};
 use tutti_vst3_sys::Steinberg::Vst::Event_::EventTypes_::{
     kChordEvent, kDataEvent, kLegacyMIDICCOutEvent, kNoteExpressionIntValueEvent,
     kNoteExpressionTextEvent, kNoteExpressionValueEvent, kNoteOffEvent, kNoteOnEvent,
@@ -13,7 +16,12 @@ use tutti_vst3_sys::Steinberg::Vst::{
     ScaleEvent as RawScale,
 };
 
-use super::*;
+use super::transport::{FrameRate, Smpte, Transport};
+use super::{
+    BusChannel, ChordEvent, DataKind, Event, EventBody, EventFlags, LegacyMidiCcOut,
+    NoteExpression, NoteExpressionTypeId, NoteId, NoteOff, NoteOn, PolyPressure, ScaleEvent,
+    Tuning, note_id_raw,
+};
 
 /// How an event does not fit the plugin-facing C layout, or the bus it names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

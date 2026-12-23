@@ -1,6 +1,29 @@
 //! One activation: what `setupProcessing` and `activate` read and reserve, and how it ends.
 
-use super::*;
+use std::ptr::NonNull;
+use std::sync::{Arc, MutexGuard};
+
+use tutti_buffers::FloatWidth;
+use tutti_rt_lock::Mutex;
+use tutti_rt_main_thread::MainThreadCell;
+use tutti_units::{Latency, Losses, Samples};
+use tutti_vst3_sys::ComRef;
+use tutti_vst3_sys::Steinberg::Vst::{
+    AudioBusBuffers, AudioBusBuffers__type0, IAudioProcessor, IAudioProcessorTrait,
+    IComponentTrait, IProcessContextRequirements, IProcessContextRequirementsTrait,
+    ProcessSetup as RawSetup,
+};
+
+use crate::error::{Call, Error, ErrorKind};
+use crate::events::{BlockCapacity, ContextRequirements};
+use crate::host_state::HostState;
+use crate::objects::Scratch;
+use crate::process::{ProcessMode, ProcessSetup, Tail};
+use crate::tresult::{Reading, only_ok, read, refusal};
+
+use super::buses::Layout;
+use super::create::read_param_ids;
+use super::{Inner, audio};
 
 /// A borrowed pointer to the plugin's `IAudioProcessor`, owned by the `Inner` that outlives the role's use of
 /// it.

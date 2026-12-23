@@ -1,9 +1,30 @@
 //! The audio-thread half of an activated plugin: the [`Processor`] and the [`AudioThread`] it hands out.
 
-use super::*;
-use crate::host_state::RealtimeTotals;
-use std::sync::OnceLock;
+use std::fmt;
+use std::mem::ManuallyDrop;
+use std::sync::{Arc, MutexGuard, OnceLock};
+
+use tutti_buffers::{Float, FloatWidth};
+use tutti_rt_scope::ControlDrop;
+use tutti_units::{Losses, Samples};
+use tutti_vst3_sys::Steinberg::Vst::{IAudioProcessorTrait, ProcessContext, ProcessData};
 use tutti_vst3_sys::Steinberg::tresult;
+
+use crate::audio_buffer::{AudioInput, SilenceFlags};
+use crate::error::{Call, Error, ErrorKind};
+use crate::host_state::{HostState, RealtimeTotals};
+use crate::objects::Fit;
+use crate::process::{OutChanges, OutEvents, Process, ProcessMode};
+use crate::tresult::{Reading, read, refusal};
+
+use super::activation::{Activation, ActivationState, Tables};
+use super::buses::Layout;
+
+// Named by the docs.
+#[cfg(doc)]
+use super::Plugin;
+#[cfg(doc)]
+use super::reads::Counts;
 
 /// The audio-thread half of an activated plugin: `Send` and `Sync`, holds nothing of the app's and nothing
 /// main-thread. `Sync` so the counters ([`counts`](Self::counts)) read from any thread through `&self`; the role itself is taken with `&mut self`

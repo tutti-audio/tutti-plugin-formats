@@ -4,6 +4,7 @@ use tutti_vst3_sys::Steinberg::Vst::ProcessContext_::StatesAndFlags_ as sf;
 
 use super::codec::{Arena, context, decode_into, encode, view};
 use super::*;
+use tutti_units::Bpm;
 
 fn note(n: u8) -> NoteNumber {
     NoteNumber::new(n).unwrap()

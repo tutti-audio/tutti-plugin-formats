@@ -1,6 +1,20 @@
 //! What the plugin counted and raised: [`Counts`], notices, host events and edits.
 
-use super::*;
+use std::marker::PhantomData;
+
+use tutti_param::ParamId;
+use tutti_units::{Losses, Normalized};
+
+use crate::host::{HostEvent, Notices};
+
+use super::Plugin;
+use super::states::State;
+
+// Named by the docs.
+#[cfg(doc)]
+use super::audio::ProcessorCounts;
+#[cfg(doc)]
+use crate::module::Module;
 
 impl<S: State> Plugin<S> {
     /// Every count of the plugin in one value: cumulative except [`Counts::parked_objects`]. See [`Counts`].

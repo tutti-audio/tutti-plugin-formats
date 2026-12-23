@@ -13,7 +13,7 @@ use tutti_midi1::channel_voice::{Message, NoteNumber};
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{MidiChannel, U7, U14};
 use tutti_units::{
-    Amplitude, Beat, Bpm, Normalized, RoundFrom, Samples, Semitones, TryRoundFrom, Unit, Velocity,
+    Amplitude, Beat, Normalized, RoundFrom, Samples, Semitones, TryRoundFrom, Unit, Velocity,
 };
 
 /// An event channel: a bus's `channelCount` is not capped at 16, so the channel is a bus channel.

@@ -1,6 +1,32 @@
 //! Making a plugin: its two halves initialized, connected and given their state.
 
-use super::*;
+use std::sync::Arc;
+
+use tutti_vst3_sys::Steinberg::Vst::{
+    IAudioProcessor, IComponent, IComponentTrait, IConnectionPoint, IDataExchangeReceiver,
+    IEditController, IEditControllerTrait, ParameterInfo,
+};
+use tutti_vst3_sys::Steinberg::{IPluginBase, IPluginBaseTrait, int32};
+use tutti_vst3_sys::{ComPtr, ComWrapper};
+
+use crate::bus::IoMode;
+use crate::callbacks::{
+    ConnectionProxy, ContextObject, Handler, HostContext, MainState, Plain, WithExchange,
+};
+use crate::error::{Call, Error, ErrorKind};
+use crate::exchange::Exchange;
+use crate::ext::gui::{GuiEnv, GuiSlot};
+use crate::factory::Factory;
+use crate::host::Host;
+use crate::host_state::HostState;
+use crate::id::{ClassId, MAX_PARAM_ID};
+use crate::main_cell::MainCell;
+use crate::module::drain_pending;
+use crate::stream::StreamHandle;
+use crate::tresult::{Reading, only_ok, read, refusal};
+
+use super::states::Inactive;
+use super::{Controller, Inner, InstanceId, MAX_PARAMS, Plugin, Proxies};
 
 fn creating(kind: ErrorKind, reason: &'static str) -> Error {
     Error::new(Call::CreatePlugin, kind, reason)

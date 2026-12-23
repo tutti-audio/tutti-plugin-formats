@@ -1,6 +1,12 @@
 //! The clock a block tells the plugin: [`Transport`], and what a plugin asks of it.
 
-use super::*;
+use bitflags::bitflags;
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_units::{Beat, Bpm, Unit};
+
+// Named by the docs.
+#[cfg(doc)]
+use super::ChordEvent;
 
 bitflags! {
     /// What the app tells the plugin about the clock.

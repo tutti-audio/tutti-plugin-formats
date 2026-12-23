@@ -1,6 +1,23 @@
 //! The plugin's buses: what it has, their arrangements and which are active.
 
-use super::*;
+use tutti_buffers::ChannelCount;
+use tutti_vst3_sys::Steinberg::Vst::{
+    BusInfo as RawBusInfo, IAudioProcessorTrait, IComponentTrait, RoutingInfo as RawRouting,
+};
+use tutti_vst3_sys::Steinberg::int32;
+
+use crate::bus::{
+    AudioBusLayout, BusFlags, BusInfo, BusLayout, BusType, Direction, MediaType, ProposalReply,
+    RoutingInfo,
+};
+use crate::error::{Call, Error, ErrorKind};
+use crate::ext::walk::{Source, walk_type};
+use crate::id::SpeakerMask;
+use crate::text;
+use crate::tresult::{Reading, only_ok, read, refusal};
+
+use super::states::PreActive;
+use super::{Inner, Plugin};
 
 /// The most buses of one media type and direction the binding reads from a plugin.
 const MAX_BUSES: usize = 4096;

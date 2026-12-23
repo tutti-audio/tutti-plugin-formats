@@ -1,6 +1,20 @@
 //! The plugin's own objects as opaque pointers.
 
-use super::*;
+use std::fmt;
+use std::marker::PhantomData;
+
+use tutti_vst3_sys::ComPtr;
+use tutti_vst3_sys::Steinberg::FUnknown;
+
+use crate::id::InterfaceId;
+use crate::tresult::{Reading, read};
+
+use super::Plugin;
+use super::states::State;
+
+// Named by the docs.
+#[cfg(doc)]
+use super::audio::AudioThread;
 
 impl<S: State> Plugin<S> {
     /// Asks the component for an interface by id (`queryInterface`), as an opaque ref-counted pointer with no

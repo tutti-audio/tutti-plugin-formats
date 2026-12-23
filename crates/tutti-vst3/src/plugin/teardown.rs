@@ -1,6 +1,19 @@
 //! Ending a plugin: closing it, dropping it and terminating its objects.
 
-use super::*;
+use std::mem::ManuallyDrop;
+
+use tutti_vst3_sys::Steinberg::Vst::{IConnectionPoint, IEditControllerTrait};
+use tutti_vst3_sys::Steinberg::{IPluginBase, IPluginBaseTrait};
+
+use crate::error::{Call, Error, ErrorKind, Failed};
+use crate::module::drain_pending;
+
+use super::states::{Main, State};
+use super::{Inner, Plugin};
+
+// Named by the docs.
+#[cfg(doc)]
+use super::audio::AudioThread;
 
 impl Inner {
     /// Ends the plugin objects: the handler cleared, the proxies disconnected, `terminate` on the component and

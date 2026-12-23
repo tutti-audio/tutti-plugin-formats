@@ -1,6 +1,15 @@
 //! The connection proxy between the component and the controller.
 
-use super::*;
+use std::sync::Arc;
+
+use tutti_rt_main_thread::{MainThreadId, MainThreadMarker};
+use tutti_vst3_sys::Steinberg::Vst::{IConnectionPoint, IConnectionPointTrait, IMessage};
+use tutti_vst3_sys::Steinberg::{kResultFalse, tresult};
+use tutti_vst3_sys::{Class, ComPtr, ComWrapper};
+
+use crate::host_state::HostState;
+use crate::main_cell::MainCell;
+use crate::tresult::{Reading, read};
 
 struct ProxyState {
     src: ComPtr<IConnectionPoint>,

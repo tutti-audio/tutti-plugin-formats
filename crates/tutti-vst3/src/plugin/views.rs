@@ -1,6 +1,37 @@
 //! The extension views a main-thread [`Plugin`] hands out.
 
-use super::*;
+use std::sync::Arc;
+
+use tutti_rt_main_thread::MainThreadMarker;
+use tutti_vst3_sys::ComPtr;
+use tutti_vst3_sys::Steinberg::Vst::{IComponent, IEditController};
+
+use crate::callbacks::MainState;
+use crate::error::Error;
+use crate::ext::automation_state::PluginAutomationState;
+use crate::ext::channel_context::PluginChannelContext;
+use crate::ext::controller::PluginParams;
+use crate::ext::data_exchange::{DataDispatch, DataJob, DataQueues};
+use crate::ext::gui::PluginGui;
+use crate::ext::messaging::PluginMessaging;
+use crate::ext::midi_mapping::{PluginMidiLearn, PluginMidiMapping};
+use crate::ext::note_expression::{PluginKeyswitches, PluginNoteExpressions, PluginPhysicalUi};
+use crate::ext::param_names::{PluginParamFunction, PluginRemapParam};
+use crate::ext::prefetch::PluginPrefetchable;
+use crate::ext::representation::PluginXmlRepresentation;
+use crate::ext::state::PluginState;
+use crate::ext::unit::{PluginProgramData, PluginUnitData, PluginUnits};
+use crate::host_state::HostState;
+use crate::main_cell::MainCell;
+
+use super::states::Main;
+use super::{Inner, Plugin};
+
+// Named by the docs.
+#[cfg(doc)]
+use crate::error::ErrorKind;
+#[cfg(doc)]
+use crate::host::Notices;
 
 /// What a view of the controller, the state or the connection needs of a plugin, borrowed from it.
 #[derive(Clone, Copy)]

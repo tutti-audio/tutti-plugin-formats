@@ -1,6 +1,12 @@
 //! The commands and edits a plugin gave the component handler, until they are taken.
 
-use super::*;
+use std::collections::{HashMap, VecDeque};
+
+use tutti_param::ParamId;
+use tutti_units::Losses;
+
+use crate::host::HostEvent;
+use crate::host_state::HostState;
 
 /// Something the plugin starts and later ends, by a command each.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

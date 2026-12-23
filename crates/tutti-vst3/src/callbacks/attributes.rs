@@ -1,6 +1,25 @@
 //! Attribute lists and messages: what `createInstance` makes and what a call lends the plugin.
 
-use super::*;
+use std::collections::HashMap;
+use std::ffi::{CStr, CString, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+
+use tutti_rt_lock::Mutex;
+use tutti_rt_metrics::SharedCounter;
+use tutti_rt_panic::PanicCounter;
+use tutti_rt_scope::RealtimeScope;
+use tutti_vst3_sys::Steinberg::Vst::{
+    IAttributeList, IAttributeListTrait, IMessage, IMessageTrait, String128,
+};
+use tutti_vst3_sys::Steinberg::{
+    FIDString, TUID, int64, kInvalidArgument, kResultFalse, kResultOk, tchar, tresult, uint32,
+};
+use tutti_vst3_sys::{Class, ComWrapper, PinnedWrapper};
+
+use crate::host_state::HostState;
+use crate::parking::{Fate, retire, standing};
+use crate::text;
 
 /// A value an attribute list holds.
 #[derive(Clone, Debug)]

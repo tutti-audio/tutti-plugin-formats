@@ -1,6 +1,33 @@
 //! The component handler and its extension interfaces.
 
-use super::*;
+use std::cell::Cell;
+use std::ffi::CStr;
+use std::sync::Arc;
+
+use tutti_rt_lock::Mutex;
+use tutti_units::{Losses, Normalized};
+use tutti_vst3_sys::Class;
+use tutti_vst3_sys::Steinberg::Vst::{
+    IComponentHandler, IComponentHandler2, IComponentHandler2Trait, IComponentHandler3,
+    IComponentHandler3Trait, IComponentHandlerBusActivation, IComponentHandlerBusActivationTrait,
+    IComponentHandlerSystemTime, IComponentHandlerSystemTimeTrait, IComponentHandlerTrait,
+    IProgress, IProgressTrait, IUnitHandler, IUnitHandler2, IUnitHandler2Trait, IUnitHandlerTrait,
+    ParamID, ParamValue, UnitID,
+};
+use tutti_vst3_sys::Steinberg::{
+    FIDString, IPlugView, TBool, int32, int64, kInvalidArgument, kNotImplemented, kResultFalse,
+    kResultOk, tchar, tresult, uint32,
+};
+
+use crate::bus::{Direction, MediaType};
+use crate::host::{
+    Changed, HostEvent, HostExtensions, MenuHost, ProgressKind, RestartFlags, system_time,
+};
+use crate::host_state::{HostState, Word};
+use crate::id::{ProgramListId, UnitId, param_id};
+use crate::main_cell::MainCell;
+
+use super::raised::Raised;
 
 /// What only the main thread touches of a handler.
 pub(crate) struct MainState {
