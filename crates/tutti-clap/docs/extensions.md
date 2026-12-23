@@ -169,6 +169,8 @@ does this for inputs and outputs.
 
 [`Plugin::port_channel_map`] puts the port type and what the extensions say together as a
 [`ChannelMap`](tutti_buffers::ChannelMap), and [`ConfigurationRequest::from_channel_map`] asks for one.
+[`AudioPortInfo::channel_map`] and [`MainPort::channel_map`] say it from the port type alone, which also works
+for a port of a configuration the plugin does not have selected.
 
 [`AudioPortInfo::in_place_pair`] names the port of the other direction whose buffer this port may share
 (`None` is `CLAP_INVALID_ID`: no sharing), so a plugin that can process in place says so there. A port's

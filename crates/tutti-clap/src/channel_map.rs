@@ -5,10 +5,42 @@ use tutti_buffers::{AmbisonicOrder, ChannelCount, ChannelMap, MAX_CHANNELS};
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::ambisonic::AmbisonicConfig;
-use crate::ext::audio_ports::{Direction, PortType};
+use crate::ext::audio_ports::{AudioPortInfo, Direction, PortType};
+use crate::ext::audio_ports_config::MainPort;
 use crate::ext::configurable_audio_ports::{ConfigurationRequest, PortDetails};
 use crate::ext::surround::{SurroundChannel, speaker_arrangement};
 use crate::plugin::{Main, Plugin};
+
+/// The map of a port of `count` channels, or `None` when only an extension can say what they are.
+fn map_of_type(count: ChannelCount, port_type: Option<&PortType>) -> Option<ChannelMap> {
+    match port_type {
+        Some(PortType::Mono) if count == ChannelCount::MONO => Some(ChannelMap::MONO),
+        Some(PortType::Stereo) if count == ChannelCount::STEREO => Some(ChannelMap::STEREO),
+        Some(PortType::Surround | PortType::Ambisonic) => None,
+        _ => Some(ChannelMap::Discrete(count)),
+    }
+}
+
+impl AudioPortInfo {
+    /// What the port's channels are, as far as its type and channel count say it.
+    ///
+    /// A mono port of one channel and a stereo port of two are those maps, and any other port is
+    /// [`Discrete`](ChannelMap::Discrete) with its channel count. `None` for a surround or ambisonic port, whose
+    /// channels only that extension describes: [`Plugin::port_channel_map`] asks it, for a port the plugin has now.
+    #[must_use]
+    pub fn channel_map(&self) -> Option<ChannelMap> {
+        map_of_type(self.channel_count, self.port_type.as_ref())
+    }
+}
+
+impl MainPort {
+    /// What the port's channels are, as far as its type and channel count say it: see
+    /// [`AudioPortInfo::channel_map`].
+    #[must_use]
+    pub fn channel_map(&self) -> Option<ChannelMap> {
+        map_of_type(self.channel_count, self.port_type.as_ref())
+    }
+}
 
 impl<C: Main> Plugin<C> {
     /// What the channels of the port at `index` of `direction` are (`[main-thread]`): its port type and, for a
@@ -40,11 +72,12 @@ impl<C: Main> Plugin<C> {
             )
         })?;
         let port = ports.port(index, direction)?;
+        if let Some(map) = port.channel_map() {
+            return Ok(map);
+        }
         let count = port.channel_count;
         let discrete = ChannelMap::Discrete(count);
         Ok(match port.port_type {
-            Some(PortType::Mono) if count == ChannelCount::MONO => ChannelMap::MONO,
-            Some(PortType::Stereo) if count == ChannelCount::STEREO => ChannelMap::STEREO,
             Some(PortType::Surround) if count.count() <= MAX_CHANNELS => {
                 let Some(surround) = self.surround() else {
                     return Ok(discrete);
@@ -124,6 +157,28 @@ mod tests {
     use crate::{
         AmbisonicNormalization as Scaling, AmbisonicOrdering as Order, ConfigurationRequest,
     };
+
+    #[test]
+    fn a_main_port_is_the_map_of_its_type_and_count() {
+        let discrete = |count| Some(ChannelMap::Discrete(ChannelCount::from_count(count)));
+        let cases = [
+            (Some(PortType::Mono), 1, Some(ChannelMap::MONO)),
+            (Some(PortType::Mono), 2, discrete(2)),
+            (Some(PortType::Stereo), 2, Some(ChannelMap::STEREO)),
+            (Some(PortType::Stereo), 1, discrete(1)),
+            (Some(PortType::from("another")), 2, discrete(2)),
+            (None, 2, discrete(2)),
+            (Some(PortType::Surround), 2, None),
+            (Some(PortType::Ambisonic), 4, None),
+        ];
+        for (port_type, count, map) in cases {
+            let port = MainPort {
+                channel_count: ChannelCount::from_count(count),
+                port_type,
+            };
+            assert_eq!(port.channel_map(), map, "{port:?}");
+        }
+    }
 
     #[test]
     fn a_map_is_the_request_of_its_count_type_and_details() {
