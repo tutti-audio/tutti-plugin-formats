@@ -99,6 +99,26 @@ pub struct ReaderFormat {
     pub is_64_bit: bool,
 }
 
+impl ReaderFormat {
+    /// The format of 32-bit reads of a source, as a test of an [`AudioAccess`] gives it.
+    #[must_use]
+    pub const fn new(channels: u32, sample_rate: SampleRate, frames: Samples) -> ReaderFormat {
+        ReaderFormat {
+            channels,
+            sample_rate,
+            frames,
+            is_64_bit: false,
+        }
+    }
+
+    /// The same, of 64-bit reads.
+    #[must_use]
+    pub const fn with_64_bit(mut self) -> ReaderFormat {
+        self.is_64_bit = true;
+        self
+    }
+}
+
 /// The app's samples. Shared by every reader of the controller and called from any thread.
 pub trait AudioAccess: Send + Sync + 'static {
     /// A reader of `source`'s samples in `format`, made in a call of the model thread; `Err` refuses it (the

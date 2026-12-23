@@ -13,7 +13,7 @@ use tutti_ara::{
     MusicalContextProperties, PlaybackRequest, ReadError, ReaderFormat, RegionSequenceId,
     RegionSequenceProperties, TimeRange,
 };
-use tutti_units::{FrameOffset, Seconds};
+use tutti_units::{FrameOffset, SampleRate, Samples, Seconds};
 
 use crate::host_side::graph;
 use crate::rig::*;
@@ -183,6 +183,17 @@ fn the_factorys_facts_are_the_factorys() {
     assert_eq!(info.plug_in_name(), factory.plug_in_name());
     assert_eq!(info.document_archive_id(), ARCHIVE_ID);
     assert_eq!(info.generations(), factory.generations());
+}
+
+#[test]
+fn a_readers_format_is_made_as_the_app_is_given_it() {
+    let format = ReaderFormat::new(2, SampleRate::HZ_48000, Samples::new(100));
+    assert_eq!((format.channels, format.is_64_bit), (2, false));
+    assert_eq!(format.sample_rate, SampleRate::HZ_48000);
+    assert_eq!(format.frames, Samples::new(100));
+    let wide = format.with_64_bit();
+    assert!(wide.is_64_bit);
+    assert_eq!((wide.channels, wide.frames), (2, Samples::new(100)));
 }
 
 /// Writes the channel's number plus the position into every sample.
