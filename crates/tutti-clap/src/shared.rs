@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
 
 use clap_sys::plugin::clap_plugin;
 use tutti_rt_lock::Mutex;
-use tutti_rt_main_thread::MainThreadId;
+use tutti_rt_main_thread::{MainThreadId, current_thread_id};
 use tutti_rt_metrics::SharedCounter;
 use tutti_rt_panic::{PanicCounter, Payload};
 use tutti_rt_request_flags::{AtomicRequestFlags, RequestFlag, RequestFlags};
@@ -29,7 +29,6 @@ use crate::notifier::Notifier;
 use crate::plugin::InstanceId;
 use crate::port_activation::PortsOff;
 use crate::role_token::{ExecGate, HolderToken, VIA_ENTER};
-use crate::thread_id;
 use tutti_units::Losses;
 
 pub(crate) const RESTART: RequestFlag = RequestFlag::new(0).unwrap();
@@ -228,14 +227,14 @@ impl Shared {
     /// Marks the calling thread as the one running the plugin's `activate` (`false` ends it).
     #[cfg(feature = "unstable-drafts")]
     pub(crate) fn set_activating(&self, on: bool) {
-        let who = if on { thread_id::current() } else { 0 };
+        let who = if on { current_thread_id().get() } else { 0 };
         self.activating.store(who, Ordering::SeqCst);
     }
 
     /// Whether the calling thread is inside the plugin's `activate`.
     #[cfg(feature = "unstable-drafts")]
     pub(crate) fn is_activating_here(&self) -> bool {
-        self.activating.load(Ordering::SeqCst) == thread_id::current()
+        self.activating.load(Ordering::SeqCst) == current_thread_id().get()
     }
 
     /// Ends the scratch reservation (deactivating releases it).
@@ -578,7 +577,7 @@ impl Shared {
 
     /// Records that the calling thread holds the audio-thread role.
     pub(crate) fn hold(&self, via_enter: bool) {
-        self.holder.hold(thread_id::current(), via_enter);
+        self.holder.hold(current_thread_id().get(), via_enter);
     }
 
     pub(crate) fn release(&self) {
@@ -586,7 +585,7 @@ impl Shared {
     }
 
     fn holder_is_here(&self) -> Option<usize> {
-        self.holder.held_by(thread_id::current())
+        self.holder.held_by(current_thread_id().get())
     }
 
     /// Whether the calling thread holds the audio-thread role, either way: `is_audio_thread`. The plugin's own

@@ -806,11 +806,9 @@ mod cookie_epoch;
 mod error;
 mod logs;
 mod notifier;
-mod parked;
 mod role_token;
 mod shared;
 mod stream;
-mod thread_id;
 
 mod audio_buffer;
 mod color;

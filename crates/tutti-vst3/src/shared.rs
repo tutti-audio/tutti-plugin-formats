@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_rt_lock::Mutex;
-use tutti_rt_main_thread::MainThreadId;
+use tutti_rt_main_thread::{MainThreadId, current_thread_id};
 use tutti_rt_metrics::SharedCounter;
 use tutti_rt_panic::{PanicCounter, Payload};
 use tutti_rt_scope::RealtimeScope;
@@ -23,7 +23,6 @@ use crate::notifier::Notifier;
 use crate::parking::Lot;
 use crate::plugin::InstanceId;
 use crate::role_token::{HolderToken, VIA_ENTER};
-use crate::thread_id;
 
 /// The words of the notice carrier.
 #[derive(Clone, Copy)]
@@ -320,7 +319,7 @@ impl Shared {
 
     /// Records that the calling thread holds the audio-thread role.
     pub(crate) fn hold(&self, via_enter: bool) {
-        self.holder.hold(thread_id::current(), via_enter);
+        self.holder.hold(current_thread_id().get(), via_enter);
     }
 
     pub(crate) fn release(&self) {
@@ -328,7 +327,7 @@ impl Shared {
     }
 
     fn holder_is_here(&self) -> Option<usize> {
-        self.holder.held_by(thread_id::current())
+        self.holder.held_by(current_thread_id().get())
     }
 
     /// Whether the calling thread holds the audio-thread role, either way: `is_audio_thread`. The plugin's own

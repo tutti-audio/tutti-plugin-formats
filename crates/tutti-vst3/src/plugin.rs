@@ -15,7 +15,7 @@ use std::sync::MutexGuard;
 use tutti_buffers::{ChannelCount, Float, FloatWidth};
 use tutti_param::ParamId;
 use tutti_rt_lock::Mutex;
-use tutti_rt_main_thread::MainThreadMarker;
+use tutti_rt_main_thread::{MainThreadCell, MainThreadMarker};
 use tutti_rt_scope::ControlDrop;
 use tutti_units::{Latency, Losses, Normalized, Samples};
 use tutti_vst3_sys::Steinberg::Vst::{
@@ -231,7 +231,7 @@ pub(crate) struct Role {
     state: Mutex<RoleState>,
     /// A plugin dropped on its own thread while that thread holds the role through `enter_on_main_thread`, until the
     /// `AudioThread` that holds it ends.
-    parked: crate::parked::Parked<Box<Inner>>,
+    parked: MainThreadCell<Box<Inner>>,
 }
 
 #[derive(Clone, Copy)]
@@ -817,7 +817,7 @@ impl Inner {
             // deferred to the end of that `AudioThread`, which runs on this thread. An `AudioThread` that
             // was forgotten (`mem::forget`) never ends: the plugin then stays parked, leaked.
             if let Some(role) = self.role.clone()
-                && let Err(inner) = role.parked.park(self)
+                && let Err(inner) = role.parked.set(self)
             {
                 // Another thread than the plugin's cannot hold a `Plugin` (it is `!Send`): leak, never free.
                 std::mem::forget(inner);
@@ -1538,7 +1538,7 @@ impl Inner {
                 },
             }),
             layout: layout.clone(),
-            parked: crate::parked::Parked::new(self.shared.main),
+            parked: MainThreadCell::new(self.shared.main),
         });
         self.layout = Some(layout.public);
         self.role = Some(Arc::clone(&role));

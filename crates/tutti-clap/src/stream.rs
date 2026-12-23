@@ -16,6 +16,7 @@ use std::slice;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use clap_sys::stream::{clap_istream, clap_ostream};
+use tutti_rt_main_thread::current_thread_id;
 use tutti_rt_panic::{Fuse, Fused};
 
 use crate::error::{Error, ErrorKind};
@@ -70,7 +71,7 @@ impl<'a> Core<'a> {
     #[cfg(feature = "unstable-drafts")]
     fn on_current_thread(shared: &'a Shared) -> Self {
         Self {
-            owner: crate::thread_id::current(),
+            owner: current_thread_id().get(),
             ..Self::new(shared)
         }
     }
@@ -82,7 +83,7 @@ impl<'a> Core<'a> {
             fuse: Fuse::new(),
             failure: RefCell::new(None),
             foreign: AtomicBool::new(false),
-            owner: crate::thread_id::current(),
+            owner: current_thread_id().get(),
             shared: None,
         }
     }
@@ -93,7 +94,7 @@ impl<'a> Core<'a> {
         let off = if self.owner == 0 {
             self.shared.is_some_and(|shared| !shared.main.is_current())
         } else {
-            self.owner != crate::thread_id::current()
+            self.owner != current_thread_id().get()
         };
         if off {
             if let Some(shared) = self.shared {

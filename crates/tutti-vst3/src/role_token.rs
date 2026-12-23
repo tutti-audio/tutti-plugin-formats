@@ -17,7 +17,7 @@ pub(crate) const VIA_ENTER: usize = 1;
 /// Who holds the audio-thread role: `thread << 1 | VIA_ENTER` for `Processor::enter`, `thread << 1` for the
 /// main side (`deactivate`); 0 for nobody. A thread reads the word to ask whether it is the holder, so a
 /// thread other than the holder never reads the token as its own: the token's thread is shifted past the
-/// kind bit, and a thread number below `usize::MAX / 2` cannot reach it.
+/// kind bit, and a thread number with its top bit clear loses nothing to the shift.
 pub(crate) struct HolderToken(AtomicUsize);
 
 impl HolderToken {
@@ -28,7 +28,7 @@ impl HolderToken {
     /// Records that `thread` holds the role.
     pub(crate) fn hold(&self, thread: usize, via_enter: bool) {
         debug_assert!(
-            thread < usize::MAX / 2,
+            thread <= usize::MAX >> 1,
             "a thread id with its top bit set cannot be a holder token"
         );
         let token = (thread << 1) | (usize::from(via_enter) * VIA_ENTER);

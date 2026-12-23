@@ -21,6 +21,7 @@ use std::sync::MutexGuard;
 use std::sync::OnceLock;
 use tutti_buffers::MaxBlock;
 use tutti_rt_lock::Mutex;
+use tutti_rt_main_thread::MainThreadCell;
 use tutti_rt_metrics::{Counter, CounterWriter};
 use tutti_rt_scope::ControlDrop;
 use tutti_units::Samples;
@@ -59,7 +60,6 @@ use crate::ext::voice_info::PluginVoiceInfo;
 use crate::host::{Host, HostEvent, MAX_LOG_CAPACITY, Notices, PluginLog};
 use crate::id::Id;
 use crate::logs::Logs;
-use crate::parked::Parked;
 use crate::port_activation::ActiveFlags;
 use crate::process::{Flusher, Scratch, run_process};
 use crate::shared::Shared;
@@ -426,7 +426,7 @@ pub(crate) struct Role {
     pub(crate) state: Mutex<RoleState>,
     /// A plugin dropped on its own thread while that thread holds the role through `enter_on_main_thread`, until the
     /// `AudioThread` that holds it ends.
-    parked: Parked<Box<Inner>>,
+    parked: MainThreadCell<Box<Inner>>,
 }
 
 /// What an activation needs besides the plugin's own `activate`, prepared on the main thread: the ports the
@@ -754,7 +754,7 @@ impl Inner {
             // was forgotten (`mem::forget`) never ends: the plugin then stays parked, leaked.
             let role = self.role.clone();
             if let Some(role) = role
-                && let Err(inner) = role.parked.park(self)
+                && let Err(inner) = role.parked.set(self)
             {
                 // Another thread than the plugin's cannot hold a `Plugin` (it is `!Send`): leak, never free.
                 std::mem::forget(inner);
@@ -1961,7 +1961,7 @@ impl Inner {
                 refused: writer,
             }),
             layout: ready.layout,
-            parked: Parked::new(self.shared.main),
+            parked: MainThreadCell::new(self.shared.main),
         });
         self.role = Some(Arc::clone(&role));
         Processor {

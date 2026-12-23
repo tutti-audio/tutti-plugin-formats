@@ -2,10 +2,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use tutti_rt_lock::Mutex;
+use tutti_rt_main_thread::current_thread_id;
 use tutti_units::Normalized;
 
 use crate::ext::background_activation::Outcome;
-use crate::thread_id;
 
 /// What a background job last reported (`progress(x, msg)`): the app reads it with
 /// [`Plugin::progress`](crate::Plugin::progress) or
@@ -85,7 +85,8 @@ impl Job {
 
     /// Marks the call as running on this thread.
     pub(crate) fn begin(&self) {
-        self.thread.store(thread_id::current(), Ordering::SeqCst);
+        self.thread
+            .store(current_thread_id().get(), Ordering::SeqCst);
         self.running.store(true, Ordering::SeqCst);
     }
 
@@ -133,7 +134,7 @@ impl Jobs {
     /// job, else the running state job.
     pub(crate) fn current(&self) -> Option<Arc<Job>> {
         let candidates = [self.activation.lock().clone(), self.state.lock().clone()];
-        let me = thread_id::current();
+        let me = current_thread_id().get();
         candidates
             .iter()
             .flatten()

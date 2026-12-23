@@ -819,7 +819,7 @@ dependencies = [
 [[package]]
 name = "tutti-rt-main-thread"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-rt?rev=c90818439e3319179ac7bab0d792039285adb2f2#c90818439e3319179ac7bab0d792039285adb2f2"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=3c56a0f6c14f24c85d304d51b9ba73596e79f465#3c56a0f6c14f24c85d304d51b9ba73596e79f465"
 dependencies = [
  "libc",
  "windows",
