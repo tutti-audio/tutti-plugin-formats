@@ -289,7 +289,7 @@ The extensions whose duty is the binding's own are offered whatever the app says
 - **Logging.** A message, from any thread, is held as a [`PluginLog`] (its [`LogSeverity`] and text) in the
   plugin's ring of fixed slots, and the app takes it with [`Plugin::plugin_logs`]; the binding logs nothing
   itself, and `clap.log` never allocates, locks or waits. A message past [`Host::with_log_capacity`] or longer
-  than [`LOG_MESSAGE_CAPACITY`] is counted lost, a null or non-UTF-8 one refused
+  than [`MAX_LOG_MESSAGE_BYTES`] is counted lost, a null or non-UTF-8 one refused
   ([`Counts::plugin_logs_lost`]). [`Plugin::close`] returns what is still held, the `destroy` included, and a
   failed [`create_plugin`](PluginFactory::create_plugin) puts what the plugin logged on its error.
 - **Thread checks.** `is_main_thread` is true on the plugin's main thread (also while that thread holds the role

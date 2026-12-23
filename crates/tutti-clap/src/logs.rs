@@ -9,23 +9,23 @@ use std::sync::Arc;
 use tutti_rt_log::{Receiver, Sender};
 use tutti_units::Losses;
 
-use crate::host::{LOG_MESSAGE_CAPACITY, LogSeverity, PluginLog};
+use crate::host::{LogSeverity, MAX_LOG_MESSAGE_BYTES, PluginLog};
 use crate::shared::Shared;
 
 /// The end of a plugin's log ring its callbacks send into.
-pub(crate) type LogSender = Sender<LogSeverity, LOG_MESSAGE_CAPACITY>;
+pub(crate) type LogSender = Sender<LogSeverity, MAX_LOG_MESSAGE_BYTES>;
 
 /// The control side of a plugin's log: the other end of the ring, and the instance whose callback counts what
 /// it refused.
 pub(crate) struct Logs {
-    receiver: Receiver<LogSeverity, LOG_MESSAGE_CAPACITY>,
+    receiver: Receiver<LogSeverity, MAX_LOG_MESSAGE_BYTES>,
     shared: Arc<Shared>,
 }
 
 impl Logs {
     /// Reads `receiver`, whose [`LogSender`] is the one `shared` holds.
     pub(crate) fn new(
-        receiver: Receiver<LogSeverity, LOG_MESSAGE_CAPACITY>,
+        receiver: Receiver<LogSeverity, MAX_LOG_MESSAGE_BYTES>,
         shared: Arc<Shared>,
     ) -> Self {
         Self { receiver, shared }

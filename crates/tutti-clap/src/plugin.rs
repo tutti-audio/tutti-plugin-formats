@@ -921,7 +921,7 @@ impl<S: State> Plugin<S> {
     /// first. The iterator drains as it goes, so one that is dropped early leaves the rest held.
     ///
     /// Up to [`Host::with_log_capacity`] messages are held; one past that, or longer than
-    /// [`LOG_MESSAGE_CAPACITY`](crate::LOG_MESSAGE_CAPACITY), is counted in [`Counts::plugin_logs_lost`].
+    /// [`MAX_LOG_MESSAGE_BYTES`](crate::MAX_LOG_MESSAGE_BYTES), is counted in [`Counts::plugin_logs_lost`].
     /// [`close`](Plugin::close) returns what is still held; a plugin that is dropped takes it with it.
     pub fn plugin_logs(&mut self) -> impl Iterator<Item = PluginLog> + '_ {
         let logs = &self.inner.logs;
@@ -2522,7 +2522,7 @@ pub struct Counts {
     /// its refusal (false, or a registration that was not made).
     pub busy_calls: u64,
     /// Commands the plugin made that were lost: the queue was full, or it copied more than
-    /// [`Host::with_max_message_bytes`], or the binding could not read it (a location kind CLAP does not
+    /// [`Host::with_max_command_bytes`], or the binding could not read it (a location kind CLAP does not
     /// define, a string that is not UTF-8).
     pub host_events_lost: Losses,
     /// `clap.log` messages that [`plugin_logs`](Plugin::plugin_logs) does not hold:

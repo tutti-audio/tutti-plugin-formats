@@ -456,7 +456,7 @@ fn a_message_past_the_hosts_byte_cap_is_refused_and_counted_and_copies_nothing()
     let lib = lib();
     let host = host()
         .with_extensions(HostExtensions::WEBVIEW | HostExtensions::UNDO)
-        .with_max_message_bytes(10);
+        .with_max_command_bytes(10);
     let mut plugin = make_with(&lib, &host, INSTRUMENT, None);
     plugin
         .gui()
@@ -505,12 +505,12 @@ fn an_undo_change_past_the_byte_cap_is_refused_whole() {
 fn host_with_cap(bytes: usize) -> tutti_clap::Host {
     host()
         .with_extensions(HostExtensions::UNDO)
-        .with_max_message_bytes(bytes)
+        .with_max_command_bytes(bytes)
 }
 
 #[test]
 fn the_default_byte_cap_is_64_kib() {
-    assert_eq!(tutti_clap::DEFAULT_MAX_MESSAGE_BYTES, 64 * 1024);
+    assert_eq!(tutti_clap::DEFAULT_MAX_COMMAND_BYTES, 64 * 1024);
 }
 
 struct Tuning;

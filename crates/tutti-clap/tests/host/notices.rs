@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tutti_clap::{ErrorKind, Host, LOG_MESSAGE_CAPACITY, LogSeverity, MAX_LOG_CAPACITY, Requests};
+use tutti_clap::{ErrorKind, Host, LogSeverity, MAX_LOG_CAPACITY, MAX_LOG_MESSAGE_BYTES, Requests};
 use tutti_clap_test_plugin::{LOG_TEXT, mode, op};
 use tutti_units::Losses;
 
@@ -219,7 +219,7 @@ fn a_log_past_the_ring_or_the_slot_is_counted_lost() {
     let lib = Lib::plain();
     let mut plugin = make(&lib.entry(), INSTRUMENT);
     // Kind 3 is the longest a slot holds, kind 4 one byte more.
-    for (kind, kept) in [(3, vec![LOG_MESSAGE_CAPACITY]), (4, vec![])] {
+    for (kind, kept) in [(3, vec![MAX_LOG_MESSAGE_BYTES]), (4, vec![])] {
         lib.set_log(2, kind);
         lib.host_call(1, op::LOG, 2);
         let lengths: Vec<_> = plugin.plugin_logs().map(|log| log.text.len()).collect();

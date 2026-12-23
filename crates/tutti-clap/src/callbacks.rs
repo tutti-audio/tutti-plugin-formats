@@ -66,7 +66,7 @@ use crate::ext::thread_pool::HostThreadPool;
 use crate::ext::timer_support::Timer;
 use crate::ext::track_info::StoredTrackInfo;
 use crate::host::{
-    Changed, Host, HostEvent, HostExtensions, LOG_MESSAGE_CAPACITY, LogSeverity, Notify,
+    Changed, Host, HostEvent, HostExtensions, LogSeverity, MAX_LOG_MESSAGE_BYTES, Notify,
 };
 use crate::id::Id;
 use crate::shared::{PARAMS_FLUSH, PROCESS, RESTART, Shared, Word};
@@ -74,7 +74,7 @@ use crate::shared::{PARAMS_FLUSH, PROCESS, RESTART, Shared, Word};
 /// What the app fixed before the plugin was made: read from any thread, never written.
 struct Facts {
     extensions: HostExtensions,
-    max_message_bytes: usize,
+    max_command_bytes: usize,
     audio_rescans: Option<AudioPortsRescan>,
     note_dialects: Option<NoteDialects>,
     thread_pool: Option<Arc<dyn HostThreadPool>>,
@@ -258,7 +258,7 @@ impl HostHandle {
             notify: host.notify.clone(),
             facts: Facts {
                 extensions: host.extensions,
-                max_message_bytes: host.max_message_bytes(),
+                max_command_bytes: host.max_command_bytes(),
                 audio_rescans: host.audio_rescans,
                 note_dialects: host.note_dialects,
                 thread_pool: host.thread_pool.clone(),
@@ -669,14 +669,14 @@ fn queue_command(block: &HostBlock, make: impl FnOnce() -> Option<HostEvent>) ->
 }
 
 /// `queue_command` for a command that copies `bytes` of plugin data: refused, and counted lost, when the
-/// copy is past the host's [`Host::with_max_message_bytes`](Host::with_max_message_bytes), before `make`
+/// copy is past the host's [`Host::with_max_command_bytes`](Host::with_max_command_bytes), before `make`
 /// copies anything.
 fn queue_command_sized(
     block: &HostBlock,
     bytes: usize,
     make: impl FnOnce() -> Option<HostEvent>,
 ) -> bool {
-    if bytes > block.facts.max_message_bytes {
+    if bytes > block.facts.max_command_bytes {
         block.shared.commands_lost.add(Losses::lost(1));
         return false;
     }
@@ -703,7 +703,7 @@ unsafe extern "C" fn preset_load_on_error(
         return;
     };
     // SAFETY: the plugin passes null or NUL-terminated strings.
-    let bytes = unsafe { text_bytes(&[location, load_key, msg], block.facts.max_message_bytes) };
+    let bytes = unsafe { text_bytes(&[location, load_key, msg], block.facts.max_command_bytes) };
     queue_command_sized(block, bytes, || {
         // SAFETY: the plugin passes null or NUL-terminated strings.
         unsafe {
@@ -728,7 +728,7 @@ unsafe extern "C" fn preset_load_loaded(
         return;
     };
     // SAFETY: the plugin passes null or NUL-terminated strings.
-    let bytes = unsafe { text_bytes(&[location, load_key], block.facts.max_message_bytes) };
+    let bytes = unsafe { text_bytes(&[location, load_key], block.facts.max_command_bytes) };
     queue_command_sized(block, bytes, || {
         // SAFETY: the plugin passes null or NUL-terminated strings.
         unsafe {
@@ -955,8 +955,8 @@ unsafe extern "C" fn log(host: *const clap_host, severity: clap_log_severity, ms
         }
         // SAFETY: the plugin passes a NUL-terminated message; the scan stops at the NUL or one byte past
         // the most a record holds.
-        let bytes = unsafe { bounded_text(msg, LOG_MESSAGE_CAPACITY + 1) };
-        if bytes.len() > LOG_MESSAGE_CAPACITY {
+        let bytes = unsafe { bounded_text(msg, MAX_LOG_MESSAGE_BYTES + 1) };
+        if bytes.len() > MAX_LOG_MESSAGE_BYTES {
             // The cut need not be at a `char` boundary, so the ring is told rather than given the text.
             return shared.log.count_too_long();
         }
@@ -988,8 +988,8 @@ mod tests {
         assert_eq!(scan(text, 0), b"");
         let long = CString::new(vec![b'a'; 5000]).unwrap();
         assert_eq!(
-            scan(&long, LOG_MESSAGE_CAPACITY).len(),
-            LOG_MESSAGE_CAPACITY
+            scan(&long, MAX_LOG_MESSAGE_BYTES).len(),
+            MAX_LOG_MESSAGE_BYTES
         );
     }
 

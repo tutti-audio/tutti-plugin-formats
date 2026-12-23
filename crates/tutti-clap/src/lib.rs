@@ -436,7 +436,7 @@
 //! audio thread included, is a [`PluginLog`] (its [`LogSeverity`] and text), held per plugin until the app
 //! takes it with [`Plugin::plugin_logs`], or gets it back from [`Plugin::close`] ([`PluginClosed`]). Logging never
 //! allocates, locks or waits: the slots are allocated with the plugin ([`Host::with_log_capacity`]). One
-//! logged while they are full, or longer than [`LOG_MESSAGE_CAPACITY`], is counted lost, and a null or
+//! logged while they are full, or longer than [`MAX_LOG_MESSAGE_BYTES`], is counted lost, and a null or
 //! non-UTF-8 one refused, both in [`Counts::plugin_logs_lost`]. What a plugin logged while its
 //! [`create_plugin`](PluginFactory::create_plugin) failed is on the error ([`Error::plugin_logs`]). A plugin
 //! that is dropped takes what it still holds with it.
@@ -939,8 +939,8 @@ pub use fixedpoint::{BEATTIME_FACTOR, BeatTime, OutOfFixedRange, SECTIME_FACTOR,
 pub use host::Hover;
 pub use host::{
     DEFAULT_COMMAND_CAPACITY, DEFAULT_FLUSH_CAPACITY, DEFAULT_LOG_CAPACITY,
-    DEFAULT_MAX_MESSAGE_BYTES, Host, HostEvent, LOG_MESSAGE_CAPACITY, LogSeverity,
-    MAX_LOG_CAPACITY, Notices, PluginLog,
+    DEFAULT_MAX_COMMAND_BYTES, Host, HostEvent, LogSeverity, MAX_LOG_CAPACITY,
+    MAX_LOG_MESSAGE_BYTES, Notices, PluginLog,
 };
 pub use id::Id;
 #[cfg(feature = "unstable-drafts")]

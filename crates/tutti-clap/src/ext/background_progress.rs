@@ -11,7 +11,7 @@ use crate::thread_id;
 /// [`Plugin::progress`](crate::Plugin::progress) or
 /// [`Plugin::state_progress`](crate::Plugin::state_progress). A report replaces the one before; a
 /// message the plugin gives past the host's
-/// [`with_max_message_bytes`](crate::Host::with_max_message_bytes) is dropped with it.
+/// [`with_max_command_bytes`](crate::Host::with_max_command_bytes) is dropped with it.
 ///
 /// # Examples
 ///

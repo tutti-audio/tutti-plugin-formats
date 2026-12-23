@@ -905,7 +905,7 @@ from [`Plugin::host_events`], in order, on the main thread:
 The events share the bounded host-event queue
 ([`Host::with_command_capacity`]), and a change's name and
 delta together are bounded by
-[`Host::with_max_message_bytes`]: what either refuses is
+[`Host::with_max_command_bytes`]: what either refuses is
 counted in [`Counts::host_events_lost`].
 
 ### Errors
@@ -972,7 +972,7 @@ A plugin sends a message to its page with `clap_host_webview::send`, which arriv
 While the web view is not open and ready the plugin's `send` fails, so the app takes the events only
 while it can post them. The event queue is bounded
 ([`Host::with_command_capacity`]), and so is one message
-([`Host::with_max_message_bytes`]); what either refuses is
+([`Host::with_max_command_bytes`]); what either refuses is
 counted in [`Counts::host_events_lost`].
 
 ### Examples

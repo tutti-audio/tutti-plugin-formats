@@ -32,10 +32,10 @@ pub const DEFAULT_LOG_CAPACITY: usize = 256;
 /// The most messages [`Host::with_log_capacity`] may ask for: the ring is allocated whole.
 pub const MAX_LOG_CAPACITY: usize = 65_536;
 /// The most bytes of one `clap.log` message: a longer one is counted lost.
-pub const LOG_MESSAGE_CAPACITY: usize = 1024;
+pub const MAX_LOG_MESSAGE_BYTES: usize = 1024;
 
-/// The default most bytes of plugin data one queued command may copy: [`Host::with_max_message_bytes`], 64 KiB.
-pub const DEFAULT_MAX_MESSAGE_BYTES: usize = 64 * 1024;
+/// The default most bytes of plugin data one queued command may copy: [`Host::with_max_command_bytes`], 64 KiB.
+pub const DEFAULT_MAX_COMMAND_BYTES: usize = 64 * 1024;
 
 /// The default input-event capacity of a flush on an inactive plugin: 64 events and no raw payload bytes
 /// ([`Host::with_flush_capacity`]).
@@ -86,7 +86,7 @@ pub struct Host {
     pub(crate) notify: Option<Notify>,
     command_capacity: usize,
     log_capacity: usize,
-    max_message_bytes: usize,
+    max_command_bytes: usize,
     pub(crate) flush_capacity: EventCapacity,
     pub(crate) extensions: HostExtensions,
     pub(crate) audio_rescans: Option<AudioPortsRescan>,
@@ -135,7 +135,7 @@ impl Host {
             notify: None,
             command_capacity: DEFAULT_COMMAND_CAPACITY,
             log_capacity: DEFAULT_LOG_CAPACITY,
-            max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
+            max_command_bytes: DEFAULT_MAX_COMMAND_BYTES,
             flush_capacity: DEFAULT_FLUSH_CAPACITY,
             extensions: HostExtensions::empty(),
             audio_rescans: None,
@@ -201,7 +201,7 @@ impl Host {
 
     /// Sets how many `clap.log` messages each plugin made with this host holds until the app takes them with
     /// [`plugin_logs`](crate::Plugin::plugin_logs) (the default is [`DEFAULT_LOG_CAPACITY`]). Each is a slot of
-    /// [`LOG_MESSAGE_CAPACITY`] bytes, all allocated when the plugin is made, so that logging never allocates:
+    /// [`MAX_LOG_MESSAGE_BYTES`] bytes, all allocated when the plugin is made, so that logging never allocates:
     /// the default takes about 300 KiB a plugin. A message logged while the ring is full is lost and counted
     /// in [`plugin_logs_lost`](crate::Counts::plugin_logs_lost). Above [`MAX_LOG_CAPACITY`],
     /// [`create_plugin`](crate::PluginFactory::create_plugin) is refused.
@@ -212,12 +212,12 @@ impl Host {
     }
 
     /// Sets the most bytes of plugin data one queued command may copy (the default is
-    /// [`DEFAULT_MAX_MESSAGE_BYTES`]): a webview message, an undo change's name and delta, a preset
+    /// [`DEFAULT_MAX_COMMAND_BYTES`]): a webview message, an undo change's name and delta, a preset
     /// location's strings. A plugin call past it is refused (it answers false where CLAP lets it) and counted
     /// in [`host_events_lost`](crate::Counts::host_events_lost); nothing is copied for it.
     #[must_use]
-    pub fn with_max_message_bytes(mut self, bytes: usize) -> Host {
-        self.max_message_bytes = bytes;
+    pub fn with_max_command_bytes(mut self, bytes: usize) -> Host {
+        self.max_command_bytes = bytes;
         self
     }
 
@@ -324,8 +324,8 @@ impl Host {
         self
     }
 
-    pub(crate) fn max_message_bytes(&self) -> usize {
-        self.max_message_bytes
+    pub(crate) fn max_command_bytes(&self) -> usize {
+        self.max_command_bytes
     }
 
     pub(crate) fn log_capacity(&self) -> usize {

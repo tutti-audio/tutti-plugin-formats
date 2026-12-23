@@ -126,7 +126,7 @@ unsafe extern "C" fn progress(host: *const clap_host, progress: f64, msg: *const
         let Some(job) = block.shared.jobs.current() else {
             return;
         };
-        let cap = block.facts.max_message_bytes;
+        let cap = block.facts.max_command_bytes;
         let message = if msg.is_null() {
             None
         } else {
@@ -320,7 +320,7 @@ unsafe extern "C" fn change_made(
         0
     } else {
         // SAFETY: the plugin passes the `clap_host` it was given, and a NUL-terminated name.
-        let cap = unsafe { block(host) }.map_or(0, |block| block.facts.max_message_bytes);
+        let cap = unsafe { block(host) }.map_or(0, |block| block.facts.max_command_bytes);
         // SAFETY: as above.
         unsafe { text_bytes(&[name], cap) }.saturating_add(delta_size)
     };
