@@ -1,7 +1,10 @@
 use std::ffi::{CStr, c_char};
 use std::fmt;
 use std::marker::PhantomData;
+use std::ptr::NonNull;
 
+use clap_sys::ext::params::{CLAP_EXT_PARAMS, clap_plugin_params};
+use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_plugin_tail};
 use clap_sys::plugin::clap_plugin;
 
 use crate::plugin::PluginPtr;
@@ -156,25 +159,11 @@ impl<E> fmt::Debug for View<'_, E> {
 }
 
 impl<'a, E> View<'a, E> {
-    /// The extension the plugin gives for the first of `ids` it knows: the stable id, then the `_COMPAT` id
-    /// where the header defines one (the ABI is the same).
+    /// The extension the plugin gives for the first of `ids` it knows, asked for now.
     ///
     /// `E` is the vtable type those ids name.
     pub(crate) fn lookup(plugin: PluginPtr, ids: &[&CStr]) -> Option<Self> {
-        let get = plugin.get().get_extension?;
-        ids.iter().find_map(|id| {
-            // SAFETY: the plugin's own function with its pointer and a NUL-terminated id.
-            let ext = unsafe { get(plugin.0.as_ptr(), id.as_ptr()) }.cast::<E>();
-            // SAFETY: a non-null pointer for an id is that extension's vtable, which the plugin keeps
-            // until it is destroyed; the `&mut` borrow of the plugin handle bounds `'a`.
-            let ext = unsafe { ext.as_ref() }?;
-            Some(Self {
-                plugin,
-                ext,
-                _borrow: PhantomData,
-                _thread: PhantomData,
-            })
-        })
+        Vtable::lookup(plugin, ids).view(plugin)
     }
 
     pub(crate) fn plugin(&self) -> *const clap_plugin {
@@ -187,6 +176,68 @@ impl<'a, E> View<'a, E> {
 
     pub(crate) fn plugin_ptr(&self) -> PluginPtr {
         self.plugin
+    }
+}
+
+/// What `get_extension` answered for one extension: its vtable, or nothing.
+pub(crate) struct Vtable<E>(Option<NonNull<E>>);
+
+impl<E> Clone for Vtable<E> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<E> Copy for Vtable<E> {}
+
+// SAFETY: the vtable is the plugin's constant table of functions, which is only read; the threads its functions
+// may be called on are the business of the views made from it, which are neither `Send` nor `Sync`.
+unsafe impl<E> Send for Vtable<E> {}
+// SAFETY: as above.
+unsafe impl<E> Sync for Vtable<E> {}
+
+impl<E> Vtable<E> {
+    /// Asks for the first of `ids` the plugin knows: the stable id, then the `_COMPAT` id where the header
+    /// defines one (the ABI is the same). After `init` only.
+    pub(crate) fn lookup(plugin: PluginPtr, ids: &[&CStr]) -> Self {
+        let Some(get) = plugin.get().get_extension else {
+            return Self(None);
+        };
+        Self(ids.iter().find_map(|id| {
+            // SAFETY: the plugin's own function with its pointer and a NUL-terminated id.
+            let ext = unsafe { get(plugin.0.as_ptr(), id.as_ptr()) }.cast::<E>();
+            NonNull::new(ext.cast_mut())
+        }))
+    }
+
+    /// The view of the extension through `plugin`, the plugin that gave it.
+    pub(crate) fn view<'a>(self, plugin: PluginPtr) -> Option<View<'a, E>> {
+        // SAFETY: a non-null pointer for an id is that extension's vtable, which the plugin keeps until it is
+        // destroyed; the `&mut` borrow of the plugin handle bounds `'a`.
+        let ext = unsafe { self.0?.as_ref() };
+        Some(View {
+            plugin,
+            ext,
+            _borrow: PhantomData,
+            _thread: PhantomData,
+        })
+    }
+}
+
+/// The extensions a value read or a block asks for, looked up once, after `init`: a plugin's extensions are
+/// its for as long as it lives.
+#[derive(Clone, Copy)]
+pub(crate) struct Extensions {
+    pub(crate) params: Vtable<clap_plugin_params>,
+    pub(crate) tail: Vtable<clap_plugin_tail>,
+}
+
+impl Extensions {
+    pub(crate) fn lookup(plugin: PluginPtr) -> Self {
+        Self {
+            params: Vtable::lookup(plugin, &[CLAP_EXT_PARAMS]),
+            tail: Vtable::lookup(plugin, &[CLAP_EXT_TAIL]),
+        }
     }
 }
 

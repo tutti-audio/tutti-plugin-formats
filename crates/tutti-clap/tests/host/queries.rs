@@ -64,7 +64,30 @@ fn tail_maps_clap_frames_and_int32_max_is_unbounded() {
         assert_eq!(audio.tail().unwrap().get(), expected, "audio thread, {raw}");
     }
     lib.set_exts(ext::ALL & !ext::TAIL, 0);
-    assert!(plugin.tail().is_none(), "no extension: no answer");
+    let mut without = make(&lib.entry(), INSTRUMENT);
+    assert!(without.tail().is_none(), "no extension: no answer");
+}
+
+/// The plugin is asked for `params` and `tail` once, when it is made: its later answers change nothing, for the
+/// plugin that had them and for the one that did not.
+#[test]
+fn params_and_tail_are_looked_up_once() {
+    let (lib, mut with) = plain();
+    lib.set_exts(ext::ALL & !ext::PARAMS & !ext::TAIL, 0);
+    let mut without = make(&lib.entry(), INSTRUMENT);
+    assert!(with.params().is_some());
+    assert!(with.tail().is_some());
+    let (mut with, mut processor) = activate(with);
+    assert!(with.params().is_some());
+    assert!(with.tail().is_some());
+    {
+        let mut audio = start_here(&mut with, &mut processor, &lib);
+        assert!(audio.params().is_some());
+        assert!(audio.tail().is_some());
+    }
+    lib.set_exts(ext::ALL, 0);
+    assert!(without.params().is_none());
+    assert!(without.tail().is_none());
 }
 
 #[test]

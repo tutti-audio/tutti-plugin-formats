@@ -7,8 +7,8 @@ use std::ptr;
 
 use bitflags::bitflags;
 use clap_sys::ext::params::{
-    CLAP_EXT_PARAMS, CLAP_PARAM_CLEAR_ALL, CLAP_PARAM_CLEAR_AUTOMATIONS,
-    CLAP_PARAM_CLEAR_MODULATIONS, CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_AUTOMATABLE_PER_CHANNEL,
+    CLAP_PARAM_CLEAR_ALL, CLAP_PARAM_CLEAR_AUTOMATIONS, CLAP_PARAM_CLEAR_MODULATIONS,
+    CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_AUTOMATABLE_PER_CHANNEL,
     CLAP_PARAM_IS_AUTOMATABLE_PER_KEY, CLAP_PARAM_IS_AUTOMATABLE_PER_NOTE_ID,
     CLAP_PARAM_IS_AUTOMATABLE_PER_PORT, CLAP_PARAM_IS_BYPASS, CLAP_PARAM_IS_ENUM,
     CLAP_PARAM_IS_HIDDEN, CLAP_PARAM_IS_MODULATABLE, CLAP_PARAM_IS_MODULATABLE_PER_CHANNEL,
@@ -23,7 +23,7 @@ use tutti_param::ParamId;
 
 use crate::error::{Error, ErrorKind, static_error};
 use crate::events::{Cookie, Event, EventCapacity};
-use crate::ext::{View, Walk, field};
+use crate::ext::{View, Vtable, Walk, field};
 use crate::plugin::{Audio, Inactive, Main, PluginPtr, RoleState};
 use crate::process::{Flusher, OutEvents, flush_audio, flush_inactive};
 use crate::shared::Shared;
@@ -306,9 +306,14 @@ impl<C: Main> ExactSizeIterator for ParamInfos<'_, '_, C> {}
 impl<C: Main> FusedIterator for ParamInfos<'_, '_, C> {}
 
 impl<'a, C> PluginParams<'a, C> {
-    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared, flush: Flush<'a>) -> Option<Self> {
+    pub(crate) fn new(
+        plugin: PluginPtr,
+        table: Vtable<clap_plugin_params>,
+        shared: &'a Shared,
+        flush: Flush<'a>,
+    ) -> Option<Self> {
         Some(Self {
-            view: View::lookup(plugin, &[CLAP_EXT_PARAMS])?,
+            view: table.view(plugin)?,
             shared,
             flush,
             _context: PhantomData,

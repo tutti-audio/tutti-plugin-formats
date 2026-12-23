@@ -1,9 +1,9 @@
 use std::marker::PhantomData;
 
-use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_plugin_tail};
+use clap_sys::ext::tail::clap_plugin_tail;
 use tutti_units::{Samples, Tail};
 
-use crate::ext::View;
+use crate::ext::{View, Vtable};
 use crate::plugin::{Audio, Main, PluginPtr};
 use crate::shared::Shared;
 
@@ -55,9 +55,13 @@ pub struct PluginTail<'a, C> {
 }
 
 impl<'a, C> PluginTail<'a, C> {
-    pub(crate) fn new(plugin: PluginPtr, shared: &'a Shared) -> Option<Self> {
+    pub(crate) fn new(
+        plugin: PluginPtr,
+        table: Vtable<clap_plugin_tail>,
+        shared: &'a Shared,
+    ) -> Option<Self> {
         Some(Self {
-            view: View::lookup(plugin, &[CLAP_EXT_TAIL])?,
+            view: table.view(plugin)?,
             shared,
             _context: PhantomData,
         })

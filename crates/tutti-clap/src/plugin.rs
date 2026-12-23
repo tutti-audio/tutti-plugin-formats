@@ -32,6 +32,7 @@ use crate::callbacks::{HostHandle, MainState};
 use crate::entry::Entry;
 use crate::error::{Error, ErrorKind, Failed, static_error};
 use crate::events::EventCapacity;
+use crate::ext::Extensions;
 use crate::ext::ambisonic::PluginAmbisonic;
 use crate::ext::audio_ports::Direction;
 use crate::ext::audio_ports::PluginAudioPorts;
@@ -436,6 +437,7 @@ pub(crate) struct RoleState {
 /// One activation's audio-thread role.
 pub(crate) struct Role {
     pub(crate) plugin: PluginPtr,
+    extensions: Extensions,
     pub(crate) shared: Arc<Shared>,
     pub(crate) layout: PortLayout,
     pub(crate) min_frames: u32,
@@ -482,6 +484,7 @@ fn frame_counts(min_frames: Samples, max_frames: MaxBlock) -> Result<(usize, usi
 
 struct Inner {
     plugin: PluginPtr,
+    extensions: Extensions,
     descriptor: Descriptor,
     shared: Arc<Shared>,
     /// What the plugin logged and the app has not taken. [`Plugin::close`] reads it after the teardown.
@@ -1116,7 +1119,11 @@ impl<S: Main> Plugin<S> {
 
     /// The plugin's tail (`clap.tail`), if it has it: `None` is a plugin that says nothing about one.
     pub fn tail(&mut self) -> Option<PluginTail<'_, S>> {
-        PluginTail::new(self.inner.plugin, &self.inner.shared)
+        PluginTail::new(
+            self.inner.plugin,
+            self.inner.extensions.tail,
+            &self.inner.shared,
+        )
     }
 
     /// The plugin's render hook (`clap.render`), if it has it.
@@ -1584,6 +1591,7 @@ impl Plugin<Inactive> {
         let inner = &mut *self.inner;
         PluginParams::new(
             inner.plugin,
+            inner.extensions.params,
             &inner.shared,
             Flush::Inactive(&mut inner.flusher),
         )
@@ -1766,6 +1774,7 @@ impl Plugin<Inactive> {
         };
         Ok(Self::wrap(Box::new(Inner {
             plugin,
+            extensions: Extensions::lookup(plugin),
             descriptor,
             shared,
             logs,
@@ -1971,6 +1980,7 @@ impl Inner {
             f64: ready.f64,
             span: Span::open(self.shared.audio_totals()),
             plugin: self.plugin,
+            extensions: self.extensions,
             shared: Arc::clone(&self.shared),
             min_frames: ready.min,
             max_frames: ready.max,
@@ -2053,7 +2063,12 @@ impl Plugin<Active> {
     /// The plugin's parameters (`clap.params`), if it has them; `flush` is the audio thread's while the
     /// plugin is active ([`AudioThread::params`]).
     pub fn params(&mut self) -> Option<PluginParams<'_, Active>> {
-        PluginParams::new(self.inner.plugin, &self.inner.shared, Flush::None)
+        PluginParams::new(
+            self.inner.plugin,
+            self.inner.extensions.params,
+            &self.inner.shared,
+            Flush::None,
+        )
     }
 
     /// The plugin's latency (`clap.latency`), if it has it: `[main-thread & (being-activated | active)]`.
@@ -2886,6 +2901,7 @@ impl<'a> AudioThread<'a> {
         let state: &mut RoleState = &mut self.guard;
         PluginParams::new(
             role.plugin,
+            role.extensions.params,
             &role.shared,
             Flush::Audio {
                 capacity: role.capacity,
@@ -2896,7 +2912,11 @@ impl<'a> AudioThread<'a> {
 
     /// The plugin's tail in the audio context (`clap.tail`), if it has it: `get` is `[audio-thread]` here.
     pub fn tail(&mut self) -> Option<PluginTail<'_, Audio>> {
-        PluginTail::new(self.role.plugin, &self.role.shared)
+        PluginTail::new(
+            self.role.plugin,
+            self.role.extensions.tail,
+            &self.role.shared,
+        )
     }
 
     /// The plugin's port activation in the audio context, if it has it: `set_active` is `[audio-thread]`

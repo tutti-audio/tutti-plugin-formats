@@ -164,8 +164,8 @@ fn an_extension_the_plugin_gives_only_under_its_compat_id_is_found() {
 #[test]
 fn an_extension_the_plugin_does_not_have_is_none() {
     let lib = Lib::plain();
-    let mut plugin = make(&lib.entry(), INSTRUMENT);
     lib.set_exts(0, 0);
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
     assert!(plugin.audio_ports().is_none());
     assert!(plugin.audio_ports_config().is_none());
     assert!(plugin.note_ports().is_none());
