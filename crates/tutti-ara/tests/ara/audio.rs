@@ -433,3 +433,21 @@ fn a_reader_ref_that_says_another_shape_than_the_host_recorded_touches_no_buffer
     // The real ref still reads.
     assert!(read32(reader, 0, 2).0);
 }
+
+/// Disabling access makes the plug-in destroy its readers; one it keeps no longer reaches the app's audio.
+#[test]
+fn a_reader_the_plug_in_keeps_past_disabled_access_reads_silence() {
+    let plug = plug();
+    let (_init, mut controller) = held(&plug, &Ramp::default(), 1, 1);
+    configure(&mut controller, "keep_readers 1\n");
+    let reader = unsafe { ara_test_held_reader(0) };
+    assert!(read32(reader, 0, 4).0);
+    controller
+        .disable_samples_access(AudioSourceId::new(1))
+        .unwrap();
+    let (ok, out) = read32(reader, 0, 4);
+    assert!(!ok);
+    assert!(out.iter().all(|sample| *sample == 0.0));
+    let counts = controller.counts();
+    assert_eq!((counts.stale_refs, counts.read_failures), (1, 1));
+}

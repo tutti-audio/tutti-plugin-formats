@@ -751,14 +751,8 @@ impl Edit<'_> {
             },
         )?;
         record.pending.lock().forget(Target::Source(id));
-        // The plug-in destroys its readers before the source; one it forgot goes with the source (dropped with
-        // no lock held).
-        let leftover = record
-            .tables
-            .lock()
-            .readers
-            .drain_where(|slot| slot.source == id);
-        drop(leftover);
+        // The plug-in destroys its readers before the source; one it forgot goes with the source.
+        record.drop_readers_of(id);
         Ok(())
     }
 
@@ -1222,7 +1216,8 @@ impl DocumentController {
     /// `enableAudioSourceSamplesAccess(false)`: a synchronous call that blocks until the reads in flight have
     /// finished, and makes the plug-in destroy its readers. It aborts a running analysis and "should not be
     /// (ab-)used to simply 'pause ARA'". **It blocks the main thread**: a reader that waits on the main thread
-    /// would deadlock it.
+    /// would deadlock it. A reader the plug-in did not destroy is dropped when the call returns, and what it
+    /// reads through it later is silence, counted.
     ///
     /// # Errors
     ///
@@ -1230,6 +1225,19 @@ impl DocumentController {
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn disable_samples_access(&mut self, id: AudioSourceId) -> Result<(), Error> {
         set_access(&self.record, id, false)
+    }
+}
+
+impl Record {
+    /// Drops the readers the plug-in still has of the source `id`, the app's readers with them (with no lock
+    /// held). A later read through one is silence, counted.
+    fn drop_readers_of(&self, id: AudioSourceId) {
+        let leftover = self
+            .tables
+            .lock()
+            .readers
+            .drain_where(|slot| slot.source == id);
+        drop(leftover);
     }
 }
 
@@ -1270,6 +1278,9 @@ pub(crate) fn set_access(record: &Record, id: AudioSourceId, enable: bool) -> Re
             (Ok(()), false) | (Err(_), false) => Access::Disabled,
             (Err(_), true) => before,
         };
+    }
+    if !enable {
+        record.drop_readers_of(id);
     }
     called
 }

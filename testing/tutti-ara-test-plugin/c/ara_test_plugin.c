@@ -111,6 +111,7 @@ typedef struct {
     char missing[MAX_MISSING][64];
     size_t missing_count;
     int hold_readers;
+    int keep_readers;
     /* The companion shells' bind: 0 normal, 1 NULL, 2 an interface for a known, unassigned role, 3 no playback
        renderer interface though assigned, 4 a `structSize` below the first revision's, 5 a `structSize`
        that ends before the roles. */
@@ -428,7 +429,7 @@ static void ARA_CALL dc_enableAudioSourceSamplesAccess(ARADocumentControllerRef 
 {
     Line l = begin("enableAudioSourceSamplesAccess"); (void)c;
     f_r(&l, "ref", 1, s); f_i(&l, "enable", 1, enable != 0); emit(&l);
-    if (enable) hold_create(s); else hold_destroy(s);
+    if (enable) hold_create(s); else if (!cfg.keep_readers) hold_destroy(s);
 }
 static void ARA_CALL dc_deactivateAudioSourceForUndoHistory(ARADocumentControllerRef c, ARAAudioSourceRef s, ARABool d)
 { (void)c; Line l = begin("deactivateAudioSourceForUndoHistory"); f_r(&l, "ref", 1, s); f_i(&l, "deactivate", 1, d != 0); emit(&l); }
@@ -538,6 +539,7 @@ static void ARA_CALL dc_getPlaybackRegionHeadAndTailTime(ARADocumentControllerRe
    body first and rewinds to write the header, as a chunk-style archive does, so the host's zero-filling of the
    skipped range is visible). The body is a script, one line each:
 
+     keep_readers <0|1>               keeps them when access is disabled, against the header
      hold_readers <0|1>
      notify analysis <source serial> <state> <value>
      notify source|modification|region <serial> <has range> <start> <duration> <flags>
@@ -576,7 +578,10 @@ static void apply_line(char *line)
     int n = 0;
     if (sscanf(line, "%31s%n", word, &n) < 1) return;
     char *rest = line + n;
-    if (!strcmp(word, "hold_readers")) {
+    if (!strcmp(word, "keep_readers")) {
+        int on = 0;
+        if (sscanf(rest, "%d", &on) == 1) cfg.keep_readers = on;
+    } else if (!strcmp(word, "hold_readers")) {
         int on = 0;
         if (sscanf(rest, "%d", &on) == 1) cfg.hold_readers = on;
     } else if (!strcmp(word, "chunk_id")) {
