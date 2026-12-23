@@ -3,6 +3,7 @@
 use super::*;
 use crate::host_state::RealtimeTotals;
 use std::sync::OnceLock;
+use tutti_vst3_sys::Steinberg::tresult;
 
 /// The audio-thread half of an activated plugin: `Send` and `Sync`, holds nothing of the app's and nothing
 /// main-thread. `Sync` so the counters ([`counts`](Self::counts)) read from any thread through `&self`; the role itself is taken with `&mut self`
@@ -405,21 +406,53 @@ fn fit_error(fit: Fit) -> Error {
 fn run_process<F: Float>(
     activation: &Activation,
     state: &mut ActivationState,
-    process: Process<'_, '_, '_, F>,
+    mut block: Process<'_, '_, '_, F>,
+    flush: bool,
+) -> Result<(), Error> {
+    check_block(activation, &block, flush)?;
+    let frames = block.frames.get();
+    let layout = &activation.layout;
+    if flush {
+        fill_flush_buses(&mut state.tables);
+    } else {
+        fill_inactive_buses(layout, &mut state.tables);
+        // Outputs before inputs: an in-place input copies the pointers of its output bus.
+        if let Some(outputs) = block.audio_outputs.as_deref_mut() {
+            fill_outputs(layout, &mut state.tables, outputs, frames)?;
+        }
+        fill_inputs(layout, &mut state.tables, block.audio_inputs, frames)?;
+    }
+    fill_lists(state, &mut block)?;
+    let mut context = block_context(activation, &mut state.last_system_time, &block)?;
+    let result = call_plugin(activation, state, frames, block.prefetch, &mut context);
+    copy_results(layout, state, &mut block, flush);
+    if read(result) != Reading::Ok {
+        return Err(refusal(
+            Call::Process,
+            result,
+            "the plugin's process did not answer kResultOk",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses a block the activation cannot take, before anything is written for it. The buffers of each bus are
+/// checked as they are filled in.
+fn check_block<F: Float>(
+    activation: &Activation,
+    block: &Process<'_, '_, '_, F>,
     flush: bool,
 ) -> Result<(), Error> {
     let Process {
         frames,
         audio_inputs,
-        mut audio_outputs,
+        audio_outputs,
         in_events,
-        mut out_events,
         in_changes,
-        mut out_changes,
-        transport,
-        steady_time,
         prefetch,
-    } = process;
+        ..
+    } = block;
+    let (frames, prefetch) = (*frames, *prefetch);
     if F::WIDTH != activation.width {
         return Err(invalid("the block's sample type is not the configured one"));
     }
@@ -463,7 +496,6 @@ fn run_process<F: Float>(
             ));
         }
     }
-    let sample_rate = activation.setup.sample_rate.get();
     let layout = &activation.layout;
     if !flush {
         if audio_inputs.len() != layout.idx_in.len() {
@@ -477,142 +509,190 @@ fn run_process<F: Float>(
             ));
         }
     }
-    let tables = &mut state.tables;
-    if flush {
-        for (buf, ptrs) in tables.inputs.iter_mut().zip(tables.in_ptrs.iter_mut()) {
-            buf.numChannels = 0;
-            buf.silenceFlags = 0;
-            buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
-        }
-        for (buf, ptrs) in tables.outputs.iter_mut().zip(tables.out_ptrs.iter_mut()) {
-            buf.numChannels = 0;
-            buf.silenceFlags = 0;
-            buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
-        }
-    } else {
-        // An inactive bus is given the binding's own zeroed buffers: a shared one for inputs (marked silent),
-        // channels of its own for outputs.
-        for (i, _) in layout.active_out.iter().enumerate().filter(|(_, a)| !**a) {
-            let channels = layout.audio_out[i] as usize;
-            let ptrs = &mut tables.out_ptrs[i];
-            for (c, slot) in ptrs.iter_mut().enumerate().take(channels) {
-                *slot = tables.silent_out[i][c].as_mut_ptr().cast();
-            }
-            let buf = &mut tables.outputs[i];
-            buf.numChannels = channels as i32;
-            buf.silenceFlags = 0;
-            buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
-        }
-        for (i, _) in layout.active_in.iter().enumerate().filter(|(_, a)| !**a) {
-            let channels = layout.audio_in[i] as usize;
-            let ptrs = &mut tables.in_ptrs[i];
-            for slot in ptrs.iter_mut().take(channels) {
-                *slot = tables.silent_in.as_ptr().cast_mut().cast();
-            }
-            let buf = &mut tables.inputs[i];
-            buf.numChannels = channels as i32;
-            buf.silenceFlags = SilenceFlags::first_n(channels).bits();
-            buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
-        }
-        let mut empty: [crate::audio_buffer::AudioBufferMut<'_, F>; 0] = [];
-        let outputs: &mut [crate::audio_buffer::AudioBufferMut<'_, F>] =
-            match audio_outputs.as_deref_mut() {
-                Some(o) => o,
-                None => &mut empty,
-            };
-        for (output, &i) in outputs.iter_mut().zip(&layout.idx_out) {
-            let ptrs = &mut tables.out_ptrs[i];
-            let channels = output.planes.channels().count();
-            // A bus of no channels has no samples, so its view has no frame count to check.
-            if channels != layout.audio_out[i] as usize
-                || (channels != 0 && output.planes.frames().get() != n)
-            {
-                return Err(invalid(
-                    "an output buffer differs from its bus in channels or frames",
-                ));
-            }
-            for (c, slot) in ptrs.iter_mut().enumerate().take(channels) {
-                *slot = output.planes.plane_mut(c).as_mut_ptr().cast();
-            }
-            let buf = &mut tables.outputs[i];
-            buf.numChannels = channels as i32;
-            buf.silenceFlags = 0;
-            buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
-        }
-        for (input, &i) in audio_inputs.iter().zip(&layout.idx_in) {
-            let (channels, silence) = match input {
-                AudioInput::Buffer(b) => {
-                    let ptrs = &mut tables.in_ptrs[i];
-                    let channels = b.planes.channels().count();
-                    if channels != layout.audio_in[i] as usize
-                        || (channels != 0 && b.planes.frames().get() != n)
-                    {
-                        return Err(invalid(
-                            "an input buffer differs from its bus in channels or frames",
-                        ));
-                    }
-                    for (c, slot) in ptrs.iter_mut().enumerate().take(channels) {
-                        *slot = b.planes.plane(c).as_ptr().cast_mut().cast();
-                    }
-                    (channels, b.silence.bits())
-                }
-                AudioInput::InPlace => {
-                    let channels = layout.audio_in[i] as usize;
-                    if !layout.active_out.get(i).copied().unwrap_or(false)
-                        || layout.audio_out.get(i).copied() != Some(channels as u32)
-                    {
-                        return Err(invalid(
-                            "an in-place input needs an active output bus of the same index and width",
-                        ));
-                    }
-                    let out = &tables.out_ptrs[i];
-                    tables.in_ptrs[i][..channels].copy_from_slice(&out[..channels]);
-                    (channels, 0)
-                }
-            };
-            let buf = &mut tables.inputs[i];
-            buf.numChannels = channels as i32;
-            buf.silenceFlags = silence;
-            buf.__field0.channelBuffers32 = tables.in_ptrs[i].as_mut_ptr().cast();
-        }
+    Ok(())
+}
+
+/// A flush carries no audio: every bus is given no channels.
+fn fill_flush_buses(tables: &mut Tables) {
+    for (buf, ptrs) in tables.inputs.iter_mut().zip(tables.in_ptrs.iter_mut()) {
+        buf.numChannels = 0;
+        buf.silenceFlags = 0;
+        buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
     }
+    for (buf, ptrs) in tables.outputs.iter_mut().zip(tables.out_ptrs.iter_mut()) {
+        buf.numChannels = 0;
+        buf.silenceFlags = 0;
+        buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
+    }
+}
+
+fn fill_inactive_buses(layout: &Layout, tables: &mut Tables) {
+    // An inactive bus is given the binding's own zeroed buffers: a shared one for inputs (marked silent),
+    // channels of its own for outputs.
+    for (i, _) in layout.active_out.iter().enumerate().filter(|(_, a)| !**a) {
+        let channels = layout.audio_out[i] as usize;
+        let ptrs = &mut tables.out_ptrs[i];
+        for (c, slot) in ptrs.iter_mut().enumerate().take(channels) {
+            *slot = tables.silent_out[i][c].as_mut_ptr().cast();
+        }
+        let buf = &mut tables.outputs[i];
+        buf.numChannels = channels as i32;
+        buf.silenceFlags = 0;
+        buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
+    }
+    for (i, _) in layout.active_in.iter().enumerate().filter(|(_, a)| !**a) {
+        let channels = layout.audio_in[i] as usize;
+        let ptrs = &mut tables.in_ptrs[i];
+        for slot in ptrs.iter_mut().take(channels) {
+            *slot = tables.silent_in.as_ptr().cast_mut().cast();
+        }
+        let buf = &mut tables.inputs[i];
+        buf.numChannels = channels as i32;
+        buf.silenceFlags = SilenceFlags::first_n(channels).bits();
+        buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
+    }
+}
+
+/// Points each active output bus at the app's buffers, which the caller keeps borrowed until `process` has
+/// returned.
+fn fill_outputs<F: Float>(
+    layout: &Layout,
+    tables: &mut Tables,
+    outputs: &mut [crate::audio_buffer::AudioBufferMut<'_, F>],
+    n: usize,
+) -> Result<(), Error> {
+    for (output, &i) in outputs.iter_mut().zip(&layout.idx_out) {
+        let ptrs = &mut tables.out_ptrs[i];
+        let channels = output.planes.channels().count();
+        // A bus of no channels has no samples, so its view has no frame count to check.
+        if channels != layout.audio_out[i] as usize
+            || (channels != 0 && output.planes.frames().get() != n)
+        {
+            return Err(invalid(
+                "an output buffer differs from its bus in channels or frames",
+            ));
+        }
+        for (c, slot) in ptrs.iter_mut().enumerate().take(channels) {
+            *slot = output.planes.plane_mut(c).as_mut_ptr().cast();
+        }
+        let buf = &mut tables.outputs[i];
+        buf.numChannels = channels as i32;
+        buf.silenceFlags = 0;
+        buf.__field0.channelBuffers32 = ptrs.as_mut_ptr().cast();
+    }
+    Ok(())
+}
+
+/// Points each active input bus at the app's buffers, or at its output bus's for an in-place one, after
+/// [`fill_outputs`].
+fn fill_inputs<F: Float>(
+    layout: &Layout,
+    tables: &mut Tables,
+    audio_inputs: &[AudioInput<'_, F>],
+    n: usize,
+) -> Result<(), Error> {
+    for (input, &i) in audio_inputs.iter().zip(&layout.idx_in) {
+        let (channels, silence) = match input {
+            AudioInput::Buffer(b) => {
+                let ptrs = &mut tables.in_ptrs[i];
+                let channels = b.planes.channels().count();
+                if channels != layout.audio_in[i] as usize
+                    || (channels != 0 && b.planes.frames().get() != n)
+                {
+                    return Err(invalid(
+                        "an input buffer differs from its bus in channels or frames",
+                    ));
+                }
+                for (c, slot) in ptrs.iter_mut().enumerate().take(channels) {
+                    *slot = b.planes.plane(c).as_ptr().cast_mut().cast();
+                }
+                (channels, b.silence.bits())
+            }
+            AudioInput::InPlace => {
+                let channels = layout.audio_in[i] as usize;
+                if !layout.active_out.get(i).copied().unwrap_or(false)
+                    || layout.audio_out.get(i).copied() != Some(channels as u32)
+                {
+                    return Err(invalid(
+                        "an in-place input needs an active output bus of the same index and width",
+                    ));
+                }
+                let out = &tables.out_ptrs[i];
+                tables.in_ptrs[i][..channels].copy_from_slice(&out[..channels]);
+                (channels, 0)
+            }
+        };
+        let buf = &mut tables.inputs[i];
+        buf.numChannels = channels as i32;
+        buf.silenceFlags = silence;
+        buf.__field0.channelBuffers32 = tables.in_ptrs[i].as_mut_ptr().cast();
+    }
+    Ok(())
+}
+
+/// Writes the block's events and parameter changes into the plugin's input lists, and empties the app's
+/// output lists.
+fn fill_lists<F: Float>(
+    state: &mut ActivationState,
+    block: &mut Process<'_, '_, '_, F>,
+) -> Result<(), Error> {
     state
         .scratch
         .fill(
-            in_events.as_ref(),
-            in_changes,
-            u32::try_from(n).unwrap_or(u32::MAX),
-            out_events.is_some(),
-            out_changes.is_some(),
+            block.in_events.as_ref(),
+            block.in_changes,
+            u32::try_from(block.frames.get()).unwrap_or(u32::MAX),
+            block.out_events.is_some(),
+            block.out_changes.is_some(),
         )
         .map_err(fit_error)?;
-    if let Some(e) = out_events.as_deref_mut() {
+    if let Some(e) = block.out_events.as_deref_mut() {
         e.clear();
     }
-    if let Some(c) = out_changes.as_deref_mut() {
+    if let Some(c) = block.out_changes.as_deref_mut() {
         c.clear();
     }
+    Ok(())
+}
+
+/// The block's `ProcessContext`.
+fn block_context<F: Float>(
+    activation: &Activation,
+    last_system_time: &mut Option<i64>,
+    block: &Process<'_, '_, '_, F>,
+) -> Result<ProcessContext, Error> {
     // Strictly increasing from block to block, on the clock `IComponentHandlerSystemTime` answers; the clock is
     // not read for a plugin that does not ask for it.
     let system_time = activation.sends_system_time.then(|| {
-        let now =
-            crate::host::system_time().max(state.last_system_time.map_or(i64::MIN, |t| t + 1));
-        state.last_system_time = Some(now);
+        let now = crate::host::system_time().max(last_system_time.map_or(i64::MIN, |t| t + 1));
+        *last_system_time = Some(now);
         now
     });
-    let steady = match steady_time {
+    let steady = match block.steady_time {
         None => None,
         Some(time) => Some(
             i64::try_from(time.get()).map_err(|_| invalid("the steady time does not fit i64"))?,
         ),
     };
-    let mut context: ProcessContext = crate::events::codec::context(
-        transport.unwrap_or(&crate::events::Transport::new()),
-        sample_rate,
+    crate::events::codec::context(
+        block.transport.unwrap_or(&crate::events::Transport::new()),
+        activation.setup.sample_rate.get(),
         system_time,
         steady,
     )
-    .ok_or_else(|| invalid("the transport has a position that is not finite"))?;
+    .ok_or_else(|| invalid("the transport has a position that is not finite"))
+}
+
+/// Calls `process` over the filled tables and lists. Every pointer the plugin is given is taken here, after
+/// the last write to what it points at.
+fn call_plugin(
+    activation: &Activation,
+    state: &mut ActivationState,
+    n: usize,
+    prefetch: bool,
+    context: &mut ProcessContext,
+) -> tresult {
+    let tables = &mut state.tables;
     let mut data = ProcessData {
         processMode: if activation.setup.mode == ProcessMode::Offline {
             2
@@ -632,20 +712,30 @@ fn run_process<F: Float>(
         outputParameterChanges: state.scratch.out_changes_ptr(),
         inputEvents: state.scratch.in_events_ptr(),
         outputEvents: state.scratch.out_events_ptr(),
-        processContext: &mut context,
+        processContext: context,
     };
     state.scratch.begin();
     // SAFETY: the role is held and the plugin not gone; every pointer of `data` is valid for the call and
-    // owned by `state`, the app's buffers (borrowed for the call) or the local context.
-    let r = unsafe { activation.plugin.com().process(&mut data) };
+    // owned by `state`, the app's buffers (borrowed for the call by `run_process`) or `context`.
+    let result = unsafe { activation.plugin.com().process(&mut data) };
     state.scratch.end();
+    result
+}
+
+/// Gives the app what the plugin wrote beside the audio: the outputs' silence flags and the output lists.
+fn copy_results<F: Float>(
+    layout: &Layout,
+    state: &mut ActivationState,
+    block: &mut Process<'_, '_, '_, F>,
+    flush: bool,
+) {
     // Read back the silence flags the plugin left on the outputs.
-    if !flush && let Some(outputs) = audio_outputs.as_mut() {
-        for (output, &i) in outputs.iter_mut().zip(&activation.layout.idx_out) {
+    if !flush && let Some(outputs) = block.audio_outputs.as_mut() {
+        for (output, &i) in outputs.iter_mut().zip(&layout.idx_out) {
             output.silence = SilenceFlags::from_bits(state.tables.outputs[i].silenceFlags);
         }
     }
-    match (out_events.as_mut(), out_changes.as_mut()) {
+    match (block.out_events.as_mut(), block.out_changes.as_mut()) {
         (Some(e), Some(c)) => state.scratch.copy_out(e, c),
         (Some(e), None) => state.scratch.copy_out(
             e,
@@ -657,14 +747,6 @@ fn run_process<F: Float>(
         ),
         (None, None) => {}
     }
-    if read(r) != Reading::Ok {
-        return Err(refusal(
-            Call::Process,
-            r,
-            "the plugin's process did not answer kResultOk",
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
