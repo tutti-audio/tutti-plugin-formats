@@ -41,7 +41,7 @@ fn restore(
     filter: Option<&RestoreFilter>,
 ) -> Result<(), tutti_ara::Error> {
     let mut edit = controller.edit().unwrap();
-    edit.restore(&mut Cursor::new(bytes), pid(ARCHIVE_ID), filter)
+    edit.restore(Cursor::new(bytes), pid(ARCHIVE_ID), filter)
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn a_store_filter_reaches_the_plug_in_and_an_empty_filter_is_not_none() {
         .with_modification(MODIFICATION);
     controller.store(&mut sink, Some(&filter)).unwrap();
     controller
-        .store(&mut Cursor::new(Vec::new()), Some(&StoreFilter::new()))
+        .store(Cursor::new(Vec::new()), Some(&StoreFilter::new()))
         .unwrap();
     let stores = lines("storeObjectsToArchive");
     let size = tutti_ara_sys::implemented_size::<tutti_ara_sys::ARAStoreObjectsFilter>(
@@ -118,7 +118,7 @@ fn a_store_filter_reaches_the_plug_in_and_an_empty_filter_is_not_none() {
     // An object the controller does not hold is refused before the plug-in is reached.
     let error = controller
         .store(
-            &mut Cursor::new(Vec::new()),
+            Cursor::new(Vec::new()),
             Some(&StoreFilter::new().with_source(AudioSourceId::new(9))),
         )
         .unwrap_err();
@@ -170,22 +170,20 @@ fn a_restore_filter_maps_archived_ids_to_the_current_ones_and_its_rules_are_chec
     let mut edit = controller.edit().unwrap();
     let cursor = || Cursor::new(bytes.clone());
     edit.restore(
-        &mut cursor(),
+        cursor(),
         pid(ARCHIVE_ID),
         Some(&RestoreFilter::new().with_source(pid("s"), SOURCE)),
     )
     .unwrap();
-    edit.restore(&mut cursor(), pid(ARCHIVE_ID), Some(&alone))
+    edit.restore(cursor(), pid(ARCHIVE_ID), Some(&alone))
         .unwrap();
     edit.restore(
-        &mut cursor(),
+        cursor(),
         pid(ARCHIVE_ID),
         Some(&RestoreFilter::new().with_document_data(true)),
     )
     .unwrap();
-    let after = edit
-        .restore(&mut cursor(), pid(ARCHIVE_ID), None)
-        .unwrap_err();
+    let after = edit.restore(cursor(), pid(ARCHIVE_ID), None).unwrap_err();
     assert_eq!(after.kind(), ErrorKind::InvalidInput, "{after}");
     drop(edit);
     assert_eq!(count(), 4);
@@ -199,13 +197,13 @@ fn an_unfiltered_restore_ends_the_cycle_for_restores() {
     let bytes = archive("");
     let mut edit = controller.edit().unwrap();
     let cursor = || Cursor::new(bytes.clone());
-    edit.restore(&mut cursor(), pid(ARCHIVE_ID), None).unwrap();
+    edit.restore(cursor(), pid(ARCHIVE_ID), None).unwrap();
     for filter in [
         None,
         Some(RestoreFilter::new().with_source(pid("s"), SOURCE)),
     ] {
         let error = edit
-            .restore(&mut cursor(), pid(ARCHIVE_ID), filter.as_ref())
+            .restore(cursor(), pid(ARCHIVE_ID), filter.as_ref())
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
     }
@@ -243,9 +241,7 @@ fn a_callback_after_the_operation_is_late_and_never_reaches_the_app() {
     );
     assert_eq!(controller.counts().late_archive_calls, 4);
     // The next operation has a new generation: the old ref stays dead.
-    controller
-        .store(&mut Cursor::new(Vec::new()), None)
-        .unwrap();
+    controller.store(Cursor::new(Vec::new()), None).unwrap();
     assert_eq!(
         unsafe { ara_test_archive_write(0, stashed, 0, 1, (&raw const byte).cast()) },
         0
@@ -347,9 +343,7 @@ fn a_stream_that_panics_is_caught_and_the_controller_stays_usable() {
         assert_eq!(error.kind(), ErrorKind::Panicked, "{error}");
     }
     assert_eq!(controller.counts().panics, 1);
-    controller
-        .store(&mut Cursor::new(Vec::new()), None)
-        .unwrap();
+    controller.store(Cursor::new(Vec::new()), None).unwrap();
 }
 
 #[test]
@@ -411,9 +405,7 @@ fn a_forgotten_edit_guard_refuses_store_with_busy() {
     let plug = plug();
     let (_init, mut controller) = graph(&plug);
     std::mem::forget(controller.edit().unwrap());
-    let error = controller
-        .store(&mut Cursor::new(Vec::new()), None)
-        .unwrap_err();
+    let error = controller.store(Cursor::new(Vec::new()), None).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Busy, "{error}");
     assert_eq!(lines("storeObjectsToArchive").len(), 0);
 }
@@ -454,7 +446,7 @@ fn a_chunk_stores_with_the_ids_the_plug_in_chose_and_restores_through_the_ordina
         let mut edit = second.edit().unwrap();
         let filter = RestoreFilter::new().with_source(pid(info.persistent_id.as_str()), SOURCE);
         edit.restore(
-            &mut Cursor::new(bytes.clone()),
+            Cursor::new(bytes.clone()),
             pid(info.document_archive_id.as_str()),
             Some(&filter),
         )
@@ -478,7 +470,7 @@ fn a_chunk_of_a_plug_in_that_does_not_set_open_automatically_is_not_open() {
     let plug = plug();
     let (_init, mut controller) = graph(&plug);
     let info = controller
-        .store_audio_file_chunk(&mut Cursor::new(Vec::new()), SOURCE)
+        .store_audio_file_chunk(Cursor::new(Vec::new()), SOURCE)
         .unwrap();
     assert!(!info.open_automatically);
     assert_eq!(
@@ -499,7 +491,7 @@ fn a_chunk_is_refused_before_the_plug_in_when_the_factory_does_not_support_it() 
             .supports_storing_audio_file_chunks()
     );
     let error = controller
-        .store_audio_file_chunk(&mut Cursor::new(Vec::new()), SOURCE)
+        .store_audio_file_chunk(Cursor::new(Vec::new()), SOURCE)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
     assert!(lines("storeAudioSourceToAudioFileChunk").is_empty());
@@ -512,21 +504,21 @@ fn a_chunk_the_plug_in_refuses_or_asks_of_an_unknown_source_or_during_an_edit_is
     let plug = plug();
     let (_init, mut controller) = graph(&plug);
     let error = controller
-        .store_audio_file_chunk(&mut Cursor::new(Vec::new()), AudioSourceId::new(9))
+        .store_audio_file_chunk(Cursor::new(Vec::new()), AudioSourceId::new(9))
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
     assert!(lines("storeAudioSourceToAudioFileChunk").is_empty());
 
     configure(&mut controller, "chunk_fail 1\n");
     let error = controller
-        .store_audio_file_chunk(&mut Cursor::new(Vec::new()), SOURCE)
+        .store_audio_file_chunk(Cursor::new(Vec::new()), SOURCE)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused, "{error}");
     assert_eq!(lines("storeAudioSourceToAudioFileChunk").len(), 1);
 
     std::mem::forget(controller.edit().unwrap());
     let error = controller
-        .store_audio_file_chunk(&mut Cursor::new(Vec::new()), SOURCE)
+        .store_audio_file_chunk(Cursor::new(Vec::new()), SOURCE)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Busy, "{error}");
     assert_eq!(lines("storeAudioSourceToAudioFileChunk").len(), 1);
@@ -539,7 +531,7 @@ fn a_chunk_id_that_is_not_a_persistent_id_is_malformed() {
     // A non-ASCII byte: the script's id is read to the first space, so it is one word.
     configure(&mut controller, "chunk_id \u{e9}\n");
     let error = controller
-        .store_audio_file_chunk(&mut Cursor::new(Vec::new()), SOURCE)
+        .store_audio_file_chunk(Cursor::new(Vec::new()), SOURCE)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
 }

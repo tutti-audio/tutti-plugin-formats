@@ -179,10 +179,10 @@ Value types: ids, ranges the spec states as types, time ranges, flags and the ch
 
 Archiving: [`DocumentController::store`], [`Edit::restore`], the filters, and the host's archiving callbacks.
 
-The plug-in's archive is its state for the document; the app keeps it beside its own. The app passes the
-stream (`Read + Seek` or `Write + Seek`, and `Send`) as an argument: the plug-in may use the archive ref
-only during that call ("the lifetime is implicitly defined"), so the stream is **borrowed for the call**
-and lent to the callbacks through a `Guarded` slot. A callback that arrives after the
+The plug-in's archive is its state for the document. [`store`](DocumentController::store) writes to any
+`Write + Seek + Send` and [`restore`](Edit::restore) reads from any `Read + Seek + Send`, given by value or by
+`&mut`. The plug-in may use the archive ref only during that call ("the lifetime is implicitly defined"), so
+the stream is lent to the callbacks **for the call** through a `Guarded` slot. A callback that arrives after the
 call returned (a stashed ref) finds the slot closed, answers `kARAFalse` without touching the app and is
 counted in [`Counts::late_archive_calls`].
 
@@ -196,7 +196,7 @@ the stream busy answers `kARAFalse` and is counted in
 
 ### Failures
 
-The first failure of the stream (an `io::Error`, or a panic of the app's `read`/`write`) is kept, every later
+The first failure of the stream (an `io::Error`, or a panic of its `read` or `write`) is kept, every later
 callback answers `kARAFalse` without reaching the app, and the operation's [`Error`] carries it as its
 source ([`Io`](ErrorKind::Io), [`Panicked`](ErrorKind::Panicked)). A plug-in that answers `false` with no
 failure of the stream recorded is [`Refused`](ErrorKind::Refused): it could not decode the archive.

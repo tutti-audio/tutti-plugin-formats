@@ -94,7 +94,7 @@ enum Failure {
 }
 
 struct Core {
-    /// The app's stream, borrowed for the operation: the slot's protocol ends every use before the call returns.
+    /// The caller's stream, borrowed for the operation: the slot's protocol ends every use before the call returns.
     io: *mut dyn Io,
     failure: Option<Failure>,
 }
@@ -332,12 +332,13 @@ impl DocumentController {
     /// [`notify_model_updates`](Self::notify_model_updates) first, from the same stack frame, so the app
     /// knows what changed since the last archive.
     ///
-    /// The stream is borrowed for the call: the plug-in may write from any thread of its own meanwhile, and a
-    /// stashed archive ref is dead when the call returns.
+    /// The plug-in may write from any thread of its own while the call runs, and a stashed archive ref is dead
+    /// when it returns. `sink` is written as the plug-in writes and flushed at the end; after an error it may
+    /// hold part of an archive.
     ///
     /// The archive's positions are the stream's absolute positions from 0: the binding seeks to the plug-in's
     /// position with `SeekFrom::Start` and ignores where the stream stood when the call began, so a stream that
-    /// is to hold more than the archive is the app's to slice. A range the plug-in skips reads back as zeros.
+    /// is to hold more than the archive is the caller's to slice. A range the plug-in skips reads back as zeros.
     ///
     /// # Errors
     ///
@@ -347,7 +348,7 @@ impl DocumentController {
     /// [`Refused`](ErrorKind::Refused) when the plug-in answered `false`.
     pub fn store(
         &mut self,
-        sink: &mut (impl Write + Seek + Send),
+        mut sink: impl Write + Seek + Send,
         filter: Option<&StoreFilter>,
     ) -> Result<ArchiveInfo, Error> {
         const CALL: &str = "store the archive";
@@ -396,7 +397,10 @@ impl DocumentController {
             audioModificationRefsCount: modifications.len(),
             audioModificationRefs: array_ptr(&modifications),
         });
-        let mut io = WriteIo { sink, high: 0 };
+        let mut io = WriteIo {
+            sink: &mut sink,
+            high: 0,
+        };
         let operation = Operation::new(Mode::Write, 0, None, &mut io);
         run(record, CALL, &operation, |reference| {
             record.call(CALL, || {
@@ -434,6 +438,9 @@ impl DocumentController {
     /// file's ARA chunk to `sink`, and says which `documentArchiveID` it chose and whether the chunk opens
     /// automatically. "Archives may only be created from documents that are not being currently edited": as
     /// [`store`](Self::store), the call takes the controller `&mut`, which an [`Edit`] holds.
+    ///
+    /// `sink` is written and flushed as by [`store`](Self::store); after an error it may hold part of an
+    /// archive.
     ///
     /// The binding writes no file and no XML. `sink` receives the raw archive: the bytes of the chunk's
     /// `archiveData` element, before Base64. What the app puts in the iXML entry (`ARAAudioFileChunks.h`,
@@ -477,7 +484,7 @@ impl DocumentController {
     ///     let mut edit = controller.edit()?;
     ///     edit.create_audio_source(id, properties)?;
     ///     let filter = RestoreFilter::new().with_source(archived, id);
-    ///     edit.restore(&mut Cursor::new(data), archive_id, Some(&filter))
+    ///     edit.restore(Cursor::new(data), archive_id, Some(&filter))
     /// }
     /// # let _ = open_chunk;
     /// ```
@@ -494,7 +501,7 @@ impl DocumentController {
     /// `documentArchiveID`.
     pub fn store_audio_file_chunk(
         &mut self,
-        sink: &mut (impl Write + Seek + Send),
+        mut sink: impl Write + Seek + Send,
         source: AudioSourceId,
     ) -> Result<ChunkInfo, Error> {
         const CALL: &str = "store the audio file chunk";
@@ -520,7 +527,10 @@ impl DocumentController {
         let source_ref: sys::ARAAudioSourceRef = from_raw(plugin_ref);
         let mut archive_id: sys::ARAPersistentID = null();
         let mut open: sys::ARABool = sys::kARAFalse;
-        let mut io = WriteIo { sink, high: 0 };
+        let mut io = WriteIo {
+            sink: &mut sink,
+            high: 0,
+        };
         let operation = Operation::new(Mode::Write, 0, None, &mut io);
         run(record, CALL, &operation, |reference| {
             record.call(CALL, || {
@@ -560,7 +570,8 @@ impl DocumentController {
 }
 
 impl Edit<'_> {
-    /// `restoreObjectsFromArchive`: the plug-in reads the archive in `source` and injects the archived states
+    /// `restoreObjectsFromArchive`: the plug-in reads the archive in `source`, at the positions it asks for,
+    /// and injects the archived states
     /// into the graph the app rebuilt in this cycle. "An unarchiving session is conceptually identical to an
     /// editing session": create the model, call this (any number of times in a cycle), then end the cycle,
     /// then create and bind the plug-in instances. `archive_id` is the `documentArchiveID` stored beside the
@@ -574,6 +585,9 @@ impl Edit<'_> {
     /// as one that did, and any restore after it in the same cycle is refused, though the header allows
     /// several restores per cycle and an unfiltered archive may have none.
     ///
+    /// After an error `source` is left wherever the plug-in last read, and the plug-in may have restored part
+    /// of the archive.
+    ///
     /// # Errors
     ///
     /// [`InvalidInput`](ErrorKind::InvalidInput) when a rule of partial archives is broken (a duplicate
@@ -584,7 +598,7 @@ impl Edit<'_> {
     /// [`Refused`](ErrorKind::Refused) when the plug-in answered `false`: it could not decode the archive.
     pub fn restore(
         &mut self,
-        source: &mut (impl Read + Seek + Send),
+        mut source: impl Read + Seek + Send,
         archive_id: PersistentId<'_>,
         filter: Option<&RestoreFilter>,
     ) -> Result<(), Error> {
@@ -602,12 +616,12 @@ impl Edit<'_> {
         let prepared = filter
             .map(|filter| prepare(record, CALL, filter))
             .transpose()?;
-        let size = ReadIo(&mut *source).size().map_err(|error| {
+        let size = ReadIo(&mut source).size().map_err(|error| {
             Error::with_source(ErrorKind::Io, CALL, "the archive's size is unknown", error)
         })?;
         let document_id = CString::new(archive_id.as_str())
             .map_err(|_| Error::invalid(CALL, "the archive id has a NUL byte"))?;
-        let mut io = ReadIo(source);
+        let mut io = ReadIo(&mut source);
         let operation = Operation::new(Mode::Read, size, Some(document_id), &mut io);
         let raw_filter = prepared.as_ref().map(Prepared::raw);
         run(record, CALL, &operation, |reference| {
