@@ -38,6 +38,8 @@ pub mod ext {
     pub const HUGE_EVENT_CHANNELS: u32 = 512;
     /// `getBusArrangement` answers `kResultFalse`. Not in `ALL`.
     pub const REFUSE_ARRANGEMENTS: u32 = 1024;
+    /// The process context requirements leave out `kNeedSystemTime`. Not in `ALL`.
+    pub const NO_SYSTEM_TIME: u32 = 2048;
 }
 
 /// Bits of `tutti_test_set_fault`: answers that break a rule. All are off by default.

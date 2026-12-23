@@ -1136,7 +1136,8 @@ impl Smpte {
 /// The transport of a block (`ProcessContext`): every field is `Some` when its validity flag is set.
 ///
 /// The sample rate (the setup's) and the system time (`host::system_time`, strictly increasing from one block
-/// to the next) are the binding's: `process` fills them in, so the app cannot write a wrong one.
+/// to the next) are the binding's: `process` fills them in, so the app cannot write a wrong one. A plugin whose
+/// `IProcessContextRequirements` leaves the system time out is sent none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1881,7 +1882,7 @@ pub(crate) mod codec {
     pub(crate) fn context(
         t: &Transport,
         sample_rate: f64,
-        system_time: i64,
+        system_time: Option<i64>,
         steady_time: Option<i64>,
     ) -> Option<ProcessContext> {
         let finite = |p: Option<Beat>| p.is_none_or(|b| b.get().is_finite());
@@ -1897,7 +1898,7 @@ pub(crate) mod codec {
         flag(t.playing, sf::kPlaying as u32);
         flag(t.cycle_active, sf::kCycleActive as u32);
         flag(t.recording, sf::kRecording as u32);
-        flag(true, sf::kSystemTimeValid as u32);
+        flag(system_time.is_some(), sf::kSystemTimeValid as u32);
         flag(steady_time.is_some(), sf::kContTimeValid as u32);
         flag(
             t.project_time_music.is_some(),
@@ -1936,7 +1937,7 @@ pub(crate) mod codec {
             state,
             sampleRate: sample_rate,
             projectTimeSamples: t.project_time_samples,
-            systemTime: system_time,
+            systemTime: system_time.unwrap_or(0),
             continousTimeSamples: steady_time.unwrap_or(0),
             projectTimeMusic: t.project_time_music.map_or(0.0, Beat::get),
             barPositionMusic: t.bar_position.map_or(0.0, Beat::get),
@@ -2157,7 +2158,7 @@ mod tests {
             note(62),
             ChordMask::new(0x0FFF).unwrap(),
         ));
-        let c = context(&t, 44_100.0, 99, Some(54_321)).unwrap();
+        let c = context(&t, 44_100.0, Some(99), Some(54_321)).unwrap();
         for flag in [
             sf::kPlaying,
             sf::kCycleActive,
@@ -2200,13 +2201,13 @@ mod tests {
             let mut t = Transport::new();
             t.project_time_music = Some(Beat::new(bad));
             assert!(
-                context(&t, 48_000.0, 1, None).is_none(),
+                context(&t, 48_000.0, Some(1), None).is_none(),
                 "project time {bad}"
             );
             let mut t = Transport::new();
             t.bar_position = Some(Beat::new(bad));
             assert!(
-                context(&t, 48_000.0, 1, None).is_none(),
+                context(&t, 48_000.0, Some(1), None).is_none(),
                 "bar position {bad}"
             );
             assert!(LoopRange::new(Beat::new(bad), Beat::new(1.0)).is_none());
@@ -2232,9 +2233,9 @@ mod tests {
         let big = SignatureNumber::new(i32::MAX).unwrap();
         let mut t = Transport::new();
         t.time_signature = Some(TimeSignature::new(big, SignatureNumber::new(1).unwrap()));
-        let c = context(&t, 48_000.0, 1, Some(54_321)).unwrap();
+        let c = context(&t, 48_000.0, Some(1), Some(54_321)).unwrap();
         assert_eq!((c.timeSigNumerator, c.timeSigDenominator), (i32::MAX, 1));
-        let c = context(&Transport::new(), 48_000.0, 1, None).unwrap();
+        let c = context(&Transport::new(), 48_000.0, Some(1), None).unwrap();
         assert_eq!((c.timeSigNumerator, c.timeSigDenominator), (4, 4));
         assert_eq!(c.state & sf::kTimeSigValid as u32, 0);
     }
@@ -2253,11 +2254,14 @@ mod tests {
             rate.drop_frame = drop_frame;
             t.smpte = Some(Smpte::new(0, rate));
             assert_eq!(
-                context(&t, 48_000.0, 1, None).unwrap().frameRate.flags,
+                context(&t, 48_000.0, Some(1), None)
+                    .unwrap()
+                    .frameRate
+                    .flags,
                 flags
             );
         }
-        let c = context(&Transport::new(), 48_000.0, 1, None).unwrap();
+        let c = context(&Transport::new(), 48_000.0, Some(1), None).unwrap();
         assert_ne!(c.state & sf::kSystemTimeValid as u32, 0, "the binding's");
         let valid = [
             sf::kContTimeValid,

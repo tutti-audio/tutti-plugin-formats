@@ -222,6 +222,9 @@ pub(crate) struct Role {
     setup: ProcessSetup,
     width: FloatWidth,
     params: Box<[u32]>,
+    /// Whether a block's context carries the system time: the plugin asks for it, or says nothing of what it
+    /// asks for.
+    sends_system_time: bool,
     /// What one block's input lists hold.
     input: BlockCapacity,
     span: audio::Span,
@@ -1422,6 +1425,15 @@ impl Inner {
         Ok(())
     }
 
+    /// `getProcessContextRequirements`, `None` without the interface.
+    fn context_requirements(&self) -> Option<ContextRequirements> {
+        let p = self.component().cast::<IProcessContextRequirements>()?;
+        // SAFETY: `[UI-thread & Setup Done]`.
+        Some(ContextRequirements::from_bits_retain(unsafe {
+            p.getProcessContextRequirements()
+        }))
+    }
+
     fn latency(&self) -> Result<Latency, Error> {
         // SAFETY: `[UI-thread & Setup Done]`.
         let n = unsafe { self.processor().getLatencySamples() };
@@ -1498,6 +1510,9 @@ impl Inner {
                     .collect::<Box<[_]>>()
             })
             .collect::<Box<[_]>>();
+        let sends_system_time = self
+            .context_requirements()
+            .is_none_or(|needs| needs.contains(ContextRequirements::SYSTEM_TIME));
         // SAFETY: `[UI-thread & Setup Done]`.
         let r = unsafe { self.component().setActive(1) };
         only_ok(op, r, "the plugin refused setActive(true)")?;
@@ -1512,6 +1527,7 @@ impl Inner {
             setup: configured.setup,
             width: configured.width,
             params: params.into_boxed_slice(),
+            sends_system_time,
             input,
             span: audio::Span::open(self.shared.realtime_totals()),
             refused_events: (*scratch.refused_events).clone(),
@@ -2007,14 +2023,7 @@ impl Plugin<SetUp> {
     /// has.
     #[must_use]
     pub fn context_requirements(&self) -> Option<ContextRequirements> {
-        let p = self
-            .inner
-            .component()
-            .cast::<IProcessContextRequirements>()?;
-        // SAFETY: `[UI-thread & Setup Done]`.
-        Some(ContextRequirements::from_bits_retain(unsafe {
-            p.getProcessContextRequirements()
-        }))
+        self.inner.context_requirements()
     }
 
     /// Activates every bus the plugin flags `kDefaultActive`: policy the app opts into.

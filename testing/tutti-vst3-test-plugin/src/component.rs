@@ -579,7 +579,12 @@ impl IProcessContextRequirementsTrait for Comp {
                 lifecycle::PROCESSING,
             ],
         );
-        let v = (kNeedSystemTime | kNeedTempo | kNeedTransportState) as u32;
+        let time = if ext_on(ext::NO_SYSTEM_TIME) {
+            0
+        } else {
+            kNeedSystemTime
+        };
+        let v = (time | kNeedTempo | kNeedTransportState) as u32;
         self.info
             .rec(kind::GET_PROCESS_CONTEXT_REQUIREMENTS, 0, 0, f64::from(v));
         v

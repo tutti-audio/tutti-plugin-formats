@@ -596,10 +596,14 @@ fn run_process<F: Float>(
     if let Some(c) = out_changes.as_deref_mut() {
         c.clear();
     }
-    // Strictly increasing from block to block, on the clock `IComponentHandlerSystemTime` answers.
-    let system_time =
-        crate::host::system_time().max(state.last_system_time.map_or(i64::MIN, |t| t + 1));
-    state.last_system_time = Some(system_time);
+    // Strictly increasing from block to block, on the clock `IComponentHandlerSystemTime` answers; the clock is
+    // not read for a plugin that does not ask for it.
+    let system_time = role.sends_system_time.then(|| {
+        let now =
+            crate::host::system_time().max(state.last_system_time.map_or(i64::MIN, |t| t + 1));
+        state.last_system_time = Some(now);
+        now
+    });
     let steady = match steady_time {
         None => None,
         Some(time) => Some(

@@ -17,7 +17,9 @@ use tutti_vst3_test_plugin::{BAD_TRESULT, GAIN_CLASS, INSTRUMENT_CLASS, call, ex
 use crate::blocks::{
     self, GAIN, Io, METER, Opts, Synth, at, aux_in, main_in, point, queue, stored,
 };
-use crate::fixture::{FRAMES, Lib, Rig, call_of, capacities, make, rig, rig_with, setup};
+use crate::fixture::{
+    FRAMES, Lib, Rig, call_of, capacities, make, rig, rig_with, rig_with_exts, setup,
+};
 
 fn rate() -> f64 {
     crate::fixture::RATE
@@ -500,6 +502,27 @@ fn the_context_requirements_are_what_the_plugin_declared() {
                 | ContextRequirements::TRANSPORT_STATE
         )
     );
+}
+
+#[test]
+fn a_plugin_that_does_not_ask_for_the_system_time_is_sent_none() {
+    for (without, sent) in [(ext::NO_SYSTEM_TIME, false), (0, true)] {
+        let mut rig = rig_with_exts::<f32>(GAIN_CLASS, ext::PROCESS_CONTEXT_REQUIREMENTS | without);
+        let mut io = Io::<f32>::new(FRAMES);
+        let _ = rig.lib.records();
+        for _ in 0..3 {
+            gain_block(&mut rig, &mut io, Opts::default());
+        }
+        let contexts = rig.lib.of_kind(kind::PROCESS_CONTEXT);
+        assert_eq!(contexts.len(), 3);
+        for context in &contexts {
+            assert_eq!(context.a & (1 << 8) != 0, sent, "system time valid");
+            assert_eq!(context.b != 0, sent, "systemTime {}", context.b);
+        }
+        if sent {
+            assert!(contexts.windows(2).all(|w| w[0].b < w[1].b));
+        }
+    }
 }
 
 #[test]

@@ -52,7 +52,7 @@
 //! no audio input, audio output 0 (stereo), event input 0 "Notes" (16 channels, default active) and event
 //! output 0 "Notes Out" (16 channels). Both implement `IComponent`, `IAudioProcessor`,
 //! `IProcessContextRequirements` ([`ext::PROCESS_CONTEXT_REQUIREMENTS`]; it asks for the system time, the
-//! tempo and the transport state), `IAudioPresentationLatency` ([`ext::PRESENTATION_LATENCY`]) and
+//! tempo and the transport state; [`ext::NO_SYSTEM_TIME`] leaves the system time out), `IAudioPresentationLatency` ([`ext::PRESENTATION_LATENCY`]) and
 //! `IConnectionPoint` ([`ext::CONNECTION_POINT`], on by default). `setBusArrangements` accepts mono and
 //! stereo for each bus (and `kEmpty` under [`ext::EMPTY_ARRANGEMENTS`]) and answers `kResultFalse` and keeps its
 //! own arrangement for anything else.
