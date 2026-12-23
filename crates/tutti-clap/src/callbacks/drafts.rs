@@ -46,8 +46,8 @@ use crate::ext::triggers::TriggerClear;
 use crate::ext::undo::{Delta, UndoEvent};
 use crate::ext::write_field;
 use crate::host::{Changed, HostEvent, HostExtensions};
+use crate::host_state::{FLUSH_EVENTS, Shared, Word};
 use crate::id::Id;
-use crate::shared::{FLUSH_EVENTS, Shared, Word};
 
 /// The extension a draft id names, or null: the binding offers each only when the app took its duty.
 pub(super) fn extension(block: &HostBlock, id: &CStr) -> *const c_void {

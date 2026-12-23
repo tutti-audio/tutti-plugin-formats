@@ -6,8 +6,8 @@ use clap_sys::ext::draft::webview::{CLAP_EXT_WEBVIEW, clap_plugin_webview};
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
+use crate::host_state::Shared;
 use crate::plugin::{Main, PluginPtr};
-use crate::shared::Shared;
 use crate::stream::OutStream;
 
 /// The plugin's webview (`clap_plugin_webview`); the module page has the how-to. Every call is

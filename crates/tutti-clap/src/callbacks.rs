@@ -68,8 +68,8 @@ use crate::ext::track_info::StoredTrackInfo;
 use crate::host::{
     Changed, Host, HostEvent, HostExtensions, LogSeverity, MAX_LOG_MESSAGE_BYTES, Notify,
 };
+use crate::host_state::{PARAMS_FLUSH, PROCESS, RESTART, Shared, Word};
 use crate::id::Id;
-use crate::shared::{PARAMS_FLUSH, PROCESS, RESTART, Shared, Word};
 
 /// What the app fixed before the plugin was made: read from any thread, never written.
 struct Facts {

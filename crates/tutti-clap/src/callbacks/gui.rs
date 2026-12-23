@@ -8,7 +8,7 @@ use clap_sys::host::clap_host;
 use super::{HostBlock, app_trait, block, raise_bits, wake};
 use crate::ext::gui::GuiSize;
 use crate::host::Changed;
-use crate::shared::{GUI_FLOATING, Word};
+use crate::host_state::{GUI_FLOATING, Word};
 
 pub(super) static GUI: clap_host_gui = clap_host_gui {
     resize_hints_changed: Some(resize_hints_changed),

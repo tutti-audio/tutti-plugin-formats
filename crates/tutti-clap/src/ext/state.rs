@@ -6,8 +6,8 @@ use clap_sys::ext::state::{CLAP_EXT_STATE, clap_plugin_state};
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
+use crate::host_state::Shared;
 use crate::plugin::{Main, PluginPtr};
-use crate::shared::Shared;
 use crate::stream::{InStream, OutStream};
 
 /// The plugin's state hook (`clap_plugin_state`): [`save`](Self::save) and [`load`](Self::load), both

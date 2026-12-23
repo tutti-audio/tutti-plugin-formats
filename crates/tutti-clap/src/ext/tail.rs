@@ -4,8 +4,8 @@ use clap_sys::ext::tail::clap_plugin_tail;
 use tutti_units::{Samples, Tail};
 
 use crate::ext::{View, Vtable};
+use crate::host_state::Shared;
 use crate::plugin::{Audio, Main, PluginPtr};
-use crate::shared::Shared;
 
 /// The [`Tail`] CLAP's frame count stands for: 0 is no tail, "any value greater or equal to `INT32_MAX`
 /// implies infinite tail" (tail.h) is [`Tail::Unbounded`], anything else is that many frames.

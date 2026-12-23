@@ -12,8 +12,8 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
+use crate::host_state::{GUI_EMBEDDED, GUI_FLOATING, GUI_NONE, Shared};
 use crate::plugin::{InstanceId, Main, PluginPtr};
-use crate::shared::{GUI_EMBEDDED, GUI_FLOATING, GUI_NONE, Shared};
 
 /// The windowing API a gui is made for (`CLAP_WINDOW_API_*`).
 ///

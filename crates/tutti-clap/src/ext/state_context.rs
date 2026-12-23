@@ -9,8 +9,8 @@ use clap_sys::ext::state_context::{
 
 use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::View;
+use crate::host_state::Shared;
 use crate::plugin::{Main, PluginPtr};
-use crate::shared::Shared;
 use crate::stream::{InStream, OutStream};
 
 /// What a state is saved or loaded for (`clap_plugin_state_context_type`).

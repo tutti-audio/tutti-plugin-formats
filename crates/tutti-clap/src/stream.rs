@@ -20,7 +20,7 @@ use tutti_rt_main_thread::current_thread_id;
 use tutti_rt_panic::{Fuse, Fused};
 
 use crate::error::{Error, ErrorKind};
-use crate::shared::Shared;
+use crate::host_state::Shared;
 
 /// What a panic in the app's `Write` or `Read` said.
 #[derive(Debug)]

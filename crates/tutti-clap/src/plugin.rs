@@ -60,11 +60,11 @@ use crate::ext::timer_support::{PluginTimerSupport, Timers};
 use crate::ext::track_info::{PluginTrackInfo, TrackInfo};
 use crate::ext::voice_info::PluginVoiceInfo;
 use crate::host::{Host, HostEvent, MAX_LOG_CAPACITY, Notices, PluginLog};
+use crate::host_state::Shared;
 use crate::id::Id;
 use crate::logs::Logs;
 use crate::port_activation::ActiveFlags;
 use crate::process::{Flusher, Scratch, run_process};
-use crate::shared::Shared;
 use crate::version::Version;
 use tutti_buffers::{Float, FloatWidth};
 

@@ -18,9 +18,9 @@ use tutti_param::ParamId;
 
 use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::View;
+use crate::host_state::Shared;
 use crate::id::Id;
 use crate::plugin::{InstanceId, Main, PluginPtr};
-use crate::shared::Shared;
 
 /// What a context menu is for: the plugin as a whole, or one parameter. A plugin that names no target (CLAP's
 /// null target, "assume global context") names [`Global`](Self::Global).

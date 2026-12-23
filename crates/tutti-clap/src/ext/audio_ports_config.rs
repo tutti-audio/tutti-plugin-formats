@@ -14,9 +14,9 @@ use tutti_buffers::ChannelCount;
 use crate::error::{Error, ErrorKind};
 use crate::ext::audio_ports::{AudioPortInfo, Direction, EMPTY_INFO, PortType};
 use crate::ext::{View, Walk, field};
+use crate::host_state::Shared;
 use crate::id::Id;
 use crate::plugin::{Inactive, Main, PluginPtr};
-use crate::shared::Shared;
 
 /// The main input or output of a configuration: its channel count and port type.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

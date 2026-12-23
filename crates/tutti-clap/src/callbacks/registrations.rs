@@ -12,8 +12,8 @@ use clap_sys::id::clap_id;
 use super::{block, raise_bits, try_main_state};
 use crate::ext::timer_support::Timer;
 use crate::host::Changed;
+use crate::host_state::Word;
 use crate::id::Id;
-use crate::shared::Word;
 
 pub(super) static TIMER_SUPPORT: clap_host_timer_support = clap_host_timer_support {
     register_timer: Some(register_timer),

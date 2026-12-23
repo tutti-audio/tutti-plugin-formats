@@ -6,8 +6,8 @@ use clap_sys::ext::draft::gain_adjustment_metering::{
 use tutti_units::Db;
 
 use crate::ext::View;
+use crate::host_state::Shared;
 use crate::plugin::{Audio, PluginPtr};
-use crate::shared::Shared;
 
 /// The plugin's gain-adjustment meter (`clap_plugin_gain_adjustment_metering`); it exists in the [`Audio`]
 /// context only.

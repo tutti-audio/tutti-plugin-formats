@@ -12,8 +12,8 @@ use clap_sys::factory::preset_discovery::{
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
+use crate::host_state::Shared;
 use crate::plugin::{Main, PluginPtr};
-use crate::shared::Shared;
 
 /// Where a preset is (`clap_preset_discovery_location_kind` and its location string), borrowed.
 ///

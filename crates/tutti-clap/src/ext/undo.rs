@@ -10,9 +10,9 @@ use clap_sys::ext::draft::undo::{
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::View;
+use crate::host_state::Shared;
 use crate::id::Id;
 use crate::plugin::{Main, PluginPtr};
-use crate::shared::Shared;
 
 /// A change's delta (`change_made`'s `delta` and `delta_can_undo`): the bytes the app keeps with the undo
 /// step and gives back to [`PluginUndoDelta::undo`] or [`redo`](PluginUndoDelta::redo).

@@ -9,8 +9,8 @@ use crate::error::{Error, ErrorKind};
 use crate::ext::View;
 use crate::ext::audio_ports::{Direction, PortType};
 use crate::ext::configurable_audio_ports::{ConfigurationRequest, PortDetails, build};
+use crate::host_state::Shared;
 use crate::plugin::{Inactive, Main, PluginPtr};
-use crate::shared::Shared;
 
 /// The plugin's extensible audio ports (`clap_plugin_extensible_audio_ports`); the module page has the
 /// how-to.

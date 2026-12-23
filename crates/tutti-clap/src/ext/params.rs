@@ -24,9 +24,9 @@ use tutti_param::ParamId;
 use crate::error::{Error, ErrorKind, static_error};
 use crate::events::{Cookie, Event, EventCapacity};
 use crate::ext::{View, Vtable, Walk, field};
+use crate::host_state::Shared;
 use crate::plugin::{Audio, Inactive, Main, PluginPtr, RoleState};
 use crate::process::{Flusher, OutEvents, flush_audio, flush_inactive};
-use crate::shared::Shared;
 use crate::string_sizes::CLAP_NAME_SIZE;
 
 bitflags! {

@@ -18,8 +18,8 @@ use clap_sys::ext::draft::mini_curve_display::{
 use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::Indices;
 use crate::ext::View;
+use crate::host_state::Shared;
 use crate::plugin::{Main, PluginPtr};
-use crate::shared::Shared;
 
 /// What a curve shows (`clap_mini_curve_display_curve_kind`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

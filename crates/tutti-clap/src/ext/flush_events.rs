@@ -8,9 +8,9 @@ use crate::error::{Error, ErrorKind, static_error};
 use crate::events::Event;
 use crate::ext::View;
 use crate::ext::params::Flush;
+use crate::host_state::Shared;
 use crate::plugin::{Audio, Inactive, PluginPtr};
 use crate::process::{OutEvents, flush_audio, flush_inactive};
-use crate::shared::Shared;
 
 /// The plugin's event flush (`clap_plugin_flush_events`); the module page has the how-to.
 ///

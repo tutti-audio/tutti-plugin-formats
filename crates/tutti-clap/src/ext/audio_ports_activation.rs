@@ -8,9 +8,9 @@ use clap_sys::ext::audio_ports_activation::{
 use crate::error::{Error, ErrorKind, UnknownValue, static_error};
 use crate::ext::View;
 use crate::ext::audio_ports::Direction;
+use crate::host_state::Shared;
 use crate::plugin::{Audio, Inactive, PluginPtr, PortLayout};
 use crate::port_activation::ActiveFlags;
-use crate::shared::Shared;
 
 /// The sample size the host will give a port (`sample_size`: CLAP's 0, 32 and 64).
 ///

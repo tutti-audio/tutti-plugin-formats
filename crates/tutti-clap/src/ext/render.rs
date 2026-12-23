@@ -7,8 +7,8 @@ use clap_sys::ext::render::{
 
 use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::View;
+use crate::host_state::Shared;
 use crate::plugin::{Main, PluginPtr};
-use crate::shared::Shared;
 
 /// How a plugin is rendered (`clap_plugin_render_mode`).
 ///

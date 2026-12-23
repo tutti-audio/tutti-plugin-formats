@@ -8,8 +8,8 @@ use clap_sys::host::clap_host;
 use super::block;
 use crate::completion::Completion;
 use crate::ext::thread_pool::PluginThreadPool;
+use crate::host_state::Shared;
 use crate::plugin::PluginPtr;
-use crate::shared::Shared;
 
 pub(super) static THREAD_POOL: clap_host_thread_pool = clap_host_thread_pool {
     request_exec: Some(request_exec),

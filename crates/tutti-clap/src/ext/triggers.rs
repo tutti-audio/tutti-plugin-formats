@@ -15,9 +15,9 @@ use crate::error::{Error, ErrorKind};
 use crate::events::{Cookie, DecodeError, NoteAddress, RawEvent};
 use crate::ext::Indices;
 use crate::ext::{View, field};
+use crate::host_state::Shared;
 use crate::id::Id;
 use crate::plugin::{Main, PluginPtr};
-use crate::shared::Shared;
 
 bitflags! {
     /// A trigger's flags (`clap_trigger_info_flags`).

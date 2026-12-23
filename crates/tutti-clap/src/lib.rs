@@ -805,10 +805,10 @@ mod codec;
 mod completion;
 mod cookie_epoch;
 mod error;
+mod host_state;
 mod logs;
 mod notifier;
 mod role_token;
-mod shared;
 mod stream;
 
 mod audio_buffer;

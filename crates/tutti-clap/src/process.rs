@@ -24,9 +24,9 @@ use crate::codec::{self, CookieKey, Decoded, Fault, InScratch};
 use crate::error::{Error, ErrorKind, static_error};
 use crate::events::{Event, EventBody, EventCapacity, EventFlags, PortIndex, Transport};
 use crate::ext::audio_ports::Direction;
+use crate::host_state::Shared;
 use crate::plugin::{PluginPtr, PortDecl, PortLayout, Role, RoleState};
 use crate::port_activation::ActiveFlags;
-use crate::shared::Shared;
 
 /// What `process` returned (`CLAP_PROCESS_*`); `CLAP_PROCESS_ERROR` is an `Err`.
 ///

@@ -7,8 +7,8 @@ use clap_sys::plugin::clap_plugin;
 
 use crate::error::{Error, ErrorKind};
 use crate::ext::background_progress::Job;
+use crate::host_state::Shared;
 use crate::plugin::{PluginPtr, Ready, Role};
-use crate::shared::Shared;
 
 /// What a transition job's call came to.
 #[allow(

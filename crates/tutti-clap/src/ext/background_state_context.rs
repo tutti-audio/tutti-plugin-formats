@@ -8,8 +8,8 @@ use clap_sys::stream::{clap_istream, clap_ostream};
 use crate::error::{Error, ErrorKind};
 use crate::ext::background_progress::Job;
 use crate::ext::state_context::StateContext;
+use crate::host_state::Shared;
 use crate::plugin::PluginPtr;
-use crate::shared::Shared;
 use crate::stream::{InStream, OutStream};
 
 pub(crate) type SaveFn = unsafe extern "C" fn(*const clap_plugin, *const clap_ostream, u32) -> bool;

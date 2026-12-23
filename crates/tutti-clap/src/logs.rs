@@ -10,7 +10,7 @@ use tutti_rt_log::{Receiver, Sender};
 use tutti_units::Losses;
 
 use crate::host::{LogSeverity, MAX_LOG_MESSAGE_BYTES, PluginLog};
-use crate::shared::Shared;
+use crate::host_state::Shared;
 
 /// The end of a plugin's log ring its callbacks send into.
 pub(crate) type LogSender = Sender<LogSeverity, MAX_LOG_MESSAGE_BYTES>;
