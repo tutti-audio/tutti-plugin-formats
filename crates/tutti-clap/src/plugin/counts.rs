@@ -1,6 +1,6 @@
 //! What a plugin and its processor counted.
 
-use super::{Plugin, Role, State};
+use super::{Activation, Plugin, State};
 use std::sync::OnceLock;
 use tutti_rt_metrics::Counter;
 use tutti_units::Losses;
@@ -88,7 +88,7 @@ impl Span {
     }
 }
 
-impl Role {
+impl Activation {
     pub(super) fn counts(&self, refused: &Counter<Losses>) -> ProcessorCounts {
         let [wrong_thread_calls, panics] = self.span.within(self.host_state.audio_totals());
         ProcessorCounts {

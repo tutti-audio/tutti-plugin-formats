@@ -25,7 +25,7 @@ use crate::error::{Error, ErrorKind, static_error};
 use crate::events::{Event, EventBody, EventCapacity, EventFlags, PortIndex, Transport};
 use crate::ext::audio_ports::Direction;
 use crate::host_state::HostState;
-use crate::plugin::{PluginPtr, PortDecl, PortLayout, Role, RoleState};
+use crate::plugin::{Activation, ActivationState, PluginPtr, PortDecl, PortLayout};
 use crate::port_activation::ActiveFlags;
 
 /// What `process` returned (`CLAP_PROCESS_*`); `CLAP_PROCESS_ERROR` is an `Err`.
@@ -727,11 +727,11 @@ fn write_buffer(
 
 /// One `process` call, as `Processing::process` documents it.
 pub(crate) fn run_process<F: Float>(
-    role: &Role,
-    guard: &mut MutexGuard<'_, RoleState>,
+    activation: &Activation,
+    guard: &mut MutexGuard<'_, ActivationState>,
     process: Process<'_, '_, '_, F>,
 ) -> Result<ProcessStatus, Error> {
-    let state: &mut RoleState = guard;
+    let state: &mut ActivationState = guard;
     let Process {
         frames,
         steady_time,
@@ -741,11 +741,11 @@ pub(crate) fn run_process<F: Float>(
         in_events,
         out_events,
     } = process;
-    let layout = &role.layout;
+    let layout = &activation.layout;
     let outputs: &mut [AudioBufferMut<'_, F>] = outputs.unwrap_or_default();
     let events = in_events.unwrap_or_default();
     let steady = check_block::<F>(
-        role,
+        activation,
         state,
         frames,
         steady_time,
@@ -753,11 +753,11 @@ pub(crate) fn run_process<F: Float>(
         outputs.len(),
         in_events.is_some().then(|| events.frames()),
     )?;
-    let key = role.host_state.cookie_key();
+    let key = activation.host_state.cookie_key();
     state
         .scratch
         .events
-        .fill(&events, role.capacity, key)
+        .fill(&events, activation.capacity, key)
         .map_err(|fault| fault_error!("process a block", fault))?;
 
     state
@@ -773,7 +773,11 @@ pub(crate) fn run_process<F: Float>(
     // SAFETY: the callers hold the role with the plugin processing. The three steps above wrote the scratch
     // for this block; it points into `inputs`, `outputs` and the scratch, none of which is touched or dropped
     // before the call returns.
-    let status = unsafe { call_plugin(role, state, frames, steady, transport, out_events, key)? };
+    let status = unsafe {
+        call_plugin(
+            activation, state, frames, steady, transport, out_events, key,
+        )?
+    };
     report_constant_masks(&state.scratch, &state.ports, outputs);
     read_status(status)
 }
@@ -781,8 +785,8 @@ pub(crate) fn run_process<F: Float>(
 /// The block checks that need no buffer: the frames, the number of buffers, the sample width, the steady time
 /// and the input events' length. Answers the steady time to give the plugin, as CLAP's `i64` and as given.
 fn check_block<F: Float>(
-    role: &Role,
-    state: &RoleState,
+    activation: &Activation,
+    state: &ActivationState,
     frames: Samples,
     steady_time: Option<Frame>,
     input_buffers: usize,
@@ -790,7 +794,7 @@ fn check_block<F: Float>(
     event_frames: Option<Samples>,
 ) -> Result<Option<(i64, u64)>, Error> {
     let n = frames.get();
-    if n < role.min_frames as usize || n > role.max_frames as usize {
+    if n < activation.min_frames as usize || n > activation.max_frames as usize {
         return Err(process_error!(
             ErrorKind::InvalidInput,
             "frames is outside the activated range"
@@ -805,7 +809,7 @@ fn check_block<F: Float>(
             "the audio buffers differ in number from the active ports"
         ));
     }
-    if F::WIDTH == FloatWidth::F64 && !role.f64 {
+    if F::WIDTH == FloatWidth::F64 && !activation.f64 {
         return Err(process_error!(
             ErrorKind::InvalidInput,
             "a 64-bit block in an activation for 32-bit audio"
@@ -1029,8 +1033,8 @@ impl Scratch {
 /// The calling thread holds the role and the plugin is processing. The C buffers in the scratch were written
 /// for this block, and what they point at is alive and not otherwise used until this returns.
 unsafe fn call_plugin(
-    role: &Role,
-    state: &mut RoleState,
+    activation: &Activation,
+    state: &mut ActivationState,
     frames: Samples,
     steady: Option<(i64, u64)>,
     transport: Option<&Transport>,
@@ -1039,7 +1043,7 @@ unsafe fn call_plugin(
 ) -> Result<clap_process_status, Error> {
     let n = frames.get();
     let scratch = &mut state.scratch;
-    let in_list = InList::new(&role.host_state, &scratch.events);
+    let in_list = InList::new(&activation.host_state, &scratch.events);
     let in_c = in_list.as_clap();
     let mut fallback;
     let out = match out_events {
@@ -1051,7 +1055,7 @@ unsafe fn call_plugin(
     };
     out.begin(n as u32);
     let out_list = OutList {
-        host_state: ptr::from_ref(&*role.host_state),
+        host_state: ptr::from_ref(&*activation.host_state),
         events: ptr::from_mut(out),
         refused: ptr::from_mut(&mut state.refused),
         key,
@@ -1080,16 +1084,20 @@ unsafe fn call_plugin(
     if let Some((_, time)) = steady {
         state.next_steady = Some(time + n as u64);
     }
-    let plugin = role.plugin;
+    let plugin = activation.plugin;
     let Some(call) = plugin.get().process else {
         return Err(process_error!(
             ErrorKind::Malformed,
             "the plugin has no process"
         ));
     };
-    role.host_state.threads.processing.enter(plugin.0.as_ptr());
+    activation
+        .host_state
+        .threads
+        .processing
+        .enter(plugin.0.as_ptr());
     #[cfg(feature = "unstable-drafts")]
-    let scope = crate::call_scope::CallScope::enter(role.host_state.id);
+    let scope = crate::call_scope::CallScope::enter(activation.host_state.id);
     // SAFETY: the plugin's own `process`, `[audio-thread & active & processing]`: by the caller's contract
     // this thread holds the role and the plugin is processing. Every pointer in `c_process` names data that
     // lives until the call returns: the scratch tables point into the caller's buffers (the caller's
@@ -1097,7 +1105,7 @@ unsafe fn call_plugin(
     let status = unsafe { call(plugin.0.as_ptr(), &raw const c_process) };
     #[cfg(feature = "unstable-drafts")]
     drop(scope);
-    role.host_state.threads.processing.leave();
+    activation.host_state.threads.processing.leave();
     Ok(status)
 }
 
@@ -1245,7 +1253,7 @@ pub(crate) fn flush_audio(
     flush: FlushFn,
     host_state: &HostState,
     capacity: EventCapacity,
-    state: &mut RoleState,
+    state: &mut ActivationState,
     input: Events<'_, Event<'_>>,
     output: &mut OutEvents,
 ) -> Result<(), Error> {

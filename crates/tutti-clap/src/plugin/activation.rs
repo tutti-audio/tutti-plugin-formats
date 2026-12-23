@@ -13,8 +13,8 @@ use tutti_rt_main_thread::MainThreadCell;
 use tutti_rt_metrics::CounterWriter;
 use tutti_units::Losses;
 
-/// The audio-thread role's state, behind the role's lock.
-pub(crate) struct RoleState {
+/// What the holder of the audio-thread role reads and writes, behind the role's lock.
+pub(crate) struct ActivationState {
     pub(crate) gone: bool,
     pub(crate) processing: bool,
     /// The least steady time the next block may set.
@@ -24,8 +24,8 @@ pub(crate) struct RoleState {
     pub(crate) refused: CounterWriter<Losses>,
 }
 
-/// One activation's audio-thread role.
-pub(crate) struct Role {
+/// The audio-thread half of one activation.
+pub(crate) struct Activation {
     pub(crate) plugin: PluginPtr,
     pub(super) extensions: Extensions,
     pub(crate) host_state: Arc<HostState>,
@@ -38,7 +38,7 @@ pub(crate) struct Role {
     /// Whether the activation is for 64-bit blocks: every active port takes them.
     pub(crate) f64: bool,
     pub(crate) span: Span,
-    pub(crate) state: Mutex<RoleState>,
+    pub(crate) state: Mutex<ActivationState>,
     /// A plugin dropped on its own thread while that thread holds the role through `enter_on_main_thread`, until the
     /// `AudioThread` that holds it ends.
     pub(super) parked: MainThreadCell<Box<Inner>>,

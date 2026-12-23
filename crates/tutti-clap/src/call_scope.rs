@@ -61,7 +61,7 @@ impl Drop for CallScope {
         let mine = SCOPE.with(|cell| cell.replace(outer));
         if let Some((pool, slot)) = mine.claim {
             // SAFETY: the pool outlives the call: the claim was made from the pool of the instance's
-            // `HostState`, which the plugin's `Role` holds for as long as it can call.
+            // `HostState`, which the plugin's `Activation` holds for as long as it can call.
             unsafe { &*pool }.release(slot);
         }
     }

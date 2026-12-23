@@ -25,7 +25,7 @@ use crate::error::{Error, ErrorKind, static_error};
 use crate::events::{Cookie, Event, EventCapacity};
 use crate::ext::{View, Vtable, Walk, field};
 use crate::host_state::HostState;
-use crate::plugin::{Audio, Inactive, Main, PluginPtr, RoleState};
+use crate::plugin::{ActivationState, Audio, Inactive, Main, PluginPtr};
 use crate::process::{Flusher, OutEvents, flush_audio, flush_inactive};
 use crate::string_sizes::CLAP_NAME_SIZE;
 
@@ -220,7 +220,7 @@ pub(crate) enum Flush<'a> {
     Inactive(&'a mut Flusher),
     Audio {
         capacity: EventCapacity,
-        state: &'a mut RoleState,
+        state: &'a mut ActivationState,
     },
 }
 

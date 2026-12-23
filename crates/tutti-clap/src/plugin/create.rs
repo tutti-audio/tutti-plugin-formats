@@ -166,7 +166,7 @@ impl Plugin<Inactive> {
             descriptor,
             host_state,
             logs,
-            role: None,
+            activation: None,
             flusher,
             flush_refused,
             gui: GuiSlot::default(),

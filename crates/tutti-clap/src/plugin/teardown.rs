@@ -1,6 +1,6 @@
 //! The ends of a plugin's life: deactivation, close and drop, in CLAP's order.
 
-use super::{Active, Inactive, Inner, Plugin, RoleState, State};
+use super::{ActivationState, Active, Inactive, Inner, Plugin, State};
 use crate::error::{Error, ErrorKind, Failed};
 use crate::host::PluginLog;
 use std::any::Any;
@@ -24,9 +24,9 @@ impl Inner {
     fn deactivate(
         &mut self,
         wait: bool,
-        held: Option<MutexGuard<'_, RoleState>>,
+        held: Option<MutexGuard<'_, ActivationState>>,
     ) -> Result<(), Error> {
-        let Some(role) = self.role.clone() else {
+        let Some(activation) = self.activation.clone() else {
             return Ok(());
         };
         let busy = || {
@@ -42,8 +42,8 @@ impl Inner {
         }
         let mut state = match held {
             Some(held) => held,
-            None if wait => role.state.lock(),
-            None => role.state.try_lock().ok_or_else(busy)?,
+            None if wait => activation.state.lock(),
+            None => activation.state.try_lock().ok_or_else(busy)?,
         };
         // `gone` first: no `enter` gets in from here on. The role is held only to stop processing, which is
         // `[audio-thread]`; the plugin's `deactivate` is `[main-thread & active]` and runs with none held.
@@ -59,7 +59,7 @@ impl Inner {
             state.processing = false;
             self.host_state.threads.release();
         }
-        role.span.close(self.host_state.audio_totals());
+        activation.span.close(self.host_state.audio_totals());
         drop(state);
         #[cfg(feature = "unstable-drafts")]
         self.host_state.drafts.release_scratch();
@@ -67,7 +67,7 @@ impl Inner {
             // SAFETY: the plugin's own call, `[main-thread & active]`, with the role released.
             unsafe { deactivate(plugin) };
         }
-        self.role = None;
+        self.activation = None;
         Ok(())
     }
 
@@ -143,7 +143,7 @@ impl Inner {
                 }
             }
             Some(Outcome::Activated(Err(_))) => self.host_state.drafts.release_scratch(),
-            Some(Outcome::Deactivated(Ok(()))) => self.role = None,
+            Some(Outcome::Deactivated(Ok(()))) => self.activation = None,
             _ => {}
         }
         true
@@ -154,26 +154,26 @@ impl Inner {
         // Without waiting, the role's lock is taken here and kept until the plugin is deactivated, so no
         // other thread can enter between this probe and the deactivation: everything that can refuse is
         // probed before anything is destroyed.
-        let role = self.role.clone();
+        let activation = self.activation.clone();
         let mut held = None;
-        if !wait && let Some(role) = &role {
+        if !wait && let Some(activation) = &activation {
             if self.host_state.threads.holds_via_enter() {
                 return Err(self);
             }
-            match role.state.try_lock() {
+            match activation.state.try_lock() {
                 Some(guard) => held = Some(guard),
                 None => return Err(self),
             }
         }
-        if wait && self.role.is_some() && self.host_state.threads.holds_via_enter() {
+        if wait && self.activation.is_some() && self.host_state.threads.holds_via_enter() {
             // This thread holds the role through `enter_on_main_thread` and the plugin was taken out of the `&mut Plugin`
             // that came with it (`mem::replace`, `mem::swap`): waiting for the role could never end, and
             // destroying the instance under a live `AudioThread` would be a use after free. The teardown is
             // deferred to the end of that `AudioThread`, which runs on this thread. An `AudioThread` that
             // was forgotten (`mem::forget`) never ends: the plugin then stays parked, leaked.
-            let role = self.role.clone();
-            if let Some(role) = role
-                && let Err(inner) = role.parked.set(self)
+            let activation = self.activation.clone();
+            if let Some(activation) = activation
+                && let Err(inner) = activation.parked.set(self)
             {
                 // Another thread than the plugin's cannot hold a `Plugin` (it is `!Send`): leak, never free.
                 std::mem::forget(inner);
@@ -187,7 +187,7 @@ impl Inner {
         }
         // CLAP's order: the gui first, then the activation, then the plugin.
         self.gui.destroy(self.plugin, &self.host_state);
-        if self.role.is_some() {
+        if self.activation.is_some() {
             if self.deactivate(wait, held.take()).is_err() {
                 return Err(self);
             }

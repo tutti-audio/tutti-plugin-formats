@@ -8,7 +8,7 @@ use clap_sys::plugin::clap_plugin;
 use crate::error::{Error, ErrorKind};
 use crate::ext::background_progress::Job;
 use crate::host_state::HostState;
-use crate::plugin::{PluginPtr, Ready, Role};
+use crate::plugin::{Activation, PluginPtr, Ready};
 
 /// What a transition job's call came to.
 #[allow(
@@ -140,7 +140,7 @@ impl ActivateJob {
 pub struct DeactivateJob {
     pub(crate) plugin: PluginPtr,
     pub(crate) host_state: Arc<HostState>,
-    pub(crate) role: Arc<Role>,
+    pub(crate) activation: Arc<Activation>,
     pub(crate) job: Arc<Job>,
     pub(crate) call: DeactivateFn,
     pub(crate) _not_sync: PhantomData<Cell<()>>,
@@ -181,7 +181,7 @@ impl DeactivateJob {
         let DeactivateJob {
             plugin,
             host_state,
-            role,
+            activation,
             job,
             call,
             ..
@@ -201,20 +201,22 @@ impl DeactivateJob {
             ))
         } else {
             job.begin();
-            let mut role_state = role.state.lock();
-            role_state.gone = true;
-            role_state.ports.hand_back(&mut host_state.ports_off.lock());
-            if role_state.processing {
+            let mut activation_state = activation.state.lock();
+            activation_state.gone = true;
+            activation_state
+                .ports
+                .hand_back(&mut host_state.ports_off.lock());
+            if activation_state.processing {
                 host_state.threads.hold(false);
                 if let Some(stop) = plugin.get().stop_processing {
                     // SAFETY: the plugin's own call; this thread holds the role, so it is the audio thread.
                     unsafe { stop(plugin.0.as_ptr()) };
                 }
-                role_state.processing = false;
+                activation_state.processing = false;
                 host_state.threads.release();
             }
-            role.span.close(host_state.audio_totals());
-            drop(role_state);
+            activation.span.close(host_state.audio_totals());
+            drop(activation_state);
             host_state.drafts.release_scratch();
             // SAFETY: the plugin's own function, `[background-thread]`, with the role released and the
             // lease held.

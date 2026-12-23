@@ -34,7 +34,7 @@ use tutti_units::Losses;
 
 #[cfg(feature = "unstable-drafts")]
 pub(crate) use activate::Ready;
-pub(crate) use activation::{Role, RoleState};
+pub(crate) use activation::{Activation, ActivationState};
 pub use audio_thread::{AudioThread, Processing, Processor};
 #[cfg(feature = "unstable-drafts")]
 pub use background::Unfinished;
@@ -116,7 +116,7 @@ struct Inner {
     host_state: Arc<HostState>,
     /// What the plugin logged and the app has not taken. [`Plugin::close`] reads it after the teardown.
     logs: Arc<Logs>,
-    role: Option<Arc<Role>>,
+    activation: Option<Arc<Activation>>,
     /// The adapters of a `flush` on the inactive plugin, and what it refused.
     flusher: Flusher,
     flush_refused: Counter<Losses>,
@@ -238,7 +238,7 @@ impl<S: State> fmt::Debug for Plugin<S> {
         f.debug_struct("Plugin")
             .field("id", &self.inner.host_state.id)
             .field("plugin", &self.inner.descriptor.id)
-            .field("active", &self.inner.role.is_some())
+            .field("active", &self.inner.activation.is_some())
             .finish()
     }
 }

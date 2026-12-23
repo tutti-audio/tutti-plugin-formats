@@ -2,7 +2,7 @@
 
 use super::counts::Span;
 use super::layout::read_layout;
-use super::{Active, Inactive, Inner, Plugin, PortLayout, Processor, Role, RoleState};
+use super::{Activation, ActivationState, Active, Inactive, Inner, Plugin, PortLayout, Processor};
 use crate::error::{Error, ErrorKind, Failed};
 use crate::events::EventCapacity;
 use crate::ext::audio_ports::Direction;
@@ -232,10 +232,10 @@ impl Inner {
         Ok(self.install(ready))
     }
 
-    /// Makes the activation's audio-thread role from what was prepared, after the plugin accepted.
+    /// Makes the activation from what was prepared, after the plugin accepted.
     pub(super) fn install(&mut self, ready: Ready) -> Processor {
         let (writer, losses) = tutti_rt_metrics::counter::<Losses>();
-        let role = Arc::new(Role {
+        let activation = Arc::new(Activation {
             can_activate_while_processing: ready.can_activate_while_processing,
             f64: ready.f64,
             span: Span::open(self.host_state.audio_totals()),
@@ -245,7 +245,7 @@ impl Inner {
             min_frames: ready.min,
             max_frames: ready.max,
             capacity: ready.capacity,
-            state: Mutex::new_initialized(RoleState {
+            state: Mutex::new_initialized(ActivationState {
                 gone: false,
                 processing: false,
                 next_steady: None,
@@ -256,9 +256,9 @@ impl Inner {
             layout: ready.layout,
             parked: MainThreadCell::new(self.host_state.threads.main),
         });
-        self.role = Some(Arc::clone(&role));
+        self.activation = Some(Arc::clone(&activation));
         Processor {
-            role,
+            activation,
             refused: losses,
             _control: ControlDrop::new(),
         }

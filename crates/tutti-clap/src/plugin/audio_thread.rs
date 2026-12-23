@@ -1,7 +1,7 @@
 //! The audio-thread role: the [`Processor`], the [`AudioThread`] it enters and its [`Processing`].
 
 use super::views::raw_extension;
-use super::{Active, Audio, Plugin, ProcessorCounts, RawInterface, Role, RoleState};
+use super::{Activation, ActivationState, Active, Audio, Plugin, ProcessorCounts, RawInterface};
 use crate::error::{Error, ErrorKind, static_error};
 use crate::ext::audio_ports_activation::{PluginAudioPortsActivation, Record};
 use crate::ext::params::{Flush, PluginParams};
@@ -51,7 +51,7 @@ impl Plugin<Active> {
         &'a mut self,
         processor: &'a mut Processor,
     ) -> Result<(AudioThread<'a>, &'a mut Plugin<Active>), Error> {
-        let own = matches!(&self.inner.role, Some(role) if Arc::ptr_eq(role, &processor.role));
+        let own = matches!(&self.inner.activation, Some(activation) if Arc::ptr_eq(activation, &processor.activation));
         if !own {
             return Err(static_error!(
                 ErrorKind::InvalidInput,
@@ -62,7 +62,7 @@ impl Plugin<Active> {
         let guard = processor.take(Thread::Plugin)?;
         Ok((
             AudioThread {
-                role: &processor.role,
+                activation: &processor.activation,
                 refused: &processor.refused,
                 guard: ManuallyDrop::new(guard),
                 here: true,
@@ -74,7 +74,7 @@ impl Plugin<Active> {
 
 /// The audio-thread half of an activated plugin: `Send + Sync`, so it moves to the audio callback.
 ///
-/// It holds the activation's role and the scratch reserved at [`activate`](Plugin::activate), and nothing of
+/// It holds the activation and the scratch reserved at [`activate`](Plugin::activate), and nothing of
 /// the app's: dropping it on the audio thread, at a stream's teardown, runs no app code. Dropping it inside a
 /// realtime scope is a debug-build panic.
 ///
@@ -97,7 +97,7 @@ impl Plugin<Active> {
 /// is_send::<Processor>();
 /// ```
 pub struct Processor {
-    pub(super) role: Arc<Role>,
+    pub(super) activation: Arc<Activation>,
     pub(super) refused: Counter<Losses>,
     pub(super) _control: ControlDrop<Processor>,
 }
@@ -145,7 +145,7 @@ impl Processor {
     pub fn enter(&mut self) -> Result<AudioThread<'_>, Error> {
         let guard = self.take(Thread::Audio)?;
         Ok(AudioThread {
-            role: &self.role,
+            activation: &self.activation,
             refused: &self.refused,
             guard: ManuallyDrop::new(guard),
             here: false,
@@ -153,9 +153,9 @@ impl Processor {
     }
 
     /// Takes the role's lock and records the holder, for a thread of the given kind.
-    fn take(&self, thread: Thread) -> Result<MutexGuard<'_, RoleState>, Error> {
-        let role = &*self.role;
-        let Some(guard) = role.state.try_lock() else {
+    fn take(&self, thread: Thread) -> Result<MutexGuard<'_, ActivationState>, Error> {
+        let activation = &*self.activation;
+        let Some(guard) = activation.state.try_lock() else {
             return Err(static_error!(
                 ErrorKind::Busy,
                 "take the audio-thread role",
@@ -169,21 +169,21 @@ impl Processor {
                 "the plugin was deactivated"
             ));
         }
-        if thread == Thread::Audio && role.host_state.threads.main.is_current() {
+        if thread == Thread::Audio && activation.host_state.threads.main.is_current() {
             return Err(static_error!(
                 ErrorKind::WrongThread,
                 "take the audio-thread role",
                 "this is the plugin's own thread; take the role here with Plugin::enter_on_main_thread(&mut processor), or run the audio callback on another thread"
             ));
         }
-        role.host_state.threads.hold(true);
+        activation.host_state.threads.hold(true);
         Ok(guard)
     }
 
     /// The counters of this activation: cumulative, never reset on read.
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
-        self.role.counts(&self.refused)
+        self.activation.counts(&self.refused)
     }
 }
 
@@ -218,9 +218,9 @@ impl Processor {
 /// # let _ = one_block;
 /// ```
 pub struct AudioThread<'a> {
-    role: &'a Role,
+    activation: &'a Activation,
     refused: &'a Counter<Losses>,
-    guard: ManuallyDrop<MutexGuard<'a, RoleState>>,
+    guard: ManuallyDrop<MutexGuard<'a, ActivationState>>,
     /// Made by `enter_on_main_thread`, on the plugin's own thread.
     here: bool,
 }
@@ -242,14 +242,14 @@ impl fmt::Debug for AudioThread<'_> {
 
 impl Drop for AudioThread<'_> {
     fn drop(&mut self) {
-        self.role.host_state.threads.release();
+        self.activation.host_state.threads.release();
         // SAFETY: dropped once, here, and `self.guard` is not used again.
         unsafe { ManuallyDrop::drop(&mut self.guard) };
         // A plugin dropped on this thread while it held the role (one taken out of the `&mut Plugin` that
         // `enter_on_main_thread` returned) waits here: the role is free, and this is the plugin's own thread, so its
         // teardown runs now, in the order a drop runs it.
         if self.here
-            && let Some(inner) = self.role.parked.take()
+            && let Some(inner) = self.activation.parked.take()
         {
             let _ = inner.finish(true);
         }
@@ -270,8 +270,8 @@ impl<'a> AudioThread<'a> {
     /// `start_processing`.
     pub fn start_processing(&mut self) -> Result<Processing<'_, 'a>, Error> {
         if !self.guard.processing {
-            let _call = self.role.host_state.threads.audio_call();
-            let plugin = self.role.plugin;
+            let _call = self.activation.host_state.threads.audio_call();
+            let plugin = self.activation.plugin;
             let Some(start) = plugin.get().start_processing else {
                 return Err(static_error!(
                     ErrorKind::Malformed,
@@ -298,8 +298,8 @@ impl<'a> AudioThread<'a> {
         if !self.guard.processing {
             return;
         }
-        let _call = self.role.host_state.threads.audio_call();
-        let plugin = self.role.plugin;
+        let _call = self.activation.host_state.threads.audio_call();
+        let plugin = self.activation.plugin;
         if let Some(stop) = plugin.get().stop_processing {
             // SAFETY: the plugin's own call; this thread holds the audio-thread role.
             unsafe { stop(plugin.0.as_ptr()) };
@@ -310,8 +310,8 @@ impl<'a> AudioThread<'a> {
     /// `reset` (`[audio-thread & active]`): clears the plugin's state, and lets the next block's steady time
     /// go backward (plugin.h:87).
     pub fn reset(&mut self) {
-        let _call = self.role.host_state.threads.audio_call();
-        let plugin = self.role.plugin;
+        let _call = self.activation.host_state.threads.audio_call();
+        let plugin = self.activation.plugin;
         if let Some(reset) = plugin.get().reset {
             // SAFETY: the plugin's own call; this thread holds the audio-thread role.
             unsafe { reset(plugin.0.as_ptr()) };
@@ -328,26 +328,26 @@ impl<'a> AudioThread<'a> {
     /// The counters of the [`Processor`] this guard borrows, as [`Processor::counts`].
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
-        self.role.counts(self.refused)
+        self.activation.counts(self.refused)
     }
 
     /// What `get_extension` gives for `id`, with the contract of [`Plugin::raw_extension`]; the extension's
     /// `[audio-thread]` functions may be called while this thread holds the role.
     pub fn raw_extension(&mut self, id: &CStr) -> Option<RawInterface<'_>> {
-        raw_extension(self.role.plugin, id)
+        raw_extension(self.activation.plugin, id)
     }
 
     /// The plugin's parameters in the audio context (`clap.params`), if it has them: `flush` is
     /// `[audio-thread]` here, in the activation's scratch.
     pub fn params(&mut self) -> Option<PluginParams<'_, Audio>> {
-        let role = self.role;
-        let state: &mut RoleState = &mut self.guard;
+        let activation = self.activation;
+        let state: &mut ActivationState = &mut self.guard;
         PluginParams::new(
-            role.plugin,
-            role.extensions.params,
-            &role.host_state,
+            activation.plugin,
+            activation.extensions.params,
+            &activation.host_state,
             Flush::Audio {
-                capacity: role.capacity,
+                capacity: activation.capacity,
                 state,
             },
         )
@@ -356,24 +356,24 @@ impl<'a> AudioThread<'a> {
     /// The plugin's tail in the audio context (`clap.tail`), if it has it: `get` is `[audio-thread]` here.
     pub fn tail(&mut self) -> Option<PluginTail<'_, Audio>> {
         PluginTail::new(
-            self.role.plugin,
-            self.role.extensions.tail,
-            &self.role.host_state,
+            self.activation.plugin,
+            self.activation.extensions.tail,
+            &self.activation.host_state,
         )
     }
 
     /// The plugin's port activation in the audio context, if it has it: `set_active` is `[audio-thread]`
     /// here, and refused unless the plugin said it can activate ports while processing.
     pub fn audio_ports_activation(&mut self) -> Option<PluginAudioPortsActivation<'_, Audio>> {
-        let role = self.role;
+        let activation = self.activation;
         PluginAudioPortsActivation::new(
-            role.plugin,
-            role.can_activate_while_processing,
+            activation.plugin,
+            activation.can_activate_while_processing,
             Record::Activation {
-                host_state: &role.host_state,
-                layout: &role.layout,
+                host_state: &activation.host_state,
+                layout: &activation.layout,
                 flags: &self.guard.ports,
-                f64: role.f64,
+                f64: activation.f64,
             },
         )
     }
@@ -384,13 +384,13 @@ impl<'a> AudioThread<'a> {
     pub fn flush_events(
         &mut self,
     ) -> Option<crate::ext::flush_events::PluginFlushEvents<'_, Audio>> {
-        let role = self.role;
-        let state: &mut RoleState = &mut self.guard;
+        let activation = self.activation;
+        let state: &mut ActivationState = &mut self.guard;
         crate::ext::flush_events::PluginFlushEvents::new(
-            role.plugin,
-            &role.host_state,
+            activation.plugin,
+            &activation.host_state,
             Flush::Audio {
-                capacity: role.capacity,
+                capacity: activation.capacity,
                 state,
             },
         )
@@ -403,8 +403,8 @@ impl<'a> AudioThread<'a> {
         &mut self,
     ) -> Option<crate::ext::gain_adjustment_metering::PluginGainAdjustmentMetering<'_, Audio>> {
         crate::ext::gain_adjustment_metering::PluginGainAdjustmentMetering::new(
-            self.role.plugin,
-            &self.role.host_state,
+            self.activation.plugin,
+            &self.activation.host_state,
         )
     }
 }
@@ -483,7 +483,7 @@ impl Processing<'_, '_> {
         process: crate::process::Process<'_, '_, '_, F>,
     ) -> Result<crate::process::ProcessStatus, Error> {
         let audio = &mut *self.audio;
-        let _call = audio.role.host_state.threads.audio_call();
-        run_process(audio.role, &mut audio.guard, process)
+        let _call = audio.activation.host_state.threads.audio_call();
+        run_process(audio.activation, &mut audio.guard, process)
     }
 }

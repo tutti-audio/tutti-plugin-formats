@@ -461,9 +461,9 @@ impl Plugin<Active> {
             )
         };
         let call = view.and_then(|view| view.ext().deactivate_from_background_thread);
-        let role = inner.role.clone();
-        let (call, role) = match (refusal, call, role) {
-            (None, Some(call), Some(role)) => (call, role),
+        let activation = inner.activation.clone();
+        let (call, activation) = match (refusal, call, activation) {
+            (None, Some(call), Some(activation)) => (call, activation),
             (refusal, _, _) => {
                 let (kind, reason) = refusal.unwrap_or(missing);
                 return Err(Failed::new(
@@ -479,7 +479,7 @@ impl Plugin<Active> {
         let deactivation = crate::ext::background_activation::DeactivateJob {
             plugin: inner.plugin,
             host_state: Arc::clone(&inner.host_state),
-            role,
+            activation,
             job,
             call,
             _not_sync: PhantomData,
@@ -533,7 +533,7 @@ impl Plugin<Deactivating> {
         };
         match outcome {
             Some(Outcome::Deactivated(Ok(()))) => {
-                inner.role = None;
+                inner.activation = None;
                 Ok(Plugin::wrap(inner))
             }
             Some(Outcome::Deactivated(Err(error))) => Err(failed(inner, error)),
