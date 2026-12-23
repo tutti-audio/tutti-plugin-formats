@@ -5,7 +5,7 @@ error[E0599]: no method named `process` found for mutable reference `&mut AudioT
   |                   ^^^^^^^
   |
 help: there is a method `is_processing` with a similar name, but with different arguments
- --> src/plugin.rs
+ --> src/plugin/audio_thread.rs
   |
   |     pub fn is_processing(&self) -> bool {
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
