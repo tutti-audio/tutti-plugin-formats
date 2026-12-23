@@ -40,7 +40,7 @@ use crate::exchange::Exchange;
 use crate::host::{
     Changed, HostEvent, HostExtensions, MenuHost, ProgressKind, RestartFlags, system_time,
 };
-use crate::id::{InterfaceId, ProgramListId, UnitId, param_id};
+use crate::id::{ProgramListId, UnitId, param_id};
 use crate::main_cell::MainCell;
 use crate::parking::{Fate, retire, standing};
 use crate::shared::{Shared, Word};
@@ -1641,6 +1641,3 @@ impl IConnectionPointTrait for ConnectionProxy {
         })
     }
 }
-
-#[allow(dead_code)]
-fn _types(_: ParamId, _: InterfaceId, _: *mut FUnknown) {}

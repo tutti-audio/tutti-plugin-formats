@@ -51,5 +51,4 @@ loom = "0.7"
 trybuild.workspace = true
 serde_json.workspace = true
 postcard.workspace = true
-tutti-test-support.workspace = true
 tutti-ara-test-plugin = { path = "../../testing/tutti-ara-test-plugin" }
