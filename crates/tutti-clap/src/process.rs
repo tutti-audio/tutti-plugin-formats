@@ -10,7 +10,7 @@ use clap_sys::events::{
 use clap_sys::plugin::clap_plugin;
 use clap_sys::process::{
     CLAP_PROCESS_CONTINUE, CLAP_PROCESS_CONTINUE_IF_NOT_QUIET, CLAP_PROCESS_ERROR,
-    CLAP_PROCESS_SLEEP, CLAP_PROCESS_TAIL, clap_process,
+    CLAP_PROCESS_SLEEP, CLAP_PROCESS_TAIL, clap_process, clap_process_status,
 };
 use std::sync::MutexGuard;
 use tutti_buffers::{ChannelCount, Float, FloatWidth};
@@ -528,8 +528,29 @@ struct InList {
     len: u32,
 }
 
+impl InList {
+    /// The list over `events`; it points into both arguments.
+    fn new(host_state: &HostState, events: &InScratch) -> Self {
+        InList {
+            host_state: ptr::from_ref(host_state),
+            pointers: events.pointers().as_ptr(),
+            // At most `capacity.count`, which `activate` took as a `usize` that `fill` bounded by the slots.
+            len: events.pointers().len() as u32,
+        }
+    }
+
+    /// The C list, which points at `self`.
+    fn as_clap(&self) -> clap_input_events {
+        clap_input_events {
+            ctx: ptr::from_ref(self).cast_mut().cast(),
+            size: Some(in_size),
+            get: Some(in_get),
+        }
+    }
+}
+
 unsafe extern "C" fn in_size(list: *const clap_input_events) -> u32 {
-    // SAFETY: `ctx` is the `InList` that `run_process` keeps alive for the call.
+    // SAFETY: `ctx` is the `InList` that the caller of the plugin keeps alive for the call.
     let ctx = unsafe { &*(*list).ctx.cast::<InList>() };
     // SAFETY: the host state outlives the call.
     unsafe { &*ctx.host_state }.guarded(0, || ctx.len)
@@ -559,17 +580,27 @@ struct OutList {
     key: CookieKey,
 }
 
+impl OutList {
+    /// The C list, which points at `self`.
+    fn as_clap(&self) -> clap_output_events {
+        clap_output_events {
+            ctx: ptr::from_ref(self).cast_mut().cast(),
+            try_push: Some(out_try_push),
+        }
+    }
+}
+
 unsafe extern "C" fn out_try_push(
     list: *const clap_output_events,
     event: *const clap_event_header,
 ) -> bool {
-    // SAFETY: `ctx` is the `OutList` that `run_process` keeps alive for the call.
+    // SAFETY: `ctx` is the `OutList` that the caller of the plugin keeps alive for the call.
     let ctx = unsafe { &*(*list).ctx.cast::<OutList>() };
     // SAFETY: the host state outlives the call.
     unsafe { &*ctx.host_state }.guarded(false, || {
         // SAFETY: the plugin passes a live event for the call; the list and the counter are the ones
-        // `run_process` borrows exclusively for it, and `try_push` is `[audio-thread]`, so no other
-        // thread touches them.
+        // borrowed exclusively for that call, and `try_push` is `[audio-thread]`, so no other thread
+        // touches them.
         let accepted = unsafe {
             !event.is_null()
                 && codec::decode(event, ctx.key)
@@ -710,6 +741,54 @@ pub(crate) fn run_process<F: Float>(
         in_events,
         out_events,
     } = process;
+    let layout = &role.layout;
+    let outputs: &mut [AudioBufferMut<'_, F>] = outputs.unwrap_or_default();
+    let events = in_events.unwrap_or_default();
+    let steady = check_block::<F>(
+        role,
+        state,
+        frames,
+        steady_time,
+        inputs.len(),
+        outputs.len(),
+        in_events.is_some().then(|| events.frames()),
+    )?;
+    let key = role.host_state.cookie_key();
+    state
+        .scratch
+        .events
+        .fill(&events, role.capacity, key)
+        .map_err(|fault| fault_error!("process a block", fault))?;
+
+    state
+        .scratch
+        .point_outputs(layout, &state.ports, outputs, frames)?;
+    state
+        .scratch
+        .point_inputs(layout, &state.ports, inputs, frames)?;
+    state
+        .scratch
+        .write_buffers(layout, &state.ports, outputs, inputs)?;
+
+    // SAFETY: the callers hold the role with the plugin processing. The three steps above wrote the scratch
+    // for this block; it points into `inputs`, `outputs` and the scratch, none of which is touched or dropped
+    // before the call returns.
+    let status = unsafe { call_plugin(role, state, frames, steady, transport, out_events, key)? };
+    report_constant_masks(&state.scratch, &state.ports, outputs);
+    read_status(status)
+}
+
+/// The block checks that need no buffer: the frames, the number of buffers, the sample width, the steady time
+/// and the input events' length. Answers the steady time to give the plugin, as CLAP's `i64` and as given.
+fn check_block<F: Float>(
+    role: &Role,
+    state: &RoleState,
+    frames: Samples,
+    steady_time: Option<Frame>,
+    input_buffers: usize,
+    output_buffers: usize,
+    event_frames: Option<Samples>,
+) -> Result<Option<(i64, u64)>, Error> {
     let n = frames.get();
     if n < role.min_frames as usize || n > role.max_frames as usize {
         return Err(process_error!(
@@ -717,11 +796,9 @@ pub(crate) fn run_process<F: Float>(
             "frames is outside the activated range"
         ));
     }
-    let layout = &role.layout;
-    let outputs: &mut [AudioBufferMut<'_, F>] = outputs.unwrap_or_default();
     let ports = &state.ports;
-    if inputs.len() != ports.count_active(Direction::Input)
-        || outputs.len() != ports.count_active(Direction::Output)
+    if input_buffers != ports.count_active(Direction::Input)
+        || output_buffers != ports.count_active(Direction::Output)
     {
         return Err(process_error!(
             ErrorKind::InvalidInput,
@@ -749,179 +826,221 @@ pub(crate) fn run_process<F: Float>(
         }
         None => None,
     };
-    let events = in_events.unwrap_or_default();
-    if in_events.is_some() && events.frames() != frames {
+    if event_frames.is_some_and(|length| length != frames) {
         return Err(process_error!(
             ErrorKind::InvalidInput,
             "the input events are for another block length"
         ));
     }
-    let key = role.host_state.cookie_key();
-    let scratch = &mut state.scratch;
-    scratch
-        .events
-        .fill(&events, role.capacity, key)
-        .map_err(|fault| fault_error!("process a block", fault))?;
+    Ok(steady)
+}
 
-    // Pass one checks every buffer and fills the channel-pointer table; pass two builds the C buffers from
-    // one pointer to that table, so no write to the table comes after a pointer into it was taken.
-    scratch.paired.iter_mut().for_each(|p| *p = false);
-    let ports = &state.ports;
-    // An inactive output is given channels of its own, zeroed again for every block.
-    let mut silent = scratch.silent_out.chunks_exact_mut(scratch.frames);
-    let mut given = outputs.iter_mut();
-    for (j, decl) in layout.outputs.iter().enumerate() {
-        let channels = decl.channels as usize;
-        let at = decl.offset;
-        let active = ports.is_active(Direction::Output, j);
-        if scratch.spare[j] {
-            for c in 0..channels {
-                let zeros = silent.next().ok_or_else(no_silence)?;
-                if !active {
-                    zeros[..n].fill(0);
-                    scratch.pointers[at + c] = zeros.as_mut_ptr().cast();
+// The buffers are set up in two passes. Pass one (`point_outputs`, then `point_inputs`) checks every buffer
+// and fills the channel-pointer table; pass two (`write_buffers`) builds the C buffers from one pointer to
+// that table, so no write to the table comes after a pointer into it was taken.
+impl Scratch {
+    /// Pass one for the outputs: fills their part of the channel-pointer table. The table points into
+    /// `outputs` and `self`, which must not move or be freed until the plugin has returned.
+    fn point_outputs<F: Float>(
+        &mut self,
+        layout: &PortLayout,
+        ports: &ActiveFlags,
+        outputs: &mut [AudioBufferMut<'_, F>],
+        frames: Samples,
+    ) -> Result<(), Error> {
+        let n = frames.get();
+        self.paired.iter_mut().for_each(|p| *p = false);
+        // An inactive output is given channels of its own, zeroed again for every block.
+        let mut silent = self.silent_out.chunks_exact_mut(self.frames);
+        let mut given = outputs.iter_mut();
+        for (j, decl) in layout.outputs.iter().enumerate() {
+            let channels = decl.channels as usize;
+            let at = decl.offset;
+            let active = ports.is_active(Direction::Output, j);
+            if self.spare[j] {
+                for c in 0..channels {
+                    let zeros = silent.next().ok_or_else(no_silence)?;
+                    if !active {
+                        zeros[..n].fill(0);
+                        self.pointers[at + c] = zeros.as_mut_ptr().cast();
+                    }
                 }
-            }
-        } else if !active {
-            return Err(no_silence());
-        }
-        if !active {
-            continue;
-        }
-        // The count was checked: there is one buffer per active output.
-        let buffer = given.next().ok_or_else(no_silence)?;
-        if buffer.planes.channels().count() != channels {
-            return Err(process_error!(
-                ErrorKind::InvalidInput,
-                "an output's channel count differs from the declared one"
-            ));
-        }
-        if short(buffer.planes.channels(), buffer.planes.frames(), frames) {
-            return Err(process_error!(
-                ErrorKind::InvalidInput,
-                "an output buffer does not hold the block's frames"
-            ));
-        }
-        for c in 0..channels {
-            scratch.pointers[at + c] = buffer.planes.plane_mut(c).as_mut_ptr().cast();
-        }
-    }
-    // One channel of zeros for every channel of every inactive input.
-    let zeros = scratch.silent_in.len().min(n);
-    scratch.silent_in[..zeros].fill(0);
-    let mut given = inputs.iter();
-    for (i, decl) in layout.inputs.iter().enumerate() {
-        let channels = decl.channels as usize;
-        if !ports.is_active(Direction::Input, i) {
-            if zeros < n {
+            } else if !active {
                 return Err(no_silence());
             }
-            let silent = scratch.silent_in.as_ptr().cast_mut().cast::<c_void>();
-            scratch.pointers[decl.offset..decl.offset + channels].fill(silent);
-            continue;
-        }
-        match given.next().ok_or_else(no_silence)? {
-            AudioInput::Buffer(buffer) => {
-                if buffer.planes.channels().count() != channels {
-                    return Err(process_error!(
-                        ErrorKind::InvalidInput,
-                        "an input's channel count differs from the declared one"
-                    ));
-                }
-                if short(buffer.planes.channels(), buffer.planes.frames(), frames) {
-                    return Err(process_error!(
-                        ErrorKind::InvalidInput,
-                        "an input buffer does not hold the block's frames"
-                    ));
-                }
-                for c in 0..channels {
-                    // The plugin must not write an input that is not in place; the pointer type is CLAP's.
-                    scratch.pointers[decl.offset + c] =
-                        buffer.planes.plane(c).as_ptr().cast_mut().cast();
-                }
+            if !active {
+                continue;
             }
-            AudioInput::InPlace => {
-                let j = pair_of(layout, decl).ok_or_else(not_pair)?;
-                if layout.outputs[j].channels != decl.channels
-                    || scratch.paired[j]
-                    || !ports.is_active(Direction::Output, j)
-                {
-                    return Err(not_pair());
-                }
-                scratch.paired[j] = true;
-            }
-        }
-    }
-    let table = scratch.pointers.as_mut_ptr();
-    let mut given = outputs.iter();
-    for (j, decl) in layout.outputs.iter().enumerate() {
-        let (width, latency, mask) = if ports.is_active(Direction::Output, j) {
-            // The plugin's mask is the result: it is never seeded from the last block's.
+            // The count was checked: there is one buffer per active output.
             let buffer = given.next().ok_or_else(no_silence)?;
-            (F::WIDTH, buffer.latency, 0)
-        } else {
-            (
-                silent_width(F::WIDTH, decl),
-                Samples::ZERO,
-                ConstantMask::first_n(decl.channels as usize).bits(),
-            )
-        };
-        write_buffer(
-            width,
-            &mut scratch.outputs[j],
-            table,
-            decl.offset,
-            decl.channels,
-            latency,
-            mask,
-        )?;
-    }
-    let mut given = inputs.iter();
-    for (i, decl) in layout.inputs.iter().enumerate() {
-        let (width, offset, latency, mask) = if !ports.is_active(Direction::Input, i) {
-            (
-                silent_width(F::WIDTH, decl),
-                decl.offset,
-                Samples::ZERO,
-                ConstantMask::first_n(decl.channels as usize).bits(),
-            )
-        } else {
-            match given.next().ok_or_else(no_silence)? {
-                AudioInput::Buffer(buffer) => (
-                    F::WIDTH,
-                    decl.offset,
-                    buffer.latency,
-                    buffer.constant_mask.bits(),
-                ),
-                AudioInput::InPlace => {
-                    let j = pair_of(layout, decl).ok_or_else(not_pair)?;
-                    // The in-place input shares the output's table.
-                    (F::WIDTH, layout.outputs[j].offset, Samples::ZERO, 0)
-                }
+            if buffer.planes.channels().count() != channels {
+                return Err(process_error!(
+                    ErrorKind::InvalidInput,
+                    "an output's channel count differs from the declared one"
+                ));
             }
-        };
-        write_buffer(
-            width,
-            &mut scratch.inputs[i],
-            table,
-            offset,
-            decl.channels,
-            latency,
-            mask,
-        )?;
+            if short(buffer.planes.channels(), buffer.planes.frames(), frames) {
+                return Err(process_error!(
+                    ErrorKind::InvalidInput,
+                    "an output buffer does not hold the block's frames"
+                ));
+            }
+            for c in 0..channels {
+                self.pointers[at + c] = buffer.planes.plane_mut(c).as_mut_ptr().cast();
+            }
+        }
+        Ok(())
     }
 
-    let in_list = InList {
-        host_state: ptr::from_ref(&*role.host_state),
-        pointers: scratch.events.pointers().as_ptr(),
-        // At most `capacity.count`, which `activate` took as a `usize` that `fill` bounded by the slots.
-        len: scratch.events.pointers().len() as u32,
-    };
-    let in_c = clap_input_events {
-        ctx: ptr::from_ref(&in_list).cast_mut().cast(),
-        size: Some(in_size),
-        get: Some(in_get),
-    };
+    /// Pass one for the inputs, after the outputs: fills their part of the table and marks the outputs an
+    /// in-place input shares. The table points into `inputs` and `self`, as for the outputs.
+    fn point_inputs<F: Float>(
+        &mut self,
+        layout: &PortLayout,
+        ports: &ActiveFlags,
+        inputs: &[AudioInput<'_, F>],
+        frames: Samples,
+    ) -> Result<(), Error> {
+        let n = frames.get();
+        // One channel of zeros for every channel of every inactive input.
+        let zeros = self.silent_in.len().min(n);
+        self.silent_in[..zeros].fill(0);
+        let mut given = inputs.iter();
+        for (i, decl) in layout.inputs.iter().enumerate() {
+            let channels = decl.channels as usize;
+            if !ports.is_active(Direction::Input, i) {
+                if zeros < n {
+                    return Err(no_silence());
+                }
+                let silent = self.silent_in.as_ptr().cast_mut().cast::<c_void>();
+                self.pointers[decl.offset..decl.offset + channels].fill(silent);
+                continue;
+            }
+            match given.next().ok_or_else(no_silence)? {
+                AudioInput::Buffer(buffer) => {
+                    if buffer.planes.channels().count() != channels {
+                        return Err(process_error!(
+                            ErrorKind::InvalidInput,
+                            "an input's channel count differs from the declared one"
+                        ));
+                    }
+                    if short(buffer.planes.channels(), buffer.planes.frames(), frames) {
+                        return Err(process_error!(
+                            ErrorKind::InvalidInput,
+                            "an input buffer does not hold the block's frames"
+                        ));
+                    }
+                    for c in 0..channels {
+                        // The plugin must not write an input that is not in place; the pointer type is CLAP's.
+                        self.pointers[decl.offset + c] =
+                            buffer.planes.plane(c).as_ptr().cast_mut().cast();
+                    }
+                }
+                AudioInput::InPlace => {
+                    let j = pair_of(layout, decl).ok_or_else(not_pair)?;
+                    if layout.outputs[j].channels != decl.channels
+                        || self.paired[j]
+                        || !ports.is_active(Direction::Output, j)
+                    {
+                        return Err(not_pair());
+                    }
+                    self.paired[j] = true;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Pass two: builds the C buffers over the table that pass one filled, for the same ports and buffers.
+    fn write_buffers<F: Float>(
+        &mut self,
+        layout: &PortLayout,
+        ports: &ActiveFlags,
+        outputs: &[AudioBufferMut<'_, F>],
+        inputs: &[AudioInput<'_, F>],
+    ) -> Result<(), Error> {
+        let table = self.pointers.as_mut_ptr();
+        let mut given = outputs.iter();
+        for (j, decl) in layout.outputs.iter().enumerate() {
+            let (width, latency, mask) = if ports.is_active(Direction::Output, j) {
+                // The plugin's mask is the result: it is never seeded from the last block's.
+                let buffer = given.next().ok_or_else(no_silence)?;
+                (F::WIDTH, buffer.latency, 0)
+            } else {
+                (
+                    silent_width(F::WIDTH, decl),
+                    Samples::ZERO,
+                    ConstantMask::first_n(decl.channels as usize).bits(),
+                )
+            };
+            write_buffer(
+                width,
+                &mut self.outputs[j],
+                table,
+                decl.offset,
+                decl.channels,
+                latency,
+                mask,
+            )?;
+        }
+        let mut given = inputs.iter();
+        for (i, decl) in layout.inputs.iter().enumerate() {
+            let (width, offset, latency, mask) = if !ports.is_active(Direction::Input, i) {
+                (
+                    silent_width(F::WIDTH, decl),
+                    decl.offset,
+                    Samples::ZERO,
+                    ConstantMask::first_n(decl.channels as usize).bits(),
+                )
+            } else {
+                match given.next().ok_or_else(no_silence)? {
+                    AudioInput::Buffer(buffer) => (
+                        F::WIDTH,
+                        decl.offset,
+                        buffer.latency,
+                        buffer.constant_mask.bits(),
+                    ),
+                    AudioInput::InPlace => {
+                        let j = pair_of(layout, decl).ok_or_else(not_pair)?;
+                        // The in-place input shares the output's table.
+                        (F::WIDTH, layout.outputs[j].offset, Samples::ZERO, 0)
+                    }
+                }
+            };
+            write_buffer(
+                width,
+                &mut self.inputs[i],
+                table,
+                offset,
+                decl.channels,
+                latency,
+                mask,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// Builds the event lists and the transport and calls the plugin's `process` over the buffers in the scratch,
+/// answering its `clap_process_status`.
+///
+/// # Safety
+///
+/// The calling thread holds the role and the plugin is processing. The C buffers in the scratch were written
+/// for this block, and what they point at is alive and not otherwise used until this returns.
+unsafe fn call_plugin(
+    role: &Role,
+    state: &mut RoleState,
+    frames: Samples,
+    steady: Option<(i64, u64)>,
+    transport: Option<&Transport>,
+    out_events: Option<&mut OutEvents>,
+    key: CookieKey,
+) -> Result<clap_process_status, Error> {
+    let n = frames.get();
+    let scratch = &mut state.scratch;
+    let in_list = InList::new(&role.host_state, &scratch.events);
+    let in_c = in_list.as_clap();
     let mut fallback;
     let out = match out_events {
         Some(out) => out,
@@ -937,10 +1056,7 @@ pub(crate) fn run_process<F: Float>(
         refused: ptr::from_mut(&mut state.refused),
         key,
     };
-    let out_c = clap_output_events {
-        ctx: ptr::from_ref(&out_list).cast_mut().cast(),
-        try_push: Some(out_try_push),
-    };
+    let out_c = out_list.as_clap();
     let transport_c: Option<clap_event_transport> = transport
         .map(|t| codec::transport_to_c(0, EventFlags::empty(), t))
         .transpose()
@@ -974,22 +1090,34 @@ pub(crate) fn run_process<F: Float>(
     role.host_state.threads.processing.enter(plugin.0.as_ptr());
     #[cfg(feature = "unstable-drafts")]
     let scope = crate::call_scope::CallScope::enter(role.host_state.id);
-    // SAFETY: the plugin's own `process`, `[audio-thread & active & processing]`: this thread holds the
-    // role and the plugin is processing. Every pointer in `c_process` names data that lives until the call
-    // returns: the scratch tables point into the caller's buffers, which `process` borrows, and the event
-    // lists point at `in_list`, `out_list` and the scratch.
+    // SAFETY: the plugin's own `process`, `[audio-thread & active & processing]`: by the caller's contract
+    // this thread holds the role and the plugin is processing. Every pointer in `c_process` names data that
+    // lives until the call returns: the scratch tables point into the caller's buffers (the caller's
+    // contract), and the event lists point at `in_list`, `out_list` and the scratch.
     let status = unsafe { call(plugin.0.as_ptr(), &raw const c_process) };
     #[cfg(feature = "unstable-drafts")]
     drop(scope);
     role.host_state.threads.processing.leave();
+    Ok(status)
+}
+
+/// Gives each active output the constant mask the plugin wrote.
+fn report_constant_masks<F: Float>(
+    scratch: &Scratch,
+    ports: &ActiveFlags,
+    outputs: &mut [AudioBufferMut<'_, F>],
+) {
     let active = scratch
         .outputs
         .iter()
         .enumerate()
-        .filter(|(j, _)| state.ports.is_active(Direction::Output, *j));
+        .filter(|(j, _)| ports.is_active(Direction::Output, *j));
     for (buffer, (_, c)) in outputs.iter_mut().zip(active) {
         buffer.constant_mask = ConstantMask::from_bits(c.constant_mask);
     }
+}
+
+fn read_status(status: clap_process_status) -> Result<ProcessStatus, Error> {
     match status {
         CLAP_PROCESS_ERROR => Err(process_error!(
             ErrorKind::Refused,
@@ -1066,16 +1194,8 @@ fn flush_with(
     scratch
         .fill(&input, capacity, key)
         .map_err(|fault| fault_error!("flush the events", fault))?;
-    let in_list = InList {
-        host_state: ptr::from_ref(host_state),
-        pointers: scratch.pointers().as_ptr(),
-        len: scratch.pointers().len() as u32,
-    };
-    let in_c = clap_input_events {
-        ctx: ptr::from_ref(&in_list).cast_mut().cast(),
-        size: Some(in_size),
-        get: Some(in_get),
-    };
+    let in_list = InList::new(host_state, scratch);
+    let in_c = in_list.as_clap();
     output.begin(frames);
     let out_list = OutList {
         host_state: ptr::from_ref(host_state),
@@ -1083,10 +1203,7 @@ fn flush_with(
         refused: ptr::from_mut(refused),
         key,
     };
-    let out_c = clap_output_events {
-        ctx: ptr::from_ref(&out_list).cast_mut().cast(),
-        try_push: Some(out_try_push),
-    };
+    let out_c = out_list.as_clap();
     host_state.mark_used();
     // SAFETY: the plugin's own `flush`: on the main thread of an inactive plugin, or with the audio-thread
     // role held (the callers). The event lists point at `in_list`, `out_list` and the scratch, which live
