@@ -34,6 +34,6 @@ fn a_preset_carries_the_state_to_a_second_instance() {
     plugin.state().load_component(component).unwrap();
     plugin.state().load_controller(controller).unwrap();
     let gain = plugin.params().unwrap().value(ParamId::new(7)).unwrap();
-    assert_eq!(gain, 0.75);
+    assert_eq!(gain.get(), 0.75);
     assert_eq!(second.received_state(which::CONTROLLER).unwrap(), [7, 8, 9]);
 }

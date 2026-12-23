@@ -403,19 +403,40 @@ impl<'a, C: Main> PluginParams<'a, C> {
         ))
     }
 
-    /// The parameter's current normalized value as the controller answers it (`getParamNormalized`): nothing
-    /// checks it, so it may be outside `0..=1` or NaN.
+    /// The parameter's current normalized value, as the controller answers it (`getParamNormalized`).
     ///
     /// The header gives no answer for an id the controller does not have (the SDK's answers `0`): use
     /// [`info`](Self::info) to know the id exists.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves.
-    pub fn value(&self, id: ParamId) -> Result<f64, Error> {
-        let id = Self::id(Call::ParamsValue, id)?;
+    /// [`ErrorKind::InvalidInput`] for an id VST 3 reserves; [`ErrorKind::Malformed`] when the answer is outside
+    /// `0..=1` or NaN (nothing is clamped).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_param::ParamId;
+    /// use tutti_vst3::{Inactive, Plugin};
+    ///
+    /// fn text(plugin: &mut Plugin<Inactive>, id: ParamId) -> Result<String, tutti_vst3::Error> {
+    ///     let params = plugin.params().expect("the plugin has an edit controller");
+    ///     let value = params.value(id)?;
+    ///     params.value_to_text(id, value)
+    /// }
+    /// ```
+    pub fn value(&self, id: ParamId) -> Result<Normalized, Error> {
+        let op = Call::ParamsValue;
+        let id = Self::id(op, id)?;
         // SAFETY: `[UI-thread & Connected]`, a plain query.
-        Ok(unsafe { self.controller.getParamNormalized(id) })
+        let value = unsafe { self.controller.getParamNormalized(id) };
+        Normalized::new(value).ok_or_else(|| {
+            Error::new(
+                op,
+                ErrorKind::Malformed,
+                "the parameter's value is outside 0..=1 or not a number",
+            )
+        })
     }
 
     /// Sets the parameter's normalized value (`setParamNormalized`).

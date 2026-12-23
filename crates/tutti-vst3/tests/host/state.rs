@@ -126,7 +126,8 @@ fn the_controller_follows_the_component_blob() {
         .value(tutti_param::ParamId::new(7))
         .unwrap();
     assert_eq!(
-        value, 0.75,
+        value.get(),
+        0.75,
         "the controller's gain is the blob's, normalized"
     );
 }
