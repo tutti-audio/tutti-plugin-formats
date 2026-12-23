@@ -304,7 +304,7 @@ fn main() -> Result<(), BoxError> {
                 changes_sent += 1;
             }
         }
-        if notices.changed.bits() != 0 {
+        if !notices.changed.is_empty() {
             println!("the plugin changed {:?}", notices.changed);
         }
 

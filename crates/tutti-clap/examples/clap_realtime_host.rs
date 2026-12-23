@@ -14,7 +14,7 @@
 //!
 //! Errors go into `Box<dyn Error + Send + Sync>`. [`Error`] does; the errors that hand a plugin back
 //! (`activate`, `deactivate`, `close`) do not, because they hold the plugin, so each of those calls is
-//! followed by `.map_err(|failed| failed.into_parts().1)?`, which drops the plugin and keeps the cause.
+//! followed by `.map_err(tutti_clap::Error::from)?`, which drops the plugin and keeps the cause.
 
 use std::error::Error as StdError;
 use std::f32::consts::TAU;
@@ -103,7 +103,7 @@ fn start(plugin: Plugin<Inactive>, shape: Shape) -> Result<Running, BoxError> {
             MaxBlock::new(Samples::new(BLOCK)).ok_or("block size")?,
             EventCapacity::new(EVENTS_PER_BLOCK, 256),
         )
-        .map_err(|failed| failed.into_parts().1)?;
+        .map_err(tutti_clap::Error::from)?;
     let (changes, queue) = mpsc::sync_channel(QUEUE);
     let stop = Arc::new(AtomicBool::new(false));
     let blocks = Arc::new(AtomicU64::new(0));
@@ -131,7 +131,7 @@ fn stop(running: Running) -> Result<(Plugin<Inactive>, f32), BoxError> {
     let plugin = running
         .plugin
         .deactivate()
-        .map_err(|failed| failed.into_parts().1)?;
+        .map_err(tutti_clap::Error::from)?;
     // The processor of the ended activation is dropped here, on a control thread.
     drop(processor);
     Ok((plugin, peak))
@@ -290,7 +290,7 @@ fn main() -> Result<(), BoxError> {
     }
 
     let (plugin, peak) = stop(running)?;
-    plugin.close().map_err(|failed| failed.into_parts().1)?;
+    plugin.close().map_err(tutti_clap::Error::from)?;
     println!(
         "{BLOCKS} blocks, {restarts} restart(s), {changes_sent} parameter change(s) sent, peak {peak}"
     );

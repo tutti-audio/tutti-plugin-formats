@@ -47,15 +47,14 @@
 //!     let init = factory.initialize(main, Generation::V2_3Final, AssertMode::Count)?;
 //!     let services = HostServices::builder(audio).with_model_updates().build();
 //!     let mut controller = init
-//!         .create_controller(main, services, &DocumentProperties::new().with_name("song"))
-//!         .map_err(tutti_ara::Error::from)?;
+//!         .create_controller(main, services, &DocumentProperties::new().with_name("song"))?;
 //!     let mut edit = controller.edit()?;
 //!     edit.create_musical_context(MusicalContextId::new(1), &MusicalContextProperties::new())?;
 //!     edit.finish();
 //!     for event in controller.events() {
 //!         println!("{event:?}");
 //!     }
-//!     controller.close(main).map_err(tutti_ara::Error::from)?;
+//!     controller.close(main)?;
 //!     Ok(())
 //! }
 //! ```

@@ -52,13 +52,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         SampleRate::new(f64::from(RATE)).ok_or("sample rate")?,
     )
     .with_mode(ProcessMode::Offline);
-    let mut plugin = plugin
-        .setup_processing::<f32>(setup)
-        .map_err(tutti_vst3::Error::from)?;
+    let mut plugin = plugin.setup_processing::<f32>(setup)?;
     plugin.activate_default_buses()?;
-    let (mut plugin, mut processor) = plugin
-        .activate(BlockCapacity::default(), BlockCapacity::default())
-        .map_err(tutti_vst3::Error::from)?;
+    let (mut plugin, mut processor) =
+        plugin.activate(BlockCapacity::default(), BlockCapacity::default())?;
 
     // A block carries one buffer for each *active* audio bus: the layout says which, and how wide.
     let layout = plugin.bus_layout();
@@ -129,10 +126,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         plugin.counts().host_events_lost.total(),
         plugin.counts().wrong_thread_calls
     );
-    let stopped = plugin.deactivate().map_err(tutti_vst3::Error::from)?;
+    let stopped = plugin.deactivate()?;
     if let Some(refused) = stopped.refused {
         println!("the plugin refused to deactivate: {refused}");
     }
-    stopped.plugin.close().map_err(tutti_vst3::Error::from)?;
+    stopped.plugin.close()?;
     Ok(())
 }

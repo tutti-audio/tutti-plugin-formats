@@ -114,7 +114,7 @@
 //! //    plugin deactivates and destroys it as well; `deactivate` and `close` say what went wrong. They
 //! //    hand the plugin back in their error, which makes it `!Send`: `?` works here because `main`
 //! //    returns `Box<dyn Error>`, and in a function that returns `tutti_clap::Error` (`From<Failed>`). Into
-//! //    `anyhow` or a `Box<dyn Error + Send + Sync>`, write `.map_err(|failed| failed.into_parts().1)?`
+//! //    `anyhow` or a `Box<dyn Error + Send + Sync>`, write `.map_err(tutti_clap::Error::from)?`
 //! //    (see "Errors" below).
 //! audio.stop_processing();
 //! drop(audio);
@@ -141,7 +141,7 @@
 //! |---|---|---|---|
 //! | open the library | [`Entry::open`] | an [`Entry`], `init` called once per library file | any |
 //! | find the plugins | [`Entry::plugin_factory`], [`PluginFactory::descriptors`] | owned [`Descriptor`]s | any |
-//! | describe the host | [`Host::new`] and its `with_*`/`offer*` builders | a [`Host`] | main |
+//! | describe the host | [`Host::new`] and its `with_*` builders | a [`Host`] | main |
 //! | create | [`PluginFactory::create_plugin`] | a [`Plugin<Inactive>`](Plugin) | main |
 //! | inspect | `plugin.audio_ports()`, `params()`, `state()` and the other [extension accessors](#extensions) | views, valid while inactive | main |
 //! | activate | [`Plugin::activate`] | a `Plugin<Active>` and a [`Processor`] | main |
@@ -419,7 +419,7 @@
 //! ```
 //!
 //! **Offering is a promise.** [`Host::with_extensions`] (with a
-//! [`HostExtensions`] flag) and the `offer_*` builders tell a plugin which host
+//! [`HostExtensions`] flag) and the `with_*` builders tell a plugin which host
 //! extensions exist; a plugin told that timers exist waits for `on_timer`. Each flag's rustdoc names the
 //! notice, change or event the app then reads and what it does. An extension the app does not offer is
 //! answered `null`, exactly as a host without it does. The host extensions the binding **always** offers,
@@ -444,7 +444,7 @@
 //! **What the app must answer** is a host trait: [`HostGui`],
 //! [`HostContextMenu`] and
 //! [`HostThreadPool`] (and, with the drafts, the tuning traits), each
-//! registered on the [`Host`] with an `offer_*` builder. A plugin's call that needs an answer at
+//! registered on the [`Host`] with a `with_*` builder. A plugin's call that needs an answer at
 //! once (a gui request, a thread pool task) runs a method of the trait on the thread CLAP specifies; each
 //! trait's rustdoc names it. A [`HostGui`] call made while another of its calls is running is not
 //! re-entered: it answers CLAP's fallback (`false`).
@@ -570,7 +570,7 @@
 //! - in a function that returns [`Error`] or `Box<dyn std::error::Error>`, `?` works on the handback error
 //!   itself;
 //! - in one that returns `anyhow::Result` or `Box<dyn Error + Send + Sync>`, `?` cannot convert a `!Send`
-//!   error: write `.map_err(Error::from)?` (or `.map_err(|failed| failed.into_parts().1)?`).
+//!   error: write `.map_err(Error::from)?`.
 //!
 //! To keep the plugin (to retry a refused activation, say), take it with `into_inner` or `into_parts` first.
 //!

@@ -65,7 +65,6 @@
 //! use tutti_vst3::BlockCapacity;
 //! use tutti_vst3::Host;
 //! use tutti_vst3::Module;
-//! use tutti_vst3::plug_type;
 //! use tutti_vst3::{ParamPoint, ParamQueue};
 //! use tutti_vst3::{Process, ProcessSetup};
 //! use tutti_vst3::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
@@ -85,7 +84,7 @@
 //! let class = factory
 //!     .class_infos()?
 //!     .filter_map(Result::ok)
-//!     .find(|class| class.sub_categories().any(|sub| sub == plug_type::FX))
+//!     .find(|class| class.is_effect())
 //!     .ok_or("no effect")?;
 //!
 //! // 3. Make a host and create the plugin with it: the plugin comes back initialized and connected.
@@ -183,7 +182,7 @@
 //! |---|---|---|---|
 //! | open the module | [`Module::open`] | a [`Module`]: the entry hook ran once per library file | main (marker) |
 //! | find the classes | [`Module::factory`], [`Factory::class_infos`] | owned [`ClassInfo`]s | main (marker) |
-//! | describe the host | [`Host::new`] and its `with_*`/`offer*` builders | a [`Host`] | main (marker) |
+//! | describe the host | [`Host::new`] and its `with_*` builders | a [`Host`] | main (marker) |
 //! | create | [`Factory::create_plugin`] | a [`Plugin<Inactive>`](Plugin): initialized and connected | main |
 //! | inspect | [`buses`](Plugin::buses), [`params`](Plugin::params), [`state`](Plugin::state) and the other [extension accessors](#extensions) | views | main |
 //! | set up | [`Plugin<Inactive>::setup_processing`](Plugin::setup_processing) (and again on a `Plugin<SetUp>`) | a `Plugin<SetUp>` | main |
@@ -553,7 +552,7 @@
 //! ```
 //!
 //! **Offering is a promise.** [`Host::with_extensions`] (with a [`HostExtensions`]
-//! flag) and the `offer_*` builders ([`with_gui`](Host::with_gui),
+//! flag) and the `with_*` builders ([`with_gui`](Host::with_gui),
 //! [`with_context_menu`](Host::with_context_menu)) tell a plugin which host interfaces exist; a plugin
 //! told that a run loop exists registers timers and waits for them to fire. Each flag's rustdoc names the
 //! notice, change or event the app then reads and what it does. A face the app does not offer answers every call
@@ -563,7 +562,7 @@
 //!
 //! **What the app must answer** is a host trait: [`HostGui`] (a plugin's
 //! `resizeView`) and [`HostContextMenu`] (`createContextMenu`), each
-//! registered on the [`Host`] with an `offer_*` builder. A plugin's call that needs an answer at once
+//! registered on the [`Host`] with a `with_*` builder. A plugin's call that needs an answer at once
 //! runs a method of the trait on the main thread inside the plugin's call; each trait's rustdoc names the
 //! rule. A call made while another of that trait's calls is running is not re-entered: it answers the
 //! interface's refusal and is counted in [`Counts::busy_calls`].
@@ -907,9 +906,8 @@
 //! # Conventions
 //!
 //! - **Typed values.** A quantity that has a `tutti_units` unit uses it (`Samples`, `SampleRate`, `Latency`,
-//!   `Normalized`, `ParamId`, ...). A field with no unit stays a bare number: a bus's channel count and a
-//!   [`Transport`]'s `tempo` (a [`SpeakerMask`] gives its
-//!   `ChannelCount` with `channels`).
+//!   `Normalized`, `ParamId`, ...). A field with no unit stays a bare number: a bus's channel count (a
+//!   [`SpeakerMask`] gives its `ChannelCount` with `channels`).
 //! - **Ids.** A class is a [`ClassId`] (built with [`inline_uid`] or parsed from
 //!   the text of a UID), an interface an [`InterfaceId`], a unit a [`UnitId`], a
 //!   program list a [`ProgramListId`]; only a parameter's id is the shared
@@ -925,7 +923,7 @@
 //! - **Names.** A setter is `with_x` on a builder (consuming) and the getter of the same value is `x()` where the
 //!   builder is a value the app keeps ([`Host`]'s `command_capacity()`); a [`Process`]
 //!   is built for one block and read by nobody, so its `audio_inputs(..)` and `audio_outputs(..)` take no `with_`; a
-//!   host interface the app offers is `offer_x` (`offer`, `with_gui`, `with_context_menu`).
+//!   host interface the app offers is a `with_x` too (`with_extensions`, `with_gui`, `with_context_menu`).
 //! - **Iterators.** A list a plugin reports (classes, buses, parameters, units) is a named iterator that is
 //!   `ExactSizeIterator + FusedIterator`; each item is a round trip to the plugin, and an item may be an
 //!   `Err`: the walk continues after it (see [Errors](#errors)). The one list of unknown length, the open
