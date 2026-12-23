@@ -609,7 +609,7 @@ strings as the plugin wrote them and does not check the id against its ABI's for
 ```
 use tutti_clap::UniversalPluginId;
 
-let id = UniversalPluginId { abi: "au".into(), id: "aumu:Demo:Acme".into() };
+let id = UniversalPluginId::new("au", "aumu:Demo:Acme");
 assert_eq!(id.abi, "au");
 ```
 

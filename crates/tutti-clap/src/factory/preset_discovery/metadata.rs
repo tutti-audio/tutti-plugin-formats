@@ -299,10 +299,7 @@ unsafe extern "C" fn add_plugin_id(
         };
         // SAFETY: as above.
         if let (Some(abi), Some(id)) = unsafe { (call.arg(raw.abi), call.arg(raw.id)) } {
-            rx.add_plugin_id(&UniversalPluginId {
-                abi: abi.to_owned(),
-                id: id.to_owned(),
-            });
+            rx.add_plugin_id(&UniversalPluginId::new(abi, id));
         }
     });
 }

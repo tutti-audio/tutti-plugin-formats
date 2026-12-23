@@ -340,9 +340,9 @@ is a draft: it may change in any CLAP release.
 
 The host has no duty: the extension is the plugin's only, and there is no host flag or notice for it.
 
-The number is the plugin's raw answer. Zero is no adjustment (or a plugin that is not processing),
-negative is a reduction, positive an expansion. A plugin may answer a NaN or an infinity; the caller
-decides what to paint then.
+The number is a [`Db`](tutti_units::Db). Zero is no adjustment (or a plugin that is not processing),
+negative is a reduction, positive an expansion. There is none (`None`) when the plugin has no `get` or
+answers a NaN or an infinity.
 
 ## Mini curve display draft
 

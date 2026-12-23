@@ -95,20 +95,8 @@ fn the_converters_descriptor_is_read_whole() {
         (d.version.as_deref(), d.description.as_deref()),
         (None, None)
     );
-    assert_eq!(
-        d.src_plugin_id,
-        UniversalPluginId {
-            abi: "clap".into(),
-            id: "a.b".into()
-        }
-    );
-    assert_eq!(
-        d.dst_plugin_id,
-        UniversalPluginId {
-            abi: "vst3".into(),
-            id: "C0FFEE".into()
-        }
-    );
+    assert_eq!(d.src_plugin_id, UniversalPluginId::new("clap", "a.b"));
+    assert_eq!(d.dst_plugin_id, UniversalPluginId::new("vst3", "C0FFEE"));
     assert!(
         d.clap_version
             >= Version {

@@ -15,7 +15,7 @@ use tutti_events::Events;
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_param::ParamId;
-use tutti_units::Samples;
+use tutti_units::{Db, Samples};
 
 use crate::events::{at, block, event};
 use crate::fixture::{FRAMES, INSTRUMENT, Lib, activate, host, make_with};
@@ -126,7 +126,7 @@ fn the_audio_thread_handle_reads_the_plugins_gain_adjustment() {
     let (mut plugin, mut processor) = activate(plugin);
     let mut audio = start_here(&mut plugin, &mut processor, &lib);
     let gain = audio.gain_adjustment_metering().unwrap().get();
-    assert_eq!(gain, -3.5);
+    assert_eq!(gain, Some(Db::new(-3.5)));
 }
 
 #[test]
@@ -566,28 +566,19 @@ fn the_webview_gives_its_uri_whole_streams_a_resource_and_receives_messages() {
         None,
         "the second answer is longer than the buffer"
     );
-    let mut mime = [0u8; 16];
     let mut data = Vec::new();
     assert_eq!(
-        view.resource("/index.html", &mut mime, &mut data),
+        view.resource("/index.html", &mut data).as_deref(),
         Some("text/html")
     );
     assert_eq!(data, b"<b>hi</b>");
-    let mut tiny = [0u8; 4];
-    assert_eq!(
-        view.resource("/index.html", &mut tiny, &mut Vec::new()),
-        None
-    );
     lib.records();
-    assert_eq!(
-        view.resource("index.html", &mut mime, &mut Vec::new()),
-        None
-    );
+    assert_eq!(view.resource("index.html", &mut Vec::new()), None);
     assert!(
         lib.of_kind(kind::D_WEBVIEW_RESOURCE).is_empty(),
         "a relative path never reaches the plugin"
     );
-    assert_eq!(view.resource("/missing", &mut mime, &mut Vec::new()), None);
+    assert_eq!(view.resource("/missing", &mut Vec::new()), None);
     view.receive(b"hello world").unwrap();
     let r = only(&lib, kind::D_WEBVIEW_RECEIVE);
     assert_eq!((r.i[0], r.i[1]), (11, pack(b"hello wo")));

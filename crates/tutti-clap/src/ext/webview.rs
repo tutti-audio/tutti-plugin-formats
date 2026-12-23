@@ -68,51 +68,39 @@ impl<'a, C: Main> PluginWebview<'a, C> {
         String::from_utf8(text[..end].to_vec()).ok()
     }
 
-    /// Reads the resource at `path` (`get_resource`): its media type goes into `mime` and its bytes are
-    /// written to `data`. The media type borrows `mime`.
+    /// Reads the resource at `path` (`get_resource`): its bytes are written to `data` and its media type is
+    /// returned.
     ///
     /// `path` must be absolute (start with `/`), with the host's prefix removed. The result is `None`, with
     /// no error to tell why: when `path` is not absolute or holds a NUL (the plugin is not called), when the
     /// plugin has no `get_resource` or cannot provide the whole resource, when `data` failed or panicked
-    /// (what it took before is the caller's to discard), when `mime` is empty, or when the media type does
-    /// not fit `mime` or is not UTF-8.
+    /// (what it took before is the caller's to discard), or when the media type is empty, is not UTF-8 or is
+    /// longer than a media type can be (255 bytes, RFC 6838).
     ///
     /// # Examples
     ///
     /// ```no_run
     /// # use tutti_clap::{Inactive, Plugin};
     /// fn index_html(plugin: &mut Plugin<Inactive>) -> Option<(String, Vec<u8>)> {
-    ///     let mut webview = plugin.webview()?;
-    ///     let mut mime = [0u8; 64];
     ///     let mut body = Vec::new();
-    ///     let kind = webview.resource("/index.html", &mut mime, &mut body)?.to_owned();
+    ///     let kind = plugin.webview()?.resource("/index.html", &mut body)?;
     ///     Some((kind, body))
     /// }
     /// # let _ = index_html;
     /// ```
-    pub fn resource<'o>(
-        &mut self,
-        path: &str,
-        mime: &'o mut [u8],
-        mut data: impl Write,
-    ) -> Option<&'o str> {
-        self.resource_to(path, mime, &mut data)
+    pub fn resource(&mut self, path: &str, mut data: impl Write) -> Option<String> {
+        self.resource_to(path, &mut data)
     }
 
-    fn resource_to<'o>(
-        &mut self,
-        path: &str,
-        mime: &'o mut [u8],
-        data: &mut dyn Write,
-    ) -> Option<&'o str> {
+    fn resource_to(&mut self, path: &str, data: &mut dyn Write) -> Option<String> {
         if !path.starts_with('/') {
             return None;
         }
         let c_path = std::ffi::CString::new(path).ok()?;
         let get = self.view.ext().get_resource?;
-        let first = mime.first_mut()?;
-        *first = 0;
-        let capacity = u32::try_from(mime.len()).unwrap_or(u32::MAX);
+        // Two names of 127 bytes, the slash and the NUL.
+        let mut mime = [0u8; 256];
+        let capacity = 256;
         let stream = OutStream::new(data, self.shared);
         let raw = stream.c_stream();
         // SAFETY: the plugin's own function; the path is NUL-terminated, `mime` is writable for `capacity`
@@ -127,9 +115,8 @@ impl<'a, C: Main> PluginWebview<'a, C> {
             )
         };
         stream.finish("read a webview resource", accepted).ok()?;
-        let written: &'o [u8] = mime;
-        let end = written.iter().position(|&b| b == 0)?;
-        std::str::from_utf8(&written[..end]).ok()
+        let end = mime.iter().position(|&b| b == 0).filter(|&end| end > 0)?;
+        std::str::from_utf8(&mime[..end]).ok().map(str::to_owned)
     }
 
     /// Forwards one message the page sent to the plugin (`receive`); the webview must be open and ready to

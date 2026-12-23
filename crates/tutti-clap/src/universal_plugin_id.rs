@@ -18,7 +18,7 @@ use crate::error::{Error, ErrorKind};
 /// ```
 /// use tutti_clap::UniversalPluginId;
 ///
-/// let id = UniversalPluginId { abi: "clap".into(), id: "com.u-he.diva".into() };
+/// let id = UniversalPluginId::new("clap", "com.u-he.diva");
 /// assert_eq!(id.abi, "clap");
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -28,6 +28,24 @@ pub struct UniversalPluginId {
     pub abi: String,
     /// The plugin identifier, formatted as the ABI says.
     pub id: String,
+}
+
+impl UniversalPluginId {
+    /// The id `id` of the ABI `abi`, both kept as given.
+    ///
+    /// ```
+    /// use tutti_clap::UniversalPluginId;
+    ///
+    /// let id = UniversalPluginId::new("au", "aumu:Demo:Acme");
+    /// assert_eq!((id.abi.as_str(), id.id.as_str()), ("au", "aumu:Demo:Acme"));
+    /// ```
+    #[must_use]
+    pub fn new(abi: impl Into<String>, id: impl Into<String>) -> Self {
+        Self {
+            abi: abi.into(),
+            id: id.into(),
+        }
+    }
 }
 
 #[cfg(feature = "unstable-drafts")]
