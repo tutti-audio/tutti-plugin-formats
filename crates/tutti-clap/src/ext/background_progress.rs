@@ -5,6 +5,7 @@ use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::current_thread_id;
 use tutti_units::Normalized;
 
+use crate::busy::Busy;
 use crate::ext::background_activation::Outcome;
 
 /// What a background job last reported (`progress(x, msg)`): the app reads it with
@@ -117,7 +118,11 @@ impl Job {
 /// An instance's jobs, which the host's `background_progress` looks up.
 pub(crate) struct Jobs {
     pub(crate) activation: Mutex<Option<Arc<Job>>>,
+    /// The last background save or load, kept after it ends for its progress.
     pub(crate) state: Mutex<Option<Arc<Job>>>,
+    /// Whether a background save or load holds the state slot: from the job's making until the app drops it,
+    /// so a shorter time than `state` names it.
+    pub(crate) state_busy: Busy,
 }
 
 impl Default for Jobs {
@@ -125,6 +130,7 @@ impl Default for Jobs {
         Self {
             activation: Mutex::new(None),
             state: Mutex::new(None),
+            state_busy: Busy::new(),
         }
     }
 }

@@ -99,7 +99,7 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
 
     fn save_to(&self, out: &mut dyn Write, context: StateContext) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
-        if self.host_state.drafts.state_busy.is_held() {
+        if self.host_state.jobs.state_busy.is_held() {
             return Err(Error::new(
                 ErrorKind::Busy,
                 "save the state for a context",
@@ -133,7 +133,7 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
 
     fn load_from(&self, input: &mut dyn Read, context: StateContext) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
-        if self.host_state.drafts.state_busy.is_held() {
+        if self.host_state.jobs.state_busy.is_held() {
             return Err(Error::new(
                 ErrorKind::Busy,
                 "load the state for a context",

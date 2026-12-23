@@ -22,7 +22,7 @@ impl StateSlot {
     /// Takes the slot, or `None` when a job already holds it.
     pub(crate) fn take(host_state: &Arc<HostState>) -> Option<StateSlot> {
         host_state
-            .drafts
+            .jobs
             .state_busy
             .claim()
             .then(|| StateSlot(Arc::clone(host_state)))
@@ -31,7 +31,7 @@ impl StateSlot {
 
 impl Drop for StateSlot {
     fn drop(&mut self) {
-        self.0.drafts.state_busy.release();
+        self.0.jobs.state_busy.release();
     }
 }
 

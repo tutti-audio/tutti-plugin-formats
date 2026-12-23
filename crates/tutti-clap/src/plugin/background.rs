@@ -49,7 +49,7 @@ impl Inner {
     /// so a `false` leaves every job as it was.
     pub(super) fn settle_transition(&mut self, wait: bool) -> bool {
         use crate::ext::background_activation::Outcome;
-        let state_job = self.host_state.drafts.jobs.state.lock().clone();
+        let state_job = self.host_state.jobs.state.lock().clone();
         let transition = self.transition.clone();
         if wait {
             // Canceled first, so a call in progress can end and release its lease.
@@ -93,7 +93,7 @@ impl Inner {
             }
         }
         if state_job.is_some() {
-            *self.host_state.drafts.jobs.state.lock() = None;
+            *self.host_state.jobs.state.lock() = None;
         }
         drop(state_guard);
         let Some(guard) = transition_guard.as_mut() else {
@@ -102,7 +102,7 @@ impl Inner {
         let outcome = guard.outcome.take();
         drop(transition_guard);
         self.transition = None;
-        *self.host_state.drafts.jobs.activation.lock() = None;
+        *self.host_state.jobs.activation.lock() = None;
         match outcome {
             Some(Outcome::Activated(Ok(_))) => {
                 self.host_state.release_scratch();
@@ -228,7 +228,7 @@ impl<S: Main> Plugin<S> {
                 )
             })?;
         let job = crate::ext::background_progress::Job::new();
-        *self.inner.host_state.drafts.jobs.state.lock() = Some(Arc::clone(&job));
+        *self.inner.host_state.jobs.state.lock() = Some(Arc::clone(&job));
         Ok((slot, job))
     }
 
@@ -237,7 +237,6 @@ impl<S: Main> Plugin<S> {
     pub fn state_progress(&self) -> crate::ext::background_progress::Progress {
         self.inner
             .host_state
-            .drafts
             .jobs
             .state
             .lock()
@@ -248,7 +247,7 @@ impl<S: Main> Plugin<S> {
 
     /// Cancels the background save or load (`background_progress.is_canceled` then answers true).
     pub fn cancel_state(&self) {
-        if let Some(job) = &*self.inner.host_state.drafts.jobs.state.lock() {
+        if let Some(job) = &*self.inner.host_state.jobs.state.lock() {
             job.cancel();
         }
     }
@@ -357,7 +356,7 @@ impl Inner {
         let ready = self.prepare(width, min, max, capacity)?;
         let job = crate::ext::background_progress::Job::new();
         self.transition = Some(Arc::clone(&job));
-        *self.host_state.drafts.jobs.activation.lock() = Some(Arc::clone(&job));
+        *self.host_state.jobs.activation.lock() = Some(Arc::clone(&job));
         Ok(crate::ext::background_activation::ActivateJob {
             plugin: self.plugin,
             host_state: Arc::clone(&self.host_state),
@@ -422,7 +421,7 @@ impl Plugin<Activating> {
             }
         };
         inner.transition = None;
-        *inner.host_state.drafts.jobs.activation.lock() = None;
+        *inner.host_state.jobs.activation.lock() = None;
         let outcome = own.call.lock().outcome.take();
         let failed = |inner: Box<Inner>, error| {
             Unfinished::Failed(Failed::new(
@@ -579,7 +578,7 @@ impl Plugin<Active> {
         };
         let job = crate::ext::background_progress::Job::new();
         inner.transition = Some(Arc::clone(&job));
-        *inner.host_state.drafts.jobs.activation.lock() = Some(Arc::clone(&job));
+        *inner.host_state.jobs.activation.lock() = Some(Arc::clone(&job));
         let deactivation = crate::ext::background_activation::DeactivateJob {
             plugin: inner.plugin,
             host_state: Arc::clone(&inner.host_state),
@@ -624,7 +623,7 @@ impl Plugin<Deactivating> {
             }
         };
         inner.transition = None;
-        *inner.host_state.drafts.jobs.activation.lock() = None;
+        *inner.host_state.jobs.activation.lock() = None;
         // A job that never ran is closed here, so it never will.
         own.close(true);
         let outcome = own.call.lock().outcome.take();

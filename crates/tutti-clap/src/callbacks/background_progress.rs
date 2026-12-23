@@ -26,7 +26,6 @@ unsafe extern "C" fn is_canceled(host: *const clap_host) -> bool {
         }
         block
             .host_state
-            .drafts
             .jobs
             .current()
             .is_some_and(|job| job.is_canceled())
@@ -43,7 +42,7 @@ unsafe extern "C" fn progress(host: *const clap_host, progress: f64, msg: *const
             block.host_state.refused.refuse_thread();
             return;
         }
-        let Some(job) = block.host_state.drafts.jobs.current() else {
+        let Some(job) = block.host_state.jobs.current() else {
             return;
         };
         let cap = block.facts.max_command_bytes;

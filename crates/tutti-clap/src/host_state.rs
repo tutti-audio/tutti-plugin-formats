@@ -30,6 +30,8 @@ pub(crate) use threads::Threads;
 
 use crate::cookie_epoch::CookieEpochs;
 #[cfg(feature = "unstable-drafts")]
+use crate::ext::background_progress::Jobs;
+#[cfg(feature = "unstable-drafts")]
 use crate::ext::scratch_memory::ScratchReservation;
 use crate::logs::LogSender;
 use crate::plugin::InstanceId;
@@ -53,6 +55,9 @@ pub(crate) struct HostState {
     pub(crate) gui: CreatedGui,
     #[cfg(feature = "unstable-drafts")]
     pub(crate) drafts: Drafts,
+    /// The background jobs of the instance, which the host's `background_progress` answers for.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) jobs: Jobs,
     /// The app's scratch pool and what is reserved of it, if the app gave a pool.
     #[cfg(feature = "unstable-drafts")]
     pub(crate) scratch: Option<ScratchReservation>,
@@ -84,6 +89,8 @@ impl HostState {
             gui: CreatedGui::new(),
             #[cfg(feature = "unstable-drafts")]
             drafts: Drafts::new(),
+            #[cfg(feature = "unstable-drafts")]
+            jobs: Jobs::default(),
             #[cfg(feature = "unstable-drafts")]
             scratch: None,
         }

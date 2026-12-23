@@ -65,7 +65,7 @@ impl<'a, C: Main> PluginState<'a, C> {
 
     fn save_to(&self, out: &mut dyn Write) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
-        if self.host_state.drafts.state_busy.is_held() {
+        if self.host_state.jobs.state_busy.is_held() {
             return Err(Error::new(
                 ErrorKind::Busy,
                 "save the state",
@@ -105,7 +105,7 @@ impl<'a, C: Main> PluginState<'a, C> {
 
     fn load_from(&self, input: &mut dyn Read) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
-        if self.host_state.drafts.state_busy.is_held() {
+        if self.host_state.jobs.state_busy.is_held() {
             return Err(Error::new(
                 ErrorKind::Busy,
                 "load the state",
