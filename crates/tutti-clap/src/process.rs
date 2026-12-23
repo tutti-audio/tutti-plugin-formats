@@ -733,30 +733,14 @@ fn write_buffer(
 pub(crate) fn run_process<F: Float>(
     activation: &Activation,
     guard: &mut MutexGuard<'_, ActivationState>,
-    process: Process<'_, '_, '_, F>,
+    mut process: Process<'_, '_, '_, F>,
 ) -> Result<ProcessStatus, Error> {
     let state: &mut ActivationState = guard;
-    let Process {
-        frames,
-        steady_time,
-        transport,
-        inputs,
-        outputs,
-        in_events,
-        out_events,
-    } = process;
+    let steady = check_block(activation, state, &process)?;
     let layout = &activation.layout;
-    let outputs: &mut [AudioBufferMut<'_, F>] = outputs.unwrap_or_default();
-    let events = in_events.unwrap_or_default();
-    let steady = check_block::<F>(
-        activation,
-        state,
-        frames,
-        steady_time,
-        inputs.len(),
-        outputs.len(),
-        in_events.is_some().then(|| events.frames()),
-    )?;
+    let frames = process.frames;
+    let inputs = process.inputs;
+    let events = process.in_events.unwrap_or_default();
     let key = activation.host_state.cookie_key();
     state
         .scratch
@@ -766,23 +750,19 @@ pub(crate) fn run_process<F: Float>(
 
     state
         .scratch
-        .fill_outputs(layout, &state.ports, outputs, frames)?;
+        .fill_outputs(layout, &state.ports, outputs(&mut process), frames)?;
     state
         .scratch
         .fill_inputs(layout, &state.ports, inputs, frames)?;
     state
         .scratch
-        .write_buffers(layout, &state.ports, outputs, inputs)?;
+        .write_buffers(layout, &state.ports, outputs(&mut process), inputs)?;
 
     // SAFETY: the callers hold the role with the plugin processing. The three steps above wrote the scratch
-    // for this block; it points into `inputs`, `outputs` and the scratch, none of which is touched or dropped
+    // for this block; it points into the block's buffers and the scratch, none of which is touched or dropped
     // before the call returns.
-    let status = unsafe {
-        call_plugin(
-            activation, state, frames, steady, transport, out_events, key,
-        )?
-    };
-    report_constant_masks(&state.scratch, &state.ports, outputs);
+    let status = unsafe { call_plugin(activation, state, &mut process, steady, key)? };
+    report_constant_masks(&state.scratch, &state.ports, outputs(&mut process));
     read_status(status)
 }
 
@@ -791,12 +771,9 @@ pub(crate) fn run_process<F: Float>(
 fn check_block<F: Float>(
     activation: &Activation,
     state: &ActivationState,
-    frames: Samples,
-    steady_time: Option<Frame>,
-    input_buffers: usize,
-    output_buffers: usize,
-    event_frames: Option<Samples>,
+    process: &Process<'_, '_, '_, F>,
 ) -> Result<Option<(i64, u64)>, Error> {
+    let frames = process.frames;
     let n = frames.get();
     if n < activation.min_frames as usize || n > activation.max_frames as usize {
         return Err(process_error!(
@@ -805,8 +782,8 @@ fn check_block<F: Float>(
         ));
     }
     let ports = &state.ports;
-    if input_buffers != ports.count_active(Direction::Input)
-        || output_buffers != ports.count_active(Direction::Output)
+    if process.inputs.len() != ports.count_active(Direction::Input)
+        || process.outputs.as_ref().map_or(0, |o| o.len()) != ports.count_active(Direction::Output)
     {
         return Err(process_error!(
             ErrorKind::InvalidInput,
@@ -819,7 +796,7 @@ fn check_block<F: Float>(
             "a 64-bit block in an activation for 32-bit audio"
         ));
     }
-    let steady = match steady_time {
+    let steady = match process.steady_time {
         Some(time) => {
             let raw = i64::try_from(time.get()).map_err(|_| {
                 process_error!(ErrorKind::InvalidInput, "the steady time does not fit i64")
@@ -834,13 +811,23 @@ fn check_block<F: Float>(
         }
         None => None,
     };
-    if event_frames.is_some_and(|length| length != frames) {
+    if process
+        .in_events
+        .is_some_and(|events| events.frames() != frames)
+    {
         return Err(process_error!(
             ErrorKind::InvalidInput,
             "the input events are for another block length"
         ));
     }
     Ok(steady)
+}
+
+/// The block's output buffers: none when it was given none.
+fn outputs<'p, 'c, F: Float>(
+    process: &'p mut Process<'_, '_, 'c, F>,
+) -> &'p mut [AudioBufferMut<'c, F>] {
+    process.outputs.as_deref_mut().unwrap_or_default()
 }
 
 // The buffers are set up in two passes. Pass one (`fill_outputs`, then `fill_inputs`) checks every buffer
@@ -1035,22 +1022,22 @@ impl Scratch {
 /// # Safety
 ///
 /// The calling thread holds the role and the plugin is processing. The C buffers in the scratch were written
-/// for this block, and what they point at is alive and not otherwise used until this returns.
-unsafe fn call_plugin(
+/// for `process`, whose buffers this does not touch, and what they point at is alive and not otherwise used
+/// until this returns.
+unsafe fn call_plugin<F: Float>(
     activation: &Activation,
     state: &mut ActivationState,
-    frames: Samples,
+    process: &mut Process<'_, '_, '_, F>,
     steady: Option<(i64, u64)>,
-    transport: Option<&Transport>,
-    out_events: Option<&mut OutEvents>,
     key: CookieKey,
 ) -> Result<clap_process_status, Error> {
+    let frames = process.frames;
     let n = frames.get();
     let scratch = &mut state.scratch;
     let in_list = InList::new(&activation.host_state, &scratch.events);
     let in_c = in_list.as_clap();
     let mut fallback;
-    let out = match out_events {
+    let out = match process.out_events.as_deref_mut() {
         Some(out) => out,
         None => {
             fallback = OutEvents::with_capacity(EventCapacity::new(0, 0));
@@ -1065,7 +1052,8 @@ unsafe fn call_plugin(
         key,
     };
     let out_c = out_list.as_clap();
-    let transport_c: Option<clap_event_transport> = transport
+    let transport_c: Option<clap_event_transport> = process
+        .transport
         .map(|t| codec::transport_to_c(0, EventFlags::empty(), t))
         .transpose()
         .map_err(|_| {
