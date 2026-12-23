@@ -1104,8 +1104,7 @@ fn upgrade(entry: &Entry, old_id: &str, saved: &[u8]) -> Result<Option<Vec<u8>>,
         if descriptor.src_plugin_id.id == old_id {
             let converter = factory.create(&descriptor.id)?;
             let mut converted = Vec::new();
-            let mut source = saved;
-            converter.convert_state(&mut source, &mut converted)?;
+            converter.convert_state(saved, &mut converted)?;
             return Ok(Some(converted));
         }
     }

@@ -68,8 +68,8 @@ impl<'a, C: Main> PluginWebview<'a, C> {
         String::from_utf8(text[..end].to_vec()).ok()
     }
 
-    /// Reads the resource at `path` (`get_resource`): its media type goes into `mime` and its bytes into
-    /// `data`. The media type borrows `mime`.
+    /// Reads the resource at `path` (`get_resource`): its media type goes into `mime` and its bytes are
+    /// written to `data`. The media type borrows `mime`.
     ///
     /// `path` must be absolute (start with `/`), with the host's prefix removed. The result is `None`, with
     /// no error to tell why: when `path` is not absolute or holds a NUL (the plugin is not called), when the
@@ -91,6 +91,15 @@ impl<'a, C: Main> PluginWebview<'a, C> {
     /// # let _ = index_html;
     /// ```
     pub fn resource<'o>(
+        &mut self,
+        path: &str,
+        mime: &'o mut [u8],
+        mut data: impl Write,
+    ) -> Option<&'o str> {
+        self.resource_to(path, mime, &mut data)
+    }
+
+    fn resource_to<'o>(
         &mut self,
         path: &str,
         mime: &'o mut [u8],

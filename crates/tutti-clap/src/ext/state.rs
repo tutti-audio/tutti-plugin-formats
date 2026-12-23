@@ -47,7 +47,9 @@ impl<'a, C: Main> PluginState<'a, C> {
         })
     }
 
-    /// Saves the plugin state into `out` (`[main-thread]`).
+    /// Writes the plugin state to `out` (`[main-thread]`).
+    ///
+    /// The plugin writes to `out` while the call runs, so after an error `out` may hold part of a state.
     ///
     /// # Errors
     ///
@@ -57,7 +59,11 @@ impl<'a, C: Main> PluginState<'a, C> {
     /// `save`, or used the stream wrongly (a null buffer, re-entry from inside the writer, another thread);
     /// with the `unstable-drafts` feature, [`ErrorKind::Busy`] while a background save or load holds the
     /// plugin's state.
-    pub fn save(&self, out: &mut dyn Write) -> Result<(), Error> {
+    pub fn save(&self, mut out: impl Write) -> Result<(), Error> {
+        self.save_to(&mut out)
+    }
+
+    fn save_to(&self, out: &mut dyn Write) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
         if self.shared.state_busy.is_held() {
             return Err(Error::new(
@@ -81,7 +87,10 @@ impl<'a, C: Main> PluginState<'a, C> {
         stream.finish("save the state", accepted)
     }
 
-    /// Loads the plugin state from `input` (`[main-thread]`).
+    /// Reads the plugin state from `input` (`[main-thread]`).
+    ///
+    /// The plugin reads as much of `input` as it needs, while the call runs: after an error `input` may be
+    /// partly read, and the plugin may have taken part of the state.
     ///
     /// # Errors
     ///
@@ -90,7 +99,11 @@ impl<'a, C: Main> PluginState<'a, C> {
     /// [`ErrorKind::Malformed`] when the plugin has no `load` or misused the stream, [`ErrorKind::Refused`]
     /// when it returns false (what a plugin does with a state that ends early: the reader answers 0), and, with
     /// the `unstable-drafts` feature, [`ErrorKind::Busy`] under the same condition.
-    pub fn load(&self, input: &mut dyn Read) -> Result<(), Error> {
+    pub fn load(&self, mut input: impl Read) -> Result<(), Error> {
+        self.load_from(&mut input)
+    }
+
+    fn load_from(&self, input: &mut dyn Read) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
         if self.shared.state_busy.is_held() {
             return Err(Error::new(

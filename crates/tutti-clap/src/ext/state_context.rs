@@ -87,13 +87,17 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
         })
     }
 
-    /// Saves the plugin state into `out` for `context` (`[main-thread]`).
+    /// Writes the plugin state for `context` to `out` (`[main-thread]`).
     ///
     /// # Errors
     ///
     /// As [`PluginState::save`](crate::PluginState::save), including [`ErrorKind::Busy`] with the
     /// `unstable-drafts` feature.
-    pub fn save(&self, out: &mut dyn Write, context: StateContext) -> Result<(), Error> {
+    pub fn save(&self, mut out: impl Write, context: StateContext) -> Result<(), Error> {
+        self.save_to(&mut out, context)
+    }
+
+    fn save_to(&self, out: &mut dyn Write, context: StateContext) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
         if self.shared.state_busy.is_held() {
             return Err(Error::new(
@@ -117,13 +121,17 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
         stream.finish("save the state for a context", accepted)
     }
 
-    /// Loads the plugin state from `input` for `context` (`[main-thread]`); the state may have been saved
+    /// Reads the plugin state for `context` from `input` (`[main-thread]`); the state may have been saved
     /// for another context, or by `state`.
     ///
     /// # Errors
     ///
     /// As [`PluginState::load`](crate::PluginState::load).
-    pub fn load(&self, input: &mut dyn Read, context: StateContext) -> Result<(), Error> {
+    pub fn load(&self, mut input: impl Read, context: StateContext) -> Result<(), Error> {
+        self.load_from(&mut input, context)
+    }
+
+    fn load_from(&self, input: &mut dyn Read, context: StateContext) -> Result<(), Error> {
         #[cfg(feature = "unstable-drafts")]
         if self.shared.state_busy.is_held() {
             return Err(Error::new(

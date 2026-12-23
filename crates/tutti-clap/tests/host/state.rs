@@ -110,6 +110,21 @@ fn state_round_trips_through_a_vec_and_a_slice() {
 }
 
 #[test]
+fn a_save_takes_a_writer_by_value_or_by_mutable_reference() {
+    let (_lib, mut plugin) = plain();
+    let mut out = b"HEAD".to_vec();
+    plugin.state().unwrap().save(&mut out).unwrap();
+    assert_eq!(out, [b"HEAD".to_vec(), default_state()].concat());
+    let mut fixed = [0u8; 201];
+    plugin
+        .state()
+        .unwrap()
+        .save(io::Cursor::new(&mut fixed[..]))
+        .unwrap();
+    assert_eq!(fixed.to_vec(), default_state());
+}
+
+#[test]
 fn a_writer_that_takes_part_of_each_chunk_and_is_interrupted_gets_every_byte_once() {
     let (lib, mut plugin) = plain();
     let mut slow = Slow {

@@ -1073,14 +1073,13 @@ Both calls fail with the same kinds, listed at [`save`](PluginState::save): [`Er
 Save the state, then load it back into the same plugin:
 
 ```no_run
-use std::io::Cursor;
 use tutti_clap::{Inactive, Plugin};
 
 fn roundtrip(plugin: &mut Plugin<Inactive>) -> Result<Vec<u8>, tutti_clap::Error> {
     let Some(state) = plugin.state() else { return Ok(Vec::new()) };
     let mut bytes = Vec::new();
     state.save(&mut bytes)?;
-    state.load(&mut Cursor::new(&bytes))?;
+    state.load(bytes.as_slice())?;
     // A second save of the restored plugin writes a state the plugin accepts again.
     let mut again = Vec::new();
     state.save(&mut again)?;
@@ -1119,7 +1118,6 @@ The kinds are [`PluginState::save`]'s.
 Duplicate a plugin's state for a second instance:
 
 ```no_run
-use std::io::Cursor;
 use tutti_clap::StateContext;
 use tutti_clap::{Inactive, Plugin};
 
@@ -1129,7 +1127,7 @@ fn duplicate(from: &mut Plugin<Inactive>, to: &mut Plugin<Inactive>) -> Result<(
     };
     let mut bytes = Vec::new();
     source.save(&mut bytes, StateContext::ForDuplicate)?;
-    target.load(&mut Cursor::new(bytes), StateContext::ForDuplicate)
+    target.load(bytes.as_slice(), StateContext::ForDuplicate)
 }
 ```
 

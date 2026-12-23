@@ -262,10 +262,11 @@ impl StateConverter {
         unsafe { self.raw.as_ref() }
     }
 
-    /// Converts the state in `src` into `dst` (`[thread-safe]`).
+    /// Reads a state from `src` and writes its conversion to `dst` (`[thread-safe]`).
     ///
     /// This **blocks** the calling thread for the length of the converter's call, which includes every
-    /// `read` and `write` it makes. `dst` may hold a partial state after a failure; discard it.
+    /// `read` and `write` it makes. After a failure `src` may be partly read and `dst` may hold part of a state;
+    /// discard it.
     ///
     /// # Errors
     ///
@@ -273,7 +274,11 @@ impl StateConverter {
     /// one; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] when `src` or `dst` failed or panicked (the first
     /// failure; the converter's answer does not matter then); [`ErrorKind::Malformed`] when the converter has
     /// no `convert_state`.
-    pub fn convert_state(&self, src: &mut dyn Read, dst: &mut dyn Write) -> Result<(), Error> {
+    pub fn convert_state(&self, mut src: impl Read, mut dst: impl Write) -> Result<(), Error> {
+        self.convert_stream(&mut src, &mut dst)
+    }
+
+    fn convert_stream(&self, src: &mut dyn Read, dst: &mut dyn Write) -> Result<(), Error> {
         const CALL: &str = "convert the state";
         let Some(convert) = self.vtable().convert_state else {
             return Err(Error::new(
