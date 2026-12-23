@@ -20,7 +20,7 @@ use tutti_ara::{
     MusicalContextId, MusicalContextProperties,
 };
 
-# fn demo(factory: &Factory, main: tutti_rt_main_thread::MainThreadMarker, audio: impl AudioAccess) -> Result<(), tutti_ara::Error> {
+# fn demo(factory: &Factory, main: tutti_ara::tutti_rt_main_thread::MainThreadMarker, audio: impl AudioAccess) -> Result<(), tutti_ara::Error> {
 let init = factory.initialize(main, Generation::V2_3Final, AssertMode::Count)?;
 let services = HostServices::builder(audio).with_model_updates().build();
 let mut controller = init

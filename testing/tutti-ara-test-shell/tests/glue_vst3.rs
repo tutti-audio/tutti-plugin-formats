@@ -5,6 +5,8 @@ mod support;
 
 use std::path::PathBuf;
 
+use tutti_ara::tutti_units::{SampleRate, Samples};
+use tutti_ara::tutti_vst3::{Host, Inactive, Module, Plugin, ProcessSetup, SetUp};
 use tutti_ara::vst3::{
     AraClass, EntryPoint, bind, entry_point, factories, factory, playback_renderer,
 };
@@ -12,8 +14,6 @@ use tutti_ara::{
     DocumentController, ErrorKind, ExtensionInstance, HostServices, Initialized, Roles,
 };
 use tutti_buffers::MaxBlock;
-use tutti_units::{SampleRate, Samples};
-use tutti_vst3::{Host, Inactive, Module, Plugin, ProcessSetup, SetUp};
 
 use support::*;
 

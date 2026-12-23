@@ -4,13 +4,13 @@
 mod support;
 
 use tutti_ara::clap::{AraFactories, bind, factories, factory, playback_renderer};
+use tutti_ara::tutti_clap::{Entry, EventCapacity, Host, Inactive, Plugin};
+use tutti_ara::tutti_units::{SampleRate, Samples, Seconds};
 use tutti_ara::{
     DocumentController, ErrorKind, ExtensionInstance, HostServices, Initialized, Roles, TimeRange,
     ViewSelection,
 };
 use tutti_buffers::MaxBlock;
-use tutti_clap::{Entry, EventCapacity, Host, Inactive, Plugin};
-use tutti_units::{SampleRate, Samples, Seconds};
 
 use support::*;
 

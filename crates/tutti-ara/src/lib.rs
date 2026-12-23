@@ -72,6 +72,25 @@
 //! Every fallible call returns [`Error`], with an [`ErrorKind`]. The binding's own refusals happen before the
 //! plug-in is reached; see [Error details](#error-details).
 //!
+//! # Dependencies in the public API
+//!
+//! Every dependency crate whose types the API names is re-exported at the root, so an app gets the revision this
+//! crate was built against: [`tutti_units`] (quantities), [`tutti_music`] (`Note`, `TimeSignature`),
+//! [`tutti_rt_main_thread`] (`MainThreadMarker`), [`tutti_ara_sys`] (the `ARAFactory` of [`Factory::from_raw`]),
+//! [`rgb`] (colors), and `tutti_clap` and `tutti_vst3` with the `clap` and `vst3` features (the plug-ins the glue
+//! binds). [`tutti_rt_scope`] is there for the app's own render threads (below). `bitflags` is not re-exported:
+//! the flag types it generates are used through their own inherent methods and the standard traits.
+//!
+//! ```
+//! use tutti_ara::tutti_music::TimeSignature;
+//! use tutti_ara::tutti_rt_main_thread::MainThreadMarker;
+//! use tutti_ara::tutti_rt_scope::RealtimeScope;
+//! use tutti_ara::tutti_units::Seconds;
+//! use tutti_ara::{rgb::RGB8, tutti_ara_sys::ARAFactory};
+//! let _scope = RealtimeScope::enter();
+//! assert!(RealtimeScope::is_inside());
+//! ```
+//!
 //! # Plug-in instances and realtime threads
 //!
 //! `clap::bind` and `vst3::bind` (the glue) bind a plug-in instance and give a [`ExtensionInstance`] with its [`Roles`]:
@@ -165,6 +184,15 @@ pub use rgb;
 pub use roles::{
     EditorRenderer, EditorView, ExtensionInstance, PlaybackRenderer, Roles, ViewSelection,
 };
+pub use tutti_ara_sys;
+#[cfg(feature = "clap")]
+pub use tutti_clap;
+pub use tutti_music;
+pub use tutti_rt_main_thread;
+pub use tutti_rt_scope;
+pub use tutti_units;
+#[cfg(feature = "vst3")]
+pub use tutti_vst3;
 pub use value::{
     AnalysisState, AudioModificationId, AudioSourceId, ChannelArrangement, ClapAmbisonic,
     ContentTypeId, ContentUpdateFlags, Generation, InvalidAmbisonic, ModificationTime,
