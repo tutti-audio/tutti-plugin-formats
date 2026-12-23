@@ -131,6 +131,7 @@ fn the_services_give_their_facts_and_the_apps_own_access() {
     assert_eq!(facts.playback_requests(), None);
     assert_eq!(facts.max_regions(), 4_096);
     assert!(bare.with_content(|_| ()).is_none());
+    assert!(bare.playback_wake().is_none());
 
     let content_only = HostServices::builder(Refusing)
         .with_content_access(Graded)
@@ -139,10 +140,17 @@ fn the_services_give_their_facts_and_the_apps_own_access() {
     assert!(!content_only.model_updates());
     assert!(content_only.content_access());
 
+    let woken = Arc::new(AtomicUsize::new(0));
     let full = HostServices::builder(Refusing)
         .with_model_updates()
         .with_content_access(Graded)
         .with_playback_requests(5)
+        .with_playback_wake({
+            let woken = Arc::clone(&woken);
+            move || {
+                woken.fetch_add(1, Ordering::Relaxed);
+            }
+        })
         .with_max_regions(7)
         .build();
     let facts = full.facts();
@@ -161,6 +169,8 @@ fn the_services_give_their_facts_and_the_apps_own_access() {
     let audio: Arc<dyn AudioAccess> = Arc::clone(full.audio_access());
     assert!(Arc::ptr_eq(&audio, full.audio_access()));
     assert!(!Arc::ptr_eq(&audio, bare.audio_access()));
+    full.playback_wake().expect("it was given one")();
+    assert_eq!(woken.load(Ordering::Relaxed), 1);
 }
 
 #[test]

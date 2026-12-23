@@ -49,6 +49,12 @@ impl HostServices {
         &self.audio
     }
 
+    /// What [`with_playback_wake`](HostServicesBuilder::with_playback_wake) was given.
+    #[must_use]
+    pub fn playback_wake(&self) -> Option<&Arc<dyn Fn() + Send + Sync>> {
+        self.playback_wake.as_ref()
+    }
+
     /// Calls `f` with the app's content access; `None` when the services have none. The access is locked for the
     /// call, so `f` must not reach it again.
     pub fn with_content<R>(&self, f: impl FnOnce(&mut dyn crate::ContentAccess) -> R) -> Option<R> {

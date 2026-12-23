@@ -1206,8 +1206,8 @@ impl Edit<'_> {
 
 impl DocumentController {
     /// `enableAudioSourceSamplesAccess(true)`: the plug-in may read the source's samples and creates its
-    /// readers in this call. A new source starts disabled. It "is no model graph edit": it may be called
-    /// outside an edit cycle, so it is a method of the controller as well as of [`Edit`]. Enabling what is
+    /// readers in this call. A new source starts disabled. It "is no model graph edit": it is
+    /// called outside an edit cycle, so it is a method of the controller and not of [`Edit`]. Enabling what is
     /// enabled is not a call.
     ///
     /// # Errors
