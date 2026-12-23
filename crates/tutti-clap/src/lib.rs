@@ -889,7 +889,7 @@ pub use ext::flush_events::PluginFlushEvents;
 #[cfg(feature = "unstable-drafts")]
 pub use ext::gain_adjustment_metering::PluginGainAdjustmentMetering;
 pub use ext::gui::{
-    Closed, Embedding, GuiNotices, GuiSize, HostGui, PluginGui, ResizeHints, UnknownWindowApi,
+    Embedding, GuiClosed, GuiNotices, GuiSize, HostGui, PluginGui, ResizeHints, UnknownWindowApi,
     WindowApi,
 };
 pub use ext::latency::PluginLatency;

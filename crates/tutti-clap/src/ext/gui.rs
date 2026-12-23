@@ -228,7 +228,7 @@ pub struct ResizeHints {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct Closed {
+pub struct GuiClosed {
     /// The gui was destroyed: the app must call [`PluginGui::destroy`] to acknowledge it.
     pub was_destroyed: bool,
 }
@@ -253,7 +253,7 @@ pub struct GuiNotices {
     /// that is the [`HostGui`]'s answer; off it the binding answers true, its own choice, since gui.h states no rule.
     pub visible: Option<bool>,
     /// `closed`.
-    pub closed: Option<Closed>,
+    pub closed: Option<GuiClosed>,
 }
 
 /// The app's answers to a plugin's gui requests, called on the instance's main thread inside the plugin's call.

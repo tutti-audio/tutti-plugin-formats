@@ -19,7 +19,7 @@ use tutti_rt_scope::RealtimeScope;
 use crate::busy::Busy;
 use crate::cookie_epoch::Epoch;
 use crate::ext::audio_ports::AudioPortsRescan;
-use crate::ext::gui::{Closed, GuiNotices, GuiSize};
+use crate::ext::gui::{GuiClosed, GuiNotices, GuiSize};
 use crate::ext::note_ports::NotePortsRescan;
 use crate::ext::params::ParamRescan;
 use crate::host::{Changed, Notices, Requests};
@@ -505,7 +505,7 @@ impl Shared {
                 height: (packed & u64::from(SIZE_SIDE_MAX)) as u32,
             }),
             visible: word(Word::GuiVisible).checked_sub(1).map(|v| v == 1),
-            closed: (closed & 1 != 0).then_some(Closed {
+            closed: (closed & 1 != 0).then_some(GuiClosed {
                 was_destroyed: closed & 2 != 0,
             }),
         };

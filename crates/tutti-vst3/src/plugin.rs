@@ -1544,7 +1544,7 @@ impl Inner {
 
 /// What [`Plugin::close`] gives back.
 #[derive(Debug)]
-pub struct Closed {
+pub struct PluginClosed {
     /// The plugin's refusal of `setActive(false)`, when it was still active and refused.
     pub refused: Option<Error>,
 }
@@ -2249,7 +2249,7 @@ impl Plugin<Active> {
 impl<S: Main> Plugin<S> {
     /// Ends the plugin without waiting: deactivates if needed, terminates and releases.
     ///
-    /// A plugin that refuses `setActive(false)` is torn down all the same, and [`Closed::refused`] holds its
+    /// A plugin that refuses `setActive(false)` is torn down all the same, and [`PluginClosed::refused`] holds its
     /// answer. A drop ends the plugin the same way and says nothing: `close` is the call that reports.
     ///
     /// # Errors
@@ -2273,13 +2273,13 @@ impl<S: Main> Plugin<S> {
     /// }
     /// # let _ = shut::<tutti_vst3::Inactive>;
     /// ```
-    pub fn close(self) -> Result<Closed, Failed<S>> {
+    pub fn close(self) -> Result<PluginClosed, Failed<S>> {
         let inner = self.into_inner();
         let main = inner.main;
         match inner.finish(false) {
             Ok(refused) => {
                 drain_pending(main);
-                Ok(Closed { refused })
+                Ok(PluginClosed { refused })
             }
             Err(inner) => Err(Failed {
                 plugin: Plugin::wrap(inner),

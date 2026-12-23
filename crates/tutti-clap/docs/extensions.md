@@ -525,7 +525,7 @@ plugins made with that host and promises these:
 - Read [`Notices::gui`] after a [`take_notices`](Plugin::take_notices):
   requests a plugin made off the main thread are recorded there as the last of each kind, and the
   app applies them on its own thread ([`set_size`](PluginGui::set_size) to revert a resize that cannot be
-  satisfied). `closed` with [`was_destroyed`](Closed::was_destroyed) set must be answered with
+  satisfied). `closed` with [`was_destroyed`](GuiClosed::was_destroyed) set must be answered with
   [`destroy`](PluginGui::destroy).
 - Re-read [`resize_hints`](PluginGui::resize_hints) after
   [`Changed::GUI_RESIZE_HINTS`].
