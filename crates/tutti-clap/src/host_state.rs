@@ -29,6 +29,8 @@ pub(crate) use refused::RefusedCalls;
 pub(crate) use threads::Threads;
 
 use crate::cookie_epoch::CookieEpochs;
+#[cfg(feature = "unstable-drafts")]
+use crate::ext::scratch_memory::ScratchReservation;
 use crate::logs::LogSender;
 use crate::plugin::InstanceId;
 use crate::port_activation::PortsOff;
@@ -51,6 +53,9 @@ pub(crate) struct HostState {
     pub(crate) gui: CreatedGui,
     #[cfg(feature = "unstable-drafts")]
     pub(crate) drafts: Drafts,
+    /// The app's scratch pool and what is reserved of it, if the app gave a pool.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) scratch: Option<ScratchReservation>,
 }
 
 // For the views that borrow it: the instance, not its counters.
@@ -79,6 +84,8 @@ impl HostState {
             gui: CreatedGui::new(),
             #[cfg(feature = "unstable-drafts")]
             drafts: Drafts::new(),
+            #[cfg(feature = "unstable-drafts")]
+            scratch: None,
         }
     }
 
@@ -110,6 +117,14 @@ impl HostState {
     /// that is `[main-thread]` and has no other answer on another thread.
     pub(crate) fn require_main_context(&self) -> bool {
         self.threads.is_main_context() || self.refused.refuse_thread()
+    }
+
+    /// Ends the scratch reservation, if there is a pool to have one in.
+    #[cfg(feature = "unstable-drafts")]
+    pub(crate) fn release_scratch(&self) {
+        if let Some(scratch) = &self.scratch {
+            scratch.release();
+        }
     }
 
     /// Marks the plugin used: a call that counts as a use is about to reach it.

@@ -43,7 +43,7 @@ pub(super) fn extension(block: &HostBlock, id: &CStr) -> *const c_void {
         ptr::from_ref(&mini_curve_display::MINI_CURVE_DISPLAY).cast()
     } else if id == CLAP_EXT_RESOURCE_DIRECTORY && !block.facts.resource_directories.is_empty() {
         ptr::from_ref(&resource_directory::RESOURCE_DIRECTORY).cast()
-    } else if id == CLAP_EXT_SCRATCH_MEMORY && block.host_state.drafts.scratch.is_some() {
+    } else if id == CLAP_EXT_SCRATCH_MEMORY && block.host_state.scratch.is_some() {
         ptr::from_ref(&scratch_memory::SCRATCH_MEMORY).cast()
     } else if id == CLAP_EXT_WEBVIEW && offered(HostExtensions::WEBVIEW) {
         ptr::from_ref(&webview::WEBVIEW).cast()

@@ -121,7 +121,7 @@ impl ActivateJob {
                 Ok(ready)
             } else {
                 // A refused activation ends the reservation the plugin made on the way.
-                host_state.drafts.release_scratch();
+                host_state.release_scratch();
                 Err(Error::new(
                     ErrorKind::Refused,
                     "activate",
@@ -219,7 +219,7 @@ impl DeactivateJob {
             }
             activation.span.close(host_state.audio_totals());
             drop(activation_state);
-            host_state.drafts.release_scratch();
+            host_state.release_scratch();
             // SAFETY: the plugin's own function, `[background-thread]`, with the role released and the
             // lease held.
             unsafe { call(plugin.0.as_ptr()) };

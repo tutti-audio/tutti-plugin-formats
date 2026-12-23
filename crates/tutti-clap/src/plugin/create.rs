@@ -173,7 +173,10 @@ impl Plugin<Inactive> {
         let mut host_state = HostState::new(InstanceId::next(), host.main.thread(), log);
         #[cfg(feature = "unstable-drafts")]
         {
-            host_state.drafts.scratch = host.scratch.clone();
+            host_state.scratch = host
+                .scratch
+                .clone()
+                .map(crate::ext::scratch_memory::ScratchReservation::new);
         }
         let host_state = Arc::new(host_state);
         let logs = Arc::new(Logs::new(receiver, Arc::clone(&host_state)));

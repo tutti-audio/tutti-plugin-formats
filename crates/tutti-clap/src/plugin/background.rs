@@ -105,13 +105,13 @@ impl Inner {
         *self.host_state.drafts.jobs.activation.lock() = None;
         match outcome {
             Some(Outcome::Activated(Ok(_))) => {
-                self.host_state.drafts.release_scratch();
+                self.host_state.release_scratch();
                 if let Some(deactivate) = self.plugin.get().deactivate {
                     // SAFETY: the plugin's own call; the job activated it and nobody else has the role.
                     unsafe { deactivate(self.plugin.0.as_ptr()) };
                 }
             }
-            Some(Outcome::Activated(Err(_))) => self.host_state.drafts.release_scratch(),
+            Some(Outcome::Activated(Err(_))) => self.host_state.release_scratch(),
             Some(Outcome::Deactivated(Ok(()))) => self.activation = None,
             _ => {}
         }
@@ -437,7 +437,7 @@ impl Plugin<Activating> {
                 Ok((Plugin::wrap(inner), processor))
             }
             Some(Outcome::Activated(Err(error))) => {
-                inner.host_state.drafts.release_scratch();
+                inner.host_state.release_scratch();
                 Err(failed(inner, error))
             }
             _ => Err(failed(

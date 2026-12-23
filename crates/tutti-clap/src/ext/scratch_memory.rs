@@ -1,5 +1,6 @@
 use std::cell::UnsafeCell;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 
 use sync::{AtomicBool, Ordering};
 
@@ -144,6 +145,44 @@ impl ScratchPool {
 
     pub(crate) fn same(&self, other: &ScratchPool) -> bool {
         Arc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+
+/// The app's pool as one instance uses it: what the instance's plugin has reserved of a slot.
+pub(crate) struct ScratchReservation {
+    pool: ScratchPool,
+    /// The bytes the plugin's last `scratch_memory.reserve` got; 0 for none.
+    reserved: AtomicU32,
+}
+
+impl ScratchReservation {
+    pub(crate) fn new(pool: ScratchPool) -> Self {
+        Self {
+            pool,
+            reserved: AtomicU32::new(0),
+        }
+    }
+
+    pub(crate) fn pool(&self) -> &ScratchPool {
+        &self.pool
+    }
+
+    /// Reserves `bytes`, in place of what was reserved before; `false`, with nothing reserved, when they are
+    /// none or past a slot's size.
+    pub(crate) fn reserve(&self, bytes: u32) -> bool {
+        let fits = bytes != 0 && bytes as usize <= self.pool.bytes();
+        self.reserved
+            .store(if fits { bytes } else { 0 }, Ordering::Release);
+        fits
+    }
+
+    pub(crate) fn is_reserved(&self) -> bool {
+        self.reserved.load(Ordering::Acquire) != 0
+    }
+
+    /// Ends the reservation (deactivating releases it).
+    pub(crate) fn release(&self) {
+        self.reserved.store(0, Ordering::Release);
     }
 }
 

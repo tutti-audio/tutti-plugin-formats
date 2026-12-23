@@ -64,7 +64,7 @@ impl Inner {
         activation.span.close(self.host_state.audio_totals());
         drop(state);
         #[cfg(feature = "unstable-drafts")]
-        self.host_state.drafts.release_scratch();
+        self.host_state.release_scratch();
         if let Some(deactivate) = self.plugin.get().deactivate {
             // SAFETY: the plugin's own call, `[main-thread & active]`, with the role released.
             unsafe { deactivate(plugin) };

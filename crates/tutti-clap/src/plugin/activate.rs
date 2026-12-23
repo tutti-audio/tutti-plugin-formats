@@ -226,7 +226,7 @@ impl Inner {
         self.host_state.threads.set_activating(false);
         if !accepted {
             #[cfg(feature = "unstable-drafts")]
-            self.host_state.drafts.release_scratch();
+            self.host_state.release_scratch();
             return Err(Error::new(
                 ErrorKind::Refused,
                 "activate",
