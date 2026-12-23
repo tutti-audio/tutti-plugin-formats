@@ -1340,8 +1340,9 @@ fn fire_all(plugin: &mut Plugin<Inactive>) {
 `track-info.h`: what the host says about the track a plugin is on.
 
 The plugin reads it from the host (`clap_host_track_info::get`), which the binding answers from
-the [`TrackInfo`] the app gave: with [`create_plugin`](PluginFactory::create_plugin)
-and later [`Plugin::update_track_info`].
+the [`TrackInfo`] the app gave: with
+[`create_plugin_with_track_info`](PluginFactory::create_plugin_with_track_info) and later
+[`Plugin::update_track_info`].
 
 A plugin on a bus, a return or the master initializes differently from one on an instrument track, and a
 gui may show the track's name and colour. The host owns that information, so the binding keeps one
@@ -1351,8 +1352,8 @@ gui may show the track's name and colour. The host owns that information, so the
 
 1. Build a [`TrackInfo`] with its `with_*` methods: each field is one of CLAP's `HAS_*` flags, so a field
    left unset is a fact the host does not give.
-2. Pass it to [`create_plugin`](PluginFactory::create_plugin) when the
-   plugin is made, or `None` for a plugin that has no track.
+2. Pass it to [`create_plugin_with_track_info`](PluginFactory::create_plugin_with_track_info) when the
+   plugin is made; [`create_plugin`](PluginFactory::create_plugin) makes a plugin that has no track.
 3. When the track changes (renamed, recoloured, moved to another kind),
    [`Plugin::update_track_info`] stores the new value and then
    tells the plugin ([`PluginTrackInfo::changed`]); the plugin reads the new info from the host. `None`
@@ -1369,7 +1370,7 @@ not a notice, since the host is the one who knows.
 
 [`ErrorKind::InvalidInput`], and nothing stored, for a name that holds a NUL or is 256 bytes or more, a
 channel count above `i32::MAX`, or a port type that holds a NUL: from
-[`create_plugin`](PluginFactory::create_plugin) and from
+[`create_plugin_with_track_info`](PluginFactory::create_plugin_with_track_info) and from
 `update_track_info`.
 
 ### Examples

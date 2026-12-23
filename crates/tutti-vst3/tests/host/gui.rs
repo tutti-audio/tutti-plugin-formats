@@ -937,7 +937,7 @@ fn frames_the_plugin_keeps_are_parked_inert_and_freed_at_unload() {
     let module = lib.open();
     let factory = module.factory(marker());
     let mut plugin = factory
-        .create_plugin(&crate::fixture::class(GAIN_CLASS), &host, None)
+        .create_plugin(&host, &crate::fixture::class(GAIN_CLASS))
         .expect("create the plugin");
     drop(host);
     let created = plugin.counts().parked_objects;
@@ -981,7 +981,7 @@ fn a_plugin_thread_calling_the_frame_while_the_view_ends_never_meets_a_freed_fra
         let module = lib.open();
         let factory = module.factory(marker());
         let mut plugin = factory
-            .create_plugin(&crate::fixture::class(GAIN_CLASS), &host, None)
+            .create_plugin(&host, &crate::fixture::class(GAIN_CLASS))
             .expect("create the plugin");
         {
             let mut gui = plugin.gui().unwrap();

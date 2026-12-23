@@ -12,9 +12,12 @@ use crate::fixture::{
 
 fn create(lib: &Lib, class_bytes: [u8; 16], mode: Option<IoMode>) -> Result<(), tutti_vst3::Error> {
     let module = lib.open();
-    let plugin = module
-        .factory(marker())
-        .create_plugin(&class(class_bytes), &host(), mode)?;
+    let factory = module.factory(marker());
+    let (host, class) = (host(), class(class_bytes));
+    let plugin = match mode {
+        Some(mode) => factory.create_plugin_with_io_mode(&host, &class, mode),
+        None => factory.create_plugin(&host, &class),
+    }?;
     drop(plugin);
     Ok(())
 }

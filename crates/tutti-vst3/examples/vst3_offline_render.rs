@@ -46,7 +46,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("{} ({})", class.name, class.vendor);
 
     let host = Host::new(main, "offline-render")?;
-    let plugin = factory.create_plugin(&class.id, &host, None)?;
+    let plugin = factory.create_plugin(&host, &class.id)?;
     let setup = ProcessSetup::new(
         MaxBlock::new(Samples::new(BLOCK)).ok_or("block size")?,
         SampleRate::new(f64::from(RATE)).ok_or("sample rate")?,

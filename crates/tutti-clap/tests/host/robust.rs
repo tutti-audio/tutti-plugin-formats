@@ -36,7 +36,7 @@ fn a_block_with_raw_and_sysex_input_pushed_output_a_log_and_a_request_allocates_
     let plugin = entry
         .plugin_factory()
         .unwrap()
-        .create_plugin(&host, INSTRUMENT, None)
+        .create_plugin(&host, INSTRUMENT)
         .unwrap();
     let (mut plugin, mut processor) = activate(plugin);
     let sysex = [0xF0u8, 0x7D, 0x01, 0xF7];
@@ -150,7 +150,7 @@ fn a_panic_in_a_host_callback_during_process_is_not_freed_there_and_is_freed_by_
     let plugin = entry
         .plugin_factory()
         .unwrap()
-        .create_plugin(&panicking_host(), INSTRUMENT, None)
+        .create_plugin(&panicking_host(), INSTRUMENT)
         .unwrap();
     let (mut plugin, mut processor) = activate(plugin);
     let quiet = mode::QUIET;

@@ -354,7 +354,7 @@ fn a_menu_the_plugin_keeps_is_inert_after_the_plugin_is_dropped() {
     let module = lib.open();
     let plugin = module
         .factory(marker())
-        .create_plugin(&class(GAIN_CLASS), &host, None)
+        .create_plugin(&host, &class(GAIN_CLASS))
         .expect("create the plugin");
     assert_eq!(create(&lib, 7), 1);
     assert_eq!(lib.view_call(view_call::MENU_ADD_ITEM, 5, 0, 0).0, OK);
@@ -569,7 +569,7 @@ fn a_plugin_dropped_inside_popup_releases_the_menu_as_the_call_returns() {
         let module = lib.open();
         let plugin = module
             .factory(marker())
-            .create_plugin(&class(GAIN_CLASS), &host, None)
+            .create_plugin(&host, &class(GAIN_CLASS))
             .expect("create the plugin");
         *slot.borrow_mut() = Some(plugin);
         assert_eq!(create(&lib, 7), 1);
@@ -624,7 +624,7 @@ fn menus_the_plugin_keeps_are_bounded_inert_and_freed_at_unload() {
     let module = lib.open();
     let factory = module.factory(marker());
     let plugin = factory
-        .create_plugin(&class(GAIN_CLASS), &host, None)
+        .create_plugin(&host, &class(GAIN_CLASS))
         .expect("create the plugin");
     drop(host);
     let created = plugin.counts().parked_objects;
@@ -664,7 +664,7 @@ fn menus_end_before_the_plugin_is_terminated() {
     let module = lib.open();
     let plugin = module
         .factory(marker())
-        .create_plugin(&class(GAIN_CLASS), &host, None)
+        .create_plugin(&host, &class(GAIN_CLASS))
         .expect("create the plugin");
     assert_eq!(create(&lib, 7), 1);
     assert_eq!(lib.view_call(view_call::MENU_ADD_ITEM, 5, 0, 0).0, OK);
@@ -842,7 +842,7 @@ fn dropping_the_plugin_releases_the_waiting_menus_targets() {
     let module = lib.open();
     let plugin = module
         .factory(marker())
-        .create_plugin(&class(GAIN_CLASS), &host, None)
+        .create_plugin(&host, &class(GAIN_CLASS))
         .expect("create the plugin");
     pop_up_and_release(&lib, 5);
     assert_eq!((log.borrow().dropped, targets(&lib)), (0, 1));

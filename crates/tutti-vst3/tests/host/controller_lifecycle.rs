@@ -11,7 +11,7 @@ fn a_controller_that_refuses_to_initialize_fails_the_create_and_nothing_is_left_
     lib.set_fault(fault::CONTROLLER_INITIALIZE_FAILS);
     let module = lib.open();
     let factory = module.factory(marker());
-    let result = factory.create_plugin(&crate::fixture::class(GAIN_CLASS), &host(), None);
+    let result = factory.create_plugin(&host(), &crate::fixture::class(GAIN_CLASS));
     let Err(e) = result else {
         panic!("the controller refused to initialize");
     };

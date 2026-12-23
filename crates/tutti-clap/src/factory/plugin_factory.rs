@@ -130,9 +130,8 @@ impl<'a> PluginFactory<'a> {
     /// The plugin is made inactive and holds a clone of the [`Entry`], so the library stays loaded until
     /// the plugin is dropped.
     ///
-    /// `track_info` is what `track_info.get` answers from `init` on (a plugin reads it "when the plugin is
-    /// created"); `None` answers false. Later changes go through
-    /// [`Plugin::update_track_info`](Plugin::update_track_info).
+    /// `track_info.get` answers false until [`Plugin::update_track_info`](Plugin::update_track_info);
+    /// [`create_plugin_with_track_info`](Self::create_plugin_with_track_info) gives a track from `init` on.
     ///
     /// `plugin_id` is a [`Descriptor::id`] from [`descriptors`](Self::descriptors). The plugin keeps what it
     /// needs of `host`, which is not borrowed afterwards; see the module.
@@ -140,8 +139,7 @@ impl<'a> PluginFactory<'a> {
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) when `plugin_id` holds a NUL, the call
-    /// is off the host's thread, `track_info` cannot be given to a plugin (a NUL, a name of 256 bytes or
-    /// more, a channel count above `i32::MAX`), or the host's flush capacity needs more memory than there is;
+    /// is off the host's thread, or the host's flush capacity needs more memory than there is;
     /// [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) when the factory returns no plugin and none of its
     /// descriptors has `plugin_id`; [`ErrorKind::Refused`](crate::ErrorKind::Refused) when it returns no plugin
     /// for an id it lists, or the plugin's `init` returns false; [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) when
@@ -163,17 +161,48 @@ impl<'a> PluginFactory<'a> {
     /// let entry = Entry::open("/usr/lib/clap/example.clap")?;
     /// let factory = entry.plugin_factory().expect("a plugin factory");
     /// let host = Host::new(main, "my-host", "0.1")?;
-    /// let plugin = factory.create_plugin(&host, "com.example.synth", None)?;
+    /// let plugin = factory.create_plugin(&host, "com.example.synth")?;
     /// # let _ = plugin;
     /// # Ok(())
     /// # }
     /// ```
-    pub fn create_plugin(
+    pub fn create_plugin(&self, host: &Host, plugin_id: &str) -> Result<Plugin<Inactive>, Error> {
+        Plugin::create(self.entry, self.raw, host, plugin_id, None)
+    }
+
+    /// As [`create_plugin`](Self::create_plugin), with the track the plugin is on: `track_info` is what
+    /// `track_info.get` answers from `init` on (a plugin reads it "when the plugin is created"). Later changes go
+    /// through [`Plugin::update_track_info`](Plugin::update_track_info).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`create_plugin`](Self::create_plugin), and
+    /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) when `track_info` cannot be given to a plugin
+    /// (a NUL, a name of 256 bytes or more, a channel count above `i32::MAX`).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_clap::{Entry, Host, TrackInfo};
+    /// use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
+    ///
+    /// # fn demo() -> Result<(), Box<dyn std::error::Error>> {
+    /// let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// let entry = Entry::open("/usr/lib/clap/example.clap")?;
+    /// let factory = entry.plugin_factory().ok_or("no plugins")?;
+    /// let host = Host::new(main, "my-host", "0.1")?;
+    /// let track = TrackInfo::default().with_name("Drums");
+    /// let plugin = factory.create_plugin_with_track_info(&host, "com.example.synth", track)?;
+    /// # let _ = plugin;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn create_plugin_with_track_info(
         &self,
         host: &Host,
         plugin_id: &str,
-        track_info: Option<TrackInfo>,
+        track_info: TrackInfo,
     ) -> Result<Plugin<Inactive>, Error> {
-        Plugin::create(self.entry, self.raw, host, plugin_id, track_info)
+        Plugin::create(self.entry, self.raw, host, plugin_id, Some(track_info))
     }
 }

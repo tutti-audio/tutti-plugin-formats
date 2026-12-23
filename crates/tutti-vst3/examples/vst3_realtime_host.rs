@@ -251,7 +251,7 @@ fn main() -> Result<(), BoxError> {
         })
         .with_extensions(HostExtensions::COMPONENT_HANDLER_2 | HostExtensions::PROGRESS);
     println!("{} ({})", class.name, class.vendor);
-    let plugin = factory.create_plugin(&class.id, &host, None)?;
+    let plugin = factory.create_plugin(&host, &class.id)?;
     let setup = ProcessSetup::new(
         MaxBlock::new(Samples::new(BLOCK)).ok_or("block size")?,
         SampleRate::new(RATE).ok_or("sample rate")?,

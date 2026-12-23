@@ -69,7 +69,7 @@
 //! // 3. Make a host (on the main thread: the marker is the proof) and create the plugin with it.
 //! let main = MainThreadMarker::new().ok_or("not on the main thread")?;
 //! let host = Host::new(main, "my-host", "0.1")?;
-//! let plugin = factory.create_plugin(&host, &descriptor.id, None)?;
+//! let plugin = factory.create_plugin(&host, &descriptor.id)?;
 //!
 //! // 4. Activate it: this splits the main-thread handle from the audio-thread `Processor`. A refused
 //! //    activation gives the inactive plugin back (`Failed::into_inner`).

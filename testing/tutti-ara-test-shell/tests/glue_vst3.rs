@@ -90,7 +90,7 @@ impl Rig {
         let host = Host::new(main(), "ara-glue-tests").expect("a host");
         module
             .factory(main())
-            .create_plugin(&class.audio_class(), &host, None)
+            .create_plugin(&host, &class.audio_class())
             .expect("a plug-in")
     }
 
@@ -214,9 +214,7 @@ fn a_class_with_no_ara_pair_has_no_factory() {
             .filter(|class| class.category == tutti_vst3::Category::AudioEffect)
             .last()
             .expect("an audio class");
-        let plugin = listed
-            .create_plugin(&last.id, &host, None)
-            .expect("a plug-in");
+        let plugin = listed.create_plugin(&host, &last.id).expect("a plug-in");
         assert!(factory(main(), &plugin).unwrap().is_none(), "mode {mode}");
     }
 }
@@ -260,7 +258,7 @@ fn a_kept_value_is_refused_for_the_other_formats_plug_in_of_the_same_instance_id
         entry
             .plugin_factory()
             .expect("a plugin factory")
-            .create_plugin(&clap_host, "org.example.ara-test.clap", None)
+            .create_plugin(&clap_host, "org.example.ara-test.clap")
             .expect("create the plugin")
     };
     let module = rig.module();

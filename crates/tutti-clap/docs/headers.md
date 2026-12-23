@@ -129,7 +129,7 @@ fn first(path: &str, main: MainThreadMarker) -> Result<(), tutti_clap::Error> {
     let factory = entry.plugin_factory().expect("a plugin factory");
     let host = Host::new(main, "my-host", "0.1")?;
     let descriptor = factory.descriptors().next().expect("a plugin")?;
-    let plugin = factory.create_plugin(&host, &descriptor.id, None)?;
+    let plugin = factory.create_plugin(&host, &descriptor.id)?;
     println!("{}", plugin.descriptor());
     Ok(())
 }

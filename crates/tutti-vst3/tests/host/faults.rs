@@ -261,7 +261,7 @@ fn a_negative_parameter_count_fails_the_create() {
     let module = lib.open();
     let error = module
         .factory(marker())
-        .create_plugin(&class(GAIN_CLASS), &host(), None)
+        .create_plugin(&host(), &class(GAIN_CLASS))
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
     assert_eq!(call_of(&error), "read a parameter");

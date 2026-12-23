@@ -480,8 +480,8 @@ impl<'m> Factory<'m> {
     /// then `IEditController::setComponentState` with those bytes). A component that refuses or writes nothing
     /// leaves the controller uncalled; neither side's refusal is an error here.
     ///
-    /// When `io_mode` is `Some`, `setIoMode` runs between `createInstance` and `initialize`; its
-    /// `kNotImplemented` is success. A plugin without an edit controller is legal
+    /// No `setIoMode` is sent ([`create_plugin_with_io_mode`](Self::create_plugin_with_io_mode) sends one). A
+    /// plugin without an edit controller is legal
     /// ([`Plugin::has_controller`](Plugin::has_controller)).
     ///
     /// # Errors
@@ -516,17 +516,43 @@ impl<'m> Factory<'m> {
     /// let factory = module.factory(main);
     /// let class = factory.class_infos()?.next().expect("a class")?;
     /// let host = Host::new(main, "my host")?;
-    /// let plugin = factory.create_plugin(&class.id, &host, None)?;
+    /// let plugin = factory.create_plugin(&host, &class.id)?;
     /// plugin.close().map_err(tutti_vst3::Error::from)?;
     /// # Ok::<(), tutti_vst3::Error>(())
     /// ```
-    pub fn create_plugin(
+    pub fn create_plugin(&self, host: &Host, class: &ClassId) -> Result<Plugin<Inactive>, Error> {
+        crate::plugin::create(self, class, host, None)
+    }
+
+    /// As [`create_plugin`](Self::create_plugin), with `setIoMode` between `createInstance` and `initialize`;
+    /// its `kNotImplemented` is success.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`create_plugin`](Self::create_plugin); a `setIoMode` that declines is
+    /// [`ErrorKind::Refused`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_vst3::{Host, IoMode};
+    /// # use tutti_vst3::Module;
+    /// # let main = tutti_vst3::tutti_rt_main_thread::MainThreadMarker::new().unwrap();
+    /// # let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
+    /// let factory = module.factory(main);
+    /// let class = factory.class_infos()?.next().expect("a class")?;
+    /// let host = Host::new(main, "my host")?;
+    /// let plugin = factory.create_plugin_with_io_mode(&host, &class.id, IoMode::OfflineProcessing)?;
+    /// # let _ = plugin;
+    /// # Ok::<(), tutti_vst3::Error>(())
+    /// ```
+    pub fn create_plugin_with_io_mode(
         &self,
-        class: &ClassId,
         host: &Host,
-        io_mode: Option<IoMode>,
+        class: &ClassId,
+        io_mode: IoMode,
     ) -> Result<Plugin<Inactive>, Error> {
-        crate::plugin::create(self, class, host, io_mode)
+        crate::plugin::create(self, class, host, Some(io_mode))
     }
 
     /// One class, as the SDK reads it: `getClassInfoUnicode`, and where the factory does not answer

@@ -86,7 +86,7 @@ fn an_unlisted_plugin_id_is_not_found() {
     let error = entry
         .plugin_factory()
         .unwrap()
-        .create_plugin(&host(), "no.such.plugin", None)
+        .create_plugin(&host(), "no.such.plugin")
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::NotFound);
 }
@@ -99,12 +99,10 @@ fn a_listed_plugin_the_factory_does_not_make_is_refused() {
     lib.set_ids_fault(tutti_clap_test_plugin::ids_fault::CREATE_NULL);
     let entry = lib.entry();
     let factory = entry.plugin_factory().unwrap();
-    let error = factory
-        .create_plugin(&host(), INSTRUMENT, None)
-        .unwrap_err();
+    let error = factory.create_plugin(&host(), INSTRUMENT).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
     let error = factory
-        .create_plugin(&host(), "no.such.plugin", None)
+        .create_plugin(&host(), "no.such.plugin")
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::NotFound);
 }
@@ -117,7 +115,7 @@ fn an_id_with_a_nul_is_refused_before_the_factory_is_called() {
     let error = entry
         .plugin_factory()
         .unwrap()
-        .create_plugin(&host(), "tutti.test.instrument\0x", None)
+        .create_plugin(&host(), "tutti.test.instrument\0x")
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     assert!(

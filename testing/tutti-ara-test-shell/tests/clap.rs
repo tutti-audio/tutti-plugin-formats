@@ -97,7 +97,7 @@ fn make(entry: &Entry) -> Plugin<Inactive> {
     entry
         .plugin_factory()
         .expect("a plugin factory")
-        .create_plugin(&host, PLUGIN_ID, None)
+        .create_plugin(&host, PLUGIN_ID)
         .expect("create the plugin")
 }
 

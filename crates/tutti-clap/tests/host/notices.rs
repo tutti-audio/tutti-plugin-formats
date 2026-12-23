@@ -31,7 +31,7 @@ fn a_request_from_the_main_thread_is_a_notice_and_no_wake() {
     let plugin = entry
         .plugin_factory()
         .unwrap()
-        .create_plugin(&counted_host(&woken), INSTRUMENT, None)
+        .create_plugin(&counted_host(&woken), INSTRUMENT)
         .unwrap();
     assert!(plugin.take_notices().is_empty());
     lib.host_call(1, RESTART, 0);
@@ -63,7 +63,7 @@ fn a_request_from_another_thread_wakes_the_app_once_per_take() {
     let mut plugin = entry
         .plugin_factory()
         .unwrap()
-        .create_plugin(&counted_host(&woken), INSTRUMENT, None)
+        .create_plugin(&counted_host(&woken), INSTRUMENT)
         .unwrap();
     call_elsewhere(&lib, op::REQUEST_CALLBACK, 0);
     call_elsewhere(&lib, RESTART, 0);
@@ -120,7 +120,7 @@ fn a_panic_in_the_apps_notify_closure_is_caught_and_counted() {
     let plugin = entry
         .plugin_factory()
         .unwrap()
-        .create_plugin(&host, INSTRUMENT, None)
+        .create_plugin(&host, INSTRUMENT)
         .unwrap();
     assert_eq!(plugin.counts().panics, 0);
     assert_eq!(
@@ -240,11 +240,7 @@ fn a_host_with_no_log_slots_counts_every_message_and_one_with_too_many_is_refuse
         .entry()
         .plugin_factory()
         .unwrap()
-        .create_plugin(
-            &host().with_log_capacity(MAX_LOG_CAPACITY + 1),
-            INSTRUMENT,
-            None,
-        )
+        .create_plugin(&host().with_log_capacity(MAX_LOG_CAPACITY + 1), INSTRUMENT)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
 }
@@ -296,9 +292,7 @@ fn what_a_plugin_logs_while_it_fails_to_be_made_is_on_the_error() {
     let entry = lib.entry();
     let factory = entry.plugin_factory().unwrap();
     lib.set_mode(mode::LOG_IN_INIT | mode::FAIL_INIT | mode::LOG_IN_DESTROY);
-    let error = factory
-        .create_plugin(&host(), INSTRUMENT, None)
-        .unwrap_err();
+    let error = factory.create_plugin(&host(), INSTRUMENT).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
     let texts: Vec<_> = error
         .plugin_logs()
@@ -309,9 +303,7 @@ fn what_a_plugin_logs_while_it_fails_to_be_made_is_on_the_error() {
     assert_eq!(error.plugin_logs_lost(), Losses::ZERO);
 
     lib.set_log(2, 2);
-    let error = factory
-        .create_plugin(&host(), INSTRUMENT, None)
-        .unwrap_err();
+    let error = factory.create_plugin(&host(), INSTRUMENT).unwrap_err();
     assert_eq!(error.plugin_logs().len(), 0);
     assert_eq!(error.plugin_logs_lost(), Losses::refused(2));
 }

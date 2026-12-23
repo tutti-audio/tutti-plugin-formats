@@ -991,7 +991,7 @@ fn the_objects_of_a_dropped_plugin_are_freed_when_its_modules_last_holder_drops(
     let module = lib.open();
     let factory = module.factory(crate::fixture::marker());
     let mut plugin = factory
-        .create_plugin(&crate::fixture::class(GAIN_CLASS), &host, None)
+        .create_plugin(&host, &crate::fixture::class(GAIN_CLASS))
         .unwrap();
     drop(host);
     let created = plugin.counts().parked_objects;

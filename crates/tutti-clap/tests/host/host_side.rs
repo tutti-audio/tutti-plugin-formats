@@ -510,7 +510,7 @@ fn a_track_that_cannot_be_given_to_a_plugin_is_refused_and_changes_nothing() {
         .entry()
         .plugin_factory()
         .unwrap()
-        .create_plugin(&everything(), INSTRUMENT, Some(track("a\0b")))
+        .create_plugin_with_track_info(&everything(), INSTRUMENT, track("a\0b"))
         .unwrap_err();
     assert_eq!(factory_error.kind(), ErrorKind::InvalidInput);
 }

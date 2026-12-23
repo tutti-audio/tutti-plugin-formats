@@ -241,7 +241,7 @@ fn main() -> Result<(), BoxError> {
             Ok(()) | Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {}
         })
         .with_extensions(HostExtensions::PARAMS | HostExtensions::LATENCY);
-    let mut plugin = factory.create_plugin(&host, &id, None)?;
+    let mut plugin = factory.create_plugin(&host, &id)?;
     println!("{}", plugin.descriptor());
 
     let target = match plugin.params() {

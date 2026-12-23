@@ -42,7 +42,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let main = MainThreadMarker::new().ok_or("not on the main thread")?;
     let host = Host::new(main, "offline-render", "0.1")?;
-    let mut plugin = factory.create_plugin(&host, &id, None)?;
+    let mut plugin = factory.create_plugin(&host, &id)?;
     println!("{}", plugin.descriptor());
 
     // The ports are read while the plugin is inactive; `process` is checked against them.

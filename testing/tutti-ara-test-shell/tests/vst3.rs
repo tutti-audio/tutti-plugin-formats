@@ -229,7 +229,7 @@ fn the_component_binds_through_its_ara_entry_point_2() {
     let id = classes(&module)[0].id;
     let mut plugin = module
         .factory(marker())
-        .create_plugin(&id, &host(), None)
+        .create_plugin(&host(), &id)
         .expect("a plug-in");
     {
         let entry = plugin
@@ -271,7 +271,7 @@ fn the_deprecated_bind_knows_no_roles() {
     let id = classes(&module)[0].id;
     let mut plugin = module
         .factory(marker())
-        .create_plugin(&id, &host(), None)
+        .create_plugin(&host(), &id)
         .expect("a plug-in");
     shell.clear_log();
     let entry = plugin
@@ -307,7 +307,7 @@ fn mode_1_has_no_entry_point_2_and_mode_3_no_entry_point() {
     {
         let mut plugin = module
             .factory(marker())
-            .create_plugin(&id, &host(), None)
+            .create_plugin(&host(), &id)
             .expect("a plug-in");
         assert!(
             plugin
@@ -323,7 +323,7 @@ fn mode_1_has_no_entry_point_2_and_mode_3_no_entry_point() {
     shell.set_mode(3);
     let mut plugin = module
         .factory(marker())
-        .create_plugin(&id, &host(), None)
+        .create_plugin(&host(), &id)
         .expect("a plug-in");
     assert!(
         plugin
@@ -344,7 +344,7 @@ fn the_plug_in_and_the_module_say_when_they_end() {
     let id = classes(&module)[0].id;
     let plugin = module
         .factory(marker())
-        .create_plugin(&id, &host(), None)
+        .create_plugin(&host(), &id)
         .expect("a plug-in");
     shell.clear_log();
     assert!(!shell.log().iter().any(|l| l.contains("vst3")));

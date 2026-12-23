@@ -519,7 +519,7 @@ pub(crate) fn make(entry: &Entry, id: &str) -> Plugin<Inactive> {
     entry
         .plugin_factory()
         .expect("a plugin factory")
-        .create_plugin(&host(), id, None)
+        .create_plugin(&host(), id)
         .expect("create the plugin")
 }
 
@@ -530,11 +530,13 @@ pub(crate) fn make_with(
     id: &str,
     track_info: Option<TrackInfo>,
 ) -> Plugin<Inactive> {
-    lib.entry()
-        .plugin_factory()
-        .expect("a plugin factory")
-        .create_plugin(host, id, track_info)
-        .expect("create the plugin")
+    let entry = lib.entry();
+    let factory = entry.plugin_factory().expect("a plugin factory");
+    match track_info {
+        Some(info) => factory.create_plugin_with_track_info(host, id, info),
+        None => factory.create_plugin(host, id),
+    }
+    .expect("create the plugin")
 }
 
 pub(crate) const INSTRUMENT: &str = "tutti.test.instrument";

@@ -267,11 +267,7 @@ fn a_new_port_list_or_configuration_starts_with_every_port_active() {
         .entry()
         .plugin_factory()
         .unwrap()
-        .create_plugin(
-            &host().with_audio_ports(AudioPortsRescan::LIST),
-            INSTRUMENT,
-            None,
-        )
+        .create_plugin(&host().with_audio_ports(AudioPortsRescan::LIST), INSTRUMENT)
         .unwrap();
     switch(&mut plugin, Direction::Output, false);
     lib.host_call(

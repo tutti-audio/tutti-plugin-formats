@@ -840,11 +840,7 @@ fn nothing_of_the_plugin_survives_its_drop_and_the_module_exits_with_the_last_ho
     assert_eq!((counts.factory_created, counts.factories_alive), (1, 1));
     let plugin = module
         .factory(marker())
-        .create_plugin(
-            &crate::fixture::class(GAIN_CLASS),
-            &crate::fixture::host(),
-            None,
-        )
+        .create_plugin(&crate::fixture::host(), &crate::fixture::class(GAIN_CLASS))
         .unwrap();
     let counts = lib.counts();
     assert_eq!(
@@ -908,11 +904,7 @@ fn a_refused_initialize_is_not_followed_by_terminate_and_the_object_is_released(
         let module = lib.open();
         let error = module
             .factory(marker())
-            .create_plugin(
-                &crate::fixture::class(GAIN_CLASS),
-                &crate::fixture::host(),
-                None,
-            )
+            .create_plugin(&crate::fixture::host(), &crate::fixture::class(GAIN_CLASS))
             .unwrap_err();
         assert_eq!(error.kind(), expected);
         assert_eq!(call_of(&error), "create the plugin");
@@ -934,11 +926,7 @@ fn a_failed_connection_terminates_what_was_initialized() {
     let module = lib.open();
     let error = module
         .factory(marker())
-        .create_plugin(
-            &crate::fixture::class(GAIN_CLASS),
-            &crate::fixture::host(),
-            None,
-        )
+        .create_plugin(&crate::fixture::host(), &crate::fixture::class(GAIN_CLASS))
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
     assert_eq!(call_of(&error), "connect the components");
@@ -958,11 +946,7 @@ fn a_refused_controller_connect_is_a_connect_error_and_cleans_up() {
     let module = lib.open();
     let error = module
         .factory(marker())
-        .create_plugin(
-            &crate::fixture::class(GAIN_CLASS),
-            &crate::fixture::host(),
-            None,
-        )
+        .create_plugin(&crate::fixture::host(), &crate::fixture::class(GAIN_CLASS))
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
     assert_eq!(call_of(&error), "connect the components");
@@ -1026,7 +1010,7 @@ fn a_two_component_plugin_whose_parts_lack_the_connection_interface_is_malformed
     let module = lib.open();
     let factory = module.factory(marker());
     let error = factory
-        .create_plugin(&class(GAIN_CLASS), &host(), None)
+        .create_plugin(&host(), &class(GAIN_CLASS))
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
     assert_eq!(call_of(&error), "create the plugin");
@@ -1088,7 +1072,7 @@ fn a_plugin_names_the_class_it_was_created_from_in_every_state() {
         .expect("the factory lists the class");
     assert_ne!(listed.id, class(GAIN_CLASS), "the two classes differ");
     let plugin = factory
-        .create_plugin(&class(INSTRUMENT_CLASS), &host(), None)
+        .create_plugin(&host(), &class(INSTRUMENT_CLASS))
         .unwrap();
     assert_eq!(plugin.class_id(), &class(INSTRUMENT_CLASS));
     assert_eq!(plugin.class_info(), &listed);

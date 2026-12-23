@@ -114,7 +114,7 @@ fn creating_an_unknown_class_is_not_found_and_leaves_nothing_behind() {
     let module = lib.open();
     let error = module
         .factory(marker())
-        .create_plugin(&class(UNKNOWN_CLASS), &host(), None)
+        .create_plugin(&host(), &class(UNKNOWN_CLASS))
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::NotFound);
     assert_eq!(call_of(&error), "create the plugin");
@@ -128,7 +128,7 @@ fn a_class_that_is_not_a_component_cannot_become_a_plugin() {
     for id in [GAIN_CONTROLLER_CLASS, COMPAT_CLASS] {
         let error = module
             .factory(marker())
-            .create_plugin(&class(id), &host(), None)
+            .create_plugin(&host(), &class(id))
             .unwrap_err();
         assert_eq!(call_of(&error), "create the plugin");
         assert!(

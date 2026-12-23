@@ -69,7 +69,7 @@ const MAX_ENTRIES: usize = 128;
 /// let factory = module.factory(main);
 /// let class = factory.class_infos()?.next().ok_or("no class")??;
 /// let host = Host::new(main, "my host")?;
-/// let mut plugin = factory.create_plugin(&class.id, &host, None)?;
+/// let mut plugin = factory.create_plugin(&host, &class.id)?;
 ///
 /// // The plugin's state, into a preset.
 /// let has_controller = plugin.has_controller();

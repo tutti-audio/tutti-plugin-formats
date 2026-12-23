@@ -90,7 +90,7 @@
 //!
 //! // 3. Make a host and create the plugin with it: the plugin comes back initialized and connected.
 //! let host = Host::new(main, "my host")?;
-//! let plugin = factory.create_plugin(&class.id, &host, None)?;
+//! let plugin = factory.create_plugin(&host, &class.id)?;
 //!
 //! // 4. Set it up (`setupProcessing`), then activate it: this splits the main-thread handle from the
 //! //    audio-thread `Processor`. A refused call gives the plugin back in its error (`into_inner`).

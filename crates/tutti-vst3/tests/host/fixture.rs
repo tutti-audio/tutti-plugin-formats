@@ -598,7 +598,7 @@ pub(crate) fn make_with(lib: &Lib, class_bytes: [u8; 16], host: &Host) -> Plugin
     let module = lib.open();
     let factory: Factory<'_> = module.factory(marker());
     factory
-        .create_plugin(&class(class_bytes), host, None)
+        .create_plugin(host, &class(class_bytes))
         .expect("create the plugin")
 }
 
