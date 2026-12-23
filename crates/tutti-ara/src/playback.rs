@@ -1,7 +1,7 @@
 use tutti_ara_sys as sys;
 use tutti_units::Seconds;
 
-use crate::host::with_record;
+use crate::host::with_state;
 use crate::table::Kind;
 use crate::value::{PlaybackTime, TimeRange};
 
@@ -31,16 +31,16 @@ fn request(
         crate::counts::realtime_request();
         return;
     }
-    with_record(controller.addr(), Kind::ControllerPlayback, (), |record| {
+    with_state(controller.addr(), Kind::ControllerPlayback, (), |state| {
         let Some(request) = make() else {
-            record.counters.bad_arguments.add(1);
+            state.counters.bad_arguments.add(1);
             return;
         };
         // The queue's lock is released before the app is woken.
-        let queued = record.pending.lock().push_request(request);
+        let queued = state.pending.lock().push_request(request);
         if !queued {
-            record.counters.playback_requests_lost.add(1);
-        } else if let Some(wake) = &record.services.playback_wake {
+            state.counters.playback_requests_lost.add(1);
+        } else if let Some(wake) = &state.services.playback_wake {
             wake();
         }
     });

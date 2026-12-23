@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 use tutti_ara_sys as sys;
 use tutti_rt_main_thread::MainThreadMarker;
 
+use crate::controller_state::{ControllerState, PluginInstance, from_raw, read_versioned, to_raw};
 use crate::counts::{Counts, LEAKED_CONTROLLERS};
 use crate::error::{CloseError, CreateError, Error, ErrorKind};
 use crate::events::{Events, Notices};
@@ -11,13 +12,12 @@ use crate::factory::Initialized;
 use crate::head_tail::{HeadTailShared, HeadTailTimes};
 use crate::host::{self, HostServices};
 use crate::properties::DocumentProperties;
-use crate::record::{PluginInstance, Record, from_raw, read_versioned, to_raw};
 use crate::registry;
 
 /// Reads a mandatory callback of the plug-in's controller interface: its function and the controller ref.
 macro_rules! callback {
-    ($record:expr, $call:expr, $field:ident) => {{
-        $record
+    ($state:expr, $call:expr, $field:ident) => {{
+        $state
             .instance($call)
             .and_then(|instance| match { instance.interface.$field } {
                 Some(function) => Ok::<_, $crate::error::Error>((instance.controller, function)),
@@ -63,7 +63,7 @@ impl Initialized {
         let max_regions = services.max_regions;
         let key = registry::reserve();
         let host_instance = host::host_instance(key, &services, self.generation());
-        let record = Arc::new(Record::new(
+        let state = Arc::new(ControllerState::new(
             self.clone(),
             factory.info().companion(),
             factory.info().supported_transformations(),
@@ -71,13 +71,13 @@ impl Initialized {
             host_instance,
             services.clone(),
         ));
-        let _ = record.key.set(key);
-        registry::publish(key, Arc::clone(&record));
-        let host_instance = &raw const *record.host_instance;
+        let _ = state.key.set(key);
+        registry::publish(key, Arc::clone(&state));
+        let host_instance = &raw const *state.host_instance;
         let created = properties.with_raw(CALL, |raw| {
-            record.call(CALL, || {
+            state.call(CALL, || {
                 // SAFETY: the factory's function, valid while the factory is; the host instance is boxed in
-                // the record, which the registry keeps alive until the controller is destroyed, and the
+                // the state, which the registry keeps alive until the controller is destroyed, and the
                 // properties are valid for the call.
                 unsafe { create(host_instance, raw) }
             })
@@ -101,32 +101,32 @@ impl Initialized {
             ));
         }
         match read_instance(instance).and_then(|plugin| {
-            check_factory(&record, factory, &plugin)?;
+            check_factory(&state, factory, &plugin)?;
             Ok(plugin)
         }) {
             Ok(plugin) => {
                 if let Some(call) = { plugin.interface.getPlaybackRegionHeadAndTailTime } {
-                    let _ = record.head_tail.set(Arc::new(HeadTailShared::new(
+                    let _ = state.head_tail.set(Arc::new(HeadTailShared::new(
                         call,
                         to_raw(plugin.controller),
                         max_regions,
-                        record.counters.bad_head_tail_times.clone(),
+                        state.counters.bad_head_tail_times.clone(),
                     )));
                 }
-                let _ = record.instance.set(plugin);
+                let _ = state.instance.set(plugin);
                 Ok(DocumentController {
-                    record,
+                    state,
                     main,
                     released: false,
                     _not_send: std::ptr::null(),
                 })
             }
             Err(error) => {
-                // The plug-in holds the host instance, so the record stays where it is (leaked, its registry
+                // The plug-in holds the host instance, so the state stays where it is (leaked, its registry
                 // slot too: a late call still finds it). Its hold on the initialization is released: a
                 // plug-in that answered nonsense does not pin `uninitializeARA` for good.
-                drop(record.init.lock().take());
-                std::mem::forget(record);
+                drop(state.init.lock().take());
+                std::mem::forget(state);
                 Err(fail(services, error))
             }
         }
@@ -136,7 +136,7 @@ impl Initialized {
 /// `getFactory`: "the static ARA factory that was used to create this controller". A plug-in that answers another
 /// one (or none) is not the plug-in the factory described. The plug-in may omit the call.
 fn check_factory(
-    record: &Record,
+    state: &ControllerState,
     factory: &crate::Factory,
     plugin: &PluginInstance,
 ) -> Result<(), Error> {
@@ -145,7 +145,7 @@ fn check_factory(
         return Ok(());
     };
     // SAFETY: the plug-in's function with its own controller ref.
-    let answered = record.call(CALL, || unsafe { get_factory(plugin.controller) })?;
+    let answered = state.call(CALL, || unsafe { get_factory(plugin.controller) })?;
     if answered == factory.raw() {
         Ok(())
     } else {
@@ -204,7 +204,7 @@ fn read_instance(
 /// `!Send`: the controller and its edit cycles live on the thread that made it, ARA's model thread. See
 /// [`edit`](Self::edit) and [`close`](Self::close) for its life.
 pub struct DocumentController {
-    pub(crate) record: Arc<Record>,
+    pub(crate) state: Arc<ControllerState>,
     #[allow(
         dead_code,
         reason = "the proof that the thread is the model thread, and what makes the handle !Send"
@@ -219,8 +219,8 @@ pub struct DocumentController {
 impl std::fmt::Debug for DocumentController {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DocumentController")
-            .field("factory", &self.record.factory)
-            .field("generation", &self.record.generation)
+            .field("factory", &self.state.factory)
+            .field("generation", &self.state.generation)
             .finish_non_exhaustive()
     }
 }
@@ -229,13 +229,13 @@ impl DocumentController {
     /// The plug-in's factory (`getFactory`).
     #[must_use]
     pub fn factory(&self) -> &crate::Factory {
-        &self.record.factory
+        &self.state.factory
     }
 
     /// The generation the controller speaks.
     #[must_use]
     pub fn generation(&self) -> crate::Generation {
-        self.record.generation
+        self.state.generation
     }
 
     /// `beginEditing`: opens an edit cycle. Dropping the guard ends it (`endEditing`), also during an unwind;
@@ -244,31 +244,31 @@ impl DocumentController {
     ///
     /// # Errors
     ///
-    /// [`Busy`](ErrorKind::Busy) while the record shows an open cycle or an open content reader (a guard was
+    /// [`Busy`](ErrorKind::Busy) while the controller shows an open cycle or an open content reader (a guard was
     /// forgotten),
     /// [`Gone`](ErrorKind::Gone) for a controller that is closing.
     pub fn edit(&mut self) -> Result<Edit<'_>, Error> {
         const CALL: &str = "begin editing";
-        let record = &self.record;
-        record.ensure_open(CALL)?;
-        record.ensure_no_readers(CALL)?;
-        let (controller, begin) = callback!(record, CALL, beginEditing)?;
-        if record.editing.swap(true, Ordering::AcqRel) {
+        let state = &self.state;
+        state.ensure_open(CALL)?;
+        state.ensure_no_readers(CALL)?;
+        let (controller, begin) = callback!(state, CALL, beginEditing)?;
+        if state.editing.swap(true, Ordering::AcqRel) {
             return Err(Error::in_call(
                 ErrorKind::Busy,
                 CALL,
                 "an edit cycle is already open: a guard was forgotten",
             ));
         }
-        let begun = record.call(CALL, || {
+        let begun = state.call(CALL, || {
             // SAFETY: the plug-in's function with its own controller ref, called on the model thread.
             unsafe { begin(controller) }
         });
         if let Err(error) = begun {
-            record.editing.store(false, Ordering::Release);
+            state.editing.store(false, Ordering::Release);
             return Err(error);
         }
-        record.cycle.lock().reset();
+        state.cycle.lock().reset();
         Ok(Edit {
             controller: self,
             ended: false,
@@ -279,7 +279,7 @@ impl DocumentController {
     /// is closing.
     #[must_use = "dropping the guard ends the cycle"]
     pub fn resume_edit(&mut self) -> Option<Edit<'_>> {
-        if !self.record.editing() || self.record.ensure_open("resume editing").is_err() {
+        if !self.state.editing() || self.state.ensure_open("resume editing").is_err() {
             return None;
         }
         Some(Edit {
@@ -297,27 +297,27 @@ impl DocumentController {
     /// [`Busy`](ErrorKind::Busy) while an edit cycle is open.
     pub fn notify_model_updates(&mut self) -> Result<(), Error> {
         const CALL: &str = "notify model updates";
-        self.record.ensure_open(CALL)?;
-        if self.record.editing() {
+        self.state.ensure_open(CALL)?;
+        if self.state.editing() {
             return Err(Error::in_call(
                 ErrorKind::Busy,
                 CALL,
                 "an edit cycle is open",
             ));
         }
-        self.record.notify()
+        self.state.notify()
     }
 
     /// The counts of this controller.
     #[must_use]
     pub fn counts(&self) -> Counts {
-        self.record.counters.snapshot()
+        self.state.counters.snapshot()
     }
 
     /// The levels that changed since the last call.
     #[must_use = "the notices are taken: dropping them loses the changes"]
     pub fn take_notices(&mut self) -> Notices {
-        self.record.pending.lock().take_notices()
+        self.state.pending.lock().take_notices()
     }
 
     /// The events the plug-in sent, oldest first, taken as they are iterated (as
@@ -328,9 +328,7 @@ impl DocumentController {
     /// destroyed itself (`destroy_audio_source`, `destroy_audio_modification`, `destroy_playback_region`) has
     /// no pending event, because the host made that change.
     pub fn events(&mut self) -> Events<'_> {
-        Events {
-            record: &self.record,
-        }
+        Events { state: &self.state }
     }
 
     /// The handle a render thread holds for the head and tail time of the playback region `id`: see
@@ -345,11 +343,11 @@ impl DocumentController {
         id: crate::value::PlaybackRegionId,
     ) -> Result<HeadTailTimes, Error> {
         const CALL: &str = "get a region's head and tail time";
-        self.record.ensure_open(CALL)?;
-        let shared = self.record.head_tail.get().ok_or_else(|| {
+        self.state.ensure_open(CALL)?;
+        let shared = self.state.head_tail.get().ok_or_else(|| {
             Error::malformed(CALL, "the plug-in has no getPlaybackRegionHeadAndTailTime")
         })?;
-        let tables = self.record.tables.lock();
+        let tables = self.state.tables.lock();
         let (handle, _) = tables.regions.live(id).ok_or_else(|| {
             Error::in_call(
                 ErrorKind::NotFound,
@@ -382,7 +380,7 @@ impl DocumentController {
     /// The controller back with [`Busy`](ErrorKind::Busy) while a bound plug-in instance lives.
     pub fn close(mut self, main: MainThreadMarker) -> Result<Counts, CloseError> {
         let _ = main;
-        if self.record.holders.load(Ordering::Acquire) != 1 {
+        if self.state.holders.load(Ordering::Acquire) != 1 {
             return Err(CloseError {
                 inner: self,
                 error: Error::in_call(
@@ -393,15 +391,15 @@ impl DocumentController {
             });
         }
         self.released = true;
-        self.record.release();
-        Ok(self.record.counters.snapshot())
+        self.state.release();
+        Ok(self.state.counters.snapshot())
     }
 }
 
 impl Drop for DocumentController {
     fn drop(&mut self) {
         if !self.released {
-            self.record.release();
+            self.state.release();
         }
     }
 }
@@ -440,14 +438,14 @@ impl Edit<'_> {
     pub fn finish(mut self) {
         self.end();
         // The plug-in gives no refusal; a panic is counted in `counts().panics`.
-        let _ = self.controller.record.notify();
+        let _ = self.controller.state.notify();
     }
 
     fn end(&mut self) {
         if std::mem::replace(&mut self.ended, true) {
             return;
         }
-        self.controller.record.end_cycle();
+        self.controller.state.end_cycle();
     }
 }
 
@@ -457,7 +455,7 @@ impl Drop for Edit<'_> {
     }
 }
 
-impl Record {
+impl ControllerState {
     pub(crate) fn ensure_open(&self, call: &'static str) -> Result<(), Error> {
         if self.closed.load(Ordering::Acquire) {
             Err(Error::in_call(
@@ -519,7 +517,7 @@ impl Record {
                 .lock()
                 .sources
                 .values()
-                .filter(|entry| entry.meta.access != crate::record::Access::Disabled)
+                .filter(|entry| entry.meta.access != crate::controller_state::Access::Disabled)
                 .map(|entry| entry.id)
                 .collect();
             for id in enabled {
@@ -683,7 +681,7 @@ mod tests {
     fn a_panic_in_a_plug_in_call_is_caught_counted_and_leaves_the_controller_usable() {
         let (_init, mut controller, _main) = controller();
         let error = controller
-            .record
+            .state
             .call("test call", || -> () { panic!("the plug-in blew up") })
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Panicked);
@@ -698,11 +696,11 @@ mod tests {
     fn a_panic_in_a_callback_answers_the_fallback_and_is_counted() {
         let (_init, controller, _main) = controller();
         let answer = controller
-            .record
+            .state
             .guarded(7, || -> i32 { panic!("the callback blew up") });
         assert_eq!(answer, 7);
         assert_eq!(controller.counts().panics, 1);
-        assert_eq!(controller.record.guarded(7, || 9), 9);
+        assert_eq!(controller.state.guarded(7, || 9), 9);
     }
 
     #[test]
@@ -710,7 +708,7 @@ mod tests {
         let (_init, controller, _main) = controller();
         let scope = tutti_rt_scope::RealtimeScope::enter();
         let answer = controller
-            .record
+            .state
             .guarded(1, || -> i32 { panic!("on a render thread") });
         drop(scope);
         assert_eq!(answer, 1);

@@ -7,8 +7,8 @@ use tutti_ara_sys as sys;
 use tutti_units::{FrameOffset, Normalized, SampleRate};
 
 use crate::audio::{AudioAccess, Read, ReaderFormat, ReaderSlot, Staged};
+use crate::controller_state::ControllerState;
 use crate::events::{AnalysisNotice, Target, span_of};
-use crate::record::Record;
 use crate::registry;
 use crate::table::{Handle, Kind, ReaderRef, decode_reader, reader_ref};
 use crate::value::{AnalysisState, ContentUpdateFlags, Generation};
@@ -292,18 +292,18 @@ pub(crate) fn ptr<T>(raw: usize) -> *mut T {
 ///
 /// A callback on a thread inside a realtime scope is refused first, before any lookup: the registry and the
 /// tables are locks, and no host callback the header allows runs on a render thread.
-pub(crate) fn with_record<R>(
+pub(crate) fn with_state<R>(
     raw: usize,
     kind: Kind,
     fallback: R,
-    body: impl FnOnce(&Record) -> R,
+    body: impl FnOnce(&ControllerState) -> R,
 ) -> R {
     if tutti_rt_scope::RealtimeScope::is_inside() {
         crate::counts::wrong_thread_call();
         return fallback;
     }
     match registry::lookup(raw, kind) {
-        Some(record) => record.guarded(fallback, || body(&record)),
+        Some(state) => state.guarded(fallback, || body(&state)),
         None => {
             crate::counts::late_call();
             fallback
@@ -311,8 +311,8 @@ pub(crate) fn with_record<R>(
     }
 }
 
-fn stale(record: &Record) {
-    record.counters.stale_refs.add(1);
+fn stale(state: &ControllerState) {
+    state.counters.stale_refs.add(1);
 }
 
 // ---- audio access ----
@@ -322,17 +322,17 @@ unsafe extern "C" fn create_audio_reader(
     source: sys::ARAAudioSourceHostRef,
     use_64_bit: sys::ARABool,
 ) -> sys::ARAAudioReaderHostRef {
-    with_record(
+    with_state(
         controller.addr(),
         Kind::ControllerAudio,
         null_mut(),
-        |record| {
-            if !crate::host_content::allowed(record) {
+        |state| {
+            if !crate::host_content::allowed(state) {
                 return null_mut();
             }
             let source = Handle::decode_kind(source.addr(), Kind::AudioSource);
             let found = {
-                let tables = record.tables.lock();
+                let tables = state.tables.lock();
                 source
                     .and_then(|handle| tables.sources.get(handle))
                     .and_then(|entry| {
@@ -346,7 +346,7 @@ unsafe extern "C" fn create_audio_reader(
             };
             let Some((id, channels, sample_rate, frames)) = found else {
                 // An unknown source, or one with more channels than a reader's ref can say (255).
-                stale(record);
+                stale(state);
                 return null_mut();
             };
             let is_64_bit = use_64_bit != 0;
@@ -357,18 +357,18 @@ unsafe extern "C" fn create_audio_reader(
                 is_64_bit,
             };
             // The app's call runs with no lock held.
-            let opened = record.try_guarded(|| record.services.audio.open(id, format));
+            let opened = state.try_guarded(|| state.services.audio.open(id, format));
             let reader = match opened {
                 Some(Ok(reader)) => reader,
                 Some(Err(error)) => {
-                    record.counters.read_failures.add(1);
-                    record.pending.lock().push_read_failure(id, &error);
+                    state.counters.read_failures.add(1);
+                    state.pending.lock().push_read_failure(id, &error);
                     return null_mut();
                 }
                 None => return null_mut(),
             };
             let slot = ReaderSlot::new(id, channels, is_64_bit, reader);
-            let handle = record.tables.lock().readers.insert(slot);
+            let handle = state.tables.lock().readers.insert(slot);
             ptr(reader_ref(handle, channels, is_64_bit))
         },
     )
@@ -435,35 +435,35 @@ unsafe extern "C" fn read_audio_samples(
         return sys::kARAFalse;
     }
     let mismatched = std::cell::Cell::new(false);
-    let answer = with_record(
+    let answer = with_state(
         controller.addr(),
         Kind::ControllerAudio,
         sys::kARAFalse,
-        |record| {
+        |state| {
             let Some(named) = named else {
-                stale(record);
-                record.counters.read_failures.add(1);
+                stale(state);
+                state.counters.read_failures.add(1);
                 return sys::kARAFalse;
             };
-            let slot = record.tables.lock().readers.get(named.handle).cloned();
+            let slot = state.tables.lock().readers.get(named.handle).cloned();
             let Some(slot) = slot else {
-                stale(record);
-                record.counters.read_failures.add(1);
+                stale(state);
+                state.counters.read_failures.add(1);
                 return sys::kARAFalse;
             };
             if slot.channels != named.channels || slot.is_64_bit != named.use_64_bit {
                 // The ref says another shape than the reader has: the plug-in's buffers are not known, so
                 // none is touched.
                 mismatched.set(true);
-                stale(record);
-                record.counters.read_failures.add(1);
+                stale(state);
+                state.counters.read_failures.add(1);
                 return sys::kARAFalse;
             }
             let filled = fill(&named);
             let frames = usize::try_from(count).unwrap_or(0);
             if !filled {
-                record.counters.bad_read_lengths.add(1);
-                record.counters.read_failures.add(1);
+                state.counters.bad_read_lengths.add(1);
+                state.counters.read_failures.add(1);
                 return sys::kARAFalse;
             }
             // SAFETY: the contract of `readAudioSamples`, with the length `fill_silence` accepted.
@@ -476,24 +476,24 @@ unsafe extern "C" fn read_audio_samples(
                 )
             };
             let mut view = staged.buffers(frames, named.use_64_bit);
-            match slot.read(record, FrameOffset::new(position), &mut view) {
+            match slot.read(state, FrameOffset::new(position), &mut view) {
                 Read::Done => {
                     // SAFETY: as above.
                     unsafe { staged.write_back(buffers, frames, named.use_64_bit) };
                     sys::kARATrue
                 }
                 Read::Busy => {
-                    record.counters.concurrent_reads.add(1);
-                    record.counters.read_failures.add(1);
+                    state.counters.concurrent_reads.add(1);
+                    state.counters.read_failures.add(1);
                     sys::kARAFalse
                 }
                 Read::Broken => {
-                    record.counters.read_failures.add(1);
+                    state.counters.read_failures.add(1);
                     sys::kARAFalse
                 }
                 Read::Failed(error) => {
-                    record.counters.read_failures.add(1);
-                    record.pending.lock().push_read_failure(slot.source, &error);
+                    state.counters.read_failures.add(1);
+                    state.pending.lock().push_read_failure(slot.source, &error);
                     sys::kARAFalse
                 }
             }
@@ -514,11 +514,11 @@ unsafe extern "C" fn destroy_audio_reader(
     controller: sys::ARAAudioAccessControllerHostRef,
     reader: sys::ARAAudioReaderHostRef,
 ) {
-    with_record(controller.addr(), Kind::ControllerAudio, (), |record| {
+    with_state(controller.addr(), Kind::ControllerAudio, (), |state| {
         let removed = decode_reader(reader.addr())
-            .and_then(|named| record.tables.lock().readers.remove(named.handle));
+            .and_then(|named| state.tables.lock().readers.remove(named.handle));
         if removed.is_none() {
-            stale(record);
+            stale(state);
         }
         // The app's reader is dropped here, with no lock held.
         drop(removed);
@@ -539,9 +539,9 @@ static AUDIO_ACCESS: sys::ARAAudioAccessControllerInterface =
 
 /// Notes that a notification arrived, and where: outside `notifyModelUpdates` it is counted, and recorded
 /// all the same.
-fn note_update(record: &Record) {
-    if !record.in_notify.load(std::sync::atomic::Ordering::Acquire) {
-        record.counters.model_updates_outside.add(1);
+fn note_update(state: &ControllerState) {
+    if !state.in_notify.load(std::sync::atomic::Ordering::Acquire) {
+        state.counters.model_updates_outside.add(1);
     }
 }
 
@@ -557,31 +557,31 @@ fn span_from(range: *const sys::ARAContentTimeRange) -> Option<(f64, f64)> {
 unsafe extern "C" fn analysis_progress(
     controller: sys::ARAModelUpdateControllerHostRef,
     source: sys::ARAAudioSourceHostRef,
-    state: sys::ARAAnalysisProgressState,
+    reported: sys::ARAAnalysisProgressState,
     value: f32,
 ) {
-    with_record(
+    with_state(
         controller.addr(),
         Kind::ControllerModelUpdate,
         (),
-        |record| {
-            note_update(record);
+        |state| {
+            note_update(state);
             let id = Handle::decode_kind(source.addr(), Kind::AudioSource)
-                .and_then(|handle| record.tables.lock().sources.get(handle).map(|e| e.id));
+                .and_then(|handle| state.tables.lock().sources.get(handle).map(|e| e.id));
             let Some(id) = id else {
-                stale(record);
+                stale(state);
                 return;
             };
-            let (Some(state), Some(progress)) = (
-                AnalysisState::from_raw(state),
+            let (Some(analysis), Some(progress)) = (
+                AnalysisState::from_raw(reported),
                 Normalized::new(f64::from(value)),
             ) else {
-                record.counters.bad_arguments.add(1);
+                state.counters.bad_arguments.add(1);
                 return;
             };
-            record.pending.lock().set_analysis(AnalysisNotice {
+            state.pending.lock().set_analysis(AnalysisNotice {
                 source: id,
-                state,
+                state: analysis,
                 progress,
             });
         },
@@ -594,21 +594,21 @@ unsafe extern "C" fn source_content_changed(
     range: *const sys::ARAContentTimeRange,
     flags: sys::ARAContentUpdateFlags,
 ) {
-    with_record(
+    with_state(
         controller.addr(),
         Kind::ControllerModelUpdate,
         (),
-        |record| {
-            note_update(record);
+        |state| {
+            note_update(state);
             let id = Handle::decode_kind(source.addr(), Kind::AudioSource)
-                .and_then(|handle| record.tables.lock().sources.get(handle).map(|e| e.id));
+                .and_then(|handle| state.tables.lock().sources.get(handle).map(|e| e.id));
             match id {
-                Some(id) => record.pending.lock().mark(
+                Some(id) => state.pending.lock().mark(
                     Target::Source(id),
                     span_from(range),
                     ContentUpdateFlags::from_bits_truncate(flags),
                 ),
-                None => stale(record),
+                None => stale(state),
             }
         },
     );
@@ -620,21 +620,21 @@ unsafe extern "C" fn modification_content_changed(
     range: *const sys::ARAContentTimeRange,
     flags: sys::ARAContentUpdateFlags,
 ) {
-    with_record(
+    with_state(
         controller.addr(),
         Kind::ControllerModelUpdate,
         (),
-        |record| {
-            note_update(record);
+        |state| {
+            note_update(state);
             let id = Handle::decode_kind(modification.addr(), Kind::AudioModification)
-                .and_then(|handle| record.tables.lock().modifications.get(handle).map(|e| e.id));
+                .and_then(|handle| state.tables.lock().modifications.get(handle).map(|e| e.id));
             match id {
-                Some(id) => record.pending.lock().mark(
+                Some(id) => state.pending.lock().mark(
                     Target::Modification(id),
                     span_from(range),
                     ContentUpdateFlags::from_bits_truncate(flags),
                 ),
-                None => stale(record),
+                None => stale(state),
             }
         },
     );
@@ -646,34 +646,34 @@ unsafe extern "C" fn region_content_changed(
     range: *const sys::ARAContentTimeRange,
     flags: sys::ARAContentUpdateFlags,
 ) {
-    with_record(
+    with_state(
         controller.addr(),
         Kind::ControllerModelUpdate,
         (),
-        |record| {
-            note_update(record);
+        |state| {
+            note_update(state);
             let id = Handle::decode_kind(region.addr(), Kind::PlaybackRegion)
-                .and_then(|handle| record.tables.lock().regions.get(handle).map(|e| e.id));
+                .and_then(|handle| state.tables.lock().regions.get(handle).map(|e| e.id));
             match id {
-                Some(id) => record.pending.lock().mark(
+                Some(id) => state.pending.lock().mark(
                     Target::Region(id),
                     span_from(range),
                     ContentUpdateFlags::from_bits_truncate(flags),
                 ),
-                None => stale(record),
+                None => stale(state),
             }
         },
     );
 }
 
 unsafe extern "C" fn document_data_changed(controller: sys::ARAModelUpdateControllerHostRef) {
-    with_record(
+    with_state(
         controller.addr(),
         Kind::ControllerModelUpdate,
         (),
-        |record| {
-            note_update(record);
-            record.pending.lock().mark_document_data();
+        |state| {
+            note_update(state);
+            state.pending.lock().mark_document_data();
         },
     );
 }

@@ -154,8 +154,8 @@ impl HeadTailShared {
         // panic in a plug-in written in Rust aborts at its boundary and never unwinds into this call.
         unsafe {
             (self.call)(
-                crate::record::from_raw(self.controller),
-                crate::record::from_raw(plugin_ref),
+                crate::controller_state::from_raw(self.controller),
+                crate::controller_state::from_raw(plugin_ref),
                 &raw mut head,
                 &raw mut tail,
             );

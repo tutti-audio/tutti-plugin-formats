@@ -7,9 +7,9 @@ use tutti_music::TimeSignature;
 use tutti_units::{Beat, Cents, Hz, Normalized, Seconds};
 
 use crate::controller::{DocumentController, callback};
+use crate::controller_state::{ControllerState, Tables, from_raw};
 use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::model::{range_ptr, range_raw};
-use crate::record::{Record, Tables, from_raw};
 use crate::value::{
     AudioModificationId, AudioSourceId, ContentTypeId, ModificationTime, PlaybackRegionId,
     PlaybackTime, TimeRange,
@@ -328,7 +328,7 @@ impl Chord {
 
 mod sealed {
     use super::Which;
-    use crate::record::Tables;
+    use crate::controller_state::Tables;
 
     pub trait Event: Sized {
         /// Copies the event the plug-in's pointer names; `None` for one whose values the types refuse.
@@ -553,7 +553,7 @@ pub(crate) fn is_chord_interval(byte: u8) -> bool {
     matches!(byte, 0x00..=0x07 | 0x09 | 0x0B | 0x0D | 0xFF)
 }
 
-impl Record {
+impl ControllerState {
     pub(crate) fn content_ref<T: ContentTarget>(
         &self,
         call: &'static str,
@@ -702,15 +702,15 @@ impl DocumentController {
         target: T,
     ) -> Result<Option<Availability<T, E>>, Error> {
         const CALL: &str = "query the content";
-        let record = &*self.record;
-        record.ensure_open(CALL)?;
-        record.ensure_no_readers(CALL)?;
-        let plugin_ref = record.readable_ref(CALL, target)?;
+        let state = &*self.state;
+        state.ensure_open(CALL)?;
+        state.ensure_no_readers(CALL)?;
+        let plugin_ref = state.readable_ref(CALL, target)?;
         let content = E::TYPE.to_raw();
-        if !record.is_content_available(CALL, T::which(), plugin_ref, content)? {
+        if !state.is_content_available(CALL, T::which(), plugin_ref, content)? {
             return Ok(None);
         }
-        let raw = record.content_grade(CALL, T::which(), plugin_ref, content)?;
+        let raw = state.content_grade(CALL, T::which(), plugin_ref, content)?;
         let grade = ContentGrade::try_from(raw).map_err(|_| {
             Error::malformed(CALL, format_args!("the plug-in answered the grade {raw}"))
         })?;
@@ -741,13 +741,13 @@ impl DocumentController {
     ) -> Result<ContentReader<'_, E>, Error> {
         const CALL: &str = "create a content reader";
         let target = availability.target;
-        let record = &*self.record;
-        record.ensure_open(CALL)?;
-        record.ensure_no_readers(CALL)?;
-        let plugin_ref = record.readable_ref(CALL, target)?;
+        let state = &*self.state;
+        state.ensure_open(CALL)?;
+        state.ensure_no_readers(CALL)?;
+        let plugin_ref = state.readable_ref(CALL, target)?;
         let range = range_raw(CALL, range)?;
         let reader =
-            record.create_content_reader(CALL, T::which(), plugin_ref, E::TYPE.to_raw(), &range)?;
+            state.create_content_reader(CALL, T::which(), plugin_ref, E::TYPE.to_raw(), &range)?;
         if reader == 0 || reader == usize::MAX {
             return Err(Error::in_call(
                 ErrorKind::Refused,
@@ -755,19 +755,19 @@ impl DocumentController {
                 "the plug-in gave no content reader",
             ));
         }
-        record.open_readers.fetch_add(1, Ordering::AcqRel);
+        state.open_readers.fetch_add(1, Ordering::AcqRel);
         // From here the guard destroys the reader, whatever happens.
         let mut guard = ContentReader {
-            record,
+            state,
             reader,
             count: 0,
             next: 0,
             _event: PhantomData,
         };
         const COUNT: &str = "count the events of a content reader";
-        let (c, f) = callback!(record, COUNT, getContentReaderEventCount)?;
+        let (c, f) = callback!(state, COUNT, getContentReaderEventCount)?;
         // SAFETY: the plug-in's function with the reader it gave.
-        let count = record.call(COUNT, || unsafe { f(c, from_raw(reader)) })?;
+        let count = state.call(COUNT, || unsafe { f(c, from_raw(reader)) })?;
         guard.count = usize::try_from(count)
             .ok()
             .filter(|&count| count <= MAX_ITEMS)
@@ -792,13 +792,13 @@ impl DocumentController {
         source: AudioSourceId,
     ) -> Result<bool, Error> {
         const CALL: &str = "query whether the analysis is incomplete";
-        let record = &*self.record;
-        record.ensure_open(CALL)?;
-        record.ensure_no_readers(CALL)?;
-        let plugin_ref = record.readable_ref(CALL, source)?;
-        let (c, f) = callback!(record, CALL, isAudioSourceContentAnalysisIncomplete)?;
+        let state = &*self.state;
+        state.ensure_open(CALL)?;
+        state.ensure_no_readers(CALL)?;
+        let plugin_ref = state.readable_ref(CALL, source)?;
+        let (c, f) = callback!(state, CALL, isAudioSourceContentAnalysisIncomplete)?;
         // SAFETY: the plug-in's function with its own controller ref and the ref it gave.
-        let answer = record.call(CALL, || unsafe {
+        let answer = state.call(CALL, || unsafe {
             f(c, from_raw(plugin_ref), E::TYPE.to_raw())
         })?;
         Ok(answer != 0)
@@ -826,13 +826,13 @@ impl DocumentController {
         modification: AudioModificationId,
     ) -> Result<bool, Error> {
         const CALL: &str = "query whether the modification preserves the source signal";
-        let record = &*self.record;
-        record.ensure_open(CALL)?;
-        record.ensure_no_readers(CALL)?;
-        let plugin_ref = record.content_ref(CALL, modification)?;
-        let (c, f) = callback!(record, CALL, isAudioModificationPreservingAudioSourceSignal)?;
+        let state = &*self.state;
+        state.ensure_open(CALL)?;
+        state.ensure_no_readers(CALL)?;
+        let plugin_ref = state.content_ref(CALL, modification)?;
+        let (c, f) = callback!(state, CALL, isAudioModificationPreservingAudioSourceSignal)?;
         // SAFETY: the plug-in's function with its own controller ref and the ref it gave.
-        let answer = record.call(CALL, || unsafe { f(c, from_raw(plugin_ref)) })?;
+        let answer = state.call(CALL, || unsafe { f(c, from_raw(plugin_ref)) })?;
         Ok(answer != 0)
     }
 
@@ -851,25 +851,25 @@ impl DocumentController {
         types: &[ContentTypeId],
     ) -> Result<(), Error> {
         const CALL: &str = "request an analysis";
-        let record = &*self.record;
-        record.ensure_open(CALL)?;
-        record.ensure_no_readers(CALL)?;
+        let state = &*self.state;
+        state.ensure_open(CALL)?;
+        state.ensure_no_readers(CALL)?;
         if types.is_empty() {
             return Err(Error::invalid(CALL, "the content types are not empty"));
         }
-        let offered = record.factory.info().analyzeable_content_types();
+        let offered = state.factory.info().analyzeable_content_types();
         if let Some(missing) = types.iter().find(|ty| !offered.contains(ty)) {
             return Err(Error::invalid(
                 CALL,
                 format_args!("the plug-in does not analyse {missing:?}"),
             ));
         }
-        let plugin_ref = record.readable_ref(CALL, source)?;
+        let plugin_ref = state.readable_ref(CALL, source)?;
         let raw: Vec<sys::ARAContentType> = types.iter().map(|ty| ty.to_raw() as _).collect();
-        let (c, f) = callback!(record, CALL, requestAudioSourceContentAnalysis)?;
+        let (c, f) = callback!(state, CALL, requestAudioSourceContentAnalysis)?;
         // SAFETY: the plug-in's function and the ref it gave; the types are valid for the call only, which
         // is all the header asks.
-        record.call(CALL, || unsafe {
+        state.call(CALL, || unsafe {
             f(c, from_raw(plugin_ref), raw.len(), raw.as_ptr());
         })
     }
@@ -884,7 +884,7 @@ pub(crate) const MAX_ITEMS: usize = 1 << 20;
 ///
 /// It borrows the [`DocumentController`]: no model call can be made while it lives.
 pub struct ContentReader<'c, E> {
-    record: &'c Record,
+    state: &'c ControllerState,
     reader: usize,
     count: usize,
     next: usize,
@@ -901,11 +901,11 @@ impl<E: ContentEvent> Iterator for ContentReader<'_, E> {
         }
         let index = self.next;
         self.next += 1;
-        let record = self.record;
-        let event = callback!(record, CALL, getContentReaderDataForEvent).and_then(|(c, f)| {
+        let state = self.state;
+        let event = callback!(state, CALL, getContentReaderDataForEvent).and_then(|(c, f)| {
             let index = i32::try_from(index).expect("an event count is an i32");
             // SAFETY: the plug-in's function with the reader it gave and an index below its count.
-            record.call(CALL, || unsafe { f(c, from_raw(self.reader), index) })
+            state.call(CALL, || unsafe { f(c, from_raw(self.reader), index) })
         });
         Some(event.and_then(|pointer| {
             if pointer.is_null() {
@@ -937,8 +937,8 @@ impl<E: ContentEvent> std::iter::FusedIterator for ContentReader<'_, E> {}
 
 impl<E> Drop for ContentReader<'_, E> {
     fn drop(&mut self) {
-        self.record.destroy_content_reader(self.reader);
-        self.record.open_readers.fetch_sub(1, Ordering::AcqRel);
+        self.state.destroy_content_reader(self.reader);
+        self.state.open_readers.fetch_sub(1, Ordering::AcqRel);
     }
 }
 

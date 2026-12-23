@@ -1,6 +1,7 @@
-//! The controller record: everything the plug-in's callbacks and the app's handle share.
+//! The controller state: what the host keeps for one document controller, shared by the plug-in's
+//! callbacks and the app's handle.
 //!
-//! One `Record` per document controller, held by an `Arc` that the handle, every kept value and the
+//! One `ControllerState` per document controller, held by an `Arc` that the handle, every kept value and the
 //! registry's callbacks clone. It outlives the handle (a late plug-in call finds it) until the last of them
 //! is gone. No lock in it is held across a plug-in call: a callback the plug-in makes from inside a call takes
 //! the same locks, and `tutti_rt_lock::Mutex` is not re-entrant.
@@ -185,7 +186,7 @@ pub(crate) struct PluginInstance {
     pub(crate) interface: sys::ARADocumentControllerInterface,
 }
 
-pub(crate) struct Record {
+pub(crate) struct ControllerState {
     pub(crate) key: OnceLock<Handle>,
     /// The initialization this controller lives under; released after `destroyDocumentController`.
     pub(crate) init: Mutex<Option<Initialized>>,
@@ -225,16 +226,16 @@ pub(crate) struct Record {
     pub(crate) holders: AtomicU32,
 }
 
-// SAFETY: the raw pointers in a record are the plug-in's controller ref and interface (which ARA lets any
+// SAFETY: the raw pointers in a controller state are the plug-in's controller ref and interface (which ARA lets any
 // thread hold; calls through them are made only by the model thread, by `&mut` handles or by the last
 // holder on the model thread) and the host instance's pointers to `static` tables. Everything else is
 // `Send + Sync` by its own type or behind a lock.
-unsafe impl Send for Record {}
+unsafe impl Send for ControllerState {}
 // SAFETY: as for `Send`: shared access reaches the pointers only to copy or compare them, and every mutable
 // field is an atomic or behind a lock.
-unsafe impl Sync for Record {}
+unsafe impl Sync for ControllerState {}
 
-impl Record {
+impl ControllerState {
     pub(crate) fn new(
         init: Initialized,
         companion: Companion,

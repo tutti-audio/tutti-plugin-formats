@@ -406,21 +406,21 @@ impl ReaderSlot {
     /// Reads into `buffers` under the controller's panic guard; a panic leaves the reader broken.
     pub(crate) fn read(
         &self,
-        record: &crate::record::Record,
+        state: &crate::controller_state::ControllerState,
         position: FrameOffset,
         buffers: &mut AudioBuffers<'_>,
     ) -> Read {
-        let Some(mut state) = self.state.try_lock() else {
+        let Some(mut reader_state) = self.state.try_lock() else {
             return Read::Busy;
         };
-        if state.broken {
+        if reader_state.broken {
             return Read::Broken;
         }
-        state.broken = true;
-        let outcome = record.try_guarded(|| state.reader.read(position, buffers));
+        reader_state.broken = true;
+        let outcome = state.try_guarded(|| reader_state.reader.read(position, buffers));
         match outcome {
             Some(result) => {
-                state.broken = false;
+                reader_state.broken = false;
                 match result {
                     Ok(()) => Read::Done,
                     Err(error) => Read::Failed(error),

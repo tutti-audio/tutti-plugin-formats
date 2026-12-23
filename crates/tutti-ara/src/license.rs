@@ -1,11 +1,11 @@
 use tutti_ara_sys as sys;
 
 use crate::controller::DocumentController;
+use crate::controller_state::{ControllerState, array_ptr};
 use crate::error::{Error, ErrorKind};
-use crate::record::{Record, array_ptr};
 use crate::value::{ContentTypeId, TransformationFlags};
 
-impl Record {
+impl ControllerState {
     fn licensed(
         &self,
         call: &'static str,
@@ -75,7 +75,7 @@ impl DocumentController {
         analysis: &[ContentTypeId],
         transformations: TransformationFlags,
     ) -> Result<bool, Error> {
-        self.record.licensed(
+        self.state.licensed(
             "check the plug-in's licence",
             false,
             analysis,
@@ -102,7 +102,7 @@ impl DocumentController {
         analysis: &[ContentTypeId],
         transformations: TransformationFlags,
     ) -> Result<bool, Error> {
-        self.record.licensed(
+        self.state.licensed(
             "check the plug-in's licence, with its activation dialog",
             true,
             analysis,

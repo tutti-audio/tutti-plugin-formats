@@ -7,7 +7,7 @@ use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::SharedCounter;
 use tutti_rt_panic::PanicCounter;
 
-use crate::record::Operation;
+use crate::controller_state::Operation;
 use crate::value::Generation;
 
 /// What the app wants of the plug-in's debug asserts.

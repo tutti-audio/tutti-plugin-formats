@@ -385,14 +385,14 @@ impl EventQueue {
 /// The draining iterator of [`DocumentController::events`](crate::DocumentController::events): each `next`
 /// takes the oldest event; what is not taken stays queued, as `mpsc::Receiver::try_iter` leaves it.
 pub struct Events<'a> {
-    pub(crate) record: &'a crate::record::Record,
+    pub(crate) state: &'a crate::controller_state::ControllerState,
 }
 
 impl Iterator for Events<'_> {
     type Item = Event;
 
     fn next(&mut self) -> Option<Event> {
-        self.record.pending.lock().pop()
+        self.state.pending.lock().pop()
     }
 }
 

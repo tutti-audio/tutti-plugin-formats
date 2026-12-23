@@ -11,8 +11,8 @@ use tutti_rt_metrics::SharedCounter;
 use tutti_rt_panic::PanicCounter;
 
 use crate::assertion::{self, AssertCounts, AssertMode, Assertion};
+use crate::controller_state::read_versioned;
 use crate::error::{CloseError, Error, ErrorKind};
-use crate::record::read_versioned;
 use crate::value::{ContentTypeId, Generation, TransformationFlags};
 
 /// The companion API a controller is bound with, which decides the legal channel-arrangement type.

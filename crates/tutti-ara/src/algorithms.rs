@@ -4,9 +4,9 @@ use tutti_ara_sys as sys;
 
 use crate::content::MAX_ITEMS;
 use crate::controller::{DocumentController, Edit};
+use crate::controller_state::{ControllerState, from_raw, read_versioned};
 use crate::error::{Error, ErrorKind};
 use crate::factory::read_text;
-use crate::record::{Record, from_raw, read_versioned};
 use crate::value::{AudioSourceId, PersistentIdBuf};
 
 /// A position in the list of processing algorithms the plug-in offers (the `algorithmIndex` of the header).
@@ -72,7 +72,7 @@ struct Algorithms {
         unsafe extern "C" fn(sys::ARADocumentControllerRef, sys::ARAAudioSourceRef, sys::ARAInt32),
 }
 
-impl Record {
+impl ControllerState {
     /// The algorithm calls and the count, or `None` for a plug-in that offers no algorithms (no count call, or
     /// a count of 0).
     fn algorithms(&self, call: &'static str) -> Result<Option<Algorithms>, Error> {
@@ -168,7 +168,7 @@ impl Record {
 ///
 /// It borrows the [`DocumentController`].
 pub struct ProcessingAlgorithms<'c> {
-    record: &'c Record,
+    state: &'c ControllerState,
     algorithms: Option<Algorithms>,
     next: usize,
 }
@@ -184,11 +184,11 @@ impl Iterator for ProcessingAlgorithms<'_> {
         }
         let index = i32::try_from(self.next).expect("a count is at most MAX_ITEMS");
         self.next += 1;
-        let record = self.record;
-        let item = record
+        let state = self.state;
+        let item = state
             .ensure_open(CALL)
-            .and_then(|()| record.ensure_no_readers(CALL))
-            .and_then(|()| record.algorithm_properties(CALL, &algorithms, index))
+            .and_then(|()| state.ensure_no_readers(CALL))
+            .and_then(|()| state.algorithm_properties(CALL, &algorithms, index))
             .map(|properties| (AlgorithmIndex(index), properties));
         Some(item)
     }
@@ -225,12 +225,12 @@ impl DocumentController {
     /// other three calls or answers a count that is negative or above 1,048,576 (2^20).
     pub fn processing_algorithms(&self) -> Result<ProcessingAlgorithms<'_>, Error> {
         const CALL: &str = "list the processing algorithms";
-        let record = &*self.record;
-        record.ensure_open(CALL)?;
-        record.ensure_no_readers(CALL)?;
+        let state = &*self.state;
+        state.ensure_open(CALL)?;
+        state.ensure_no_readers(CALL)?;
         Ok(ProcessingAlgorithms {
-            record,
-            algorithms: record.algorithms(CALL)?,
+            state,
+            algorithms: state.algorithms(CALL)?,
             next: 0,
         })
     }
@@ -252,13 +252,13 @@ impl DocumentController {
     /// the "implemented together" rule.
     pub fn algorithm_for(&self, source: AudioSourceId) -> Result<AlgorithmIndex, Error> {
         const CALL: &str = "get the processing algorithm of an audio source";
-        let record = &*self.record;
-        record.ensure_open(CALL)?;
-        record.ensure_no_readers(CALL)?;
-        let algorithms = offered(record, CALL)?;
-        let plugin_ref = record.content_ref(CALL, source)?;
+        let state = &*self.state;
+        state.ensure_open(CALL)?;
+        state.ensure_no_readers(CALL)?;
+        let algorithms = offered(state, CALL)?;
+        let plugin_ref = state.content_ref(CALL, source)?;
         // SAFETY: the plug-in's function with its own controller ref and the source ref it gave.
-        let index = record.call(CALL, || unsafe {
+        let index = state.call(CALL, || unsafe {
             (algorithms.for_source)(algorithms.controller, from_raw(plugin_ref))
         })?;
         match usize::try_from(index) {
@@ -296,10 +296,10 @@ impl Edit<'_> {
         index: AlgorithmIndex,
     ) -> Result<(), Error> {
         const CALL: &str = "request a processing algorithm for an audio source";
-        let record = &*self.controller.record;
-        record.ensure_open(CALL)?;
-        record.ensure_no_readers(CALL)?;
-        let algorithms = offered(record, CALL)?;
+        let state = &*self.controller.state;
+        state.ensure_open(CALL)?;
+        state.ensure_no_readers(CALL)?;
+        let algorithms = offered(state, CALL)?;
         if index.get() >= algorithms.count {
             return Err(Error::invalid(
                 CALL,
@@ -310,18 +310,18 @@ impl Edit<'_> {
                 ),
             ));
         }
-        let plugin_ref = record.readable_ref(CALL, source)?;
+        let plugin_ref = state.readable_ref(CALL, source)?;
         // SAFETY: the plug-in's function with its own controller ref, the source ref it gave and an index below
         // its count.
-        record.call(CALL, || unsafe {
+        state.call(CALL, || unsafe {
             (algorithms.request)(algorithms.controller, from_raw(plugin_ref), index.0);
         })
     }
 }
 
 /// The algorithm calls of a plug-in that offers algorithms; [`Unsupported`](ErrorKind::Unsupported) for one that does not.
-fn offered(record: &Record, call: &'static str) -> Result<Algorithms, Error> {
-    record.algorithms(call)?.ok_or_else(|| {
+fn offered(state: &ControllerState, call: &'static str) -> Result<Algorithms, Error> {
+    state.algorithms(call)?.ok_or_else(|| {
         Error::in_call(
             ErrorKind::Unsupported,
             call,

@@ -3,16 +3,16 @@ use std::hash::Hash;
 use tutti_ara_sys as sys;
 
 use crate::controller::{DocumentController, Edit, callback};
+use crate::controller_state::{
+    Access, ContextMeta, ControllerState, ModificationMeta, RegionMeta, SequenceMeta, SourceMeta,
+    Tables, from_raw, to_raw,
+};
 use crate::error::{Error, ErrorKind};
 use crate::events::Target;
 use crate::factory::Companion;
 use crate::properties::{
     AudioModificationProperties, AudioSourceProperties, DocumentProperties,
     MusicalContextProperties, PlaybackRegionProperties, RegionSequenceProperties,
-};
-use crate::record::{
-    Access, ContextMeta, ModificationMeta, Record, RegionMeta, SequenceMeta, SourceMeta, Tables,
-    from_raw, to_raw,
 };
 use crate::table::{Entry, Handle, Kind, ObjectTable};
 use crate::value::{
@@ -97,14 +97,14 @@ fn valid_ref<T>(pointer: *mut T) -> bool {
 
 /// Ends the reservation of a failed create, or commits its plug-in ref.
 fn settle<I: Copy + Eq + Hash, M>(
-    record: &Record,
+    state: &ControllerState,
     call: &'static str,
     select: fn(&mut Tables) -> &mut ObjectTable<I, M>,
     handle: Handle,
     created: Result<Result<usize, Error>, Error>,
     what: &str,
 ) -> Result<usize, Error> {
-    let mut tables = record.tables.lock();
+    let mut tables = state.tables.lock();
     let table = select(&mut tables);
     match created.and_then(|inner| inner) {
         Ok(0) => {
@@ -135,8 +135,8 @@ fn ref_result<T>(pointer: *mut T) -> usize {
 }
 
 impl Edit<'_> {
-    fn record(&self) -> &Record {
-        &self.controller.record
+    fn state(&self) -> &ControllerState {
+        &self.controller.state
     }
 
     /// `updateDocumentProperties`.
@@ -147,10 +147,10 @@ impl Edit<'_> {
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn update_document(&mut self, properties: &DocumentProperties<'_>) -> Result<(), Error> {
         const CALL: &str = "update the document";
-        let record = self.record();
-        let (controller, update) = callback!(record, CALL, updateDocumentProperties)?;
+        let state = self.state();
+        let (controller, update) = callback!(state, CALL, updateDocumentProperties)?;
         properties.with_raw(CALL, |raw| {
-            record.call(CALL, || {
+            state.call(CALL, || {
                 // SAFETY: the plug-in's function with its own controller ref; `raw` is valid for the call.
                 unsafe { update(controller, raw) }
             })
@@ -172,10 +172,10 @@ impl Edit<'_> {
         properties: &MusicalContextProperties<'_>,
     ) -> Result<(), Error> {
         const CALL: &str = "create a musical context";
-        let record = self.record();
-        let (controller, create) = callback!(record, CALL, createMusicalContext)?;
+        let state = self.state();
+        let (controller, create) = callback!(state, CALL, createMusicalContext)?;
         let handle = {
-            let mut tables = record.tables.lock();
+            let mut tables = state.tables.lock();
             tables
                 .contexts
                 .reserve(id, ContextMeta { sequences: 0 })
@@ -191,13 +191,13 @@ impl Edit<'_> {
         };
         let host_ref = from_raw(handle.encode(Kind::MusicalContext));
         let created = properties.with_raw(CALL, |raw| {
-            record.call(CALL, || {
+            state.call(CALL, || {
                 // SAFETY: the plug-in's function with its own controller ref; `raw` is valid for the call.
                 ref_result(unsafe { create(controller, host_ref, raw) })
             })
         });
         settle(
-            record,
+            state,
             CALL,
             |t| &mut t.contexts,
             handle,
@@ -220,10 +220,10 @@ impl Edit<'_> {
         properties: &MusicalContextProperties<'_>,
     ) -> Result<(), Error> {
         const CALL: &str = "update a musical context";
-        let record = self.record();
-        let (controller, update) = callback!(record, CALL, updateMusicalContextProperties)?;
+        let state = self.state();
+        let (controller, update) = callback!(state, CALL, updateMusicalContextProperties)?;
         let plugin_ref = {
-            let tables = record.tables.lock();
+            let tables = state.tables.lock();
             let (_, entry) = tables
                 .contexts
                 .live(id)
@@ -231,7 +231,7 @@ impl Edit<'_> {
             entry.plugin_ref
         };
         properties.with_raw(CALL, |raw| {
-            record.call(CALL, || {
+            state.call(CALL, || {
                 // SAFETY: the plug-in's function and the ref it gave; `raw` is valid for the call.
                 unsafe { update(controller, from_raw(plugin_ref), raw) }
             })
@@ -254,17 +254,17 @@ impl Edit<'_> {
         remains_unchanged: ContentUpdateFlags,
     ) -> Result<(), Error> {
         const CALL: &str = "update a musical context's content";
-        let record = self.record();
-        let (controller, update) = callback!(record, CALL, updateMusicalContextContent)?;
+        let state = self.state();
+        let (controller, update) = callback!(state, CALL, updateMusicalContextContent)?;
         let range = range_raw(CALL, range)?;
-        let plugin_ref = record
+        let plugin_ref = state
             .tables
             .lock()
             .contexts
             .live(id)
             .map(|(_, e)| e.plugin_ref)
             .ok_or_else(|| not_found(CALL, "musical context", id.get()))?;
-        record.call(CALL, || {
+        state.call(CALL, || {
             // SAFETY: the plug-in's function and the ref it gave; the range is valid for the call.
             unsafe {
                 update(
@@ -286,10 +286,10 @@ impl Edit<'_> {
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn destroy_musical_context(&mut self, id: MusicalContextId) -> Result<(), Error> {
         const CALL: &str = "destroy a musical context";
-        let record = self.record();
-        let (controller, destroy) = callback!(record, CALL, destroyMusicalContext)?;
+        let state = self.state();
+        let (controller, destroy) = callback!(state, CALL, destroyMusicalContext)?;
         destroy_object(
-            record,
+            state,
             CALL,
             "musical context",
             id,
@@ -300,7 +300,7 @@ impl Edit<'_> {
                 n => Err(busy(CALL, "musical context", n, "region sequences")),
             },
             |_, plugin_ref| {
-                record.call(CALL, || {
+                state.call(CALL, || {
                     // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
                     unsafe { destroy(controller, from_raw(plugin_ref)) }
                 })
@@ -324,10 +324,10 @@ impl Edit<'_> {
         properties: &RegionSequenceProperties<'_>,
     ) -> Result<(), Error> {
         const CALL: &str = "create a region sequence";
-        let record = self.record();
-        let (controller, create) = callback!(record, CALL, createRegionSequence)?;
+        let state = self.state();
+        let (controller, create) = callback!(state, CALL, createRegionSequence)?;
         let (handle, context_ref) = {
-            let mut tables = record.tables.lock();
+            let mut tables = state.tables.lock();
             let context_ref = tables
                 .contexts
                 .live(properties.musical_context)
@@ -358,20 +358,20 @@ impl Edit<'_> {
         };
         let host_ref = from_raw(handle.encode(Kind::RegionSequence));
         let created = properties.with_raw(CALL, from_raw(context_ref), |raw| {
-            record.call(CALL, || {
+            state.call(CALL, || {
                 // SAFETY: the plug-in's function with its own controller ref; `raw` is valid for the call.
                 ref_result(unsafe { create(controller, host_ref, raw) })
             })
         });
         settle(
-            record,
+            state,
             CALL,
             |t| &mut t.sequences,
             handle,
             created,
             "region sequence",
         )?;
-        if let Some((_, entry)) = record
+        if let Some((_, entry)) = state
             .tables
             .lock()
             .contexts
@@ -395,10 +395,10 @@ impl Edit<'_> {
         properties: &RegionSequenceProperties<'_>,
     ) -> Result<(), Error> {
         const CALL: &str = "update a region sequence";
-        let record = self.record();
-        let (controller, update) = callback!(record, CALL, updateRegionSequenceProperties)?;
+        let state = self.state();
+        let (controller, update) = callback!(state, CALL, updateRegionSequenceProperties)?;
         let (plugin_ref, context_ref, old_context) = {
-            let tables = record.tables.lock();
+            let tables = state.tables.lock();
             let (_, entry) = tables
                 .sequences
                 .live(id)
@@ -413,12 +413,12 @@ impl Edit<'_> {
             (entry.plugin_ref, context_ref, entry.meta.context)
         };
         properties.with_raw(CALL, from_raw(context_ref), |raw| {
-            record.call(CALL, || {
+            state.call(CALL, || {
                 // SAFETY: the plug-in's function and the ref it gave; `raw` is valid for the call.
                 unsafe { update(controller, from_raw(plugin_ref), raw) }
             })
         })??;
-        let mut tables = record.tables.lock();
+        let mut tables = state.tables.lock();
         if let Some((_, entry)) = tables.sequences.live_mut(id) {
             entry.meta.context = properties.musical_context;
         }
@@ -442,10 +442,10 @@ impl Edit<'_> {
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn destroy_region_sequence(&mut self, id: RegionSequenceId) -> Result<(), Error> {
         const CALL: &str = "destroy a region sequence";
-        let record = self.record();
-        let (controller, destroy) = callback!(record, CALL, destroyRegionSequence)?;
+        let state = self.state();
+        let (controller, destroy) = callback!(state, CALL, destroyRegionSequence)?;
         destroy_object(
-            record,
+            state,
             CALL,
             "region sequence",
             id,
@@ -457,7 +457,7 @@ impl Edit<'_> {
                 (n, _) => Err(busy(CALL, "region sequence", n, "playback regions")),
             },
             |_, plugin_ref| {
-                record.call(CALL, || {
+                state.call(CALL, || {
                     // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
                     unsafe { destroy(controller, from_raw(plugin_ref)) }
                 })
@@ -486,12 +486,12 @@ impl Edit<'_> {
         properties: &AudioSourceProperties<'_>,
     ) -> Result<(), Error> {
         const CALL: &str = "create an audio source";
-        let record = self.record();
-        let (controller, create) = callback!(record, CALL, createAudioSource)?;
-        check_arrangement(CALL, record.companion, &properties.channel_arrangement)?;
+        let state = self.state();
+        let (controller, create) = callback!(state, CALL, createAudioSource)?;
+        check_arrangement(CALL, state.companion, &properties.channel_arrangement)?;
         let persistent = properties.persistent_id.to_owned_id();
         let handle = {
-            let mut tables = record.tables.lock();
+            let mut tables = state.tables.lock();
             if tables.source_persistent_ids.contains(&persistent) {
                 return Err(Error::invalid(
                     CALL,
@@ -524,13 +524,13 @@ impl Edit<'_> {
         };
         let host_ref = from_raw(handle.encode(Kind::AudioSource));
         let created = properties.with_raw(CALL, |raw| {
-            record.call(CALL, || {
+            state.call(CALL, || {
                 // SAFETY: the plug-in's function with its own controller ref; `raw` is valid for the call.
                 ref_result(unsafe { create(controller, host_ref, raw) })
             })
         });
         let settled = settle(
-            record,
+            state,
             CALL,
             |t| &mut t.sources,
             handle,
@@ -538,7 +538,7 @@ impl Edit<'_> {
             "audio source",
         );
         if settled.is_err() {
-            record
+            state
                 .tables
                 .lock()
                 .source_persistent_ids
@@ -562,12 +562,12 @@ impl Edit<'_> {
         properties: &AudioSourceProperties<'_>,
     ) -> Result<(), Error> {
         const CALL: &str = "update an audio source";
-        let record = self.record();
-        let (controller, update) = callback!(record, CALL, updateAudioSourceProperties)?;
-        check_arrangement(CALL, record.companion, &properties.channel_arrangement)?;
+        let state = self.state();
+        let (controller, update) = callback!(state, CALL, updateAudioSourceProperties)?;
+        check_arrangement(CALL, state.companion, &properties.channel_arrangement)?;
         let persistent = properties.persistent_id.to_owned_id();
         let (plugin_ref, old_persistent) = {
-            let tables = record.tables.lock();
+            let tables = state.tables.lock();
             let (_, entry) = tables
                 .sources
                 .live(id)
@@ -599,12 +599,12 @@ impl Edit<'_> {
             (entry.plugin_ref, meta.persistent_id.clone())
         };
         properties.with_raw(CALL, |raw| {
-            record.call(CALL, || {
+            state.call(CALL, || {
                 // SAFETY: the plug-in's function and the ref it gave; `raw` is valid for the call.
                 unsafe { update(controller, from_raw(plugin_ref), raw) }
             })
         })??;
-        let mut tables = record.tables.lock();
+        let mut tables = state.tables.lock();
         if let Some((_, entry)) = tables.sources.live_mut(id) {
             entry.meta.persistent_id = persistent.clone();
             entry.meta.sample_count = properties.sample_count;
@@ -633,11 +633,11 @@ impl Edit<'_> {
         remains_unchanged: ContentUpdateFlags,
     ) -> Result<(), Error> {
         const CALL: &str = "update an audio source's content";
-        let record = self.record();
-        let (controller, update) = callback!(record, CALL, updateAudioSourceContent)?;
+        let state = self.state();
+        let (controller, update) = callback!(state, CALL, updateAudioSourceContent)?;
         let range = range_raw(CALL, range)?;
         let plugin_ref = {
-            let tables = record.tables.lock();
+            let tables = state.tables.lock();
             let (_, entry) = tables
                 .sources
                 .live(id)
@@ -650,7 +650,7 @@ impl Edit<'_> {
             }
             entry.plugin_ref
         };
-        record.call(CALL, || {
+        state.call(CALL, || {
             // SAFETY: the plug-in's function and the ref it gave; the range is valid for the call.
             unsafe {
                 update(
@@ -678,11 +678,10 @@ impl Edit<'_> {
         deactivated: bool,
     ) -> Result<(), Error> {
         const CALL: &str = "deactivate an audio source";
-        let record = self.record();
-        let (controller, deactivate) =
-            callback!(record, CALL, deactivateAudioSourceForUndoHistory)?;
+        let state = self.state();
+        let (controller, deactivate) = callback!(state, CALL, deactivateAudioSourceForUndoHistory)?;
         let plugin_ref = {
-            let tables = record.tables.lock();
+            let tables = state.tables.lock();
             let (_, entry) = tables
                 .sources
                 .live(id)
@@ -700,7 +699,7 @@ impl Edit<'_> {
             }
             entry.plugin_ref
         };
-        record.call(CALL, || {
+        state.call(CALL, || {
             // SAFETY: the plug-in's function and the ref it gave.
             unsafe {
                 deactivate(
@@ -710,7 +709,7 @@ impl Edit<'_> {
                 )
             }
         })?;
-        if let Some((_, entry)) = record.tables.lock().sources.live_mut(id) {
+        if let Some((_, entry)) = state.tables.lock().sources.live_mut(id) {
             entry.meta.deactivated = deactivated;
         }
         Ok(())
@@ -725,10 +724,10 @@ impl Edit<'_> {
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn destroy_audio_source(&mut self, id: AudioSourceId) -> Result<(), Error> {
         const CALL: &str = "destroy an audio source";
-        let record = self.record();
-        let (controller, destroy) = callback!(record, CALL, destroyAudioSource)?;
+        let state = self.state();
+        let (controller, destroy) = callback!(state, CALL, destroyAudioSource)?;
         destroy_object(
-            record,
+            state,
             CALL,
             "audio source",
             id,
@@ -739,7 +738,7 @@ impl Edit<'_> {
                 n => Err(busy(CALL, "audio source", n, "audio modifications")),
             },
             |_, plugin_ref| {
-                record.call(CALL, || {
+                state.call(CALL, || {
                     // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
                     unsafe { destroy(controller, from_raw(plugin_ref)) }
                 })
@@ -750,9 +749,9 @@ impl Edit<'_> {
                     .remove(&entry.meta.persistent_id);
             },
         )?;
-        record.pending.lock().forget(Target::Source(id));
+        state.pending.lock().forget(Target::Source(id));
         // The plug-in destroys its readers before the source; one it forgot goes with the source.
-        record.drop_readers_of(id);
+        state.drop_readers_of(id);
         Ok(())
     }
 
@@ -772,18 +771,18 @@ impl Edit<'_> {
         properties: &AudioModificationProperties<'_>,
     ) -> Result<(), Error> {
         const CALL: &str = "create an audio modification";
-        let record = self.record();
-        let (controller, create) = callback!(record, CALL, createAudioModification)?;
+        let state = self.state();
+        let (controller, create) = callback!(state, CALL, createAudioModification)?;
         let (handle, source_ref, persistent) =
-            reserve_modification(record, CALL, id, source, properties)?;
+            reserve_modification(state, CALL, id, source, properties)?;
         let host_ref = from_raw(handle.encode(Kind::AudioModification));
         let created = properties.with_raw(CALL, |raw| {
-            record.call(CALL, || {
+            state.call(CALL, || {
                 // SAFETY: the plug-in's function and the source ref it gave; `raw` is valid for the call.
                 ref_result(unsafe { create(controller, from_raw(source_ref), host_ref, raw) })
             })
         });
-        finish_modification(record, CALL, handle, source, &persistent, created)
+        finish_modification(state, CALL, handle, source, &persistent, created)
     }
 
     /// `cloneAudioModification`: a new modification of the same source, starting from `from`'s state.
@@ -800,10 +799,10 @@ impl Edit<'_> {
         properties: &AudioModificationProperties<'_>,
     ) -> Result<(), Error> {
         const CALL: &str = "clone an audio modification";
-        let record = self.record();
-        let (controller, clone) = callback!(record, CALL, cloneAudioModification)?;
+        let state = self.state();
+        let (controller, clone) = callback!(state, CALL, cloneAudioModification)?;
         let (from_ref, source) = {
-            let tables = record.tables.lock();
+            let tables = state.tables.lock();
             let (_, entry) = tables
                 .modifications
                 .live(from)
@@ -816,15 +815,15 @@ impl Edit<'_> {
             }
             (entry.plugin_ref, entry.meta.source)
         };
-        let (handle, _, persistent) = reserve_modification(record, CALL, id, source, properties)?;
+        let (handle, _, persistent) = reserve_modification(state, CALL, id, source, properties)?;
         let host_ref = from_raw(handle.encode(Kind::AudioModification));
         let created = properties.with_raw(CALL, |raw| {
-            record.call(CALL, || {
+            state.call(CALL, || {
                 // SAFETY: the plug-in's function and the ref it gave for `from`; `raw` is valid for the call.
                 ref_result(unsafe { clone(controller, from_raw(from_ref), host_ref, raw) })
             })
         });
-        finish_modification(record, CALL, handle, source, &persistent, created)
+        finish_modification(state, CALL, handle, source, &persistent, created)
     }
 
     /// `updateAudioModificationProperties`.
@@ -840,11 +839,11 @@ impl Edit<'_> {
         properties: &AudioModificationProperties<'_>,
     ) -> Result<(), Error> {
         const CALL: &str = "update an audio modification";
-        let record = self.record();
-        let (controller, update) = callback!(record, CALL, updateAudioModificationProperties)?;
+        let state = self.state();
+        let (controller, update) = callback!(state, CALL, updateAudioModificationProperties)?;
         let persistent = properties.persistent_id.to_owned_id();
         let (plugin_ref, old_persistent) = {
-            let tables = record.tables.lock();
+            let tables = state.tables.lock();
             let (_, entry) = tables
                 .modifications
                 .live(id)
@@ -868,12 +867,12 @@ impl Edit<'_> {
             (entry.plugin_ref, entry.meta.persistent_id.clone())
         };
         properties.with_raw(CALL, |raw| {
-            record.call(CALL, || {
+            state.call(CALL, || {
                 // SAFETY: the plug-in's function and the ref it gave; `raw` is valid for the call.
                 unsafe { update(controller, from_raw(plugin_ref), raw) }
             })
         })??;
-        let mut tables = record.tables.lock();
+        let mut tables = state.tables.lock();
         if let Some((_, entry)) = tables.modifications.live_mut(id) {
             entry.meta.persistent_id = persistent.clone();
         }
@@ -898,11 +897,11 @@ impl Edit<'_> {
         deactivated: bool,
     ) -> Result<(), Error> {
         const CALL: &str = "deactivate an audio modification";
-        let record = self.record();
+        let state = self.state();
         let (controller, deactivate) =
-            callback!(record, CALL, deactivateAudioModificationForUndoHistory)?;
+            callback!(state, CALL, deactivateAudioModificationForUndoHistory)?;
         let (plugin_ref, source) = {
-            let tables = record.tables.lock();
+            let tables = state.tables.lock();
             let (_, entry) = tables
                 .modifications
                 .live(id)
@@ -931,7 +930,7 @@ impl Edit<'_> {
             }
             (entry.plugin_ref, entry.meta.source)
         };
-        record.call(CALL, || {
+        state.call(CALL, || {
             // SAFETY: the plug-in's function and the ref it gave.
             unsafe {
                 deactivate(
@@ -941,7 +940,7 @@ impl Edit<'_> {
                 )
             }
         })?;
-        let mut tables = record.tables.lock();
+        let mut tables = state.tables.lock();
         if let Some((_, entry)) = tables.modifications.live_mut(id) {
             entry.meta.deactivated = deactivated;
         }
@@ -964,10 +963,10 @@ impl Edit<'_> {
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn destroy_audio_modification(&mut self, id: AudioModificationId) -> Result<(), Error> {
         const CALL: &str = "destroy an audio modification";
-        let record = self.record();
-        let (controller, destroy) = callback!(record, CALL, destroyAudioModification)?;
+        let state = self.state();
+        let (controller, destroy) = callback!(state, CALL, destroyAudioModification)?;
         destroy_object(
-            record,
+            state,
             CALL,
             "audio modification",
             id,
@@ -978,7 +977,7 @@ impl Edit<'_> {
                 n => Err(busy(CALL, "audio modification", n, "playback regions")),
             },
             |_, plugin_ref| {
-                record.call(CALL, || {
+                state.call(CALL, || {
                     // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
                     unsafe { destroy(controller, from_raw(plugin_ref)) }
                 })
@@ -995,7 +994,7 @@ impl Edit<'_> {
                 }
             },
         )?;
-        record.pending.lock().forget(Target::Modification(id));
+        state.pending.lock().forget(Target::Modification(id));
         Ok(())
     }
 
@@ -1016,12 +1015,12 @@ impl Edit<'_> {
         properties: &PlaybackRegionProperties<'_>,
     ) -> Result<(), Error> {
         const CALL: &str = "create a playback region";
-        let record = self.record();
-        let (controller, create) = callback!(record, CALL, createPlaybackRegion)?;
-        properties.check(CALL, record.supported_transformations)?;
+        let state = self.state();
+        let (controller, create) = callback!(state, CALL, createPlaybackRegion)?;
+        properties.check(CALL, state.supported_transformations)?;
         let (handle, modification_ref, sequence_ref) = {
-            let mut tables = record.tables.lock();
-            if let Some(shared) = record.head_tail.get()
+            let mut tables = state.tables.lock();
+            if let Some(shared) = state.head_tail.get()
                 && !shared.has_room(tables.regions.next_slot())
             {
                 return Err(Error::in_call(
@@ -1071,24 +1070,24 @@ impl Edit<'_> {
         };
         let host_ref = from_raw(handle.encode(Kind::PlaybackRegion));
         let created = properties.with_raw(CALL, from_raw(sequence_ref), |raw| {
-            record.call(CALL, || {
+            state.call(CALL, || {
                 // SAFETY: the plug-in's function and the ref it gave for the modification; `raw` is valid
                 // for the call.
                 ref_result(unsafe { create(controller, from_raw(modification_ref), host_ref, raw) })
             })
         });
         let plugin_ref = settle(
-            record,
+            state,
             CALL,
             |t| &mut t.regions,
             handle,
             created,
             "playback region",
         )?;
-        if let Some(shared) = record.head_tail.get() {
+        if let Some(shared) = state.head_tail.get() {
             shared.publish(handle.slot, handle.generation, plugin_ref);
         }
-        let mut tables = record.tables.lock();
+        let mut tables = state.tables.lock();
         if let Some((_, m)) = tables.modifications.live_mut(modification) {
             m.meta.regions += 1;
         }
@@ -1112,11 +1111,11 @@ impl Edit<'_> {
         properties: &PlaybackRegionProperties<'_>,
     ) -> Result<(), Error> {
         const CALL: &str = "update a playback region";
-        let record = self.record();
-        let (controller, update) = callback!(record, CALL, updatePlaybackRegionProperties)?;
-        properties.check(CALL, record.supported_transformations)?;
+        let state = self.state();
+        let (controller, update) = callback!(state, CALL, updatePlaybackRegionProperties)?;
+        properties.check(CALL, state.supported_transformations)?;
         let (plugin_ref, sequence_ref, old_sequence) = {
-            let tables = record.tables.lock();
+            let tables = state.tables.lock();
             let (_, entry) = tables
                 .regions
                 .live(id)
@@ -1131,12 +1130,12 @@ impl Edit<'_> {
             (entry.plugin_ref, sequence_ref, entry.meta.sequence)
         };
         properties.with_raw(CALL, from_raw(sequence_ref), |raw| {
-            record.call(CALL, || {
+            state.call(CALL, || {
                 // SAFETY: the plug-in's function and the ref it gave; `raw` is valid for the call.
                 unsafe { update(controller, from_raw(plugin_ref), raw) }
             })
         })??;
-        let mut tables = record.tables.lock();
+        let mut tables = state.tables.lock();
         if let Some((_, entry)) = tables.regions.live_mut(id) {
             entry.meta.sequence = properties.region_sequence;
         }
@@ -1161,10 +1160,10 @@ impl Edit<'_> {
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn destroy_playback_region(&mut self, id: PlaybackRegionId) -> Result<(), Error> {
         const CALL: &str = "destroy a playback region";
-        let record = self.record();
-        let (controller, destroy) = callback!(record, CALL, destroyPlaybackRegion)?;
+        let state = self.state();
+        let (controller, destroy) = callback!(state, CALL, destroyPlaybackRegion)?;
         destroy_object(
-            record,
+            state,
             CALL,
             "playback region",
             id,
@@ -1176,10 +1175,10 @@ impl Edit<'_> {
             },
             |handle, plugin_ref| {
                 // No render thread is inside the plug-in's head and tail call for this region from here on.
-                if let Some(shared) = record.head_tail.get() {
+                if let Some(shared) = state.head_tail.get() {
                     shared.retire(handle.slot, handle.generation);
                 }
-                record.call(CALL, || {
+                state.call(CALL, || {
                     // SAFETY: the plug-in's function and the ref it gave for this object, destroyed once.
                     unsafe { destroy(controller, from_raw(plugin_ref)) }
                 })
@@ -1193,7 +1192,7 @@ impl Edit<'_> {
                 }
             },
         )?;
-        record.pending.lock().forget(Target::Region(id));
+        state.pending.lock().forget(Target::Region(id));
         Ok(())
     }
 }
@@ -1210,7 +1209,7 @@ impl DocumentController {
     /// deactivated one.
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn enable_samples_access(&mut self, id: AudioSourceId) -> Result<(), Error> {
-        set_access(&self.record, id, true)
+        set_access(&self.state, id, true)
     }
 
     /// `enableAudioSourceSamplesAccess(false)`: a synchronous call that blocks until the reads in flight have
@@ -1224,11 +1223,11 @@ impl DocumentController {
     /// [`NotFound`](ErrorKind::NotFound) for an unknown source.
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn disable_samples_access(&mut self, id: AudioSourceId) -> Result<(), Error> {
-        set_access(&self.record, id, false)
+        set_access(&self.state, id, false)
     }
 }
 
-impl Record {
+impl ControllerState {
     /// Drops the readers the plug-in still has of the source `id`, the app's readers with them (with no lock
     /// held). A later read through one is silence, counted.
     fn drop_readers_of(&self, id: AudioSourceId) {
@@ -1241,13 +1240,17 @@ impl Record {
     }
 }
 
-pub(crate) fn set_access(record: &Record, id: AudioSourceId, enable: bool) -> Result<(), Error> {
+pub(crate) fn set_access(
+    state: &ControllerState,
+    id: AudioSourceId,
+    enable: bool,
+) -> Result<(), Error> {
     const CALL: &str = "set the audio source's samples access";
-    record.ensure_open(CALL)?;
-    record.ensure_no_readers(CALL)?;
-    let (controller, call) = callback!(record, CALL, enableAudioSourceSamplesAccess)?;
+    state.ensure_open(CALL)?;
+    state.ensure_no_readers(CALL)?;
+    let (controller, call) = callback!(state, CALL, enableAudioSourceSamplesAccess)?;
     let (plugin_ref, before) = {
-        let mut tables = record.tables.lock();
+        let mut tables = state.tables.lock();
         let (_, entry) = tables
             .sources
             .live_mut(id)
@@ -1268,11 +1271,11 @@ pub(crate) fn set_access(record: &Record, id: AudioSourceId, enable: bool) -> Re
         }
         (entry.plugin_ref, before)
     };
-    let called = record.call(CALL, || {
+    let called = state.call(CALL, || {
         // SAFETY: the plug-in's function and the ref it gave.
         unsafe { call(controller, from_raw(plugin_ref), sys::ARABool::from(enable)) }
     });
-    if let Some((_, entry)) = record.tables.lock().sources.live_mut(id) {
+    if let Some((_, entry)) = state.tables.lock().sources.live_mut(id) {
         entry.meta.access = match (&called, enable) {
             (Ok(()), true) => Access::Enabled,
             (Ok(()), false) | (Err(_), false) => Access::Disabled,
@@ -1280,7 +1283,7 @@ pub(crate) fn set_access(record: &Record, id: AudioSourceId, enable: bool) -> Re
         };
     }
     if !enable {
-        record.drop_readers_of(id);
+        state.drop_readers_of(id);
     }
     called
 }
@@ -1288,14 +1291,14 @@ pub(crate) fn set_access(record: &Record, id: AudioSourceId, enable: bool) -> Re
 /// The reserve phase of a modification create: the source must be live and active, the id and the
 /// persistent id free.
 fn reserve_modification(
-    record: &Record,
+    state: &ControllerState,
     call: &'static str,
     id: AudioModificationId,
     source: AudioSourceId,
     properties: &AudioModificationProperties<'_>,
 ) -> Result<(Handle, usize, crate::value::PersistentIdBuf), Error> {
     let persistent = properties.persistent_id.to_owned_id();
-    let mut tables = record.tables.lock();
+    let mut tables = state.tables.lock();
     let (_, s) = tables
         .sources
         .live(source)
@@ -1340,7 +1343,7 @@ fn reserve_modification(
 }
 
 fn finish_modification(
-    record: &Record,
+    state: &ControllerState,
     call: &'static str,
     handle: Handle,
     source: AudioSourceId,
@@ -1348,14 +1351,14 @@ fn finish_modification(
     created: Result<Result<usize, Error>, Error>,
 ) -> Result<(), Error> {
     let settled = settle(
-        record,
+        state,
         call,
         |t| &mut t.modifications,
         handle,
         created,
         "audio modification",
     );
-    let mut tables = record.tables.lock();
+    let mut tables = state.tables.lock();
     match settled {
         Ok(_) => {
             if let Some((_, s)) = tables.sources.live_mut(source) {
@@ -1379,7 +1382,7 @@ fn finish_modification(
     reason = "one body for the five destroy calls, which differ in these"
 )]
 fn destroy_object<I: Copy + Eq + Hash + Into<u64>, M>(
-    record: &Record,
+    state: &ControllerState,
     call: &'static str,
     what: &str,
     id: I,
@@ -1390,7 +1393,7 @@ fn destroy_object<I: Copy + Eq + Hash + Into<u64>, M>(
     after: impl FnOnce(&mut Tables, Entry<I, M>),
 ) -> Result<(), Error> {
     let (handle, plugin_ref) = {
-        let mut tables = record.tables.lock();
+        let mut tables = state.tables.lock();
         let Some((handle, entry)) = select_ref(&tables).live(id) else {
             return Err(not_found(call, what, id.into()));
         };
@@ -1402,7 +1405,7 @@ fn destroy_object<I: Copy + Eq + Hash + Into<u64>, M>(
         (handle, entry.plugin_ref)
     };
     let called = plugin(handle, plugin_ref);
-    let mut tables = record.tables.lock();
+    let mut tables = state.tables.lock();
     if let Some(entry) = select(&mut tables).remove(handle) {
         after(&mut tables, entry);
     }

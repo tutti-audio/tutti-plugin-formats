@@ -5,8 +5,8 @@ use tutti_ara_sys as sys;
 use tutti_rt_lock::Mutex;
 
 use crate::content::{BarSignature, Chord, ContentGrade, KeySignature, Note, TempoEntry, Tuning};
-use crate::host::{ptr, with_record};
-use crate::record::Record;
+use crate::controller_state::ControllerState;
+use crate::host::{ptr, with_state};
 use crate::table::{Handle, Kind};
 use crate::value::{
     AudioSourceId, ContentTypeId, ModificationTime, MusicalContextId, PlaybackTime, TimeRange,
@@ -351,17 +351,17 @@ enum Refusal {
 ///
 /// The header also names the ARA calls to ask from. The SDK's test host checks the thread alone, and JUCE's plug-ins ask
 /// from others: they make their playback renderer's audio reader as they are activated, and read the song as they paint.
-pub(crate) fn allowed(record: &Record) -> bool {
-    if !record.is_model_thread() {
-        record.counters.off_model_thread.add(1);
+pub(crate) fn allowed(state: &ControllerState) -> bool {
+    if !state.is_model_thread() {
+        state.counters.off_model_thread.add(1);
         return false;
     }
     true
 }
 
-fn subject_of(record: &Record, raw: usize) -> Option<HostContentSubject> {
+fn subject_of(state: &ControllerState, raw: usize) -> Option<HostContentSubject> {
     let (kind, handle) = Handle::decode(raw)?;
-    let tables = record.tables.lock();
+    let tables = state.tables.lock();
     match kind {
         Kind::MusicalContext => tables
             .contexts
@@ -392,25 +392,25 @@ unsafe extern "C" fn is_available<S>(
     subject: *mut S,
     content: sys::ARAContentType,
 ) -> sys::ARABool {
-    with_record(
+    with_state(
         controller.addr(),
         Kind::ControllerContent,
         sys::kARAFalse,
-        |record| {
-            let Some(access) = &record.services.content else {
+        |state| {
+            let Some(access) = &state.services.content else {
                 return sys::kARAFalse;
             };
-            if !allowed(record) {
+            if !allowed(state) {
                 return sys::kARAFalse;
             }
             let (Some(subject), Ok(content)) = (
-                subject_of(record, subject.addr()),
+                subject_of(state, subject.addr()),
                 ContentTypeId::try_from(content),
             ) else {
-                record.counters.stale_refs.add(1);
+                state.counters.stale_refs.add(1);
                 return sys::kARAFalse;
             };
-            let grade = record.try_guarded(|| access.lock().grade(subject, content));
+            let grade = state.try_guarded(|| access.lock().grade(subject, content));
             sys::ARABool::from(grade.flatten().is_some())
         },
     )
@@ -421,21 +421,21 @@ unsafe extern "C" fn get_grade<S>(
     subject: *mut S,
     content: sys::ARAContentType,
 ) -> sys::ARAContentGrade {
-    with_record(controller.addr(), Kind::ControllerContent, 0, |record| {
-        let Some(access) = &record.services.content else {
+    with_state(controller.addr(), Kind::ControllerContent, 0, |state| {
+        let Some(access) = &state.services.content else {
             return 0;
         };
-        if !allowed(record) {
+        if !allowed(state) {
             return 0;
         }
         let (Some(subject), Ok(content)) = (
-            subject_of(record, subject.addr()),
+            subject_of(state, subject.addr()),
             ContentTypeId::try_from(content),
         ) else {
-            record.counters.stale_refs.add(1);
+            state.counters.stale_refs.add(1);
             return 0;
         };
-        record
+        state
             .try_guarded(|| access.lock().grade(subject, content))
             .flatten()
             .map_or(0, grade_raw)
@@ -448,22 +448,22 @@ unsafe extern "C" fn create_reader<S>(
     content: sys::ARAContentType,
     range: *const sys::ARAContentTimeRange,
 ) -> sys::ARAContentReaderHostRef {
-    with_record(
+    with_state(
         controller.addr(),
         Kind::ControllerContent,
         std::ptr::null_mut(),
-        |record| {
-            let Some(access) = &record.services.content else {
+        |state| {
+            let Some(access) = &state.services.content else {
                 return std::ptr::null_mut();
             };
-            if !allowed(record) {
+            if !allowed(state) {
                 return std::ptr::null_mut();
             }
             let (Some(subject), Ok(content)) = (
-                subject_of(record, subject.addr()),
+                subject_of(state, subject.addr()),
                 ContentTypeId::try_from(content),
             ) else {
-                record.counters.stale_refs.add(1);
+                state.counters.stale_refs.add(1);
                 return std::ptr::null_mut();
             };
             let range = if range.is_null() {
@@ -473,7 +473,7 @@ unsafe extern "C" fn create_reader<S>(
                 let range = unsafe { range.read_unaligned() };
                 let (start, duration) = (range.start, range.duration);
                 if !(start.is_finite() && duration.is_finite() && duration >= 0.0) {
-                    record.counters.bad_arguments.add(1);
+                    state.counters.bad_arguments.add(1);
                     return std::ptr::null_mut();
                 }
                 Some((Seconds::new(start), Seconds::new(duration)))
@@ -488,7 +488,7 @@ unsafe extern "C" fn create_reader<S>(
                     range: range.map(|(s, d)| TimeRange::new(s, d)),
                 },
             };
-            let events = record
+            let events = state
                 .try_guarded(|| access.lock().reader(request, content))
                 .flatten();
             let Some(mut events) = events else {
@@ -508,7 +508,7 @@ unsafe extern "C" fn create_reader<S>(
                 }
                 (_, HostContentSubject::MusicalContext(id)) if needs_map => {
                     let whole = HostContentRequest::MusicalContext { id, range: None };
-                    record
+                    state
                         .try_guarded(|| {
                             access
                                 .lock()
@@ -520,11 +520,11 @@ unsafe extern "C" fn create_reader<S>(
                 _ => true,
             };
             if !map_valid {
-                record.counters.bad_content.add(1);
+                state.counters.bad_content.add(1);
                 return std::ptr::null_mut();
             }
             let reader = HostReader::new(events, content);
-            let handle = record.tables.lock().host_readers.insert(reader);
+            let handle = state.tables.lock().host_readers.insert(reader);
             ptr(handle.encode(Kind::ContentReader))
         },
     )
@@ -541,21 +541,21 @@ fn whole_map_is_valid(events: &mut dyn HostContentSource) -> bool {
         )
 }
 
-fn reader_of(record: &Record, raw: usize) -> Option<Arc<HostReader>> {
+fn reader_of(state: &ControllerState, raw: usize) -> Option<Arc<HostReader>> {
     let handle = Handle::decode_kind(raw, Kind::ContentReader)?;
-    record.tables.lock().host_readers.get(handle).cloned()
+    state.tables.lock().host_readers.get(handle).cloned()
 }
 
 unsafe extern "C" fn event_count(
     controller: sys::ARAContentAccessControllerHostRef,
     reader: sys::ARAContentReaderHostRef,
 ) -> sys::ARAInt32 {
-    with_record(controller.addr(), Kind::ControllerContent, 0, |record| {
-        if !allowed(record) {
+    with_state(controller.addr(), Kind::ControllerContent, 0, |state| {
+        if !allowed(state) {
             return 0;
         }
-        let Some(reader) = reader_of(record, reader.addr()) else {
-            record.counters.stale_refs.add(1);
+        let Some(reader) = reader_of(state, reader.addr()) else {
+            state.counters.stale_refs.add(1);
             return 0;
         };
         i32::try_from(reader.state.lock().count).unwrap_or(i32::MAX)
@@ -567,33 +567,36 @@ unsafe extern "C" fn data_for_event(
     reader: sys::ARAContentReaderHostRef,
     index: sys::ARAInt32,
 ) -> *const c_void {
-    with_record(
+    with_state(
         controller.addr(),
         Kind::ControllerContent,
         std::ptr::null(),
-        |record| {
-            if !allowed(record) {
+        |state| {
+            if !allowed(state) {
                 return std::ptr::null();
             }
-            let Some(reader) = reader_of(record, reader.addr()) else {
-                record.counters.stale_refs.add(1);
+            let Some(reader) = reader_of(state, reader.addr()) else {
+                state.counters.stale_refs.add(1);
                 return std::ptr::null();
             };
-            let mut state = reader.state.lock();
-            let Some(index) = usize::try_from(index).ok().filter(|i| *i < state.count) else {
-                record.counters.bad_arguments.add(1);
+            let mut reader_state = reader.state.lock();
+            let Some(index) = usize::try_from(index)
+                .ok()
+                .filter(|i| *i < reader_state.count)
+            else {
+                state.counters.bad_arguments.add(1);
                 return std::ptr::null();
             };
             // The app's event source runs under the guard; a panic answers no event.
-            let loaded = record.try_guarded(|| state.load(index));
+            let loaded = state.try_guarded(|| reader_state.load(index));
             match loaded {
                 Some(Ok(pointer)) => pointer,
                 Some(Err(Refusal::OutOfOrder(pointer))) => {
-                    record.counters.bad_content.add(1);
+                    state.counters.bad_content.add(1);
                     pointer
                 }
                 Some(Err(Refusal::Missing | Refusal::Invalid)) => {
-                    record.counters.bad_content.add(1);
+                    state.counters.bad_content.add(1);
                     std::ptr::null()
                 }
                 None => std::ptr::null(),
@@ -606,14 +609,14 @@ unsafe extern "C" fn destroy_reader(
     controller: sys::ARAContentAccessControllerHostRef,
     reader: sys::ARAContentReaderHostRef,
 ) {
-    with_record(controller.addr(), Kind::ControllerContent, (), |record| {
-        if !allowed(record) {
+    with_state(controller.addr(), Kind::ControllerContent, (), |state| {
+        if !allowed(state) {
             return;
         }
         let removed = Handle::decode_kind(reader.addr(), Kind::ContentReader)
-            .and_then(|handle| record.tables.lock().host_readers.remove(handle));
+            .and_then(|handle| state.tables.lock().host_readers.remove(handle));
         if removed.is_none() {
-            record.counters.stale_refs.add(1);
+            state.counters.stale_refs.add(1);
         }
         // The app's source is dropped here, with no lock held.
         drop(removed);

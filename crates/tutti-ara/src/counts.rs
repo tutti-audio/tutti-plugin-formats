@@ -112,7 +112,7 @@ pub(crate) fn late_call() {
     LATE_CALLS.fetch_add(1, Ordering::Relaxed);
 }
 
-/// The counters of one controller record.
+/// The counters of one controller.
 #[derive(Debug)]
 pub(crate) struct Counters {
     pub(crate) stale_refs: SharedCounter<u64>,

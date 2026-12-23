@@ -9,10 +9,10 @@ use tutti_rt_lock::Mutex;
 use tutti_units::Normalized;
 
 use crate::controller::{DocumentController, Edit, callback};
+use crate::controller_state::{ControllerState, array_ptr, from_raw};
 use crate::error::{Error, ErrorKind};
 use crate::factory::read_text;
 use crate::host::ptr;
-use crate::record::{Record, array_ptr, from_raw};
 use crate::table::{Handle, Kind};
 use crate::value::{AudioModificationId, AudioSourceId, PersistentId, PersistentIdBuf};
 
@@ -77,7 +77,7 @@ impl<W: Write + Seek + Send> Io for WriteIo<'_, W> {
     }
 }
 
-/// What `Record::archive_mode` says when no operation is open, a restore is, or a store is.
+/// What `ControllerState::archive_mode` says when no operation is open, a restore is, or a store is.
 pub(crate) const MODE_NONE: u8 = 0;
 pub(crate) const MODE_READ: u8 = 1;
 pub(crate) const MODE_WRITE: u8 = 2;
@@ -262,19 +262,19 @@ impl RestoreCycle {
     }
 }
 
-fn host_assert(record: &Record, text: &std::ffi::CStr) {
-    crate::assertion::host_assert(record.generation, sys::kARAAssertInvalidArgument, text);
+fn host_assert(state: &ControllerState, text: &std::ffi::CStr) {
+    crate::assertion::host_assert(state.generation, sys::kARAAssertInvalidArgument, text);
 }
 
 /// Runs one operation: opens the slot for `operation`, makes the call, closes the slot and gives the failure
 /// of the stream, if any, as the result.
 fn run(
-    record: &Record,
+    state: &ControllerState,
     call: &'static str,
     operation: &Operation,
     plugin: impl FnOnce(usize) -> Result<sys::ARABool, Error>,
 ) -> Result<(), Error> {
-    record.archive_mode.store(
+    state.archive_mode.store(
         match operation.mode {
             Mode::Read => MODE_READ,
             Mode::Write => MODE_WRITE,
@@ -283,16 +283,16 @@ fn run(
     );
     // SAFETY: the slot is closed (an operation takes the controller `&mut`, so there is one at a time), and
     // `operation` outlives the `close` below, which waits for every callback inside.
-    let generation = unsafe { record.archive.open(operation) };
+    let generation = unsafe { state.archive.open(operation) };
     let reference = Handle {
         slot: 0,
         generation,
     }
     .encode(Kind::Archive);
     let answered = plugin(reference);
-    record.archive_mode.store(MODE_NONE, Ordering::Release);
-    if record.archive.close() {
-        record.counters.late_archive_calls.add(1);
+    state.archive_mode.store(MODE_NONE, Ordering::Release);
+    if state.archive.close() {
+        state.counters.late_archive_calls.add(1);
     }
     let failure = operation.core.lock().failure.take();
     let answered = answered?;
@@ -352,13 +352,13 @@ impl DocumentController {
         filter: Option<&StoreFilter>,
     ) -> Result<ArchiveInfo, Error> {
         const CALL: &str = "store the archive";
-        let record = &*self.record;
-        record.ensure_open(CALL)?;
-        record.ensure_idle(CALL)?;
-        let (controller, store) = callback!(record, CALL, storeObjectsToArchive)?;
+        let state = &*self.state;
+        state.ensure_open(CALL)?;
+        state.ensure_idle(CALL)?;
+        let (controller, store) = callback!(state, CALL, storeObjectsToArchive)?;
         let (sources, modifications) = match filter {
             Some(filter) => {
-                let tables = record.tables.lock();
+                let tables = state.tables.lock();
                 let sources = filter
                     .sources
                     .iter()
@@ -402,8 +402,8 @@ impl DocumentController {
             high: 0,
         };
         let operation = Operation::new(Mode::Write, 0, None, &mut io);
-        run(record, CALL, &operation, |reference| {
-            record.call(CALL, || {
+        run(state, CALL, &operation, |reference| {
+            state.call(CALL, || {
                 // SAFETY: the plug-in's function with its own controller ref; the archive ref is a key the
                 // callbacks check; the filter and the ref arrays outlive the call.
                 unsafe {
@@ -420,15 +420,15 @@ impl DocumentController {
         })?;
         Ok(ArchiveInfo {
             bytes: io.high,
-            document_archive_id: PersistentIdBuf::new(record.factory.info().document_archive_id())
+            document_archive_id: PersistentIdBuf::new(state.factory.info().document_archive_id())
                 .map_err(|error| {
-                    Error::with_source(
-                        ErrorKind::Malformed,
-                        CALL,
-                        "the factory's documentArchiveID is not a persistent id",
-                        error,
-                    )
-                })?,
+                Error::with_source(
+                    ErrorKind::Malformed,
+                    CALL,
+                    "the factory's documentArchiveID is not a persistent id",
+                    error,
+                )
+            })?,
         })
     }
 }
@@ -505,19 +505,19 @@ impl DocumentController {
         source: AudioSourceId,
     ) -> Result<ChunkInfo, Error> {
         const CALL: &str = "store the audio file chunk";
-        let record = &*self.record;
-        record.ensure_open(CALL)?;
-        record.ensure_idle(CALL)?;
-        if !record.factory.info().supports_storing_audio_file_chunks() {
+        let state = &*self.state;
+        state.ensure_open(CALL)?;
+        state.ensure_idle(CALL)?;
+        if !state.factory.info().supports_storing_audio_file_chunks() {
             return Err(Error::in_call(
                 ErrorKind::Unsupported,
                 CALL,
                 "the factory's supportsStoringAudioFileChunks is false",
             ));
         }
-        let (controller, store) = callback!(record, CALL, storeAudioSourceToAudioFileChunk)?;
+        let (controller, store) = callback!(state, CALL, storeAudioSourceToAudioFileChunk)?;
         let (plugin_ref, persistent_id) = {
-            let tables = record.tables.lock();
+            let tables = state.tables.lock();
             tables
                 .sources
                 .live(source)
@@ -532,8 +532,8 @@ impl DocumentController {
             high: 0,
         };
         let operation = Operation::new(Mode::Write, 0, None, &mut io);
-        run(record, CALL, &operation, |reference| {
-            record.call(CALL, || {
+        run(state, CALL, &operation, |reference| {
+            state.call(CALL, || {
                 // SAFETY: the plug-in's function with its own controller and source refs; the archive ref is a
                 // key the callbacks check; the two out-pointers are valid locals for the call.
                 unsafe {
@@ -603,18 +603,18 @@ impl Edit<'_> {
         filter: Option<&RestoreFilter>,
     ) -> Result<(), Error> {
         const CALL: &str = "restore from the archive";
-        let record = &*self.controller.record;
-        record.ensure_open(CALL)?;
-        record.ensure_no_readers(CALL)?;
-        let (controller, restore) = callback!(record, CALL, restoreObjectsFromArchive)?;
-        if record.cycle.lock().document_data {
+        let state = &*self.controller.state;
+        state.ensure_open(CALL)?;
+        state.ensure_no_readers(CALL)?;
+        let (controller, restore) = callback!(state, CALL, restoreObjectsFromArchive)?;
+        if state.cycle.lock().document_data {
             return Err(Error::invalid(
                 CALL,
                 "the archive saved with document data is restored last, and one was restored in this cycle",
             ));
         }
         let prepared = filter
-            .map(|filter| prepare(record, CALL, filter))
+            .map(|filter| prepare(state, CALL, filter))
             .transpose()?;
         let size = ReadIo(&mut source).size().map_err(|error| {
             Error::with_source(ErrorKind::Io, CALL, "the archive's size is unknown", error)
@@ -624,8 +624,8 @@ impl Edit<'_> {
         let mut io = ReadIo(&mut source);
         let operation = Operation::new(Mode::Read, size, Some(document_id), &mut io);
         let raw_filter = prepared.as_ref().map(Prepared::raw);
-        run(record, CALL, &operation, |reference| {
-            record.call(CALL, || {
+        run(state, CALL, &operation, |reference| {
+            state.call(CALL, || {
                 // SAFETY: the plug-in's function with its own controller ref; the archive ref is a key the
                 // callbacks check; the filter and its arrays outlive the call.
                 unsafe {
@@ -637,7 +637,7 @@ impl Edit<'_> {
                 }
             })
         })?;
-        let mut cycle = record.cycle.lock();
+        let mut cycle = state.cycle.lock();
         match (filter, &prepared) {
             (Some(filter), Some(prepared)) => {
                 cycle
@@ -682,7 +682,11 @@ impl Prepared {
     }
 }
 
-fn prepare(record: &Record, call: &'static str, filter: &RestoreFilter) -> Result<Prepared, Error> {
+fn prepare(
+    state: &ControllerState,
+    call: &'static str,
+    filter: &RestoreFilter,
+) -> Result<Prepared, Error> {
     let unique = |ids: &mut dyn Iterator<Item = &PersistentIdBuf>, what: &str| {
         let mut seen = HashSet::new();
         for id in ids {
@@ -700,8 +704,8 @@ fn prepare(record: &Record, call: &'static str, filter: &RestoreFilter) -> Resul
         &mut filter.modifications.iter().map(|(id, _)| id),
         "audio modification",
     )?;
-    let tables = record.tables.lock();
-    let cycle = record.cycle.lock();
+    let tables = state.tables.lock();
+    let cycle = state.cycle.lock();
     let mut strings = Vec::new();
     let mut c_string = |text: &str| -> Result<*const c_char, Error> {
         let c = CString::new(text)
@@ -762,7 +766,7 @@ fn prepare(record: &Record, call: &'static str, filter: &RestoreFilter) -> Resul
 
 // ---- the host's archiving callbacks ----
 
-impl Record {
+impl ControllerState {
     /// Runs `body` for an archive callback of `mode`: it reaches the operation only while the slot is live and the
     /// ref names its generation; any other callback is late and counted.
     fn archive_call<R>(
@@ -823,8 +827,8 @@ unsafe extern "C" fn archive_size(
     controller: sys::ARAArchivingControllerHostRef,
     reader: sys::ARAArchiveReaderHostRef,
 ) -> sys::ARASize {
-    crate::host::with_record(controller.addr(), Kind::ControllerArchiving, 0, |record| {
-        record.archive_call(reader.addr(), Mode::Read, 0, |operation| {
+    crate::host::with_state(controller.addr(), Kind::ControllerArchiving, 0, |state| {
+        state.archive_call(reader.addr(), Mode::Read, 0, |operation| {
             usize::try_from(operation.size).unwrap_or(usize::MAX)
         })
     })
@@ -844,17 +848,17 @@ unsafe extern "C" fn read_archive_bytes(
         // allocation.
         unsafe { buffer.write_bytes(0, length) };
     }
-    crate::host::with_record(
+    crate::host::with_state(
         controller.addr(),
         Kind::ControllerArchiving,
         sys::kARAFalse,
-        |record| {
-            record.archive_call(reader.addr(), Mode::Read, sys::kARAFalse, |operation| {
+        |state| {
+            state.archive_call(reader.addr(), Mode::Read, sys::kARAFalse, |operation| {
                 let end = (position as u64).checked_add(length as u64);
                 if !room || end.is_none_or(|end| end > operation.size) {
-                    record.counters.bad_arguments.add(1);
+                    state.counters.bad_arguments.add(1);
                     host_assert(
-                        record,
+                        state,
                         c"readBytesFromArchive reads beyond the end of the archive",
                     );
                     return sys::kARAFalse;
@@ -863,13 +867,13 @@ unsafe extern "C" fn read_archive_bytes(
                     return sys::kARATrue;
                 }
                 if buffer.is_null() {
-                    record.counters.bad_arguments.add(1);
+                    state.counters.bad_arguments.add(1);
                     return sys::kARAFalse;
                 }
                 // SAFETY: room for `length` bytes, checked above to fit an allocation.
                 let target = unsafe { std::slice::from_raw_parts_mut(buffer, length) };
                 sys::ARABool::from(
-                    record.use_stream(operation, |io| io.read_at(position as u64, target)),
+                    state.use_stream(operation, |io| io.read_at(position as u64, target)),
                 )
             })
         },
@@ -883,29 +887,29 @@ unsafe extern "C" fn write_archive_bytes(
     length: sys::ARASize,
     buffer: *const sys::ARAByte,
 ) -> sys::ARABool {
-    crate::host::with_record(
+    crate::host::with_state(
         controller.addr(),
         Kind::ControllerArchiving,
         sys::kARAFalse,
-        |record| {
-            record.archive_call(writer.addr(), Mode::Write, sys::kARAFalse, |operation| {
+        |state| {
+            state.archive_call(writer.addr(), Mode::Write, sys::kARAFalse, |operation| {
                 if isize::try_from(length).is_err()
                     || (position as u64).checked_add(length as u64).is_none()
                 {
-                    record.counters.bad_arguments.add(1);
+                    state.counters.bad_arguments.add(1);
                     return sys::kARAFalse;
                 }
                 if length == 0 {
                     return sys::kARATrue;
                 }
                 if buffer.is_null() {
-                    record.counters.bad_arguments.add(1);
+                    state.counters.bad_arguments.add(1);
                     return sys::kARAFalse;
                 }
                 // SAFETY: `length` readable bytes (the header's contract), checked to fit an allocation.
                 let data = unsafe { std::slice::from_raw_parts(buffer, length) };
                 sys::ARABool::from(
-                    record.use_stream(operation, |io| io.write_at(position as u64, data)),
+                    state.use_stream(operation, |io| io.write_at(position as u64, data)),
                 )
             })
         },
@@ -916,14 +920,14 @@ unsafe extern "C" fn archiving_progress(
     controller: sys::ARAArchivingControllerHostRef,
     value: f32,
 ) {
-    crate::host::with_record(controller.addr(), Kind::ControllerArchiving, (), |record| {
+    crate::host::with_state(controller.addr(), Kind::ControllerArchiving, (), |state| {
         // "This may only be called from storeObjectsToArchive()": a call with no store open is the plug-in's
         // error, counted.
         match Normalized::new(f64::from(value)) {
-            Some(progress) if record.archive_mode.load(Ordering::Acquire) == MODE_WRITE => {
-                record.pending.lock().set_archiving(progress);
+            Some(progress) if state.archive_mode.load(Ordering::Acquire) == MODE_WRITE => {
+                state.pending.lock().set_archiving(progress);
             }
-            _ => record.counters.bad_arguments.add(1),
+            _ => state.counters.bad_arguments.add(1),
         }
     });
 }
@@ -932,14 +936,14 @@ unsafe extern "C" fn unarchiving_progress(
     controller: sys::ARAArchivingControllerHostRef,
     value: f32,
 ) {
-    crate::host::with_record(controller.addr(), Kind::ControllerArchiving, (), |record| {
+    crate::host::with_state(controller.addr(), Kind::ControllerArchiving, (), |state| {
         // "This may only be called from ... restoreObjectsFromArchive()": a call with no restore open is the
         // plug-in's error, counted.
         match Normalized::new(f64::from(value)) {
-            Some(progress) if record.archive_mode.load(Ordering::Acquire) == MODE_READ => {
-                record.pending.lock().set_unarchiving(progress);
+            Some(progress) if state.archive_mode.load(Ordering::Acquire) == MODE_READ => {
+                state.pending.lock().set_unarchiving(progress);
             }
-            _ => record.counters.bad_arguments.add(1),
+            _ => state.counters.bad_arguments.add(1),
         }
     });
 }
@@ -949,12 +953,12 @@ unsafe extern "C" fn document_archive_id(
     reader: sys::ARAArchiveReaderHostRef,
 ) -> sys::ARAPersistentID {
     const EMPTY: &std::ffi::CStr = c"";
-    crate::host::with_record(
+    crate::host::with_state(
         controller.addr(),
         Kind::ControllerArchiving,
         EMPTY.as_ptr(),
-        |record| {
-            record.archive_call(reader.addr(), Mode::Read, EMPTY.as_ptr(), |operation| {
+        |state| {
+            state.archive_call(reader.addr(), Mode::Read, EMPTY.as_ptr(), |operation| {
                 // Owned by the operation, which outlives the archive reader the plug-in was given.
                 operation
                     .document_id

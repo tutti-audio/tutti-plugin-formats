@@ -119,6 +119,7 @@ mod assertion;
 mod audio;
 mod content;
 mod controller;
+mod controller_state;
 mod counts;
 mod error;
 mod events;
@@ -130,7 +131,6 @@ mod license;
 mod model;
 mod playback;
 mod properties;
-mod record;
 mod registry;
 #[cfg_attr(
     not(any(feature = "clap", feature = "vst3")),

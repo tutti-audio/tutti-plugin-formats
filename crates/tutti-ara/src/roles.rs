@@ -7,10 +7,10 @@ use tutti_ara_sys as sys;
 use tutti_rt_lock::Mutex;
 
 use crate::controller::DocumentController;
+use crate::controller_state::{ControllerState, array_ptr, from_raw, read_versioned, to_raw};
 use crate::error::{Error, ErrorKind};
 use crate::factory::Companion;
 use crate::model::{range_ptr, range_raw};
-use crate::record::{Record, array_ptr, from_raw, read_versioned, to_raw};
 use crate::table::Handle;
 use crate::value::{PlaybackRegionId, PlaybackTime, RegionSequenceId, TimeRange};
 
@@ -58,7 +58,7 @@ struct Memberships {
 /// regions and sequences it names. Dropping it (the glue's format crate does, with the plug-in) clears the
 /// memberships and releases the hold.
 pub(crate) struct Instance {
-    record: Arc<Record>,
+    state: Arc<ControllerState>,
     /// The hold on the controller was given back.
     released: AtomicBool,
     /// Set once the plug-in answered the bind.
@@ -80,7 +80,7 @@ impl Drop for Instance {
             && members.editor_regions.is_empty()
             && members.editor_sequences.is_empty())
         {
-            let mut tables = self.record.tables.lock();
+            let mut tables = self.state.tables.lock();
             for handle in members.playback.iter().chain(&members.editor_regions) {
                 if let Some(entry) = tables.regions.get_mut(*handle) {
                     entry.meta.members = entry.meta.members.saturating_sub(1);
@@ -99,7 +99,7 @@ impl Drop for Instance {
 impl Instance {
     fn release_hold(&self) {
         if !self.released.swap(true, Ordering::AcqRel) {
-            self.record.release();
+            self.state.release();
         }
     }
 }
@@ -128,7 +128,7 @@ impl Bind {
         assigned: Roles,
     ) -> Result<Self, Error> {
         const CALL: &str = "bind a plug-in instance";
-        let record = &document.record;
+        let state = &document.state;
         if !known.contains(assigned) {
             return Err(Error::invalid(
                 CALL,
@@ -137,17 +137,17 @@ impl Bind {
                 ),
             ));
         }
-        if record.companion != companion {
+        if state.companion != companion {
             return Err(Error::invalid(
                 CALL,
                 format_args!(
                     "the controller was made for {:?} and this plug-in is of the other companion API",
-                    record.companion
+                    state.companion
                 ),
             ));
         }
-        record.ensure_open(CALL)?;
-        record
+        state.ensure_open(CALL)?;
+        state
             .holders
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         Ok(Self {
@@ -155,7 +155,7 @@ impl Bind {
             plugin,
             assigned,
             instance: Arc::new(Instance {
-                record: Arc::clone(record),
+                state: Arc::clone(state),
                 released: AtomicBool::new(false),
                 extension: OnceLock::new(),
                 members: Mutex::new_initialized(Memberships::default()),
@@ -166,14 +166,14 @@ impl Bind {
     /// The plug-in's document controller ref, which its bind takes.
     pub(crate) fn controller_ref(&self) -> Result<sys::ARADocumentControllerRef, Error> {
         self.instance
-            .record
+            .state
             .instance("bind a plug-in instance")
             .map(|plugin| plugin.controller)
     }
 
     /// Runs the plug-in's bind call under the controller's panic guard.
     pub(crate) fn call<R>(&self, body: impl FnOnce() -> R) -> Result<R, Error> {
-        self.instance.record.call("bind a plug-in instance", body)
+        self.instance.state.call("bind a plug-in instance", body)
     }
 
     /// The value the plug-in instance keeps.
@@ -408,7 +408,7 @@ impl ExtensionInstance {
                 "the plug-in instance this was bound to has been destroyed",
             )
         })?;
-        instance.record.ensure_open(call)?;
+        instance.state.ensure_open(call)?;
         Ok(instance)
     }
 }
@@ -478,7 +478,7 @@ impl<'a> PlaybackRenderer<'a> {
             Error::malformed(CALL, "the playback renderer has no addPlaybackRegion")
         })?;
         let (handle, region) = take_region(&instance, id, CALL, |m| &mut m.playback)?;
-        let called = instance.record.call(CALL, || {
+        let called = instance.state.call(CALL, || {
             // SAFETY: the plug-in's function with the renderer ref it gave and the ref it gave for this region,
             // on the model thread, while the plug-in is not active: the view borrows a not-active plug-in, which
             // `new` checked is the one bound.
@@ -504,7 +504,7 @@ impl<'a> PlaybackRenderer<'a> {
             Error::malformed(CALL, "the playback renderer has no removePlaybackRegion")
         })?;
         let (handle, region) = held_region(&instance, id, CALL, |m| &m.playback)?;
-        let called = instance.record.call(CALL, || {
+        let called = instance.state.call(CALL, || {
             // SAFETY: as for `add_region`.
             unsafe { function(from_raw(renderer), from_raw(region)) }
         });
@@ -571,7 +571,7 @@ impl EditorRenderer<'_> {
             "sequences",
         )?;
         let (handle, region) = take_region(&instance, id, CALL, |m| &mut m.editor_regions)?;
-        let called = instance.record.call(CALL, || {
+        let called = instance.state.call(CALL, || {
             // SAFETY: the plug-in's function with its renderer ref and the ref it gave for this region, on the
             // model thread.
             unsafe { function(from_raw(renderer), from_raw(region)) }
@@ -596,7 +596,7 @@ impl EditorRenderer<'_> {
             Error::malformed(CALL, "the editor renderer has no removePlaybackRegion")
         })?;
         let (handle, region) = held_region(&instance, id, CALL, |m| &m.editor_regions)?;
-        let called = instance.record.call(CALL, || {
+        let called = instance.state.call(CALL, || {
             // SAFETY: as for `add_region`.
             unsafe { function(from_raw(renderer), from_raw(region)) }
         });
@@ -625,7 +625,7 @@ impl EditorRenderer<'_> {
             "playback regions",
         )?;
         let (handle, sequence) = {
-            let mut tables = instance.record.tables.lock();
+            let mut tables = instance.state.tables.lock();
             let (handle, entry) = tables.sequences.live(id).ok_or_else(|| {
                 Error::in_call(
                     ErrorKind::NotFound,
@@ -648,7 +648,7 @@ impl EditorRenderer<'_> {
             }
             (handle, sequence)
         };
-        let called = instance.record.call(CALL, || {
+        let called = instance.state.call(CALL, || {
             // SAFETY: the plug-in's function with its renderer ref and the ref it gave for this sequence, on the
             // model thread.
             unsafe { function(from_raw(renderer), from_raw(sequence)) }
@@ -673,7 +673,7 @@ impl EditorRenderer<'_> {
             Error::malformed(CALL, "the editor renderer has no removeRegionSequence")
         })?;
         let (handle, sequence) = {
-            let tables = instance.record.tables.lock();
+            let tables = instance.state.tables.lock();
             let (handle, entry) = tables.sequences.live(id).ok_or_else(|| {
                 Error::in_call(
                     ErrorKind::NotFound,
@@ -689,7 +689,7 @@ impl EditorRenderer<'_> {
             }
             (handle, entry.plugin_ref)
         };
-        let called = instance.record.call(CALL, || {
+        let called = instance.state.call(CALL, || {
             // SAFETY: as for `add_sequence`.
             unsafe { function(from_raw(renderer), from_raw(sequence)) }
         });
@@ -783,7 +783,7 @@ impl EditorView<'_> {
             .ok_or_else(|| Error::malformed(CALL, "the editor view has no notifySelection"))?;
         let range = range_raw(CALL, selection.time_range)?;
         let (regions, sequences) = {
-            let tables = instance.record.tables.lock();
+            let tables = instance.state.tables.lock();
             let regions = selection
                 .regions
                 .iter()
@@ -834,7 +834,7 @@ impl EditorView<'_> {
             regionSequenceRefs: array_ptr(&sequences),
             timeRange: range_ptr(&range),
         };
-        instance.record.call(CALL, || {
+        instance.state.call(CALL, || {
             // SAFETY: the plug-in's function with the view ref it gave; the selection and the arrays it points
             // to live through the call, and the plug-in copies what it keeps ("the data is only valid during
             // the call").
@@ -856,7 +856,7 @@ impl EditorView<'_> {
             Error::malformed(CALL, "the editor view has no notifyHideRegionSequences")
         })?;
         let refs = {
-            let tables = instance.record.tables.lock();
+            let tables = instance.state.tables.lock();
             sequences
                 .iter()
                 .map(|id| {
@@ -877,7 +877,7 @@ impl EditorView<'_> {
                 })
                 .collect::<Result<Vec<sys::ARARegionSequenceRef>, _>>()?
         };
-        instance.record.call(CALL, || {
+        instance.state.call(CALL, || {
             // SAFETY: as for `notify_selection`.
             unsafe { function(from_raw(view), refs.len(), array_ptr(&refs)) }
         })
@@ -910,7 +910,7 @@ fn take_region(
     call: &'static str,
     list: fn(&mut Memberships) -> &mut Vec<Handle>,
 ) -> Result<(Handle, usize), Error> {
-    let mut tables = instance.record.tables.lock();
+    let mut tables = instance.state.tables.lock();
     let (handle, entry) = tables.regions.live(id).ok_or_else(|| {
         Error::in_call(
             ErrorKind::NotFound,
@@ -942,7 +942,7 @@ fn held_region(
     call: &'static str,
     list: fn(&Memberships) -> &Vec<Handle>,
 ) -> Result<(Handle, usize), Error> {
-    let tables = instance.record.tables.lock();
+    let tables = instance.state.tables.lock();
     let (handle, entry) = tables.regions.live(id).ok_or_else(|| {
         Error::in_call(
             ErrorKind::NotFound,
@@ -964,7 +964,7 @@ fn give_back_region(
     handle: Handle,
     list: fn(&mut Memberships) -> &mut Vec<Handle>,
 ) {
-    let mut tables = instance.record.tables.lock();
+    let mut tables = instance.state.tables.lock();
     let mut members = instance.members.lock();
     let held = list(&mut members);
     if let Some(at) = held.iter().position(|h| *h == handle) {
@@ -977,7 +977,7 @@ fn give_back_region(
 }
 
 fn give_back_sequence(instance: &Instance, handle: Handle) {
-    let mut tables = instance.record.tables.lock();
+    let mut tables = instance.state.tables.lock();
     let mut members = instance.members.lock();
     if let Some(at) = members.editor_sequences.iter().position(|h| *h == handle) {
         members.editor_sequences.swap_remove(at);
@@ -1014,14 +1014,14 @@ pub(crate) unsafe fn check_factory(
     }
     // SAFETY: a non-null `factoryID` is a NUL-terminated string valid as long as the factory.
     let id = unsafe { std::ffi::CStr::from_ptr(id) };
-    if id.to_bytes() == document.record.factory.info().factory_id().as_bytes() {
+    if id.to_bytes() == document.state.factory.info().factory_id().as_bytes() {
         Ok(())
     } else {
         Err(Error::malformed(
             call,
             format_args!(
                 "the plug-in instance's factory {id:?} is not the controller's {:?}",
-                document.record.factory.info().factory_id()
+                document.state.factory.info().factory_id()
             ),
         ))
     }
