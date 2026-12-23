@@ -33,11 +33,13 @@ fn a_request_from_the_main_thread_is_a_notice_and_no_wake() {
         .unwrap()
         .create_plugin(&counted_host(&woken), INSTRUMENT, None)
         .unwrap();
-    assert_eq!(plugin.take_notices().requests, Requests::empty());
+    assert!(plugin.take_notices().is_empty());
     lib.host_call(1, RESTART, 0);
     lib.host_call(1, RESTART, 0);
+    let notices = plugin.take_notices();
+    assert!(!notices.is_empty());
     assert_eq!(
-        plugin.take_notices().requests,
+        notices.requests,
         Requests::RESTART,
         "two raises are one notice"
     );

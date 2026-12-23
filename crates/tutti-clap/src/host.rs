@@ -652,3 +652,17 @@ pub struct Notices {
     #[cfg(feature = "unstable-drafts")]
     pub triggers: crate::ext::triggers::TriggerRescan,
 }
+
+impl Notices {
+    /// Whether nothing was raised.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// assert!(tutti_clap::Notices::default().is_empty());
+    /// ```
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Notices::default()
+    }
+}
