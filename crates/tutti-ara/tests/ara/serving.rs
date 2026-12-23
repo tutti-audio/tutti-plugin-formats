@@ -132,6 +132,13 @@ fn the_services_give_their_facts_and_the_apps_own_access() {
     assert_eq!(facts.max_regions(), 4_096);
     assert!(bare.with_content(|_| ()).is_none());
 
+    let content_only = HostServices::builder(Refusing)
+        .with_content_access(Graded)
+        .build()
+        .facts();
+    assert!(!content_only.model_updates());
+    assert!(content_only.content_access());
+
     let full = HostServices::builder(Refusing)
         .with_model_updates()
         .with_content_access(Graded)
