@@ -254,6 +254,7 @@ impl Shared {
     }
 
     /// The cookie epochs now: what the cookies a block gets must have been issued in.
+    #[inline]
     pub(crate) fn cookie_key(&self) -> crate::codec::CookieKey {
         crate::codec::CookieKey {
             instance: self.id,
@@ -550,10 +551,12 @@ impl Shared {
     }
 
     /// Marks the holder of the role as inside `plugin`'s `process`.
+    #[inline]
     pub(crate) fn enter_process(&self, plugin: *const clap_plugin) {
         self.processing.enter(plugin);
     }
 
+    #[inline]
     pub(crate) fn leave_process(&self) {
         self.processing.leave();
     }
@@ -616,6 +619,7 @@ impl Shared {
 
     /// Marks the calling thread, the role's holder, as inside an audio-thread call into the plugin, until the
     /// [`AudioCall`] drops: every `[audio-thread]` call the binding makes for the holder goes through this.
+    #[inline]
     pub(crate) fn audio_call(&self) -> AudioCall<'_> {
         self.audio_call.store(true, Ordering::Relaxed);
         AudioCall {
@@ -670,6 +674,7 @@ pub(crate) struct AudioCall<'a> {
 }
 
 impl Drop for AudioCall<'_> {
+    #[inline]
     fn drop(&mut self) {
         self.shared.audio_call.store(false, Ordering::Relaxed);
     }

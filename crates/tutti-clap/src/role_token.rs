@@ -65,10 +65,12 @@ impl ProcessingMark {
         Self(AtomicPtr::new(std::ptr::null_mut()))
     }
 
+    #[inline]
     pub(crate) fn enter(&self, plugin: *const clap_plugin) {
         self.0.store(plugin.cast_mut(), Ordering::Relaxed);
     }
 
+    #[inline]
     pub(crate) fn leave(&self) {
         self.0.store(std::ptr::null_mut(), Ordering::Relaxed);
     }

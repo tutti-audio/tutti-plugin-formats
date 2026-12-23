@@ -352,6 +352,7 @@ impl Shared {
 
     /// Marks the plugin's own thread as inside (or done with) a call of its `enter_on_main_thread` `AudioThread` into
     /// the plugin.
+    #[inline]
     pub(crate) fn set_audio_call(&self, inside: bool) {
         self.audio_call.store(inside, Ordering::Relaxed);
     }

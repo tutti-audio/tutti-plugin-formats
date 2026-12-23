@@ -65,6 +65,7 @@ impl BlockOpen {
         Self(AtomicBool::new(false))
     }
 
+    #[inline]
     pub(crate) fn set(&self, open: bool) {
         self.0.store(open, Ordering::Release);
     }

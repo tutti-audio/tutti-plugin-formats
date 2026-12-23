@@ -524,6 +524,7 @@ pub(crate) struct Scratch {
 impl std::ops::Deref for Scratch {
     type Target = Bundle;
 
+    #[inline]
     fn deref(&self) -> &Bundle {
         self.bundle.as_ref().expect("a scratch holds its bundle")
     }
@@ -649,24 +650,28 @@ impl Bundle {
         }
     }
 
+    #[inline]
     pub(crate) fn in_events_ptr(&self) -> *mut IEventList {
         self.in_events
             .as_com_ref::<IEventList>()
             .map_or(std::ptr::null_mut(), |r| r.as_ptr())
     }
 
+    #[inline]
     pub(crate) fn out_events_ptr(&self) -> *mut IEventList {
         self.out_events
             .as_com_ref::<IEventList>()
             .map_or(std::ptr::null_mut(), |r| r.as_ptr())
     }
 
+    #[inline]
     pub(crate) fn in_changes_ptr(&self) -> *mut IParameterChanges {
         self.in_changes
             .as_com_ref::<IParameterChanges>()
             .map_or(std::ptr::null_mut(), |r| r.as_ptr())
     }
 
+    #[inline]
     pub(crate) fn out_changes_ptr(&self) -> *mut IParameterChanges {
         self.out_changes
             .as_com_ref::<IParameterChanges>()
@@ -753,11 +758,13 @@ impl Bundle {
     }
 
     /// Opens the gate.
+    #[inline]
     pub(crate) fn begin(&self) {
         self.gate.open.set(true);
     }
 
     /// Closes the gate.
+    #[inline]
     pub(crate) fn end(&self) {
         self.gate.open.set(false);
     }

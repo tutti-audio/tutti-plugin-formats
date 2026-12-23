@@ -90,6 +90,7 @@ impl ActiveFlags {
             .is_some_and(|flag| flag.active.get())
     }
 
+    #[inline]
     pub(crate) fn count_active(&self, direction: Direction) -> usize {
         self.of(direction)
             .iter()

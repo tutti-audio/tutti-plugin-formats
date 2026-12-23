@@ -193,6 +193,7 @@ struct AudioCall<'a> {
 }
 
 impl<'a> AudioCall<'a> {
+    #[inline]
     fn begin(role: &'a Role, here: bool) -> Self {
         let shared = &*role.shared;
         if here {
@@ -207,6 +208,7 @@ impl<'a> AudioCall<'a> {
 }
 
 impl Drop for AudioCall<'_> {
+    #[inline]
     fn drop(&mut self) {
         if let Some(shared) = self.here {
             shared.set_audio_call(false);

@@ -297,6 +297,7 @@ impl<'a> OutEventsIter<'a> {
 impl<'a> Iterator for OutEventsIter<'a> {
     type Item = Timed<Event<'a>>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let stored = self.items.next()?;
         Some(self.event(stored))
@@ -351,18 +352,21 @@ impl OutEvents {
 
     /// How many events the plugin pushed and the list holds.
     #[must_use]
+    #[inline]
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
     /// Whether the list holds no event.
     #[must_use]
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 
     /// The events, each with its offset in the block; the payloads borrow the list's arena.
     #[must_use]
+    #[inline]
     pub fn iter(&self) -> OutEventsIter<'_> {
         OutEventsIter {
             arena: &self.arena,
@@ -371,6 +375,7 @@ impl OutEvents {
     }
 
     /// Empties the list, keeping its capacity.
+    #[inline]
     pub fn clear(&mut self) {
         self.items.clear();
         self.arena.clear();
@@ -917,10 +922,13 @@ pub(crate) fn run_process<F: Float>(
         size: Some(in_size),
         get: Some(in_get),
     };
-    let mut fallback = OutEvents::with_capacity(EventCapacity::new(0, 0));
+    let mut fallback;
     let out = match out_events {
         Some(out) => out,
-        None => &mut fallback,
+        None => {
+            fallback = OutEvents::with_capacity(EventCapacity::new(0, 0));
+            &mut fallback
+        }
     };
     out.begin(n as u32);
     let out_list = OutList {

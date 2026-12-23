@@ -220,17 +220,20 @@ impl OutEvents {
 
     /// The events written.
     #[must_use]
+    #[inline]
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
     /// Whether no event was written.
     #[must_use]
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 
     /// Empties the list.
+    #[inline]
     pub fn clear(&mut self) {
         self.items.clear();
         self.arena.clear();
@@ -246,6 +249,7 @@ impl OutEvents {
     /// The events, each at its offset in the block, in offset order. The binding stored only events it had checked,
     /// so every one is yielded.
     #[must_use]
+    #[inline]
     pub fn iter(&self) -> OutEventsIter<'_> {
         OutEventsIter { list: self, at: 0 }
     }
@@ -290,6 +294,7 @@ impl std::fmt::Debug for OutEventsIter<'_> {
 impl<'a> Iterator for OutEventsIter<'a> {
     type Item = Timed<Event<'a>>;
 
+    #[inline]
     fn next(&mut self) -> Option<Timed<Event<'a>>> {
         let (raw, payload) = self.list.items.get(self.at)?;
         self.at += 1;
@@ -330,17 +335,20 @@ impl OutChanges {
 
     /// The parameters written.
     #[must_use]
+    #[inline]
     pub fn len(&self) -> usize {
         self.used
     }
 
     /// Whether no parameter was written.
     #[must_use]
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.used == 0
     }
 
     /// Empties the list.
+    #[inline]
     pub fn clear(&mut self) {
         self.used = 0;
     }
@@ -353,6 +361,7 @@ impl OutChanges {
 
     /// The written parameters: each id with its points, sorted by offset.
     #[must_use]
+    #[inline]
     pub fn iter(&self) -> OutChangesIter<'_> {
         OutChangesIter {
             queues: self.queues[..self.used].iter(),
@@ -386,6 +395,7 @@ impl fmt::Debug for OutChangesIter<'_> {
 impl<'a> Iterator for OutChangesIter<'a> {
     type Item = (tutti_param::ParamId, &'a [ParamPoint]);
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let (id, points) = self.queues.next()?;
         Some((tutti_param::ParamId::new(*id), points.as_slice()))
