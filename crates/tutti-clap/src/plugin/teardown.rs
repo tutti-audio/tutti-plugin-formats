@@ -1,6 +1,8 @@
 //! The ends of a plugin's life: deactivation, close and drop, in CLAP's order.
 
-use super::{ActivationState, Active, Inactive, Inner, Plugin, State};
+use super::activation::ActivationState;
+use super::states::{Active, Inactive, State};
+use super::{Inner, Plugin};
 use crate::error::{Error, ErrorKind, Failed};
 use crate::host::PluginLog;
 use std::any::Any;

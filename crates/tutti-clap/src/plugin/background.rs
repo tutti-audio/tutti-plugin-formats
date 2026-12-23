@@ -1,9 +1,9 @@
 //! Background activation, deactivation and state (`unstable-drafts`): the states in between and the jobs.
 
 use super::activate::frame_counts;
-use super::{
-    Activating, Active, Deactivating, Inactive, Inner, Main, Plugin, Processor, State, Transition,
-};
+use super::audio_thread::Processor;
+use super::states::{Activating, Active, Deactivating, Inactive, Main, State, Transition};
+use super::{Inner, Plugin};
 use crate::error::{Error, ErrorKind, Failed};
 use crate::events::EventCapacity;
 use crate::ext::latency::PluginLatency;

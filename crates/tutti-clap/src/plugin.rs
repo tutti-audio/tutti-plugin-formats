@@ -1,14 +1,14 @@
 //! A plugin instance: [`Plugin`] on the main thread, [`Processor`] on the audio thread.
 
-mod activate;
-mod activation;
+pub(crate) mod activate;
+pub(crate) mod activation;
 mod audio_thread;
 #[cfg(feature = "unstable-drafts")]
 mod background;
 mod counts;
 mod create;
-mod descriptor;
-mod layout;
+pub(crate) mod descriptor;
+pub(crate) mod layout;
 mod states;
 mod teardown;
 mod views;
@@ -21,6 +21,7 @@ use crate::host::{HostEvent, Notices, PluginLog};
 use crate::host_state::HostState;
 use crate::logs::Logs;
 use crate::process::Flusher;
+use activation::Activation;
 use clap_sys::plugin::clap_plugin;
 use std::any::Any;
 use std::fmt;
@@ -32,16 +33,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_rt_metrics::Counter;
 use tutti_units::Losses;
 
-#[cfg(feature = "unstable-drafts")]
-pub(crate) use activate::Ready;
-pub(crate) use activation::{Activation, ActivationState};
 pub use audio_thread::{AudioThread, Processing, Processor};
 #[cfg(feature = "unstable-drafts")]
 pub use background::Unfinished;
 pub use counts::{Counts, ProcessorCounts};
 pub use descriptor::Descriptor;
-pub(crate) use descriptor::read_descriptor;
-pub(crate) use layout::{PortDecl, PortLayout};
 #[cfg(feature = "unstable-drafts")]
 pub use states::{Activating, Deactivating, Transition};
 pub use states::{Active, Audio, Inactive, Main, State};

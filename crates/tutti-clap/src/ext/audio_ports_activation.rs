@@ -9,7 +9,8 @@ use crate::error::{Error, ErrorKind, UnknownValue, static_error};
 use crate::ext::View;
 use crate::ext::audio_ports::Direction;
 use crate::host_state::HostState;
-use crate::plugin::{Audio, Inactive, PluginPtr, PortLayout};
+use crate::plugin::layout::PortLayout;
+use crate::plugin::{Audio, Inactive, PluginPtr};
 use crate::port_activation::ActiveFlags;
 
 /// The sample size the host will give a port (`sample_size`: CLAP's 0, 32 and 64).

@@ -99,7 +99,7 @@ impl<'a> Core<'a> {
         };
         if off {
             if let Some(host_state) = self.host_state {
-                host_state.refusals.refuse_thread();
+                host_state.refused.refuse_thread();
             }
             self.foreign.store(true, Ordering::Release);
         }

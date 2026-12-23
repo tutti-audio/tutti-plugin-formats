@@ -1,6 +1,8 @@
 //! Making a plugin: the factory's `create_plugin` and the plugin's `init`.
 
-use super::{Descriptor, Inactive, Inner, InstanceId, Plugin, PluginPtr, read_descriptor};
+use super::descriptor::{Descriptor, read_descriptor};
+use super::states::Inactive;
+use super::{Inner, InstanceId, Plugin, PluginPtr};
 use crate::callbacks::{HostHandle, MainState};
 use crate::entry::Entry;
 use crate::error::{Error, ErrorKind};

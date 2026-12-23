@@ -43,7 +43,7 @@ unsafe extern "C" fn request_exec(host: *const clap_host, tasks: u32) -> bool {
             .processing_here()
             .and_then(|p| NonNull::new(p.cast_mut()))
         else {
-            return host_state.refusals.refuse_audio_thread();
+            return host_state.refused.refuse_audio_thread();
         };
         let Some(hook) = PluginThreadPool::new(PluginPtr(plugin)) else {
             return false;

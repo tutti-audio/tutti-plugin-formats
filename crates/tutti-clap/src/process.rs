@@ -25,7 +25,11 @@ use crate::error::{Error, ErrorKind, static_error};
 use crate::events::{Event, EventBody, EventCapacity, EventFlags, PortIndex, Transport};
 use crate::ext::audio_ports::Direction;
 use crate::host_state::HostState;
-use crate::plugin::{Activation, ActivationState, PluginPtr, PortDecl, PortLayout};
+use crate::plugin::PluginPtr;
+use crate::plugin::activation::Activation;
+use crate::plugin::activation::ActivationState;
+use crate::plugin::layout::PortDecl;
+use crate::plugin::layout::PortLayout;
 use crate::port_activation::ActiveFlags;
 
 /// What `process` returned (`CLAP_PROCESS_*`); `CLAP_PROCESS_ERROR` is an `Err`.
@@ -762,10 +766,10 @@ pub(crate) fn run_process<F: Float>(
 
     state
         .scratch
-        .point_outputs(layout, &state.ports, outputs, frames)?;
+        .fill_outputs(layout, &state.ports, outputs, frames)?;
     state
         .scratch
-        .point_inputs(layout, &state.ports, inputs, frames)?;
+        .fill_inputs(layout, &state.ports, inputs, frames)?;
     state
         .scratch
         .write_buffers(layout, &state.ports, outputs, inputs)?;
@@ -839,13 +843,13 @@ fn check_block<F: Float>(
     Ok(steady)
 }
 
-// The buffers are set up in two passes. Pass one (`point_outputs`, then `point_inputs`) checks every buffer
+// The buffers are set up in two passes. Pass one (`fill_outputs`, then `fill_inputs`) checks every buffer
 // and fills the channel-pointer table; pass two (`write_buffers`) builds the C buffers from one pointer to
 // that table, so no write to the table comes after a pointer into it was taken.
 impl Scratch {
     /// Pass one for the outputs: fills their part of the channel-pointer table. The table points into
     /// `outputs` and `self`, which must not move or be freed until the plugin has returned.
-    fn point_outputs<F: Float>(
+    fn fill_outputs<F: Float>(
         &mut self,
         layout: &PortLayout,
         ports: &ActiveFlags,
@@ -898,7 +902,7 @@ impl Scratch {
 
     /// Pass one for the inputs, after the outputs: fills their part of the table and marks the outputs an
     /// in-place input shares. The table points into `inputs` and `self`, as for the outputs.
-    fn point_inputs<F: Float>(
+    fn fill_inputs<F: Float>(
         &mut self,
         layout: &PortLayout,
         ports: &ActiveFlags,

@@ -8,7 +8,8 @@ use std::cell::Cell;
 use std::collections::TryReserveError;
 
 use crate::ext::audio_ports::Direction;
-use crate::plugin::{PortDecl, PortLayout};
+use crate::plugin::layout::PortDecl;
+use crate::plugin::layout::PortLayout;
 
 /// The ports of an instance that are switched off, kept between activations. Every other port is active.
 #[derive(Debug, Default)]

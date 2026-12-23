@@ -1,7 +1,11 @@
 //! The audio-thread role: the [`Processor`], the [`AudioThread`] it enters and its [`Processing`].
 
+use super::Plugin;
+use super::activation::{Activation, ActivationState};
+use super::counts::ProcessorCounts;
+use super::states::{Active, Audio};
+use super::views::RawInterface;
 use super::views::raw_extension;
-use super::{Activation, ActivationState, Active, Audio, Plugin, ProcessorCounts, RawInterface};
 use crate::error::{Error, ErrorKind, static_error};
 use crate::ext::audio_ports_activation::{PluginAudioPortsActivation, Record};
 use crate::ext::params::{Flush, PluginParams};

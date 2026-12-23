@@ -8,7 +8,9 @@ use clap_sys::plugin::clap_plugin;
 use crate::error::{Error, ErrorKind};
 use crate::ext::background_progress::Job;
 use crate::host_state::HostState;
-use crate::plugin::{Activation, PluginPtr, Ready};
+use crate::plugin::PluginPtr;
+use crate::plugin::activate::Ready;
+use crate::plugin::activation::Activation;
 
 /// What a transition job's call came to.
 #[allow(

@@ -1,6 +1,8 @@
 //! What a plugin and its processor counted.
 
-use super::{Activation, Plugin, State};
+use super::Plugin;
+use super::activation::Activation;
+use super::states::State;
 use std::sync::OnceLock;
 use tutti_rt_metrics::Counter;
 use tutti_units::Losses;
@@ -104,10 +106,16 @@ impl<S: State> Plugin<S> {
     #[must_use]
     pub fn counts(&self) -> Counts {
         Counts {
-            wrong_thread_calls: self.inner.host_state.refusals.misthreaded(),
+            wrong_thread_calls: self
+                .inner
+                .host_state
+                .refused
+                .wrong_thread
+                .off_realtime
+                .get(),
             panics: self.inner.host_state.panics.on_main(),
-            busy_calls: self.inner.host_state.refusals.refused_while_borrowed(),
-            host_events_lost: self.inner.host_state.refusals.commands_lost.get(),
+            busy_calls: self.inner.host_state.refused.busy.get(),
+            host_events_lost: self.inner.host_state.lost.commands.get(),
             plugin_logs_lost: self.inner.logs.lost(),
             flush_events_lost: self.inner.flush_refused.get(),
         }

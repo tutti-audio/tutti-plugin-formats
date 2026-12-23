@@ -103,7 +103,7 @@ unsafe extern "C" fn is_canceled(host: *const clap_host) -> bool {
     block.host_state.guarded(false, || {
         // A background call is never on a realtime path: refused there, with no lock and no `Arc` clone.
         if block.host_state.threads.is_realtime() || block.host_state.threads.is_audio_thread() {
-            return block.host_state.refusals.refuse_thread();
+            return block.host_state.refused.refuse_thread();
         }
         block
             .host_state
@@ -121,7 +121,7 @@ unsafe extern "C" fn progress(host: *const clap_host, progress: f64, msg: *const
     };
     block.host_state.guarded((), || {
         if block.host_state.threads.is_realtime() || block.host_state.threads.is_audio_thread() {
-            block.host_state.refusals.refuse_thread();
+            block.host_state.refused.refuse_thread();
             return;
         }
         let Some(job) = block.host_state.drafts.jobs.current() else {
@@ -516,7 +516,7 @@ unsafe extern "C" fn scratch_reserve(host: *const clap_host, bytes: u32, _hint: 
             return false;
         };
         if !host_state.drafts.is_activating_here() {
-            return host_state.refusals.refuse_thread();
+            return host_state.refused.refuse_thread();
         }
         let fits = bytes != 0 && bytes as usize <= pool.bytes();
         host_state
@@ -540,7 +540,7 @@ unsafe extern "C" fn scratch_access(host: *const clap_host) -> *mut c_void {
             return ptr::null_mut();
         };
         if !crate::call_scope::inside(host_state.id) {
-            host_state.refusals.refuse_audio_thread();
+            host_state.refused.refuse_audio_thread();
             return ptr::null_mut();
         }
         if host_state.drafts.scratch_reserved.load(Ordering::Acquire) == 0 {
@@ -621,7 +621,7 @@ unsafe extern "C" fn tuning_get_relative(
             return 0.0;
         };
         if !crate::call_scope::inside(block.host_state.id) {
-            block.host_state.refusals.refuse_audio_thread();
+            block.host_state.refused.refuse_audio_thread();
             return 0.0;
         }
         tuning.relative(
@@ -652,7 +652,7 @@ unsafe extern "C" fn tuning_should_play(
             return true;
         };
         if !crate::call_scope::inside(block.host_state.id) {
-            block.host_state.refusals.refuse_audio_thread();
+            block.host_state.refused.refuse_audio_thread();
             return true;
         }
         tuning.should_play(Id::new(tuning_id), channel, key)

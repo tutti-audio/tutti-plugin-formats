@@ -1,6 +1,7 @@
 //! The extension views and the other main-thread calls of a plugin.
 
-use super::{Active, Inactive, Main, Plugin, PluginPtr};
+use super::states::{Active, Inactive, Main};
+use super::{Plugin, PluginPtr};
 use crate::error::Error;
 use crate::ext::ambisonic::PluginAmbisonic;
 use crate::ext::audio_ports::PluginAudioPorts;

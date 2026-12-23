@@ -1,7 +1,8 @@
 //! The audio-thread half of one activation.
 
 use super::counts::Span;
-use super::{Inner, PluginPtr, PortLayout};
+use super::layout::PortLayout;
+use super::{Inner, PluginPtr};
 use crate::events::EventCapacity;
 use crate::ext::Extensions;
 use crate::host_state::HostState;

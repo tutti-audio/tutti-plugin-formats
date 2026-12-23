@@ -2,9 +2,10 @@
 //!
 //! It holds no app-supplied closure or trait object, so dropping it on the audio thread runs no app code.
 
+mod lost;
 mod notices;
 mod panics;
-mod refusals;
+mod refused;
 mod threads;
 
 #[cfg(feature = "unstable-drafts")]
@@ -17,15 +18,16 @@ use tutti_rt_main_thread::MainThreadId;
 
 #[cfg(feature = "unstable-drafts")]
 pub(crate) use drafts::Drafts;
+pub(crate) use lost::LostRequests;
 #[cfg(feature = "unstable-drafts")]
 pub(crate) use notices::FLUSH_EVENTS;
 pub(crate) use notices::{PARAMS_FLUSH, PROCESS, PendingNotices, RESTART, Word};
 pub(crate) use panics::Panics;
-pub(crate) use refusals::Refusals;
+pub(crate) use refused::RefusedCalls;
 pub(crate) use threads::Threads;
 
 use crate::cookie_epoch::Epoch;
-use crate::logs::{HostLog, LogSender};
+use crate::logs::LogSender;
 use crate::plugin::InstanceId;
 use crate::port_activation::PortsOff;
 
@@ -41,9 +43,10 @@ pub(crate) struct HostState {
     pub(crate) threads: Threads,
     pub(crate) notices: PendingNotices,
     pub(crate) panics: Panics,
-    pub(crate) refusals: Refusals,
+    pub(crate) refused: RefusedCalls,
+    pub(crate) lost: LostRequests,
     /// Where `clap.log` sends, from any thread.
-    pub(crate) log: HostLog,
+    pub(crate) log: LogSender,
     /// The parameter cookie epoch: bumped by `params.rescan(ALL)`, so a cookie issued before it reaches the
     /// plugin as null.
     pub(crate) param_epoch: Epoch,
@@ -75,8 +78,9 @@ impl HostState {
             threads: Threads::new(main),
             notices: PendingNotices::new(main),
             panics: Panics::new(),
-            refusals: Refusals::new(),
-            log: HostLog::new(log),
+            refused: RefusedCalls::new(),
+            lost: LostRequests::new(),
+            log,
             param_epoch: Epoch::new(),
             used: AtomicBool::new(false),
             ports_off: Mutex::new_initialized(PortsOff::default()),
@@ -118,13 +122,16 @@ impl HostState {
 
     /// The audio side's running totals: refused `[audio-thread]` callbacks, then panics.
     pub(crate) fn audio_totals(&self) -> [u64; 2] {
-        [self.refusals.audio_misthreaded(), self.panics.on_audio()]
+        [
+            self.refused.wrong_thread.realtime.get(),
+            self.panics.on_audio(),
+        ]
     }
 
-    /// [`Threads::is_main_context`], counting a refusal in [`Refusals::misthreaded`]: the check of a callback
+    /// [`Threads::is_main_context`], counting a refusal in [`RefusedCalls::wrong_thread`]: the check of a callback
     /// that is `[main-thread]` and has no other answer on another thread.
     pub(crate) fn require_main_context(&self) -> bool {
-        self.threads.is_main_context() || self.refusals.refuse_thread()
+        self.threads.is_main_context() || self.refused.refuse_thread()
     }
 
     /// The embedding of the created gui, one of the `GUI_*` consts.

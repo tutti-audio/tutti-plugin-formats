@@ -8,7 +8,8 @@ use crate::error::Error;
 use crate::ext::Indices;
 use crate::ext::track_info::TrackInfo;
 use crate::host::Host;
-use crate::plugin::{Descriptor, Inactive, Plugin, read_descriptor};
+use crate::plugin::descriptor::read_descriptor;
+use crate::plugin::{Descriptor, Inactive, Plugin};
 
 /// The plugin descriptors of a [`PluginFactory`], in index order: see [`PluginFactory::descriptors`].
 #[derive(Debug, Clone)]

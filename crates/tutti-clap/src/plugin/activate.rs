@@ -1,8 +1,12 @@
 //! Activating an inactive plugin: what is read and reserved first, and the activation made after.
 
+use super::activation::{Activation, ActivationState};
+use super::audio_thread::Processor;
 use super::counts::Span;
+use super::layout::PortLayout;
 use super::layout::read_layout;
-use super::{Activation, ActivationState, Active, Inactive, Inner, Plugin, PortLayout, Processor};
+use super::states::{Active, Inactive};
+use super::{Inner, Plugin};
 use crate::error::{Error, ErrorKind, Failed};
 use crate::events::EventCapacity;
 use crate::ext::audio_ports::Direction;
