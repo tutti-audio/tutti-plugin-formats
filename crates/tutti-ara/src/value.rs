@@ -3,6 +3,8 @@ use std::marker::PhantomData;
 
 use tutti_units::Seconds;
 
+use crate::error::UnknownValue;
+
 /// Defines one id newtype per object kind: `Copy + Eq + Hash`, made by the app, never reused within a
 /// controller. A source id cannot be passed where a region id is wanted.
 macro_rules! object_id {
@@ -373,10 +375,10 @@ impl ContentTypeId {
 }
 
 impl TryFrom<i32> for ContentTypeId {
-    type Error = i32;
+    type Error = UnknownValue;
 
-    /// The type with this value, or the value back when the header lists none.
-    fn try_from(raw: i32) -> Result<Self, i32> {
+    /// The type with this value.
+    fn try_from(raw: i32) -> Result<Self, UnknownValue> {
         Ok(match raw {
             10 => Self::Notes,
             20 => Self::TempoEntries,
@@ -384,7 +386,7 @@ impl TryFrom<i32> for ContentTypeId {
             31 => Self::StaticTuning,
             42 => Self::KeySignatures,
             45 => Self::SheetChords,
-            other => return Err(other),
+            other => return Err(UnknownValue::new("content type", other)),
         })
     }
 }
@@ -530,31 +532,25 @@ impl Generation {
             Self::V2_3Final => tutti_ara_sys::kARAAPIGeneration_2_3_Final,
         }
     }
-
-    /// The generation with this value, or `None` for one the binding does not speak.
-    #[must_use]
-    pub const fn from_raw(raw: i32) -> Option<Self> {
-        match raw {
-            tutti_ara_sys::kARAAPIGeneration_2_0_Final => Some(Self::V2_0Final),
-            tutti_ara_sys::kARAAPIGeneration_2_3_Final => Some(Self::V2_3Final),
-            _ => None,
-        }
-    }
 }
 
-/// The generation with this value, or the value back for one the binding does not speak.
+/// The generation with this value; an error for one the binding does not speak.
 ///
 /// ```
 /// use tutti_ara::Generation;
 ///
 /// assert_eq!(Generation::try_from(Generation::V2_0Final.to_raw()), Ok(Generation::V2_0Final));
-/// assert_eq!(Generation::try_from(-1), Err(-1));
+/// assert!(Generation::try_from(-1).is_err());
 /// ```
 impl TryFrom<i32> for Generation {
-    type Error = i32;
+    type Error = UnknownValue;
 
-    fn try_from(raw: i32) -> Result<Self, i32> {
-        Self::from_raw(raw).ok_or(raw)
+    fn try_from(raw: i32) -> Result<Self, UnknownValue> {
+        match raw {
+            tutti_ara_sys::kARAAPIGeneration_2_0_Final => Ok(Self::V2_0Final),
+            tutti_ara_sys::kARAAPIGeneration_2_3_Final => Ok(Self::V2_3Final),
+            other => Err(UnknownValue::new("generation", other)),
+        }
     }
 }
 

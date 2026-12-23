@@ -352,3 +352,38 @@ impl<T> StdError for CloseError<T> {
         Some(&self.error)
     }
 }
+
+/// A number this crate knows no meaning of, from a `TryFrom` of one of the ARA header's enums.
+///
+/// ```
+/// use tutti_ara::ContentGrade;
+///
+/// let unknown = ContentGrade::try_from(9).unwrap_err();
+/// assert_eq!(unknown.value(), 9);
+/// assert_eq!(unknown.to_string(), "unknown ARA content grade 9");
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct UnknownValue {
+    what: &'static str,
+    value: i32,
+}
+
+impl UnknownValue {
+    pub(crate) fn new(what: &'static str, value: i32) -> Self {
+        Self { what, value }
+    }
+
+    /// The number as it was given.
+    #[must_use]
+    pub fn value(&self) -> i32 {
+        self.value
+    }
+}
+
+impl fmt::Display for UnknownValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "unknown ARA {} {}", self.what, self.value)
+    }
+}
+
+impl StdError for UnknownValue {}

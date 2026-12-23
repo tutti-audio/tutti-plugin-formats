@@ -743,8 +743,8 @@ impl<'a> Event<'a> {
     }
 }
 
-/// An event with no flags on bus 0, at project position 0. A payload that only one kind of event carries converts to that event,
-/// as it does to its [`EventBody`].
+/// An event with no flags on bus 0, at project position 0. A payload that only one kind of event carries converts to
+/// that event, as it does to its [`EventBody`].
 ///
 /// ```
 /// use tutti_midi1::channel_voice::NoteNumber;

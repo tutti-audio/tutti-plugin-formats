@@ -239,7 +239,7 @@ fn read_info(
     )?
     .iter()
     .map(|&raw| {
-        ContentTypeId::try_from(raw).map_err(|raw| {
+        ContentTypeId::try_from(raw).map_err(|_| {
             Error::malformed(
                 CALL,
                 format_args!("the content type {raw} is not one the header lists"),

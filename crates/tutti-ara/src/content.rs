@@ -7,7 +7,7 @@ use tutti_music::TimeSignature;
 use tutti_units::{Beat, Cents, Hz, Normalized, Seconds};
 
 use crate::controller::{DocumentController, callback};
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::model::{range_ptr, range_raw};
 use crate::record::{Record, Tables, from_raw};
 use crate::value::{
@@ -50,16 +50,16 @@ impl ContentGrade {
 }
 
 impl TryFrom<i32> for ContentGrade {
-    type Error = i32;
+    type Error = UnknownValue;
 
-    /// The grade with this value, or the value back when the header lists none.
-    fn try_from(raw: i32) -> Result<Self, i32> {
+    /// The grade with this value.
+    fn try_from(raw: i32) -> Result<Self, UnknownValue> {
         Ok(match raw {
             0 => Self::Initial,
             1 => Self::Detected,
             2 => Self::Adjusted,
             3 => Self::Approved,
-            other => return Err(other),
+            other => return Err(UnknownValue::new("content grade", other)),
         })
     }
 }
@@ -683,7 +683,7 @@ impl DocumentController {
             return Ok(None);
         }
         let raw = record.content_grade(CALL, T::which(), plugin_ref, content)?;
-        let grade = ContentGrade::try_from(raw).map_err(|raw| {
+        let grade = ContentGrade::try_from(raw).map_err(|_| {
             Error::malformed(CALL, format_args!("the plug-in answered the grade {raw}"))
         })?;
         Ok(Some(Availability {

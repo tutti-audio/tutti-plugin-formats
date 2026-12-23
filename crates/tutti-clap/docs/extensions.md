@@ -387,7 +387,10 @@ fn make_stereo(plugin: &mut Plugin<Inactive>) -> Result<bool, tutti_clap::Error>
         return Ok(false);
     };
     let requests = [Direction::Input, Direction::Output]
-        .map(|direction| ConfigurationRequest::new(direction, 0, ChannelCount::STEREO).with_port_type(PortType::Stereo));
+        .map(|direction| {
+            ConfigurationRequest::new(direction, 0, ChannelCount::STEREO)
+                .with_port_type(PortType::Stereo)
+        });
     if !ports.can_apply_configuration(&requests)? {
         return Ok(false);
     }
@@ -416,8 +419,8 @@ The plugin's items, in the app's menu:
 1. [`Plugin::context_menu`] gives the view on an
    [`Inactive`] or an [`Active`] plugin (`[main-thread]`),
    `None` when the plugin has no menu.
-2. [`populate`](PluginContextMenu::populate) with a [`ContextMenuTarget`] ([`ContextMenuTarget::Global`] is the plugin as a
-   whole) and an app builder: the plugin calls [`ContextMenuBuilder::add_item`] once per
+2. [`populate`](PluginContextMenu::populate) with a [`ContextMenuTarget`] ([`ContextMenuTarget::Global`] is the
+   plugin as a whole) and an app builder: the plugin calls [`ContextMenuBuilder::add_item`] once per
    [`ContextMenuItem`], and [`supports`](ContextMenuBuilder::supports) to ask which kinds the app can
    show. Each entry carries an action id.
 3. When the user picks an entry, [`perform`](PluginContextMenu::perform) with the same target and the

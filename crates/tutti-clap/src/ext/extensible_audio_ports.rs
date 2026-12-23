@@ -22,8 +22,10 @@ use crate::shared::Shared;
 /// # use tutti_clap::{Active, Plugin};
 /// # use tutti_clap::Direction;
 /// # use tutti_clap::PortDetails;
+/// # use tutti_clap::tutti_buffers::ChannelCount;
 /// fn add(plugin: &mut Plugin<Active>) {
-///     let _ = plugin.extensible_audio_ports().unwrap().add_port(Direction::Input, tutti_clap::tutti_buffers::ChannelCount::STEREO, None, PortDetails::None);
+///     let mut ports = plugin.extensible_audio_ports().unwrap();
+///     let _ = ports.add_port(Direction::Input, ChannelCount::STEREO, None, PortDetails::None);
 /// }
 /// ```
 #[derive(Debug)]
