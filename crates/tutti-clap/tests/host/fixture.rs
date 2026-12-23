@@ -109,6 +109,15 @@ impl Lib {
             .dir
             .join(format!("patched{}", std::env::consts::DLL_SUFFIX));
         std::fs::write(&path, bytes).expect("write the patched copy");
+        // macOS kills a process that loads a library whose bytes no longer match its signature.
+        if cfg!(target_os = "macos") {
+            let signed = std::process::Command::new("codesign")
+                .args(["--force", "--sign", "-"])
+                .arg(&path)
+                .output()
+                .expect("run codesign");
+            assert!(signed.status.success(), "{signed:?}");
+        }
         (lib, path)
     }
 

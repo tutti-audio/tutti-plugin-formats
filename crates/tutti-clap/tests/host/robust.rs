@@ -18,7 +18,7 @@ use tutti_units::Samples;
 
 use crate::alloc_count::count;
 use crate::events::{at, block, event};
-use crate::fixture::{FRAMES, INSTRUMENT, Lib, activate, host};
+use crate::fixture::{FRAMES, INSTRUMENT, Lib, activate, host, make};
 use crate::process::{Rig, rig, start, start_here};
 
 #[test]
@@ -271,45 +271,42 @@ fn the_output_constant_mask_is_the_plugins_answer_and_never_last_blocks() {
 /// Runs `teardown` on this thread while another thread is inside a block the plugin holds on its gate. The
 /// gate is released from a third thread only after a counted run of yields, so a teardown that does not wait
 /// reaches the plugin's `stop_processing` while the block is still inside it, which the plugin records.
-fn teardown_with_a_block_in_flight(teardown: impl FnOnce(Plugin<Active>)) -> (Lib, Processor) {
-    let Rig {
-        lib,
-        plugin,
-        mut processor,
-    } = rig(INSTRUMENT);
+fn teardown_with_a_block_in_flight(lib: &Lib, teardown: impl FnOnce(Plugin<Active>)) -> Processor {
+    let (plugin, mut processor) = activate(make(&lib.entry(), INSTRUMENT));
     lib.set_mode(mode::BLOCK);
     lib.gate(0);
     let (about_tx, about_rx) = mpsc::channel::<()>();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            let mut audio = start(&mut processor, &lib);
+            let mut audio = start(&mut processor, lib);
             block(&mut audio, FRAMES, &[], None).unwrap();
         });
         lib.gate(1);
-        let lib_ref = &lib;
         scope.spawn(move || {
             about_rx.recv().unwrap();
             for _ in 0..YIELDS_BEFORE_RELEASE {
                 std::thread::yield_now();
             }
-            lib_ref.gate(2);
+            lib.gate(2);
         });
         about_tx.send(()).unwrap();
         teardown(plugin);
     });
-    (lib, processor)
+    processor
 }
 
 /// How often the releasing thread yields before it lets the block go: it only gives the teardown the time to
 /// be waiting, so the plugin's in-flight count is what fails a teardown that does not wait.
 const YIELDS_BEFORE_RELEASE: usize = 2_000;
+/// The rounds share one [`Lib`]: macOS checks the signature of every new copy, which takes a large part of a second.
 const REPEATS: usize = 200;
 
 #[test]
 fn deactivate_waits_for_the_block_in_flight_then_stops_and_deactivates() {
+    let lib = Lib::plain();
     for _ in 0..REPEATS {
         let mut inactive = None;
-        let (lib, mut processor) = teardown_with_a_block_in_flight(|plugin| {
+        let mut processor = teardown_with_a_block_in_flight(&lib, |plugin| {
             inactive = Some(plugin.deactivate().unwrap());
         });
         let records = lib.records();
@@ -337,8 +334,9 @@ fn deactivate_waits_for_the_block_in_flight_then_stops_and_deactivates() {
 
 #[test]
 fn dropping_the_plugin_waits_for_the_block_in_flight_then_stops_deactivates_and_destroys() {
+    let lib = Lib::plain();
     for _ in 0..REPEATS {
-        let (lib, mut processor) = teardown_with_a_block_in_flight(drop);
+        let mut processor = teardown_with_a_block_in_flight(&lib, drop);
         let records = lib.records();
         let teardown: Vec<_> = records
             .iter()
