@@ -19,7 +19,7 @@ fn served(block: &HostBlock, access: DirectoryAccess) -> bool {
 /// True when the request was queued: the app serves that access and the queue took it. An access the app
 /// does not serve is answered false and is no loss: it was never offered.
 unsafe extern "C" fn request_directory(host: *const clap_host, is_shared: bool) -> bool {
-    // SAFETY: as above.
+    // SAFETY: the plugin passes the `clap_host` it was given.
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };

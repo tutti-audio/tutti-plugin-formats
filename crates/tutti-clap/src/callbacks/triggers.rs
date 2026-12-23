@@ -16,7 +16,7 @@ pub(super) static TRIGGERS: clap_host_triggers = clap_host_triggers {
 };
 
 unsafe extern "C" fn triggers_rescan(host: *const clap_host, flags: u32) {
-    // SAFETY: as above.
+    // SAFETY: the plugin passes the `clap_host` it was given.
     let Some(block) = (unsafe { block(host) }) else {
         return;
     };

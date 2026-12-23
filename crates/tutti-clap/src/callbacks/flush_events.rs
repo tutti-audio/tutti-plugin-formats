@@ -11,7 +11,7 @@ pub(super) static FLUSH_EVENTS_HOST: clap_host_flush_events = clap_host_flush_ev
 };
 
 unsafe extern "C" fn flush_events_request_flush(host: *const clap_host) {
-    // SAFETY: as above.
+    // SAFETY: the plugin passes the `clap_host` it was given.
     if let Some(block) = unsafe { block(host) } {
         raise(block, FLUSH_EVENTS);
     }

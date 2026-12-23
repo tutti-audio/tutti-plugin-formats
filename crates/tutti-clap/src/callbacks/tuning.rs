@@ -36,7 +36,7 @@ unsafe extern "C" fn tuning_get_relative(
     key: i32,
     sample_offset: u32,
 ) -> f64 {
-    // SAFETY: as above.
+    // SAFETY: the plugin passes the `clap_host` it was given.
     let Some(block) = (unsafe { block(host) }) else {
         return 0.0;
     };

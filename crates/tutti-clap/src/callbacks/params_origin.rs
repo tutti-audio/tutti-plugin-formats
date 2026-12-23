@@ -12,7 +12,7 @@ pub(super) static PARAMS_ORIGIN: clap_host_params_origin = clap_host_params_orig
 };
 
 unsafe extern "C" fn params_origin_changed(host: *const clap_host) {
-    // SAFETY: as above.
+    // SAFETY: the plugin passes the `clap_host` it was given.
     if let Some(block) = unsafe { block(host) } {
         raise_bits(block, Word::Changed, Changed::PARAMS_ORIGIN.bits());
     }

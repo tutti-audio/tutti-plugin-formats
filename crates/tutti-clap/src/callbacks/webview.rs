@@ -19,7 +19,7 @@ unsafe extern "C" fn webview_send(
     buffer: *const c_void,
     size: u32,
 ) -> bool {
-    // SAFETY: as above.
+    // SAFETY: the plugin passes the `clap_host` it was given.
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };

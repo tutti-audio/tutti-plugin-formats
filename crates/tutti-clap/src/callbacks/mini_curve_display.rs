@@ -20,7 +20,7 @@ unsafe extern "C" fn mini_curve_get_hints(
     kind: u32,
     hints: *mut clap_mini_curve_display_curve_hints,
 ) -> bool {
-    // SAFETY: as above.
+    // SAFETY: the plugin passes the `clap_host` it was given.
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };

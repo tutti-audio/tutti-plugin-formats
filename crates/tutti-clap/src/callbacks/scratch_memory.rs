@@ -17,7 +17,7 @@ pub(super) static SCRATCH_MEMORY: clap_host_scratch_memory = clap_host_scratch_m
 /// `[main-thread & being-activated]`: true for a request within the pool's size. A refused call ends the
 /// reservation, as the last call invalidates the ones before.
 unsafe extern "C" fn scratch_reserve(host: *const clap_host, bytes: u32, _hint: u32) -> bool {
-    // SAFETY: as above.
+    // SAFETY: the plugin passes the `clap_host` it was given.
     let Some(block) = (unsafe { block(host) }) else {
         return false;
     };
