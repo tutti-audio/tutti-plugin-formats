@@ -90,7 +90,7 @@
 //! let sine: Vec<f32> = (0..2 * BLOCK).map(|i| ((i % BLOCK) as f32 * 0.05).sin()).collect();
 //! let mut out = vec![0.0f32; 2 * BLOCK];
 //! for block in 0..4 {
-//!     let input = [AudioInput::Buffer(AudioBuffer::from(Planes::new(&sine, ChannelCount::STEREO)?))];
+//!     let input = [AudioInput::from(Planes::new(&sine, ChannelCount::STEREO)?)];
 //!     let mut output = [AudioBufferMut::from(PlanesMut::new(&mut out, ChannelCount::STEREO)?)];
 //!     processing.process(
 //!         Process::<f32>::new(Samples::new(BLOCK))

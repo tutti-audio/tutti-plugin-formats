@@ -25,9 +25,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use tutti_clap::{
-    Active, AudioBuffer, AudioBufferMut, AudioInput, Direction, Entry, Event, EventBody,
-    EventCapacity, Host, HostExtensions, Inactive, ParamValue, Plugin, Process, Processor,
-    Requests,
+    Active, AudioBufferMut, AudioInput, Direction, Entry, Event, EventCapacity, Host,
+    HostExtensions, Inactive, ParamValue, Plugin, Process, Processor, Requests,
     tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut},
     tutti_events::{Events, Timed},
     tutti_param::ParamId,
@@ -165,10 +164,7 @@ fn audio_thread(
                 // frame, in order: `Events::new` refuses a list that is not sorted or leaves the block.
                 Ok(change) => events.push(Timed::new(
                     Samples::new(0),
-                    Event::new(EventBody::ParamValue(ParamValue::new(
-                        change.id,
-                        change.value,
-                    ))),
+                    Event::from(ParamValue::new(change.id, change.value)),
                 )),
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
@@ -181,9 +177,7 @@ fn audio_thread(
         }
         // At most one port each way: the slot arrays live on the stack.
         let inputs = match (&input, shape.input) {
-            (Some(data), Some(channels)) => Some([AudioInput::Buffer(AudioBuffer::from(
-                Planes::new(data, channels)?,
-            ))]),
+            (Some(data), Some(channels)) => Some([AudioInput::from(Planes::new(data, channels)?)]),
             _ => None,
         };
         let mut outputs = match (&mut output, shape.output) {

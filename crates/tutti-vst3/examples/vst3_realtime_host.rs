@@ -26,9 +26,9 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use tutti_vst3::{
-    Active, AudioBuffer, AudioBufferMut, AudioInput, BlockCapacity, Category, ChangeCapacity,
-    Direction, Error, EventCapacity, Host, HostExtensions, Module, ParamPoint, ParamQueue, Plugin,
-    Process, ProcessSetup, Processor, SetUp,
+    Active, AudioBufferMut, AudioInput, BlockCapacity, Category, ChangeCapacity, Direction, Error,
+    EventCapacity, Host, HostExtensions, Module, ParamPoint, ParamQueue, Plugin, Process,
+    ProcessSetup, Processor, SetUp,
     tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut},
     tutti_param::ParamId,
     tutti_rt_main_thread::MainThreadMarker,
@@ -190,9 +190,7 @@ fn audio_thread(
         // At most one bus each way: the slot arrays live on the stack. A bus the plugin keeps inactive gets
         // no buffer from the app.
         let inputs = match (&input, shape.input) {
-            (Some(data), Some(channels)) => Some([AudioInput::Buffer(AudioBuffer::from(
-                Planes::new(data, channels)?,
-            ))]),
+            (Some(data), Some(channels)) => Some([AudioInput::from(Planes::new(data, channels)?)]),
             _ => None,
         };
         let mut outputs = match (&mut output, shape.output) {

@@ -11,8 +11,7 @@ use std::error::Error;
 use std::f32::consts::TAU;
 
 use tutti_clap::{
-    AudioBuffer, AudioBufferMut, AudioInput, Direction, Entry, EventCapacity, Host, Process,
-    Requests,
+    AudioBufferMut, AudioInput, Direction, Entry, EventCapacity, Host, Process, Requests,
     tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut},
     tutti_rt_main_thread::MainThreadMarker,
     tutti_units::{Frame, SampleRate, Samples},
@@ -97,11 +96,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let input_ports = input_data
                 .iter()
                 .zip(&inputs)
-                .map(|(data, c)| {
-                    Ok(AudioInput::Buffer(AudioBuffer::from(Planes::new(
-                        data, *c,
-                    )?)))
-                })
+                .map(|(data, c)| Ok(AudioInput::from(Planes::new(data, *c)?)))
                 .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
             let mut output_ports = output_data
                 .iter_mut()

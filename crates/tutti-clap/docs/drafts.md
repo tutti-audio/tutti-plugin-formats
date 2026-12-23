@@ -794,7 +794,7 @@ fn first_trigger_event(plugin: &mut Plugin<Inactive>) -> Option<Event<'static>> 
     let mut triggers = plugin.triggers()?;
     let info = triggers.iter().find_map(Result::ok)?;
     let event = TriggerEvent::new(info.id).with_cookie(info.cookie);
-    Some(Event::new(EventBody::Trigger(event)))
+    Some(Event::from(event))
 }
 # let _ = first_trigger_event;
 ```

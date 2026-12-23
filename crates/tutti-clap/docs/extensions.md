@@ -846,7 +846,7 @@ fn demo(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
     }
     if let Some(first) = list.first() {
         let set = ParamValue::new(first.id, first.default_value).with_cookie(first.cookie);
-        let event = Timed::new(Samples::new(0), Event::new(EventBody::ParamValue(set)));
+        let event = Timed::new(Samples::new(0), Event::from(set));
         let mut out = OutEvents::with_capacity(EventCapacity::new(16, 0));
         params.flush(Events::new(&[event], Samples::new(1)).unwrap(), &mut out)?;
         assert_eq!(params.value(first.id)?, first.default_value);

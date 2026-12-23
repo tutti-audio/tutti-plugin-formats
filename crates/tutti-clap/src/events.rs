@@ -1138,6 +1138,159 @@ impl<'a> Event<'a> {
     }
 }
 
+/// An event with no flags. A payload that only one kind of event carries converts to that event,
+/// as it does to its [`EventBody`].
+///
+/// ```
+/// use tutti_clap::{Event, EventBody, ParamValue};
+/// use tutti_param::ParamId;
+///
+/// let value = ParamValue::new(ParamId::new(1), 0.5);
+/// let event = Event::from(value);
+/// assert_eq!(event, Event::new(EventBody::ParamValue(value)));
+/// ```
+impl<'a> From<EventBody<'a>> for Event<'a> {
+    fn from(body: EventBody<'a>) -> Self {
+        Self::new(body)
+    }
+}
+
+impl<'a> From<NoteOn> for EventBody<'a> {
+    fn from(value: NoteOn) -> Self {
+        Self::NoteOn(value)
+    }
+}
+
+impl<'a> From<NoteOn> for Event<'a> {
+    fn from(value: NoteOn) -> Self {
+        Self::new(value.into())
+    }
+}
+
+impl<'a> From<NoteExpression> for EventBody<'a> {
+    fn from(value: NoteExpression) -> Self {
+        Self::NoteExpression(value)
+    }
+}
+
+impl<'a> From<NoteExpression> for Event<'a> {
+    fn from(value: NoteExpression) -> Self {
+        Self::new(value.into())
+    }
+}
+
+impl<'a> From<ParamValue> for EventBody<'a> {
+    fn from(value: ParamValue) -> Self {
+        Self::ParamValue(value)
+    }
+}
+
+impl<'a> From<ParamValue> for Event<'a> {
+    fn from(value: ParamValue) -> Self {
+        Self::new(value.into())
+    }
+}
+
+impl<'a> From<ParamMod> for EventBody<'a> {
+    fn from(value: ParamMod) -> Self {
+        Self::ParamMod(value)
+    }
+}
+
+impl<'a> From<ParamMod> for Event<'a> {
+    fn from(value: ParamMod) -> Self {
+        Self::new(value.into())
+    }
+}
+
+impl<'a> From<Transport> for EventBody<'a> {
+    fn from(value: Transport) -> Self {
+        Self::Transport(value)
+    }
+}
+
+impl<'a> From<Transport> for Event<'a> {
+    fn from(value: Transport) -> Self {
+        Self::new(value.into())
+    }
+}
+
+impl<'a> From<Midi> for EventBody<'a> {
+    fn from(value: Midi) -> Self {
+        Self::Midi(value)
+    }
+}
+
+impl<'a> From<Midi> for Event<'a> {
+    fn from(value: Midi) -> Self {
+        Self::new(value.into())
+    }
+}
+
+impl<'a> From<MidiSysex<'a>> for EventBody<'a> {
+    fn from(value: MidiSysex<'a>) -> Self {
+        Self::MidiSysex(value)
+    }
+}
+
+impl<'a> From<MidiSysex<'a>> for Event<'a> {
+    fn from(value: MidiSysex<'a>) -> Self {
+        Self::new(value.into())
+    }
+}
+
+impl<'a> From<Midi2> for EventBody<'a> {
+    fn from(value: Midi2) -> Self {
+        Self::Midi2(value)
+    }
+}
+
+impl<'a> From<Midi2> for Event<'a> {
+    fn from(value: Midi2) -> Self {
+        Self::new(value.into())
+    }
+}
+
+impl<'a> From<RawEvent<'a>> for EventBody<'a> {
+    fn from(value: RawEvent<'a>) -> Self {
+        Self::Raw(value)
+    }
+}
+
+impl<'a> From<RawEvent<'a>> for Event<'a> {
+    fn from(value: RawEvent<'a>) -> Self {
+        Self::new(value.into())
+    }
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl<'a> From<crate::ext::triggers::TriggerEvent> for EventBody<'a> {
+    fn from(value: crate::ext::triggers::TriggerEvent) -> Self {
+        Self::Trigger(value)
+    }
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl<'a> From<crate::ext::triggers::TriggerEvent> for Event<'a> {
+    fn from(value: crate::ext::triggers::TriggerEvent) -> Self {
+        Self::new(value.into())
+    }
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl<'a> From<crate::ext::tuning::TuningEvent> for EventBody<'a> {
+    fn from(value: crate::ext::tuning::TuningEvent) -> Self {
+        Self::Tuning(value)
+    }
+}
+
+#[cfg(feature = "unstable-drafts")]
+impl<'a> From<crate::ext::tuning::TuningEvent> for Event<'a> {
+    fn from(value: crate::ext::tuning::TuningEvent) -> Self {
+        Self::new(value.into())
+    }
+}
+
 /// How many events, and how many bytes of raw events, one `process` takes: reserved at
 /// [`activate`](crate::Plugin::activate), so the audio thread allocates nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

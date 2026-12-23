@@ -203,3 +203,29 @@ pub enum AudioInput<'a, F: Float> {
     /// accepted only when the plugin declared that pair and the output is in the same call.
     InPlace,
 }
+
+/// The port reads its own `buffer`.
+///
+/// ```
+/// use tutti_buffers::{ChannelCount, Planes};
+/// use tutti_clap::{AudioBuffer, AudioInput};
+///
+/// let data = [0f32; 8];
+/// let planes = Planes::new(&data, ChannelCount::STEREO)?;
+/// let from_planes = AudioInput::from(planes);
+/// let from_buffer = AudioInput::from(AudioBuffer::from(planes));
+/// assert!(matches!(from_planes, AudioInput::Buffer(_)));
+/// assert!(matches!(from_buffer, AudioInput::Buffer(_)));
+/// # Ok::<(), tutti_buffers::BufferError>(())
+/// ```
+impl<'a, F: Float> From<AudioBuffer<'a, F>> for AudioInput<'a, F> {
+    fn from(buffer: AudioBuffer<'a, F>) -> Self {
+        Self::Buffer(buffer)
+    }
+}
+
+impl<'a, F: Float> From<Planes<'a, F>> for AudioInput<'a, F> {
+    fn from(planes: Planes<'a, F>) -> Self {
+        Self::Buffer(planes.into())
+    }
+}

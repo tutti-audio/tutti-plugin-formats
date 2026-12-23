@@ -508,7 +508,7 @@ refusal is [`ErrorKind::Refused`]. The error is the report: no counter repeats i
 A block of 64 frames through a stereo effect with one parameter change, the buffers built from the layout:
 
 ```no_run
-use tutti_vst3::{AudioBuffer, AudioBufferMut, AudioInput};
+use tutti_vst3::{AudioBufferMut, AudioInput};
 use tutti_vst3::{ParamPoint, ParamQueue};
 use tutti_vst3::AudioThread;
 use tutti_vst3::Process;
@@ -517,7 +517,7 @@ use tutti_vst3::tutti_units::{Normalized, Samples};
 use tutti_vst3::tutti_param::ParamId;
 
 fn block(audio: &mut AudioThread<'_>, input: &[f32], output: &mut [f32]) -> Result<(), Box<dyn std::error::Error>> {
-    let inputs = [AudioInput::Buffer(AudioBuffer::from(Planes::new(input, ChannelCount::STEREO)?))];
+    let inputs = [AudioInput::from(Planes::new(input, ChannelCount::STEREO)?)];
     let mut outputs = [AudioBufferMut::from(PlanesMut::new(output, ChannelCount::STEREO)?)];
     // A point at offset 0 sets the parameter for the whole block.
     let points = [ParamPoint::new(0, Normalized::new(0.5).expect("in range"))];
@@ -576,7 +576,7 @@ use tutti_vst3::{AudioBuffer, AudioBufferMut, AudioInput, SilenceFlags};
 use tutti_vst3::tutti_buffers::{ChannelCount, Planes, PlanesMut};
 
 let left_then_right = [0.0f32; 2 * 64];
-let input = AudioInput::Buffer(
+let input = AudioInput::from(
     AudioBuffer::from(Planes::new(&left_then_right, ChannelCount::STEREO)?)
         .with_silence(SilenceFlags::first(2)), // both channels are silence: say so
 );
@@ -631,7 +631,7 @@ use tutti_units::Velocity;
 
 let velocity = Velocity::new(0.8).unwrap();
 let on = NoteOn::new(BusChannel::new(0), NoteNumber::new(60).unwrap(), velocity);
-let event = Event::new(EventBody::NoteOn(on));
+let event = Event::from(on);
 assert_eq!(event.bus, 0);
 ```
 

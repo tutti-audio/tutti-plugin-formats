@@ -13,8 +13,8 @@ use std::error::Error;
 use std::f32::consts::TAU;
 
 use tutti_vst3::{
-    AudioBuffer, AudioBufferMut, AudioInput, BlockCapacity, Category, Direction, Host, Module,
-    Process, ProcessMode, ProcessSetup,
+    AudioBufferMut, AudioInput, BlockCapacity, Category, Direction, Host, Module, Process,
+    ProcessMode, ProcessSetup,
     tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut},
     tutti_rt_main_thread::MainThreadMarker,
     tutti_units::{SampleRate, Samples},
@@ -96,11 +96,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let input_buses = input_data
                 .iter()
                 .zip(&inputs)
-                .map(|(data, c)| {
-                    Ok(AudioInput::Buffer(AudioBuffer::from(Planes::new(
-                        data, *c,
-                    )?)))
-                })
+                .map(|(data, c)| Ok(AudioInput::from(Planes::new(data, *c)?)))
                 .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
             let mut output_buses = output_data
                 .iter_mut()

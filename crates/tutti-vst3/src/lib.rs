@@ -126,7 +126,7 @@
 //!     let queues = [ParamQueue::new(ParamId::new(7), &points)];
 //!     let changes = if block == 1 { &queues[..] } else { &[] };
 //!
-//!     let input = [AudioInput::Buffer(AudioBuffer::from(Planes::new(&sine, ChannelCount::STEREO)?))];
+//!     let input = [AudioInput::from(Planes::new(&sine, ChannelCount::STEREO)?)];
 //!     let mut output = [AudioBufferMut::from(PlanesMut::new(&mut out, ChannelCount::STEREO)?)];
 //!     processing.process(
 //!         Process::<f32>::new(Samples::new(BLOCK))

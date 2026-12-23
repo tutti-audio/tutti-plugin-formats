@@ -345,7 +345,7 @@ let frames = Samples::new(64);
 // One parameter change, 16 frames into the block.
 let items = [Timed::new(
     Samples::new(16),
-    Event::new(EventBody::ParamValue(ParamValue::new(ParamId::new(1), 0.5))),
+    Event::from(ParamValue::new(ParamId::new(1), 0.5)),
 )];
 let events = Events::new(&items, frames).expect("sorted and inside the block");
 let block = Process::<f32>::new(frames).in_events(events);
@@ -372,7 +372,7 @@ use tutti_clap::tutti_param::ParamId;
 
 let items = [Timed::new(
     Samples::new(0),
-    Event::new(EventBody::ParamValue(ParamValue::new(ParamId::new(3), 0.25))),
+    Event::from(ParamValue::new(ParamId::new(3), 0.25)),
 )];
 let events = Events::new(&items, Samples::new(32))?;
 assert_eq!(events.len(), 1);
@@ -416,7 +416,7 @@ fn fill(items: &mut Vec<Timed<Event<'static>>>, queue: &Receiver<Change>, frames
         let at = Samples::new(change.frame.min(frames - 1));
         items.push(Timed::new(
             at,
-            Event::new(EventBody::ParamValue(ParamValue::new(change.id, change.value))),
+            Event::from(ParamValue::new(change.id, change.value)),
         ));
     }
 }
@@ -458,7 +458,7 @@ use tutti_clap::{AudioBuffer, AudioBufferMut, AudioInput, ConstantMask};
 use tutti_clap::tutti_buffers::{ChannelCount, Planes, PlanesMut};
 
 let left_then_right = [0.0f32; 2 * 64];
-let input = AudioInput::Buffer(
+let input = AudioInput::from(
     AudioBuffer::from(Planes::new(&left_then_right, ChannelCount::STEREO)?)
         .with_constant_mask(ConstantMask::first_n(2)), // both channels are silence: say so
 );

@@ -743,6 +743,108 @@ impl<'a> Event<'a> {
     }
 }
 
+/// An event with no flags on bus 0, at project position 0. A payload that only one kind of event carries converts to that event,
+/// as it does to its [`EventBody`].
+///
+/// ```
+/// use tutti_midi1::channel_voice::NoteNumber;
+/// use tutti_units::Velocity;
+/// use tutti_vst3::{BusChannel, Event, EventBody, NoteOn};
+///
+/// let on = NoteOn::new(BusChannel::new(0), NoteNumber::new(60).unwrap(), Velocity::new(0.8).unwrap());
+/// let event = Event::from(on);
+/// assert_eq!(event, Event::new(EventBody::NoteOn(on)));
+/// ```
+impl<'a> From<EventBody<'a>> for Event<'a> {
+    fn from(body: EventBody<'a>) -> Self {
+        Self::new(body)
+    }
+}
+
+impl<'a> From<NoteOn> for EventBody<'a> {
+    fn from(value: NoteOn) -> Self {
+        Self::NoteOn(value)
+    }
+}
+
+impl<'a> From<NoteOn> for Event<'a> {
+    fn from(value: NoteOn) -> Self {
+        Self::new(value.into())
+    }
+}
+
+impl<'a> From<NoteOff> for EventBody<'a> {
+    fn from(value: NoteOff) -> Self {
+        Self::NoteOff(value)
+    }
+}
+
+impl<'a> From<NoteOff> for Event<'a> {
+    fn from(value: NoteOff) -> Self {
+        Self::new(value.into())
+    }
+}
+
+impl<'a> From<PolyPressure> for EventBody<'a> {
+    fn from(value: PolyPressure) -> Self {
+        Self::PolyPressure(value)
+    }
+}
+
+impl<'a> From<PolyPressure> for Event<'a> {
+    fn from(value: PolyPressure) -> Self {
+        Self::new(value.into())
+    }
+}
+
+impl<'a> From<NoteExpression> for EventBody<'a> {
+    fn from(value: NoteExpression) -> Self {
+        Self::NoteExpression(value)
+    }
+}
+
+impl<'a> From<NoteExpression> for Event<'a> {
+    fn from(value: NoteExpression) -> Self {
+        Self::new(value.into())
+    }
+}
+
+impl<'a> From<ChordEvent<'a>> for EventBody<'a> {
+    fn from(value: ChordEvent<'a>) -> Self {
+        Self::Chord(value)
+    }
+}
+
+impl<'a> From<ChordEvent<'a>> for Event<'a> {
+    fn from(value: ChordEvent<'a>) -> Self {
+        Self::new(value.into())
+    }
+}
+
+impl<'a> From<ScaleEvent<'a>> for EventBody<'a> {
+    fn from(value: ScaleEvent<'a>) -> Self {
+        Self::Scale(value)
+    }
+}
+
+impl<'a> From<ScaleEvent<'a>> for Event<'a> {
+    fn from(value: ScaleEvent<'a>) -> Self {
+        Self::new(value.into())
+    }
+}
+
+impl<'a> From<LegacyMidiCcOut> for EventBody<'a> {
+    fn from(value: LegacyMidiCcOut) -> Self {
+        Self::LegacyMidiCcOut(value)
+    }
+}
+
+impl<'a> From<LegacyMidiCcOut> for Event<'a> {
+    fn from(value: LegacyMidiCcOut) -> Self {
+        Self::new(value.into())
+    }
+}
+
 /// What a block's event lists can hold, reserved at activation so the audio thread allocates nothing.
 ///
 /// A block of input events over either bound is refused at `process`. The output lists have the same room.
