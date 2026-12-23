@@ -36,6 +36,7 @@
 //! | follow what the plugin's own editor edits | [Acting on notices](#acting-on-notices) ("Parameter edits"), [`Plugin::take_edits`] |
 //! | save and load a plugin's state | [State](#state) |
 //! | read or write a `.vstpreset` file | [`PresetFile`] |
+//! | know which folders hold `.vstpreset` files, and which plugin a file is for | [`preset_folders`], [`preset_folder_name`], [`PresetFile::read_class_id`] |
 //! | open the plugin's window | [GUI](#gui) |
 //! | answer a plugin's request for a context menu | [Context menu](#context-menu) |
 //! | run what the user chose from a menu after the plugin's call has returned | [`Popup::Later`], [`Plugin::run_menu_item`], [Context menu](#context-menu) |
@@ -1155,7 +1156,10 @@ pub use preset::{PresetFile, PresetProgramData};
 pub use process::{
     OutChanges, OutChangesIter, OutEvents, OutEventsIter, Process, ProcessMode, ProcessSetup, Tail,
 };
-pub use search::{BUNDLE_EXTENSION, Level, Os, SearchEnv, SearchPath, search_paths};
+pub use search::{
+    BUNDLE_EXTENSION, Level, Os, SearchEnv, SearchPath, preset_folder_name, preset_folders,
+    search_paths,
+};
 pub use speakers::TryFromChannelMapError;
 
 pub use bus::BusFlags;

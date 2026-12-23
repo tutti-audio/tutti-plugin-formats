@@ -131,6 +131,24 @@ fn a_bad_header_is_named() {
     }
 }
 
+/// The header alone answers for the class: the chunks behind it are not read.
+#[test]
+fn the_class_id_is_read_from_the_header_alone() {
+    let mut rest = WHOLE;
+    assert_eq!(PresetFile::read_class_id(&mut rest).unwrap(), class());
+    assert_eq!(rest, &WHOLE[48..], "no more than the header was read");
+    assert_eq!(PresetFile::read_class_id(&WHOLE[..48]).unwrap(), class());
+
+    for (bytes, what) in [
+        (&WHOLE[..47], "the file is shorter than a preset header"),
+        (&[b'x'; 48][..], "the file does not start with 'VST3'"),
+    ] {
+        let error = PresetFile::read_class_id(bytes).expect_err(what);
+        assert_eq!(error.kind(), ErrorKind::Malformed);
+        assert_eq!(error.reason(), format!("read a preset: {what}"));
+    }
+}
+
 #[test]
 fn the_class_id_is_read_in_either_case() {
     let mut bytes = WHOLE.to_vec();

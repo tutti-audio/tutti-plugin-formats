@@ -65,6 +65,12 @@ pub struct SearchEnv {
     /// `$APPFOLDER`: the folder the host application is in, which the portal's last (application) folder is
     /// relative to. On macOS it is the application bundle.
     pub app_dir: Option<PathBuf>,
+    /// The user's Documents folder: Windows, where [`preset_folders`] reads it.
+    pub documents: Option<PathBuf>,
+    /// `%APPDATA%`, the user's roaming application data: Windows, where [`preset_folders`] reads it.
+    pub app_data: Option<PathBuf>,
+    /// `%PROGRAMDATA%`, the machine's application data: Windows, where [`preset_folders`] reads it.
+    pub program_data: Option<PathBuf>,
 }
 
 impl Default for SearchEnv {
@@ -76,6 +82,9 @@ impl Default for SearchEnv {
             local_app_data: None,
             common_program_files: None,
             app_dir: None,
+            documents: None,
+            app_data: None,
+            program_data: None,
         }
     }
 }
@@ -116,6 +125,27 @@ impl SearchEnv {
         self
     }
 
+    /// With this Documents folder.
+    #[must_use]
+    pub fn with_documents(mut self, path: impl Into<PathBuf>) -> Self {
+        self.documents = Some(path.into());
+        self
+    }
+
+    /// With this `%APPDATA%`.
+    #[must_use]
+    pub fn with_app_data(mut self, path: impl Into<PathBuf>) -> Self {
+        self.app_data = Some(path.into());
+        self
+    }
+
+    /// With this `%PROGRAMDATA%`.
+    #[must_use]
+    pub fn with_program_data(mut self, path: impl Into<PathBuf>) -> Self {
+        self.program_data = Some(path.into());
+        self
+    }
+
     /// The environment of this process: [`Os::current`].
     ///
     /// The folders come from the OS's own lookup, which holds when a variable is unset or overridden:
@@ -128,6 +158,10 @@ impl SearchEnv {
     ///   else `COMMONPROGRAMFILES`.
     /// - `app_dir`: from the running executable: its folder, and on macOS the enclosing `.app` bundle, or `None`
     ///   when the executable is not in one.
+    /// - `documents` (Windows only, `None` elsewhere): the `FOLDERID_Documents` known folder.
+    /// - `app_data` (Windows only, `None` elsewhere): the `FOLDERID_RoamingAppData` known folder, else `APPDATA`.
+    /// - `program_data` (Windows only, `None` elsewhere): the `FOLDERID_ProgramData` known folder, else
+    ///   `PROGRAMDATA`.
     ///
     /// # Examples
     ///
@@ -154,41 +188,77 @@ impl SearchEnv {
         SearchEnv {
             os: Os::current(),
             home: std::env::home_dir(),
-            local_app_data: known_local_app_data().or_else(|| {
+            local_app_data: known::folder(KnownDir::LocalAppData).or_else(|| {
                 cfg!(windows)
                     .then(|| var("LOCALAPPDATA").map(PathBuf::from))
                     .flatten()
             }),
-            common_program_files: known_common_program_files().or_else(|| {
+            common_program_files: known::folder(KnownDir::CommonProgramFiles).or_else(|| {
                 cfg!(windows)
                     .then(|| var("COMMONPROGRAMFILES").map(PathBuf::from))
                     .flatten()
             }),
             app_dir,
+            documents: known::folder(KnownDir::Documents),
+            app_data: known::folder(KnownDir::RoamingAppData).or_else(|| {
+                cfg!(windows)
+                    .then(|| var("APPDATA").map(PathBuf::from))
+                    .flatten()
+            }),
+            program_data: known::folder(KnownDir::ProgramData).or_else(|| {
+                cfg!(windows)
+                    .then(|| var("PROGRAMDATA").map(PathBuf::from))
+                    .flatten()
+            }),
         }
     }
 }
 
-/// The Windows Common Program Files folder (`FOLDERID_ProgramFilesCommon`); `None` off Windows.
+/// A folder of the Windows known-folder API.
+#[derive(Clone, Copy)]
+enum KnownDir {
+    /// `FOLDERID_Documents`.
+    Documents,
+    /// `FOLDERID_RoamingAppData`.
+    RoamingAppData,
+    /// `FOLDERID_ProgramData`.
+    ProgramData,
+    /// `FOLDERID_ProgramFilesCommon`.
+    CommonProgramFiles,
+    /// `FOLDERID_LocalAppData`.
+    LocalAppData,
+}
+
 #[cfg(windows)]
-fn known_common_program_files() -> Option<PathBuf> {
-    known_folders::get_known_folder_path(known_folders::KnownFolder::ProgramFilesCommon)
+mod known {
+    use std::path::PathBuf;
+
+    use known_folders::KnownFolder;
+
+    use super::KnownDir;
+
+    /// Where the folder is; `None` when Windows does not say.
+    pub(super) fn folder(dir: KnownDir) -> Option<PathBuf> {
+        known_folders::get_known_folder_path(match dir {
+            KnownDir::Documents => KnownFolder::Documents,
+            KnownDir::RoamingAppData => KnownFolder::RoamingAppData,
+            KnownDir::ProgramData => KnownFolder::ProgramData,
+            KnownDir::CommonProgramFiles => KnownFolder::ProgramFilesCommon,
+            KnownDir::LocalAppData => KnownFolder::LocalAppData,
+        })
+    }
 }
 
 #[cfg(not(windows))]
-fn known_common_program_files() -> Option<PathBuf> {
-    None
-}
+mod known {
+    use std::path::PathBuf;
 
-/// The Windows Local AppData folder (`FOLDERID_LocalAppData`); `None` off Windows.
-#[cfg(windows)]
-fn known_local_app_data() -> Option<PathBuf> {
-    known_folders::get_known_folder_path(known_folders::KnownFolder::LocalAppData)
-}
+    use super::KnownDir;
 
-#[cfg(not(windows))]
-fn known_local_app_data() -> Option<PathBuf> {
-    None
+    /// These are Windows folders: there is none here.
+    pub(super) fn folder(_: KnownDir) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// How widely a search folder is shared: the portal's three levels.
@@ -299,6 +369,84 @@ pub fn search_paths(env: &SearchEnv) -> Vec<SearchPath> {
             (Level::Application, under(&env.app_dir, &["vst3"])),
         ],
     };
+    numbered(rows)
+}
+
+/// The folders that hold `.vstpreset` files, in the order of the portal's "Preset Locations" page (its "Prio").
+///
+/// A plugin's presets are in `<folder>/<company>/<plugin name>`, where each of the two names is
+/// [`preset_folder_name`] of the class's vendor and name. The result is a function of `env` alone: no folder is
+/// read, and a folder that does not exist is listed all the same. The Windows folders are those of the portal's
+/// table for Windows Vista and later.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::PathBuf;
+/// use tutti_vst3::{Level, Os, SearchEnv, preset_folders};
+///
+/// let env = SearchEnv::default().with_os(Os::Linux).with_home("/home/ada");
+/// let folders = preset_folders(&env);
+/// assert_eq!(folders[0].path, PathBuf::from("/home/ada/.vst3/presets"));
+/// assert_eq!(folders[0].group, Level::User);
+/// ```
+#[must_use]
+pub fn preset_folders(env: &SearchEnv) -> Vec<SearchPath> {
+    let os = env.os;
+    let under = |base: &Option<PathBuf>, parts: &[&str]| {
+        base.as_deref()
+            .filter(|b| is_absolute(os, b))
+            .map(|b| join_in(os, b, parts))
+    };
+    let fixed = |path: &str| Some(PathBuf::from(path));
+    let rows: Vec<(Level, Option<PathBuf>)> = match os {
+        Os::MacOs => vec![
+            (
+                Level::User,
+                under(&env.home, &["Library", "Audio", "Presets"]),
+            ),
+            (Level::Global, fixed("/Library/Audio/Presets")),
+            (Level::Global, fixed("/Network/Library/Audio/Presets")),
+            (Level::Application, under(&env.app_dir, &["VST3 Presets"])),
+        ],
+        Os::Windows => vec![
+            (Level::User, under(&env.documents, &["VST3 Presets"])),
+            (Level::User, under(&env.app_data, &["VST3 Presets"])),
+            (Level::Global, under(&env.program_data, &["VST3 Presets"])),
+            (Level::Application, under(&env.app_dir, &["VST3 Presets"])),
+        ],
+        Os::Linux => vec![
+            (Level::User, under(&env.home, &[".vst3", "presets"])),
+            (Level::Global, fixed("/usr/share/vst3/presets")),
+            (Level::Global, fixed("/usr/local/share/vst3/presets")),
+            (
+                Level::Application,
+                under(&env.app_dir, &["vst3", "presets"]),
+            ),
+        ],
+    };
+    numbered(rows)
+}
+
+/// A company's or a plugin's name as the folder of its presets spells it: the portal's "Preset Locations" page has
+/// the characters `\ * ? / : < > |` replaced by `_`. `None` for a name that is no folder's: empty, `.` or `..`.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::preset_folder_name;
+///
+/// assert_eq!(preset_folder_name("A/B: Delay").as_deref(), Some("A_B_ Delay"));
+/// assert_eq!(preset_folder_name(".."), None);
+/// ```
+#[must_use]
+pub fn preset_folder_name(name: &str) -> Option<String> {
+    (!matches!(name, "" | "." | ".."))
+        .then(|| name.replace(['\\', '*', '?', '/', ':', '<', '>', '|'], "_"))
+}
+
+/// Numbers the portal's rows from 1, then leaves out those with no folder.
+fn numbered(rows: Vec<(Level, Option<PathBuf>)>) -> Vec<SearchPath> {
     rows.into_iter()
         .zip(1u16..)
         .filter_map(|((level, path), number)| path.map(|path| SearchPath::new(path, level, number)))
@@ -459,6 +607,81 @@ mod tests {
     }
 
     #[test]
+    fn preset_folders_follow_the_portals_tables() {
+        // Portal, Preset Locations: the "Prio" and "Path" columns, `$COMPANY/$PLUGIN-NAME` aside.
+        let mac = env(Os::MacOs)
+            .with_home("/Users/ada")
+            .with_app_dir("/Applications/Host.app");
+        assert_eq!(
+            rows(&preset_folders(&mac)),
+            [
+                (Level::User, 1, "/Users/ada/Library/Audio/Presets"),
+                (Level::Global, 2, "/Library/Audio/Presets"),
+                (Level::Global, 3, "/Network/Library/Audio/Presets"),
+                (Level::Application, 4, "/Applications/Host.app/VST3 Presets"),
+            ]
+        );
+        let windows = env(Os::Windows)
+            .with_documents("C:\\Users\\ada\\Documents")
+            .with_app_data("C:\\Users\\ada\\AppData\\Roaming")
+            .with_program_data("C:\\ProgramData")
+            .with_app_dir("D:\\Host");
+        assert_eq!(
+            rows(&preset_folders(&windows)),
+            [
+                (Level::User, 1, "C:\\Users\\ada\\Documents\\VST3 Presets"),
+                (
+                    Level::User,
+                    2,
+                    "C:\\Users\\ada\\AppData\\Roaming\\VST3 Presets"
+                ),
+                (Level::Global, 3, "C:\\ProgramData\\VST3 Presets"),
+                (Level::Application, 4, "D:\\Host\\VST3 Presets"),
+            ]
+        );
+        let linux = env(Os::Linux)
+            .with_home("/home/ada")
+            .with_app_dir("/opt/host");
+        assert_eq!(
+            rows(&preset_folders(&linux)),
+            [
+                (Level::User, 1, "/home/ada/.vst3/presets"),
+                (Level::Global, 2, "/usr/share/vst3/presets"),
+                (Level::Global, 3, "/usr/local/share/vst3/presets"),
+                (Level::Application, 4, "/opt/host/vst3/presets"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_preset_folder_without_its_variable_is_left_out() {
+        assert_eq!(
+            preset_folders(&env(Os::Linux))
+                .iter()
+                .map(|p| p.index)
+                .collect::<Vec<_>>(),
+            [2, 3]
+        );
+        assert!(preset_folders(&env(Os::Windows)).is_empty());
+    }
+
+    #[test]
+    fn a_preset_folder_name_replaces_what_the_portal_lists() {
+        assert_eq!(
+            preset_folder_name("a\\b*c?d/e:f<g>h|i").as_deref(),
+            Some("a_b_c_d_e_f_g_h_i")
+        );
+        // Nothing else changes: spaces, dots and quotes stay.
+        assert_eq!(
+            preset_folder_name(" My \"Synth\" 2.0 ").as_deref(),
+            Some(" My \"Synth\" 2.0 ")
+        );
+        for none in ["", ".", ".."] {
+            assert_eq!(preset_folder_name(none), None, "{none:?}");
+        }
+    }
+
+    #[test]
     fn a_base_that_ends_in_a_separator_is_not_doubled() {
         let mut w = env(Os::Windows);
         w.app_dir = Some("C:\\Host\\".into());
@@ -540,6 +763,18 @@ mod tests {
         #[cfg(windows)]
         {
             assert_eq!(
+                env.documents,
+                known_folders::get_known_folder_path(known_folders::KnownFolder::Documents)
+            );
+            assert_eq!(
+                env.app_data,
+                known_folders::get_known_folder_path(known_folders::KnownFolder::RoamingAppData)
+            );
+            assert_eq!(
+                env.program_data,
+                known_folders::get_known_folder_path(known_folders::KnownFolder::ProgramData)
+            );
+            assert_eq!(
                 env.common_program_files,
                 known_folders::get_known_folder_path(
                     known_folders::KnownFolder::ProgramFilesCommon
@@ -554,6 +789,9 @@ mod tests {
         {
             assert_eq!(env.common_program_files, None);
             assert_eq!(env.local_app_data, None);
+            assert_eq!(env.documents, None);
+            assert_eq!(env.app_data, None);
+            assert_eq!(env.program_data, None);
         }
     }
 

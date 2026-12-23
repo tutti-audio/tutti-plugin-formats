@@ -139,6 +139,43 @@ impl PresetFile {
         }
     }
 
+    /// Reads which plugin a preset is for from its header, the first 48 bytes of `reader`, and leaves the rest
+    /// unread. It is the way to sort many files by plugin.
+    ///
+    /// The chunks are not looked at: a file this takes may still be one [`read`](Self::read) refuses.
+    ///
+    /// # Errors
+    ///
+    /// With "read a preset": [`ErrorKind::Malformed`] for fewer than 48 bytes, or bytes that do not start as a
+    /// preset does, and [`ErrorKind::Io`] for `reader`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::{ClassId, PresetFile};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let class: ClassId = "000102030405060708090A0B0C0D0E0F".parse()?;
+    /// let mut preset = PresetFile::new(class);
+    /// preset.component = Some(b"state".to_vec());
+    /// let mut file = Vec::new(); // or a `std::fs::File`
+    /// preset.write(&mut file)?;
+    /// assert_eq!(PresetFile::read_class_id(file.as_slice())?, class);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn read_class_id(mut reader: impl Read) -> Result<ClassId, Error> {
+        let mut header = [0; HEADER_LEN];
+        reader.read_exact(&mut header).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::UnexpectedEof {
+                Error::malformed(Call::PresetRead, "the file is shorter than a preset header")
+            } else {
+                Error::with_source(Call::PresetRead, ErrorKind::Io, "the reader failed", error)
+            }
+        })?;
+        Ok(Self::header(&header)?.0)
+    }
+
     /// Reads a preset from `reader`, to its end.
     ///
     /// # Errors
@@ -159,21 +196,7 @@ impl PresetFile {
     fn parse(bytes: &[u8]) -> Result<Self, Error> {
         let bad = |what| Error::malformed(Call::PresetRead, what);
 
-        let short = || bad("the file is shorter than a preset header");
-        let mut header = bytes.get(..HEADER_LEN).ok_or_else(short)?;
-        if take(&mut header).ok_or_else(short)? != HEADER_ID {
-            return Err(bad("the file does not start with 'VST3'"));
-        }
-        // The version: the SDK's reader takes any.
-        take::<4>(&mut header).ok_or_else(short)?;
-        let class_id = std::str::from_utf8(&take::<32>(&mut header).ok_or_else(short)?)
-            .ok()
-            .and_then(|text| text.parse().ok())
-            .ok_or_else(|| bad("the class id is not 32 hexadecimal characters"))?;
-        let list_offset = i64::from_le_bytes(take(&mut header).ok_or_else(short)?);
-        if list_offset <= 0 {
-            return Err(bad("the chunk list offset is zero or negative"));
-        }
+        let (class_id, list_offset) = Self::header(bytes)?;
 
         let past_end = || bad("the chunk list offset is past the end of the file");
         let mut list = usize::try_from(list_offset)
@@ -224,6 +247,27 @@ impl PresetFile {
             program_data,
             meta_info: chunk(META_INFO_ID)?.map(<[u8]>::to_vec),
         })
+    }
+
+    /// The class id and the chunk list's offset of the header at the start of `bytes`.
+    fn header(bytes: &[u8]) -> Result<(ClassId, i64), Error> {
+        let bad = |what| Error::malformed(Call::PresetRead, what);
+        let short = || bad("the file is shorter than a preset header");
+        let mut header = bytes.get(..HEADER_LEN).ok_or_else(short)?;
+        if take(&mut header).ok_or_else(short)? != HEADER_ID {
+            return Err(bad("the file does not start with 'VST3'"));
+        }
+        // The version: the SDK's reader takes any.
+        take::<4>(&mut header).ok_or_else(short)?;
+        let class_id = std::str::from_utf8(&take::<32>(&mut header).ok_or_else(short)?)
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .ok_or_else(|| bad("the class id is not 32 hexadecimal characters"))?;
+        let list_offset = i64::from_le_bytes(take(&mut header).ok_or_else(short)?);
+        if list_offset <= 0 {
+            return Err(bad("the chunk list offset is zero or negative"));
+        }
+        Ok((class_id, list_offset))
     }
 
     /// Writes the preset to `out`: the header, the chunks that are `Some` in the order `Prog`, `Comp`, `Cont`,
