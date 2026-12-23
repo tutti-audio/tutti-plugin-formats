@@ -30,7 +30,7 @@ and a runnable first host. See `examples/vst3_list_plugins.rs`, `examples/vst3_o
 `examples/vst3_realtime_host.rs`.
 
 Beyond the lifecycle and processing, the crate covers the edit controller's parameters (`PluginParams`), the two
-state blobs (`PluginState`), messages between a plugin's halves (`PluginMessaging`), the editor (`PluginGui`: `IPlugView`
+state blobs (`PluginState`), `.vstpreset` preset files (`PresetFile`), messages between a plugin's halves (`PluginMessaging`), the editor (`PluginGui`: `IPlugView`
 and its frame, keys from `keyboard_types`, windows from `raw_window_handle`), context menus (`HostContextMenu`), units
 and programs (`PluginUnits`), note expressions and key switches (`PluginNoteExpressions`), MIDI mapping and learn
 (`PluginMidiMapping`), the small controller interfaces (channel context, representation, automation state, prefetch,

@@ -35,6 +35,7 @@
 //! | set, read and list parameters | [Controller](#controller) |
 //! | follow what the plugin's own editor edits | [Acting on notices](#acting-on-notices) ("Parameter edits"), [`Plugin::take_edits`] |
 //! | save and load a plugin's state | [State](#state) |
+//! | read or write a `.vstpreset` file | [`PresetFile`] |
 //! | open the plugin's window | [GUI](#gui) |
 //! | answer a plugin's request for a context menu | [Context menu](#context-menu) |
 //! | run a plugin's timers and descriptors (Linux) | [Run loop](#run-loop) |
@@ -1080,6 +1081,7 @@ mod module;
 mod moduleinfo;
 mod param_changes;
 mod plugin;
+mod preset;
 mod process;
 mod search;
 mod speakers;
@@ -1147,6 +1149,7 @@ pub use plugin::{
     Active, Audio, AudioThread, Counts, Deactivated, Edits, Inactive, InstanceId, Main, Plugin,
     PluginClosed, PreActive, Processing, Processor, ProcessorCounts, RawInterface, SetUp, State,
 };
+pub use preset::{PresetFile, PresetProgramData};
 pub use process::{
     OutChanges, OutChangesIter, OutEvents, OutEventsIter, Process, ProcessMode, ProcessSetup, Tail,
 };

@@ -80,6 +80,10 @@ pub(crate) enum Call {
     StateSave,
     /// Loading a state (`setState`, `setComponentState`).
     StateLoad,
+    /// Reading a preset file.
+    PresetRead,
+    /// Writing a preset file.
+    PresetWrite,
     /// Building a message or an attribute list.
     Message,
     /// Sending a message to a half of the plugin (`IConnectionPoint::notify`).
@@ -178,6 +182,8 @@ impl fmt::Display for Call {
             Self::ParamsOpenAbout => "open the plugin's about box",
             Self::StateSave => "save the state",
             Self::StateLoad => "load the state",
+            Self::PresetRead => "read a preset",
+            Self::PresetWrite => "write a preset",
             Self::Message => "build a message",
             Self::SendMessage => "send a message",
             Self::Compatibility => "read the compatibility information",
@@ -243,7 +249,8 @@ pub enum ErrorKind {
     Unsupported,
     /// The plugin broke the ABI or the spec: a `tresult` outside the set, a count below zero, a value out
     /// of its range, a null pointer or object where one is required (also an interface it offers with a call
-    /// missing), text that is not text. Never `NotFound`, `Refused` or `Unsupported`.
+    /// missing), text that is not text. Also a file that does not follow its format. Never `NotFound`,
+    /// `Refused` or `Unsupported`.
     Malformed,
     /// The plugin answered `kNotInitialized`: by its own account the call is out of its state. (The
     /// binding's states make its own calls out of order unrepresentable.)

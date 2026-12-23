@@ -124,8 +124,9 @@ impl StateContext {
     }
 }
 
-/// The most bytes [`PluginState::load`] reads of one blob: 256 MiB. A reader that holds more is
-/// [`ErrorKind::InvalidInput`], so an endless reader cannot exhaust memory.
+/// The most bytes [`PluginState::load`] reads of one blob, and [`PresetFile::read`](crate::PresetFile::read) of
+/// one file: 256 MiB. A reader that holds more is [`ErrorKind::InvalidInput`], so an endless reader cannot
+/// exhaust memory.
 pub const MAX_BLOB_LEN: usize = 256 << 20;
 
 /// A plugin's state: the component's blob and the controller's. The module docs are the guide.

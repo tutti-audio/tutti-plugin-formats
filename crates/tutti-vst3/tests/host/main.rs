@@ -35,6 +35,7 @@ mod note_expression;
 mod note_expression_values;
 mod over_release;
 mod params;
+mod preset;
 mod process;
 mod realtime;
 mod realtime_scope;

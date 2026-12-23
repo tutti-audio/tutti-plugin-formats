@@ -983,6 +983,11 @@ blob given to [`load`](PluginState::load) are [`ErrorKind::InvalidInput`], and `
 single object has two distinct state methods (`IComponent::setState` and `IEditController::setState`, kept
 apart in `vstsinglecomponenteffect.h:22-28,81-82`): the second blob of such a plugin is unreachable here.
 
+### Preset files
+
+[`PresetFile`] reads and writes the `.vstpreset` container (`public.sdk/source/vst/vstpresetfile.{h,cpp}`) VST 3
+hosts exchange presets in. Its component and controller chunks are the two blobs above.
+
 ### `kNotImplemented`
 
 A plugin built on the SDK's base classes answers `kNotImplemented` from a state call it does not use
