@@ -286,7 +286,7 @@ impl Edit<'_> {
     /// # Errors
     ///
     /// [`Unsupported`](ErrorKind::Unsupported) for a plug-in that offers no algorithms,
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for an index past the plug-in's list,
+    /// [`InvalidInput`](ErrorKind::InvalidInput) for an index past the plug-in's list or a deactivated source,
     /// [`NotFound`](ErrorKind::NotFound) for an unknown source, [`Busy`](ErrorKind::Busy) while a content reader
     /// is open, [`Malformed`](ErrorKind::Malformed) for a plug-in that breaks the "implemented together" rule.
     #[must_use = "the call can be refused before it reaches the plug-in"]
@@ -310,7 +310,7 @@ impl Edit<'_> {
                 ),
             ));
         }
-        let plugin_ref = record.content_ref(CALL, source)?;
+        let plugin_ref = record.readable_ref(CALL, source)?;
         // SAFETY: the plug-in's function with its own controller ref, the source ref it gave and an index below
         // its count.
         record.call(CALL, || unsafe {

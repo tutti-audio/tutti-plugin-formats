@@ -131,7 +131,8 @@ the state) and the dependency counts the header's lifetime rules make mandatory:
 * the counts follow `update_*` calls that move an object to another parent.
 * an audio source's access is `Disabled`, `Enabled` or `Disabling`; its sample count, rate and channel
   count change only while access is disabled; deactivation for the undo history is ordered (modifications
-  before their source, regions before their modification).
+  before their source, regions before their modification). A deactivated source or modification is not
+  updated, and its content is not read, analysed or given an algorithm.
 
 Every refusal happens **before the plug-in is reached**: a duplicate id or persistent id, an unknown id
 ([`NotFound`](ErrorKind::NotFound)), an argument the header forbids. `create` calls whose plug-in ref is

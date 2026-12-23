@@ -343,6 +343,7 @@ mod sealed {
     pub trait Target: Copy {
         fn which() -> Which;
         fn plugin_ref(self, tables: &Tables) -> Option<usize>;
+        fn deactivated(self, tables: &Tables) -> bool;
         fn describe(self) -> (&'static str, u64);
     }
 }
@@ -370,7 +371,7 @@ pub enum Which {
 }
 
 macro_rules! target {
-    ($id:ty, $domain:ty, $which:ident, $table:ident, $name:literal) => {
+    ($id:ty, $domain:ty, $which:ident, $table:ident, $name:literal, $deactivated:expr) => {
         impl ContentTarget for $id {
             type Domain = $domain;
         }
@@ -380,6 +381,9 @@ macro_rules! target {
             }
             fn plugin_ref(self, tables: &Tables) -> Option<usize> {
                 tables.$table.live(self).map(|(_, entry)| entry.plugin_ref)
+            }
+            fn deactivated(self, tables: &Tables) -> bool {
+                tables.$table.live(self).is_some_and($deactivated)
             }
             fn describe(self) -> (&'static str, u64) {
                 ($name, self.get())
@@ -393,21 +397,25 @@ target!(
     ModificationTime,
     Source,
     sources,
-    "audio source"
+    "audio source",
+    |(_, source)| source.meta.deactivated
 );
 target!(
     AudioModificationId,
     ModificationTime,
     Modification,
     modifications,
-    "audio modification"
+    "audio modification",
+    |(_, modification)| modification.meta.deactivated
 );
 target!(
     PlaybackRegionId,
     PlaybackTime,
     Region,
     regions,
-    "playback region"
+    "playback region",
+    // A region has no deactivation; its modification has none while the region exists.
+    |_| false
 );
 
 /// A UTF-8 name out of a foreign struct, bounded: the plug-in's pointer is valid as long as the struct.
@@ -561,6 +569,25 @@ impl Record {
         })
     }
 
+    /// [`content_ref`](Self::content_ref) of an object whose content may be read: not one deactivated for the
+    /// undo history (`ARAInterface.h`, `deactivateAudioSourceForUndoHistory` and
+    /// `deactivateAudioModificationForUndoHistory`).
+    pub(crate) fn readable_ref<T: ContentTarget>(
+        &self,
+        call: &'static str,
+        target: T,
+    ) -> Result<usize, Error> {
+        let plugin_ref = self.content_ref(call, target)?;
+        if target.deactivated(&self.tables.lock()) {
+            let (what, _) = target.describe();
+            return Err(Error::invalid(
+                call,
+                format_args!("the {what} is deactivated for the undo history"),
+            ));
+        }
+        Ok(plugin_ref)
+    }
+
     fn is_content_available(
         &self,
         call: &'static str,
@@ -667,6 +694,7 @@ impl DocumentController {
     /// # Errors
     ///
     /// [`NotFound`](ErrorKind::NotFound) for an object the controller does not hold,
+    /// [`InvalidInput`](ErrorKind::InvalidInput) for a deactivated source or modification,
     /// [`Malformed`](ErrorKind::Malformed) for a grade the header does not list or a plug-in with no such
     /// function, [`Panicked`](ErrorKind::Panicked) for a plug-in that panicked.
     pub fn content<E: ContentEvent, T: ContentTarget>(
@@ -677,7 +705,7 @@ impl DocumentController {
         let record = &*self.record;
         record.ensure_open(CALL)?;
         record.ensure_no_readers(CALL)?;
-        let plugin_ref = record.content_ref(CALL, target)?;
+        let plugin_ref = record.readable_ref(CALL, target)?;
         let content = E::TYPE.to_raw();
         if !record.is_content_available(CALL, T::which(), plugin_ref, content)? {
             return Ok(None);
@@ -701,7 +729,8 @@ impl DocumentController {
     /// # Errors
     ///
     /// [`NotFound`](ErrorKind::NotFound) for an object the controller does not hold,
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for a range that is not finite or has a negative duration,
+    /// [`InvalidInput`](ErrorKind::InvalidInput) for a range that is not finite or has a negative duration and
+    /// for a deactivated source or modification,
     /// [`Refused`](ErrorKind::Refused) when the plug-in gave no reader, [`Malformed`](ErrorKind::Malformed)
     /// for an event count that is negative or above 1,048,576 (2^20), [`Busy`](ErrorKind::Busy) while a reader
     /// that was forgotten is open.
@@ -715,7 +744,7 @@ impl DocumentController {
         let record = &*self.record;
         record.ensure_open(CALL)?;
         record.ensure_no_readers(CALL)?;
-        let plugin_ref = record.content_ref(CALL, target)?;
+        let plugin_ref = record.readable_ref(CALL, target)?;
         let range = range_raw(CALL, range)?;
         let reader =
             record.create_content_reader(CALL, T::which(), plugin_ref, E::TYPE.to_raw(), &range)?;
@@ -756,7 +785,8 @@ impl DocumentController {
     ///
     /// # Errors
     ///
-    /// [`NotFound`](ErrorKind::NotFound) for an unknown source.
+    /// [`NotFound`](ErrorKind::NotFound) for an unknown source,
+    /// [`InvalidInput`](ErrorKind::InvalidInput) for a deactivated one.
     pub fn analysis_incomplete<E: ContentEvent>(
         &self,
         source: AudioSourceId,
@@ -765,7 +795,7 @@ impl DocumentController {
         let record = &*self.record;
         record.ensure_open(CALL)?;
         record.ensure_no_readers(CALL)?;
-        let plugin_ref = record.content_ref(CALL, source)?;
+        let plugin_ref = record.readable_ref(CALL, source)?;
         let (c, f) = callback!(record, CALL, isAudioSourceContentAnalysisIncomplete)?;
         // SAFETY: the plug-in's function with its own controller ref and the ref it gave.
         let answer = record.call(CALL, || unsafe {
@@ -814,7 +844,7 @@ impl DocumentController {
     ///
     /// [`InvalidInput`](ErrorKind::InvalidInput) for an empty list or a type the factory does not list in
     /// [`analyzeable_content_types`](crate::FactoryInfo::analyzeable_content_types) (the header: "a non-empty
-    /// subset"), [`NotFound`](ErrorKind::NotFound) for an unknown source.
+    /// subset") and for a deactivated source, [`NotFound`](ErrorKind::NotFound) for an unknown source.
     pub fn request_analysis(
         &mut self,
         source: AudioSourceId,
@@ -834,7 +864,7 @@ impl DocumentController {
                 format_args!("the plug-in does not analyse {missing:?}"),
             ));
         }
-        let plugin_ref = record.content_ref(CALL, source)?;
+        let plugin_ref = record.readable_ref(CALL, source)?;
         let raw: Vec<sys::ARAContentType> = types.iter().map(|ty| ty.to_raw() as _).collect();
         let (c, f) = callback!(record, CALL, requestAudioSourceContentAnalysis)?;
         // SAFETY: the plug-in's function and the ref it gave; the types are valid for the call only, which

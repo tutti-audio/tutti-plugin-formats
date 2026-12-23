@@ -1,9 +1,9 @@
 //! Edit cycles, the model calls and the lifetime rules.
 
 use tutti_ara::{
-    AudioModificationId, AudioModificationProperties, AudioSourceId, ErrorKind, ModificationTime,
-    MusicalContextId, MusicalContextProperties, PlaybackRegionId, PlaybackRegionProperties,
-    PlaybackTime, RegionSequenceId, RegionSequenceProperties, TimeRange,
+    AudioModificationId, AudioModificationProperties, AudioSourceId, ContentTypeId, ErrorKind,
+    ModificationTime, MusicalContextId, MusicalContextProperties, Note, PlaybackRegionId,
+    PlaybackRegionProperties, PlaybackTime, RegionSequenceId, RegionSequenceProperties, TimeRange,
 };
 use tutti_units::Seconds;
 
@@ -741,5 +741,58 @@ fn a_color_outside_zero_to_one_or_nan_is_refused_before_the_plug_in_and_one_insi
     assert_eq!(
         field(&lines("createMusicalContext")[0], "color"),
         "0.25,0.5,1"
+    );
+}
+
+#[test]
+fn nothing_is_read_from_a_deactivated_source_or_modification() {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug);
+    configure(
+        &mut controller,
+        "content source 1 10 1 1 1 -1 0\ncontent modification 1 10 1 1 1 -1 0\n\
+         algorithms 1\nalgorithm 0 auto Automatic\n",
+    );
+    // Confirmed while active: the reader is refused all the same.
+    let of_source = controller.content::<Note, _>(SOURCE).unwrap();
+    let of_modification = controller.content::<Note, _>(MODIFICATION).unwrap();
+    assert!(of_source.is_some() && of_modification.is_some());
+    let mut edit = controller.edit().unwrap();
+    edit.destroy_playback_region(REGION).unwrap();
+    edit.set_audio_modification_deactivated(MODIFICATION, true)
+        .unwrap();
+    edit.set_audio_source_deactivated(SOURCE, true).unwrap();
+    drop(edit);
+    let index = controller
+        .processing_algorithms()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .0;
+    unsafe { ara_test_log_clear() };
+    let refused = [
+        controller.content::<Note, _>(SOURCE).map(|_| ()),
+        controller.content::<Note, _>(MODIFICATION).map(|_| ()),
+        controller
+            .content_reader(of_source.unwrap(), None)
+            .map(|_| ()),
+        controller
+            .content_reader(of_modification.unwrap(), None)
+            .map(|_| ()),
+        controller.analysis_incomplete::<Note>(SOURCE).map(|_| ()),
+        controller.request_analysis(SOURCE, &[ContentTypeId::Notes]),
+        controller.edit().unwrap().request_algorithm(SOURCE, index),
+    ];
+    for result in refused {
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidInput);
+    }
+    let names = names();
+    assert_eq!(
+        names
+            .iter()
+            .filter(|name| !name.ends_with("Editing") && *name != "getProcessingAlgorithmsCount")
+            .collect::<Vec<_>>(),
+        Vec::<&String>::new()
     );
 }
