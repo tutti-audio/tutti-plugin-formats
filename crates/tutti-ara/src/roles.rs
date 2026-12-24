@@ -4,7 +4,6 @@ mod renderer;
 pub use editor_view::{EditorView, ViewSelection};
 pub use renderer::{EditorRenderer, PlaybackRenderer};
 
-use std::any::Any;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -187,7 +186,7 @@ impl Bind {
 
     /// The value the plug-in instance keeps.
     #[cfg(any(feature = "clap", feature = "vst3", test))]
-    pub(crate) fn value(&self) -> Box<dyn Any + Send> {
+    pub(crate) fn value(&self) -> Box<dyn std::any::Any + Send> {
         Box::new(self.instance())
     }
 
