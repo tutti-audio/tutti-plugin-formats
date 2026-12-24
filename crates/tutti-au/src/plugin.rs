@@ -9,7 +9,7 @@ use tutti_buffers::MaxBlock;
 use tutti_units::{SampleRate, Seconds};
 
 use crate::bus::{Buses, Direction, set_rate};
-use crate::component::Component;
+use crate::component::{Component, component_type};
 use crate::error::{Error, Failed};
 use crate::host::{InstanceId, Notify};
 use crate::notices::{Notices, Observation, ParameterEdit};
@@ -163,11 +163,13 @@ impl<S: State> Plugin<S> {
         self.inner.observation.take_edits()
     }
 
-    /// Whether the unit is an instrument or an effect that takes MIDI: a "music device" or "music effect".
+    /// Whether the unit takes MIDI: an instrument, an effect that takes it (Apple's "music device" and "music
+    /// effect") or a MIDI processor.
     #[must_use]
-    pub fn is_music_device_or_effect(&self) -> bool {
+    pub fn takes_midi(&self) -> bool {
         // SAFETY: as in `is_loaded_in_process`.
-        unsafe { self.inner.unit.isMusicDeviceOrEffect() }
+        let is_music = unsafe { self.inner.unit.isMusicDeviceOrEffect() };
+        is_music || self.component().id().kind == component_type::MIDI_PROCESSOR
     }
 
     /// How many MIDI cables the unit takes.

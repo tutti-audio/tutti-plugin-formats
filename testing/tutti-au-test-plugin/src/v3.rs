@@ -10,7 +10,8 @@ use objc2::{AllocAnyThread, ClassType, DefinedClass, define_class, msg_send};
 use objc2_audio_toolbox::{
     AUAudioUnit, AUAudioUnitBus, AUAudioUnitBusArray, AUAudioUnitBusType, AUAudioUnitStatus,
     AudioComponentDescription, AudioComponentInstantiationOptions, AudioUnitRenderActionFlags,
-    kAudioUnitErr_CannotDoInCurrentContext, kAudioUnitErr_FailedInitialization,
+    kAudioComponentErr_InstanceInvalidated, kAudioUnitErr_CannotDoInCurrentContext,
+    kAudioUnitErr_FailedInitialization,
 };
 use objc2_avf_audio::AVAudioFormat;
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp};
@@ -39,6 +40,8 @@ pub enum Variant {
     Silent,
     /// Does not render.
     RenderFails,
+    /// Renders as a unit whose own process ended.
+    Invalidated,
     /// Does not allocate its render resources.
     AllocateFails,
     /// Writes the block's time: channel 0 of output 0 starts with the sample time, then the host time or -1.
@@ -47,13 +50,14 @@ pub enum Variant {
 
 impl Variant {
     /// Every variant.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Plain,
         Self::PullsInPlace,
         Self::PullsInParts,
         Self::OwnMemory,
         Self::Silent,
         Self::RenderFails,
+        Self::Invalidated,
         Self::AllocateFails,
         Self::Time,
     ];
@@ -68,6 +72,7 @@ impl Variant {
             Self::OwnMemory => *b"ownm",
             Self::Silent => *b"sile",
             Self::RenderFails => *b"rend",
+            Self::Invalidated => *b"invl",
             Self::AllocateFails => *b"allo",
             Self::Time => *b"time",
         }
@@ -287,6 +292,9 @@ fn render_block(variant: Variant) -> RcBlock<InternalRender> {
               pull: *mut DynBlock<Pull>| {
             if variant == Variant::RenderFails {
                 return kAudioUnitErr_CannotDoInCurrentContext;
+            }
+            if variant == Variant::Invalidated {
+                return kAudioComponentErr_InstanceInvalidated;
             }
             // SAFETY: the host renders at most `MAX_FRAMES` stereo frames, and its pointers live for the call.
             unsafe {

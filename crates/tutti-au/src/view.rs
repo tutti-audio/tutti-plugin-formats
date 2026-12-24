@@ -167,7 +167,7 @@ impl<S: State> Plugin<S> {
 
 struct Ivars {
     record: Arc<Record>,
-    /// The host is setting the size, so a change is no news.
+    /// The host is changing the frame, so a change is no news.
     is_set_by_host: Cell<bool>,
 }
 
@@ -285,7 +285,7 @@ impl View {
         };
         // SAFETY: the handle's view is alive while the handle is borrowed, and this is the main thread.
         unsafe { parent.as_ref() }.addSubview(&self.view);
-        self.view.setFrameOrigin(NSPoint::ZERO);
+        self.change_frame(|view| view.setFrameOrigin(NSPoint::ZERO));
         Ok(())
     }
 
@@ -312,9 +312,14 @@ impl View {
 
     /// Gives the view another size.
     pub fn set_size(&mut self, size: ViewSize) {
+        self.change_frame(|view| view.setFrameSize(size.into()));
+    }
+
+    /// A change of the frame that is the host's own, so no notice.
+    fn change_frame(&self, change: impl FnOnce(&NSView)) {
         let is_set_by_host = &self.observer.ivars().is_set_by_host;
         is_set_by_host.set(true);
-        self.view.setFrameSize(size.into());
+        change(&self.view);
         is_set_by_host.set(false);
     }
 }

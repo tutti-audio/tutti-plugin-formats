@@ -17,7 +17,8 @@ use objc2_audio_toolbox::{
     AUEventSampleTimeImmediate, AUHostTransportStateFlags, AUParameter, AUParameterNode,
     AUParameterTree, AUValue, AudioComponentDescription, AudioComponentInstantiationOptions,
     AudioUnitParameterOptions, AudioUnitParameterUnit, AudioUnitRenderActionFlags,
-    kAudioComponentInstanceInvalidationNotification, kAudioUnitErr_NoConnection,
+    kAudioComponentInstanceInvalidationNotification, kAudioUnitErr_InvalidElement,
+    kAudioUnitErr_NoConnection,
 };
 use objc2_core_audio_kit::AUAudioUnitViewConfiguration;
 use objc2_core_audio_types::{AudioBufferList, AudioTimeStamp};
@@ -42,6 +43,8 @@ pub const CUTOFF: u64 = 0x1_0000_0001;
 pub const MODE: u64 = 2;
 /// The address of `gain`, from 0 to 1.
 pub const GAIN: u64 = 3;
+/// The MIDI cables of a [`MUSIC_EFFECT`] or [`MIDI_PROCESSOR`], which refuses a message on another.
+const CABLES: u8 = 4;
 
 type Dictionary = NSDictionary<NSString, AnyObject>;
 type EventListBlock = dyn Fn(i64, u8, NonNull<MIDIEventList>) -> i32;
@@ -124,6 +127,8 @@ struct Ivars {
     host: std::rc::Rc<RefCell<HostBlocks>>,
     inputs: OnceCell<Retained<AUAudioUnitBusArray>>,
     outputs: OnceCell<Retained<AUAudioUnitBusArray>>,
+    /// The superclass's block behind a check of the cable.
+    schedule_midi: OnceCell<RcBlock<EventListBlock>>,
     render: OnceCell<RcBlock<InternalRender>>,
     preset: RefCell<Option<Retained<AUAudioUnitPreset>>>,
     user_presets: RefCell<Vec<(Retained<AUAudioUnitPreset>, Retained<Dictionary>)>>,
@@ -232,7 +237,26 @@ define_class!(
 
         #[unsafe(method(virtualMIDICableCount))]
         fn cable_count(&self) -> NSInteger {
-            4
+            CABLES.into()
+        }
+
+        #[unsafe(method(scheduleMIDIEventListBlock))]
+        fn schedule_midi_block(&self) -> *mut DynBlock<EventListBlock> {
+            let block = self.ivars().schedule_midi.get_or_init(|| {
+                // SAFETY: the superclass's property, a block of this type.
+                let schedule = unsafe {
+                    let block: *mut DynBlock<EventListBlock> =
+                        msg_send![super(self), scheduleMIDIEventListBlock];
+                    RcBlock::copy(block).expect("a unit that takes MIDI")
+                };
+                RcBlock::new(move |time: i64, cable: u8, events: NonNull<MIDIEventList>| {
+                    if cable >= CABLES {
+                        return kAudioUnitErr_InvalidElement;
+                    }
+                    schedule.call((time, cable, events))
+                })
+            });
+            RcBlock::as_ptr(block)
         }
 
         #[unsafe(method_id(MIDIOutputNames))]
@@ -480,6 +504,7 @@ impl MusicUnit {
             host,
             inputs: OnceCell::new(),
             outputs: OnceCell::new(),
+            schedule_midi: OnceCell::new(),
             render: OnceCell::from(render),
             preset: RefCell::new(None),
             user_presets: RefCell::new(Vec::new()),

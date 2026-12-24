@@ -366,3 +366,23 @@ fn a_block_with_events_allocates_nothing() {
     assert_eq!(allocations, 0);
     assert_eq!(out.events().len(), 2);
 }
+
+#[test]
+fn a_midi_message_the_unit_does_not_take_is_counted_and_the_block_runs() {
+    let (_plugin, mut processor) = activate(test_unit(MIDI_PROCESSOR));
+    let packet = note_on(60);
+    // The unit has four cables.
+    let events = [4, 0, 9].map(|cable| at(0, MidiEvent { cable, packet }));
+    let mut out = OutEvents::with_capacity(8);
+    let frames = Samples::new(FRAMES);
+    processor
+        .process(
+            Process::new(frames, Frame::new(START as u64))
+                .in_events(Events::new(&events, frames).unwrap())
+                .out_events(&mut out),
+        )
+        .unwrap();
+    assert_eq!(processor.midi_lost(), Losses::refused(2));
+    // The one message it took, and its own.
+    assert_eq!(out.events().len(), 2);
+}

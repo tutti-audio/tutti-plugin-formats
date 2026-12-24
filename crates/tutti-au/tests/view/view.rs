@@ -132,7 +132,9 @@ fn parent() {
     view.set_parent(&first).unwrap();
     let shown = first.0.subviews().firstObject().expect("the view");
     shown.setFrameOrigin(NSPoint::new(30.0, 40.0));
+    let _ = plugin.take_notices();
     view.set_parent(&second).unwrap();
+    assert_eq!(plugin.take_notices(), Notices::empty(), "the host's move");
     assert_eq!(first.0.subviews().len(), 0);
     assert_eq!(second.0.subviews().len(), 1);
     assert_eq!(shown.frame().origin, NSPoint::ZERO);

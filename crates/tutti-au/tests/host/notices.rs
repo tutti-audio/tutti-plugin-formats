@@ -183,7 +183,7 @@ fn a_dropped_plugin_leaves_no_observer_and_frees_its_unit() {
 #[test]
 fn a_units_properties_are_read_and_set() {
     let mut plugin = test_unit(MUSIC_EFFECT);
-    assert!(plugin.is_music_device_or_effect());
+    assert!(plugin.takes_midi());
     assert_eq!(plugin.virtual_midi_cable_count(), 4);
     assert_eq!(plugin.midi_output_names(), ["Out"]);
     assert!(!plugin.supports_mpe());

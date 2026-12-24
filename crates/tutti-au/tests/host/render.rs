@@ -1,6 +1,6 @@
 use tutti_au::tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_au::tutti_units::{Frame, Samples};
-use tutti_au::{AudioBufferMut, ErrorKind, Process, Processor, Status, component_type};
+use tutti_au::{AudioBufferMut, ErrorKind, Notices, Process, Processor, Status, component_type};
 use tutti_au_test_plugin::Variant;
 
 use crate::allocations::count;
@@ -116,6 +116,15 @@ fn a_unit_that_does_not_render_gives_its_status() {
     let error = render(&mut processor, [None, None], FRAMES).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Refused);
     assert_eq!(error.status(), Some(Status::new(-10863)));
+}
+
+#[test]
+fn a_render_that_finds_the_units_process_ended_is_a_notice() {
+    let (plugin, mut processor) = activate(load(Variant::Invalidated));
+    let _ = plugin.take_notices();
+    let error = render(&mut processor, [None, None], FRAMES).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Invalidated);
+    assert_eq!(plugin.take_notices(), Notices::INVALIDATED);
 }
 
 #[test]

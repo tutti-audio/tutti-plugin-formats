@@ -13,12 +13,13 @@ use tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_events::Events;
 use tutti_rt_lock::Mutex;
 use tutti_rt_scope::{ControlDrop, RealtimeScope};
-use tutti_units::{Frame, Samples};
+use tutti_units::{Frame, Losses, Samples};
 
 use crate::buffer_list::{BufferList, buffers};
 use crate::error::{Error, ErrorKind};
 use crate::events::{Event, OutEvents};
 use crate::host_blocks::{Current, HostBlocks, MidiEventListBlock, PullInput, event_list};
+use crate::notices::{Notices, Record};
 use crate::plugin::{Inactive, Plugin};
 use crate::transport::{MusicalContext, TransportState};
 
@@ -180,6 +181,10 @@ pub(crate) struct Rendering {
     input_channels: Box<[ChannelCount]>,
     max_frames: u32,
     offline: bool,
+    /// The MIDI messages the unit did not take.
+    midi_lost: Losses,
+    /// Told when a render finds the unit's process ended.
+    record: Arc<Record>,
 }
 
 // SAFETY: only one thread uses it at a time, the one that holds the slot's lock, and the unit's blocks are made to be
@@ -224,6 +229,8 @@ impl Rendering {
             input_channels,
             max_frames: max_frames.get_u32(),
             offline: plugin.is_rendering_offline(),
+            midi_lost: Losses::ZERO,
+            record: Arc::clone(plugin.observation().record()),
         })
     }
 
@@ -281,9 +288,9 @@ impl Rendering {
         let frames = self.check(&process)?;
         let sample_time = process.sample_time.get() as i64;
         let _realtime = (!self.offline).then(RealtimeScope::enter);
-        let scheduled = process
-            .in_events
-            .map_or(Ok(()), |events| self.schedule(events, sample_time));
+        if let Some(events) = process.in_events {
+            self.schedule(events, sample_time);
+        }
         let time = process.time_stamp();
         let current = Current {
             #[expect(clippy::unnecessary_cast, reason = "the cast changes the lifetime")]
@@ -299,13 +306,18 @@ impl Rendering {
         // SAFETY: the inputs and the event list are borrowed for this whole function, and `&mut self` keeps every
         // other thread out.
         let rendered = unsafe { host.during(current, || self.render_buses(outputs, time, frames)) };
-        rendered.and(scheduled)
+        // The system tells of the end later, and only once the main thread calls the unit.
+        if let Err(error) = &rendered
+            && error.kind() == ErrorKind::Invalidated
+        {
+            self.record.notice(Notices::INVALIDATED);
+        }
+        rendered
     }
 
-    /// Hands the unit the block's events, each at its sample time. The error is of the first message the unit did
-    /// not take; it still gets the others.
-    fn schedule(&self, events: Events<'_, Event>, start: i64) -> Result<(), Error> {
-        let mut scheduled = Ok(());
+    /// Hands the unit the block's events, each at its sample time. A message the unit does not take is counted; it
+    /// still gets the others.
+    fn schedule(&mut self, events: Events<'_, Event>, start: i64) {
         for event in events {
             let time = start.saturating_add_unsigned(event.offset.get() as u64);
             match event.value {
@@ -320,14 +332,12 @@ impl Rendering {
                         let list = event_list(midi.packet);
                         let status = schedule.call((time, midi.cable, NonNull::from(&list)));
                         if status != 0 {
-                            let reason = "process: the unit did not take a MIDI message";
-                            scheduled = scheduled.and(Err(Error::from_code(reason, status)));
+                            self.midi_lost += Losses::refused(1);
                         }
                     }
                 }
             }
         }
-        scheduled
     }
 
     fn render_buses(
@@ -479,8 +489,9 @@ impl Processor {
     /// - [`ErrorKind::InvalidInput`] for a block that does not fit the plugin's buses or the activation; the unit
     ///   is not called.
     /// - [`ErrorKind::Refused`] with the unit's status when it did not render, and what the outputs then hold is not
-    ///   stated; or when it did not take a MIDI message, and then everything else was done.
-    /// - [`ErrorKind::Invalidated`] when the unit's own process ended.
+    ///   stated.
+    /// - [`ErrorKind::Invalidated`] when the unit's own process ended. The plugin then has
+    ///   [`Notices::INVALIDATED`], and the host's [`with_notify`](crate::Host::with_notify) call runs.
     /// - [`ErrorKind::Busy`] and [`ErrorKind::Gone`] when the plugin is being or was deactivated.
     pub fn process(&mut self, mut process: Process<'_, '_, '_>) -> Result<(), Error> {
         // First of all, so that a block that fails leaves no events of the one before.
@@ -488,6 +499,15 @@ impl Processor {
             out.begin(process.frames);
         }
         self.with(|rendering| rendering.render(process))
+    }
+
+    /// The MIDI messages the unit did not take in this activation; none once it ended. The rest of their blocks was
+    /// done.
+    #[must_use]
+    pub fn midi_lost(&self) -> Losses {
+        let slot = self.slot.0.try_lock();
+        slot.and_then(|slot| slot.as_ref().map(|rendering| rendering.midi_lost))
+            .unwrap_or(Losses::ZERO)
     }
 
     /// Clears what the unit remembers of the audio before: delay lines, filters, ringing notes. Call it where the
