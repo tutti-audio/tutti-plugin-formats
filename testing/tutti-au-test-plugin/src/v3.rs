@@ -1,0 +1,381 @@
+use std::cell::{Cell, OnceCell};
+use std::ffi::c_void;
+use std::ptr::{self, NonNull};
+use std::sync::Once;
+
+use block2::{DynBlock, RcBlock};
+use objc2::rc::{Allocated, Retained};
+use objc2::runtime::Bool;
+use objc2::{AllocAnyThread, ClassType, DefinedClass, define_class, msg_send};
+use objc2_audio_toolbox::{
+    AUAudioUnit, AUAudioUnitBus, AUAudioUnitBusArray, AUAudioUnitBusType, AUAudioUnitStatus,
+    AudioComponentDescription, AudioComponentInstantiationOptions, AudioUnitRenderActionFlags,
+    kAudioUnitErr_CannotDoInCurrentContext, kAudioUnitErr_FailedInitialization,
+};
+use objc2_avf_audio::AVAudioFormat;
+use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp};
+use objc2_foundation::{NSArray, NSError, NSString, NSTimeInterval, ns_string};
+
+/// The manufacturer code of every test unit.
+pub const MANUFACTURER: [u8; 4] = *b"tuTT";
+/// The name every variant is registered under.
+pub const NAME: &str = "Tutti: Test";
+/// The version every variant is registered with: 1.2.3.
+pub const VERSION: u32 = 0x0001_0203;
+
+/// What a test unit does. Every variant is an effect with two stereo inputs and two stereo outputs. Output 0 is
+/// twice input 0 plus input 1, and output 1 is input 0, pulled again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Variant {
+    /// Nothing else.
+    Plain,
+    /// Pulls its inputs with no buffers of its own, and overwrites what it is given.
+    PullsInPlace,
+    /// Answers with memory of its own in place of the host's output buffers.
+    OwnMemory,
+    /// Fills its outputs with ones and says they are silent.
+    Silent,
+    /// Does not render.
+    RenderFails,
+    /// Does not allocate its render resources.
+    AllocateFails,
+    /// Writes the block's time: channel 0 of output 0 starts with the sample time, then the host time or -1.
+    Time,
+}
+
+impl Variant {
+    /// Every variant.
+    pub const ALL: [Self; 7] = [
+        Self::Plain,
+        Self::PullsInPlace,
+        Self::OwnMemory,
+        Self::Silent,
+        Self::RenderFails,
+        Self::AllocateFails,
+        Self::Time,
+    ];
+
+    /// The variant's subtype code.
+    #[must_use]
+    pub const fn subtype(self) -> [u8; 4] {
+        match self {
+            Self::Plain => *b"plan",
+            Self::PullsInPlace => *b"inpl",
+            Self::OwnMemory => *b"ownm",
+            Self::Silent => *b"sile",
+            Self::RenderFails => *b"rend",
+            Self::AllocateFails => *b"allo",
+            Self::Time => *b"time",
+        }
+    }
+}
+
+/// Registers every variant in this process, once.
+pub fn register() {
+    static REGISTERED: Once = Once::new();
+    REGISTERED.call_once(|| {
+        for variant in Variant::ALL {
+            // SAFETY: the class is a subclass of `AUAudioUnit`.
+            unsafe {
+                AUAudioUnit::registerSubclass_asComponentDescription_name_version(
+                    TestUnit::class(),
+                    AudioComponentDescription {
+                        componentType: u32::from_be_bytes(*b"aufx"),
+                        componentSubType: u32::from_be_bytes(variant.subtype()),
+                        componentManufacturer: u32::from_be_bytes(MANUFACTURER),
+                        componentFlags: 0,
+                        componentFlagsMask: 0,
+                    },
+                    &NSString::from_str(NAME),
+                    VERSION,
+                );
+            }
+        }
+    });
+}
+
+type Pull = dyn Fn(
+    NonNull<AudioUnitRenderActionFlags>,
+    NonNull<AudioTimeStamp>,
+    u32,
+    isize,
+    NonNull<AudioBufferList>,
+) -> AUAudioUnitStatus;
+
+type InternalRender = dyn Fn(
+    NonNull<AudioUnitRenderActionFlags>,
+    NonNull<AudioTimeStamp>,
+    u32,
+    isize,
+    NonNull<AudioBufferList>,
+    *const c_void,
+    *mut DynBlock<Pull>,
+) -> AUAudioUnitStatus;
+
+struct Ivars {
+    variant: Cell<Variant>,
+    inputs: OnceCell<Retained<AUAudioUnitBusArray>>,
+    outputs: OnceCell<Retained<AUAudioUnitBusArray>>,
+    render: OnceCell<RcBlock<InternalRender>>,
+}
+
+define_class!(
+    // SAFETY: `AUAudioUnit` is made to be subclassed, and `TestUnit` has no `Drop`.
+    #[unsafe(super(AUAudioUnit))]
+    #[name = "TuttiAuTestUnit"]
+    #[ivars = Ivars]
+    struct TestUnit;
+
+    impl TestUnit {
+        #[unsafe(method_id(initWithComponentDescription:options:error:))]
+        fn init(
+            this: Allocated<Self>,
+            description: AudioComponentDescription,
+            options: AudioComponentInstantiationOptions,
+            error: *mut *mut NSError,
+        ) -> Option<Retained<Self>> {
+            Self::new(this, description, options, error)
+        }
+
+        #[unsafe(method_id(inputBusses))]
+        fn input_buses(&self) -> Option<Retained<AUAudioUnitBusArray>> {
+            self.ivars().inputs.get().cloned()
+        }
+
+        #[unsafe(method_id(outputBusses))]
+        fn output_buses(&self) -> Option<Retained<AUAudioUnitBusArray>> {
+            self.ivars().outputs.get().cloned()
+        }
+
+        #[unsafe(method(internalRenderBlock))]
+        fn internal_render_block(&self) -> *mut DynBlock<InternalRender> {
+            self.ivars().render.get().map_or(ptr::null_mut(), RcBlock::as_ptr)
+        }
+
+        #[unsafe(method(latency))]
+        fn latency(&self) -> NSTimeInterval {
+            0.25
+        }
+
+        #[unsafe(method(tailTime))]
+        fn tail_time(&self) -> NSTimeInterval {
+            f64::INFINITY
+        }
+
+        #[unsafe(method(allocateRenderResourcesAndReturnError:))]
+        fn allocate(&self, error: *mut *mut NSError) -> Bool {
+            if self.ivars().variant.get() == Variant::AllocateFails {
+                if !error.is_null() {
+                    // SAFETY: a new error with the code of the failure.
+                    let refused = unsafe {
+                        NSError::errorWithDomain_code_userInfo(
+                            ns_string!("NSOSStatusErrorDomain"),
+                            kAudioUnitErr_FailedInitialization as isize,
+                            None,
+                        )
+                    };
+                    // SAFETY: the caller's place for an autoreleased error.
+                    unsafe { *error = Retained::autorelease_ptr(refused) };
+                }
+                return Bool::NO;
+            }
+            // SAFETY: the superclass's own method, with the caller's error.
+            unsafe { msg_send![super(self), allocateRenderResourcesAndReturnError: error] }
+        }
+    }
+);
+
+impl TestUnit {
+    fn new(
+        this: Allocated<Self>,
+        description: AudioComponentDescription,
+        options: AudioComponentInstantiationOptions,
+        error: *mut *mut NSError,
+    ) -> Option<Retained<Self>> {
+        let variant = Variant::ALL
+            .into_iter()
+            .find(|v| u32::from_be_bytes(v.subtype()) == description.componentSubType)?;
+        let this = this.set_ivars(Ivars {
+            variant: Cell::new(variant),
+            inputs: OnceCell::new(),
+            outputs: OnceCell::new(),
+            render: OnceCell::new(),
+        });
+        // SAFETY: the designated initialiser of the superclass.
+        let this: Option<Retained<Self>> = unsafe {
+            msg_send![super(this), initWithComponentDescription: description, options: options, error: error]
+        };
+        let this = this?;
+        let _ = this
+            .ivars()
+            .inputs
+            .set(this.buses(AUAudioUnitBusType::Input, ["Main", "Side"]));
+        let _ = this
+            .ivars()
+            .outputs
+            .set(this.buses(AUAudioUnitBusType::Output, ["Mix", "Copy"]));
+        let _ = this.ivars().render.set(render_block(variant));
+        Some(this)
+    }
+
+    fn buses(&self, kind: AUAudioUnitBusType, names: [&str; 2]) -> Retained<AUAudioUnitBusArray> {
+        let buses = names.map(|name| {
+            // SAFETY: a standard format of two channels exists, and a bus takes it.
+            unsafe {
+                let format = AVAudioFormat::initStandardFormatWithSampleRate_channels(
+                    AVAudioFormat::alloc(),
+                    44_100.0,
+                    2,
+                )
+                .expect("a stereo format");
+                let bus: Result<Retained<AUAudioUnitBus>, Retained<NSError>> =
+                    msg_send![AUAudioUnitBus::alloc(), initWithFormat: &*format, error: _];
+                let bus = bus.expect("a bus");
+                bus.setName(Some(&NSString::from_str(name)));
+                bus
+            }
+        });
+        // SAFETY: the unit owns the array, which refers back to it without retaining it.
+        unsafe {
+            AUAudioUnitBusArray::initWithAudioUnit_busType_busses(
+                AUAudioUnitBusArray::alloc(),
+                self,
+                kind,
+                &NSArray::from_retained_slice(&buses),
+            )
+        }
+    }
+}
+
+const MAX_FRAMES: usize = 4096;
+
+/// A buffer list of two channels.
+#[repr(C)]
+struct Stereo {
+    count: u32,
+    buffers: [AudioBuffer; 2],
+}
+
+fn render_block(variant: Variant) -> RcBlock<InternalRender> {
+    let memory: Vec<Cell<f32>> = vec![Cell::new(0.0); 6 * MAX_FRAMES];
+    RcBlock::new(
+        move |flags: NonNull<AudioUnitRenderActionFlags>,
+              time: NonNull<AudioTimeStamp>,
+              frames: u32,
+              bus: isize,
+              output: NonNull<AudioBufferList>,
+              _events: *const c_void,
+              pull: *mut DynBlock<Pull>| {
+            if variant == Variant::RenderFails {
+                return kAudioUnitErr_CannotDoInCurrentContext;
+            }
+            // SAFETY: the host renders at most `MAX_FRAMES` stereo frames, and its pointers live for the call.
+            unsafe {
+                render(
+                    variant,
+                    &memory,
+                    flags,
+                    time,
+                    frames,
+                    bus,
+                    output.cast(),
+                    pull,
+                )
+            }
+        },
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the arguments of Apple's render block"
+)]
+unsafe fn render(
+    variant: Variant,
+    memory: &[Cell<f32>],
+    flags: NonNull<AudioUnitRenderActionFlags>,
+    time: NonNull<AudioTimeStamp>,
+    frames: u32,
+    bus: isize,
+    output: NonNull<Stereo>,
+    pull: *mut DynBlock<Pull>,
+) -> AUAudioUnitStatus {
+    let count = frames as usize;
+    let plane = |index: usize| memory[index * MAX_FRAMES].as_ptr();
+    // SAFETY: the caller's.
+    let output = unsafe { &mut *output.as_ptr() };
+    let mut inputs = [[ptr::null_mut::<f32>(); 2]; 2];
+    let pulled = if bus == 0 { 2 } else { 1 };
+    for (index, input) in inputs.iter_mut().enumerate().take(pulled) {
+        let mut list = Stereo {
+            count: 2,
+            buffers: [0, 1].map(|channel| AudioBuffer {
+                mNumberChannels: 1,
+                mDataByteSize: frames * 4,
+                mData: if variant == Variant::PullsInPlace {
+                    ptr::null_mut()
+                } else {
+                    plane(index * 2 + channel).cast()
+                },
+            }),
+        };
+        let mut pull_flags = AudioUnitRenderActionFlags(0);
+        // SAFETY: the host's block, called inside the render call with a list of two planes.
+        let status = unsafe {
+            (*pull).call((
+                NonNull::from(&mut pull_flags),
+                time,
+                frames,
+                index as isize,
+                NonNull::from(&mut list).cast(),
+            ))
+        };
+        if status != 0 {
+            return status;
+        }
+        *input = list.buffers.map(|buffer| buffer.mData.cast());
+    }
+    for channel in 0..2 {
+        if variant == Variant::OwnMemory || output.buffers[channel].mData.is_null() {
+            output.buffers[channel].mData = plane(4 + channel).cast();
+        }
+        let out = output.buffers[channel].mData.cast::<f32>();
+        for frame in 0..count {
+            // SAFETY: every plane holds `count` samples.
+            unsafe {
+                let main = inputs[0][channel].add(frame);
+                let sample = if variant == Variant::Silent {
+                    1.0
+                } else if bus == 0 {
+                    2.0 * *main + *inputs[1][channel].add(frame)
+                } else {
+                    *main
+                };
+                if variant == Variant::PullsInPlace {
+                    *main = 99.0;
+                }
+                *out.add(frame) = sample;
+            }
+        }
+    }
+    if variant == Variant::Silent {
+        // SAFETY: the host's flags, live for the call.
+        unsafe {
+            (*flags.as_ptr()).0 |= AudioUnitRenderActionFlags::UnitRenderAction_OutputIsSilence.0
+        };
+    }
+    if variant == Variant::Time && bus == 0 {
+        // SAFETY: the host's time stamp, live for the call; the block has at least two frames.
+        unsafe {
+            let time = time.as_ref();
+            let out = output.buffers[0].mData.cast::<f32>();
+            *out = time.mSampleTime as f32;
+            *out.add(1) = if time.mFlags.0 & 2 != 0 {
+                time.mHostTime as f32
+            } else {
+                -1.0
+            };
+        }
+    }
+    0
+}

@@ -1,0 +1,223 @@
+use std::fmt;
+use std::marker::PhantomData;
+use std::sync::Arc;
+
+use objc2::rc::{Retained, autoreleasepool};
+use objc2_audio_toolbox::AUAudioUnit;
+use objc2_foundation::{NSNumber, NSObjectNSKeyValueCoding, ns_string};
+use tutti_buffers::MaxBlock;
+use tutti_units::{SampleRate, Seconds};
+
+use crate::bus::{Buses, Direction, set_rate};
+use crate::component::Component;
+use crate::error::{Error, Failed};
+use crate::host::InstanceId;
+use crate::process::{Processor, Rendering, Slot};
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// The state of a [`Plugin`]: [`Inactive`] or [`Active`].
+pub trait State: sealed::Sealed {}
+
+/// A plugin that cannot render: its buses can be changed.
+#[derive(Debug)]
+pub struct Inactive;
+
+/// A plugin with its render resources allocated, whose [`Processor`] renders.
+#[derive(Debug)]
+pub struct Active;
+
+impl sealed::Sealed for Inactive {}
+impl sealed::Sealed for Active {}
+impl State for Inactive {}
+impl State for Active {}
+
+/// The unit, with what the processor shares with it.
+struct Inner {
+    unit: Retained<AUAudioUnit>,
+    id: InstanceId,
+    component: Component,
+    rendering: Option<Arc<Slot>>,
+}
+
+impl Inner {
+    /// Takes the render blocks back from the processor, waiting for a block in flight, and frees the unit's render
+    /// resources.
+    fn deactivate(&mut self) {
+        let Some(slot) = self.rendering.take() else {
+            return;
+        };
+        let rendering = slot.take();
+        // SAFETY: the resources are allocated and no render call runs: the slot was locked by any that did, and
+        // is empty now.
+        unsafe { self.unit.deallocateRenderResources() };
+        drop(rendering);
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        self.deactivate();
+    }
+}
+
+/// An instance of a unit, version 2 or 3 (`AUAudioUnit`), for the main thread.
+///
+/// It is made [`Inactive`]. [`activate`](Self::activate) turns it into a `Plugin<Active>` and the [`Processor`]
+/// that renders; [`deactivate`](Self::deactivate) turns it back. Dropping it deactivates it first, which waits
+/// for a block the processor is rendering.
+pub struct Plugin<S: State = Inactive> {
+    inner: Inner,
+    _state: PhantomData<(S, *const ())>,
+}
+
+impl<S: State> fmt::Debug for Plugin<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Plugin")
+            .field("id", &self.inner.id)
+            .field("component", &self.inner.component)
+            .field("active", &self.inner.rendering.is_some())
+            .finish()
+    }
+}
+
+impl<S: State> Plugin<S> {
+    /// The plugin's number, unique in the process.
+    #[must_use]
+    pub fn id(&self) -> InstanceId {
+        self.inner.id
+    }
+
+    /// The unit this is an instance of.
+    #[must_use]
+    pub fn component(&self) -> Component {
+        self.inner.component
+    }
+
+    /// Whether the unit's code runs in this process. A version 3 unit usually runs in its extension's.
+    #[must_use]
+    pub fn is_loaded_in_process(&self) -> bool {
+        // SAFETY: a property read on the main thread, as `Plugin` is `!Send`.
+        unsafe { self.inner.unit.isLoadedInProcess() }
+    }
+
+    /// The buses that take audio.
+    #[must_use]
+    pub fn input_buses(&self) -> Buses<'_, S> {
+        Buses::new(&self.inner.unit, Direction::Input)
+    }
+
+    /// The buses that give audio.
+    #[must_use]
+    pub fn output_buses(&self) -> Buses<'_, S> {
+        Buses::new(&self.inner.unit, Direction::Output)
+    }
+
+    /// How late the output is, as the unit reports it. A unit may only know it once it is active.
+    #[must_use]
+    pub fn latency(&self) -> Seconds {
+        // SAFETY: as in `is_loaded_in_process`.
+        Seconds::new(unsafe { self.inner.unit.latency() })
+    }
+
+    /// How long the output goes on after the input ends, as the unit reports it; infinite for a unit that may
+    /// never end.
+    #[must_use]
+    pub fn tail_time(&self) -> Seconds {
+        // SAFETY: as in `is_loaded_in_process`.
+        Seconds::new(unsafe { self.inner.unit.tailTime() })
+    }
+
+    /// Whether the unit was told it renders offline.
+    #[must_use]
+    pub fn is_rendering_offline(&self) -> bool {
+        // SAFETY: as in `is_loaded_in_process`.
+        unsafe { self.inner.unit.isRenderingOffline() }
+    }
+}
+
+impl Plugin<Inactive> {
+    pub(crate) fn new(unit: Retained<AUAudioUnit>, id: InstanceId, component: Component) -> Self {
+        Self::wrap(Inner {
+            unit,
+            id,
+            component,
+            rendering: None,
+        })
+    }
+
+    /// Tells the unit whether it will render offline, where it may take longer than real time. Such a unit may
+    /// block and allocate while it renders.
+    pub fn set_rendering_offline(&mut self, offline: bool) {
+        // SAFETY: a property write on the main thread, while the unit does not render.
+        unsafe { self.inner.unit.setRenderingOffline(offline) };
+    }
+
+    /// Prepares the unit to render at `sample_rate`, up to `max_frames` at a time, on every enabled bus.
+    ///
+    /// Every bus is set to the rate and keeps its [channels](crate::Bus::channel_map). The unit renders 32-bit
+    /// audio: no other width exists here.
+    ///
+    /// # Errors
+    ///
+    /// The plugin, still inactive, with an error of kind [`Refused`](crate::ErrorKind::Refused) when the unit
+    /// does not take a bus's format or cannot allocate what it needs, or
+    /// [`Malformed`](crate::ErrorKind::Malformed) when a unit has no way to render.
+    pub fn activate(
+        mut self,
+        sample_rate: SampleRate,
+        max_frames: MaxBlock,
+    ) -> Result<(Plugin<Active>, Processor), Failed> {
+        match autoreleasepool(|_| self.allocate(sample_rate, max_frames)) {
+            Ok(rendering) => {
+                let slot = Arc::new(Slot::new(rendering));
+                self.inner.rendering = Some(Arc::clone(&slot));
+                Ok((Plugin::wrap(self.inner), Processor::new(slot)))
+            }
+            Err(error) => Err(Failed::new(self, error)),
+        }
+    }
+
+    fn allocate(&self, sample_rate: SampleRate, max_frames: MaxBlock) -> Result<Rendering, Error> {
+        let unit = &self.inner.unit;
+        for bus in self.input_buses().iter().chain(self.output_buses().iter()) {
+            set_rate(&bus, sample_rate)?;
+        }
+        // The header gives this property 32 bits, and the system's own class for version 2 units takes 64.
+        // Key-value coding converts the number to what the unit's method takes.
+        // SAFETY: a property write on the main thread, before the resources are allocated; the value is a number.
+        unsafe {
+            unit.setValue_forKey(
+                Some(&NSNumber::new_u32(max_frames.get_u32())),
+                ns_string!("maximumFramesToRender"),
+            );
+        }
+        // The unit's blocks are fetched before its resources are allocated, as the header asks.
+        let rendering = Rendering::new(self, unit, max_frames)?;
+        // SAFETY: the unit has no resources allocated: it is inactive.
+        unsafe { unit.allocateRenderResourcesAndReturnError() }
+            .map_err(|error| Error::from_ns_error("allocate the render resources", &error))?;
+        Ok(rendering)
+    }
+}
+
+impl Plugin<Active> {
+    /// Ends the activation: the [`Processor`] answers [`Gone`](crate::ErrorKind::Gone) from now on. It waits for
+    /// a block the processor is rendering.
+    #[must_use]
+    pub fn deactivate(mut self) -> Plugin<Inactive> {
+        self.inner.deactivate();
+        Plugin::wrap(self.inner)
+    }
+}
+
+impl<S: State> Plugin<S> {
+    fn wrap(inner: Inner) -> Self {
+        Self {
+            inner,
+            _state: PhantomData,
+        }
+    }
+}

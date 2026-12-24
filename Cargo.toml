@@ -2,10 +2,12 @@
 resolver = "3"
 members = [
     "crates/tutti-ara",
+    "crates/tutti-au",
     "crates/tutti-clap",
     "crates/tutti-vst3",
     "testing/tutti-ara-test-plugin",
     "testing/tutti-ara-test-shell",
+    "testing/tutti-au-test-plugin",
     "testing/tutti-clap-test-plugin",
     "testing/tutti-vst3-test-plugin",
 ]
@@ -63,6 +65,14 @@ clap-sys = "0.6"
 tutti-vst3-sys = { git = "https://github.com/tutti-audio/tutti-vst3-sys", rev = "3f3a24bea6405b7ff3a4dc191d1a3847b2b6cafa", version = "0.1.0" }
 # ARA's C ABI: raw bindings generated from the SDK 2.3 headers, pinned by revision of their repository.
 tutti-ara-sys = { git = "https://github.com/tutti-audio/tutti-ara-sys", rev = "90db7c796c09b5d20b1e95f4ff7c8b5d9357d360", version = "0.1.0" }
+# Audio Units on macOS: Apple's frameworks, generated from the SDK's headers.
+block2 = "0.6.2"
+objc2 = "0.6.4"
+objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "block2", "objc2-core-audio-types", "objc2-core-foundation", "AUAudioUnit", "AUComponent", "AudioComponent", "AudioFormat", "AudioUnitProperties"] }
+objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-audio-types", "AVAudioChannelLayout", "AVAudioFormat", "AVAudioTypes"] }
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "objc2", "CoreAudioBaseTypes"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSError", "NSKeyValueCoding", "NSString", "NSValue"] }
 raw-window-handle = { version = "0.6", features = ["std"] }
 # The keys a view is sent: `keyboard-types`, the W3C event shapes every windowing crate speaks.
 keyboard-types = { version = "0.8.3", default-features = false, features = ["std"] }

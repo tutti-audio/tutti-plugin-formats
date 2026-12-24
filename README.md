@@ -8,6 +8,7 @@ audio device).
 |---|---|---|
 | [`tutti-clap`](crates/tutti-clap) | [CLAP](https://github.com/free-audio/clap) 1.2.10 | [docs.rs](https://docs.rs/tutti-clap) |
 | [`tutti-vst3`](crates/tutti-vst3) | VST® 3 (SDK 3.8.0) | [docs.rs](https://docs.rs/tutti-vst3) |
+| [`tutti-au`](crates/tutti-au) | Audio Units, versions 2 and 3, on macOS | [docs.rs](https://docs.rs/tutti-au) |
 | [`tutti-ara`](crates/tutti-ara) | ARA 2.3 (Audio Random Access), over CLAP or VST 3 | [docs.rs](https://docs.rs/tutti-ara) |
 
 VST is a registered trademark of Steinberg Media Technologies GmbH. ARA Audio Random Access is a registered trademark of

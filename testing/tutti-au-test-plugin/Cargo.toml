@@ -1,0 +1,20 @@
+[package]
+name = "tutti-au-test-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Audio Units that tutti-au's tests register in their own process"
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
+objc2.workspace = true
+objc2-audio-toolbox = { workspace = true, features = ["AUAudioUnitImplementation", "AUParameters", "objc2-core-midi"] }
+objc2-avf-audio.workspace = true
+objc2-core-audio-types.workspace = true
+objc2-foundation.workspace = true
