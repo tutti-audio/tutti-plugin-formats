@@ -15,7 +15,7 @@ use objc2_audio_toolbox::{
 };
 use objc2_avf_audio::AVAudioFormat;
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp};
-use objc2_foundation::{NSArray, NSError, NSString, NSTimeInterval, ns_string};
+use objc2_foundation::{NSArray, NSError, NSInteger, NSString, NSTimeInterval, ns_string};
 
 /// The manufacturer code of every test unit.
 pub const MANUFACTURER: [u8; 4] = *b"tuTT";
@@ -36,6 +36,8 @@ pub enum Variant {
     PullsInParts,
     /// Answers with memory of its own in place of the host's output buffers.
     OwnMemory,
+    /// Like [`OwnMemory`](Self::OwnMemory), but it says each buffer is one sample shorter than the block.
+    ShortMemory,
     /// Fills its outputs with ones and says they are silent.
     Silent,
     /// Does not render.
@@ -46,20 +48,24 @@ pub enum Variant {
     AllocateFails,
     /// Writes the block's time: channel 0 of output 0 starts with the sample time, then the host time or -1.
     Time,
+    /// Says it has more MIDI cables each way than a cable number can name.
+    ManyCables,
 }
 
 impl Variant {
     /// Every variant.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Plain,
         Self::PullsInPlace,
         Self::PullsInParts,
         Self::OwnMemory,
+        Self::ShortMemory,
         Self::Silent,
         Self::RenderFails,
         Self::Invalidated,
         Self::AllocateFails,
         Self::Time,
+        Self::ManyCables,
     ];
 
     /// The variant's subtype code.
@@ -70,11 +76,13 @@ impl Variant {
             Self::PullsInPlace => *b"inpl",
             Self::PullsInParts => *b"part",
             Self::OwnMemory => *b"ownm",
+            Self::ShortMemory => *b"shrt",
             Self::Silent => *b"sile",
             Self::RenderFails => *b"rend",
             Self::Invalidated => *b"invl",
             Self::AllocateFails => *b"allo",
             Self::Time => *b"time",
+            Self::ManyCables => *b"cabl",
         }
     }
 }
@@ -171,6 +179,23 @@ define_class!(
         #[unsafe(method(tailTime))]
         fn tail_time(&self) -> NSTimeInterval {
             f64::INFINITY
+        }
+
+        #[unsafe(method(virtualMIDICableCount))]
+        fn cable_count(&self) -> NSInteger {
+            match self.ivars().variant.get() {
+                Variant::ManyCables => NSInteger::MAX,
+                _ => 0,
+            }
+        }
+
+        #[unsafe(method_id(MIDIOutputNames))]
+        fn midi_output_names(&self) -> Retained<NSArray<NSString>> {
+            let count = match self.ivars().variant.get() {
+                Variant::ManyCables => 300,
+                _ => 0,
+            };
+            NSArray::from_retained_slice(&vec![NSString::from_str("out"); count])
         }
 
         #[unsafe(method(allocateRenderResourcesAndReturnError:))]
@@ -377,8 +402,13 @@ unsafe fn render(
         }
     }
     for channel in 0..2 {
-        if variant == Variant::OwnMemory || output.buffers[channel].mData.is_null() {
+        if matches!(variant, Variant::OwnMemory | Variant::ShortMemory)
+            || output.buffers[channel].mData.is_null()
+        {
             output.buffers[channel].mData = plane(4 + channel).cast();
+        }
+        if variant == Variant::ShortMemory {
+            output.buffers[channel].mDataByteSize -= 4;
         }
         let out = output.buffers[channel].mData.cast::<f32>();
         for frame in 0..count {

@@ -22,7 +22,7 @@ The minimum Rust version is in `Cargo.toml` (`rust-version`) and equals the tool
 
 ## Installing
 
-`tutti-clap`, `tutti-vst3` and `tutti-au` are not on crates.io yet: depend on the repository, pinned to a commit.
+`tutti-clap`, `tutti-vst3`, `tutti-au` and `tutti-ara` are not on crates.io yet: depend on the repository, pinned to a commit.
 
 ```toml
 [dependencies]
@@ -32,6 +32,7 @@ tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev 
 tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "<a commit of main>" }
 # `serde` for the plain data types and `moduleinfo` (read a bundle's moduleinfo.json) are cargo features, off by default.
 tutti-au = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "<a commit of main>" } # macOS; `serde` too
+tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "<a commit of main>" }
 ```
 
 - **Rust.** Edition 2024, `rust-version = "1.100"` (the pinned development toolchain, `rust-toolchain.toml`). The
@@ -66,7 +67,7 @@ of its output; `realtime_host` does it on two threads (a main thread that polls 
 parameter change across without allocating, and restarts the plugin when it asks (or when run with `restart`). The `tutti-vst3` examples do the same for a `.vst3`
 bundle or library; its `realtime_host` also carries the plugin editor's own parameter edits to the audio thread.
 Loading a plugin library runs its code: use only libraries you trust. The crate documentation
-(`cargo doc -p tutti-clap --open`, `cargo doc -p tutti-vst3 --open`) has the lifecycle, the threading model, the
+(`cargo doc -p tutti-clap --open`, `cargo doc -p tutti-vst3 --open`, `cargo doc -p tutti-au --open` on macOS) has the lifecycle, the threading model, the
 host-side poll loop and a first host as a runnable example.
 
 ## Testing
@@ -76,6 +77,7 @@ dev-dependency's rlib, so build the plugins' libraries first:
 
 ```bash
 cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-features
+cargo build -p tutti-ara-test-shell --lib --examples
 cargo nextest run --workspace --all-features   # not `cargo test`: nextest isolates each test
 cargo test --workspace --all-features --doc    # nextest does not run doctests
 cargo build --workspace --examples

@@ -1,6 +1,7 @@
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use objc2_foundation::{NSDate, NSRunLoop};
 use tutti_au::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_au::tutti_rt_main_thread::MainThreadMarker;
 use tutti_au::tutti_units::{Frame, SampleRate, Samples};
@@ -123,4 +124,14 @@ pub(crate) fn render(
     let silent = buffers.map(|buffer| buffer.silent);
     let [first, second] = outputs;
     Ok([(first, silent[0]), (second, silent[1])])
+}
+
+/// Turns the run loop until `done`.
+pub(crate) fn turn_until(what: &str, mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(20), "{what}");
+        let soon = NSDate::dateWithTimeIntervalSinceNow(0.05);
+        NSRunLoop::mainRunLoop().runUntilDate(&soon);
+    }
 }

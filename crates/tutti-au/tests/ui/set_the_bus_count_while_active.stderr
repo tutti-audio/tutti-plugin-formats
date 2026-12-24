@@ -1,0 +1,7 @@
+error[E0599]: no method named `set_count` found for struct `Buses<'_, tutti_au::Active>` in the current scope
+ --> tests/ui/set_the_bus_count_while_active.rs:4:34
+  |
+4 |     let _ = plugin.input_buses().set_count(2);
+  |                                  ^^^^^^^^^ method not found in `Buses<'_, tutti_au::Active>`
+  |
+  = note: the method was found for `Buses<'_>`

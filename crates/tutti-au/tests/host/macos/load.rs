@@ -3,12 +3,12 @@ use tutti_au::tutti_buffers::{
 };
 use tutti_au::tutti_units::{SampleRate, Samples, Seconds};
 use tutti_au::{
-    Component, ComponentFlags, ComponentId, ComponentVersion, ErrorKind, FourCc, Status,
+    Component, ComponentFlags, ComponentId, ComponentVersion, ErrorKind, FourCc, Host, Status,
     component_type,
 };
 use tutti_au_test_plugin::{Variant, register};
 
-use super::support::{activate, apple, id_of, instantiate, load};
+use super::support::{activate, apple, id_of, instantiate, load, main_thread, turn_until};
 
 trials!(
     the_registry_lists_a_registered_unit_with_its_name_and_version,
@@ -19,7 +19,30 @@ trials!(
     activation_sets_the_rate_of_each_bus_and_keeps_its_channels,
     a_refused_activation_gives_the_plugin_back_with_the_units_status,
     a_version_2_unit_is_the_same_plugin,
+    midi_cables_are_as_many_as_a_cable_number_can_name,
+    a_panic_of_the_apps_wake_is_counted_and_the_plugin_still_comes,
 );
+
+fn midi_cables_are_as_many_as_a_cable_number_can_name() {
+    let plugin = load(Variant::ManyCables);
+    assert_eq!(plugin.virtual_midi_cable_count(), 256);
+    assert_eq!(plugin.midi_output_names().len(), 256);
+}
+
+fn a_panic_of_the_apps_wake_is_counted_and_the_plugin_still_comes() {
+    register();
+    let host = Host::new(main_thread()).with_notify(|_| panic!("the app's wake"));
+    let component = Component::find(id_of(Variant::Plain)).expect("the unit is registered");
+    let mut instantiation = component.instantiate(&host);
+    let mut answer = None;
+    turn_until("no plugin", || {
+        answer = instantiation.try_take();
+        answer.is_some()
+    });
+    let plugin = answer.expect("an answer").expect("a plugin");
+    // The answer is there before the wake, which another thread may still be in.
+    turn_until("no count", || plugin.counts().panics == 1);
+}
 
 fn the_registry_lists_a_registered_unit_with_its_name_and_version() {
     register();

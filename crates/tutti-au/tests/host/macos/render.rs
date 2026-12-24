@@ -11,6 +11,7 @@ trials!(
     a_unit_that_overwrites_what_it_pulls_does_not_change_the_hosts_input,
     a_unit_that_pulls_a_block_in_parts_gets_all_of_it,
     a_unit_that_answers_with_its_own_memory_is_copied_out,
+    a_buffer_shorter_than_the_block_is_refused,
     an_output_the_unit_calls_silent_is_zero,
     an_input_with_nothing_connected_reads_as_silence,
     the_unit_gets_the_blocks_time,
@@ -53,6 +54,13 @@ fn a_unit_that_pulls_a_block_in_parts_gets_all_of_it() {
 fn a_unit_that_answers_with_its_own_memory_is_copied_out() {
     let (_plugin, mut processor) = activate(load(Variant::OwnMemory));
     assert_mix(&mut processor, FRAMES);
+}
+
+fn a_buffer_shorter_than_the_block_is_refused() {
+    let (_plugin, mut processor) = activate(load(Variant::ShortMemory));
+    let input = ramp(1.0, FRAMES);
+    let error = render(&mut processor, [Some(&input), None], FRAMES).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Malformed);
 }
 
 fn an_output_the_unit_calls_silent_is_zero() {

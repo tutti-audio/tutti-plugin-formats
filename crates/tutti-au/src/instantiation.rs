@@ -27,7 +27,7 @@ pub struct Instantiation {
     id: InstanceId,
     component: Component,
     slot: Arc<Slot>,
-    notify: Option<Notify>,
+    notify: Arc<Notify>,
     /// It belongs to the main thread, as the plugin does.
     _main: PhantomData<*const ()>,
 }
@@ -56,9 +56,10 @@ impl Component {
     pub fn instantiate(&self, host: &Host) -> Instantiation {
         let id = InstanceId::next();
         let slot: Arc<Slot> = Arc::new(Mutex::new_initialized(None));
+        let notify = Arc::new(Notify::new(host.notify.clone(), id));
         let completion = RcBlock::new({
             let slot = Arc::clone(&slot);
-            let notify = host.notify.clone();
+            let notify = Arc::clone(&notify);
             move |unit: *mut AUAudioUnit, error: *mut NSError| {
                 // SAFETY: the system passes a unit or null; it lives for the call and is retained here.
                 let unit = unsafe { Retained::retain(unit) };
@@ -72,9 +73,7 @@ impl Component {
                         "instantiate the unit: the system gave neither a unit nor an error",
                     )),
                 });
-                if let Some(notify) = &notify {
-                    notify(id);
-                }
+                notify.wake();
             }
         });
         // SAFETY: a description from the registry; the block may be called on any thread, as what it holds is
@@ -90,7 +89,7 @@ impl Component {
             id,
             component: *self,
             slot,
-            notify: host.notify.clone(),
+            notify,
             _main: PhantomData,
         }
     }
@@ -117,7 +116,7 @@ impl Instantiation {
                 unit.into_inner(),
                 self.id,
                 self.component,
-                self.notify.clone(),
+                Arc::clone(&self.notify),
             )
         }))
     }

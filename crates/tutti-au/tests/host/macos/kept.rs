@@ -3,18 +3,16 @@
 use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
 
 use objc2::rc::autoreleasepool;
 use objc2_audio_toolbox::{
     kAudioUnitErr_InvalidProperty, kAudioUnitProperty_MaximumFramesPerSlice,
 };
-use objc2_foundation::{NSDate, NSRunLoop};
 use tutti_au::tutti_rt_main_thread::MainThreadMarker;
 use tutti_au::{Component, ComponentId, ErrorKind, FourCc, Host, Inactive, Plugin, Preset};
 use tutti_au_test_plugin::{Extension, MANUFACTURER, V2_EFFECT, Variant, register_extended};
 
-use super::support::{activate, load, test_unit};
+use super::support::{activate, load, test_unit, turn_until};
 
 trials!(
     a_plugin_keeps_one_value_until_it_is_destroyed,
@@ -88,16 +86,6 @@ fn counted_unit() -> ([u8; 4], [u8; 4]) {
         },
     });
     codes
-}
-
-/// Turns the run loop until `done`.
-fn turn_until(what: &str, done: impl Fn() -> bool) {
-    let start = Instant::now();
-    while !done() {
-        assert!(start.elapsed() < Duration::from_secs(20), "{what}");
-        let soon = NSDate::dateWithTimeIntervalSinceNow(0.05);
-        NSRunLoop::mainRunLoop().runUntilDate(&soon);
-    }
 }
 
 /// A unit is closed, and not as it is dropped: the events that were just sent would crash then.

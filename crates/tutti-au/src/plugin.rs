@@ -39,6 +39,18 @@ impl sealed::Sealed for Active {}
 impl State for Inactive {}
 impl State for Active {}
 
+/// How many MIDI cables there can be each way: a cable's number is a `UInt8`.
+const MAX_CABLES: usize = 256;
+
+/// Counts of what went wrong with a plugin: [`Plugin::counts`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Counts {
+    /// The panics of the app's [`Host::with_notify`](crate::Host::with_notify) call. Each ended before it reached
+    /// Apple's code.
+    pub panics: u64,
+}
+
 /// Numbers of channels that go together (one pair of `channelCapabilities`).
 ///
 /// One or more is that many channels, and zero is a side with no buses. A negative number is Apple's own rule: -1 on both sides is any number, the
@@ -157,6 +169,14 @@ impl<S: State> Plugin<S> {
         Seconds::new(unsafe { self.inner.unit.tailTime() })
     }
 
+    /// Counts of what went wrong since the plugin was made. They only grow.
+    #[must_use]
+    pub fn counts(&self) -> Counts {
+        Counts {
+            panics: self.inner.observation.notify_panics(),
+        }
+    }
+
     /// What changed since the last call. The host's [`with_notify`](crate::Host::with_notify) wakes it to look.
     #[must_use]
     pub fn take_notices(&self) -> Notices {
@@ -187,7 +207,9 @@ impl<S: State> Plugin<S> {
     #[must_use]
     pub fn virtual_midi_cable_count(&self) -> usize {
         // SAFETY: as in `is_loaded_in_process`.
-        usize::try_from(unsafe { self.inner.unit.virtualMIDICableCount() }).unwrap_or(0)
+        usize::try_from(unsafe { self.inner.unit.virtualMIDICableCount() })
+            .unwrap_or(0)
+            .min(MAX_CABLES)
     }
 
     /// The names of the unit's MIDI outputs, by cable; empty when it sends no MIDI.
@@ -195,7 +217,11 @@ impl<S: State> Plugin<S> {
     pub fn midi_output_names(&self) -> Vec<String> {
         // SAFETY: as in `is_loaded_in_process`.
         let names = unsafe { self.inner.unit.MIDIOutputNames() };
-        names.iter().map(|name| name.to_string()).collect()
+        names
+            .iter()
+            .take(MAX_CABLES)
+            .map(|name| name.to_string())
+            .collect()
     }
 
     /// Whether the unit takes MIDI Polyphonic Expression.
@@ -267,10 +293,10 @@ impl Plugin<Inactive> {
         unit: Retained<AUAudioUnit>,
         id: InstanceId,
         component: Component,
-        notify: Option<Notify>,
+        notify: Arc<Notify>,
     ) -> Self {
         Self::wrap(Box::new(Inner {
-            observation: Observation::new(&unit, id, notify),
+            observation: Observation::new(&unit, notify),
             id,
             component,
             rendering: None,

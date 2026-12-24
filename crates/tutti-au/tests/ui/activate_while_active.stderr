@@ -1,0 +1,11 @@
+error[E0599]: no method named `activate` found for struct `Plugin<tutti_au::Active>` in the current scope
+ --> tests/ui/activate_while_active.rs:6:20
+  |
+6 |     let _ = plugin.activate(rate, block);
+  |                    ^^^^^^^^
+  |
+help: there is a method `deactivate` with a similar name, but with different arguments
+ --> src/plugin.rs
+  |
+  |     pub fn deactivate(mut self) -> Plugin<Inactive> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

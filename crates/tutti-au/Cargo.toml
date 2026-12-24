@@ -9,8 +9,11 @@ repository.workspace = true
 keywords = ["audio-unit", "audio", "plugin", "host", "macos"]
 categories = ["multimedia::audio", "api-bindings", "os::macos-apis"]
 documentation = "https://docs.rs/tutti-au"
+readme = "README.md"
 
 [package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 default-target = "aarch64-apple-darwin"
 targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
 
@@ -42,6 +45,8 @@ tutti-events.workspace = true
 tutti-music.workspace = true
 tutti-rt-lock.workspace = true
 tutti-rt-main-thread.workspace = true
+tutti-rt-metrics.workspace = true
+tutti-rt-panic.workspace = true
 tutti-rt-scope.workspace = true
 tutti-ump.workspace = true
 tutti-units.workspace = true
@@ -58,6 +63,7 @@ tutti-au-test-plugin = { path = "../../testing/tutti-au-test-plugin" }
 
 [dev-dependencies]
 libtest-mimic.workspace = true
+trybuild.workspace = true
 
 # A unit wants the main thread, which libtest does not give a test.
 [[test]]

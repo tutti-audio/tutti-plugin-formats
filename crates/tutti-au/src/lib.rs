@@ -125,6 +125,14 @@
 //!
 //! [`Processor::process`] never waits. [`Plugin::deactivate`], and dropping an active plugin, wait for the block
 //! the processor is rendering.
+//!
+//! # What is not offered
+//!
+//! - A choice of the process a unit runs in: the system decides, and usually runs a version 3 unit in a process of its own.
+//! - Units that open an audio device: `AUAudioUnit`'s hardware input and output.
+//! - MIDI-CI profiles, message channels and `migrateFromPlugin`.
+//! - The workgroup of a host's own render threads (`renderContextObserver`), for an app that renders on several.
+//! - The MIDI protocol a unit asks for: each message is sent as it is, and the system translates it.
 
 mod buffer_list;
 mod bus;
@@ -157,7 +165,7 @@ pub use host::{Host, InstanceId};
 pub use instantiation::Instantiation;
 pub use notices::{Notices, ParameterEdit, ParameterEditKind};
 pub use parameter::{DisplayScale, Parameter, ParameterFlags, ParameterUnit};
-pub use plugin::{Active, ChannelCapability, Inactive, Plugin, State};
+pub use plugin::{Active, ChannelCapability, Counts, Inactive, Plugin, State};
 pub use preset::Preset;
 pub use process::{AudioBufferMut, Process, Processor};
 pub use transport::{MusicalContext, TransportFlags, TransportState};

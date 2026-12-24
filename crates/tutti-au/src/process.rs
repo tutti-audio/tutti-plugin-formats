@@ -412,11 +412,19 @@ impl Rendering {
         }
         for (channel, plane) in output.planes.iter_mut().enumerate() {
             // SAFETY: `channel` is below the number of buffers `fill` wrote.
-            let from = unsafe { (*buffers(list).add(channel)).mData }.cast::<f32>();
+            let buffer = unsafe { *buffers(list).add(channel) };
+            let from = buffer.mData.cast::<f32>();
             // A unit may answer with memory of its own in place of the buffer it was given.
-            if !from.is_null() && !ptr::eq(from, plane.as_ptr()) {
-                // SAFETY: the unit keeps `frames` samples there until its next render call. They may overlap the
-                // plane, as the unit was given it.
+            if !ptr::eq(from, plane.as_ptr()) {
+                let bytes = frames as usize * size_of::<f32>();
+                if from.is_null() || (buffer.mDataByteSize as usize) < bytes {
+                    return Err(Error::new(
+                        ErrorKind::Malformed,
+                        "process: the unit answered with a buffer shorter than the block",
+                    ));
+                }
+                // SAFETY: the unit says it has `frames` samples there, and keeps them until its next render call. They
+                // may overlap the plane, as the unit was given it.
                 unsafe { ptr::copy(from, plane.as_mut_ptr(), frames as usize) };
             }
         }
@@ -488,11 +496,13 @@ impl Processor {
     ///
     /// - [`ErrorKind::InvalidInput`] for a block that does not fit the plugin's buses or the activation; the unit
     ///   is not called.
-    /// - [`ErrorKind::Refused`] with the unit's status when it did not render, and what the outputs then hold is not
-    ///   stated.
+    /// - [`ErrorKind::Refused`] with the unit's status when it did not render.
+    /// - [`ErrorKind::Malformed`] when the unit answered with a buffer shorter than the block.
     /// - [`ErrorKind::Invalidated`] when the unit's own process ended. The plugin then has
     ///   [`Notices::INVALIDATED`], and the host's [`with_notify`](crate::Host::with_notify) call runs.
     /// - [`ErrorKind::Busy`] and [`ErrorKind::Gone`] when the plugin is being or was deactivated.
+    ///
+    /// What the outputs hold after an error is not stated.
     pub fn process(&mut self, mut process: Process<'_, '_, '_>) -> Result<(), Error> {
         // First of all, so that a block that fails leaves no events of the one before.
         if let Some(out) = &mut process.out_events {

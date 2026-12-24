@@ -22,7 +22,7 @@ use objc2_foundation::{
 use tutti_rt_lock::Mutex;
 
 use crate::events::ParameterAddress;
-use crate::host::{InstanceId, Notify};
+use crate::host::Notify;
 use crate::v2::V2;
 
 bitflags! {
@@ -105,16 +105,14 @@ pub struct ParameterEdit {
 pub(crate) struct Record {
     notices: AtomicU32,
     edits: Mutex<Vec<ParameterEdit>>,
-    id: InstanceId,
-    notify: Option<Notify>,
+    notify: Arc<Notify>,
 }
 
 impl Record {
-    fn new(id: InstanceId, notify: Option<Notify>) -> Self {
+    fn new(notify: Arc<Notify>) -> Self {
         Self {
             notices: AtomicU32::new(0),
             edits: Mutex::new_initialized(Vec::new()),
-            id,
             notify,
         }
     }
@@ -155,9 +153,7 @@ impl Record {
     }
 
     pub(crate) fn wake(&self) {
-        if let Some(notify) = &self.notify {
-            notify(self.id);
-        }
+        self.notify.wake();
     }
 }
 
@@ -250,12 +246,8 @@ pub(crate) struct Observation {
 }
 
 impl Observation {
-    pub(crate) fn new(
-        unit: &Retained<AUAudioUnit>,
-        id: InstanceId,
-        notify: Option<Notify>,
-    ) -> Self {
-        let record = Arc::new(Record::new(id, notify));
+    pub(crate) fn new(unit: &Retained<AUAudioUnit>, notify: Arc<Notify>) -> Self {
+        let record = Arc::new(Record::new(notify));
         let observer = Observer::alloc().set_ivars(Ivars {
             record: Arc::clone(&record),
             unit: Retained::as_ptr(unit),
@@ -320,11 +312,16 @@ impl Observation {
     }
 
     pub(crate) fn take_notices(&self) -> Notices {
+        self.record.notify.free_payloads();
         let notices = Notices::from_bits_retain(self.record.notices.swap(0, Ordering::AcqRel));
         if notices.contains(Notices::PARAMETERS) {
             self.follow_tree();
         }
         notices
+    }
+
+    pub(crate) fn notify_panics(&self) -> u64 {
+        self.record.notify.panics()
     }
 
     pub(crate) fn take_edits(&self) -> Vec<ParameterEdit> {
@@ -350,6 +347,7 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::*;
+    use crate::host::InstanceId;
 
     fn edit(address: u64, kind: ParameterEditKind, value: f32) -> ParameterEdit {
         ParameterEdit {
@@ -360,15 +358,30 @@ mod tests {
         }
     }
 
+    fn record(notify: impl Fn(InstanceId) + Send + Sync + 'static) -> Record {
+        Record::new(Arc::new(Notify::new(
+            Some(Arc::new(notify)),
+            InstanceId::next(),
+        )))
+    }
+
+    #[test]
+    fn a_panic_of_the_apps_wake_ends_there_and_is_counted() {
+        let record = record(|_| panic!("the app's wake"));
+        record.notice(Notices::LATENCY);
+        record.edit(edit(1, ParameterEditKind::Value, 0.1));
+        assert_eq!(record.notify.panics(), 2);
+        assert_eq!(record.take_edits().len(), 1);
+    }
+
     #[test]
     fn a_parameters_values_in_a_row_are_one_edit_and_one_wake() {
         use ParameterEditKind::{Touch, Value};
         let wakes = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&wakes);
-        let notify: Notify = Arc::new(move |_| {
+        let record = record(move |_| {
             counter.fetch_add(1, Ordering::Relaxed);
         });
-        let record = Record::new(InstanceId::next(), Some(notify));
         for (address, kind, value) in [
             (1, Value, 0.1),
             (1, Value, 0.2),
