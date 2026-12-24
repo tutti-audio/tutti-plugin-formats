@@ -30,7 +30,7 @@ impl<S: State> Plugin<S> {
         let component = self.inner.component.as_ref()?;
         let bytes: [std::ffi::c_char; 16] = iid.to_bytes().map(|b| b as std::ffi::c_char);
         let mut obj: *mut std::ffi::c_void = std::ptr::null_mut();
-        let unknown = component.cast::<FUnknown>()?;
+        let unknown = component.as_com_ref().upcast::<FUnknown>();
         // SAFETY: `bytes` is a TUID; `obj` the out-pointer.
         let r = unsafe {
             let ptr = unknown.as_ptr();
@@ -63,20 +63,10 @@ impl<S: State> Plugin<S> {
     /// Calls through it do not count as a use for [`keep_until_destroyed`](Plugin::keep_until_destroyed), which
     /// only the binding's own entry points close.
     ///
-    /// # Panics
-    ///
-    /// Never for a plugin the binding made: its component lives until the plugin is torn down, and every
-    /// COM object answers `queryInterface` for `FUnknown`.
-    ///
     /// [`AudioThread`]: super::audio::AudioThread
     #[must_use]
     pub unsafe fn raw_plugin(&self) -> RawInterface<'_> {
-        let unknown = self
-            .inner
-            .component()
-            .cast::<FUnknown>()
-            .expect("a component is an FUnknown");
-        RawInterface::new(unknown)
+        RawInterface::new(self.inner.component().clone().upcast())
     }
 }
 
