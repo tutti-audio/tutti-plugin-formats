@@ -41,7 +41,7 @@ use crate::port_activation::ActiveFlags;
 pub enum ProcessStatus {
     /// The plugin has more to do: call `process` again.
     Continue,
-    /// The plugin has more to do unless its input is quiet: keep calling while the input is not silent.
+    /// The plugin has more to do unless its output is quiet: keep calling until it is.
     ContinueIfNotQuiet,
     /// The plugin is producing its tail: keep calling until the tail is over (see [`PluginTail`](crate::PluginTail)).
     Tail,
