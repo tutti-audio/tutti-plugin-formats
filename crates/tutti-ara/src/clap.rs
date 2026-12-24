@@ -363,7 +363,7 @@ pub fn bind(
             Error::with_source(
                 ErrorKind::InvalidInput,
                 CALL,
-                "the plug-in cannot take a value to keep (it has already been used)",
+                "the plug-in cannot take a value to keep (it has already been used, or keeps one)",
                 source,
             )
         })?;

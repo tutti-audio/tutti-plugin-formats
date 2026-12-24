@@ -50,7 +50,7 @@ tutti-units.workspace = true
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = ["NSApplication", "NSEvent", "NSGraphics", "NSRunningApplication", "NSWindow"] }
 objc2-core-foundation = { workspace = true, features = ["CFRunLoop", "CFDate"] }
-objc2-foundation = { workspace = true, features = ["NSDate", "NSRunLoop"] }
+objc2-foundation = { workspace = true, features = ["NSDate", "NSOperation", "NSRunLoop", "block2"] }
 raw-window-handle.workspace = true
 serde.workspace = true
 serde_json.workspace = true

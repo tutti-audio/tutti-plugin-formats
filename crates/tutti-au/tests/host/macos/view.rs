@@ -2,9 +2,10 @@ use std::ptr::NonNull;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use block2::RcBlock;
 use objc2_app_kit::NSAutoresizingMaskOptions as Mask;
-use objc2_app_kit::NSView;
-use objc2_foundation::NSPoint;
+use objc2_app_kit::{NSView, NSViewFrameDidChangeNotification};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint};
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WebWindowHandle,
     WindowHandle,
@@ -22,6 +23,7 @@ trials!(
     a_unit_without_a_view_says_so,
     a_view_goes_into_a_window_and_leaves_it_when_dropped,
     a_size_the_unit_asks_for_is_a_notice_and_the_hosts_is_not,
+    a_size_stated_while_the_host_resizes_is_no_notice,
     a_unit_picks_among_the_hosts_places,
     a_dropped_view_frees_its_unit,
 );
@@ -156,6 +158,30 @@ fn a_size_the_unit_asks_for_is_a_notice_and_the_hosts_is_not() {
     assert!(view.can_resize());
     shown.setAutoresizingMask(Mask::ViewNotSizable);
     assert!(!view.can_resize());
+}
+
+/// Else a host that follows the notice with another resize would never end.
+fn a_size_stated_while_the_host_resizes_is_no_notice() {
+    let plugin = test_unit(MUSIC_EFFECT);
+    let mut view = view_of(&plugin);
+    let restate = RcBlock::new(|_: NonNull<NSNotification>| {
+        LastUnit::get().unwrap().resize_view((640.0, 480.0));
+    });
+    // SAFETY: the block is called on this thread, as the frame is changed.
+    let observer = unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(NSViewFrameDidChangeNotification),
+            None,
+            None,
+            &restate,
+        )
+    };
+    let _ = plugin.take_notices();
+    view.set_size(size((500.0, 400.0)));
+    assert_eq!(plugin.take_notices(), Notices::empty());
+    assert_eq!(view.size(), size((500.0, 400.0)));
+    // SAFETY: the observer that was added.
+    unsafe { NSNotificationCenter::defaultCenter().removeObserver(observer.as_ref()) };
 }
 
 fn a_unit_picks_among_the_hosts_places() {

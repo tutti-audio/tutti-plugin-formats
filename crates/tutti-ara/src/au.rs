@@ -244,7 +244,7 @@ pub fn bind(
                 Error::with_source(
                     ErrorKind::InvalidInput,
                     BIND_CALL,
-                    "the unit cannot take a value to keep (it has already been used)",
+                    "the unit cannot take a value to keep (it has already been used, or keeps one)",
                     source,
                 )
             })?;

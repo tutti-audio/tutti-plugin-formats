@@ -168,7 +168,7 @@ impl<S: State> Plugin<S> {
 
 struct Ivars {
     record: Arc<Record>,
-    /// The host is changing the frame, so a change is no news.
+    /// The host is changing the frame, so what changes now is no news.
     is_set_by_host: Cell<bool>,
     /// The unit's preferred size is newer than the size the view has.
     is_preferred_newer: Cell<bool>,
@@ -198,8 +198,11 @@ define_class!(
             _change: Option<&NSDictionary>,
             _context: *mut std::ffi::c_void,
         ) {
-            self.ivars().is_preferred_newer.set(true);
-            self.ivars().record.notice(Notices::VIEW_SIZE);
+            // A unit that states its size anew whenever it is resized asks for nothing.
+            if !self.ivars().is_set_by_host.get() {
+                self.ivars().is_preferred_newer.set(true);
+                self.ivars().record.notice(Notices::VIEW_SIZE);
+            }
         }
     }
 );
