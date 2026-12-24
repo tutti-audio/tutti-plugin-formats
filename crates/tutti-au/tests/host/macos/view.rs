@@ -140,9 +140,18 @@ fn a_size_the_unit_asks_for_is_a_notice_and_the_hosts_is_not() {
     assert_eq!(ViewSize::from(shown.frame().size), size((640.0, 480.0)));
     assert_eq!(plugin.take_notices(), Notices::empty());
 
-    // A unit that changes the view itself.
+    // The unit still prefers what it asked for.
+    view.set_size(size((500.0, 400.0)));
+    assert_eq!(view.size(), size((500.0, 400.0)));
+    assert_eq!(plugin.take_notices(), Notices::empty());
+
+    // A unit, or its window, that changes the view itself.
     shown.setFrameSize(size((200.0, 100.0)).into());
     assert_eq!(plugin.take_notices(), Notices::VIEW_SIZE);
+    assert_eq!(view.size(), size((200.0, 100.0)));
+
+    LastUnit::get().unwrap().resize_view((300.0, 200.0));
+    assert_eq!(view.size(), size((300.0, 200.0)));
 
     assert!(view.can_resize());
     shown.setAutoresizingMask(Mask::ViewNotSizable);

@@ -170,6 +170,8 @@ struct Ivars {
     record: Arc<Record>,
     /// The host is changing the frame, so a change is no news.
     is_set_by_host: Cell<bool>,
+    /// The unit's preferred size is newer than the size the view has.
+    is_preferred_newer: Cell<bool>,
 }
 
 define_class!(
@@ -182,7 +184,10 @@ define_class!(
     impl SizeObserver {
         #[unsafe(method(frameChanged:))]
         fn frame_changed(&self, _: &NSNotification) {
-            self.changed();
+            if !self.ivars().is_set_by_host.get() {
+                self.ivars().is_preferred_newer.set(false);
+                self.ivars().record.notice(Notices::VIEW_SIZE);
+            }
         }
 
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
@@ -193,18 +198,11 @@ define_class!(
             _change: Option<&NSDictionary>,
             _context: *mut std::ffi::c_void,
         ) {
-            self.changed();
-        }
-    }
-);
-
-impl SizeObserver {
-    fn changed(&self) {
-        if !self.ivars().is_set_by_host.get() {
+            self.ivars().is_preferred_newer.set(true);
             self.ivars().record.notice(Notices::VIEW_SIZE);
         }
     }
-}
+);
 
 /// A unit's view, for the main thread. Dropping it takes it out of its window.
 ///
@@ -240,6 +238,7 @@ impl View {
         let observer = SizeObserver::alloc().set_ivars(Ivars {
             record: Arc::clone(record),
             is_set_by_host: Cell::new(false),
+            is_preferred_newer: Cell::new(true),
         });
         // SAFETY: the superclass's initialiser.
         let observer: Retained<SizeObserver> = unsafe { msg_send![super(observer), init] };
@@ -290,12 +289,13 @@ impl View {
         Ok(())
     }
 
-    /// The size the view wants or, when it states none, has. Give it that much room when [`Notices::VIEW_SIZE`] says
-    /// that it changed.
+    /// The size the view has or, when the unit has stated a preferred size since the view last changed, wants. Give it
+    /// that much room when [`Notices::VIEW_SIZE`] says that it changed.
     #[must_use]
     pub fn size(&self) -> ViewSize {
         let preferred = self.controller.preferredContentSize();
-        if preferred.width > 0.0 && preferred.height > 0.0 {
+        let is_newer = self.observer.ivars().is_preferred_newer.get();
+        if is_newer && preferred.width > 0.0 && preferred.height > 0.0 {
             preferred.into()
         } else {
             self.view.frame().size.into()
@@ -314,6 +314,7 @@ impl View {
     /// Gives the view another size.
     pub fn set_size(&mut self, size: ViewSize) {
         self.change_frame(|view| view.setFrameSize(size.into()));
+        self.observer.ivars().is_preferred_newer.set(false);
     }
 
     /// A change of the frame that is the host's own, so no notice.
