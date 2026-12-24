@@ -1,4 +1,6 @@
 //! A safe Rust host binding to Audio Units, versions 2 and 3, on macOS.
+// What follows is dropped with the crate on another system, examples included.
+#![cfg(target_os = "macos")]
 //!
 //! It is for the author of a *host*: it lists the system's units, instantiates them and renders with them. It
 //! mirrors Apple's own design, with Apple's names without their prefixes and Apple's threading rules as types. It
@@ -69,7 +71,6 @@
 //!
 //! [`Processor::process`] never waits. [`Plugin::deactivate`], and dropping an active plugin, wait for the block
 //! the processor is rendering.
-#![cfg(target_os = "macos")]
 
 mod bus;
 mod channel_layout;
