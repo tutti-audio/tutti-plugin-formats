@@ -211,9 +211,21 @@ impl Component {
         self.flags
     }
 
-    /// The unit's full name, by convention `"Manufacturer: Name"`; `None` when the system gives none.
+    /// The unit's name, without its manufacturer; `None` when the system gives none.
     #[must_use]
     pub fn name(&self) -> Option<String> {
+        self.full_name().map(|full| split(&full).1.to_owned())
+    }
+
+    /// The name of who made the unit; `None` when the system gives none.
+    #[must_use]
+    pub fn manufacturer_name(&self) -> Option<String> {
+        let full = self.full_name()?;
+        split(&full).0.map(str::to_owned)
+    }
+
+    /// The name the unit is registered under, by convention `"Manufacturer: Name"`.
+    fn full_name(&self) -> Option<String> {
         let mut name: *const CFString = ptr::null();
         // SAFETY: a component of the registry, and a place for the name.
         let status = unsafe { AudioComponentCopyName(self.raw.as_ptr(), NonNull::from(&mut name)) };
@@ -241,6 +253,18 @@ impl Component {
     }
 }
 
+/// The manufacturer and the name in a unit's full name. One that does not follow the convention is all name.
+fn split(full: &str) -> (Option<&str>, &str) {
+    match full.split_once(':') {
+        Some((manufacturer, name))
+            if !manufacturer.trim().is_empty() && !name.trim().is_empty() =>
+        {
+            (Some(manufacturer.trim()), name.trim())
+        }
+        _ => (None, full.trim()),
+    }
+}
+
 fn empty_description() -> AudioComponentDescription {
     AudioComponentDescription {
         componentType: 0,
@@ -265,4 +289,24 @@ fn find_next(last: AudioComponent, id: ComponentId) -> AudioComponent {
     let mut description = describe(id);
     // SAFETY: `last` is null or the registry's own answer, and the description lives for the call.
     unsafe { AudioComponentFindNext(last, NonNull::from(&mut description)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split;
+
+    #[test]
+    fn a_full_name_is_a_manufacturer_and_a_name() {
+        for (full, manufacturer, name) in [
+            ("Apple: AUDelay", Some("Apple"), "AUDelay"),
+            ("Acme:Verb", Some("Acme"), "Verb"),
+            ("A: B: C", Some("A"), "B: C"),
+            ("AUDelay", None, "AUDelay"),
+            (": AUDelay", None, ": AUDelay"),
+            ("Apple:", None, "Apple:"),
+            ("", None, ""),
+        ] {
+            assert_eq!(split(full), (manufacturer, name), "{full:?}");
+        }
+    }
 }

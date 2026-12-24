@@ -16,6 +16,7 @@ fn list() {
         let name = component.name().unwrap_or_else(|| "(no name)".to_owned());
         let is_v3 = component.flags().contains(ComponentFlags::IS_V3_AUDIO_UNIT);
         let version = if is_v3 { 3 } else { 2 };
-        println!("{}  v{version}  {name}", component.id());
+        let maker = component.manufacturer_name().unwrap_or_default();
+        println!("{}  v{version}  {name}  {maker}", component.id());
     }
 }

@@ -6,7 +6,7 @@ use tutti_au::{
     Component, ComponentFlags, ComponentId, ComponentVersion, ErrorKind, FourCc, Status,
     component_type,
 };
-use tutti_au_test_plugin::{NAME, Variant, register};
+use tutti_au_test_plugin::{Variant, register};
 
 use crate::support::{activate, apple, id_of, instantiate, load};
 
@@ -17,7 +17,9 @@ fn the_registry_lists_a_registered_unit_with_its_name_and_version() {
     let listed: Vec<_> = Component::all().filter(|c| c.id() == id).collect();
     assert_eq!(listed.len(), 1);
     assert_eq!(Component::find(id), Some(listed[0]));
-    assert_eq!(listed[0].name().as_deref(), Some(NAME));
+    // It is registered as "Tutti: Test".
+    assert_eq!(listed[0].name().as_deref(), Some("Test"));
+    assert_eq!(listed[0].manufacturer_name().as_deref(), Some("Tutti"));
     let version = ComponentVersion {
         major: 1,
         minor: 2,
