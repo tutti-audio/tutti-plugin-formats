@@ -37,9 +37,10 @@ the realtime rules. Beyond the model, it covers content readers and analysis req
 plug-in offers, the licence query for headless use, store and restore of archives (and audio file chunks), head and
 tail time for render threads, and the host's own content for the plug-in to read.
 
-A plug-in reaches its factory through its format: the `clap` and `vst3` cargo features add the public modules `tutti_ara::clap` and `tutti_ara::vst3` (each
-with `factory`, `factories`, `bind` and `playback_renderer`), each over its one format crate (`tutti-clap`, `tutti-vst3`), to find the
-ARA factory of a loaded plug-in or of a library, and bind an instance. The core depends on no format crate. Cargo features, all off by default: `clap`, `vst3` and
+A plug-in reaches its factory through its format: the `clap`, `vst3` and `au` cargo features add the public modules `tutti_ara::clap`,
+`tutti_ara::vst3` and, on macOS, `tutti_ara::au` (each with `factory`, `bind` and `playback_renderer`), each over its one format crate
+(`tutti-clap`, `tutti-vst3`, `tutti-au`), to find the ARA factory of a loaded plug-in and bind an instance. `clap` and `vst3` also list a
+library's `factories`. Audio Units are version 2 ones: ARA reaches a version 3 unit over a message channel, which is not here. The core depends on no format crate. Cargo features, all off by default: `clap`, `vst3`, `au` and
 `serde` (every value
 an app sends to a plug-in it runs in another process).
 

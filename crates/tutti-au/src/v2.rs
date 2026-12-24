@@ -9,7 +9,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_audio_toolbox::{
     AUAudioUnit, AUAudioUnitV2Bridge, AUParameterListenerNotify, AUPreset, AudioUnit,
-    AudioUnitGetParameter, AudioUnitParameter, AudioUnitSetProperty,
+    AudioUnitGetParameter, AudioUnitGetProperty, AudioUnitParameter, AudioUnitSetProperty,
     kAUParameterListener_AnyParameter, kAudioUnitProperty_ClassInfo,
     kAudioUnitProperty_ClassInfoFromDocument, kAudioUnitProperty_PresentPreset,
     kAudioUnitScope_Global,
@@ -112,6 +112,36 @@ impl V2 {
         };
         // SAFETY: no listener is named, so all are told; the unit is live. A failure means that nobody listens.
         unsafe { AUParameterListenerNotify(ptr::null_mut(), ptr::null_mut(), (&any).into()) };
+    }
+
+    /// Asks for a property, with `value` as what the unit reads first and writes to.
+    ///
+    /// # Safety
+    ///
+    /// `T` is the type of the property's value, and `value` is one the unit may read.
+    pub(crate) unsafe fn get<T>(
+        &self,
+        property: u32,
+        value: &mut T,
+        reason: &'static str,
+    ) -> Result<(), Error> {
+        let mut size = size_of::<T>() as u32;
+        // SAFETY: the unit is live, and `value` has room for the size given.
+        let status = unsafe {
+            AudioUnitGetProperty(
+                self.handle,
+                property,
+                kAudioUnitScope_Global,
+                0,
+                NonNull::from(value).cast::<c_void>(),
+                NonNull::from(&mut size),
+            )
+        };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(Error::from_code(reason, status))
+        }
     }
 
     /// # Safety

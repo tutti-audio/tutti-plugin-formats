@@ -91,7 +91,7 @@ impl Doors {
         unsafe { *self.library.get::<T>(name).expect("a door") }
     }
 
-    fn call(&self, name: &[u8]) {
+    pub(crate) fn call(&self, name: &[u8]) {
         self.door::<extern "C" fn()>(name)();
     }
 

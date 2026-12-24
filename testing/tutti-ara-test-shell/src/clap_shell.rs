@@ -108,7 +108,7 @@ static ARA_FACTORY: clap_ara_factory = clap_ara_factory {
 // ---- the ARA plug-in extension ----
 
 /// A copy of the plug-in's `ARAFactory` whose `factoryID` is not the plug-in's own.
-fn mismatched_factory() -> *const ARAFactory {
+pub(crate) fn mismatched_factory() -> *const ARAFactory {
     static COPY: OnceLock<Shared<ARAFactory>> = OnceLock::new();
     // SAFETY: `ara_test_factory` returns a valid factory; the copy is made once.
     let copy = COPY.get_or_init(|| unsafe {

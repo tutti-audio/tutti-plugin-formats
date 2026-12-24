@@ -62,6 +62,7 @@ impl<S: State> Plugin<S> {
     pub fn set_full_state_for_document(&mut self, state: &[u8]) -> Result<(), Error> {
         autoreleasepool(|_| {
             let state = from_bytes(state)?;
+            self.mark_used();
             match V2::new(self.unit()) {
                 Some(v2) => v2.set_state(&state, true),
                 None => {
@@ -92,6 +93,7 @@ impl<S: State> Plugin<S> {
     pub fn set_full_state(&mut self, state: &[u8]) -> Result<(), Error> {
         autoreleasepool(|_| {
             let state = from_bytes(state)?;
+            self.mark_used();
             match V2::new(self.unit()) {
                 Some(v2) => v2.set_state(&state, false),
                 None => {
@@ -183,6 +185,7 @@ impl<S: State> Plugin<S> {
     /// [`ErrorKind::Refused`] with the status of a version 2 unit that did not take it, or when its user's preset
     /// cannot be read. A version 3 unit has no way to say so.
     pub fn set_current_preset(&mut self, preset: &Preset) -> Result<(), Error> {
+        self.mark_used();
         match V2::new(self.unit()) {
             Some(v2) => {
                 // A version 2 unit only notes the number and name of a user's preset, so its state is set first.

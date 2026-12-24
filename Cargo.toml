@@ -84,6 +84,7 @@ keyboard-types = { version = "0.8.3", default-features = false, features = ["std
 # The clock of the run loop: `web_time::Instant`, which is std's on native targets.
 web-time = "1"
 libloading = "0.8"
+libc = "0.2"
 bitflags = "2"
 rgb = { version = "0.8", default-features = false }
 serde = { version = "1", default-features = false, features = ["derive", "std"] }

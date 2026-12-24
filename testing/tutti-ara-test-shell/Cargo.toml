@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "A CLAP and a VST 3 shell around the C99 ARA test plug-in, for tutti-ara's glue tests"
+description = "A CLAP, a VST 3 and an Audio Unit shell around the C99 ARA test plug-in, for tutti-ara's glue tests"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -20,10 +20,14 @@ tutti-ara-test-plugin = { path = "../tutti-ara-test-plugin" }
 clap-sys.workspace = true
 tutti-vst3-sys.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The Audio Unit the shell gives ARA to.
+tutti-au-test-plugin = { path = "../tutti-au-test-plugin" }
+
 [dev-dependencies]
-# The glue tests of `tutti-ara`'s `clap` and `vst3` features live here: this package's own library is the plug-in
+# The glue tests of `tutti-ara`'s `clap`, `vst3` and `au` features live here: this package's own library is the plug-in
 # they load, and cargo builds it for them.
-tutti-ara = { path = "../../crates/tutti-ara", features = ["clap", "vst3"] }
+tutti-ara = { path = "../../crates/tutti-ara", features = ["au", "clap", "vst3"] }
 trybuild.workspace = true
 tutti-buffers.workspace = true
 tutti-units.workspace = true

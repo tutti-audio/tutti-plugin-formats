@@ -85,6 +85,7 @@ fn ids_flags_and_plain_enums_read_back() {
     }
     round(Companion::Clap);
     round(Companion::Vst3);
+    round(Companion::Au);
     round(AssertMode::Count);
     round(AssertMode::Off);
     round(HostContentSubject::MusicalContext(MusicalContextId::new(5)));
@@ -130,6 +131,7 @@ fn properties_read_back_owned_or_borrowed_from_the_bytes() {
     for arrangement in [
         ChannelArrangement::Undefined,
         ChannelArrangement::Vst3(3),
+        ChannelArrangement::CoreAudio((121 << 16) | 6),
         ChannelArrangement::ClapMap(vec![2, 1]),
         ChannelArrangement::ClapAmbisonic(ClapAmbisonic::new(1, 4).unwrap()),
     ] {

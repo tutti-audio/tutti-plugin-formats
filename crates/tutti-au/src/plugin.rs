@@ -1,3 +1,5 @@
+use std::any::Any;
+use std::cell::Cell;
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -10,10 +12,11 @@ use tutti_units::{SampleRate, Seconds};
 
 use crate::bus::{Buses, Direction, set_rate};
 use crate::component::{Component, component_type};
-use crate::error::{Error, Failed};
+use crate::error::{Error, ErrorKind, Failed};
 use crate::host::{InstanceId, Notify};
 use crate::notices::{Notices, Observation, ParameterEdit};
 use crate::process::{Processor, Rendering, Slot};
+use crate::v2::V2;
 
 mod sealed {
     pub trait Sealed {}
@@ -55,6 +58,10 @@ struct Inner {
     component: Component,
     observation: Observation,
     rendering: Option<Arc<Slot>>,
+    /// Whether a call has reached the unit that ends the time for [`Plugin::keep_until_destroyed`].
+    used: Cell<bool>,
+    /// The app's value. Last, as it is dropped after the unit is released.
+    kept: Option<Box<dyn Any + Send>>,
 }
 
 impl Inner {
@@ -264,7 +271,32 @@ impl Plugin<Inactive> {
             id,
             component,
             rendering: None,
+            used: Cell::new(false),
+            kept: None,
         }))
+    }
+
+    /// Keeps `value` until the plugin is destroyed: the app's own value, one per plugin, which the binding never
+    /// looks inside. It is dropped once the binding has released the unit.
+    ///
+    /// Give it before the plugin is used. A plugin is used by the calls that ARA allows only after its bind:
+    /// [`activate`](Self::activate), setting a state or a preset, and [`request_view`](Self::request_view). It is used
+    /// once such a call reaches the unit, also when the unit refuses, and it stays used.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) when the plugin has been used, or keeps a value already.
+    /// `value` is dropped in both cases.
+    pub fn keep_until_destroyed(&mut self, value: Box<dyn Any + Send>) -> Result<(), Error> {
+        let refused = |reason| Err(Error::new(ErrorKind::InvalidInput, reason));
+        if self.inner.used.get() {
+            return refused("keep a value until destroyed: the plugin has already been used");
+        }
+        if self.inner.kept.is_some() {
+            return refused("keep a value until destroyed: the plugin keeps a value already");
+        }
+        self.inner.kept = Some(value);
+        Ok(())
     }
 
     /// Tells the unit whether it will render offline, where it may take longer than real time. Such a unit may
@@ -314,6 +346,7 @@ impl Plugin<Inactive> {
         }
         // The unit's blocks are fetched before its resources are allocated, as the header asks.
         let rendering = Rendering::new(self, unit, max_frames)?;
+        self.mark_used();
         // SAFETY: the unit has no resources allocated: it is inactive.
         unsafe { unit.allocateRenderResourcesAndReturnError() }
             .map_err(|error| Error::from_ns_error("allocate the render resources", &error))?;
@@ -332,6 +365,34 @@ impl Plugin<Active> {
 }
 
 impl<S: State> Plugin<S> {
+    /// Reads a property of a version 2 unit (`AudioUnitGetProperty`), in the global scope, that this crate has no call
+    /// for, such as one a unit's maker defines. `value` goes to the unit as it is, and has its answer after.
+    ///
+    /// # Errors
+    ///
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported) for a version 3 unit, which has no such properties, and for a
+    ///   unit in a process of its own, whose pointers would mean nothing here.
+    /// - [`Refused`](crate::ErrorKind::Refused) with the unit's status, `InvalidProperty` for one it does not have.
+    ///
+    /// # Safety
+    ///
+    /// `T` is the type of the property's value, and what the unit reads from `value` is what the property asks for.
+    pub unsafe fn v2_property<T>(&self, property: u32, value: &mut T) -> Result<(), Error> {
+        let unit = V2::new(self.unit())
+            .filter(|_| self.is_loaded_in_process())
+            .ok_or(Error::new(
+                ErrorKind::Unsupported,
+                "read a property: the unit is not a version 2 unit in this process",
+            ))?;
+        // SAFETY: the caller's.
+        unsafe { unit.get(property, value, "read a property: the unit refused") }
+    }
+
+    /// Notes that a call reaches the unit that ends the time for [`Plugin::keep_until_destroyed`].
+    pub(crate) fn mark_used(&self) {
+        self.inner.used.set(true);
+    }
+
     pub(crate) fn observation(&self) -> &Observation {
         &self.inner.observation
     }

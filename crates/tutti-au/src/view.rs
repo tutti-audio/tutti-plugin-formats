@@ -116,6 +116,7 @@ impl<S: State> Plugin<S> {
     /// Asks the unit for a new view.
     #[must_use]
     pub fn request_view(&self) -> ViewRequest {
+        self.mark_used();
         let slot: Arc<Slot> = Arc::new(Mutex::new_initialized(None));
         let record = Arc::clone(self.observation().record());
         let request = ViewRequest {

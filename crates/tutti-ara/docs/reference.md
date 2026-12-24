@@ -78,7 +78,7 @@ default, because the app alone has the samples.
 
 The header forbids these callbacks on a render thread, and the binding refuses one before any lookup, but
 it can tell a render thread only by a mark: a thread inside a
-[`RealtimeScope`](tutti_rt_scope::RealtimeScope). `tutti-clap` and `tutti-vst3` enter one around every
+[`RealtimeScope`](tutti_rt_scope::RealtimeScope). `tutti-clap`, `tutti-vst3` and `tutti-au` enter one around every
 audio-thread call they make into a plug-in; **a thread the app runs a plug-in's processing on outside the
 bindings must enter a `RealtimeScope` itself**. A callback from an unmarked render thread takes the registry's and the tables' locks (the header allows
 these calls to block, but the plug-in broke the rule and nothing can detect it), and
@@ -230,7 +230,7 @@ but not from more than one thread per reader at the same time". So:
 - a read on a thread inside a realtime scope is answered silence before any lookup, and counted in
   [`realtime_reads`](Counts::realtime_reads) (process-wide: a controller cannot be looked up without a lock) and in
   [`thread_realtime_reads`], from which a host tells the plug-in whose `process` it ran. The header allows a read in
-  offline rendering, where `tutti-clap` and `tutti-vst3` enter no scope;
+  offline rendering, where `tutti-clap`, `tutti-vst3` and `tutti-au` enter no scope;
 - a reader is created only on the model thread; a creation on another is refused and counted in
   [`off_model_thread`](Counts::off_model_thread). The header names the "audio source management" calls and `endEditing`,
   but JUCE plug-ins make their playback renderer's reader as they are activated, so the call is not checked.
@@ -360,7 +360,7 @@ They do not cover the chunk-free table (there is none: the cells are a fixed sli
 
 Plug-in instance roles: what a plug-in instance bound to a document controller does for it.
 
-A format glue (the `clap` and `vst3` modules of the cargo features of those names) binds a plug-in instance to a controller
+A format glue (the `clap`, `vst3` and `au` modules of the cargo features of those names) binds a plug-in instance to a controller
 with the `known` and `assigned` [`Roles`], and gets an [`ExtensionInstance`]: the handle of the instance's role
 interfaces. The binding checks what the plug-in answers (see [`Roles`]) before it gives the handle.
 
@@ -369,7 +369,7 @@ interfaces. The binding checks what the plug-in answers (see [`Roles`]) before i
 * [`PlaybackRenderer`]: which playback regions the instance renders. The calls "must only be made when the
   plug-in is not in render-state" (`ARAInterface.h` line 3484), which is *not active*, so the view holds the
   `&mut` borrow of the plug-in in its not-active type for as long as it lives: `activate` takes the plug-in
-  by value, so it cannot run while a view exists. It is made by the glue's `clap::playback_renderer` or `vst3::playback_renderer` function, which refuses a
+  by value, so it cannot run while a view exists. It is made by the glue's `clap::playback_renderer`, `vst3::playback_renderer` or `au::playback_renderer` function, which refuses a
   plug-in other than the one bound, the companion API included.
 * [`EditorRenderer`] (`ExtensionInstance::editor_renderer`): regions or sequences, "may be called while active"
   (line 3542), so it needs no such borrow. Regions and sequences are not mixed on one instance
@@ -383,8 +383,8 @@ memberships are cleared when the kept value drops, which is when the plug-in ins
 ### Latency
 
 "The plug-in's latency must be read after the bind" (the ARA SDK's documentation, section "Rendering"): the
-latency a plug-in reports before it is bound can differ, so read it with the format's own query (`tutti-clap`
-and `tutti-vst3` say when) after the glue's `bind` and again after the first
+latency a plug-in reports before it is bound can differ, so read it with the format's own query (`tutti-clap`,
+`tutti-vst3` and `tutti-au` say when) after the glue's `bind` and again after the first
 [`add_region`](PlaybackRenderer::add_region) of a playback renderer.
 
 ## Events

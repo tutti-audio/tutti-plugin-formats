@@ -427,6 +427,10 @@ pub enum ChannelArrangement {
     Undefined,
     /// A VST 3 `SpeakerArrangement`.
     Vst3(u64),
+    /// A Core Audio channel layout, for an Audio Unit: its `AudioChannelLayoutTag`, whose low 16 bits are the source's
+    /// number of channels. The two tags that say the layout is in other fields (`UseChannelDescriptions` and
+    /// `UseChannelBitmap`) are refused, as ARA advises against them.
+    CoreAudio(u32),
     /// A CLAP surround channel map: one byte per channel, `channel_count` of them.
     ClapMap(Vec<u8>),
     /// A CLAP ambisonic arrangement (`kARAChannelArrangementCLAPAmbisonicInfo`).

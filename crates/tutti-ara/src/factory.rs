@@ -24,6 +24,8 @@ pub enum Companion {
     Clap,
     /// VST 3.
     Vst3,
+    /// Audio Unit.
+    Au,
 }
 
 /// What keeps a factory's memory valid: the library or the factory object that gave it. Dropped after

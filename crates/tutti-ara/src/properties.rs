@@ -204,6 +204,32 @@ impl<'a> RegionSequenceProperties<'a> {
     }
 }
 
+/// An `AudioChannelLayout` that is only a tag: the tag, the bitmap and the number of descriptions, then the one
+/// description the C struct declares, which the number leaves out.
+type CoreAudioLayout = [u32; 8];
+
+fn core_audio_layout(
+    call: &'static str,
+    tag: u32,
+    channel_count: i32,
+) -> Result<CoreAudioLayout, Error> {
+    /// `kAudioChannelLayoutTag_UseChannelDescriptions` and `kAudioChannelLayoutTag_UseChannelBitmap`.
+    const ELSEWHERE: [u32; 2] = [0, 1 << 16];
+    if ELSEWHERE.contains(&(tag & !0xffff)) {
+        return Err(Error::invalid(
+            call,
+            "the Core Audio layout tag names no layout by itself",
+        ));
+    }
+    if i64::from(tag & 0xffff) != i64::from(channel_count) {
+        return Err(Error::invalid(
+            call,
+            "the Core Audio layout tag is of another number of channels",
+        ));
+    }
+    Ok([tag, 0, 0, 0, 0, 0, 0, 0])
+}
+
 /// The bytes of a CLAP ambisonic arrangement: `clap_ambisonic_config`, two `u32` (see [`ClapAmbisonic`]).
 #[repr(C)]
 struct Ambisonic {
@@ -314,6 +340,12 @@ impl<'a> AudioSourceProperties<'a> {
                 normalization: 0,
             },
         };
+        let layout = match self.channel_arrangement {
+            ChannelArrangement::CoreAudio(tag) => {
+                Some(core_audio_layout(call, tag, channel_count)?)
+            }
+            _ => None,
+        };
         let (data_type, vst3, map): (_, u64, &[u8]) = match &self.channel_arrangement {
             ChannelArrangement::Undefined => (sys::kARAChannelArrangementUndefined, 0, &[]),
             ChannelArrangement::Vst3(speakers) => (
@@ -321,6 +353,9 @@ impl<'a> AudioSourceProperties<'a> {
                 *speakers,
                 &[],
             ),
+            ChannelArrangement::CoreAudio(_) => {
+                (sys::kARAChannelArrangementCoreAudioChannelLayout, 0, &[])
+            }
             ChannelArrangement::ClapMap(map) => {
                 if map.len() != self.channel_count.count() {
                     return Err(Error::invalid(
@@ -337,6 +372,9 @@ impl<'a> AudioSourceProperties<'a> {
         let data: *const std::ffi::c_void = match &self.channel_arrangement {
             ChannelArrangement::Undefined => std::ptr::null(),
             ChannelArrangement::Vst3(_) => std::ptr::from_ref(&vst3).cast(),
+            ChannelArrangement::CoreAudio(_) => layout
+                .as_ref()
+                .map_or(std::ptr::null(), |layout| layout.as_ptr().cast()),
             ChannelArrangement::ClapMap(_) => map.as_ptr().cast(),
             ChannelArrangement::ClapAmbisonic(_) => std::ptr::from_ref(&ambisonic).cast(),
         };

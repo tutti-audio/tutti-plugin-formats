@@ -906,6 +906,7 @@ name = "tutti-ara"
 version = "0.1.0"
 dependencies = [
  "bitflags",
+ "libc",
  "loom",
  "postcard",
  "rgb",
@@ -914,6 +915,7 @@ dependencies = [
  "trybuild",
  "tutti-ara-sys",
  "tutti-ara-test-plugin",
+ "tutti-au",
  "tutti-buffers",
  "tutti-clap",
  "tutti-music",
@@ -949,6 +951,7 @@ dependencies = [
  "tutti-ara",
  "tutti-ara-sys",
  "tutti-ara-test-plugin",
+ "tutti-au-test-plugin",
  "tutti-buffers",
  "tutti-clap",
  "tutti-rt-main-thread",

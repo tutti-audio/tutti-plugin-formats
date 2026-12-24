@@ -3,6 +3,7 @@
 use std::ffi::{c_uint, c_void};
 use std::mem::{size_of, transmute};
 use std::ptr::{self, NonNull};
+use std::sync::OnceLock;
 
 use objc2::ClassType;
 use objc2::rc::Retained;
@@ -23,6 +24,30 @@ use crate::view::{FACTORY, ViewFactory};
 /// parameter 11 are 0.1 and 0.9.
 pub const V2_EFFECT: ([u8; 4], [u8; 4]) = (*b"aumf", *b"two2");
 
+/// What another crate's unit does beside this one's: a unit of [`V2_EFFECT`]'s kind with properties of its own.
+#[derive(Clone, Copy, Debug)]
+pub struct Extension {
+    /// The type and subtype codes it is registered under.
+    pub codes: ([u8; 4], [u8; 4]),
+    /// The size of a property of its own; `None` for one it does not have.
+    pub property_size: fn(property: u32) -> Option<usize>,
+    /// Answers for a property of its own, with a status; the pointer is to the caller's value.
+    pub property: fn(property: u32, value: *mut c_void) -> i32,
+    /// Called at the start of each render.
+    pub render: fn(),
+    /// Called when a unit is closed.
+    pub close: fn(),
+}
+
+static EXTENSION: OnceLock<Extension> = OnceLock::new();
+
+/// Registers the unit with an extension, once in the process.
+pub fn register_extended(extension: Extension) {
+    if EXTENSION.set(extension).is_ok() {
+        register_as(extension.codes);
+    }
+}
+
 /// `kMusicDeviceMIDIEventSelect`.
 const MIDI_EVENT_SELECT: c_uint = 0x0101;
 
@@ -36,12 +61,17 @@ struct Unit {
     presets: [AUPreset; 2],
     format: AudioStreamBasicDescription,
     max_frames: u32,
+    extension: Option<Extension>,
 }
 
 pub(crate) fn register() {
+    register_as(V2_EFFECT);
+}
+
+fn register_as(codes: ([u8; 4], [u8; 4])) {
     let mut description = AudioComponentDescription {
-        componentType: u32::from_be_bytes(V2_EFFECT.0),
-        componentSubType: u32::from_be_bytes(V2_EFFECT.1),
+        componentType: u32::from_be_bytes(codes.0),
+        componentSubType: u32::from_be_bytes(codes.1),
         componentManufacturer: u32::from_be_bytes(MANUFACTURER),
         componentFlags: 0,
         componentFlagsMask: 0,
@@ -58,9 +88,15 @@ pub(crate) fn register() {
 }
 
 unsafe extern "C-unwind" fn make(
-    _: NonNull<AudioComponentDescription>,
+    description: NonNull<AudioComponentDescription>,
 ) -> *mut AudioComponentPlugInInterface {
     reserve();
+    // SAFETY: the system describes the unit it wants.
+    let subtype = unsafe { description.as_ref() }.componentSubType;
+    let extension = EXTENSION
+        .get()
+        .copied()
+        .filter(|extension| u32::from_be_bytes(extension.codes.1) == subtype);
     let names = ["Quiet", "Loud"].map(CFString::from_str);
     let presets = [0, 1].map(|index: usize| AUPreset {
         presetNumber: index as i32,
@@ -89,6 +125,7 @@ unsafe extern "C-unwind" fn make(
             mReserved: 0,
         },
         max_frames: 1156,
+        extension,
     }))
     .cast()
 }
@@ -99,7 +136,10 @@ unsafe extern "C-unwind" fn open(_: NonNull<c_void>, _: AudioComponentInstance) 
 
 unsafe extern "C-unwind" fn close(this: NonNull<c_void>) -> i32 {
     // SAFETY: the box `make` gave, closed once.
-    drop(unsafe { Box::from_raw(this.cast::<Unit>().as_ptr()) });
+    let unit = unsafe { Box::from_raw(this.cast::<Unit>().as_ptr()) };
+    if let Some(extension) = unit.extension {
+        (extension.close)();
+    }
     0
 }
 
@@ -136,7 +176,7 @@ unsafe extern "C-unwind" fn nothing(_: NonNull<Unit>) -> i32 {
 
 #[expect(non_upper_case_globals, reason = "Apple's names")]
 unsafe extern "C-unwind" fn property_info(
-    _: NonNull<Unit>,
+    this: NonNull<Unit>,
     property: u32,
     scope: u32,
     _element: u32,
@@ -161,7 +201,14 @@ unsafe extern "C-unwind" fn property_info(
         kAudioUnitProperty_FactoryPresets => (size_of::<*const c_void>(), false),
         kAudioUnitProperty_PresentPreset => (size_of::<AUPreset>(), true),
         kAudioUnitProperty_CocoaUI => (size_of::<AudioUnitCocoaViewInfo>(), false),
-        _ => return kAudioUnitErr_InvalidProperty,
+        // SAFETY: the unit is live.
+        _ => match unsafe { this.as_ref() }
+            .extension
+            .and_then(|extension| (extension.property_size)(property))
+        {
+            Some(size) => (size, false),
+            None => return kAudioUnitErr_InvalidProperty,
+        },
     };
     // SAFETY: null, or the caller's places.
     unsafe {
@@ -250,7 +297,13 @@ unsafe extern "C-unwind" fn get_property(
                         mCocoaAUViewClass: [class],
                     });
             }
-            _ => {}
+            _ => {
+                if let Some(extension) = unit.extension
+                    && (extension.property_size)(property).is_some()
+                {
+                    return (extension.property)(property, data);
+                }
+            }
         }
     }
     0
@@ -460,15 +513,18 @@ unsafe extern "C-unwind" fn midi_event(
 }
 
 unsafe extern "C-unwind" fn render(
-    _: NonNull<Unit>,
+    this: NonNull<Unit>,
     _flags: *mut AudioUnitRenderActionFlags,
     _time: NonNull<AudioTimeStamp>,
     _bus: u32,
     _frames: u32,
     output: NonNull<AudioBufferList>,
 ) -> i32 {
-    // SAFETY: the caller's list counts its buffers.
+    // SAFETY: the unit is live, and the caller's list counts its buffers.
     unsafe {
+        if let Some(extension) = this.as_ref().extension {
+            (extension.render)();
+        }
         let first =
             (&raw const (*output.as_ptr()).mBuffers).cast::<objc2_core_audio_types::AudioBuffer>();
         for index in 0..(*output.as_ptr()).mNumberBuffers as usize {

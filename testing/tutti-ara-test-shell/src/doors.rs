@@ -15,6 +15,11 @@ use tutti_ara_test_plugin as c;
 /// How the CLAP shell answers the ARA ids: 0 the final and the `_COMPAT` ids, 1 the final ids only, 2 the
 /// `_COMPAT` ids only, 3 no ARA at all, 4 both, with a factory list that names another plug-in only.
 pub(crate) static CLAP_IDS: AtomicI32 = AtomicI32::new(0);
+/// How the Audio Unit shell answers: 0 normal, 1 it has only the bind without roles, 2 it has no ARA property, 3 its
+/// factory property is another maker's (the magic number is not ARA's), 4 its factory is null, 5 it refuses the bind,
+/// 6 its bind answers without the magic number.
+#[cfg(target_os = "macos")]
+pub(crate) static AU_MODE: AtomicI32 = AtomicI32::new(0);
 /// 1: the plug-in's `get_factory` answers a factory whose `factoryID` is not the ARA factory list's.
 pub(crate) static FACTORY_MISMATCH: AtomicI32 = AtomicI32::new(0);
 /// The count the CLAP shell's ARA factory list claims; 0 for its own.
@@ -47,6 +52,8 @@ pub extern "C" fn ara_shell_reset() {
     FACTORY_MISMATCH.store(0, Ordering::SeqCst);
     FACTORY_COUNT.store(0, Ordering::SeqCst);
     VST3_MODE.store(0, Ordering::SeqCst);
+    #[cfg(target_os = "macos")]
+    AU_MODE.store(0, Ordering::SeqCst);
     PROCESS_NOTIFIES.store(0, Ordering::SeqCst);
     PROCESS_READS.store(0, Ordering::SeqCst);
     // SAFETY: the test calls the doors one at a time.
@@ -113,6 +120,20 @@ pub extern "C" fn ara_shell_set_factory_mismatch(on: i32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn ara_shell_set_vst3_mode(mode: i32) {
     VST3_MODE.store(mode, Ordering::SeqCst);
+}
+
+/// The Audio Unit shell's mode (see `AU_MODE`).
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_set_au_mode(mode: i32) {
+    AU_MODE.store(mode, Ordering::SeqCst);
+}
+
+/// Registers the Audio Unit shell in the process: type `aumf`, subtype `araT`, manufacturer `tuTT`.
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ara_shell_register_au() {
+    crate::au_shell::register();
 }
 
 /// How the next binds answer (the C plug-in's `ara_test_set_bind_mode`).

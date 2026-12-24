@@ -5,22 +5,22 @@
 //! that API: it is not made, endorsed or certified by Celemony Software GmbH, and says nothing about whether
 //! software built on it is compatible with ARA plug-ins.
 //!
-//! Every item is named from the crate root except the format glue, which lives in the public modules `clap` and
-//! `vst3` (each behind its feature), the format namespaces, like `std::os::unix`.
+//! Every item is named from the crate root except the format glue, which lives in the public modules `clap`,
+//! `vst3` and `au` (each behind its feature, `au` on macOS alone), the format namespaces, like `std::os::unix`.
 //!
 //! ARA lets a host share its document with a plug-in: the host mirrors its arrangement (musical contexts,
 //! region sequences, audio sources, audio modifications, playback regions) into the plug-in's **document
 //! controller**, answers the plug-in's calls for audio and archives, and binds plug-in instances to the
 //! controller. This crate is the host side of that, in the style of `tutti-clap`. The core modules depend on no
 //! plug-in format crate: where ARA's own header names a companion API ([`Companion`], the
-//! [`ChannelArrangement`] data types, which are `ARAInterface.h`'s) they say so, and how a CLAP or VST 3 plug-in
-//! reaches its factory and is bound is the glue of the `clap` and `vst3` cargo features (the `clap` and `vst3`
-//! modules, each over its one format crate).
+//! [`ChannelArrangement`] data types, which are `ARAInterface.h`'s) they say so, and how a CLAP plug-in, a
+//! VST 3 plug-in or an Audio Unit reaches its factory and is bound is the glue of the `clap`, `vst3` and `au` cargo
+//! features (the modules of those names, each over its one format crate).
 //!
 //! # The path of an app
 //!
-//! 1. The glue gives the [`Factory`] of a loaded plug-in (`clap::factory`, `vst3::factory`, or a library's
-//!    `factories`); the one `unsafe` way to make one is [`Factory::from_raw`].
+//! 1. The glue gives the [`Factory`] of a loaded plug-in (`clap::factory`, `vst3::factory`, `au::factory`, or
+//!    a CLAP or VST 3 library's `factories`); the one `unsafe` way to make one is [`Factory::from_raw`].
 //! 2. [`Factory::initialize`] picks the newest [`Generation`] both sides speak and gives an [`Initialized`].
 //! 3. [`Initialized::create_controller`] makes a [`DocumentController`] from [`HostServices`] and the
 //!    [`DocumentProperties`].
@@ -76,8 +76,8 @@
 //! Every dependency crate whose types the API names is re-exported at the root, so an app gets the revision this
 //! crate was built against: [`tutti_units`] (quantities), [`tutti_music`] (`Note`, `TimeSignature`),
 //! [`tutti_rt_main_thread`] (`MainThreadMarker`), [`tutti_ara_sys`] (the `ARAFactory` of [`Factory::from_raw`]),
-//! [`rgb`] (colors), [`tutti_buffers`] (`ChannelCount`), and `tutti_clap` and `tutti_vst3` with the `clap` and `vst3`
-//! features (the plug-ins the glue binds). [`tutti_rt_scope`] is there for the app's own render threads (below). `bitflags` is not re-exported:
+//! [`rgb`] (colors), [`tutti_buffers`] (`ChannelCount`), and `tutti_clap`, `tutti_vst3` and `tutti_au` with the
+//! `clap`, `vst3` and `au` features (the plug-ins the glue binds). [`tutti_rt_scope`] is there for the app's own render threads (below). `bitflags` is not re-exported:
 //! the flag types it generates are used through their own inherent methods and the standard traits.
 //!
 //! ```
@@ -92,13 +92,14 @@
 //!
 //! # Plug-in instances and realtime threads
 //!
-//! `clap::bind` and `vst3::bind` (the glue) bind a plug-in instance and give an [`ExtensionInstance`] with its [`Roles`]:
+//! `clap::bind`, `vst3::bind` and `au::bind` (the glue) bind a plug-in instance and give an [`ExtensionInstance`] with its [`Roles`]:
 //! the [`PlaybackRenderer`], [`EditorRenderer`] and [`EditorView`] views (see [`Roles`]). A
 //! render thread asks for a region's head and tail time through a [`HeadTailTimes`] handle, which takes no lock
 //! and allocates nothing.
 //!
 //! **The format crates enter a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) around every audio-thread call
-//! they make into a plug-in that renders in real time** (`tutti-clap`'s `AudioThread` and `tutti-vst3`'s). What the scope catches: a
+//! they make into a plug-in that renders in real time** (`tutti-clap`'s `AudioThread`, `tutti-vst3`'s and `tutti-au`'s
+//! `Processor`). What the scope catches: a
 //! `tutti_rt_lock` lock taken inside it and the drop of a `tutti_rt_scope::ControlDrop` both panic in a debug
 //! build, and a host callback checks [`RealtimeScope::is_inside`](tutti_rt_scope::RealtimeScope::is_inside)
 //! before it looks anything up, so the render-thread calls of this crate take no lock. The scope does **not**
@@ -133,7 +134,11 @@ mod playback;
 mod properties;
 mod registry;
 #[cfg_attr(
-    not(any(feature = "clap", feature = "vst3")),
+    not(any(
+        feature = "clap",
+        feature = "vst3",
+        all(feature = "au", target_os = "macos")
+    )),
     allow(
         dead_code,
         reason = "only the format glue modules bind an instance and build a playback renderer"
@@ -146,6 +151,8 @@ mod slot;
 mod table;
 mod value;
 
+#[cfg(all(feature = "au", target_os = "macos"))]
+pub mod au;
 #[cfg(feature = "clap")]
 pub mod clap;
 #[cfg(feature = "vst3")]
@@ -184,6 +191,8 @@ pub use roles::{
     EditorRenderer, EditorView, ExtensionInstance, PlaybackRenderer, Roles, ViewSelection,
 };
 pub use tutti_ara_sys;
+#[cfg(all(feature = "au", target_os = "macos"))]
+pub use tutti_au;
 pub use tutti_buffers;
 #[cfg(feature = "clap")]
 pub use tutti_clap;

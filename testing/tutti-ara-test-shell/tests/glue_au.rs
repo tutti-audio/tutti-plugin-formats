@@ -1,0 +1,308 @@
+//! `tutti_ara::au` against the Audio Unit shell: the factory, the bind and the playback
+//! renderer, with the C99 plug-in behind it logging what the binding sent.
+#![cfg(target_os = "macos")]
+
+mod support;
+
+use std::sync::mpsc;
+use std::time::Duration;
+
+use tutti_ara::au::{bind, factory, playback_renderer};
+use tutti_ara::tutti_au::{
+    AudioBufferMut, Component, ComponentId, FourCc, Host, Inactive, Plugin, Process,
+};
+use tutti_ara::tutti_units::{Frame, SampleRate, Samples};
+use tutti_ara::{
+    Companion, DocumentController, ErrorKind, ExtensionInstance, HostServices, Initialized, Roles,
+};
+use tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
+
+use support::*;
+
+/// The shell in a file of its own, registered with the system in this process.
+struct Rig {
+    _scratch: Scratch,
+    doors: Doors,
+}
+
+impl Rig {
+    fn new() -> Rig {
+        let scratch = Scratch::new("au");
+        let path = scratch.0.join("ara_shell.dylib");
+        std::fs::copy(built_library(), &path).expect("copy the shell");
+        let doors = Doors::open(&path);
+        doors.call(b"ara_shell_register_au\0");
+        Rig {
+            _scratch: scratch,
+            doors,
+        }
+    }
+
+    fn set_mode(&self, mode: i32) {
+        self.doors.set(b"ara_shell_set_au_mode\0", mode);
+    }
+
+    fn plugin(&self) -> Plugin<Inactive> {
+        instantiate(*b"aumf", *b"araT", *b"tuTT")
+    }
+
+    fn init(&self) -> Initialized {
+        initialize(&factory(&self.plugin()).unwrap().expect("the shell has ARA"))
+    }
+}
+
+fn instantiate(kind: [u8; 4], subtype: [u8; 4], manufacturer: [u8; 4]) -> Plugin<Inactive> {
+    let component = Component::find(ComponentId {
+        kind: FourCc::new(kind),
+        subtype: FourCc::new(subtype),
+        manufacturer: FourCc::new(manufacturer),
+    })
+    .expect("the unit is registered");
+    let (wake, woken) = mpsc::channel();
+    let host = Host::new(main()).with_notify(move |_| {
+        let _ = wake.send(());
+    });
+    let mut instantiation = component.instantiate(&host);
+    woken
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the system answers");
+    instantiation
+        .try_take()
+        .expect("an answer after the wake")
+        .expect("a unit")
+}
+
+fn controller_with_model(init: &Initialized) -> DocumentController {
+    let mut controller = controller(init, HostServices::builder(NoAudio).build());
+    build_model(&mut controller);
+    controller
+}
+
+fn bound(
+    rig: &Rig,
+    init: &Initialized,
+    roles: Roles,
+) -> (DocumentController, Plugin<Inactive>, ExtensionInstance) {
+    let controller = controller_with_model(init);
+    let mut plugin = rig.plugin();
+    let bound = bind(&mut plugin, &controller, Roles::all(), roles).expect("bind");
+    (controller, plugin, bound)
+}
+
+fn activate(
+    plugin: Plugin<Inactive>,
+) -> (
+    Plugin<tutti_ara::tutti_au::Active>,
+    tutti_ara::tutti_au::Processor,
+) {
+    let rate = SampleRate::new(48_000.0).unwrap();
+    let block = MaxBlock::new(Samples::new(64)).unwrap();
+    plugin.activate(rate, block).expect("activate")
+}
+
+#[test]
+fn a_unit_gives_its_factory_in_every_state() {
+    let rig = Rig::new();
+    let found = |factory: Option<tutti_ara::Factory>| {
+        let factory = factory.expect("the shell has ARA");
+        assert_eq!(factory.info().factory_id(), FACTORY_ID);
+        assert_eq!(factory.info().companion(), Companion::Au);
+    };
+    let plugin = rig.plugin();
+    found(factory(&plugin).unwrap());
+    let (plugin, _processor) = activate(plugin);
+    found(factory(&plugin).unwrap());
+}
+
+#[test]
+fn a_unit_without_ara_has_no_factory() {
+    let rig = Rig::new();
+    // 2: it has no such property. 3: it has the number for something else.
+    for mode in [2, 3] {
+        rig.set_mode(mode);
+        assert!(factory(&rig.plugin()).unwrap().is_none(), "mode {mode}");
+    }
+    let apples = instantiate(*b"aufx", *b"dely", *b"appl");
+    assert!(factory(&apples).unwrap().is_none());
+}
+
+#[test]
+fn a_null_factory_is_malformed() {
+    let rig = Rig::new();
+    rig.set_mode(4);
+    let error = factory(&rig.plugin()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
+}
+
+#[test]
+fn a_bind_sends_the_roles_and_pins_the_controller_until_the_unit_is_gone() {
+    let rig = Rig::new();
+    let init = rig.init();
+    let controller = controller_with_model(&init);
+    let mut plugin = rig.plugin();
+    rig.doors.clear_log();
+    let assigned = Roles::PLAYBACK_RENDERER | Roles::EDITOR_RENDERER;
+    let bound = bind(&mut plugin, &controller, Roles::all(), assigned).expect("bind");
+    assert_eq!(bound.assigned(), assigned);
+    let log = rig.doors.lines("bind");
+    assert_eq!(log.len(), 1);
+    assert_eq!(
+        (field(&log[0], "known"), field(&log[0], "assigned")),
+        ("7".into(), "3".into())
+    );
+    let busy = controller.close(main()).unwrap_err();
+    assert_eq!(busy.error().kind(), ErrorKind::Busy);
+    let controller = busy.into_inner();
+    drop((bound, plugin));
+    controller
+        .close(main())
+        .expect("the unit released the controller");
+}
+
+#[test]
+fn a_unit_with_only_the_deprecated_bind_gets_all_three_roles() {
+    let rig = Rig::new();
+    let init = rig.init();
+    rig.set_mode(1);
+    let controller = controller_with_model(&init);
+    let mut plugin = rig.plugin();
+    rig.doors.clear_log();
+    let role = Roles::PLAYBACK_RENDERER;
+    let bound = bind(&mut plugin, &controller, role, role).expect("bind");
+    let log = rig.doors.lines("bind");
+    assert_eq!(log.len(), 1);
+    assert_eq!(
+        (field(&log[0], "known"), field(&log[0], "assigned")),
+        ("0".into(), "0".into())
+    );
+    assert_eq!(bound.assigned(), Roles::all());
+}
+
+/// What is refused before the unit is asked to bind leaves it able to be bound.
+#[test]
+fn a_bind_that_cannot_be_is_refused_before_the_unit_is_asked() {
+    let rig = Rig::new();
+    let init = rig.init();
+    let controller = controller_with_model(&init);
+    let mut plugin = rig.plugin();
+    rig.doors.clear_log();
+
+    rig.set_mode(2);
+    let error = bind(&mut plugin, &controller, Roles::all(), Roles::all()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unsupported, "{error}");
+    rig.set_mode(0);
+
+    let error = bind(
+        &mut plugin,
+        &controller,
+        Roles::PLAYBACK_RENDERER,
+        Roles::EDITOR_VIEW,
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+
+    rig.doors.set(b"ara_shell_set_factory_mismatch\0", 1);
+    let error = bind(&mut plugin, &controller, Roles::all(), Roles::all()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
+    rig.doors.set(b"ara_shell_set_factory_mismatch\0", 0);
+
+    assert!(rig.doors.lines("bind").is_empty());
+    let bound = bind(&mut plugin, &controller, Roles::all(), Roles::all()).expect("bind");
+    let again = bind(&mut plugin, &controller, Roles::all(), Roles::all()).unwrap_err();
+    assert_eq!(again.kind(), ErrorKind::InvalidInput, "{again}");
+    assert_eq!(rig.doors.lines("bind").len(), 1);
+    drop((bound, plugin));
+    controller.close(main()).expect("no failed bind holds it");
+}
+
+#[test]
+fn a_unit_that_was_activated_is_not_bound() {
+    let rig = Rig::new();
+    let init = rig.init();
+    let controller = controller_with_model(&init);
+    let (plugin, _processor) = activate(rig.plugin());
+    let mut plugin = plugin.deactivate();
+    let error = bind(&mut plugin, &controller, Roles::all(), Roles::all()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert!(rig.doors.lines("bind").is_empty());
+}
+
+#[test]
+fn an_answer_the_header_forbids_is_refused_and_gives_the_controller_back() {
+    let rig = Rig::new();
+    let init = rig.init();
+    for (unit, extension, kind) in [
+        (0, 1, ErrorKind::Refused),
+        (0, 3, ErrorKind::Malformed),
+        (5, 0, ErrorKind::Refused),
+        (6, 0, ErrorKind::Malformed),
+    ] {
+        let controller = controller_with_model(&init);
+        let mut plugin = rig.plugin();
+        rig.set_mode(unit);
+        rig.doors.set_bind_mode(extension);
+        let role = Roles::PLAYBACK_RENDERER;
+        let error = bind(&mut plugin, &controller, Roles::all(), role).unwrap_err();
+        assert_eq!(error.kind(), kind, "{unit} {extension}: {error}");
+        assert!(
+            controller.close(main()).is_ok(),
+            "{unit} {extension}: the failed bind holds the controller"
+        );
+        rig.set_mode(0);
+        rig.doors.set_bind_mode(0);
+    }
+}
+
+#[test]
+fn a_playback_renderer_adds_and_removes_the_regions_of_its_own_unit() {
+    let rig = Rig::new();
+    let init = rig.init();
+    let (_controller, mut plugin, mut bound) = bound(&rig, &init, Roles::PLAYBACK_RENDERER);
+    rig.doors.clear_log();
+    let error = playback_renderer(&mut bound, &mut rig.plugin()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "another unit's");
+    let mut view = playback_renderer(&mut bound, &mut plugin).expect("the view");
+    view.add_region(REGION).unwrap();
+    view.remove_region(REGION).unwrap();
+    let line = &rig.doors.lines("playbackRenderer.addPlaybackRegion")[0];
+    assert_eq!(field(line, "region"), region_ref(0));
+    assert_eq!(
+        rig.doors
+            .lines("playbackRenderer.removePlaybackRegion")
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_callback_from_inside_a_render_is_a_render_threads() {
+    let rig = Rig::new();
+    let init = rig.init();
+    let mut controller = controller(
+        &init,
+        HostServices::builder(NoAudio).with_model_updates().build(),
+    );
+    build_model(&mut controller);
+    let mut plugin = rig.plugin();
+    for mut bus in plugin.input_buses().iter() {
+        bus.set_enabled(true);
+    }
+    let role = Roles::PLAYBACK_RENDERER;
+    let _bound = bind(&mut plugin, &controller, Roles::all(), role).expect("bind");
+    let (_plugin, mut processor) = activate(plugin);
+    rig.doors.notify_document_data();
+    assert_eq!(controller.counts().wrong_thread_calls, 0);
+    rig.doors.set_process_notifies(true);
+    let input = [0.0; 2 * 64];
+    let mut output = [0.0; 2 * 64];
+    let input = Planes::new(&input, ChannelCount::STEREO).unwrap();
+    let output = PlanesMut::new(&mut output, ChannelCount::STEREO).unwrap();
+    processor
+        .process(
+            Process::new(Samples::new(64), Frame::new(0))
+                .audio_inputs(&[input])
+                .audio_outputs(&mut [AudioBufferMut::from(output)]),
+        )
+        .expect("process");
+    assert_eq!(controller.counts().wrong_thread_calls, 1);
+}

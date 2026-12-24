@@ -393,7 +393,7 @@ static void log_as(const char *what, const void *ref, const ARAAudioSourceProper
     f_size(&l, p, p ? p->structSize : 0);
     emit(&l);
     /* What the arrangement data holds, read as its type says: a VST 3 speaker arrangement (a 64-bit word), a CLAP
-       channel map (one byte per channel) or a CLAP ambisonic configuration (two 32-bit words). */
+       channel map (one byte per channel), a CLAP ambisonic configuration (two 32-bit words) or a Core Audio layout. */
     if (HAS(p, ARAAudioSourceProperties, channelArrangement) && p->channelArrangement) {
         Line d = begin("arrangementData"); f_r(&d, "ref", 1, ref);
         const unsigned char *data = p->channelArrangement;
@@ -406,6 +406,10 @@ static void log_as(const char *what, const void *ref, const ARAAudioSourceProper
         } else if (p->channelArrangementDataType == kARAChannelArrangementCLAPAmbisonicInfo) {
             uint32_t w[2]; memcpy(w, data, sizeof w);
             app(&d, " ambisonic=%u,%u aligned=%d", (unsigned)w[0], (unsigned)w[1], (int)(((uintptr_t)data & 3) == 0));
+        } else if (p->channelArrangementDataType == kARAChannelArrangementCoreAudioChannelLayout) {
+            /* AudioChannelLayout: the tag, the bitmap and the number of descriptions. */
+            uint32_t w[3]; memcpy(w, data, sizeof w);
+            app(&d, " layout=%u,%u,%u aligned=%d", (unsigned)w[0], (unsigned)w[1], (unsigned)w[2], (int)(((uintptr_t)data & 3) == 0));
         }
         emit(&d);
     }

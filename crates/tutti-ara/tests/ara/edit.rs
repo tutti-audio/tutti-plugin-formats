@@ -633,6 +633,43 @@ fn a_clap_ambisonic_arrangement_is_checked_and_reaches_the_plug_in_as_two_words(
 }
 
 #[test]
+fn a_core_audio_layout_reaches_the_plug_in_as_a_tag_that_fits_the_source() {
+    use tutti_ara::ChannelArrangement;
+    // `kAudioChannelLayoutTag_MPEG_5_1_A`: the number 121 above, six channels below.
+    const MPEG_5_1_A: u32 = (121 << 16) | 6;
+    let plug = plug();
+    let init = plug
+        .factory(tutti_ara::Companion::Au)
+        .initialize(
+            plug.main,
+            tutti_ara::Generation::V2_3Final,
+            tutti_ara::AssertMode::Count,
+        )
+        .unwrap();
+    let mut controller = plug.controller(&init, builder().build());
+    let mut edit = controller.edit().unwrap();
+    for (channels, tag) in [
+        // Another number of channels, then the tags that say to look at the descriptions and at the bitmap.
+        (2, MPEG_5_1_A),
+        (6, 6),
+        (6, (1 << 16) | 6),
+    ] {
+        let source = arrangement_source("layout", channels, ChannelArrangement::CoreAudio(tag));
+        let error = edit.create_audio_source(SOURCE, &source).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{tag:#x}: {error}");
+    }
+    assert!(lines("createAudioSource").is_empty());
+    let source = arrangement_source("layout", 6, ChannelArrangement::CoreAudio(MPEG_5_1_A));
+    edit.create_audio_source(SOURCE, &source).unwrap();
+    // `kARAChannelArrangementCoreAudioChannelLayout` is 2.
+    let created = &lines("createAudioSource")[0];
+    assert_eq!(field(created, "arrangementType"), "2");
+    let data = &lines("arrangementData")[0];
+    assert_eq!(field(data, "layout"), format!("{MPEG_5_1_A},0,0"));
+    assert_eq!(field(data, "aligned"), "1");
+}
+
+#[test]
 fn a_channel_arrangement_of_another_companion_api_is_refused_before_the_plug_in() {
     use tutti_ara::{ChannelArrangement, ClapAmbisonic};
     let plug = plug();
@@ -645,6 +682,7 @@ fn a_channel_arrangement_of_another_companion_api_is_refused_before_the_plug_in(
             ChannelArrangement::ClapAmbisonic(ClapAmbisonic::new(1, 1).unwrap()),
         ),
         ("map", ChannelArrangement::ClapMap(vec![0, 1, 2, 3])),
+        ("layout", ChannelArrangement::CoreAudio((108 << 16) | 4)),
     ] {
         let error = edit
             .create_audio_source(SOURCE, &arrangement_source(id, 4, arrangement))

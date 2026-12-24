@@ -72,6 +72,7 @@ fn check_arrangement(
     let ok = match arrangement {
         ChannelArrangement::Undefined => true,
         ChannelArrangement::Vst3(_) => companion == Companion::Vst3,
+        ChannelArrangement::CoreAudio(_) => companion == Companion::Au,
         ChannelArrangement::ClapMap(_) | ChannelArrangement::ClapAmbisonic(_) => {
             companion == Companion::Clap
         }

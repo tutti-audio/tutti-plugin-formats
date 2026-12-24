@@ -177,6 +177,12 @@ impl Bind {
         self.instance.state.call("bind a plug-in instance", body)
     }
 
+    /// The plug-in has only the bind without roles, which gives it every one.
+    #[cfg(all(feature = "au", target_os = "macos"))]
+    pub(crate) fn assign_every_role(&mut self) {
+        self.assigned = Roles::all();
+    }
+
     /// The value the plug-in instance keeps.
     pub(crate) fn value(&self) -> Box<dyn Any + Send> {
         Box::new(Arc::clone(&self.instance))
@@ -390,7 +396,7 @@ unsafe fn read_editor_view(
 }
 
 /// The role interfaces of a plug-in instance bound to a [`DocumentController`], made by the `bind` of the
-/// `clap` or `vst3` module (each behind its feature).
+/// `clap`, `vst3` or `au` module (each behind its feature).
 ///
 /// It is `!Send` (the views call the plug-in on the controller's thread) and holds the instance weakly: once the
 /// plug-in instance is destroyed (its format crate drops the kept value) every role call answers
@@ -401,7 +407,7 @@ unsafe fn read_editor_view(
 pub struct ExtensionInstance {
     instance: Weak<Instance>,
     assigned: Roles,
-    /// The companion API of the plug-in, and its format crate's instance id: the two crates number their
+    /// The companion API of the plug-in, and its format crate's instance id: the format crates number their
     /// instances alike, so the id names a plug-in only within its companion API.
     companion: Companion,
     plugin: u64,
@@ -466,7 +472,11 @@ impl ExtensionInstance {
 /// # Safety
 ///
 /// `given` is null or the `ARAFactory` the plug-in gave, valid for the call.
-#[cfg(any(feature = "clap", feature = "vst3"))]
+#[cfg(any(
+    feature = "clap",
+    feature = "vst3",
+    all(feature = "au", target_os = "macos")
+))]
 pub(crate) unsafe fn check_factory(
     document: &DocumentController,
     given: *const sys::ARAFactory,
