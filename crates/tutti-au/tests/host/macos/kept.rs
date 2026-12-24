@@ -73,7 +73,7 @@ fn the_value_stays_while_anything_uses_the_unit() {
 
 static CLOSED: AtomicUsize = AtomicUsize::new(0);
 
-/// A unit is closed, and not before the events are delivered that were sent as it was dropped, which would crash.
+/// A unit is closed, and not as it is dropped: the events that were just sent would crash then.
 fn a_version_2_unit_is_closed_after_its_last_events() {
     const UNITS: usize = 10;
     let codes = (*b"aumf", *b"clos");

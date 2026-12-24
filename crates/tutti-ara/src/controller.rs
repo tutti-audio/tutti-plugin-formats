@@ -446,7 +446,7 @@ impl DocumentController {
     ///
     /// # Errors
     ///
-    /// The controller back with [`Busy`](ErrorKind::Busy) while a bound plug-in instance lives.
+    /// The controller back with [`Busy`](ErrorKind::Busy) while a bound plug-in instance is kept.
     pub fn close(mut self, main: MainThreadMarker) -> Result<Counts, CloseError> {
         let _ = main;
         if !self.state.lifetime.has_one_holder() {

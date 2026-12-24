@@ -27,6 +27,7 @@ use std::ffi::{CStr, c_void};
 use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::ptr::{self, NonNull};
+use std::sync::Arc;
 
 use tutti_ara_sys as sys;
 use tutti_au::{Inactive, Plugin, State, Status};
@@ -34,7 +35,7 @@ use tutti_au::{Inactive, Plugin, State, Status};
 use crate::controller::DocumentController;
 use crate::error::{Error, ErrorKind};
 use crate::factory::{Companion, Factory};
-use crate::roles::{Bind, ExtensionInstance, PlaybackRenderer, Roles, check_factory};
+use crate::roles::{Bind, ExtensionInstance, Instance, PlaybackRenderer, Roles, check_factory};
 
 /// `kAudioUnitErr_InvalidProperty`: the unit does not have the property.
 const NO_SUCH_PROPERTY: Status = Status::new(-10879);
@@ -179,6 +180,15 @@ impl Drop for Library {
     }
 }
 
+/// What a bound unit keeps. It is dropped when the unit's last user is gone, a moment before the system closes the unit.
+struct BoundUnit(Arc<Instance>);
+
+impl Drop for BoundUnit {
+    fn drop(&mut self) {
+        self.0.take_from_renderers();
+    }
+}
+
 const BIND_CALL: &str = "bind an Audio Unit to a document controller";
 
 /// Binds `plugin` to `document` with the roles `assigned` among the `known` ones, and gives the unit's
@@ -195,8 +205,8 @@ const BIND_CALL: &str = "bind an Audio Unit to a document controller";
 /// cannot be bound again: drop it and load another.
 ///
 /// The controller outlives the use of the unit: [`DocumentController::close`] answers `Busy` until the `Plugin` and every
-/// `Parameter`, `ViewRequest` and `View` of it are dropped. The system closes the unit a little later, maybe after the
-/// controller: a plug-in "must handle both potential destruction orders" (`ARAAudioUnit.h`).
+/// `Parameter`, `ViewRequest` and `View` of it are dropped. Its regions are taken off the
+/// unit then, and the system closes it a little later, maybe after the controller: a plug-in "must handle both potential destruction orders" (`ARAAudioUnit.h`).
 ///
 /// The bind takes the plugin's one place for `Plugin::keep_until_destroyed`, so the app cannot keep a value of its own
 /// with a bound unit.
@@ -229,7 +239,7 @@ pub fn bind(
         let controller = bind.controller_ref()?;
         // Before the unit is asked: a unit that has been used refuses the value, and is not bound.
         plugin
-            .keep_until_destroyed(bind.value())
+            .keep_until_destroyed(Box::new(BoundUnit(bind.instance())))
             .map_err(|source| {
                 Error::with_source(
                     ErrorKind::InvalidInput,

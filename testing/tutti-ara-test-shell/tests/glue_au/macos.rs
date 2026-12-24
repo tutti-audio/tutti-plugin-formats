@@ -27,6 +27,10 @@ pub(crate) fn trials() -> Vec<Trial> {
     };
     [
         (
+            "a_dropped_unit_refers_to_no_region_or_sequence",
+            a_dropped_unit_refers_to_no_region_or_sequence as fn(),
+        ),
+        (
             "a_unit_gives_its_factory_in_every_state",
             a_unit_gives_its_factory_in_every_state as fn(),
         ),
@@ -39,8 +43,8 @@ pub(crate) fn trials() -> Vec<Trial> {
             a_null_factory_is_malformed as fn(),
         ),
         (
-            "a_bind_sends_the_roles_and_pins_the_controller_until_the_unit_is_gone",
-            a_bind_sends_the_roles_and_pins_the_controller_until_the_unit_is_gone as fn(),
+            "a_bind_sends_the_roles_and_pins_the_controller_while_the_unit_is_used",
+            a_bind_sends_the_roles_and_pins_the_controller_while_the_unit_is_used as fn(),
         ),
         (
             "a_unit_with_only_the_deprecated_bind_gets_all_three_roles",
@@ -187,7 +191,7 @@ fn a_null_factory_is_malformed() {
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
 }
 
-fn a_bind_sends_the_roles_and_pins_the_controller_until_the_unit_is_gone() {
+fn a_bind_sends_the_roles_and_pins_the_controller_while_the_unit_is_used() {
     let rig = Rig::new();
     let init = rig.init();
     let controller = controller_with_model(&init);
@@ -358,4 +362,47 @@ fn a_callback_from_inside_a_render_is_a_render_threads() {
         )
         .expect("process");
     assert_eq!(controller.counts().wrong_thread_calls, 1);
+}
+
+/// The unit lives on for a moment after its last user, and the model may change meanwhile.
+fn a_dropped_unit_refers_to_no_region_or_sequence() {
+    let rig = Rig::new();
+    let init = rig.init();
+    let roles = Roles::PLAYBACK_RENDERER | Roles::EDITOR_RENDERER;
+    for with_sequence in [false, true] {
+        let (mut controller, mut plugin, mut bound) = bound(&rig, &init, roles);
+        playback_renderer(&mut bound, &mut plugin)
+            .expect("the view")
+            .add_region(REGION)
+            .unwrap();
+        let mut editor = bound.editor_renderer().expect("the role");
+        if with_sequence {
+            editor.add_sequence(SEQUENCE).unwrap();
+        } else {
+            editor.add_region(REGION).unwrap();
+        }
+        rig.doors.clear_log();
+        drop((bound, plugin));
+        controller
+            .edit()
+            .unwrap()
+            .destroy_playback_region(REGION)
+            .expect("no unit names it");
+        let log = rig.doors.log();
+        let at = |start: &str| {
+            log.iter()
+                .position(|line| line.starts_with(start))
+                .unwrap_or_else(|| panic!("no {start}: {log:?}"))
+        };
+        let destroyed = at("destroyPlaybackRegion");
+        assert!(at("playbackRenderer.removePlaybackRegion") < destroyed);
+        let editors = if with_sequence {
+            "editorRenderer.removeRegionSequence"
+        } else {
+            "editorRenderer.removePlaybackRegion"
+        };
+        assert!(at(editors) < destroyed);
+        assert!(!log.contains(&"note au unit closed".to_owned()), "{log:?}");
+        controller.close(main()).expect("no unit uses it");
+    }
 }

@@ -399,3 +399,69 @@ fn give_back_sequence(instance: &Instance, handle: Handle) {
         }
     }
 }
+
+#[cfg(all(feature = "au", target_os = "macos"))]
+impl Instance {
+    /// Takes every region and sequence off the renderers of a plug-in that is alive and never used again: "The playback
+    /// region must no longer be referred to by any plug-in extension" when it is destroyed (`ARAInterface.h`).
+    ///
+    /// Call it on the model thread, with the plug-in not active.
+    pub(crate) fn take_from_renderers(&self) {
+        const CALL: &str = "take the regions off a plug-in";
+        let Some(extension) = self.extension.get() else {
+            return;
+        };
+        // The refs are read first: the plug-in may call back into the tables.
+        let regions = |list: fn(&Memberships) -> &Vec<Handle>| -> Vec<(Handle, usize)> {
+            let mut tables = self.state.tables.lock();
+            let members = self.members.lock();
+            list(&members)
+                .iter()
+                .filter_map(|&handle| Some((handle, tables.regions.get_mut(handle)?.plugin_ref)))
+                .collect()
+        };
+        if let Some((renderer, table)) = extension.playback
+            && let Some(remove) = { table.removePlaybackRegion }
+        {
+            for (handle, region) in regions(|members| &members.playback) {
+                // SAFETY: as in `PlaybackRenderer::remove_region`; the caller has the plug-in not active.
+                let _ = self.state.call(CALL, || unsafe {
+                    remove(from_raw(renderer), from_raw(region));
+                });
+                give_back_region(self, handle, |members| &mut members.playback);
+            }
+        }
+        let Some((renderer, table)) = extension.editor_renderer else {
+            return;
+        };
+        if let Some(remove) = { table.removePlaybackRegion } {
+            for (handle, region) in regions(|members| &members.editor_regions) {
+                // SAFETY: as in `EditorRenderer::remove_region`.
+                let _ = self.state.call(CALL, || unsafe {
+                    remove(from_raw(renderer), from_raw(region));
+                });
+                give_back_region(self, handle, |members| &mut members.editor_regions);
+            }
+        }
+        if let Some(remove) = { table.removeRegionSequence } {
+            let sequences: Vec<(Handle, usize)> = {
+                let mut tables = self.state.tables.lock();
+                let members = self.members.lock();
+                members
+                    .editor_sequences
+                    .iter()
+                    .filter_map(|&handle| {
+                        Some((handle, tables.sequences.get_mut(handle)?.plugin_ref))
+                    })
+                    .collect()
+            };
+            for (handle, sequence) in sequences {
+                // SAFETY: as in `EditorRenderer::remove_sequence`.
+                let _ = self.state.call(CALL, || unsafe {
+                    remove(from_raw(renderer), from_raw(sequence));
+                });
+                give_back_sequence(self, handle);
+            }
+        }
+    }
+}

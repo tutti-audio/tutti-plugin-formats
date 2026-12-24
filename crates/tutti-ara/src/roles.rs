@@ -59,7 +59,8 @@ struct Memberships {
 
 /// The kept value a plug-in instance keeps: a hold on the controller, the instance's interfaces and the
 /// regions and sequences it names. Dropping it (the glue's format crate does, with the plug-in) clears the
-/// memberships and releases the hold.
+/// memberships and releases the hold. A plug-in that lives on, as an Audio Unit does for a moment, has them taken off
+/// it first (`Instance::take_from_renderers`).
 pub(crate) struct Instance {
     state: Arc<ControllerState>,
     /// The hold on the controller was given back.
@@ -185,7 +186,11 @@ impl Bind {
 
     /// The value the plug-in instance keeps.
     pub(crate) fn value(&self) -> Box<dyn Any + Send> {
-        Box::new(Arc::clone(&self.instance))
+        Box::new(self.instance())
+    }
+
+    pub(crate) fn instance(&self) -> Arc<Instance> {
+        Arc::clone(&self.instance)
     }
 
     /// Gives the hold on the controller back: the plug-in was not bound.

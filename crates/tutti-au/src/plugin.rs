@@ -91,8 +91,8 @@ impl Drop for Inner {
 /// that renders; [`deactivate`](Self::deactivate) turns it back. Dropping it deactivates it first, which waits
 /// for a block the processor is rendering.
 ///
-/// The system closes a version 2 unit a quarter of a second after the last of its plugin, parameters and views is
-/// dropped, when the main thread's loop turns: its last events may still be on their way, and would crash if it were
+/// The system closes a version 2 unit a quarter of a second after the last of its plugin, parameters, views and requests
+/// for one is dropped, when the main thread's loop turns: its last events may still be on their way, and would crash if it were
 /// gone. One that is still waiting when the program ends is never closed.
 pub struct Plugin<S: State = Inactive> {
     /// Boxed, as the plugin is moved from one state to the other and in an error.

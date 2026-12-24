@@ -4,7 +4,7 @@
 //!
 //! It is for the author of a *host*: it lists the system's units, instantiates them and renders with them. It
 //! mirrors Apple's own design, with Apple's names without their prefixes and Apple's threading rules as types. It
-//! holds no policy, starts no thread and logs nothing.
+//! starts no thread and logs nothing.
 //!
 //! Both versions are hosted through `AUAudioUnit`, as Apple's header offers: there is one [`Plugin`], and which
 //! version a unit is shows only in its [`ComponentFlags`]. The crate is empty on every system but macOS.

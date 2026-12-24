@@ -4,7 +4,6 @@ use std::time::Duration;
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::Message;
 use objc2::rc::Retained;
-use tutti_rt_main_thread::MainThreadMarker;
 
 /// An object on its way from the thread that made it to the main thread, which alone may use it and release it.
 /// When it never gets there, because nobody waits for it any more, the main queue releases it.
@@ -27,20 +26,24 @@ impl<T: Message + 'static> MainObject<T> {
 
 impl<T: Message + 'static> Drop for MainObject<T> {
     fn drop(&mut self) {
-        // Released by the closure, on the main thread, or right here when this is that thread.
-        if let Some(object) = self.0.take()
-            && MainThreadMarker::new().is_none()
-        {
-            let object = OnMainQueue(object);
-            DispatchQueue::main().exec_async(move || drop(object));
+        if let Some(object) = self.0.take() {
+            release_later(object);
         }
     }
 }
 
-/// Leaves an object of the main thread's to the main queue, which releases it after `delay`.
-pub(crate) fn release_after<T: Message + 'static>(delay: Duration, object: Retained<T>) {
+/// How long the main queue waits before it releases an object, for the last events of a version 2 unit.
+///
+/// The system passes the unit's parameter events to its bridge from a thread of its own, a few milliseconds after
+/// they were sent, and crashes when the bridge is being freed then: at every second release or so when an event was
+/// sent just before, and never in some 1700 when 10 ms or more had passed (macOS 26.6). A unit may send one at any
+/// time, and nothing says when the last one has arrived. This leaves room for a busy machine.
+const LAST_EVENTS: Duration = Duration::from_millis(250);
+
+/// Leaves an object to the main queue, which releases it once the unit's last events have arrived.
+pub(crate) fn release_later<T: Message + 'static>(object: Retained<T>) {
     let object = OnMainQueue(object);
-    let at = DispatchTime::try_from(delay).unwrap_or(DispatchTime::NOW);
+    let at = DispatchTime::try_from(LAST_EVENTS).unwrap_or(DispatchTime::NOW);
     // It fails only for a time that cannot be stated, which `at` is not.
     let _ = DispatchQueue::main().after(at, move || drop(object));
 }
