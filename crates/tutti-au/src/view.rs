@@ -9,7 +9,6 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send, sel};
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView, NSViewFrameDidChangeNotification};
-use objc2_audio_toolbox::AUAudioUnit;
 use objc2_core_audio_kit::{
     AUAudioUnit_ViewController, AUAudioUnitViewConfiguration, AUViewControllerBase,
 };
@@ -24,6 +23,7 @@ use crate::error::{Error, ErrorKind};
 use crate::main_object::MainObject;
 use crate::notices::{Notices, Record};
 use crate::plugin::{Plugin, State};
+use crate::shared_unit::SharedUnit;
 
 /// The size of a view, in points.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -82,8 +82,8 @@ type Slot = Mutex<Option<Result<MainObject<AUViewControllerBase>, Error>>>;
 /// the host's [`with_notify`](crate::Host::with_notify) call wakes the main thread.
 pub struct ViewRequest {
     slot: Arc<Slot>,
-    unit: Retained<AUAudioUnit>,
     record: Arc<Record>,
+    unit: SharedUnit,
 }
 
 impl fmt::Debug for ViewRequest {
@@ -121,7 +121,7 @@ impl<S: State> Plugin<S> {
         let record = Arc::clone(self.observation().record());
         let request = ViewRequest {
             slot: Arc::clone(&slot),
-            unit: Retained::clone(self.unit()),
+            unit: self.unit().clone(),
             record: Arc::clone(&record),
         };
         let completion = RcBlock::new(move |controller: *mut AUViewControllerBase| {
@@ -208,15 +208,15 @@ impl SizeObserver {
 
 /// A unit's view, for the main thread. Dropping it takes it out of its window.
 ///
-/// It may outlive its [`Plugin`], but shows a unit that nothing drives any more then.
+/// It may outlive its [`Plugin`] and keeps the unit alive then, but shows a unit that nothing drives any more then.
 pub struct View {
     view: Retained<NSView>,
     /// It keeps the view working.
     controller: Retained<AUViewControllerBase>,
     observer: Retained<SizeObserver>,
-    /// The view of a version 2 unit calls the unit without keeping it alive.
-    _unit: Retained<AUAudioUnit>,
     _main: PhantomData<*const ()>,
+    /// The view of a version 2 unit calls the unit without keeping it alive.
+    _unit: SharedUnit,
 }
 
 impl fmt::Debug for View {
@@ -233,7 +233,7 @@ const PREFERRED_SIZE: &str = "preferredContentSize";
 impl View {
     fn new(
         controller: Retained<AUViewControllerBase>,
-        unit: &Retained<AUAudioUnit>,
+        unit: &SharedUnit,
         record: &Arc<Record>,
     ) -> Self {
         let view = controller.view();
@@ -264,8 +264,8 @@ impl View {
             view,
             controller,
             observer,
-            _unit: Retained::clone(unit),
             _main: PhantomData,
+            _unit: unit.clone(),
         }
     }
 

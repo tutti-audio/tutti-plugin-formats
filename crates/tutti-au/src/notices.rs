@@ -23,6 +23,7 @@ use tutti_rt_lock::Mutex;
 
 use crate::events::ParameterAddress;
 use crate::host::{InstanceId, Notify};
+use crate::v2::V2;
 
 bitflags! {
     /// What of a plugin changed since the last [`Plugin::take_notices`](crate::Plugin::take_notices). Each says
@@ -61,6 +62,17 @@ const OBSERVED: [(&str, Notices); 7] = [
     ("outputBusses", Notices::BUSES),
     ("currentPreset", Notices::CURRENT_PRESET),
 ];
+
+/// The properties to observe on `unit`.
+///
+/// The system never releases a version 2 unit whose `allParameterValues` was observed, also after the observer is
+/// removed. Such a unit does not announce the property anyway.
+fn observed(unit: &Retained<AUAudioUnit>) -> impl Iterator<Item = (&'static str, Notices)> {
+    let is_v2 = V2::new(unit).is_some();
+    OBSERVED
+        .into_iter()
+        .filter(move |&(_, notice)| !(is_v2 && notice == Notices::PARAMETER_VALUES))
+}
 
 /// What happened to a parameter in the unit's view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -256,7 +268,7 @@ impl Observation {
         unsafe {
             let name =
                 &*ptr::from_ref(kAudioComponentInstanceInvalidationNotification).cast::<NSString>();
-            for (key, notice) in OBSERVED {
+            for (key, notice) in observed(unit) {
                 unit.addObserver_forKeyPath_options_context(
                     &observer,
                     &NSString::from_str(key),
@@ -325,7 +337,7 @@ impl Drop for Observation {
         // The notification center lets go of an observer that is freed by itself.
         // SAFETY: each was added once, by `new`.
         unsafe {
-            for (key, _) in OBSERVED {
+            for (key, _) in observed(&self.unit) {
                 self.unit
                     .removeObserver_forKeyPath(&self.observer, &NSString::from_str(key));
             }

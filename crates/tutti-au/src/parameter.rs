@@ -4,12 +4,13 @@ use std::ptr;
 use bitflags::bitflags;
 use objc2::rc::Retained;
 use objc2_audio_toolbox::{
-    AUAudioUnit, AUParameter, AUParameterGroup, AUParameterNode, AUParameterObserverToken,
+    AUParameter, AUParameterGroup, AUParameterNode, AUParameterObserverToken,
     AudioUnitParameterUnit as Unit,
 };
 use objc2_foundation::{NSArray, NSString};
 
 use crate::events::ParameterAddress;
+use crate::shared_unit::SharedUnit;
 use crate::v2::V2;
 
 bitflags! {
@@ -183,10 +184,10 @@ parameter_units! {
 pub struct Parameter {
     parameter: Retained<AUParameter>,
     groups: Vec<String>,
-    /// The code behind the parameter is the unit's, which the parameter does not keep alive itself.
-    unit: Retained<AUAudioUnit>,
     /// The plugin's own observer, which is not told of what the host sets.
     observer: AUParameterObserverToken,
+    /// The code behind the parameter is the unit's, which the parameter does not keep alive itself.
+    unit: SharedUnit,
 }
 
 impl fmt::Debug for Parameter {
@@ -207,7 +208,7 @@ impl fmt::Debug for Parameter {
 impl Parameter {
     /// Adds the parameters under `nodes` to `list`, in the order of the tree, each with the names of its groups.
     pub(crate) fn collect(
-        unit: &Retained<AUAudioUnit>,
+        unit: &SharedUnit,
         nodes: &NSArray<AUParameterNode>,
         observer: AUParameterObserverToken,
         groups: &mut Vec<String>,
@@ -218,8 +219,8 @@ impl Parameter {
                 Ok(parameter) => list.push(Self {
                     parameter,
                     groups: groups.clone(),
-                    unit: Retained::clone(unit),
                     observer,
+                    unit: unit.clone(),
                 }),
                 Err(node) => {
                     if let Ok(group) = node.downcast::<AUParameterGroup>() {

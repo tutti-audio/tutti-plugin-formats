@@ -142,6 +142,7 @@ mod parameter;
 mod plugin;
 mod preset;
 mod process;
+mod shared_unit;
 mod state;
 mod transport;
 mod v2;

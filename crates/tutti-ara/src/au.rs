@@ -47,6 +47,19 @@ struct BindingWithoutRoles {
     extension: *const sys::ARAPlugInExtensionInstance,
 }
 
+const _: () = {
+    use std::mem::offset_of;
+    type WithRoles = sys::ARAAudioUnitPlugInExtensionBinding;
+    assert!(size_of::<BindingWithoutRoles>() == offset_of!(WithRoles, knownRoles));
+    assert!(
+        offset_of!(BindingWithoutRoles, controller)
+            == offset_of!(WithRoles, inDocumentControllerRef)
+    );
+    assert!(
+        offset_of!(BindingWithoutRoles, extension) == offset_of!(WithRoles, outPlugInExtension)
+    );
+};
+
 /// The unit's own factory; `None` for a unit that has none, or uses the property's number for something else.
 fn read_factory<S: State>(
     plugin: &Plugin<S>,
@@ -91,11 +104,24 @@ pub fn factory<S: State>(plugin: &Plugin<S>) -> Result<Option<Factory>, Error> {
     let Some(raw) = read_factory(plugin, CALL)? else {
         return Ok(None);
     };
+    // SAFETY: the unit's own factory, whose library is loaded while `plugin` is alive.
+    unsafe { keep_factory(raw, CALL) }.map(Some)
+}
+
+/// A [`Factory`] that keeps the library of `raw` loaded.
+///
+/// # Safety
+///
+/// `raw` is an Audio Unit's ARA factory, and its library is loaded.
+unsafe fn keep_factory(
+    raw: NonNull<sys::ARAFactory>,
+    call: &'static str,
+) -> Result<Factory, Error> {
     // SAFETY: the unit's factory, whose first field is its size.
     let size = unsafe { raw.cast::<usize>().read_unaligned() };
     if size < sys::kARAFactoryMinSize {
         return Err(Error::malformed(
-            CALL,
+            call,
             format_args!("the factory's structSize {size} is below the first revision's"),
         ));
     }
@@ -105,15 +131,15 @@ pub fn factory<S: State>(plugin: &Plugin<S>) -> Result<Option<Factory>, Error> {
     }
     .ok_or_else(|| {
         Error::malformed(
-            CALL,
+            call,
             "the factory has no createDocumentControllerWithDocument",
         )
     })?;
     let library = Library::of(create as *const c_void)
-        .ok_or_else(|| Error::malformed(CALL, "the factory's code is in no loaded library"))?;
+        .ok_or_else(|| Error::malformed(call, "the factory's code is in no loaded library"))?;
     // SAFETY: the factory and all it points to are valid as long as the library is loaded, which `library` keeps so.
     // Its address is its own while the library is loaded.
-    unsafe { Factory::from_raw(raw.as_ptr(), Box::new(library), Companion::Au) }.map(Some)
+    unsafe { Factory::from_raw(raw.as_ptr(), Box::new(library), Companion::Au) }
 }
 
 /// A hold on a loaded library, which stays loaded until this is dropped.
@@ -168,12 +194,16 @@ const BIND_CALL: &str = "bind an Audio Unit to a document controller";
 /// cannot be bound again: drop it and load another.
 ///
 /// The controller outlives the unit: the unit keeps a hold on it until it is destroyed, and
-/// [`DocumentController::close`] answers `Busy` meanwhile.
+/// [`DocumentController::close`] answers `Busy` meanwhile. A `Parameter`, a `ViewRequest` or a `View` of the unit keeps
+/// it alive after its `Plugin` is dropped, so drop those too.
+///
+/// The bind takes the plugin's one place for `Plugin::keep_until_destroyed`, so the app cannot keep a value of its own
+/// with a bound unit.
 ///
 /// # Errors
 ///
 /// - [`InvalidInput`](ErrorKind::InvalidInput) when `assigned` is not inside `known`, when the controller was made for
-///   another format or when the unit has been used. The bind has not been called.
+///   another format, or when the unit has been used or keeps a value already. The bind has not been called.
 /// - [`Unsupported`](ErrorKind::Unsupported) when the unit has no ARA factory, as [`factory`] says.
 /// - [`Malformed`](ErrorKind::Malformed) when its factory is not the controller's, or its answer breaks a rule of the
 ///   header ([`Roles`] says which).
@@ -312,6 +342,12 @@ mod tests {
 
     use super::*;
 
+    type CreateDocumentController =
+        unsafe extern "C" fn(
+            *const sys::ARADocumentControllerHostInstance,
+            *const sys::ARADocumentProperties,
+        ) -> *const sys::ARADocumentControllerInstance;
+
     fn open(path: &CStr, flags: i32) -> *mut c_void {
         // SAFETY: the library is the test's own, and has no code that runs when it is loaded.
         unsafe { libc::dlopen(path.as_ptr(), flags) }
@@ -328,7 +364,7 @@ mod tests {
 
     /// The library is in C: the system never unloads one with Rust's or Objective-C's runtime data.
     #[test]
-    fn a_library_stays_loaded_until_its_last_hold_is_dropped() {
+    fn a_factory_keeps_its_library_loaded() {
         let dir = std::env::temp_dir().join(format!("tutti-ara-library-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a directory");
         let (source, library) = (dir.join("code.c"), dir.join("code.dylib"));
@@ -346,11 +382,19 @@ mod tests {
         assert!(!handle.is_null());
         // SAFETY: the library is loaded.
         let code = unsafe { libc::dlsym(handle, c"answer".as_ptr()) };
-        let hold = Library::of(code).expect("the code is in the library");
+        // The test plug-in's factory, with its code in the library.
+        // SAFETY: the test plug-in's factory lives as long as the process, and is whole.
+        let mut raw = unsafe { ptr::read_unaligned(tutti_ara_test_plugin::ara_test_factory()) };
+        // SAFETY: a function's address, and the type of the field; it is never called.
+        raw.createDocumentControllerWithDocument =
+            Some(unsafe { std::mem::transmute::<*mut c_void, CreateDocumentController>(code) });
+        // SAFETY: the factory outlives what is made of it, and its library is loaded.
+        let factory = unsafe { keep_factory(NonNull::from(&mut raw), "keep the factory") }
+            .expect("a whole factory");
         // SAFETY: the handle, closed once; the code is not called.
         unsafe { libc::dlclose(handle) };
-        assert!(is_loaded(&path), "the hold keeps it");
-        drop(hold);
+        assert!(is_loaded(&path), "the factory keeps it");
+        drop(factory);
         assert!(!is_loaded(&path), "nothing else does");
         std::fs::remove_dir_all(&dir).expect("the test's own directory");
     }

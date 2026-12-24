@@ -153,7 +153,14 @@ fn a_bind_sends_the_roles_and_pins_the_controller_until_the_unit_is_gone() {
     let busy = controller.close(main()).unwrap_err();
     assert_eq!(busy.error().kind(), ErrorKind::Busy);
     let controller = busy.into_inner();
+    // A parameter keeps the unit alive after its plugin.
+    let parameters = plugin.parameters();
+    assert!(!parameters.is_empty());
     drop((bound, plugin));
+    let busy = controller.close(main()).unwrap_err();
+    assert_eq!(busy.error().kind(), ErrorKind::Busy);
+    let controller = busy.into_inner();
+    drop(parameters);
     controller
         .close(main())
         .expect("the unit released the controller");

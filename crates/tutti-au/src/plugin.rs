@@ -16,6 +16,7 @@ use crate::error::{Error, ErrorKind, Failed};
 use crate::host::{InstanceId, Notify};
 use crate::notices::{Notices, Observation, ParameterEdit};
 use crate::process::{Processor, Rendering, Slot};
+use crate::shared_unit::SharedUnit;
 use crate::v2::V2;
 
 mod sealed {
@@ -53,15 +54,14 @@ pub struct ChannelCapability {
 
 /// The unit, with what the processor shares with it.
 struct Inner {
-    unit: Retained<AUAudioUnit>,
     id: InstanceId,
     component: Component,
     observation: Observation,
     rendering: Option<Arc<Slot>>,
     /// Whether a call has reached the unit that ends the time for [`Plugin::keep_until_destroyed`].
     used: Cell<bool>,
-    /// The app's value. Last, as it is dropped after the unit is released.
-    kept: Option<Box<dyn Any + Send>>,
+    /// Last, as [`SharedUnit`] asks.
+    unit: SharedUnit,
 }
 
 impl Inner {
@@ -267,17 +267,17 @@ impl Plugin<Inactive> {
     ) -> Self {
         Self::wrap(Box::new(Inner {
             observation: Observation::new(&unit, id, notify),
-            unit,
             id,
             component,
             rendering: None,
             used: Cell::new(false),
-            kept: None,
+            unit: SharedUnit::new(unit),
         }))
     }
 
-    /// Keeps `value` until the plugin is destroyed: the app's own value, one per plugin, which the binding never
-    /// looks inside. It is dropped once the binding has released the unit.
+    /// Keeps `value` until the unit is destroyed: the app's own value, one per plugin, which the binding never looks
+    /// inside. It is dropped once the binding has released the unit, which is when the plugin and every
+    /// [`Parameter`](crate::Parameter), [`ViewRequest`](crate::ViewRequest) and [`View`](crate::View) of it are gone.
     ///
     /// Give it before the plugin is used. A plugin is used by the calls that ARA allows only after its bind:
     /// [`activate`](Self::activate), setting a state or a preset, and [`request_view`](Self::request_view). It is used
@@ -292,11 +292,10 @@ impl Plugin<Inactive> {
         if self.inner.used.get() {
             return refused("keep a value until destroyed: the plugin has already been used");
         }
-        if self.inner.kept.is_some() {
-            return refused("keep a value until destroyed: the plugin keeps a value already");
-        }
-        self.inner.kept = Some(value);
-        Ok(())
+        self.inner
+            .unit
+            .keep(value)
+            .or_else(|_| refused("keep a value until destroyed: the plugin keeps a value already"))
     }
 
     /// Tells the unit whether it will render offline, where it may take longer than real time. Such a unit may
@@ -397,7 +396,7 @@ impl<S: State> Plugin<S> {
         &self.inner.observation
     }
 
-    pub(crate) fn unit(&self) -> &Retained<AUAudioUnit> {
+    pub(crate) fn unit(&self) -> &SharedUnit {
         &self.inner.unit
     }
 
