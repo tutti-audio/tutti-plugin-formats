@@ -70,10 +70,12 @@ impl Variant {
     }
 }
 
-/// Registers every variant in this process, once.
+/// Registers every test unit in this process, once.
 pub fn register() {
     static REGISTERED: Once = Once::new();
     REGISTERED.call_once(|| {
+        crate::music::register();
+        crate::v2::register();
         for variant in Variant::ALL {
             // SAFETY: the class is a subclass of `AUAudioUnit`.
             unsafe {
@@ -94,7 +96,7 @@ pub fn register() {
     });
 }
 
-type Pull = dyn Fn(
+pub(crate) type Pull = dyn Fn(
     NonNull<AudioUnitRenderActionFlags>,
     NonNull<AudioTimeStamp>,
     u32,
@@ -102,7 +104,7 @@ type Pull = dyn Fn(
     NonNull<AudioBufferList>,
 ) -> AUAudioUnitStatus;
 
-type InternalRender = dyn Fn(
+pub(crate) type InternalRender = dyn Fn(
     NonNull<AudioUnitRenderActionFlags>,
     NonNull<AudioTimeStamp>,
     u32,
@@ -165,18 +167,7 @@ define_class!(
         #[unsafe(method(allocateRenderResourcesAndReturnError:))]
         fn allocate(&self, error: *mut *mut NSError) -> Bool {
             if self.ivars().variant.get() == Variant::AllocateFails {
-                if !error.is_null() {
-                    // SAFETY: a new error with the code of the failure.
-                    let refused = unsafe {
-                        NSError::errorWithDomain_code_userInfo(
-                            ns_string!("NSOSStatusErrorDomain"),
-                            kAudioUnitErr_FailedInitialization as isize,
-                            None,
-                        )
-                    };
-                    // SAFETY: the caller's place for an autoreleased error.
-                    unsafe { *error = Retained::autorelease_ptr(refused) };
-                }
+                refuse(error, kAudioUnitErr_FailedInitialization);
                 return Bool::NO;
             }
             // SAFETY: the superclass's own method, with the caller's error.
@@ -209,17 +200,41 @@ impl TestUnit {
         let _ = this
             .ivars()
             .inputs
-            .set(this.buses(AUAudioUnitBusType::Input, ["Main", "Side"]));
-        let _ = this
-            .ivars()
-            .outputs
-            .set(this.buses(AUAudioUnitBusType::Output, ["Mix", "Copy"]));
+            .set(buses(&this, AUAudioUnitBusType::Input, &["Main", "Side"]));
+        let _ =
+            this.ivars()
+                .outputs
+                .set(buses(&this, AUAudioUnitBusType::Output, &["Mix", "Copy"]));
         let _ = this.ivars().render.set(render_block(variant));
         Some(this)
     }
+}
 
-    fn buses(&self, kind: AUAudioUnitBusType, names: [&str; 2]) -> Retained<AUAudioUnitBusArray> {
-        let buses = names.map(|name| {
+/// Answers a call with an error of `code`.
+pub(crate) fn refuse(error: *mut *mut NSError, code: i32) {
+    if !error.is_null() {
+        // SAFETY: a new error with the code of the failure.
+        let refused = unsafe {
+            NSError::errorWithDomain_code_userInfo(
+                ns_string!("NSOSStatusErrorDomain"),
+                code as isize,
+                None,
+            )
+        };
+        // SAFETY: the caller's place for an autoreleased error.
+        unsafe { *error = Retained::autorelease_ptr(refused) };
+    }
+}
+
+/// Stereo buses with these names.
+pub(crate) fn buses(
+    unit: &AUAudioUnit,
+    kind: AUAudioUnitBusType,
+    names: &[&str],
+) -> Retained<AUAudioUnitBusArray> {
+    let buses: Vec<_> = names
+        .iter()
+        .map(|name| {
             // SAFETY: a standard format of two channels exists, and a bus takes it.
             unsafe {
                 let format = AVAudioFormat::initStandardFormatWithSampleRate_channels(
@@ -234,16 +249,16 @@ impl TestUnit {
                 bus.setName(Some(&NSString::from_str(name)));
                 bus
             }
-        });
-        // SAFETY: the unit owns the array, which refers back to it without retaining it.
-        unsafe {
-            AUAudioUnitBusArray::initWithAudioUnit_busType_busses(
-                AUAudioUnitBusArray::alloc(),
-                self,
-                kind,
-                &NSArray::from_retained_slice(&buses),
-            )
-        }
+        })
+        .collect();
+    // SAFETY: the unit owns the array, which refers back to it without retaining it.
+    unsafe {
+        AUAudioUnitBusArray::initWithAudioUnit_busType_busses(
+            AUAudioUnitBusArray::alloc(),
+            unit,
+            kind,
+            &NSArray::from_retained_slice(&buses),
+        )
     }
 }
 

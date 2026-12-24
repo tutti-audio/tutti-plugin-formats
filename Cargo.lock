@@ -804,12 +804,16 @@ dependencies = [
  "objc2-avf-audio",
  "objc2-core-audio-types",
  "objc2-core-foundation",
+ "objc2-core-midi",
  "objc2-foundation",
  "tutti-au-test-plugin",
  "tutti-buffers",
+ "tutti-events",
+ "tutti-music",
  "tutti-rt-lock",
  "tutti-rt-main-thread",
  "tutti-rt-scope",
+ "tutti-ump",
  "tutti-units",
 ]
 
@@ -822,6 +826,8 @@ dependencies = [
  "objc2-audio-toolbox",
  "objc2-avf-audio",
  "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-core-midi",
  "objc2-foundation",
 ]
 

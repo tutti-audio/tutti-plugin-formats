@@ -1,0 +1,149 @@
+use std::time::{Duration, Instant};
+
+use tutti_au::{Error, ErrorKind, Inactive, Plugin, Preset, Status};
+use tutti_au_test_plugin::{MUSIC_EFFECT, V2_EFFECT};
+
+use crate::support::test_unit;
+
+/// An `.aupreset` file of the version 2 test unit, without the data the unit needs.
+const NO_DATA: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>version</key><integer>0</integer></dict></plist>"#;
+
+const INVALID_VALUE: Status = Status::new(-10851);
+
+fn first_value(plugin: &Plugin<Inactive>) -> f32 {
+    plugin.parameters()[0].value()
+}
+
+/// The system tells a version 2 unit's parameters of a new state on a thread of its own. The limit is only for a
+/// value that never comes.
+fn assert_reaches(value: impl Fn() -> f32, expected: f32) {
+    let start = Instant::now();
+    while value() != expected && start.elapsed() < Duration::from_secs(20) {
+        std::thread::yield_now();
+    }
+    assert_eq!(value(), expected);
+}
+
+fn preset(number: isize, name: &str) -> Preset {
+    Preset {
+        number,
+        name: name.to_owned(),
+    }
+}
+
+#[test]
+fn a_state_restores_the_values_it_was_saved_with() {
+    for (unit, value) in [(MUSIC_EFFECT, 440.0), (V2_EFFECT, 0.625)] {
+        let mut plugin = test_unit(unit);
+        let initial = first_value(&plugin);
+        plugin.parameters()[0].set_value(value);
+        let document = plugin.full_state_for_document().unwrap();
+        let plain = plugin.full_state().unwrap();
+        type Set = fn(&mut Plugin<Inactive>, &[u8]) -> Result<(), Error>;
+        let ways: [(Set, _); 2] = [
+            (Plugin::set_full_state_for_document, &document),
+            (Plugin::set_full_state, &plain),
+        ];
+        for (set, state) in ways {
+            // Taken before the state is set, it reads the new value too.
+            let parameter = plugin.parameters().remove(0);
+            parameter.set_value(initial);
+            set(&mut plugin, state).unwrap();
+            assert_reaches(|| parameter.value(), value);
+        }
+        // Another instance takes it as well.
+        let mut other = test_unit(unit);
+        other.set_full_state_for_document(&document).unwrap();
+        assert_reaches(|| first_value(&other), value);
+    }
+}
+
+#[test]
+fn a_state_a_version_2_unit_does_not_take_is_an_error() {
+    let mut plugin = test_unit(V2_EFFECT);
+    for result in [
+        plugin.set_full_state(NO_DATA.as_bytes()),
+        plugin.set_full_state_for_document(NO_DATA.as_bytes()),
+    ] {
+        let error = result.unwrap_err();
+        assert_eq!(
+            (error.kind(), error.status()),
+            (ErrorKind::Refused, Some(INVALID_VALUE))
+        );
+    }
+}
+
+#[test]
+fn bytes_that_are_no_state_do_not_reach_the_unit() {
+    let mut plugin = test_unit(MUSIC_EFFECT);
+    let list = NO_DATA.replace(
+        "<dict><key>version</key><integer>0</integer></dict>",
+        "<array/>",
+    );
+    for bytes in [&b""[..], b"not a list", list.as_bytes()] {
+        let error = plugin.set_full_state(bytes).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    }
+}
+
+#[test]
+fn factory_presets_are_listed_and_set() {
+    for (unit, names, values) in [
+        (MUSIC_EFFECT, ["Dark", "Bright"], [100.0, 10_000.0]),
+        (V2_EFFECT, ["Quiet", "Loud"], [0.1, 0.9]),
+    ] {
+        let mut plugin = test_unit(unit);
+        let presets = plugin.factory_presets();
+        assert_eq!(presets, [preset(0, names[0]), preset(1, names[1])]);
+        for (preset, value) in presets.iter().zip(values) {
+            assert!(!preset.is_user());
+            plugin.set_current_preset(preset).unwrap();
+            assert_reaches(|| first_value(&plugin), value);
+            assert_eq!(plugin.current_preset().as_ref(), Some(preset));
+        }
+    }
+}
+
+#[test]
+fn a_preset_a_version_2_unit_does_not_take_is_an_error() {
+    let mut plugin = test_unit(V2_EFFECT);
+    let error = plugin.set_current_preset(&preset(7, "None")).unwrap_err();
+    assert_eq!(
+        (error.kind(), error.status()),
+        (ErrorKind::Refused, Some(INVALID_VALUE))
+    );
+    assert_eq!(first_value(&plugin), 0.25);
+}
+
+#[test]
+fn a_users_preset_is_saved_read_set_and_deleted() {
+    let mut plugin = test_unit(MUSIC_EFFECT);
+    assert!(plugin.supports_user_presets());
+    plugin.parameters()[0].set_value(440.0);
+    let saved = plugin.save_user_preset(&Preset::user("Mine")).unwrap();
+    // The number is the unit's own.
+    assert_eq!(saved, preset(-10, "Mine"));
+    assert_eq!(plugin.user_presets(), std::slice::from_ref(&saved));
+
+    plugin.parameters()[0].set_value(20.0);
+    let state = plugin.preset_state(&saved).unwrap();
+    assert_eq!(first_value(&plugin), 20.0);
+    plugin.set_full_state(&state).unwrap();
+    assert_eq!(first_value(&plugin), 440.0);
+    plugin.parameters()[0].set_value(20.0);
+    plugin.set_current_preset(&saved).unwrap();
+    assert_eq!(first_value(&plugin), 440.0);
+
+    plugin.delete_user_preset(&saved).unwrap();
+    assert!(plugin.user_presets().is_empty());
+    assert_eq!(
+        plugin.delete_user_preset(&saved).unwrap_err().kind(),
+        ErrorKind::Refused
+    );
+    assert_eq!(
+        plugin.preset_state(&saved).unwrap_err().kind(),
+        ErrorKind::Refused
+    );
+}

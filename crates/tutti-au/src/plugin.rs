@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use objc2::rc::{Retained, autoreleasepool};
 use objc2_audio_toolbox::AUAudioUnit;
-use objc2_foundation::{NSNumber, NSObjectNSKeyValueCoding, ns_string};
+use objc2_foundation::{NSNumber, NSObjectNSKeyValueCoding, NSString, ns_string};
 use tutti_buffers::MaxBlock;
 use tutti_units::{SampleRate, Seconds};
 
@@ -185,13 +185,12 @@ impl Plugin<Inactive> {
         for bus in self.input_buses().iter().chain(self.output_buses().iter()) {
             set_rate(&bus, sample_rate)?;
         }
-        // The header gives this property 32 bits, and the system's own class for version 2 units takes 64.
-        // Key-value coding converts the number to what the unit's method takes.
-        // SAFETY: a property write on the main thread, before the resources are allocated; the value is a number.
+        // SAFETY: a property write on the main thread, before the resources are allocated; the property is a number.
         unsafe {
-            unit.setValue_forKey(
-                Some(&NSNumber::new_u32(max_frames.get_u32())),
+            set_number(
+                unit,
                 ns_string!("maximumFramesToRender"),
+                max_frames.get_u32(),
             );
         }
         // The unit's blocks are fetched before its resources are allocated, as the header asks.
@@ -214,10 +213,26 @@ impl Plugin<Active> {
 }
 
 impl<S: State> Plugin<S> {
+    pub(crate) fn unit(&self) -> &Retained<AUAudioUnit> {
+        &self.inner.unit
+    }
+
     fn wrap(inner: Inner) -> Self {
         Self {
             inner,
             _state: PhantomData,
         }
     }
+}
+
+/// Writes a property that the header gives 32 bits, and the system's own class for version 2 units 64. Key-value
+/// coding converts the number to what the unit's method takes.
+///
+/// # Safety
+///
+/// The property `key` is a number, and may be written now.
+pub(crate) unsafe fn set_number(unit: &AUAudioUnit, key: &NSString, number: impl Into<i64>) {
+    let number = NSNumber::new_i64(number.into());
+    // SAFETY: the caller's.
+    unsafe { unit.setValue_forKey(Some(&number), key) };
 }

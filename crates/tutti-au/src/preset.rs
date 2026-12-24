@@ -1,0 +1,50 @@
+use objc2::rc::Retained;
+use objc2::{AllocAnyThread, msg_send};
+use objc2_audio_toolbox::AUAudioUnitPreset;
+use objc2_foundation::NSString;
+
+/// A preset of a unit (`AUAudioUnitPreset`): the developer's or the user's.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Preset {
+    /// Its number: zero or more for the developer's, which are the unit's own, and negative for the user's.
+    pub number: isize,
+    /// Its name.
+    pub name: String,
+}
+
+impl Preset {
+    /// A user's preset, to be [saved](crate::Plugin::save_user_preset) under `name`.
+    #[must_use]
+    pub fn user(name: impl Into<String>) -> Self {
+        Self {
+            number: -1,
+            name: name.into(),
+        }
+    }
+
+    /// Whether it is a user's.
+    #[must_use]
+    pub const fn is_user(&self) -> bool {
+        self.number < 0
+    }
+
+    pub(crate) fn from_apple(preset: &AUAudioUnitPreset) -> Self {
+        // SAFETY: property reads of an object nothing else has.
+        unsafe {
+            Self {
+                number: preset.number(),
+                name: preset.name().to_string(),
+            }
+        }
+    }
+
+    pub(crate) fn to_apple(&self) -> Retained<AUAudioUnitPreset> {
+        // SAFETY: a plain object, and writes of its two properties.
+        unsafe {
+            let preset: Retained<AUAudioUnitPreset> = msg_send![AUAudioUnitPreset::alloc(), init];
+            preset.setNumber(self.number);
+            preset.setName(&NSString::from_str(&self.name));
+            preset
+        }
+    }
+}

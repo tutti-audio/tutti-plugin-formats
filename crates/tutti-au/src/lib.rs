@@ -61,33 +61,98 @@
 //! # }
 //! ```
 //!
+//! # Parameters and events
+//!
+//! A block takes parameter changes and MIDI, each at a frame, and gives the MIDI the unit sends:
+//!
+//! ```
+//! use tutti_au::tutti_events::{Events, Timed};
+//! use tutti_au::tutti_units::Samples;
+//! use tutti_au::{Event, OutEvents, ParameterEvent};
+//! # use tutti_au::tutti_buffers::MaxBlock;
+//! # use tutti_au::tutti_units::{Frame, SampleRate};
+//! # use tutti_au::{Component, ComponentId, FourCc, Host, Process, component_type};
+//! # use tutti_au::tutti_rt_main_thread::MainThreadMarker;
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # let main = MainThreadMarker::new().ok_or("not the main thread")?;
+//! # let component = Component::find(ComponentId {
+//! #     kind: component_type::EFFECT,
+//! #     subtype: FourCc::new(*b"dely"),
+//! #     manufacturer: FourCc::new(*b"appl"),
+//! # }).ok_or("the unit is not installed")?;
+//! # let mut instantiation = component.instantiate(&Host::new(main));
+//! # let plugin = loop {
+//! #     match instantiation.try_take() {
+//! #         Some(plugin) => break plugin?,
+//! #         None => std::thread::yield_now(),
+//! #     }
+//! # };
+//!
+//! // A project saves the key path. The address is what an event names the parameter by.
+//! let parameters = plugin.parameters();
+//! let mix = parameters.iter().find(|p| p.key_path() == "global.0").ok_or("a mix")?;
+//! let change = ParameterEvent {
+//!     address: mix.address(),
+//!     value: mix.max_value(),
+//!     ramp: Samples::ZERO,
+//! };
+//!
+//! // For `Process::in_events` and `Process::out_events`.
+//! let block = Samples::new(512);
+//! let changes = [Timed::new(Samples::new(100), Event::from(change))];
+//! let in_events = Events::new(&changes, block)?;
+//! let mut out_events = OutEvents::with_capacity(64);
+//! # for mut bus in plugin.input_buses().iter() { bus.set_enabled(true); }
+//! # let rate = SampleRate::new(48_000.0).ok_or("a rate")?;
+//! # let (_plugin, mut processor) = plugin.activate(rate, MaxBlock::new(block).ok_or("a block")?)?;
+//! # let silence = tutti_au::tutti_buffers::Planes::new(&[], tutti_au::tutti_buffers::ChannelCount::EMPTY)?;
+//! # let mut output = vec![0.0; 2 * 512];
+//! # let output = tutti_au::tutti_buffers::PlanesMut::new(&mut output, tutti_au::tutti_buffers::ChannelCount::STEREO)?;
+//! # processor.process(Process::new(block, Frame::new(0)).audio_inputs(&[silence])
+//! #     .audio_outputs(&mut [output.into()]).in_events(in_events).out_events(&mut out_events))?;
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! # Threads
 //!
 //! | Thread | Types |
 //! |---|---|
-//! | main | [`Host`], [`Instantiation`], [`Plugin`], [`Buses`], [`Bus`]: none is `Send` |
+//! | main | [`Host`], [`Instantiation`], [`Plugin`], [`Buses`], [`Bus`], [`Parameter`]: none is `Send` |
 //! | audio | [`Processor`], which is `Send`: move it to the thread that renders |
 //! | any | [`Component`], [`Error`] and the plain values |
 //!
 //! [`Processor::process`] never waits. [`Plugin::deactivate`], and dropping an active plugin, wait for the block
 //! the processor is rendering.
 
+mod buffer_list;
 mod bus;
 mod channel_layout;
 mod component;
 mod error;
+mod events;
 mod four_cc;
 mod host;
+mod host_blocks;
 mod instantiation;
+mod parameter;
 mod plugin;
+mod preset;
 mod process;
+mod state;
+mod transport;
+mod v2;
 
 pub use bus::{Bus, Buses};
 pub use component::{Component, ComponentFlags, ComponentId, ComponentVersion, component_type};
 pub use error::{Error, ErrorKind, Failed, Status};
+pub use events::{Event, MidiEvent, OutEvents, ParameterAddress, ParameterEvent};
 pub use four_cc::{FourCc, ParseFourCcError};
 pub use host::{Host, InstanceId};
 pub use instantiation::Instantiation;
+pub use parameter::{DisplayScale, Parameter, ParameterFlags, ParameterUnit};
 pub use plugin::{Active, Inactive, Plugin, State};
+pub use preset::Preset;
 pub use process::{AudioBufferMut, Process, Processor};
-pub use {tutti_buffers, tutti_rt_main_thread, tutti_units};
+pub use transport::{MusicalContext, TransportFlags, TransportState};
+pub use {tutti_buffers, tutti_events, tutti_music, tutti_rt_main_thread, tutti_ump, tutti_units};

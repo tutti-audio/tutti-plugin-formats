@@ -14,7 +14,9 @@ workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 block2.workspace = true
 objc2.workspace = true
-objc2-audio-toolbox = { workspace = true, features = ["AUAudioUnitImplementation", "AUParameters", "objc2-core-midi"] }
+objc2-audio-toolbox.workspace = true
 objc2-avf-audio.workspace = true
 objc2-core-audio-types.workspace = true
+objc2-core-foundation.workspace = true
+objc2-core-midi.workspace = true
 objc2-foundation.workspace = true

@@ -2,6 +2,9 @@
 #![cfg(target_os = "macos")]
 
 mod allocations;
+mod events;
 mod load;
+mod parameters;
 mod render;
+mod state;
 mod support;

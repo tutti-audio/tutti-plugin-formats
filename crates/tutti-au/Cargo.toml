@@ -26,11 +26,15 @@ objc2-audio-toolbox.workspace = true
 objc2-avf-audio.workspace = true
 objc2-core-audio-types.workspace = true
 objc2-core-foundation.workspace = true
+objc2-core-midi.workspace = true
 objc2-foundation.workspace = true
 tutti-buffers.workspace = true
+tutti-events.workspace = true
+tutti-music.workspace = true
 tutti-rt-lock.workspace = true
 tutti-rt-main-thread.workspace = true
 tutti-rt-scope.workspace = true
+tutti-ump.workspace = true
 tutti-units.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]

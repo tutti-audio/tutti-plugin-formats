@@ -68,11 +68,12 @@ tutti-ara-sys = { git = "https://github.com/tutti-audio/tutti-ara-sys", rev = "9
 # Audio Units on macOS: Apple's frameworks, generated from the SDK's headers.
 block2 = "0.6.2"
 objc2 = "0.6.4"
-objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "block2", "objc2-core-audio-types", "objc2-core-foundation", "AUAudioUnit", "AUComponent", "AudioComponent", "AudioFormat", "AudioUnitProperties"] }
+objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "block2", "objc2-core-audio-types", "objc2-core-foundation", "objc2-core-midi", "AUAudioUnit", "AUAudioUnitImplementation", "AUComponent", "AUParameters", "AudioComponent", "AudioFormat", "AudioUnitProperties", "AudioUnitUtilities"] }
 objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-audio-types", "AVAudioChannelLayout", "AVAudioFormat", "AVAudioTypes"] }
 objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "objc2", "CoreAudioBaseTypes"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSError", "NSKeyValueCoding", "NSString", "NSValue"] }
+objc2-core-midi = { version = "0.3.2", default-features = false, features = ["std", "objc2", "MIDIServices"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSError", "NSKeyValueCoding", "NSPropertyList", "NSString", "NSValue"] }
 raw-window-handle = { version = "0.6", features = ["std"] }
 # The keys a view is sent: `keyboard-types`, the W3C event shapes every windowing crate speaks.
 keyboard-types = { version = "0.8.3", default-features = false, features = ["std"] }

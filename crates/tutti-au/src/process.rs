@@ -1,34 +1,29 @@
-use std::cell::Cell;
 use std::fmt;
-use std::mem::{offset_of, size_of};
 use std::ptr::{self, NonNull};
 use std::sync::Arc;
 
 use block2::{DynBlock, RcBlock};
+use objc2::msg_send;
 use objc2::rc::Retained;
-use objc2_audio_toolbox::{
-    AUAudioUnit, AUAudioUnitStatus, AudioUnitRenderActionFlags, kAudioUnitErr_InvalidElement,
-    kAudioUnitErr_TooManyFramesToProcess,
-};
+use objc2_audio_toolbox::{AUAudioUnit, AUAudioUnitStatus, AudioUnitRenderActionFlags};
 use objc2_core_audio_types::{
-    AudioBuffer, AudioBufferList, AudioTimeStamp, AudioTimeStampFlags, SMPTETime, SMPTETimeFlags,
-    SMPTETimeType,
+    AudioBufferList, AudioTimeStamp, AudioTimeStampFlags, SMPTETime, SMPTETimeFlags, SMPTETimeType,
 };
 use tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
+use tutti_events::Events;
 use tutti_rt_lock::Mutex;
 use tutti_rt_scope::{ControlDrop, RealtimeScope};
 use tutti_units::{Frame, Samples};
 
+use crate::buffer_list::{BufferList, buffers};
 use crate::error::{Error, ErrorKind};
+use crate::events::{Event, OutEvents};
+use crate::host_blocks::{Current, HostBlocks, MidiEventListBlock, PullInput, event_list};
 use crate::plugin::{Inactive, Plugin};
+use crate::transport::{MusicalContext, TransportState};
 
-type PullInput = dyn Fn(
-    NonNull<AudioUnitRenderActionFlags>,
-    NonNull<AudioTimeStamp>,
-    u32,
-    isize,
-    NonNull<AudioBufferList>,
-) -> AUAudioUnitStatus;
+/// `AUScheduleParameterBlock`: sample time, ramp, address, value.
+type ScheduleParameter = dyn Fn(i64, u32, u64, f32);
 
 type Render = dyn Fn(
     NonNull<AudioUnitRenderActionFlags>,
@@ -70,6 +65,10 @@ pub struct Process<'a, 'b, 'c> {
     host_time: Option<u64>,
     inputs: &'a [Planes<'c, f32>],
     outputs: Option<&'b mut [AudioBufferMut<'c>]>,
+    musical_context: Option<MusicalContext>,
+    transport_state: Option<TransportState>,
+    in_events: Option<Events<'a, Event>>,
+    out_events: Option<&'b mut OutEvents>,
 }
 
 impl<'a, 'b, 'c> Process<'a, 'b, 'c> {
@@ -84,6 +83,10 @@ impl<'a, 'b, 'c> Process<'a, 'b, 'c> {
             host_time: None,
             inputs: &[],
             outputs: None,
+            musical_context: None,
+            transport_state: None,
+            in_events: None,
+            out_events: None,
         }
     }
 
@@ -105,6 +108,34 @@ impl<'a, 'b, 'c> Process<'a, 'b, 'c> {
     #[must_use]
     pub fn audio_outputs(mut self, outputs: &'b mut [AudioBufferMut<'c>]) -> Self {
         self.outputs = Some(outputs);
+        self
+    }
+
+    /// The tempo and the position in the music, for a unit that asks.
+    #[must_use]
+    pub fn musical_context(mut self, context: MusicalContext) -> Self {
+        self.musical_context = Some(context);
+        self
+    }
+
+    /// The state of the host's transport, for a unit that asks.
+    #[must_use]
+    pub fn transport_state(mut self, state: TransportState) -> Self {
+        self.transport_state = Some(state);
+        self
+    }
+
+    /// What happens during the block. An [`Event::Midi`] is an error for a unit that takes no MIDI.
+    #[must_use]
+    pub fn in_events(mut self, events: Events<'a, Event>) -> Self {
+        self.in_events = Some(events);
+        self
+    }
+
+    /// Where the MIDI the unit sends goes. Without it, that MIDI is dropped.
+    #[must_use]
+    pub fn out_events(mut self, events: &'b mut OutEvents) -> Self {
+        self.out_events = Some(events);
         self
     }
 
@@ -135,151 +166,15 @@ impl<'a, 'b, 'c> Process<'a, 'b, 'c> {
     }
 }
 
-/// An `AudioBufferList` of one buffer per channel, in memory of its own.
-struct BufferList {
-    /// Whole lists, for the alignment; the buffers after the first use the memory of the later elements.
-    memory: Box<[AudioBufferList]>,
-    channels: usize,
-}
-
-impl BufferList {
-    fn new(channels: ChannelCount) -> Self {
-        let channels = channels.count();
-        let bytes = offset_of!(AudioBufferList, mBuffers) + channels * size_of::<AudioBuffer>();
-        let empty = AudioBufferList {
-            mNumberBuffers: 0,
-            mBuffers: [AudioBuffer {
-                mNumberChannels: 0,
-                mDataByteSize: 0,
-                mData: ptr::null_mut(),
-            }],
-        };
-        let len = bytes.div_ceil(size_of::<AudioBufferList>()).max(1);
-        Self {
-            memory: vec![empty; len].into_boxed_slice(),
-            channels,
-        }
-    }
-
-    /// Points the list at one plane of `frames` samples per channel.
-    fn fill(
-        &mut self,
-        planes: impl Iterator<Item = *mut f32>,
-        frames: u32,
-    ) -> NonNull<AudioBufferList> {
-        let list = NonNull::from(&mut *self.memory).cast::<AudioBufferList>();
-        // SAFETY: the memory has room for the header and `channels` buffers, and `list` points to the whole of it.
-        unsafe {
-            (*list.as_ptr()).mNumberBuffers = self.channels as u32;
-            let first = buffers(list);
-            for (index, plane) in planes.take(self.channels).enumerate() {
-                first.add(index).write(AudioBuffer {
-                    mNumberChannels: 1,
-                    mDataByteSize: frames * size_of::<f32>() as u32,
-                    mData: plane.cast(),
-                });
-            }
-        }
-        list
-    }
-}
-
-/// The first buffer of a list; the others follow it.
-fn buffers(list: NonNull<AudioBufferList>) -> *mut AudioBuffer {
-    list.as_ptr()
-        .wrapping_byte_add(offset_of!(AudioBufferList, mBuffers))
-        .cast()
-}
-
-/// The inputs of the block being rendered, for the block the unit pulls them with.
-#[derive(Clone, Copy)]
-struct Inputs {
-    /// One per input bus.
-    planes: *const [Planes<'static, f32>],
-    frames: u32,
-}
-
-/// What the pull block reads.
-struct Feed {
-    /// The current block's inputs, and `None` outside [`Rendering::render`].
-    current: Cell<Option<Inputs>>,
-    /// For each bus, a plane per channel of the most frames a block has: what the unit gets when it brings no
-    /// buffers of its own. It may write there, so the caller's inputs are never handed out.
-    scratch: Box<[Box<[Cell<f32>]>]>,
-    max_frames: usize,
-}
-
-impl Feed {
-    /// Answers a pull of `frames` from input `bus`.
-    ///
-    /// # Safety
-    ///
-    /// `list` is a buffer list whose non-null buffers hold their byte size, and the call is made during
-    /// [`Rendering::render`], on its thread.
-    unsafe fn pull(
-        &self,
-        flags: NonNull<AudioUnitRenderActionFlags>,
-        frames: u32,
-        bus: isize,
-        list: NonNull<AudioBufferList>,
-    ) -> AUAudioUnitStatus {
-        let Some((bus, scratch)) = usize::try_from(bus)
-            .ok()
-            .and_then(|bus| Some((bus, self.scratch.get(bus)?)))
-        else {
-            return kAudioUnitErr_InvalidElement;
-        };
-        let count = frames as usize;
-        if count > self.max_frames {
-            return kAudioUnitErr_TooManyFramesToProcess;
-        }
-        let planes = self.current.get().and_then(|inputs| {
-            // SAFETY: `render` set the inputs for the length of its call, which this one is inside.
-            let planes = unsafe { &*inputs.planes }.get(bus)?;
-            (planes.channels() != ChannelCount::EMPTY && frames <= inputs.frames).then_some(*planes)
-        });
-        // SAFETY: the caller's: the list counts its buffers.
-        let channels = unsafe { (*list.as_ptr()).mNumberBuffers } as usize;
-        for channel in 0..channels {
-            // SAFETY: `channel` is below the list's count.
-            let buffer = unsafe { &mut *buffers(list).add(channel) };
-            let len = count * size_of::<f32>();
-            if buffer.mData.is_null() {
-                let Some(own) = scratch.chunks_exact(self.max_frames).nth(channel) else {
-                    return kAudioUnitErr_InvalidElement;
-                };
-                buffer.mData = own.as_ptr().cast_mut().cast();
-            } else if (buffer.mDataByteSize as usize) < len {
-                return kAudioUnitErr_TooManyFramesToProcess;
-            }
-            buffer.mNumberChannels = 1;
-            buffer.mDataByteSize = len as u32;
-            let to = buffer.mData.cast::<f32>();
-            match planes.and_then(|planes| planes.get_plane(channel)) {
-                // SAFETY: `to` has room for `count` samples (checked above, or a scratch plane of `max_frames`),
-                // and the plane holds the block's frames, no fewer than `count`. `copy` allows a unit that
-                // pulls into the caller's own output, which may be the memory of the input.
-                Some(plane) => unsafe { ptr::copy(plane.as_ptr(), to, count) },
-                // SAFETY: as above; all zero bits are 0.0.
-                None => unsafe { ptr::write_bytes(to, 0, count) },
-            }
-        }
-        if planes.is_none() {
-            // SAFETY: the unit passes its flags, live for the call.
-            unsafe {
-                *flags.as_ptr() |= AudioUnitRenderActionFlags::UnitRenderAction_OutputIsSilence
-            };
-        }
-        0
-    }
-}
-
 /// What a render call needs, made on the main thread by an activation and dropped there when it ends.
 pub(crate) struct Rendering {
     unit: Retained<AUAudioUnit>,
     render: RcBlock<Render>,
+    schedule_parameter: Option<RcBlock<ScheduleParameter>>,
+    /// `None` for a unit that takes no MIDI.
+    schedule_midi: Option<RcBlock<MidiEventListBlock>>,
     pull: RcBlock<PullInput>,
-    feed: Arc<Feed>,
+    host: Arc<HostBlocks>,
     /// For each output bus, the list its channels go in.
     outputs: Box<[BufferList]>,
     input_channels: Box<[ChannelCount]>,
@@ -287,9 +182,8 @@ pub(crate) struct Rendering {
     offline: bool,
 }
 
-// SAFETY: only one thread uses it at a time, the one that holds the slot's lock. What it refers to may move: the
-// unit's blocks are made to be called on a render thread, and `Feed` is reached through this value alone (its
-// other reference is in `pull`, which only the render block calls, inside `render`).
+// SAFETY: only one thread uses it at a time, the one that holds the slot's lock, and the unit's blocks are made to be
+// called on a render thread.
 unsafe impl Send for Rendering {}
 
 impl Rendering {
@@ -303,34 +197,25 @@ impl Rendering {
             ErrorKind::Malformed,
             "activate: the unit has no render block",
         ))?;
+        // SAFETY: as above; the toolbox crate leaves the second block out.
+        let (schedule_parameter, schedule_midi) = unsafe {
+            let midi: *mut DynBlock<MidiEventListBlock> =
+                msg_send![&**unit, scheduleMIDIEventListBlock];
+            (
+                RcBlock::copy(unit.scheduleParameterBlock()),
+                RcBlock::copy(midi),
+            )
+        };
         let input_channels: Box<[_]> = plugin.input_buses().iter().map(|b| b.channels()).collect();
-        #[expect(
-            clippy::arc_with_non_send_sync,
-            reason = "a unit may release the pull block on any thread, so the count is atomic"
-        )]
-        let feed = Arc::new(Feed {
-            current: Cell::new(None),
-            scratch: input_channels
-                .iter()
-                .map(|channels| {
-                    vec![Cell::new(0.0); channels.interleaved_len(max_frames.samples())]
-                        .into_boxed_slice()
-                })
-                .collect(),
-            max_frames: max_frames.get(),
-        });
-        let pull = RcBlock::new({
-            let feed = Arc::clone(&feed);
-            move |flags, _time, frames, bus, list| {
-                // SAFETY: the unit calls this inside the render call it was given to, with its own flags and list.
-                unsafe { feed.pull(flags, frames, bus, list) }
-            }
-        });
+        let host = Arc::new(HostBlocks::new(&input_channels, max_frames));
+        host.install(unit);
         Ok(Self {
             unit: Retained::clone(unit),
             render,
-            pull,
-            feed,
+            schedule_parameter,
+            schedule_midi,
+            pull: host.pull_block(),
+            host,
             outputs: plugin
                 .output_buses()
                 .iter()
@@ -367,52 +252,118 @@ impl Rendering {
             .zip(&self.input_channels)
             .all(|(planes, &bus)| fits(planes.channels(), planes.frames(), bus));
         let outputs_fit = outputs.iter().zip(&self.outputs).all(|(output, list)| {
-            let bus = ChannelCount::clamped(list.channels);
-            fits(output.planes.channels(), output.planes.frames(), bus)
+            let planes = &output.planes;
+            fits(planes.channels(), planes.frames(), list.channels())
         });
         if !inputs_fit || !outputs_fit {
             return invalid(
                 "process: a buffer has another number of channels or frames than its bus and block",
             );
         }
+        if process
+            .in_events
+            .is_some_and(|events| events.frames() != process.frames)
+        {
+            return invalid("process: the events are for another length of block");
+        }
         Ok(frames)
     }
 
-    fn render(&mut self, process: Process<'_, '_, '_>) -> Result<(), Error> {
+    fn render(&mut self, mut process: Process<'_, '_, '_>) -> Result<(), Error> {
         let frames = self.check(&process)?;
-        let time = process.time_stamp();
+        let sample_time = process.sample_time.get() as i64;
         let _realtime = (!self.offline).then(RealtimeScope::enter);
-        #[expect(clippy::unnecessary_cast, reason = "the cast changes the lifetime")]
-        self.feed.current.set(Some(Inputs {
-            planes: ptr::from_ref(process.inputs) as *const [Planes<'static, f32>],
+        if let Some(out) = &mut process.out_events {
+            out.begin(process.frames);
+        }
+        if let Some(events) = process.in_events {
+            self.schedule(events, sample_time)?;
+        }
+        let time = process.time_stamp();
+        let current = Current {
+            #[expect(clippy::unnecessary_cast, reason = "the cast changes the lifetime")]
+            inputs: ptr::from_ref(process.inputs) as *const [Planes<'static, f32>],
             frames,
-        }));
+            sample_time,
+            musical_context: process.musical_context,
+            transport_state: process.transport_state,
+            out_events: process.out_events.map_or(ptr::null_mut(), ptr::from_mut),
+        };
+        let outputs = process.outputs.unwrap_or_default();
+        let host = Arc::clone(&self.host);
+        // SAFETY: the inputs and the event list are borrowed for this whole function, and `&mut self` keeps every
+        // other thread out.
+        unsafe { host.during(current, || self.render_buses(outputs, time, frames)) }
+    }
+
+    /// Hands the unit the block's events, each at its sample time.
+    fn schedule(&self, events: Events<'_, Event>, start: i64) -> Result<(), Error> {
+        let has_midi = || {
+            events
+                .iter()
+                .any(|event| matches!(event.value, Event::Midi(_)))
+        };
+        if self.schedule_midi.is_none() && has_midi() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "process: the unit takes no MIDI",
+            ));
+        }
+        for event in events {
+            let time = start.saturating_add_unsigned(event.offset.get() as u64);
+            match event.value {
+                Event::Parameter(change) => {
+                    if let Some(schedule) = &self.schedule_parameter {
+                        let ramp = u32::try_from(change.ramp.get()).unwrap_or(u32::MAX);
+                        schedule.call((time, ramp, change.address.get(), change.value));
+                    }
+                }
+                Event::Midi(midi) => {
+                    if let Some(schedule) = &self.schedule_midi {
+                        let list = event_list(midi.packet);
+                        let status = schedule.call((time, midi.cable, NonNull::from(&list)));
+                        if status != 0 {
+                            let reason = "process: the unit did not take a MIDI message";
+                            return Err(Error::from_code(reason, status));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn render_buses(
+        &mut self,
+        outputs: &mut [AudioBufferMut<'_>],
+        time: AudioTimeStamp,
+        frames: u32,
+    ) -> Result<(), Error> {
+        if outputs.is_empty() {
+            // A MIDI processor may have no audio at all. It is still rendered, with nothing to fill.
+            let mut nothing = BufferList::EMPTY;
+            return self
+                .call(0, NonNull::from(&mut nothing), time, frames)
+                .map(drop);
+        }
         // Every output bus is rendered with the same time stamp: that is how a unit knows one block's calls.
-        let result = process
-            .outputs
-            .unwrap_or_default()
+        outputs
             .iter_mut()
             .enumerate()
             .filter(|(_, output)| output.planes.channels() != ChannelCount::EMPTY)
-            .try_for_each(|(bus, output)| self.render_bus(bus, output, time, frames));
-        self.feed.current.set(None);
-        result
+            .try_for_each(|(bus, output)| self.render_bus(bus, output, time, frames))
     }
 
-    fn render_bus(
-        &mut self,
+    /// Calls the unit's render block for one bus and gives the flags it set.
+    fn call(
+        &self,
         bus: usize,
-        output: &mut AudioBufferMut<'_>,
+        list: NonNull<AudioBufferList>,
         mut time: AudioTimeStamp,
         frames: u32,
-    ) -> Result<(), Error> {
+    ) -> Result<AudioUnitRenderActionFlags, Error> {
         let mut flags = AudioUnitRenderActionFlags(0);
-        let list = self.outputs[bus].fill(
-            output.planes.iter_mut().map(|plane| plane.as_mut_ptr()),
-            frames,
-        );
-        // SAFETY: the resources are allocated, as `Rendering` is taken out of its slot before they are freed. The
-        // pointers live for the call, and the list's planes hold `frames` samples each, borrowed mutably.
+        // The resources are allocated, as `Rendering` is taken out of its slot before they are freed.
         let status = self.render.call((
             NonNull::from(&mut flags),
             NonNull::from(&mut time),
@@ -424,6 +375,21 @@ impl Rendering {
         if status != 0 {
             return Err(Error::from_code("process: the unit did not render", status));
         }
+        Ok(flags)
+    }
+
+    fn render_bus(
+        &mut self,
+        bus: usize,
+        output: &mut AudioBufferMut<'_>,
+        time: AudioTimeStamp,
+        frames: u32,
+    ) -> Result<(), Error> {
+        let list = self.outputs[bus].fill(
+            output.planes.iter_mut().map(|plane| plane.as_mut_ptr()),
+            frames,
+        );
+        let flags = self.call(bus, list, time, frames)?;
         output.silent =
             flags.contains(AudioUnitRenderActionFlags::UnitRenderAction_OutputIsSilence);
         if output.silent {

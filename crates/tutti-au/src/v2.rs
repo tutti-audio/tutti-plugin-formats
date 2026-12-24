@@ -1,0 +1,120 @@
+//! What a version 2 unit can only be asked directly. Everywhere else the system's bridge makes it look like a
+//! version 3 unit.
+
+use std::ffi::c_void;
+use std::mem::size_of;
+use std::ptr;
+
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2_audio_toolbox::{
+    AUAudioUnit, AUAudioUnitV2Bridge, AUParameterListenerNotify, AUPreset, AudioUnit,
+    AudioUnitParameter, AudioUnitSetProperty, kAUParameterListener_AnyParameter,
+    kAudioUnitErr_InvalidProperty, kAudioUnitProperty_ClassInfo,
+    kAudioUnitProperty_ClassInfoFromDocument, kAudioUnitProperty_PresentPreset,
+    kAudioUnitScope_Global,
+};
+use objc2_core_foundation::CFString;
+use objc2_foundation::{NSDictionary, NSString};
+
+use crate::error::Error;
+use crate::preset::Preset;
+
+/// The version 2 unit under the system's bridge.
+pub(crate) struct V2 {
+    handle: AudioUnit,
+    /// Keeps the handle valid.
+    _bridge: Retained<AUAudioUnitV2Bridge>,
+}
+
+impl V2 {
+    /// `None` for a version 3 unit.
+    pub(crate) fn new(unit: &Retained<AUAudioUnit>) -> Option<Self> {
+        let bridge = Retained::clone(unit)
+            .downcast::<AUAudioUnitV2Bridge>()
+            .ok()?;
+        // SAFETY: a property read on the main thread.
+        let handle = unsafe { bridge.audioUnit() };
+        (!handle.is_null()).then_some(Self {
+            handle,
+            _bridge: bridge,
+        })
+    }
+
+    /// Sets the state. The bridge's `fullState` drops the unit's answer, and this gives it.
+    pub(crate) fn set_state(
+        &self,
+        state: &NSDictionary<NSString, AnyObject>,
+        for_document: bool,
+    ) -> Result<(), Error> {
+        let reason = "set the state: the unit did not take it";
+        let state = ptr::from_ref(state);
+        if for_document {
+            // SAFETY: the property's value is a dictionary, which the unit retains if it keeps it.
+            let result =
+                unsafe { self.set(kAudioUnitProperty_ClassInfoFromDocument, &state, reason) };
+            // A unit without a state of its own for documents takes the plain one, as the bridge does it.
+            let absent = result.is_err_and(|error| {
+                error
+                    .status()
+                    .is_some_and(|status| status.get() == kAudioUnitErr_InvalidProperty)
+            });
+            if !absent {
+                return result.map(|()| self.notify_every_parameter());
+            }
+        }
+        // SAFETY: as above.
+        unsafe { self.set(kAudioUnitProperty_ClassInfo, &state, reason)? };
+        self.notify_every_parameter();
+        Ok(())
+    }
+
+    /// Sets the current preset; as with the state, the bridge drops the unit's answer.
+    pub(crate) fn set_preset(&self, preset: &Preset) -> Result<(), Error> {
+        let name = CFString::from_str(&preset.name);
+        let value = AUPreset {
+            presetNumber: i32::try_from(preset.number).unwrap_or(i32::MIN),
+            presetName: ptr::from_ref(&*name),
+        };
+        let reason = "set the preset: the unit did not take it";
+        // SAFETY: the property's value is an `AUPreset`, whose name the unit retains if it keeps it.
+        unsafe { self.set(kAudioUnitProperty_PresentPreset, &value, reason)? };
+        self.notify_every_parameter();
+        Ok(())
+    }
+
+    /// Tells the system that any parameter may have changed, which the host does after it sets a state or a preset.
+    /// The system passes it on from a thread of its own, after this returns.
+    fn notify_every_parameter(&self) {
+        let any = AudioUnitParameter {
+            mAudioUnit: self.handle,
+            mParameterID: kAUParameterListener_AnyParameter,
+            mScope: kAudioUnitScope_Global,
+            mElement: 0,
+        };
+        // SAFETY: no listener is named, so all are told; the unit is live. A failure means that nobody listens.
+        unsafe { AUParameterListenerNotify(ptr::null_mut(), ptr::null_mut(), (&any).into()) };
+    }
+
+    /// # Safety
+    ///
+    /// `T` is the type of the property's value.
+    unsafe fn set<T>(&self, property: u32, value: &T, reason: &'static str) -> Result<(), Error> {
+        // SAFETY: the unit is live, and the value is one `T` for the length of the call.
+        let status = unsafe {
+            AudioUnitSetProperty(
+                self.handle,
+                property,
+                kAudioUnitScope_Global,
+                0,
+                ptr::from_ref(value).cast::<c_void>(),
+                size_of::<T>() as u32,
+            )
+        };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(Error::from_code(reason, status))
+        }
+    }
+}

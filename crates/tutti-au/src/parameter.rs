@@ -1,0 +1,335 @@
+use std::fmt;
+use std::ptr;
+
+use bitflags::bitflags;
+use objc2::rc::Retained;
+use objc2_audio_toolbox::{
+    AUParameter, AUParameterGroup, AUParameterNode, AudioUnitParameterUnit as Unit,
+};
+use objc2_foundation::{NSArray, NSString};
+
+use crate::events::ParameterAddress;
+
+bitflags! {
+    /// What a parameter allows, and how to show it (`AudioUnitParameterOptions`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub struct ParameterFlags: u32 {
+        /// It is left out of presets.
+        const OMIT_FROM_PRESETS = 1 << 13;
+        /// Its values are worth plotting over time.
+        const PLOT_HISTORY = 1 << 14;
+        /// It is a meter: the unit sets it, for display.
+        const METER_READ_ONLY = 1 << 15;
+        /// Its values have names of their own: see [`Parameter::value_strings`].
+        const VALUES_HAVE_STRINGS = 1 << 21;
+        /// It is best shown at a high resolution.
+        const HIGH_RESOLUTION = 1 << 23;
+        /// Changing it while audio renders may be heard, as a gap or a click.
+        const NON_REAL_TIME = 1 << 24;
+        /// It takes a [ramp](crate::ParameterEvent::ramp).
+        const CAN_RAMP = 1 << 25;
+        /// It is for expert users.
+        const EXPERT_MODE = 1 << 26;
+        /// Setting it changes other parameters, anywhere in the unit.
+        const GLOBAL_META = 1 << 28;
+        /// Setting it changes other parameters of its element.
+        const ELEMENT_META = 1 << 29;
+        /// Its value can be read.
+        const READABLE = 1 << 30;
+        /// Its value can be set.
+        const WRITABLE = 1 << 31;
+        /// A bit this crate has no name for.
+        const _ = !0;
+    }
+}
+
+/// The scale a control for a parameter is best drawn with. It changes no value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DisplayScale {
+    /// The values are evenly spaced.
+    #[default]
+    Linear,
+    /// Square root.
+    SquareRoot,
+    /// Squared.
+    Squared,
+    /// Cubed.
+    Cubed,
+    /// Cube root.
+    CubeRoot,
+    /// Exponential.
+    Exponential,
+    /// Logarithmic.
+    Logarithmic,
+}
+
+impl ParameterFlags {
+    /// The scale the flags name.
+    #[must_use]
+    pub const fn display_scale(self) -> DisplayScale {
+        const LOGARITHMIC: u32 = 1 << 22;
+        if self.bits() & LOGARITHMIC != 0 {
+            return DisplayScale::Logarithmic;
+        }
+        match (self.bits() >> 16) & 7 {
+            1 => DisplayScale::SquareRoot,
+            2 => DisplayScale::Squared,
+            3 => DisplayScale::Cubed,
+            4 => DisplayScale::CubeRoot,
+            5 => DisplayScale::Exponential,
+            _ => DisplayScale::Linear,
+        }
+    }
+}
+
+macro_rules! parameter_units {
+    ($($(#[$doc:meta])* $name:ident = $apple:ident,)*) => {
+        /// What a parameter's values measure (`AudioUnitParameterUnit`). The parameter's own range says how far they
+        /// go: the unit does not fix it.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[non_exhaustive]
+        pub enum ParameterUnit {
+            $($(#[$doc])* $name,)*
+            /// A unit this crate has no name for, by Apple's number.
+            Unknown(u32),
+        }
+
+        impl From<Unit> for ParameterUnit {
+            fn from(unit: Unit) -> Self {
+                match unit {
+                    $(Unit::$apple => Self::$name,)*
+                    Unit(other) => Self::Unknown(other),
+                }
+            }
+        }
+    };
+}
+
+parameter_units! {
+    /// No unit; usually 0 to 1.
+    Generic = Generic,
+    /// One of a list, by a whole number.
+    Indexed = Indexed,
+    /// Off at 0, on at any other value.
+    Boolean = Boolean,
+    /// Percent; usually 0 to 100 or -50 to 50.
+    Percent = Percent,
+    /// Seconds.
+    Seconds = Seconds,
+    /// Sample frames.
+    SampleFrames = SampleFrames,
+    /// A phase, from -180 to 180 degrees.
+    Phase = Phase,
+    /// A factor of speed: 2 is twice as fast.
+    Rate = Rate,
+    /// Hertz.
+    Hertz = Hertz,
+    /// Cents, relative.
+    Cents = Cents,
+    /// Semitones, relative.
+    RelativeSemitones = RelativeSemiTones,
+    /// A pitch as a MIDI note number.
+    MidiNoteNumber = MIDINoteNumber,
+    /// A MIDI controller's value, from 0 to 127.
+    MidiController = MIDIController,
+    /// Decibels, relative.
+    Decibels = Decibels,
+    /// A linear gain.
+    LinearGain = LinearGain,
+    /// Degrees, from -180 to 180.
+    Degrees = Degrees,
+    /// A crossfade from 0 to 100, whose sides have the gains `sqrt(x)` and `sqrt(1 - x)`.
+    EqualPowerCrossfade = EqualPowerCrossfade,
+    /// A fader position from 0 to 1, whose gain is its cube.
+    MixerFaderCurve1 = MixerFaderCurve1,
+    /// Left to right.
+    Pan = Pan,
+    /// Metres.
+    Meters = Meters,
+    /// A pitch in cents: 6900 is 440 Hz.
+    AbsoluteCents = AbsoluteCents,
+    /// Octaves, relative.
+    Octaves = Octaves,
+    /// Beats per minute.
+    Bpm = BPM,
+    /// Beats, at the current tempo.
+    Beats = Beats,
+    /// Milliseconds.
+    Milliseconds = Milliseconds,
+    /// A ratio, as of a compressor.
+    Ratio = Ratio,
+    /// A unit of the plugin's own: see [`Parameter::unit_name`].
+    Custom = CustomUnit,
+    /// A MIDI 2.0 controller's value, of 32 bits.
+    Midi2Controller = MIDI2Controller,
+}
+
+/// A parameter of a plugin (`AUParameter`), for the main thread.
+///
+/// It is the unit's own object: [`value`](Self::value) reads the unit, and [`set_value`](Self::set_value) changes
+/// it. During playback, send [`ParameterEvent`](crate::ParameterEvent)s to the processor instead, which take effect
+/// at a frame.
+///
+/// Apple's interface states no default value; the value a new plugin starts with stands for it.
+#[derive(Clone)]
+pub struct Parameter {
+    parameter: Retained<AUParameter>,
+    groups: Vec<String>,
+}
+
+impl fmt::Debug for Parameter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Parameter")
+            .field("key_path", &self.key_path())
+            .field("name", &self.name())
+            .field("address", &self.address())
+            .finish_non_exhaustive()
+    }
+}
+
+// SAFETY, for every block below: a property read or a method call on the main thread, as `Parameter` is `!Send`.
+#[expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "the comment above is the reason of each"
+)]
+impl Parameter {
+    /// Adds the parameters under `nodes` to `list`, in the order of the tree, each with the names of its groups.
+    pub(crate) fn collect(
+        nodes: &NSArray<AUParameterNode>,
+        groups: &mut Vec<String>,
+        list: &mut Vec<Self>,
+    ) {
+        for node in nodes {
+            match node.downcast::<AUParameter>() {
+                Ok(parameter) => list.push(Self {
+                    parameter,
+                    groups: groups.clone(),
+                }),
+                Err(node) => {
+                    if let Ok(group) = node.downcast::<AUParameterGroup>() {
+                        groups.push(unsafe { group.displayName() }.to_string());
+                        let children = unsafe { group.children() };
+                        Self::collect(&children, groups, list);
+                        groups.pop();
+                    }
+                }
+            }
+        }
+    }
+
+    /// The parameter's lasting identity: the identifiers of its groups and its own, joined with dots. Save this,
+    /// and not the address.
+    ///
+    /// For a version 2 unit the system makes it from the scope, the element and the parameter's number, as
+    /// `global.11`.
+    #[must_use]
+    pub fn key_path(&self) -> String {
+        unsafe { self.parameter.keyPath() }.to_string()
+    }
+
+    /// The address a [`ParameterEvent`](crate::ParameterEvent) names it by.
+    #[must_use]
+    pub fn address(&self) -> ParameterAddress {
+        ParameterAddress::new(unsafe { self.parameter.address() })
+    }
+
+    /// The name to show.
+    #[must_use]
+    pub fn name(&self) -> String {
+        unsafe { self.parameter.displayName() }.to_string()
+    }
+
+    /// The name, made shorter if the unit knows how. It may still be longer than `max_len` characters.
+    #[must_use]
+    pub fn short_name(&self, max_len: usize) -> String {
+        let max_len = isize::try_from(max_len).unwrap_or(isize::MAX);
+        unsafe { self.parameter.displayNameWithLength(max_len) }.to_string()
+    }
+
+    /// The names of the groups it is in, the outermost first.
+    #[must_use]
+    pub fn groups(&self) -> &[String] {
+        &self.groups
+    }
+
+    /// The lowest value.
+    #[must_use]
+    pub fn min_value(&self) -> f32 {
+        unsafe { self.parameter.minValue() }
+    }
+
+    /// The highest value.
+    #[must_use]
+    pub fn max_value(&self) -> f32 {
+        unsafe { self.parameter.maxValue() }
+    }
+
+    /// What the values measure.
+    #[must_use]
+    pub fn unit(&self) -> ParameterUnit {
+        unsafe { self.parameter.unit() }.into()
+    }
+
+    /// The name of the unit to show, when it has one.
+    #[must_use]
+    pub fn unit_name(&self) -> Option<String> {
+        unsafe { self.parameter.unitName() }.map(|name| name.to_string())
+    }
+
+    /// What it allows and how to show it.
+    #[must_use]
+    pub fn flags(&self) -> ParameterFlags {
+        ParameterFlags::from_bits_retain(unsafe { self.parameter.flags() }.0)
+    }
+
+    /// The names of the values of an [`Indexed`](ParameterUnit::Indexed) parameter, from its lowest; empty when
+    /// they have none.
+    #[must_use]
+    pub fn value_strings(&self) -> Vec<String> {
+        unsafe { self.parameter.valueStrings() }
+            .map(|strings| strings.iter().map(|string| string.to_string()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The parameters whose values change with this one's.
+    #[must_use]
+    pub fn dependent_parameters(&self) -> Vec<ParameterAddress> {
+        unsafe { self.parameter.dependentParameters() }
+            .map(|addresses| {
+                addresses
+                    .iter()
+                    .map(|a| ParameterAddress::new(a.as_u64()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The current value.
+    ///
+    /// After a [state](crate::Plugin::set_full_state) or a [preset](crate::Plugin::set_current_preset) is set, the
+    /// system tells the parameters of a version 2 unit on another thread: they show the new values a moment later.
+    #[must_use]
+    pub fn value(&self) -> f32 {
+        unsafe { self.parameter.value() }
+    }
+
+    /// Changes the value, at no particular frame of a block. The unit does not say whether it took it; read
+    /// [`value`](Self::value) to know.
+    pub fn set_value(&self, value: f32) {
+        unsafe { self.parameter.setValue(value) };
+    }
+
+    /// The text the unit shows for `value`.
+    #[must_use]
+    pub fn value_to_text(&self, value: f32) -> String {
+        unsafe { self.parameter.stringFromValue(ptr::from_ref(&value)) }.to_string()
+    }
+
+    /// The value the unit reads from `text`. Apple's interface has no way for the unit to say that the text is not
+    /// a value: it answers with a number of its choice.
+    #[must_use]
+    pub fn text_to_value(&self, text: &str) -> f32 {
+        unsafe { self.parameter.valueFromString(&NSString::from_str(text)) }
+    }
+}

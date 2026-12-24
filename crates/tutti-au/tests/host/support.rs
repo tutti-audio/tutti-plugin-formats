@@ -26,6 +26,16 @@ pub(crate) fn id_of(variant: Variant) -> ComponentId {
     }
 }
 
+pub(crate) fn test_unit((kind, subtype): ([u8; 4], [u8; 4])) -> Plugin<Inactive> {
+    register();
+    instantiate(ComponentId {
+        kind: FourCc::new(kind),
+        subtype: FourCc::new(subtype),
+        manufacturer: FourCc::new(MANUFACTURER),
+    })
+    .expect("a test unit")
+}
+
 pub(crate) fn apple(kind: FourCc, subtype: [u8; 4]) -> ComponentId {
     ComponentId {
         kind,
