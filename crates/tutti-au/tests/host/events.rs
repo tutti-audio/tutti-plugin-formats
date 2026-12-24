@@ -8,7 +8,7 @@ use tutti_au::{
     ParameterAddress, ParameterEvent, Process, Processor, TransportFlags, TransportState,
 };
 use tutti_au_test_plugin::{
-    CUTOFF, MIDI_PROCESSOR, MUSIC_EFFECT, Seen, V2_EFFECT, Variant, take_seen,
+    CUTOFF, MIDI_PROCESSOR, MUSIC_EFFECT, Seen, V2_EFFECT, Variant, set_asks_transport, take_seen,
 };
 
 use crate::allocations::count;
@@ -208,6 +208,72 @@ fn a_unit_reads_the_hosts_transport() {
     // It is told that there is none, rather than what it was the last time.
     render(&mut processor, &[], None, |process| process).unwrap();
     assert_eq!(take_seen(), []);
+}
+
+#[test]
+fn a_transport_change_waits_until_the_unit_asks() {
+    let (_plugin, mut processor) = activate(test_unit(MUSIC_EFFECT));
+    let mut block = |flags, asks| {
+        set_asks_transport(asks);
+        let state = TransportState {
+            flags,
+            sample_position: 0,
+            cycle: None,
+        };
+        render(&mut processor, &[], None, |process| {
+            process.transport_state(state)
+        })
+        .unwrap();
+        take_seen()
+    };
+    let seen = |flags: TransportFlags| [Seen::Transport(flags.bits(), 0.0, 0.0, 0.0)];
+    let (moving, changed) = (TransportFlags::MOVING, TransportFlags::CHANGED);
+    assert_eq!(block(moving | changed, false), []);
+    assert_eq!(block(moving, true), seen(moving | changed));
+    assert_eq!(block(moving, true), seen(moving));
+}
+
+#[test]
+fn a_block_that_fails_leaves_no_events_of_the_one_before() {
+    let (_plugin, mut processor) = activate(test_unit(MIDI_PROCESSOR));
+    let mut out = OutEvents::with_capacity(8);
+    let packet = note_on(60);
+    let events = [at(10, MidiEvent { cable: 0, packet })];
+    let frames = Samples::new(FRAMES);
+    let events = Events::new(&events, frames).unwrap();
+    let mut block = |frames, out: &mut OutEvents| {
+        let process = Process::new(frames, Frame::new(START as u64));
+        processor.process(process.in_events(events).out_events(out))
+    };
+    block(frames, &mut out).unwrap();
+    assert_eq!(out.events().len(), 2);
+    let error = block(Samples::new(1), &mut out).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(out.events().len(), 0);
+}
+
+#[test]
+fn a_unit_whose_audio_nobody_takes_still_gets_its_events() {
+    let (_plugin, mut processor) = activate(test_unit(MUSIC_EFFECT));
+    let none = || AudioBufferMut::from(PlanesMut::new(&mut [], ChannelCount::EMPTY).unwrap());
+    let inputs = [Planes::new(&[], ChannelCount::EMPTY).unwrap()];
+    let frames = Samples::new(FRAMES);
+    let events = [at(10, parameter(CUTOFF, 300.0, 0))];
+    processor
+        .process(
+            Process::new(frames, Frame::new(START as u64))
+                .audio_inputs(&inputs)
+                .audio_outputs(&mut [none()])
+                .in_events(Events::new(&events, frames).unwrap()),
+        )
+        .unwrap();
+    let seen = take_seen();
+    let is_parameter = |seen: &Seen| matches!(seen, Seen::Parameter { offset: 10, .. });
+    assert_eq!(
+        seen.iter().filter(|seen| is_parameter(seen)).count(),
+        1,
+        "{seen:?}"
+    );
 }
 
 #[test]

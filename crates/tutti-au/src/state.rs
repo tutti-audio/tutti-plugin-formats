@@ -21,11 +21,11 @@ impl<S: State> Plugin<S> {
     #[must_use]
     pub fn parameters(&self) -> Vec<Parameter> {
         let mut list = Vec::new();
-        // SAFETY: a property read on the main thread, as `Plugin` is `!Send`.
-        if let Some(tree) = unsafe { self.unit().parameterTree() } {
-            // SAFETY: as above.
+        let (tree, observer) = self.observation().follow_tree();
+        if let Some(tree) = tree {
+            // SAFETY: a property read on the main thread, as `Plugin` is `!Send`.
             let children = unsafe { tree.children() };
-            Parameter::collect(&children, &mut Vec::new(), &mut list);
+            Parameter::collect(self.unit(), &children, observer, &mut Vec::new(), &mut list);
         }
         list
     }
@@ -112,8 +112,8 @@ impl<S: State> Plugin<S> {
             .unwrap_or_default()
     }
 
-    /// Whether the unit keeps presets of the user's itself. One that does not still has a
-    /// [`full_state`](Self::full_state), which the host can keep in a file.
+    /// Whether the unit keeps presets of the user's itself; the system lets no version 2 unit do so. One that does not
+    /// still has a [`full_state`](Self::full_state), which the host can keep in a file.
     #[must_use]
     pub fn supports_user_presets(&self) -> bool {
         // SAFETY: as in `parameters`.
@@ -169,7 +169,7 @@ impl<S: State> Plugin<S> {
         })
     }
 
-    /// The preset that was set last, or `None` when the unit has another state since.
+    /// The preset that was set last. The unit may have been changed since: Apple does not say so here.
     #[must_use]
     pub fn current_preset(&self) -> Option<Preset> {
         // SAFETY: as in `parameters`.
@@ -180,11 +180,17 @@ impl<S: State> Plugin<S> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] with the status of a version 2 unit that did not take it. A version 3 unit has no way
-    /// to say so.
+    /// [`ErrorKind::Refused`] with the status of a version 2 unit that did not take it, or when its user's preset
+    /// cannot be read. A version 3 unit has no way to say so.
     pub fn set_current_preset(&mut self, preset: &Preset) -> Result<(), Error> {
         match V2::new(self.unit()) {
-            Some(v2) => v2.set_preset(preset),
+            Some(v2) => {
+                // A version 2 unit only notes the number and name of a user's preset, so its state is set first.
+                if preset.is_user() {
+                    self.set_full_state(&self.preset_state(preset)?)?;
+                }
+                v2.set_preset(preset)
+            }
             None => {
                 // SAFETY: a property write on the main thread.
                 unsafe { self.unit().setCurrentPreset(Some(&preset.to_apple())) };
@@ -226,7 +232,13 @@ fn from_bytes(bytes: &[u8]) -> Result<Retained<Dictionary>, Error> {
     };
     list.ok()
         .and_then(|list| list.downcast::<NSDictionary>().ok())
-        // SAFETY: the keys of a property list's dictionary are strings.
+        .filter(|state| {
+            state
+                .allKeys()
+                .iter()
+                .all(|key| key.downcast::<NSString>().is_ok())
+        })
+        // SAFETY: every key is a string, as was just checked.
         .map(|dictionary| unsafe { Retained::cast_unchecked(dictionary) })
         .ok_or(Error::new(
             ErrorKind::InvalidInput,

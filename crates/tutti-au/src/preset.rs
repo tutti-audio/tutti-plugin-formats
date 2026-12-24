@@ -5,6 +5,7 @@ use objc2_foundation::NSString;
 
 /// A preset of a unit (`AUAudioUnitPreset`): the developer's or the user's.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Preset {
     /// Its number: zero or more for the developer's, which are the unit's own, and negative for the user's.
     pub number: isize,

@@ -12,6 +12,7 @@
 //! # Quick start
 //!
 //! ```
+//! use objc2_core_foundation::{CFRunLoop, kCFRunLoopDefaultMode};
 //! use tutti_au::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 //! use tutti_au::tutti_units::{Frame, SampleRate, Samples};
 //! use tutti_au::{AudioBufferMut, Component, ComponentId, FourCc, Host, Process, component_type};
@@ -27,14 +28,14 @@
 //! })
 //! .ok_or("the unit is not installed")?;
 //!
-//! // 2. Instantiate it. The system answers in its own time: an app asks again when `Host::with_notify` wakes its
-//! //    main thread, and lets its run loop turn meanwhile.
+//! // 2. Instantiate it. The system answers in its own time, for some units only while the main thread's run loop
+//! //    turns. An app that runs one asks again when `Host::with_notify` wakes it; this program turns it here.
 //! let mut instantiation = component.instantiate(&Host::new(main));
 //! let plugin = loop {
 //!     match instantiation.try_take() {
 //!         Some(plugin) => break plugin?,
-//!         None => std::thread::yield_now(),
-//!     }
+//!         None => CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.01, true),
+//!     };
 //! };
 //!
 //! // 3. Enable the inputs that will be used, then activate: this gives the processor for the audio thread.
@@ -118,7 +119,7 @@
 //!
 //! | Thread | Types |
 //! |---|---|
-//! | main | [`Host`], [`Instantiation`], [`Plugin`], [`Buses`], [`Bus`], [`Parameter`]: none is `Send` |
+//! | main | [`Host`], [`Instantiation`], [`Plugin`], [`Buses`], [`Bus`], [`Parameter`], [`ViewRequest`], [`View`]: none is `Send` |
 //! | audio | [`Processor`], which is `Send`: move it to the thread that renders |
 //! | any | [`Component`], [`Error`] and the plain values |
 //!
@@ -135,6 +136,8 @@ mod four_cc;
 mod host;
 mod host_blocks;
 mod instantiation;
+mod main_object;
+mod notices;
 mod parameter;
 mod plugin;
 mod preset;
@@ -142,6 +145,7 @@ mod process;
 mod state;
 mod transport;
 mod v2;
+mod view;
 
 pub use bus::{Bus, Buses};
 pub use component::{Component, ComponentFlags, ComponentId, ComponentVersion, component_type};
@@ -150,9 +154,11 @@ pub use events::{Event, MidiEvent, OutEvents, ParameterAddress, ParameterEvent};
 pub use four_cc::{FourCc, ParseFourCcError};
 pub use host::{Host, InstanceId};
 pub use instantiation::Instantiation;
+pub use notices::{Notices, ParameterEdit, ParameterEditKind};
 pub use parameter::{DisplayScale, Parameter, ParameterFlags, ParameterUnit};
-pub use plugin::{Active, Inactive, Plugin, State};
+pub use plugin::{Active, ChannelCapability, Inactive, Plugin, State};
 pub use preset::Preset;
 pub use process::{AudioBufferMut, Process, Processor};
 pub use transport::{MusicalContext, TransportFlags, TransportState};
+pub use view::{View, ViewConfiguration, ViewRequest, ViewSize};
 pub use {tutti_buffers, tutti_events, tutti_music, tutti_rt_main_thread, tutti_ump, tutti_units};

@@ -12,6 +12,7 @@ use std::str::FromStr;
 /// assert_eq!("aufx".parse(), Ok(effect));
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FourCc(u32);
 
 impl FourCc {

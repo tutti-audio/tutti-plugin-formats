@@ -31,6 +31,8 @@ pub enum Variant {
     Plain,
     /// Pulls its inputs with no buffers of its own, and overwrites what it is given.
     PullsInPlace,
+    /// Pulls each input in two parts, each at its own time.
+    PullsInParts,
     /// Answers with memory of its own in place of the host's output buffers.
     OwnMemory,
     /// Fills its outputs with ones and says they are silent.
@@ -45,9 +47,10 @@ pub enum Variant {
 
 impl Variant {
     /// Every variant.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Plain,
         Self::PullsInPlace,
+        Self::PullsInParts,
         Self::OwnMemory,
         Self::Silent,
         Self::RenderFails,
@@ -61,6 +64,7 @@ impl Variant {
         match self {
             Self::Plain => *b"plan",
             Self::PullsInPlace => *b"inpl",
+            Self::PullsInParts => *b"part",
             Self::OwnMemory => *b"ownm",
             Self::Silent => *b"sile",
             Self::RenderFails => *b"rend",
@@ -322,33 +326,47 @@ unsafe fn render(
     let mut inputs = [[ptr::null_mut::<f32>(); 2]; 2];
     let pulled = if bus == 0 { 2 } else { 1 };
     for (index, input) in inputs.iter_mut().enumerate().take(pulled) {
-        let mut list = Stereo {
-            count: 2,
-            buffers: [0, 1].map(|channel| AudioBuffer {
-                mNumberChannels: 1,
-                mDataByteSize: frames * 4,
-                mData: if variant == Variant::PullsInPlace {
-                    ptr::null_mut()
-                } else {
-                    plane(index * 2 + channel).cast()
-                },
-            }),
+        let parts = if variant == Variant::PullsInParts {
+            [frames / 3, frames - frames / 3]
+        } else {
+            [0, frames]
         };
-        let mut pull_flags = AudioUnitRenderActionFlags(0);
-        // SAFETY: the host's block, called inside the render call with a list of two planes.
-        let status = unsafe {
-            (*pull).call((
-                NonNull::from(&mut pull_flags),
-                time,
-                frames,
-                index as isize,
-                NonNull::from(&mut list).cast(),
-            ))
-        };
-        if status != 0 {
-            return status;
+        let mut start = 0;
+        for part in parts.into_iter().filter(|&part| part > 0) {
+            let mut list = Stereo {
+                count: 2,
+                buffers: [0, 1].map(|channel| AudioBuffer {
+                    mNumberChannels: 1,
+                    mDataByteSize: part * 4,
+                    mData: if variant == Variant::PullsInPlace {
+                        ptr::null_mut()
+                    } else {
+                        // SAFETY: the plane holds the whole block.
+                        unsafe { plane(index * 2 + channel).add(start as usize) }.cast()
+                    },
+                }),
+            };
+            let mut pull_flags = AudioUnitRenderActionFlags(0);
+            // SAFETY: the host's block, called inside the render call with a list of two planes.
+            let status = unsafe {
+                let mut time = *time.as_ptr();
+                time.mSampleTime += f64::from(start);
+                (*pull).call((
+                    NonNull::from(&mut pull_flags),
+                    NonNull::from(&mut time),
+                    part,
+                    index as isize,
+                    NonNull::from(&mut list).cast(),
+                ))
+            };
+            if status != 0 {
+                return status;
+            }
+            if start == 0 {
+                *input = list.buffers.map(|buffer| buffer.mData.cast());
+            }
+            start += part;
         }
-        *input = list.buffers.map(|buffer| buffer.mData.cast());
     }
     for channel in 0..2 {
         if variant == Variant::OwnMemory || output.buffers[channel].mData.is_null() {

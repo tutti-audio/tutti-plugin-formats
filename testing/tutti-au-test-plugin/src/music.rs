@@ -8,22 +8,28 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use block2::{DynBlock, RcBlock};
-use objc2::rc::{Allocated, Retained};
+use objc2::rc::{Allocated, Retained, Weak};
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{AllocAnyThread, ClassType, DefinedClass, define_class, msg_send};
+use objc2_app_kit::NSViewController;
 use objc2_audio_toolbox::{
     AUAudioUnit, AUAudioUnitBusArray, AUAudioUnitBusType, AUAudioUnitPreset,
     AUEventSampleTimeImmediate, AUHostTransportStateFlags, AUParameter, AUParameterNode,
     AUParameterTree, AUValue, AudioComponentDescription, AudioComponentInstantiationOptions,
     AudioUnitParameterOptions, AudioUnitParameterUnit, AudioUnitRenderActionFlags,
-    kAudioUnitErr_NoConnection,
+    kAudioComponentInstanceInvalidationNotification, kAudioUnitErr_NoConnection,
 };
+use objc2_core_audio_kit::AUAudioUnitViewConfiguration;
 use objc2_core_audio_types::{AudioBufferList, AudioTimeStamp};
 use objc2_core_midi::{MIDIEventList, MIDIProtocolID};
-use objc2_foundation::{NSArray, NSDictionary, NSError, NSInteger, NSNumber, NSString, ns_string};
+use objc2_foundation::{
+    NSArray, NSCopying, NSDictionary, NSError, NSIndexSet, NSInteger, NSMutableIndexSet,
+    NSNotificationCenter, NSNumber, NSSize, NSString, ns_string,
+};
 
-use crate::seen::{Seen, reserve, see};
+use crate::seen::{Seen, asks_transport, reserve, see};
 use crate::v3::{InternalRender, MANUFACTURER, NAME, Pull, VERSION, buses, refuse};
+use crate::view::{self, Completion, VIEW_SIZE};
 
 /// The type and subtype codes of the unit with audio.
 pub const MUSIC_EFFECT: ([u8; 4], [u8; 4]) = (*b"aumf", *b"musi");
@@ -109,6 +115,11 @@ struct HostBlocks {
 
 struct Ivars {
     subtype: Cell<u32>,
+    latency: Cell<f64>,
+    bypass: Cell<bool>,
+    context_name: RefCell<Option<Retained<NSString>>>,
+    controller: RefCell<Option<Retained<NSViewController>>>,
+    configuration: Cell<Option<(f64, f64, bool)>>,
     values: Arc<Values>,
     host: std::rc::Rc<RefCell<HostBlocks>>,
     inputs: OnceCell<Retained<AUAudioUnitBusArray>>,
@@ -149,6 +160,79 @@ define_class!(
         #[unsafe(method(internalRenderBlock))]
         fn internal_render_block(&self) -> *mut DynBlock<InternalRender> {
             self.ivars().render.get().map_or(ptr::null_mut(), RcBlock::as_ptr)
+        }
+
+        #[unsafe(method(providesUserInterface))]
+        fn provides_user_interface(&self) -> bool {
+            self.has_view()
+        }
+
+        #[unsafe(method(requestViewControllerWithCompletionHandler:))]
+        fn request_view_controller(&self, completion: &Completion) {
+            if self.has_view() {
+                *self.ivars().controller.borrow_mut() = Some(view::answer(completion));
+            } else {
+                completion.call((ptr::null_mut(),));
+            }
+        }
+
+        #[unsafe(method_id(supportedViewConfigurations:))]
+        fn supported_view_configurations(
+            &self,
+            available: &NSArray<AUAudioUnitViewConfiguration>,
+        ) -> Retained<NSIndexSet> {
+            let set = NSMutableIndexSet::new();
+            for (index, place) in available.iter().enumerate() {
+                // SAFETY: a property read.
+                if unsafe { place.width() } >= VIEW_SIZE.0 {
+                    set.addIndex(index);
+                }
+            }
+            Retained::into_super(set)
+        }
+
+        #[unsafe(method(selectViewConfiguration:))]
+        fn select_view_configuration(&self, place: &AUAudioUnitViewConfiguration) {
+            // SAFETY: property reads.
+            let place = unsafe { (place.width(), place.height(), place.hostHasController()) };
+            self.ivars().configuration.set(Some(place));
+        }
+
+        #[unsafe(method(latency))]
+        fn latency(&self) -> f64 {
+            self.ivars().latency.get()
+        }
+
+        #[unsafe(method(shouldBypassEffect))]
+        fn should_bypass_effect(&self) -> bool {
+            self.ivars().bypass.get()
+        }
+
+        #[unsafe(method(setShouldBypassEffect:))]
+        fn set_should_bypass_effect(&self, bypass: bool) {
+            self.ivars().bypass.set(bypass);
+        }
+
+        #[unsafe(method_id(contextName))]
+        fn context_name(&self) -> Option<Retained<NSString>> {
+            self.ivars().context_name.borrow().clone()
+        }
+
+        #[unsafe(method(setContextName:))]
+        fn set_context_name(&self, name: Option<&NSString>) {
+            *self.ivars().context_name.borrow_mut() = name.map(NSString::copy);
+        }
+
+        #[unsafe(method_id(channelCapabilities))]
+        fn channel_capabilities(&self) -> Option<Retained<NSArray<NSNumber>>> {
+            Some(NSArray::from_retained_slice(
+                &[2, 2, -1, -2].map(NSNumber::new_isize),
+            ))
+        }
+
+        #[unsafe(method(virtualMIDICableCount))]
+        fn cable_count(&self) -> NSInteger {
+            4
         }
 
         #[unsafe(method_id(MIDIOutputNames))]
@@ -240,6 +324,130 @@ define_class!(
     }
 );
 
+impl MusicUnit {
+    fn has_view(&self) -> bool {
+        self.ivars().subtype.get() == u32::from_be_bytes(MUSIC_EFFECT.1)
+    }
+}
+
+thread_local! {
+    static LAST: RefCell<Option<Weak<MusicUnit>>> = const { RefCell::new(None) };
+}
+
+/// The music unit made last, from its own side: what its code and its view would do.
+pub struct LastUnit(Retained<MusicUnit>);
+
+impl std::fmt::Debug for LastUnit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LastUnit").finish_non_exhaustive()
+    }
+}
+
+/// What the user does to a control in a unit's view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gesture {
+    /// Takes hold of it.
+    Touch,
+    /// Moves it.
+    Value,
+    /// Lets go of it.
+    Release,
+}
+
+impl LastUnit {
+    /// The unit, if it is still alive.
+    #[must_use]
+    pub fn get() -> Option<Self> {
+        LAST.with_borrow(|last| last.as_ref()?.load()).map(Self)
+    }
+
+    /// Says that a property changed.
+    pub fn announce(&self, property: &str) {
+        let property = NSString::from_str(property);
+        // SAFETY: the calls that say that a property changes.
+        unsafe {
+            let _: () = msg_send![&*self.0, willChangeValueForKey: &*property];
+            let _: () = msg_send![&*self.0, didChangeValueForKey: &*property];
+        }
+    }
+
+    /// Changes the latency.
+    pub fn set_latency(&self, seconds: f64) {
+        // SAFETY: the calls that say that a property changes, around the change.
+        unsafe {
+            let _: () = msg_send![&*self.0, willChangeValueForKey: ns_string!("latency")];
+            self.0.ivars().latency.set(seconds);
+            let _: () = msg_send![&*self.0, didChangeValueForKey: ns_string!("latency")];
+        }
+    }
+
+    /// Puts another tree in the place of the parameters.
+    pub fn replace_parameters(&self) {
+        // SAFETY: a new tree, on the thread that made the unit.
+        unsafe { self.0.setParameterTree(Some(&tree(&self.0.ivars().values))) };
+    }
+
+    /// Does to a parameter what a control in a view does, at `host_time`.
+    ///
+    /// # Panics
+    ///
+    /// If the unit has no parameter with the address.
+    pub fn turn(&self, address: u64, gesture: Gesture, value: f32, host_time: u64) {
+        use objc2_audio_toolbox::AUParameterAutomationEventType as Type;
+        let kind = match gesture {
+            Gesture::Touch => Type::Touch,
+            Gesture::Value => Type::Value,
+            Gesture::Release => Type::Release,
+        };
+        // SAFETY: calls on the unit's tree, with no observer named.
+        unsafe {
+            let tree = self.0.parameterTree().expect("a tree");
+            let parameter = tree.parameterWithAddress(address).expect("a parameter");
+            parameter.setValue_originator_atHostTime_eventType(
+                value,
+                ptr::null_mut(),
+                host_time,
+                kind,
+            );
+        }
+    }
+
+    /// Asks for another size of the view made last.
+    pub fn resize_view(&self, (width, height): (f64, f64)) {
+        if let Some(controller) = &*self.0.ivars().controller.borrow() {
+            controller.setPreferredContentSize(NSSize::new(width, height));
+        }
+    }
+
+    /// The width, height and "host has controls" of the place the host selected for the view.
+    #[must_use]
+    pub fn view_configuration(&self) -> Option<(f64, f64, bool)> {
+        self.0.ivars().configuration.get()
+    }
+
+    /// The name the host gave the unit's place.
+    #[must_use]
+    pub fn context_name(&self) -> Option<String> {
+        let name = self.0.ivars().context_name.borrow();
+        name.as_ref().map(ToString::to_string)
+    }
+
+    /// Posts what the system posts when a unit's process ends, about this unit or about another.
+    pub fn post_invalidation(&self, about_this: bool) {
+        let another = NSString::new();
+        let object: &AnyObject = if about_this {
+            (*self.0).as_ref()
+        } else {
+            &another
+        };
+        // SAFETY: the system's name is a Core Foundation string, which is a Foundation string as it is.
+        unsafe {
+            let name = ptr::from_ref(kAudioComponentInstanceInvalidationNotification).cast();
+            NSNotificationCenter::defaultCenter().postNotificationName_object(&*name, Some(object));
+        }
+    }
+}
+
 fn preset(number: isize, name: &str) -> Retained<AUAudioUnitPreset> {
     // SAFETY: a plain object and its two properties.
     unsafe {
@@ -263,6 +471,11 @@ impl MusicUnit {
         let render = render_block(Arc::clone(&values), std::rc::Rc::clone(&host));
         let this = this.set_ivars(Ivars {
             subtype: Cell::new(description.componentSubType),
+            latency: Cell::new(0.0),
+            bypass: Cell::new(false),
+            context_name: RefCell::new(None),
+            controller: RefCell::new(None),
+            configuration: Cell::new(None),
             values,
             host,
             inputs: OnceCell::new(),
@@ -288,6 +501,7 @@ impl MusicUnit {
         let tree = tree(&ivars.values);
         // SAFETY: the unit's own tree, made on the thread that makes the unit.
         unsafe { this.setParameterTree(Some(&tree)) };
+        LAST.set(Some(Weak::from_retained(&this)));
         Some(this)
     }
 
@@ -590,6 +804,9 @@ unsafe fn take_event(
 }
 
 fn see_transport(host: &HostBlocks) {
+    if !asks_transport() {
+        return;
+    }
     let mut n = [0.0; 7];
     let (mut denominator, mut to_next) = (0, 0);
     let mut flags = AUHostTransportStateFlags(0);

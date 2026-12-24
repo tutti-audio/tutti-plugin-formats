@@ -147,3 +147,13 @@ fn a_users_preset_is_saved_read_set_and_deleted() {
         ErrorKind::Refused
     );
 }
+
+#[test]
+fn a_users_preset_of_a_version_2_unit_is_refused() {
+    let mut plugin = test_unit(V2_EFFECT);
+    assert!(!plugin.supports_user_presets());
+    let before = plugin.current_preset();
+    let error = plugin.set_current_preset(&Preset::user("Mine"));
+    assert_eq!(error.unwrap_err().kind(), ErrorKind::Refused);
+    assert_eq!(plugin.current_preset(), before);
+}

@@ -22,7 +22,7 @@ The minimum Rust version is in `Cargo.toml` (`rust-version`) and equals the tool
 
 ## Installing
 
-`tutti-clap` and `tutti-vst3` are not on crates.io yet: depend on the repository, pinned to a commit.
+`tutti-clap`, `tutti-vst3` and `tutti-au` are not on crates.io yet: depend on the repository, pinned to a commit.
 
 ```toml
 [dependencies]
@@ -31,6 +31,7 @@ tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev 
 # tutti-clap = { git = "...", rev = "...", features = ["unstable-drafts", "serde"] }
 tutti-vst3 = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "<a commit of main>" }
 # `serde` for the plain data types and `moduleinfo` (read a bundle's moduleinfo.json) are cargo features, off by default.
+tutti-au = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "<a commit of main>" } # macOS; `serde` too
 ```
 
 - **Rust.** Edition 2024, `rust-version = "1.100"` (the pinned development toolchain, `rust-toolchain.toml`). The
@@ -53,6 +54,11 @@ cargo run -p tutti-clap --example clap_realtime_host -- path/to/plugin.clap [plu
 cargo run -p tutti-vst3 --example vst3_list_plugins -- path/to/Plugin.vst3
 cargo run -p tutti-vst3 --example vst3_offline_render -- path/to/Plugin.vst3 [class name] [blocks]
 cargo run -p tutti-vst3 --example vst3_realtime_host -- path/to/Plugin.vst3 [class name] [restart]
+
+# On macOS, by the three codes the first one prints:
+cargo run -p tutti-au --example au_list_plugins
+cargo run -p tutti-au --example au_offline_render -- aufx dely appl [blocks]
+cargo run -p tutti-au --example au_open_view -- aufx dely appl [seconds]
 ```
 
 `list_plugins` prints a library's descriptors; `offline_render` runs a sine wave through a plugin and prints the peak

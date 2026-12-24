@@ -21,6 +21,8 @@ pub enum ErrorKind {
     Busy,
     /// An argument does not fit the unit or this activation; the message says which.
     InvalidInput,
+    /// The unit does not have what was asked for.
+    Unsupported,
     /// The unit broke a rule of its own interface.
     Malformed,
 }
@@ -136,12 +138,14 @@ impl Error {
         }
     }
 
-    /// The error of a call that answered an `NSError`, whose code is an `OSStatus` for every call this crate
-    /// makes.
+    /// The error of a call that answered an `NSError`, whose code is an `OSStatus` in some domains only.
     pub(crate) fn from_ns_error(reason: &'static str, error: &NSError) -> Self {
+        let domain = error.domain().to_string();
+        let is_status =
+            ["NSOSStatusErrorDomain", "com.apple.coreaudio.avfaudio"].contains(&&*domain);
         match i32::try_from(error.code()) {
-            Ok(code) => Self::from_code(reason, code),
-            Err(_) => Self::new(ErrorKind::Refused, reason),
+            Ok(code) if is_status => Self::from_code(reason, code),
+            _ => Self::new(ErrorKind::Refused, reason),
         }
     }
 

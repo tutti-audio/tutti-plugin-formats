@@ -5,8 +5,8 @@ use tutti_au::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_au::tutti_rt_main_thread::MainThreadMarker;
 use tutti_au::tutti_units::{Frame, SampleRate, Samples};
 use tutti_au::{
-    Active, AudioBufferMut, Component, ComponentId, Error, FourCc, Host, Inactive, Plugin, Process,
-    Processor, component_type,
+    Active, AudioBufferMut, Component, ComponentId, Error, FourCc, Host, Inactive, InstanceId,
+    Plugin, Process, Processor, component_type,
 };
 use tutti_au_test_plugin::{MANUFACTURER, Variant, register};
 
@@ -26,14 +26,20 @@ pub(crate) fn id_of(variant: Variant) -> ComponentId {
     }
 }
 
-pub(crate) fn test_unit((kind, subtype): ([u8; 4], [u8; 4])) -> Plugin<Inactive> {
+pub(crate) fn test_unit(codes: ([u8; 4], [u8; 4])) -> Plugin<Inactive> {
+    test_unit_with_wakes(codes).0
+}
+
+pub(crate) fn test_unit_with_wakes(
+    (kind, subtype): ([u8; 4], [u8; 4]),
+) -> (Plugin<Inactive>, mpsc::Receiver<InstanceId>) {
     register();
-    instantiate(ComponentId {
+    let (plugin, woken) = instantiate_with_wakes(ComponentId {
         kind: FourCc::new(kind),
         subtype: FourCc::new(subtype),
         manufacturer: FourCc::new(MANUFACTURER),
-    })
-    .expect("a test unit")
+    });
+    (plugin.expect("a test unit"), woken)
 }
 
 pub(crate) fn apple(kind: FourCc, subtype: [u8; 4]) -> ComponentId {
@@ -45,6 +51,13 @@ pub(crate) fn apple(kind: FourCc, subtype: [u8; 4]) -> ComponentId {
 }
 
 pub(crate) fn instantiate(id: ComponentId) -> Result<Plugin<Inactive>, Error> {
+    instantiate_with_wakes(id).0
+}
+
+/// The plugin, and every wake its host gets after it is ready.
+pub(crate) fn instantiate_with_wakes(
+    id: ComponentId,
+) -> (Result<Plugin<Inactive>, Error>, mpsc::Receiver<InstanceId>) {
     let (wake, woken) = mpsc::channel();
     let host = Host::new(main_thread()).with_notify(move |id| {
         let _ = wake.send(id);
@@ -60,7 +73,7 @@ pub(crate) fn instantiate(id: ComponentId) -> Result<Plugin<Inactive>, Error> {
         instantiation.try_take().is_none(),
         "the answer is given once"
     );
-    answer
+    (answer, woken)
 }
 
 pub(crate) fn load(variant: Variant) -> Plugin<Inactive> {

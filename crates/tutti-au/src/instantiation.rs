@@ -10,19 +10,13 @@ use tutti_rt_lock::Mutex;
 
 use crate::component::Component;
 use crate::error::{Error, ErrorKind};
-use crate::host::{Host, InstanceId};
+use crate::host::{Host, InstanceId, Notify};
+use crate::main_object::MainObject;
 use crate::plugin::{Inactive, Plugin};
 
 const INSTANTIATE: &str = "instantiate the unit";
 
-/// A unit on its way from the thread the system made it on to the main thread.
-struct Unit(Retained<AUAudioUnit>);
-
-// SAFETY: the system hands a finished unit over on a thread of its own, for the host to use on its main thread.
-// Only the reference moves here; the unit is first called by the `Plugin` on the main thread.
-unsafe impl Send for Unit {}
-
-type Slot = Mutex<Option<Result<Unit, Error>>>;
+type Slot = Mutex<Option<Result<MainObject<AUAudioUnit>, Error>>>;
 
 /// A plugin that is being made: the answer to [`Component::instantiate`].
 ///
@@ -33,6 +27,7 @@ pub struct Instantiation {
     id: InstanceId,
     component: Component,
     slot: Arc<Slot>,
+    notify: Option<Notify>,
     /// It belongs to the main thread, as the plugin does.
     _main: PhantomData<*const ()>,
 }
@@ -70,7 +65,7 @@ impl Component {
                 // SAFETY: the system passes an error or null, which lives for the call.
                 let error = unsafe { error.as_ref() };
                 *slot.lock() = Some(match (unit, error) {
-                    (Some(unit), _) => Ok(Unit(unit)),
+                    (Some(unit), _) => Ok(MainObject::new(unit)),
                     (None, Some(error)) => Err(Error::from_ns_error(INSTANTIATE, error)),
                     (None, None) => Err(Error::new(
                         ErrorKind::Malformed,
@@ -95,6 +90,7 @@ impl Component {
             id,
             component: *self,
             slot,
+            notify: host.notify.clone(),
             _main: PhantomData,
         }
     }
@@ -116,7 +112,14 @@ impl Instantiation {
     /// [`ErrorKind::Malformed`] when the system gave no reason.
     pub fn try_take(&mut self) -> Option<Result<Plugin<Inactive>, Error>> {
         let answer = self.slot.lock().take()?;
-        Some(answer.map(|unit| Plugin::new(unit.0, self.id, self.component)))
+        Some(answer.map(|unit| {
+            Plugin::new(
+                unit.into_inner(),
+                self.id,
+                self.component,
+                self.notify.clone(),
+            )
+        }))
     }
 }
 

@@ -4,6 +4,7 @@
 mod allocations;
 mod events;
 mod load;
+mod notices;
 mod parameters;
 mod render;
 mod state;

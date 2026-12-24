@@ -8,7 +8,7 @@ use tutti_au::{
 };
 use tutti_au_test_plugin::{NAME, Variant, register};
 
-use crate::support::{apple, id_of, instantiate, load};
+use crate::support::{activate, apple, id_of, instantiate, load};
 
 #[test]
 fn the_registry_lists_a_registered_unit_with_its_name_and_version() {
@@ -63,6 +63,18 @@ fn a_plugin_describes_itself_and_its_buses() {
         plugin.output_buses().iter().last().unwrap().name(),
         Some("Copy".into())
     );
+}
+
+#[test]
+fn a_bus_takes_a_name_and_a_latency_while_the_plugin_is_active() {
+    let (plugin, _processor) = activate(load(Variant::Plain));
+    let mut bus = plugin.output_buses().get(0).unwrap();
+    assert_eq!(bus.context_presentation_latency(), Seconds::ZERO);
+    bus.set_context_presentation_latency(Seconds::new(0.125));
+    bus.set_name(Some("Drums"));
+    let bus = plugin.output_buses().get(0).unwrap();
+    assert_eq!(bus.context_presentation_latency(), Seconds::new(0.125));
+    assert_eq!(bus.name().as_deref(), Some("Drums"));
 }
 
 #[test]

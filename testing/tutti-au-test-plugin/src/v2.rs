@@ -4,19 +4,22 @@ use std::ffi::{c_uint, c_void};
 use std::mem::{size_of, transmute};
 use std::ptr::{self, NonNull};
 
+use objc2::ClassType;
+use objc2::rc::Retained;
 use objc2_audio_toolbox::*;
 use objc2_core_audio_types::{
     AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp, kAudioFormatFlagIsNonInterleaved,
     kAudioFormatFlagsNativeFloatPacked, kAudioFormatLinearPCM,
 };
 use objc2_core_foundation::{CFArray, CFRetained, CFString};
-use objc2_foundation::{NSData, NSDictionary, NSNumber, NSString, ns_string};
+use objc2_foundation::{NSBundle, NSData, NSDictionary, NSNumber, NSString, ns_string};
 
 use crate::seen::{Seen, reserve, see};
 use crate::v3::{MANUFACTURER, NAME, VERSION};
+use crate::view::{FACTORY, ViewFactory};
 
 /// The type and subtype codes of the unit. It has the parameters 11 and, in its input scope, 22, both from 0 to 1.
-/// It does not take a state without data, or a preset with a number other than 0 and 1, whose values for
+/// It does not take a state without data, or a preset with a number above 1; the values of 0 and 1 for
 /// parameter 11 are 0.1 and 0.9.
 pub const V2_EFFECT: ([u8; 4], [u8; 4]) = (*b"aumf", *b"two2");
 
@@ -157,6 +160,7 @@ unsafe extern "C-unwind" fn property_info(
         kAudioUnitProperty_ClassInfo => (size_of::<*const c_void>(), true),
         kAudioUnitProperty_FactoryPresets => (size_of::<*const c_void>(), false),
         kAudioUnitProperty_PresentPreset => (size_of::<AUPreset>(), true),
+        kAudioUnitProperty_CocoaUI => (size_of::<AudioUnitCocoaViewInfo>(), false),
         _ => return kAudioUnitErr_InvalidProperty,
     };
     // SAFETY: null, or the caller's places.
@@ -235,6 +239,17 @@ unsafe extern "C-unwind" fn get_property(
                     .as_ptr(),
                 });
             }
+            kAudioUnitProperty_CocoaUI => {
+                // The class is in the test's own program.
+                let _ = ViewFactory::class();
+                let url = Retained::into_raw(NSBundle::mainBundle().bundleURL());
+                let class = CFRetained::into_raw(CFString::from_str(FACTORY));
+                data.cast::<AudioUnitCocoaViewInfo>()
+                    .write(AudioUnitCocoaViewInfo {
+                        mCocoaAUViewBundleLocation: NonNull::new_unchecked(url).cast(),
+                        mCocoaAUViewClass: [class],
+                    });
+            }
             _ => {}
         }
     }
@@ -269,7 +284,7 @@ impl Unit {
         let keys =
             ["version", "type", "subtype", "manufacturer", "name", "data"].map(NSString::from_str);
         let state = NSDictionary::from_slices(&keys.each_ref().map(|key| &**key), &values);
-        objc2::rc::Retained::into_raw(state).cast()
+        Retained::into_raw(state).cast()
     }
 }
 
@@ -291,6 +306,10 @@ unsafe extern "C-unwind" fn set_property(
             }
             kAudioUnitProperty_MaximumFramesPerSlice => unit.max_frames = data.cast::<u32>().read(),
             kAudioUnitProperty_SetRenderCallback => {}
+            // It knows the property, and takes no document's state.
+            kAudioUnitProperty_ClassInfoFromDocument => {
+                return kAudioUnitErr_InvalidPropertyValue;
+            }
             kAudioUnitProperty_ClassInfo => {
                 let state = &*data.cast::<*const NSDictionary<NSString>>().read();
                 let bytes = state
@@ -312,6 +331,8 @@ unsafe extern "C-unwind" fn set_property(
                 unit.values[0] = match preset.presetNumber {
                     0 => 0.1,
                     1 => 0.9,
+                    // As Apple's own base class, it notes a user's preset and keeps its values.
+                    ..0 => unit.values[0],
                     _ => return kAudioUnitErr_InvalidPropertyValue,
                 };
                 unit.preset = preset.presetNumber;

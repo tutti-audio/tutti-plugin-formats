@@ -48,9 +48,11 @@ impl Host {
     }
 
     /// Calls `notify` when there is something to read for a plugin on the main thread: an
-    /// [`Instantiation`](crate::Instantiation) that is ready.
+    /// [`Instantiation`](crate::Instantiation) or a [`ViewRequest`](crate::ViewRequest) that is ready, or something for
+    /// [`take_notices`](crate::Plugin::take_notices) or [`take_edits`](crate::Plugin::take_edits).
     ///
-    /// It is called on any thread, so it only wakes the main thread (it posts to its run loop, for example).
+    /// It is called on any thread, the one that renders included, so it must not allocate, lock or wait: it only wakes
+    /// the main thread. It must not panic, as Apple's code calls it.
     #[must_use]
     pub fn with_notify(mut self, notify: impl Fn(InstanceId) + Send + Sync + 'static) -> Self {
         self.notify = Some(Arc::new(notify));

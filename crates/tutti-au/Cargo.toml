@@ -17,17 +17,26 @@ targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
 [lints]
 workspace = true
 
+[features]
+# `Serialize` and `Deserialize` for the plain data types: ids, flags, events, presets and sizes.
+serde = ["dep:serde", "bitflags/serde", "tutti-units/serde", "tutti-music/serde", "tutti-ump/serde"]
+
 # The crate is empty off macOS, and so are its dependencies.
 [target.'cfg(target_os = "macos")'.dependencies]
 bitflags.workspace = true
 block2.workspace = true
+dispatch2.workspace = true
 objc2.workspace = true
+objc2-app-kit.workspace = true
 objc2-audio-toolbox.workspace = true
 objc2-avf-audio.workspace = true
+objc2-core-audio-kit.workspace = true
 objc2-core-audio-types.workspace = true
 objc2-core-foundation.workspace = true
 objc2-core-midi.workspace = true
 objc2-foundation.workspace = true
+raw-window-handle.workspace = true
+serde = { workspace = true, optional = true }
 tutti-buffers.workspace = true
 tutti-events.workspace = true
 tutti-music.workspace = true
@@ -38,4 +47,19 @@ tutti-ump.workspace = true
 tutti-units.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = ["NSApplication", "NSEvent", "NSGraphics", "NSRunningApplication", "NSWindow"] }
+objc2-core-foundation = { workspace = true, features = ["CFRunLoop", "CFDate"] }
+objc2-foundation = { workspace = true, features = ["NSDate", "NSRunLoop"] }
+raw-window-handle.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tutti-au-test-plugin = { path = "../../testing/tutti-au-test-plugin" }
+
+[dev-dependencies]
+libtest-mimic.workspace = true
+
+# AppKit wants the main thread, which libtest does not give a test.
+[[test]]
+name = "view"
+harness = false

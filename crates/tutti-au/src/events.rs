@@ -9,6 +9,7 @@ use tutti_units::{Losses, Samples};
 /// Apple does not promise that a unit keeps a parameter's address from one version to the next, so a host saves a
 /// parameter's [key path](crate::Parameter::key_path) and looks the address up.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ParameterAddress(u64);
 
 impl ParameterAddress {
@@ -39,6 +40,7 @@ impl fmt::Debug for ParameterAddress {
 
 /// What a unit is told at a frame of a block.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum Event {
     /// A parameter changes.
@@ -49,6 +51,7 @@ pub enum Event {
 
 /// A change of one parameter.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ParameterEvent {
     /// The parameter.
     pub address: ParameterAddress,
@@ -64,6 +67,7 @@ pub struct ParameterEvent {
 /// The system translates between MIDI 1.0 and 2.0: a unit gets the protocol it asks for, whichever is sent, and
 /// what a unit sends always arrives as MIDI 2.0.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MidiEvent {
     /// The virtual cable.
     pub cable: u8,

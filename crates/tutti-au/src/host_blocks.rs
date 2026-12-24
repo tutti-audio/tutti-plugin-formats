@@ -16,7 +16,7 @@ use objc2_audio_toolbox::{
     kAudioUnitErr_InvalidElement, kAudioUnitErr_MIDIOutputBufferFull,
     kAudioUnitErr_TooManyFramesToProcess,
 };
-use objc2_core_audio_types::{AudioBufferList, AudioTimeStamp};
+use objc2_core_audio_types::{AudioBufferList, AudioTimeStamp, AudioTimeStampFlags};
 use objc2_core_midi::{MIDIEventList, MIDIEventPacket, MIDIProtocolID};
 use objc2_foundation::ns_string;
 use tutti_buffers::{ChannelCount, MaxBlock, Planes};
@@ -28,7 +28,7 @@ use tutti_units::Samples;
 use crate::buffer_list::buffers;
 use crate::events::{MidiEvent, OutEvents};
 use crate::plugin::set_number;
-use crate::transport::{MusicalContext, TransportState};
+use crate::transport::{MusicalContext, TransportFlags, TransportState};
 
 pub(crate) type PullInput = dyn Fn(
     NonNull<AudioUnitRenderActionFlags>,
@@ -71,12 +71,30 @@ pub(crate) struct Current {
     pub(crate) out_events: *mut OutEvents,
 }
 
+impl Current {
+    /// The frame of the block that a pull of `frames` at `time` starts with: a unit may pull a block in parts. One
+    /// that gives no time in the block means its start.
+    fn start_of(&self, time: &AudioTimeStamp, frames: u32) -> usize {
+        if !time.mFlags.contains(AudioTimeStampFlags::SampleTimeValid) {
+            return 0;
+        }
+        let start = time.mSampleTime - self.sample_time as f64;
+        if (0.0..=f64::from(self.frames - frames)).contains(&start) {
+            start as usize
+        } else {
+            0
+        }
+    }
+}
+
 /// What the blocks read, shared by all of them.
 pub(crate) struct HostBlocks {
     /// The thread that is rendering, or 0. A call on any other thread is answered as one outside a render.
     rendering: AtomicUsize,
     /// The last block rendered. Touched only by the thread in `rendering`, so its pointers are valid when read.
     current: Cell<Option<Current>>,
+    /// The transport changed in a block since the unit last asked. Touched as `current` is.
+    transport_changed: Cell<bool>,
     /// For each input bus, a plane per channel of the most frames a block has: what the unit gets when it brings
     /// no buffers of its own. It may write there, so the caller's inputs are never handed out.
     scratch: Box<[Box<[Cell<f32>]>]>,
@@ -96,6 +114,7 @@ impl HostBlocks {
         Self {
             rendering: AtomicUsize::new(0),
             current: Cell::new(None),
+            transport_changed: Cell::new(false),
             scratch: input_channels
                 .iter()
                 .map(|channels| {
@@ -116,6 +135,10 @@ impl HostBlocks {
     pub(crate) unsafe fn during<R>(&self, current: Current, render: impl FnOnce() -> R) -> R {
         self.rendering
             .store(current_thread_id().get(), Ordering::Relaxed);
+        let changed = |state: TransportState| state.flags.contains(TransportFlags::CHANGED);
+        if current.transport_state.is_some_and(changed) {
+            self.transport_changed.set(true);
+        }
         self.current.set(Some(current));
         let result = render();
         self.rendering.store(0, Ordering::Relaxed);
@@ -133,12 +156,12 @@ impl HostBlocks {
         let this = Arc::clone(self);
         RcBlock::new(
             move |flags: NonNull<AudioUnitRenderActionFlags>,
-                  _: NonNull<AudioTimeStamp>,
+                  time: NonNull<AudioTimeStamp>,
                   frames,
                   bus,
                   list| {
-                // SAFETY: the unit passes flags and a list that live for the call.
-                unsafe { this.pull(flags, frames, bus, list) }
+                // SAFETY: the unit passes flags, a time and a list that live for the call.
+                unsafe { this.pull(flags, time.as_ref(), frames, bus, list) }
             },
         )
     }
@@ -174,9 +197,13 @@ impl HostBlocks {
                 let (start, end) = state
                     .cycle
                     .map_or((0.0, 0.0), |cycle| (cycle.start().get(), cycle.end().get()));
+                let mut given = state.flags;
+                if this.transport_changed.take() {
+                    given |= TransportFlags::CHANGED;
+                }
                 // SAFETY: as above.
                 unsafe {
-                    put(flags, AUHostTransportStateFlags(state.flags.bits()));
+                    put(flags, AUHostTransportStateFlags(given.bits()));
                     put(position, state.sample_position as f64);
                     put(cycle_start, start);
                     put(cycle_end, end);
@@ -212,6 +239,7 @@ impl HostBlocks {
     unsafe fn pull(
         &self,
         flags: NonNull<AudioUnitRenderActionFlags>,
+        time: &AudioTimeStamp,
         frames: u32,
         bus: isize,
         list: NonNull<AudioBufferList>,
@@ -229,6 +257,7 @@ impl HostBlocks {
         if frames > current.frames {
             return kAudioUnitErr_TooManyFramesToProcess;
         }
+        let start = current.start_of(time, frames);
         // SAFETY: the inputs are valid for the render call, which this one is inside.
         let planes = unsafe { &*current.inputs }
             .get(bus)
@@ -252,9 +281,9 @@ impl HostBlocks {
             let to = buffer.mData.cast::<f32>();
             match planes.and_then(|planes| planes.get_plane(channel)) {
                 // SAFETY: `to` has room for `count` samples (checked above, or a scratch plane of `max_frames`),
-                // and the plane holds the block's frames, no fewer than `count`. `copy` allows a unit that
+                // and the plane holds the block's frames, no fewer than `start + count`. `copy` allows a unit that
                 // pulls into the caller's own output, which may be the memory of the input.
-                Some(plane) => unsafe { ptr::copy(plane.as_ptr(), to, count) },
+                Some(plane) => unsafe { ptr::copy(plane.as_ptr().add(start), to, count) },
                 // SAFETY: as above; all zero bits are 0.0.
                 None => unsafe { ptr::write_bytes(to, 0, count) },
             }

@@ -11,7 +11,8 @@ use tutti_units::{SampleRate, Seconds};
 use crate::bus::{Buses, Direction, set_rate};
 use crate::component::Component;
 use crate::error::{Error, Failed};
-use crate::host::InstanceId;
+use crate::host::{InstanceId, Notify};
+use crate::notices::{Notices, Observation, ParameterEdit};
 use crate::process::{Processor, Rendering, Slot};
 
 mod sealed {
@@ -34,11 +35,25 @@ impl sealed::Sealed for Active {}
 impl State for Inactive {}
 impl State for Active {}
 
+/// Numbers of channels that go together (one pair of `channelCapabilities`).
+///
+/// One or more is that many channels, and zero is a side with no buses. A negative number is Apple's own rule: -1 on both sides is any number, the
+/// same on both; -1 and -2, any number on either; below that, up to so many in total over all the side's buses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ChannelCapability {
+    /// The channels of the input.
+    pub inputs: isize,
+    /// The channels of the output.
+    pub outputs: isize,
+}
+
 /// The unit, with what the processor shares with it.
 struct Inner {
     unit: Retained<AUAudioUnit>,
     id: InstanceId,
     component: Component,
+    observation: Observation,
     rendering: Option<Arc<Slot>>,
 }
 
@@ -69,7 +84,8 @@ impl Drop for Inner {
 /// that renders; [`deactivate`](Self::deactivate) turns it back. Dropping it deactivates it first, which waits
 /// for a block the processor is rendering.
 pub struct Plugin<S: State = Inactive> {
-    inner: Inner,
+    /// Boxed, as the plugin is moved from one state to the other and in an error.
+    inner: Box<Inner>,
     _state: PhantomData<(S, *const ())>,
 }
 
@@ -130,6 +146,101 @@ impl<S: State> Plugin<S> {
         Seconds::new(unsafe { self.inner.unit.tailTime() })
     }
 
+    /// What changed since the last call. The host's [`with_notify`](crate::Host::with_notify) wakes it to look.
+    #[must_use]
+    pub fn take_notices(&self) -> Notices {
+        self.inner.observation.take_notices()
+    }
+
+    /// The changes the unit and its view made to parameters since the last call. Those of one parameter are in
+    /// order, and of its values that follow each other the last is given; the system does not keep the order between
+    /// parameters.
+    ///
+    /// When a version 2 unit takes a state or a preset, from the host or in its own view, every parameter is here
+    /// with its new value. A version 3 unit has [`Notices::PARAMETER_VALUES`] for that.
+    #[must_use]
+    pub fn take_edits(&self) -> Vec<ParameterEdit> {
+        self.inner.observation.take_edits()
+    }
+
+    /// Whether the unit is an instrument or an effect that takes MIDI: a "music device" or "music effect".
+    #[must_use]
+    pub fn is_music_device_or_effect(&self) -> bool {
+        // SAFETY: as in `is_loaded_in_process`.
+        unsafe { self.inner.unit.isMusicDeviceOrEffect() }
+    }
+
+    /// How many MIDI cables the unit takes.
+    #[must_use]
+    pub fn virtual_midi_cable_count(&self) -> usize {
+        // SAFETY: as in `is_loaded_in_process`.
+        usize::try_from(unsafe { self.inner.unit.virtualMIDICableCount() }).unwrap_or(0)
+    }
+
+    /// The names of the unit's MIDI outputs, by cable; empty when it sends no MIDI.
+    #[must_use]
+    pub fn midi_output_names(&self) -> Vec<String> {
+        // SAFETY: as in `is_loaded_in_process`.
+        let names = unsafe { self.inner.unit.MIDIOutputNames() };
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    /// Whether the unit takes MIDI Polyphonic Expression.
+    #[must_use]
+    pub fn supports_mpe(&self) -> bool {
+        // SAFETY: as in `is_loaded_in_process`.
+        unsafe { self.inner.unit.supportsMPE() }
+    }
+
+    /// The numbers of channels the unit's main input and output work with together; empty when the unit states
+    /// none, and then an effect works with any number that is the same on both.
+    #[must_use]
+    pub fn channel_capabilities(&self) -> Vec<ChannelCapability> {
+        // SAFETY: as in `is_loaded_in_process`.
+        let Some(numbers) = (unsafe { self.inner.unit.channelCapabilities() }) else {
+            return Vec::new();
+        };
+        let numbers: Vec<_> = numbers.iter().map(|number| number.as_isize()).collect();
+        let (pairs, _) = numbers.as_chunks();
+        pairs
+            .iter()
+            .map(|&[inputs, outputs]| ChannelCapability { inputs, outputs })
+            .collect()
+    }
+
+    /// Whether the unit was told to pass its input on unprocessed.
+    #[must_use]
+    pub fn should_bypass_effect(&self) -> bool {
+        // SAFETY: as in `is_loaded_in_process`.
+        unsafe { self.inner.unit.shouldBypassEffect() }
+    }
+
+    /// Tells the unit to pass its input on unprocessed, or to process it again. It may do so while it renders.
+    pub fn set_should_bypass_effect(&mut self, bypass: bool) {
+        // SAFETY: a property write on the main thread.
+        unsafe { self.inner.unit.setShouldBypassEffect(bypass) };
+    }
+
+    /// How much the unit spends on quality, from 0 to 127.
+    #[must_use]
+    pub fn render_quality(&self) -> isize {
+        // SAFETY: as in `is_loaded_in_process`.
+        unsafe { self.inner.unit.renderQuality() }
+    }
+
+    /// Sets how much the unit spends on quality, from 0 to 127.
+    pub fn set_render_quality(&mut self, quality: isize) {
+        // SAFETY: a property write on the main thread.
+        unsafe { self.inner.unit.setRenderQuality(quality) };
+    }
+
+    /// Tells the unit where the host has it, as the name of its track, to show in its view.
+    pub fn set_context_name(&mut self, name: Option<&str>) {
+        let name = name.map(NSString::from_str);
+        // SAFETY: a property write on the main thread.
+        unsafe { self.inner.unit.setContextName(name.as_deref()) };
+    }
+
     /// Whether the unit was told it renders offline.
     #[must_use]
     pub fn is_rendering_offline(&self) -> bool {
@@ -139,13 +250,19 @@ impl<S: State> Plugin<S> {
 }
 
 impl Plugin<Inactive> {
-    pub(crate) fn new(unit: Retained<AUAudioUnit>, id: InstanceId, component: Component) -> Self {
-        Self::wrap(Inner {
+    pub(crate) fn new(
+        unit: Retained<AUAudioUnit>,
+        id: InstanceId,
+        component: Component,
+        notify: Option<Notify>,
+    ) -> Self {
+        Self::wrap(Box::new(Inner {
+            observation: Observation::new(&unit, id, notify),
             unit,
             id,
             component,
             rendering: None,
-        })
+        }))
     }
 
     /// Tells the unit whether it will render offline, where it may take longer than real time. Such a unit may
@@ -213,11 +330,15 @@ impl Plugin<Active> {
 }
 
 impl<S: State> Plugin<S> {
+    pub(crate) fn observation(&self) -> &Observation {
+        &self.inner.observation
+    }
+
     pub(crate) fn unit(&self) -> &Retained<AUAudioUnit> {
         &self.inner.unit
     }
 
-    fn wrap(inner: Inner) -> Self {
+    fn wrap(inner: Box<Inner>) -> Self {
         Self {
             inner,
             _state: PhantomData,

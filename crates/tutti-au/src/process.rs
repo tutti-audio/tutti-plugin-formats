@@ -63,7 +63,7 @@ pub struct Process<'a, 'b, 'c> {
     frames: Samples,
     sample_time: Frame,
     host_time: Option<u64>,
-    inputs: &'a [Planes<'c, f32>],
+    inputs: &'a [Planes<'a, f32>],
     outputs: Option<&'b mut [AudioBufferMut<'c>]>,
     musical_context: Option<MusicalContext>,
     transport_state: Option<TransportState>,
@@ -266,19 +266,24 @@ impl Rendering {
         {
             return invalid("process: the events are for another length of block");
         }
+        let has_midi = |events: Events<'_, Event>| {
+            events
+                .iter()
+                .any(|event| matches!(event.value, Event::Midi(_)))
+        };
+        if self.schedule_midi.is_none() && process.in_events.is_some_and(has_midi) {
+            return invalid("process: the unit takes no MIDI");
+        }
         Ok(frames)
     }
 
-    fn render(&mut self, mut process: Process<'_, '_, '_>) -> Result<(), Error> {
+    fn render(&mut self, process: Process<'_, '_, '_>) -> Result<(), Error> {
         let frames = self.check(&process)?;
         let sample_time = process.sample_time.get() as i64;
         let _realtime = (!self.offline).then(RealtimeScope::enter);
-        if let Some(out) = &mut process.out_events {
-            out.begin(process.frames);
-        }
-        if let Some(events) = process.in_events {
-            self.schedule(events, sample_time)?;
-        }
+        let scheduled = process
+            .in_events
+            .map_or(Ok(()), |events| self.schedule(events, sample_time));
         let time = process.time_stamp();
         let current = Current {
             #[expect(clippy::unnecessary_cast, reason = "the cast changes the lifetime")]
@@ -293,22 +298,14 @@ impl Rendering {
         let host = Arc::clone(&self.host);
         // SAFETY: the inputs and the event list are borrowed for this whole function, and `&mut self` keeps every
         // other thread out.
-        unsafe { host.during(current, || self.render_buses(outputs, time, frames)) }
+        let rendered = unsafe { host.during(current, || self.render_buses(outputs, time, frames)) };
+        rendered.and(scheduled)
     }
 
-    /// Hands the unit the block's events, each at its sample time.
+    /// Hands the unit the block's events, each at its sample time. The error is of the first message the unit did
+    /// not take; it still gets the others.
     fn schedule(&self, events: Events<'_, Event>, start: i64) -> Result<(), Error> {
-        let has_midi = || {
-            events
-                .iter()
-                .any(|event| matches!(event.value, Event::Midi(_)))
-        };
-        if self.schedule_midi.is_none() && has_midi() {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                "process: the unit takes no MIDI",
-            ));
-        }
+        let mut scheduled = Ok(());
         for event in events {
             let time = start.saturating_add_unsigned(event.offset.get() as u64);
             match event.value {
@@ -324,13 +321,13 @@ impl Rendering {
                         let status = schedule.call((time, midi.cable, NonNull::from(&list)));
                         if status != 0 {
                             let reason = "process: the unit did not take a MIDI message";
-                            return Err(Error::from_code(reason, status));
+                            scheduled = scheduled.and(Err(Error::from_code(reason, status)));
                         }
                     }
                 }
             }
         }
-        Ok(())
+        scheduled
     }
 
     fn render_buses(
@@ -339,18 +336,25 @@ impl Rendering {
         time: AudioTimeStamp,
         frames: u32,
     ) -> Result<(), Error> {
-        if outputs.is_empty() {
-            // A MIDI processor may have no audio at all. It is still rendered, with nothing to fill.
+        let is_empty =
+            |output: &AudioBufferMut<'_>| output.planes.channels() == ChannelCount::EMPTY;
+        if outputs.iter().all(is_empty) {
+            // A unit whose audio nobody takes, or that has none, still gets its events and its time. It brings the
+            // buffers itself.
             let mut nothing = BufferList::EMPTY;
-            return self
-                .call(0, NonNull::from(&mut nothing), time, frames)
-                .map(drop);
+            let list = self
+                .outputs
+                .first_mut()
+                .map_or(NonNull::from(&mut nothing), |list| {
+                    list.fill(std::iter::repeat(ptr::null_mut()), frames)
+                });
+            return self.call(0, list, time, frames).map(drop);
         }
         // Every output bus is rendered with the same time stamp: that is how a unit knows one block's calls.
         outputs
             .iter_mut()
             .enumerate()
-            .filter(|(_, output)| output.planes.channels() != ChannelCount::EMPTY)
+            .filter(|(_, output)| !is_empty(output))
             .try_for_each(|(bus, output)| self.render_bus(bus, output, time, frames))
     }
 
@@ -402,7 +406,7 @@ impl Rendering {
             // A unit may answer with memory of its own in place of the buffer it was given.
             if !from.is_null() && !ptr::eq(from, plane.as_ptr()) {
                 // SAFETY: the unit keeps `frames` samples there until its next render call. They may overlap the
-                // plane when the unit swapped the buffers it was given.
+                // plane, as the unit was given it.
                 unsafe { ptr::copy(from, plane.as_mut_ptr(), frames as usize) };
             }
         }
@@ -426,7 +430,8 @@ impl Slot {
 
 /// The part of an active plugin that renders, for the audio thread.
 ///
-/// It is `Send`: move it to the thread that renders. Nothing it does allocates, frees or waits. When the plugin is
+/// It is `Send`: move it to the thread that renders. [`process`](Self::process) neither allocates, frees nor waits,
+/// beyond what the unit does itself. When the plugin is
 /// deactivated or dropped it answers [`ErrorKind::Gone`].
 pub struct Processor {
     slot: Arc<Slot>,
@@ -463,7 +468,8 @@ impl Processor {
         call(rendering)
     }
 
-    /// Renders one block: every output bus that has channels, in order.
+    /// Renders one block: every output bus that has channels, in order. A block without any still gives the unit its
+    /// events and its time.
     ///
     /// Unless the unit [renders offline](Plugin::set_rendering_offline), it runs inside a
     /// [`RealtimeScope`].
@@ -472,16 +478,23 @@ impl Processor {
     ///
     /// - [`ErrorKind::InvalidInput`] for a block that does not fit the plugin's buses or the activation; the unit
     ///   is not called.
-    /// - [`ErrorKind::Refused`] with the unit's status when it did not render. What the outputs then hold is not
-    ///   stated.
+    /// - [`ErrorKind::Refused`] with the unit's status when it did not render, and what the outputs then hold is not
+    ///   stated; or when it did not take a MIDI message, and then everything else was done.
     /// - [`ErrorKind::Invalidated`] when the unit's own process ended.
     /// - [`ErrorKind::Busy`] and [`ErrorKind::Gone`] when the plugin is being or was deactivated.
-    pub fn process(&mut self, process: Process<'_, '_, '_>) -> Result<(), Error> {
+    pub fn process(&mut self, mut process: Process<'_, '_, '_>) -> Result<(), Error> {
+        // First of all, so that a block that fails leaves no events of the one before.
+        if let Some(out) = &mut process.out_events {
+            out.begin(process.frames);
+        }
         self.with(|rendering| rendering.render(process))
     }
 
     /// Clears what the unit remembers of the audio before: delay lines, filters, ringing notes. Call it where the
     /// input jumps, as when the transport is moved.
+    ///
+    /// Apple does not say what a unit may do here, and one in a process of its own is asked across it: it may take
+    /// longer than a block.
     ///
     /// # Errors
     ///

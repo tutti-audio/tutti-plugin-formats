@@ -28,7 +28,8 @@ pub mod component_type {
     pub const MIXER: FourCc = FourCc::new(*b"aumx");
     /// A panner.
     pub const PANNER: FourCc = FourCc::new(*b"aupn");
-    /// A converter of rate, time or pitch, which may take a different number of frames than it gives.
+    /// A converter of rate, time or pitch. One that takes another number of frames than it gives does not render
+    /// here, as a block has one length for both.
     pub const FORMAT_CONVERTER: FourCc = FourCc::new(*b"aufc");
     /// An effect that only runs offline.
     pub const OFFLINE_EFFECT: FourCc = FourCc::new(*b"auol");
@@ -51,6 +52,7 @@ pub mod component_type {
 /// assert_eq!(delay.to_string(), "aufx dely appl");
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ComponentId {
     /// What sort of unit it is: one of [`component_type`].
     pub kind: FourCc,
@@ -69,6 +71,7 @@ impl fmt::Display for ComponentId {
 bitflags! {
     /// What the system says of a unit (`AudioComponentFlags`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct ComponentFlags: u32 {
         /// A search finds the unit only when it asks for exactly this one.
         const UNSEARCHABLE = 1;
@@ -87,6 +90,7 @@ bitflags! {
 
 /// A unit's version (`0xMMMMmmDD`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ComponentVersion {
     /// The major version.
     pub major: u16,

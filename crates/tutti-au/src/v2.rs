@@ -10,9 +10,8 @@ use objc2::runtime::AnyObject;
 use objc2_audio_toolbox::{
     AUAudioUnit, AUAudioUnitV2Bridge, AUParameterListenerNotify, AUPreset, AudioUnit,
     AudioUnitParameter, AudioUnitSetProperty, kAUParameterListener_AnyParameter,
-    kAudioUnitErr_InvalidProperty, kAudioUnitProperty_ClassInfo,
-    kAudioUnitProperty_ClassInfoFromDocument, kAudioUnitProperty_PresentPreset,
-    kAudioUnitScope_Global,
+    kAudioUnitProperty_ClassInfo, kAudioUnitProperty_ClassInfoFromDocument,
+    kAudioUnitProperty_PresentPreset, kAudioUnitScope_Global,
 };
 use objc2_core_foundation::CFString;
 use objc2_foundation::{NSDictionary, NSString};
@@ -51,16 +50,12 @@ impl V2 {
         let state = ptr::from_ref(state);
         if for_document {
             // SAFETY: the property's value is a dictionary, which the unit retains if it keeps it.
-            let result =
+            let taken =
                 unsafe { self.set(kAudioUnitProperty_ClassInfoFromDocument, &state, reason) };
-            // A unit without a state of its own for documents takes the plain one, as the bridge does it.
-            let absent = result.is_err_and(|error| {
-                error
-                    .status()
-                    .is_some_and(|status| status.get() == kAudioUnitErr_InvalidProperty)
-            });
-            if !absent {
-                return result.map(|()| self.notify_every_parameter());
+            // The header has the host set the plain state when the unit answers this one with any error.
+            if taken.is_ok() {
+                self.notify_every_parameter();
+                return Ok(());
             }
         }
         // SAFETY: as above.

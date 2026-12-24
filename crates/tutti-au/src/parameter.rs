@@ -4,7 +4,8 @@ use std::ptr;
 use bitflags::bitflags;
 use objc2::rc::Retained;
 use objc2_audio_toolbox::{
-    AUParameter, AUParameterGroup, AUParameterNode, AudioUnitParameterUnit as Unit,
+    AUAudioUnit, AUParameter, AUParameterGroup, AUParameterNode, AUParameterObserverToken,
+    AudioUnitParameterUnit as Unit,
 };
 use objc2_foundation::{NSArray, NSString};
 
@@ -13,6 +14,7 @@ use crate::events::ParameterAddress;
 bitflags! {
     /// What a parameter allows, and how to show it (`AudioUnitParameterOptions`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct ParameterFlags: u32 {
         /// It is left out of presets.
         const OMIT_FROM_PRESETS = 1 << 13;
@@ -20,7 +22,7 @@ bitflags! {
         const PLOT_HISTORY = 1 << 14;
         /// It is a meter: the unit sets it, for display.
         const METER_READ_ONLY = 1 << 15;
-        /// Its values have names of their own: see [`Parameter::value_strings`].
+        /// The unit writes its values as text: see [`Parameter::value_to_text`].
         const VALUES_HAVE_STRINGS = 1 << 21;
         /// It is best shown at a high resolution.
         const HIGH_RESOLUTION = 1 << 23;
@@ -45,6 +47,7 @@ bitflags! {
 
 /// The scale a control for a parameter is best drawn with. It changes no value.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum DisplayScale {
     /// The values are evenly spaced.
@@ -88,6 +91,7 @@ macro_rules! parameter_units {
         /// What a parameter's values measure (`AudioUnitParameterUnit`). The parameter's own range says how far they
         /// go: the unit does not fix it.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
         #[non_exhaustive]
         pub enum ParameterUnit {
             $($(#[$doc])* $name,)*
@@ -172,10 +176,16 @@ parameter_units! {
 /// at a frame.
 ///
 /// Apple's interface states no default value; the value a new plugin starts with stands for it.
+///
+/// It keeps the unit alive, also after its plugin is dropped.
 #[derive(Clone)]
 pub struct Parameter {
     parameter: Retained<AUParameter>,
     groups: Vec<String>,
+    /// The code behind the parameter is the unit's, which the parameter does not keep alive itself.
+    _unit: Retained<AUAudioUnit>,
+    /// The plugin's own observer, which is not told of what the host sets.
+    observer: AUParameterObserverToken,
 }
 
 impl fmt::Debug for Parameter {
@@ -196,7 +206,9 @@ impl fmt::Debug for Parameter {
 impl Parameter {
     /// Adds the parameters under `nodes` to `list`, in the order of the tree, each with the names of its groups.
     pub(crate) fn collect(
+        unit: &Retained<AUAudioUnit>,
         nodes: &NSArray<AUParameterNode>,
+        observer: AUParameterObserverToken,
         groups: &mut Vec<String>,
         list: &mut Vec<Self>,
     ) {
@@ -205,12 +217,14 @@ impl Parameter {
                 Ok(parameter) => list.push(Self {
                     parameter,
                     groups: groups.clone(),
+                    _unit: Retained::clone(unit),
+                    observer,
                 }),
                 Err(node) => {
                     if let Ok(group) = node.downcast::<AUParameterGroup>() {
                         groups.push(unsafe { group.displayName() }.to_string());
                         let children = unsafe { group.children() };
-                        Self::collect(&children, groups, list);
+                        Self::collect(unit, &children, observer, groups, list);
                         groups.pop();
                     }
                 }
@@ -308,16 +322,18 @@ impl Parameter {
     /// The current value.
     ///
     /// After a [state](crate::Plugin::set_full_state) or a [preset](crate::Plugin::set_current_preset) is set, the
-    /// system tells the parameters of a version 2 unit on another thread: they show the new values a moment later.
+    /// system tells the parameters of a version 2 unit on another thread: they show the new values a moment later,
+    /// when these come as [edits](crate::Plugin::take_edits).
     #[must_use]
     pub fn value(&self) -> f32 {
         unsafe { self.parameter.value() }
     }
 
-    /// Changes the value, at no particular frame of a block. The unit does not say whether it took it; read
+    /// Changes the value, at no particular frame of a block. It is not among the plugin's
+    /// [edits](crate::Plugin::take_edits), which are the unit's own. The unit does not say whether it took it; read
     /// [`value`](Self::value) to know.
     pub fn set_value(&self, value: f32) {
-        unsafe { self.parameter.setValue(value) };
+        unsafe { self.parameter.setValue_originator(value, self.observer) };
     }
 
     /// The text the unit shows for `value`.

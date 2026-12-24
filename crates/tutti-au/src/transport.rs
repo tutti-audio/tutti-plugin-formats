@@ -6,6 +6,7 @@ use tutti_units::{Beat, Bpm, LoopRange, Samples};
 ///
 /// A beat here is a quarter note.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MusicalContext {
     /// The tempo.
     pub tempo: Bpm,
@@ -22,8 +23,10 @@ pub struct MusicalContext {
 bitflags! {
     /// What the host's transport is doing (`AUHostTransportStateFlags`).
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct TransportFlags: usize {
-        /// The transport started, stopped or jumped since the block before.
+        /// The transport started, stopped or jumped since the block before. A unit that does not ask in this block is
+        /// told when it next does.
         const CHANGED = 1;
         /// The transport is moving.
         const MOVING = 2;
@@ -36,6 +39,7 @@ bitflags! {
 
 /// The host's transport at the first frame of a block (`AUHostTransportStateBlock`).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TransportState {
     /// What it is doing.
     pub flags: TransportFlags,

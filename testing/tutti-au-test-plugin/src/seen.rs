@@ -1,5 +1,6 @@
 #![expect(missing_docs, reason = "the fields are named by what they are")]
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// What a unit was told while it rendered. Offsets count from the block's first frame.
@@ -52,4 +53,15 @@ pub fn take_seen() -> Vec<Seen> {
     let seen = list.clone();
     list.clear();
     seen
+}
+
+static ASKS_TRANSPORT: AtomicBool = AtomicBool::new(true);
+
+/// Whether the music units ask for the host's transport in each block, as they do at first.
+pub fn set_asks_transport(asks: bool) {
+    ASKS_TRANSPORT.store(asks, Ordering::Relaxed);
+}
+
+pub(crate) fn asks_transport() -> bool {
+    ASKS_TRANSPORT.load(Ordering::Relaxed)
 }

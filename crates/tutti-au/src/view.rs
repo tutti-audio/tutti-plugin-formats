@@ -1,0 +1,332 @@
+use std::cell::Cell;
+use std::fmt;
+use std::marker::PhantomData;
+use std::ptr::{self, NonNull};
+use std::sync::Arc;
+
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send, sel};
+use objc2_app_kit::{NSAutoresizingMaskOptions, NSView, NSViewFrameDidChangeNotification};
+use objc2_audio_toolbox::AUAudioUnit;
+use objc2_core_audio_kit::{
+    AUAudioUnit_ViewController, AUAudioUnitViewConfiguration, AUViewControllerBase,
+};
+use objc2_foundation::{
+    NSArray, NSDictionary, NSKeyValueObservingOptions, NSNotification, NSNotificationCenter,
+    NSObject, NSObjectNSKeyValueObserverRegistration, NSPoint, NSSize, NSString, ns_string,
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use tutti_rt_lock::Mutex;
+
+use crate::error::{Error, ErrorKind};
+use crate::main_object::MainObject;
+use crate::notices::{Notices, Record};
+use crate::plugin::{Plugin, State};
+
+/// The size of a view, in points.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ViewSize {
+    /// From left to right.
+    pub width: f64,
+    /// From top to bottom.
+    pub height: f64,
+}
+
+impl From<NSSize> for ViewSize {
+    fn from(size: NSSize) -> Self {
+        Self {
+            width: size.width,
+            height: size.height,
+        }
+    }
+}
+
+impl From<ViewSize> for NSSize {
+    fn from(size: ViewSize) -> Self {
+        Self::new(size.width, size.height)
+    }
+}
+
+/// A place the host has for a view (`AUAudioUnitViewConfiguration`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ViewConfiguration {
+    /// Its size; zero in a direction that the host does not limit.
+    pub size: ViewSize,
+    /// The host shows controls of its own beside the view, as a keyboard, so the view needs none.
+    pub host_has_controller: bool,
+}
+
+impl ViewConfiguration {
+    fn to_apple(self) -> Retained<AUAudioUnitViewConfiguration> {
+        // SAFETY: a plain object of three numbers.
+        unsafe {
+            AUAudioUnitViewConfiguration::initWithWidth_height_hostHasController(
+                AUAudioUnitViewConfiguration::alloc(),
+                self.size.width,
+                self.size.height,
+                self.host_has_controller,
+            )
+        }
+    }
+}
+
+type Slot = Mutex<Option<Result<MainObject<AUViewControllerBase>, Error>>>;
+
+/// A view that is being made: the answer to [`Plugin::request_view`].
+///
+/// As with an [`Instantiation`](crate::Instantiation), nothing here waits: ask [`try_take`](Self::try_take) again when
+/// the host's [`with_notify`](crate::Host::with_notify) call wakes the main thread.
+pub struct ViewRequest {
+    slot: Arc<Slot>,
+    unit: Retained<AUAudioUnit>,
+    record: Arc<Record>,
+}
+
+impl fmt::Debug for ViewRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ViewRequest").finish_non_exhaustive()
+    }
+}
+
+impl ViewRequest {
+    /// The view, or why there is none; `None` while the unit has not answered, and after the answer was taken.
+    ///
+    /// # Errors
+    ///
+    /// The inner error: [`ErrorKind::Unsupported`] when the unit has no view.
+    pub fn try_take(&mut self) -> Option<Result<View, Error>> {
+        let answer = self.slot.lock().take()?;
+        Some(answer.map(|controller| View::new(controller.into_inner(), &self.unit, &self.record)))
+    }
+}
+
+impl<S: State> Plugin<S> {
+    /// Whether the unit has a view of its own. For one that has none, a host shows the
+    /// [parameters](Self::parameters).
+    #[must_use]
+    pub fn provides_user_interface(&self) -> bool {
+        // SAFETY: a property read on the main thread, as `Plugin` is `!Send`.
+        unsafe { self.unit().providesUserInterface() }
+    }
+
+    /// Asks the unit for a new view.
+    #[must_use]
+    pub fn request_view(&self) -> ViewRequest {
+        let slot: Arc<Slot> = Arc::new(Mutex::new_initialized(None));
+        let record = Arc::clone(self.observation().record());
+        let request = ViewRequest {
+            slot: Arc::clone(&slot),
+            unit: Retained::clone(self.unit()),
+            record: Arc::clone(&record),
+        };
+        let completion = RcBlock::new(move |controller: *mut AUViewControllerBase| {
+            // SAFETY: the unit passes a controller or null; it lives for the call and is retained here.
+            let controller = unsafe { Retained::retain(controller) };
+            *slot.lock() = Some(controller.map(MainObject::new).ok_or(Error::new(
+                ErrorKind::Unsupported,
+                "request the view: the unit has none",
+            )));
+            record.wake();
+        });
+        // SAFETY: a call on the main thread; the block may be called on any, as what it holds is `Send` and `Sync`.
+        unsafe {
+            self.unit()
+                .requestViewControllerWithCompletionHandler(&completion);
+        }
+        request
+    }
+
+    /// Which of the host's places for a view the unit supports, by index. None means that it supports only the
+    /// largest.
+    #[must_use]
+    pub fn supported_view_configurations(&self, available: &[ViewConfiguration]) -> Vec<usize> {
+        let list: Vec<_> = available.iter().map(|place| place.to_apple()).collect();
+        // SAFETY: a call on the main thread.
+        let supported = unsafe {
+            self.unit()
+                .supportedViewConfigurations(&NSArray::from_retained_slice(&list))
+        };
+        (0..available.len())
+            .filter(|&index| supported.containsIndex(index))
+            .collect()
+    }
+
+    /// Asks the unit to show its view for one of the places it supports.
+    pub fn select_view_configuration(&self, configuration: ViewConfiguration) {
+        // SAFETY: a call on the main thread.
+        unsafe {
+            self.unit()
+                .selectViewConfiguration(&configuration.to_apple());
+        }
+    }
+}
+
+struct Ivars {
+    record: Arc<Record>,
+    /// The host is setting the size, so a change is no news.
+    is_set_by_host: Cell<bool>,
+}
+
+define_class!(
+    // SAFETY: `NSObject` has no rules for subclasses, and `SizeObserver` has no `Drop`.
+    #[unsafe(super(NSObject))]
+    #[name = "TuttiAuSizeObserver"]
+    #[ivars = Ivars]
+    struct SizeObserver;
+
+    impl SizeObserver {
+        #[unsafe(method(frameChanged:))]
+        fn frame_changed(&self, _: &NSNotification) {
+            self.changed();
+        }
+
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn observe(
+            &self,
+            _key: Option<&NSString>,
+            _object: Option<&AnyObject>,
+            _change: Option<&NSDictionary>,
+            _context: *mut std::ffi::c_void,
+        ) {
+            self.changed();
+        }
+    }
+);
+
+impl SizeObserver {
+    fn changed(&self) {
+        if !self.ivars().is_set_by_host.get() {
+            self.ivars().record.notice(Notices::VIEW_SIZE);
+        }
+    }
+}
+
+/// A unit's view, for the main thread. Dropping it takes it out of its window.
+///
+/// It may outlive its [`Plugin`], but shows a unit that nothing drives any more then.
+pub struct View {
+    view: Retained<NSView>,
+    /// It keeps the view working.
+    controller: Retained<AUViewControllerBase>,
+    observer: Retained<SizeObserver>,
+    /// The view of a version 2 unit calls the unit without keeping it alive.
+    _unit: Retained<AUAudioUnit>,
+    _main: PhantomData<*const ()>,
+}
+
+impl fmt::Debug for View {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("View")
+            .field("size", &self.size())
+            .field("can_resize", &self.can_resize())
+            .finish_non_exhaustive()
+    }
+}
+
+const PREFERRED_SIZE: &str = "preferredContentSize";
+
+impl View {
+    fn new(
+        controller: Retained<AUViewControllerBase>,
+        unit: &Retained<AUAudioUnit>,
+        record: &Arc<Record>,
+    ) -> Self {
+        let view = controller.view();
+        let observer = SizeObserver::alloc().set_ivars(Ivars {
+            record: Arc::clone(record),
+            is_set_by_host: Cell::new(false),
+        });
+        // SAFETY: the superclass's initialiser.
+        let observer: Retained<SizeObserver> = unsafe { msg_send![super(observer), init] };
+        view.setPostsFrameChangedNotifications(true);
+        // SAFETY: `drop` removes the observer from the controller, and the center forgets it when it is freed; it has the
+        // methods they call.
+        unsafe {
+            NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                &observer,
+                sel!(frameChanged:),
+                Some(NSViewFrameDidChangeNotification),
+                Some(&view),
+            );
+            controller.addObserver_forKeyPath_options_context(
+                &observer,
+                ns_string!(PREFERRED_SIZE),
+                NSKeyValueObservingOptions::empty(),
+                ptr::null_mut(),
+            );
+        }
+        Self {
+            view,
+            controller,
+            observer,
+            _unit: Retained::clone(unit),
+            _main: PhantomData,
+        }
+    }
+
+    /// Puts the view in the host's window, at the origin of the handle's view. It is moved when it is in another.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] when the handle is not an AppKit view.
+    pub fn set_parent(&mut self, window: impl HasWindowHandle) -> Result<(), Error> {
+        let parent: NonNull<NSView> = match window.window_handle().map(|handle| handle.as_raw()) {
+            Ok(RawWindowHandle::AppKit(handle)) => handle.ns_view.cast(),
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "set the view's parent: the window has no AppKit view",
+                ));
+            }
+        };
+        // SAFETY: the handle's view is alive while the handle is borrowed, and this is the main thread.
+        unsafe { parent.as_ref() }.addSubview(&self.view);
+        self.view.setFrameOrigin(NSPoint::ZERO);
+        Ok(())
+    }
+
+    /// The size the view wants or, when it states none, has. Give it that much room when [`Notices::VIEW_SIZE`] says
+    /// that it changed.
+    #[must_use]
+    pub fn size(&self) -> ViewSize {
+        let preferred = self.controller.preferredContentSize();
+        if preferred.width > 0.0 && preferred.height > 0.0 {
+            preferred.into()
+        } else {
+            self.view.frame().size.into()
+        }
+    }
+
+    /// Whether the view follows the size of its window (its autoresizing mask).
+    #[must_use]
+    pub fn can_resize(&self) -> bool {
+        self.view.autoresizingMask().intersects(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        )
+    }
+
+    /// Gives the view another size.
+    pub fn set_size(&mut self, size: ViewSize) {
+        let is_set_by_host = &self.observer.ivars().is_set_by_host;
+        is_set_by_host.set(true);
+        self.view.setFrameSize(size.into());
+        is_set_by_host.set(false);
+    }
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        // The notification center lets go of an observer that is freed by itself.
+        // SAFETY: it was added once, by `new`.
+        unsafe {
+            self.controller
+                .removeObserver_forKeyPath(&self.observer, ns_string!(PREFERRED_SIZE));
+        }
+        self.view.removeFromSuperview();
+    }
+}

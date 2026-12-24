@@ -1,0 +1,190 @@
+use std::ptr::NonNull;
+use std::time::{Duration, Instant};
+
+use libtest_mimic::Trial;
+use objc2_app_kit::NSAutoresizingMaskOptions as Mask;
+use objc2_app_kit::NSView;
+use objc2_foundation::NSPoint;
+use raw_window_handle::{
+    AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WebWindowHandle,
+    WindowHandle,
+};
+use tutti_au::{
+    ErrorKind, Inactive, Notices, Plugin, View, ViewConfiguration, ViewSize, component_type,
+};
+use tutti_au_test_plugin::{LastUnit, MIDI_PROCESSOR, MUSIC_EFFECT, V2_EFFECT, VIEW_SIZE};
+
+use crate::support::{apple, instantiate, test_unit, test_unit_with_wakes};
+
+type Test = (&'static str, fn());
+
+const TESTS: [Test; 7] = [
+    ("a_view_wakes_the_host_and_is_given_once", given_once),
+    ("a_version_2_unit_gives_its_view_the_same_way", version_2),
+    ("a_unit_without_a_view_says_so", without_view),
+    (
+        "a_view_goes_into_a_window_and_leaves_it_when_dropped",
+        parent,
+    ),
+    (
+        "a_size_the_unit_asks_for_is_a_notice_and_the_hosts_is_not",
+        sizes,
+    ),
+    ("a_unit_picks_among_the_hosts_places", configurations),
+    ("a_dropped_view_frees_its_unit", freed),
+];
+
+pub(crate) fn trials() -> Vec<Trial> {
+    let trial = |(name, test): Test| {
+        Trial::test(name, move || {
+            test();
+            Ok(())
+        })
+    };
+    TESTS.map(trial).into()
+}
+
+/// The view, once the unit gives it.
+fn view_of(plugin: &Plugin<Inactive>) -> View {
+    let mut request = plugin.request_view();
+    let start = Instant::now();
+    loop {
+        if let Some(view) = request.try_take() {
+            return view.expect("a view");
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "no answer");
+        std::thread::yield_now();
+    }
+}
+
+fn size((width, height): (f64, f64)) -> ViewSize {
+    ViewSize { width, height }
+}
+
+/// A view that stands for the host's window.
+struct Window(objc2::rc::Retained<NSView>);
+
+impl Window {
+    fn new() -> Self {
+        Self(NSView::new(
+            objc2::MainThreadMarker::new().expect("the main thread"),
+        ))
+    }
+}
+
+impl HasWindowHandle for Window {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let handle = AppKitWindowHandle::new(NonNull::from(&*self.0).cast());
+        // SAFETY: the view lives as long as the borrow.
+        Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::AppKit(handle)) })
+    }
+}
+
+/// A window that AppKit did not make.
+struct WebWindow;
+
+impl HasWindowHandle for WebWindow {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        // SAFETY: the handle is a number.
+        Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Web(WebWindowHandle::new(1))) })
+    }
+}
+
+fn given_once() {
+    let (plugin, woken) = test_unit_with_wakes(MUSIC_EFFECT);
+    assert!(plugin.provides_user_interface());
+    let mut request = plugin.request_view();
+    assert_eq!(woken.recv_timeout(Duration::from_secs(20)), Ok(plugin.id()));
+    let view = request
+        .try_take()
+        .expect("an answer after the wake")
+        .unwrap();
+    assert_eq!(view.size(), size(VIEW_SIZE));
+    assert!(request.try_take().is_none());
+}
+
+fn version_2() {
+    let test = test_unit(V2_EFFECT);
+    assert!(test.provides_user_interface());
+    assert!(view_of(&test).can_resize());
+
+    let delay = instantiate(apple(component_type::EFFECT, *b"dely")).unwrap();
+    assert!(delay.provides_user_interface());
+    let shown = view_of(&delay).size();
+    assert!(shown.width > 0.0 && shown.height > 0.0, "{shown:?}");
+}
+
+fn without_view() {
+    let plugin = test_unit(MIDI_PROCESSOR);
+    assert!(!plugin.provides_user_interface());
+    let answer = plugin.request_view().try_take().expect("an answer at once");
+    assert_eq!(answer.unwrap_err().kind(), ErrorKind::Unsupported);
+}
+
+fn parent() {
+    let plugin = test_unit(MUSIC_EFFECT);
+    let mut view = view_of(&plugin);
+    assert_eq!(
+        view.set_parent(WebWindow).unwrap_err().kind(),
+        ErrorKind::InvalidInput
+    );
+    let (first, second) = (Window::new(), Window::new());
+    view.set_parent(&first).unwrap();
+    let shown = first.0.subviews().firstObject().expect("the view");
+    shown.setFrameOrigin(NSPoint::new(30.0, 40.0));
+    view.set_parent(&second).unwrap();
+    assert_eq!(first.0.subviews().len(), 0);
+    assert_eq!(second.0.subviews().len(), 1);
+    assert_eq!(shown.frame().origin, NSPoint::ZERO);
+    drop(view);
+    assert_eq!(second.0.subviews().len(), 0);
+}
+
+fn sizes() {
+    let plugin = test_unit(MUSIC_EFFECT);
+    let window = Window::new();
+    let mut view = view_of(&plugin);
+    view.set_parent(&window).unwrap();
+    let shown = window.0.subviews().firstObject().unwrap();
+    let _ = plugin.take_notices();
+
+    LastUnit::get().unwrap().resize_view((640.0, 480.0));
+    assert_eq!(plugin.take_notices(), Notices::VIEW_SIZE);
+    assert_eq!(view.size(), size((640.0, 480.0)));
+
+    view.set_size(size((640.0, 480.0)));
+    assert_eq!(ViewSize::from(shown.frame().size), size((640.0, 480.0)));
+    assert_eq!(plugin.take_notices(), Notices::empty());
+
+    // A unit that changes the view itself.
+    shown.setFrameSize(size((200.0, 100.0)).into());
+    assert_eq!(plugin.take_notices(), Notices::VIEW_SIZE);
+
+    assert!(view.can_resize());
+    shown.setAutoresizingMask(Mask::ViewNotSizable);
+    assert!(!view.can_resize());
+}
+
+fn configurations() {
+    let plugin = test_unit(MUSIC_EFFECT);
+    let place = |width, host_has_controller| ViewConfiguration {
+        size: size((width, 200.0)),
+        host_has_controller,
+    };
+    let places = [place(100.0, false), place(300.0, true), place(800.0, false)];
+    assert_eq!(plugin.supported_view_configurations(&places), [1, 2]);
+    plugin.select_view_configuration(places[1]);
+    let unit = LastUnit::get().unwrap();
+    assert_eq!(unit.view_configuration(), Some((300.0, 200.0, true)));
+}
+
+fn freed() {
+    objc2::rc::autoreleasepool(|_| {
+        let plugin = test_unit(MUSIC_EFFECT);
+        let view = view_of(&plugin);
+        drop(plugin);
+        assert!(LastUnit::get().is_some(), "the view keeps its unit");
+        drop(view);
+    });
+    assert!(LastUnit::get().is_none(), "the unit is still alive");
+}

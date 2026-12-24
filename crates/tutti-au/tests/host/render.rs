@@ -30,6 +30,12 @@ fn a_unit_that_overwrites_what_it_pulls_does_not_change_the_hosts_input() {
 }
 
 #[test]
+fn a_unit_that_pulls_a_block_in_parts_gets_all_of_it() {
+    let (_plugin, mut processor) = activate(load(Variant::PullsInParts));
+    assert_mix(&mut processor, FRAMES);
+}
+
+#[test]
 fn a_unit_that_answers_with_its_own_memory_is_copied_out() {
     let (_plugin, mut processor) = activate(load(Variant::OwnMemory));
     assert_mix(&mut processor, FRAMES);

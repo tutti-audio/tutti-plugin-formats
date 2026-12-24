@@ -7,7 +7,7 @@ use objc2_audio_toolbox::{AUAudioUnit, AUAudioUnitBus, AUAudioUnitBusArray};
 use objc2_avf_audio::{AVAudioChannelLayout, AVAudioFormat};
 use objc2_foundation::{NSError, NSString};
 use tutti_buffers::{ChannelCount, ChannelMap};
-use tutti_units::SampleRate;
+use tutti_units::{SampleRate, Seconds};
 
 use crate::channel_layout;
 use crate::error::{Error, ErrorKind};
@@ -119,6 +119,26 @@ impl<S: State> Bus<'_, S> {
     pub fn name(&self) -> Option<String> {
         // SAFETY: a property read on the main thread, as this type is `!Send`.
         unsafe { self.raw.name() }.map(|name: Retained<NSString>| name.to_string())
+    }
+
+    /// Names the bus, for the unit to show.
+    pub fn set_name(&mut self, name: Option<&str>) {
+        // SAFETY: a property write on the main thread.
+        unsafe { self.raw.setName(name.map(NSString::from_str).as_deref()) };
+    }
+
+    /// Tells the unit how old the audio of an input bus is when it arrives, or how long the audio of an output bus
+    /// takes until it is heard; zero when that is not known. Apple asks a host to set it on every bus it uses.
+    pub fn set_context_presentation_latency(&mut self, latency: Seconds) {
+        // SAFETY: as above.
+        unsafe { self.raw.setContextPresentationLatency(latency.get()) };
+    }
+
+    /// The latency the bus was told of.
+    #[must_use]
+    pub fn context_presentation_latency(&self) -> Seconds {
+        // SAFETY: as in `name`.
+        Seconds::new(unsafe { self.raw.contextPresentationLatency() })
     }
 
     /// Whether the bus takes part in rendering.
