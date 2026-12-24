@@ -947,6 +947,7 @@ version = "0.1.0"
 dependencies = [
  "clap-sys",
  "libloading",
+ "libtest-mimic",
  "trybuild",
  "tutti-ara",
  "tutti-ara-sys",

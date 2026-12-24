@@ -275,9 +275,10 @@ impl Plugin<Inactive> {
         }))
     }
 
-    /// Keeps `value` until the unit is destroyed: the app's own value, one per plugin, which the binding never looks
+    /// Keeps `value` as long as the binding keeps the unit: the app's own value, one per plugin, which the binding never looks
     /// inside. It is dropped once the binding has released the unit, which is when the plugin and every
     /// [`Parameter`](crate::Parameter), [`ViewRequest`](crate::ViewRequest) and [`View`](crate::View) of it are gone.
+    /// The system may close the unit a little later, when the main thread's loop ends its turn.
     ///
     /// Give it before the plugin is used. A plugin is used by the calls that ARA allows only after its bind:
     /// [`activate`](Self::activate), setting a state or a preset, and [`request_view`](Self::request_view). It is used

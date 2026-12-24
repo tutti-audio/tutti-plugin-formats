@@ -11,7 +11,16 @@ use objc2_audio_toolbox::{
 use tutti_au::{ErrorKind, Inactive, Plugin, Preset};
 use tutti_au_test_plugin::{Extension, V2_EFFECT, Variant, register_extended};
 
-use crate::support::{activate, load, test_unit};
+use super::support::{activate, load, test_unit};
+
+trials!(
+    a_plugin_keeps_one_value_until_it_is_destroyed,
+    the_value_stays_while_anything_keeps_the_unit,
+    the_value_is_dropped_after_the_unit_is_closed,
+    reading_a_plugin_does_not_use_it,
+    a_state_a_preset_a_view_and_an_activation_use_the_plugin,
+    a_property_is_read_from_a_version_2_unit_alone,
+);
 
 fn is_open(plugin: &mut Plugin<Inactive>) -> bool {
     match plugin.keep_until_destroyed(Box::new(())) {
@@ -23,7 +32,6 @@ fn is_open(plugin: &mut Plugin<Inactive>) -> bool {
     }
 }
 
-#[test]
 fn a_plugin_keeps_one_value_until_it_is_destroyed() {
     let mut plugin = test_unit(V2_EFFECT);
     let value = Arc::new(());
@@ -43,8 +51,7 @@ fn a_plugin_keeps_one_value_until_it_is_destroyed() {
     assert_eq!(Arc::strong_count(&value), 1);
 }
 
-/// A parameter, a request for a view and a view keep the unit alive, and so the value.
-#[test]
+/// A parameter and a request for a view keep the unit alive, and so the value. A view does too: see the tests of views.
 fn the_value_stays_while_anything_keeps_the_unit() {
     let value = Arc::new(());
     let kept_by = |keep: fn(&Plugin<Inactive>) -> Box<dyn Any>| {
@@ -73,7 +80,6 @@ impl Drop for SeesTheUnitClosed {
     }
 }
 
-#[test]
 fn the_value_is_dropped_after_the_unit_is_closed() {
     let codes = (*b"aumf", *b"kept");
     register_extended(Extension {
@@ -83,23 +89,32 @@ fn the_value_is_dropped_after_the_unit_is_closed() {
         render: || {},
         close: || CLOSED.store(true, Ordering::SeqCst),
     });
-    // The system lets go of what it was asked for in the pool when the pool ends, as at the end of a turn of the main
-    // thread's loop.
-    let parameters = autoreleasepool(|_| {
+    let new_plugin = || {
         let mut plugin = test_unit(codes);
         plugin
             .keep_until_destroyed(Box::new(SeesTheUnitClosed))
             .expect("a new plugin");
         // The system opens and closes units of its own while it makes one.
         CLOSED.store(false, Ordering::SeqCst);
-        activate(plugin).0.parameters()
-    });
-    assert!(!CLOSED.load(Ordering::SeqCst));
-    drop(parameters);
-    assert!(CLOSED_BEFORE_THE_VALUE.load(Ordering::SeqCst));
+        CLOSED_BEFORE_THE_VALUE.store(false, Ordering::SeqCst);
+        plugin
+    };
+    let is_closed_first = |last: Box<dyn Any>| {
+        assert!(!CLOSED.load(Ordering::SeqCst));
+        drop(last);
+        CLOSED_BEFORE_THE_VALUE.load(Ordering::SeqCst)
+    };
+    // The system lets go of what it was asked for in a pool when the pool ends, as at the end of a turn of the main
+    // thread's loop.
+    let plugin = autoreleasepool(|_| new_plugin());
+    assert!(is_closed_first(Box::new(plugin)), "the plugin is the last");
+    let parameters = autoreleasepool(|_| activate(new_plugin()).0.parameters());
+    assert!(
+        is_closed_first(Box::new(parameters)),
+        "a parameter is the last"
+    );
 }
 
-#[test]
 fn reading_a_plugin_does_not_use_it() {
     let mut plugin = test_unit(V2_EFFECT);
     let _ = plugin.parameters();
@@ -111,7 +126,6 @@ fn reading_a_plugin_does_not_use_it() {
     assert!(is_open(&mut plugin));
 }
 
-#[test]
 fn a_state_a_preset_a_view_and_an_activation_use_the_plugin() {
     type Use = fn(Plugin<Inactive>) -> Plugin<Inactive>;
     let uses: [(&str, Use); 7] = [
@@ -157,7 +171,6 @@ fn a_state_a_preset_a_view_and_an_activation_use_the_plugin() {
     }
 }
 
-#[test]
 fn a_property_is_read_from_a_version_2_unit_alone() {
     let plugin = test_unit(V2_EFFECT);
     let mut frames = 0_u32;

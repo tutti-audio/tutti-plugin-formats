@@ -59,7 +59,7 @@ tutti-au-test-plugin = { path = "../../testing/tutti-au-test-plugin" }
 [dev-dependencies]
 libtest-mimic.workspace = true
 
-# AppKit wants the main thread, which libtest does not give a test.
+# A unit wants the main thread, which libtest does not give a test.
 [[test]]
-name = "view"
+name = "host"
 harness = false

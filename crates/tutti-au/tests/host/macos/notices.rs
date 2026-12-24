@@ -8,7 +8,21 @@ use tutti_au::{
 };
 use tutti_au_test_plugin::{CUTOFF, GAIN, Gesture, LastUnit, MUSIC_EFFECT, V2_EFFECT};
 
-use crate::support::{activate, test_unit, test_unit_with_wakes};
+use super::support::{activate, test_unit, test_unit_with_wakes};
+
+trials!(
+    a_change_of_the_unit_wakes_the_host_and_is_given_once,
+    a_gesture_in_the_view_is_given_in_order,
+    what_the_host_sets_is_no_edit,
+    other_parameters_are_followed_once_their_notice_is_taken,
+    a_preset_of_a_version_2_unit_gives_every_parameter_when_it_can_be_read,
+    a_state_of_a_version_3_unit_is_one_notice,
+    the_end_of_the_units_process_is_told_from_anothers,
+    a_dropped_plugin_leaves_no_observer_and_frees_its_unit,
+    a_units_properties_are_read_and_set,
+    each_property_that_changes_is_its_own_notice,
+    a_parameter_outlives_its_plugin,
+);
 
 const LIMIT: Duration = Duration::from_secs(20);
 
@@ -50,7 +64,6 @@ fn edits_until(
     edits
 }
 
-#[test]
 fn a_change_of_the_unit_wakes_the_host_and_is_given_once() {
     let (plugin, woken) = test_unit_with_wakes(MUSIC_EFFECT);
     let _ = plugin.take_notices();
@@ -67,7 +80,6 @@ fn a_change_of_the_unit_wakes_the_host_and_is_given_once() {
     assert_eq!(plugin.take_notices(), Notices::LATENCY);
 }
 
-#[test]
 fn a_gesture_in_the_view_is_given_in_order() {
     let (plugin, woken) = test_unit_with_wakes(MUSIC_EFFECT);
     let unit = LastUnit::get().unwrap();
@@ -97,7 +109,6 @@ fn a_gesture_in_the_view_is_given_in_order() {
     assert_eq!(gain, [edit(GAIN, ParameterEditKind::Value, 0.75, 13)]);
 }
 
-#[test]
 fn what_the_host_sets_is_no_edit() {
     let plugin = test_unit(MUSIC_EFFECT);
     let parameters = plugin.parameters();
@@ -111,7 +122,6 @@ fn what_the_host_sets_is_no_edit() {
     assert_eq!(edits, [edit(GAIN, ParameterEditKind::Touch, 0.75, 1)]);
 }
 
-#[test]
 fn other_parameters_are_followed_once_their_notice_is_taken() {
     let plugin = test_unit(MUSIC_EFFECT);
     let unit = LastUnit::get().unwrap();
@@ -123,7 +133,6 @@ fn other_parameters_are_followed_once_their_notice_is_taken() {
     assert_eq!(edits, [edit(GAIN, ParameterEditKind::Value, 0.75, 1)]);
 }
 
-#[test]
 fn a_preset_of_a_version_2_unit_gives_every_parameter_when_it_can_be_read() {
     let mut plugin = test_unit(V2_EFFECT);
     let parameters = plugin.parameters();
@@ -140,7 +149,6 @@ fn a_preset_of_a_version_2_unit_gives_every_parameter_when_it_can_be_read() {
     assert_eq!(parameters[0].value(), 0.9);
 }
 
-#[test]
 fn a_state_of_a_version_3_unit_is_one_notice() {
     let mut plugin = test_unit(MUSIC_EFFECT);
     let state = plugin.full_state().unwrap();
@@ -149,7 +157,6 @@ fn a_state_of_a_version_3_unit_is_one_notice() {
     assert!(plugin.take_notices().contains(Notices::PARAMETER_VALUES));
 }
 
-#[test]
 fn the_end_of_the_units_process_is_told_from_anothers() {
     let plugin = test_unit(MUSIC_EFFECT);
     let _ = plugin.take_notices();
@@ -160,7 +167,6 @@ fn the_end_of_the_units_process_is_told_from_anothers() {
     assert_eq!(plugin.take_notices(), Notices::INVALIDATED);
 }
 
-#[test]
 fn a_dropped_plugin_leaves_no_observer_and_frees_its_unit() {
     let (plugin, woken) = test_unit_with_wakes(MUSIC_EFFECT);
     let unit = LastUnit::get().unwrap();
@@ -180,7 +186,6 @@ fn a_dropped_plugin_leaves_no_observer_and_frees_its_unit() {
     assert!(LastUnit::get().is_none(), "the unit is still alive");
 }
 
-#[test]
 fn a_units_properties_are_read_and_set() {
     let mut plugin = test_unit(MUSIC_EFFECT);
     assert!(plugin.takes_midi());
@@ -198,7 +203,6 @@ fn a_units_properties_are_read_and_set() {
     assert_eq!(unit.context_name().as_deref(), Some("Track 3"));
 }
 
-#[test]
 fn each_property_that_changes_is_its_own_notice() {
     let plugin = test_unit(MUSIC_EFFECT);
     let unit = LastUnit::get().unwrap();
@@ -219,7 +223,6 @@ fn each_property_that_changes_is_its_own_notice() {
     }
 }
 
-#[test]
 fn a_parameter_outlives_its_plugin() {
     let plugin = test_unit(MUSIC_EFFECT);
     let parameter = plugin.parameters().remove(0);

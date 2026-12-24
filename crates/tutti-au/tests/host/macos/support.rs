@@ -12,10 +12,8 @@ use tutti_au_test_plugin::{MANUFACTURER, Variant, register};
 
 pub(crate) const FRAMES: usize = 64;
 
-/// The test's thread, which stands for the main thread.
 pub(crate) fn main_thread() -> MainThreadMarker {
-    // SAFETY: a test makes and uses its plugins on this one thread.
-    unsafe { MainThreadMarker::new_unchecked() }
+    MainThreadMarker::new().expect("the tests run on the main thread")
 }
 
 pub(crate) fn id_of(variant: Variant) -> ComponentId {

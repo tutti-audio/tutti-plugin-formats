@@ -11,8 +11,24 @@ use tutti_au_test_plugin::{
     CUTOFF, MIDI_PROCESSOR, MUSIC_EFFECT, Seen, V2_EFFECT, Variant, set_asks_transport, take_seen,
 };
 
-use crate::allocations::count;
-use crate::support::{FRAMES, activate, load, test_unit};
+use super::allocations::count;
+use super::support::{FRAMES, activate, load, test_unit};
+
+trials!(
+    a_unit_gets_each_event_at_its_frame,
+    a_version_2_unit_gets_the_same_events_in_its_own_terms,
+    a_value_a_block_brings_a_version_2_unit_is_read_after_it,
+    the_midi_a_unit_sends_comes_out_in_order_and_at_its_frame,
+    midi_with_no_room_for_it_is_counted,
+    a_unit_reads_the_hosts_transport,
+    a_transport_change_waits_until_the_unit_asks,
+    a_block_that_fails_leaves_no_events_of_the_one_before,
+    a_unit_whose_audio_nobody_takes_still_gets_its_events,
+    a_midi_processor_without_audio_is_rendered,
+    events_that_do_not_fit_are_refused,
+    a_block_with_events_allocates_nothing,
+    a_midi_message_the_unit_does_not_take_is_counted_and_the_block_runs,
+);
 
 const START: usize = 4800;
 
@@ -55,7 +71,6 @@ fn render(
     processor.process(with(process))
 }
 
-#[test]
 fn a_unit_gets_each_event_at_its_frame() {
     let (_plugin, mut processor) = activate(test_unit(MUSIC_EFFECT));
     let midi = MidiEvent {
@@ -97,7 +112,6 @@ fn a_unit_gets_each_event_at_its_frame() {
     );
 }
 
-#[test]
 fn a_version_2_unit_gets_the_same_events_in_its_own_terms() {
     let plugin = test_unit(V2_EFFECT);
     let address = plugin.parameters()[0].address().get();
@@ -146,7 +160,6 @@ fn a_version_2_unit_gets_the_same_events_in_its_own_terms() {
 }
 
 /// The system's own copy of a version 2 unit's values does not hear of a change made in a render.
-#[test]
 fn a_value_a_block_brings_a_version_2_unit_is_read_after_it() {
     let (plugin, mut processor) = activate(test_unit(V2_EFFECT));
     // One is in the unit's global scope and one in its input scope.
@@ -160,7 +173,6 @@ fn a_value_a_block_brings_a_version_2_unit_is_read_after_it() {
     assert_eq!(after, [0.75, 0.125]);
 }
 
-#[test]
 fn the_midi_a_unit_sends_comes_out_in_order_and_at_its_frame() {
     let (_plugin, mut processor) = activate(test_unit(MUSIC_EFFECT));
     let mut out = OutEvents::with_capacity(8);
@@ -180,7 +192,6 @@ fn the_midi_a_unit_sends_comes_out_in_order_and_at_its_frame() {
     assert!(out.events().is_empty());
 }
 
-#[test]
 fn midi_with_no_room_for_it_is_counted() {
     let (_plugin, mut processor) = activate(test_unit(MUSIC_EFFECT));
     let mut out = OutEvents::with_capacity(1);
@@ -191,7 +202,6 @@ fn midi_with_no_room_for_it_is_counted() {
     assert_eq!((out.events().len(), out.lost().total()), (1, 1));
 }
 
-#[test]
 fn a_unit_reads_the_hosts_transport() {
     let (_plugin, mut processor) = activate(test_unit(MUSIC_EFFECT));
     let context = MusicalContext {
@@ -225,7 +235,6 @@ fn a_unit_reads_the_hosts_transport() {
     assert_eq!(take_seen(), []);
 }
 
-#[test]
 fn a_transport_change_waits_until_the_unit_asks() {
     let (_plugin, mut processor) = activate(test_unit(MUSIC_EFFECT));
     let mut block = |flags, asks| {
@@ -248,7 +257,6 @@ fn a_transport_change_waits_until_the_unit_asks() {
     assert_eq!(block(moving, true), seen(moving));
 }
 
-#[test]
 fn a_block_that_fails_leaves_no_events_of_the_one_before() {
     let (_plugin, mut processor) = activate(test_unit(MIDI_PROCESSOR));
     let mut out = OutEvents::with_capacity(8);
@@ -267,7 +275,6 @@ fn a_block_that_fails_leaves_no_events_of_the_one_before() {
     assert_eq!(out.events().len(), 0);
 }
 
-#[test]
 fn a_unit_whose_audio_nobody_takes_still_gets_its_events() {
     let (_plugin, mut processor) = activate(test_unit(MUSIC_EFFECT));
     let none = || AudioBufferMut::from(PlanesMut::new(&mut [], ChannelCount::EMPTY).unwrap());
@@ -291,7 +298,6 @@ fn a_unit_whose_audio_nobody_takes_still_gets_its_events() {
     );
 }
 
-#[test]
 fn a_midi_processor_without_audio_is_rendered() {
     let (_plugin, mut processor) = activate(test_unit(MIDI_PROCESSOR));
     let mut out = OutEvents::with_capacity(8);
@@ -313,7 +319,6 @@ fn a_midi_processor_without_audio_is_rendered() {
     assert_eq!(take_seen().iter().filter(|seen| **seen == block).count(), 1);
 }
 
-#[test]
 fn events_that_do_not_fit_are_refused() {
     let (_plugin, mut processor) = activate(load(Variant::Plain));
     let silence = Planes::new(&[], ChannelCount::EMPTY).unwrap();
@@ -347,7 +352,6 @@ fn events_that_do_not_fit_are_refused() {
     );
 }
 
-#[test]
 fn a_block_with_events_allocates_nothing() {
     let (_plugin, mut processor) = activate(test_unit(MUSIC_EFFECT));
     let mut out = OutEvents::with_capacity(8);
@@ -367,7 +371,6 @@ fn a_block_with_events_allocates_nothing() {
     assert_eq!(out.events().len(), 2);
 }
 
-#[test]
 fn a_midi_message_the_unit_does_not_take_is_counted_and_the_block_runs() {
     let (_plugin, mut processor) = activate(test_unit(MIDI_PROCESSOR));
     let packet = note_on(60);

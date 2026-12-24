@@ -1,13 +1,12 @@
-//! `tutti_ara::au` against the Audio Unit shell: the factory, the bind and the playback
-//! renderer, with the C99 plug-in behind it logging what the binding sent.
-#![cfg(target_os = "macos")]
-
+#[path = "../support/mod.rs"]
 mod support;
 
 use std::sync::mpsc;
 use std::time::Duration;
 
+use libtest_mimic::Trial;
 use tutti_ara::au::{bind, factory, playback_renderer};
+use tutti_ara::tutti_au::tutti_rt_main_thread::MainThreadMarker;
 use tutti_ara::tutti_au::{
     AudioBufferMut, Component, ComponentId, FourCc, Host, Inactive, Plugin, Process,
 };
@@ -18,6 +17,59 @@ use tutti_ara::{
 use tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 
 use support::*;
+
+pub(crate) fn trials() -> Vec<Trial> {
+    let trial = |(name, test): (&'static str, fn())| {
+        Trial::test(name, move || {
+            test();
+            Ok(())
+        })
+    };
+    [
+        (
+            "a_unit_gives_its_factory_in_every_state",
+            a_unit_gives_its_factory_in_every_state as fn(),
+        ),
+        (
+            "a_unit_without_ara_has_no_factory",
+            a_unit_without_ara_has_no_factory as fn(),
+        ),
+        (
+            "a_null_factory_is_malformed",
+            a_null_factory_is_malformed as fn(),
+        ),
+        (
+            "a_bind_sends_the_roles_and_pins_the_controller_until_the_unit_is_gone",
+            a_bind_sends_the_roles_and_pins_the_controller_until_the_unit_is_gone as fn(),
+        ),
+        (
+            "a_unit_with_only_the_deprecated_bind_gets_all_three_roles",
+            a_unit_with_only_the_deprecated_bind_gets_all_three_roles as fn(),
+        ),
+        (
+            "a_bind_that_cannot_be_is_refused_before_the_unit_is_asked",
+            a_bind_that_cannot_be_is_refused_before_the_unit_is_asked as fn(),
+        ),
+        (
+            "a_unit_that_was_activated_is_not_bound",
+            a_unit_that_was_activated_is_not_bound as fn(),
+        ),
+        (
+            "an_answer_the_header_forbids_is_refused_and_gives_the_controller_back",
+            an_answer_the_header_forbids_is_refused_and_gives_the_controller_back as fn(),
+        ),
+        (
+            "a_playback_renderer_adds_and_removes_the_regions_of_its_own_unit",
+            a_playback_renderer_adds_and_removes_the_regions_of_its_own_unit as fn(),
+        ),
+        (
+            "a_callback_from_inside_a_render_is_a_render_threads",
+            a_callback_from_inside_a_render_is_a_render_threads as fn(),
+        ),
+    ]
+    .map(trial)
+    .into()
+}
 
 /// The shell in a file of its own, registered with the system in this process.
 struct Rig {
@@ -51,6 +103,10 @@ impl Rig {
     }
 }
 
+fn main_thread() -> MainThreadMarker {
+    MainThreadMarker::new().expect("the tests run on the main thread")
+}
+
 fn instantiate(kind: [u8; 4], subtype: [u8; 4], manufacturer: [u8; 4]) -> Plugin<Inactive> {
     let component = Component::find(ComponentId {
         kind: FourCc::new(kind),
@@ -59,7 +115,7 @@ fn instantiate(kind: [u8; 4], subtype: [u8; 4], manufacturer: [u8; 4]) -> Plugin
     })
     .expect("the unit is registered");
     let (wake, woken) = mpsc::channel();
-    let host = Host::new(main()).with_notify(move |_| {
+    let host = Host::new(main_thread()).with_notify(move |_| {
         let _ = wake.send(());
     });
     let mut instantiation = component.instantiate(&host);
@@ -100,7 +156,6 @@ fn activate(
     plugin.activate(rate, block).expect("activate")
 }
 
-#[test]
 fn a_unit_gives_its_factory_in_every_state() {
     let rig = Rig::new();
     let found = |factory: Option<tutti_ara::Factory>| {
@@ -114,7 +169,6 @@ fn a_unit_gives_its_factory_in_every_state() {
     found(factory(&plugin).unwrap());
 }
 
-#[test]
 fn a_unit_without_ara_has_no_factory() {
     let rig = Rig::new();
     // 2: it has no such property. 3: it has the number for something else.
@@ -126,7 +180,6 @@ fn a_unit_without_ara_has_no_factory() {
     assert!(factory(&apples).unwrap().is_none());
 }
 
-#[test]
 fn a_null_factory_is_malformed() {
     let rig = Rig::new();
     rig.set_mode(4);
@@ -134,7 +187,6 @@ fn a_null_factory_is_malformed() {
     assert_eq!(error.kind(), ErrorKind::Malformed, "{error}");
 }
 
-#[test]
 fn a_bind_sends_the_roles_and_pins_the_controller_until_the_unit_is_gone() {
     let rig = Rig::new();
     let init = rig.init();
@@ -166,7 +218,6 @@ fn a_bind_sends_the_roles_and_pins_the_controller_until_the_unit_is_gone() {
         .expect("the unit released the controller");
 }
 
-#[test]
 fn a_unit_with_only_the_deprecated_bind_gets_all_three_roles() {
     let rig = Rig::new();
     let init = rig.init();
@@ -186,7 +237,6 @@ fn a_unit_with_only_the_deprecated_bind_gets_all_three_roles() {
 }
 
 /// What is refused before the unit is asked to bind leaves it able to be bound.
-#[test]
 fn a_bind_that_cannot_be_is_refused_before_the_unit_is_asked() {
     let rig = Rig::new();
     let init = rig.init();
@@ -222,7 +272,6 @@ fn a_bind_that_cannot_be_is_refused_before_the_unit_is_asked() {
     controller.close(main()).expect("no failed bind holds it");
 }
 
-#[test]
 fn a_unit_that_was_activated_is_not_bound() {
     let rig = Rig::new();
     let init = rig.init();
@@ -234,7 +283,6 @@ fn a_unit_that_was_activated_is_not_bound() {
     assert!(rig.doors.lines("bind").is_empty());
 }
 
-#[test]
 fn an_answer_the_header_forbids_is_refused_and_gives_the_controller_back() {
     let rig = Rig::new();
     let init = rig.init();
@@ -260,7 +308,6 @@ fn an_answer_the_header_forbids_is_refused_and_gives_the_controller_back() {
     }
 }
 
-#[test]
 fn a_playback_renderer_adds_and_removes_the_regions_of_its_own_unit() {
     let rig = Rig::new();
     let init = rig.init();
@@ -281,7 +328,6 @@ fn a_playback_renderer_adds_and_removes_the_regions_of_its_own_unit() {
     );
 }
 
-#[test]
 fn a_callback_from_inside_a_render_is_a_render_threads() {
     let rig = Rig::new();
     let init = rig.init();

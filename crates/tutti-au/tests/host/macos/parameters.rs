@@ -1,9 +1,15 @@
 use tutti_au::{DisplayScale, ParameterFlags, ParameterUnit};
 use tutti_au_test_plugin::{CUTOFF, GAIN, MODE, MUSIC_EFFECT, V2_EFFECT, Variant};
 
-use crate::support::{load, test_unit};
+use super::support::{load, test_unit};
 
-#[test]
+trials!(
+    parameters_are_listed_with_their_groups_and_details,
+    a_value_is_read_set_and_shown_as_text,
+    a_version_2_units_parameters_have_key_paths_of_numbers,
+    a_unit_without_parameters_has_an_empty_list,
+);
+
 fn parameters_are_listed_with_their_groups_and_details() {
     let plugin = test_unit(MUSIC_EFFECT);
     let parameters = plugin.parameters();
@@ -56,7 +62,6 @@ fn parameters_are_listed_with_their_groups_and_details() {
     assert_eq!(overview, [cutoff.address()]);
 }
 
-#[test]
 fn a_value_is_read_set_and_shown_as_text() {
     let plugin = test_unit(MUSIC_EFFECT);
     let cutoff = &plugin.parameters()[0];
@@ -69,7 +74,6 @@ fn a_value_is_read_set_and_shown_as_text() {
     assert_eq!(cutoff.text_to_value("251 units"), 251.0);
 }
 
-#[test]
 fn a_version_2_units_parameters_have_key_paths_of_numbers() {
     let plugin = test_unit(V2_EFFECT);
     let listed: Vec<_> = plugin
@@ -86,7 +90,6 @@ fn a_version_2_units_parameters_have_key_paths_of_numbers() {
     );
 }
 
-#[test]
 fn a_unit_without_parameters_has_an_empty_list() {
     assert!(load(Variant::Plain).parameters().is_empty());
 }

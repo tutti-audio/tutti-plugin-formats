@@ -8,9 +8,19 @@ use tutti_au::{
 };
 use tutti_au_test_plugin::{Variant, register};
 
-use crate::support::{activate, apple, id_of, instantiate, load};
+use super::support::{activate, apple, id_of, instantiate, load};
 
-#[test]
+trials!(
+    the_registry_lists_a_registered_unit_with_its_name_and_version,
+    a_unit_the_registry_lacks_is_not_found,
+    a_plugin_describes_itself_and_its_buses,
+    a_bus_takes_a_name_and_a_latency_while_the_plugin_is_active,
+    a_bus_keeps_the_channel_map_it_is_given,
+    activation_sets_the_rate_of_each_bus_and_keeps_its_channels,
+    a_refused_activation_gives_the_plugin_back_with_the_units_status,
+    a_version_2_unit_is_the_same_plugin,
+);
+
 fn the_registry_lists_a_registered_unit_with_its_name_and_version() {
     register();
     let id = id_of(Variant::Plain);
@@ -29,7 +39,6 @@ fn the_registry_lists_a_registered_unit_with_its_name_and_version() {
     assert!(listed[0].flags().contains(ComponentFlags::IS_V3_AUDIO_UNIT));
 }
 
-#[test]
 fn a_unit_the_registry_lacks_is_not_found() {
     assert_eq!(
         Component::find(apple(component_type::EFFECT, *b"none")),
@@ -48,7 +57,6 @@ fn a_unit_the_registry_lacks_is_not_found() {
     );
 }
 
-#[test]
 fn a_plugin_describes_itself_and_its_buses() {
     let plugin = load(Variant::Plain);
     assert_eq!(plugin.component().id(), id_of(Variant::Plain));
@@ -67,7 +75,6 @@ fn a_plugin_describes_itself_and_its_buses() {
     );
 }
 
-#[test]
 fn a_bus_takes_a_name_and_a_latency_while_the_plugin_is_active() {
     let (plugin, _processor) = activate(load(Variant::Plain));
     let mut bus = plugin.output_buses().get(0).unwrap();
@@ -79,7 +86,6 @@ fn a_bus_takes_a_name_and_a_latency_while_the_plugin_is_active() {
     assert_eq!(bus.name().as_deref(), Some("Drums"));
 }
 
-#[test]
 fn a_bus_keeps_the_channel_map_it_is_given() {
     let plugin = load(Variant::Plain);
     let mut bus = plugin.input_buses().get(0).unwrap();
@@ -103,7 +109,6 @@ fn a_bus_keeps_the_channel_map_it_is_given() {
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
 }
 
-#[test]
 fn activation_sets_the_rate_of_each_bus_and_keeps_its_channels() {
     let plugin = load(Variant::Plain);
     let map = ChannelMap::from(SoundSystem::Surround51);
@@ -113,7 +118,7 @@ fn activation_sets_the_rate_of_each_bus_and_keeps_its_channels() {
         .unwrap()
         .set_channel_map(&map)
         .unwrap();
-    let (plugin, _processor) = crate::support::activate(plugin);
+    let (plugin, _processor) = super::support::activate(plugin);
     let maps: Vec<_> = plugin
         .input_buses()
         .iter()
@@ -135,7 +140,6 @@ fn activation_sets_the_rate_of_each_bus_and_keeps_its_channels() {
     );
 }
 
-#[test]
 fn a_refused_activation_gives_the_plugin_back_with_the_units_status() {
     let plugin = load(Variant::AllocateFails);
     let id = plugin.id();
@@ -147,7 +151,6 @@ fn a_refused_activation_gives_the_plugin_back_with_the_units_status() {
     assert_eq!(error.status(), Some(Status::new(-10875)));
 }
 
-#[test]
 fn a_version_2_unit_is_the_same_plugin() {
     let plugin = instantiate(apple(component_type::EFFECT, *b"dely")).unwrap();
     assert!(

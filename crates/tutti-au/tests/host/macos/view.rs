@@ -1,7 +1,7 @@
 use std::ptr::NonNull;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use libtest_mimic::Trial;
 use objc2_app_kit::NSAutoresizingMaskOptions as Mask;
 use objc2_app_kit::NSView;
 use objc2_foundation::NSPoint;
@@ -14,35 +14,17 @@ use tutti_au::{
 };
 use tutti_au_test_plugin::{LastUnit, MIDI_PROCESSOR, MUSIC_EFFECT, V2_EFFECT, VIEW_SIZE};
 
-use crate::support::{apple, instantiate, test_unit, test_unit_with_wakes};
+use super::support::{apple, instantiate, test_unit, test_unit_with_wakes};
 
-type Test = (&'static str, fn());
-
-const TESTS: [Test; 7] = [
-    ("a_view_wakes_the_host_and_is_given_once", given_once),
-    ("a_version_2_unit_gives_its_view_the_same_way", version_2),
-    ("a_unit_without_a_view_says_so", without_view),
-    (
-        "a_view_goes_into_a_window_and_leaves_it_when_dropped",
-        parent,
-    ),
-    (
-        "a_size_the_unit_asks_for_is_a_notice_and_the_hosts_is_not",
-        sizes,
-    ),
-    ("a_unit_picks_among_the_hosts_places", configurations),
-    ("a_dropped_view_frees_its_unit", freed),
-];
-
-pub(crate) fn trials() -> Vec<Trial> {
-    let trial = |(name, test): Test| {
-        Trial::test(name, move || {
-            test();
-            Ok(())
-        })
-    };
-    TESTS.map(trial).into()
-}
+trials!(
+    a_view_wakes_the_host_and_is_given_once,
+    a_version_2_unit_gives_its_view_the_same_way,
+    a_unit_without_a_view_says_so,
+    a_view_goes_into_a_window_and_leaves_it_when_dropped,
+    a_size_the_unit_asks_for_is_a_notice_and_the_hosts_is_not,
+    a_unit_picks_among_the_hosts_places,
+    a_dropped_view_frees_its_unit,
+);
 
 /// The view, once the unit gives it.
 fn view_of(plugin: &Plugin<Inactive>) -> View {
@@ -90,7 +72,7 @@ impl HasWindowHandle for WebWindow {
     }
 }
 
-fn given_once() {
+fn a_view_wakes_the_host_and_is_given_once() {
     let (plugin, woken) = test_unit_with_wakes(MUSIC_EFFECT);
     assert!(plugin.provides_user_interface());
     let mut request = plugin.request_view();
@@ -103,7 +85,7 @@ fn given_once() {
     assert!(request.try_take().is_none());
 }
 
-fn version_2() {
+fn a_version_2_unit_gives_its_view_the_same_way() {
     let test = test_unit(V2_EFFECT);
     assert!(test.provides_user_interface());
     assert!(view_of(&test).can_resize());
@@ -114,14 +96,14 @@ fn version_2() {
     assert!(shown.width > 0.0 && shown.height > 0.0, "{shown:?}");
 }
 
-fn without_view() {
+fn a_unit_without_a_view_says_so() {
     let plugin = test_unit(MIDI_PROCESSOR);
     assert!(!plugin.provides_user_interface());
     let answer = plugin.request_view().try_take().expect("an answer at once");
     assert_eq!(answer.unwrap_err().kind(), ErrorKind::Unsupported);
 }
 
-fn parent() {
+fn a_view_goes_into_a_window_and_leaves_it_when_dropped() {
     let plugin = test_unit(MUSIC_EFFECT);
     let mut view = view_of(&plugin);
     assert_eq!(
@@ -142,7 +124,7 @@ fn parent() {
     assert_eq!(second.0.subviews().len(), 0);
 }
 
-fn sizes() {
+fn a_size_the_unit_asks_for_is_a_notice_and_the_hosts_is_not() {
     let plugin = test_unit(MUSIC_EFFECT);
     let window = Window::new();
     let mut view = view_of(&plugin);
@@ -167,7 +149,7 @@ fn sizes() {
     assert!(!view.can_resize());
 }
 
-fn configurations() {
+fn a_unit_picks_among_the_hosts_places() {
     let plugin = test_unit(MUSIC_EFFECT);
     let place = |width, host_has_controller| ViewConfiguration {
         size: size((width, 200.0)),
@@ -180,13 +162,19 @@ fn configurations() {
     assert_eq!(unit.view_configuration(), Some((300.0, 200.0, true)));
 }
 
-fn freed() {
+fn a_dropped_view_frees_its_unit() {
+    let value = Arc::new(());
     objc2::rc::autoreleasepool(|_| {
-        let plugin = test_unit(MUSIC_EFFECT);
+        let mut plugin = test_unit(MUSIC_EFFECT);
+        plugin
+            .keep_until_destroyed(Box::new(Arc::clone(&value)))
+            .expect("a new plugin");
         let view = view_of(&plugin);
         drop(plugin);
         assert!(LastUnit::get().is_some(), "the view keeps its unit");
+        assert_eq!(Arc::strong_count(&value), 2, "and the app's value");
         drop(view);
+        assert_eq!(Arc::strong_count(&value), 1);
     });
     assert!(LastUnit::get().is_none(), "the unit is still alive");
 }

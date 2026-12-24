@@ -104,7 +104,8 @@ pub fn factory<S: State>(plugin: &Plugin<S>) -> Result<Option<Factory>, Error> {
     let Some(raw) = read_factory(plugin, CALL)? else {
         return Ok(None);
     };
-    // SAFETY: the unit's own factory, whose library is loaded while `plugin` is alive.
+    // SAFETY: the unit's own factory: "All pointers herein must remain valid as long as the binary is loaded"
+    // (`ARAInterface.h`), and it is while `plugin` is alive.
     unsafe { keep_factory(raw, CALL) }.map(Some)
 }
 
@@ -112,7 +113,8 @@ pub fn factory<S: State>(plugin: &Plugin<S>) -> Result<Option<Factory>, Error> {
 ///
 /// # Safety
 ///
-/// `raw` is an Audio Unit's ARA factory, and its library is loaded.
+/// `raw` is an ARA factory. The library of its `createDocumentControllerWithDocument` is loaded, and `raw` and all it
+/// points to stay valid, and its address its own, while the [`Factory`] lives.
 unsafe fn keep_factory(
     raw: NonNull<sys::ARAFactory>,
     call: &'static str,
@@ -137,8 +139,7 @@ unsafe fn keep_factory(
     })?;
     let library = Library::of(create as *const c_void)
         .ok_or_else(|| Error::malformed(call, "the factory's code is in no loaded library"))?;
-    // SAFETY: the factory and all it points to are valid as long as the library is loaded, which `library` keeps so.
-    // Its address is its own while the library is loaded.
+    // SAFETY: the caller's; `library` keeps the code loaded while the factory lives.
     unsafe { Factory::from_raw(raw.as_ptr(), Box::new(library), Companion::Au) }
 }
 
@@ -193,9 +194,10 @@ const BIND_CALL: &str = "bind an Audio Unit to a document controller";
 /// A bind that fails after the unit was asked (a null answer, say) leaves the unit keeping a value that never bound. It
 /// cannot be bound again: drop it and load another.
 ///
-/// The controller outlives the unit: the unit keeps a hold on it until it is destroyed, and
+/// The controller outlives the unit: the unit keeps a hold on it until the binding releases it, and
 /// [`DocumentController::close`] answers `Busy` meanwhile. A `Parameter`, a `ViewRequest` or a `View` of the unit keeps
-/// it alive after its `Plugin` is dropped, so drop those too.
+/// it alive after its `Plugin` is dropped, so drop those too. The system may close the unit a little after the controller
+/// is destroyed: a plug-in "must handle both potential destruction orders" (`ARAAudioUnit.h`).
 ///
 /// The bind takes the plugin's one place for `Plugin::keep_until_destroyed`, so the app cannot keep a value of its own
 /// with a bound unit.
@@ -388,7 +390,7 @@ mod tests {
         // SAFETY: a function's address, and the type of the field; it is never called.
         raw.createDocumentControllerWithDocument =
             Some(unsafe { std::mem::transmute::<*mut c_void, CreateDocumentController>(code) });
-        // SAFETY: the factory outlives what is made of it, and its library is loaded.
+        // SAFETY: `raw` is dropped after `factory`, and the library of its code is loaded.
         let factory = unsafe { keep_factory(NonNull::from(&mut raw), "keep the factory") }
             .expect("a whole factory");
         // SAFETY: the handle, closed once; the code is not called.

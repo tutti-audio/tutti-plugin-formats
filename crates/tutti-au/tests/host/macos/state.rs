@@ -1,7 +1,17 @@
 use tutti_au::{Error, ErrorKind, Inactive, Plugin, Preset, Status};
 use tutti_au_test_plugin::{MUSIC_EFFECT, V2_EFFECT};
 
-use crate::support::test_unit;
+use super::support::test_unit;
+
+trials!(
+    a_state_restores_the_values_it_was_saved_with,
+    a_state_a_version_2_unit_does_not_take_is_an_error,
+    bytes_that_are_no_state_do_not_reach_the_unit,
+    factory_presets_are_listed_and_set,
+    a_preset_a_version_2_unit_does_not_take_is_an_error,
+    a_users_preset_is_saved_read_set_and_deleted,
+    a_users_preset_of_a_version_2_unit_is_refused,
+);
 
 /// An `.aupreset` file of the version 2 test unit, without the data the unit needs.
 const NO_DATA: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -21,7 +31,6 @@ fn preset(number: isize, name: &str) -> Preset {
     }
 }
 
-#[test]
 fn a_state_restores_the_values_it_was_saved_with() {
     for (unit, value) in [(MUSIC_EFFECT, 440.0), (V2_EFFECT, 0.625)] {
         let mut plugin = test_unit(unit);
@@ -48,7 +57,6 @@ fn a_state_restores_the_values_it_was_saved_with() {
     }
 }
 
-#[test]
 fn a_state_a_version_2_unit_does_not_take_is_an_error() {
     let mut plugin = test_unit(V2_EFFECT);
     for result in [
@@ -63,7 +71,6 @@ fn a_state_a_version_2_unit_does_not_take_is_an_error() {
     }
 }
 
-#[test]
 fn bytes_that_are_no_state_do_not_reach_the_unit() {
     let mut plugin = test_unit(MUSIC_EFFECT);
     let list = NO_DATA.replace(
@@ -76,7 +83,6 @@ fn bytes_that_are_no_state_do_not_reach_the_unit() {
     }
 }
 
-#[test]
 fn factory_presets_are_listed_and_set() {
     for (unit, names, values) in [
         (MUSIC_EFFECT, ["Dark", "Bright"], [100.0, 10_000.0]),
@@ -94,7 +100,6 @@ fn factory_presets_are_listed_and_set() {
     }
 }
 
-#[test]
 fn a_preset_a_version_2_unit_does_not_take_is_an_error() {
     let mut plugin = test_unit(V2_EFFECT);
     let error = plugin.set_current_preset(&preset(7, "None")).unwrap_err();
@@ -105,7 +110,6 @@ fn a_preset_a_version_2_unit_does_not_take_is_an_error() {
     assert_eq!(first_value(&plugin), 0.25);
 }
 
-#[test]
 fn a_users_preset_is_saved_read_set_and_deleted() {
     let mut plugin = test_unit(MUSIC_EFFECT);
     assert!(plugin.supports_user_presets());
@@ -136,7 +140,6 @@ fn a_users_preset_is_saved_read_set_and_deleted() {
     );
 }
 
-#[test]
 fn a_users_preset_of_a_version_2_unit_is_refused() {
     let mut plugin = test_unit(V2_EFFECT);
     assert!(!plugin.supports_user_presets());
