@@ -32,7 +32,7 @@ tutti-vst3-sys.workspace = true
 libloading.workspace = true
 bitflags.workspace = true
 thiserror.workspace = true
-tutti-units.workspace = true
+tutti-units = { workspace = true, features = ["metrics"] }
 tutti-param.workspace = true
 tutti-buffers.workspace = true
 tutti-events.workspace = true
