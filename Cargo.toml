@@ -89,5 +89,7 @@ bitflags = "2"
 rgb = { version = "0.8", default-features = false }
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 serde_json = "1"
+# Reads the XML a VST 3 plugin writes for a remote control.
+quick-xml = "0.43"
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 thiserror = "2"

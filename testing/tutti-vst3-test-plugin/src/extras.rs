@@ -1080,10 +1080,26 @@ pub(crate) mod midi {
     }
 }
 
+/// What the plugin writes for the remote "Generic 8 Cells", as the SDK's `XmlRepresentationHelper` writes it.
+pub const GENERIC_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE vstXML PUBLIC "-//Steinberg//DTD VST Remote 1.1//EN" "http://dtd.steinberg.net/VST-Remote-1.1.dtd">
+<vstXML version="1.0">
+<plugin classID="5455545449565433544553544741494E" name="Gain" vendor="Tutti"/>
+	<representation name="Generic 8 Cells" vendor="" version="">
+<page name="Main Page">
+<cell>
+<layer type="knob" parameterID="1"/>
+</cell>
+<cell/>
+</page>
+	</representation>
+</vstXML>
+"#;
+
 /// `IInfoListener`, `IXmlRepresentationController`, `IAutomationState`, `IPrefetchableSupport`,
 /// `IParameterFunctionName` and `IRemapParamID`.
 ///
-/// `getXmlRepresentationStream` writes `<vstXML/>`, and answers `kResultFalse` for the vendor "Nobody".
+/// `getXmlRepresentationStream` writes [`GENERIC_XML`] for the remote "Generic 8 Cells" and `<vstXML/>` for another, and answers `kResultFalse` for the vendor "Nobody".
 /// `getPrefetchableSupport` answers 1. `getParameterIDFromFunctionName` answers parameter 9 for
 /// "Comp:GainReduction" in unit 0 and 17 for "DryWetMix" in unit 1, `kResultOk` with `kNoParamId` for
 /// "Randomize", and `kResultFalse` for any other. `getCompatibleParamID` answers parameter 7 for the old id 3
@@ -1197,7 +1213,13 @@ pub(crate) mod context {
         } else if fault(extra_fault::XML_FALSE) || nobody {
             kResultFalse
         } else {
-            let _ = write_all(stream, b"<vstXML/>");
+            let generic = field(&rep.name) == utf16("Generic 8 Cells");
+            let xml = if generic {
+                super::GENERIC_XML
+            } else {
+                "<vstXML/>"
+            };
+            let _ = write_all(stream, xml.as_bytes());
             kResultOk
         };
         call(info, extra_call::XML, i64::from(r == kResultOk), 0.0);

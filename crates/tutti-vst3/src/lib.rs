@@ -931,7 +931,7 @@
 //!
 //! # Feature flags
 //!
-//! Neither flag is on by default.
+//! No flag is on by default.
 //!
 //! - **`serde`**: `Serialize` and `Deserialize` for the plain data types: ids, units, flags, closed enums and
 //!   the records a plugin describes itself with ([`ClassInfo`], [`BusInfo`],
@@ -943,6 +943,8 @@
 //!   because `compat` is part of the SDK's own interface set (`IPluginCompatibility`) and every host that loads
 //!   a module may need it, while `moduleinfo` is a second way to list classes that a host opts into, with a
 //!   JSON5 reader of its own to compile.
+//! - **`representation`**: [`Representation`](#representation), which reads the XML a plugin writes for a remote. It adds
+//!   the `quick-xml` crate.
 //!
 //! The run loop ([Run loop](#run-loop)) exists on Linux only. An editor on Wayland is not hosted: the window is
 //! refused with [`ErrorKind::Unsupported`], and X11 embedding covers Linux.
@@ -1126,6 +1128,10 @@ pub use ext::note_expression::{
 };
 pub use ext::param_names::{PluginParamFunction, PluginRemapParam};
 pub use ext::prefetch::{PluginPrefetchable, Prefetchable};
+#[cfg(feature = "representation")]
+pub use ext::representation::{
+    LayerKind, Representation, RepresentationCell, RepresentationLayer, RepresentationPage,
+};
 pub use ext::representation::{MAX_FIELD_LEN, PluginXmlRepresentation, RepresentationInfo};
 #[cfg(target_os = "linux")]
 pub use ext::run_loop::{FdIter, Fds, RunLoop, Timer, TimerIter, Timers};

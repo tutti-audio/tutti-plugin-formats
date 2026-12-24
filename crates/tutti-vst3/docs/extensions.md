@@ -958,8 +958,12 @@ fn can_render_ahead(plugin: &mut Plugin<Inactive>) -> Result<bool, tutti_vst3::E
 controller, a rack's quick controls) should lay out its parameters.
 
 The description is XML of the "VST Remote" DTD: pages of cells, each cell of layers (a knob, a switch, a
-display), each layer bound to a parameter id. The binding does not read it: [`PluginXmlRepresentation::write`]
-gives the app the plugin's bytes, through a writer, for the remote to read.
+display), each layer bound to a parameter id. [`PluginXmlRepresentation::write`] gives the app the plugin's bytes,
+through a writer, for the remote to read. With the feature `representation`, `PluginXmlRepresentation::read` gives the
+pages, cells and layers as a `Representation`.
+
+A plugin answers for the remotes it knows. Those of no vendor are
+[`RepresentationInfo::generic`] and [`RepresentationInfo::quick_controls`].
 
 ### Errors
 

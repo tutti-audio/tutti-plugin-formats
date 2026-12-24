@@ -221,6 +221,29 @@ fn the_representation_is_written_to_the_writer() {
     );
 }
 
+#[cfg(feature = "representation")]
+#[test]
+fn the_representation_is_read() {
+    let (_lib, mut p) = with(extra_ext::XML, 0);
+    let view = p.xml_representation().unwrap();
+
+    let read = view.read(&RepresentationInfo::generic(8)).unwrap().unwrap();
+
+    let [page] = &read.pages[..] else {
+        panic!("one page: {read:?}")
+    };
+    assert_eq!((page.name.as_str(), page.cells.len()), ("Main Page", 2));
+    let layer = &page.cells[0].layers[0];
+    assert_eq!(layer.kind, Some(tutti_vst3::LayerKind::Knob));
+    assert_eq!(layer.param, Some(tutti_vst3::tutti_param::ParamId::new(1)));
+    assert!(page.cells[1].layers.is_empty());
+    // A remote the plugin has none for, and XML without a representation.
+    let none = view.read(&RepresentationInfo::new("Nobody")).unwrap();
+    assert_eq!(none, None);
+    let empty = view.read(&RepresentationInfo::new("Yamaha")).unwrap_err();
+    assert_eq!(empty.kind(), ErrorKind::Malformed);
+}
+
 #[test]
 fn a_plugin_without_a_representation_for_the_remote_refuses() {
     let (_lib, mut p) = with(extra_ext::XML, 0);

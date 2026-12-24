@@ -44,8 +44,8 @@ the [repository README](https://github.com/tutti-audio/tutti-plugin-formats#inst
 Loading a plugin module runs its code: the binding makes every call checkable from safe Rust, but cannot make a
 plugin's own code safe.
 
-Cargo features, both off by default: `serde` (the plain data types) and `moduleinfo` (read a bundle's
-`moduleinfo.json` without loading it).
+Cargo features, all off by default: `serde` (the plain data types), `moduleinfo` (read a bundle's `moduleinfo.json`
+without loading it) and `representation` (read the XML a plugin writes for a remote control).
 
 Part of [tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats).
 

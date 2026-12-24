@@ -1,3 +1,6 @@
+#[cfg(feature = "representation")]
+mod pages;
+
 use std::fmt;
 use std::io::Write;
 use std::marker::PhantomData;
@@ -10,6 +13,11 @@ use tutti_vst3_sys::Steinberg::Vst::{
 use crate::error::{Call, Error, ErrorKind};
 use crate::ext::io::{self, Reasons};
 use crate::plugin::{Main, Parts};
+
+#[cfg(feature = "representation")]
+pub use pages::{
+    LayerKind, Representation, RepresentationCell, RepresentationLayer, RepresentationPage,
+};
 
 /// The longest text of a [`RepresentationInfo`] field: `kNameSize` is 64, and the C string ends with a NUL.
 pub const MAX_FIELD_LEN: usize = 63;
@@ -39,6 +47,34 @@ impl RepresentationInfo {
             version: String::new(),
             host: String::new(),
         }
+    }
+
+    /// A remote of any vendor with `cells` places a page: "Generic 8 Cells" for 8 (`GENERIC_N_CELLS`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::RepresentationInfo;
+    ///
+    /// assert_eq!(RepresentationInfo::generic(8).name, "Generic 8 Cells");
+    /// ```
+    #[must_use]
+    pub fn generic(cells: usize) -> Self {
+        Self::new("").with_name(format!("Generic {cells} Cells"))
+    }
+
+    /// The eight quick controls of a host, "Quick Controls 8 Cells" (`QUICK_CONTROL_8_CELLS`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::RepresentationInfo;
+    ///
+    /// assert_eq!(RepresentationInfo::quick_controls().name, "Quick Controls 8 Cells");
+    /// ```
+    #[must_use]
+    pub fn quick_controls() -> Self {
+        Self::new("").with_name("Quick Controls 8 Cells")
     }
 
     /// The remote called `name`.
