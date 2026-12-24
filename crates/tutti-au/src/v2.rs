@@ -3,20 +3,22 @@
 
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::ptr;
+use std::ptr::{self, NonNull};
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_audio_toolbox::{
     AUAudioUnit, AUAudioUnitV2Bridge, AUParameterListenerNotify, AUPreset, AudioUnit,
-    AudioUnitParameter, AudioUnitSetProperty, kAUParameterListener_AnyParameter,
-    kAudioUnitProperty_ClassInfo, kAudioUnitProperty_ClassInfoFromDocument,
-    kAudioUnitProperty_PresentPreset, kAudioUnitScope_Global,
+    AudioUnitGetParameter, AudioUnitParameter, AudioUnitSetProperty,
+    kAUParameterListener_AnyParameter, kAudioUnitProperty_ClassInfo,
+    kAudioUnitProperty_ClassInfoFromDocument, kAudioUnitProperty_PresentPreset,
+    kAudioUnitScope_Global,
 };
 use objc2_core_foundation::CFString;
 use objc2_foundation::{NSDictionary, NSString};
 
 use crate::error::Error;
+use crate::events::ParameterAddress;
 use crate::preset::Preset;
 
 /// The version 2 unit under the system's bridge.
@@ -24,6 +26,14 @@ pub(crate) struct V2 {
     handle: AudioUnit,
     /// Keeps the handle valid.
     _bridge: Retained<AUAudioUnitV2Bridge>,
+}
+
+/// The scope, the element and the number of a parameter, as the bridge puts them in an address: three bits, 29 bits and
+/// 32 bits. No header of Apple's says so.
+fn parameter_of(address: ParameterAddress) -> (u32, u32, u32) {
+    let address = address.get();
+    let high = (address >> 32) as u32;
+    (high >> 29, high & 0x1fff_ffff, address as u32)
 }
 
 impl V2 {
@@ -38,6 +48,19 @@ impl V2 {
             handle,
             _bridge: bridge,
         })
+    }
+
+    /// The value the unit has for a parameter; `None` when it answers with an error.
+    ///
+    /// The bridge keeps a copy, which a change made in a render does not reach.
+    pub(crate) fn value(&self, address: ParameterAddress) -> Option<f32> {
+        let (scope, element, id) = parameter_of(address);
+        let mut value = 0.0;
+        // SAFETY: the unit is live, and the value is written during the call.
+        let status = unsafe {
+            AudioUnitGetParameter(self.handle, id, scope, element, NonNull::from(&mut value))
+        };
+        (status == 0).then_some(value)
     }
 
     /// Sets the state. The bridge's `fullState` drops the unit's answer, and this gives it.

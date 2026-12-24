@@ -1,5 +1,3 @@
-use std::time::{Duration, Instant};
-
 use tutti_au::{Error, ErrorKind, Inactive, Plugin, Preset, Status};
 use tutti_au_test_plugin::{MUSIC_EFFECT, V2_EFFECT};
 
@@ -14,16 +12,6 @@ const INVALID_VALUE: Status = Status::new(-10851);
 
 fn first_value(plugin: &Plugin<Inactive>) -> f32 {
     plugin.parameters()[0].value()
-}
-
-/// The system tells a version 2 unit's parameters of a new state on a thread of its own. The limit is only for a
-/// value that never comes.
-fn assert_reaches(value: impl Fn() -> f32, expected: f32) {
-    let start = Instant::now();
-    while value() != expected && start.elapsed() < Duration::from_secs(20) {
-        std::thread::yield_now();
-    }
-    assert_eq!(value(), expected);
 }
 
 fn preset(number: isize, name: &str) -> Preset {
@@ -51,12 +39,12 @@ fn a_state_restores_the_values_it_was_saved_with() {
             let parameter = plugin.parameters().remove(0);
             parameter.set_value(initial);
             set(&mut plugin, state).unwrap();
-            assert_reaches(|| parameter.value(), value);
+            assert_eq!(parameter.value(), value);
         }
         // Another instance takes it as well.
         let mut other = test_unit(unit);
         other.set_full_state_for_document(&document).unwrap();
-        assert_reaches(|| first_value(&other), value);
+        assert_eq!(first_value(&other), value);
     }
 }
 
@@ -100,7 +88,7 @@ fn factory_presets_are_listed_and_set() {
         for (preset, value) in presets.iter().zip(values) {
             assert!(!preset.is_user());
             plugin.set_current_preset(preset).unwrap();
-            assert_reaches(|| first_value(&plugin), value);
+            assert_eq!(first_value(&plugin), value);
             assert_eq!(plugin.current_preset().as_ref(), Some(preset));
         }
     }

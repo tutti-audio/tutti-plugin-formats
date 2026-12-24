@@ -10,6 +10,7 @@ use objc2_audio_toolbox::{
 use objc2_foundation::{NSArray, NSString};
 
 use crate::events::ParameterAddress;
+use crate::v2::V2;
 
 bitflags! {
     /// What a parameter allows, and how to show it (`AudioUnitParameterOptions`).
@@ -183,7 +184,7 @@ pub struct Parameter {
     parameter: Retained<AUParameter>,
     groups: Vec<String>,
     /// The code behind the parameter is the unit's, which the parameter does not keep alive itself.
-    _unit: Retained<AUAudioUnit>,
+    unit: Retained<AUAudioUnit>,
     /// The plugin's own observer, which is not told of what the host sets.
     observer: AUParameterObserverToken,
 }
@@ -217,7 +218,7 @@ impl Parameter {
                 Ok(parameter) => list.push(Self {
                     parameter,
                     groups: groups.clone(),
-                    _unit: Retained::clone(unit),
+                    unit: Retained::clone(unit),
                     observer,
                 }),
                 Err(node) => {
@@ -320,13 +321,10 @@ impl Parameter {
     }
 
     /// The current value.
-    ///
-    /// After a [state](crate::Plugin::set_full_state) or a [preset](crate::Plugin::set_current_preset) is set, the
-    /// system tells the parameters of a version 2 unit on another thread: they show the new values a moment later,
-    /// when these come as [edits](crate::Plugin::take_edits).
     #[must_use]
     pub fn value(&self) -> f32 {
-        unsafe { self.parameter.value() }
+        let value = V2::new(&self.unit).and_then(|unit| unit.value(self.address()));
+        value.unwrap_or_else(|| unsafe { self.parameter.value() })
     }
 
     /// Changes the value, at no particular frame of a block. It is not among the plugin's

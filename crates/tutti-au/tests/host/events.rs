@@ -4,7 +4,7 @@ use tutti_au::tutti_music::TimeSignature;
 use tutti_au::tutti_ump::Ump;
 use tutti_au::tutti_units::{Beat, Bpm, Frame, LoopRange, Losses, Samples};
 use tutti_au::{
-    AudioBufferMut, Error, ErrorKind, Event, MidiEvent, MusicalContext, OutEvents,
+    AudioBufferMut, Error, ErrorKind, Event, MidiEvent, MusicalContext, OutEvents, Parameter,
     ParameterAddress, ParameterEvent, Process, Processor, TransportFlags, TransportState,
 };
 use tutti_au_test_plugin::{
@@ -143,6 +143,21 @@ fn a_version_2_unit_gets_the_same_events_in_its_own_terms() {
     for event in expected {
         assert!(seen.contains(&event), "{event:?} in {seen:?}");
     }
+}
+
+/// The system's own copy of a version 2 unit's values does not hear of a change made in a render.
+#[test]
+fn a_value_a_block_brings_a_version_2_unit_is_read_after_it() {
+    let (plugin, mut processor) = activate(test_unit(V2_EFFECT));
+    // One is in the unit's global scope and one in its input scope.
+    let parameters = plugin.parameters();
+    let before: Vec<_> = parameters.iter().map(Parameter::value).collect();
+    assert_eq!(before, [0.25, 0.5]);
+    let changes = [(0, 0.75), (1, 0.125)]
+        .map(|(index, value)| parameter(parameters[index].address().get(), value, 0));
+    render(&mut processor, &changes.map(|c| at(0, c)), None, |p| p).unwrap();
+    let after: Vec<_> = parameters.iter().map(Parameter::value).collect();
+    assert_eq!(after, [0.75, 0.125]);
 }
 
 #[test]
