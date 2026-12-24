@@ -2,12 +2,14 @@
 
 use std::any::Any;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use objc2::rc::autoreleasepool;
 use objc2_audio_toolbox::{
     kAudioUnitErr_InvalidProperty, kAudioUnitProperty_MaximumFramesPerSlice,
 };
+use objc2_foundation::{NSDate, NSRunLoop};
 use tutti_au::{ErrorKind, Inactive, Plugin, Preset};
 use tutti_au_test_plugin::{Extension, V2_EFFECT, Variant, register_extended};
 
@@ -15,8 +17,8 @@ use super::support::{activate, load, test_unit};
 
 trials!(
     a_plugin_keeps_one_value_until_it_is_destroyed,
-    the_value_stays_while_anything_keeps_the_unit,
-    the_value_is_dropped_after_the_unit_is_closed,
+    the_value_stays_while_anything_uses_the_unit,
+    a_version_2_unit_is_closed_after_its_last_events,
     reading_a_plugin_does_not_use_it,
     a_state_a_preset_a_view_and_an_activation_use_the_plugin,
     a_property_is_read_from_a_version_2_unit_alone,
@@ -51,8 +53,8 @@ fn a_plugin_keeps_one_value_until_it_is_destroyed() {
     assert_eq!(Arc::strong_count(&value), 1);
 }
 
-/// A parameter and a request for a view keep the unit alive, and so the value. A view does too: see the tests of views.
-fn the_value_stays_while_anything_keeps_the_unit() {
+/// A parameter and a request for a view keep the value. A view does too: see the tests of views.
+fn the_value_stays_while_anything_uses_the_unit() {
     let value = Arc::new(());
     let kept_by = |keep: fn(&Plugin<Inactive>) -> Box<dyn Any>| {
         let mut plugin = test_unit(V2_EFFECT);
@@ -61,58 +63,49 @@ fn the_value_stays_while_anything_keeps_the_unit() {
             .expect("a new plugin");
         let keeper = keep(&plugin);
         drop(plugin);
-        assert_eq!(Arc::strong_count(&value), 2, "the unit is alive");
+        assert_eq!(Arc::strong_count(&value), 2, "the unit is used");
         drop(keeper);
-        assert_eq!(Arc::strong_count(&value), 1, "nothing keeps the unit");
+        assert_eq!(Arc::strong_count(&value), 1, "nothing uses the unit");
     };
     kept_by(|plugin| Box::new(plugin.parameters().remove(0)));
     kept_by(|plugin| Box::new(plugin.request_view()));
 }
 
-static CLOSED: AtomicBool = AtomicBool::new(false);
-static CLOSED_BEFORE_THE_VALUE: AtomicBool = AtomicBool::new(false);
+static CLOSED: AtomicUsize = AtomicUsize::new(0);
 
-struct SeesTheUnitClosed;
-
-impl Drop for SeesTheUnitClosed {
-    fn drop(&mut self) {
-        CLOSED_BEFORE_THE_VALUE.store(CLOSED.load(Ordering::SeqCst), Ordering::SeqCst);
-    }
-}
-
-fn the_value_is_dropped_after_the_unit_is_closed() {
-    let codes = (*b"aumf", *b"kept");
+/// A unit is closed, and not before the events are delivered that were sent as it was dropped, which would crash.
+fn a_version_2_unit_is_closed_after_its_last_events() {
+    const UNITS: usize = 10;
+    let codes = (*b"aumf", *b"clos");
     register_extended(Extension {
         codes,
         property_size: |_| None,
         property: |_, _| 0,
         render: || {},
-        close: || CLOSED.store(true, Ordering::SeqCst),
+        close: || {
+            CLOSED.fetch_add(1, Ordering::SeqCst);
+        },
     });
-    let new_plugin = || {
-        let mut plugin = test_unit(codes);
-        plugin
-            .keep_until_destroyed(Box::new(SeesTheUnitClosed))
-            .expect("a new plugin");
+    // The system lets go of what it was asked for in a pool when the pool ends.
+    autoreleasepool(|_| {
+        let mut plugins: Vec<_> = (0..UNITS).map(|_| test_unit(codes)).collect();
         // The system opens and closes units of its own while it makes one.
-        CLOSED.store(false, Ordering::SeqCst);
-        CLOSED_BEFORE_THE_VALUE.store(false, Ordering::SeqCst);
-        plugin
-    };
-    let is_closed_first = |last: Box<dyn Any>| {
-        assert!(!CLOSED.load(Ordering::SeqCst));
-        drop(last);
-        CLOSED_BEFORE_THE_VALUE.load(Ordering::SeqCst)
-    };
-    // The system lets go of what it was asked for in a pool when the pool ends, as at the end of a turn of the main
-    // thread's loop.
-    let plugin = autoreleasepool(|_| new_plugin());
-    assert!(is_closed_first(Box::new(plugin)), "the plugin is the last");
-    let parameters = autoreleasepool(|_| activate(new_plugin()).0.parameters());
-    assert!(
-        is_closed_first(Box::new(parameters)),
-        "a parameter is the last"
-    );
+        CLOSED.store(0, Ordering::SeqCst);
+        for plugin in &mut plugins {
+            let preset = plugin.factory_presets().remove(0);
+            plugin.set_current_preset(&preset).expect("its own preset");
+        }
+    });
+    assert_eq!(CLOSED.load(Ordering::SeqCst), 0);
+    let start = Instant::now();
+    while CLOSED.load(Ordering::SeqCst) < UNITS {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "a unit stays open"
+        );
+        let soon = NSDate::dateWithTimeIntervalSinceNow(0.05);
+        NSRunLoop::mainRunLoop().runUntilDate(&soon);
+    }
 }
 
 fn reading_a_plugin_does_not_use_it() {

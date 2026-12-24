@@ -90,6 +90,10 @@ impl Drop for Inner {
 /// It is made [`Inactive`]. [`activate`](Self::activate) turns it into a `Plugin<Active>` and the [`Processor`]
 /// that renders; [`deactivate`](Self::deactivate) turns it back. Dropping it deactivates it first, which waits
 /// for a block the processor is rendering.
+///
+/// The system closes a version 2 unit a quarter of a second after the last of its plugin, parameters and views is
+/// dropped, when the main thread's loop turns: its last events may still be on their way, and would crash if it were
+/// gone. One that is still waiting when the program ends is never closed.
 pub struct Plugin<S: State = Inactive> {
     /// Boxed, as the plugin is moved from one state to the other and in an error.
     inner: Box<Inner>,
@@ -275,10 +279,10 @@ impl Plugin<Inactive> {
         }))
     }
 
-    /// Keeps `value` as long as the binding keeps the unit: the app's own value, one per plugin, which the binding never looks
-    /// inside. It is dropped once the binding has released the unit, which is when the plugin and every
-    /// [`Parameter`](crate::Parameter), [`ViewRequest`](crate::ViewRequest) and [`View`](crate::View) of it are gone.
-    /// The system may close the unit a little later, when the main thread's loop ends its turn.
+    /// Keeps `value` as long as the unit is used: the app's own value, one per plugin, which the binding never looks
+    /// inside. It is dropped when the plugin and every [`Parameter`](crate::Parameter),
+    /// [`ViewRequest`](crate::ViewRequest) and [`View`](crate::View) of it are gone. A version 2 unit is closed a
+    /// little later: see [`Plugin`].
     ///
     /// Give it before the plugin is used. A plugin is used by the calls that ARA allows only after its bind:
     /// [`activate`](Self::activate), setting a state or a preset, and [`request_view`](Self::request_view). It is used

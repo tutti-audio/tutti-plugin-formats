@@ -1,6 +1,7 @@
 use std::fmt;
+use std::time::Duration;
 
-use dispatch2::DispatchQueue;
+use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::Message;
 use objc2::rc::Retained;
 use tutti_rt_main_thread::MainThreadMarker;
@@ -36,10 +37,18 @@ impl<T: Message + 'static> Drop for MainObject<T> {
     }
 }
 
+/// Leaves an object of the main thread's to the main queue, which releases it after `delay`.
+pub(crate) fn release_after<T: Message + 'static>(delay: Duration, object: Retained<T>) {
+    let object = OnMainQueue(object);
+    let at = DispatchTime::try_from(delay).unwrap_or(DispatchTime::NOW);
+    // It fails only for a time that cannot be stated, which `at` is not.
+    let _ = DispatchQueue::main().after(at, move || drop(object));
+}
+
 /// What the main queue releases.
 struct OnMainQueue<T: Message>(#[expect(dead_code, reason = "it is only released")] Retained<T>);
 
-// SAFETY: it is made by `drop` above, and only the main queue has it afterwards.
+// SAFETY: it is made by the two above, and only the main queue has it afterwards.
 unsafe impl<T: Message> Send for OnMainQueue<T> {}
 
 impl<T: Message + 'static> fmt::Debug for MainObject<T> {

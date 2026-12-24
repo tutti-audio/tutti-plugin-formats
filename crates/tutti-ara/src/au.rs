@@ -194,10 +194,9 @@ const BIND_CALL: &str = "bind an Audio Unit to a document controller";
 /// A bind that fails after the unit was asked (a null answer, say) leaves the unit keeping a value that never bound. It
 /// cannot be bound again: drop it and load another.
 ///
-/// The controller outlives the unit: the unit keeps a hold on it until the binding releases it, and
-/// [`DocumentController::close`] answers `Busy` meanwhile. A `Parameter`, a `ViewRequest` or a `View` of the unit keeps
-/// it alive after its `Plugin` is dropped, so drop those too. The system may close the unit a little after the controller
-/// is destroyed: a plug-in "must handle both potential destruction orders" (`ARAAudioUnit.h`).
+/// The controller outlives the use of the unit: [`DocumentController::close`] answers `Busy` until the `Plugin` and every
+/// `Parameter`, `ViewRequest` and `View` of it are dropped. The system closes the unit a little later, maybe after the
+/// controller: a plug-in "must handle both potential destruction orders" (`ARAAudioUnit.h`).
 ///
 /// The bind takes the plugin's one place for `Plugin::keep_until_destroyed`, so the app cannot keep a value of its own
 /// with a bound unit.
