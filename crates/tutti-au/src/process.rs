@@ -99,7 +99,7 @@ impl<'a, 'b, 'c> Process<'a, 'b, 'c> {
 
     /// The audio of each input bus.
     #[must_use]
-    pub fn audio_inputs(mut self, inputs: &'a [Planes<'c, f32>]) -> Self {
+    pub fn audio_inputs(mut self, inputs: &'a [Planes<'a, f32>]) -> Self {
         self.inputs = inputs;
         self
     }

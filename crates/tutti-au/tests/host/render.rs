@@ -222,3 +222,16 @@ fn a_block_allocates_and_frees_nothing() {
         "the count sees an allocation and a free"
     );
 }
+
+#[test]
+fn a_blocks_inputs_may_live_shorter_than_its_outputs() {
+    fn shortest<'a, 'b, 'long>(
+        inputs: &'a [Planes<'a, f32>],
+        outputs: &'b mut [AudioBufferMut<'long>],
+    ) -> Process<'a, 'b, 'long> {
+        Process::new(Samples::new(FRAMES), Frame::new(0))
+            .audio_inputs(inputs)
+            .audio_outputs(outputs)
+    }
+    let _ = shortest;
+}
