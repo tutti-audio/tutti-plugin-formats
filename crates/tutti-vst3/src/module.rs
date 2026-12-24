@@ -64,6 +64,7 @@ type ExitFn = unsafe extern "C" fn() -> bool;
 /// The loaded library, its factory and its exit hook.
 pub(crate) struct ModuleData {
     path: PathBuf,
+    bundle: Option<PathBuf>,
     main: MainThreadId,
     factory: NonNull<IPluginFactory>,
     exit: Option<ExitFn>,
@@ -265,6 +266,13 @@ impl Module {
         &self.data.path
     }
 
+    /// The bundle the module is in, as the path of the first [`open`](Self::open) named it; `None` for a module that is
+    /// a single file.
+    #[must_use]
+    pub fn bundle(&self) -> Option<&Path> {
+        self.data.bundle.as_deref()
+    }
+
     /// The module's factory, to read its classes and create plugins from. It borrows the module.
     ///
     /// When the factory implements `IPluginFactory3`, the first `Factory` of a module calls `setHostContext`
@@ -278,6 +286,28 @@ impl Module {
     pub fn factory(&self, main: MainThreadMarker) -> Factory<'_> {
         drain_pending(main);
         Factory::new(self, main)
+    }
+
+    /// The module's classes that stand in for older ones, each with those it replaces; empty when the module names
+    /// none.
+    ///
+    /// They are read from the bundle's `moduleinfo.json`. A module without that file may have a factory class of
+    /// [`Category::PluginCompatibility`](crate::Category::PluginCompatibility), which is asked instead.
+    ///
+    /// # Errors
+    ///
+    /// - "read the module info": [`ErrorKind::Io`] when the file cannot be read, [`ErrorKind::InvalidInput`] when it is
+    ///   longer than [`MAX_BLOB_LEN`](crate::MAX_BLOB_LEN), and [`ErrorKind::Malformed`] when it is not valid, with a
+    ///   [`ModuleInfoError`](crate::ModuleInfoError) or the UTF-8 error as the source.
+    /// - "read the compatibility information": those of [`PluginCompatibility`](crate::PluginCompatibility), and
+    ///   [`ErrorKind::Malformed`] when what the class writes is not valid.
+    /// - Those of [`Factory::class_infos`]. A class whose info is an error is passed over.
+    #[cfg(feature = "moduleinfo")]
+    pub fn compatibility(
+        &self,
+        main: MainThreadMarker,
+    ) -> Result<Vec<crate::Compatibility>, Error> {
+        crate::moduleinfo::compatibility(self, main)
     }
 
     /// The module's `IPluginFactory` as an opaque pointer, for a plugin interface the binding has no safe
@@ -506,6 +536,11 @@ fn load(given: &Path, file: &Path, main: MainThreadMarker) -> Result<ModuleData,
     };
     Ok(ModuleData {
         path: path.to_path_buf(),
+        bundle: if given.is_dir() {
+            Some(given.to_path_buf())
+        } else {
+            bundle_of(given).map(Path::to_path_buf)
+        },
         main: main.thread(),
         factory,
         exit,
@@ -514,6 +549,16 @@ fn load(given: &Path, file: &Path, main: MainThreadMarker) -> Result<ModuleData,
         library: Some(library),
         lots: Mutex::new_initialized(Vec::new()),
     })
+}
+
+/// The bundle a binary is in: `<bundle>/Contents/<architecture>/<binary>`.
+fn bundle_of(binary: &Path) -> Option<&Path> {
+    let contents = binary.parent()?.parent()?;
+    if contents.file_name()? == "Contents" {
+        contents.parent()
+    } else {
+        None
+    }
 }
 
 fn run_exit(exit: Option<ExitFn>) {

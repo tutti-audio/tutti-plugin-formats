@@ -938,7 +938,8 @@
 //!   ...). A range-checked value deserializes through its `new`, so a document cannot carry one the type
 //!   refuses.
 //! - **`moduleinfo`**: the `moduleinfo` module, which reads a bundle's `Contents/Resources/moduleinfo.json`
-//!   (its classes, without loading the module). It adds no dependency. It is a feature, and [Compatibility](#compatibility) is not,
+//!   (its classes, without loading the module), and `Module::compatibility`, which reads the older classes an open
+//!   module replaces. It adds no dependency. It is a feature, and [Compatibility](#compatibility) is not,
 //!   because `compat` is part of the SDK's own interface set (`IPluginCompatibility`) and every host that loads
 //!   a module may need it, while `moduleinfo` is a second way to list classes that a host opts into, with a
 //!   JSON5 reader of its own to compile.

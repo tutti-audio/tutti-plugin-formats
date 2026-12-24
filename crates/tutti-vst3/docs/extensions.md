@@ -891,12 +891,13 @@ parameter 5 of the plugin I am replacing you for?", so that automation of the ol
 
 ### Errors
 
-Calls fail with "find a parameter by its function" or "find the compatible parameter". `kResultFalse` is a refusal.
+Calls fail with "find a parameter by its function" or "find the compatible parameter". `kResultFalse` is
+`None`: the plugin has no such parameter.
 
 - [`ErrorKind::InvalidInput`], without calling the plugin, for a function name with a NUL
   (`param_for_function` only);
 - the kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`)
-  for an answer other than `kResultOk`, and [`ErrorKind::Refused`] for `kResultFalse`;
+  for another answer;
 - [`ErrorKind::Malformed`] for a `kResultOk` answer whose parameter id is above `0x7FFFFFFF` or
   `kNoParamId`: `kResultOk` means a parameter was found.
 
@@ -910,7 +911,7 @@ use tutti_vst3::tutti_param::ParamId;
 
 fn gain_reduction(plugin: &mut Plugin<Inactive>) -> Option<ParamId> {
     let view = plugin.param_function()?;
-    view.param_for_function(UnitId::new(0).unwrap(), function_name::COMP_GAIN_REDUCTION).ok()
+    view.param_for_function(UnitId::new(0).unwrap(), function_name::COMP_GAIN_REDUCTION).ok()?
 }
 # let _ = gain_reduction;
 ```

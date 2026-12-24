@@ -1,14 +1,23 @@
 mod reader;
 
 use std::fmt;
+use std::fs::File;
+use std::io;
 use std::str::FromStr;
 
+use tutti_rt_main_thread::MainThreadMarker;
 use tutti_units::Unit;
 
+use crate::compat::PluginCompatibility;
+use crate::error::{Call, Error, ErrorKind};
+use crate::ext::state::MAX_BLOB_LEN;
 use crate::factory::{
     Cardinality, Category, ClassFlags, ClassInfo, FactoryFlags, FactoryInfo, InfoSource,
 };
 use crate::id::ClassId;
+use crate::module::Module;
+use crate::module_info_path;
+use crate::stream::read_all;
 use reader::{Member, Node, Number, Value};
 
 /// What a `moduleinfo.json` holds (`ModuleInfo` of `moduleinfo.h`).
@@ -122,7 +131,8 @@ impl Snapshot {
 }
 
 /// A class that stands in for older ones (`IPluginCompatibility`, `iplugincompatibility.h`): a project that
-/// holds one of the old classes can be opened with the new one.
+/// holds one of the old classes can be opened with the new one. [`Module::compatibility`](crate::Module::compatibility)
+/// gives those of a module.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -273,23 +283,95 @@ impl FromStr for ModuleInfo {
     type Err = ModuleInfoError;
 
     fn from_str(text: &str) -> Result<Self, ModuleInfoError> {
-        let located = |kind, message, key: Option<&str>, offset: usize| {
-            let before = &text[..offset.min(text.len())];
-            let line = 1 + before.matches('\n').count();
-            let column = 1 + before.rsplit('\n').next().map_or(0, |l| l.chars().count());
-            ModuleInfoError {
-                kind,
-                message,
-                key: key.map(str::to_owned),
-                offset,
-                line,
-                column,
-            }
-        };
-        let root = reader::parse(text)
-            .map_err(|e| located(ModuleInfoErrorKind::Syntax, e.message, None, e.at))?;
-        Builder { located: &located }.module_info(&root)
+        read(text, |builder, root| builder.module_info(root))
     }
+}
+
+/// The compatibility entries of a module: those of the `moduleinfo.json` in its bundle, or else those its factory's
+/// compatibility class writes. The host ignores that class where there is a file (`iplugincompatibility.h`).
+pub(crate) fn compatibility(
+    module: &Module,
+    main: MainThreadMarker,
+) -> Result<Vec<Compatibility>, Error> {
+    if let Some(bundle) = module.bundle() {
+        match File::open(module_info_path(bundle)) {
+            Ok(mut file) => return of_file(&mut file),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(Error::with_source(
+                    Call::ModuleInfo,
+                    ErrorKind::Io,
+                    CANNOT_READ,
+                    error,
+                ));
+            }
+        }
+    }
+    let factory = module.factory(main);
+    let class = factory
+        .class_infos()?
+        .filter_map(Result::ok)
+        .find(|class| class.category == Category::PluginCompatibility);
+    let Some(class) = class else {
+        return Ok(Vec::new());
+    };
+    let mut json = Vec::new();
+    PluginCompatibility::new(main, &factory, &class.id)?.json(&mut json)?;
+    let json = String::from_utf8(json).map_err(not_compatibility)?;
+    read(&json, |builder, root| builder.compatibility(root)).map_err(not_compatibility)
+}
+
+const CANNOT_READ: &str = "the moduleinfo.json cannot be read";
+
+/// The compatibility entries of a `moduleinfo.json`.
+fn of_file(file: &mut File) -> Result<Vec<Compatibility>, Error> {
+    let reasons = (
+        CANNOT_READ,
+        CANNOT_READ,
+        "the moduleinfo.json is longer than MAX_BLOB_LEN",
+    );
+    let bytes = read_all(file, MAX_BLOB_LEN, Call::ModuleInfo, reasons)?;
+    let text = String::from_utf8(bytes).map_err(|error| {
+        Error::with_source(
+            Call::ModuleInfo,
+            ErrorKind::Malformed,
+            "the moduleinfo.json is not UTF-8",
+            error,
+        )
+    })?;
+    Ok(text.parse::<ModuleInfo>()?.compatibility)
+}
+
+fn not_compatibility(error: impl std::error::Error + Send + Sync + 'static) -> Error {
+    Error::with_source(
+        Call::Compatibility,
+        ErrorKind::Malformed,
+        "the plugin's compatibility JSON is not valid",
+        error,
+    )
+}
+
+/// Reads `text` as JSON5, and what `build` takes from it.
+fn read<T>(
+    text: &str,
+    build: impl FnOnce(Builder<'_>, &Value) -> Result<T, ModuleInfoError>,
+) -> Result<T, ModuleInfoError> {
+    let located = |kind, message, key: Option<&str>, offset: usize| {
+        let before = &text[..offset.min(text.len())];
+        let line = 1 + before.matches('\n').count();
+        let column = 1 + before.rsplit('\n').next().map_or(0, |l| l.chars().count());
+        ModuleInfoError {
+            kind,
+            message,
+            key: key.map(str::to_owned),
+            offset,
+            line,
+            column,
+        }
+    };
+    let root = reader::parse(text)
+        .map_err(|e| located(ModuleInfoErrorKind::Syntax, e.message, None, e.at))?;
+    build(Builder { located: &located }, &root)
 }
 
 type Located<'a> =

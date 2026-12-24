@@ -1,7 +1,7 @@
 //! The plugin factory: four classes, `IPluginFactory3`, and the compatibility class's object.
 
 use std::ffi::{CStr, c_char, c_void};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use tutti_vst3_sys::Steinberg::PClassInfo_::ClassCardinality_::kManyInstances;
 use tutti_vst3_sys::Steinberg::PFactoryInfo_::FactoryFlags_::kUnicode;
@@ -35,6 +35,18 @@ static CLASS_COUNT: AtomicI32 = AtomicI32::new(0);
 pub extern "C" fn tutti_test_set_class_count(count: i32) {
     CLASS_COUNT.store(count, Ordering::SeqCst);
 }
+
+/// Whether the compatibility class writes `BROKEN_COMPAT_JSON`.
+static BREAK_COMPAT_JSON: AtomicBool = AtomicBool::new(false);
+
+/// Makes the compatibility class write JSON that is no list of compatibility entries.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_break_compat_json(broken: bool) {
+    BREAK_COMPAT_JSON.store(broken, Ordering::SeqCst);
+}
+
+/// An entry without its ids.
+const BROKEN_COMPAT_JSON: &str = "[{}]";
 
 const VENDOR: &str = "Tutti Test Vendor";
 const URL: &str = "https://example.invalid/tutti-test";
@@ -372,15 +384,20 @@ impl Drop for Compat {
     }
 }
 
-/// The JSON the compatibility class writes.
-pub const COMPAT_JSON: &str = "[{\"New\":\"54555454-4956-5433-5445-535447414E4E\",\"Old\":[\"00000000-0000-0000-0000-000000000001\"]}]";
+/// The JSON the compatibility class writes: "Tutti Test Gain" replaces the class 1.
+pub const COMPAT_JSON: &str = "[{\"New\":\"5455545449565433544553544741494E\",\"Old\":[\"00000000000000000000000000000001\"]}]";
 
 impl IPluginCompatibilityTrait for Compat {
     unsafe fn getCompatibilityJSON(&self, stream: *mut IBStream) -> tresult {
         let Some(s) = ComRef::from_raw(stream) else {
             return kInvalidArgument;
         };
-        let mut bytes = COMPAT_JSON.as_bytes().to_vec();
+        let json = if BREAK_COMPAT_JSON.load(Ordering::SeqCst) {
+            BROKEN_COMPAT_JSON
+        } else {
+            COMPAT_JSON
+        };
+        let mut bytes = json.as_bytes().to_vec();
         let mut written = 0;
         if fault(fault::COMPAT_FROM_THREAD) {
             let kept = SendPtr(s.to_com_ptr());

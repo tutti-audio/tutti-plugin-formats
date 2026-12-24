@@ -9,7 +9,7 @@ Only with the `moduleinfo` cargo feature.
 
 The file is `Contents/Resources/moduleinfo.json` ([`bundle::module_info_path`](module_info_path)):
 the same facts as the module's factory, plus the class snapshots and an optional list of compatible
-classes. Parsing a `str` (`text.parse::<ModuleInfo>()`, [`FromStr`](ModuleInfo#impl-FromStr-for-ModuleInfo)) reads its text; reading the file is the app's. A module with no such file has to be
+classes. Parsing a `str` (`text.parse::<ModuleInfo>()`, [`FromStr`](ModuleInfo#impl-FromStr-for-ModuleInfo)) reads its text; reading the file is the app's. For a module you have open, [`Module::compatibility`] reads the file itself. A module with no such file has to be
 loaded to learn its classes. The module is behind the opt-in `moduleinfo` feature.
 
 ### Using it
@@ -72,8 +72,8 @@ or a `\` produces a file the SDK's reader refuses, and so does this one.
 
 ### Untrusted input
 
-A bundle is untrusted. The caller bounds the size of the file it reads (16 MiB is far above any real one):
-Parsing holds the whole parsed tree in memory and does not limit the text it is given. Nesting is bounded
+A bundle is untrusted. [`Module::compatibility`] reads at most [`MAX_BLOB_LEN`] bytes, and a caller that reads the
+file itself bounds it (16 MiB is far above any real one). Parsing holds the whole parsed tree in memory and does not limit the text it is given. Nesting is bounded
 (64 levels): deeper text is a [`ModuleInfoErrorKind::Syntax`] error. A [`Snapshot::path`] is text from the file: it may
 hold `..` or an absolute path, and a caller that opens it joins and checks it first.
 

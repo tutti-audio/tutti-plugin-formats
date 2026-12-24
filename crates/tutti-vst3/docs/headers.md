@@ -207,8 +207,8 @@ for class in factory.class_infos()? {
 replaces.
 
 A module's `moduleinfo.json` carries the same information, and a host that finds one ignores this class
-(the header says so); applying it is the app's. [`PluginCompatibility::json`] writes the class's JSON
-to a writer; the binding does not parse it.
+(the header says so). `Module::compatibility`, with the `moduleinfo` feature, does both and gives the entries;
+applying them is the app's. [`PluginCompatibility::json`] writes the class's JSON to a writer, as it is.
 
 ### Using it
 

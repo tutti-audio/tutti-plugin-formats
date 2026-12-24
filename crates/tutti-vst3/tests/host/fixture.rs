@@ -232,12 +232,20 @@ impl Lib {
         f(bits);
     }
 
-    /// Chooses the malformed answers (`fault` bits).
+    /// Makes the compatibility class write JSON that is no list of entries.
+    #[cfg(feature = "moduleinfo")]
+    pub(crate) fn break_compat_json(&self) {
+        let f: extern "C" fn(bool) = self.symbol(b"tutti_test_break_compat_json\0");
+        f(true);
+    }
+
+    /// Makes the factory list `count` classes, 0 for its own number.
     pub(crate) fn set_class_count(&self, count: i32) {
         let f: extern "C" fn(i32) = self.symbol(b"tutti_test_set_class_count\0");
         f(count);
     }
 
+    /// Chooses the malformed answers (`fault` bits).
     pub(crate) fn set_fault(&self, bits: u64) {
         let f: extern "C" fn(u64) = self.symbol(b"tutti_test_set_fault\0");
         f(bits);

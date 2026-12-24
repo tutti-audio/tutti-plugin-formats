@@ -20,9 +20,10 @@ const NO_PARAM_ID: u32 = u32::MAX;
 /// The answer of a call that finds a parameter: `kResultOk` with the id, `kResultFalse` with none. The id of an
 /// `kResultOk` answer is a parameter's, so `kNoParamId` there contradicts the answer (the header's example
 /// answers `kResultOk` only for `paramID != kNoParamId`), as does any id above `0x7FFFFFFF`.
-fn answered(op: Call, r: tresult, id: u32, reason: &'static str) -> Result<ParamId, Error> {
+fn answered(op: Call, r: tresult, id: u32, reason: &'static str) -> Result<Option<ParamId>, Error> {
     match read(r) {
-        Reading::Ok => param_id(id).ok_or_else(|| {
+        Reading::False => Ok(None),
+        Reading::Ok => param_id(id).map(Some).ok_or_else(|| {
             Error::malformed(
                 op,
                 "the plugin answered kResultOk with a parameter id above 0x7FFFFFFF (or kNoParamId)",
@@ -60,15 +61,18 @@ impl<'a, C: Main> PluginParamFunction<'a, C> {
     }
 
     /// The parameter of the unit `unit` that has the function `function` (`getParameterIDFromFunctionName`);
-    /// an error when the plugin answers `kResultFalse` (it has no such function).
+    /// `None` when the plugin answers `kResultFalse` (it has no such function).
     ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`] for a `function` with a NUL (the plugin is not called); the kind the plugin's
-    /// `tresult` names ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`) for an answer other
-    /// than `kResultOk`, and [`ErrorKind::Refused`] for `kResultFalse`;
+    /// `tresult` names ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`) for another answer;
     /// [`ErrorKind::Malformed`] for a `kResultOk` answer with a parameter id above `0x7FFFFFFF` or `kNoParamId`.
-    pub fn param_for_function(&self, unit: UnitId, function: &str) -> Result<ParamId, Error> {
+    pub fn param_for_function(
+        &self,
+        unit: UnitId,
+        function: &str,
+    ) -> Result<Option<ParamId>, Error> {
         let op = Call::ParamFunction;
         let name = CString::new(function).map_err(|_| {
             Error::new(op, ErrorKind::InvalidInput, "the function name holds a NUL")
@@ -117,15 +121,19 @@ impl<'a, C: Main> PluginRemapParam<'a, C> {
     }
 
     /// The parameter of this plugin that replaces the parameter `old` of the plugin `replaced`
-    /// (`getCompatibleParamID`); an error when the plugin answers `kResultFalse` (it has no such parameter). For a VST 2 plugin `old` is a
-    /// parameter's index.
+    /// (`getCompatibleParamID`); `None` when the plugin answers `kResultFalse` (it has no such parameter). For a
+    /// VST 2 plugin `old` is a parameter's index.
     ///
     /// # Errors
     ///
     /// The kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kInvalidArgument` and
-    /// `kInternalError`) for an answer other than `kResultOk`, and [`ErrorKind::Refused`] for `kResultFalse`;
+    /// `kInternalError`) for another answer;
     /// [`ErrorKind::Malformed`] for a `kResultOk` answer with a parameter id above `0x7FFFFFFF` or `kNoParamId`.
-    pub fn compatible_param(&self, replaced: &ClassId, old: ParamId) -> Result<ParamId, Error> {
+    pub fn compatible_param(
+        &self,
+        replaced: &ClassId,
+        old: ParamId,
+    ) -> Result<Option<ParamId>, Error> {
         let op = Call::RemapParam;
         let tuid = replaced.to_tuid();
         let mut id = NO_PARAM_ID;

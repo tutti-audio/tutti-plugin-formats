@@ -278,6 +278,116 @@ fn the_compatibility_class_writes_its_json() {
     assert_eq!(again.into_inner(), COMPAT_JSON.as_bytes());
 }
 
+/// The class of the module that replaces others, and the one it replaces.
+#[cfg(feature = "moduleinfo")]
+fn replaced(lib: &Lib) -> Result<Vec<(String, Vec<String>)>, tutti_vst3::Error> {
+    let entries = lib.open().compatibility(marker())?;
+    let text = |id: &tutti_vst3::ClassId| id.to_string();
+    Ok(entries
+        .iter()
+        .map(|entry| {
+            (
+                text(&entry.new_id),
+                entry.old_ids.iter().map(text).collect(),
+            )
+        })
+        .collect())
+}
+
+#[cfg(feature = "moduleinfo")]
+#[test]
+fn a_modules_compatibility_is_its_files_or_else_its_classs() {
+    let lib = Lib::new();
+    // `COMPAT_JSON`.
+    let of_the_class = (
+        class(GAIN_CLASS).to_string(),
+        vec!["00000000000000000000000000000001".to_owned()],
+    );
+    assert_eq!(replaced(&lib).unwrap(), [of_the_class]);
+
+    let file = module_info_path(&lib.bundle);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let info = |compatibility: &str| {
+        format!(
+            r#"{{
+                "Name": "",
+                "Version": "1",
+                "Factory Info": {{ "Vendor": "", "URL": "", "E-Mail": "", "Flags": {{}} }},
+                "Classes": [],
+                {compatibility}
+            }}"#
+        )
+    };
+    let entry = r#""Compatibility": [{
+        "New": "B9F9ADE1CD9C4B6DA57E61E3123535FD",
+        "Old": ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"],
+    }]"#;
+    std::fs::write(&file, info(entry)).unwrap();
+    assert_eq!(
+        replaced(&lib).unwrap(),
+        [(
+            "B9F9ADE1CD9C4B6DA57E61E3123535FD".to_owned(),
+            vec!["A".repeat(32), "B".repeat(32)]
+        )]
+    );
+
+    // The class is ignored where there is a file, whatever is in it.
+    std::fs::write(&file, info("")).unwrap();
+    assert_eq!(replaced(&lib).unwrap(), []);
+    for broken in [&b"{"[..], b"\"\xE9\""] {
+        std::fs::write(&file, broken).unwrap();
+        let error = replaced(&lib).unwrap_err();
+        assert_eq!(
+            (call_of(&error), error.kind()),
+            ("read the module info", ErrorKind::Malformed)
+        );
+    }
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let error = replaced(&lib).unwrap_err();
+    assert_eq!(
+        (call_of(&error), error.kind()),
+        ("read the module info", ErrorKind::Io)
+    );
+}
+
+#[cfg(feature = "moduleinfo")]
+#[test]
+fn a_module_without_a_file_or_a_class_replaces_nothing_and_a_broken_class_is_an_error() {
+    let lib = Lib::new();
+    // The compatibility class is the last of the four.
+    lib.set_class_count(3);
+    assert_eq!(replaced(&lib).unwrap(), []);
+    lib.set_class_count(0);
+    lib.break_compat_json();
+    let error = replaced(&lib).unwrap_err();
+    assert_eq!(
+        (call_of(&error), error.kind()),
+        ("read the compatibility information", ErrorKind::Malformed)
+    );
+}
+
+/// The bundle is the one that was opened, also when its binary is a link to a file elsewhere.
+#[cfg(unix)]
+#[test]
+fn a_modules_bundle_is_the_one_it_was_opened_as() {
+    let lib = Lib::new();
+    let bundle = lib.dir.join("Linked.vst3");
+    let binary = binary_in(&bundle, "Linked");
+    std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&lib.binary, &binary).unwrap();
+    let module = Module::open(marker(), &binary).unwrap();
+    assert_eq!(module.bundle(), Some(&*bundle));
+    drop(module);
+    let module = lib.open();
+    assert_eq!(module.bundle(), Some(&*lib.bundle));
+    drop(module);
+    let file = lib.dir.join("Single.vst3");
+    std::fs::copy(&lib.binary, &file).unwrap();
+    let module = Module::open(marker(), &file).unwrap();
+    assert_eq!(module.bundle(), None);
+}
+
 #[test]
 fn the_compatibility_class_is_found_by_its_category_among_the_class_infos() {
     let lib = Lib::new();
