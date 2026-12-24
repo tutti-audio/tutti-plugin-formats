@@ -65,7 +65,7 @@ impl Component {
                 // SAFETY: the system passes an error or null, which lives for the call.
                 let error = unsafe { error.as_ref() };
                 *slot.lock() = Some(match (unit, error) {
-                    (Some(unit), _) => Ok(MainObject::new(unit)),
+                    (Some(unit), _) => Ok(MainObject::unit(unit)),
                     (None, Some(error)) => Err(Error::from_ns_error(INSTANTIATE, error)),
                     (None, None) => Err(Error::new(
                         ErrorKind::Malformed,

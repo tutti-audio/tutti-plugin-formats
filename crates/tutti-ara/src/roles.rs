@@ -71,7 +71,8 @@ pub(crate) struct Instance {
 }
 
 // SAFETY: the refs and interface tables in `extension` are the plug-in's, which ARA lets any thread hold; they
-// are called only by `ExtensionInstance`'s views, which are `!Send` and live on the controller's thread. Everything else
+// are called only on the controller's thread: by `ExtensionInstance`'s views, which are `!Send`, and by the drop of what
+// an Audio Unit keeps, whose plugin is `!Send`. Everything else
 // is `Send + Sync` by its own type.
 unsafe impl Send for Instance {}
 // SAFETY: as for `Send`: shared access copies or compares them, or reaches the plug-in from that thread.
@@ -185,6 +186,7 @@ impl Bind {
     }
 
     /// The value the plug-in instance keeps.
+    #[cfg(any(feature = "clap", feature = "vst3", test))]
     pub(crate) fn value(&self) -> Box<dyn Any + Send> {
         Box::new(self.instance())
     }

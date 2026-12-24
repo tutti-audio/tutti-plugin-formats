@@ -2,7 +2,7 @@
 
 use std::any::Any;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use objc2::rc::autoreleasepool;
@@ -10,8 +10,9 @@ use objc2_audio_toolbox::{
     kAudioUnitErr_InvalidProperty, kAudioUnitProperty_MaximumFramesPerSlice,
 };
 use objc2_foundation::{NSDate, NSRunLoop};
-use tutti_au::{ErrorKind, Inactive, Plugin, Preset};
-use tutti_au_test_plugin::{Extension, V2_EFFECT, Variant, register_extended};
+use tutti_au::tutti_rt_main_thread::MainThreadMarker;
+use tutti_au::{Component, ComponentId, ErrorKind, FourCc, Host, Inactive, Plugin, Preset};
+use tutti_au_test_plugin::{Extension, MANUFACTURER, V2_EFFECT, Variant, register_extended};
 
 use super::support::{activate, load, test_unit};
 
@@ -19,6 +20,7 @@ trials!(
     a_plugin_keeps_one_value_until_it_is_destroyed,
     the_value_stays_while_anything_uses_the_unit,
     a_version_2_unit_is_closed_after_its_last_events,
+    a_unit_nobody_took_is_closed_after_its_last_events,
     reading_a_plugin_does_not_use_it,
     a_state_a_preset_a_view_and_an_activation_use_the_plugin,
     a_property_is_read_from_a_version_2_unit_alone,
@@ -73,9 +75,8 @@ fn the_value_stays_while_anything_uses_the_unit() {
 
 static CLOSED: AtomicUsize = AtomicUsize::new(0);
 
-/// A unit is closed, and not as it is dropped: the events that were just sent would crash then.
-fn a_version_2_unit_is_closed_after_its_last_events() {
-    const UNITS: usize = 10;
+/// The codes of a unit that counts its closes in [`CLOSED`].
+fn counted_unit() -> ([u8; 4], [u8; 4]) {
     let codes = (*b"aumf", *b"clos");
     register_extended(Extension {
         codes,
@@ -86,6 +87,23 @@ fn a_version_2_unit_is_closed_after_its_last_events() {
             CLOSED.fetch_add(1, Ordering::SeqCst);
         },
     });
+    codes
+}
+
+/// Turns the run loop until `done`.
+fn turn_until(what: &str, done: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(20), "{what}");
+        let soon = NSDate::dateWithTimeIntervalSinceNow(0.05);
+        NSRunLoop::mainRunLoop().runUntilDate(&soon);
+    }
+}
+
+/// A unit is closed, and not as it is dropped: the events that were just sent would crash then.
+fn a_version_2_unit_is_closed_after_its_last_events() {
+    const UNITS: usize = 10;
+    let codes = counted_unit();
     // The system lets go of what it was asked for in a pool when the pool ends.
     autoreleasepool(|_| {
         let mut plugins: Vec<_> = (0..UNITS).map(|_| test_unit(codes)).collect();
@@ -97,15 +115,32 @@ fn a_version_2_unit_is_closed_after_its_last_events() {
         }
     });
     assert_eq!(CLOSED.load(Ordering::SeqCst), 0);
-    let start = Instant::now();
-    while CLOSED.load(Ordering::SeqCst) < UNITS {
-        assert!(
-            start.elapsed() < Duration::from_secs(20),
-            "a unit stays open"
-        );
-        let soon = NSDate::dateWithTimeIntervalSinceNow(0.05);
-        NSRunLoop::mainRunLoop().runUntilDate(&soon);
-    }
+    turn_until("a unit stays open", || {
+        CLOSED.load(Ordering::SeqCst) == UNITS
+    });
+}
+
+/// As for a unit that was a plugin: one may send an event as it is made.
+fn a_unit_nobody_took_is_closed_after_its_last_events() {
+    let codes = counted_unit();
+    autoreleasepool(|_| {
+        let answered = Arc::new(AtomicBool::new(false));
+        let host = Host::new(MainThreadMarker::new().expect("the main thread")).with_notify({
+            let answered = Arc::clone(&answered);
+            move |_| answered.store(true, Ordering::SeqCst)
+        });
+        let id = ComponentId {
+            kind: FourCc::new(codes.0),
+            subtype: FourCc::new(codes.1),
+            manufacturer: FourCc::new(MANUFACTURER),
+        };
+        let instantiation = Component::find(id).expect("registered").instantiate(&host);
+        turn_until("no answer", || answered.load(Ordering::SeqCst));
+        CLOSED.store(0, Ordering::SeqCst);
+        drop(instantiation);
+    });
+    assert_eq!(CLOSED.load(Ordering::SeqCst), 0);
+    turn_until("the unit stays open", || CLOSED.load(Ordering::SeqCst) == 1);
 }
 
 fn reading_a_plugin_does_not_use_it() {

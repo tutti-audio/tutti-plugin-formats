@@ -402,7 +402,6 @@ fn a_dropped_unit_refers_to_no_region_or_sequence() {
             "editorRenderer.removePlaybackRegion"
         };
         assert!(at(editors) < destroyed);
-        assert!(!log.contains(&"note au unit closed".to_owned()), "{log:?}");
         controller.close(main()).expect("no unit uses it");
     }
 }

@@ -127,7 +127,7 @@ impl<S: State> Plugin<S> {
         let completion = RcBlock::new(move |controller: *mut AUViewControllerBase| {
             // SAFETY: the unit passes a controller or null; it lives for the call and is retained here.
             let controller = unsafe { Retained::retain(controller) };
-            *slot.lock() = Some(controller.map(MainObject::new).ok_or(Error::new(
+            *slot.lock() = Some(controller.map(MainObject::view).ok_or(Error::new(
                 ErrorKind::Unsupported,
                 "request the view: the unit has none",
             )));
