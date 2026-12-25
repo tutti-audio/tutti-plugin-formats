@@ -13,9 +13,9 @@ use raw_window_handle::{
 use tutti_au::{
     ErrorKind, Inactive, Notices, Plugin, View, ViewConfiguration, ViewSize, component_type,
 };
-use tutti_au_test_plugin::{LastUnit, MIDI_PROCESSOR, MUSIC_EFFECT, V2_EFFECT, VIEW_SIZE};
+use tutti_au_test_plugin::{LastUnit, MIDI_PROCESSOR, MUSIC_EFFECT, V2_EFFECT, VIEW_SIZE, Variant};
 
-use super::support::{apple, instantiate, test_unit, test_unit_with_wakes};
+use super::support::{apple, instantiate, load, test_unit, test_unit_with_wakes};
 
 trials!(
     a_view_wakes_the_host_and_is_given_once,
@@ -25,6 +25,7 @@ trials!(
     a_size_the_unit_asks_for_is_a_notice_and_the_hosts_is_not,
     a_size_stated_while_the_host_resizes_is_no_notice,
     a_unit_picks_among_the_hosts_places,
+    a_unit_that_answers_nil_picks_none_of_the_places,
     a_dropped_view_frees_its_unit,
 );
 
@@ -195,6 +196,15 @@ fn a_unit_picks_among_the_hosts_places() {
     plugin.select_view_configuration(places[1]);
     let unit = LastUnit::get().unwrap();
     assert_eq!(unit.view_configuration(), Some((300.0, 200.0, true)));
+}
+
+fn a_unit_that_answers_nil_picks_none_of_the_places() {
+    let place = ViewConfiguration {
+        size: size((300.0, 200.0)),
+        host_has_controller: false,
+    };
+    let plugin = load(Variant::NilAnswers);
+    assert!(plugin.supported_view_configurations(&[place]).is_empty());
 }
 
 fn a_dropped_view_frees_its_unit() {

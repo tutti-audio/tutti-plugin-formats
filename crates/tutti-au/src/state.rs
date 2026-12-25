@@ -1,9 +1,11 @@
 //! A plugin's parameters, state and presets.
 
+use objc2::msg_send;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
+use objc2_audio_toolbox::AUAudioUnitPreset;
 use objc2_foundation::{
-    NSData, NSDictionary, NSPropertyListFormat, NSPropertyListMutabilityOptions,
+    NSArray, NSData, NSDictionary, NSNumber, NSPropertyListFormat, NSPropertyListMutabilityOptions,
     NSPropertyListSerialization, NSString,
 };
 
@@ -35,9 +37,12 @@ impl<S: State> Plugin<S> {
     #[must_use]
     pub fn parameters_for_overview(&self, count: usize) -> Vec<ParameterAddress> {
         let count = isize::try_from(count).unwrap_or(isize::MAX);
-        // SAFETY: as in `parameters`.
-        unsafe { self.unit().parametersForOverviewWithCount(count) }
+        // SAFETY: as in `parameters`. The unit's own code answers, and may answer nil.
+        let addresses: Option<Retained<NSArray<NSNumber>>> =
+            unsafe { msg_send![&***self.unit(), parametersForOverviewWithCount: count] };
+        addresses
             .iter()
+            .flat_map(|list| list.iter())
             .map(|address| ParameterAddress::new(address.as_u64()))
             .collect()
     }
@@ -125,11 +130,12 @@ impl<S: State> Plugin<S> {
     /// The user's presets.
     #[must_use]
     pub fn user_presets(&self) -> Vec<Preset> {
-        // SAFETY: as in `parameters`.
-        unsafe { self.unit().userPresets() }
-            .iter()
-            .map(|preset| Preset::from_apple(&preset))
-            .collect()
+        // SAFETY: as in `parameters`. The unit's own code answers, and may answer nil.
+        let presets: Option<Retained<NSArray<AUAudioUnitPreset>>> =
+            unsafe { msg_send![&***self.unit(), userPresets] };
+        presets
+            .map(|presets| presets.iter().map(|p| Preset::from_apple(&p)).collect())
+            .unwrap_or_default()
     }
 
     /// Saves the current state as a user's preset and gives it as it was saved: the unit may number it anew. One

@@ -4,9 +4,10 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use objc2::msg_send;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2_audio_toolbox::AUAudioUnit;
-use objc2_foundation::{NSNumber, NSObjectNSKeyValueCoding, NSString, ns_string};
+use objc2_foundation::{NSArray, NSNumber, NSObjectNSKeyValueCoding, NSString, ns_string};
 use tutti_buffers::MaxBlock;
 use tutti_units::{SampleRate, Seconds};
 
@@ -215,10 +216,12 @@ impl<S: State> Plugin<S> {
     /// The names of the unit's MIDI outputs, by cable; empty when it sends no MIDI.
     #[must_use]
     pub fn midi_output_names(&self) -> Vec<String> {
-        // SAFETY: as in `is_loaded_in_process`.
-        let names = unsafe { self.inner.unit.MIDIOutputNames() };
+        // SAFETY: as in `is_loaded_in_process`. The unit's own code answers, and may answer nil.
+        let names: Option<Retained<NSArray<NSString>>> =
+            unsafe { msg_send![&**self.inner.unit, MIDIOutputNames] };
         names
             .iter()
+            .flatten()
             .take(MAX_CABLES)
             .map(|name| name.to_string())
             .collect()

@@ -7,6 +7,8 @@ trials!(
     parameters_are_listed_with_their_groups_and_details,
     a_value_is_read_set_and_shown_as_text,
     a_version_2_units_parameters_have_key_paths_of_numbers,
+    a_version_2_parameter_without_texts_has_none,
+    a_parameter_without_a_short_name_gives_its_name,
     a_unit_without_parameters_has_an_empty_list,
 );
 
@@ -70,7 +72,7 @@ fn a_value_is_read_set_and_shown_as_text() {
     assert_eq!(cutoff.value(), 440.0);
     // Another view of the same parameter reads the unit, not a copy.
     assert_eq!(plugin.parameters()[0].value(), 440.0);
-    assert_eq!(cutoff.value_to_text(250.0), "250 units");
+    assert_eq!(cutoff.value_to_text(250.0).as_deref(), Some("250 units"));
     assert_eq!(cutoff.text_to_value("251 units"), 251.0);
 }
 
@@ -88,6 +90,21 @@ fn a_version_2_units_parameters_have_key_paths_of_numbers() {
             ("input.22".to_owned(), "Twenty-two".to_owned(), 0.5),
         ]
     );
+}
+
+fn a_version_2_parameter_without_texts_has_none() {
+    let parameter = &test_unit(V2_EFFECT).parameters()[0];
+    assert!(
+        !parameter
+            .flags()
+            .contains(ParameterFlags::VALUES_HAVE_STRINGS)
+    );
+    assert_eq!(parameter.value_to_text(0.5), None);
+}
+
+fn a_parameter_without_a_short_name_gives_its_name() {
+    let plugin = load(Variant::NilAnswers);
+    assert_eq!(plugin.parameters()[0].short_name(2), "Level");
 }
 
 fn a_unit_without_parameters_has_an_empty_list() {

@@ -13,8 +13,9 @@ use objc2_core_audio_kit::{
     AUAudioUnit_ViewController, AUAudioUnitViewConfiguration, AUViewControllerBase,
 };
 use objc2_foundation::{
-    NSArray, NSDictionary, NSKeyValueObservingOptions, NSNotification, NSNotificationCenter,
-    NSObject, NSObjectNSKeyValueObserverRegistration, NSPoint, NSSize, NSString, ns_string,
+    NSArray, NSDictionary, NSIndexSet, NSKeyValueObservingOptions, NSNotification,
+    NSNotificationCenter, NSObject, NSObjectNSKeyValueObserverRegistration, NSPoint, NSSize,
+    NSString, ns_string,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tutti_rt_lock::Mutex;
@@ -146,14 +147,15 @@ impl<S: State> Plugin<S> {
     #[must_use]
     pub fn supported_view_configurations(&self, available: &[ViewConfiguration]) -> Vec<usize> {
         let list: Vec<_> = available.iter().map(|place| place.to_apple()).collect();
-        // SAFETY: a call on the main thread.
-        let supported = unsafe {
-            self.unit()
-                .supportedViewConfigurations(&NSArray::from_retained_slice(&list))
-        };
-        (0..available.len())
-            .filter(|&index| supported.containsIndex(index))
-            .collect()
+        let list = NSArray::from_retained_slice(&list);
+        // SAFETY: a call on the main thread. The unit's own code answers, and may answer nil.
+        let supported: Option<Retained<NSIndexSet>> =
+            unsafe { msg_send![&***self.unit(), supportedViewConfigurations: &*list] };
+        supported.map_or_else(Vec::new, |supported| {
+            (0..available.len())
+                .filter(|&index| supported.containsIndex(index))
+                .collect()
+        })
     }
 
     /// Asks the unit to show its view for one of the places it supports.

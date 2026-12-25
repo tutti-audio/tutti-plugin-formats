@@ -23,7 +23,8 @@ pub(crate) enum Direction {
 ///
 /// Their number and formats change only while the plugin is [`Inactive`].
 pub struct Buses<'a, S: State = Inactive> {
-    raw: Retained<AUAudioUnitBusArray>,
+    /// `None` when the unit answered nil, as one without inputs may.
+    raw: Option<Retained<AUAudioUnitBusArray>>,
     _plugin: PhantomData<(&'a (), S, *const ())>,
 }
 
@@ -35,11 +36,12 @@ impl<S: State> fmt::Debug for Buses<'_, S> {
 
 impl<'a, S: State> Buses<'a, S> {
     pub(crate) fn new(unit: &'a AUAudioUnit, direction: Direction) -> Self {
-        // SAFETY: a property read on the main thread: the caller borrows the `!Send` plugin.
+        // SAFETY: a property read on the main thread: the caller borrows the `!Send` plugin. The unit's own code
+        // answers, and may answer nil.
         let raw = unsafe {
             match direction {
-                Direction::Input => unit.inputBusses(),
-                Direction::Output => unit.outputBusses(),
+                Direction::Input => msg_send![unit, inputBusses],
+                Direction::Output => msg_send![unit, outputBusses],
             }
         };
         Self {
@@ -52,7 +54,7 @@ impl<'a, S: State> Buses<'a, S> {
     #[must_use]
     pub fn len(&self) -> usize {
         // SAFETY: a property read on the main thread, as this type is `!Send`.
-        unsafe { self.raw.count() }
+        self.raw.as_ref().map_or(0, |raw| unsafe { raw.count() })
     }
 
     /// Whether there is no bus.
@@ -64,9 +66,10 @@ impl<'a, S: State> Buses<'a, S> {
     /// The bus at `index`, or `None` past the last one.
     #[must_use]
     pub fn get(&self, index: usize) -> Option<Bus<'a, S>> {
-        (index < self.len()).then(|| Bus {
+        let raw = self.raw.as_ref().filter(|_| index < self.len())?;
+        Some(Bus {
             // SAFETY: `index` is below the count; read on the main thread.
-            raw: unsafe { self.raw.objectAtIndexedSubscript(index) },
+            raw: unsafe { raw.objectAtIndexedSubscript(index) },
             _plugin: PhantomData,
         })
     }
@@ -80,7 +83,9 @@ impl<'a, S: State> Buses<'a, S> {
     #[must_use]
     pub fn is_count_changeable(&self) -> bool {
         // SAFETY: as in `len`.
-        unsafe { self.raw.isCountChangeable() }
+        self.raw
+            .as_ref()
+            .is_some_and(|raw| unsafe { raw.isCountChangeable() })
     }
 }
 
@@ -89,10 +94,14 @@ impl Buses<'_, Inactive> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the unit does not take the number.
+    /// [`ErrorKind::Refused`] when the unit does not take the number, or answers that it has no list of buses.
     pub fn set_count(&mut self, count: usize) -> Result<(), Error> {
+        let raw = self.raw.as_ref().ok_or(Error::new(
+            ErrorKind::Refused,
+            "change the number of buses: the unit gave no list of them",
+        ))?;
         // SAFETY: on the main thread, with no render resources allocated.
-        unsafe { self.raw.setBusCount_error(count) }
+        unsafe { raw.setBusCount_error(count) }
             .map_err(|error| Error::from_ns_error("change the number of buses", &error))
     }
 }

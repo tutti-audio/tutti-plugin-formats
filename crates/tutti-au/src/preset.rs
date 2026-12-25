@@ -30,12 +30,12 @@ impl Preset {
     }
 
     pub(crate) fn from_apple(preset: &AUAudioUnitPreset) -> Self {
-        // SAFETY: property reads of an object nothing else has.
-        unsafe {
-            Self {
-                number: preset.number(),
-                name: preset.name().to_string(),
-            }
+        // SAFETY: property reads on the main thread. A unit that gave its preset no name left it nil.
+        let (number, name): (_, Option<Retained<NSString>>) =
+            unsafe { (preset.number(), msg_send![preset, name]) };
+        Self {
+            number,
+            name: name.map(|name| name.to_string()).unwrap_or_default(),
         }
     }
 

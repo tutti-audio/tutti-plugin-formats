@@ -8,14 +8,18 @@ use objc2::rc::{Allocated, Retained};
 use objc2::runtime::Bool;
 use objc2::{AllocAnyThread, ClassType, DefinedClass, define_class, msg_send};
 use objc2_audio_toolbox::{
-    AUAudioUnit, AUAudioUnitBus, AUAudioUnitBusArray, AUAudioUnitBusType, AUAudioUnitStatus,
-    AudioComponentDescription, AudioComponentInstantiationOptions, AudioUnitRenderActionFlags,
-    kAudioComponentErr_InstanceInvalidated, kAudioUnitErr_CannotDoInCurrentContext,
-    kAudioUnitErr_FailedInitialization,
+    AUAudioUnit, AUAudioUnitBus, AUAudioUnitBusArray, AUAudioUnitBusType, AUAudioUnitPreset,
+    AUAudioUnitStatus, AUParameterNode, AUParameterTree, AudioComponentDescription,
+    AudioComponentInstantiationOptions, AudioUnitParameterOptions, AudioUnitParameterUnit,
+    AudioUnitRenderActionFlags, kAudioComponentErr_InstanceInvalidated,
+    kAudioUnitErr_CannotDoInCurrentContext, kAudioUnitErr_FailedInitialization,
 };
 use objc2_avf_audio::AVAudioFormat;
+use objc2_core_audio_kit::AUAudioUnitViewConfiguration;
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp};
-use objc2_foundation::{NSArray, NSError, NSInteger, NSString, NSTimeInterval, ns_string};
+use objc2_foundation::{
+    NSArray, NSError, NSIndexSet, NSInteger, NSNumber, NSString, NSTimeInterval, ns_string,
+};
 
 /// The manufacturer code of every test unit.
 pub const MANUFACTURER: [u8; 4] = *b"tuTT";
@@ -50,11 +54,15 @@ pub enum Variant {
     Time,
     /// Says it has more MIDI cables each way than a cable number can name.
     ManyCables,
+    /// Answers nil where Apple's headers allow none: for its input buses, user presets, MIDI output names, parameters
+    /// for an overview, supported view configurations, and its parameter's short name. Its one factory preset has no
+    /// name.
+    NilAnswers,
 }
 
 impl Variant {
     /// Every variant.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Plain,
         Self::PullsInPlace,
         Self::PullsInParts,
@@ -66,6 +74,7 @@ impl Variant {
         Self::AllocateFails,
         Self::Time,
         Self::ManyCables,
+        Self::NilAnswers,
     ];
 
     /// The variant's subtype code.
@@ -83,6 +92,7 @@ impl Variant {
             Self::AllocateFails => *b"allo",
             Self::Time => *b"time",
             Self::ManyCables => *b"cabl",
+            Self::NilAnswers => *b"nilA",
         }
     }
 }
@@ -136,6 +146,7 @@ struct Ivars {
     inputs: OnceCell<Retained<AUAudioUnitBusArray>>,
     outputs: OnceCell<Retained<AUAudioUnitBusArray>>,
     render: OnceCell<RcBlock<InternalRender>>,
+    tree: OnceCell<Retained<AUParameterTree>>,
 }
 
 define_class!(
@@ -190,12 +201,43 @@ define_class!(
         }
 
         #[unsafe(method_id(MIDIOutputNames))]
-        fn midi_output_names(&self) -> Retained<NSArray<NSString>> {
+        fn midi_output_names(&self) -> Option<Retained<NSArray<NSString>>> {
             let count = match self.ivars().variant.get() {
-                Variant::ManyCables => 300,
-                _ => 0,
+                Variant::NilAnswers => None,
+                Variant::ManyCables => Some(300),
+                _ => Some(0),
             };
-            NSArray::from_retained_slice(&vec![NSString::from_str("out"); count])
+            count.map(|count| NSArray::from_retained_slice(&vec![NSString::from_str("out"); count]))
+        }
+
+        #[unsafe(method_id(parameterTree))]
+        fn parameter_tree(&self) -> Option<Retained<AUParameterTree>> {
+            self.ivars().tree.get().cloned()
+        }
+
+        #[unsafe(method_id(parametersForOverviewWithCount:))]
+        fn overview(&self, _count: NSInteger) -> Option<Retained<NSArray<NSNumber>>> {
+            (self.ivars().variant.get() != Variant::NilAnswers).then(NSArray::new)
+        }
+
+        #[unsafe(method_id(supportedViewConfigurations:))]
+        fn supported_view_configurations(
+            &self,
+            _available: &NSArray<AUAudioUnitViewConfiguration>,
+        ) -> Option<Retained<NSIndexSet>> {
+            (self.ivars().variant.get() != Variant::NilAnswers).then(NSIndexSet::new)
+        }
+
+        #[unsafe(method_id(userPresets))]
+        fn user_presets(&self) -> Option<Retained<NSArray<AUAudioUnitPreset>>> {
+            (self.ivars().variant.get() != Variant::NilAnswers).then(NSArray::new)
+        }
+
+        #[unsafe(method_id(factoryPresets))]
+        fn factory_presets(&self) -> Option<Retained<NSArray<AUAudioUnitPreset>>> {
+            // SAFETY: a plain object.
+            (self.ivars().variant.get() == Variant::NilAnswers)
+                .then(|| NSArray::from_retained_slice(&[unsafe { AUAudioUnitPreset::new() }]))
         }
 
         #[unsafe(method(allocateRenderResourcesAndReturnError:))]
@@ -225,22 +267,54 @@ impl TestUnit {
             inputs: OnceCell::new(),
             outputs: OnceCell::new(),
             render: OnceCell::new(),
+            tree: OnceCell::new(),
         });
         // SAFETY: the designated initialiser of the superclass.
         let this: Option<Retained<Self>> = unsafe {
             msg_send![super(this), initWithComponentDescription: description, options: options, error: error]
         };
         let this = this?;
-        let _ = this
-            .ivars()
-            .inputs
-            .set(buses(&this, AUAudioUnitBusType::Input, &["Main", "Side"]));
+        if variant == Variant::NilAnswers {
+            let _ = this.ivars().tree.set(tree_without_short_names());
+        } else {
+            let _ =
+                this.ivars()
+                    .inputs
+                    .set(buses(&this, AUAudioUnitBusType::Input, &["Main", "Side"]));
+        }
         let _ =
             this.ivars()
                 .outputs
                 .set(buses(&this, AUAudioUnitBusType::Output, &["Mix", "Copy"]));
         let _ = this.ivars().render.set(render_block(variant));
         Some(this)
+    }
+}
+
+/// A tree of one parameter, `Level`, which has no shorter name to give.
+fn tree_without_short_names() -> Retained<AUParameterTree> {
+    let short_name = RcBlock::new(|_node: NonNull<AUParameterNode>, _len: NSInteger| {
+        ptr::null_mut::<NSString>()
+    });
+    // SAFETY: a new parameter in a new tree, and a block of the type the property states, but for its nil.
+    unsafe {
+        let level = AUParameterTree::createParameterWithIdentifier_name_address_min_max_unit_unitName_flags_valueStrings_dependentParameters(
+            ns_string!("level"),
+            ns_string!("Level"),
+            0,
+            0.0,
+            1.0,
+            AudioUnitParameterUnit::Generic,
+            None,
+            AudioUnitParameterOptions::Flag_IsReadable | AudioUnitParameterOptions::Flag_IsWritable,
+            None,
+            None,
+        );
+        let tree = AUParameterTree::createTreeWithChildren(&NSArray::from_retained_slice(&[
+            Retained::into_super(level),
+        ]));
+        let _: () = msg_send![&*tree, setImplementorDisplayNameWithLengthCallback: &*short_name];
+        tree
     }
 }
 

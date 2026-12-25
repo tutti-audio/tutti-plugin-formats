@@ -2,6 +2,7 @@ use std::fmt;
 use std::ptr;
 
 use bitflags::bitflags;
+use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2_audio_toolbox::{
     AUParameter, AUParameterGroup, AUParameterNode, AUParameterObserverToken,
@@ -260,7 +261,10 @@ impl Parameter {
     #[must_use]
     pub fn short_name(&self, max_len: usize) -> String {
         let max_len = isize::try_from(max_len).unwrap_or(isize::MAX);
-        unsafe { self.parameter.displayNameWithLength(max_len) }.to_string()
+        // The unit's own code answers, and may answer nil.
+        let short: Option<Retained<NSString>> =
+            unsafe { msg_send![&*self.parameter, displayNameWithLength: max_len] };
+        short.map_or_else(|| self.name(), |name| name.to_string())
     }
 
     /// The names of the groups it is in, the outermost first.
@@ -335,10 +339,14 @@ impl Parameter {
         unsafe { self.parameter.setValue_originator(value, self.observer) };
     }
 
-    /// The text the unit shows for `value`.
+    /// The text the unit shows for `value`, when it has one. A version 2 unit has one only for a parameter with
+    /// [`VALUES_HAVE_STRINGS`](ParameterFlags::VALUES_HAVE_STRINGS).
     #[must_use]
-    pub fn value_to_text(&self, value: f32) -> String {
-        unsafe { self.parameter.stringFromValue(ptr::from_ref(&value)) }.to_string()
+    pub fn value_to_text(&self, value: f32) -> Option<String> {
+        // The header and the toolbox crate have it never nil, but it is nil for a parameter without texts.
+        let text: Option<Retained<NSString>> =
+            unsafe { msg_send![&*self.parameter, stringFromValue: ptr::from_ref(&value)] };
+        text.map(|text| text.to_string())
     }
 
     /// The value the unit reads from `text`. Apple's interface has no way for the unit to say that the text is not

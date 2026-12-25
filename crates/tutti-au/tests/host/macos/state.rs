@@ -1,7 +1,7 @@
 use tutti_au::{Error, ErrorKind, Inactive, Plugin, Preset, Status};
-use tutti_au_test_plugin::{MUSIC_EFFECT, V2_EFFECT};
+use tutti_au_test_plugin::{MUSIC_EFFECT, V2_EFFECT, Variant};
 
-use super::support::test_unit;
+use super::support::{load, test_unit};
 
 trials!(
     a_state_restores_the_values_it_was_saved_with,
@@ -11,7 +11,21 @@ trials!(
     a_preset_a_version_2_unit_does_not_take_is_an_error,
     a_users_preset_is_saved_read_set_and_deleted,
     a_users_preset_of_a_version_2_unit_is_refused,
+    a_list_the_unit_answers_with_nil_is_empty,
 );
+
+fn a_list_the_unit_answers_with_nil_is_empty() {
+    let plugin = load(Variant::NilAnswers);
+    assert_eq!(plugin.user_presets(), []);
+    assert!(plugin.midi_output_names().is_empty());
+    assert_eq!(plugin.parameters_for_overview(4), []);
+    assert!(plugin.input_buses().is_empty());
+    let error = plugin.input_buses().set_count(1).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Refused);
+    assert_eq!(plugin.output_buses().len(), 2);
+    // A preset the unit gave no name.
+    assert_eq!(plugin.factory_presets(), [preset(0, "")]);
+}
 
 /// An `.aupreset` file of the version 2 test unit, without the data the unit needs.
 const NO_DATA: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
