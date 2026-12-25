@@ -2,7 +2,7 @@
 
 use std::collections::TryReserveError;
 use std::ffi::c_void;
-use std::mem::{align_of, size_of};
+use std::mem::{MaybeUninit, align_of, size_of};
 use std::ptr;
 
 use clap_sys::events::{
@@ -42,12 +42,7 @@ pub(crate) const SLOT_BYTES: usize = 128;
 
 /// Room for one core C event, aligned as the C structs are.
 #[repr(C, align(8))]
-#[derive(Clone, Copy)]
 pub(crate) struct Slot([u8; SLOT_BYTES]);
-
-impl Slot {
-    pub(crate) const ZERO: Slot = Slot([0; SLOT_BYTES]);
-}
 
 const HEADER_BYTES: usize = size_of::<clap_event_header>();
 
@@ -69,9 +64,9 @@ pub(crate) enum Fault {
     RawDraft,
 }
 
-fn put<T>(slot: &mut Slot, value: T) -> *const clap_event_header {
+fn put<T>(slot: &mut MaybeUninit<Slot>, value: T) -> *const clap_event_header {
     const { assert!(size_of::<T>() <= SLOT_BYTES && align_of::<T>() <= align_of::<Slot>()) };
-    let at = ptr::from_mut(slot).cast::<T>();
+    let at = slot.as_mut_ptr().cast::<T>();
     // SAFETY: the slot is `SLOT_BYTES` long and 8-aligned, which the const assertion above checks `T`
     // fits; every C event struct starts with its header, so the pointer is the header's.
     unsafe { at.write(value) };
@@ -155,7 +150,7 @@ fn note(
 fn encode(
     time: u32,
     event: &Event<'_>,
-    slot: &mut Slot,
+    slot: &mut MaybeUninit<Slot>,
     key: CookieKey,
 ) -> Result<Option<*const clap_event_header>, Fault> {
     let flags = event.flags;
@@ -592,6 +587,10 @@ pub(crate) fn transport_from_c(e: &clap_event_transport) -> Option<Transport> {
 }
 
 /// The scratch an activation reserves for one block's input events.
+///
+/// `slots` and `raw` stay empty: `fill` writes into their spare capacity. So the memory a full block would take is
+/// reserved and not touched, and a plugin that is never sent that many events does not use it. The system maps a page
+/// of it at the first block that needs the page.
 pub(crate) struct InScratch {
     slots: Vec<Slot>,
     pointers: Vec<*const clap_event_header>,
@@ -613,12 +612,10 @@ impl InScratch {
             .saturating_add(1);
         let mut slots = Vec::new();
         slots.try_reserve_exact(capacity.count)?;
-        slots.resize(capacity.count, Slot::ZERO);
         let mut pointers = Vec::new();
         pointers.try_reserve_exact(capacity.count)?;
         let mut raw = Vec::new();
         raw.try_reserve_exact(words)?;
-        raw.resize(words, 0u64);
         Ok(Self {
             slots,
             pointers,
@@ -640,10 +637,12 @@ impl InScratch {
         let mut cursor = 0usize;
         let mut raw_total = 0usize;
         // One pointer for the whole arena: every raw event's pointer is derived from it, and `self.raw`
-        // is not indexed again, so no later access invalidates an earlier event's pointer.
-        let raw_words = self.raw.len();
-        let arena = self.raw.as_mut_ptr().cast::<u8>();
-        for (timed, slot) in events.iter().zip(self.slots.iter_mut()) {
+        // is not borrowed again, so no later access invalidates an earlier event's pointer.
+        let arena = self.raw.spare_capacity_mut();
+        let raw_words = arena.len();
+        let arena = arena.as_mut_ptr().cast::<u8>();
+        // There is a slot for each: `new` reserved `capacity.count`.
+        for (timed, slot) in events.iter().zip(self.slots.spare_capacity_mut()) {
             let time = u32::try_from(timed.offset.get()).map_err(|_| Fault::OutOfRange)?;
             let event = timed.value;
             if let EventBody::Raw(raw) = &event.body {

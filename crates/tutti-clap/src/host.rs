@@ -28,7 +28,7 @@ use crate::plugin::InstanceId;
 pub const DEFAULT_COMMAND_CAPACITY: usize = 256;
 
 /// The default capacity of a plugin's log ring, in messages: [`Host::with_log_capacity`].
-pub const DEFAULT_LOG_CAPACITY: usize = 256;
+pub const DEFAULT_LOG_CAPACITY: usize = 64;
 /// The most messages [`Host::with_log_capacity`] may ask for: the ring is allocated whole.
 pub const MAX_LOG_CAPACITY: usize = 65_536;
 /// The most bytes of one `clap.log` message: a longer one is counted lost.
@@ -202,7 +202,7 @@ impl Host {
     /// Sets how many `clap.log` messages each plugin made with this host holds until the app takes them with
     /// [`plugin_logs`](crate::Plugin::plugin_logs) (the default is [`DEFAULT_LOG_CAPACITY`]). Each is a slot of
     /// [`MAX_LOG_MESSAGE_BYTES`] bytes, all allocated when the plugin is made, so that logging never allocates:
-    /// the default takes about 300 KiB a plugin. A message logged while the ring is full is lost and counted
+    /// the default takes about 80 KiB a plugin. A message logged while the ring is full is lost and counted
     /// in [`plugin_logs_lost`](crate::Counts::plugin_logs_lost). Above [`MAX_LOG_CAPACITY`],
     /// [`create_plugin`](crate::PluginFactory::create_plugin) is refused.
     #[must_use]
