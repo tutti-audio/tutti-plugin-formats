@@ -110,7 +110,7 @@ impl<S: State> Plugin<S> {
             panics: self.inner.host_state.panics.on_main(),
             busy_calls: self.inner.host_state.refused.busy.get(),
             host_events_lost: self.inner.host_state.commands_lost.get(),
-            plugin_logs_lost: self.inner.logs.lost(),
+            plugin_logs_lost: self.inner.logs.losses(),
             flush_events_lost: self.inner.flush_refused.get(),
         }
     }

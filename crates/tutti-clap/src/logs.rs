@@ -67,7 +67,7 @@ impl Logs {
 
     /// The messages the ring had no room or no slot long enough for, lost, and those the callback could not
     /// read, refused. The ring's `batch_full` is of the logging macros, which this ring is not sent to by.
-    pub(crate) fn lost(&self) -> Losses {
+    pub(crate) fn losses(&self) -> Losses {
         let ring = self.receiver.lost();
         let mut lost = self.host_state.log.unreadable.get();
         lost += Losses::lost(ring.ring_full.saturating_add(ring.too_long));

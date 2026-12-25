@@ -135,7 +135,7 @@ pub struct PluginClosed {
     /// deactivated and destroyed are among them.
     pub logs: Vec<PluginLog>,
     /// The plugin's [`Counts::plugin_logs_lost`](crate::Counts::plugin_logs_lost), with what was lost while it was destroyed.
-    pub logs_lost: Losses,
+    pub plugin_logs_lost: Losses,
 }
 
 impl<S: State> Drop for Plugin<S> {
@@ -180,7 +180,7 @@ impl<S: State> Plugin<S> {
         match inner.finish(false) {
             Ok(()) => Ok(PluginClosed {
                 logs: logs.drain(),
-                logs_lost: logs.lost(),
+                plugin_logs_lost: logs.losses(),
             }),
             Err(inner) => Err(Failed::new(
                 Self::wrap(inner),
