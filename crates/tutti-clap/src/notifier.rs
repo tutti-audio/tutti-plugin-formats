@@ -87,6 +87,7 @@ impl<const N: usize> Notifier<N> {
 mod tests {
     use loom::sync::Arc;
     use loom::thread;
+    use tutti_rt_request_flags::{AtomicRequestFlags, RequestFlag};
 
     use super::*;
 
@@ -113,6 +114,30 @@ mod tests {
                 woken || taken == 1,
                 "a raise that gets no wake is in the take"
             );
+        });
+    }
+
+    /// The requests an instance keeps beside the words (`AtomicRequestFlags`) follow the same protocol: one that is
+    /// due no wake is seen by the take.
+    #[test]
+    fn loom_request_flags() {
+        loom::model(|| {
+            let flag = RequestFlag::new(0).unwrap();
+            let shared = Arc::new((AtomicRequestFlags::new(), Notifier::<1>::new()));
+            assert!(shared.1.wake_due(true));
+            let raiser = {
+                let shared = Arc::clone(&shared);
+                thread::spawn(move || {
+                    shared.0.raise(flag);
+                    shared.1.wake_due(true)
+                })
+            };
+            shared.1.begin_take();
+            let taken = shared.0.take().contains(flag);
+            let woken = raiser.join().unwrap();
+            let rest = shared.0.take().contains(flag);
+            assert!(taken ^ rest, "the request is taken once");
+            assert!(woken || taken, "a request that gets no wake is in the take");
         });
     }
 

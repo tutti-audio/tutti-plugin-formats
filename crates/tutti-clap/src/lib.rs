@@ -799,6 +799,7 @@
 mod busy;
 #[cfg(feature = "unstable-drafts")]
 mod call_scope;
+mod callback_request;
 mod callbacks;
 mod channel_map;
 mod codec;

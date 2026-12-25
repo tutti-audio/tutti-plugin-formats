@@ -59,9 +59,8 @@ tutti-clap-test-plugin = { path = "../../testing/tutti-clap-test-plugin" }
 tutti-test-support.workspace = true
 serde_json.workspace = true
 
-# The atomics of the notice protocol (`src/notifier.rs`), of the scratch pool's slot claim
-# (`src/ext/scratch_memory.rs`) and of the role's holder token and `request_exec` gate (`src/role_token.rs`)
-# become loom's under the loom cfg flag, so their `loom_` tests model the shipped code. Only CI sets the flag:
+# Under the loom cfg flag the atomics of each module with `loom_` tests are loom's, so the tests model the shipped code.
+# Only CI sets the flag:
 #
 #     cargo test -p tutti-clap --release --lib loom_
 [target.'cfg(loom)'.dependencies]

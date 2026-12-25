@@ -72,7 +72,7 @@ jobs:
           command: check
 
   # The notice words' wake protocol in tutti-clap's and tutti-vst3's `notifier.rs`, tutti-vst3's role holder
-  # token, and tutti-clap's cookie epochs, thread-pool completion count and (with the drafts on) background
+  # token, and tutti-clap's cookie epochs, callback request, thread-pool completion count and (with the drafts on) background
   # state slot and scratch pool, and tutti-ara's archive slot: their loom models check every interleaving of the shipped code.
   loom:
     runs-on: ubuntu-latest

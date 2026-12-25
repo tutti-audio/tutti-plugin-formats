@@ -3,11 +3,10 @@
 #[cfg(feature = "unstable-drafts")]
 mod hovered;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use tutti_rt_main_thread::MainThreadId;
 use tutti_rt_request_flags::{AtomicRequestFlags, RequestFlag, RequestFlags};
 
+use crate::callback_request::CallbackRequest;
 use crate::cookie_epoch::Epoch;
 use crate::ext::audio_ports::AudioPortsRescan;
 use crate::ext::gui::{GuiClosed, GuiNotices, GuiSize};
@@ -63,8 +62,7 @@ pub(crate) struct PendingNotices {
     main: MainThreadId,
     requests: AtomicRequestFlags,
     notifier: Notifier<WORDS>,
-    /// `request_callback` was called and `on_main_thread` has not been since.
-    callback_owed: AtomicBool,
+    callback: CallbackRequest,
 }
 
 impl PendingNotices {
@@ -73,7 +71,7 @@ impl PendingNotices {
             main,
             requests: AtomicRequestFlags::new(),
             notifier: Notifier::new(),
-            callback_owed: AtomicBool::new(false),
+            callback: CallbackRequest::new(),
         }
     }
 
@@ -91,18 +89,17 @@ impl PendingNotices {
 
     /// Records a `request_callback`; the caller must wake the app if this returns true (once per take).
     pub(crate) fn owe_callback(&self) -> bool {
-        self.callback_owed.swap(true, Ordering::Release);
-        self.wake_due()
+        self.callback.raise(&self.notifier, !self.main.is_current())
     }
 
     /// `on_main_thread` is about to be called: a request made from now on is another one.
     pub(crate) fn callback_answered(&self) {
-        self.callback_owed.swap(false, Ordering::Acquire);
+        self.callback.take();
     }
 
     /// Whether the app is to be woken for a callback owed when `on_main_thread` returns.
     pub(crate) fn callback_wake_due(&self) -> bool {
-        self.callback_owed.load(Ordering::Acquire) && self.notifier.wake_due(true)
+        self.callback.wake_due(&self.notifier)
     }
 
     /// A rescan that may end a cookie epoch: ends `epoch` when `ends`, then ORs `flags` into `word`. The
@@ -158,10 +155,7 @@ impl PendingNotices {
         let mut requests = Requests::empty();
         requests.set(Requests::RESTART, taken.contains(RESTART));
         requests.set(Requests::PROCESS, taken.contains(PROCESS));
-        requests.set(
-            Requests::CALLBACK,
-            self.callback_owed.load(Ordering::Acquire),
-        );
+        requests.set(Requests::CALLBACK, self.callback.is_raised());
         requests.set(Requests::PARAMS_FLUSH, taken.contains(PARAMS_FLUSH));
         #[cfg(feature = "unstable-drafts")]
         requests.set(Requests::FLUSH_EVENTS, taken.contains(FLUSH_EVENTS));
