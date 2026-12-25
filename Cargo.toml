@@ -48,8 +48,8 @@ tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "b8a91
 tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "b8a91a715eb2b8f7491e8df2fe2258bce0f1aec7" }
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "d6d91bb366c08d412afe55b67bb1b9d3f72d899d", version = "0.1.0" }
 tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "d6d91bb366c08d412afe55b67bb1b9d3f72d899d", version = "0.1.0" }
-tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "8dc4ca56cf2a3cf0eb01525b4e8015188e2725d4", version = "0.1.0" }
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "8dc4ca56cf2a3cf0eb01525b4e8015188e2725d4", version = "0.1.0" }
+tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "2a02680c4e8f39b0642592b11e33cf666defa8c3", version = "0.1.0" }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "2a02680c4e8f39b0642592b11e33cf666defa8c3", version = "0.1.0" }
 tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "ce1b7eaa24a8c130eb4c9379bbd4d802224ac524", version = "0.1.0" }
 tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "ce1b7eaa24a8c130eb4c9379bbd4d802224ac524", version = "0.1.0" }
 tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "ce1b7eaa24a8c130eb4c9379bbd4d802224ac524", version = "0.1.0" }
