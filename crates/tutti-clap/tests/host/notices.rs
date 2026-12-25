@@ -320,7 +320,7 @@ fn close_returns_what_was_not_taken_with_what_the_plugin_logs_while_destroyed() 
     let closed = plugin.close().unwrap();
     let seen: Vec<_> = closed.logs.iter().map(|log| log.severity).collect();
     assert_eq!(seen, [LogSeverity::Info, LogSeverity::Fatal]);
-    assert_eq!(closed.logs_lost, Losses::ZERO);
+    assert_eq!(closed.plugin_logs_lost, Losses::ZERO);
 }
 
 /// CLAP's severities: DEBUG 0, INFO 1, WARNING 2, ERROR 3, FATAL 4, HOST_MISBEHAVING 5, PLUGIN_MISBEHAVING 6;

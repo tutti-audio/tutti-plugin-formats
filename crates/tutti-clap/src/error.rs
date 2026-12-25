@@ -251,7 +251,7 @@ impl Error {
     pub(crate) fn with_logs(mut self, logs: &Logs) -> Self {
         let logged = Logged {
             messages: logs.drain(),
-            lost: logs.lost(),
+            lost: logs.losses(),
         };
         if !logged.messages.is_empty() || logged.lost != Losses::ZERO {
             self.logs = Some(Box::new(logged));
