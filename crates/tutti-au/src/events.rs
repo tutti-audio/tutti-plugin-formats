@@ -94,7 +94,7 @@ pub struct OutEvents {
     items: Vec<Timed<MidiEvent>>,
     capacity: usize,
     frames: Samples,
-    lost: Losses,
+    losses: Losses,
 }
 
 impl OutEvents {
@@ -105,7 +105,7 @@ impl OutEvents {
             items: Vec::with_capacity(capacity),
             capacity,
             frames: Samples::ZERO,
-            lost: Losses::ZERO,
+            losses: Losses::ZERO,
         }
     }
 
@@ -119,8 +119,8 @@ impl OutEvents {
     /// How many events were lost since the list was made, for lack of room or because their time was in another
     /// block. The unit is told of each.
     #[must_use]
-    pub fn lost(&self) -> Losses {
-        self.lost
+    pub fn losses(&self) -> Losses {
+        self.losses
     }
 
     pub(crate) fn begin(&mut self, frames: Samples) {
@@ -141,7 +141,7 @@ impl OutEvents {
     }
 
     pub(crate) fn lose_one(&mut self) {
-        self.lost += Losses::refused(1);
+        self.losses += Losses::refused(1);
     }
 }
 
@@ -149,7 +149,7 @@ impl fmt::Debug for OutEvents {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OutEvents")
             .field("events", &self.events())
-            .field("lost", &self.lost)
+            .field("losses", &self.losses)
             .finish()
     }
 }

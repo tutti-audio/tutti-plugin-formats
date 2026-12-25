@@ -14,7 +14,7 @@ use crate::table::{Handle, Kind, ReaderRef, decode_reader, reader_ref};
 use crate::value::{AnalysisState, ContentUpdateFlags, Generation};
 
 /// What tells the app that a playback request was queued.
-pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
+pub(crate) type Notify = Arc<dyn Fn() + Send + Sync>;
 
 /// What the app offers the plug-in to call back. Built with [`HostServices::builder`].
 #[derive(Clone)]
@@ -26,7 +26,7 @@ pub struct HostServices {
     /// The capacity of the queue of playback requests, when they are offered.
     pub(crate) playback: Option<usize>,
     /// Called after a request is queued.
-    pub(crate) playback_wake: Option<Wake>,
+    pub(crate) playback_notify: Option<Notify>,
     /// How many playback regions the controller can hold (the cells of the head and tail time).
     pub(crate) max_regions: usize,
 }
@@ -50,10 +50,10 @@ impl HostServices {
         &self.audio
     }
 
-    /// What [`with_playback_wake`](HostServicesBuilder::with_playback_wake) was given.
+    /// What [`with_playback_notify`](HostServicesBuilder::with_playback_notify) was given.
     #[must_use]
-    pub fn playback_wake(&self) -> Option<&Arc<dyn Fn() + Send + Sync>> {
-        self.playback_wake.as_ref()
+    pub fn playback_notify(&self) -> Option<&Arc<dyn Fn() + Send + Sync>> {
+        self.playback_notify.as_ref()
     }
 
     /// Calls `f` with the app's content access; `None` when the services have none. The access is locked for the
@@ -72,7 +72,7 @@ impl HostServices {
             audio: Arc::new(audio),
             content: None,
             playback: None,
-            playback_wake: None,
+            playback_notify: None,
             max_regions: HostServicesBuilder::DEFAULT_MAX_REGIONS,
         }
     }
@@ -170,7 +170,7 @@ pub struct HostServicesBuilder {
     audio: Arc<dyn AudioAccess>,
     content: Option<crate::host_content::SharedAccess>,
     playback: Option<usize>,
-    playback_wake: Option<Wake>,
+    playback_notify: Option<Notify>,
     max_regions: usize,
 }
 
@@ -229,13 +229,13 @@ impl HostServicesBuilder {
         self
     }
 
-    /// Calls `wake` after a playback request is queued, so that an app that sleeps can drain it at once. It
+    /// Calls `notify` after a playback request is queued, so that an app that sleeps can drain it at once. It
     /// runs on the plug-in's thread that made the request, never inside a realtime scope (such a request is
     /// refused), and must not call the controller. Without
     /// [`with_playback_requests`](Self::with_playback_requests) there is no request and no call.
     #[must_use]
-    pub fn with_playback_wake(mut self, wake: impl Fn() + Send + Sync + 'static) -> Self {
-        self.playback_wake = Some(Arc::new(wake));
+    pub fn with_playback_notify(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
+        self.playback_notify = Some(Arc::new(notify));
         self
     }
 
@@ -278,7 +278,7 @@ impl HostServicesBuilder {
             audio: self.audio,
             content: self.content,
             playback: self.playback,
-            playback_wake: self.playback_wake,
+            playback_notify: self.playback_notify,
             max_regions: self.max_regions,
         }
     }

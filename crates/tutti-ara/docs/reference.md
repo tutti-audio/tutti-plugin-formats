@@ -446,7 +446,7 @@ side and sends it the calls. What this crate gives for that:
 - [`Edit::suspend`] and [`DocumentController::resume_edit`] keep one edit cycle open between messages.
 - [`HostServices::facts`], [`audio_access`](HostServices::audio_access) and
   [`with_content`](HostServices::with_content) let the app's side send what its services offer and answer the
-  other side's questions; [`HostServicesBuilder::with_playback_wake`] tells the plug-in's side that a
+  other side's questions; [`HostServicesBuilder::with_playback_notify`] tells the plug-in's side that a
   playback request waits.
 - [`EventQueue`] queues the events and notices that arrived as the controller queues its own.
 - [`AudioBuffers::from_f32`] and [`from_f64`](AudioBuffers::from_f64) call an [`AudioReader`] on memory of
