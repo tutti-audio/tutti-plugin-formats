@@ -139,8 +139,8 @@ impl<S: State> Plugin<S> {
             .unwrap_or_default()
     }
 
-    /// Saves the current state as a user's preset and gives it as it was saved: the unit may number it anew. One
-    /// with the same name is replaced.
+    /// Saves the current state as a user's preset and gives it as it was saved: the unit may number it anew.
+    /// One of the same name is overwritten, unless the unit saves its presets in its own way.
     ///
     /// # Errors
     ///
