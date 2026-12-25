@@ -23,8 +23,9 @@ impl<S: State> Plugin<S> {
     #[must_use]
     pub fn parameters(&self) -> Vec<Parameter> {
         let mut list = Vec::new();
-        let (tree, observer) = self.observation().follow_tree();
-        if let Some(tree) = tree {
+        let observation = self.observation();
+        if let Some(tree) = observation.follow_tree() {
+            let observer = observation.token();
             // SAFETY: a property read on the main thread, as `Plugin` is `!Send`.
             let children = unsafe { tree.children() };
             Parameter::collect(self.unit(), &children, observer, &mut Vec::new(), &mut list);

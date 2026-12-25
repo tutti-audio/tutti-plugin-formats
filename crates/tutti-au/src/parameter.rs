@@ -1,5 +1,7 @@
+use std::cell::Cell;
 use std::fmt;
 use std::ptr;
+use std::rc::Rc;
 
 use bitflags::bitflags;
 use objc2::msg_send;
@@ -174,9 +176,14 @@ parameter_units! {
 
 /// A parameter of a plugin (`AUParameter`), for the main thread.
 ///
-/// It is the unit's own object: [`value`](Self::value) reads the unit, and [`set_value`](Self::set_value) changes
-/// it. During playback, send [`ParameterEvent`](crate::ParameterEvent)s to the processor instead, which take effect
-/// at a frame.
+/// What describes it, as its name and its range, is as it was when the plugin [listed](crate::Plugin::parameters) it.
+/// Its [value](Self::value) and the texts of its values are those of the parameter the unit has at this address now,
+/// also when the unit has put new parameters in place of those listed
+/// ([`Notices::PARAMETERS`](crate::Notices::PARAMETERS)). When the unit has no parameter there any more, setting the
+/// value may do nothing.
+///
+/// During playback, send [`ParameterEvent`](crate::ParameterEvent)s to the processor instead of setting the value here;
+/// they take effect at a frame.
 ///
 /// Apple's interface states no default value; the value a new plugin starts with stands for it.
 ///
@@ -184,9 +191,11 @@ parameter_units! {
 #[derive(Clone)]
 pub struct Parameter {
     parameter: Retained<AUParameter>,
+    /// The system makes the path from the tree each time it is asked, so it is read while the tree lives.
+    key_path: String,
     groups: Vec<String>,
     /// The plugin's own observer, which is not told of what the host sets.
-    observer: AUParameterObserverToken,
+    observer: Rc<Cell<AUParameterObserverToken>>,
     /// The code behind the parameter is the unit's, which the parameter does not keep alive itself.
     unit: SharedUnit,
 }
@@ -194,7 +203,7 @@ pub struct Parameter {
 impl fmt::Debug for Parameter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Parameter")
-            .field("key_path", &self.key_path())
+            .field("key_path", &self.key_path)
             .field("name", &self.name())
             .field("address", &self.address())
             .finish_non_exhaustive()
@@ -211,16 +220,17 @@ impl Parameter {
     pub(crate) fn collect(
         unit: &SharedUnit,
         nodes: &NSArray<AUParameterNode>,
-        observer: AUParameterObserverToken,
+        observer: &Rc<Cell<AUParameterObserverToken>>,
         groups: &mut Vec<String>,
         list: &mut Vec<Self>,
     ) {
         for node in nodes {
             match node.downcast::<AUParameter>() {
                 Ok(parameter) => list.push(Self {
+                    key_path: unsafe { parameter.keyPath() }.to_string(),
                     parameter,
                     groups: groups.clone(),
-                    observer,
+                    observer: Rc::clone(observer),
                     unit: unit.clone(),
                 }),
                 Err(node) => {
@@ -235,14 +245,25 @@ impl Parameter {
         }
     }
 
+    /// Calls `use_it` with the parameter at this address in the tree the unit has now, or with the one listed when the
+    /// unit has none there. A unit may replace its tree at any time, and a parameter reaches the unit only while its
+    /// tree lives, so the tree is kept for the call.
+    fn with_current<R>(&self, use_it: impl FnOnce(&AUParameter) -> R) -> R {
+        let tree = unsafe { self.unit.parameterTree() };
+        let now = tree
+            .as_ref()
+            .and_then(|tree| unsafe { tree.parameterWithAddress(self.parameter.address()) });
+        use_it(now.as_ref().unwrap_or(&self.parameter))
+    }
+
     /// The parameter's lasting identity: the identifiers of its groups and its own, joined with dots. Save this,
     /// and not the address.
     ///
     /// For a version 2 unit the system makes it from the scope, the element and the parameter's number, as
     /// `global.11`.
     #[must_use]
-    pub fn key_path(&self) -> String {
-        unsafe { self.parameter.keyPath() }.to_string()
+    pub fn key_path(&self) -> &str {
+        &self.key_path
     }
 
     /// The address a [`ParameterEvent`](crate::ParameterEvent) names it by.
@@ -329,14 +350,16 @@ impl Parameter {
     #[must_use]
     pub fn value(&self) -> f32 {
         let value = V2::new(&self.unit).and_then(|unit| unit.value(self.address()));
-        value.unwrap_or_else(|| unsafe { self.parameter.value() })
+        value.unwrap_or_else(|| self.with_current(|parameter| unsafe { parameter.value() }))
     }
 
     /// Changes the value, at no particular frame of a block. It is not among the plugin's
     /// [edits](crate::Plugin::take_edits), which are the unit's own. The unit does not say whether it took it; read
     /// [`value`](Self::value) to know.
     pub fn set_value(&self, value: f32) {
-        unsafe { self.parameter.setValue_originator(value, self.observer) };
+        self.with_current(|parameter| unsafe {
+            parameter.setValue_originator(value, self.observer.get());
+        });
     }
 
     /// The text the unit shows for `value`, when it has one. A version 2 unit has one only for a parameter with
@@ -344,8 +367,9 @@ impl Parameter {
     #[must_use]
     pub fn value_to_text(&self, value: f32) -> Option<String> {
         // The header and the toolbox crate have it never nil, but it is nil for a parameter without texts.
-        let text: Option<Retained<NSString>> =
-            unsafe { msg_send![&*self.parameter, stringFromValue: ptr::from_ref(&value)] };
+        let text: Option<Retained<NSString>> = self.with_current(|parameter| unsafe {
+            msg_send![parameter, stringFromValue: ptr::from_ref(&value)]
+        });
         text.map(|text| text.to_string())
     }
 
@@ -353,6 +377,7 @@ impl Parameter {
     /// a value: it answers with a number of its choice.
     #[must_use]
     pub fn text_to_value(&self, text: &str) -> f32 {
-        unsafe { self.parameter.valueFromString(&NSString::from_str(text)) }
+        let text = NSString::from_str(text);
+        self.with_current(|parameter| unsafe { parameter.valueFromString(&text) })
     }
 }

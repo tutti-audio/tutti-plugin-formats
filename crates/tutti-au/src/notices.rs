@@ -1,8 +1,9 @@
 //! What a unit tells its host: it is recorded on the thread it comes on, and read on the main thread.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -241,6 +242,8 @@ pub(crate) struct Observation {
     record: Arc<Record>,
     /// Before the unit, so that its observer is removed while the unit lives.
     tree: RefCell<Option<ObservedTree>>,
+    /// The token of the observer on `tree`, null without one. The parameters set their values with it.
+    token: Rc<Cell<AUParameterObserverToken>>,
     unit: Retained<AUAudioUnit>,
     observer: Retained<Observer>,
 }
@@ -280,6 +283,7 @@ impl Observation {
             unit: Retained::clone(unit),
             observer,
             tree: None.into(),
+            token: Rc::new(Cell::new(ptr::null_mut())),
         };
         this.follow_tree();
         this
@@ -289,10 +293,13 @@ impl Observation {
         &self.record
     }
 
-    /// Observes the tree the unit has now, when it is another one.
-    pub(crate) fn follow_tree(
-        &self,
-    ) -> (Option<Retained<AUParameterTree>>, AUParameterObserverToken) {
+    /// The token of the observer on the tree, as it changes with the tree.
+    pub(crate) fn token(&self) -> &Rc<Cell<AUParameterObserverToken>> {
+        &self.token
+    }
+
+    /// Observes the tree the unit has now, when it is another one, and returns it.
+    pub(crate) fn follow_tree(&self) -> Option<Retained<AUParameterTree>> {
         // SAFETY: a property read on the main thread.
         let now = unsafe { self.unit.parameterTree() };
         let mut observed = self.tree.borrow_mut();
@@ -308,7 +315,8 @@ impl Observation {
                 .map(|tree| ObservedTree::new(tree, &self.record));
         }
         let token = observed.as_ref().map_or(ptr::null_mut(), |tree| tree.token);
-        (now, token)
+        self.token.set(token);
+        now
     }
 
     pub(crate) fn take_notices(&self) -> Notices {
@@ -331,6 +339,8 @@ impl Observation {
 
 impl Drop for Observation {
     fn drop(&mut self) {
+        // A parameter that outlives this names no observer.
+        self.token.set(ptr::null_mut());
         // The notification center lets go of an observer that is freed by itself.
         // SAFETY: each was added once, by `new`.
         unsafe {

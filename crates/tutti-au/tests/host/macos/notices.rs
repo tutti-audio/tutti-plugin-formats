@@ -1,3 +1,4 @@
+use objc2::rc::autoreleasepool;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,7 @@ trials!(
     a_change_of_the_unit_wakes_the_host_and_is_given_once,
     a_gesture_in_the_view_is_given_in_order,
     what_the_host_sets_is_no_edit,
+    a_parameter_listed_before_the_unit_replaced_them_sets_the_new_one,
     other_parameters_are_followed_once_their_notice_is_taken,
     a_preset_of_a_version_2_unit_gives_every_parameter_when_it_can_be_read,
     a_state_of_a_version_3_unit_is_one_notice,
@@ -116,6 +118,31 @@ fn what_the_host_sets_is_no_edit() {
     gain.unwrap().set_value(0.25);
     // The changes of one parameter come in order, so the host's would come before this one.
     LastUnit::get().unwrap().turn(GAIN, Gesture::Touch, 0.75, 1);
+    let edits = edits_until(&plugin, |edits| {
+        edits.iter().any(|e| e.kind == ParameterEditKind::Touch)
+    });
+    assert_eq!(edits, [edit(GAIN, ParameterEditKind::Touch, 0.75, 1)]);
+}
+
+fn a_parameter_listed_before_the_unit_replaced_them_sets_the_new_one() {
+    // The pool lets go of the first tree.
+    let (plugin, unit, gain) = autoreleasepool(|_| {
+        let plugin = test_unit(MUSIC_EFFECT);
+        let unit = LastUnit::get().unwrap();
+        let gain = plugin.parameters().swap_remove(2);
+        assert_eq!(gain.address().get(), GAIN);
+        let _ = plugin.take_notices();
+        unit.replace_parameters();
+        assert_eq!(plugin.take_notices(), Notices::PARAMETERS);
+        (plugin, unit, gain)
+    });
+    gain.set_value(0.25);
+    assert_eq!(gain.value(), 0.25);
+    assert_eq!(plugin.parameters()[2].value(), 0.25);
+    assert_eq!(gain.value_to_text(0.5).as_deref(), Some("0.5 units"));
+    assert_eq!(gain.text_to_value("0.75 units"), 0.75);
+    // Nor is this set an edit.
+    unit.turn(GAIN, Gesture::Touch, 0.75, 1);
     let edits = edits_until(&plugin, |edits| {
         edits.iter().any(|e| e.kind == ParameterEditKind::Touch)
     });

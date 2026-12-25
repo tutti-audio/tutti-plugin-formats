@@ -1,11 +1,13 @@
-use tutti_au::{DisplayScale, ParameterFlags, ParameterUnit};
+use objc2::rc::autoreleasepool;
+use tutti_au::{DisplayScale, ParameterFlags, ParameterUnit, component_type};
 use tutti_au_test_plugin::{CUTOFF, GAIN, MODE, MUSIC_EFFECT, V2_EFFECT, Variant};
 
-use super::support::{load, test_unit};
+use super::support::{activate, apple, enable_inputs, instantiate, load, test_unit, turn_until};
 
 trials!(
     parameters_are_listed_with_their_groups_and_details,
     a_value_is_read_set_and_shown_as_text,
+    a_parameter_listed_before_the_unit_replaced_its_tree_reaches_the_unit,
     a_version_2_units_parameters_have_key_paths_of_numbers,
     a_version_2_parameter_without_texts_has_none,
     a_parameter_without_a_short_name_gives_its_name,
@@ -19,7 +21,7 @@ fn parameters_are_listed_with_their_groups_and_details() {
         .iter()
         .map(|p| {
             (
-                p.key_path(),
+                p.key_path().to_owned(),
                 p.address().get(),
                 p.groups().join("/"),
                 p.name(),
@@ -76,12 +78,32 @@ fn a_value_is_read_set_and_shown_as_text() {
     assert_eq!(cutoff.text_to_value("251 units"), 251.0);
 }
 
+fn a_parameter_listed_before_the_unit_replaced_its_tree_reaches_the_unit() {
+    // Apple's filter has another highest cutoff at another rate, so its activation gives it a new tree.
+    // The pool lets go of the first tree, which its parameters need to reach the unit.
+    let (cutoff, plugin, _processor) = autoreleasepool(|_| {
+        let plugin = instantiate(apple(component_type::EFFECT, *b"lpas")).unwrap();
+        enable_inputs(&plugin);
+        let cutoff = plugin.parameters().swap_remove(0);
+        let (plugin, processor) = activate(plugin);
+        turn_until("the unit replaces its tree", || {
+            plugin.parameters()[0].max_value() != cutoff.max_value()
+        });
+        (cutoff, plugin, processor)
+    });
+
+    assert_eq!(cutoff.key_path(), "global.0");
+    cutoff.set_value(440.0);
+    assert_eq!(cutoff.value(), 440.0);
+    assert_eq!(plugin.parameters()[0].value(), 440.0);
+}
+
 fn a_version_2_units_parameters_have_key_paths_of_numbers() {
     let plugin = test_unit(V2_EFFECT);
     let listed: Vec<_> = plugin
         .parameters()
         .iter()
-        .map(|p| (p.key_path(), p.name(), p.value()))
+        .map(|p| (p.key_path().to_owned(), p.name(), p.value()))
         .collect();
     assert_eq!(
         listed,
