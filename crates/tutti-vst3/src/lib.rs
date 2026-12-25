@@ -724,7 +724,7 @@
 //! | [`Counts::parked_objects`] | **not cumulative**: the objects parked now | what the plugin keeps ([the lent-object rule](#the-lent-object-rule)) |
 //! | [`ProcessorCounts::wrong_thread_calls`], [`ProcessorCounts::panics`] | the same two, for what happened on a realtime thread (a plugin's call from `process`) | the plugin called the host from `process`; read them from the processor side. Each event is counted once, where it happens, so the two readings never add a call twice |
 //! | [`ProcessorCounts::events_lost`], [`ProcessorCounts::changes_lost`] | events and parameter points the plugin wrote that the process lists refused (`refused`) | the plugin wrote more than the activation's capacity, or something VST 3 does not allow |
-//! | [`OutEvents::lost`], [`OutChanges::lost`] | the same, per list | read after a block, with the lists the app owns |
+//! | [`OutEvents::losses`], [`OutChanges::losses`] | the same, per list | read after a block, with the lists the app owns |
 //!
 //! # A plugin with a separate controller
 //!

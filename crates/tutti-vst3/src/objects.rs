@@ -770,7 +770,7 @@ impl Bundle {
     }
 
     /// Copies what the plugin wrote into the app's lists, without allocating: what does not fit is counted in
-    /// the lists' `lost`. Gate closed; the caller holds the role.
+    /// the lists' `losses`. Gate closed; the caller holds the role.
     pub(crate) fn copy_out(&self, events: &mut OutEvents, changes: &mut OutChanges) {
         // SAFETY: the gate is closed and the caller holds the role.
         let state = unsafe { self.out_events.state.get() };
@@ -780,9 +780,9 @@ impl Bundle {
             events
                 .items
                 .extend(state.items[..take].iter().map(|s| (s.raw, s.payload)));
-            events.lost += Losses::refused((state.items.len() - take) as u64);
+            events.losses += Losses::refused((state.items.len() - take) as u64);
         } else {
-            events.lost += Losses::refused(state.items.len() as u64);
+            events.losses += Losses::refused(state.items.len() as u64);
         }
         // SAFETY: as above.
         let used = unsafe { *self.out_changes.used.get() };
@@ -790,7 +790,7 @@ impl Bundle {
         for i in 0..used {
             let q = &self.out_changes.queues[i];
             let Some(slot) = changes.queues.get_mut(changes.used) else {
-                changes.lost += Losses::refused((used - i) as u64);
+                changes.losses += Losses::refused((used - i) as u64);
                 break;
             };
             // SAFETY: as above.

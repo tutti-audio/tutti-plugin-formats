@@ -187,7 +187,7 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
 /// The events a plugin wrote in a block: storage built before the stream starts.
 ///
 /// Give it to a block with [`Process::out_events`], read it between blocks (`process` empties it when the next
-/// block starts); events past its capacity are counted in [`lost`](Self::lost).
+/// block starts); events past its capacity are counted in [`losses`](Self::losses).
 ///
 /// # Examples
 ///
@@ -203,7 +203,7 @@ pub struct OutEvents {
     pub(crate) items: Vec<(PlainEvent, Payload)>,
     pub(crate) arena: Arena,
     capacity: usize,
-    pub(crate) lost: Losses,
+    pub(crate) losses: Losses,
 }
 
 impl OutEvents {
@@ -214,7 +214,7 @@ impl OutEvents {
             items: Vec::with_capacity(capacity.count),
             arena: Arena::new(capacity.raw_bytes),
             capacity: capacity.count,
-            lost: Losses::default(),
+            losses: Losses::default(),
         }
     }
 
@@ -242,8 +242,8 @@ impl OutEvents {
     /// The events the list could not take after the plugin wrote them (the list was smaller than the
     /// activation's capacity): cumulative.
     #[must_use]
-    pub fn lost(&self) -> Losses {
-        self.lost
+    pub fn losses(&self) -> Losses {
+        self.losses
     }
 
     /// The events, each at its offset in the block, in offset order. The binding stored only events it had checked,
@@ -317,7 +317,7 @@ impl std::iter::FusedIterator for OutEventsIter<'_> {}
 pub struct OutChanges {
     pub(crate) queues: Vec<(u32, Vec<ParamPoint>)>,
     pub(crate) used: usize,
-    pub(crate) lost: Losses,
+    pub(crate) losses: Losses,
 }
 
 impl OutChanges {
@@ -329,7 +329,7 @@ impl OutChanges {
                 .map(|_| (0, Vec::with_capacity(capacity.points)))
                 .collect(),
             used: 0,
-            lost: Losses::default(),
+            losses: Losses::default(),
         }
     }
 
@@ -355,8 +355,8 @@ impl OutChanges {
 
     /// The queues the list could not take: cumulative.
     #[must_use]
-    pub fn lost(&self) -> Losses {
-        self.lost
+    pub fn losses(&self) -> Losses {
+        self.losses
     }
 
     /// The written parameters: each id with its points, sorted by offset.

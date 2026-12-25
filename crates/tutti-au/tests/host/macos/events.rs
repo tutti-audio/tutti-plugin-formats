@@ -185,7 +185,7 @@ fn the_midi_a_unit_sends_comes_out_in_order_and_at_its_frame() {
         out.events(),
         Events::new(&expected, Samples::new(FRAMES)).unwrap()
     );
-    assert_eq!(out.lost(), Losses::ZERO);
+    assert_eq!(out.losses(), Losses::ZERO);
 
     // A block without MIDI empties the list.
     render(&mut processor, &[], Some(&mut out), |p| p).unwrap();
@@ -199,7 +199,7 @@ fn midi_with_no_room_for_it_is_counted() {
     let midi = MidiEvent { cable: 3, packet };
     render(&mut processor, &[at(10, midi)], Some(&mut out), |p| p).unwrap();
     assert_eq!(out.events().iter().next(), Some(at(10, &midi)));
-    assert_eq!((out.events().len(), out.lost().total()), (1, 1));
+    assert_eq!((out.events().len(), out.losses().total()), (1, 1));
 }
 
 fn a_unit_reads_the_hosts_transport() {

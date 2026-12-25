@@ -36,12 +36,12 @@ fn request(
             state.counters.bad_arguments.add(1);
             return;
         };
-        // The queue's lock is released before the app is woken.
+        // The queue's lock is released before the app is notified.
         let queued = state.pending.lock().push_request(request);
         if !queued {
             state.counters.playback_requests_lost.add(1);
-        } else if let Some(wake) = &state.services.playback_wake {
-            wake();
+        } else if let Some(notify) = &state.services.playback_notify {
+            notify();
         }
     });
 }

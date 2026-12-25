@@ -343,7 +343,7 @@ fn the_meter_is_written_out_as_a_parameter_change_at_the_blocks_peak() {
         by_reference += 1;
     }
     assert_eq!(by_reference, 1);
-    assert_eq!(out.lost().total(), 0);
+    assert_eq!(out.losses().total(), 0);
     assert_eq!(rig.processor.counts().changes_lost.total(), 0);
 }
 
@@ -766,7 +766,7 @@ fn the_instrument_hands_back_every_event_it_was_given() {
     .unwrap();
     drop(audio);
     assert_eq!(out_events.len(), 2);
-    assert_eq!(out_events.lost().total(), 0);
+    assert_eq!(out_events.losses().total(), 0);
     let mut it = out_events.iter();
     let first = it.next().unwrap();
     assert_eq!(first.offset.get(), 2);
@@ -806,7 +806,7 @@ fn an_out_event_list_smaller_than_the_plugins_output_counts_what_it_lost() {
     drop(audio);
     // The plugin's three events fit the activation's room (32): the user's list takes one and counts the rest.
     assert_eq!(out_events.len(), 1);
-    assert_eq!(out_events.lost().refused, 2);
+    assert_eq!(out_events.losses().refused, 2);
 }
 
 #[test]

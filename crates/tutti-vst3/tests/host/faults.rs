@@ -343,7 +343,7 @@ fn bad_output_events(bit: u64, refused: u64) {
         Losses::refused(refused),
         "fault {bit:#x}"
     );
-    assert_eq!(out_events.lost(), Losses::default());
+    assert_eq!(out_events.losses(), Losses::default());
     let adds = rig.lib.of_kind(kind::PROCESS_OUT_EVENT);
     assert!(
         adds.iter()
@@ -395,7 +395,7 @@ fn bad_output_points(bit: u64) {
         Losses::refused(1),
         "fault {bit:#x}"
     );
-    assert_eq!(out.lost(), Losses::default());
+    assert_eq!(out.losses(), Losses::default());
 }
 
 #[test]
