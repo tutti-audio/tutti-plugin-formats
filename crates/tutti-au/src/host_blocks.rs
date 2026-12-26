@@ -23,7 +23,7 @@ use objc2_foundation::ns_string;
 use tutti_buffers::{ChannelCount, MaxBlock, Planes};
 use tutti_events::Timed;
 use tutti_rt_main_thread::current_thread_id;
-use tutti_ump::Ump;
+use tutti_ump::{MessageType, Ump};
 use tutti_units::Samples;
 
 use crate::buffer_list::buffers;
@@ -307,7 +307,7 @@ impl HostBlocks {
     ///
     /// # Safety
     ///
-    /// `list` is an event list with as many packets as it counts.
+    /// `list` is an event list with as many packets as it counts, each with as many words as it counts.
     unsafe fn receive(&self, time: i64, cable: u8, list: NonNull<MIDIEventList>) -> i32 {
         let Some(current) = self.current() else {
             return kAudioUnitErr_CannotDoInCurrentContext;
@@ -360,10 +360,8 @@ pub(crate) fn event_list(packet: Ump) -> MIDIEventList {
     let words = packet.words();
     let mut raw = [0; 64];
     raw[..words.len()].copy_from_slice(words);
-    /// The message type of MIDI 1.0 channel voice messages.
-    const MIDI1_CHANNEL_VOICE: u32 = 2;
     MIDIEventList {
-        protocol: if words[0] >> 28 == MIDI1_CHANNEL_VOICE {
+        protocol: if packet.message_type() == MessageType::Midi1ChannelVoice {
             MIDIProtocolID::Protocol_1_0
         } else {
             MIDIProtocolID::Protocol_2_0
@@ -384,16 +382,61 @@ pub(crate) fn event_list(packet: Ump) -> MIDIEventList {
 /// `list` is an event list with as many packets as it counts, each with as many words as it counts.
 unsafe fn for_each_packet(list: NonNull<MIDIEventList>, mut each: impl FnMut(Ump)) {
     // SAFETY: the caller's. The packets follow each other, each as long as its words, and are 4-byte aligned; they
-    // are read through raw pointers, as a whole `MIDIEventPacket` may reach past the end of the list.
+    // are read through raw pointers, as a whole `MIDIEventPacket` may reach past the end of the list. `wordCount` may
+    // be past the 64 words the type declares, and the next packet then starts after all of them
+    // (`MIDIEventPacketNext`).
     unsafe {
         let count = (*list.as_ptr()).numPackets;
         let mut packet = (&raw const (*list.as_ptr()).packet).cast::<MIDIEventPacket>();
         for _ in 0..count {
-            let len = ((&raw const (*packet).wordCount).read_unaligned() as usize).min(64);
+            let len = (&raw const (*packet).wordCount).read_unaligned() as usize;
             let first = (&raw const (*packet).words).cast::<u32>();
             let words = std::slice::from_raw_parts(first, len);
             tutti_ump::packets(words).for_each(&mut each);
             packet = first.add(len).cast();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tutti_ump::midi1::channel_voice::{Message, NoteNumber};
+    use tutti_ump::midi1::{MidiChannel, U7};
+    use tutti_ump::{Address, Message as UmpMessage};
+
+    use super::*;
+
+    fn note_on(key: u8) -> Ump {
+        let message = Message::NoteOn {
+            note: NoteNumber::new(key).unwrap(),
+            velocity: U7::MAX,
+        };
+        UmpMessage::midi1(Address::from(MidiChannel::MIN), message).into()
+    }
+
+    /// A packet holds as many words as it counts, also past the 64 the C struct declares.
+    #[test]
+    fn a_packet_of_more_than_64_words_is_read_whole_and_the_next_one_after_it() {
+        let long: Vec<Ump> = (0..70).map(note_on).collect();
+        let last = note_on(100);
+        // The list as C lays it out, in 4-byte words: the protocol and the count of packets, then each packet's time
+        // (two words), its count of words, and the words.
+        let mut raw = vec![1, 2];
+        for messages in [&long[..], &[last]] {
+            let words: Vec<u32> = messages.iter().flat_map(|m| m.words().to_vec()).collect();
+            raw.extend([0, 0, words.len() as u32]);
+            raw.extend(words);
+        }
+        // A walk that goes wrong stays inside the buffer, and fails the test.
+        raw.extend([0; 128]);
+        let mut read = Vec::new();
+        // SAFETY: a list of two packets, each with the words it counts.
+        unsafe {
+            for_each_packet(NonNull::from(&mut raw[..]).cast(), |packet| {
+                read.push(packet)
+            })
+        };
+        assert_eq!(read[..70], long[..]);
+        assert_eq!(read[70..], [last]);
     }
 }
