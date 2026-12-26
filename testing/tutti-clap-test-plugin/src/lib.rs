@@ -445,6 +445,8 @@ pub mod mode {
     /// are not `process`: `params.flush`, `tail.get`, `audio_ports_activation.set_active`, `flush_events.flush` and
     /// `gain_adjustment_metering.get`.
     pub const CLEAR_IN_AUDIO_CALLS: u32 = 8_388_608;
+    /// `params.flush` pushes one value at time 0, as a flush has no other time.
+    pub const PUSH_IN_FLUSH: u32 = 16_777_216;
 }
 
 /// Operations of [`tutti_test_host_call`].
@@ -2129,6 +2131,26 @@ unsafe extern "C" fn params_flush(
             && let Some(out) = out.as_ref()
         {
             push_events(out, false, me.serial);
+        }
+        if MODE.load(Ordering::SeqCst) & mode::PUSH_IN_FLUSH != 0
+            && let Some(out) = out.as_ref()
+        {
+            let e = clap_event_param_value {
+                header: header(
+                    size_of::<clap_event_param_value>(),
+                    0,
+                    CLAP_EVENT_PARAM_VALUE,
+                    0,
+                ),
+                param_id: 7,
+                cookie: ptr::null_mut(),
+                note_id: -1,
+                port_index: -1,
+                channel: -1,
+                key: -1,
+                value: 0.25,
+            };
+            push(out, &e.header, 0, me.serial);
         }
     }
 }

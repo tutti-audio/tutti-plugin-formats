@@ -292,7 +292,7 @@ pub struct ProcessorCounts {
     pub view_resizes_lost: Losses,
     /// Events the plugin wrote that the lists refused: more than the activation's capacity, or
     /// something VST 3 does not allow. Those of a block without
-    /// [`out_events`](Process::out_events) are not counted.
+    /// [`out_events`](Process::out_events) are not counted, but those of a flush are.
     pub events_lost: Losses,
     /// Parameter points the plugin wrote that the lists refused. Those of a block without
     /// [`out_changes`](Process::out_changes) are not counted.
@@ -582,8 +582,8 @@ impl Processing<'_, '_> {
 
     /// Applies parameter changes without processing audio, whatever sample type is configured.
     ///
-    /// Every bus is sent with 0 channels. An event the plugin writes meanwhile is refused, and not
-    /// counted as lost: a flush is for parameters.
+    /// Every bus is sent with 0 channels. A flush takes no events: one the plugin writes meanwhile is
+    /// refused and counted in [`events_lost`](ProcessorCounts::events_lost).
     ///
     /// # Errors
     ///
@@ -649,7 +649,7 @@ fn run_process<F: Float>(
         }
         fill_inputs(layout, &mut state.tables, block.audio_inputs, frames)?;
     }
-    fill_lists(state, &mut block)?;
+    fill_lists(state, &mut block, flush)?;
     let mut context = block_context(activation, &mut state.last_system_time, &block)?;
     let result = call_plugin(activation, state, frames, block.prefetch, &mut context);
     copy_results(layout, state, &mut block, flush);
@@ -862,6 +862,7 @@ fn fill_inputs<F: Float>(
 fn fill_lists<F: Float>(
     state: &mut ActivationState,
     block: &mut Process<'_, '_, '_, F>,
+    flush: bool,
 ) -> Result<(), Error> {
     state
         .scratch
@@ -871,6 +872,7 @@ fn fill_lists<F: Float>(
             u32::try_from(block.frames.get()).unwrap_or(u32::MAX),
             block.out_events.is_some(),
             block.out_changes.is_some(),
+            flush,
         )
         .map_err(fit_error)?;
     if let Some(e) = block.out_events.as_deref_mut() {

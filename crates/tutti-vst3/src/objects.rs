@@ -35,6 +35,7 @@ pub(crate) struct Gate {
     frames: AtomicU32,
     want_events: std::sync::atomic::AtomicBool,
     want_changes: std::sync::atomic::AtomicBool,
+    is_flush: std::sync::atomic::AtomicBool,
     host_state: Arc<HostState>,
 }
 
@@ -45,6 +46,7 @@ impl Gate {
             frames: AtomicU32::new(0),
             want_events: std::sync::atomic::AtomicBool::new(false),
             want_changes: std::sync::atomic::AtomicBool::new(false),
+            is_flush: std::sync::atomic::AtomicBool::new(false),
             host_state,
         })
     }
@@ -178,8 +180,13 @@ impl IEventListTrait for OutEventsObject {
             kResultFalse
         };
         if !self.gate.want_events.load(Ordering::Relaxed) {
-            // The app asked for no events, so none is lost.
-            return kResultFalse;
+            // A flush has no list the app could give, so what is written is lost. In a block the app asked
+            // for no events, so none is.
+            return if self.gate.is_flush.load(Ordering::Relaxed) {
+                refuse()
+            } else {
+                kResultFalse
+            };
         }
         if e.is_null() {
             return refuse();
@@ -693,6 +700,7 @@ impl Bundle {
         frames: u32,
         want_events: bool,
         want_changes: bool,
+        is_flush: bool,
     ) -> Result<(), Fit> {
         debug_assert!(!self.gate.open.get());
         // SAFETY: the gate is closed and the caller holds the role, so no other reference to
@@ -758,6 +766,7 @@ impl Bundle {
         self.gate
             .want_changes
             .store(want_changes, Ordering::Relaxed);
+        self.gate.is_flush.store(is_flush, Ordering::Relaxed);
         Ok(())
     }
 

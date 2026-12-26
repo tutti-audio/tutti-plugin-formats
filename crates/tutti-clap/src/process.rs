@@ -317,7 +317,8 @@ struct Stored {
 /// [`ProcessorCounts::events_lost`](crate::ProcessorCounts::events_lost), when:
 ///
 /// - the list, or the space for payloads, is full;
-/// - the event is before the last one, or its time is at or past the block's frames;
+/// - the event is before the last one, or its time is at or past the block's frames (a flush without
+///   frames takes time 0);
 /// - a field is outside the ranges events.h states (velocity, pan, volume, tuning, vibrato,
 ///   expression, brightness, pressure, key, channel, port index, note id).
 ///
@@ -1309,7 +1310,8 @@ fn flush_with(
         .map_err(|fault| fault_error!("flush the events", fault))?;
     let in_list = InList::new(host_state, scratch);
     let in_c = in_list.as_clap();
-    output.begin(frames);
+    // A flush happens at time 0, also when the input is empty and has no frames.
+    output.begin(frames.max(1));
     let out_list = OutList {
         host_state: ptr::from_ref(host_state),
         events: ptr::from_mut(output),

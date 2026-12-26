@@ -691,9 +691,9 @@ macro_rules! no_flush {
 impl PluginParams<'_, Inactive> {
     /// Sends parameter changes to an inactive plugin, outside any block of audio (`[main-thread]`).
     ///
-    /// `input` goes in, and what the plugin pushes goes into `output`. The block is `input`'s:
-    /// `output` takes events before its frames, in order. The input's C events are built in
-    /// adapters reserved when the plugin was made, of the size
+    /// `input` goes in, and what the plugin pushes replaces what is in `output`. The block is
+    /// `input`'s: `output` takes events before its frames, in order. An `input` without frames
+    /// leaves room for events at time 0. The input's C events are built in adapters reserved when the plugin was made, of the size
     /// [`Host::with_flush_capacity`](crate::Host::with_flush_capacity) gave. What `output` refuses
     /// is counted in [`Counts::flush_events_lost`](crate::Counts::flush_events_lost).
     ///

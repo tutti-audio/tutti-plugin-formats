@@ -12,7 +12,7 @@ use tutti_vst3::{
     SignatureNumber, SilenceFlags, SpeakerMask, TimeSignature, Transport,
 };
 use tutti_vst3_sys::Steinberg::{kNotImplemented, kResultFalse};
-use tutti_vst3_test_plugin::{BAD_TRESULT, GAIN_CLASS, INSTRUMENT_CLASS, call, ext, kind};
+use tutti_vst3_test_plugin::{BAD_TRESULT, GAIN_CLASS, INSTRUMENT_CLASS, call, ext, fault, kind};
 
 use crate::blocks::{
     self, GAIN, Io, METER, Opts, Synth, at, aux_in, main_in, point, queue, stored,
@@ -947,6 +947,54 @@ fn an_output_list_the_app_did_not_give_refuses_the_plugins_writes_and_loses_noth
     assert_eq!(writes.len(), 2, "the instrument hands each event back");
     assert!(writes.iter().all(|write| write.a != 0), "each is refused");
     assert_eq!(rig.processor.counts().events_lost, Losses::ZERO);
+}
+
+/// A flush has no list to give for events, so the app cannot have declined them.
+#[test]
+fn an_event_the_plugin_writes_in_a_flush_is_refused_and_lost() {
+    let mut rig = rig::<f32>(INSTRUMENT_CLASS);
+    rig.lib.set_fault(fault::OUT_EVENT_PPQ_BACKWARDS); // two events
+    let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
+    audio
+        .start_processing()
+        .unwrap()
+        .flush(&[], &mut out)
+        .unwrap();
+    drop(audio);
+    let answers: Vec<_> = rig
+        .lib
+        .of_kind(kind::PROCESS_OUT_EVENT)
+        .iter()
+        .map(|r| r.a)
+        .collect();
+    assert_eq!(answers, [i64::from(kResultFalse); 2]);
+    assert_eq!(rig.processor.counts().events_lost, Losses::refused(2));
+
+    // A block without frames is no flush: the app could have given a list.
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
+    audio.start_processing().unwrap();
+    Synth {
+        frames: 0,
+        events: &[],
+        events_frames: None,
+        out_events: None,
+        out_changes: None,
+        out: &mut Vec::<f32>::new(),
+    }
+    .run(&mut audio)
+    .unwrap();
+    drop(audio);
+    assert_eq!(rig.lib.of_kind(kind::PROCESS_OUT_EVENT).len(), 2);
+    assert_eq!(rig.processor.counts().events_lost, Losses::refused(2));
 }
 
 /// The plugin wrote one point, which the app's list has no room for: no parameter, or no point of one.

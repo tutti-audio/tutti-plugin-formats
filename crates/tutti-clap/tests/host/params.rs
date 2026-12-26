@@ -280,6 +280,22 @@ fn flush_sets_the_output_block_from_the_input_and_counts_what_falls_outside() {
 }
 
 #[test]
+fn a_flush_without_input_takes_what_the_plugin_writes_at_time_0() {
+    let lib = Lib::plain();
+    let mut plugin = make(&lib.entry(), INSTRUMENT);
+    lib.set_mode(mode::PUSH_IN_FLUSH);
+    let mut out = OutEvents::with_capacity(EventCapacity::new(16, 64));
+    plugin
+        .params()
+        .unwrap()
+        .flush(Events::default(), &mut out)
+        .unwrap();
+    let times: Vec<_> = out.iter().map(|e| e.offset.get()).collect();
+    assert_eq!(times, [0]);
+    assert_eq!(plugin.counts().flush_events_lost, Losses::ZERO);
+}
+
+#[test]
 fn flush_refuses_input_beyond_the_hosts_flush_capacity_before_calling_the_plugin() {
     let lib = Lib::plain();
     let host: Host = host().with_flush_capacity(EventCapacity::new(2, 0));
