@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use tutti_au::tutti_units::Seconds;
 use tutti_au::{
     ChannelCapability, Inactive, Notices, ParameterAddress, ParameterEdit, ParameterEditKind,
-    Plugin, Preset,
+    Plugin, Preset, RenderQuality,
 };
 use tutti_au_test_plugin::{CUTOFF, GAIN, Gesture, LastUnit, MUSIC_EFFECT, V2_EFFECT};
 
@@ -225,6 +225,9 @@ fn a_units_properties_are_read_and_set() {
     assert!(!plugin.should_bypass_effect());
     plugin.set_should_bypass_effect(true);
     assert!(plugin.should_bypass_effect());
+    let quality = RenderQuality::new(64).unwrap();
+    plugin.set_render_quality(quality);
+    assert_eq!(plugin.render_quality(), Some(quality));
     plugin.set_context_name(Some("Track 3"));
     let unit = LastUnit::get().unwrap();
     assert_eq!(unit.context_name().as_deref(), Some("Track 3"));

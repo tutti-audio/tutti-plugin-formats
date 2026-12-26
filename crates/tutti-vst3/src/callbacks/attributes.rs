@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use tutti_rt_lock::Mutex;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::shared_counter;
 use tutti_rt_panic::PanicCounter;
 use tutti_rt_scope::RealtimeScope;
 use tutti_vst3_sys::Steinberg::Vst::{
@@ -79,7 +79,7 @@ impl Own {
             return refusal;
         }
         static GUARD: OnceLock<PanicCounter<u64>> = OnceLock::new();
-        let guard = GUARD.get_or_init(|| PanicCounter::new(SharedCounter::new()));
+        let guard = GUARD.get_or_init(|| PanicCounter::new(shared_counter().0));
         // Not realtime here: the payload is dropped on this thread.
         guard.run(body).unwrap_or(refusal)
     }

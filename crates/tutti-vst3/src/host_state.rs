@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::{MainThreadId, current_thread_id};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounterWriter, shared_counter};
 use tutti_rt_panic::{PanicCounter, Payload, PayloadBin};
 use tutti_rt_scope::RealtimeScope;
 use tutti_units::Losses;
@@ -70,18 +70,18 @@ impl HostState {
             notices: PendingNotices::new(),
             panics: Panics::new(),
             refused: RefusedCalls {
-                wrong_thread: PerSide::new(SharedCounter::new),
-                busy: SharedCounter::new(),
+                wrong_thread: PerSide::new(|| shared_counter().0),
+                busy: shared_counter().0,
             },
             lost: LostRequests {
-                commands: SharedCounter::new(),
-                menus: SharedCounter::new(),
-                edits: SharedCounter::new(),
+                commands: shared_counter().0,
+                menus: shared_counter().0,
+                edits: shared_counter().0,
             },
             data_exchange: DataExchangeCounts {
-                refused: SharedCounter::new(),
-                malformed: SharedCounter::new(),
-                full: SharedCounter::new(),
+                refused: shared_counter().0,
+                malformed: shared_counter().0,
+                full: shared_counter().0,
             },
             lot: Arc::new(Lot::new()),
             used: AtomicBool::new(false),
@@ -119,9 +119,9 @@ impl HostState {
     /// The realtime side's running totals: refused calls, panics, lost resize requests.
     pub(crate) fn realtime_totals(&self) -> RealtimeTotals {
         RealtimeTotals {
-            wrong_thread_calls: self.refused.wrong_thread.realtime.get(),
-            panics: self.panics.counts.realtime.get(),
-            view_resizes_lost: self.notices.view_resizes_lost.realtime.get(),
+            wrong_thread_calls: self.refused.wrong_thread.realtime.reader().get(),
+            panics: self.panics.counts.realtime.reader().get(),
+            view_resizes_lost: self.notices.view_resizes_lost.realtime.reader().get(),
         }
     }
 
@@ -260,7 +260,7 @@ pub(crate) struct PendingNotices {
     /// one copy of a `ViewRect`.
     view_resize: Mutex<Option<ViewRect>>,
     /// `resizeView` requests dropped because the cell was held.
-    pub(crate) view_resizes_lost: PerSide<SharedCounter<Losses>>,
+    pub(crate) view_resizes_lost: PerSide<SharedCounterWriter<Losses>>,
 }
 
 impl PendingNotices {
@@ -268,7 +268,7 @@ impl PendingNotices {
         Self {
             notifier: Notifier::new(),
             view_resize: Mutex::new_initialized(None),
-            view_resizes_lost: PerSide::new(SharedCounter::new),
+            view_resizes_lost: PerSide::new(|| shared_counter().0),
         }
     }
 
@@ -358,7 +358,7 @@ impl PendingNotices {
 /// The guards the plugin's callbacks run under, what they counted, and the payloads they caught.
 pub(crate) struct Panics {
     guards: PerSide<PanicCounter<u64>>,
-    pub(crate) counts: PerSide<SharedCounter<u64>>,
+    pub(crate) counts: PerSide<SharedCounterWriter<u64>>,
     /// Payloads caught on a realtime thread, kept for the control side to drop: a caught payload is
     /// never freed where it was caught there. The control side clears it.
     pub(crate) bin: PayloadBin,
@@ -366,7 +366,7 @@ pub(crate) struct Panics {
 
 impl Panics {
     fn new() -> Self {
-        let counts = PerSide::new(SharedCounter::new);
+        let counts = PerSide::new(|| shared_counter().0);
         Self {
             guards: PerSide {
                 off_realtime: PanicCounter::new(counts.off_realtime.clone()),
@@ -389,27 +389,27 @@ impl Panics {
 /// The plugin's calls the host refused.
 pub(crate) struct RefusedCalls {
     /// Calls refused for the thread they came from.
-    pub(crate) wrong_thread: PerSide<SharedCounter<u64>>,
+    pub(crate) wrong_thread: PerSide<SharedCounterWriter<u64>>,
     /// Calls refused because the app holds the state they need, or because they are re-entrant.
-    pub(crate) busy: SharedCounter<u64>,
+    pub(crate) busy: SharedCounterWriter<u64>,
 }
 
 /// What the plugin asked of the app and the binding dropped.
 pub(crate) struct LostRequests {
-    pub(crate) commands: SharedCounter<Losses>,
+    pub(crate) commands: SharedCounterWriter<Losses>,
     /// Menus and menu items the binding refused at its caps, and host items cut to them.
-    pub(crate) menus: SharedCounter<Losses>,
-    pub(crate) edits: SharedCounter<Losses>,
+    pub(crate) menus: SharedCounterWriter<Losses>,
+    pub(crate) edits: SharedCounterWriter<Losses>,
 }
 
 /// The data-exchange calls that did not go through.
 pub(crate) struct DataExchangeCounts {
     /// Calls the binding declined though they were well formed.
-    pub(crate) refused: SharedCounter<u64>,
+    pub(crate) refused: SharedCounterWriter<u64>,
     /// Calls that broke the header.
-    pub(crate) malformed: SharedCounter<u64>,
+    pub(crate) malformed: SharedCounterWriter<u64>,
     /// `lockBlock` calls that found every block taken.
-    pub(crate) full: SharedCounter<Losses>,
+    pub(crate) full: SharedCounterWriter<Losses>,
 }
 
 #[cfg(test)]
@@ -425,16 +425,16 @@ mod tests {
     /// The refused calls and panics counted off the realtime threads.
     fn off_realtime(host_state: &HostState) -> (u64, u64) {
         (
-            host_state.refused.wrong_thread.off_realtime.get(),
-            host_state.panics.counts.off_realtime.get(),
+            host_state.refused.wrong_thread.off_realtime.reader().get(),
+            host_state.panics.counts.off_realtime.reader().get(),
         )
     }
 
     /// The same counts for the realtime threads.
     fn realtime(host_state: &HostState) -> (u64, u64) {
         (
-            host_state.refused.wrong_thread.realtime.get(),
-            host_state.panics.counts.realtime.get(),
+            host_state.refused.wrong_thread.realtime.reader().get(),
+            host_state.panics.counts.realtime.reader().get(),
         )
     }
 
@@ -477,7 +477,12 @@ mod tests {
                     .store_view_resize(rect, &host_state.threads)
             );
             assert_eq!(
-                host_state.notices.view_resizes_lost.off_realtime.get(),
+                host_state
+                    .notices
+                    .view_resizes_lost
+                    .off_realtime
+                    .reader()
+                    .get(),
                 Losses::lost(1)
             );
             // On a realtime thread of a live activation it is the processor's count, and nothing waits there either.
@@ -490,11 +495,16 @@ mod tests {
             );
         }
         assert_eq!(
-            host_state.notices.view_resizes_lost.realtime.get(),
+            host_state.notices.view_resizes_lost.realtime.reader().get(),
             Losses::lost(1)
         );
         assert_eq!(
-            host_state.notices.view_resizes_lost.off_realtime.get(),
+            host_state
+                .notices
+                .view_resizes_lost
+                .off_realtime
+                .reader()
+                .get(),
             Losses::lost(1),
             "counted once"
         );

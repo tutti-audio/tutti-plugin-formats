@@ -11,7 +11,7 @@ use std::cell::UnsafeCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounterWriter, shared_counter};
 use tutti_units::Losses;
 use tutti_vst3_sys::Steinberg::Vst::{
     Event, IEventList, IEventListTrait, IParamValueQueue, IParamValueQueueTrait, IParameterChanges,
@@ -153,7 +153,7 @@ struct OutEventsObject {
     state: Guarded<OutEventsState>,
     buses: u32,
     channels: Box<[u32]>,
-    refused: Arc<SharedCounter<Losses>>,
+    refused: SharedCounterWriter<Losses>,
 }
 
 impl Class for OutEventsObject {
@@ -313,7 +313,7 @@ impl IParameterChangesTrait for ChangesIn {
 
 struct QueueOut {
     gate: Arc<Gate>,
-    refused: Arc<SharedCounter<Losses>>,
+    refused: SharedCounterWriter<Losses>,
     id: Guarded<ParamID>,
     points: Guarded<Vec<(i32, f64)>>,
     capacity: usize,
@@ -398,7 +398,7 @@ struct ChangesOut {
     gate: Arc<Gate>,
     queues: Box<[PinnedWrapper<QueueOut>]>,
     used: Guarded<usize>,
-    refused: Arc<SharedCounter<Losses>>,
+    refused: SharedCounterWriter<Losses>,
 }
 
 impl Class for ChangesOut {
@@ -506,8 +506,8 @@ pub(crate) struct Bundle {
     out_changes: PinnedWrapper<ChangesOut>,
     event_capacity: usize,
     /// What the app's events refused or lost counts here; the plugin's output refusals too.
-    pub(crate) refused_events: Arc<SharedCounter<Losses>>,
-    pub(crate) refused_changes: Arc<SharedCounter<Losses>>,
+    pub(crate) refused_events: SharedCounterWriter<Losses>,
+    pub(crate) refused_changes: SharedCounterWriter<Losses>,
     arena_in: Guarded<Arena>,
     event_buses: u32,
     event_channels: Box<[u32]>,
@@ -594,8 +594,8 @@ impl Bundle {
         } = &shape;
         let (input, output) = (*input, *output);
         let gate = Gate::new(Arc::clone(host_state));
-        let refused_events = Arc::new(SharedCounter::new());
-        let refused_changes = Arc::new(SharedCounter::new());
+        let refused_events = shared_counter().0;
+        let refused_changes = shared_counter().0;
         let queues_in = (0..input.changes.queues)
             .map(|_| {
                 PinnedWrapper::new(QueueIn {
@@ -609,7 +609,7 @@ impl Bundle {
             .map(|_| {
                 PinnedWrapper::new(QueueOut {
                     gate: Arc::clone(&gate),
-                    refused: Arc::clone(&refused_changes),
+                    refused: refused_changes.clone(),
                     id: Guarded::new(u32::MAX),
                     points: Guarded::new(Vec::with_capacity(output.changes.points)),
                     capacity: output.changes.points,
@@ -630,7 +630,7 @@ impl Bundle {
                 }),
                 buses: u32::try_from(event_out.len()).unwrap_or(u32::MAX),
                 channels: event_out.clone(),
-                refused: Arc::clone(&refused_events),
+                refused: refused_events.clone(),
             }),
             in_changes: PinnedWrapper::new(ChangesIn {
                 gate: Arc::clone(&gate),
@@ -641,7 +641,7 @@ impl Bundle {
                 gate: Arc::clone(&gate),
                 queues: queues_out,
                 used: Guarded::new(0),
-                refused: Arc::clone(&refused_changes),
+                refused: refused_changes.clone(),
             }),
             event_capacity: input.events.count,
             refused_events,

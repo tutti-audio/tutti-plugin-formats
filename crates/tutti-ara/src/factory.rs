@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock, Weak};
 use tutti_ara_sys as sys;
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::{MainThreadId, MainThreadMarker};
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::shared_counter;
 use tutti_rt_panic::PanicCounter;
 
 use crate::assertion::{self, AssertCounts, AssertMode, Assertion};
@@ -687,7 +687,7 @@ enum Slot {
 static SLOTS: LazyLock<Mutex<HashMap<usize, Slot>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 static FACTORY_GUARD: LazyLock<PanicCounter<u64>> =
-    LazyLock::new(|| PanicCounter::new(SharedCounter::new()));
+    LazyLock::new(|| PanicCounter::new(shared_counter().0));
 
 pub(crate) struct InitInner {
     /// Dropped after `uninitializeARA`, or never when the last clone goes off the thread.

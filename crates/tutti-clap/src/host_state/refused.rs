@@ -1,22 +1,22 @@
 //! The calls the binding refused.
 
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounterWriter, shared_counter};
 
 pub(crate) struct RefusedCalls {
     /// `[main-thread]` host callbacks refused because they were not made in the main-thread context.
-    pub(crate) off_main_thread: SharedCounter<u64>,
+    pub(crate) off_main_thread: SharedCounterWriter<u64>,
     /// `[audio-thread]` host callbacks refused because they were not made by the audio thread.
-    pub(crate) off_audio_thread: SharedCounter<u64>,
+    pub(crate) off_audio_thread: SharedCounterWriter<u64>,
     /// Main-thread callbacks refused because the app (or a re-entrant call) held the state they need.
-    pub(crate) busy: SharedCounter<u64>,
+    pub(crate) busy: SharedCounterWriter<u64>,
 }
 
 impl RefusedCalls {
     pub(crate) fn new() -> Self {
         Self {
-            off_main_thread: SharedCounter::new(),
-            off_audio_thread: SharedCounter::new(),
-            busy: SharedCounter::new(),
+            off_main_thread: shared_counter().0,
+            off_audio_thread: shared_counter().0,
+            busy: shared_counter().0,
         }
     }
 

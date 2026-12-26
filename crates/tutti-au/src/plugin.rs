@@ -17,6 +17,7 @@ use crate::error::{Error, ErrorKind, Failed};
 use crate::host::{InstanceId, Notify};
 use crate::notices::{Notices, Observation, ParameterEdit};
 use crate::process::{Processor, Rendering, Slot};
+use crate::render_quality::RenderQuality;
 use crate::shared_unit::SharedUnit;
 use crate::v2::V2;
 
@@ -149,10 +150,10 @@ impl Drop for Inner {
 /// Changing settings that are not parameters, before playing:
 ///
 /// ```no_run
-/// use tutti_au::Plugin;
+/// use tutti_au::{Plugin, RenderQuality};
 ///
 /// fn set_up(plugin: &mut Plugin) {
-///     plugin.set_render_quality(127); // the most the unit spends on quality
+///     plugin.set_render_quality(RenderQuality::MAX); // the most the unit spends on quality
 ///     plugin.set_context_name(Some("Lead vocal")); // the unit may show the track's name
 ///     plugin.set_should_bypass_effect(false); // process the input, do not pass it through
 /// }
@@ -361,19 +362,21 @@ impl<S: State> Plugin<S> {
         unsafe { self.inner.unit.setShouldBypassEffect(bypass) };
     }
 
-    /// Returns how much the unit spends on quality, from 0 to 127.
+    /// Returns how much the unit spends on quality, or `None` if it reports a number outside
+    /// [`RenderQuality`]'s range.
     #[must_use]
-    pub fn render_quality(&self) -> isize {
+    pub fn render_quality(&self) -> Option<RenderQuality> {
         // SAFETY: as in `is_loaded_in_process`.
-        unsafe { self.inner.unit.renderQuality() }
+        let quality = unsafe { self.inner.unit.renderQuality() };
+        RenderQuality::new(u8::try_from(quality).ok()?)
     }
 
-    /// Sets how much the unit spends on quality, from 0 to 127.
+    /// Sets how much the unit spends on quality.
     ///
     /// See [`Plugin`] for an example.
-    pub fn set_render_quality(&mut self, quality: isize) {
+    pub fn set_render_quality(&mut self, quality: RenderQuality) {
         // SAFETY: a property write on the main thread.
-        unsafe { self.inner.unit.setRenderQuality(quality) };
+        unsafe { self.inner.unit.setRenderQuality(isize::from(quality.get())) };
     }
 
     /// Tells the unit where the host has it, such as the name of its track, to show in its window.

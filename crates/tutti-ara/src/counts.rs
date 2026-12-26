@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounterWriter, shared_counter};
 use tutti_units::Losses;
 
 /// What has gone wrong so far: refused calls, lost requests and caught panics, as counts.
@@ -142,56 +142,56 @@ pub(crate) fn late_call() {
 /// The counters of one controller.
 #[derive(Debug)]
 pub(crate) struct Counters {
-    pub(crate) stale_refs: SharedCounter<u64>,
-    pub(crate) panics: SharedCounter<u64>,
-    pub(crate) read_failures: SharedCounter<u64>,
-    pub(crate) concurrent_reads: SharedCounter<u64>,
-    pub(crate) bad_content: SharedCounter<u64>,
-    pub(crate) playback_requests_lost: SharedCounter<u64>,
-    pub(crate) off_model_thread: SharedCounter<u64>,
-    pub(crate) model_updates_outside: SharedCounter<u64>,
-    pub(crate) bad_arguments: SharedCounter<u64>,
-    pub(crate) bad_read_lengths: SharedCounter<u64>,
-    pub(crate) late_archive_calls: SharedCounter<u64>,
-    pub(crate) concurrent_archive_calls: SharedCounter<u64>,
-    pub(crate) bad_head_tail_times: SharedCounter<u64>,
+    pub(crate) stale_refs: SharedCounterWriter<u64>,
+    pub(crate) panics: SharedCounterWriter<u64>,
+    pub(crate) read_failures: SharedCounterWriter<u64>,
+    pub(crate) concurrent_reads: SharedCounterWriter<u64>,
+    pub(crate) bad_content: SharedCounterWriter<u64>,
+    pub(crate) playback_requests_lost: SharedCounterWriter<u64>,
+    pub(crate) off_model_thread: SharedCounterWriter<u64>,
+    pub(crate) model_updates_outside: SharedCounterWriter<u64>,
+    pub(crate) bad_arguments: SharedCounterWriter<u64>,
+    pub(crate) bad_read_lengths: SharedCounterWriter<u64>,
+    pub(crate) late_archive_calls: SharedCounterWriter<u64>,
+    pub(crate) concurrent_archive_calls: SharedCounterWriter<u64>,
+    pub(crate) bad_head_tail_times: SharedCounterWriter<u64>,
 }
 
 impl Counters {
     pub(crate) fn new() -> Self {
         Self {
-            stale_refs: SharedCounter::new(),
-            panics: SharedCounter::new(),
-            read_failures: SharedCounter::new(),
-            concurrent_reads: SharedCounter::new(),
-            bad_content: SharedCounter::new(),
-            playback_requests_lost: SharedCounter::new(),
-            off_model_thread: SharedCounter::new(),
-            model_updates_outside: SharedCounter::new(),
-            bad_arguments: SharedCounter::new(),
-            bad_read_lengths: SharedCounter::new(),
-            late_archive_calls: SharedCounter::new(),
-            concurrent_archive_calls: SharedCounter::new(),
-            bad_head_tail_times: SharedCounter::new(),
+            stale_refs: shared_counter().0,
+            panics: shared_counter().0,
+            read_failures: shared_counter().0,
+            concurrent_reads: shared_counter().0,
+            bad_content: shared_counter().0,
+            playback_requests_lost: shared_counter().0,
+            off_model_thread: shared_counter().0,
+            model_updates_outside: shared_counter().0,
+            bad_arguments: shared_counter().0,
+            bad_read_lengths: shared_counter().0,
+            late_archive_calls: shared_counter().0,
+            concurrent_archive_calls: shared_counter().0,
+            bad_head_tail_times: shared_counter().0,
         }
     }
 
     pub(crate) fn snapshot(&self) -> Counts {
         Counts {
-            stale_refs: self.stale_refs.get(),
-            panics: self.panics.get(),
-            read_failures: self.read_failures.get(),
-            concurrent_reads: self.concurrent_reads.get(),
-            bad_content: self.bad_content.get(),
-            playback_requests_lost: Losses::lost(self.playback_requests_lost.get()),
+            stale_refs: self.stale_refs.reader().get(),
+            panics: self.panics.reader().get(),
+            read_failures: self.read_failures.reader().get(),
+            concurrent_reads: self.concurrent_reads.reader().get(),
+            bad_content: self.bad_content.reader().get(),
+            playback_requests_lost: Losses::lost(self.playback_requests_lost.reader().get()),
             realtime_requests: REALTIME_REQUESTS.load(Ordering::Relaxed),
-            off_model_thread: self.off_model_thread.get(),
-            model_updates_outside: self.model_updates_outside.get(),
-            bad_arguments: self.bad_arguments.get(),
-            bad_read_lengths: self.bad_read_lengths.get(),
-            late_archive_calls: self.late_archive_calls.get(),
-            concurrent_archive_calls: self.concurrent_archive_calls.get(),
-            bad_head_tail_times: self.bad_head_tail_times.get(),
+            off_model_thread: self.off_model_thread.reader().get(),
+            model_updates_outside: self.model_updates_outside.reader().get(),
+            bad_arguments: self.bad_arguments.reader().get(),
+            bad_read_lengths: self.bad_read_lengths.reader().get(),
+            late_archive_calls: self.late_archive_calls.reader().get(),
+            concurrent_archive_calls: self.concurrent_archive_calls.reader().get(),
+            bad_head_tail_times: self.bad_head_tail_times.reader().get(),
             realtime_reads: REALTIME_READS.load(Ordering::Relaxed),
             wrong_thread_calls: WRONG_THREAD_CALLS.load(Ordering::Relaxed),
             late_calls: LATE_CALLS.load(Ordering::Relaxed),

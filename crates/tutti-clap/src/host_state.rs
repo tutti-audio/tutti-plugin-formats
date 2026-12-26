@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadId;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounterWriter, shared_counter};
 use tutti_units::Losses;
 
 pub(crate) use created_gui::{CreatedGui, GuiKind};
@@ -41,7 +41,7 @@ pub(crate) struct HostState {
     pub(crate) refused: RefusedCalls,
     /// Main-thread commands lost: queue full, oversize or unreadable. A call refused for its thread or for a
     /// borrowed state is counted in `refused`, never here.
-    pub(crate) commands_lost: SharedCounter<Losses>,
+    pub(crate) commands_lost: SharedCounterWriter<Losses>,
     pub(crate) log: HostLog,
     /// Whether a `thread_pool.request_exec` is running.
     pub(crate) exec: ExecGate,
@@ -81,7 +81,7 @@ impl HostState {
             notices: PendingNotices::new(main),
             panics: Panics::new(),
             refused: RefusedCalls::new(),
-            commands_lost: SharedCounter::new(),
+            commands_lost: shared_counter().0,
             log: HostLog::new(log),
             exec: ExecGate::new(),
             epochs: CookieEpochs::new(),
@@ -118,7 +118,10 @@ impl HostState {
 
     /// The audio side's running totals: refused `[audio-thread]` callbacks, then panics.
     pub(crate) fn audio_totals(&self) -> [u64; 2] {
-        [self.refused.off_audio_thread.get(), self.panics.on_audio()]
+        [
+            self.refused.off_audio_thread.reader().get(),
+            self.panics.on_audio(),
+        ]
     }
 
     /// [`Threads::is_main_context`], counting a refusal in [`RefusedCalls::off_main_thread`]: the check of a callback

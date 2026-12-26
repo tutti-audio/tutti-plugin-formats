@@ -16,16 +16,21 @@ impl<S: State> Plugin<S> {
     pub fn counts(&self) -> Counts {
         let host_state = &self.inner.host_state;
         Counts {
-            wrong_thread_calls: host_state.refused.wrong_thread.off_realtime.get(),
-            panics: host_state.panics.counts.off_realtime.get(),
-            busy_calls: host_state.refused.busy.get(),
-            host_events_lost: host_state.lost.commands.get(),
-            menus_lost: host_state.lost.menus.get(),
-            edits_lost: host_state.lost.edits.get(),
-            view_resizes_lost: host_state.notices.view_resizes_lost.off_realtime.get(),
-            data_requests_lost: Losses::refused(host_state.data_exchange.refused.get()),
-            data_blocks_lost: host_state.data_exchange.full.get(),
-            malformed_data_calls: host_state.data_exchange.malformed.get(),
+            wrong_thread_calls: host_state.refused.wrong_thread.off_realtime.reader().get(),
+            panics: host_state.panics.counts.off_realtime.reader().get(),
+            busy_calls: host_state.refused.busy.reader().get(),
+            host_events_lost: host_state.lost.commands.reader().get(),
+            menus_lost: host_state.lost.menus.reader().get(),
+            edits_lost: host_state.lost.edits.reader().get(),
+            view_resizes_lost: host_state
+                .notices
+                .view_resizes_lost
+                .off_realtime
+                .reader()
+                .get(),
+            data_requests_lost: Losses::refused(host_state.data_exchange.refused.reader().get()),
+            data_blocks_lost: host_state.data_exchange.full.reader().get(),
+            malformed_data_calls: host_state.data_exchange.malformed.reader().get(),
             parked_objects: host_state.lot.len() as u64,
         }
     }

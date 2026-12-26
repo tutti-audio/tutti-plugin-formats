@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU64, AtomicUsize,
 
 use tutti_ara_sys as sys;
 use tutti_rt_lock::Mutex;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::shared_counter;
 use tutti_rt_panic::PanicCounter;
 
 use crate::controller_state::Operation;
@@ -217,8 +217,7 @@ impl Cell {
 
 static CELLS: [Cell; 2] = [Cell::new(), Cell::new()];
 static USERS: Mutex<[u32; 2]> = Mutex::new([0; 2]);
-static GUARD: LazyLock<PanicCounter<u64>> =
-    LazyLock::new(|| PanicCounter::new(SharedCounter::new()));
+static GUARD: LazyLock<PanicCounter<u64>> = LazyLock::new(|| PanicCounter::new(shared_counter().0));
 
 fn index(generation: Generation) -> usize {
     match generation {

@@ -7,9 +7,10 @@ use tutti_au::tutti_units::{Beat, Bpm, LoopRange, Samples};
 use tutti_au::{
     ChannelCapability, ComponentId, ComponentVersion, DisplayScale, Event, FourCc, MidiEvent,
     MusicalContext, Notices, ParameterAddress, ParameterEdit, ParameterEditKind, ParameterEvent,
-    ParameterFlags, ParameterUnit, Preset, TransportFlags, TransportState, ViewConfiguration,
-    ViewSize, component_type,
+    ParameterFlags, ParameterUnit, Preset, RenderQuality, TransportFlags, TransportState,
+    ViewConfiguration, ViewSize, component_type,
 };
+use tutti_test_support::range_contract::{RangeContract, check_range_serde};
 
 fn round_trip<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(
     value: &T,
@@ -17,6 +18,16 @@ fn round_trip<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + st
     let json = serde_json::to_string(value).unwrap();
     let back: T = serde_json::from_str(&json).unwrap();
     assert_eq!(&back, value, "{json}");
+}
+
+#[test]
+fn a_quality_outside_the_range_does_not_load() {
+    check_range_serde(&RangeContract {
+        new: RenderQuality::new,
+        get: RenderQuality::get,
+        valid: &[0, 127],
+        invalid: &[128],
+    });
 }
 
 #[test]

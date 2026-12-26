@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tutti_rt_main_thread::MainThreadMarker;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::{SharedCounter, shared_counter};
 use tutti_rt_panic::{PanicCounter, PayloadBin};
 
 /// A number that tells one plugin from every other in the process.
@@ -45,11 +45,11 @@ pub(crate) struct Notify {
 
 impl Notify {
     pub(crate) fn new(call: Option<WakeCall>, id: InstanceId) -> Self {
-        let panics = SharedCounter::new();
+        let (writer, panics) = shared_counter();
         Self {
             id,
             call,
-            guard: PanicCounter::new(panics.clone()),
+            guard: PanicCounter::new(writer),
             panics,
             payloads: PayloadBin::new(),
         }

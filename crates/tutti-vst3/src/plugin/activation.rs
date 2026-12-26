@@ -6,6 +6,7 @@ use std::sync::{Arc, MutexGuard};
 use tutti_buffers::FloatWidth;
 use tutti_rt_lock::Mutex;
 use tutti_rt_main_thread::MainThreadCell;
+use tutti_rt_metrics::SharedCounter;
 use tutti_units::{Latency, Losses, Samples};
 use tutti_vst3_sys::ComRef;
 use tutti_vst3_sys::Steinberg::Vst::{
@@ -99,8 +100,8 @@ pub(crate) struct Activation {
     /// What one block's input lists hold.
     pub(super) input: BlockCapacity,
     pub(super) span: audio::Span,
-    pub(super) refused_events: tutti_rt_metrics::SharedCounter<Losses>,
-    pub(super) refused_changes: tutti_rt_metrics::SharedCounter<Losses>,
+    pub(super) refused_events: SharedCounter<Losses>,
+    pub(super) refused_changes: SharedCounter<Losses>,
     pub(super) state: Mutex<ActivationState>,
     /// A plugin dropped on its own thread while that thread holds the role through
     /// `enter_on_main_thread`, until the `AudioThread` that holds it ends.
@@ -302,8 +303,8 @@ impl Inner {
             sends_system_time,
             input,
             span: audio::Span::open(self.host_state.realtime_totals()),
-            refused_events: (*scratch.refused_events).clone(),
-            refused_changes: (*scratch.refused_changes).clone(),
+            refused_events: scratch.refused_events.reader().clone(),
+            refused_changes: scratch.refused_changes.reader().clone(),
             state: Mutex::new_initialized(ActivationState {
                 gone: false,
                 processing: false,

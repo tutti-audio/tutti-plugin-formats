@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use tutti_ara_sys as sys;
-use tutti_rt_metrics::SharedCounter;
+use tutti_rt_metrics::SharedCounterWriter;
 use tutti_rt_scope::ControlDrop;
 use tutti_units::Seconds;
 
@@ -97,7 +97,7 @@ pub(crate) struct HeadTailShared {
     /// The plug-in's controller ref, as the pointer-sized value the tables keep.
     controller: usize,
     cells: Box<[Cell]>,
-    bad: SharedCounter<u64>,
+    bad: SharedCounterWriter<u64>,
 }
 
 impl HeadTailShared {
@@ -106,7 +106,7 @@ impl HeadTailShared {
         call: Call,
         controller: usize,
         capacity: usize,
-        bad: SharedCounter<u64>,
+        bad: SharedCounterWriter<u64>,
     ) -> Self {
         Self {
             live: AtomicBool::new(true),
@@ -364,6 +364,7 @@ mod loom_tests {
     use loom::cell::UnsafeCell;
     use loom::sync::Arc;
     use loom::thread;
+    use tutti_rt_metrics::shared_counter;
 
     use super::*;
 
@@ -419,7 +420,7 @@ mod loom_tests {
             model_call,
             std::sync::Arc::as_ptr(plugin).expose_provenance(),
             2,
-            SharedCounter::new(),
+            shared_counter().0,
         ))
     }
 
