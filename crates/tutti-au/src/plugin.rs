@@ -24,14 +24,17 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// The state of a [`Plugin`]: [`Inactive`] or [`Active`].
+/// The state of a [`Plugin`], as a type: [`Inactive`] or [`Active`].
+///
+/// A method that only one state allows exists only on a plugin of that state. Only these two types
+/// implement the trait.
 pub trait State: sealed::Sealed {}
 
-/// A plugin that cannot render: its buses can be changed.
+/// The state of a plugin that cannot render yet: its buses can be changed.
 #[derive(Debug)]
 pub struct Inactive;
 
-/// A plugin with its render resources allocated, whose [`Processor`] renders.
+/// The state of a plugin that is ready to render, through its [`Processor`].
 #[derive(Debug)]
 pub struct Active;
 
@@ -43,19 +46,39 @@ impl State for Active {}
 /// How many MIDI cables there can be each way: a cable's number is a `UInt8`.
 const MAX_CABLES: usize = 256;
 
-/// Counts of what went wrong with a plugin: [`Plugin::counts`].
+/// Counts of what went wrong with a plugin, returned by [`Plugin::counts`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Counts {
-    /// The panics of the app's [`Host::with_notify`](crate::Host::with_notify) call. Each ended before it reached
-    /// Apple's code.
+    /// How often the app's [`Host::with_notify`](crate::Host::with_notify) call panicked.
+    ///
+    /// Each panic ended before it reached Apple's code.
     pub panics: u64,
 }
 
-/// Numbers of channels that go together (one pair of `channelCapabilities`).
+/// A number of input channels and a number of output channels that a unit can have together.
 ///
-/// One or more is that many channels, and zero is a side with no buses. A negative number is Apple's own rule: -1 on both sides is any number, the
-/// same on both; -1 and -2, any number on either; below that, up to so many in total over all the side's buses.
+/// It is one pair of Apple's `channelCapabilities`, returned by [`Plugin::channel_capabilities`].
+/// One or more is that many channels, and zero is a side with no buses.
+///
+/// A negative number is Apple's own rule:
+///
+/// - -1 on both sides is any number, the same on both.
+/// - -1 and -2 is any number on either.
+/// - Below that, up to so many in total over all the side's buses.
+///
+/// # Examples
+///
+/// Looking for a unit that takes any number of channels, as long as input and output match:
+///
+/// ```no_run
+/// use tutti_au::{ChannelCapability, Plugin};
+///
+/// fn any_matched(plugin: &Plugin) -> bool {
+///     let pairs = plugin.channel_capabilities();
+///     pairs.is_empty() || pairs.contains(&ChannelCapability { inputs: -1, outputs: -1 })
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ChannelCapability {
@@ -78,8 +101,8 @@ struct Inner {
 }
 
 impl Inner {
-    /// Takes the render blocks back from the processor, waiting for a block in flight, and frees the unit's render
-    /// resources.
+    /// Takes the render blocks back from the processor, waiting for a block in flight, and frees
+    /// the unit's render resources.
     fn deactivate(&mut self) {
         let Some(slot) = self.rendering.take() else {
             return;
@@ -98,15 +121,49 @@ impl Drop for Inner {
     }
 }
 
-/// An instance of a unit, version 2 or 3 (`AUAudioUnit`), for the main thread.
+/// One loaded Audio Unit, version 2 or 3 (`AUAudioUnit`), used from the main thread.
 ///
-/// It is made [`Inactive`]. [`activate`](Self::activate) turns it into a `Plugin<Active>` and the [`Processor`]
-/// that renders; [`deactivate`](Self::deactivate) turns it back. Dropping it deactivates it first, which waits
-/// for a block the processor is rendering.
+/// A new plugin is [`Inactive`]. [`activate`](Self::activate) turns it into a `Plugin<Active>` and
+/// the [`Processor`] that renders; [`deactivate`](Self::deactivate) turns it back. Dropping it
+/// deactivates it first, which waits for a block the processor is rendering.
 ///
-/// The system closes a version 2 unit a quarter of a second after the last of its plugin, parameters, views and requests
-/// for one is dropped, when the main thread's loop turns: its last events may still be on their way, and would crash if it were
-/// gone. One that is still waiting when the program ends is never closed.
+/// # Examples
+///
+/// What a unit says about itself. The `latency` is how late the output is, and the tail time is how
+/// long it keeps sounding after the input stops:
+///
+/// ```no_run
+/// use tutti_au::Plugin;
+///
+/// fn describe(plugin: &Plugin) {
+///     println!("{}", plugin.component().name().unwrap_or_default());
+///     println!("takes notes: {}", plugin.takes_midi());
+///     println!("latency {:?}", plugin.latency());
+///     println!("tail {:?}", plugin.tail_time());
+///     for bus in plugin.output_buses().iter() {
+///         println!("{:?}: {:?}", bus.name(), bus.channel_map());
+///     }
+/// }
+/// ```
+///
+/// Changing settings that are not parameters, before playing:
+///
+/// ```no_run
+/// use tutti_au::Plugin;
+///
+/// fn set_up(plugin: &mut Plugin) {
+///     plugin.set_render_quality(127); // the most the unit spends on quality
+///     plugin.set_context_name(Some("Lead vocal")); // the unit may show the track's name
+///     plugin.set_should_bypass_effect(false); // process the input, do not pass it through
+/// }
+/// ```
+///
+/// # When the unit is closed
+///
+/// The system closes a version 2 unit a quarter of a second after the last of these is dropped: its
+/// plugin, parameters, views and requests for one. This happens when the main thread's loop turns.
+/// The unit's last events may still be on their way, and would crash the program if the unit were
+/// gone. A unit that is still waiting when the program ends is never closed.
 pub struct Plugin<S: State = Inactive> {
     /// Boxed, as the plugin is moved from one state to the other and in an error.
     inner: Box<Inner>,
@@ -124,53 +181,58 @@ impl<S: State> fmt::Debug for Plugin<S> {
 }
 
 impl<S: State> Plugin<S> {
-    /// The plugin's number, unique in the process.
+    /// Returns the plugin's number, unique in the process.
     #[must_use]
     pub fn id(&self) -> InstanceId {
         self.inner.id
     }
 
-    /// The unit this is an instance of.
+    /// Returns the unit this is an instance of.
     #[must_use]
     pub fn component(&self) -> Component {
         self.inner.component
     }
 
-    /// Whether the unit's code runs in this process. A version 3 unit usually runs in its extension's.
+    /// Returns `true` if the unit's code runs in this process.
+    ///
+    /// A version 3 unit usually runs in its extension's process.
     #[must_use]
     pub fn is_loaded_in_process(&self) -> bool {
         // SAFETY: a property read on the main thread, as `Plugin` is `!Send`.
         unsafe { self.inner.unit.isLoadedInProcess() }
     }
 
-    /// The buses that take audio.
+    /// Returns the buses that take audio.
     #[must_use]
     pub fn input_buses(&self) -> Buses<'_, S> {
         Buses::new(&self.inner.unit, Direction::Input)
     }
 
-    /// The buses that give audio.
+    /// Returns the buses that give audio.
     #[must_use]
     pub fn output_buses(&self) -> Buses<'_, S> {
         Buses::new(&self.inner.unit, Direction::Output)
     }
 
-    /// How late the output is, as the unit reports it. A unit may only know it once it is active.
+    /// Returns the latency: how late the output is, as the unit reports it.
+    ///
+    /// A unit may only know it once it is active.
     #[must_use]
     pub fn latency(&self) -> Seconds {
         // SAFETY: as in `is_loaded_in_process`.
         Seconds::new(unsafe { self.inner.unit.latency() })
     }
 
-    /// How long the output goes on after the input ends, as the unit reports it; infinite for a unit that may
-    /// never end.
+    /// Returns the tail time: how long the output goes on after the input ends.
+    ///
+    /// It is what the unit reports, and infinite for a unit that may never end.
     #[must_use]
     pub fn tail_time(&self) -> Seconds {
         // SAFETY: as in `is_loaded_in_process`.
         Seconds::new(unsafe { self.inner.unit.tailTime() })
     }
 
-    /// Counts of what went wrong since the plugin was made. They only grow.
+    /// Returns counts of what went wrong since the plugin was made. They only grow.
     #[must_use]
     pub fn counts(&self) -> Counts {
         Counts {
@@ -178,25 +240,55 @@ impl<S: State> Plugin<S> {
         }
     }
 
-    /// What changed since the last call. The host's [`with_notify`](crate::Host::with_notify) wakes it to look.
+    /// Returns what changed since the last call, and clears it.
+    ///
+    /// The host's [`with_notify`](crate::Host::with_notify) call says when to look.
+    ///
+    /// # Examples
+    ///
+    /// What a main thread does when it is woken:
+    ///
+    /// ```no_run
+    /// use tutti_au::{Notices, Plugin};
+    ///
+    /// fn after_wake(plugin: &Plugin<tutti_au::Active>) {
+    ///     let notices = plugin.take_notices();
+    ///     if notices.contains(Notices::PARAMETERS) {
+    ///         let parameters = plugin.parameters(); // list them again
+    ///         println!("{} parameters", parameters.len());
+    ///     }
+    ///     if notices.contains(Notices::LATENCY) {
+    ///         println!("latency is now {:?}", plugin.latency());
+    ///     }
+    ///     for edit in plugin.take_edits() {
+    ///         println!("{} is now {}", edit.address, edit.value);
+    ///     }
+    /// }
+    /// ```
     #[must_use]
     pub fn take_notices(&self) -> Notices {
         self.inner.observation.take_notices()
     }
 
-    /// The changes the unit and its view made to parameters since the last call. Those of one parameter are in
-    /// order, and of its values that follow each other the last is given; the system does not keep the order between
-    /// parameters.
+    /// Returns the changes the unit and its window made to parameters since the last call.
     ///
-    /// When a version 2 unit takes a state or a preset, from the host or in its own view, every parameter is here
-    /// with its new value. A version 3 unit has [`Notices::PARAMETER_VALUES`] for that.
+    /// The changes of one parameter are in order. Of values that follow each other, only the last
+    /// is given. The system does not keep the order between parameters.
+    ///
+    /// When a version 2 unit takes a state or a preset, from the host or in its own window, every
+    /// parameter is here with its new value, a moment later. A version 3 unit sends
+    /// [`Notices::PARAMETER_VALUES`] for that.
+    ///
+    /// See [`take_notices`](Self::take_notices) for an example.
     #[must_use]
     pub fn take_edits(&self) -> Vec<ParameterEdit> {
         self.inner.observation.take_edits()
     }
 
-    /// Whether the unit takes MIDI: an instrument, an effect that takes it (Apple's "music device" and "music
-    /// effect") or a MIDI processor.
+    /// Returns `true` if the unit takes MIDI.
+    ///
+    /// Those are instruments, effects that take MIDI (Apple's "music device" and "music effect")
+    /// and MIDI processors.
     #[must_use]
     pub fn takes_midi(&self) -> bool {
         // SAFETY: as in `is_loaded_in_process`.
@@ -204,7 +296,7 @@ impl<S: State> Plugin<S> {
         is_music || self.component().id().kind == component_type::MIDI_PROCESSOR
     }
 
-    /// How many MIDI cables the unit takes.
+    /// Returns how many MIDI cables the unit takes.
     #[must_use]
     pub fn virtual_midi_cable_count(&self) -> usize {
         // SAFETY: as in `is_loaded_in_process`.
@@ -213,7 +305,7 @@ impl<S: State> Plugin<S> {
             .min(MAX_CABLES)
     }
 
-    /// The names of the unit's MIDI outputs, by cable; empty when it sends no MIDI.
+    /// Returns the names of the unit's MIDI outputs, by cable; empty when it sends no MIDI.
     #[must_use]
     pub fn midi_output_names(&self) -> Vec<String> {
         // SAFETY: as in `is_loaded_in_process`. The unit's own code answers, and may answer nil.
@@ -227,15 +319,17 @@ impl<S: State> Plugin<S> {
             .collect()
     }
 
-    /// Whether the unit takes MIDI Polyphonic Expression.
+    /// Returns `true` if the unit takes MIDI Polyphonic Expression (bend and pressure per note).
     #[must_use]
     pub fn supports_mpe(&self) -> bool {
         // SAFETY: as in `is_loaded_in_process`.
         unsafe { self.inner.unit.supportsMPE() }
     }
 
-    /// The numbers of channels the unit's main input and output work with together; empty when the unit states
-    /// none, and then an effect works with any number that is the same on both.
+    /// Returns the channel counts that the unit's main input and output work with together.
+    ///
+    /// An empty list means the unit states none. Then an effect works with any number that is the
+    /// same on both.
     #[must_use]
     pub fn channel_capabilities(&self) -> Vec<ChannelCapability> {
         // SAFETY: as in `is_loaded_in_process`.
@@ -250,20 +344,24 @@ impl<S: State> Plugin<S> {
             .collect()
     }
 
-    /// Whether the unit was told to pass its input on unprocessed.
+    /// Returns `true` if the unit was told to pass its input on unprocessed.
     #[must_use]
     pub fn should_bypass_effect(&self) -> bool {
         // SAFETY: as in `is_loaded_in_process`.
         unsafe { self.inner.unit.shouldBypassEffect() }
     }
 
-    /// Tells the unit to pass its input on unprocessed, or to process it again. It may do so while it renders.
+    /// Tells the unit to pass its input on unprocessed (bypass), or to process it again.
+    ///
+    /// The unit may be told while it renders.
+    ///
+    /// See [`Plugin`] for an example.
     pub fn set_should_bypass_effect(&mut self, bypass: bool) {
         // SAFETY: a property write on the main thread.
         unsafe { self.inner.unit.setShouldBypassEffect(bypass) };
     }
 
-    /// How much the unit spends on quality, from 0 to 127.
+    /// Returns how much the unit spends on quality, from 0 to 127.
     #[must_use]
     pub fn render_quality(&self) -> isize {
         // SAFETY: as in `is_loaded_in_process`.
@@ -271,19 +369,23 @@ impl<S: State> Plugin<S> {
     }
 
     /// Sets how much the unit spends on quality, from 0 to 127.
+    ///
+    /// See [`Plugin`] for an example.
     pub fn set_render_quality(&mut self, quality: isize) {
         // SAFETY: a property write on the main thread.
         unsafe { self.inner.unit.setRenderQuality(quality) };
     }
 
-    /// Tells the unit where the host has it, as the name of its track, to show in its view.
+    /// Tells the unit where the host has it, such as the name of its track, to show in its window.
+    ///
+    /// See [`Plugin`] for an example.
     pub fn set_context_name(&mut self, name: Option<&str>) {
         let name = name.map(NSString::from_str);
         // SAFETY: a property write on the main thread.
         unsafe { self.inner.unit.setContextName(name.as_deref()) };
     }
 
-    /// Whether the unit was told it renders offline.
+    /// Returns `true` if the unit was told that it renders offline.
     #[must_use]
     pub fn is_rendering_offline(&self) -> bool {
         // SAFETY: as in `is_loaded_in_process`.
@@ -308,19 +410,38 @@ impl Plugin<Inactive> {
         }))
     }
 
-    /// Keeps `value` as long as the unit is used: the app's own value, one per plugin, which the binding never looks
-    /// inside. It is dropped when the plugin and every [`Parameter`](crate::Parameter),
-    /// [`ViewRequest`](crate::ViewRequest) and [`View`](crate::View) of it are gone. A version 2 unit is closed a
-    /// little later: see [`Plugin`].
+    /// Keeps a value of your own alive as long as the unit is used.
     ///
-    /// Give it before the plugin is used. A plugin is used by the calls that ARA allows only after its bind:
-    /// [`activate`](Self::activate), setting a state or a preset, and [`request_view`](Self::request_view). It is used
-    /// once such a call reaches the unit, also when the unit refuses, and it stays used.
+    /// Use it for something the unit needs to outlive it, such as an ARA binding. There is one per
+    /// plugin, and the crate never looks inside it. It is dropped when the plugin and every
+    /// [`Parameter`](crate::Parameter), [`ViewRequest`](crate::ViewRequest) and
+    /// [`View`](crate::View) of it are gone. A version 2 unit is closed a little later: see
+    /// [`Plugin`].
+    ///
+    /// Give it before the plugin is used. A plugin is used by the calls that ARA (Audio Random
+    /// Access) allows only after its bind: [`activate`](Self::activate), setting a state or a
+    /// preset, and [`request_view`](Self::request_view). It is used once such a call reaches the
+    /// unit, also when the unit refuses, and it stays used.
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) when the plugin has been used, or keeps a value already.
-    /// `value` is dropped in both cases.
+    /// Returns an error of kind [`InvalidInput`](crate::ErrorKind::InvalidInput) if the plugin has
+    /// been used, or keeps a value already. `value` is dropped in both cases.
+    ///
+    /// # Examples
+    ///
+    /// The second value is refused:
+    ///
+    /// ```no_run
+    /// use tutti_au::{ErrorKind, Plugin};
+    ///
+    /// fn keep_two(plugin: &mut Plugin) -> Result<(), tutti_au::Error> {
+    ///     plugin.keep_until_destroyed(Box::new("first"))?;
+    ///     let second = plugin.keep_until_destroyed(Box::new("second"));
+    ///     assert_eq!(second.unwrap_err().kind(), ErrorKind::InvalidInput);
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn keep_until_destroyed(&mut self, value: Box<dyn Any + Send>) -> Result<(), Error> {
         let refused = |reason| Err(Error::new(ErrorKind::InvalidInput, reason));
         if self.inner.used.get() {
@@ -332,23 +453,68 @@ impl Plugin<Inactive> {
             .or_else(|_| refused("keep a value until destroyed: the plugin keeps a value already"))
     }
 
-    /// Tells the unit whether it will render offline, where it may take longer than real time. Such a unit may
-    /// block and allocate while it renders.
+    /// Tells the unit whether it will render offline, where it may take longer than real time.
+    ///
+    /// Use it to write a file. Such a unit may block and allocate while it renders.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_au::Plugin;
+    ///
+    /// fn prepare_export(plugin: &mut Plugin) {
+    ///     plugin.set_rendering_offline(true);
+    ///     assert!(plugin.is_rendering_offline());
+    /// }
+    /// ```
     pub fn set_rendering_offline(&mut self, offline: bool) {
         // SAFETY: a property write on the main thread, while the unit does not render.
         unsafe { self.inner.unit.setRenderingOffline(offline) };
     }
 
-    /// Prepares the unit to render at `sample_rate`, up to `max_frames` at a time, on every enabled bus.
+    /// Prepares the unit to render at `sample_rate`, up to `max_frames` at a time.
     ///
-    /// Every bus is set to the rate and keeps its [channels](crate::Bus::channel_map). The unit renders 32-bit
-    /// audio: no other width exists here.
+    /// It renders on every enabled bus. Every bus is set to the rate and keeps its
+    /// [channels](crate::Bus::channel_map). The unit renders 32-bit audio: no other width exists
+    /// here.
+    ///
+    /// The [`Processor`] it returns is for the audio thread.
     ///
     /// # Errors
     ///
-    /// The plugin, still inactive, with an error of kind [`Refused`](crate::ErrorKind::Refused) when the unit
-    /// does not take a bus's format or cannot allocate what it needs, or
-    /// [`Malformed`](crate::ErrorKind::Malformed) when a unit has no way to render.
+    /// Returns [`Failed`], which holds the plugin, still inactive, and an error of kind:
+    ///
+    /// - [`Refused`](crate::ErrorKind::Refused) if the unit does not take a bus's format, or cannot
+    ///   allocate what it needs.
+    /// - [`Malformed`](crate::ErrorKind::Malformed) if the unit has no way to render, or a bus's
+    ///   layout has another number of channels than the bus.
+    /// - [`InvalidInput`](crate::ErrorKind::InvalidInput) if Apple has no layout for a bus's
+    ///   channels.
+    ///
+    /// # Examples
+    ///
+    /// Stereo at 48 kHz, in blocks of up to 512 frames. On failure the plugin is still yours:
+    ///
+    /// ```no_run
+    /// use tutti_au::tutti_buffers::MaxBlock;
+    /// use tutti_au::tutti_units::{SampleRate, Samples};
+    /// use tutti_au::Plugin;
+    ///
+    /// fn start(plugin: Plugin) -> Option<tutti_au::Processor> {
+    ///     for mut bus in plugin.input_buses().iter() {
+    ///         bus.set_enabled(true);
+    ///     }
+    ///     let max = MaxBlock::new(Samples::new(512))?;
+    ///     match plugin.activate(SampleRate::new(48_000.0)?, max) {
+    ///         Ok((_active, processor)) => Some(processor), // keep `_active` in a real app
+    ///         Err(failed) => {
+    ///             let (_plugin, error) = failed.into_parts();
+    ///             eprintln!("{error}");
+    ///             None
+    ///         }
+    ///     }
+    /// }
+    /// ```
     pub fn activate(
         mut self,
         sample_rate: SampleRate,
@@ -388,8 +554,24 @@ impl Plugin<Inactive> {
 }
 
 impl Plugin<Active> {
-    /// Ends the activation: the [`Processor`] answers [`Gone`](crate::ErrorKind::Gone) from now on. It waits for
-    /// a block the processor is rendering.
+    /// Ends the activation and returns the inactive plugin.
+    ///
+    /// The [`Processor`] answers [`Gone`](crate::ErrorKind::Gone) from now on. This waits for a
+    /// block the processor is rendering.
+    ///
+    /// # Examples
+    ///
+    /// Stopping to change the buses, which only an inactive plugin allows:
+    ///
+    /// ```no_run
+    /// use tutti_au::{Active, Plugin, Processor};
+    ///
+    /// fn stop(plugin: Plugin<Active>, mut processor: Processor) -> Plugin {
+    ///     let plugin = plugin.deactivate();
+    ///     assert!(processor.reset().is_err()); // it answers `Gone` now
+    ///     plugin
+    /// }
+    /// ```
     #[must_use]
     pub fn deactivate(mut self) -> Plugin<Inactive> {
         self.inner.deactivate();
@@ -398,18 +580,44 @@ impl Plugin<Active> {
 }
 
 impl<S: State> Plugin<S> {
-    /// Reads a property of a version 2 unit (`AudioUnitGetProperty`), in the global scope, that this crate has no call
-    /// for, such as one a unit's maker defines. `value` goes to the unit as it is, and has its answer after.
+    /// Reads a property of a version 2 unit that this crate has no method for.
+    ///
+    /// Such a property may be one the unit's maker defines. This calls `AudioUnitGetProperty` in
+    /// the global scope. The unit reads `value` as it is, and writes its answer into it.
     ///
     /// # Errors
     ///
-    /// - [`Unsupported`](crate::ErrorKind::Unsupported) for a version 3 unit, which has no such properties, and for a
-    ///   unit in a process of its own, whose pointers would mean nothing here.
-    /// - [`Refused`](crate::ErrorKind::Refused) with the unit's status, `InvalidProperty` for one it does not have.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported) for a version 3 unit, which has no such
+    ///   properties, and for a unit in a process of its own, whose pointers would mean nothing
+    ///   here.
+    /// - [`Refused`](crate::ErrorKind::Refused) with the unit's status, `InvalidProperty` for a
+    ///   property it does not have.
     ///
     /// # Safety
     ///
-    /// `T` is the type of the property's value, and what the unit reads from `value` is what the property asks for.
+    /// Undefined behavior follows unless all of these hold, as the property's documentation states
+    /// them:
+    ///
+    /// - `T` is the type of the property's value. The unit may write up to `size_of::<T>()` bytes.
+    /// - What the unit reads from `value` is what the property asks for. A pointer in it, say, must
+    ///   be valid for what the unit does with it.
+    ///
+    /// # Examples
+    ///
+    /// Reading Apple's latency property, in seconds:
+    ///
+    /// ```no_run
+    /// use tutti_au::Plugin;
+    ///
+    /// fn latency_seconds(plugin: &Plugin) -> Result<f64, tutti_au::Error> {
+    ///     const LATENCY: u32 = 12; // kAudioUnitProperty_Latency
+    ///     let mut seconds = 0.0_f64;
+    ///     // SAFETY: `AudioUnitProperties.h` gives the property a `Float64`, which the unit only
+    ///     // writes.
+    ///     unsafe { plugin.v2_property(LATENCY, &mut seconds)? };
+    ///     Ok(seconds)
+    /// }
+    /// ```
     pub unsafe fn v2_property<T>(&self, property: u32, value: &mut T) -> Result<(), Error> {
         let unit = V2::new(self.unit())
             .filter(|_| self.is_loaded_in_process())

@@ -1,7 +1,7 @@
 //! Between Apple's `AudioChannelLayout` and [`ChannelMap`].
 //!
-//! Apple names some two hundred layouts by a tag. The system itself turns a tag into its list of channel labels
-//! and back, so only the labels are named here.
+//! Apple names some two hundred layouts by a tag. The system itself turns a tag into its list of
+//! channel labels and back, so only the labels are named here.
 
 use std::ffi::c_void;
 use std::mem::{offset_of, size_of};
@@ -42,8 +42,8 @@ use tutti_buffers::{
 /// The low half of a tag is its number of channels.
 const COUNT_MASK: AudioChannelLayoutTag = 0xFFFF;
 
-/// The speaker of a label. `centre` says whether the layout has a centre: Apple's plain "surround" pair is at the
-/// sides of a layout with one (5.1) and at the back of one without (quadraphonic).
+/// The speaker of a label. `centre` says whether the layout has a centre: Apple's plain "surround"
+/// pair is at the sides of a layout with one (5.1) and at the back of one without (quadraphonic).
 fn speaker(label: AudioChannelLabel, centre: bool) -> Speaker {
     #[allow(non_upper_case_globals, reason = "Apple's constants")]
     match label {
@@ -301,8 +301,8 @@ fn tag_for_layout(layout: &LayoutBuf) -> Option<AudioChannelLayoutTag> {
     (status == 0 && tag & !COUNT_MASK != 0).then_some(tag)
 }
 
-/// Apple's layout of a channel map, by its tag when it has one (units list the tags they take); `None` for a map
-/// Apple cannot say.
+/// Apple's layout of a channel map, by its tag when it has one (units list the tags they take);
+/// `None` for a map Apple cannot say.
 pub(crate) fn new(map: &ChannelMap) -> Option<Retained<AVAudioChannelLayout>> {
     let count = u32::try_from(map.channels().count()).ok()?;
     if count == 0 {

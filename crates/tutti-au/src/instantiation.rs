@@ -18,11 +18,13 @@ const INSTANTIATE: &str = "instantiate the unit";
 
 type Slot = Mutex<Option<Result<MainObject<AUAudioUnit>, Error>>>;
 
-/// A plugin that is being made: the answer to [`Component::instantiate`].
+/// A plugin that is still being made, returned by [`Component::instantiate`].
 ///
-/// The system makes a unit in its own time, and a version 3 unit needs the main thread's run loop to turn
-/// meanwhile. So nothing here waits: ask [`try_take`](Self::try_take) again when the host's
+/// The system makes a unit in its own time, and a version 3 unit needs the main thread's run loop
+/// to turn meanwhile. So nothing here waits: ask [`try_take`](Self::try_take) again when the host's
 /// [`with_notify`](Host::with_notify) call wakes the main thread. Dropping it gives the plugin up.
+///
+/// See [`Component::instantiate`] for an example.
 pub struct Instantiation {
     id: InstanceId,
     component: Component,
@@ -33,8 +35,14 @@ pub struct Instantiation {
 }
 
 impl Component {
-    /// Starts making a plugin of this unit, in the process the system chooses: a version 2 unit in this one, a
-    /// version 3 unit in its extension's own.
+    /// Starts making a plugin of this unit and returns at once.
+    ///
+    /// The system chooses the process: a version 2 unit goes in this one, a version 3 unit in its
+    /// extension's own.
+    ///
+    /// # Examples
+    ///
+    /// `turn_the_run_loop` stands for your app's event loop:
     ///
     /// ```no_run
     /// use tutti_au::{Component, Host};
@@ -96,19 +104,24 @@ impl Component {
 }
 
 impl Instantiation {
-    /// The number the plugin will have.
+    /// Returns the number the plugin will have.
     #[must_use]
     pub fn id(&self) -> InstanceId {
         self.id
     }
 
-    /// The plugin, or why there is none; `None` while the system has not answered, and after the answer was
-    /// taken.
+    /// Returns the plugin once the system has made it, or why there is none.
+    ///
+    /// Returns `None` while the system has not answered, and after the answer was taken.
     ///
     /// # Errors
     ///
-    /// The inner error: [`ErrorKind::Refused`] with the system's status when the unit could not be made,
-    /// [`ErrorKind::Malformed`] when the system gave no reason.
+    /// The inner `Result` is an error of kind:
+    ///
+    /// - [`ErrorKind::Refused`] with the system's status, when the unit could not be made.
+    /// - [`ErrorKind::Malformed`], when the system gave no reason.
+    ///
+    /// See [`Component::instantiate`] for an example.
     pub fn try_take(&mut self) -> Option<Result<Plugin<Inactive>, Error>> {
         let answer = self.slot.lock().take()?;
         Some(answer.map(|unit| {

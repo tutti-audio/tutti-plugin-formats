@@ -26,7 +26,17 @@ use crate::notices::{Notices, Record};
 use crate::plugin::{Plugin, State};
 use crate::shared_unit::SharedUnit;
 
-/// The size of a view, in points.
+/// The size of a plugin's window contents, in points (the unit of macOS screen layout).
+///
+/// # Examples
+///
+/// A size that was never set is zero in both directions:
+///
+/// ```
+/// use tutti_au::ViewSize;
+///
+/// assert_eq!(ViewSize::default(), ViewSize { width: 0.0, height: 0.0 });
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ViewSize {
@@ -51,7 +61,10 @@ impl From<ViewSize> for NSSize {
     }
 }
 
-/// A place the host has for a view (`AUAudioUnitViewConfiguration`).
+/// A place the host has for a plugin's view (`AUAudioUnitViewConfiguration`).
+///
+/// A *view* is the plugin's own editor window content. See
+/// [`Plugin::supported_view_configurations`] for an example.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ViewConfiguration {
@@ -77,10 +90,11 @@ impl ViewConfiguration {
 
 type Slot = Mutex<Option<Result<MainObject<AUViewControllerBase>, Error>>>;
 
-/// A view that is being made: the answer to [`Plugin::request_view`].
+/// A view that is still being made, returned by [`Plugin::request_view`].
 ///
-/// As with an [`Instantiation`](crate::Instantiation), nothing here waits: ask [`try_take`](Self::try_take) again when
-/// the host's [`with_notify`](crate::Host::with_notify) call wakes the main thread.
+/// As with an [`Instantiation`](crate::Instantiation), nothing here waits: ask
+/// [`try_take`](Self::try_take) again when the host's [`with_notify`](crate::Host::with_notify)
+/// call wakes the main thread.
 pub struct ViewRequest {
     slot: Arc<Slot>,
     record: Arc<Record>,
@@ -94,11 +108,15 @@ impl fmt::Debug for ViewRequest {
 }
 
 impl ViewRequest {
-    /// The view, or why there is none; `None` while the unit has not answered, and after the answer was taken.
+    /// Returns the view once the unit has made it, or why there is none.
+    ///
+    /// Returns `None` while the unit has not answered, and after the answer was taken.
     ///
     /// # Errors
     ///
-    /// The inner error: [`ErrorKind::Unsupported`] when the unit has no view.
+    /// The inner `Result` is an error of kind [`ErrorKind::Unsupported`] if the unit has no view.
+    ///
+    /// See [`Plugin::request_view`] for an example.
     pub fn try_take(&mut self) -> Option<Result<View, Error>> {
         let answer = self.slot.lock().take()?;
         Some(answer.map(|controller| View::new(controller.into_inner(), &self.unit, &self.record)))
@@ -106,15 +124,44 @@ impl ViewRequest {
 }
 
 impl<S: State> Plugin<S> {
-    /// Whether the unit has a view of its own. For one that has none, a host shows the
-    /// [parameters](Self::parameters).
+    /// Returns `true` if the unit has a view of its own.
+    ///
+    /// For one that has none, a host shows the [parameters](Self::parameters).
     #[must_use]
     pub fn provides_user_interface(&self) -> bool {
         // SAFETY: a property read on the main thread, as `Plugin` is `!Send`.
         unsafe { self.unit().providesUserInterface() }
     }
 
-    /// Asks the unit for a new view.
+    /// Asks the unit for a new view of its own editor, and returns at once.
+    ///
+    /// # Examples
+    ///
+    /// `window` is a window of your app that gives an AppKit handle. `turn_the_run_loop` stands for
+    /// your app's event loop:
+    ///
+    /// ```no_run
+    /// use raw_window_handle::HasWindowHandle;
+    /// use tutti_au::{Plugin, View};
+    /// # fn turn_the_run_loop() {}
+    ///
+    /// fn open_editor(
+    ///     plugin: &Plugin,
+    ///     window: &impl HasWindowHandle,
+    /// ) -> Result<View, tutti_au::Error> {
+    ///     let mut request = plugin.request_view();
+    ///     let mut view = loop {
+    ///         match request.try_take() {
+    ///             Some(view) => break view?,
+    ///             None => turn_the_run_loop(),
+    ///         }
+    ///     };
+    ///     view.set_parent(window)?;
+    ///     let size = view.size(); // make the window's content this large
+    ///     println!("{} x {}", size.width, size.height);
+    ///     Ok(view)
+    /// }
+    /// ```
     #[must_use]
     pub fn request_view(&self) -> ViewRequest {
         self.mark_used();
@@ -142,8 +189,28 @@ impl<S: State> Plugin<S> {
         request
     }
 
-    /// Which of the host's places for a view the unit supports, by index. None means that it supports only the
-    /// largest.
+    /// Returns which of the host's places for a view the unit supports, by index.
+    ///
+    /// An empty list means that it supports only the largest.
+    ///
+    /// # Examples
+    ///
+    /// Offering a small and a large place, and choosing the first the unit takes:
+    ///
+    /// ```no_run
+    /// use tutti_au::{Plugin, ViewConfiguration, ViewSize};
+    ///
+    /// fn choose(plugin: &Plugin) {
+    ///     let place = |width, height| ViewConfiguration {
+    ///         size: ViewSize { width, height },
+    ///         host_has_controller: false,
+    ///     };
+    ///     let places = [place(400.0, 200.0), place(900.0, 600.0)];
+    ///     if let Some(&index) = plugin.supported_view_configurations(&places).first() {
+    ///         plugin.select_view_configuration(places[index]);
+    ///     }
+    /// }
+    /// ```
     #[must_use]
     pub fn supported_view_configurations(&self, available: &[ViewConfiguration]) -> Vec<usize> {
         let list: Vec<_> = available.iter().map(|place| place.to_apple()).collect();
@@ -159,6 +226,8 @@ impl<S: State> Plugin<S> {
     }
 
     /// Asks the unit to show its view for one of the places it supports.
+    ///
+    /// See [`supported_view_configurations`](Self::supported_view_configurations) for an example.
     pub fn select_view_configuration(&self, configuration: ViewConfiguration) {
         // SAFETY: a call on the main thread.
         unsafe {
@@ -209,9 +278,12 @@ define_class!(
     }
 );
 
-/// A unit's view, for the main thread. Dropping it takes it out of its window.
+/// The plugin's own editor, an AppKit view, used from the main thread.
 ///
-/// It may outlive its [`Plugin`] and keeps the unit alive then, but shows a unit that nothing drives any more then.
+/// Dropping it takes it out of its window. It may outlive its [`Plugin`] and keeps the unit alive
+/// then, but shows a unit that nothing drives any more.
+///
+/// See [`Plugin::request_view`] for an example.
 pub struct View {
     view: Retained<NSView>,
     /// It keeps the view working.
@@ -273,11 +345,15 @@ impl View {
         }
     }
 
-    /// Puts the view in the host's window, at the origin of the handle's view. It is moved when it is in another.
+    /// Puts the view in the host's window, at the origin of the handle's view.
+    ///
+    /// A view that is in another window moves.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when the handle is not an AppKit view.
+    /// Returns an error of kind [`ErrorKind::InvalidInput`] if the handle is not an AppKit view.
+    ///
+    /// See [`Plugin::request_view`] for an example.
     pub fn set_parent(&mut self, window: impl HasWindowHandle) -> Result<(), Error> {
         let parent: NonNull<NSView> = match window.window_handle().map(|handle| handle.as_raw()) {
             Ok(RawWindowHandle::AppKit(handle)) => handle.ns_view.cast(),
@@ -294,8 +370,10 @@ impl View {
         Ok(())
     }
 
-    /// The size the view has or, when the unit has stated a preferred size since the view last changed, wants. Give it
-    /// that much room when [`Notices::VIEW_SIZE`] says that it changed.
+    /// Returns the size the view has, or wants.
+    ///
+    /// It is the unit's preferred size when the unit has stated one since the view last changed.
+    /// Give the view that much room when [`Notices::VIEW_SIZE`] says that it changed.
     #[must_use]
     pub fn size(&self) -> ViewSize {
         let preferred = self.controller.preferredContentSize();
@@ -307,7 +385,7 @@ impl View {
         }
     }
 
-    /// Whether the view follows the size of its window (its autoresizing mask).
+    /// Returns `true` if the view follows the size of its window (its autoresizing mask).
     #[must_use]
     pub fn can_resize(&self) -> bool {
         self.view.autoresizingMask().intersects(
@@ -317,6 +395,20 @@ impl View {
     }
 
     /// Gives the view another size.
+    ///
+    /// # Examples
+    ///
+    /// When the user resizes the window:
+    ///
+    /// ```no_run
+    /// use tutti_au::{View, ViewSize};
+    ///
+    /// fn resized(view: &mut View, width: f64, height: f64) {
+    ///     if view.can_resize() {
+    ///         view.set_size(ViewSize { width, height });
+    ///     }
+    /// }
+    /// ```
     pub fn set_size(&mut self, size: ViewSize) {
         self.change_frame(|view| view.setFrameSize(size.into()));
         self.observer.ivars().is_preferred_newer.set(false);

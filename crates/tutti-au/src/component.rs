@@ -10,26 +10,30 @@ use objc2_core_foundation::{CFRetained, CFString};
 
 use crate::four_cc::FourCc;
 
-/// The types of unit Apple defines (`kAudioUnitType_*`).
+/// The kinds of unit Apple defines (`kAudioUnitType_*`): effects, instruments and so on.
+///
+/// Each is the first of the three codes of a [`ComponentId`].
 pub mod component_type {
     use crate::four_cc::FourCc;
 
     /// An audio effect.
     pub const EFFECT: FourCc = FourCc::new(*b"aufx");
-    /// An audio effect that also takes MIDI.
+    /// An audio effect that also takes MIDI (notes and controller messages).
     pub const MUSIC_EFFECT: FourCc = FourCc::new(*b"aumf");
-    /// An instrument.
+    /// An instrument: it makes sound from MIDI notes.
     pub const MUSIC_DEVICE: FourCc = FourCc::new(*b"aumu");
     /// A source of audio that takes no MIDI.
     pub const GENERATOR: FourCc = FourCc::new(*b"augn");
     /// A processor of MIDI, with no audio of its own.
     pub const MIDI_PROCESSOR: FourCc = FourCc::new(*b"aumi");
-    /// A mixer.
+    /// A mixer: it blends several inputs.
     pub const MIXER: FourCc = FourCc::new(*b"aumx");
-    /// A panner.
+    /// A panner: it places a sound among the speakers.
     pub const PANNER: FourCc = FourCc::new(*b"aupn");
-    /// A converter of rate, time or pitch. One that takes another number of frames than it gives does not render
-    /// here, as a block has one length for both.
+    /// A converter of sample rate, time or pitch.
+    ///
+    /// One that takes another number of frames than it gives does not render here, as a block has
+    /// one length for both.
     pub const FORMAT_CONVERTER: FourCc = FourCc::new(*b"aufc");
     /// An effect that only runs offline.
     pub const OFFLINE_EFFECT: FourCc = FourCc::new(*b"auol");
@@ -37,9 +41,14 @@ pub mod component_type {
     pub const OUTPUT: FourCc = FourCc::new(*b"auou");
 }
 
-/// What identifies a unit: the three codes of an `AudioComponentDescription`.
+/// The three codes that say which unit is meant (`AudioComponentDescription`).
 ///
-/// `Display` writes the codes in Apple's usual order, as `auval` takes them.
+/// Save this to load the same plugin later. `Display` writes the codes in Apple's usual order, as
+/// the `auval` tool takes them.
+///
+/// # Examples
+///
+/// Apple's delay effect:
 ///
 /// ```
 /// use tutti_au::{ComponentId, FourCc, component_type};
@@ -54,9 +63,9 @@ pub mod component_type {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ComponentId {
-    /// What sort of unit it is: one of [`component_type`].
+    /// What kind of unit it is: one of [`component_type`].
     pub kind: FourCc,
-    /// Which unit of that sort and manufacturer it is.
+    /// Which unit of that kind and manufacturer it is.
     pub subtype: FourCc,
     /// Who made it, by the code registered with Apple.
     pub manufacturer: FourCc,
@@ -69,7 +78,19 @@ impl fmt::Display for ComponentId {
 }
 
 bitflags! {
-    /// What the system says of a unit (`AudioComponentFlags`).
+    /// What the system says about a unit (`AudioComponentFlags`).
+    ///
+    /// # Examples
+    ///
+    /// Telling a unit of version 3 from one of version 2:
+    ///
+    /// ```
+    /// use tutti_au::ComponentFlags;
+    ///
+    /// let flags = ComponentFlags::SANDBOX_SAFE | ComponentFlags::IS_V3_AUDIO_UNIT;
+    /// assert!(flags.contains(ComponentFlags::IS_V3_AUDIO_UNIT));
+    /// assert!(!ComponentFlags::SANDBOX_SAFE.contains(ComponentFlags::IS_V3_AUDIO_UNIT));
+    /// ```
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct ComponentFlags: u32 {
@@ -79,8 +100,8 @@ bitflags! {
         const SANDBOX_SAFE = 2;
         /// The unit is of version 3.
         const IS_V3_AUDIO_UNIT = 4;
-        /// The unit cannot be instantiated in one blocking call. [`Component::instantiate`] never blocks, so it
-        /// works for every unit.
+        /// The unit cannot be instantiated in one blocking call. [`Component::instantiate`] never
+        /// blocks, so it works for every unit.
         const REQUIRES_ASYNC_INSTANTIATION = 8;
         /// A version 3 unit that can also be loaded into the host's process.
         const CAN_LOAD_IN_PROCESS = 16;
@@ -88,7 +109,19 @@ bitflags! {
     }
 }
 
-/// A unit's version (`0xMMMMmmDD`).
+/// The version number of a unit.
+///
+/// Apple packs it into one number, `0xMMMMmmDD`: major, minor, bug fix.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_au::ComponentVersion;
+///
+/// let version = ComponentVersion::from(0x0001_0203);
+/// assert_eq!((version.major, version.minor, version.bug_fix), (1, 2, 3));
+/// assert_eq!(version.to_string(), "1.2.3");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ComponentVersion {
@@ -117,10 +150,29 @@ impl fmt::Display for ComponentVersion {
     }
 }
 
-/// A unit in the system's registry (`AudioComponent`), from which plugins are [made](Self::instantiate).
+/// A unit the system knows about (`AudioComponent`), from which plugins are
+/// [made](Self::instantiate).
 ///
-/// The registry lists the units installed for this user, those of installed apps' extensions, and those this
-/// process registered itself. Reading it opens no plugin.
+/// The system keeps a registry of units: those installed for this user, those of installed apps'
+/// extensions, and those this process registered itself. Reading it loads no plugin code.
+///
+/// # Examples
+///
+/// Finding one unit and reading what the system says about it:
+///
+/// ```no_run
+/// use tutti_au::{Component, ComponentId, FourCc, component_type};
+///
+/// let delay = Component::find(ComponentId {
+///     kind: component_type::EFFECT,
+///     subtype: FourCc::new(*b"dely"),
+///     manufacturer: FourCc::new(*b"appl"),
+/// });
+/// if let Some(delay) = delay {
+///     println!("{:?} by {:?}", delay.name(), delay.manufacturer_name());
+///     println!("version {:?}, {:?}", delay.version(), delay.flags());
+/// }
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Component {
     raw: NonNull<objc2_audio_toolbox::OpaqueAudioComponent>,
@@ -145,7 +197,14 @@ impl fmt::Debug for Component {
 }
 
 impl Component {
-    /// Every unit of the registry that a search may find, in the registry's order.
+    /// Returns every unit a search may find, in the registry's order.
+    ///
+    /// A unit that the system marks [`UNSEARCHABLE`](ComponentFlags::UNSEARCHABLE) is found only by
+    /// [`find`](Self::find).
+    ///
+    /// # Examples
+    ///
+    /// Printing the effects:
     ///
     /// ```
     /// use tutti_au::{Component, component_type};
@@ -173,7 +232,26 @@ impl Component {
         })
     }
 
-    /// The unit with this identity, or `None` when the registry has none.
+    /// Returns the unit with this id, or `None` when the system has none.
+    ///
+    /// A code of zero means "any" to Apple's search, so an id with one names no unit here.
+    ///
+    /// # Examples
+    ///
+    /// An id with a zero code finds nothing:
+    ///
+    /// ```
+    /// use tutti_au::{Component, ComponentId, FourCc, component_type};
+    ///
+    /// let any_effect = ComponentId {
+    ///     kind: component_type::EFFECT,
+    ///     subtype: FourCc::from(0),
+    ///     manufacturer: FourCc::from(0),
+    /// };
+    /// assert!(Component::find(any_effect).is_none());
+    /// ```
+    ///
+    /// See [`Component`] for finding a unit.
     #[must_use]
     pub fn find(id: ComponentId) -> Option<Component> {
         // A zero code matches any unit, so it is no identity.
@@ -199,25 +277,25 @@ impl Component {
         })
     }
 
-    /// What identifies the unit.
+    /// Returns the unit's id.
     #[must_use]
     pub fn id(&self) -> ComponentId {
         self.id
     }
 
-    /// What the system says of the unit.
+    /// Returns what the system says about the unit.
     #[must_use]
     pub fn flags(&self) -> ComponentFlags {
         self.flags
     }
 
-    /// The unit's name, without its manufacturer; `None` when the system gives none.
+    /// Returns the unit's name, without its manufacturer's; `None` when the system gives none.
     #[must_use]
     pub fn name(&self) -> Option<String> {
         self.full_name().map(|full| split(&full).1.to_owned())
     }
 
-    /// The name of who made the unit; `None` when the system gives none.
+    /// Returns the name of who made the unit; `None` when the system gives none.
     #[must_use]
     pub fn manufacturer_name(&self) -> Option<String> {
         let full = self.full_name()?;
@@ -234,7 +312,7 @@ impl Component {
         Some(unsafe { CFRetained::from_raw(name) }.to_string())
     }
 
-    /// The unit's version; `None` when the system gives none.
+    /// Returns the unit's version; `None` when the system gives none.
     #[must_use]
     pub fn version(&self) -> Option<ComponentVersion> {
         let mut version = 0u32;
@@ -253,7 +331,8 @@ impl Component {
     }
 }
 
-/// The manufacturer and the name in a unit's full name. One that does not follow the convention is all name.
+/// The manufacturer and the name in a unit's full name. One that does not follow the convention is
+/// all name.
 fn split(full: &str) -> (Option<&str>, &str) {
     match full.split_once(':') {
         Some((manufacturer, name))

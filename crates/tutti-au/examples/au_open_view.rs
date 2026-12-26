@@ -1,9 +1,11 @@
-//! Shows a unit's view in a window, for ten seconds or as many as are named:
+//! Shows a plugin's own window for ten seconds, or as long as you say:
 //! `cargo run --example au_open_view -- aufx dely appl [seconds]`.
 //!
-//! The three codes are those that `au_list_plugins` prints. The main thread turns its event loop; when the unit
-//! wakes it, or an event does, it asks for what the unit has to say, and prints it: the gestures of the user, and
-//! what changed. This is all that a host's main thread does while its audio thread renders.
+//! The three codes are those that `au_list_plugins` prints. While the window is open, the program
+//! prints what you do with its controls and what else changes in the plugin.
+//!
+//! This is all that a host's main thread does while its audio thread renders: turn the event loop,
+//! then ask the plugin what it has to say.
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]

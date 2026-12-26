@@ -6,7 +6,8 @@ use tutti_buffers::ChannelCount;
 
 /// An `AudioBufferList` of one buffer per channel, in memory of its own.
 pub(crate) struct BufferList {
-    /// Whole lists, for the alignment; the buffers after the first use the memory of the later elements.
+    /// Whole lists, for the alignment; the buffers after the first use the memory of the later
+    /// elements.
     memory: Box<[AudioBufferList]>,
     channels: ChannelCount,
 }

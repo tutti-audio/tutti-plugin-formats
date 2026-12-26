@@ -3,18 +3,34 @@ use objc2::{AllocAnyThread, msg_send};
 use objc2_audio_toolbox::AUAudioUnitPreset;
 use objc2_foundation::NSString;
 
-/// A preset of a unit (`AUAudioUnitPreset`): the developer's or the user's.
+/// A named set of settings of a unit (`AUAudioUnitPreset`).
+///
+/// Some come with the unit, from its developer. Others the user saved.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_au::Preset;
+///
+/// let mine = Preset::user("Slapback");
+/// assert!(mine.is_user());
+///
+/// let factory = Preset { number: 0, name: "Default".into() };
+/// assert!(!factory.is_user());
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Preset {
-    /// Its number: zero or more for the developer's, which are the unit's own, and negative for the user's.
+    /// Its number: zero or more for the developer's presets, negative for the user's.
     pub number: isize,
     /// Its name.
     pub name: String,
 }
 
 impl Preset {
-    /// A user's preset, to be [saved](crate::Plugin::save_user_preset) under `name`.
+    /// Creates a user's preset, to be [saved](crate::Plugin::save_user_preset) under `name`.
+    ///
+    /// See [`Preset`] for an example.
     #[must_use]
     pub fn user(name: impl Into<String>) -> Self {
         Self {
@@ -23,7 +39,7 @@ impl Preset {
         }
     }
 
-    /// Whether it is a user's.
+    /// Returns `true` if the preset is the user's.
     #[must_use]
     pub const fn is_user(&self) -> bool {
         self.number < 0

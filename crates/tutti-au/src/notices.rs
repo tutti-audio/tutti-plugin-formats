@@ -1,4 +1,5 @@
-//! What a unit tells its host: it is recorded on the thread it comes on, and read on the main thread.
+//! What a unit tells its host: it is recorded on the thread it comes on, and read on the main
+//! thread.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -27,8 +28,20 @@ use crate::host::Notify;
 use crate::v2::V2;
 
 bitflags! {
-    /// What of a plugin changed since the last [`Plugin::take_notices`](crate::Plugin::take_notices). Each says
-    /// what to read again; what the host changed itself may be among them.
+    /// What changed in a plugin since the last
+    /// [`Plugin::take_notices`](crate::Plugin::take_notices).
+    ///
+    /// Each flag says what to read again. What the host changed itself may be among them.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_au::Notices;
+    ///
+    /// let notices = Notices::LATENCY | Notices::TAIL_TIME;
+    /// assert!(notices.contains(Notices::LATENCY));
+    /// assert!(!notices.contains(Notices::PARAMETERS));
+    /// ```
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct Notices: u32 {
@@ -44,8 +57,10 @@ bitflags! {
         const BUSES = 1 << 4;
         /// The [current preset](crate::Plugin::current_preset).
         const CURRENT_PRESET = 1 << 5;
-        /// The unit's own process ended: drop the plugin, and instantiate it again. The system says it late, when the
-        /// main thread next calls the unit, and may say it more than once. While the plugin renders, the processor's
+        /// The unit's own process ended: drop the plugin, and instantiate it again.
+        ///
+        /// The system says it late, when the main thread next calls the unit, and may say it more
+        /// than once. While the plugin renders, the processor's
         /// [`Invalidated`](crate::ErrorKind::Invalidated) is first.
         const INVALIDATED = 1 << 6;
         /// The [size of the view](crate::View::size), changed by the unit.
@@ -66,8 +81,8 @@ const OBSERVED: [(&str, Notices); 7] = [
 
 /// The properties to observe on `unit`.
 ///
-/// The system never releases a version 2 unit whose `allParameterValues` was observed, also after the observer is
-/// removed. Such a unit does not announce the property anyway.
+/// The system never releases a version 2 unit whose `allParameterValues` was observed, also after
+/// the observer is removed. Such a unit does not announce the property anyway.
 fn observed(unit: &Retained<AUAudioUnit>) -> impl Iterator<Item = (&'static str, Notices)> {
     let is_v2 = V2::new(unit).is_some();
     OBSERVED
@@ -75,7 +90,10 @@ fn observed(unit: &Retained<AUAudioUnit>) -> impl Iterator<Item = (&'static str,
         .filter(move |&(_, notice)| !(is_v2 && notice == Notices::PARAMETER_VALUES))
 }
 
-/// What happened to a parameter in the unit's view.
+/// What happened to a parameter in the unit or its window.
+///
+/// A *gesture* is one movement of a control, from the moment the user takes hold of it until they
+/// let go. A host records automation between the two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -88,7 +106,27 @@ pub enum ParameterEditKind {
     Release,
 }
 
-/// A change of a parameter that the unit or its view made, for the host to show and record.
+/// A change of a parameter that the unit or its window made, for the host to show and record.
+///
+/// [`Plugin::take_edits`](crate::Plugin::take_edits) returns them.
+///
+/// # Examples
+///
+/// Recording what the user does with a knob:
+///
+/// ```no_run
+/// use tutti_au::{ParameterEditKind, Plugin};
+///
+/// fn record(plugin: &Plugin<tutti_au::Active>) {
+///     for edit in plugin.take_edits() {
+///         match edit.kind {
+///             ParameterEditKind::Touch => println!("{} grabbed", edit.address),
+///             ParameterEditKind::Release => println!("{} let go", edit.address),
+///             _ => println!("{} = {}", edit.address, edit.value),
+///         }
+///     }
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ParameterEdit {
@@ -98,7 +136,8 @@ pub struct ParameterEdit {
     pub kind: ParameterEditKind,
     /// Its value then.
     pub value: f32,
-    /// When, in ticks of the system's clock (`mach_absolute_time`), or zero when the unit did not say.
+    /// When it happened, in ticks of the system's clock (`mach_absolute_time`), or zero when the
+    /// unit did not say.
     pub host_time: u64,
 }
 
@@ -242,7 +281,8 @@ pub(crate) struct Observation {
     record: Arc<Record>,
     /// Before the unit, so that its observer is removed while the unit lives.
     tree: RefCell<Option<ObservedTree>>,
-    /// The token of the observer on `tree`, null without one. The parameters set their values with it.
+    /// The token of the observer on `tree`, null without one. The parameters set their values with
+    /// it.
     token: Rc<Cell<AUParameterObserverToken>>,
     unit: Retained<AUAudioUnit>,
     observer: Retained<Observer>,

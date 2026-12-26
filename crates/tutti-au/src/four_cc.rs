@@ -1,7 +1,13 @@
 use std::fmt;
 use std::str::FromStr;
 
-/// Four characters in one 32-bit number (`OSType`): how Apple names a unit's type, subtype and manufacturer.
+/// Four characters packed into one 32-bit number (`OSType`).
+///
+/// Apple writes a unit's kind, subtype and manufacturer this way.
+///
+/// # Examples
+///
+/// The code of an audio effect, as a number and as text:
 ///
 /// ```
 /// use tutti_au::FourCc;
@@ -16,19 +22,21 @@ use std::str::FromStr;
 pub struct FourCc(u32);
 
 impl FourCc {
-    /// The code of four bytes, the first one highest.
+    /// Creates the code of four bytes, the first one highest.
+    ///
+    /// See [`FourCc`] for an example.
     #[must_use]
     pub const fn new(characters: [u8; 4]) -> Self {
         Self(u32::from_be_bytes(characters))
     }
 
-    /// The code as Apple's number.
+    /// Returns the code as Apple's number.
     #[must_use]
     pub const fn get(self) -> u32 {
         self.0
     }
 
-    /// The code's four bytes.
+    /// Returns the code's four bytes.
     #[must_use]
     pub const fn to_bytes(self) -> [u8; 4] {
         self.0.to_be_bytes()
@@ -41,7 +49,8 @@ impl From<u32> for FourCc {
     }
 }
 
-/// The four characters; a byte that is not printable ASCII is escaped, as [`u8::escape_ascii`] writes it.
+/// Writes the four characters; a byte that is not printable ASCII is escaped, as
+/// [`u8::escape_ascii`] writes it.
 impl fmt::Display for FourCc {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.to_bytes().escape_ascii().fmt(f)
@@ -54,7 +63,16 @@ impl fmt::Debug for FourCc {
     }
 }
 
-/// A text that is not four ASCII characters.
+/// The error of parsing a [`FourCc`] from text that is not four ASCII characters.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_au::{FourCc, ParseFourCcError};
+///
+/// assert_eq!("au".parse::<FourCc>(), Err(ParseFourCcError));
+/// assert_eq!("delay".parse::<FourCc>(), Err(ParseFourCcError));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParseFourCcError;
 

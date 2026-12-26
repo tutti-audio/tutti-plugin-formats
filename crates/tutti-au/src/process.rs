@@ -35,14 +35,30 @@ type Render = dyn Fn(
     *mut DynBlock<PullInput>,
 ) -> AUAudioUnitStatus;
 
-/// One output of a block: the channels to fill, and whether the unit left them silent.
+/// One output bus of a block: the channels to fill, and whether the unit left them silent.
+///
+/// Make one from a [`PlanesMut`], a view of samples with one slice (*plane*) for each channel:
+///
+/// ```
+/// use tutti_au::AudioBufferMut;
+/// use tutti_au::tutti_buffers::{ChannelCount, PlanesMut};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+///
+/// let mut samples = vec![0.0; 2 * 512]; // left, then right
+/// let output = AudioBufferMut::from(PlanesMut::new(&mut samples, ChannelCount::STEREO)?);
+/// assert!(!output.silent); // nothing has rendered into it yet
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct AudioBufferMut<'a> {
-    /// The channels, as many as the bus has, or none for a bus that is not rendered.
+    /// The channels: as many as the bus has, or none for a bus that is not rendered.
     pub planes: PlanesMut<'a, f32>,
     /// Set by [`Processor::process`]: the unit said that this output is silent
     /// (`kAudioUnitRenderAction_OutputIsSilence`). Its samples are then zero.
+    ///
+    /// A host can skip the effects after a silent output.
     pub silent: bool,
 }
 
@@ -55,10 +71,53 @@ impl<'a> From<PlanesMut<'a, f32>> for AudioBufferMut<'a> {
     }
 }
 
-/// One block for [`Processor::process`].
+/// Everything [`Processor::process`] takes for one block: audio in and out, events and time.
 ///
-/// The inputs and outputs are listed by bus, one entry for each bus of the plugin. An input with no channels has
-/// nothing connected, and the unit reads silence from it; an output with no channels is not rendered.
+/// The inputs and outputs are listed by bus, one entry for each bus of the plugin. An input with no
+/// channels has nothing connected, and the unit reads silence from it. An output with no channels
+/// is not rendered.
+///
+/// # Examples
+///
+/// An effect with one stereo input and one stereo output:
+///
+/// ```no_run
+/// use tutti_au::tutti_buffers::{ChannelCount, Planes, PlanesMut};
+/// use tutti_au::tutti_units::{Frame, Samples};
+/// use tutti_au::{AudioBufferMut, Process, Processor};
+///
+/// fn render(
+///     processor: &mut Processor,
+///     position: Frame,
+///     input: &[f32],
+///     output: &mut [f32],
+/// ) -> Result<(), Box<dyn std::error::Error>> {
+///     let frames = Samples::new(input.len() / 2);
+///     let inputs = [Planes::new(input, ChannelCount::STEREO)?];
+///     let mut outputs = [AudioBufferMut::from(PlanesMut::new(output, ChannelCount::STEREO)?)];
+///     let block = Process::new(frames, position)
+///         .audio_inputs(&inputs)
+///         .audio_outputs(&mut outputs);
+///     processor.process(block)?;
+///     Ok(())
+/// }
+/// ```
+///
+/// A unit that syncs to the song is also told where it is. `context` and `state` come from your
+/// transport:
+///
+/// ```no_run
+/// use tutti_au::tutti_units::{Frame, Samples};
+/// use tutti_au::{MusicalContext, Process, TransportState};
+///
+/// fn timed(context: MusicalContext, state: TransportState, ticks: u64) {
+///     let block = Process::new(Samples::new(512), Frame::new(0))
+///         .musical_context(context)
+///         .transport_state(state)
+///         .host_time(ticks); // `mach_absolute_time` when the block is heard
+///     # let _ = block;
+/// }
+/// ```
 #[derive(Debug)]
 pub struct Process<'a, 'b, 'c> {
     frames: Samples,
@@ -73,9 +132,11 @@ pub struct Process<'a, 'b, 'c> {
 }
 
 impl<'a, 'b, 'c> Process<'a, 'b, 'c> {
-    /// A block of `frames` that starts at `sample_time`, with no audio.
+    /// Creates a block of `frames` that starts at `sample_time`, with no audio and no events.
     ///
     /// A unit takes the sample time for a running count: the next block starts `frames` later.
+    ///
+    /// See [`Process`] for an example.
     #[must_use]
     pub fn new(frames: Samples, sample_time: Frame) -> Self {
         Self {
@@ -91,49 +152,66 @@ impl<'a, 'b, 'c> Process<'a, 'b, 'c> {
         }
     }
 
-    /// When the block's first frame reaches the audio device, in the ticks of `mach_absolute_time`.
+    /// Sets when the block's first frame reaches the audio device, in the ticks of
+    /// `mach_absolute_time`.
+    ///
+    /// See [`Process`] for an example.
     #[must_use]
     pub fn host_time(mut self, ticks: u64) -> Self {
         self.host_time = Some(ticks);
         self
     }
 
-    /// The audio of each input bus.
+    /// Sets the audio of each input bus.
+    ///
+    /// See [`Process`] for an example.
     #[must_use]
     pub fn audio_inputs(mut self, inputs: &'a [Planes<'a, f32>]) -> Self {
         self.inputs = inputs;
         self
     }
 
-    /// Where the audio of each output bus goes.
+    /// Sets where the audio of each output bus goes.
+    ///
+    /// See [`Process`] for an example.
     #[must_use]
     pub fn audio_outputs(mut self, outputs: &'b mut [AudioBufferMut<'c>]) -> Self {
         self.outputs = Some(outputs);
         self
     }
 
-    /// The tempo and the position in the music, for a unit that asks.
+    /// Sets the tempo and the position in the music, for a unit that asks.
+    ///
+    /// See [`Process`] for an example.
     #[must_use]
     pub fn musical_context(mut self, context: MusicalContext) -> Self {
         self.musical_context = Some(context);
         self
     }
 
-    /// The state of the host's transport, for a unit that asks.
+    /// Sets the state of the host's transport, for a unit that asks.
+    ///
+    /// See [`Process`] for an example.
     #[must_use]
     pub fn transport_state(mut self, state: TransportState) -> Self {
         self.transport_state = Some(state);
         self
     }
 
-    /// What happens during the block. An [`Event::Midi`] is an error for a unit that takes no MIDI.
+    /// Sets what happens during the block: parameter changes and MIDI.
+    ///
+    /// An [`Event::Midi`] is an error for a unit that takes no MIDI.
+    ///
+    /// See [the crate page](crate#examples) for an example.
     #[must_use]
     pub fn in_events(mut self, events: Events<'a, Event>) -> Self {
         self.in_events = Some(events);
         self
     }
 
-    /// Where the MIDI the unit sends goes. Without it, that MIDI is dropped.
+    /// Sets where the MIDI the unit sends goes. Without it, that MIDI is dropped.
+    ///
+    /// See [the crate page](crate#examples) for an example.
     #[must_use]
     pub fn out_events(mut self, events: &'b mut OutEvents) -> Self {
         self.out_events = Some(events);
@@ -167,7 +245,8 @@ impl<'a, 'b, 'c> Process<'a, 'b, 'c> {
     }
 }
 
-/// What a render call needs, made on the main thread by an activation and dropped there when it ends.
+/// What a render call needs, made on the main thread by an activation and dropped there when it
+/// ends.
 pub(crate) struct Rendering {
     unit: Retained<AUAudioUnit>,
     render: RcBlock<Render>,
@@ -315,8 +394,8 @@ impl Rendering {
         rendered
     }
 
-    /// Hands the unit the block's events, each at its sample time. A message the unit does not take is counted; it
-    /// still gets the others.
+    /// Hands the unit the block's events, each at its sample time. A message the unit does not take
+    /// is counted; it still gets the others.
     fn schedule(&mut self, events: Events<'_, Event>, start: i64) {
         for event in events {
             let time = start.saturating_add_unsigned(event.offset.get() as u64);
@@ -432,7 +511,8 @@ impl Rendering {
     }
 }
 
-/// The place an activation's [`Rendering`] is in, shared by the plugin and its processor. The plugin empties it.
+/// The place an activation's [`Rendering`] is in, shared by the plugin and its processor. The
+/// plugin empties it.
 pub(crate) struct Slot(Mutex<Option<Rendering>>);
 
 impl Slot {
@@ -440,17 +520,35 @@ impl Slot {
         Self(Mutex::new_initialized(Some(rendering)))
     }
 
-    /// Ends the activation, waiting for a block in flight. The caller drops what it gets on the main thread.
+    /// Ends the activation, waiting for a block in flight. The caller drops what it gets on the
+    /// main thread.
     pub(crate) fn take(&self) -> Option<Rendering> {
         self.0.lock().take()
     }
 }
 
-/// The part of an active plugin that renders, for the audio thread.
+/// The part of an active plugin that renders audio, for the audio thread.
 ///
-/// It is `Send`: move it to the thread that renders. [`process`](Self::process) neither allocates, frees nor waits,
-/// beyond what the unit does itself. When the plugin is
-/// deactivated or dropped it answers [`ErrorKind::Gone`].
+/// [`Plugin::activate`] returns it. It is `Send`: move it to the thread that renders.
+/// [`process`](Self::process) neither allocates, frees nor waits, beyond what the unit does itself.
+/// When the plugin is deactivated or dropped it answers [`ErrorKind::Gone`].
+///
+/// # Examples
+///
+/// Rendering a block, and playing silence when the plugin is gone:
+///
+/// ```no_run
+/// use tutti_au::{ErrorKind, Process, Processor};
+///
+/// fn callback(processor: &mut Processor, block: Process<'_, '_, '_>) -> bool {
+///     match processor.process(block) {
+///         Ok(()) => true,
+///         // The main thread is deactivating the plugin: not a failure.
+///         Err(error) if matches!(error.kind(), ErrorKind::Busy | ErrorKind::Gone) => false,
+///         Err(_) => false, // count it, and tell the main thread; do not log here
+///     }
+/// }
+/// ```
 pub struct Processor {
     slot: Arc<Slot>,
     _control: ControlDrop<Processor>,
@@ -486,23 +584,26 @@ impl Processor {
         call(rendering)
     }
 
-    /// Renders one block: every output bus that has channels, in order. A block without any still gives the unit its
-    /// events and its time.
+    /// Renders one block: every output bus that has channels, in order.
     ///
-    /// Unless the unit [renders offline](Plugin::set_rendering_offline), it runs inside a
-    /// [`RealtimeScope`].
+    /// A block without any output still gives the unit its events and its time. Unless the unit
+    /// [renders offline](Plugin::set_rendering_offline), it runs inside a [`RealtimeScope`] (the
+    /// mark that says this thread is in real-time code).
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidInput`] for a block that does not fit the plugin's buses or the activation; the unit
-    ///   is not called.
+    /// - [`ErrorKind::InvalidInput`] for a block that does not fit the plugin's buses or the
+    ///   activation; the unit is not called.
     /// - [`ErrorKind::Refused`] with the unit's status when it did not render.
     /// - [`ErrorKind::Malformed`] when the unit answered with a buffer shorter than the block.
     /// - [`ErrorKind::Invalidated`] when the unit's own process ended. The plugin then has
-    ///   [`Notices::INVALIDATED`], and the host's [`with_notify`](crate::Host::with_notify) call runs.
+    ///   [`Notices::INVALIDATED`], and the host's [`with_notify`](crate::Host::with_notify) call
+    ///   runs.
     /// - [`ErrorKind::Busy`] and [`ErrorKind::Gone`] when the plugin is being or was deactivated.
     ///
-    /// What the outputs hold after an error is not stated.
+    /// What the outputs contain after an error is not stated.
+    ///
+    /// See [`Processor`] for an example.
     pub fn process(&mut self, mut process: Process<'_, '_, '_>) -> Result<(), Error> {
         // First of all, so that a block that fails leaves no events of the one before.
         if let Some(out) = &mut process.out_events {
@@ -511,8 +612,9 @@ impl Processor {
         self.with(|rendering| rendering.render(process))
     }
 
-    /// The MIDI messages the unit did not take in this activation; none once it ended. The rest of their blocks was
-    /// done.
+    /// Returns how many MIDI messages the unit did not take in this activation.
+    ///
+    /// The rest of their blocks was done. Returns none once the activation ended.
     #[must_use]
     pub fn midi_lost(&self) -> Losses {
         let slot = self.slot.0.try_lock();
@@ -520,15 +622,30 @@ impl Processor {
             .unwrap_or(Losses::ZERO)
     }
 
-    /// Clears what the unit remembers of the audio before: delay lines, filters, ringing notes. Call it where the
-    /// input jumps, as when the transport is moved.
+    /// Clears what the unit remembers of the audio before: echoes, filters and ringing notes.
     ///
-    /// Apple does not say what a unit may do here, and one in a process of its own is asked across it: it may take
-    /// longer than a block.
+    /// Call it where the input jumps, as when the transport is moved.
+    ///
+    /// Apple does not say what a unit may do here, and one in a process of its own is asked across
+    /// processes: it may take longer than a block.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Busy`] and [`ErrorKind::Gone`], as for [`process`](Self::process).
+    /// Returns [`ErrorKind::Busy`] or [`ErrorKind::Gone`], as [`process`](Self::process) does.
+    ///
+    /// # Examples
+    ///
+    /// After the playhead jumps:
+    ///
+    /// ```no_run
+    /// use tutti_au::Processor;
+    ///
+    /// fn jumped(processor: &mut Processor) -> Result<(), tutti_au::Error> {
+    ///     processor.reset()?; // no echo of the old position
+    ///     println!("messages refused so far: {:?}", processor.midi_lost());
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn reset(&mut self) -> Result<(), Error> {
         self.with(|rendering| {
             let _realtime = (!rendering.offline).then(RealtimeScope::enter);

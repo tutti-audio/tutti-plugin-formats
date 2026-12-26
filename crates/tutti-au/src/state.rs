@@ -19,7 +19,9 @@ use crate::v2::V2;
 type Dictionary = NSDictionary<NSString, AnyObject>;
 
 impl<S: State> Plugin<S> {
-    /// The parameters, in the order of the unit's tree.
+    /// Returns the parameters, in the order of the unit's tree.
+    ///
+    /// See [`Parameter`] for an example.
     #[must_use]
     pub fn parameters(&self) -> Vec<Parameter> {
         let mut list = Vec::new();
@@ -33,8 +35,21 @@ impl<S: State> Plugin<S> {
         list
     }
 
-    /// Up to `count` parameters that say most about the plugin, the most important first, for a small control
-    /// surface.
+    /// Returns up to `count` parameters that say most about the plugin, the most important first.
+    ///
+    /// Use them for a control surface with only a few knobs.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_au::Plugin;
+    ///
+    /// fn eight_knobs(plugin: &Plugin) {
+    ///     for address in plugin.parameters_for_overview(8) {
+    ///         println!("{address}");
+    ///     }
+    /// }
+    /// ```
     #[must_use]
     pub fn parameters_for_overview(&self, count: usize) -> Vec<ParameterAddress> {
         let count = isize::try_from(count).unwrap_or(isize::MAX);
@@ -48,23 +63,44 @@ impl<S: State> Plugin<S> {
             .collect()
     }
 
-    /// The state to save in a document (`fullStateForDocument`), as a binary property list.
+    /// Returns the state to save in a project (`fullStateForDocument`), as a binary property list.
+    ///
+    /// The *state* is all of the plugin's settings. A *property list* is Apple's format for
+    /// structured data.
+    ///
+    /// # Examples
+    ///
+    /// Saving a plugin's settings and putting them back:
+    ///
+    /// ```no_run
+    /// use tutti_au::Plugin;
+    ///
+    /// fn round_trip(plugin: &mut Plugin) -> Result<(), tutti_au::Error> {
+    ///     let saved: Vec<u8> = plugin.full_state_for_document()?;
+    ///     // ... write `saved` into your project file, and read it back ...
+    ///     plugin.set_full_state_for_document(&saved)
+    /// }
+    /// ```
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Malformed`] when the unit gives no state, or one that is no property list.
+    /// Returns an error of kind [`ErrorKind::Malformed`] if the unit gives no state, or one that is
+    /// no property list.
     pub fn full_state_for_document(&self) -> Result<Vec<u8>, Error> {
         // SAFETY: as in `parameters`.
         autoreleasepool(|_| to_bytes(unsafe { self.unit().fullStateForDocument() }))
     }
 
-    /// Restores a state that [`full_state_for_document`](Self::full_state_for_document) gave.
+    /// Restores a state that [`full_state_for_document`](Self::full_state_for_document) returned.
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidInput`] when the bytes are no property list of a dictionary; the unit is not asked.
-    /// - [`ErrorKind::Refused`] with the status of a version 2 unit that did not take the state. A version 3 unit
-    ///   has no way to say so.
+    /// - [`ErrorKind::InvalidInput`] when the bytes are no property list of a dictionary; the unit
+    ///   is not asked.
+    /// - [`ErrorKind::Refused`] with the status of a version 2 unit that did not take the state. A
+    ///   version 3 unit has no way to say so.
+    ///
+    /// See [`full_state_for_document`](Self::full_state_for_document) for an example.
     pub fn set_full_state_for_document(&mut self, state: &[u8]) -> Result<(), Error> {
         autoreleasepool(|_| {
             let state = from_bytes(state)?;
@@ -80,22 +116,42 @@ impl<S: State> Plugin<S> {
         })
     }
 
-    /// The state to save as a preset (`fullState`), as a binary property list: what an `.aupreset` file holds.
+    /// Returns the state to save as a preset (`fullState`), as a binary property list.
+    ///
+    /// It is what an `.aupreset` file contains.
     ///
     /// # Errors
     ///
-    /// As for [`full_state_for_document`](Self::full_state_for_document).
+    /// The same as [`full_state_for_document`](Self::full_state_for_document).
+    ///
+    /// # Examples
+    ///
+    /// Writing an `.aupreset` file and loading it again:
+    ///
+    /// ```no_run
+    /// use tutti_au::Plugin;
+    ///
+    /// fn preset_file(plugin: &mut Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    ///     std::fs::write("mine.aupreset", plugin.full_state()?)?;
+    ///     plugin.set_full_state(&std::fs::read("mine.aupreset")?)?;
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn full_state(&self) -> Result<Vec<u8>, Error> {
         // SAFETY: as in `parameters`.
         autoreleasepool(|_| to_bytes(unsafe { self.unit().fullState() }))
     }
 
-    /// Restores the state of a preset: what [`full_state`](Self::full_state) gave, or the contents of an
-    /// `.aupreset` file, binary or XML.
+    /// Restores the state of a preset.
+    ///
+    /// It takes what [`full_state`](Self::full_state) returned, or the contents of an `.aupreset`
+    /// file, binary or XML.
     ///
     /// # Errors
     ///
-    /// As for [`set_full_state_for_document`](Self::set_full_state_for_document).
+    /// The same as [`set_full_state_for_document`](Self::set_full_state_for_document).
+    ///
+    /// See [`full_state`](Self::full_state) for an example.
     pub fn set_full_state(&mut self, state: &[u8]) -> Result<(), Error> {
         autoreleasepool(|_| {
             let state = from_bytes(state)?;
@@ -111,7 +167,9 @@ impl<S: State> Plugin<S> {
         })
     }
 
-    /// The presets that came with the unit.
+    /// Returns the presets that came with the unit.
+    ///
+    /// See [`set_current_preset`](Self::set_current_preset) for an example.
     #[must_use]
     pub fn factory_presets(&self) -> Vec<Preset> {
         // SAFETY: as in `parameters`.
@@ -120,15 +178,17 @@ impl<S: State> Plugin<S> {
             .unwrap_or_default()
     }
 
-    /// Whether the unit keeps presets of the user's itself; the system lets no version 2 unit do so. One that does not
-    /// still has a [`full_state`](Self::full_state), which the host can keep in a file.
+    /// Returns `true` if the unit keeps the user's presets itself.
+    ///
+    /// The system lets no version 2 unit do so. One that does not still has a
+    /// [`full_state`](Self::full_state), which the host can keep in a file.
     #[must_use]
     pub fn supports_user_presets(&self) -> bool {
         // SAFETY: as in `parameters`.
         unsafe { self.unit().supportsUserPresets() }
     }
 
-    /// The user's presets.
+    /// Returns the user's presets.
     #[must_use]
     pub fn user_presets(&self) -> Vec<Preset> {
         // SAFETY: as in `parameters`. The unit's own code answers, and may answer nil.
@@ -139,12 +199,32 @@ impl<S: State> Plugin<S> {
             .unwrap_or_default()
     }
 
-    /// Saves the current state as a user's preset and gives it as it was saved: the unit may number it anew.
-    /// One of the same name is overwritten, unless the unit saves its presets in its own way.
+    /// Saves the current state as a user's preset, and returns it as it was saved.
+    ///
+    /// The unit may give it a new number. One of the same name is overwritten, unless the unit
+    /// saves its presets in its own way.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when it was not saved.
+    /// Returns an error of kind [`ErrorKind::Refused`] if it was not saved.
+    ///
+    /// # Examples
+    ///
+    /// Saving a preset, reading its state and deleting it:
+    ///
+    /// ```no_run
+    /// use tutti_au::{Plugin, Preset};
+    ///
+    /// fn try_preset(plugin: &mut Plugin) -> Result<(), tutti_au::Error> {
+    ///     if plugin.supports_user_presets() {
+    ///         let saved = plugin.save_user_preset(&Preset::user("Slapback"))?;
+    ///         let state = plugin.preset_state(&saved)?; // the preset is not made current
+    ///         println!("{}: {} bytes", saved.name, state.len());
+    ///         plugin.delete_user_preset(&saved)?;
+    ///     }
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn save_user_preset(&mut self, preset: &Preset) -> Result<Preset, Error> {
         let preset = preset.to_apple();
         // SAFETY: a call on the main thread, with an object of its own.
@@ -157,18 +237,24 @@ impl<S: State> Plugin<S> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when it was not deleted.
+    /// Returns an error of kind [`ErrorKind::Refused`] if it was not deleted.
+    ///
+    /// See [`save_user_preset`](Self::save_user_preset) for an example.
     pub fn delete_user_preset(&mut self, preset: &Preset) -> Result<(), Error> {
         // SAFETY: as in `save_user_preset`.
         unsafe { self.unit().deleteUserPreset_error(&preset.to_apple()) }
             .map_err(|error| Error::from_ns_error("delete the user preset", &error))
     }
 
-    /// The state in a user's preset, without making it current, for [`set_full_state`](Self::set_full_state).
+    /// Returns the state in a user's preset, without making it current.
+    ///
+    /// Give it to [`set_full_state`](Self::set_full_state) to apply it.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the preset cannot be read.
+    /// Returns an error of kind [`ErrorKind::Refused`] if the preset cannot be read.
+    ///
+    /// See [`save_user_preset`](Self::save_user_preset) for an example.
     pub fn preset_state(&self, preset: &Preset) -> Result<Vec<u8>, Error> {
         autoreleasepool(|_| {
             // SAFETY: as in `save_user_preset`.
@@ -178,7 +264,9 @@ impl<S: State> Plugin<S> {
         })
     }
 
-    /// The preset that was set last. The unit may have been changed since: Apple does not say so here.
+    /// Returns the preset that was set last.
+    ///
+    /// The unit may have been changed since: Apple does not say so here.
     #[must_use]
     pub fn current_preset(&self) -> Option<Preset> {
         // SAFETY: as in `parameters`.
@@ -189,8 +277,25 @@ impl<S: State> Plugin<S> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] with the status of a version 2 unit that did not take it, or when its user's preset
-    /// cannot be read. A version 3 unit has no way to say so.
+    /// Returns an error of kind [`ErrorKind::Refused`], with the status of a version 2 unit that
+    /// did not take it, or when its user's preset cannot be read. A version 3 unit has no way to
+    /// say so.
+    ///
+    /// # Examples
+    ///
+    /// Loading the first preset that came with the unit:
+    ///
+    /// ```no_run
+    /// use tutti_au::Plugin;
+    ///
+    /// fn first_preset(plugin: &mut Plugin) -> Result<(), tutti_au::Error> {
+    ///     if let Some(preset) = plugin.factory_presets().first() {
+    ///         plugin.set_current_preset(preset)?;
+    ///         assert!(!preset.is_user());
+    ///     }
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn set_current_preset(&mut self, preset: &Preset) -> Result<(), Error> {
         self.mark_used();
         match V2::new(self.unit()) {

@@ -1,5 +1,5 @@
-//! What a version 2 unit can only be asked directly. Everywhere else the system's bridge makes it look like a
-//! version 3 unit.
+//! What a version 2 unit can only be asked directly. Everywhere else the system's bridge makes it
+//! look like a version 3 unit.
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -28,8 +28,8 @@ pub(crate) struct V2 {
     _bridge: Retained<AUAudioUnitV2Bridge>,
 }
 
-/// The scope, the element and the number of a parameter, as the bridge puts them in an address: three bits, 29 bits and
-/// 32 bits. No header of Apple's says so.
+/// The scope, the element and the number of a parameter, as the bridge puts them in an address:
+/// three bits, 29 bits and 32 bits. No header of Apple's says so.
 fn parameter_of(address: ParameterAddress) -> (u32, u32, u32) {
     let address = address.get();
     let high = (address >> 32) as u32;
@@ -101,8 +101,8 @@ impl V2 {
         Ok(())
     }
 
-    /// Tells the system that any parameter may have changed, which the host does after it sets a state or a preset.
-    /// The system passes it on from a thread of its own, after this returns.
+    /// Tells the system that any parameter may have changed, which the host does after it sets a
+    /// state or a preset. The system passes it on from a thread of its own, after this returns.
     fn notify_every_parameter(&self) {
         let any = AudioUnitParameter {
             mAudioUnit: self.handle,

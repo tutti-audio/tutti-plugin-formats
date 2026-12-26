@@ -1,35 +1,60 @@
 # tutti-au
 
-A safe Rust binding to Audio Units, versions 2 and 3, for **hosts** on macOS: list the units the system knows, make a
-plugin, set its buses, activate it and render blocks of audio, MIDI and parameter changes, and read what the plugin tells
-its host. Both versions are used through Apple's `AUAudioUnit`. On other systems the crate is empty.
+[![CI](https://github.com/tutti-audio/tutti-plugin-formats/actions/workflows/ci.yml/badge.svg)](https://github.com/tutti-audio/tutti-plugin-formats/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/Cargo.toml)
+
+Load and play Apple's Audio Unit plugins from a Rust program on macOS.
+
+A plugin is an instrument or an effect that runs inside another program, the host. With this crate
+your program can be that host:
+
+- list the Audio Units of the Mac, of versions 2 and 3
+- load one, send it audio, notes and parameter changes, and get audio back
+- show the plugin's own window
+- save its settings and load them again
 
 Audio Units is Apple's plugin format; Apple does not make or endorse this crate.
 
-It follows `tutti-clap`'s design: the plugin's lifecycle is a typestate (`Inactive`, `Active`), activation splits it into
-a main-thread `Plugin` and a real-time `Processor`, a call a state or thread forbids does not compile or is refused with
-a named error, and the binding holds no policy: it starts no thread and opens no audio device.
+To host CLAP and VST 3 plugins as well through one API, use
+[tutti-plugin](https://github.com/tutti-audio/tutti-plugin), which is built on top of this crate.
 
-```rust,ignore
+## Example
+
+The crate is not on crates.io yet, so depend on it from git:
+
+```toml
+[dependencies]
+tutti-au = { git = "https://github.com/tutti-audio/tutti-plugin-formats" }
+```
+
+To stay on one version of the code, add `rev = "<a commit of main>"`. The repository's
+[README](https://github.com/tutti-audio/tutti-plugin-formats#installing) says more.
+
+This lists the units of the Mac:
+
+```rust,no_run
 use tutti_au::Component;
 
-for component in Component::all() {
-    println!("{} {}", component.id(), component.name());
+fn main() {
+    for component in Component::all() {
+        let name = component.name().unwrap_or_default();
+        println!("{}  {name}", component.id());
+    }
 }
 ```
 
-A unit is made in the system's own time: `Component::instantiate` returns at once, and the plugin is there after the main
-thread's run loop has turned. The crate documentation has a whole first host, the threads each type belongs to and what
-is not offered. See `examples/au_list_plugins.rs`, `examples/au_offline_render.rs` and `examples/au_open_view.rs`.
+The crate documentation (`cargo doc --open -p tutti-au`) shows how to load one and play audio
+through it. The [`examples`](examples) folder renders a sine wave through a unit
+(`au_offline_render`) and opens a unit's window (`au_open_view`).
 
-Not yet on crates.io: depend on the repository by commit, with Rust 1.100 or newer (edition 2024); see "Installing" in
-the [repository README](https://github.com/tutti-audio/tutti-plugin-formats#installing).
+## Good to know
 
-A version 2 unit runs in your app's process: the binding makes every call checkable from safe Rust, but cannot make a
-plugin's own code safe. A version 3 unit usually runs in a process of its own; the system
-decides, and `Plugin::is_loaded_in_process` tells.
-
-One Cargo feature, off by default: `serde` (the plain data types).
+- On other systems the crate is empty.
+- Loading a plugin runs its code. A version 2 unit runs in your program's process, so load only
+  plugins you trust. A version 3 unit usually runs in a process of its own.
+- The `serde` feature (off by default) lets you save the crate's plain data types.
+- Needs Rust 1.100 or newer.
 
 Part of [tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats).
 

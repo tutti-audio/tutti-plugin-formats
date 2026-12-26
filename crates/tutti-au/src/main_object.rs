@@ -6,8 +6,9 @@ use objc2::Message;
 use objc2::rc::Retained;
 use tutti_rt_main_thread::MainThreadMarker;
 
-/// An object on its way from the thread that made it to the main thread, which alone may use it and release it.
-/// When it never gets there, because nobody waits for it any more, `release` leaves it to the main queue.
+/// An object on its way from the thread that made it to the main thread, which alone may use it and
+/// release it. When it never gets there, because nobody waits for it any more, `release` leaves it
+/// to the main queue.
 pub(crate) struct MainObject<T: Message + 'static> {
     object: Option<Retained<T>>,
     release: fn(Retained<T>),
@@ -50,7 +51,8 @@ impl<T: Message + 'static> Drop for MainObject<T> {
     }
 }
 
-/// Releases an object on the main thread: here when this is that thread, else through the main queue.
+/// Releases an object on the main thread: here when this is that thread, else through the main
+/// queue.
 fn release_soon<T: Message + 'static>(object: Retained<T>) {
     if MainThreadMarker::new().is_none() {
         let object = OnMainQueue(object);
@@ -58,12 +60,14 @@ fn release_soon<T: Message + 'static>(object: Retained<T>) {
     }
 }
 
-/// How long the main queue waits before it releases an object, for the last events of a version 2 unit.
+/// How long the main queue waits before it releases an object, for the last events of a version 2
+/// unit.
 ///
-/// The system passes the unit's parameter events to its bridge from a thread of its own, a few milliseconds after
-/// they were sent, and crashes when the bridge is being freed then: at every second release or so when an event was
-/// sent just before, and never in some 1700 when 10 ms or more had passed (macOS 26.6). A unit may send one at any
-/// time, and nothing says when the last one has arrived. This leaves room for a busy machine.
+/// The system passes the unit's parameter events to its bridge from a thread of its own, a few
+/// milliseconds after they were sent, and crashes when the bridge is being freed then: at every
+/// second release or so when an event was sent just before, and never in some 1700 when 10 ms or
+/// more had passed (macOS 26.6). A unit may send one at any time, and nothing says when the last
+/// one has arrived. This leaves room for a busy machine.
 const LAST_EVENTS: Duration = Duration::from_millis(250);
 
 /// Leaves a unit to the main queue, which releases it once the unit's last events have arrived.

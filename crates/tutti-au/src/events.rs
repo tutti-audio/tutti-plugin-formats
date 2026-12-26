@@ -4,22 +4,36 @@ use tutti_events::{Events, Timed};
 use tutti_ump::Ump;
 use tutti_units::{Losses, Samples};
 
-/// The address of a parameter (`AUParameterAddress`), by which a unit is told of a change.
+/// The number that names a parameter in a change sent to a unit (`AUParameterAddress`).
 ///
-/// Apple does not promise that a unit keeps a parameter's address from one version to the next, so a host saves a
-/// parameter's [key path](crate::Parameter::key_path) and looks the address up.
+/// Apple does not promise that a unit keeps a parameter's address from one version to the next. So
+/// save a parameter's [key path](crate::Parameter::key_path) and look the address up.
+///
+/// # Examples
+///
+/// `Display` writes the address in hexadecimal:
+///
+/// ```
+/// use tutti_au::ParameterAddress;
+///
+/// let address = ParameterAddress::new(11);
+/// assert_eq!(address.get(), 11);
+/// assert_eq!(address.to_string(), "0xb");
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ParameterAddress(u64);
 
 impl ParameterAddress {
-    /// The address with Apple's number.
+    /// Creates the address with Apple's number.
+    ///
+    /// See [`ParameterAddress`] for an example.
     #[must_use]
     pub const fn new(address: u64) -> Self {
         Self(address)
     }
 
-    /// Apple's number.
+    /// Returns Apple's number.
     #[must_use]
     pub const fn get(self) -> u64 {
         self.0
@@ -38,7 +52,25 @@ impl fmt::Debug for ParameterAddress {
     }
 }
 
-/// What a unit is told at a frame of a block.
+/// Something that happens to a unit at one frame of a block.
+///
+/// # Examples
+///
+/// A parameter change 100 frames into a block:
+///
+/// ```
+/// use tutti_au::tutti_events::Timed;
+/// use tutti_au::tutti_units::Samples;
+/// use tutti_au::{Event, ParameterAddress, ParameterEvent};
+///
+/// let change = ParameterEvent {
+///     address: ParameterAddress::new(0),
+///     value: 50.0,
+///     ramp: Samples::ZERO, // at once
+/// };
+/// let event = Timed::new(Samples::new(100), Event::from(change));
+/// assert_eq!(event.offset.get(), 100);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -55,23 +87,39 @@ pub enum Event {
 pub struct ParameterEvent {
     /// The parameter.
     pub address: ParameterAddress,
-    /// Its new value, in the parameter's own range; at the end of the ramp, if there is one.
+    /// Its new value, in the parameter's own range. With a ramp, it is the value at the ramp's end.
     pub value: f32,
-    /// How long the parameter takes to get there, which may be past the end of the block; zero for at once. A
-    /// parameter without [`CAN_RAMP`](crate::ParameterFlags::CAN_RAMP) ignores a change that has a ramp.
+    /// How long the parameter takes to get there; zero for at once.
+    ///
+    /// The ramp may go past the end of the block. A parameter without
+    /// [`CAN_RAMP`](crate::ParameterFlags::CAN_RAMP) ignores a change that has a ramp.
     pub ramp: Samples,
 }
 
-/// A MIDI message to or from a unit.
+/// A MIDI message to or from a unit, such as a note.
 ///
-/// The system translates between MIDI 1.0 and 2.0: a unit gets the protocol it asks for, whichever is sent, and
-/// what a unit sends always arrives as MIDI 2.0.
+/// The system translates between MIDI 1.0 and 2.0. A unit gets the protocol it asks for, whichever
+/// is sent, and what a unit sends always arrives as MIDI 2.0.
+///
+/// # Examples
+///
+/// The default message on the first cable:
+///
+/// ```
+/// use tutti_au::{Event, MidiEvent};
+///
+/// let message = MidiEvent::default();
+/// assert_eq!(message.cable, 0);
+/// assert_eq!(Event::from(message), Event::Midi(message));
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MidiEvent {
-    /// The virtual cable.
+    /// The virtual cable: one of the separate MIDI connections a unit can have, counted from 0.
     pub cable: u8,
-    /// The message. A System Exclusive message longer than a packet is sent as several, in order.
+    /// The message, as a Universal MIDI Packet.
+    ///
+    /// A System Exclusive message longer than a packet is sent as several, in order.
     pub packet: Ump,
 }
 
@@ -87,9 +135,24 @@ impl From<MidiEvent> for Event {
     }
 }
 
-/// The MIDI a unit sent during one block, in memory allocated once.
+/// The MIDI a unit sent during one block.
 ///
+/// Its memory is allocated once, so it can be used on the audio thread. Give it to
+/// [`Process::out_events`](crate::Process::out_events);
 /// [`Processor::process`](crate::Processor::process) empties it and fills it again.
+///
+/// # Examples
+///
+/// Before any block it is empty:
+///
+/// ```
+/// use tutti_au::OutEvents;
+/// use tutti_au::tutti_units::Losses;
+///
+/// let out = OutEvents::with_capacity(64);
+/// assert!(out.events().is_empty());
+/// assert_eq!(out.losses(), Losses::ZERO);
+/// ```
 pub struct OutEvents {
     items: Vec<Timed<MidiEvent>>,
     capacity: usize,
@@ -98,7 +161,9 @@ pub struct OutEvents {
 }
 
 impl OutEvents {
-    /// Room for `capacity` events in a block.
+    /// Creates a list with room for `capacity` events in a block.
+    ///
+    /// See [`OutEvents`] for an example.
     #[must_use]
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
@@ -109,15 +174,17 @@ impl OutEvents {
         }
     }
 
-    /// The events of the last block, in the order of their frames.
+    /// Returns the events of the last block, in the order of their frames.
     #[must_use]
     pub fn events(&self) -> Events<'_, MidiEvent> {
         // `push` keeps them sorted and inside the block, so the list is always one.
         Events::new(&self.items, self.frames).unwrap_or_default()
     }
 
-    /// How many events were lost since the list was made, for lack of room or because their time was in another
-    /// block. The unit is told of each.
+    /// Returns how many events were lost since the list was made.
+    ///
+    /// An event is lost when the list is full, or when its time is outside the block. The unit is
+    /// told of each.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.losses
@@ -128,7 +195,8 @@ impl OutEvents {
         self.frames = frames;
     }
 
-    /// Adds an event behind those of the same frame. A unit may send them in any order: Apple states none.
+    /// Adds an event behind those of the same frame. A unit may send them in any order: Apple
+    /// states none.
     pub(crate) fn push(&mut self, event: Timed<MidiEvent>) -> bool {
         let fits = self.items.len() < self.capacity && event.offset < self.frames;
         if fits {

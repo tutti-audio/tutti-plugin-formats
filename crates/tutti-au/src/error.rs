@@ -6,14 +6,29 @@ use objc2_foundation::NSError;
 
 use crate::plugin::{Inactive, Plugin};
 
-/// What kind of failure an [`Error`] is, in the style of [`std::io::ErrorKind`].
+/// The kind of failure an [`Error`] is, in the style of [`std::io::ErrorKind`].
+///
+/// # Examples
+///
+/// What an audio thread might do after a failed block:
+///
+/// ```
+/// use tutti_au::ErrorKind;
+///
+/// fn must_reload(kind: ErrorKind) -> bool {
+///     kind == ErrorKind::Invalidated
+/// }
+/// assert!(must_reload(ErrorKind::Invalidated));
+/// assert!(!must_reload(ErrorKind::Busy)); // the plugin is only being deactivated
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorKind {
     /// The unit or the system answered with an error; [`Error::status`] is its code.
     Refused,
-    /// The unit's own process ended (`kAudioComponentErr_InstanceInvalidated`). Nothing brings this instance
-    /// back: drop the plugin, and instantiate it again.
+    /// The unit's own process ended (`kAudioComponentErr_InstanceInvalidated`).
+    ///
+    /// Nothing brings this instance back: drop the plugin, and instantiate it again.
     Invalidated,
     /// The plugin was deactivated: this [`Processor`](crate::Processor) renders nothing any more.
     Gone,
@@ -27,24 +42,40 @@ pub enum ErrorKind {
     Malformed,
 }
 
-/// Apple's code of a failure (`OSStatus`).
+/// Apple's number for a failure (`OSStatus`).
+///
+/// # Examples
+///
+/// A code of the Audio Unit headers has a name, any other only its number:
+///
+/// ```
+/// use tutti_au::Status;
+///
+/// assert_eq!(Status::new(-10868).name(), Some("FormatNotSupported"));
+/// assert_eq!(Status::new(-50).name(), None);
+/// assert_eq!(Status::new(-50).to_string(), "status -50");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Status(i32);
 
 impl Status {
-    /// The status with Apple's number.
+    /// Creates the status with Apple's number.
+    ///
+    /// See [`Status`] for an example.
     #[must_use]
     pub const fn new(code: i32) -> Self {
         Self(code)
     }
 
-    /// Apple's number.
+    /// Returns Apple's number.
     #[must_use]
     pub const fn get(self) -> i32 {
         self.0
     }
 
-    /// Apple's constant for the code, without its prefix; `None` for a code the Audio Unit headers do not list.
+    /// Returns Apple's name for the code, without its prefix.
+    ///
+    /// Returns `None` for a code the Audio Unit headers do not list.
     #[must_use]
     pub const fn name(self) -> Option<&'static str> {
         Some(match self.0 {
@@ -99,7 +130,30 @@ impl fmt::Display for Status {
 
 impl StdError for Status {}
 
-/// A failed call: what kind of failure, the call it was, and Apple's [`Status`] when there is one.
+/// A failed call: what kind of failure, which call, and Apple's [`Status`] when there is one.
+///
+/// `Display` writes the call and why it failed. The status is the error's
+/// [source](std::error::Error::source).
+///
+/// # Examples
+///
+/// Reporting an error with Apple's code, when it has one:
+///
+/// ```no_run
+/// use tutti_au::{Error, ErrorKind};
+///
+/// fn report(error: &Error) {
+///     match error.status() {
+///         Some(status) => eprintln!("{error}: {status}"),
+///         None => eprintln!("{error}"),
+///     }
+///     if error.kind() == ErrorKind::Invalidated {
+///         eprintln!("load the plugin again");
+///     }
+/// }
+/// ```
+///
+/// The status prints its name and its number:
 ///
 /// ```
 /// use tutti_au::{Status, ErrorKind};
@@ -138,7 +192,8 @@ impl Error {
         }
     }
 
-    /// The error of a call that answered an `NSError`, whose code is an `OSStatus` in some domains only.
+    /// The error of a call that answered an `NSError`, whose code is an `OSStatus` in some domains
+    /// only.
     pub(crate) fn from_ns_error(reason: &'static str, error: &NSError) -> Self {
         let domain = error.domain().to_string();
         let is_status =
@@ -149,13 +204,13 @@ impl Error {
         }
     }
 
-    /// What kind of failure it was.
+    /// Returns the kind of failure.
     #[must_use]
     pub const fn kind(&self) -> ErrorKind {
         self.kind
     }
 
-    /// Apple's code, when the unit or the system gave one.
+    /// Returns Apple's code, when the unit or the system gave one.
     #[must_use]
     pub const fn status(&self) -> Option<Status> {
         self.status
@@ -177,9 +232,12 @@ impl StdError for Error {
     }
 }
 
-/// An activation that did not happen: the plugin, still inactive, and why.
+/// The error of [`Plugin::activate`]: the plugin, still inactive, and why.
 ///
-/// It holds a [`Plugin`], so it is `!Send`; `?` converts it into its [`Error`], which drops the plugin.
+/// It holds a [`Plugin`], so it is not `Send`. `?` converts it into its [`Error`], which drops the
+/// plugin. To keep the plugin, take it back with [`into_parts`](Self::into_parts).
+///
+/// See [`Plugin::activate`] for an example.
 #[derive(Debug)]
 pub struct Failed {
     plugin: Plugin<Inactive>,
@@ -191,19 +249,19 @@ impl Failed {
         Self { plugin, error }
     }
 
-    /// The plugin.
+    /// Returns the plugin and drops the cause.
     #[must_use]
     pub fn into_inner(self) -> Plugin<Inactive> {
         self.plugin
     }
 
-    /// The plugin and the cause.
+    /// Returns the plugin and the cause.
     #[must_use]
     pub fn into_parts(self) -> (Plugin<Inactive>, Error) {
         (self.plugin, self.error)
     }
 
-    /// The cause.
+    /// Returns the cause.
     #[must_use]
     pub fn error(&self) -> &Error {
         &self.error

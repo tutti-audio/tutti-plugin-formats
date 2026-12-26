@@ -19,9 +19,31 @@ pub(crate) enum Direction {
     Output,
 }
 
-/// The input or output buses of a [`Plugin`](crate::Plugin) (`AUAudioUnitBusArray`).
+/// The inputs, or the outputs, of a [`Plugin`](crate::Plugin) (`AUAudioUnitBusArray`).
 ///
-/// Their number and formats change only while the plugin is [`Inactive`].
+/// A *bus* is one input or output, such as a stereo pair. Many effects have one of each; some have
+/// a second input, which controls the effect. The number of buses and their formats change only
+/// while the plugin is [`Inactive`].
+///
+/// # Examples
+///
+/// Making the first output stereo and enabling every input:
+///
+/// ```no_run
+/// use tutti_au::tutti_buffers::{ChannelCount, ChannelMap};
+/// use tutti_au::Plugin;
+///
+/// fn set_up(plugin: &Plugin) -> Result<(), tutti_au::Error> {
+///     if let Some(mut out) = plugin.output_buses().get(0) {
+///         out.set_channel_map(&ChannelMap::default_for(ChannelCount::STEREO))?;
+///         out.set_name(Some("Main"));
+///     }
+///     for mut input in plugin.input_buses().iter() {
+///         input.set_enabled(true);
+///     }
+///     Ok(())
+/// }
+/// ```
 pub struct Buses<'a, S: State = Inactive> {
     /// `None` when the unit answered nil, as one without inputs may.
     raw: Option<Retained<AUAudioUnitBusArray>>,
@@ -50,20 +72,22 @@ impl<'a, S: State> Buses<'a, S> {
         }
     }
 
-    /// How many buses there are.
+    /// Returns how many buses there are.
     #[must_use]
     pub fn len(&self) -> usize {
         // SAFETY: a property read on the main thread, as this type is `!Send`.
         self.raw.as_ref().map_or(0, |raw| unsafe { raw.count() })
     }
 
-    /// Whether there is no bus.
+    /// Returns `true` if there is no bus.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// The bus at `index`, or `None` past the last one.
+    /// Returns the bus at `index`, or `None` past the last one.
+    ///
+    /// See [`Buses`] for an example.
     #[must_use]
     pub fn get(&self, index: usize) -> Option<Bus<'a, S>> {
         let raw = self.raw.as_ref().filter(|_| index < self.len())?;
@@ -74,12 +98,12 @@ impl<'a, S: State> Buses<'a, S> {
         })
     }
 
-    /// The buses, in order.
+    /// Returns the buses, in order.
     pub fn iter(&self) -> impl Iterator<Item = Bus<'a, S>> + '_ {
         (0..self.len()).filter_map(|index| self.get(index))
     }
 
-    /// Whether the unit lets a host change how many buses there are.
+    /// Returns `true` if the unit lets a host change how many buses there are.
     #[must_use]
     pub fn is_count_changeable(&self) -> bool {
         // SAFETY: as in `len`.
@@ -92,9 +116,29 @@ impl<'a, S: State> Buses<'a, S> {
 impl Buses<'_, Inactive> {
     /// Changes how many buses there are.
     ///
+    /// Ask [`is_count_changeable`](Self::is_count_changeable) first.
+    ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the unit does not take the number, or answers that it has no list of buses.
+    /// Returns an error of kind [`ErrorKind::Refused`] if the unit does not take the number, or
+    /// answers that it has no list of buses.
+    ///
+    /// # Examples
+    ///
+    /// Giving a mixer eight inputs, if it lets us:
+    ///
+    /// ```no_run
+    /// use tutti_au::Plugin;
+    ///
+    /// fn eight_inputs(plugin: &Plugin) -> Result<(), tutti_au::Error> {
+    ///     let mut inputs = plugin.input_buses();
+    ///     if inputs.is_count_changeable() {
+    ///         inputs.set_count(8)?;
+    ///         assert_eq!(inputs.len(), 8);
+    ///     }
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn set_count(&mut self, count: usize) -> Result<(), Error> {
         let raw = self.raw.as_ref().ok_or(Error::new(
             ErrorKind::Refused,
@@ -107,6 +151,8 @@ impl Buses<'_, Inactive> {
 }
 
 /// One input or output of a [`Plugin`](crate::Plugin) (`AUAudioUnitBus`).
+///
+/// [`Buses`] has an example.
 pub struct Bus<'a, S: State = Inactive> {
     raw: Retained<AUAudioUnitBus>,
     _plugin: PhantomData<(&'a (), S, *const ())>,
@@ -123,7 +169,7 @@ impl<S: State> fmt::Debug for Bus<'_, S> {
 }
 
 impl<S: State> Bus<'_, S> {
-    /// The bus's name, if it has one.
+    /// Returns the bus's name, if it has one.
     #[must_use]
     pub fn name(&self) -> Option<String> {
         // SAFETY: a property read on the main thread, as this type is `!Send`.
@@ -131,33 +177,52 @@ impl<S: State> Bus<'_, S> {
     }
 
     /// Names the bus, for the unit to show.
+    ///
+    /// See [`Buses`] for an example.
     pub fn set_name(&mut self, name: Option<&str>) {
         // SAFETY: a property write on the main thread.
         unsafe { self.raw.setName(name.map(NSString::from_str).as_deref()) };
     }
 
-    /// Tells the unit how old the audio of an input bus is when it arrives, or how long the audio of an output bus
-    /// takes until it is heard; zero when that is not known. Apple asks a host to set it on every bus it uses.
+    /// Tells the unit how long the audio of this bus is on its way.
+    ///
+    /// For an input bus, that is how old the audio is when it arrives. For an output bus, it is how
+    /// long until the audio is heard. Give zero when that is not known. Apple asks a host to set it
+    /// on every bus it uses.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_au::tutti_units::Seconds;
+    /// use tutti_au::Plugin;
+    ///
+    /// fn tell(plugin: &Plugin) {
+    ///     for mut out in plugin.output_buses().iter() {
+    ///         out.set_context_presentation_latency(Seconds::new(0.01)); // heard 10 ms later
+    ///     }
+    /// }
+    /// ```
     pub fn set_context_presentation_latency(&mut self, latency: Seconds) {
         // SAFETY: as above.
         unsafe { self.raw.setContextPresentationLatency(latency.get()) };
     }
 
-    /// The latency the bus was told of.
+    /// Returns the latency the bus was told of.
     #[must_use]
     pub fn context_presentation_latency(&self) -> Seconds {
         // SAFETY: as in `name`.
         Seconds::new(unsafe { self.raw.contextPresentationLatency() })
     }
 
-    /// Whether the bus takes part in rendering.
+    /// Returns `true` if the bus takes part in rendering.
     #[must_use]
     pub fn is_enabled(&self) -> bool {
         // SAFETY: as in `name`.
         unsafe { self.raw.isEnabled() }
     }
 
-    /// The rate the bus runs at, or `None` when the unit gives a number that is no rate.
+    /// Returns the rate the bus runs at, or `None` when the unit gives a number that is no rate.
+    ///
     /// [`Plugin::activate`](crate::Plugin::activate) sets it.
     #[must_use]
     pub fn sample_rate(&self) -> Option<SampleRate> {
@@ -165,15 +230,18 @@ impl<S: State> Bus<'_, S> {
         SampleRate::new(unsafe { self.format().sampleRate() })
     }
 
-    /// How many channels the bus has.
+    /// Returns how many channels the bus has.
     #[must_use]
     pub fn channels(&self) -> ChannelCount {
         channel_count(&self.format())
     }
 
-    /// What each channel of the bus is. A bus that does not say, or says it in a way [`ChannelMap`] has no word
-    /// for, is [`Discrete`](ChannelMap::Discrete), except that one or two channels are mono or stereo, as Apple's
-    /// standard format defines them.
+    /// Returns what each channel of the bus is: its speaker, for instance.
+    ///
+    /// A bus that says it in a way [`ChannelMap`] has no word for is
+    /// [`Discrete`](ChannelMap::Discrete): numbered channels that feed no speaker. So is a bus that
+    /// does not say, except that one or two channels are mono or stereo, as Apple's standard format
+    /// defines them.
     #[must_use]
     pub fn channel_map(&self) -> ChannelMap {
         let format = self.format();
@@ -192,8 +260,9 @@ impl<S: State> Bus<'_, S> {
         }
     }
 
-    /// The channel maps the unit lists for this bus. An empty list says nothing: the unit may still take a map,
-    /// or refuse one.
+    /// Returns the channel maps the unit lists for this bus.
+    ///
+    /// An empty list says nothing: the unit may still take a map, or refuse one.
     #[must_use]
     pub fn supported_channel_maps(&self) -> Vec<ChannelMap> {
         // SAFETY: as in `name`.
@@ -224,8 +293,12 @@ impl Bus<'_, Inactive> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the unit does not take them on this bus, and [`ErrorKind::InvalidInput`] for a
-    /// map Apple has no layout for.
+    /// Returns an error of kind:
+    ///
+    /// - [`ErrorKind::Refused`] if the unit does not take them on this bus.
+    /// - [`ErrorKind::InvalidInput`] for a map Apple has no layout for.
+    ///
+    /// See [`Buses`] for an example.
     pub fn set_channel_map(&mut self, map: &ChannelMap) -> Result<(), Error> {
         // SAFETY: a property read.
         let rate = unsafe { self.format().sampleRate() };
@@ -233,8 +306,12 @@ impl Bus<'_, Inactive> {
         self.set_format(&format)
     }
 
-    /// Sets whether the bus takes part in rendering. Apple asks a host to enable an input bus before using it; a
-    /// unit prepares nothing for one that is not.
+    /// Sets whether the bus takes part in rendering.
+    ///
+    /// Apple asks a host to enable an input bus before using it; a unit prepares nothing for one
+    /// that is not.
+    ///
+    /// See [`Buses`] for an example.
     pub fn set_enabled(&mut self, enabled: bool) {
         // SAFETY: a property write on the main thread, with no render resources allocated.
         unsafe { self.raw.setEnabled(enabled) };

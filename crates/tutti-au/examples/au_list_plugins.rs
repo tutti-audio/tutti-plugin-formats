@@ -1,7 +1,9 @@
 //! Lists the system's Audio Units: `cargo run --example au_list_plugins`.
 //!
-//! It reads the system's registry and loads no unit. A program that was started over SSH sees only Apple's own
-//! units; one that was started in a desktop session sees the installed ones too.
+//! Each line has a unit's three codes, its version, its name and who made it. No plugin is loaded.
+//!
+//! A program that was started over SSH sees only Apple's own units; one that was started in a
+//! desktop session sees the installed ones too.
 
 fn main() {
     #[cfg(target_os = "macos")]

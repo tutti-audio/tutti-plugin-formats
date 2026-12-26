@@ -1,4 +1,5 @@
-//! The blocks a unit calls while it renders: for its input, for the host's transport, and with the MIDI it sends.
+//! The blocks a unit calls while it renders: for its input, for the host's transport, and with the
+//! MIDI it sends.
 
 use std::cell::Cell;
 use std::ffi::c_double;
@@ -41,7 +42,8 @@ pub(crate) type PullInput = dyn Fn(
 /// `AUMIDIEventListBlock`: sample time, cable, events.
 pub(crate) type MidiEventListBlock = dyn Fn(i64, u8, NonNull<MIDIEventList>) -> i32;
 
-/// `AUHostMusicalContextBlock`: tempo, time signature's top and bottom, beat, samples to the next beat, downbeat.
+/// `AUHostMusicalContextBlock`: tempo, time signature's top and bottom, beat, samples to the next
+/// beat, downbeat.
 type GetMusicalContext = dyn Fn(
     *mut c_double,
     *mut c_double,
@@ -55,7 +57,8 @@ type GetMusicalContext = dyn Fn(
 type GetTransportState =
     dyn Fn(*mut AUHostTransportStateFlags, *mut c_double, *mut c_double, *mut c_double) -> Bool;
 
-/// How far past `AUEventSampleTimeImmediate` a time may be and still be relative to the block (Apple's limit).
+/// How far past `AUEventSampleTimeImmediate` a time may be and still be relative to the block
+/// (Apple's limit).
 const IMMEDIATE_SPAN: i64 = 4096;
 
 /// What the unit may ask of the block being rendered.
@@ -72,8 +75,8 @@ pub(crate) struct Current {
 }
 
 impl Current {
-    /// The frame of the block that a pull of `frames` at `time` starts with: a unit may pull a block in parts. One
-    /// that gives no time in the block means its start.
+    /// The frame of the block that a pull of `frames` at `time` starts with: a unit may pull a
+    /// block in parts. One that gives no time in the block means its start.
     fn start_of(&self, time: &AudioTimeStamp, frames: u32) -> usize {
         if !time.mFlags.contains(AudioTimeStampFlags::SampleTimeValid) {
             return 0;
@@ -89,14 +92,17 @@ impl Current {
 
 /// What the blocks read, shared by all of them.
 pub(crate) struct HostBlocks {
-    /// The thread that is rendering, or 0. A call on any other thread is answered as one outside a render.
+    /// The thread that is rendering, or 0. A call on any other thread is answered as one outside a
+    /// render.
     rendering: AtomicUsize,
-    /// The last block rendered. Touched only by the thread in `rendering`, so its pointers are valid when read.
+    /// The last block rendered. Touched only by the thread in `rendering`, so its pointers are
+    /// valid when read.
     current: Cell<Option<Current>>,
     /// The transport changed in a block since the unit last asked. Touched as `current` is.
     transport_changed: Cell<bool>,
-    /// For each input bus, a plane per channel of the most frames a block has: what the unit gets when it brings
-    /// no buffers of its own. It may write there, so the caller's inputs are never handed out.
+    /// For each input bus, a plane per channel of the most frames a block has: what the unit gets
+    /// when it brings no buffers of its own. It may write there, so the caller's inputs are never
+    /// handed out.
     scratch: Box<[Box<[Cell<f32>]>]>,
     max_frames: usize,
 }
@@ -130,8 +136,8 @@ impl HostBlocks {
     ///
     /// # Safety
     ///
-    /// The pointers in `current` are valid for the length of the call, `out_events` is borrowed mutably for it,
-    /// and no other thread is in this function.
+    /// The pointers in `current` are valid for the length of the call, `out_events` is borrowed
+    /// mutably for it, and no other thread is in this function.
     pub(crate) unsafe fn during<R>(&self, current: Current, render: impl FnOnce() -> R) -> R {
         self.rendering
             .store(current_thread_id().get(), Ordering::Relaxed);

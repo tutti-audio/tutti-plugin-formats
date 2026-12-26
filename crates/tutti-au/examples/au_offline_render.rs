@@ -1,10 +1,13 @@
 //! Runs a sine wave through a unit without an audio device:
 //! `cargo run --example au_offline_render -- aufx dely appl [blocks]`.
 //!
-//! The three codes are those that `au_list_plugins` prints. It tells the unit that it renders offline, activates it
-//! at 48 kHz, feeds 440 Hz into every channel of every input, renders `blocks` blocks of 256 frames (200 by
-//! default) and prints the peak of the output. An instrument has no
-//! input and gets no notes here, so its peak is what it plays unprompted (often 0).
+//! The three codes are those that `au_list_plugins` prints. The program feeds a 440 Hz tone into
+//! every channel of every input, at 48 kHz, and prints the loudest sample that comes out. It
+//! renders `blocks` blocks of 256 frames (200 unless you say otherwise), as fast as it can: the
+//! unit is told that it renders offline.
+//!
+//! An instrument has no input and gets no notes here, so its peak is what it plays unprompted
+//! (often 0).
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]

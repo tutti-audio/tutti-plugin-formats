@@ -9,8 +9,8 @@ use objc2_audio_toolbox::AUAudioUnit;
 use crate::main_object::release_later;
 use crate::v2::V2;
 
-/// A unit, shared by the plugin and what may outlive it (a parameter, a view), with the app's value for
-/// [`Plugin::keep_until_destroyed`](crate::Plugin::keep_until_destroyed).
+/// A unit, shared by the plugin and what may outlive it (a parameter, a view), with the app's value
+/// for [`Plugin::keep_until_destroyed`](crate::Plugin::keep_until_destroyed).
 ///
 /// A struct that has one declares it last: what else it has may use the unit too.
 #[derive(Clone)]
