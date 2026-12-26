@@ -138,8 +138,13 @@ impl ControllerState {
         })
     }
 
-    fn destroy_content_reader(&self, reader: usize) {
+    /// Destroys the content reader the app has open, if there is one.
+    pub(crate) fn destroy_open_reader(&self) {
         const CALL: &str = "destroy a content reader";
+        let reader = self.open_reader.swap(0, Ordering::AcqRel);
+        if reader == 0 {
+            return;
+        }
         if let Ok((c, f)) = callback!(self, CALL, destroyContentReader) {
             // SAFETY: the plug-in's function with the reader it gave, destroyed once.
             let _ = self.call(CALL, || unsafe { f(c, from_raw(reader)) });
@@ -265,7 +270,7 @@ impl DocumentController {
                 "the plug-in gave no content reader",
             ));
         }
-        state.open_readers.fetch_add(1, Ordering::AcqRel);
+        state.open_reader.store(reader, Ordering::Release);
         // From here the guard destroys the reader, whatever happens.
         let mut guard = ContentReader {
             state,
@@ -273,6 +278,7 @@ impl DocumentController {
             count: 0,
             next: 0,
             _event: PhantomData,
+            _not_send: std::ptr::null(),
         };
         const COUNT: &str = "count the events of a content reader";
         let (c, f) = callback!(state, COUNT, getContentReaderEventCount)?;
@@ -432,7 +438,7 @@ impl DocumentController {
 /// when it is dropped. It borrows the [`DocumentController`], so no model call can be made while it
 /// lives. `mem::forget` of a reader leaves it open: [`edit`](DocumentController::edit),
 /// [`store`](DocumentController::store) and most other calls then return
-/// [`Busy`](crate::ErrorKind::Busy).
+/// [`Busy`](crate::ErrorKind::Busy). When the plug-in's controller is destroyed, the reader goes first.
 ///
 /// See [`DocumentController::content_reader`] for an example.
 ///
@@ -455,6 +461,8 @@ pub struct ContentReader<'c, E> {
     count: usize,
     next: usize,
     _event: PhantomData<fn() -> E>,
+    /// A raw pointer, which keeps the reader on the model thread, as the controller's own does.
+    _not_send: *const (),
 }
 
 impl<E: ContentEvent> Iterator for ContentReader<'_, E> {
@@ -503,8 +511,7 @@ impl<E: ContentEvent> std::iter::FusedIterator for ContentReader<'_, E> {}
 
 impl<E> Drop for ContentReader<'_, E> {
     fn drop(&mut self) {
-        self.state.destroy_content_reader(self.reader);
-        self.state.open_readers.fetch_sub(1, Ordering::AcqRel);
+        self.state.destroy_open_reader();
     }
 }
 

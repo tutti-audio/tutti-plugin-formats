@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use tutti_rt_metrics::SharedCounter;
-use tutti_units::{Losses, Samples};
+use tutti_units::Losses;
 use tutti_vst3_sys::Steinberg::Vst::{
     Event, IEventList, IEventListTrait, IParamValueQueue, IParamValueQueueTrait, IParameterChanges,
     IParameterChangesTrait, ParamID, ParamValue,
@@ -24,11 +24,10 @@ use crate::events::BlockCapacity;
 use crate::events::Event as PubEvent;
 use crate::events::codec::{self, Arena, Payload, PlainEvent, Refusal};
 use crate::host_state::HostState;
-use crate::param_changes::{ParamPoint, ParamQueue};
+use crate::param_changes::ParamQueue;
 use crate::parking::{Fate, retire, standing};
 use crate::process::{OutChanges, OutEvents};
 use crate::role_token::BlockOpen;
-use tutti_units::Normalized;
 
 /// The gate and the thread check every process-time object shares.
 pub(crate) struct Gate {
@@ -178,7 +177,11 @@ impl IEventListTrait for OutEventsObject {
             self.refused.add(Losses::refused(1));
             kResultFalse
         };
-        if e.is_null() || !self.gate.want_events.load(Ordering::Relaxed) {
+        if !self.gate.want_events.load(Ordering::Relaxed) {
+            // The app asked for no events, so none is lost.
+            return kResultFalse;
+        }
+        if e.is_null() {
             return refuse();
         }
         // SAFETY: admitted.
@@ -434,8 +437,7 @@ impl IParameterChangesTrait for ChangesOut {
             return std::ptr::null_mut();
         }
         if !self.gate.want_changes.load(Ordering::Relaxed) {
-            // The app gave no list for the plugin's output: the refusal is counted, not hidden.
-            self.refused.add(Losses::refused(1));
+            // The app asked for no changes, so none is lost.
             return std::ptr::null_mut();
         }
         // SAFETY: non-null and the plugin's.
@@ -771,9 +773,9 @@ impl Bundle {
         self.gate.open.set(false);
     }
 
-    /// Copies what the plugin wrote into the app's lists, without allocating: what does not fit is
-    /// counted in the lists' `losses`. Gate closed; the caller holds the role.
-    pub(crate) fn copy_out(&self, events: &mut OutEvents, changes: &mut OutChanges) {
+    /// Copies the events the plugin wrote into the app's list, without allocating: each that does not
+    /// fit is counted in the list's `losses`. Gate closed; the caller holds the role.
+    pub(crate) fn copy_events(&self, events: &mut OutEvents) {
         // SAFETY: the gate is closed and the caller holds the role.
         let state = unsafe { self.out_events.state.get() };
         events.items.clear();
@@ -786,27 +788,18 @@ impl Bundle {
         } else {
             events.losses += Losses::refused(state.items.len() as u64);
         }
-        // SAFETY: as above.
+    }
+
+    /// Copies the parameter changes the plugin wrote, as [`copy_events`](Self::copy_events) does the
+    /// events: each point that does not fit is counted.
+    pub(crate) fn copy_changes(&self, changes: &mut OutChanges) {
+        // SAFETY: the gate is closed and the caller holds the role.
         let used = unsafe { *self.out_changes.used.get() };
-        changes.used = 0;
-        for i in 0..used {
-            let q = &self.out_changes.queues[i];
-            let Some(slot) = changes.queues.get_mut(changes.used) else {
-                changes.losses += Losses::refused((used - i) as u64);
-                break;
-            };
+        changes.clear();
+        for q in &self.out_changes.queues[..used] {
             // SAFETY: as above.
             let (id, points) = unsafe { (*q.id.get(), q.points.get()) };
-            slot.0 = id;
-            slot.1.clear();
-            let room = slot.1.capacity();
-            for &(offset, value) in points.iter().take(room) {
-                if let Some(value) = Normalized::new(value) {
-                    slot.1
-                        .push(ParamPoint::new(Samples::new(offset as usize), value));
-                }
-            }
-            changes.used += 1;
+            changes.push(id, points);
         }
     }
 }

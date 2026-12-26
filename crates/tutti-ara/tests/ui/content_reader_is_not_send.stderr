@@ -1,0 +1,17 @@
+error[E0277]: `*const ()` cannot be sent between threads safely
+ --> tests/ui/content_reader_is_not_send.rs:7:19
+  |
+7 |     assert_send::<ContentReader<'static, Note>>();
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `*const ()` cannot be sent between threads safely
+  |
+  = help: within `ContentReader<'static, tutti_ara::Note>`, the trait `std::marker::Send` is not implemented for `*const ()`
+note: required because it appears within the type `ContentReader<'static, tutti_ara::Note>`
+ --> src/content/reader.rs
+  |
+  | pub struct ContentReader<'c, E> {
+  |            ^^^^^^^^^^^^^
+note: required by a bound in `assert_send`
+ --> tests/ui/content_reader_is_not_send.rs:3:19
+  |
+3 | fn assert_send<T: Send>() {}
+  |                   ^^^^ required by this bound in `assert_send`

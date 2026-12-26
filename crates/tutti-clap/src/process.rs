@@ -251,7 +251,10 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
         self
     }
 
-    /// Sets where the plugin's events go (unset: they are refused and counted).
+    /// Sets where the plugin's events go.
+    ///
+    /// Without a list, the plugin is told that the host did not take them, and they are not counted as
+    /// lost: the app did not ask for them.
     ///
     /// See the [type's example](Self#examples).
     #[must_use]
@@ -679,6 +682,7 @@ unsafe extern "C" fn in_get(
 
 struct OutList {
     host_state: *const HostState,
+    /// The app's list, or null where it asked for no events.
     events: *mut OutEvents,
     refused: *mut CounterWriter<Losses>,
     key: CookieKey,
@@ -702,6 +706,10 @@ unsafe extern "C" fn out_try_push(
     let ctx = unsafe { &*(*list).ctx.cast::<OutList>() };
     // SAFETY: the host state outlives the call.
     unsafe { &*ctx.host_state }.guarded(false, || {
+        if ctx.events.is_null() {
+            // The app asked for no events, so none is lost.
+            return false;
+        }
         // SAFETY: the plugin passes a live event for the call; the list and the counter are the ones
         // borrowed exclusively for that call, and `try_push` is `[audio-thread]`, so no other thread
         // touches them.
@@ -1143,18 +1151,16 @@ unsafe fn call_plugin<F: Float>(
     let scratch = &mut state.scratch;
     let in_list = InList::new(&activation.host_state, &scratch.events);
     let in_c = in_list.as_clap();
-    let mut fallback;
-    let out = match process.out_events.as_deref_mut() {
-        Some(out) => out,
-        None => {
-            fallback = OutEvents::with_capacity(EventCapacity::new(0, 0));
-            &mut fallback
-        }
-    };
-    out.begin(n as u32);
+    let out = process
+        .out_events
+        .as_deref_mut()
+        .map_or(ptr::null_mut(), |out| {
+            out.begin(n as u32);
+            ptr::from_mut(out)
+        });
     let out_list = OutList {
         host_state: ptr::from_ref(&*activation.host_state),
-        events: ptr::from_mut(out),
+        events: out,
         refused: ptr::from_mut(&mut state.refused),
         key,
     };

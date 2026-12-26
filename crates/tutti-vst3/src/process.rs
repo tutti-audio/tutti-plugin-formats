@@ -3,7 +3,7 @@ use std::fmt;
 use tutti_buffers::Float;
 use tutti_buffers::MaxBlock;
 use tutti_events::{Events, Timed};
-use tutti_units::{Frame, Losses, SampleRate, Samples};
+use tutti_units::{Frame, Losses, Normalized, SampleRate, Samples};
 
 use crate::audio_buffer::{AudioBufferMut, AudioInput};
 use crate::events::codec::{Arena, Payload, PlainEvent};
@@ -253,7 +253,10 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
         self
     }
 
-    /// Sets the list that the plugin's output events go into. See [`Process`] for an example.
+    /// Sets the list that the plugin's output events go into.
+    ///
+    /// Without one, the events the plugin writes are refused and not counted as lost: the app did not ask
+    /// for them. See [`Process`] for an example.
     #[must_use]
     pub fn out_events(mut self, out: &'b mut OutEvents) -> Self {
         self.out_events = Some(out);
@@ -269,13 +272,8 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
 
     /// Sets the list that the plugin's output parameter changes go into.
     ///
-    /// Without one, the changes the plugin writes are dropped. See [`Process`] for an example.
-    ///
-    /// # Current implementation
-    ///
-    /// The dropped changes are also counted in
-    /// [`ProcessorCounts::changes_lost`](crate::ProcessorCounts::changes_lost), as if there had been
-    /// no room for them. This may change: do not rely on it.
+    /// Without one, the changes the plugin writes are refused and not counted as lost: the app did not
+    /// ask for them. See [`Process`] for an example.
     #[must_use]
     pub fn out_changes(mut self, out: &'b mut OutChanges) -> Self {
         self.out_changes = Some(out);
@@ -527,12 +525,29 @@ impl OutChanges {
         self.used = 0;
     }
 
-    /// Returns how many parameters the list had no room for, in all blocks so far.
-    ///
-    /// # Current implementation
-    ///
-    /// Only whole parameters are counted. Points past the room of one parameter
-    /// ([`ChangeCapacity::points`]) are dropped without being counted. This may change.
+    /// Adds the points of parameter `id`, which is not in the list yet, without allocating: each one there
+    /// is no room for is counted.
+    pub(crate) fn push(&mut self, id: u32, points: &[(i32, f64)]) {
+        let Some(slot) = self.queues.get_mut(self.used) else {
+            self.losses += Losses::refused(points.len() as u64);
+            return;
+        };
+        let taken = points.len().min(slot.1.capacity());
+        self.losses += Losses::refused((points.len() - taken) as u64);
+        slot.0 = id;
+        slot.1.clear();
+        // The plugin's list took no value outside 0 to 1.
+        slot.1
+            .extend(points[..taken].iter().filter_map(|&(offset, value)| {
+                let value = Normalized::new(value)?;
+                Some(ParamPoint::new(Samples::new(offset as usize), value))
+            }));
+        self.used += 1;
+    }
+
+    /// Returns how many points the list had no room for, in all blocks so far: those past the room of
+    /// one parameter ([`ChangeCapacity::points`]), and all those of a parameter past
+    /// [`ChangeCapacity::queues`].
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.losses
@@ -595,5 +610,27 @@ impl fmt::Debug for OutChanges {
         f.debug_struct("OutChanges")
             .field("len", &self.used)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod out_changes_tests {
+    use super::*;
+
+    /// Room for one parameter of two points: the third point is a loss, and so are all of the next
+    /// parameter's.
+    #[test]
+    fn every_point_without_room_is_counted() {
+        let mut out = OutChanges::with_capacity(ChangeCapacity::new(1, 2));
+        out.push(7, &[(0, 0.0), (1, 0.5), (2, 1.0)]);
+        assert_eq!(out.losses(), Losses::refused(1));
+        out.push(8, &[(0, 0.0), (1, 0.5)]);
+        out.push(9, &[(0, 0.0), (1, 0.5)]);
+        assert_eq!(out.losses(), Losses::refused(5));
+        let kept: Vec<_> = out
+            .iter()
+            .map(|(id, points)| (id.get(), points.len()))
+            .collect();
+        assert_eq!(kept, [(7, 2)]);
     }
 }

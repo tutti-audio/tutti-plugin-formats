@@ -98,7 +98,8 @@ pub struct ProcessorCounts {
     /// `process` or on a thread-pool task. Not counted in [`Counts::panics`].
     pub panics: u64,
     /// Events the plugin pushed that [`OutEvents`](crate::OutEvents) refused: a full list, or an
-    /// event out of order, at or past the block, or outside CLAP's ranges.
+    /// event out of order, at or past the block, or outside CLAP's ranges. Those of a block without
+    /// [`out_events`](crate::Process::out_events) are not counted.
     pub events_lost: Losses,
 }
 

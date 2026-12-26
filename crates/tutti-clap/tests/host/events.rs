@@ -442,22 +442,6 @@ fn what_the_list_cannot_take_is_refused_to_the_plugin_and_counted() {
     pushed(&mut rig, FRAMES, &mut out);
     assert_eq!(out.len(), 4, "everything but the raw event");
     assert_eq!(rig.processor.counts().events_lost, Losses::refused(1));
-
-    // No list at all.
-    let mut rig = crate::process::rig(INSTRUMENT);
-    rig.lib.set_mode(mode::PUSH_OUT);
-    {
-        let mut audio = start_here(&mut rig.plugin, &mut rig.processor, &rig.lib);
-        block(&mut audio, FRAMES, &[], None).unwrap();
-    }
-    assert_eq!(rig.processor.counts().events_lost, Losses::refused(5));
-    let results: Vec<i64> = rig
-        .lib
-        .of_kind(kind::PUSH_RESULT)
-        .iter()
-        .map(|r| r.i[0])
-        .collect();
-    assert_eq!(results, [0; 5]);
 }
 
 #[test]
@@ -482,6 +466,25 @@ fn an_event_out_of_order_or_out_of_range_is_refused_and_the_rest_is_kept() {
     out.clear();
     assert!(out.is_empty());
     assert_eq!(rig.processor.counts().events_lost, Losses::refused(5));
+}
+
+/// The plugin is told no, and what the app did not ask for is no loss.
+#[test]
+fn a_block_without_an_output_list_takes_no_event_and_loses_none() {
+    let mut rig = rig(INSTRUMENT);
+    rig.lib.set_mode(mode::PUSH_OUT);
+    {
+        let mut audio = start_here(&mut rig.plugin, &mut rig.processor, &rig.lib);
+        block(&mut audio, FRAMES, &[], None).unwrap();
+    }
+    let results: Vec<i64> = rig
+        .lib
+        .of_kind(kind::PUSH_RESULT)
+        .iter()
+        .map(|r| r.i[0])
+        .collect();
+    assert_eq!(results, [0; 5]);
+    assert_eq!(rig.processor.counts().events_lost, Losses::ZERO);
 }
 
 #[test]

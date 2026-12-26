@@ -246,6 +246,34 @@ fn a_reader_left_open_keeps_the_model_busy_and_a_dropped_one_does_not() {
     std::mem::forget(controller.content_reader(a, None).unwrap());
     let error = controller.edit().map(|_| ()).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Busy, "{error}");
+    let error = controller.notify_model_updates().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Busy, "{error}");
+    assert_eq!(lines("destroyContentReader").len(), 1);
+}
+
+/// The header allows no other call to the controller while a reader is open, so a forgotten one goes first:
+/// the source's access can then be disabled before the source is destroyed.
+#[test]
+fn a_forgotten_reader_is_destroyed_first_when_the_controller_closes() {
+    let plug = plug();
+    let (_init, mut controller) = graph(&plug, services());
+    configure(&mut controller, "content source 1 10 1 1 1 -1 0\n");
+    controller.enable_samples_access(SOURCE).unwrap();
+    let a = controller.content::<Note, _>(SOURCE).unwrap().unwrap();
+    controller.edit().unwrap().suspend();
+    std::mem::forget(controller.content_reader(a, None).unwrap());
+    let before = names().len();
+    assert!(controller.resume_edit().is_none());
+    controller.close(plug.main).unwrap();
+    let after = names().split_off(before);
+    assert_eq!(
+        after[..3],
+        [
+            "destroyContentReader",
+            "enableAudioSourceSamplesAccess",
+            "endEditing"
+        ]
+    );
     assert_eq!(lines("destroyContentReader").len(), 1);
 }
 

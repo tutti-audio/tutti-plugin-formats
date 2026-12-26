@@ -4,7 +4,7 @@
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_midi1::channel_voice::NoteNumber;
 
-use tutti_units::{Beat, Bpm, Frame, Samples, Velocity};
+use tutti_units::{Beat, Bpm, Frame, Losses, Samples, Velocity};
 use tutti_vst3::{
     AudioBuffer, AudioBufferMut, AudioInput, BlockCapacity, BusChannel, ChangeCapacity,
     ContextRequirements, Direction, ErrorKind, Event, EventBody, EventCapacity, EventFlags,
@@ -913,21 +913,59 @@ fn an_in_place_input_without_an_output_bus_of_its_index_and_width_is_refused_unc
     assert!(rig.lib.of_kind(kind::PROCESS).is_empty());
 }
 
+/// The plugin is told no, and what the app did not ask for is no loss.
 #[test]
-fn an_output_list_the_app_did_not_give_refuses_the_plugins_writes_and_counts_them() {
+fn an_output_list_the_app_did_not_give_refuses_the_plugins_writes_and_loses_nothing() {
     let mut rig = rig::<f32>(GAIN_CLASS);
     let mut io = Io::<f32>::new(FRAMES);
     gain_block(&mut rig, &mut io, Opts::default());
-    // The gain plugin writes its meter point each block: with no `out_changes` it is refused, and counted.
-    assert_eq!(
-        rig.processor.counts().changes_lost,
-        tutti_units::Losses::refused(1)
-    );
-    gain_block(&mut rig, &mut io, Opts::default());
-    assert_eq!(
-        rig.processor.counts().changes_lost,
-        tutti_units::Losses::refused(2)
-    );
+    let writes = rig.lib.of_kind(kind::PROCESS_OUT_PARAM);
+    assert_eq!(writes.len(), 1, "the gain plugin writes its meter point");
+    assert_eq!((writes[0].a, writes[0].b), (0, -1), "it got no queue");
+    assert_eq!(rig.processor.counts().changes_lost, Losses::ZERO);
+
+    let mut rig = self::rig::<f32>(INSTRUMENT_CLASS);
+    let mut data: Vec<f32> = Vec::new();
+    let mut audio = rig
+        .plugin
+        .enter_on_main_thread(&mut rig.processor)
+        .unwrap()
+        .0;
+    audio.start_processing().unwrap();
+    Synth {
+        frames: FRAMES,
+        events: &[at(2, on(60, 0.25)), at(9, off(60))],
+        events_frames: None,
+        out_events: None,
+        out_changes: None,
+        out: &mut data,
+    }
+    .run(&mut audio)
+    .unwrap();
+    drop(audio);
+    let writes = rig.lib.of_kind(kind::PROCESS_OUT_EVENT);
+    assert_eq!(writes.len(), 2, "the instrument hands each event back");
+    assert!(writes.iter().all(|write| write.a != 0), "each is refused");
+    assert_eq!(rig.processor.counts().events_lost, Losses::ZERO);
+}
+
+/// The plugin wrote one point, which the app's list has no room for: no parameter, or no point of one.
+#[test]
+fn a_point_the_apps_list_has_no_room_for_is_a_loss_of_the_list() {
+    for capacity in [ChangeCapacity::new(0, 8), ChangeCapacity::new(4, 0)] {
+        let mut rig = rig::<f32>(GAIN_CLASS);
+        let mut io = Io::<f32>::new(FRAMES);
+        let mut out = OutChanges::with_capacity(capacity);
+        for block in 1..=2 {
+            let opts = Opts {
+                out_changes: Some(&mut out),
+                ..Opts::default()
+            };
+            gain_block(&mut rig, &mut io, opts);
+            assert_eq!(out.losses(), Losses::refused(block), "{capacity:?}");
+        }
+        assert_eq!(rig.processor.counts().changes_lost, Losses::ZERO);
+    }
 }
 
 /// A bus of no channels (`kEmpty`) has a view of no frames, and the block goes through.
@@ -1021,12 +1059,12 @@ fn each_direction_of_a_block_has_its_own_capacity() {
     none.changes = ChangeCapacity::new(0, 0);
     assert_eq!(
         run(full, none),
-        (Ok(()), 0, tutti_units::Losses::refused(1)),
+        (Ok(()), 0, Losses::refused(1)),
         "the plugin has no queue to write; the app's change goes in"
     );
     assert_eq!(
         run(none, full),
-        (Err(ErrorKind::InvalidInput), 0, tutti_units::Losses::ZERO),
+        (Err(ErrorKind::InvalidInput), 0, Losses::ZERO),
         "the app has no queue to write"
     );
 }

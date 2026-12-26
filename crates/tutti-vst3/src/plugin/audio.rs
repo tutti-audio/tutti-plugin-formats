@@ -15,7 +15,7 @@ use crate::audio_buffer::{AudioInput, SilenceFlags};
 use crate::error::{Call, Error, ErrorKind};
 use crate::host_state::{HostState, RealtimeTotals};
 use crate::objects::Fit;
-use crate::process::{OutChanges, OutEvents, Process, ProcessMode};
+use crate::process::{OutChanges, Process, ProcessMode};
 use crate::tresult::{Reading, read, refusal};
 
 use super::activation::{Activation, ActivationState, Tables};
@@ -291,9 +291,11 @@ pub struct ProcessorCounts {
     /// [`Counts::view_resizes_lost`]: super::reads::Counts::view_resizes_lost
     pub view_resizes_lost: Losses,
     /// Events the plugin wrote that the lists refused: more than the activation's capacity, or
-    /// something VST 3 does not allow.
+    /// something VST 3 does not allow. Those of a block without
+    /// [`out_events`](Process::out_events) are not counted.
     pub events_lost: Losses,
-    /// Parameter points the plugin wrote that the lists refused.
+    /// Parameter points the plugin wrote that the lists refused. Those of a block without
+    /// [`out_changes`](Process::out_changes) are not counted.
     pub changes_lost: Losses,
 }
 
@@ -580,7 +582,8 @@ impl Processing<'_, '_> {
 
     /// Applies parameter changes without processing audio, whatever sample type is configured.
     ///
-    /// Every bus is sent with 0 channels.
+    /// Every bus is sent with 0 channels. An event the plugin writes meanwhile is refused, and not
+    /// counted as lost: a flush is for parameters.
     ///
     /// # Errors
     ///
@@ -960,17 +963,11 @@ fn copy_results<F: Float>(
             output.silence = SilenceFlags::from_bits(state.tables.outputs[i].silenceFlags);
         }
     }
-    match (block.out_events.as_mut(), block.out_changes.as_mut()) {
-        (Some(e), Some(c)) => state.scratch.copy_out(e, c),
-        (Some(e), None) => state.scratch.copy_out(
-            e,
-            &mut OutChanges::with_capacity(crate::ChangeCapacity::new(0, 0)),
-        ),
-        (None, Some(c)) => state.scratch.copy_out(
-            &mut OutEvents::with_capacity(crate::EventCapacity::new(0, 0)),
-            c,
-        ),
-        (None, None) => {}
+    if let Some(events) = block.out_events.as_mut() {
+        state.scratch.copy_events(events);
+    }
+    if let Some(changes) = block.out_changes.as_mut() {
+        state.scratch.copy_changes(changes);
     }
 }
 

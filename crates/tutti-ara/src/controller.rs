@@ -427,12 +427,18 @@ impl DocumentController {
 
     /// Returns the guard of a cycle that [`Edit::suspend`] left open.
     ///
-    /// Returns `None` if no cycle is open, or the controller is closing.
+    /// Returns `None` if no cycle is open, a [`ContentReader`](crate::ContentReader) was forgotten, or
+    /// the controller is closing.
     ///
     /// See [`Edit::suspend`] for an example.
     #[must_use = "dropping the guard ends the cycle"]
     pub fn resume_edit(&mut self) -> Option<Edit<'_>> {
-        if !self.state.edit_cycle.is_open() || self.state.ensure_open("resume editing").is_err() {
+        const CALL: &str = "resume editing";
+        let state = &*self.state;
+        if !state.edit_cycle.is_open()
+            || state.ensure_open(CALL).is_err()
+            || state.ensure_no_readers(CALL).is_err()
+        {
             return None;
         }
         Some(Edit {
@@ -450,7 +456,7 @@ impl DocumentController {
     ///
     /// # Errors
     ///
-    /// Returns [`Busy`](ErrorKind::Busy) while an edit cycle is open.
+    /// Returns [`Busy`](ErrorKind::Busy) while an edit cycle or a content reader is open.
     ///
     /// # Examples
     ///
@@ -472,13 +478,7 @@ impl DocumentController {
     pub fn notify_model_updates(&mut self) -> Result<(), Error> {
         const CALL: &str = "notify model updates";
         self.state.ensure_open(CALL)?;
-        if self.state.edit_cycle.is_open() {
-            return Err(Error::in_call(
-                ErrorKind::Busy,
-                CALL,
-                "an edit cycle is open",
-            ));
-        }
+        self.state.ensure_idle(CALL)?;
         self.state.notify()
     }
 
@@ -797,6 +797,8 @@ impl ControllerState {
     /// the controller and releases the initialization.
     fn shutdown(&self) {
         if self.instance.get().is_some() {
+            // One the app forgot: the header allows no other call while it is open.
+            self.destroy_open_reader();
             // The plug-in destroys its readers when access to a source is disabled, before the source goes:
             // each of its `destroyAudioReader` calls finds the reader still in the table.
             let enabled: Vec<_> = self

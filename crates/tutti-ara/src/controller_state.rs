@@ -11,7 +11,7 @@ use crate::HostServices;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tutti_buffers::ChannelCount;
 
 use tutti_ara_sys as sys;
@@ -208,8 +208,9 @@ pub(crate) struct ControllerState {
     pub(crate) counters: Counters,
     pub(crate) archive: ArchiveSlot,
     pub(crate) edit_cycle: EditCycle,
-    /// Content readers the app holds open (`mem::forget` leaves them counted).
-    pub(crate) open_readers: AtomicU32,
+    /// The plug-in's ref of the content reader the app has open, or 0: there is one at a time.
+    /// `mem::forget` of the app's reader leaves it here, for the shutdown to destroy.
+    pub(crate) open_reader: AtomicUsize,
     /// What the app gave: the audio access.
     pub(crate) services: HostServices,
     guard: PanicCounter<u64>,
@@ -254,7 +255,7 @@ impl ControllerState {
             counters,
             archive: ArchiveSlot::new(),
             edit_cycle: EditCycle::new(),
-            open_readers: AtomicU32::new(0),
+            open_reader: AtomicUsize::new(0),
             services,
             guard,
             in_notify: AtomicBool::new(false),
@@ -312,7 +313,7 @@ impl ControllerState {
 
     /// `Busy` while a content reader is open.
     pub(crate) fn ensure_no_readers(&self, call: &'static str) -> Result<(), Error> {
-        if self.open_readers.load(Ordering::Acquire) != 0 {
+        if self.open_reader.load(Ordering::Acquire) != 0 {
             return Err(Error::in_call(
                 ErrorKind::Busy,
                 call,
