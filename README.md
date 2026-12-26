@@ -1,28 +1,127 @@
 # tutti-plugin-formats
 
-Safe Rust bindings to audio plugin formats, for hosts. One crate per format, each a plain mirror of its format's own
-design; none shares a type with another, and none holds hosting policy (no threads, no event loop, no plugin scan, no
-audio device).
+[![CI](https://github.com/tutti-audio/tutti-plugin-formats/actions/workflows/ci.yml/badge.svg)](https://github.com/tutti-audio/tutti-plugin-formats/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](Cargo.toml)
 
-| Crate | Format | Docs |
-|---|---|---|
-| [`tutti-clap`](crates/tutti-clap) | [CLAP](https://github.com/free-audio/clap) 1.2.10 | [docs.rs](https://docs.rs/tutti-clap) |
-| [`tutti-vst3`](crates/tutti-vst3) | VST® 3 (SDK 3.8.0) | [docs.rs](https://docs.rs/tutti-vst3) |
-| [`tutti-au`](crates/tutti-au) | Audio Units, versions 2 and 3, on macOS | [docs.rs](https://docs.rs/tutti-au) |
-| [`tutti-ara`](crates/tutti-ara) | ARA 2.3 (Audio Random Access), over CLAP, VST 3 or Audio Units | [docs.rs](https://docs.rs/tutti-ara) |
+Load audio plugins in your Rust app and play sound through them.
+
+A *plugin* is an instrument or an effect that runs inside another program, the *host*. A *plugin format* is
+the agreement between the two: how the host loads a plugin, sends it audio and notes, and shows its window.
+CLAP, VST 3 and Audio Units are such formats. These crates let your app be the host:
+
+- load a plugin and list what it offers
+- send it audio, notes and parameter changes, and get audio back
+- show the plugin's own window, and save and restore its settings
+
+There is one crate for each format. Each keeps its format's own design and names, shares no type with the
+others, and leaves the choices to your app: it starts no threads, runs no event loop, scans for no plugins and
+opens no audio device.
+
+**If you only want to host plugins,** use [tutti-plugin](https://github.com/tutti-audio/tutti-plugin)
+instead. It sits on top of these crates, with one API for every format, a plugin scan and a way to keep a
+crashing plugin from taking your app with it.
 
 VST is a registered trademark of Steinberg Media Technologies GmbH. ARA Audio Random Access is a registered trademark of
 Celemony Software GmbH; `tutti-ara` is not made, endorsed or certified by Celemony.
 
-## Status
+## Example
 
-Pre-1.0 (`0.1.0`): not yet published to crates.io, and the `tutti-*` dependencies are pinned by git revision until they
-are. CLAP's draft extensions are behind the `unstable-drafts` cargo feature and outside `tutti-clap`'s semver promise.
-The minimum Rust version is in `Cargo.toml` (`rust-version`) and equals the toolchain in `rust-toolchain.toml`.
+This loads an effect in the CLAP format and plays one block (a short run of audio) through it:
+
+```rust,no_run
+use tutti_clap::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
+use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
+use tutti_clap::tutti_units::{SampleRate, Samples};
+use tutti_clap::{AudioBufferMut, AudioInput, Entry, EventCapacity, Host, Process, plugin_feature};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Open a `.clap` file and pick the first effect in it. This runs the file's code.
+    let path = std::env::args().nth(1).ok_or("give the path of a .clap file")?;
+    let entry = Entry::open(path)?;
+    let factory = entry.plugin_factory().ok_or("no plugins in this file")?;
+    let effect = factory
+        .descriptors()
+        .filter_map(Result::ok)
+        .find(|d| d.has_feature(plugin_feature::AUDIO_EFFECT))
+        .ok_or("no effect in this file")?;
+
+    // Load it and get it ready for 48 kHz and blocks of up to 512 frames.
+    let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
+    let host = Host::new(main_thread, "my app", "1.0")?;
+    let block = Samples::new(512);
+    let (mut plugin, mut processor) = factory.create_plugin(&host, &effect.id)?.activate::<f32>(
+        SampleRate::HZ_48000,
+        Samples::new(1),
+        MaxBlock::new(block).ok_or("block size")?,
+        EventCapacity::new(16, 256),
+    )?;
+
+    // Play one block through it. This program has one thread, which plays both roles.
+    // It assumes the effect has one stereo input and one stereo output.
+    let input = vec![0.25_f32; 2 * 512];
+    let mut output = vec![0.0_f32; 2 * 512];
+    let (mut audio, _plugin) = plugin.enter_on_main_thread(&mut processor)?;
+    audio.start_processing()?.process(
+        Process::new(block)
+            .audio_inputs(&[AudioInput::from(Planes::new(&input, ChannelCount::STEREO)?)])
+            .audio_outputs(&mut [AudioBufferMut::from(PlanesMut::new(
+                &mut output,
+                ChannelCount::STEREO,
+            )?)]),
+    )?;
+    audio.stop_processing();
+    println!("first sample out: {}", output[0]);
+    Ok(())
+}
+```
+
+It needs `tutti-clap` as a dependency (see [Installing](#installing)).
+
+## Which crate
+
+| Looking for | Use |
+|---|---|
+| plugins in the [CLAP](https://github.com/free-audio/clap) format (1.2.10) | [`tutti-clap`](crates/tutti-clap) |
+| plugins in the VST® 3 format (SDK 3.8.0) | [`tutti-vst3`](crates/tutti-vst3) |
+| Audio Units, versions 2 and 3, on macOS | [`tutti-au`](crates/tutti-au) |
+| plugins that read a whole recording, such as pitch editors, through ARA 2.3 (Audio Random Access), over CLAP, VST 3 or Audio Units | [`tutti-ara`](crates/tutti-ara) |
+| one API for all formats, scanning, and plugins in a separate process | [tutti-plugin](https://github.com/tutti-audio/tutti-plugin) |
+
+`cargo doc --open -p <crate>`, in a clone of this repository, shows a crate's documentation: a plugin's life,
+the threads, the errors and a first host. For `tutti-au`, run it on macOS.
+
+## Examples to run
+
+Each format crate has programs in its `examples` folder:
+
+```bash
+cargo run -p tutti-clap --example clap_list_plugins -- path/to/plugin.clap
+cargo run -p tutti-clap --example clap_offline_render -- path/to/plugin.clap [plugin-id] [blocks]
+cargo run -p tutti-clap --example clap_realtime_host -- path/to/plugin.clap [plugin-id] [restart]
+
+cargo run -p tutti-vst3 --example vst3_list_plugins -- path/to/Plugin.vst3
+cargo run -p tutti-vst3 --example vst3_offline_render -- path/to/Plugin.vst3 [class name] [blocks]
+cargo run -p tutti-vst3 --example vst3_realtime_host -- path/to/Plugin.vst3 [class name] [restart]
+
+# On macOS, by the three codes the first one prints:
+cargo run -p tutti-au --example au_list_plugins
+cargo run -p tutti-au --example au_offline_render -- aufx dely appl [blocks]
+cargo run -p tutti-au --example au_open_view -- aufx dely appl [seconds]
+```
+
+`list_plugins` prints what is in a plugin file (on macOS, the Audio Units the system knows). `offline_render`
+runs a sine wave through a plugin and prints the loudest sample that comes out. `realtime_host` does it on two
+threads, a main thread and an audio thread: it passes a parameter change across without allocating, and
+restarts the plugin when it asks, or when run with `restart`. The VST 3 one also passes on the edits made in
+the plugin's own window.
+
+Loading a plugin runs its code: use only plugins you trust.
 
 ## Installing
 
-`tutti-clap`, `tutti-vst3`, `tutti-au` and `tutti-ara` are not on crates.io yet: depend on the repository, pinned to a commit.
+`tutti-clap`, `tutti-vst3`, `tutti-au` and `tutti-ara` are not on crates.io yet (they are at version 0.1.0): depend
+on the repository, pinned to a commit.
 
 ```toml
 [dependencies]
@@ -44,48 +143,11 @@ tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev =
   crate was built against and never two copies of a type.
 - **`serde` feature.** It derives the traits on the crate's types and nothing more: an app that names
   `Serialize` or `Deserialize` itself, or picks a format, depends on `serde` (and the format's crate) as well.
+- **Platforms.** `tutti-au` is empty on every system but macOS.
+- **Drafts.** CLAP's draft extensions are behind the `unstable-drafts` feature and outside `tutti-clap`'s semver
+  promise.
 
-## Quick start
-
-```bash
-cargo run -p tutti-clap --example clap_list_plugins -- path/to/plugin.clap
-cargo run -p tutti-clap --example clap_offline_render -- path/to/plugin.clap [plugin-id] [blocks]
-cargo run -p tutti-clap --example clap_realtime_host -- path/to/plugin.clap [plugin-id] [restart]
-
-cargo run -p tutti-vst3 --example vst3_list_plugins -- path/to/Plugin.vst3
-cargo run -p tutti-vst3 --example vst3_offline_render -- path/to/Plugin.vst3 [class name] [blocks]
-cargo run -p tutti-vst3 --example vst3_realtime_host -- path/to/Plugin.vst3 [class name] [restart]
-
-# On macOS, by the three codes the first one prints:
-cargo run -p tutti-au --example au_list_plugins
-cargo run -p tutti-au --example au_offline_render -- aufx dely appl [blocks]
-cargo run -p tutti-au --example au_open_view -- aufx dely appl [seconds]
-```
-
-`list_plugins` prints a library's descriptors; `offline_render` runs a sine wave through a plugin and prints the peak
-of its output; `realtime_host` does it on two threads (a main thread that polls and an audio thread), carrying a
-parameter change across without allocating, and restarts the plugin when it asks (or when run with `restart`). The `tutti-vst3` examples do the same for a `.vst3`
-bundle or library; its `realtime_host` also carries the plugin editor's own parameter edits to the audio thread.
-Loading a plugin library runs its code: use only libraries you trust. The crate documentation
-(`cargo doc -p tutti-clap --open`, `cargo doc -p tutti-vst3 --open`, `cargo doc -p tutti-au --open` on macOS) has the lifecycle, the threading model, the
-host-side poll loop and a first host as a runnable example.
-
-## Testing
-
-The tests and the doctests load a test plugin the workspace builds (`testing/`). Cargo builds only a
-dev-dependency's rlib, so build the plugins' libraries first:
-
-```bash
-cargo build -p tutti-clap-test-plugin -p tutti-vst3-test-plugin --all-features
-cargo build -p tutti-ara-test-shell --lib --examples
-cargo nextest run --workspace --all-features   # not `cargo test`: nextest isolates each test
-cargo test --workspace --all-features --doc    # nextest does not run doctests
-cargo build --workspace --examples
-```
-
-A missing plugin library fails the tests; it never skips them. Run the same with and without `--all-features`: the
-drafts are absent without it. CI (`.github/workflows/ci.yml`) is the list of what must pass, including the loom
-model of the notice protocol (the `loom` job) and clippy for the macOS and Windows targets.
+To work on the repository, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
